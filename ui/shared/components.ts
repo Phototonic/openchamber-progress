@@ -4,6 +4,7 @@ import type { Loadable, ReadingView, SummaryView, ViewContext } from './app.ts';
 import { languageMessages, resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { deriveDependencies } from './dependency-derivation.ts';
 import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown } from './document-markdown.ts';
+import { documentFind } from './document-find.ts';
 import { absoluteTime, baseName, clockTime, elapsedText, formatCount, relativeAge } from './format.ts';
 import { canOpen, coverageFor, EMPTY_LIVE, liveLabel, sessionLabel, type Coverage, type LiveSnapshot } from './live.ts';
 import { assignment, attention, blockedWait, reportsFor, type Attention, type InvalidReason, type Prerequisite, type ReadinessEntry } from './readiness.ts';
@@ -870,6 +871,7 @@ export function documentView(owner: HTMLElement, locale: string, back: () => voi
   head.append(title);
   box.append(head, documentBlock);
   if (comparison) box.append(comparison);
+  documentFind(box, head, documentBlock, resolveLanguage('auto', locale), comparison);
   owner.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.defaultPrevented || (event.target as Element).closest('[role="menu"],[role="listbox"]')) return;
     event.preventDefault(); back();
@@ -1251,10 +1253,12 @@ export function documentBlock(plan: PlanView, env: Env, mode: 'disclosure' | 'in
   const fill = () => {
     body.replaceChildren();
     const value = doc.get();
+    // Names this reading for Find (document-find.ts) while its text is shown or being read again.
+    wrap.dataset.findKey = `${plan.key}@${ref.captureId}`;
     if (!value || value.state !== 'ready') { body.append(partState('document-loading', say('the document', env.locale), value, doc.request, env.locale)); return; }
     const d = value.value;
     if (d.ref.path) wrap.dataset.captureName = baseName(d.ref.path);
-    if (d.text === null) { body.append(el('p', 'ap-note', say('The captured text is not available.', env.locale))); return; }
+    if (d.text === null) { delete wrap.dataset.findKey; body.append(el('p', 'ap-note', say('The captured text is not available.', env.locale))); return; }
     const tokens = isMarkdownDocument(d.ref.path) ? parseDocumentMarkdown(d.text) : null;
     const preview = testid(tokens ? el('div', 'ap-doc-markdown') : el('pre'), 'document-text');
     preview.tabIndex = 0;
