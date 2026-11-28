@@ -14,13 +14,23 @@ const COPY: Record<InterfaceLanguage, { find: string; hint: string; previous: st
   'zh-CN': { find: '在文档中查找', hint: '查找', previous: '上一个匹配项', next: '下一个匹配项', none: '无匹配项', at: (i, n) => `第 ${i} 个匹配项，共 ${n} 个` },
 };
 
-/** Lower-cases text without changing any UTF-16 offset, so matches map back onto DOM text. */
+/**
+ * Context-free case folding that keeps every UTF-16 offset, so matches map back onto DOM text and
+ * the result never depends on neighbouring text or on where inline formatting splits it.
+ * `toLowerCase` is per character except Greek final sigma, so ς is folded to σ afterwards; a
+ * character whose lower case is longer (İ → i̇) folds to that lower case's first character.
+ */
 export function foldText(text: string) {
-  const lower = text.toLowerCase();
-  if (lower.length === text.length) return lower;
-  const out: string[] = [];
-  for (const c of text) { const l = c.toLowerCase(); out.push(l.length === c.length ? l : c); }
-  return out.join('');
+  let lower = text.toLowerCase();
+  if (lower.length !== text.length) {
+    const out: string[] = [];
+    for (const c of text) {
+      const l = c.toLowerCase(), first = String.fromCodePoint(l.codePointAt(0)!);
+      out.push(l.length === c.length ? l : first.length === c.length ? first : c);
+    }
+    lower = out.join('');
+  }
+  return lower.includes('ς') ? lower.replace(/ς/g, 'σ') : lower;
 }
 
 /** Start offsets of every literal, non-overlapping occurrence of `query` (both already folded). */
@@ -31,43 +41,105 @@ export function findOffsets(haystack: string, query: string): number[] {
   return out;
 }
 
-/** Displayed text of a body in reading order, with the DOM text node each part came from. */
-type TextIndex = { text: string; nodes: Text[]; starts: number[] };
-// Text in different blocks or table cells is never joined into one match.
-const BLOCK = 'p,li,h1,h2,h3,h4,h5,h6,th,td,tr,table,pre,blockquote,ul,ol,div';
-const LAYER = 'ap-find-layer';
+/**
+ * One DOM text node's contribution, in reading order. `prose` text is shown with collapsed
+ * whitespace; other text (literal captures, code blocks) keeps it. `block` is the owning block or
+ * table cell; `broken` marks a hard line break before the text.
+ */
+export type Segment = { text: string; prose: boolean; block: unknown; broken: boolean };
+/**
+ * Displayed, folded text of a body. Indexed part `k` came from `segments[k]`, starts at `starts[k]`
+ * and, when `maps[k]` is set, its character `i` is that segment's DOM offset `maps[k][i]`.
+ */
+export type TextIndex = { text: string; segments: number[]; starts: number[]; maps: (Int32Array | null)[] };
 
-function indexBody(body: HTMLElement): TextIndex {
-  const nodes: Text[] = [], starts: number[] = [], parts: string[] = [];
-  const literal = body.tagName === 'PRE';
-  const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
-    acceptNode: n => (n as Element).classList?.contains(LAYER) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
-  });
-  let length = 0, block: Element | null = null, broken = false;
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (n.nodeType === Node.ELEMENT_NODE) { if ((n as Element).tagName === 'BR') broken = true; continue; }
-    const text = n as Text;
-    const parent = text.parentElement;
-    if (!parent) continue;
-    const owner = literal ? body : parent.closest(BLOCK);
-    if (nodes.length && (owner !== block || broken)) { parts.push('\n'); length++; }
-    block = owner; broken = false;
-    let folded = foldText(text.data);
-    // Formatted prose shows a soft line break as a space.
-    if (!literal && !parent.closest('pre')) folded = folded.replace(/[\n\r\t]/g, ' ');
-    nodes.push(text); starts.push(length); parts.push(folded); length += folded.length;
+export function buildIndex(segments: Segment[]): TextIndex {
+  const parts: string[] = [], segs: number[] = [], starts: number[] = [], maps: (Int32Array | null)[] = [];
+  let length = 0, block: unknown;
+  // Prose shows each whitespace run, also across inline elements, as one space and none at the
+  // start or end of a line: `skip` drops whitespace after a shown space or at a block start, and
+  // `trailing` marks a shown space as the last character, removed when its block ends.
+  let skip = true, trailing = false;
+  const trim = () => {
+    if (!trailing) return;
+    trailing = false;
+    const k = segs.length - 1, last = parts.length - 1;
+    parts[last] = parts[last]!.slice(0, -1); length--;
+    if (maps[k]) maps[k] = maps[k]!.subarray(0, -1);
+    if (!parts[last]) { parts.pop(); segs.pop(); starts.pop(); maps.pop(); }
+  };
+  for (const [s, seg] of segments.entries()) {
+    if (seg.block !== block || seg.broken) {
+      trim();
+      if (segs.length) { parts.push('\n'); length++; }
+      skip = true;
+    }
+    block = seg.block;
+    const folded = foldText(seg.text);
+    let text = folded, map: Int32Array | null = null;
+    if (seg.prose) {
+      const chars: string[] = [], offsets: number[] = [];
+      let dropped = false;
+      for (let i = 0; i < folded.length; i++) {
+        const c = folded[i]!;
+        if (c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\f') {
+          if (skip) { dropped = true; continue; }
+          chars.push(' '); offsets.push(i); skip = trailing = true;
+        } else {
+          // A no-break space is shown as a space but never collapsed.
+          chars.push(c === ' ' ? ' ' : c); offsets.push(i); skip = trailing = false;
+        }
+      }
+      text = chars.join('');
+      if (dropped) map = Int32Array.from(offsets);
+    } else if (folded) skip = trailing = false;
+    if (!text) continue;
+    segs.push(s); starts.push(length); maps.push(map); parts.push(text); length += text.length;
   }
-  return { text: parts.join(''), nodes, starts };
+  trim();
+  return { text: parts.join(''), segments: segs, starts, maps };
 }
 
-/** The text node and offset holding a haystack offset; an end offset prefers the earlier node. */
-function locate(index: TextIndex, offset: number, end: boolean): [Text, number] {
+/** The indexed part holding a haystack offset; an end offset prefers the earlier part. */
+function part(index: TextIndex, offset: number, end: boolean) {
   let lo = 0, hi = index.starts.length - 1;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
     if (end ? index.starts[mid]! < offset : index.starts[mid]! <= offset) lo = mid; else hi = mid - 1;
   }
-  return [index.nodes[lo]!, offset - index.starts[lo]!];
+  return lo;
+}
+
+/** DOM segment and offset of a match's start and (exclusive) end. */
+export function domOffsets(index: TextIndex, start: number, end: number): [number, number, number, number] {
+  const a = part(index, start, false), b = part(index, end, true);
+  const la = start - index.starts[a]!, lb = end - index.starts[b]!;
+  const ma = index.maps[a], mb = index.maps[b];
+  return [index.segments[a]!, ma ? ma[la]! : la, index.segments[b]!, mb ? mb[lb - 1]! + 1 : lb];
+}
+
+// Text in different blocks or table cells is never joined into one match.
+const BLOCK = 'p,li,h1,h2,h3,h4,h5,h6,th,td,tr,table,pre,blockquote,ul,ol,div';
+const LAYER = 'ap-find-layer';
+
+/** The index plus, per segment, its DOM text node and its table scroller, if any. */
+type BodyIndex = TextIndex & { nodes: Text[]; tables: (HTMLElement | null)[] };
+function indexBody(body: HTMLElement): BodyIndex {
+  const nodes: Text[] = [], tables: (HTMLElement | null)[] = [], segments: Segment[] = [];
+  const literal = body.tagName === 'PRE';
+  const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+    acceptNode: n => (n as Element).classList?.contains(LAYER) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  });
+  let broken = false;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.nodeType === Node.ELEMENT_NODE) { if ((n as Element).tagName === 'BR') broken = true; continue; }
+    const text = n as Text;
+    const parent = text.parentElement;
+    if (!parent) continue;
+    segments.push({ text: text.data, prose: !literal && !parent.closest('pre'), block: literal ? body : parent.closest(BLOCK), broken });
+    nodes.push(text); tables.push(literal ? null : parent.closest<HTMLElement>('.ap-doc-table')); broken = false;
+  }
+  return { ...buildIndex(segments), nodes, tables };
 }
 
 type Visit = { key: string; bodyKey: string | undefined; open: boolean; query: string; active: number; box: HTMLElement | null; repaint: (() => void) | null };
@@ -170,7 +242,7 @@ export function documentFind(box: HTMLElement, head: HTMLElement, block: HTMLEle
   bar.append(field, count, prev, next);
   head.append(toggle, bar);
 
-  let index: TextIndex | null = null;
+  let index: BodyIndex | null = null;
   let hits: number[] = [];
   let length = 0;
   const search = () => {
@@ -186,16 +258,44 @@ export function documentFind(box: HTMLElement, head: HTMLElement, block: HTMLEle
   };
   const rangeAt = (i: number) => {
     const range = doc.createRange();
-    const [a, ao] = locate(index!, hits[i]!, false), [b, bo] = locate(index!, hits[i]! + length, true);
-    range.setStart(a, ao); range.setEnd(b, bo);
+    const [a, ao, b, bo] = domOffsets(index!, hits[i]!, hits[i]! + length);
+    range.setStart(index!.nodes[a]!, ao); range.setEnd(index!.nodes[b]!, bo);
     return range;
   };
-  /** First hit whose text is not above the visible part of the body. */
+  /** The table scroller holding a hit, if any. */
+  const tableOf = (i: number) => index!.tables[domOffsets(index!, hits[i]!, hits[i]!)[0]] ?? null;
+  /** The visible vertical band of the body. */
+  const band = () => { const b = body!.getBoundingClientRect(); return [Math.max(b.top, 0), Math.min(b.bottom, win.innerHeight)] as const; };
+  /**
+   * First hit whose block is not above the visible band. Blocks follow each other down the page in
+   * reading order, but within a table row a cell's lower text precedes the next cell's upper text,
+   * so a table is one block here and its hits are tested one by one by `scan`.
+   */
   const firstVisible = () => {
-    const top = Math.max(body!.getBoundingClientRect().top, 0);
+    const [top] = band();
     let lo = 0, hi = hits.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (rangeAt(mid).getBoundingClientRect().bottom < top) lo = mid + 1; else hi = mid; }
+    while (lo < hi) { const mid = (lo + hi) >> 1; if ((tableOf(mid) ?? rangeAt(mid)).getBoundingClientRect().bottom < top) lo = mid + 1; else hi = mid; }
     return lo;
+  };
+  /**
+   * Visits hits whose own text is in the visible band, in reading order, until `each` returns true
+   * or no later block can be in view. Bounded by a fixed number of probes.
+   */
+  const scan = (each: (i: number, range: Range, table: HTMLElement | null) => boolean | void) => {
+    const [top, bottom] = band();
+    for (let i = firstVisible(), probes = 0; i < hits.length && probes < 2000; i++, probes++) {
+      const table = tableOf(i), range = rangeAt(i), r = range.getBoundingClientRect();
+      const t = table?.getBoundingClientRect();
+      if ((t ?? r).top > bottom) break;
+      const visible = r.bottom >= top && r.top <= bottom && (!t || (r.right >= t.left && r.left <= t.right));
+      if (visible && each(i, range, table)) return;
+    }
+  };
+  /** Where typing starts: the first hit in view, else the first below it (or the last). */
+  const startHit = () => {
+    let found = -1;
+    scan(i => { found = i; return true; });
+    return found >= 0 ? found : Math.min(firstVisible(), hits.length - 1);
   };
   const sync = () => {
     toggle.setAttribute('aria-expanded', String(v.open));
@@ -212,20 +312,13 @@ export function documentFind(box: HTMLElement, head: HTMLElement, block: HTMLEle
   const paint = () => {
     if (!box.isConnected || visit !== v) return;
     if (!v.open || !hits.length || !body) { clearPaint(doc); return; }
-    const frame = body.getBoundingClientRect();
-    const bottom = Math.min(frame.bottom, win.innerHeight);
-    const ranges: Range[] = [];
-    for (let i = firstVisible(); i < hits.length && ranges.length < 400; i++) {
-      if (i === v.active) continue;
-      const r = rangeAt(i);
-      if (r.getBoundingClientRect().top > bottom) break;
-      ranges.push(r);
-    }
-    const active = v.active >= 0 ? rangeAt(v.active) : null;
+    const inView: { range: Range; table: HTMLElement | null }[] = [];
+    scan((i, range, table) => { if (i !== v.active) inView.push({ range, table }); return inView.length >= 400; });
+    const active = v.active >= 0 ? { range: rangeAt(v.active), table: tableOf(v.active) } : null;
     const api = highlights(win);
     if (api) {
-      api.registry.set('ap-find', new api.Highlight(...ranges));
-      const current = new api.Highlight(...(active ? [active] : []));
+      api.registry.set('ap-find', new api.Highlight(...inView.map(h => h.range)));
+      const current = new api.Highlight(...(active ? [active.range] : []));
       current.priority = 1;
       api.registry.set('ap-find-active', current);
       return;
@@ -235,15 +328,22 @@ export function documentFind(box: HTMLElement, head: HTMLElement, block: HTMLEle
     if (!layer) { layer = document.createElement('div'); layer.className = LAYER; layer.setAttribute('aria-hidden', 'true'); body.append(layer); }
     const origin = body.getBoundingClientRect();
     const boxes: HTMLElement[] = [];
-    const draw = (range: Range, current: boolean) => {
+    const draw = ({ range, table }: { range: Range; table: HTMLElement | null }, current: boolean) => {
+      // The layer sits outside table scrollers: clip to the scroller's visible box, or a cell
+      // scrolled out of view would draw past the table and widen the body.
+      const t = table?.getBoundingClientRect();
+      const clip = t && { left: t.left + table!.clientLeft, top: t.top + table!.clientTop, right: t.left + table!.clientLeft + table!.clientWidth, bottom: t.top + table!.clientTop + table!.clientHeight };
       for (const r of range.getClientRects()) {
+        const left = clip ? Math.max(r.left, clip.left) : r.left, right = clip ? Math.min(r.right, clip.right) : r.right;
+        const top = clip ? Math.max(r.top, clip.top) : r.top, bottom = clip ? Math.min(r.bottom, clip.bottom) : r.bottom;
+        if (right <= left || bottom <= top) continue;
         const s = document.createElement('span');
         if (current) s.dataset.active = '';
-        s.style.cssText = `left:${r.left - origin.left + body.scrollLeft - body.clientLeft}px;top:${r.top - origin.top + body.scrollTop - body.clientTop}px;width:${r.width}px;height:${r.height}px`;
+        s.style.cssText = `left:${left - origin.left + body.scrollLeft - body.clientLeft}px;top:${top - origin.top + body.scrollTop - body.clientTop}px;width:${right - left}px;height:${bottom - top}px`;
         boxes.push(s);
       }
     };
-    for (const r of ranges) draw(r, false);
+    for (const h of inView) draw(h, false);
     if (active) draw(active, true);
     layer.replaceChildren(...boxes);
   };
@@ -293,7 +393,7 @@ export function documentFind(box: HTMLElement, head: HTMLElement, block: HTMLEle
     v.active = -1;
     search();
     // Start from the reading position, not the top of the capture.
-    if (hits.length) v.active = Math.min(firstVisible(), hits.length - 1);
+    if (hits.length) v.active = startHit();
     sync(); reveal(); paint();
   });
   field.addEventListener('keydown', event => {

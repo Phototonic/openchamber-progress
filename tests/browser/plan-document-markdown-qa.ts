@@ -44,6 +44,14 @@ const denseCapture = '# Recorded tasks\n\n' + (taskTable + '\n').repeat(48);
 // destination and the capture warnings must not contribute.
 const findCapture = '# Find fixture\n\nReview the **draft** before release.\n' + longText
   + '\n- [x] Review the draft\n\n[Review label](https://document.invalid/only-in-destination) ends here.\n\n| Owner | Notes |\n| --- | --- |\n| Review | the draft |\n';
+// Collapsed prose whitespace, Greek capitals split by emphasis, a wide table whose last column
+// starts hidden, and a tall row whose first cell ends below the second cell's only match.
+const scrollLines = (n: number) => 'A recorded paragraph with enough lines to scroll.\n\n'.repeat(n);
+const findTableCapture = '# Table find fixture\n\nSpacing  check\n   *across*   inline text.\n\n**ΟΣ**Α και ΟΣΑ.\n\n'
+  + '| Start | Two | Three | Four | Five | Six | Last |\n| --- | --- | --- | --- | --- | --- | --- |\n| wideneedle | b | c | d | e | f | wideneedle |\n\n'
+  + scrollLines(12)
+  + `| Left | Right |\n| --- | --- |\n| ${'filler words '.repeat(220)}tallneedle | tallneedle ${'other words '.repeat(5)}|\n\n`
+  + scrollLines(60);
 const denseNeedle = 'Notes |';
 const denseHits = denseCapture.split(denseNeedle).length - 1;
 const guideCapture = new TextDecoder().decode(readFileSync(new URL('../../docs/ui.md', import.meta.url)).subarray(0, 256 * 1024), { stream: true });
@@ -72,7 +80,7 @@ try {
     f.store.apply({ op: 'bind', plan, source, confirm: options.confirm ?? false, rev: f.store.get(fx.source, plan)!.revision, oid: oid(plan) }, { ...f.actor, sessionId: plan }, cap);
   }
   const seed = (id: string) => f.seedPlan(id, `Document fixture ${id}`, [{ id: 'T', title: 'Reported work is independent', kind: 'task', status: 'pending' }], { ...f.actor, sessionId: id });
-  for (const id of ['markdown', 'literal-txt', 'literal-unknown', 'missing', 'denied', 'race-page', 'race-panel', 'comparison', 'large-reference', 'dense', 'guide', 'find']) seed(id);
+  for (const id of ['markdown', 'literal-txt', 'literal-unknown', 'missing', 'denied', 'race-page', 'race-panel', 'comparison', 'large-reference', 'dense', 'guide', 'find', 'find-table']) seed(id);
   await report('markdown', 'MD', sample + extra + wideTable + longText);
   writeFileSync(file('MD'), live);
   await report('literal-txt', 'txt', sample, { confirm: true });
@@ -84,6 +92,7 @@ try {
   await report('dense', 'dense.md', denseCapture);
   await report('guide', 'guide.md', guideCapture);
   await report('find', 'find.md', findCapture);
+  await report('find-table', 'find-table.md', findTableCapture);
   for (const s of ['page', 'panel']) await report(`race-${s}`, `${s}.md`, sample + wideTable + longText);
   await report('comparison', 'before.md', sample);
   const compareBefore = f.store.get(fx.source, 'comparison')!.document.captureId;
@@ -551,6 +560,42 @@ try {
       && await guest(`return n.scrollHeight-n.clientHeight-n.scrollTop<n.clientHeight&&n.textContent===${js(denseCapture)}&&n.childNodes.length===1`), { typed, s: s.count, last });
     check('board: dense search paints a bounded set, not an element per hit', last.others > 0 && last.others <= 400 && typed < 1500, { others: last.others, typed });
     await shotHere('find-literal-fallback');
+    await key('Escape'); await leave();
+
+    await open('find-table'); await wait('!!n', 'table find fixture');
+    assert(await focus(body)); await ctrlF(); await wait(`d.activeElement===${has(field)}`, 'table fixture Find');
+    const countFor = async (q: string) => { await clearField(); await type(q); await settle(); return (await findState()).count; };
+    const spacing = await countFor('spacing check across inline');
+    check('board: prose is searched with its displayed, collapsed whitespace', spacing === '1/1', spacing);
+    const greek = [await countFor('ΟΣ'), await countFor('οσα')];
+    check('board: Greek capitals match whatever the final sigma and emphasis', greek.every(c => c.endsWith('/2')), greek);
+    // Engines without CSS Custom Highlights: the fallback boxes stay inside the table scroller.
+    await clearField();
+    await guest(`w.__qaHighlight=w.Highlight;w.Highlight=undefined;return true`);
+    await type('wideneedle'); await settle();
+    const clip = await guest<{ count: string; boxes: number; scrolled: number; overflows: boolean; inside: boolean; fits: boolean }>(`const t=n.querySelector('.ap-doc-table'),tr=t.getBoundingClientRect();
+      const boxes=[...n.querySelectorAll('.ap-find-layer>span')].map(b=>b.getBoundingClientRect());
+      return {count:${has('[data-testid="doc-find-count"]')}.firstChild.textContent,boxes:boxes.length,scrolled:t.scrollLeft,overflows:t.scrollWidth>t.clientWidth+1,
+        inside:boxes.every(b=>b.left>=tr.left-1&&b.right<=tr.right+1&&b.top>=tr.top-1&&b.bottom<=tr.bottom+1),fits:n.scrollWidth<=n.clientWidth+1}`);
+    check('board: fallback boxes are clipped to a horizontally scrolled table, no body overflow', clip.count === '1/2' && clip.boxes >= 1 && clip.scrolled === 0 && clip.overflows && clip.inside && clip.fits, clip);
+    await key('Escape');
+    await guest(`w.Highlight=w.__qaHighlight;return true`);
+    // A tall row: the first cell's match is near its bottom, the second cell's match higher up.
+    const centerTall = () => guest<{ top: number; firstShown: boolean; secondHidden: boolean }>(`const cells=n.querySelectorAll('.ap-doc-table')[1].querySelectorAll('tbody td');
+      const at=(td,last)=>{const node=td.firstChild,i=last?node.data.lastIndexOf('tallneedle'):node.data.indexOf('tallneedle'),r=d.createRange();r.setStart(node,i);r.setEnd(node,i+10);return r};
+      const a=at(cells[0],true),b=at(cells[1],false);n.scrollTop+=a.getBoundingClientRect().top-n.getBoundingClientRect().top-n.clientHeight/2;
+      const box=n.getBoundingClientRect(),ar=a.getBoundingClientRect(),br=b.getBoundingClientRect();
+      return {top:n.scrollTop,firstShown:ar.top>=box.top&&ar.bottom<=box.bottom,secondHidden:br.bottom<box.top}`);
+    const placed = await centerTall();
+    assert(await focus(body)); await ctrlF(); await wait(`d.activeElement===${has(field)}`, 'Find reopened on the tall row');
+    await clearField(); await type('tallneedle'); await settle();
+    s = await findState();
+    check('board: typing picks the visible match of a tall table row without scrolling', placed.firstShown && placed.secondHidden && s.count === '1/2' && s.visible && s.block === 'TD' && Math.abs(s.top - placed.top) <= 2, { placed, s });
+    await enter(); await settle();
+    const stepped = await findState();
+    await centerTall(); await settle(); await settle();
+    s = await findState();
+    check('board: an earlier visible match in the row stays highlighted while a later one is current', stepped.count === '2/2' && s.count === '2/2' && s.others === 1, { stepped, s });
     await key('Escape'); await leave();
     check('board: Find made no document reads or navigation', unexpectedRequests === 0 && navigations === initialNavigations && await reads('find') === readsBefore);
 
