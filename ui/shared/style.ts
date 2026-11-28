@@ -859,8 +859,31 @@ ${PHONE_CSS}
 .ap-quiet-track{display:flex;align-items:center;flex:none;width:26px;height:15px;border:1px solid var(--oc-border);border-radius:999px;padding:2px;color:var(--oc-muted)}
 .ap-quiet-track::before{content:'';width:9px;height:9px;border:1px solid currentColor;border-radius:50%;background:currentColor}
 .ap-quiet-check input:checked+.ap-quiet-track{justify-content:flex-end;color:var(--oc-primary);border-color:currentColor}
-.ap-document-heading{display:flex;align-items:center;gap:8px}
-.ap-document-heading .ap-doc-title{min-width:0;overflow-wrap:anywhere;font-size:13px}
+.ap-document-heading{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
+.ap-document-heading .ap-doc-title{flex:1 1 6rem;min-width:0;overflow-wrap:anywhere;font-size:13px}
+/* Find (document-find.ts): the open field shares the line when it fits and wraps below otherwise;
+   the saved name then shortens visually and keeps its full text for assistive technology. */
+.ap-document-heading[data-find-open] .ap-doc-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
+.ap-find-toggle,.ap-find-step{display:inline-grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border:1px solid transparent;border-radius:calc(var(--oc-radius,9px) - 2px);background:none;color:var(--oc-muted);cursor:pointer}
+.ap-find-toggle svg,.ap-find-step svg{width:15px;height:15px}
+.ap-find-toggle:hover,.ap-find-step:hover:not(:disabled){background:var(--oc-hover);color:var(--oc-fg)}
+.ap-find-toggle[aria-expanded="true"]{background:var(--oc-hover);border-color:var(--oc-border);color:var(--oc-fg)}
+.ap-find-step:disabled{opacity:.45;cursor:default}
+:is(.ap-find-toggle,.ap-find-step):focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px}
+.ap-find{display:flex;align-items:center;gap:4px;flex:1 1 15rem;min-width:0;max-width:24rem}
+.ap-find[hidden]{display:none}
+.ap-find .ap-find-input{flex:1 1 6rem;width:auto;min-width:0;height:28px;padding-block:0;font-size:12px}
+.ap-find-count{flex:none;min-width:3.2em;font-size:11.5px;color:var(--oc-muted);font-variant-numeric:tabular-nums;text-align:center;white-space:nowrap}
+.ap-find-count[data-state="none"]{color:var(--oc-warning-text,var(--oc-warning))}
+.ap-document-view [data-testid=document-text]{position:relative}
+::highlight(ap-find){background-color:color-mix(in srgb,var(--oc-warning) 32%,transparent);color:inherit}
+::highlight(ap-find-active){background-color:var(--oc-primary);color:var(--oc-primary-fg,var(--oc-bg))}
+.ap-find-layer{position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;user-select:none}
+.ap-find-layer>span{position:absolute;border-radius:2px;background:color-mix(in srgb,var(--oc-warning) 32%,transparent)}
+.ap-find-layer>span[data-active]{background:color-mix(in srgb,var(--oc-primary) 40%,transparent);box-shadow:inset 0 -2px var(--oc-primary)}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) :is(.ap-find-toggle,.ap-find-step){width:44px;height:44px}}
+html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px;height:44px}
+@media(forced-colors:active){::highlight(ap-find){background-color:Mark;color:MarkText}::highlight(ap-find-active){background-color:Highlight;color:HighlightText}.ap-find-toggle[aria-expanded="true"]{border-color:Highlight}.ap-find-layer>span{outline:1px solid Mark}.ap-find-layer>span[data-active]{outline:2px solid Highlight}}
 .ap-document-view,.ap-document-view>.ap-doc,.ap-document-view .ap-doc-body{display:flex;flex:1 1 auto;min-height:0;min-width:0;flex-direction:column;gap:6px}
 .ap-document-view .ap-doc-facts{display:flex;gap:2px 10px;flex-wrap:wrap;margin:0}
 .ap-document-view .ap-doc-facts>*+*::before{content:'·';margin-inline-end:6px}

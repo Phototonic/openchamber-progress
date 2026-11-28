@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { isMarkdownDocument, parseDocumentMarkdown, webDocumentUrl } from '../../ui/shared/document-markdown.ts';
+import { findOffsets, foldText } from '../../ui/shared/document-find.ts';
 
 test('only the final Markdown suffix selects formatted document reading', () => {
   for (const path of ['/fixture/plan.md', 'C:\\fixture\\plan.MD']) assert.equal(isMarkdownDocument(path), true);
@@ -53,4 +54,15 @@ test('web destinations reject oversized and userinfo URLs', () => {
   assert.equal(webDocumentUrl(atLimit + 'x'), null);
   assert.equal(webDocumentUrl('https://example.invalid@other.invalid/'), null);
   assert.equal(webDocumentUrl('https://:pass@other.invalid/'), null);
+});
+
+test('document Find matches literal text case-insensitively without overlap or regex', () => {
+  assert.deepEqual(findOffsets(foldText('Review the DRAFT. review the draft'), foldText('review the draft')), [0, 18]);
+  assert.deepEqual(findOffsets('aaaa', 'aa'), [0, 2]);
+  assert.deepEqual(findOffsets('- [x] a.*b', '[x]'), [2]);
+  assert.deepEqual(findOffsets('abc', '.*'), []);
+  assert.deepEqual(findOffsets('abc', ''), []);
+  // Folding keeps every offset, including characters whose lower case is longer.
+  for (const text of ['İstanbul ÇAY', 'ΣΊΣΥΦΟΣ', 'a😀B']) assert.equal(foldText(text).length, text.length);
+  assert.deepEqual(findOffsets(foldText('İx İX'), foldText('x')), [1, 4]);
 });
