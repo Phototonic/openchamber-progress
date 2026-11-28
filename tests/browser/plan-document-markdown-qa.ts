@@ -52,6 +52,10 @@ const findTableCapture = '# Table find fixture\n\nSpacing  check\n   *across*   
   + scrollLines(12)
   + `| Left | Right |\n| --- | --- |\n| ${'filler words '.repeat(220)}tallneedle | tallneedle ${'other words '.repeat(5)}|\n\n`
   + scrollLines(60);
+// A formatted table with 3,000 matches (two per row), read far past its first 2,000.
+const largeTableRows = 1500;
+const largeTableCapture = '# Large table find fixture\n\n| Row | Note |\n| --- | --- |\n'
+  + Array.from({ length: largeTableRows }, (_, i) => `| row ${i + 1} needle | needle |\n`).join('') + '\n' + scrollLines(4);
 const denseNeedle = 'Notes |';
 const denseHits = denseCapture.split(denseNeedle).length - 1;
 const guideCapture = new TextDecoder().decode(readFileSync(new URL('../../docs/ui.md', import.meta.url)).subarray(0, 256 * 1024), { stream: true });
@@ -80,7 +84,7 @@ try {
     f.store.apply({ op: 'bind', plan, source, confirm: options.confirm ?? false, rev: f.store.get(fx.source, plan)!.revision, oid: oid(plan) }, { ...f.actor, sessionId: plan }, cap);
   }
   const seed = (id: string) => f.seedPlan(id, `Document fixture ${id}`, [{ id: 'T', title: 'Reported work is independent', kind: 'task', status: 'pending' }], { ...f.actor, sessionId: id });
-  for (const id of ['markdown', 'literal-txt', 'literal-unknown', 'missing', 'denied', 'race-page', 'race-panel', 'comparison', 'large-reference', 'dense', 'guide', 'find', 'find-table']) seed(id);
+  for (const id of ['markdown', 'literal-txt', 'literal-unknown', 'missing', 'denied', 'race-page', 'race-panel', 'comparison', 'large-reference', 'dense', 'guide', 'find', 'find-table', 'find-large-table']) seed(id);
   await report('markdown', 'MD', sample + extra + wideTable + longText);
   writeFileSync(file('MD'), live);
   await report('literal-txt', 'txt', sample, { confirm: true });
@@ -93,6 +97,7 @@ try {
   await report('guide', 'guide.md', guideCapture);
   await report('find', 'find.md', findCapture);
   await report('find-table', 'find-table.md', findTableCapture);
+  await report('find-large-table', 'find-large-table.md', largeTableCapture);
   for (const s of ['page', 'panel']) await report(`race-${s}`, `${s}.md`, sample + wideTable + longText);
   await report('comparison', 'before.md', sample);
   const compareBefore = f.store.get(fx.source, 'comparison')!.document.captureId;
@@ -596,6 +601,21 @@ try {
     await centerTall(); await settle(); await settle();
     s = await findState();
     check('board: an earlier visible match in the row stays highlighted while a later one is current', stepped.count === '2/2' && s.count === '2/2' && s.others === 1, { stepped, s });
+    await key('Escape'); await leave();
+
+    // Far past a large table's first 2,000 matches, Find still works on the rows in view.
+    await open('find-large-table'); await wait('!!n', 'large table fixture');
+    const deep = await guest<number>(`const row=n.querySelectorAll('tbody tr')[1200];n.scrollTop+=row.getBoundingClientRect().top-n.getBoundingClientRect().top-n.clientHeight/2;return n.scrollTop`);
+    assert(await focus(body)); await ctrlF(); await wait(`d.activeElement===${has(field)}`, 'large table Find');
+    await type('needle'); await settle();
+    s = await findState();
+    const at = Number(s.count.split('/')[0]!.replace(/,/g, ''));
+    check('board: typing in a table past its first 2,000 matches starts at a visible row without scrolling', s.count.endsWith(`/${(largeTableRows * 2).toLocaleString('en-US')}`) && at > 2000 && s.visible && Math.abs(s.top - deep) <= 2, { deep, at, s });
+    // An absolute position, still past the first 2,000 matches whatever typing did.
+    await guest(`n.scrollTop=${js(deep)}+1500;return true`); await settle(); await settle();
+    const deepPaint = await guest<{ painted: number; inBand: number }>(`const o=w.CSS.highlights.get('ap-find'),b=n.getBoundingClientRect(),rs=o?[...o]:[];
+      return {painted:rs.length,inBand:rs.filter(r=>{const x=r.getBoundingClientRect();return x.bottom>=b.top&&x.top<=b.bottom}).length}`);
+    check('board: matches deep in a large table are painted where the reader scrolls, within the paint bound', deepPaint.painted > 0 && deepPaint.painted <= 400 && deepPaint.inBand === deepPaint.painted, deepPaint);
     await key('Escape'); await leave();
     check('board: Find made no document reads or navigation', unexpectedRequests === 0 && navigations === initialNavigations && await reads('find') === readsBefore);
 

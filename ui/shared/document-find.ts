@@ -122,10 +122,13 @@ export function domOffsets(index: TextIndex, start: number, end: number): [numbe
 const BLOCK = 'p,li,h1,h2,h3,h4,h5,h6,th,td,tr,table,pre,blockquote,ul,ol,div';
 const LAYER = 'ap-find-layer';
 
-/** The index plus, per segment, its DOM text node and its table scroller, if any. */
-type BodyIndex = TextIndex & { nodes: Text[]; tables: (HTMLElement | null)[] };
+/**
+ * The index plus, per segment: its DOM text node, its table scroller and table row (if any), and
+ * the last segment of its table cell (itself outside tables). A cell's segments are consecutive.
+ */
+type BodyIndex = TextIndex & { nodes: Text[]; tables: (HTMLElement | null)[]; rows: (HTMLElement | null)[]; cellEnds: number[] };
 function indexBody(body: HTMLElement): BodyIndex {
-  const nodes: Text[] = [], tables: (HTMLElement | null)[] = [], segments: Segment[] = [];
+  const nodes: Text[] = [], tables: (HTMLElement | null)[] = [], rows: (HTMLElement | null)[] = [], cells: (Element | null)[] = [], segments: Segment[] = [];
   const literal = body.tagName === 'PRE';
   const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
     acceptNode: n => (n as Element).classList?.contains(LAYER) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
@@ -137,9 +140,13 @@ function indexBody(body: HTMLElement): BodyIndex {
     const parent = text.parentElement;
     if (!parent) continue;
     segments.push({ text: text.data, prose: !literal && !parent.closest('pre'), block: literal ? body : parent.closest(BLOCK), broken });
-    nodes.push(text); tables.push(literal ? null : parent.closest<HTMLElement>('.ap-doc-table')); broken = false;
+    const table = literal ? null : parent.closest<HTMLElement>('.ap-doc-table');
+    nodes.push(text); tables.push(table); broken = false;
+    rows.push(table && parent.closest<HTMLElement>('tr')); cells.push(table && parent.closest('td,th'));
   }
-  return { ...buildIndex(segments), nodes, tables };
+  const cellEnds: number[] = new Array(nodes.length);
+  for (let s = nodes.length - 1; s >= 0; s--) cellEnds[s] = cells[s] && cells[s] === cells[s + 1] ? cellEnds[s + 1]! : s;
+  return { ...buildIndex(segments), nodes, tables, rows, cellEnds };
 }
 
 type Visit = { key: string; bodyKey: string | undefined; open: boolean; query: string; active: number; box: HTMLElement | null; repaint: (() => void) | null };
@@ -262,40 +269,77 @@ export function documentFind(box: HTMLElement, head: HTMLElement, block: HTMLEle
     range.setStart(index!.nodes[a]!, ao); range.setEnd(index!.nodes[b]!, bo);
     return range;
   };
-  /** The table scroller holding a hit, if any. */
-  const tableOf = (i: number) => index!.tables[domOffsets(index!, hits[i]!, hits[i]!)[0]] ?? null;
+  /** The segment where a hit starts, and its table scroller and row, if any. */
+  const segmentOf = (i: number) => domOffsets(index!, hits[i]!, hits[i]!)[0];
+  const tableOf = (i: number) => index!.tables[segmentOf(i)] ?? null;
+  const rowOf = (i: number) => index!.rows[segmentOf(i)] ?? null;
+  /** The first hit after hit `i`'s table cell (hits are in reading order, a cell's are consecutive). */
+  const cellEnd = (i: number) => {
+    const last = index!.cellEnds[segmentOf(i)]!;
+    let lo = i + 1, hi = hits.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (segmentOf(mid) <= last) lo = mid + 1; else hi = mid; }
+    return lo;
+  };
   /** The visible vertical band of the body. */
   const band = () => { const b = body!.getBoundingClientRect(); return [Math.max(b.top, 0), Math.min(b.bottom, win.innerHeight)] as const; };
   /**
-   * First hit whose block is not above the visible band. Blocks follow each other down the page in
-   * reading order, but within a table row a cell's lower text precedes the next cell's upper text,
-   * so a table is one block here and its hits are tested one by one by `scan`.
+   * First hit whose block is not above the visible band. Blocks and table rows follow each other
+   * down the page in reading order, but within a row a cell's lower text precedes the next cell's
+   * upper text, so a table row is one block here and `scan` searches each of its cells.
    */
   const firstVisible = () => {
     const [top] = band();
     let lo = 0, hi = hits.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if ((tableOf(mid) ?? rangeAt(mid)).getBoundingClientRect().bottom < top) lo = mid + 1; else hi = mid; }
+    while (lo < hi) { const mid = (lo + hi) >> 1; if ((rowOf(mid) ?? rangeAt(mid)).getBoundingClientRect().bottom < top) lo = mid + 1; else hi = mid; }
     return lo;
   };
   /**
    * Visits hits whose own text is in the visible band, in reading order, until `each` returns true
-   * or no later block can be in view. Bounded by a fixed number of probes.
+   * or no later block can be in view. Each cell of a row in view is searched from its first visible
+   * hit, so hits above the band cost no probes. At most 2,000 range measurements. Returns the
+   * first hit seen below the band, or -1.
    */
-  const scan = (each: (i: number, range: Range, table: HTMLElement | null) => boolean | void) => {
+  const scan = (each: (i: number, range: Range, table: HTMLElement | null, rect: DOMRect) => boolean | void) => {
     const [top, bottom] = band();
-    for (let i = firstVisible(), probes = 0; i < hits.length && probes < 2000; i++, probes++) {
-      const table = tableOf(i), range = rangeAt(i), r = range.getBoundingClientRect();
-      const t = table?.getBoundingClientRect();
-      if ((t ?? r).top > bottom) break;
-      const visible = r.bottom >= top && r.top <= bottom && (!t || (r.right >= t.left && r.left <= t.right));
-      if (visible && each(i, range, table)) return;
+    let probes = 0, below = -1;
+    const rect = (i: number) => { probes++; const range = rangeAt(i); return [range, range.getBoundingClientRect()] as const; };
+    for (let i = firstVisible(); i < hits.length && probes < 2000;) {
+      const row = rowOf(i);
+      if (!row) {
+        const [range, r] = rect(i);
+        if (r.top > bottom) { below = i; break; }
+        if (r.bottom >= top && each(i, range, null, r)) return below;
+        i++;
+        continue;
+      }
+      if (row.getBoundingClientRect().top > bottom) { if (below < 0) below = i; break; }
+      // Within one cell the text runs down the page.
+      const end = cellEnd(i), table = tableOf(i)!, t = table.getBoundingClientRect();
+      let lo = i, hi = end;
+      while (lo < hi && probes < 2000) { const mid = (lo + hi) >> 1; if (rect(mid)[1].bottom < top) lo = mid + 1; else hi = mid; }
+      for (let j = lo; j < end && probes < 2000; j++) {
+        const [range, r] = rect(j);
+        if (r.top > bottom) { if (below < 0) below = j; break; }
+        if (r.right >= t.left && r.left <= t.right && each(j, range, table, r)) return below;
+      }
+      i = end;
     }
+    return below;
   };
-  /** Where typing starts: the first hit in view, else the first below it (or the last). */
+  /** Distance from the body's edges inside which `reveal` leaves a hit where it is. */
+  const comfort = () => Math.min(40, body!.clientHeight / 4);
+  /**
+   * Where typing starts: the first hit comfortably in view (so revealing it does not scroll), else
+   * the first partly in view, else the first below the view (or the last).
+   */
   const startHit = () => {
-    let found = -1;
-    scan(i => { found = i; return true; });
-    return found >= 0 ? found : Math.min(firstVisible(), hits.length - 1);
+    const b = body!.getBoundingClientRect(), margin = comfort();
+    let found = -1, partial = -1;
+    const below = scan((i, _range, _table, r) => {
+      if (r.top >= b.top + margin && r.bottom <= b.bottom - margin) { found = i; return true; }
+      if (partial < 0) partial = i;
+    });
+    return found >= 0 ? found : partial >= 0 ? partial : below >= 0 ? below : Math.min(firstVisible(), hits.length - 1);
   };
   const sync = () => {
     toggle.setAttribute('aria-expanded', String(v.open));
@@ -365,7 +409,7 @@ export function documentFind(box: HTMLElement, head: HTMLElement, block: HTMLEle
     }
     let r = range.getBoundingClientRect();
     const b = body.getBoundingClientRect();
-    const margin = Math.min(40, body.clientHeight / 4);
+    const margin = comfort();
     if (r.top < b.top + margin || r.bottom > b.bottom - margin) body.scrollTop += r.top - b.top - body.clientHeight / 3;
     r = range.getBoundingClientRect();
     const page = doc.scrollingElement;
