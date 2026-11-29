@@ -501,12 +501,14 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-progress-line .ap-fraction strong{font-size:20px}
 .ap-fraction-total{color:var(--oc-muted);font-size:13px;font-variant-numeric:tabular-nums}
 .ap-progress-line .ap-seg{flex:1 1 48px;min-width:0}
-/* The selected plan's headline: its state word, then the whole-plan count. Plain foreground text;
-   the word wraps before the fraction does, and the fraction never splits. */
-.ap-plan-status-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;margin:0;min-width:0}
-.ap-plan-status{font-size:14px;font-weight:500;line-height:1.3;color:var(--oc-fg);min-width:0;overflow-wrap:anywhere}
+/* The selected plan's state line above its title: the word, then the whole-plan count, all at the
+   fraction's 13px step so the line sits below the 16px title. Plain foreground text; the word
+   wraps before the fraction does, and the fraction never splits. */
+.ap-plan-status-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;margin:0;min-width:0;font-size:13px;line-height:1.35}
+.ap-plan-status{font-weight:500;color:var(--oc-fg);min-width:0;overflow-wrap:anywhere}
 .ap-plan-status-line .ap-fraction{flex:none;gap:0}
-.ap-plan-status-line .ap-fraction strong{font-size:20px}
+.ap-plan-status-line .ap-fraction strong{font-size:13px;line-height:inherit}
+.ap-plan-status-line .ap-done-mark{width:12px;height:12px;margin-right:4px}
 /* Every task done (skipped tasks are not done): the kit's finished caption, a done mark and the
    count in the readable success colour. Decorative; the count's words already say it. */
 .ap-done-mark{width:14px;height:14px;align-self:center;margin-right:5px}
