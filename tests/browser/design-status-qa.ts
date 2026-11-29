@@ -54,6 +54,11 @@ async function main() {
   apply('group', { op: 'start', title: 'Context only', items: [{ id: 'group', title: 'Context', kind: 'group' }] });
   apply('picker-extra', { op: 'start', title: 'Additional checklist', items: [{ id: 'extra', title: 'Later step', kind: 'task' }] });
   apply('skipped-only', { op: 'start', title: 'Skipped-only plan', items: [{ id: 'skipped', title: 'Optional step', kind: 'task', status: 'skipped' }] }, { ...f.actor, sessionId: 'skipped-session' });
+  // State word: two recent plans in one session, each 1/2. A's other task asks the reader for a
+  // review from the main session; B's has not started.
+  const wordActor = { ...f.actor, sessionId: 'word-session' };
+  apply('word-a', { op: 'start', title: 'Ship the export', items: [{ ...items[0], id: 'a-done' }, { id: 'a-review', title: 'Review the export', kind: 'task', status: 'blocked', blocker: { category: 'review', reason: 'Check the sample file.', nextAction: 'Approve or ask for changes.' } }] }, wordActor);
+  apply('word-b', { op: 'start', title: 'Plan the rollout', items: [{ ...items[0], id: 'b-done' }, { id: 'b-next', title: 'Write the rollout notes', kind: 'task' }] }, wordActor);
   apply('long', { op: 'start', title: 'A deliberately long synthetic plan title that keeps its full accessible name while its compact visual title wraps. '.repeat(2), items: [{ id: 'next', title: 'Continue', kind: 'task' }] });
   const many = Array.from({ length: 148 }, (_, i) => ({ id: `many-${i}`, title: `Task ${i + 1}`, kind: 'task', status: i < 12 ? 'done' : 'pending' }));
   apply('multi', { op: 'start', title: 'Multi-digit progress', items: many.slice(0, 50) });
@@ -172,6 +177,71 @@ async function main() {
     await evaluate(`qa.show('status',390);qa.ready('status',{locale:'en'})`);
     await wait(`d.documentElement.lang==='en'`);
   };
+  // The featured plan's word and fraction share the bar's row: same facts, no added row or stop.
+  const wordFacts = () => guest(`const n=d.querySelector('[data-testid="state-word"]'),c=d.querySelector('[data-testid="counts"]'),bar=d.querySelector('[data-testid="progress-bar"]'),row=d.querySelector('.ap-status-progress'),a=n.getBoundingClientRect(),b=c.getBoundingClientRect(),card=n.closest('.ap-status-plan').getBoundingClientRect(),range=d.createRange();range.selectNodeContents(n);const ink=range.getBoundingClientRect(),line=parseFloat(w.getComputedStyle(c).lineHeight)||16;return {status:n.dataset.status,text:n.textContent,done:c.dataset.done,total:c.dataset.total,needs:d.querySelector('[data-testid="needs-you-count"]')?.dataset.count??null,wordFirst:!!(n.compareDocumentPosition(c)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&(a.right<=b.left+1||a.bottom<=b.top+1),sameRow:!!bar&&row.contains(n)&&row.contains(c)&&row.contains(bar)&&row.parentElement===n.closest('.ap-status-plan'),fractionWhole:b.height<=line*1.6,inside:ink.left>=card.left-0.5&&ink.right<=card.right+0.5&&b.right<=card.right+0.5,rowHeight:row.getBoundingClientRect().height,stop:n.tabIndex>=0||!!n.closest('button,a'),overflow:d.documentElement.scrollWidth>w.innerWidth+1,height:d.querySelector('[data-testid="progress-root"]').getBoundingClientRect().height,activity:d.querySelector('[data-testid="status-activity"]')?.textContent??''}`);
+  const pickStatus = async (id: string) => {
+    await click('[data-testid="status-plan-selector"] button'); await wait(`d.querySelector('[role="listbox"]')`);
+    await click(`[role="option"][id$=${JSON.stringify(`/${id}`)}]`);
+    await wait(`!d.querySelector('[role="listbox"]')&&d.querySelector(${javascriptLiteral(`[data-testid="plan-${id}"] [data-testid="state-word"]`)})`);
+  };
+  const stateWord = async () => {
+    await evaluate(`qa.show('status',390);qa.ready('status',{locale:'en'})`);
+    await wait(`d.documentElement.lang==='en'`);
+    await evaluate(`qa.context('word-session')`);
+    await wait(`d.querySelector('[data-testid="needs-you-count"]')?.dataset.count==='1'&&d.querySelector('[data-testid="status-plan-selector"]')`);
+    const expectWord = async (id: string, status: string, needs: string | null) => {
+      await pickStatus(id);
+      await wait(`d.querySelector('[data-testid="state-word"]')?.dataset.status===${javascriptLiteral(status)}`);
+      const m = await wordFacts();
+      check(`state-word:${id}:${status}`, m.done === '1' && m.total === '2' && m.needs === needs && m.wordFirst && m.sameRow && !m.stop, m);
+      return m;
+    };
+    await expectWord('word-a', 'waiting-for-you', '1');
+    await shot('status-word-a-waiting');
+    // B has no request: its own report leads, while the session count still covers A.
+    await expectWord('word-b', 'in-progress', '1');
+    await shot('status-word-b-in-progress');
+    // Real keyboard order: the word adds no stop between the picker, the count and Open progress.
+    await evaluate(`document.querySelector('#outside').focus()`);
+    const order: string[] = [];
+    for (let i = 0; i < 3; i++) { await key('Tab'); order.push(await guest(`return d.activeElement?.closest('[data-testid]')?.dataset.testid??''`)); }
+    check('state-word:tab-order', JSON.stringify(order) === JSON.stringify(['status-plan-selector', 'needs-you-count', 'open-detail']), order);
+    await pickStatus('word-a');
+    for (const locale of ['en', 'ru', 'zh-CN']) for (const mode of ['light', 'dark']) {
+      await evaluate(`${mode === 'light' ? 'delete qa.ctx.theme;' : ''}qa.show('status',190);qa.ready('status',${javascriptLiteral({ locale, ...(mode === 'dark' ? { theme: { mode: 'dark', tokens: dark } } : {}) })})`);
+      await wait(`d.documentElement.lang===${javascriptLiteral(locale)}&&d.documentElement.dataset.ocTheme===${javascriptLiteral(mode)}&&Math.abs(w.innerHeight-Math.ceil(d.querySelector('[data-testid="progress-root"]').getBoundingClientRect().height))<=1`);
+      const m = await wordFacts();
+      measurements.push({ case: 'state-word', locale, width: 190, mode, ...m });
+      check(`state-word:${locale}:190:${mode}:waiting-fits`, m.status === 'waiting-for-you' && m.sameRow && m.wordFirst && m.fractionWhole && m.inside && !m.overflow && m.height <= GUEST_STATUS_SECTION_HEIGHT_MAX, m);
+      await fractionFits(`state-word:${locale}:190:${mode}`);
+      await shot(`status-word-waiting-${locale}-190-${mode}`);
+    }
+    await evaluate(`delete qa.ctx.theme;qa.show('status',390);qa.ready('status',{locale:'en'})`);
+    await wait(`d.documentElement.lang==='en'&&d.documentElement.dataset.ocTheme==='light'`);
+    // Hide A's request on this device (keeping the earlier hidden decision): A stays 1/2 and,
+    // with every remaining task blocked, reads Blocked; the session count drops to zero.
+    const reviewKey = JSON.stringify([storeId, f.source.id, 'word-a', 'a-review', 1]);
+    await evaluate(`qa.maps.get('primary').set('progress-view.v1',${javascriptLiteral({ v: 1, hidden: [JSON.stringify([storeId, f.source.id, 'main', 'decision', 1]), reviewKey], expanded: {}, dismissed: {} })})`);
+    await reload();
+    // A reopened frame starts on Automatic; choose A again.
+    await wait(`d.querySelector('[data-testid="status-plan-selector"]')&&!d.querySelector('[data-testid="needs-you-count"]')`);
+    await pickStatus('word-a');
+    await wait(`d.querySelector('[data-testid="plan-word-a"] [data-testid="state-word"]')?.dataset.status==='blocked'`);
+    const hidden = await wordFacts();
+    check('state-word:hidden-request-blocked', hidden.done === '1' && hidden.total === '2' && hidden.needs === null && hidden.sameRow, hidden);
+    await shot('status-word-a-blocked');
+    // A finished plan's outcome is the leading word, not an activity part.
+    apply('word-b', { op: 'change', changes: [{ id: 'b-next', status: 'done' }] }, wordActor);
+    apply('word-b', { op: 'finish', outcome: 'finished' }, wordActor);
+    await refresh();
+    await pickStatus('word-b');
+    const closed = await wordFacts();
+    check('state-word:closed-once', closed.status === 'done' && closed.text === 'Done' && !closed.activity.includes('Finished') && closed.total === '2', closed);
+    await shot('status-word-b-done');
+    await evaluate(`qa.maps.get('primary').set('progress-view.v1',${javascriptLiteral({ v: 1, hidden: [JSON.stringify([storeId, f.source.id, 'main', 'decision', 1])], expanded: {}, dismissed: {} })})`);
+    await reload();
+    await wait(`d.querySelector('[data-testid="counts"]')`);
+  };
   const dark = { background: '#191b20', elevated: '#24272e', foreground: '#e6e8ee', muted: '#a4a9b4', subtle: '#9298a4', border: '#414650', hover: '#343944', selection: '#293d60', focus: '#90b8ff', primary: '#83aff7', mutedSurface: '#24272e', elevatedForeground: '#e6e8ee', active: '#3b4350', selectionForeground: '#e0ebff', primaryForeground: '#191b20', primaryText: '#a6c7ff', successText: '#86dca3', warningText: '#e8c372', errorText: '#ff9e9e', infoText: '#a6c7ff', success: '#6fc58e', warning: '#e8c372', error: '#ff9e9e', info: '#83aff7', font: 'system-ui, sans-serif', mono: 'monospace', radius: '6px' };
   try {
     await c.send('Runtime.enable'); await c.send('Page.enable');
@@ -267,6 +337,7 @@ async function main() {
       check(`skipped-only:${locale}:${width}:summary-wraps`, prose.right <= prose.cardRight && prose.scroll <= prose.width && prose.total === '0' && prose.skipped === '1' && !prose.bar, prose);
       await shot(`status-skipped-only-${locale}-${width}`);
     }
+    await stateWord();
     await evaluate(`qa.show('status',390);qa.ready('status',{locale:'en'})`);
     await wait(`d.documentElement.lang==='en'`);
     await evaluate(`qa.context('M')`);
@@ -337,7 +408,10 @@ async function main() {
       await click('[data-testid="status-plan-selector"] button'); await wait(`d.querySelector('[role="listbox"]')`);
       await click(`[role="option"][id$="/${lifecycle}"]`);
       await wait(`d.querySelector(${javascriptLiteral(`[data-testid="plan-${lifecycle}"]`)})`);
-      check(`lifecycle:${lifecycle}`, await guest(`return d.querySelector('[data-testid="status-activity"]').textContent.includes(${javascriptLiteral(lifecycle === 'finished' ? 'Finished' : lifecycle === 'group' || lifecycle === 'long' ? 'running' : lifecycle === 'cancelled' ? 'Cancelled' : 'Failed')})`));
+      // Closed outcomes lead as the state word, once; live activity keeps its own line.
+      const word = ({ finished: 'Done', cancelled: 'Cancelled', failed: 'Failed' } as Record<string, string>)[lifecycle] ?? 'In progress';
+      const facts = await wordFacts();
+      check(`lifecycle:${lifecycle}`, facts.text === word && (word !== 'In progress' || facts.activity.includes('running')) && !/Finished|Cancelled|Failed/.test(facts.activity), facts);
       await shot(`status-${lifecycle}`);
       await narrowStates(`status-${lifecycle}`);
     }
