@@ -160,6 +160,14 @@ export async function reportingSessionsJourney(o:{root:string;binding:Binding;st
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]},mediaTarget.sessionId);
   await wait(()=>browser.guest('panel','matchMedia("(prefers-reduced-motion: reduce)").matches'),Boolean,'guest reduced-motion emulation');check('reduced-motion',true);
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:1000,deviceScaleFactor:1,mobile:false});
+  // Let the guest's ResizeObserver fit the linked-work row before sampling overflow once.
+  let lastWidth:number|null=null;
+  await wait(async()=>{
+    const width=await browser.guest<number>('panel','new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(innerWidth))))');
+    const settled=width!==null&&width<390&&width===lastWidth;
+    lastWidth=width;
+    return settled;
+  },Boolean,'narrow guest width settled');
   check('narrow-no-guest-overflow',!!await browser.guest('panel','document.documentElement.scrollWidth<=innerWidth'));await browser.shot('narrow');await send('Emulation.clearDeviceMetricsOverride');
   const gone=await create('Removed target');await actions('Removed target','Open Agent Progress');
   await wait(()=>browser.guest('panel','document.querySelector("[data-testid=session-action-scope]")?.textContent??""'),v=>v.includes('Removed target'),'removed target initially verified');
