@@ -11,6 +11,7 @@ import * as scope from '../../ui/shared/scope.ts';
 import { parsePlansPage } from '../../ui/shared/adapter.ts';
 import { P1, P1_ITEMS, plansPage } from './fixtures.ts';
 import * as quiet from '../../ui/shared/quiet-plans.ts';
+import * as planStatus from '../../ui/shared/plan-status.ts';
 import * as cancellation from '../../ui/shared/plan-user-cancel.ts';
 import { pageFunction, pageHook } from './page-hooks.ts';
 
@@ -44,7 +45,7 @@ function fixture(locale = 'en', saved: number | null = null) {
     exports, Date, Intl, window, document: { createElement: (tag: string) => new Element(tag) },
     require: (path: string) => ({
       './i18n.ts': i18n, './format.ts': format, './model.ts': model, './live.ts': live, './scope.ts': scope,
-      './quiet-plans.ts': quiet, './plan-user-cancel.ts': cancellation,
+      './quiet-plans.ts': quiet, './plan-user-cancel.ts': cancellation, './plan-status.ts': planStatus,
       './change-digest-checkpoint.ts': { CheckpointStore: class { async read(identity: unknown) { checkpointReads.push(identity); return saved === null ? { state: 'absent' } : { state: 'saved', revision: saved }; } } },
       './primitives.ts': {
         moreMenu(options: any) {
@@ -64,7 +65,7 @@ function fixture(locale = 'en', saved: number | null = null) {
   const vc: any = { ctx: { features: { deviceStorage: true }, connection: { account: 'fixture' } }, identity: 'fixture', session: null, refreshSerial: 1,
     env: { locale, now: Date.now(), live: live.EMPTY_LIVE, boundSource: plan.sourceId, unverifiedSources: new Set(), view: { fresh: true, captureEnabled: true } }, live: live.EMPTY_LIVE,
     read: { storeId: 'store', binding: { sourceId: plan.sourceId, verified: true } },
-    detail: () => null, summary: () => null, storage: {}, language: { preference: 'auto', supported: true }, reading: {}, setUi() {},
+    detail: () => null, detailPlan: () => null, summary: () => null, storage: {}, language: { preference: 'auto', supported: true }, reading: {}, setUi() {},
     quiet: { hide: true, supported: true, error: null, saving: false }, cancelPlan: () => null,
   };
   const shell = new exports.ProgressShell();

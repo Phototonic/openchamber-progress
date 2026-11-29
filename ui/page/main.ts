@@ -953,7 +953,7 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null) 
   }), onChange: selected => vc.setUi({ selected, reveal: ++reveals }) }) : null;
   if (picker) picker.classList.add('ap-board-picker');
   return shell.paint(root, vc, plan, {
-    board: true, scope: readingScope(vc), picker,
+    board: true, scope: readingScope(vc), picker, archived: vc.ui.archived,
     closePanel: kind => { if (kind === 'setup') retireSetupSteps(); },
     renderPanel: kind => {
       if (kind === 'setup') return setupBlock(vc);

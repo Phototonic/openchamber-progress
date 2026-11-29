@@ -12,6 +12,7 @@ import { scopeInbox } from '../../ui/shared/inbox.ts';
 import { StatusSelection } from '../../ui/status/selection.ts';
 import { projectStatus } from '../../ui/status/projection.ts';
 import { parsePlansPage } from '../../ui/shared/adapter.ts';
+import * as planStatus from '../../ui/shared/plan-status.ts';
 import { at, plansPage, summary, S } from './fixtures.ts';
 
 class Node {
@@ -37,6 +38,7 @@ class Node {
 const el = (tag: string, cls = '', text = '') => new Node(tag, cls, text);
 const testid = (n: Node, id: string) => { n.dataset.testid = id; return n; };
 const hook = (n: Node, id: string) => [...n.all()].find(n => n.dataset.testid === id);
+const parentOf = (root: Node, child: Node) => [...root.all()].find(n => n.childNodes.includes(child));
 const plan = parsePlansPage(JSON.stringify(plansPage([summary('status', [
   { id: 'W', title: 'Build', kind: 'task', status: 'working' },
   { id: 'D', title: 'Prepare', kind: 'task', status: 'done' },
@@ -51,7 +53,10 @@ function harness() {
     if (name.endsWith('/app.ts')) return { RECENT_SCOPES: 8, startView: (s: any) => { spec = s; } };
     if (name === '@openchamber/sdk/ui') return { mountSelect: (n: Node, o: unknown) => { options = o; n.append(el('button', 'oc-sdk-trigger')); } };
     if (name.endsWith('/components.ts')) return {
-      el, testid, allDone() {}, age: (_at: string, _env: unknown, label: string) => el('time', '', label + '2h'),
+      el, testid, allDone() {},
+      planStatusWord: (status: planStatus.PlanStatus, locale: i18n.InterfaceLanguage, cls: string) => { const n = testid(el('span', cls, planStatus.planStatusLabel(status, locale)), 'state-word'); n.dataset.status = status; return n; },
+      statusSeparator: () => el('span', 'ap-sr', ', '),
+      age: (_at: string, _env: unknown, label: string) => el('time', '', label + '2h'),
       emptyBlock: (id: string, text: string) => testid(el('div', '', text), id), loadingBlock: () => testid(el('div'), 'loading'),
       failureBlock: () => testid(el('div'), 'failure'), retryRead: () => () => {},
       button: (n: Node, id: string, text: string, cb: () => void) => { const b = testid(el('button', '', text), id); b.events.click = cb; n.append(b); },
@@ -64,6 +69,7 @@ function harness() {
     if (name.endsWith('/selection.ts')) return { StatusSelection };
     if (name.endsWith('/projection.ts')) return { projectStatus };
     if (name.endsWith('/inbox.ts')) return { scopeInbox };
+    if (name.endsWith('/plan-status.ts')) return planStatus;
     if (name.endsWith('/census-view.ts')) return { runClaim: () => ({}) };
     if (name.endsWith('/census.ts')) return { censusFor: () => null, planFacts: () => null };
     if (name.endsWith('/subagents.ts')) return { rosterFor: (v: any) => v.runs?.roster ?? null };
@@ -74,10 +80,11 @@ function harness() {
   const vc: any = {
     ui: spec.initialUi(), ctx: {}, identity: 'test', session: { id: S.M }, directory: '/fixture/Alpha',
     read: { plans: [plan], binding: { verified: true }, captureEnabled: true, truncated: false },
-    detail: () => null, runs: () => null, live: EMPTY_LIVE,
+    detail: () => null, detailPlan: () => null, runs: () => null, live: EMPTY_LIVE,
     env: { locale: 'en', now: Date.parse(at(0)), live: EMPTY_LIVE, boundSource: plan.sourceId, view: { fresh: true, captureEnabled: true } },
     host: { openSurface: async (surface: string) => { opens.push(surface); } },
     invalidate: () => { invalidations++; },
+    updateUi: (change: (ui: any) => object) => { Object.assign(vc.ui, change(vc.ui)); },
   };
   const paint = () => { const root = el('main'); spec.paint(root, vc); return root; };
   return { vc, paint, opens, options: () => options, refresh: () => spec.refreshed?.(vc), invalidations: () => invalidations };
@@ -125,8 +132,59 @@ test('only active reports older than one hour show time; recording off takes its
     h.vc.read.captureEnabled = true;
     const root = h.paint();
     assert.equal(hook(root, 'status-stale-time'), undefined);
-    assert.equal(hook(root, 'status-activity')!.textContent, model.lifecycleLabel(lifecycle as model.PlanView['lifecycle'], 'en'));
+    const word = hook(root, 'state-word')!;
+    assert.equal(word.textContent, ({ completed: 'Done', cancelled: 'Cancelled', failed: 'Failed' } as Record<string, string>)[lifecycle]);
+    assert.equal(parentOf(root, word), parentOf(root, hook(root, 'counts')!), 'the outcome leads the count on its row');
+    assert.equal(hook(root, 'status-activity'), undefined, 'the outcome is not repeated as activity');
+    for (const label of new Set([word.textContent, model.lifecycleLabel(lifecycle as model.PlanView['lifecycle'], 'en')])) {
+      assert.equal(root.textContent.split(label).length - 1, label === word.textContent ? 1 : 0, `${label} shown once at most`);
+    }
   }
+});
+
+test('the word reads the featured plan, not the session Needs you count', () => {
+  const h = harness();
+  const a = { ...plan, lifecycle: 'active' as const, working: [] }, b = { ...a, key: `${plan.sourceId}/b`, id: 'b', title: 'Plan B' };
+  h.vc.read.plans = [a, b];
+  const request = {
+    rowKey: `${a.key}/review`, planKey: a.key, plan: a.id, source: a.sourceId, planTitle: a.title, revision: a.revision, structuralRevision: a.structuralRevision,
+    cleanupRev: 0, coordinatorSessionId: S.M, mainSessionKind: 'top-level', task: { id: 'review', title: 'Review' }, ancestors: [], omittedAncestors: 0, wait: null,
+    group: 'needs-you', blocker: { state: 'reported', category: 'review', reporterSessionId: S.M, reportedRevision: a.revision, reason: null, nextAction: null },
+  };
+  let hidden = false;
+  h.vc.inbox = {
+    model: { availability: 'ready', needsYou: [request], alsoBlocked: [], counts: { needsYou: 1, alsoBlocked: 0 }, complete: true },
+    device: { hidden: () => hidden }, storeId: 'store',
+  };
+  const choose = (key: string) => { h.paint(); h.options().onChange(key); return h.paint(); };
+  const words = (root: Node) => ({ word: hook(root, 'state-word')?.textContent, total: hook(root, 'counts')?.dataset.total, needs: hook(root, 'needs-you-count')?.dataset.count });
+  assert.deepEqual(words(choose(a.key)), { word: 'Waiting for you', total: '2', needs: '1' });
+  assert.deepEqual(words(choose(b.key)), { word: 'In progress', total: '2', needs: '1' }, 'the session count stays while B has no request');
+  // Hidden on this device: A's request no longer waits, but its task stays blocked in matching detail.
+  hidden = true;
+  h.vc.detail = (p: model.PlanView) => ({ state: 'ready', value: { key: p.key, revision: p.revision, contributions: [], links: [], items: [
+    { kind: 'task', id: 'D', title: 'Prepare', status: 'done' }, { kind: 'task', id: 'review', title: 'Review', status: 'blocked' },
+  ] } });
+  h.vc.detailPlan = (p: model.PlanView) => p;
+  assert.deepEqual(words(choose(a.key)), { word: 'Blocked', total: '2', needs: undefined });
+  for (const locale of ['ru', 'zh-CN']) {
+    h.vc.env.locale = locale;
+    assert.equal(hook(h.paint(), 'state-word')!.textContent, planStatus.planStatusLabel('blocked', locale as i18n.InterfaceLanguage));
+  }
+});
+
+test('an unchanged successful refresh turns In progress into Idle at seven days, once', () => {
+  const h = harness();
+  h.vc.env.now = Date.parse(plan.reportedAt) + 7 * 86_400_000 - 1;
+  assert.equal(hook(h.paint(), 'state-word')!.dataset.status, 'in-progress');
+  h.refresh();
+  assert.equal(h.invalidations(), 0);
+  h.vc.env.now++;
+  h.refresh();
+  assert.equal(h.invalidations(), 1, 'crossing seven days repaints without a new report');
+  assert.equal(hook(h.paint(), 'state-word')!.dataset.status, 'idle');
+  h.refresh();
+  assert.equal(h.invalidations(), 1, 'later unchanged polls do not keep repainting');
 });
 
 test('running/waiting are roster facts, not task-working counts; partial wording survives', () => {

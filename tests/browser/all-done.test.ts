@@ -9,6 +9,7 @@ import * as format from '../../ui/shared/format.ts';
 import * as i18n from '../../ui/shared/i18n.ts';
 import * as live from '../../ui/shared/live.ts';
 import * as scope from '../../ui/shared/scope.ts';
+import * as planStatus from '../../ui/shared/plan-status.ts';
 import { StatusSelection } from '../../ui/status/selection.ts';
 import { projectStatus } from '../../ui/status/projection.ts';
 import type { ViewSpec, ViewContext } from '../../ui/shared/app.ts';
@@ -48,6 +49,7 @@ function fixture() {
     if (name === './model.ts') return model;
     if (name === './format.ts') return format;
     if (name === './i18n.ts') return i18n;
+    if (name === './plan-status.ts') return planStatus;
     return {};
   });
   type Ui = { selection: StatusSelection };
@@ -63,6 +65,7 @@ function fixture() {
     if (name === '../shared/i18n.ts') return i18n;
     if (name === '../shared/live.ts') return live;
     if (name === '../shared/scope.ts') return scope;
+    if (name === '../shared/plan-status.ts') return planStatus;
     if (name === './selection.ts') return { StatusSelection };
     if (name === './projection.ts') return { projectStatus };
     if (name === '../shared/subagents.ts') return { rosterFor: () => null };
@@ -82,7 +85,7 @@ function fixture() {
     spec.paint(root as unknown as HTMLElement, {
       ui, ctx: {}, identity: 'fixture-store', session: { id: 'M' }, directory: plan.directory,
       read: { plans: [plan], captureEnabled: true, binding: { verified: false } },
-      detail: () => null, failure: null,
+      detail: () => null, detailPlan: () => null, failure: null,
       env: { locale: 'en', now: Date.parse(plan.reportedAt), live: live.EMPTY_LIVE, view: { fresh: true, captureEnabled: true } },
     } as unknown as ViewContext<Ui>);
     return root;

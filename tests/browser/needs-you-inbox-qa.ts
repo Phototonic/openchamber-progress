@@ -12,6 +12,10 @@ import { needsYouMembershipIntegration } from '../fixtures/needs-you-membership.
 import { S, SRC } from './fixtures.ts';
 import { internalCopy } from './interface-copy.ts';
 import { progressInput } from './progress-qa.ts';
+import { boardInput } from './board-qa.ts';
+import { stateWordIntegration } from '../fixtures/state-word.ts';
+import { planStatusLabel } from '../../ui/shared/plan-status.ts';
+import type { InterfaceLanguage } from '../../ui/shared/i18n.ts';
 
 const arg = (key: string) => process.argv[process.argv.indexOf(key) + 1];
 const artifacts = arg('--artifacts'), chromium = arg('--chromium');
@@ -32,8 +36,9 @@ const plans = [
 ];
 const real = await inboxIntegration(SRC, plans);
 const membership = await needsYouMembershipIntegration(SRC, S.M, S.C1, true);
+const word = await stateWordIntegration(SRC, S.M);
 const assets = createGuestAssets({ source: process.argv.includes('--source') });
-let fail = false, unsupported = false, rulePhase = false, incompleteZero = false;
+let fail = false, unsupported = false, rulePhase = false, wordPhase = false, incompleteZero = false;
 const failFirstContinuation = new Set<string>();
 const project = { id: 'example', name: 'Example', directory: '/fixture/Alpha' };
 const sessions = [S.M, S.U].map(id => ({ id, title: 'Example session', parentId: null, projectId: project.id, directory: project.directory, createdAt: 1, updatedAt: 2, archivedAt: null, worktree: null, activity: 'idle', outcome: null, items: [] }));
@@ -64,7 +69,7 @@ const server = createServer(async (req, res) => {
       const q = JSON.parse(text);
       if (unsupported) { delete q.query?.needsYou; delete q.query?.needsYouTiming; }
       const failWindow = q.path === '/v1/needs-you' && failFirstContinuation.delete(url.searchParams.get('frame') ?? '');
-      const r = (fail && q.path === '/v1/plans') || failWindow ? { status: 503, body: { error: 'busy' } } : await (rulePhase ? membership : real).request(q);
+      const r = (fail && q.path === '/v1/plans') || failWindow ? { status: 503, body: { error: 'busy' } } : await (wordPhase ? word : rulePhase ? membership : real).request(q);
       // Labelled read seam: an unreadable plan can leave a genuinely unknown zero.
       if (incompleteZero) {
         const inbox = (q.path === '/v1/needs-you' ? r.body : r.body.needsYou) as { coverage: Record<string, unknown> } | undefined;
@@ -101,6 +106,117 @@ const shot = async (name: string) => { const r = await c.send('Page.captureScree
 const count = (n: number) => `d.querySelector('[data-testid="needs-you-count"]')?.dataset.count==='${n}'`;
 const row = (id: string) => `[data-testid="needs-you-row"][data-task="${id}"]`;
 const open = (id: string) => `${row(id)} .ap-inbox-open`;
+// Plan state word in the rail, board and Work Status: the selected plan's own report leads its
+// header with one word and the whole-plan count, apart from the session or board inbox count.
+const headerFacts = (f: string) => guest(f, `const h=d.querySelector('[data-testid="surface-header"]'),n=h.querySelector('[data-testid="state-word"]'),c=h.querySelector('[data-testid="counts"]'),t=h.querySelector('[data-testid="plan-title"]'),hb=h.getBoundingClientRect(),tb=t.getBoundingClientRect(),cb=c?.getBoundingClientRect(),r=d.createRange();if(n)r.selectNodeContents(n);const ink=n?r.getBoundingClientRect():null;
+  return {status:n?.dataset.status??null,word:n?.textContent??null,done:c?.dataset.done??null,total:c?.dataset.total??null,title:t.textContent,
+    fractions:h.querySelectorAll('[data-testid="counts"]').length+h.parentElement.querySelectorAll(':scope>.ap-progress [data-testid="counts"]').length,
+    bar:!!h.parentElement.querySelector(':scope>.ap-progress [data-testid="progress-bar"]'),
+    readsFirst:!!n&&h.textContent.trim().startsWith(n.textContent)&&!!(n.compareDocumentPosition(t)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&ink.bottom<=tb.top+1,
+    inside:!n||(ink.left>=hb.left-0.5&&ink.right<=hb.right+0.5&&cb.right<=hb.right+0.5),fractionWhole:!cb||cb.height<=32,
+    text:h.textContent,needs:d.querySelector('[data-testid="needs-you-count"]')?.dataset.count??null,overflow:d.documentElement.scrollWidth>d.documentElement.clientWidth}`);
+const statusFacts = () => guest('status', `const n=d.querySelector('[data-testid="state-word"]'),c=d.querySelector('[data-testid="counts"]');return {status:n?.dataset.status??null,word:n?.textContent??null,done:c?.dataset.done??null,total:c?.dataset.total??null,beside:!!n&&n.parentElement===c?.parentElement,needs:d.querySelector('[data-testid="needs-you-count"]')?.dataset.count??null}`);
+const pick = async (f: string, trigger: string, id: string) => {
+  await click(f, trigger); await wait(f, `!!d.querySelector('[role="listbox"]')`);
+  await click(f, `[role="option"][id$=${JSON.stringify(`/${id}`)}]`);
+};
+// Accessible reading order of the shown frame: the word, then the count, then the title.
+const axOrder = async (f: string, name: string, label: string) => {
+  const tree = await c.send('Page.getFrameTree');
+  const frameId = tree.frameTree.childFrames.find((n: any) => n.frame.url.includes(`/ui/${f}/`)).frame.id;
+  const ax = await c.send('Accessibility.getFullAXTree', { frameId });
+  const nodes = ax.nodes.filter((n: any) => !n.ignored && ['StaticText', 'heading'].includes(n.role?.value) && n.name?.value).map((n: any) => ({ role: n.role.value, name: String(n.name.value) }));
+  const at = nodes.findIndex((n: any) => n.name === label), title = nodes.findIndex((n: any) => n.role === 'heading' && n.name === 'Ship the export');
+  check(`word-${f}-${name}-accessible-order`, at >= 0 && title > at && nodes.slice(at + 1, title).map((n: any) => n.name).join('').includes('/'), nodes.slice(Math.max(0, at - 1), title + 1));
+};
+async function stateWords() {
+  rulePhase = false; wordPhase = true;
+  await c.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`qa.session=${js(S.M)};qa.locale='en';qa.dark=false;qa.phone=false;qa.ready();true`);
+  const tokens = await evaluate<Record<string, number>>(`({panel:qa.reload('panel'),page:qa.reload('page'),status:qa.reload('status')})`);
+  for (const f of ['panel', 'page', 'status']) await wait(f, `w.location.search==='?reload=${tokens[f]}' && ${count(1)}`);
+  const select = async (id: string, title: string) => {
+    await evaluate(`qa.show('panel',600);true`);
+    await pick('panel', '[data-testid="plan-selector"] button', id);
+    await evaluate(`qa.show('page',1200);true`);
+    await click('page', `[data-testid="plan-row-${id}"]`);
+    await evaluate(`qa.show('status',390);true`);
+    await pick('status', '[data-testid="status-plan-selector"] button', id);
+    for (const f of ['panel', 'page']) await wait(f, `d.querySelector('[data-testid="surface-header"] [data-testid="plan-title"]')?.textContent===${js(title)}`);
+    await wait('status', `!d.querySelector('[role="listbox"]') && !!d.querySelector('[data-testid="plan-${id}"] [data-testid="state-word"]')`);
+  };
+  const expectAll = async (name: string, status: string, needs: string | null) => {
+    for (const f of ['panel', 'page']) {
+      await wait(f, `d.querySelector('[data-testid="surface-header"] [data-testid="state-word"]')?.dataset.status===${js(status)}`);
+      const m = await headerFacts(f);
+      // The board's own count can show zero; the rail shows none.
+      check(`word-${name}-${f}`, m.done === '1' && m.total === '2' && m.fractions === 1 && m.bar && m.readsFirst && (m.needs ?? '0') === (needs ?? '0'), m);
+    }
+    await wait('status', `d.querySelector('[data-testid="state-word"]')?.dataset.status===${js(status)}`);
+    const m = await statusFacts();
+    check(`word-${name}-status`, m.done === '1' && m.total === '2' && m.beside && m.needs === needs, m);
+  };
+  // B has no request: In progress beside the same 1/2, while the session and board counts still cover A.
+  await select('word-b', 'Plan the rollout');
+  await expectAll('b-in-progress', 'in-progress', '1');
+  await select('word-a', 'Ship the export');
+  await expectAll('a-waiting', 'waiting-for-you', '1');
+  // Real keyboard: the word is text, not a stop; the rail's chooser still comes first.
+  await evaluate(`qa.show('panel',600);true`);
+  await tabTo('panel', '[data-testid="plan-selector"] button');
+  check('word-rail-not-a-tab-stop', await guest('panel', `const n=d.querySelector('[data-testid="state-word"]');return n.tabIndex<0&&!n.closest('button,a')`));
+  for (const locale of ['en', 'ru', 'zh-CN'] as InterfaceLanguage[]) for (const darkMode of [false, true]) {
+    const label = planStatusLabel('waiting-for-you', locale), mode = darkMode ? 'dark' : 'light';
+    await c.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await evaluate(`qa.locale=${js(locale)};qa.dark=${darkMode};qa.phone=true;qa.ready();qa.show('panel',390);true`);
+    await wait('panel', `d.documentElement.lang===${js(locale)} && d.querySelector('[data-testid="state-word"]')?.textContent===${js(label)}`);
+    const rail = await headerFacts('panel');
+    check(`word-rail-phone-${locale}-${mode}`, rail.readsFirst && rail.inside && rail.fractionWhole && rail.fractions === 1 && !rail.overflow, rail);
+    await shot(`word-rail-phone-${locale}-${mode}`);
+    await axOrder('panel', `${locale}-${mode}`, label);
+    await c.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`qa.phone=false;qa.ready();qa.show('page',1200);true`);
+    await wait('page', `d.documentElement.lang===${js(locale)} && d.querySelector('[data-testid="surface-header"] [data-testid="state-word"]')?.textContent===${js(label)}`);
+    const board = await headerFacts('page');
+    check(`word-board-${locale}-${mode}`, board.readsFirst && board.inside && board.fractionWhole && board.fractions === 1 && !board.overflow, board);
+    await shot(`word-board-${locale}-${mode}`);
+    await axOrder('page', `${locale}-${mode}`, label);
+    await wait('status', `d.documentElement.lang===${js(locale)} && d.querySelector('[data-testid="state-word"]')?.textContent===${js(label)}`);
+  }
+  await evaluate(`qa.locale='en';qa.dark=false;qa.phone=false;qa.ready();qa.show('panel',600);true`);
+  await wait('panel', `d.documentElement.lang==='en'`);
+  // Hide A's request on this device: it is still a blocked task, so A reads Blocked, still 1/2.
+  if (await guest('panel', `return d.querySelector('[data-testid="needs-you-toggle"]').getAttribute('aria-expanded')==='false'`)) await click('panel', '[data-testid="needs-you-toggle"]');
+  await click('panel', open('a-review'));
+  await click('panel', `${row('a-review')} [data-testid="needs-you-hide"] button`);
+  await expectAll('a-hidden-blocked', 'blocked', null);
+  await evaluate(`qa.show('page',1200);true`);
+  await shot('word-board-blocked');
+  // A finished current plan states its outcome once: no lifecycle badge beside the word.
+  await evaluate(`qa.show('panel',600);true`);
+  await pick('panel', '[data-testid="plan-selector"] button', 'word-done');
+  await wait('panel', `d.querySelector('[data-testid="surface-header"] [data-testid="state-word"]')?.dataset.status==='done'`);
+  const closed = await headerFacts('panel');
+  check('word-closed-once', closed.word === 'Done' && !closed.text.includes('Finished') && closed.total === '1' && closed.fractions === 1, closed);
+  await shot('word-rail-done');
+  // Archived plans stay a historical reading: lifecycle badge and the fraction beside the bar.
+  await evaluate(`qa.show('page',1200);true`);
+  const board = boardInput({ guest, wait: (f, condition) => wait(f, condition), click });
+  await board.openFilters();
+  await click('page', '[data-testid="cleanup-archived"] button');
+  await board.closeFilters();
+  await wait('page', `!!d.querySelector('[data-testid="plan-row-word-archived"]')`);
+  await click('page', '[data-testid="plan-row-word-archived"]');
+  await wait('page', `d.querySelector('[data-testid="surface-header"] [data-testid="plan-title"]')?.textContent==='Archived export notes'`);
+  const archived = await guest('page', `const h=d.querySelector('[data-testid="surface-header"]');return {word:!!d.querySelector('[data-testid="state-word"]'),badge:h.textContent.includes('Finished'),bar:!!h.parentElement.querySelector(':scope>.ap-progress-line [data-testid="counts"]')}`);
+  check('word-archived-header-unchanged', !archived.word && archived.badge && archived.bar, archived);
+  await shot('word-board-archived');
+  await board.openFilters();
+  await click('page', '[data-testid="cleanup-visible"] button');
+  await board.closeFilters();
+  wordPhase = false;
+}
+
 let failure: string | null = null;
 try {
   await c.send('Runtime.enable'); await c.send('Page.enable'); await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
@@ -378,12 +494,13 @@ try {
     await shot(`${surface}-inbox-list-reveal`);
   }
   check('membership-read-does-not-rewrite-store', membership.unchanged());
+  await stateWords();
   check('no-browser-errors', c.errors.length === 0, c.errors);
 } catch (error) { failure = String(error); await shot('failure'); }
 finally {
   writeFileSync(join(artifacts, 'results.json'), JSON.stringify({ failure, results, browser: browser.version, service: 'actual HTTP and disposable SQLite', limits: 'synthetic host/device, emulated phone, AX names not speech' }, null, 2));
   try { writeFileSync(join(artifacts, 'requests.json'), JSON.stringify(await evaluate('qa.requests'), null, 2)); } catch {}
-  await browser.stop(); await real.close(); await membership.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); assets.dispose();
+  await browser.stop(); await real.close(); await membership.close(); await word.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); assets.dispose();
 }
 console.log(JSON.stringify({ pass: !failure, checks: results.length, failure }));
 if (failure) process.exitCode = 1;

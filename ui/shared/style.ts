@@ -501,6 +501,12 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-progress-line .ap-fraction strong{font-size:20px}
 .ap-fraction-total{color:var(--oc-muted);font-size:13px;font-variant-numeric:tabular-nums}
 .ap-progress-line .ap-seg{flex:1 1 48px;min-width:0}
+/* The selected plan's headline: its state word, then the whole-plan count. Plain foreground text;
+   the word wraps before the fraction does, and the fraction never splits. */
+.ap-plan-status-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;margin:0;min-width:0}
+.ap-plan-status{font-size:14px;font-weight:500;line-height:1.3;color:var(--oc-fg);min-width:0;overflow-wrap:anywhere}
+.ap-plan-status-line .ap-fraction{flex:none;gap:0}
+.ap-plan-status-line .ap-fraction strong{font-size:20px}
 /* Every task done (skipped tasks are not done): the kit's finished caption, a done mark and the
    count in the readable success colour. Decorative; the count's words already say it. */
 .ap-done-mark{width:14px;height:14px;align-self:center;margin-right:5px}
@@ -683,10 +689,11 @@ html[data-oc-surface="status"]{scrollbar-gutter:auto}
 .ap[data-surface="status"] .ap-status-title{flex:1;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .ap[data-surface="status"] .ap-status-pick{flex:none}
 .ap[data-surface="status"] .ap-status-progress{flex-direction:row;align-items:center;gap:8px}
-.ap[data-surface="status"] .ap-status-progress>.ap-seg{flex:1;min-width:0}
-/* Text ink can overhang its advance box: reserve an end inset inside the
-   iframe rather than clipping the last digit against its viewport edge. */
-.ap[data-surface="status"] .ap-status-counts{flex:0 1 auto;padding-inline-end:4px}
+/* The state word and fraction lead the row; the bar keeps a visible minimum and a long
+   translated word wraps inside the row instead of adding one. */
+.ap[data-surface="status"] .ap-status-progress>.ap-seg{flex:1;min-width:28px}
+.ap[data-surface="status"] .ap-status-counts{flex:0 1 auto;gap:0 6px}
+.ap-status-word{font-weight:500;color:var(--oc-fg);line-height:1.35;min-width:0;overflow-wrap:anywhere}
 .ap[data-surface="status"] .ap-status-fraction:not([data-total="0"]){white-space:nowrap}
 .ap[data-surface="status"] .ap-status-activity{font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 .ap[data-surface="status"] .ap-status-activity button{font:inherit;min-height:24px}

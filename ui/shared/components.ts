@@ -23,6 +23,7 @@ import { quietCopy, quietDays, quietLabel } from './quiet-plans.ts';
 import type { MoreMenuItem } from './primitives.ts';
 import { cancelCopy } from './plan-user-cancel.ts';
 import type { DetailView } from './default-view.ts';
+import { planStatus, planStatusLabel, type PlanStatus } from './plan-status.ts';
 
 /** `applyDeviceHooks` (phone-layout.ts) applies these to the document element from the host's ready
  * device hints; CSS remains responsive without hints.
@@ -543,8 +544,15 @@ export function allDone(counts: HTMLElement, s: Pick<PlanSummary, 'total' | 'rem
  * The at-a-glance progress line: done/total and the segmented bar. The state chips (stateChipRow)
  * are its legend. `compact` keeps Work Status's one-line counts.
  */
-export function progressBlock(s: PlanSummary, compact = false, locale: InterfaceLanguage = 'en') {
+export function progressBlock(s: PlanSummary, compact = false, locale: InterfaceLanguage = 'en', withCounts = true) {
   const wrap = el('div', compact ? 'ap-progress' : 'ap-progress ap-progress-line');
+  if (withCounts) wrap.append(progressCounts(s, compact, locale));
+  const bar = segmentedBar(s, barLabel(s, locale));
+  if (bar) wrap.append(bar);
+  return wrap;
+}
+
+function progressCounts(s: PlanSummary, compact: boolean, locale: InterfaceLanguage) {
   const counts = testid(el('div', compact ? 'ap-row' : 'ap-fraction'), 'counts');
   counts.dataset.done = String(s.done);
   counts.dataset.total = String(s.total);
@@ -561,10 +569,27 @@ export function progressBlock(s: PlanSummary, compact = false, locale: Interface
     counts.append(n, el('span', 'ap-fraction-total', `/${displayCount(s.total, locale)}`), el('span', 'ap-sr', say(' done, {n} remaining', locale, { n: s.remaining })));
     allDone(counts, s);
   }
-  wrap.append(counts);
-  const bar = segmentedBar(s, barLabel(s, locale));
-  if (bar) wrap.append(bar);
-  return wrap;
+  return counts;
+}
+
+/** The reported state word (plan-status.ts) as ordinary text; its hook names the state, never a colour. */
+export function planStatusWord(status: PlanStatus, locale: InterfaceLanguage, className = 'ap-plan-status') {
+  const word = testid(el('span', className, planStatusLabel(status, locale)), 'state-word');
+  word.dataset.status = status;
+  return word;
+}
+
+/** Spoken between the word and the count, which sit apart visually. */
+export const statusSeparator = (locale: InterfaceLanguage) => el('span', 'ap-sr', locale === 'zh-CN' ? '，' : ', ');
+
+/**
+ * A non-archived selected plan's headline: its state word, then the whole-plan count that would
+ * otherwise sit beside the bar. One fraction per header; it wraps between, never inside, the two.
+ */
+function planStatusLine(status: PlanStatus, s: PlanSummary, locale: InterfaceLanguage) {
+  const line = testid(el('p', 'ap-plan-status-line'), 'plan-status-line');
+  line.append(planStatusWord(status, locale), statusSeparator(locale), progressCounts(s, false, locale));
+  return line;
 }
 
 export function planLocation(plan: PlanView, live: LiveSnapshot, bound?: string | null, locale: InterfaceLanguage = 'en') {
@@ -598,11 +623,14 @@ function navButton(plan: PlanView, sessionId: string, cov: Coverage, env: Env) {
 export interface PlanAction { id: string; label: string; run: () => void; disabled?: boolean; destructive?: boolean }
 
 /**
- * The plan header: one title (the rail's title-picker trigger sits beside it), lifecycle, the ⋯
- * plan actions and an optional ⓘ; then one compact meta line. Source warnings stay visible.
+ * The plan header: an optional state headline, one title (the rail's title-picker trigger sits
+ * beside it), lifecycle when no headline names it, the ⋯ plan actions and an optional ⓘ; then one
+ * compact meta line. Source warnings stay visible.
  */
-export function planHeader(plan: PlanView, env: Env, headingLevel: 'h2' | 'h3' = 'h2', o: { picker?: HTMLElement | null; actions?: HTMLElement | null; info?: HTMLElement | null } = {}) {
+export function planHeader(plan: PlanView, env: Env, headingLevel: 'h2' | 'h3' = 'h2', o: { picker?: HTMLElement | null; actions?: HTMLElement | null; info?: HTMLElement | null; lead?: HTMLElement | null } = {}) {
   const head = el('header', 'ap-plan-head');
+  // A state headline leads the header and already names a closed outcome: no lifecycle badge then.
+  if (o.lead) head.append(o.lead);
   const top = el('div', 'ap-plan-top');
   const lead = el('div', 'ap-plan-lead');
   // Owning heading of a recovered read (docs/ui.md Restoration): a focus target, never a Tab stop.
@@ -616,7 +644,7 @@ export function planHeader(plan: PlanView, env: Env, headingLevel: 'h2' | 'h3' =
     lead.append(o.picker);
   }
   top.append(lead);
-  if (plan.lifecycle !== 'active') top.append(lifecycleBadge(plan, env.locale));
+  if (plan.lifecycle !== 'active' && !o.lead) top.append(lifecycleBadge(plan, env.locale));
   if (o.info) top.append(o.info);
   if (o.actions) top.append(o.actions);
   const meta = el('div', 'ap-meta');
@@ -724,6 +752,8 @@ export class ProgressShell {
   }
   paint<U>(root: HTMLElement, vc: ViewContext<U>, plan: PlanView | null, options: {
     board?: boolean; scope?: string; picker?: HTMLElement | null;
+    /** Board Archived plans: a historical reading keeps its lifecycle badge and no state word. */
+    archived?: boolean;
     /** Rail only: More goes into `railActions`; Copy update and Handoff note into `railSummaries` (the Hide quiet row). */
     railActions?: HTMLElement; railSummaries?: HTMLElement;
     renderPanel: (kind: SurfacePanel) => HTMLElement;
@@ -769,7 +799,17 @@ export class ProgressShell {
         }
       }
       menu.mount(options.railActions ?? holder);
-      const head = planHeader(plan, vc.env, 'h2', { picker: options.picker, actions: options.railActions ? null : holder });
+      const language = resolveLanguage('auto', vc.env.locale);
+      const s = summarize(plan, ready);
+      // The report's state for this plan only (docs/ui.md Plan status word): never the session or
+      // board inbox count, live activity or a reply cached for another plan/cleanup generation.
+      const owner = vc.detailPlan(plan);
+      const status = options.archived ? null : planStatus(plan, {
+        now: vc.env.now, inbox: vc.inbox,
+        detail: detail?.state === 'ready' && owner ? { value: detail.value, cleanupRev: owner.cleanup?.revision ?? 0 } : null,
+      });
+      const lead = status ? planStatusLine(status, s, language) : null;
+      const head = planHeader(plan, vc.env, 'h2', { picker: options.picker, actions: options.railActions ? null : holder, lead });
       head.dataset.testid = 'surface-header';
       // Rail has no location row. Board keeps location and the gated main-session action.
       const meta = head.querySelector<HTMLElement>('.ap-meta')!;
@@ -787,8 +827,9 @@ export class ProgressShell {
       if (linked) meta.append(linked);
       root.append(head);
       if (summary && options.railActions) (options.railSummaries ?? root).append(summaries);
-      const s = summarize(plan, ready);
-      root.append(progressBlock(s, false, vc.env.locale));
+      // With a headline, the bar stands alone: the header's count is its only fraction.
+      const progress = progressBlock(s, false, language, !lead);
+      if (progress.childElementCount) root.append(progress);
       const legend = testid(el('p', 'ap-progress-legend'), 'progress-legend');
       // The progress denominator already excludes skipped tasks.
       const pending = ready ? Math.max(0, s.total - s.done - s.working - s.blocked) : 0;
