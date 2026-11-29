@@ -1,7 +1,9 @@
 import http from 'node:http';
 import path from 'node:path';
-import { MENTIONS_SEARCH_PATH, MENTIONS_RESOLVE_PATH } from '@openchamber/sdk';
+import { MENTIONS_SEARCH_PATH, MENTIONS_RESOLVE_PATH, SESSION_EVENTS_PATH } from '@openchamber/sdk';
 import { mentionBody, searchMentions, resolveMention } from './mentions.ts';
+import { decodeTurnEvent, type OnTurnEvent } from './turn-event-ingress.ts';
+import type { TurnObservations } from './turn-observations.ts';
 import { GRAPH_LIMITS } from '../shared/plan-graph.ts';
 import { RUN_LIMITS, parseReconcileBody, parseDismissLossBody, type RunRequest } from '../shared/subagent-runs.ts';
 import { parseCaptureBinding } from '../shared/document-captures.ts';
@@ -39,8 +41,8 @@ const SETUP_HTTP_STATUS=new Map<string,number>([
 ]);
 export function managedStepHttpStatus(code:string):number {return SETUP_HTTP_STATUS.get(code)??503;}
 
-/** Only fixed read/control routes. No store path, token or SQL from request bodies. */
-export function createProgressServer(store: Store | undefined, token: string, unavailableCode?: Code, setup?: SetupController) {
+/** Only fixed routes. No store path, token or SQL from request bodies. */
+export function createProgressServer(store: Store | undefined, token: string, unavailableCode?: Code, setup?: SetupController, onTurnEvent?: OnTurnEvent, turnObservations?: TurnObservations) {
   if (!token) throw new ProgressError('binding');
   const expected = Buffer.from(`Bearer ${token}`);
   // Explicit Store injection is used by standalone callers, not managed main.
@@ -48,9 +50,12 @@ export function createProgressServer(store: Store | undefined, token: string, un
   let standaloneRuns=false,standaloneError=unavailableCode;
   if(!setup&&store)try{standaloneRuns=['current','previous'].includes(store.subagentRunStorage());}catch(e){standaloneError=storageError(e).code;}
   const server = http.createServer({maxHeaderSize:32*1024},async (req,res) => {
-    function answer(status: number, body: unknown, withoutOptionalProjection?: object) {
+    function answer(status: number, body: unknown, ...fallbacks: object[]) {
       let text = JSON.stringify(body);
-      if (withoutOptionalProjection && Buffer.byteLength(text) > LIMITS.responseBytes) text = JSON.stringify(withoutOptionalProjection);
+      for (const fallback of fallbacks) {
+        if (Buffer.byteLength(text) <= LIMITS.responseBytes) break;
+        text = JSON.stringify(fallback);
+      }
       if (Buffer.byteLength(text) > LIMITS.responseBytes) { status=413;text=JSON.stringify({error:'response-too-large'}); }
       res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}); res.end(text);
     }
@@ -63,6 +68,36 @@ export function createProgressServer(store: Store | undefined, token: string, un
     let cleanupRoute=false, digestRoute=false, searchRoute=false, comparisonRoute=false, runsRoute=false, graphRoute=false, mentionRoute=false, inboxRoute=false, delegationRoute=false;
     try {
       const url = new URL(req.url ?? '/','http://127.0.0.1');
+      if (url.pathname === SESSION_EVENTS_PATH) {
+        if (url.origin !== 'http://127.0.0.1') return answer(404,{error:'not-found'});
+        if (req.method !== 'POST') return answer(405,{error:'method-not-allowed'});
+        if (req.url?.includes('?') || req.url?.includes('#')) return answer(400,{error:'invalid'});
+        let size = 0;
+        const chunks: Buffer[] = [];
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+          const bytes = Buffer.from(chunk);
+          size += bytes.length;
+          if (size > LIMITS.requestBytes) {
+            req.resume();
+            return answer(413,{error:'request-too-large'});
+          }
+          chunks.push(bytes);
+        }
+        let event;
+        try {
+          event = decodeTurnEvent(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Buffer.concat(chunks)));
+        } catch {
+          return answer(400,{error:'invalid'});
+        }
+        // The consumer owns admission. A handling failure is not an acknowledgement;
+        // never expose the event or error detail.
+        try {
+          if (event) await onTurnEvent?.(event);
+        } catch {
+          return answer(503,{error:'session-event-unavailable'});
+        }
+        return answer(200,{ok:true});
+      }
       delegationRoute=url.searchParams.has('delegationIntent');
       mentionRoute=url.pathname===MENTIONS_SEARCH_PATH||url.pathname===MENTIONS_RESOLVE_PATH;
       if(mentionRoute){
@@ -270,7 +305,9 @@ export function createProgressServer(store: Store | undefined, token: string, un
       if(url.pathname==='/v1/search-state') {
         let keys:SearchKey[];try{keys=JSON.parse(url.searchParams.get('keys')??'null');}catch{throw new ProgressError('invalid');}
         const state=currentStore.searchState(text('storeId',true)!,keys);
-        return answer(200,{...state,...summary(state)});
+        const body={...state,...summary(state)};
+        const data=turnObservations?.annotate(currentStore,state,state.data);
+        return data&&data!==state.data?answer(200,{...body,data},body):answer(200,body);
       }
       if (url.pathname === '/v1/plans') {
         const archived=url.searchParams.get('archived')??'exclude';if(archived!=='exclude'&&archived!=='only')throw new ProgressError('invalid');
@@ -278,7 +315,11 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(url.searchParams.has('needsYou')&&cursor!==0)throw new ProgressError('invalid');
         const list=currentStore.list({cursor,limit:number('limit',20),source:text('source'),session:text('session'),directory:text('directory'),archived});
         const data=url.searchParams.has('delegationIntent')?list.data.map(plan=>({...plan,delegationToken:delegationView(currentStore,list,plan).token})):list.data;
-        return answer(200,{...list,data,...summary(list)});
+        const body={...list,data,...summary(list)};
+        const observed=turnObservations?.annotate(currentStore,list,list.data);
+        if(!observed||observed===list.data)return answer(200,body);
+        const annotated=observed.map((plan,index)=>plan.turnObservation?{...data[index],turnObservation:plan.turnObservation}:data[index]);
+        return answer(200,{...body,data:annotated},body);
       }
       const source = text('source',true)!; const plan = text('plan',true)!;
       if (graphRoute) {
@@ -302,8 +343,10 @@ export function createProgressServer(store: Store | undefined, token: string, un
         const timing=taskTiming(currentStore,detail);
         const projections=wantsDurations?blockedAndReportedTiming(currentStore,detail):{blockedTiming:blockedTiming(currentStore,detail)};
         const body={...detail,timing,blockedTiming:projections.blockedTiming,...(overlay?{delegationIntent:overlay}:{})};
-        return 'reportedDurations' in projections && projections.reportedDurations
-          ? answer(200,{...body,reportedDurations:projections.reportedDurations},body) : answer(200,body);
+        const duration='reportedDurations' in projections && projections.reportedDurations;
+        const base=duration?{...body,reportedDurations:duration}:body;
+        const observed=cursor===0?turnObservations?.annotate(currentStore,detail,[detail.plan])[0]:undefined;
+        return observed?.turnObservation?answer(200,{...base,plan:observed},base,body):answer(200,base,body);
       }
       if (url.pathname === '/v1/document') return answer(200,currentStore.document(source,plan,number('cursor',0),url.searchParams.has('capture')?number('capture',0):undefined));
       if (activity) {

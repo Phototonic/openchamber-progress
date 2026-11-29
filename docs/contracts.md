@@ -319,8 +319,9 @@ pairs (object field order does not affect distinctness). The same16 KiB encoded
 query and fixed error discipline applies. Wrong store returns409; empty, duplicate,
 extra-field or oversized key lists return400. It returns `SearchState`: the same
 minimal identity, a required boolean `captureEnabled` from store metadata, and
-`data` in requested order, each row containing exactly the requested `source`, `plan`, `exists`, `revision` (null when missing), and
-`cleanup:{state:'visible'|'archived'|'deleted',revision}`. An unknown key has
+`data` in requested order, each row containing the requested `source`, `plan`,
+`exists`, `revision` (null when missing), `cleanup:{state:'visible'|'archived'|'deleted',revision}`
+and the optional turn observation described below. An unknown key has
 `exists:false`, null revision and visible generation0; a deleted key retains its
 deleted cleanup generation. Capture state and plan rows share one read transaction.
 Without the inbox extension, no unsent keys, items, timing or history are read.
@@ -910,7 +911,7 @@ except the bounded mention POST reads specified above:
   `schema`, setup status stays reachable, and all store-backed routes refuse
   with503/`{"error":"schema"}` without changing the store.
 - `/v1/plans?cursor=0&limit=20&source=ID&session=ID&directory=TEXT`: filters optional;
-  `{...Envelope,...Page<PlanSummary>}`. Cursor is an offset; continuation reads
+  `{...Envelope,...Page<PlanSummaryRead>}`. Cursor is an offset; continuation reads
   may see newer revisions, not a falsely frozen cross-request snapshot.
   Session matches creator, current assignment or recorded attributed contribution.
   Directory matches the plan or last-known contributing/assigned session directory;
@@ -945,6 +946,68 @@ instance even with modified files; enabling requires verified installed ownershi
 The setup routes below share the standalone utility's validator, never a general
 filesystem endpoint. Service reports record-only coverage, not live
 SDK coverage. Navigation must be verified against the CURRENT host.
+
+## Turn observation (additive v2 read)
+
+The approved OpenChamber service subscription delivers metadata-only
+`turn-finished`, `turn-failed` and `turn-started` events to bearer-authenticated
+`POST /session-events`, with no guest window required. The route accepts only
+wire version 1 and at most `LIMITS.requestBytes` (16 KiB). It acknowledges valid
+deliveries, including irrelevant ones, with `200 {"ok":true}`. Wrong bearer is
+401, an oversized body is 413, malformed or unknown-version input is 400, and
+a handling failure is 503 with a fixed error. Delivery IDs, content and linked
+resources are not passed to the observation consumer.
+
+No request flag, capability negotiation or extra poll is needed. The service
+may include one `turnObservation` in each returned `/v1/plans` row, in `plan`
+on the first `/v1/plan` page (cursor omitted or zero), and in each returned
+`/v1/search-state` row. The corresponding shared types are `PlanSummaryRead`
+and `SearchStateRow`. Detail continuations and `/v1/search` hits do not carry
+this field. It is not part of stored plans, reports, receipts, history or exports.
+Protocol and schema remain **2**. See `tests/fixtures/turn-observation.ts` for
+shown, cleared and absent reads at the same revision.
+
+`turnObservation` is a response-only object:
+
+| Field | Meaning |
+| --- | --- |
+| `storeId`, `source`, `plan` | v2 identifiers; match the response store and the enclosing row's source and plan (`sourceId`/`id` on list and detail, `source`/`plan` on search-state). The response binding must be verified and bound to `source`. |
+| `revision`, `cleanupRev` | Safe integers: progress revision ≥ 1 and cleanup generation ≥ 0. Match the enclosing row's `revision` and `cleanup.revision`. Legacy list/detail rows without `cleanup` are visible at generation 0. |
+| `kind` | `turn-finished` or `turn-failed`; an observed host event, not a task or plan outcome. |
+| `role` | `main` (the plan's recorded coordinator) or `subagent` (a verified, currently linked child). |
+| `workingTaskCount` | Positive safe integer, at most `LIMITS.planItems` (1,000). Count distinct qualifying tasks across the complete plan at the pin, not groups, siblings' work, filtered rows or a detail page. |
+
+The service projects only for a visible active plan with recording enabled and
+current, verified reading authority. In search-state the row must exist and be
+visible, and the reader joins it only to a current active selection at the same
+pin. In addition to the wire pins, admission and reuse of an observation depend
+on the current recording generation and verified observed session. Event time,
+session and event IDs, and the recording-generation proof stay service-side.
+The observation is not proof that the session is now idle or that a task failed.
+
+A later qualifying end replaces the observation; a later observed start of
+the same session clears it, and a start in another session alone does not.
+A newer committed revision (even the same reported status), changed assignment
+or task status, closure, archive/delete/restore generation change, or loss of
+recording or verified reading authority retires it. Re-enabling recording does
+not bring back old evidence. Reading, staging and replaying an identical report
+receipt do not themselves retire it. Missing, stale or unprovable evidence is
+omitted, not `null`, a zero count or a reason to fail otherwise valid plan data.
+If the annotation would exceed the existing reply limit, omit it.
+
+The first detail page can seed the selected-plan note. On ordinary refresh,
+use the current matching `/v1/plans` row; for a selection opened from search,
+use its current matching `/v1/search-state` row. Compare the validated
+annotation (including absence) independently of progress revision. Newly
+present evidence can show the note at the same revision; omission on a
+successful matching freshness read replaces a held annotation and clears the
+note at that same revision. Later detail pages, cached search hits and earlier
+or retired replies cannot supply or revive it. An unreadable or mismatched
+annotation is treated as absent without failing its otherwise valid read. On
+selection/identity change or a failed refresh, do not present a held note as
+current; retain existing stale/Retry behavior. Annotation-only changes do not
+invalidate search results or change report age, timing, counts or quiet filtering.
+Older services omit the field; older guests ignore it.
 
 ## Reported durations revision 1 (additive v2 detail read)
 

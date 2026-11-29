@@ -17,6 +17,27 @@ independent OpenCode 2.2.7 acceptance is described below, including the native G
 update journey. Installer, web UI and native results retain distinct scopes;
 no Windows/Electron certification is implied.
 
+### Turn observation approval
+
+Updating from a version without the subscription widens **Run a local
+service**: OpenChamber may tell the service that a turn finishes, fails or
+starts in any project. Choose **Review permissions → Allow and enable** to
+approve the new scope. Deferring does not roll back the update or restore
+the previous service approval, so service-backed views may be unavailable
+until re-approval. The subscription is metadata-only and does not ask to
+**Read what the agent says in the background**. The SDK and host floor
+remain **2.7.1**.
+
+The extracted 2.7.1 manifest parser, grant comparison and dispatcher were
+exercised against a disposable loopback service and SQLite Store. The old
+scope did not dispatch; the approved scope delivered without a guest frame
+and read no transcript. This is service/module evidence, not a live host
+installation or native UI check. Older services omit the optional annotation;
+older readers ignore it. Removing the feature leaves only a disposable
+cache and requires no rollback of reports or Store schema.
+
+### Other host surfaces and setup
+
 The rail and board opt into OpenChamber's phone surfaces on **host 2.7.1+**.
 Older hosts ignore the mobile field, per SDK 2.7.1; the package's host floor
 remains >=2.7.1. The owner approved shipping the opt-in for 1.4.0, with

@@ -361,6 +361,7 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-doc-markdown :is(th,td){padding:0.2em 0.4em;border:1px solid var(--oc-border)}
 .ap-doc-markdown a{color:var(--oc-primary-text,var(--oc-fg));text-decoration:underline;cursor:pointer}
 .ap-note{font-size:11.5px;color:var(--oc-muted)}
+.ap-turn-note{margin:0;overflow-wrap:anywhere}
 .ap-empty{padding:28px 0 12px}
 
 /* Document / capture states */

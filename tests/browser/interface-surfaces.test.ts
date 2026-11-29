@@ -121,7 +121,7 @@ for (const surface of ['panel', 'page']) test(`${surface}: a settled automatic M
 });
 
 test('board search never offers the browse-only plan picker', () => {
-  const h = surfaceHarness('page', { '../shared/search.ts': { SearchController: class { key = 'run'; view() { return { run: 1 }; } } } });
+  const h = surfaceHarness('page', { '../shared/search.ts': { SearchController: class { key = 'run'; view() { return { run: 1 }; } selectedTurn() { return null; } } } });
   const { vc, plan } = shellContext();
   vc.read.plans.push({ ...plan, id: 'another', key: `${plan.sourceId}/another` });
   vc.health.planTaskSearch = 1;
