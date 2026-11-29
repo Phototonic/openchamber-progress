@@ -277,9 +277,15 @@ interface Run {
    * `turn`: the selection's turn observation from its latest successful freshness row (null when that
    * row had none); undefined until a freshness read answered for this selection.
    */
-  selected: { key: string; plan: SearchPlanView; turn?: TurnObservationView | null } | null;
+  selected: Selection | null;
   status: { id: number; message: SearchStatus | null };
 }
+
+/**
+ * One explicit selection. `epoch` identifies it: every `select()` issues a new one, also for the same
+ * plan, so a freshness reply asked for an earlier selection never writes into a later one.
+ */
+interface Selection { key: string; plan: SearchPlanView; epoch: number; turn?: TurnObservationView | null }
 
 /**
  * Plans a freshness reply showed gone (missing, deleted or across the archive boundary), each with the cleanup
@@ -324,6 +330,8 @@ export class SearchController {
   private disposed = false;
   /** Freshness generation: hiding and disposal retire an in-flight freshness read, scanning or not. */
   private freshness = 0;
+  /** Selection identities (see Selection); never reused within this controller. */
+  private selections = 0;
   private readonly gate: RefreshGate;
   constructor(host: SearchHost) {
     this.host = host;
@@ -458,7 +466,7 @@ export class SearchController {
     if (!r) return;
     if (key === null) { r.selected = null; return; }
     const plan = this.planOf(r, key);
-    if (plan) r.selected = { key, plan };
+    if (plan) r.selected = { key, plan, epoch: ++this.selections };
   }
   /** The selection's current turn observation (search-state only: hits and detail pages never supply it). */
   selectedTurn(key: string): TurnObservationView | null {
@@ -490,13 +498,15 @@ export class SearchController {
     const r = this.run;
     const keys = this.freshKeys();
     const generation = this.freshness;
+    // The selection this read asks about. Its reply may update only that selection, never a later one.
+    const asked = r?.selected?.epoch ?? null;
     // Same run, same freshness generation, visible frame: checked before each batch and each reply.
     const current = () => !this.disposed && this.run === r && generation === this.freshness && this.host.visible();
     if (!r || !keys.length || !current()) return { state: 'retired' };
     const rows = [];
     // The keys above belong to the page shown now; a reply is evidence for that page only, identified by its
     // number in the run: retained pages shift when Load more drops the oldest, so a position is not an identity.
-    const asked = r.firstPage + r.view;
+    const askedPage = r.firstPage + r.view;
     let captureEnabled = true;
     let firstInbox: InboxFirst | undefined;
     for (let i = 0; i < keys.length; i += STATE_KEYS) {
@@ -527,12 +537,12 @@ export class SearchController {
         r.changed.add(key);
         // The opened plan follows its current metadata, so its detail is re-read once at the new revision.
         const s = r.selected;
-        if (s?.key === key && (s.plan.revision !== row.revision || s.plan.cleanup.revision !== row.cleanup.revision)) { r.selected = { key, plan: { ...s.plan, revision: row.revision!, cleanup: { state: row.cleanup.state, revision: row.cleanup.revision } }, turn: s.turn }; reselect = true; }
+        if (s?.key === key && s.epoch === asked && (s.plan.revision !== row.revision || s.plan.cleanup.revision !== row.cleanup.revision)) { r.selected = { key, plan: { ...s.plan, revision: row.revision!, cleanup: { state: row.cleanup.state, revision: row.cleanup.revision } }, epoch: s.epoch, turn: s.turn }; reselect = true; }
       }
       // The selection's turn observation follows this successful row, absence included, even at an
       // unchanged revision (docs/contracts.md); only an active selection at the row's pin can hold one.
       const held = r.selected;
-      if (held?.key === key) {
+      if (held?.key === key && held.epoch === asked) {
         const turn = held.plan.lifecycle === 'active' && row.revision === held.plan.revision && row.cleanup.revision === held.plan.cleanup.revision ? row.turnObservation ?? null : null;
         if (held.turn === undefined ? turn !== null : !sameTurnObservation(held.turn, turn)) turned = true;
         held.turn = turn;
@@ -545,7 +555,7 @@ export class SearchController {
     // The page shown now is certified only when it is the page asked about and every plan it shows was covered:
     // a search still running can append hits the reply could not have seen.
     const covered = new Set(rows.map((row) => `${row.source}/${row.plan}`));
-    const covers = r.firstPage + r.view === asked && r.pages[r.view].every((h) => covered.has(h.plan.key));
+    const covers = r.firstPage + r.view === askedPage && r.pages[r.view].every((h) => covered.has(h.plan.key));
     const checked = covers && !r.checked && rows.length > 0;
     if (covers && rows.length) r.checked = true;
     if (!gone && !moved) { if (checked || reselect || turned) this.host.changed(); return { state: 'fresh', captureEnabled, ...(inbox ? { inbox: firstInbox } : {}) }; }

@@ -3,7 +3,7 @@
 // holder driven by the production SearchController over a REAL in-process service and Store.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import type { GuestRequest } from '@openchamber/sdk';
 import { parsePlanPage, parsePlansPage, parseSearchState } from '../../ui/shared/adapter.ts';
 import { parseTurnObservation, sameTurnObservation, turnObservationFor, turnObservationText, type TurnObservationPin } from '../../ui/shared/turn-observation.ts';
@@ -99,7 +99,8 @@ const work: ItemInput[] = [
   ...['one', 'two', 'three'].map(id => ({ id, title: `Export ${id}`, kind: 'task', status: 'working' }) as const),
 ];
 
-test('a board search selection follows its own freshness row: shown, then cleared by a same-session start at the same revision', async t => {
+/** Real in-process service and Store behind the production SearchController, searched for `q`. */
+async function searchSetup(t: TestContext, q: string) {
   const f = productionFixture();
   f.store.bindReads(f.source.id, true);
   // Recording-generation proof the service pins observations to (as in the backend suite).
@@ -121,44 +122,61 @@ test('a board search selection follows its own freshness row: shown, then cleare
     assert.equal(reply.status, 200);
   };
   let failNext = false;
+  // Labelled seam: hold the next search-state reply after the service has answered it.
+  let hold: { reached: () => void; release: Promise<void> } | null = null;
   const host = {
     async serviceRequest(q: GuestRequest) {
       if (failNext && q.path === '/v1/search-state') { failNext = false; return { status: 503, body: JSON.stringify({ error: 'busy' }) }; }
       const query = q.query ? `?${new URLSearchParams(q.query as Record<string, string>)}` : '';
       const reply = await service.request(q.body, { method: q.method, path: q.path + query });
-      return { status: reply.status, body: await reply.text() };
+      const answered = { status: reply.status, body: await reply.text() };
+      if (hold && q.path === '/v1/search-state') { const h = hold; hold = null; h.reached(); await h.release; }
+      return answered;
     },
   };
   let changes = 0;
   const c = new SearchController({ service: () => host, changed: () => { changes++; }, visible: () => true });
   const storeId = f.store.list().storeId;
-  c.submit('turn', criteria('Export pipeline'), { storeId, binding: { sourceId: f.source.id, verified: true } }, EMPTY_LIVE);
+  c.submit('turn', criteria(q), { storeId, binding: { sourceId: f.source.id, verified: true } }, EMPTY_LIVE);
   for (const end = Date.now() + 5_000; !c.view() || c.view()!.busy; ) { assert.ok(Date.now() < end, 'search finished'); await new Promise(r => setTimeout(r, 10)); }
+  /** Hold the next search-state reply; resolves `reached` once the service answered, `release()` delivers it. */
+  const holdNext = () => {
+    let reached!: () => void, release!: () => void;
+    const answered = new Promise<void>(r => { reached = r; });
+    hold = { reached, release: new Promise<void>(r => { release = r; }) };
+    return { answered, release };
+  };
+  return { f, c, host, send, storeId, holdNext, get changes() { return changes; }, failNext: () => { failNext = true; } };
+}
+
+test('a board search selection follows its own freshness row: shown, then cleared by a same-session start at the same revision', async t => {
+  const h = await searchSetup(t, 'Export pipeline');
+  const { f, c, host, send } = h;
   const key = `${f.source.id}/export`;
   assert.ok(c.view()!.page.hits.some(h => h.plan.key === key));
   c.select(key);
   assert.equal(c.selectedTurn(key), null, 'a search hit never supplies the note');
 
   await send('turn-finished');
-  let before = changes;
+  let before = h.changes;
   assert.equal((await c.revalidate(host)).state, 'fresh');
   assert.deepEqual(c.selectedTurn(key), { kind: 'turn-finished', role: 'main', count: 3, revision: 1, cleanupRev: 0 });
-  assert.ok(changes > before, 'a newly present annotation repaints at the same revision');
+  assert.ok(h.changes > before, 'a newly present annotation repaints at the same revision');
 
   // A failed freshness read is not evidence either way; the surface hides the note while it fails.
-  failNext = true;
+  h.failNext();
   assert.equal((await c.revalidate(host)).state, 'failed');
   assert.equal(c.selectedTurn(key)?.count, 3);
 
-  before = changes;
+  before = h.changes;
   assert.equal((await c.revalidate(host)).state, 'fresh');
-  assert.equal(changes, before, 'an unchanged annotation leaves the DOM alone');
+  assert.equal(h.changes, before, 'an unchanged annotation leaves the DOM alone');
 
   await send('turn-started');
-  before = changes;
+  before = h.changes;
   assert.equal((await c.revalidate(host)).state, 'fresh');
   assert.equal(c.selectedTurn(key), null);
-  assert.ok(changes > before, 'removal at the same revision repaints');
+  assert.ok(h.changes > before, 'removal at the same revision repaints');
   assert.equal(c.selectedPlan()?.revision, 1);
 
   // A later report moves the revision; the old end cannot qualify it.
@@ -179,4 +197,41 @@ test('a board search selection follows its own freshness row: shown, then cleare
   c.select(key);
   assert.equal(c.selectedTurn(key), null, 'reselecting waits for its own freshness row');
   c.dispose();
+});
+
+/** A → B → A while a freshness reply asked for the first A selection is still in flight. */
+async function reselectDuring(h: Awaited<ReturnType<typeof searchSetup>>, a: string, b: string) {
+  const held = h.holdNext();
+  const poll = h.c.revalidate(h.host);
+  await held.answered;
+  h.c.select(b); h.c.select(a);
+  held.release();
+  assert.equal((await poll).state, 'fresh');
+}
+
+test('a late freshness reply never sets the note on a later selection, even of the same plan', async t => {
+  const h = await searchSetup(t, 'Export');
+  const a = `${h.f.source.id}/export`, b = `${h.f.source.id}/other`;
+  assert.ok([a, b].every(k => h.c.view()!.page.hits.some(hit => hit.plan.key === k)));
+  h.c.select(a);
+  await h.send('turn-finished');
+  await reselectDuring(h, a, b);
+  assert.equal(h.c.selectedTurn(a), null, 'no note without a freshness read for this selection');
+  // The new selection's own read decides.
+  assert.equal((await h.c.revalidate(h.host)).state, 'fresh');
+  assert.equal(h.c.selectedTurn(a)?.count, 3);
+});
+
+test('a late freshness reply never moves a later selection of the same plan', async t => {
+  const h = await searchSetup(t, 'Export');
+  const a = `${h.f.source.id}/export`, b = `${h.f.source.id}/other`;
+  h.c.select(a);
+  h.f.store.apply({ op: 'change', oid: 'report', plan: 'export', rev: 1, changes: [{ id: 'one', status: 'done' }] }, h.f.actor);
+  await h.send('turn-finished');
+  await reselectDuring(h, a, b);
+  assert.equal(h.c.selectedPlan()?.revision, 1, 'the reselected plan keeps its hit metadata until its own read');
+  assert.equal(h.c.selectedTurn(a), null);
+  assert.equal((await h.c.revalidate(h.host)).state, 'fresh');
+  assert.equal(h.c.selectedPlan()?.revision, 2);
+  assert.equal(h.c.selectedTurn(a)?.count, 2);
 });
