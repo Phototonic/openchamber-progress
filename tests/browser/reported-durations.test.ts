@@ -152,6 +152,27 @@ test('closed-plan, sub-minute and unknown figures in each language, fixed and ne
   assert.equal(doneSpanLabel(ITEMS[0], KNOWN, 'en')!.dataset.duration, '480000');
 });
 
+test('machine-readable durations keep exact milliseconds, never zero, exponent or float noise', () => {
+  const cases: [number, string][] = [
+    [1, 'PT0.001S'], [500, 'PT0.5S'], [1_000, 'PT1S'], [1_001, 'PT1.001S'], [1_234, 'PT1.234S'], [30_000, 'PT30S'], [480_000, 'PT480S'],
+    // Large safe integers stay exact; plain `ms / 1000` would print 9007199254740.99 and 9007199254740.002 here.
+    [Number.MAX_SAFE_INTEGER, 'PT9007199254740.991S'], [9_007_199_254_740_001, 'PT9007199254740.001S'],
+  ];
+  for (const [ms, iso] of cases) {
+    const row = doneSpanLabel(ITEMS[0], detail({ planMs: ms, doneMs: new Map([['known', ms]]) }), 'en') as unknown as HTMLTimeElement;
+    const plan = planSpanLabel({ lifecycle: 'completed', revision: 4 }, detail({ planMs: ms, doneMs: new Map() }), 'en') as unknown as HTMLTimeElement;
+    for (const node of [row, plan]) {
+      assert.equal(node.dateTime, iso, String(ms));
+      assert.match(node.dateTime, /^PT(0|[1-9]\d*)(\.\d{1,3})?S$/);
+      assert.equal(node.dataset.duration, String(ms));
+    }
+  }
+  // A sub-second span: visible "<1 min", a positive machine value, never PT0S.
+  const sub = doneSpanLabel(ITEMS[0], detail({ planMs: null, doneMs: new Map([['known', 500]]) }), 'en') as unknown as HTMLTimeElement;
+  assert.equal(sub.textContent, 'Reported time: <1 min');
+  assert.notEqual(sub.dateTime, 'PT0S');
+});
+
 test('figures need complete detail at the plan revision, and only done task rows get one', () => {
   assert.equal(planSpanLabel({ lifecycle: 'completed', revision: 5 }, KNOWN, 'en'), null);
   assert.equal(planSpanLabel({ lifecycle: 'completed', revision: 4 }, null, 'en'), null);

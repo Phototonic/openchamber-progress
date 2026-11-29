@@ -36,8 +36,16 @@ const COPY = {
 } satisfies Record<InterfaceLanguage, unknown>;
 
 const copyFor = (locale: string) => COPY[resolveLanguage('auto', locale)];
-/** ISO 8601 duration for `<time datetime>`, whole seconds. */
-const isoDuration = (ms: number) => `PT${Math.floor(ms / 1000)}S`;
+/**
+ * ISO 8601 duration for `<time datetime>` with exact milliseconds ("PT0.5S", "PT1.234S", "PT480S").
+ * Integer arithmetic, not `ms / 1000`: every positive safe integer stays exact, with at most three
+ * decimals and never exponent notation.
+ */
+const isoDuration = (ms: number) => {
+  const rest = ms % 1000;
+  const fraction = String(rest).padStart(3, '0').replace(/0+$/, '');
+  return `PT${(ms - rest) / 1000}${fraction ? `.${fraction}` : ''}S`;
+};
 
 function label(className: string, ms: number | null, testid: string) {
   const node = ms === null ? document.createElement('span') : document.createElement('time');
