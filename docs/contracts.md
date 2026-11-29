@@ -946,6 +946,38 @@ The setup routes below share the standalone utility's validator, never a general
 filesystem endpoint. Service reports record-only coverage, not live
 SDK coverage. Navigation must be verified against the CURRENT host.
 
+## Reported durations revision 1 (additive v2 detail read)
+
+Ready `/health` advertises `reportedDurations:1`. Only a ready reply with that
+exact numeric capability enables the selected-plan reader to request
+`reportedDurations=1` on the first authenticated `GET /v1/plan` page (cursor
+omitted or zero). Other values or use on a continuation are invalid. Ordinary
+detail requests and replies remain valid without this option. No duration
+projection is added to other routes or agent tool reads. Protocol and schema
+remain **2**; there are no persisted fields, migrations or report input changes.
+
+The first-page reply may include `reportedDurations: { planMs: number | null,
+doneMs: Record<string, number> }` in `PlanRead`. The projection covers the whole
+plan at the enclosing detail's store, source binding, source, plan, revision
+and cleanup generation, not only the items on page zero. Join it only to
+complete detail at that identity; discard it on restart or retirement. All
+numbers are positive safe integers in milliseconds. `planMs` measures the
+first-to-latest accepted plan report at that revision; it is not a sum of
+tasks or time since publication. `doneMs` has own entries only for current done
+tasks with proved spans, from first working in the completed attempt to entry
+into done, including time spent waiting in that attempt. These are fixed
+reported wall times, not active work, viewer clock measurements, or estimates.
+
+`null` for `planMs`, an absent task key, or an omitted projection means the
+affected span is unknown, not zero. Unproved evidence does not erase
+independently known figures or permit a lower bound. The completion proof
+shares the blocked timing walk's per-read caps of 128 revision visits and 8 MiB
+of snapshot text admitted before materialization, with at most 1,000 items per
+snapshot. No per-task or continuation scan is added. If the projection would
+overflow the existing detail reply limit, omit it rather than failing an
+otherwise valid reply. Existing `timing` and `blockedTiming` retain their
+anchors, lower bounds and ticking behavior.
+
 ## Needs you inbox revision 1 (additive v2 read)
 
 Ready `/health` advertises `needsYouInbox:1`. Only that exact capability enables

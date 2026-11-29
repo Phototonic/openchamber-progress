@@ -78,7 +78,24 @@ export interface SearchState extends SearchIdentity { captureEnabled: boolean; d
 export interface PlanTiming { readAt: string; items: Record<string, { since: string; kind: 'exact' | 'lower-bound' }> }
 /** Response-only reported-blocked history, never working time. Missing/unusable entries are unknown. */
 export interface BlockedTiming { readAt: string; items: Record<string, { since: string; kind: 'exact' | 'lower-bound' }> }
-export interface PlanRead { plan: PlanSummary; items: Page<Item>; contributions: Page<Contribution>; links: PlanState['links']; timing?: PlanTiming; blockedTiming?: BlockedTiming }
+/** Additive v2 detail read revision 1. Only ready health can advertise support. */
+export interface ReportedDurationsCapability { reportedDurations?: 1 }
+/** Optional query field of GET /v1/plan at cursor zero, not a report-tool input. */
+export interface ReportedDurationsQuery { reportedDurations?: '1' }
+/** Completion proof shares the blocked timing history walk and its admission ceilings. */
+export const REPORTED_DURATIONS_LIMITS = {
+  snapshotVisits: BLOCKER_LIMITS.snapshotVisits,
+  inputBytes: BLOCKER_LIMITS.inputBytes,
+  taskEntries: BLOCKER_LIMITS.taskEntries,
+} as const;
+/** Response-only wall times for the entire pinned plan. Values are positive safe integers in ms. */
+export interface ReportedDurations {
+  /** Null means the plan span is unknown. */
+  planMs: number | null;
+  /** Sparse: only current done task IDs with proved spans have own entries. */
+  doneMs: Record<string, number>;
+}
+export interface PlanRead { plan: PlanSummary; items: Page<Item>; contributions: Page<Contribution>; links: PlanState['links']; timing?: PlanTiming; blockedTiming?: BlockedTiming; reportedDurations?: ReportedDurations }
 /** Additive graph read revision 1; independent of detail pagination. */
 export interface PlanGraphItem { id: string; kind: 'task' | 'group'; status: Status; parentId: string | null; dependencies: string[] }
 export interface PlanGraphRequest { storeId: string; binding: Envelope['sourceBinding']; source: string; plan: string; revision: number; cleanupRev: number }

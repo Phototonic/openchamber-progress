@@ -573,6 +573,8 @@ export function startView<U>(spec: ViewSpec<U>) {
   const details = new Map<string, { revision: number; requested: number; cleanup: number; requestedCleanup: number; captureEnabled: boolean | undefined; generation: number; value: Loadable<PlanDetail>; result?: DetailResult; historical?: DetailSnapshot; listRead?: number; requestedToken?: DelegationToken; refreshing?: { token: DelegationToken }; tokenRead?: number }>();
   /** Waiting-delegation notes are painted on task rows; Work Status has none, so it never asks. */
   const asksIntent = spec.surface !== 'status';
+  // Reported durations belong to the selected rail/board reading, never Work Status.
+  const asksDurations = spec.surface !== 'status';
   let listReads = 0;
   const documents = new Map<string, Loadable<DocumentBody>>();
   const histories = new Map<string, Loadable<{ entries: HistoryEntry[]; truncated: boolean }>>();
@@ -899,7 +901,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   /**
    * Plan action support is what the service last said, whichever list is shown.
    */
-  const AFTER_CLEANUP_FACTS = new Set(['planChangeDigests', 'planTaskSearch', 'documentCaptureComparison', 'subagentRuns', 'needsYouInbox', 'delegationIntent']);
+  const AFTER_CLEANUP_FACTS = new Set(['planChangeDigests', 'planTaskSearch', 'documentCaptureComparison', 'subagentRuns', 'needsYouInbox', 'delegationIntent', 'reportedDurations']);
   const withCleanupFacts = (base: HealthView, latest: HealthView | null): HealthView => {
     if (!latest || base.planCleanup === latest.planCleanup && base.planCleanupActive === latest.planCleanupActive && base.planUserCancel === latest.planUserCancel) return base;
     const { planCleanup: _support, planCleanupActive: _active, planUserCancel: _cancel, ...rest } = base;
@@ -1440,7 +1442,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       const own = () => !disposed && id === identity && generation === cacheGeneration && details.get(p.key) === pending;
       detailQueue = detailQueue.then(async () => {
         if (!own()) return;
-        let result = await readDetail(guardedHost(own), p, undefined, undefined, asksIntent && health?.delegationIntent === 1);
+        let result = await readDetail(guardedHost(own), p, undefined, undefined, asksIntent && health?.delegationIntent === 1, asksDurations && health?.reportedDurations === 1);
         if (!own()) return;
         // A capture toggle can overtake a queued/held detail read at the same plan revision.
         if (captureEnabled !== read?.captureEnabled) { details.delete(p.key); bump(); return; }
@@ -1464,7 +1466,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     const own = () => !disposed && id === identity && generation === cacheGeneration && details.get(p.key) === pending;
     detailQueue = detailQueue.then(async () => {
       if (!own()) return;
-      let result = await readDetail(guardedHost(own), p, undefined, undefined, asksIntent && health?.delegationIntent === 1);
+      let result = await readDetail(guardedHost(own), p, undefined, undefined, asksIntent && health?.delegationIntent === 1, asksDurations && health?.reportedDurations === 1);
       if (!own()) return;
       if (captureEnabled !== read?.captureEnabled) { details.delete(p.key); bump(); return; }
       if (result.snapshot && !matchesSnapshot(result.snapshot, p)) result = { ok: false, snapshot: null, cause: { kind: 'identity-contract' }, failure: { kind: 'invalid', code: 'CONTRACT', message: 'The detail reading identity was refused.' } };

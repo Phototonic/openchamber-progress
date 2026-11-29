@@ -16,7 +16,7 @@ import { platformErrorCode,writerTarget } from '../shared/platform.ts';
 import type { ManagedSetupAction } from '../shared/progress.ts';
 import type { SetupController } from './setup-controller.ts';
 import { taskTiming } from './task-timing.ts';
-import { blockedTiming } from './blocked-timing.ts';
+import { blockedAndReportedTiming, blockedTiming } from './blocked-timing.ts';
 import { RELEASE } from '../shared/release.ts';
 import { parseCleanup } from '../shared/cleanup.ts';
 import { SEARCH_LIMITS, type SearchOptions, type SearchKey } from '../shared/progress.ts';
@@ -48,8 +48,9 @@ export function createProgressServer(store: Store | undefined, token: string, un
   let standaloneRuns=false,standaloneError=unavailableCode;
   if(!setup&&store)try{standaloneRuns=['current','previous'].includes(store.subagentRunStorage());}catch(e){standaloneError=storageError(e).code;}
   const server = http.createServer({maxHeaderSize:32*1024},async (req,res) => {
-    function answer(status: number, body: unknown) {
+    function answer(status: number, body: unknown, withoutOptionalProjection?: object) {
       let text = JSON.stringify(body);
+      if (withoutOptionalProjection && Buffer.byteLength(text) > LIMITS.responseBytes) text = JSON.stringify(withoutOptionalProjection);
       if (Buffer.byteLength(text) > LIMITS.responseBytes) { status=413;text=JSON.stringify({error:'response-too-large'}); }
       res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}); res.end(text);
     }
@@ -205,7 +206,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(!setup&&(!store||standaloneError))return answer(503,{error:standaloneError??'storage'});
         const snapshot=setup?setup.health():{state:'ready',ready:true,sqlite:true,diagnostics:[],subagentRuns:standaloneRuns};
         const {subagentRuns,...health}=snapshot;
-        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(health.ready?{planComposerHandoff:1,planGraph:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,documentCaptureComparison:1,...(subagentRuns?{subagentRuns:1}:{})}:{}),
+        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(health.ready?{planComposerHandoff:1,planGraph:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,documentCaptureComparison:1,reportedDurations:1,...(subagentRuns?{subagentRuns:1}:{})}:{}),
           protocolVersion:VERSION,schemaVersion:VERSION,runtime:{node:process.versions.node,bun:process.versions.bun??null}});
       }
       if (url.pathname === '/v1/capture/disable' || url.pathname === '/v1/capture/enable') {
@@ -230,7 +231,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
       routes['/v1/needs-you']=['storeId','binding','source','cursor','limit','timing'];
       routes['/v1/plans'].push('needsYou','needsYouTiming','delegationIntent');
       routes['/v1/search-state'].push('needsYou','needsYouTiming');
-      routes['/v1/plan'].push('delegationIntent');
+      routes['/v1/plan'].push('delegationIntent','reportedDurations');
       routes['/v1/plan-graph']=['storeId','binding','source','plan','revision','cleanupRev'];
       routes['/v1/document-comparison']=['storeId','binding','source','plan','cleanupRev','before','after'];
       const activity = url.pathname === '/v1/history' && url.searchParams.has('through');
@@ -244,6 +245,8 @@ export function createProgressServer(store: Store | undefined, token: string, un
       if(url.searchParams.has('needsYou') && url.searchParams.get('needsYou')!=='1')throw new ProgressError('invalid');
       if(url.searchParams.has('needsYouTiming') && (url.searchParams.get('needsYouTiming')!=='1' || !url.searchParams.has('needsYou')))throw new ProgressError('invalid');
       if(url.searchParams.has('delegationIntent') && url.searchParams.get('delegationIntent')!=='1')throw new ProgressError('invalid');
+      const wantsDurations = url.searchParams.has('reportedDurations');
+      if(wantsDurations && url.searchParams.get('reportedDurations')!=='1')throw new ProgressError('invalid');
       const number = (key: string, fallback: number) => { const v = url.searchParams.get(key); if (v === null) return fallback; if (!/^\d{1,9}$/.test(v)) throw new ProgressError('invalid'); return Number(v); };
       const text = (key: string, required = false) => { const v = url.searchParams.get(key) ?? undefined; if (required && !v || v !== undefined && (key === 'directory' ? v.length > 4096 || v.includes('\0') : !identifier(v))) throw new ProgressError('invalid'); return v; };
       if(!currentStore)return answer(503,{error:active.error??'storage'});
@@ -293,10 +296,14 @@ export function createProgressServer(store: Store | undefined, token: string, un
       }
       if (url.pathname === '/v1/plan') {
         const cursor=number('cursor',0);
-        if(url.searchParams.has('delegationIntent')&&cursor!==0)throw new ProgressError('invalid');
+        if((url.searchParams.has('delegationIntent')||wantsDurations)&&cursor!==0)throw new ProgressError('invalid');
         const detail=currentStore.detail(source,plan,cursor);
         const overlay=url.searchParams.has('delegationIntent')?delegationView(currentStore,detail,detail.plan).view:undefined;
-        return answer(200,{...detail,timing:taskTiming(currentStore,detail),blockedTiming:blockedTiming(currentStore,detail),...(overlay?{delegationIntent:overlay}:{})});
+        const timing=taskTiming(currentStore,detail);
+        const projections=wantsDurations?blockedAndReportedTiming(currentStore,detail):{blockedTiming:blockedTiming(currentStore,detail)};
+        const body={...detail,timing,blockedTiming:projections.blockedTiming,...(overlay?{delegationIntent:overlay}:{})};
+        return 'reportedDurations' in projections && projections.reportedDurations
+          ? answer(200,{...body,reportedDurations:projections.reportedDurations},body) : answer(200,body);
       }
       if (url.pathname === '/v1/document') return answer(200,currentStore.document(source,plan,number('cursor',0),url.searchParams.has('capture')?number('capture',0):undefined));
       if (activity) {

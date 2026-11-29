@@ -295,6 +295,9 @@ export class Store {
     });
   }
   bindReads(sourceId:string,verified:boolean) {const source=this.db.prepare('SELECT verified FROM sources WHERE id=?').get(sourceId);need(source,'binding');this.readBinding={sourceId,verified:verified&&Boolean(source.verified)};}
+  matchesReadBinding(binding: Envelope['sourceBinding']): boolean {
+    return binding.sourceId === this.readBinding.sourceId && binding.verified === this.readBinding.verified;
+  }
   private transaction<T>(write: boolean, action: () => T): T {
     try { this.db.exec(write ? 'BEGIN IMMEDIATE' : 'BEGIN'); }
     catch (e) { throw storageError(e); }

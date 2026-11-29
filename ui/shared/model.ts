@@ -167,7 +167,16 @@ export interface PlanDetail {
   blockedTiming?: Record<string, ElapsedAnchor>;
   /** Delegation overlay of the first page, when requested and supplied (see IntentView). */
   intent?: IntentView;
+  /**
+   * Fixed reported wall times of this complete detail (docs/contracts.md, Reported durations).
+   * Absent: not requested, not supplied or unreadable. A null plan span, or a current done task
+   * without an entry, is unknown, never zero. Never advanced by any clock.
+   */
+  reportedDurations?: ReportedDurationsView;
 }
+
+/** Validated plan span and spans of current done task IDs only, in milliseconds. */
+export interface ReportedDurationsView { planMs: number | null; doneMs: ReadonlyMap<string, number> }
 
 /**
  * One task's reported-working interval, anchored to the service clock: `readAt - since` at the
@@ -213,7 +222,7 @@ export interface StoreRead {
   multiPage?: boolean;
 }
 
-export interface HealthView { ready: boolean; sqlite: boolean; node?: string; diagnostics: string[]; planCleanup?: 1; planCleanupActive?: 1; planUserCancel?: 1; planChangeDigests?: 1; planTaskSearch?: 1; documentCaptureComparison?: 1; subagentRuns?: 1; planGraph?: 1; needsYouInbox?: 1; delegationIntent?: 1 }
+export interface HealthView { ready: boolean; sqlite: boolean; node?: string; diagnostics: string[]; planCleanup?: 1; planCleanupActive?: 1; planUserCancel?: 1; planChangeDigests?: 1; planTaskSearch?: 1; documentCaptureComparison?: 1; subagentRuns?: 1; planGraph?: 1; needsYouInbox?: 1; delegationIntent?: 1; reportedDurations?: 1 }
 /** Canonical revision-1 graph DTO, with no presentation or detail semantics. */
 export type { PlanGraphRead, PlanGraphRequest, PlanGraphItem } from '../../shared/progress.ts';
 
