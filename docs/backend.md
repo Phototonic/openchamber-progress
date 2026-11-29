@@ -1322,6 +1322,46 @@ The ignored isolated service fixture includes copied companion/setup siblings.
 This is not final package/distribution or browser validation; those require a
 stable-input build and companion byte-identity check.
 
+### Completed attempt and plan durations
+
+Ready health advertises `reportedDurations:1`. Only the authenticated
+first-page `GET /v1/plan` opt-in adds the optional projection; ordinary,
+continuation, tool, inbox and polling reads do not derive durations. See the
+[wire contract](contracts.md#reported-durations-revision-1-additive-v2-detail-read).
+
+The plan span starts at the validated revision-one contribution already on
+page zero. It ends at the pinned snapshot's report time: automatic assignment
+binding preserves that time even when its contribution is newer. For a fixed
+user-cancellation revision, the same walk uses the immediate active
+predecessor's report time instead. A later explicit reopen extends the span
+from the original first report. Neither plan nor task spans use the viewer
+clock or sum concurrent task intervals.
+
+The blocked reader's revision-pinned transaction also feeds the completion
+reader on opt-in, checking store, source binding, plan, page/revision and
+cleanup generation. It indexes each admitted snapshot by item ID and walks
+all current done IDs together, even those on later pages. For each task it
+finds the first done snapshot and proves the earliest working report in that
+attempt; pending and blocked time between the endpoints still counts. A prior
+done/skipped state, removal, kind change or earlier closure ends the attempt.
+A task held done through closure and reopening retains a proved interval.
+Atomic finish with explicit changes is a report; closure alone is not task
+completion.
+
+The shared walk admits at most 128 revisions and 8 MiB of snapshot text
+(checked in SQL before materialization), with at most 1,000 items per snapshot.
+There is no third history scan; working timing remains independent. An
+incomplete, invalid or non-positive span stays unknown. A defect found only
+after blocked timing has settled cannot invalidate the proved blocked timing,
+and an older gap does not erase separately proved durations. The service omits
+the projection if it alone would push an otherwise valid reply over 1 MiB.
+No cache, persisted data, backfill or schema change is needed.
+
+`tests/backend/reported-durations.test.ts` exercises authenticated loopback
+HTTP and disposable SQLite with a controlled report clock, including an
+eight-minute span through a wait, parallel work, reopen, user cancellation,
+bounded partial proof and legacy response preservation.
+
 ### Legacy companion comparison / historical setup UI seam
 
 This subsection and the next describe retained legacy/test-injected controllers,

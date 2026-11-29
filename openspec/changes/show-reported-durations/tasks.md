@@ -4,8 +4,8 @@
 
 ## 2. Data: derive the reported spans
 
-- [ ] 2.1 Extend the service's first-page detail projection. Use the revision-one report and pinned last-report time for the plan; use the bounded shared history walk for current done tasks. Respect attempt boundaries, cancellation vs report time, identity, byte limits and read-only admission. Document the derivation and limits in `docs/backend.md`.
-- [ ] 2.2 Extend the real SQLite/HTTP timing checks with controlled report times: concurrent tasks, wait/resume, repeated done and replay, atomic finish, reopen with/without working, skip and ID reuse, automatic binding and user cancellation. Assert both the requested values and the absence of duration data on ordinary or continuation reads. Exercise a paged large plan and a capped or damaged proof; verify unknown without losing an independently known span or disturbing existing working/blocked timing.
+- [x] 2.1 Extend the service's first-page detail projection. Use the revision-one report and pinned last-report time for the plan; use the bounded shared history walk for current done tasks. Respect attempt boundaries, cancellation vs report time, identity, byte limits and read-only admission. Document the derivation and limits in `docs/backend.md`.
+- [x] 2.2 Extend the real SQLite/HTTP timing checks with controlled report times: concurrent tasks, wait/resume, repeated done and replay, atomic finish, reopen with/without working, skip and ID reuse, automatic binding and user cancellation. Assert both the requested values and the absence of duration data on ordinary or continuation reads. Exercise a paged large plan and a capped or damaged proof; verify unknown without losing an independently known span or disturbing existing working/blocked timing.
 
 ## 3. UI: read the result in the rail and board
 
