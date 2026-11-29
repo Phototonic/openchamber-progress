@@ -1,7 +1,8 @@
 // Synthetic SDK workspace + service fixture for the sub-agents section, NOT native-host proof.
 // Serves the current built guests (ui/*/main.js) on loopback with a synthetic sub-agent runs
 // revision-1 read (same wire shape as shared/subagent-runs.ts, run format 2 with recording-gap
-// notices and the dismissal route by default). Every session, plan and title here is synthetic. node --experimental-strip-types tests/browser/subagent-activity-fixture.ts [port]
+// notices and the dismissal route by default; qa.inbox opts in to an empty, complete Needs you read).
+// Every session, plan and title here is synthetic. node --experimental-strip-types tests/browser/subagent-activity-fixture.ts [port]
 import { createServer } from 'node:http';
 import { HEALTH, envelope, summary, docRef, setupRead, at } from './fixtures.ts';
 import type { Item } from '../../shared/progress.ts';
@@ -76,6 +77,18 @@ window.qa={session:null,directory:'/fixture/Alpha',capture:true,capable:true,con
   ws:{projectsState:'ready',projects:[{id:'proj-alpha',name:'Alpha',directory:'/fixture/Alpha'},{id:'proj-beta',name:'Beta',directory:'/fixture/Beta'}],
   sessions:${JSON.stringify(sessions)},state:{'proj-alpha':'ready','proj-beta':'ready'},coverage:{'proj-alpha':[{directory:'/fixture/Alpha',state:'ready'}],'proj-beta':[{directory:'/fixture/Beta',state:'ready'}]}}};
 let revision=1;qa.bump=()=>{revision++;return revision};
+// Opt-in Needs you read (inbox revision 1, list extension only): advertised in health and served as
+// one complete, empty window, so a rendered zero is a loaded zero rather than an unsupported inbox.
+qa.inbox=false;
+const inboxWindow=()=>({protocolVersion:2,schemaVersion:2,needsYouInbox:1,storeId:base.storeId,sourceBinding:base.sourceBinding,readAt:new Date(Date.now()+qa.clock).toISOString(),captureEnabled:qa.capture,
+  rows:[],counts:{needsYou:0,alsoBlocked:0},nextCursor:null,coverage:{kind:'observed-current',complete:true,exhausted:true,gapped:false,skippedRecords:0,reasons:[]}});
+// 51 recorded running children of M (one page holds 50), all host-listed; the last one has the
+// given host activity. M-live is idled so only these children are in play; qa.restoreMany undoes it.
+qa.fiftyOne=(prefix,last='running')=>{qa.set('M-live',{activity:'idle'});qa.runs.M.saved=qa.runs.M.useful;n=1300;
+  qa.runs.M.useful=Array.from({length:51},(_,i)=>run('M',prefix+i,'running',{ago:1+i,plan:'plan-many',description:'Parallel batch '+i,agent:'migrator'}));
+  for(let i=0;i<51;i++)qa.ws.sessions['proj-alpha'].push({id:prefix+i,title:'Parallel batch '+i,projectId:'proj-alpha',directory:'/fixture/Alpha',parentId:'M',createdAt:500+i,updatedAt:0,archivedAt:null,worktree:null,activity:i===50?last:'running',outcome:null,items:[]});
+  qa.bump();qa.push('sessions');return true};
+qa.restoreMany=(prefix)=>{qa.set('M-live',{activity:'running'});qa.runs.M.useful=qa.runs.M.saved;qa.ws.sessions['proj-alpha']=qa.ws.sessions['proj-alpha'].filter(s=>!(s.id.startsWith(prefix)&&/^\\d+$/.test(s.id.slice(prefix.length))));qa.bump();qa.push('sessions');return true};
 // Recording-gap notices (run format 2, service-side as in shared/subagent-runs.ts): store-wide
 // metadata, attention derived at reply time from the SERVICE clock, which tests move with
 // qa.advance (no waiting). Synthetic transport only. A root's own loss flag stands for a gap
@@ -139,9 +152,9 @@ addEventListener('message',e=>{const f=[...document.querySelectorAll('iframe')].
  else if(m.type==='service-request'){
   const q=m.payload;qa.requests.push({surface:s,context:qa.session,method:q.method||'GET',path:q.path,query:q.query});let body=null;const env={...base,captureEnabled:qa.capture,diagnostics:qa.capture?[]:['capture-disabled']};
   const local=plans.filter(p=>p.sourceId==='src-local');
-  if(q.path==='/health')body={...${JSON.stringify({ ...HEALTH, planCleanup: 1 })},...(qa.capable?{subagentRuns:1}:{})};
+  if(q.path==='/health')body={...${JSON.stringify({ ...HEALTH, planCleanup: 1 })},...(qa.capable?{subagentRuns:1}:{}),...(qa.inbox?{needsYouInbox:1}:{})};
   else if(q.path==='/v1/setup')body={...${JSON.stringify(setupRead())},captureEnabled:qa.capture};
-  else if(q.path==='/v1/plans'){const sid=q.query?.session;body={...env,data:q.query?.archived==='only'?[]:sid?local.filter(p=>(participants[sid]||[]).includes(p.id)):plans,nextCursor:qa.partialPlans?'older':null};}
+  else if(q.path==='/v1/plans'){const sid=q.query?.session;body={...env,data:q.query?.archived==='only'?[]:sid?local.filter(p=>(participants[sid]||[]).includes(p.id)):plans,nextCursor:qa.partialPlans?'older':null,...(qa.inbox&&q.query?.needsYou==='1'?{needsYou:inboxWindow()}:{})};}
   else if(q.path==='/v1/plan'){const p=plans.find(p=>p.id===q.query?.plan&&p.sourceId===q.query?.source);if(p)body=p.sourceId!=='src-local'?{...env,plan:p,items:{data:[{id:'task-1',title:'Lookalike task',kind:'task',status:'working'}],nextCursor:null},contributions:{data:[],nextCursor:null},links:[]}:p.id==='plan-alpha'?{...env,plan:p,items:{data:items,nextCursor:null},contributions:{data:contributions,nextCursor:null},links}:{...env,plan:p,items:{data:[{id:'m-1',title:'Migrate every table',kind:'task',status:'working',assigneeSessionId:'M'}],nextCursor:null},contributions:{data:[],nextCursor:null},links:[]};}
   else if(q.path==='/v1/document')body={...env,document:${JSON.stringify(docRef())},text:'# Release preparation\\n\\nSynthetic example.',nextCursor:null};
   else if(q.path==='/v1/history')body={...env,data:[1,2,3,4].map(r=>({revision:r,structuralRevision:1,lifecycle:'active',reportedAt:plans[0].reportedAt})),nextCursor:null};
