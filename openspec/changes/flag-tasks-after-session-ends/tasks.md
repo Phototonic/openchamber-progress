@@ -1,6 +1,6 @@
 ## 1. Publish the read contract
 
-- [ ] 1.1 Define the optional, pinned turn observation and its absence/retirement semantics in the shared v2 types and `docs/contracts.md`. Include ordinary and search-selected freshness at unchanged revision. Freeze this interface before its service and guest consumers; keep it out of reports, receipts and snapshots.
+- [x] 1.1 Define the optional, pinned turn observation and its absence/retirement semantics in the shared v2 types and `docs/contracts.md`. Include ordinary and search-selected freshness at unchanged revision. Freeze this interface before its service and guest consumers; keep it out of reports, receipts and snapshots.
 
 ## 2. Service subscription and verified observations
 
