@@ -3,7 +3,7 @@
 // view model. Probe v1 is no longer accepted.
 import { CAPTURE_LIMITS } from '../../shared/document-comparison.ts';
 import { PLAN_USER_CANCEL, PLAN_USER_CANCEL_MAX_BYTES, type UserCancelReceipt, type UserCancelRequest } from '../../shared/user-cancel.ts';
-import { BLOCKER_LIMITS, LIMITS, MANAGED_ACTION_CODES, MANAGED_ACTION_STAGES, identifier, type PlanActivityRequest, type PlanActivityRow, type PlanGraphRequest, type PlanGraphRead } from '../../shared/progress.ts';
+import { BLOCKER_LIMITS, LIMITS, REPORTED_DURATIONS_LIMITS, MANAGED_ACTION_CODES, MANAGED_ACTION_STAGES, identifier, type PlanActivityRequest, type PlanActivityRow, type PlanGraphRequest, type PlanGraphRead } from '../../shared/progress.ts';
 import { GRAPH_LIMITS, graphInteger, graphItems } from '../../shared/plan-graph.ts';
 import { parseManagedFreshStepProgress, parseManagedStepProgress } from './setup-steps.ts';
 import type { CaptureRequest, CaptureEntry, CaptureIndex, CaptureComparison, CaptureIdentity } from '../../shared/document-comparison.ts';
@@ -61,7 +61,29 @@ export function parseHealth(body: string): HealthView & { planComposerHandoff?: 
   const composer = v.planComposerHandoff === 1 ? { planComposerHandoff: 1 as const } : {};
   const userCancel: Pick<HealthView, 'planUserCancel'> = v.ready && v.planUserCancel === PLAN_USER_CANCEL ? { planUserCancel: PLAN_USER_CANCEL } : {};
   const state = v.state === 'starting' || v.state === 'unconfigured' || v.state === 'ready' || v.state === 'refused' ? v.state : undefined;
-  return { ...composer, ...(state ? {state} : {}), ready: v.ready, sqlite: v.sqlite === true, node: optStr(runtime.node), diagnostics: Array.isArray(v.diagnostics) ? v.diagnostics.filter(isStr) : [], ...(v.planGraph === 1 ? { planGraph: 1 as const } : {}), ...(v.planCleanup === 1 ? { planCleanup: 1 as const } : {}), ...(v.planCleanupActive === 1 ? { planCleanupActive: 1 as const } : {}), ...userCancel, ...(v.planChangeDigests === 1 ? { planChangeDigests: 1 as const } : {}), ...(v.planTaskSearch === 1 ? { planTaskSearch: 1 as const } : {}), ...(v.documentCaptureComparison === 1 ? { documentCaptureComparison: 1 as const } : {}), ...(v.subagentRuns === 1 ? { subagentRuns: 1 as const } : {}), ...(supportsNeedsYou(v.needsYouInbox) ? { needsYouInbox: 1 as const } : {}), ...(supportsDelegationIntent(v.delegationIntent) ? { delegationIntent: 1 as const } : {}) };
+  return { ...composer, ...(state ? {state} : {}), ready: v.ready, sqlite: v.sqlite === true, node: optStr(runtime.node), diagnostics: Array.isArray(v.diagnostics) ? v.diagnostics.filter(isStr) : [], ...(v.planGraph === 1 ? { planGraph: 1 as const } : {}), ...(v.planCleanup === 1 ? { planCleanup: 1 as const } : {}), ...(v.planCleanupActive === 1 ? { planCleanupActive: 1 as const } : {}), ...userCancel, ...(v.planChangeDigests === 1 ? { planChangeDigests: 1 as const } : {}), ...(v.planTaskSearch === 1 ? { planTaskSearch: 1 as const } : {}), ...(v.documentCaptureComparison === 1 ? { documentCaptureComparison: 1 as const } : {}), ...(v.subagentRuns === 1 ? { subagentRuns: 1 as const } : {}), ...(supportsNeedsYou(v.needsYouInbox) ? { needsYouInbox: 1 as const } : {}), ...(supportsDelegationIntent(v.delegationIntent) ? { delegationIntent: 1 as const } : {}), ...(v.ready === true && v.reportedDurations === 1 ? { reportedDurations: 1 as const } : {}) };
+}
+
+/**
+ * Reported durations revision 1: `reportedDurations=1` rides only on the first detail page, and
+ * only when ready health advertises it; older services never see it.
+ */
+export const durationsQuery = (asked: boolean): Record<string, string> => (asked ? { reportedDurations: '1' } : {});
+const durationMs = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+
+/**
+ * Optional fixed spans of a first detail page. Doubt reads as no claim: an absent, malformed or
+ * oversized projection gives null (every figure unknown); an unreadable plan span is null and an
+ * unreadable task entry is dropped, each without spoiling an independently valid figure. Own keys
+ * only. The caller joins entries to the complete detail's current done tasks.
+ */
+export function parseReportedDurations(v: unknown): { planMs: number | null; doneMs: Map<string, number> } | null {
+  if (!isRec(v) || !isRec(v.doneMs)) return null;
+  const entries = Object.entries(v.doneMs);
+  if (entries.length > REPORTED_DURATIONS_LIMITS.taskEntries) return null;
+  const doneMs = new Map<string, number>();
+  for (const [id, ms] of entries) if (id && durationMs(ms)) doneMs.set(id, ms);
+  return { planMs: durationMs(v.planMs) ? v.planMs : null, doneMs };
 }
 
 /**
@@ -484,6 +506,7 @@ export function parsePlanPage(body: string) {
     }),
     timing: parseTiming(v.timing),
     blockedTiming: parseBlockedTiming(v.blockedTiming),
+    reportedDurations: parseReportedDurations(v.reportedDurations),
   };
 }
 

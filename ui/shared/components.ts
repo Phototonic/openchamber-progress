@@ -24,6 +24,7 @@ import type { MoreMenuItem } from './primitives.ts';
 import { cancelCopy } from './plan-user-cancel.ts';
 import type { DetailView } from './default-view.ts';
 import { planStatus, planStatusLabel, type PlanStatus } from './plan-status.ts';
+import { doneSpanLabel, planSpanLabel } from './reported-durations-view.ts';
 
 /** `applyDeviceHooks` (phone-layout.ts) applies these to the document element from the host's ready
  * device hints; CSS remains responsive without hints.
@@ -821,6 +822,8 @@ export class ProgressShell {
       const quiet = quietAge(plan, vc.env);
       if (quiet) meta.append(quiet);
       else if (plan.lifecycle === 'active' && vc.env.now - Date.parse(plan.reportedAt) > 3_600_000) meta.append(age(plan.reportedAt, vc.env, say('Updated ', vc.env.locale)));
+      const span = planSpanLabel(plan, ready, vc.env.locale);
+      if (span) meta.append(span);
       if (plan.sourceId !== vc.env.boundSource) meta.append(warningBadge(say('From another OpenCode setup', vc.env.locale), 'info'));
       if (vc.env.unverifiedSources.has(plan.sourceId)) meta.append(warningBadge(say('OpenCode install not connected', vc.env.locale)));
       const linked = linkedWorkChips(plan, vc.env);
@@ -1652,6 +1655,7 @@ function rowMeta(p: Paint, row: ProgressRow) {
   const meta = el('span', 'ap-trow-meta');
   if (item.status === 'working') { const e = elapsedLabel(p.plan, item, p.detail, p.env); if (e) meta.append(e); }
   else if (item.status === 'blocked' && p.proj.guidance) meta.append(categoryTag(item, p.env.locale), blockedWaitLabel(item, p.detail, p.env, false));
+  else if (item.status === 'done') { const d = doneSpanLabel(item, p.detail, p.env.locale); if (d) meta.append(d); }
   else if (row.state === 'ready') { const w = el('span', 'ap-trow-ready', say('Ready', p.env.locale)); w.setAttribute('aria-hidden', 'true'); meta.append(w); }
   else if (row.state === 'waiting') {
     const open = (item.dependencies ?? []).filter((id) => p.byId.get(id)?.status !== 'done').length;

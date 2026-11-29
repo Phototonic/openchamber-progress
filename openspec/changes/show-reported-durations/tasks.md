@@ -9,9 +9,9 @@
 
 ## 3. UI: read the result in the rail and board
 
-- [ ] 3.1 Against the frozen contract, validate the optional projection in the guest adapter, carry it only with complete matching detail, and extend the shared header and Done rows. Use existing formatting and host tokens in en, ru and zh-CN. Update `docs/ui.md`; leave active timers, filters, counts, exports and Work Status alone.
-- [ ] 3.2 Add focused guest checks for absent support, invalid values, a revision restart, a short measured span and unknown. Verify that language changes and elapsed wall-clock time reformat or preserve fixed values without advancing them. Switch the consumer to the capability-gated first-page option once the producer's wire proof passes.
+- [x] 3.1 Against the frozen contract, validate the optional projection in the guest adapter, carry it only with complete matching detail, and extend the shared header and Done rows. Use existing formatting and host tokens in en, ru and zh-CN. Update `docs/ui.md`; leave active timers, filters, counts, exports and Work Status alone.
+- [x] 3.2 Add focused guest checks for absent support, invalid values, a revision restart, a short measured span and unknown. Verify that language changes and elapsed wall-clock time reformat or preserve fixed values without advancing them. Switch the consumer to the capability-gated first-page option once the producer's wire proof passes.
 
 ## 4. Verify the joined reading
 
-- [ ] 4.1 Build locally with `bun run build:all`. In disposable Chromium with synthetic reports and a disposable service, select the plan, open Done on rail and board, switch language, then reopen and finish a task. Check the header and row times, unknown and skipped states, accessible wording, a narrow translated layout and no duration requests on fold/clock changes. Save representative known/unknown screenshots in an external artifact directory. Keep generated bundles and evidence out of the development change.
+- [x] 4.1 Build locally with `bun run build:all`. In disposable Chromium with synthetic reports and a disposable service, select the plan, open Done on rail and board, switch language, then reopen and finish a task. Check the header and row times, unknown and skipped states, accessible wording, a narrow translated layout and no duration requests on fold/clock changes. Save representative known/unknown screenshots in an external artifact directory. Keep generated bundles and evidence out of the development change.
