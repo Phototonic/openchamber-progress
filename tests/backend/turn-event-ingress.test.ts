@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -8,6 +8,8 @@ import { SESSION_EVENTS_PATH } from '@openchamber/sdk';
 import { hostPackageVersion } from '../../scripts/host-package-version.ts';
 import { LIMITS } from '../../shared/progress.ts';
 import type { TurnEventMetadata } from '../../service/turn-event-ingress.ts';
+import { TurnObservations } from '../../service/turn-observations.ts';
+import { productionFixture } from '../fixtures/production.ts';
 import { startTurnEventService, TURN_EVENT_AT, TURN_EVENT_DIRECTORY, turnEventWire } from '../fixtures/turn-event-service.ts';
 
 async function reply(response: Response, status: number, body: object) {
@@ -117,8 +119,24 @@ test('OpenChamber 2.7.1 parses and dispatches the subscription only after scope 
   let catalogGuest = { ...guest, capabilityGrants: oldGrants };
   assert.equal(events.isSessionEventSubscriber(catalogGuest), false);
   const observed: TurnEventMetadata[] = [];
-  const service = await startTurnEventService(event => { observed.push(event); });
-  t.after(service.stop);
+  const fixture = productionFixture();
+  const main = { ...fixture.actor, sessionId: 'coordinator-alpha', directory: TURN_EVENT_DIRECTORY };
+  const child = { ...main, sessionId: 'child-alpha', parentId: main.sessionId, ancestry: [main.sessionId] };
+  fixture.store.installSubagentRuns();
+  fixture.store.bindReads(fixture.source.id, true);
+  fixture.store.apply({ op: 'start', plan: 'host-plan', oid: 'start', rev: 0, title: 'Host plan', items: [
+    { id: 'main-work', title: 'Main work', kind: 'task', status: 'working' },
+    { id: 'child-work', title: 'Child work', kind: 'task', status: 'working' },
+  ] }, main);
+  fixture.store.apply({ op: 'link', plan: 'host-plan', oid: 'link', rev: 1, child: child.sessionId, assign: ['child-work'] }, main, undefined, child);
+  const commit = fixture.store.detail(fixture.source.id, 'host-plan').contributions.data.find(row => row.revision === 2);
+  assert.ok(commit);
+  const occurredAt = Date.parse(commit.reportedAt);
+  const cacheDir = `${fixture.root}/guest-data`;
+  mkdirSync(cacheDir, { mode: 0o700 });
+  const cache = new TurnObservations(cacheDir, () => occurredAt + 4);
+  const service = await startTurnEventService(event => { observed.push(event); cache.observe(fixture.store, event); }, fixture.store, cache);
+  t.after(async () => { try { await service.stop(); } finally { fixture.cleanup(); } });
   const posted: { kind: string; sessionId: string; status: number; content: boolean }[] = [];
   const warnings: unknown[] = [];
   let transcriptReads = 0;
@@ -148,7 +166,7 @@ test('OpenChamber 2.7.1 parses and dispatches the subscription only after scope 
       throw new Error('unexpected fixture read');
     },
     fetchLastAssistantMessageText: async () => { transcriptReads++; return 'must not be read'; },
-    now: () => TURN_EVENT_AT,
+    now: () => occurredAt + 4,
     warn: (...args: unknown[]) => { warnings.push(args); },
   });
   t.after(() => dispatcher.stop());
@@ -156,12 +174,12 @@ test('OpenChamber 2.7.1 parses and dispatches the subscription only after scope 
   // The dispatcher consults the old catalog, then the re-approved one. Its
   // preparation queue preserves this order, so an old delivery would appear
   // before these three, without needing a sleep to check for absence.
-  dispatcher.processPayload({ type: 'session.error', properties: { sessionID: 'old-scope-session' } }, TURN_EVENT_DIRECTORY);
+  dispatcher.processPayload({ type: 'session.error', created: occurredAt, properties: { sessionID: 'old-scope-session' } }, TURN_EVENT_DIRECTORY);
   catalogGuest = { ...guest, capabilityGrants: newGrants };
   assert.equal(events.isSessionEventSubscriber(catalogGuest), true);
-  dispatcher.processPayload({ type: 'session.status', properties: { sessionID: 'coordinator-alpha', status: { type: 'busy' } } }, TURN_EVENT_DIRECTORY);
-  dispatcher.processPayload({ type: 'session.idle', properties: { sessionID: 'coordinator-alpha' } }, TURN_EVENT_DIRECTORY);
-  dispatcher.processPayload({ type: 'session.error', properties: { sessionID: 'child-alpha', error: { message: 'not delivered' } } }, TURN_EVENT_DIRECTORY);
+  dispatcher.processPayload({ type: 'session.status', created: occurredAt + 1, properties: { sessionID: 'coordinator-alpha', status: { type: 'busy' } } }, TURN_EVENT_DIRECTORY);
+  dispatcher.processPayload({ type: 'session.idle', created: occurredAt + 2, properties: { sessionID: 'coordinator-alpha' } }, TURN_EVENT_DIRECTORY);
+  dispatcher.processPayload({ type: 'session.error', created: occurredAt + 3, properties: { sessionID: 'child-alpha', error: { message: 'not delivered' } } }, TURN_EVENT_DIRECTORY);
   await delivered;
   assert.deepEqual(posted, [
     { kind: 'turn-started', sessionId: 'coordinator-alpha', status: 200, content: false },
@@ -169,11 +187,18 @@ test('OpenChamber 2.7.1 parses and dispatches the subscription only after scope 
     { kind: 'turn-failed', sessionId: 'child-alpha', status: 200, content: false },
   ]);
   assert.deepEqual(observed.map(({ kind, parentId, at, directory }) => ({ kind, parentId, at, directory })), [
-    { kind: 'turn-started', parentId: null, at: TURN_EVENT_AT, directory: TURN_EVENT_DIRECTORY },
-    { kind: 'turn-finished', parentId: null, at: TURN_EVENT_AT, directory: TURN_EVENT_DIRECTORY },
-    { kind: 'turn-failed', parentId: 'coordinator-alpha', at: TURN_EVENT_AT, directory: TURN_EVENT_DIRECTORY },
+    { kind: 'turn-started', parentId: null, at: occurredAt + 1, directory: TURN_EVENT_DIRECTORY },
+    { kind: 'turn-finished', parentId: null, at: occurredAt + 2, directory: TURN_EVENT_DIRECTORY },
+    { kind: 'turn-failed', parentId: 'coordinator-alpha', at: occurredAt + 3, directory: TURN_EVENT_DIRECTORY },
   ]);
   assert.equal(new Set(observed.map(event => event.eventId)).size, 3);
   assert.equal(transcriptReads, 0);
   assert.equal(warnings.length, 0);
+  const detail = await service.request(undefined, { method: 'GET', path: `/v1/plan?source=${fixture.source.id}&plan=host-plan` });
+  assert.equal(detail.status, 200);
+  const { plan } = await detail.json();
+  assert.equal(plan.revision, 2);
+  assert.equal(plan.turnObservation?.kind, 'turn-failed');
+  assert.equal(plan.turnObservation?.role, 'subagent');
+  assert.equal(plan.turnObservation?.workingTaskCount, 1);
 });

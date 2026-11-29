@@ -3,6 +3,8 @@ import type { AddressInfo } from 'node:net';
 import { SESSION_EVENTS_PATH, SESSION_EVENTS_WIRE_VERSION } from '@openchamber/sdk';
 import { createProgressServer } from '../../service/server.ts';
 import type { OnTurnEvent } from '../../service/turn-event-ingress.ts';
+import type { TurnObservations } from '../../service/turn-observations.ts';
+import type { Store } from '../../shared/store.ts';
 
 export const TURN_EVENT_DIRECTORY = '/fixture/project';
 export const TURN_EVENT_AT = Date.UTC(2026, 0, 1, 9, 1);
@@ -22,9 +24,9 @@ export function turnEventWire() {
   };
 }
 
-export async function startTurnEventService(onTurnEvent: OnTurnEvent) {
+export async function startTurnEventService(onTurnEvent: OnTurnEvent, store?: Store, observations?: TurnObservations) {
   const token = 'fixture-local-bearer';
-  const server = createProgressServer(undefined, token, undefined, undefined, onTurnEvent);
+  const server = createProgressServer(store, token, undefined, undefined, onTurnEvent, observations);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const port = (server.address() as AddressInfo).port;
