@@ -265,6 +265,52 @@ On Linux / Node 24.22.2, the integration run measured warm p95 **11.23 ms**, max
 450 plan slots, 150 session slots and 347,757 admitted bytes were observed.
 Host/distribution coverage is separate in [compatibility](compatibility.md).
 
+## Turn observations
+
+OpenChamber 2.7.1 delivers approved, metadata-only turn events to the existing
+service even with all guest views closed. The host owns turn qualification:
+`turn-finished` is a qualifying idle turn, not a session exit; `turn-failed`
+describes a turn error; `turn-started` only invalidates evidence. A stopped turn
+does not produce a finish. The host queues up to 200 deliveries per service,
+one in flight, with a ten-second delivery deadline and a 30-second backoff
+after failure. It does not replay dropped events or deliver isolated-space
+activity. A gap or silence is not a progress fact.
+
+The authenticated handler admits the current Store before considering a
+match. Only a verified bound source with recording enabled and an existing,
+validated capture-generation proof can qualify; legacy Stores without a proof
+are read normally without an observation. A source-qualified recorded actor
+must match the event's session, directory and parent. Another source with the
+same tuple makes it ambiguous. Main-session counts include only unassigned
+working tasks last marked by the plan coordinator. Child counts require
+recorded verified ancestry to the coordinator and the intersection of a
+current verified link and its task assignments. The service counts the
+complete snapshot or omits the plan: at most 64 plan slots, 1 MiB per
+snapshot and 8 MiB in aggregate. It also checks the commit time of the pinned
+revision, including a dispatch binding that did not change `reportedAt`.
+Both that commit and the last report must precede the timestamp provided by
+the host; the service does not infer an earlier native occurrence time.
+
+The service atomically replaces one cache file in its private
+`OPENCHAMBER_SERVICE_DATA_DIR`; this survives an ordinary host idle-stop
+and restart. The cache is scoped to the installed service and current Store,
+verified binding and recording generation. It retains at most 256 plan
+records, 256 session order records and 256 recent event IDs, all within
+512 KiB. A qualifying newer end replaces one plan's observation. An observed
+start of the same session clears its pins across plans; a start in another
+session alone leaves them intact. Duplicate event IDs do not count twice,
+and stale, tied or conflicting deliveries cannot recreate a cleared note.
+Eviction advances a cutoff rather than allowing an old delivery to restore
+retired evidence. This is not an event journal; delivery IDs, raw paths,
+linked resources, reply and error text are not cached.
+
+List rows, first-page plan details and search freshness rows get the
+[optional v2 annotation](contracts.md#turn-observation-additive-v2-read)
+only while the Store, binding, actor, revision and cleanup pins still match.
+Malformed or missing cache data never prevents a plan read. Neither delivery
+nor retirement edits the progress Store, history, receipts or report timing;
+there is no schema upgrade.
+
 ## Components and trust boundaries
 
 ### Managed delivery authority
@@ -1321,6 +1367,46 @@ closed-handle recovery. Evidence: evidence/release-checks-live-status/timing.txt
 The ignored isolated service fixture includes copied companion/setup siblings.
 This is not final package/distribution or browser validation; those require a
 stable-input build and companion byte-identity check.
+
+### Completed attempt and plan durations
+
+Ready health advertises `reportedDurations:1`. Only the authenticated
+first-page `GET /v1/plan` opt-in adds the optional projection; ordinary,
+continuation, tool, inbox and polling reads do not derive durations. See the
+[wire contract](contracts.md#reported-durations-revision-1-additive-v2-detail-read).
+
+The plan span starts at the validated revision-one contribution already on
+page zero. It ends at the pinned snapshot's report time: automatic assignment
+binding preserves that time even when its contribution is newer. For a fixed
+user-cancellation revision, the same walk uses the immediate active
+predecessor's report time instead. A later explicit reopen extends the span
+from the original first report. Neither plan nor task spans use the viewer
+clock or sum concurrent task intervals.
+
+The blocked reader's revision-pinned transaction also feeds the completion
+reader on opt-in, checking store, source binding, plan, page/revision and
+cleanup generation. It indexes each admitted snapshot by item ID and walks
+all current done IDs together, even those on later pages. For each task it
+finds the first done snapshot and proves the earliest working report in that
+attempt; pending and blocked time between the endpoints still counts. A prior
+done/skipped state, removal, kind change or earlier closure ends the attempt.
+A task held done through closure and reopening retains a proved interval.
+Atomic finish with explicit changes is a report; closure alone is not task
+completion.
+
+The shared walk admits at most 128 revisions and 8 MiB of snapshot text
+(checked in SQL before materialization), with at most 1,000 items per snapshot.
+There is no third history scan; working timing remains independent. An
+incomplete, invalid or non-positive span stays unknown. A defect found only
+after blocked timing has settled cannot invalidate the proved blocked timing,
+and an older gap does not erase separately proved durations. The service omits
+the projection if it alone would push an otherwise valid reply over 1 MiB.
+No cache, persisted data, backfill or schema change is needed.
+
+`tests/backend/reported-durations.test.ts` exercises authenticated loopback
+HTTP and disposable SQLite with a controlled report clock, including an
+eight-minute span through a wait, parallel work, reopen, user cancellation,
+bounded partial proof and legacy response preservation.
 
 ### Legacy companion comparison / historical setup UI seam
 

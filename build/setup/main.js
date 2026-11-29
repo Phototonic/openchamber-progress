@@ -198,6 +198,11 @@ function countItems(items) {
   return { done, total: leaves.length - skipped, remaining: leaves.length - skipped - done, skipped };
 }
 var SEARCH_LIMITS = { plans: 64, membershipRows: 128, inputBytes: 8 * 1024 * 1024, hits: 50, ancestors: 8, responseBytes: 256 * 1024, queryBytes: 16 * 1024, queryPoints: 256, tokens: 16, cursorBytes: 4096, stateKeys: 50 };
+var REPORTED_DURATIONS_LIMITS = {
+  snapshotVisits: BLOCKER_LIMITS.snapshotVisits,
+  inputBytes: BLOCKER_LIMITS.inputBytes,
+  taskEntries: BLOCKER_LIMITS.taskEntries
+};
 function identifier(value) {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/.test(value);
 }
@@ -2861,8 +2866,11 @@ var userCancelActor = JSON.stringify(USER_CANCEL_ACTOR);
 function activityTime(value) {
   return typeof value === "string" && value.length === 24 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 }
+function recordedDirectorySpelling(value) {
+  return windows ? value.replaceAll("\\", "/").replace(/^[a-z]:/i, (drive) => drive.toUpperCase()) : value;
+}
 function directoryFilter(value) {
-  return windows ? value?.replaceAll("\\", "/").replace(/^[a-z]:/i, (drive) => drive.toUpperCase()) : value;
+  return value === undefined ? undefined : recordedDirectorySpelling(value);
 }
 function directoryExpression(expression) {
   if (!windows)
@@ -3309,6 +3317,12 @@ class Store {
     requireProgress(source, "binding");
     this.readBinding = { sourceId, verified: verified && Boolean(source.verified) };
   }
+  matchesReadBinding(binding) {
+    return binding.sourceId === this.readBinding.sourceId && binding.verified === this.readBinding.verified;
+  }
+  verifiedReadSource() {
+    return this.readBinding.verified ? this.readBinding.sourceId : null;
+  }
   transaction(write, action) {
     try {
       this.db.exec(write ? "BEGIN IMMEDIATE" : "BEGIN");
@@ -3464,7 +3478,7 @@ class Store {
     }
   }
   summary(p) {
-    const { items, links: _links, boundCanonicalPath: _bound, ...rest } = p;
+    const { items, links: _links, boundCanonicalPath: _bound, turnObservation: _turn, ...rest } = p;
     const state = cleanupInstalled(this.db) ? cleanupState(this.db, p.sourceId, p.id) : undefined;
     return { ...rest, mainSessionKind: this.mainSessionKind(p.sourceId, p.sessionId), ...state ? { cleanup: { state: state.state, revision: Number(state.generation) } } : {}, counts: countItems(items), working: items.filter((i) => i.kind === "task" && i.status === "working").map((i) => i.id) };
   }
@@ -4433,7 +4447,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
 }
 
 // shared/release.ts
-var RELEASE = "1.7.1";
+var RELEASE = "1.8.0";
 
 // setup/cli.ts
 try {

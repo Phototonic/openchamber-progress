@@ -79,6 +79,8 @@ const APP_ZH: typeof APP_EN = {
 const APP_COPY: Record<InterfaceLanguage, typeof APP_EN> = { en: APP_EN, ru: APP_RU, 'zh-CN': APP_ZH };
 
 export const REFRESH_MS = 3000;
+const withoutTurnObservations = (r: StoreRead): StoreRead => r.plans.some(p => p.turnObservation)
+  ? { ...r, plans: r.plans.map(({ turnObservation: _turn, ...p }) => p) } : r;
 export const RETRY_MS = 8000;
 export const RECENT_SCOPES = 8;
 /** Cadence of the one in-place label ticker (ages and whole-minute elapsed times). */
@@ -573,6 +575,8 @@ export function startView<U>(spec: ViewSpec<U>) {
   const details = new Map<string, { revision: number; requested: number; cleanup: number; requestedCleanup: number; captureEnabled: boolean | undefined; generation: number; value: Loadable<PlanDetail>; result?: DetailResult; historical?: DetailSnapshot; listRead?: number; requestedToken?: DelegationToken; refreshing?: { token: DelegationToken }; tokenRead?: number }>();
   /** Waiting-delegation notes are painted on task rows; Work Status has none, so it never asks. */
   const asksIntent = spec.surface !== 'status';
+  // Reported durations belong to the selected rail/board reading, never Work Status.
+  const asksDurations = spec.surface !== 'status';
   let listReads = 0;
   const documents = new Map<string, Loadable<DocumentBody>>();
   const histories = new Map<string, Loadable<{ entries: HistoryEntry[]; truncated: boolean }>>();
@@ -899,7 +903,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   /**
    * Plan action support is what the service last said, whichever list is shown.
    */
-  const AFTER_CLEANUP_FACTS = new Set(['planChangeDigests', 'planTaskSearch', 'documentCaptureComparison', 'subagentRuns', 'needsYouInbox', 'delegationIntent']);
+  const AFTER_CLEANUP_FACTS = new Set(['planChangeDigests', 'planTaskSearch', 'documentCaptureComparison', 'subagentRuns', 'needsYouInbox', 'delegationIntent', 'reportedDurations']);
   const withCleanupFacts = (base: HealthView, latest: HealthView | null): HealthView => {
     if (!latest || base.planCleanup === latest.planCleanup && base.planCleanupActive === latest.planCleanupActive && base.planUserCancel === latest.planUserCancel) return base;
     const { planCleanup: _support, planCleanupActive: _active, planUserCancel: _cancel, ...rest } = base;
@@ -1117,7 +1121,8 @@ export function startView<U>(spec: ViewSpec<U>) {
       // A failed waiting-delegation refresh is retried on the same terms.
       if ([...details.values()].some((d) => d.value.state === 'error' || d.tokenRead !== undefined)) versions.data++;
       // Only a complete, current-generation list read for a real scope is remembered.
-      if (scope && nextRead && identity) memory.set(memoryKey(key), { read: nextRead, sig, health: nextHealth, at: Date.now() });
+      // Turn observations are evidence for this reply only: a remembered scope never repaints one.
+      if (scope && nextRead && identity) { const kept = withoutTurnObservations(nextRead); memory.set(memoryKey(key), { read: kept, sig: kept === nextRead ? sig : JSON.stringify([key, nextHealth, kept]), health: nextHealth, at: Date.now() }); }
       // Setup status (reload-required, capture off) is shown on every surface. A pending reload is
       // re-read each refresh so the notice clears once the service observes the loaded companion.
       if (setupRefreshDue()) loadSetup();
@@ -1440,7 +1445,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       const own = () => !disposed && id === identity && generation === cacheGeneration && details.get(p.key) === pending;
       detailQueue = detailQueue.then(async () => {
         if (!own()) return;
-        let result = await readDetail(guardedHost(own), p, undefined, undefined, asksIntent && health?.delegationIntent === 1);
+        let result = await readDetail(guardedHost(own), p, undefined, undefined, asksIntent && health?.delegationIntent === 1, asksDurations && health?.reportedDurations === 1);
         if (!own()) return;
         // A capture toggle can overtake a queued/held detail read at the same plan revision.
         if (captureEnabled !== read?.captureEnabled) { details.delete(p.key); bump(); return; }
@@ -1464,7 +1469,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     const own = () => !disposed && id === identity && generation === cacheGeneration && details.get(p.key) === pending;
     detailQueue = detailQueue.then(async () => {
       if (!own()) return;
-      let result = await readDetail(guardedHost(own), p, undefined, undefined, asksIntent && health?.delegationIntent === 1);
+      let result = await readDetail(guardedHost(own), p, undefined, undefined, asksIntent && health?.delegationIntent === 1, asksDurations && health?.reportedDurations === 1);
       if (!own()) return;
       if (captureEnabled !== read?.captureEnabled) { details.delete(p.key); bump(); return; }
       if (result.snapshot && !matchesSnapshot(result.snapshot, p)) result = { ok: false, snapshot: null, cause: { kind: 'identity-contract' }, failure: { kind: 'invalid', code: 'CONTRACT', message: 'The detail reading identity was refused.' } };

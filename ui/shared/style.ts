@@ -361,6 +361,7 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-doc-markdown :is(th,td){padding:0.2em 0.4em;border:1px solid var(--oc-border)}
 .ap-doc-markdown a{color:var(--oc-primary-text,var(--oc-fg));text-decoration:underline;cursor:pointer}
 .ap-note{font-size:11.5px;color:var(--oc-muted)}
+.ap-turn-note{margin:0;overflow-wrap:anywhere}
 .ap-empty{padding:28px 0 12px}
 
 /* Document / capture states */
@@ -501,6 +502,14 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-progress-line .ap-fraction strong{font-size:20px}
 .ap-fraction-total{color:var(--oc-muted);font-size:13px;font-variant-numeric:tabular-nums}
 .ap-progress-line .ap-seg{flex:1 1 48px;min-width:0}
+/* The selected plan's state line above its title: the word, then the whole-plan count, all at the
+   fraction's 13px step so the line sits below the 16px title. Plain foreground text; the word
+   wraps before the fraction does, and the fraction never splits. */
+.ap-plan-status-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;margin:0;min-width:0;font-size:13px;line-height:1.35}
+.ap-plan-status{font-weight:500;color:var(--oc-fg);min-width:0;overflow-wrap:anywhere}
+.ap-plan-status-line .ap-fraction{flex:none;gap:0}
+.ap-plan-status-line .ap-fraction strong{font-size:13px;line-height:inherit}
+.ap-plan-status-line .ap-done-mark{width:12px;height:12px;margin-right:4px}
 /* Every task done (skipped tasks are not done): the kit's finished caption, a done mark and the
    count in the readable success colour. Decorative; the count's words already say it. */
 .ap-done-mark{width:14px;height:14px;align-self:center;margin-right:5px}
@@ -683,10 +692,11 @@ html[data-oc-surface="status"]{scrollbar-gutter:auto}
 .ap[data-surface="status"] .ap-status-title{flex:1;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .ap[data-surface="status"] .ap-status-pick{flex:none}
 .ap[data-surface="status"] .ap-status-progress{flex-direction:row;align-items:center;gap:8px}
-.ap[data-surface="status"] .ap-status-progress>.ap-seg{flex:1;min-width:0}
-/* Text ink can overhang its advance box: reserve an end inset inside the
-   iframe rather than clipping the last digit against its viewport edge. */
-.ap[data-surface="status"] .ap-status-counts{flex:0 1 auto;padding-inline-end:4px}
+/* The state word and fraction lead the row; the bar keeps a visible minimum and a long
+   translated word wraps inside the row instead of adding one. */
+.ap[data-surface="status"] .ap-status-progress>.ap-seg{flex:1;min-width:28px}
+.ap[data-surface="status"] .ap-status-counts{flex:0 1 auto;gap:0 6px}
+.ap-status-word{font-weight:500;color:var(--oc-fg);line-height:1.35;min-width:0;overflow-wrap:anywhere}
 .ap[data-surface="status"] .ap-status-fraction:not([data-total="0"]){white-space:nowrap}
 .ap[data-surface="status"] .ap-status-activity{font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 .ap[data-surface="status"] .ap-status-activity button{font:inherit;min-height:24px}
@@ -859,8 +869,31 @@ ${PHONE_CSS}
 .ap-quiet-track{display:flex;align-items:center;flex:none;width:26px;height:15px;border:1px solid var(--oc-border);border-radius:999px;padding:2px;color:var(--oc-muted)}
 .ap-quiet-track::before{content:'';width:9px;height:9px;border:1px solid currentColor;border-radius:50%;background:currentColor}
 .ap-quiet-check input:checked+.ap-quiet-track{justify-content:flex-end;color:var(--oc-primary);border-color:currentColor}
-.ap-document-heading{display:flex;align-items:center;gap:8px}
-.ap-document-heading .ap-doc-title{min-width:0;overflow-wrap:anywhere;font-size:13px}
+.ap-document-heading{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
+.ap-document-heading .ap-doc-title{flex:1 1 6rem;min-width:0;overflow-wrap:anywhere;font-size:13px}
+/* Find (document-find.ts): the open field shares the line when it fits and wraps below otherwise;
+   the saved name then shortens visually and keeps its full text for assistive technology. */
+.ap-document-heading[data-find-open] .ap-doc-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
+.ap-find-toggle,.ap-find-step{display:inline-grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border:1px solid transparent;border-radius:calc(var(--oc-radius,9px) - 2px);background:none;color:var(--oc-muted);cursor:pointer}
+.ap-find-toggle svg,.ap-find-step svg{width:15px;height:15px}
+.ap-find-toggle:hover,.ap-find-step:hover:not(:disabled){background:var(--oc-hover);color:var(--oc-fg)}
+.ap-find-toggle[aria-expanded="true"]{background:var(--oc-hover);border-color:var(--oc-border);color:var(--oc-fg)}
+.ap-find-step:disabled{opacity:.45;cursor:default}
+:is(.ap-find-toggle,.ap-find-step):focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px}
+.ap-find{display:flex;align-items:center;gap:4px;flex:1 1 15rem;min-width:0;max-width:24rem}
+.ap-find[hidden]{display:none}
+.ap-find .ap-find-input{flex:1 1 6rem;width:auto;min-width:0;height:28px;padding-block:0;font-size:12px}
+.ap-find-count{flex:none;min-width:3.2em;font-size:11.5px;color:var(--oc-muted);font-variant-numeric:tabular-nums;text-align:center;white-space:nowrap}
+.ap-find-count[data-state="none"]{color:var(--oc-warning-text,var(--oc-warning))}
+.ap-document-view [data-testid=document-text]{position:relative}
+::highlight(ap-find){background-color:color-mix(in srgb,var(--oc-warning) 32%,transparent);color:inherit}
+::highlight(ap-find-active){background-color:var(--oc-primary);color:var(--oc-primary-fg,var(--oc-bg))}
+.ap-find-layer{position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;user-select:none}
+.ap-find-layer>span{position:absolute;border-radius:2px;background:color-mix(in srgb,var(--oc-warning) 32%,transparent)}
+.ap-find-layer>span[data-active]{background:color-mix(in srgb,var(--oc-primary) 40%,transparent);box-shadow:inset 0 -2px var(--oc-primary)}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) :is(.ap-find-toggle,.ap-find-step){width:44px;height:44px}}
+html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px;height:44px}
+@media(forced-colors:active){::highlight(ap-find){background-color:Mark;color:MarkText}::highlight(ap-find-active){background-color:Highlight;color:HighlightText}.ap-find-toggle[aria-expanded="true"]{border-color:Highlight}.ap-find-layer>span{outline:1px solid Mark}.ap-find-layer>span[data-active]{outline:2px solid Highlight}}
 .ap-document-view,.ap-document-view>.ap-doc,.ap-document-view .ap-doc-body{display:flex;flex:1 1 auto;min-height:0;min-width:0;flex-direction:column;gap:6px}
 .ap-document-view .ap-doc-facts{display:flex;gap:2px 10px;flex-wrap:wrap;margin:0}
 .ap-document-view .ap-doc-facts>*+*::before{content:'·';margin-inline-end:6px}

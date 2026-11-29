@@ -1,6 +1,6 @@
 import { mountSelect } from '@openchamber/sdk/ui';
 import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
-import { age, allDone, button, el, emptyBlock, failureBlock, loadingBlock, retryRead, testid } from '../shared/components.ts';
+import { age, allDone, button, el, emptyBlock, failureBlock, loadingBlock, planStatusWord, retryRead, statusSeparator, testid } from '../shared/components.ts';
 import { PANEL_SURFACE_ID } from '../shared/config.ts';
 import { clockTime, formatCount, plural } from '../shared/format.ts';
 import { planProject } from '../shared/live.ts';
@@ -15,6 +15,7 @@ import { StatusSelection } from './selection.ts';
 import { projectStatus, type StatusProjection } from './projection.ts';
 import { afterAnimationFrames, HeightSync } from '../shared/height.ts';
 import { scopeInbox } from '../shared/inbox.ts';
+import { planStatus, type PlanStatus } from '../shared/plan-status.ts';
 
 type Ui = { selection: StatusSelection };
 const messages = {
@@ -57,10 +58,21 @@ const messages = {
 } satisfies Record<InterfaceLanguage, Record<string, string | ((...args: never[]) => string)>>;
 let heights: HeightSync | null = null;
 let reportAgeShown = false;
+let statusShown: PlanStatus | null = null;
 
 const wantsReportAge = (vc: ViewContext<Ui>, plan: PlanView | null) => !!plan
   && plan.lifecycle === 'active' && !!vc.read?.captureEnabled && !vc.failure
   && vc.env.now - Date.parse(plan.reportedAt) > 3_600_000;
+
+/** The featured plan's reported state, from this frame's own inbox and that plan's cached reply. */
+const featuredStatus = (vc: ViewContext<Ui>, plan: PlanView | null) => {
+  if (!plan) return null;
+  const detail = vc.detail(plan), owner = vc.detailPlan(plan);
+  return planStatus(plan, {
+    now: vc.env.now, inbox: vc.inbox,
+    detail: detail?.state === 'ready' && owner ? { value: detail.value, cleanupRev: owner.cleanup?.revision ?? 0 } : null,
+  });
+};
 
 const enter = (vc: ViewContext<Ui>) => vc.ui.selection.enter(
   JSON.stringify([vc.ctx.connection?.account ?? '', vc.identity]), vc.session?.id ?? null, vc.directory,
@@ -89,9 +101,11 @@ startView<Ui>({
   needsYou: 'count',
   onContext: (vc) => { enter(vc); },
   refreshed: (vc) => {
-    // Successful unchanged polls still cross wall-clock boundaries. Invalidate
-    // only when visibility differs from the last paint, through the data guard.
-    if (wantsReportAge(vc, primary(vc)) !== reportAgeShown) vc.invalidate();
+    // Successful unchanged polls still cross wall-clock boundaries (the one-hour age line and
+    // the seven-day Idle word). Invalidate only when either differs from the last paint,
+    // through the data guard.
+    const plan = primary(vc);
+    if (wantsReportAge(vc, plan) !== reportAgeShown || featuredStatus(vc, plan) !== statusShown) vc.invalidate();
   },
   wantProjects: (vc) => {
     const p = primary(vc);
@@ -107,6 +121,7 @@ startView<Ui>({
   wantDetails: (vc) => { const p = primary(vc); return p ? [p] : []; },
   paint(root, vc) {
     reportAgeShown = false;
+    statusShown = null;
     const { read, failure, env } = vc;
     const t = messages[resolveLanguage('auto', env.locale)];
     if (!read) {
@@ -169,7 +184,8 @@ startView<Ui>({
       }
       head.append(holder);
     }
-    box.append(head, statusProgress(p, plan, env.locale));
+    statusShown = featuredStatus(vc, plan);
+    box.append(head, statusProgress(p, statusShown, env.locale));
     // Reuse the roster's proven, deduplicated session counts, never task-working counts.
     // No roster/pager is mounted here; failures still have an undismissable compact home.
     const session = vc.session?.id;
@@ -197,10 +213,6 @@ startView<Ui>({
       count.setAttribute('aria-label', `${count.textContent}. ${t.open}`);
       count.addEventListener('click', () => openRail(vc));
       activity.append(count);
-    }
-    if (plan.lifecycle !== 'active') {
-      if (activity.childNodes.length) activity.prepend(`${lifecycleLabel(plan.lifecycle, env.locale)} · `);
-      else activity.append(lifecycleLabel(plan.lifecycle, env.locale));
     }
     if (activity.childNodes.length) box.append(activity);
     // Report age is not host activity. Only old active reports need an age line.
@@ -251,24 +263,26 @@ startView<Ui>({
 });
 
 /**
- * Whole-plan bar and fraction. The accessible summary retains remaining/skipped
- * and reported working/blocked facts without adding visible chips.
+ * The featured plan's state word and whole-plan fraction, then its bar, on one row. The
+ * accessible summary retains remaining/skipped and reported working/blocked facts without
+ * adding visible chips.
  */
-function statusProgress(p: StatusProjection, plan: PlanView, locale: string) {
+function statusProgress(p: StatusProjection, status: PlanStatus | null, locale: string) {
   const language = resolveLanguage('auto', locale), t = messages[language];
   const s: PlanSummary = p.summary;
   const wrap = el('div', 'ap-progress ap-status-progress');
   const count = (n: number) => language === 'en' ? String(n) : formatCount(n, language);
   const bar = segmentedBar(s, `${summaryText(s, language)}${s.working ? `, ${count(s.working)} ${t.progress}` : ''}${s.blocked ? `, ${count(s.blocked)} ${t.blocked}` : ''}`);
-  if (bar) wrap.append(bar);
   const line = el('div', 'ap-status-counts');
   const counts = testid(el('span', 'ap-status-fraction'), 'counts');
   Object.assign(counts.dataset, { done: String(s.done), total: String(s.total), remaining: String(s.remaining), skipped: String(s.skipped) });
   if (s.total) counts.append(el('strong', '', count(s.done)), el('span', 'ap-muted', `/${count(s.total)}`), el('span', 'ap-sr', t.counts(s.remaining, s.skipped)));
   else counts.append(el('span', 'ap-muted', summaryText(s, language)));
   allDone(counts, s);
+  if (status) line.append(planStatusWord(status, language, 'ap-status-word'), statusSeparator(language));
   line.append(counts);
   wrap.append(line);
+  if (bar) wrap.append(bar);
   return wrap;
 }
 

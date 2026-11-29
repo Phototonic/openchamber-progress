@@ -29,7 +29,8 @@ function activityTime(value: unknown): value is string {
   return typeof value === 'string' && value.length === 24 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 }
 /** Presentation-only Windows spelling equivalence; never case-fold directory names. */
-function directoryFilter(value:string|undefined) {return windows?value?.replaceAll('\\','/').replace(/^[a-z]:/i,drive=>drive.toUpperCase()):value;}
+export function recordedDirectorySpelling(value:string) {return windows?value.replaceAll('\\','/').replace(/^[a-z]:/i,drive=>drive.toUpperCase()):value;}
+function directoryFilter(value:string|undefined) {return value===undefined?undefined:recordedDirectorySpelling(value);}
 function directoryExpression(expression:string) {
   if(!windows)return expression;
   const separators=`replace(${expression},char(92),'/')`;
@@ -295,6 +296,13 @@ export class Store {
     });
   }
   bindReads(sourceId:string,verified:boolean) {const source=this.db.prepare('SELECT verified FROM sources WHERE id=?').get(sourceId);need(source,'binding');this.readBinding={sourceId,verified:verified&&Boolean(source.verified)};}
+  matchesReadBinding(binding: Envelope['sourceBinding']): boolean {
+    return binding.sourceId === this.readBinding.sourceId && binding.verified === this.readBinding.verified;
+  }
+  /** Source admitted by the service binding; callers still check current Store evidence. */
+  verifiedReadSource(): string | null {
+    return this.readBinding.verified ? this.readBinding.sourceId : null;
+  }
   private transaction<T>(write: boolean, action: () => T): T {
     try { this.db.exec(write ? 'BEGIN IMMEDIATE' : 'BEGIN'); }
     catch (e) { throw storageError(e); }
@@ -388,7 +396,8 @@ export class Store {
     } catch { return 'unknown'; }
   }
   private summary(p: StoredPlan): PlanSummary {
-    const { items, links: _links, boundCanonicalPath:_bound, ...rest } = p;
+    // The service-only annotation is never trusted from a stored snapshot.
+    const { items, links: _links, boundCanonicalPath:_bound, turnObservation:_turn, ...rest } = p as StoredPlan & {turnObservation?: unknown};
     const state=cleanupInstalled(this.db)?cleanupState(this.db,p.sourceId,p.id):undefined;
     return { ...rest, mainSessionKind: this.mainSessionKind(p.sourceId, p.sessionId), ...(state?{cleanup:{state:state.state as 'visible'|'archived',revision:Number(state.generation)}}:{}), counts: countItems(items), working: items.filter(i => i.kind === 'task' && i.status === 'working').map(i => i.id) };
   }
