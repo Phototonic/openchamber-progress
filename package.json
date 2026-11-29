@@ -24,7 +24,8 @@
       "mentions": { "label": "Agent progress" },
       "attach": false,
       "capabilities": ["sessions"],
-      "service": { "entry": "build/service/main.js", "runtime": "host", "permissions": {} }
+      "service": { "entry": "build/service/main.js", "runtime": "host", "permissions": {} },
+      "sessionEvents": { "events": ["turn-finished", "turn-failed", "turn-started"] }
     }
   },
   "scripts": {

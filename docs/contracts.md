@@ -949,6 +949,15 @@ SDK coverage. Navigation must be verified against the CURRENT host.
 
 ## Turn observation (additive v2 read)
 
+The approved OpenChamber service subscription delivers metadata-only
+`turn-finished`, `turn-failed` and `turn-started` events to bearer-authenticated
+`POST /session-events`, with no guest window required. The route accepts only
+wire version 1 and at most `LIMITS.requestBytes` (16 KiB). It acknowledges valid
+deliveries, including irrelevant ones, with `200 {"ok":true}`. Wrong bearer is
+401, an oversized body is 413, malformed or unknown-version input is 400, and
+a handling failure is 503 with a fixed error. Delivery IDs, content and linked
+resources are not passed to the observation consumer.
+
 No request flag, capability negotiation or extra poll is needed. The service
 may include one `turnObservation` in each returned `/v1/plans` row, in `plan`
 on the first `/v1/plan` page (cursor omitted or zero), and in each returned

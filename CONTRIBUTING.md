@@ -258,6 +258,13 @@ Assembly writes the extension and companion folders/ZIPs under `build/artifacts/
 
 The actual OpenChamber folder/ZIP installer check runs only when `AGENT_PROGRESS_HOST_MODULE` points to an isolated host's `server/lib/guests/install.js`. That module is not supplied by this repository and may come from a separate host checkout/extracted test environment. Without it, package verification reports the host check as not run; do not claim host installation was tested. The Git-distribution gate also needs this module and a disposable source-tree projection: see [distribution validation](docs/setup.md#git-distribution-validation-and-main-promotion). Neither gate authorizes installation into a real host.
 
+With the same variable pointing to an isolated **2.7.1** host, the focused
+`node --experimental-strip-types --test tests/backend/turn-event-ingress.test.ts`
+check also runs that host's manifest parser, grant comparison and session-event
+dispatcher against a disposable loopback service. If the modules are missing
+or unloadable the host-module check is reported as not run; the ingress tests
+still run. No host process or guest frame is started.
+
 The release preparer runs the opt-in real-host journeys from the promotion
 checkout before its PR merges; ordinary CI does not run them. They require Linux isolation tools (`unshare -Urn`, `ip`),
 an isolated OpenChamber 2.7.1 host module, an independent OpenCode 2.2.7 binary,

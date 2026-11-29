@@ -1,7 +1,8 @@
 import http from 'node:http';
 import path from 'node:path';
-import { MENTIONS_SEARCH_PATH, MENTIONS_RESOLVE_PATH } from '@openchamber/sdk';
+import { MENTIONS_SEARCH_PATH, MENTIONS_RESOLVE_PATH, SESSION_EVENTS_PATH } from '@openchamber/sdk';
 import { mentionBody, searchMentions, resolveMention } from './mentions.ts';
+import { decodeTurnEvent, type OnTurnEvent } from './turn-event-ingress.ts';
 import { GRAPH_LIMITS } from '../shared/plan-graph.ts';
 import { RUN_LIMITS, parseReconcileBody, parseDismissLossBody, type RunRequest } from '../shared/subagent-runs.ts';
 import { parseCaptureBinding } from '../shared/document-captures.ts';
@@ -39,8 +40,8 @@ const SETUP_HTTP_STATUS=new Map<string,number>([
 ]);
 export function managedStepHttpStatus(code:string):number {return SETUP_HTTP_STATUS.get(code)??503;}
 
-/** Only fixed read/control routes. No store path, token or SQL from request bodies. */
-export function createProgressServer(store: Store | undefined, token: string, unavailableCode?: Code, setup?: SetupController) {
+/** Only fixed routes. No store path, token or SQL from request bodies. */
+export function createProgressServer(store: Store | undefined, token: string, unavailableCode?: Code, setup?: SetupController, onTurnEvent?: OnTurnEvent) {
   if (!token) throw new ProgressError('binding');
   const expected = Buffer.from(`Bearer ${token}`);
   // Explicit Store injection is used by standalone callers, not managed main.
@@ -63,6 +64,36 @@ export function createProgressServer(store: Store | undefined, token: string, un
     let cleanupRoute=false, digestRoute=false, searchRoute=false, comparisonRoute=false, runsRoute=false, graphRoute=false, mentionRoute=false, inboxRoute=false, delegationRoute=false;
     try {
       const url = new URL(req.url ?? '/','http://127.0.0.1');
+      if (url.pathname === SESSION_EVENTS_PATH) {
+        if (url.origin !== 'http://127.0.0.1') return answer(404,{error:'not-found'});
+        if (req.method !== 'POST') return answer(405,{error:'method-not-allowed'});
+        if (req.url?.includes('?') || req.url?.includes('#')) return answer(400,{error:'invalid'});
+        let size = 0;
+        const chunks: Buffer[] = [];
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+          const bytes = Buffer.from(chunk);
+          size += bytes.length;
+          if (size > LIMITS.requestBytes) {
+            req.resume();
+            return answer(413,{error:'request-too-large'});
+          }
+          chunks.push(bytes);
+        }
+        let event;
+        try {
+          event = decodeTurnEvent(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Buffer.concat(chunks)));
+        } catch {
+          return answer(400,{error:'invalid'});
+        }
+        // The consumer owns admission. A handling failure is not an acknowledgement;
+        // never expose the event or error detail.
+        try {
+          if (event) await onTurnEvent?.(event);
+        } catch {
+          return answer(503,{error:'session-event-unavailable'});
+        }
+        return answer(200,{ok:true});
+      }
       delegationRoute=url.searchParams.has('delegationIntent');
       mentionRoute=url.pathname===MENTIONS_SEARCH_PATH||url.pathname===MENTIONS_RESOLVE_PATH;
       if(mentionRoute){

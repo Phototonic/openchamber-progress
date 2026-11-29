@@ -4,7 +4,7 @@
 
 ## 2. Service subscription and verified observations
 
-- [ ] 2.1 Declare the three metadata-only events on the existing service. Add the authenticated bounded wire-v1 handler, validate through the pinned SDK, and exercise the actual minimum-host parser, grant-scope comparison and dispatcher against a disposable HTTP service with no frame. Check that the old scope cannot deliver, the widened approved scope can, and no transcript grant was added.
+- [x] 2.1 Declare the three metadata-only events on the existing service. Add the authenticated bounded wire-v1 handler, validate through the pinned SDK, and exercise the actual minimum-host parser, grant-scope comparison and dispatcher against a disposable HTTP service with no frame. Check that the old scope cannot deliver, the widened approved scope can, and no transcript grant was added.
 - [ ] 2.2 Match verified source/actor and current plan/task links, pin a complete count, and implement bounded cache replacement, replay/ordering fences and retirement. Expose matching annotations via the existing reads. Document delivery, bounds and idle restart in `docs/backend.md`, and approval wording, deferral and the unchanged floor in `docs/compatibility.md`.
 - [ ] 2.3 Exercise real authenticated HTTP and disposable storage: main finish, linked child failure, sibling and same-ID foreign-source exclusions, zero, same-status report, task moving on, start without revision, stale/duplicate end, restart, capacity and malformed/missing evidence. Check the ordinary and search-selected read after each meaningful transition and verify unchanged report state/history. Include wrong bearer, version and oversized body refusals without logging event data.
 
