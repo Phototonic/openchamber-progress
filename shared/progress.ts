@@ -44,6 +44,16 @@ export interface PlanSummary { id: string; sourceId: string; title: string; sess
 export interface PlanState extends Omit<PlanSummary, 'counts' | 'working' | 'mainSessionKind'> { items: Item[]; links: { sessionId: string; itemIds: string[] }[] }
 export interface Envelope { protocolVersion: 2; schemaVersion: 2; storeId: string; sources: Source[]; sourceBinding: { sourceId: string | null; verified: boolean }; captureEnabled: boolean; coverage: 'recorded-only'; diagnostics: string[] }
 export interface Page<T> { data: T[]; nextCursor: string | null }
+/** A service-authored observation for this exact reading, not a report or session status. */
+export interface TurnObservation {
+  storeId: string; source: string; plan: string; revision: number; cleanupRev: number;
+  kind: 'turn-finished' | 'turn-failed'; role: 'main' | 'subagent';
+  /** Positive count of qualifying tasks from the complete plan at the pin. */
+  workingTaskCount: number;
+}
+/** Missing on a current read means no line, even when the progress revision is unchanged. */
+export interface TurnObservationRead { turnObservation?: TurnObservation }
+export interface PlanSummaryRead extends PlanSummary, TurnObservationRead {}
 /** Plan activity, additive read revision 1. Protocol/schema remain 2. */
 export type PlanActivityRow = { revision: number; reportedAt: string } & (
   { kind: 'report'; mode: Contribution['mode']; reporterSessionId: string; attributedSessionId: string; itemIds: string[] }
@@ -73,12 +83,32 @@ export interface SearchWindow extends SearchIdentity {
   coverage: { kind: 'recorded-current'; asSearched: true; gapped: boolean; skippedRecords: number; reasons: SearchGap[] };
   work: { planSlots: number; inspectedItems: number; membershipRows: number; inputBytes: number; outputHits: number; outputBytes: number };
 }
-export interface SearchState extends SearchIdentity { captureEnabled: boolean; data: (SearchKey & { exists: boolean; revision: number | null; cleanup: { state: 'visible' | 'archived' | 'deleted'; revision: number } })[] }
+export interface SearchStateRow extends SearchKey, TurnObservationRead {
+  exists: boolean; revision: number | null; cleanup: { state: 'visible' | 'archived' | 'deleted'; revision: number };
+}
+export interface SearchState extends SearchIdentity { captureEnabled: boolean; data: SearchStateRow[] }
 /** Response-only reported-working history; absent item entries mean no proven interval. */
 export interface PlanTiming { readAt: string; items: Record<string, { since: string; kind: 'exact' | 'lower-bound' }> }
 /** Response-only reported-blocked history, never working time. Missing/unusable entries are unknown. */
 export interface BlockedTiming { readAt: string; items: Record<string, { since: string; kind: 'exact' | 'lower-bound' }> }
-export interface PlanRead { plan: PlanSummary; items: Page<Item>; contributions: Page<Contribution>; links: PlanState['links']; timing?: PlanTiming; blockedTiming?: BlockedTiming }
+/** Additive v2 detail read revision 1. Only ready health can advertise support. */
+export interface ReportedDurationsCapability { reportedDurations?: 1 }
+/** Optional query field of GET /v1/plan at cursor zero, not a report-tool input. */
+export interface ReportedDurationsQuery { reportedDurations?: '1' }
+/** Completion proof shares the blocked timing history walk and its admission ceilings. */
+export const REPORTED_DURATIONS_LIMITS = {
+  snapshotVisits: BLOCKER_LIMITS.snapshotVisits,
+  inputBytes: BLOCKER_LIMITS.inputBytes,
+  taskEntries: BLOCKER_LIMITS.taskEntries,
+} as const;
+/** Response-only wall times for the entire pinned plan. Values are positive safe integers in ms. */
+export interface ReportedDurations {
+  /** Null means the plan span is unknown. */
+  planMs: number | null;
+  /** Sparse: only current done task IDs with proved spans have own entries. */
+  doneMs: Record<string, number>;
+}
+export interface PlanRead { plan: PlanSummaryRead; items: Page<Item>; contributions: Page<Contribution>; links: PlanState['links']; timing?: PlanTiming; blockedTiming?: BlockedTiming; reportedDurations?: ReportedDurations }
 /** Additive graph read revision 1; independent of detail pagination. */
 export interface PlanGraphItem { id: string; kind: 'task' | 'group'; status: Status; parentId: string | null; dependencies: string[] }
 export interface PlanGraphRequest { storeId: string; binding: Envelope['sourceBinding']; source: string; plan: string; revision: number; cleanupRev: number }

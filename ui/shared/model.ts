@@ -5,6 +5,7 @@ import { isNeedsYou, type MainSessionKind } from '../../shared/needs-you.ts';
 import type { ChangeDigest, DigestEvents, DigestFacet, DigestFacts, DigestReason, DigestReference, DigestScope, DigestTask } from '../../shared/change-digest.ts';
 import { directoryKey } from './path.ts';
 import type { InterfaceLanguage } from './i18n.ts';
+import type { TurnObservationView } from './turn-observation.ts';
 import type { HostReadyContext } from '@openchamber/sdk';
 
 /** Optional presentation hints only; never source, visibility or permission evidence. */
@@ -131,6 +132,11 @@ export interface PlanView {
    * A detail overlay is painted only while its own token equals this one.
    */
   delegationToken?: string | null;
+  /**
+   * Validated turn observation of this list row (ui/shared/turn-observation.ts), independent of the
+   * progress revision. List rows only; absence on a current read clears the selected-plan note.
+   */
+  turnObservation?: TurnObservationView;
 }
 
 /** Display reason of a refused delegation; anything this version does not know is `other`. */
@@ -167,7 +173,16 @@ export interface PlanDetail {
   blockedTiming?: Record<string, ElapsedAnchor>;
   /** Delegation overlay of the first page, when requested and supplied (see IntentView). */
   intent?: IntentView;
+  /**
+   * Fixed reported wall times of this complete detail (docs/contracts.md, Reported durations).
+   * Absent: not requested, not supplied or unreadable. A null plan span, or a current done task
+   * without an entry, is unknown, never zero. Never advanced by any clock.
+   */
+  reportedDurations?: ReportedDurationsView;
 }
+
+/** Validated plan span and spans of current done task IDs only, in milliseconds. */
+export interface ReportedDurationsView { planMs: number | null; doneMs: ReadonlyMap<string, number> }
 
 /**
  * One task's reported-working interval, anchored to the service clock: `readAt - since` at the
@@ -213,7 +228,7 @@ export interface StoreRead {
   multiPage?: boolean;
 }
 
-export interface HealthView { ready: boolean; sqlite: boolean; node?: string; diagnostics: string[]; planCleanup?: 1; planCleanupActive?: 1; planUserCancel?: 1; planChangeDigests?: 1; planTaskSearch?: 1; documentCaptureComparison?: 1; subagentRuns?: 1; planGraph?: 1; needsYouInbox?: 1; delegationIntent?: 1 }
+export interface HealthView { ready: boolean; sqlite: boolean; node?: string; diagnostics: string[]; planCleanup?: 1; planCleanupActive?: 1; planUserCancel?: 1; planChangeDigests?: 1; planTaskSearch?: 1; documentCaptureComparison?: 1; subagentRuns?: 1; planGraph?: 1; needsYouInbox?: 1; delegationIntent?: 1; reportedDurations?: 1 }
 /** Canonical revision-1 graph DTO, with no presentation or detail semantics. */
 export type { PlanGraphRead, PlanGraphRequest, PlanGraphItem } from '../../shared/progress.ts';
 
@@ -221,7 +236,7 @@ export type { PlanGraphRead, PlanGraphRequest, PlanGraphItem } from '../../share
  * Plan/task search revision 1 (docs/contracts.md). A search plan is a current summary without the
  * working IDs or document reference: never a complete plan detail, never painted as one.
  */
-export interface SearchPlanView extends Omit<PlanView, 'working' | 'document' | 'cleanup' | 'counts'> {
+export interface SearchPlanView extends Omit<PlanView, 'working' | 'document' | 'cleanup' | 'counts' | 'turnObservation'> {
   counts: Counts;
   cleanup: { state: 'visible' | 'archived'; revision: number };
   sourceVerified: boolean;
@@ -251,7 +266,7 @@ export interface SearchWindowView {
 /** What one search request asks; `cursor` continues the traversal that returned it, verbatim. */
 export interface SearchRequest { q: string; source: string | null; session: string | null; lifecycle: Lifecycle | null; status: ItemStatus | null; archived: 'exclude' | 'only'; limit: number; cursor: string | null }
 export interface SearchKeyView { source: string; plan: string }
-export interface SearchStateRow { source: string; plan: string; exists: boolean; revision: number | null; cleanup: { state: 'visible' | 'archived' | 'deleted'; revision: number } }
+export interface SearchStateRow { source: string; plan: string; exists: boolean; revision: number | null; cleanup: { state: 'visible' | 'archived' | 'deleted'; revision: number }; turnObservation?: TurnObservationView }
 export interface SearchStateView { captureEnabled: boolean; storeId: string; binding: { sourceId: string | null; verified: boolean }; data: SearchStateRow[] }
 
 /** Frozen change-digest DTO (docs/contracts.md); lifecycles use this view's labels (finished → completed). */

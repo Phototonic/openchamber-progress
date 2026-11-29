@@ -6,6 +6,7 @@ import type { Binding } from '../../shared/binding.ts';
 import type { Store } from '../../shared/store.ts';
 import type { managedBrowser } from '../browser/managed-companion-qa.ts';
 import { javascriptLiteral as literal } from '../../shared/javascript-literal.ts';
+import { readJourneyStore } from './journey-store-read.ts';
 
 export async function reportingSessionsJourney(o:{root:string;binding:Binding;store:Store;client:ReturnType<typeof OpenCode.make>;location:{directory:string};browser:Awaited<ReturnType<typeof managedBrowser>>;api:(method:string,route:string,body?:unknown)=>Promise<any>}) {
   const {root,binding,store,client,location,browser,api}=o;
@@ -30,20 +31,21 @@ export async function reportingSessionsJourney(o:{root:string;binding:Binding;st
     return name==='agent_progress_report'?JSON.parse(content):part;
   };
   const report=(input:any,child=a.id)=>invoke(child,input);
-  const plan='reporting-demo',detail=()=>store.detail(binding.source.id,plan),rev=()=>detail().plan.revision;
+  const plan='reporting-demo',detail=()=>readJourneyStore(()=>store.detail(binding.source.id,plan)),rev=async()=>(await detail()).plan.revision;
   await report({op:'start',plan,oid:'start',rev:0,title:'Reporting demonstration',items:['task-a','task-b','task-c'].map(id=>({id,title:id,kind:'task'}))});
   const children:string[]=[];
   for(const [i,task] of ['task-a','task-b'].entries()){
-    await report({op:'delegate',plan,oid:`declare-${i}`,rev:rev(),assign:[task]});
+    await report({op:'delegate',plan,oid:`declare-${i}`,rev:await rev(),assign:[task]});
     await invoke(a.id,{agent:'general',description:`Synthetic worker ${i+1}`,prompt:'Complete the synthetic bounded work.'},'subagent');
-    await wait(async()=>detail().items.data.find(t=>t.id===task)?.assigneeSessionId,Boolean,'actual dispatch assignment');
-    const child=detail().items.data.find(t=>t.id===task)!.assigneeSessionId!;assert.ok(child);children.push(child);
-    check(`first-turn-${i}-no-inferred-progress`,detail().items.data.find(t=>t.id===task)?.status==='pending');
-    assert.equal((await report({op:'change',plan,oid:`working-${i}`,rev:rev(),changes:[{id:task,status:'working'}]},child)).error,undefined);
+    await wait(async()=>(await detail()).items.data.find(t=>t.id===task)?.assigneeSessionId,Boolean,'actual dispatch assignment');
+    const child=(await detail()).items.data.find(t=>t.id===task)!.assigneeSessionId!;assert.ok(child);children.push(child);
+    check(`first-turn-${i}-no-inferred-progress`,(await detail()).items.data.find(t=>t.id===task)?.status==='pending');
+    assert.equal((await report({op:'change',plan,oid:`working-${i}`,rev:await rev(),changes:[{id:task,status:'working'}]},child)).error,undefined);
   }
   await browser.selectSession('Reporting coordinator');await openRail();
   const reading=()=>browser.guest<any>('panel',`(()=>{const p=document.querySelector('[data-testid="plan-reporting-demo"]');return p?{source:p.dataset.source,rev:p.dataset.revision,working:[...document.querySelectorAll('[data-testid="item-task-a"],[data-testid="item-task-b"]')].map(e=>e.textContent)}:null})()`);
-  await wait(reading,v=>v?.source===binding.source.id&&v.rev===String(rev()),'current source-qualified rail');await browser.shot('rail-working');
+  const currentReading=async()=>{const v=await reading();return v?.rev===String(await rev())?v:null;};
+  await wait(currentReading,v=>v?.source===binding.source.id,'current source-qualified rail');await browser.shot('rail-working');
   await guestClick('panel','[data-testid="item-task-a"] summary');
   await wait(()=>browser.guest('panel','!!document.querySelector("[data-report=direct]")'),Boolean,'rendered direct child attribution');
   await moreItem('panel','sessions');
@@ -55,19 +57,20 @@ export async function reportingSessionsJourney(o:{root:string;binding:Binding;st
   assert.deepEqual(await headings(),['Sessions']);await browser.shot('sessions-heading');
   await language('ru');assert.deepEqual(await headings(),['Сессии']);await browser.shot('sessions-heading-ru');await language('en');
   await guestClick('panel',`${sessions} [data-testid="surface-panel-back"] button`);
-  check('working-reports-direct',detail().contributions.data.filter(c=>c.itemIds.length).every(c=>c.mode==='direct'&&children.includes(c.reporterSessionId)&&c.reporterSessionId===c.attributedSessionId));
-  const stale=rev();
+  fs.writeFileSync(`${root}/journey-stage.json`,JSON.stringify({phase:'working-reports-direct'}));
+  check('working-reports-direct',(await detail()).contributions.data.filter(c=>c.itemIds.length).every(c=>c.mode==='direct'&&children.includes(c.reporterSessionId)&&c.reporterSessionId===c.attributedSessionId));
+  const stale=await rev();
   for(const [i,child] of children.entries()){
     const task=i===0?'task-a':'task-b';
-    assert.equal((await report({op:'change',plan,oid:`unassigned-${i}`,rev:rev(),changes:[{id:'task-c',status:'done'}]},child)).error,'assignment');
-    const final={op:'handoff',oid:`final-${i}`,summary:'Synthetic explicit final task report',outcome:i===0?'done':'blocked',taskUpdate:{plan,rev:rev(),changes:[{id:task,status:i===0?'done':'blocked',...(i===1?{blocker:{reason:'Needs a format decision',nextAction:'Choose a format'}}:{})}]}};
+    assert.equal((await report({op:'change',plan,oid:`unassigned-${i}`,rev:await rev(),changes:[{id:'task-c',status:'done'}]},child)).error,'assignment');
+    const final={op:'handoff',oid:`final-${i}`,summary:'Synthetic explicit final task report',outcome:i===0?'done':'blocked',taskUpdate:{plan,rev:await rev(),changes:[{id:task,status:i===0?'done':'blocked',...(i===1?{blocker:{reason:'Needs a format decision',nextAction:'Choose a format'}}:{})}]}};
     const receipt=await report(final,child);assert.ok(receipt.handoff);assert.equal(receipt.taskReceipt.rev,final.taskUpdate.rev+1);
     assert.deepEqual(await report(final,child),receipt);
   }
   assert.equal((await report({op:'change',plan,oid:'stale-parent',rev:stale,changes:[{id:'task-c',status:'done'}]})).error,'conflict');
   assert.equal((await report({op:'change',plan,oid:'stale-child',rev:stale,changes:[{id:'task-a',status:'working'}]},children[0])).error,'conflict');
-  check('final-statuses',JSON.stringify(detail().items.data.map(t=>t.status))===JSON.stringify(['done','blocked','pending']));
-  await wait(reading,v=>v?.rev===String(rev()),'final rail revision');await browser.shot('rail-final');
+  check('final-statuses',JSON.stringify((await detail()).items.data.map(t=>t.status))===JSON.stringify(['done','blocked','pending']));
+  await wait(currentReading,Boolean,'final rail revision');await browser.shot('rail-final');
   await guestClick('panel','[data-testid="plan-view-map"] button');
   await guestClick('panel','[data-testid="map-card-task-b"]');
   const inspector='[data-testid="map-inspector"][data-selected="task-b"]';
@@ -104,8 +107,8 @@ export async function reportingSessionsJourney(o:{root:string;binding:Binding;st
     await click(text(action));
   };
   await browser.selectSession('Other chat');await actions('Reporting coordinator','Open Agent Progress');
-  await wait(reading,v=>v?.rev===String(rev()),'inactive clicked session scope');await browser.shot('session-action');
-  await browser.selectSession('No reported plan');await wait(reading,v=>v?.rev===String(rev()),'pinned scope after chat switch');check('clicked-scope-pinned',true);
+  await wait(currentReading,Boolean,'inactive clicked session scope');await browser.shot('session-action');
+  await browser.selectSession('No reported plan');await wait(currentReading,Boolean,'pinned scope after chat switch');check('clicked-scope-pinned',true);
   await click(`[...document.querySelectorAll('button[aria-label="Close panel"]')].findLast(e=>e.checkVisibility())`);
   await wait(()=>browser.nativeControls.guestContext('panel'),v=>!v,'closed rail retired');await openRail();
   const pinned=()=>browser.guest('panel','document.querySelector("[data-testid=session-action-scope]")?.textContent??null');
@@ -120,10 +123,10 @@ export async function reportingSessionsJourney(o:{root:string;binding:Binding;st
   await actions('Other chat','Open Agent Progress');
   await wait(pinned,v=>!!v?.includes('Other chat'),'different session action ends reset');
   await actions('Reporting coordinator','Open Agent Progress');
-  await wait(reading,v=>v?.source===binding.source.id&&v.rev===String(rev()),'A action pins after different target');check('different-target-then-original-repins',true);
+  await wait(currentReading,v=>v?.source===binding.source.id,'A action pins after different target');check('different-target-then-original-repins',true);
   await language('ru');
   assert.ok((await pinned())?.includes('Показать текущую сессию'));
-  await wait(reading,v=>v?.source===binding.source.id&&v.rev===String(rev()),'Russian pinned reading ready');
+  await wait(currentReading,v=>v?.source===binding.source.id,'Russian pinned reading ready');
   await guestClick('panel','[data-testid="session-action-scope"] > span:first-child');
   await browser.guest('panel','document.querySelector("[data-testid=session-action-reset] button").focus()');
   await wait(()=>browser.guest('panel','document.hasFocus()&&!!document.activeElement?.closest("[data-testid=session-action-reset]")'),Boolean,'reset owns keyboard focus');
@@ -160,6 +163,14 @@ export async function reportingSessionsJourney(o:{root:string;binding:Binding;st
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]},mediaTarget.sessionId);
   await wait(()=>browser.guest('panel','matchMedia("(prefers-reduced-motion: reduce)").matches'),Boolean,'guest reduced-motion emulation');check('reduced-motion',true);
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:1000,deviceScaleFactor:1,mobile:false});
+  // Let the guest's ResizeObserver fit the linked-work row before sampling overflow once.
+  let lastWidth:number|null=null;
+  await wait(async()=>{
+    const width=await browser.guest<number>('panel','new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(innerWidth))))');
+    const settled=width!==null&&width<390&&width===lastWidth;
+    lastWidth=width;
+    return settled;
+  },Boolean,'narrow guest width settled');
   check('narrow-no-guest-overflow',!!await browser.guest('panel','document.documentElement.scrollWidth<=innerWidth'));await browser.shot('narrow');await send('Emulation.clearDeviceMetricsOverride');
   const gone=await create('Removed target');await actions('Removed target','Open Agent Progress');
   await wait(()=>browser.guest('panel','document.querySelector("[data-testid=session-action-scope]")?.textContent??""'),v=>v.includes('Removed target'),'removed target initially verified');

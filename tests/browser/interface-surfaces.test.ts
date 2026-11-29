@@ -38,6 +38,7 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
     planPicker: (options: any) => { const node = el('div'); node.dataset.testid = 'plan-selector'; node.options = options; nodes.push(node); return node; },
     planDetail: (...args: any[]) => { lists.push(args); return el('article'); }, surfaceViewSwitch: () => el('div'),
     quietAge: () => null, quietCheck: () => el('label'), quietNotice: () => null,
+    planStatusWord: (status: string) => ({ text: `<${status}>`, dataset: { testid: 'state-word', status } }), statusSeparator: () => ({ text: ', ' }),
     testid: (node: any, id: string) => { node.dataset ??= {}; node.dataset.testid = id; return node; },
     emptyBlock: (_id: string, title: string, text: string) => ({ text: `${title} ${text}` }), languageBlock: () => ({ text: '' }),
     button: (_p: any, id: string, text: string, click?: () => void) => nodes.push({ text, dataset: { testid: id }, click }), recoveredHeading: (root: any) => root.recovered ?? null, detailsBlock: () => ({ text: '' }), failureFacts: () => [],
@@ -89,7 +90,7 @@ function shellContext() {
     read: { plans: [plan], binding: { verified: true }, captureEnabled: true }, health: { ready: true, planGraph: 1 },
     quiet: { hide: true }, live: live.EMPTY_LIVE, env: { locale: 'en', now: 0, live: live.EMPTY_LIVE, boundSource: plan.sourceId, unverifiedSources: new Set() },
     detailResult: () => ({ current: () => true, result: { ok: true, plan, detail: { items } } }),
-    detail: () => null, summary: () => null, document: () => null,
+    detail: () => null, detailPlan: () => null, summary: () => null, document: () => null,
   };
   return { vc, plan };
 }
@@ -120,7 +121,7 @@ for (const surface of ['panel', 'page']) test(`${surface}: a settled automatic M
 });
 
 test('board search never offers the browse-only plan picker', () => {
-  const h = surfaceHarness('page', { '../shared/search.ts': { SearchController: class { key = 'run'; view() { return { run: 1 }; } } } });
+  const h = surfaceHarness('page', { '../shared/search.ts': { SearchController: class { key = 'run'; view() { return { run: 1 }; } selectedTurn() { return null; } } } });
   const { vc, plan } = shellContext();
   vc.read.plans.push({ ...plan, id: 'another', key: `${plan.sourceId}/another` });
   vc.health.planTaskSearch = 1;
@@ -222,13 +223,14 @@ test('panel: a pinned scope offers a localized Show current session that hands f
 test('status fraction and accessible whole-plan summary rerender without chips', () => {
   const h = surfaceHarness('status');
   const projection = { summary: { total: 8, done: 3, remaining: 4, skipped: 1, working: 1, blocked: 1 }, reported: { working: 1, blocked: 1, skipped: 1, pending: 3 }, ready: 2, waiting: 1, detailUnavailable: true, readiness: { state: 'invalid' } };
-  h.exports.statusProgress(projection, { lifecycle: 'active' }, 'ru');
+  h.exports.statusProgress(projection, 'in-progress', 'ru');
+  assert.ok(h.nodes.some(n => n.dataset?.testid === 'state-word' && n.dataset.status === 'in-progress'), 'the featured plan\'s word joins its fraction');
   assert.match(h.rendered(), /выполнено, осталось: 4, пропущено: 1/);
   assert.match(h.rendered(), /1 заблокировано/);
   assert.doesNotMatch(h.rendered(), /готово к работе/);
   assert.equal(h.nodes.some(n => n.dataset?.testid === 'state-chip'), false);
   h.nodes.length = 0;
-  h.exports.statusProgress(projection, { lifecycle: 'active' }, 'en');
+  h.exports.statusProgress(projection, 'in-progress', 'en');
   assert.match(h.rendered(), /done, 4 remaining, 1 skipped/);
   assert.match(h.rendered(), /1 blocked/);
   assert.doesNotMatch(h.rendered(), /2 ready/);
@@ -240,7 +242,7 @@ test('status quantities group Russian thousands but keep English and machine cou
   const projection = { summary: { total: 3030, done: 1000, remaining: 1030, skipped: 1000, working: 1000, blocked: 1000 }, reported: null, ready: null, waiting: null };
   for (const [locale, done, total, remaining] of [['ru', '1\u00a0000', '3\u00a0030', '1\u00a0030'], ['en', '1000', '3030', '1030']]) {
     h.nodes.length = 0;
-    h.exports.statusProgress(projection, { lifecycle: 'completed' }, locale);
+    h.exports.statusProgress(projection, 'done', locale);
     assert.ok(h.nodes.some(n => n.text === done));
     assert.ok(h.nodes.some(n => n.text === `/${total}`));
     assert.ok(h.rendered().includes(locale === 'ru' ? `осталось: ${remaining}, пропущено: ${done}` : `${remaining} remaining, ${done} skipped`));

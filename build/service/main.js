@@ -78,8 +78,80 @@ var GUEST_SESSION_EVENT_TYPES = [
   "session-archived",
   "session-deleted"
 ];
+var SESSION_EVENTS_PATH = "/session-events";
+var SESSION_EVENTS_WIRE_VERSION = 1;
 var SESSION_EVENTS_IDLE_MS = 10 * 60000;
 var EVENT_TYPES = new Set(GUEST_SESSION_EVENT_TYPES);
+var isGuestSessionEventType = (value) => EVENT_TYPES.has(value);
+var readSessionEventRequest = (body) => {
+  let wire;
+  try {
+    const parsed = JSON.parse(body);
+    if (Object(parsed) !== parsed || parsed === null)
+      return null;
+    wire = parsed;
+  } catch {
+    return null;
+  }
+  const { v, requestId, event, content } = wire;
+  if (v !== SESSION_EVENTS_WIRE_VERSION)
+    return null;
+  if (String(requestId) !== requestId || requestId.length === 0)
+    return null;
+  if (Object(event) !== event || event === undefined)
+    return null;
+  const { id, type, at, session, project, linked, permission, question } = event;
+  if (String(id) !== id || id.length === 0)
+    return null;
+  if (String(type) !== type || !isGuestSessionEventType(type))
+    return null;
+  if (!Number.isFinite(at))
+    return null;
+  if (Object(session) !== session || session === undefined)
+    return null;
+  const sessionId = session.id;
+  if (String(sessionId) !== sessionId || sessionId.length === 0)
+    return null;
+  const parentId = session.parentId;
+  if (parentId !== null && (String(parentId) !== parentId || parentId.length === 0))
+    return null;
+  if (Object(project) !== project || project === undefined)
+    return null;
+  const directory = project.directory;
+  if (directory !== null && (String(directory) !== directory || directory.length === 0))
+    return null;
+  if (!Array.isArray(linked))
+    return null;
+  const request = {
+    v: SESSION_EVENTS_WIRE_VERSION,
+    requestId,
+    event: { id, type, at: Number(at), session: { id: sessionId, parentId }, project: { directory }, linked }
+  };
+  if (permission !== undefined) {
+    if (Object(permission) !== permission)
+      return null;
+    const permissionRequestId = permission.requestId;
+    if (String(permissionRequestId) !== permissionRequestId || permissionRequestId.length === 0)
+      return null;
+    request.event.permission = { requestId: permissionRequestId };
+  }
+  if (question !== undefined) {
+    if (Object(question) !== question)
+      return null;
+    const { kind, id: questionId } = question;
+    if (kind !== "form" && kind !== "page")
+      return null;
+    if (String(questionId) !== questionId || questionId.length === 0)
+      return null;
+    request.event.question = { kind, id: questionId };
+  }
+  if (content !== undefined) {
+    if (Object(content) !== content || content.type !== type)
+      return null;
+    request.content = content;
+  }
+  return request;
+};
 // node_modules/@openchamber/sdk/dist/service-host.js
 var SERVICE_SCHEDULE_IDLE_MS = 10 * 60000;
 var MENTIONS_SEARCH_PATH = "/mentions/search";
@@ -196,6 +268,11 @@ function countItems(items) {
   return { done, total: leaves.length - skipped, remaining: leaves.length - skipped - done, skipped };
 }
 var SEARCH_LIMITS = { plans: 64, membershipRows: 128, inputBytes: 8 * 1024 * 1024, hits: 50, ancestors: 8, responseBytes: 256 * 1024, queryBytes: 16 * 1024, queryPoints: 256, tokens: 16, cursorBytes: 4096, stateKeys: 50 };
+var REPORTED_DURATIONS_LIMITS = {
+  snapshotVisits: BLOCKER_LIMITS.snapshotVisits,
+  inputBytes: BLOCKER_LIMITS.inputBytes,
+  taskEntries: BLOCKER_LIMITS.taskEntries
+};
 var MANAGED_ACTION_CODES = [
   "invalid",
   "not-found",
@@ -1859,6 +1936,21 @@ async function resolveFrom(store, key, alive) {
     return { text };
   }
   throw new ProgressError("conflict");
+}
+
+// service/turn-event-ingress.ts
+function decodeTurnEvent(body) {
+  const request = readSessionEventRequest(body);
+  if (!request || !identifier(request.requestId))
+    throw new ProgressError("invalid");
+  const { id, type, at, session, project } = request.event;
+  const { directory } = project;
+  if (!identifier(id) || !identifier(session.id) || session.parentId !== null && !identifier(session.parentId) || !Number.isSafeInteger(at) || at <= 0 || at > 8640000000000000 || directory !== null && (!directory.trim() || directory.length > 4096 || directory.includes("\x00"))) {
+    throw new ProgressError("invalid");
+  }
+  if (directory === null || type !== "turn-finished" && type !== "turn-failed" && type !== "turn-started")
+    return null;
+  return { eventId: id, kind: type, at, sessionId: session.id, parentId: session.parentId, directory };
 }
 
 // shared/plan-graph.ts
@@ -3910,8 +4002,11 @@ var userCancelActor = JSON.stringify(USER_CANCEL_ACTOR);
 function activityTime(value) {
   return typeof value === "string" && value.length === 24 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 }
+function recordedDirectorySpelling(value) {
+  return windows ? value.replaceAll("\\", "/").replace(/^[a-z]:/i, (drive) => drive.toUpperCase()) : value;
+}
 function directoryFilter(value) {
-  return windows ? value?.replaceAll("\\", "/").replace(/^[a-z]:/i, (drive) => drive.toUpperCase()) : value;
+  return value === undefined ? undefined : recordedDirectorySpelling(value);
 }
 function directoryExpression(expression) {
   if (!windows)
@@ -4358,6 +4453,12 @@ class Store {
     requireProgress(source, "binding");
     this.readBinding = { sourceId, verified: verified && Boolean(source.verified) };
   }
+  matchesReadBinding(binding) {
+    return binding.sourceId === this.readBinding.sourceId && binding.verified === this.readBinding.verified;
+  }
+  verifiedReadSource() {
+    return this.readBinding.verified ? this.readBinding.sourceId : null;
+  }
   transaction(write, action) {
     try {
       this.db.exec(write ? "BEGIN IMMEDIATE" : "BEGIN");
@@ -4513,7 +4614,7 @@ class Store {
     }
   }
   summary(p) {
-    const { items, links: _links, boundCanonicalPath: _bound, ...rest } = p;
+    const { items, links: _links, boundCanonicalPath: _bound, turnObservation: _turn, ...rest } = p;
     const state = cleanupInstalled(this.db) ? cleanupState(this.db, p.sourceId, p.id) : undefined;
     return { ...rest, mainSessionKind: this.mainSessionKind(p.sourceId, p.sessionId), ...state ? { cleanup: { state: state.state, revision: Number(state.generation) } } : {}, counts: countItems(items), working: items.filter((i) => i.kind === "task" && i.status === "working").map((i) => i.id) };
   }
@@ -6200,12 +6301,81 @@ function taskTiming(store, detail, now = new Date) {
   return result;
 }
 
+// service/reported-durations.ts
+function reportedDurationWalk(detail, now) {
+  const first = detail.contributions.data[0];
+  const start = first?.revision === 1 && typeof first.reportedAt === "string" ? Date.parse(first.reportedAt) : NaN;
+  const firstReport = Number.isFinite(start) && new Date(start).toISOString() === first.reportedAt ? start : NaN;
+  const doneMs = Object.create(null);
+  const result = { planMs: null, doneMs };
+  const pending = new Map;
+  let needsPredecessor = false;
+  const span = (from, to) => {
+    const ms = to - from;
+    return from <= now && to <= now && Number.isSafeInteger(ms) && ms > 0 ? ms : null;
+  };
+  const resolve = (id, attempt) => {
+    const ms = attempt.working === undefined ? null : span(attempt.working, attempt.done);
+    if (ms !== null)
+      doneMs[id] = ms;
+    pending.delete(id);
+  };
+  return {
+    result,
+    get needsHistory() {
+      return needsPredecessor || pending.size > 0;
+    },
+    observe(current, revision, lifecycle2, time, userCancel, items) {
+      if (current) {
+        needsPredecessor = userCancel && lifecycle2 === "cancelled" && revision > 1 && Number.isFinite(firstReport);
+        if (!userCancel && revision > 1)
+          result.planMs = span(firstReport, time);
+        for (const [id, item] of items) {
+          if (item.kind === "task" && item.status === "done")
+            pending.set(id, { done: time, inDone: true });
+        }
+      } else {
+        if (needsPredecessor) {
+          needsPredecessor = false;
+          if (!userCancel && lifecycle2 === "active" && revision > 1)
+            result.planMs = span(firstReport, time);
+        }
+        for (const [id, attempt] of pending) {
+          const item = items.get(id);
+          const status = item?.kind === "task" ? item.status : undefined;
+          if (attempt.inDone && status === "done") {
+            attempt.done = time;
+            continue;
+          }
+          attempt.inDone = false;
+          if (lifecycle2 !== "active" || status === undefined || status === "done" || status === "skipped") {
+            resolve(id, attempt);
+          } else if (status === "working") {
+            attempt.working = time;
+          }
+        }
+      }
+      if (revision === 1)
+        for (const [id, attempt] of pending)
+          resolve(id, attempt);
+    }
+  };
+}
+
 // service/blocked-timing.ts
+var userCancelActor2 = JSON.stringify(USER_CANCEL_ACTOR);
 function blockedTiming(store, detail, now = new Date, options = {}) {
+  return scan(store, detail, now, options).blockedTiming;
+}
+function blockedAndReportedTiming(store, detail, now = new Date) {
+  return scan(store, detail, now, {}, detail);
+}
+function scan(store, detail, now, options, durationDetail) {
   const result = { readAt: now.toISOString(), items: {} };
   const { plan: plan2 } = detail;
-  if (plan2.lifecycle !== "active")
-    return result;
+  const active = plan2.lifecycle === "active";
+  if (!active && !durationDetail)
+    return { blockedTiming: result };
   let began = false;
   try {
     if (options.transaction !== "caller") {
@@ -6214,6 +6384,8 @@ function blockedTiming(store, detail, now = new Date, options = {}) {
     }
     if (store.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id !== detail.storeId)
       throw new Error("identity");
+    if (durationDetail && !store.matchesReadBinding(durationDetail.sourceBinding))
+      throw new Error("binding");
     const live = store.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(plan2.sourceId, plan2.id);
     if (!live || Number(live.revision) < plan2.revision)
       throw new Error("identity");
@@ -6222,44 +6394,64 @@ function blockedTiming(store, detail, now = new Date, options = {}) {
       throw new Error("cleanup");
     const pending = new Map;
     const derived = {};
+    const duration = durationDetail && reportedDurationWalk(durationDetail, now.getTime());
+    const limits = duration ? REPORTED_DURATIONS_LIMITS : BLOCKER_LIMITS;
+    let blockedSettled = !active, damaged = false;
     let expected = plan2.revision, newerTime = now.getTime(), newerStructural, bytes = 0, accepted = 0;
-    const load = store.db.prepare("SELECT length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot ELSE NULL END AS snapshot FROM revisions WHERE source=? AND plan=? AND revision=?");
-    for (let visits = 0;visits < BLOCKER_LIMITS.snapshotVisits; visits++) {
+    const load = store.db.prepare(`SELECT length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot ELSE NULL END AS snapshot${duration ? ",actor=? AS user_cancel" : ""} FROM revisions WHERE source=? AND plan=? AND revision=?`);
+    for (let visits = 0;visits < limits.snapshotVisits; visits++) {
       if (options.budget && options.budget.snapshotVisits <= 0)
         break;
-      const remaining = Math.min(BLOCKER_LIMITS.inputBytes - bytes, options.budget?.inputBytes ?? BLOCKER_LIMITS.inputBytes);
+      const remaining = Math.min(limits.inputBytes - bytes, options.budget?.inputBytes ?? limits.inputBytes);
       if (options.budget)
         options.budget.snapshotVisits--;
-      const row2 = load.get(remaining, plan2.sourceId, plan2.id, expected);
-      if (!row2)
-        throw new Error("gap");
+      const key = [plan2.sourceId, plan2.id, expected];
+      const row2 = duration ? load.get(remaining, userCancelActor2, ...key) : load.get(remaining, ...key);
+      if (!row2) {
+        damaged = true;
+        break;
+      }
       if (Number(row2.bytes) > remaining)
         break;
       bytes += Number(row2.bytes);
       if (options.budget)
         options.budget.inputBytes -= Number(row2.bytes);
-      const p = validateDigestSnapshot(JSON.parse(String(row2.snapshot)), plan2.sourceId, plan2.id, expected);
-      if (!p)
-        throw new Error("history");
+      let p;
+      try {
+        p = validateDigestSnapshot(JSON.parse(String(row2.snapshot)), plan2.sourceId, plan2.id, expected);
+      } catch {
+        p = null;
+      }
+      if (!p) {
+        damaged = true;
+        break;
+      }
       const time = Date.parse(p.reportedAt);
-      if (time > newerTime || newerStructural !== undefined && (p.structuralRevision > newerStructural || newerStructural - p.structuralRevision > 1))
-        throw new Error("chronology");
-      const blocked = new Set(p.items.filter((i) => i.kind === "task" && i.status === "blocked").map((i) => i.id));
+      if (time > newerTime || newerStructural !== undefined && (p.structuralRevision > newerStructural || newerStructural - p.structuralRevision > 1)) {
+        damaged = true;
+        break;
+      }
+      const items = new Map(p.items.map((i) => [i.id, i]));
       if (!accepted) {
         if (p.lifecycle !== plan2.lifecycle || p.reportedAt !== plan2.reportedAt || p.structuralRevision !== plan2.structuralRevision || JSON.stringify(countItems(p.items)) !== JSON.stringify(plan2.counts) || detail.items.data.some((i) => {
-          const h = p.items.find((h2) => h2.id === i.id);
+          const h = items.get(i.id);
           return !h || h.kind !== i.kind || h.status !== i.status || h.title !== i.title || h.parentId !== i.parentId || JSON.stringify(h.dependencies ?? []) !== JSON.stringify(i.dependencies ?? []);
         }))
           throw new Error("current");
-        for (const id of blocked)
-          pending.set(id, "");
+        if (active)
+          for (const [id, item] of items) {
+            if (item.kind === "task" && item.status === "blocked")
+              pending.set(id, "");
+          }
       }
+      duration?.observe(!accepted, expected, p.lifecycle, time, row2.user_cancel === 1, items);
       accepted++;
       expected--;
       newerTime = time;
       newerStructural = p.structuralRevision;
       for (const [id, since] of pending) {
-        if (p.lifecycle !== "active" || !blocked.has(id)) {
+        const item = items.get(id);
+        if (p.lifecycle !== "active" || item?.kind !== "task" || item.status !== "blocked") {
           if (!since)
             throw new Error("current");
           derived[id] = { since, kind: "exact" };
@@ -6272,7 +6464,8 @@ function blockedTiming(store, detail, now = new Date, options = {}) {
           derived[id] = { since, kind: "exact" };
         pending.clear();
       }
-      if (!pending.size)
+      blockedSettled = pending.size === 0;
+      if (blockedSettled && !duration?.needsHistory)
         break;
     }
     if (!accepted)
@@ -6283,18 +6476,20 @@ function blockedTiming(store, detail, now = new Date, options = {}) {
       store.db.exec("COMMIT");
       began = false;
     }
-    result.items = derived;
+    if (!damaged || blockedSettled)
+      result.items = derived;
+    return { blockedTiming: result, reportedDurations: duration?.result };
   } catch {
     if (began)
       try {
         store.db.exec("ROLLBACK");
       } catch {}
   }
-  return result;
+  return { blockedTiming: result };
 }
 
 // shared/release.ts
-var RELEASE = "1.7.1";
+var RELEASE = "1.8.0";
 
 // service/request-worker.ts
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
@@ -10658,7 +10853,7 @@ var SETUP_HTTP_STATUS = new Map([
 function managedStepHttpStatus(code) {
   return SETUP_HTTP_STATUS.get(code) ?? 503;
 }
-function createProgressServer(store, token, unavailableCode, setup) {
+function createProgressServer(store, token, unavailableCode, setup, onTurnEvent, turnObservations) {
   if (!token)
     throw new ProgressError("binding");
   const expected = Buffer.from(`Bearer ${token}`);
@@ -10670,8 +10865,13 @@ function createProgressServer(store, token, unavailableCode, setup) {
       standaloneError = storageError(e).code;
     }
   const server = http.createServer({ maxHeaderSize: 32 * 1024 }, async (req, res) => {
-    function answer(status, body) {
+    function answer(status, body, ...fallbacks) {
       let text2 = JSON.stringify(body);
+      for (const fallback of fallbacks) {
+        if (Buffer.byteLength(text2) <= LIMITS.responseBytes)
+          break;
+        text2 = JSON.stringify(fallback);
+      }
       if (Buffer.byteLength(text2) > LIMITS.responseBytes) {
         status = 413;
         text2 = JSON.stringify({ error: "response-too-large" });
@@ -10688,6 +10888,38 @@ function createProgressServer(store, token, unavailableCode, setup) {
     let cleanupRoute = false, digestRoute = false, searchRoute = false, comparisonRoute = false, runsRoute = false, graphRoute = false, mentionRoute = false, inboxRoute = false, delegationRoute = false;
     try {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === SESSION_EVENTS_PATH) {
+        if (url.origin !== "http://127.0.0.1")
+          return answer(404, { error: "not-found" });
+        if (req.method !== "POST")
+          return answer(405, { error: "method-not-allowed" });
+        if (req.url?.includes("?") || req.url?.includes("#"))
+          return answer(400, { error: "invalid" });
+        let size = 0;
+        const chunks = [];
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+          const bytes = Buffer.from(chunk);
+          size += bytes.length;
+          if (size > LIMITS.requestBytes) {
+            req.resume();
+            return answer(413, { error: "request-too-large" });
+          }
+          chunks.push(bytes);
+        }
+        let event;
+        try {
+          event = decodeTurnEvent(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks)));
+        } catch {
+          return answer(400, { error: "invalid" });
+        }
+        try {
+          if (event)
+            await onTurnEvent?.(event);
+        } catch {
+          return answer(503, { error: "session-event-unavailable" });
+        }
+        return answer(200, { ok: true });
+      }
       delegationRoute = url.searchParams.has("delegationIntent");
       mentionRoute = url.pathname === MENTIONS_SEARCH_PATH || url.pathname === MENTIONS_RESOLVE_PATH;
       if (mentionRoute) {
@@ -10959,7 +11191,7 @@ function createProgressServer(store, token, unavailableCode, setup) {
           ok: true,
           ...health,
           ...setup?.managed ? { managedMigrationSteps: 1, managedFreshSteps: 1 } : {},
-          ...health.ready ? { planComposerHandoff: 1, planGraph: 1, planCleanup: 1, planCleanupActive: 1, planUserCancel: PLAN_USER_CANCEL, planChangeDigests: 1, planTaskSearch: 1, needsYouInbox: 1, delegationIntent: 1, documentCaptureComparison: 1, ...subagentRuns ? { subagentRuns: 1 } : {} } : {},
+          ...health.ready ? { planComposerHandoff: 1, planGraph: 1, planCleanup: 1, planCleanupActive: 1, planUserCancel: PLAN_USER_CANCEL, planChangeDigests: 1, planTaskSearch: 1, needsYouInbox: 1, delegationIntent: 1, documentCaptureComparison: 1, reportedDurations: 1, ...subagentRuns ? { subagentRuns: 1 } : {} } : {},
           protocolVersion: VERSION,
           schemaVersion: VERSION,
           runtime: { node: process.versions.node, bun: process.versions.bun ?? null }
@@ -10995,7 +11227,7 @@ function createProgressServer(store, token, unavailableCode, setup) {
       routes["/v1/needs-you"] = ["storeId", "binding", "source", "cursor", "limit", "timing"];
       routes["/v1/plans"].push("needsYou", "needsYouTiming", "delegationIntent");
       routes["/v1/search-state"].push("needsYou", "needsYouTiming");
-      routes["/v1/plan"].push("delegationIntent");
+      routes["/v1/plan"].push("delegationIntent", "reportedDurations");
       routes["/v1/plan-graph"] = ["storeId", "binding", "source", "plan", "revision", "cleanupRev"];
       routes["/v1/document-comparison"] = ["storeId", "binding", "source", "plan", "cleanupRev", "before", "after"];
       const activity = url.pathname === "/v1/history" && url.searchParams.has("through");
@@ -11017,6 +11249,9 @@ function createProgressServer(store, token, unavailableCode, setup) {
       if (url.searchParams.has("needsYouTiming") && (url.searchParams.get("needsYouTiming") !== "1" || !url.searchParams.has("needsYou")))
         throw new ProgressError("invalid");
       if (url.searchParams.has("delegationIntent") && url.searchParams.get("delegationIntent") !== "1")
+        throw new ProgressError("invalid");
+      const wantsDurations = url.searchParams.has("reportedDurations");
+      if (wantsDurations && url.searchParams.get("reportedDurations") !== "1")
         throw new ProgressError("invalid");
       const number = (key, fallback) => {
         const v = url.searchParams.get(key);
@@ -11069,7 +11304,9 @@ function createProgressServer(store, token, unavailableCode, setup) {
           throw new ProgressError("invalid");
         }
         const state = currentStore.searchState(text2("storeId", true), keys2);
-        return answer(200, { ...state, ...summary(state) });
+        const body = { ...state, ...summary(state) };
+        const data = turnObservations?.annotate(currentStore, state, state.data);
+        return data && data !== state.data ? answer(200, { ...body, data }, body) : answer(200, body);
       }
       if (url.pathname === "/v1/plans") {
         const archived = url.searchParams.get("archived") ?? "exclude";
@@ -11080,7 +11317,12 @@ function createProgressServer(store, token, unavailableCode, setup) {
           throw new ProgressError("invalid");
         const list = currentStore.list({ cursor: cursor2, limit: number("limit", 20), source: text2("source"), session: text2("session"), directory: text2("directory"), archived });
         const data = url.searchParams.has("delegationIntent") ? list.data.map((plan3) => ({ ...plan3, delegationToken: delegationView(currentStore, list, plan3).token })) : list.data;
-        return answer(200, { ...list, data, ...summary(list) });
+        const body = { ...list, data, ...summary(list) };
+        const observed = turnObservations?.annotate(currentStore, list, list.data);
+        if (!observed || observed === list.data)
+          return answer(200, body);
+        const annotated = observed.map((plan3, index) => plan3.turnObservation ? { ...data[index], turnObservation: plan3.turnObservation } : data[index]);
+        return answer(200, { ...body, data: annotated }, body);
       }
       const source = text2("source", true);
       const plan2 = text2("plan", true);
@@ -11114,11 +11356,17 @@ function createProgressServer(store, token, unavailableCode, setup) {
       }
       if (url.pathname === "/v1/plan") {
         const cursor2 = number("cursor", 0);
-        if (url.searchParams.has("delegationIntent") && cursor2 !== 0)
+        if ((url.searchParams.has("delegationIntent") || wantsDurations) && cursor2 !== 0)
           throw new ProgressError("invalid");
         const detail = currentStore.detail(source, plan2, cursor2);
         const overlay = url.searchParams.has("delegationIntent") ? delegationView(currentStore, detail, detail.plan).view : undefined;
-        return answer(200, { ...detail, timing: taskTiming(currentStore, detail), blockedTiming: blockedTiming(currentStore, detail), ...overlay ? { delegationIntent: overlay } : {} });
+        const timing = taskTiming(currentStore, detail);
+        const projections = wantsDurations ? blockedAndReportedTiming(currentStore, detail) : { blockedTiming: blockedTiming(currentStore, detail) };
+        const body = { ...detail, timing, blockedTiming: projections.blockedTiming, ...overlay ? { delegationIntent: overlay } : {} };
+        const duration = "reportedDurations" in projections && projections.reportedDurations;
+        const base = duration ? { ...body, reportedDurations: duration } : body;
+        const observed = cursor2 === 0 ? turnObservations?.annotate(currentStore, detail, [detail.plan])[0] : undefined;
+        return observed?.turnObservation ? answer(200, { ...base, plan: observed }, base, body) : answer(200, base, body);
       }
       if (url.pathname === "/v1/document")
         return answer(200, currentStore.document(source, plan2, number("cursor", 0), url.searchParams.has("capture") ? number("capture", 0) : undefined));
@@ -11155,6 +11403,445 @@ function cancelStorageCode(code) {
   return code === "busy" || code === "corrupt" || code === "schema" ? code : "storage";
 }
 
+// service/turn-observations.ts
+import { closeSync as closeSync7, constants as constants3, fstatSync as fstatSync4, lstatSync as lstatSync15, openSync as openSync7, readSync as readSync4, realpathSync as realpathSync9 } from "node:fs";
+import path20 from "node:path";
+
+// service/turn-observation-evidence.ts
+import { lstatSync as lstatSync14 } from "node:fs";
+var TURN_OBSERVATION_LIMITS = { slots: 64, snapshotBytes: 1024 * 1024, inputBytes: 8 * 1024 * 1024, records: 256, cacheBytes: 512 * 1024 };
+var integer6 = (v, min = 0) => Number.isSafeInteger(v) && Number(v) >= min;
+var record3 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+var directory = (v) => typeof v === "string" && !!v.trim() && v.length <= 4096 && !v.includes("\x00");
+var stamp = (v) => typeof v === "string" && v.length === 24 && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v ? Date.parse(v) : NaN;
+function readTurnFacts(store, action) {
+  store.db.exec("BEGIN");
+  try {
+    const result2 = action();
+    store.db.exec("COMMIT");
+    return result2;
+  } catch (error) {
+    try {
+      store.db.exec("ROLLBACK");
+    } catch {}
+    throw error;
+  }
+}
+function turnScope(store, identity2) {
+  const source = store.verifiedReadSource();
+  if (!identifier(source) || identity2 && (!identity2.captureEnabled || !identity2.sourceBinding.verified || identity2.sourceBinding.sourceId !== source))
+    return;
+  const db = store.db;
+  if (db.prepare("PRAGMA user_version").get()?.user_version !== 2)
+    return;
+  const meta = db.prepare("SELECT enabled,store_id FROM meta WHERE singleton=1").get();
+  const row2 = db.prepare("SELECT verified,config_root,data_root FROM sources WHERE id=?").get(source);
+  if (meta?.enabled !== 1 || !identifier(meta.store_id) || row2?.verified !== 1 || !directory(row2.config_root) || !directory(row2.data_root) || identity2 && identity2.storeId !== meta.store_id)
+    return;
+  const formats = runStorageCompatibility(db);
+  let proof;
+  if (formats !== "absent") {
+    const generation = db.prepare("SELECT generation FROM runs_format WHERE singleton=1").get()?.generation;
+    if (integer6(generation))
+      proof = ["runs", generation];
+  } else {
+    const sql = (name2, type) => String(db.prepare("SELECT sql FROM sqlite_master WHERE name=? AND type=?").get(name2, type)?.sql).trim().replace(/\s+/g, " ");
+    if (sql("delegation_control", "table") === "CREATE TABLE delegation_control(singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation INTEGER NOT NULL)" && sql("delegation_capture_epoch", "trigger") === "CREATE TRIGGER delegation_capture_epoch AFTER UPDATE OF enabled ON meta WHEN NEW.enabled != OLD.enabled BEGIN UPDATE delegation_control SET generation=generation+1 WHERE singleton=1; END") {
+      const control2 = store.delegationControl();
+      if (control2.enabled && integer6(control2.generation))
+        proof = ["delegation", control2.generation];
+    }
+  }
+  if (!proof)
+    return;
+  const object = lstatSync14(store.file, { bigint: true });
+  if (!object.isFile() || object.isSymbolicLink() || windows && object.ino === 0n)
+    return;
+  return { source, storeId: meta.store_id, key: digest(JSON.stringify([store.file, `${object.dev}:${object.ino}`, meta.store_id, source, row2.config_root, row2.data_root, proof])) };
+}
+function actorRow(db, source, session, budget) {
+  const row2 = db.prepare("SELECT CASE WHEN length(CAST(actor AS BLOB))<=? THEN actor END AS actor FROM sessions WHERE source=? AND id=?").get(Math.min(16384, budget?.remaining ?? 16384), source, session);
+  if (!row2)
+    return;
+  if (typeof row2.actor !== "string")
+    return null;
+  if (budget)
+    budget.remaining -= Buffer.byteLength(row2.actor);
+  const a = JSON.parse(row2.actor);
+  return record3(a) && a.sourceId === source && a.sessionId === session && directory(a.directory) && (a.projectId === undefined || directory(a.projectId)) && (a.parentId === null ? Array.isArray(a.ancestry) && a.ancestry.length === 0 : identifier(a.parentId) && Array.isArray(a.ancestry) && a.ancestry[0] === a.parentId && a.ancestry.length <= 32 && a.ancestry.every(identifier) && !a.ancestry.includes(session) && new Set(a.ancestry).size === a.ancestry.length) ? a : null;
+}
+function turnActor(db, source, session, budget) {
+  const actor = actorRow(db, source, session, budget);
+  if (actor?.verifiedSource !== true)
+    return;
+  const sources = db.prepare("SELECT id FROM sources ORDER BY id LIMIT ?").all(TURN_OBSERVATION_LIMITS.slots + 1);
+  if (sources.length > TURN_OBSERVATION_LIMITS.slots)
+    return;
+  for (const other of sources) {
+    if (other.id === source)
+      continue;
+    if (!identifier(other.id))
+      return;
+    const competing = actorRow(db, other.id, session, budget);
+    if (competing === null || competing && competing.parentId === actor.parentId && recordedDirectorySpelling(competing.directory) === recordedDirectorySpelling(actor.directory))
+      return;
+  }
+  return actor;
+}
+function actorProof(actor, owner = actor) {
+  const facts2 = (a) => [a.sessionId, a.parentId, recordedDirectorySpelling(a.directory), a.projectId, a.ancestry];
+  return digest(JSON.stringify([facts2(actor), facts2(owner)]));
+}
+function fitsEvent(actor, event) {
+  return actor.parentId === event.parentId && recordedDirectorySpelling(actor.directory) === recordedDirectorySpelling(event.directory);
+}
+function childOf(child, owner) {
+  const a = child.ancestry;
+  return child.parentId !== null && Array.isArray(a) && a.length <= 32 && a[0] === child.parentId && a.every(identifier) && !a.includes(child.sessionId) && new Set(a).size === a.length && a.includes(owner);
+}
+function cleanupPin(db, installed, source, plan2) {
+  const state = installed ? cleanupState(db, source, plan2) : undefined;
+  if (!state)
+    return 0;
+  return state.state === "visible" && integer6(state.generation) ? state.generation : undefined;
+}
+function taskCount(p, actor, role) {
+  if (!Array.isArray(p.items) || p.items.length > LIMITS.planItems || !Array.isArray(p.links) || p.links.length > 64)
+    return 0;
+  const items = new Map;
+  for (const i of p.items) {
+    if (!record3(i) || !identifier(i.id) || items.has(i.id) || i.kind !== "task" && i.kind !== "group" || typeof i.status !== "string" || !["pending", "working", "blocked", "done", "skipped"].includes(i.status) || i.assigneeSessionId !== undefined && !identifier(i.assigneeSessionId) || i.reporterSessionId !== undefined && !identifier(i.reporterSessionId))
+      return 0;
+    items.set(i.id, i);
+  }
+  const assigned = new Map, children = new Set;
+  for (const l of p.links) {
+    if (!record3(l) || !identifier(l.sessionId) || l.sessionId === p.sessionId || children.has(l.sessionId) || !Array.isArray(l.itemIds) || l.itemIds.length > LIMITS.planItems)
+      return 0;
+    children.add(l.sessionId);
+    for (const id2 of l.itemIds) {
+      if (!identifier(id2) || assigned.has(id2) || items.get(id2)?.kind !== "task" || items.get(id2)?.assigneeSessionId !== l.sessionId)
+        return 0;
+      assigned.set(id2, l.sessionId);
+    }
+  }
+  let count = 0;
+  for (const i of items.values()) {
+    if (i.assigneeSessionId !== assigned.get(i.id))
+      return 0;
+    if (i.kind === "task" && i.status === "working" && (role === "main" ? i.assigneeSessionId === undefined && i.reporterSessionId === actor.sessionId : assigned.get(i.id) === actor.sessionId))
+      count++;
+  }
+  return count;
+}
+function matchedTurnPlans(db, scope, actor, event, budget) {
+  const matches = [];
+  const installed = cleanupInstalled(db);
+  const next = db.prepare("SELECT id,revision,length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id>? ORDER BY id LIMIT 1");
+  const snapshot3 = db.prepare("SELECT CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS value FROM plans WHERE source=? AND id=?");
+  const contribution = db.prepare("SELECT CASE WHEN length(CAST(payload AS BLOB))<=? THEN payload END AS value FROM contributions WHERE source=? AND plan=? AND revision=?");
+  let after = "";
+  for (let slot = 0;slot < TURN_OBSERVATION_LIMITS.slots; slot++) {
+    const row2 = next.get(scope.source, after);
+    if (!row2 || !identifier(row2.id) || !integer6(row2.revision, 1) || !integer6(row2.bytes, 1))
+      break;
+    const plan2 = after = row2.id, revision = row2.revision;
+    if (row2.bytes > TURN_OBSERVATION_LIMITS.snapshotBytes)
+      continue;
+    if (row2.bytes > budget.remaining)
+      break;
+    const cleanupRev = cleanupPin(db, installed, scope.source, plan2);
+    if (cleanupRev === undefined)
+      continue;
+    budget.remaining -= row2.bytes;
+    const text2 = snapshot3.get(row2.bytes, scope.source, plan2)?.value;
+    if (typeof text2 !== "string")
+      continue;
+    const p = JSON.parse(text2);
+    if (!record3(p) || p.id !== plan2 || p.sourceId !== scope.source || p.revision !== revision || p.lifecycle !== "active" || !identifier(p.sessionId) || !(stamp(p.reportedAt) < event.at))
+      continue;
+    const role = p.sessionId === actor.sessionId ? "main" : "subagent";
+    if (role === "subagent" && !childOf(actor, p.sessionId))
+      continue;
+    const workingTaskCount = taskCount(p, actor, role);
+    if (!workingTaskCount)
+      continue;
+    const owner = role === "main" ? actor : actorRow(db, scope.source, p.sessionId, budget);
+    if (owner?.verifiedSource !== true)
+      continue;
+    const payload = contribution.get(Math.min(65536, budget.remaining), scope.source, plan2, revision)?.value;
+    if (typeof payload !== "string")
+      continue;
+    budget.remaining -= Buffer.byteLength(payload);
+    const c = JSON.parse(payload);
+    if (!record3(c) || c.revision !== revision || !(stamp(c.reportedAt) < event.at))
+      continue;
+    matches.push({
+      observation: { storeId: scope.storeId, source: scope.source, plan: plan2, revision, cleanupRev, kind: event.kind, role, workingTaskCount },
+      owner: owner.sessionId,
+      proof: actorProof(actor, owner)
+    });
+  }
+  return matches;
+}
+function liveTurnPin(db, installed, observation, session, owner, proof, actor) {
+  if (!actor || (observation.role === "main" ? owner !== session : !childOf(actor, owner)))
+    return false;
+  const coordinator = owner === session ? actor : actorRow(db, observation.source, owner);
+  return coordinator?.verifiedSource === true && actorProof(actor, coordinator) === proof && cleanupPin(db, installed, observation.source, observation.plan) === observation.cleanupRev && db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(observation.source, observation.plan)?.revision === observation.revision;
+}
+
+// service/turn-observations.ts
+var FILE = "turn-observations.json";
+var hash6 = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+var time = (v, min = 1) => integer6(v, min) && v <= 8640000000000000;
+var empty = (scope = null, cutoff = 0) => ({ scope, cutoff, events: new Map, sessions: new Map, plans: new Map });
+var hasPin = (p) => ("observation" in p);
+var mark = (v) => time(v.at) && identifier(v.session);
+function entries(v, valid) {
+  if (!Array.isArray(v) || v.length > TURN_OBSERVATION_LIMITS.records)
+    return null;
+  const out = new Map;
+  for (const e of v) {
+    if (!Array.isArray(e) || e.length !== 2 || !identifier(e[0]) || out.has(e[0]) || !valid(e[1], e[0]))
+      return null;
+    out.set(e[0], e[1]);
+  }
+  return out;
+}
+function observation(value, plan2) {
+  return record3(value) && identifier(value.storeId) && identifier(value.source) && value.plan === plan2 && integer6(value.revision, 1) && integer6(value.cleanupRev) && (value.kind === "turn-finished" || value.kind === "turn-failed") && (value.role === "main" || value.role === "subagent") && integer6(value.workingTaskCount, 1) && value.workingTaskCount <= LIMITS.planItems;
+}
+function parseCache(bytes) {
+  let v;
+  try {
+    v = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return null;
+  }
+  if (!record3(v) || v.version !== 1 || !(v.scope === null || hash6(v.scope)) || !time(v.cutoff, 0))
+    return null;
+  const events = entries(v.events, (e) => record3(e) && mark(e) && hash6(e.proof));
+  const sessions = entries(v.sessions, (entry2) => time(entry2));
+  const plans = entries(v.plans, (p, id2) => record3(p) && mark(p) && (!("observation" in p) || identifier(p.owner) && hash6(p.proof) && observation(p.observation, id2) && (p.observation.role === "main" ? p.owner === p.session : p.owner !== p.session)));
+  const cutoff = v.cutoff;
+  if (!events || !sessions || !plans || [...events.values()].some((e) => e.at > cutoff && (sessions.get(e.session) ?? 0) < e.at) || [...plans.values()].some((p) => hasPin(p) && (sessions.get(p.session) ?? 0) < p.at))
+    return null;
+  return { scope: v.scope, cutoff, events, sessions, plans };
+}
+function cacheLocation(dir) {
+  if (!path20.isAbsolute(dir) || path20.resolve(dir) !== dir || (windows ? windowsPath(dir) !== dir : realpathSync9(dir) !== dir) || !lstatSync15(dir).isDirectory() || !privatePaths([dir]))
+    throw new Error("turn-cache-unavailable");
+  return path20.join(dir, FILE);
+}
+function load(file) {
+  const stat = lstatSync15(file, { bigint: true, throwIfNoEntry: false });
+  if (!stat)
+    return;
+  if (!stat.isFile() || stat.nlink !== 1n || !privatePaths([file]))
+    throw new Error("turn-cache-unavailable");
+  if (stat.size > BigInt(TURN_OBSERVATION_LIMITS.cacheBytes))
+    return null;
+  const fd = openSync7(file, constants3.O_RDONLY | (windows ? 0 : constants3.O_NOFOLLOW | constants3.O_NONBLOCK));
+  try {
+    const opened = fstatSync4(fd, { bigint: true });
+    if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino || opened.size !== stat.size)
+      throw new Error("turn-cache-unavailable");
+    const bytes = Buffer.alloc(Number(stat.size) + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const n = readSync4(fd, bytes, offset, bytes.length - offset, offset);
+      if (n === 0)
+        break;
+      offset += n;
+    }
+    return offset === Number(stat.size) ? parseCache(bytes.subarray(0, offset)) : null;
+  } finally {
+    closeSync7(fd);
+  }
+}
+function save2(file, state) {
+  const payload = { version: 1, scope: state.scope, cutoff: state.cutoff, events: [...state.events], sessions: [...state.sessions], plans: [...state.plans] };
+  if (Buffer.byteLength(JSON.stringify(payload)) > TURN_OBSERVATION_LIMITS.cacheBytes)
+    throw new Error("turn-cache-unavailable");
+  publishPrivateJson(file, payload, !!lstatSync15(file, { throwIfNoEntry: false }));
+}
+function retire(state, session, at) {
+  for (const [plan2, p] of state.plans) {
+    if (p.session === session && p.at <= at)
+      state.plans.set(plan2, { session, at });
+  }
+}
+function bound(map, atOf, evict) {
+  while (map.size > TURN_OBSERVATION_LIMITS.records) {
+    let oldest, at = Infinity;
+    for (const [key, value] of map)
+      if (atOf(value) < at) {
+        oldest = key;
+        at = atOf(value);
+      }
+    map.delete(oldest);
+    evict(oldest, at);
+  }
+}
+function ordered(state, event) {
+  const { eventId, sessionId: session, at, kind } = event;
+  const proof = digest(JSON.stringify([session, at, kind, event.parentId, event.directory]));
+  const prior = state.events.get(eventId);
+  if (prior) {
+    if (prior.proof === proof)
+      return "ignore";
+    const fence = Math.max(prior.at, at);
+    retire(state, prior.session, fence);
+    retire(state, session, fence);
+    state.cutoff = Math.max(state.cutoff, fence);
+    return "retired";
+  }
+  const latest = state.sessions.get(session) ?? 0;
+  if (at <= state.cutoff || at < latest)
+    return "ignore";
+  state.events.set(eventId, { at, session, proof });
+  state.sessions.set(session, at);
+  const floor = (_, at2) => {
+    state.cutoff = Math.max(state.cutoff, at2);
+  };
+  bound(state.events, (m) => m.at, floor);
+  bound(state.sessions, (at2) => at2, (key, at2) => {
+    floor(key, at2);
+    retire(state, key, at2);
+  });
+  if (kind === "turn-started" || at === latest || at <= state.cutoff) {
+    retire(state, session, at);
+    return "retired";
+  }
+  return "accept";
+}
+
+class TurnObservations {
+  failedThrough = 0;
+  hadCache = false;
+  directory;
+  now;
+  constructor(directory2, now = Date.now) {
+    this.directory = directory2;
+    this.now = now;
+  }
+  observe(store, event) {
+    if (!this.directory || event.at > this.now())
+      return;
+    const file = cacheLocation(this.directory);
+    const disk = this.load(file);
+    let changed;
+    readTurnFacts(store, () => {
+      const scope = turnScope(store);
+      const state = this.scoped(disk, scope?.key ?? null);
+      if (state !== disk && disk !== undefined)
+        changed = state;
+      if (!scope)
+        return;
+      const budget = { remaining: TURN_OBSERVATION_LIMITS.inputBytes };
+      const actor = turnActor(store.db, scope.source, event.sessionId, budget);
+      if (!actor || !fitsEvent(actor, event))
+        return;
+      const decision = ordered(state, event);
+      if (decision === "ignore")
+        return;
+      changed = state;
+      if (decision === "retired" || event.kind === "turn-started")
+        return;
+      for (const match of matchedTurnPlans(store.db, scope, actor, { ...event, kind: event.kind }, budget)) {
+        const plan2 = match.observation.plan;
+        const held = state.plans.get(plan2);
+        if (held && held.at > event.at)
+          continue;
+        const mark2 = { session: event.sessionId, at: event.at };
+        state.plans.set(plan2, held?.at === event.at ? mark2 : { ...mark2, ...match });
+      }
+      bound(state.plans, (p) => p.at, (_, at) => {
+        state.cutoff = Math.max(state.cutoff, at);
+      });
+    });
+    if (changed)
+      this.save(file, changed);
+  }
+  annotate(store, identity2, rows) {
+    if (!this.directory)
+      return rows;
+    try {
+      const file = cacheLocation(this.directory);
+      const disk = this.load(file);
+      if (disk === undefined)
+        return rows;
+      let changed;
+      const result2 = readTurnFacts(store, () => {
+        const scope = turnScope(store, identity2);
+        const state = this.scoped(disk, scope?.key ?? null);
+        if (state !== disk)
+          changed = state;
+        if (!scope || !state.plans.size)
+          return rows;
+        const installed = cleanupInstalled(store.db);
+        const actors = new Map;
+        let annotated = false;
+        const data = rows.map((row2) => {
+          const summary = "sourceId" in row2;
+          const source = summary ? row2.sourceId : row2.source;
+          const id2 = summary ? row2.id : row2.plan;
+          const p = source === scope.source ? state.plans.get(id2) : undefined;
+          if (!p || !hasPin(p))
+            return row2;
+          const o = p.observation;
+          if (!actors.has(p.session))
+            actors.set(p.session, turnActor(store.db, scope.source, p.session));
+          if (o.source !== source || o.storeId !== identity2.storeId || p.at > this.now() || !liveTurnPin(store.db, installed, o, p.session, p.owner, p.proof, actors.get(p.session))) {
+            state.plans.set(id2, { session: p.session, at: p.at });
+            changed = state;
+            return row2;
+          }
+          if ((summary ? row2.lifecycle !== "active" : !row2.exists) || (row2.cleanup?.state ?? "visible") !== "visible" || row2.revision !== o.revision || (row2.cleanup?.revision ?? 0) !== o.cleanupRev)
+            return row2;
+          const { storeId, source: pinnedSource, plan: plan2, revision, cleanupRev, kind, role, workingTaskCount } = o;
+          annotated = true;
+          return { ...row2, turnObservation: { storeId, source: pinnedSource, plan: plan2, revision, cleanupRev, kind, role, workingTaskCount } };
+        });
+        return annotated ? data : rows;
+      });
+      if (changed)
+        this.save(file, changed);
+      return result2;
+    } catch {
+      return rows;
+    }
+  }
+  scoped(disk, key) {
+    const floor = this.failedThrough;
+    if (disk && disk.scope === key && disk.cutoff >= floor)
+      return disk;
+    return empty(key, disk === undefined ? floor : Math.max(this.now(), disk?.cutoff ?? 0, floor));
+  }
+  save(file, state) {
+    try {
+      if (!this.directory || cacheLocation(this.directory) !== file)
+        throw new Error("turn-cache-unavailable");
+      save2(file, state);
+      this.hadCache = true;
+    } catch (error) {
+      this.failedThrough = Math.max(this.failedThrough, this.now());
+      throw error;
+    }
+  }
+  load(file) {
+    const disk = load(file);
+    if (disk !== undefined)
+      this.hadCache = true;
+    else if (this.hadCache) {
+      this.hadCache = false;
+      this.failedThrough = Math.max(this.failedThrough, this.now());
+    }
+    return disk;
+  }
+}
+
 // service/main.ts
 if (isSetupRequestWorker()) {
   runSetupRequestWorker();
@@ -11166,7 +11853,15 @@ if (isSetupRequestWorker()) {
     if (!Number.isInteger(port) || port < 1 || port > 65535 || !token)
       throw new Error;
     setup = new SetupController({ env: process.env }, () => ({ plugin: readFileSync9(new URL("../companion/index.js", import.meta.url), "utf8"), guidance: readFileSync9(new URL("../companion/SKILL.md", import.meta.url), "utf8"), removal: readFileSync9(new URL("../setup/main.js", import.meta.url), "utf8"), version: RELEASE }), undefined, undefined, new URL(import.meta.url));
-    const server = createProgressServer(undefined, token, undefined, setup);
+    const observations = new TurnObservations(process.env.OPENCHAMBER_SERVICE_DATA_DIR);
+    const admittedSetup = setup;
+    const server = createProgressServer(undefined, token, undefined, setup, async (event) => {
+      const active = await admittedSetup.currentForRequest();
+      if (active.store)
+        observations.observe(active.store, event);
+      else if (active.configured)
+        throw new Error("session-event-unavailable");
+    }, observations);
     server.on("error", () => {
       setup?.close();
       process.exitCode = 1;

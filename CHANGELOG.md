@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-11-29
+
+Find text in saved plan documents, see reported plan status and durations, and spot tasks still marked working after a verified session's turn ends. The minimum host and build SDK remain OpenChamber 2.7.1. Protocol and schema stay at 2.
+
+### Added
+
+- The rail and board Document tab can find visible text in a saved capture. Matches are case-insensitive with a count and wrapping Previous/Next navigation. Ctrl/Cmd+F opens Find only inside the reader. Queries stay local to the current document reading; no service request or persistence is added (#235).
+- Work Status and current-plan headers on the rail and board show a localized status beside the whole-plan fraction. Reported closure takes precedence over open Needs you items, fully blocked remaining work, seven days without reports, and the default In progress. Archived readings and library rows are unchanged (#237).
+- Done rows show the elapsed span from the first working report in the completed attempt to the done report. Closed plan headers show wall time between the first and last accepted reports, not summed task time. Unproven spans show unknown. The rail and board request the optional `reportedDurations` projection on the first plan-detail page when advertised by health (#238).
+- The rail and board can show one line when a verified main session or linked sub-agent finishes or fails a turn with applicable tasks still marked working. A later report or a new turn from the same session clears it; the observation does not change task or plan status. The optional `turnObservation` is exposed on plan list rows, first detail pages and search-state rows (#239).
+- The manifest subscribes to metadata-only `turn-finished`, `turn-failed`, and `turn-started` events across projects under the existing **Run a local service** grant. Updating from the previous scope requires **Review permissions → Allow and enable** before delivery resumes under the new grant. There is no transcript access; deferral does not roll back the update or restore prior service approval (#239).
+
+### Fixed
+
+- A verified sub-agent waiting for the reader is counted once as waiting, not as running, even before its roster page is loaded. The incomplete-count qualifier and Needs you membership rules are unchanged (#236).
+
 ## [1.7.1] - 2026-11-28
 
 The rail's copy actions take less space, linked work stays on one row, the Sub-agents line leads with current activity, and the board's Document view keeps the last plan rows reachable. The minimum host remains OpenChamber 2.7.1. Protocol and schema stay at 2.
@@ -442,7 +458,8 @@ The first major release: a calmer, at-a-glance progress experience with an inter
 
 Baseline before automated releases; see the repository history.
 
-[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.7.1...HEAD
+[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/Phototonic/openchamber-progress/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.5.2...v1.6.0

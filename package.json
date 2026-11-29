@@ -1,6 +1,6 @@
 {
   "name": "openchamber-agent-progress-probe",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -24,7 +24,8 @@
       "mentions": { "label": "Agent progress" },
       "attach": false,
       "capabilities": ["sessions"],
-      "service": { "entry": "build/service/main.js", "runtime": "host", "permissions": {} }
+      "service": { "entry": "build/service/main.js", "runtime": "host", "permissions": {} },
+      "sessionEvents": { "events": ["turn-finished", "turn-failed", "turn-started"] }
     }
   },
   "scripts": {

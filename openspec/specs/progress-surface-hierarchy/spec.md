@@ -7,7 +7,7 @@ Give the rail and board a shared reading order, with the map first when applicab
 
 ### Requirement: Map-first plan reading order
 
-With a selected plan, the board and rail SHALL show one plan header, progress with done/total and a text legend, then one segmented control in the order Map, List, Document, History and its selected view. The rail SHALL retain session-scoped Needs you after Map/List; the board SHALL use its library-level inbox instead. Sub-agents and applicable incomplete-count indicators SHALL remain available.
+The rail and board SHALL show one selected-plan header, whole-plan done/total, a bar and text legend, then one segmented control (Map, List, Document, History) and its selected view. For non-archived plans the header SHALL lead with state and count together. The rail SHALL retain session-scoped Needs you after Map/List; the board SHALL use its library-level inbox instead. Sub-agents and applicable incomplete-count indicators SHALL remain available.
 
 #### Scenario: Plan with prerequisites
 - **WHEN** complete supported detail includes a task-to-task prerequisite in a new reading at least 320 CSS pixels wide
@@ -98,7 +98,7 @@ The default UI MUST NOT show the Details disclosure, the reporting-health panel,
 
 ### Requirement: Compact Work Status
 
-Work Status SHALL show at most five lines: the featured plan's title with a position picker, the progress bar with done/total, one activity line, one qualification line and Open progress. It MUST NOT show state chips, focus rows, a current-task line, sub-agent rows or a separate more-plans line, and SHALL stay within the host's maximum section height.
+Work Status SHALL lead with the featured plan’s state and count, keeping the bar and accessible progress summary. The normal card SHALL fit in at most five rows including the title/picker, optional activity, qualification and Open progress, within the host height cap; read failures keep their recovery lines. It MUST NOT add a row for the word, state chips, focus or current-task lines, sub-agent rows or a more-plans line.
 
 #### Scenario: Active plan
 - **WHEN** the featured plan is active with two running sub-agents and one Needs you item in the selected session's plans
@@ -115,15 +115,15 @@ Work Status SHALL show at most five lines: the featured plan's title with a posi
 
 #### Scenario: Recording off or plan closed
 - **WHEN** recording is off, or the featured plan is finished, cancelled or failed
-- **THEN** the qualification line says recording is off, or the activity line states the plan's outcome in words
+- **THEN** the recording-off qualification remains when applicable; the closed plan’s outcome is the leading word, not repeated on the activity line
 
 #### Scenario: Possibly incomplete counts
 - **WHEN** a sub-agent or Needs you count may be low
-- **THEN** the number carries a plus mark and no indicator line is added
+- **THEN** a positive number carries a plus mark and no indicator line is added; an incomplete zero shows no number
 
 #### Scenario: Narrow and translated
 - **WHEN** the card is 190 CSS pixels wide in English, Russian or Simplified Chinese
-- **THEN** it wraps without horizontal overflow and its content height does not exceed the host's 480 pixel section maximum
+- **THEN** the state and count remain readable without horizontal overflow, numeric fractions stay unbroken, zero-total prose can wrap and content height does not exceed the host's 480 pixel section maximum
 
 #### Scenario: Open from the count
 - **WHEN** the user selects the Needs you count or Open progress
@@ -346,3 +346,200 @@ The rail and board SHALL share a type scale, header pattern, spacing and control
 #### Scenario: Accessible hierarchy
 - **WHEN** using keyboard, assistive technology, forced colours, 200% or 400% reflow, or English, Russian or Simplified Chinese
 - **THEN** visual and focus order agree, controls have meaningful names and selected/expanded states, and actions and essential text remain reachable without clipping or whole-page sideways scrolling
+
+### Requirement: Find text within the open saved document
+
+On the rail and fullscreen board, the Document header SHALL offer a compact Find icon and field usable with keyboard or touch. Find SHALL count and highlight matches in the displayed body, distinguish the active occurrence and provide Previous and Next in reading order. Ctrl+F and Cmd+F SHALL focus the field only when the reader has focus.
+
+#### Scenario: A passage repeated in Markdown
+- **WHEN** the saved Markdown contains `Review the **draft**` and later `Review the draft`, and the reader finds `review the draft`
+- **THEN** two visible-text matches are counted and highlighted, including the one spanning inline formatting
+- **AND** Next and Previous disclose the appropriate occurrence and wrap at either end without opening a link or moving keyboard focus out of Find
+
+#### Scenario: Literal text and the Markdown fallback
+- **WHEN** a reader searches for literal punctuation in a non-Markdown capture or in a complex Markdown capture displayed as plain text
+- **THEN** occurrences in the whole displayed capture are counted and reachable, including near its end
+- **AND** there is no regex interpretation, partial total presented as complete, or change to the saved text
+
+#### Scenario: Search boundary
+- **WHEN** text occurs only in a Markdown link destination, capture warning, board comparison or a different plan
+- **THEN** it does not contribute a match in the open formatted body; a query matching nothing shows zero
+- **AND** clearing the field shows zero with no active match or available step and leaves the document readable
+
+#### Scenario: No ready body
+- **WHEN** the read is pending, failed or lacks captured text
+- **THEN** the existing read state remains visible and is not represented as a completed search with zero results
+
+#### Scenario: Keyboard and touch
+- **WHEN** a reader opens Find by its icon on a phone or by the platform shortcut in a focused Document reader on desktop
+- **THEN** the field, count and both navigation controls are accessible without horizontal page scrolling, and the document keeps its capture qualifications
+- **AND** Escape from Find closes it before leaving Document; using the same shortcut in the board’s plan list does not focus Document Find
+
+#### Scenario: Repaint or a new reading
+- **WHEN** the same ready capture repaints while the user types or is reading a later match
+- **THEN** the query and current occurrence remain usable without losing input focus or moving the document on an unrelated repaint
+- **AND** leaving the view, switching plans or replacing the capture does not carry that search into another reading
+
+#### Scenario: Read-only capture
+- **WHEN** Find runs on a retained earlier capture containing markup, images or links
+- **THEN** the user searches that capture, its qualification remains visible, and no markup becomes active, resource is loaded, link is opened, file is read or progress is changed by Find
+
+### Requirement: One reported state for the displayed plan
+
+Work Status, the rail and the board’s current-plan detail header SHALL lead the displayed plan with one short state label immediately followed by its whole-plan count in visual and accessible reading order. The word SHALL describe the recorded plan, not live activity, approval or independently verified completion.
+
+#### Scenario: Choose the first supported state
+- **WHEN** a reader views a reported plan in English, Russian or Simplified Chinese
+- **THEN** the first applicable rule supplies the label in the reader’s language:
+
+| Reported fact for this plan | Label |
+| --- | --- |
+| Lifecycle is `finished`, `failed` or `cancelled` | **Done**, **Failed** or **Cancelled**, respectively |
+| Active; at least one open Needs you item for this plan is visible on this device and eligible to count | **Waiting for you** |
+| Active; complete matching detail shows at least one remaining actionable task and every remaining actionable task is explicitly blocked | **Blocked** |
+| Active; the existing quiet rule finds at least seven whole elapsed 24-hour days since its valid stored report time, by the viewer clock | **Idle** |
+| Otherwise the recorded lifecycle is active | **In progress** |
+
+#### Scenario: Requests take precedence and stay with their plan
+- **WHEN** an active quiet plan in the verified source has one countable decision or review request from its top-level main session that is still open at the displayed revision, even if that is its only remaining task or the inbox traversal is incomplete
+- **THEN** its word is Waiting for you; no exact inbox total is needed
+- **AND** selecting a different, recently reported active plan with only pending tasks shows In progress, even when the session or board inbox count stays positive or a live sub-agent is waiting
+
+#### Scenario: A blocked plan is not the same as a blocked task
+- **WHEN** the only unfinished tasks are explicitly blocked on external work, with no qualifying request for the reader
+- **THEN** the label is Blocked, even on a quiet plan; a hidden decision item also remains a blocked task without triggering Waiting for you
+- **AND** if one task is reported working and one remains blocked in a fresh report with no qualifying request, the plan says In progress; neither status alters the counts
+
+#### Scenario: Quiet follows report age
+- **WHEN** an active plan without a higher-priority label crosses seven elapsed days during the ordinary visible refresh
+- **THEN** In progress becomes Idle without a further report; a new recent report removes Idle on refresh
+- **AND** one hour without a report, invalid or future time, or an idle host session cannot by itself produce Idle; the age qualification and Hide quiet behaviour do not change
+
+#### Scenario: Finishing is explicit
+- **WHEN** the last actionable task is reported done on a recently updated, still-active plan and later a finished outcome is recorded
+- **THEN** the count can stay the same while In progress becomes Done
+- **AND** a failed or cancelled outcome says Failed or Cancelled regardless of remaining tasks or earlier attention; a failed viewer read is not a failed plan
+
+#### Scenario: Missing evidence or a new reading
+- **WHEN** inbox or task detail is unavailable, belongs to a previous revision or cleanup generation, or is held from a different selected plan with the same local ID
+- **THEN** it cannot establish Waiting for you or Blocked; only independently supported rules apply, and applicable unavailable, stale or recording-off notices remain
+- **AND** a display-only row retained during inbox recheck cannot establish Waiting for you; missing or partial evidence is not a claim of no blockers, no requests or success
+- **AND** a loading, failed or empty view without a plan never displays a stand-in state or count
+
+#### Scenario: Keep the surrounding views quiet
+- **WHEN** the reader views the same non-archived plan with the same reported facts on the rail, board detail and Work Status
+- **THEN** each leads with the same word and whole-plan count, readable as text without colour; the count is not repeated as a second fraction in the plan header
+- **AND** library rows, picker options, archived readings, search results, session activity and inbox counts keep their existing meanings and scopes
+
+### Requirement: Finished tasks show the span reported for their completed attempt
+
+The selected plan's List on the rail and board SHALL show a Done task's reported wall time from its first working report in the completed attempt to its transition into done. It SHALL distinguish unknown time from a measured duration. It SHALL NOT treat task time as active labor or infer completion from plan closure.
+
+#### Scenario: Waiting and repeated reports within an attempt
+- **WHEN** a task is reported working at 09:00, blocked at 09:02, working again at 09:05 and done at 09:08, and another report keeps it done at 09:11
+- **THEN** its Done row shows eight minutes of reported time, including the wait, not three, eleven or a ticking counter
+
+#### Scenario: A second completion
+- **WHEN** a done task returns to pending, is reported working at 10:10 and reaches done in a combined finish report at 10:14
+- **THEN** the old duration disappears while the task is open, and the new Done row shows four reported minutes
+- **AND** if the new attempt went directly from pending to done, its time is unknown
+
+#### Scenario: Identity and lifecycle boundaries
+- **WHEN** a prior working task is skipped, removed, or replaced by a group, and a task with that ID subsequently appears as done without a new working report
+- **THEN** it cannot borrow the earlier working time; a skipped row itself shows no completion duration
+- **AND** reopening a plan cannot carry unfinished working time across its closure, but a task that stayed done keeps its original completion endpoints when provable
+
+### Requirement: A closed plan shows first-to-last reported wall time
+
+The selected-plan header on the rail and board SHALL show a finished, cancelled or failed plan's wall time from its first to its last accepted report at the displayed revision. While the plan is active it SHALL show no plan figure, neither a duration nor unknown. It SHALL NOT sum task durations, use time since the last report, or predict remaining time.
+
+#### Scenario: Parallel work
+- **WHEN** the first report at 11:00 shows two tasks working, and a report at 11:10 marks both done and finishes the plan
+- **THEN** the header shows ten reported minutes, not twenty, even when a task filter hides one or both rows
+- **AND** a task whose start cannot be proved does not change the plan figure
+
+#### Scenario: Active plan
+- **WHEN** the selected plan is still active, whether or not its reports establish a span
+- **THEN** the header shows no plan figure and no unknown, so it never reads lower than the live timer of a task in progress, and the figure appears only once the plan is closed
+- **AND** its Done rows still show their reported times or unknown
+
+#### Scenario: Reports versus other events
+- **WHEN** an automatic assignment binding and later a user cancellation follow the last agent report
+- **THEN** the cancelled plan's span ends at that last report: neither event extends it or completes an unfinished task
+- **AND** if a later explicit report reopens the plan, the header shows no figure while it is active, and once the plan closes again the span runs from the original first report, not from the cancellation or reopening time
+
+#### Scenario: No measurable span
+- **WHEN** a closed plan's endpoints coincide or a Done row's required timestamps are missing, invalid or out of order
+- **THEN** the affected figure says unknown, not zero; a proven positive sub-minute span instead reads as less than one minute
+
+### Requirement: Reported durations are bounded optional reading facts
+
+Durations SHALL be read-only facts from one matching selected-plan detail revision. Derivation SHALL be bounded across tasks and pages; no partial scan SHALL be represented as an exact completed duration. The labels and units SHALL be readable in the effective English, Russian and Simplified Chinese UI with host theme tokens, without extending Work Status or changing the meaning of current working and blocked timing.
+
+#### Scenario: Large plan and incomplete history
+- **WHEN** a 1,000-item detail spans multiple pages and a task's first working report cannot be established within the history budget
+- **THEN** the task reads unknown without a per-row query, repeated completion scan on continuation, or request for older History
+- **AND** the plan may still show a known first-to-last span once it is closed; neither figure changes counts or writes to the store
+
+#### Scenario: Legacy or superseded detail
+- **WHEN** the service lacks duration support or a ready reply lacks usable duration data
+- **THEN** ordinary detail stays readable, with unknown for each affected eligible figure and no unsupported request or clock-based fallback
+- **AND** a revision restart or change to plan, store, binding or cleanup generation cannot attach an earlier reply's durations to the new reading
+
+#### Scenario: Narrow localized reading
+- **WHEN** a reader opens the Done fold in a narrow rail or board and changes the interface language
+- **THEN** each done row and a closed plan's header retain their reported qualification, localized units or explicit unknown, without horizontal page scrolling or refetching to translate
+- **AND** skipped rows, group summaries, Work Status and exports gain no completion-time claim
+
+### Requirement: Qualify reported working tasks after a verified turn end
+
+The rail and board SHALL show at most one quiet freshness note for the selected visible active plan when an approved host turn-finished or turn-failed observation matches that plan's verified main session or a currently linked, verified sub-agent and at least one applicable task is still marked working. The note SHALL distinguish an observed turn outcome from reported task state. It MUST NOT change task status, counts, assignment, report time, plan lifecycle, history or receipts.
+
+#### Scenario: No window open when the main session finishes
+- **WHEN** the running host delivers a turn finish with no window open, and the verified coordinator has three unassigned tasks it reported working plus a working group and a working task assigned to a child
+- **THEN** opening the plan later, including after the service's ordinary idle restart, shows one line such as “Turn ended; 3 tasks still marked working”
+- **AND** the working group and child's task do not inflate the number, and the recorded plan is unchanged
+
+#### Scenario: A verified sub-agent fails its turn
+- **WHEN** a linked sub-agent's turn fails while one of its assigned tasks is marked working and its other assigned task is done
+- **THEN** the note identifies a sub-agent turn failure and one task still marked working, without including another session's tasks or showing error text
+- **AND** another qualifying end on the same plan can replace, but never stack with, this note
+
+#### Scenario: Superficial matches
+- **WHEN** only a title, directory, same-spelled ID in another source, parent relationship, historical contribution or attached issue matches, or the current binding, actor or assignment cannot be verified
+- **THEN** the event produces no note for that plan; a partial task page or a working count alone is not sufficient evidence
+
+#### Scenario: Nothing to qualify
+- **WHEN** all applicable tasks have moved out of working, the plan is closed or archived, or the host supplies no terminal event
+- **THEN** no new note is produced; silence and an aborted turn are not evidence of either success or failure
+
+### Requirement: Clear the observation without a synthetic update
+
+The service and guests SHALL invalidate a turn observation on a newer committed report for the plan, a later observed start for the same session, or loss of the task, link, lifecycle, recording or identity facts that justified it. The selected plan SHALL update on its ordinary refresh even when its report revision did not change. Existing report-age, read-failure and quiet-filter semantics SHALL remain independent.
+
+#### Scenario: Report arrives or the task moves on
+- **WHEN** a newer report reconfirms working, changes the task to blocked or done, removes it or reassigns it, even between the turn's occurrence and its delivery
+- **THEN** the old end does not qualify the newer revision; later re-entry into working needs a fresh qualifying end
+- **AND** merely reading the plan or replaying an identical receipt does not clear a current note
+
+#### Scenario: Starts and retries
+- **WHEN** the same session begins another observed turn without reporting, then a delayed duplicate of the earlier end arrives with another delivery ID
+- **THEN** the note clears without a revision change and the retry cannot revive it; a different session starting alone does not clear it
+
+#### Scenario: Freshness and selection
+- **WHEN** the observation is present on a fresh or hour-old report, or the reader switches plans, changes source, opens a search result or encounters a failed refresh
+- **THEN** only a matching current reading shows the localized line, regardless of task filters; it does not reset report age, override Hide quiet, or mask recording-off or failed-read feedback
+- **AND** there is no new card, badge, action or Work Status row
+
+### Requirement: Approval and bounded background delivery
+
+The existing service SHALL receive only the three subscribed turn event types without transcript content and SHALL use turn starts solely for invalidation and ordering. Broadening the service grant SHALL require host re-approval. Event admission, work per delivery, deduplication and retained observations SHALL all have finite bounds independent of session history size; the extension MUST NOT journal the host stream.
+
+#### Scenario: Update from an already approved installation
+- **WHEN** a person installs the update on the minimum supported host with the previous service scope approved
+- **THEN** the host requires approval for the widened all-project event scope before delivery, with no transcript permission; a supporting, approved service can receive events without a guest window
+
+#### Scenario: Delivery gaps and bounded state
+- **WHEN** the host drops a delivery, a verified match cannot be established within the budget, or a retained observation is evicted
+- **THEN** missing evidence is not reconstructed from session activity, a partial count or report age, and there is no unbounded catch-up or event log
+- **AND** duplicate deliveries do not multiply the count, create progress revisions or retain external resource links or conversation text
