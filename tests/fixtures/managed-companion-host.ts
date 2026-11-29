@@ -19,6 +19,7 @@ import { managedBrowser } from '../browser/managed-companion-qa.ts';
 import { requireRuntimeVersion } from './runtime-version.ts';
 import { reportingSessionsJourney } from './reporting-sessions-journey.ts';
 import { releaseJourneys } from './release-journeys.ts';
+import { JOURNEY_READ_STORE, readJourneyStore } from './journey-store-read.ts';
 
 const arg=(name:string)=>{const i=process.argv.indexOf(name);return i<0?undefined:process.argv[i+1];};
 const hostModule=arg('--host-module'),binary=arg('--opencode-binary'),chromium=arg('--chromium'),artifacts=arg('--artifacts');
@@ -29,6 +30,17 @@ assert.equal(JSON.parse(fs.readFileSync(path.resolve(path.dirname(serverEntry),'
 const output=path.resolve(artifacts);fs.mkdirSync(output,{recursive:true});
 const hashes=()=>Object.fromEntries(['build/service/main.js','build/setup/main.js','build/companion/index.js','build/companion/SKILL.md','build/companion/package.json','background/main.js',...['panel','status','page'].map(s=>`ui/${s}/main.js`)].map(file=>[file,createHash('sha256').update(fs.readFileSync(file)).digest('hex')]));
 const write=(name:string,value:unknown)=>fs.writeFileSync(`${output}/${name}.json`,JSON.stringify(value,null,2)+'\n');
+const sourceRoot=new URL('../../',import.meta.url).href;
+function failureFrames(error:unknown) {
+  if (!(error instanceof Error)) return [];
+  // Keep only project-relative source locations, not stack messages or absolute paths.
+  return (error.stack??'').split('\n').slice(1).flatMap(line=>{
+    const start=line.indexOf(sourceRoot);
+    if(start<0||!line.trimStart().startsWith('at '))return [];
+    const location=/^[\w./-]+:\d+:\d+(?=\)?$)/.exec(line.slice(start+sourceRoot.length));
+    return location?[location[0]]:[];
+  }).slice(0,10);
+}
 
 if(arg('--server-worker')) {
   // Restarts use a fresh importer/process, not mutable module-level host state.
@@ -145,11 +157,16 @@ if(arg('--server-worker')) {
     write('initial-setup',{status:initialSetup.status,configuration:initialSetup.body.delivery?.configuration??null,error:initialSetup.body.error??null});
     check('setup-status-available',initialSetup.status===200&&!!initialSetup.body.delivery);
     check('approval-before-configuration',initialSetup.body.delivery.configuration==='unconfigured'&&!fs.existsSync(managedBindingFile(env)));
-    phase='real-ui-configuration';await browser.configure();const b=readManagedBinding(env);assert.ok(b);store=new Store(b.database);
-    if(process.argv.includes('--subagent-reporting-sessions')||process.argv.includes('--release-journeys')) {
+    phase='real-ui-configuration';await browser.configure();const b=readManagedBinding(env);assert.ok(b);
+    const reportingJourney=process.argv.includes('--subagent-reporting-sessions')||process.argv.includes('--release-journeys');
+    store=reportingJourney?await readJourneyStore(()=>new Store(b.database,JOURNEY_READ_STORE)):new Store(b.database);
+    if(reportingJourney) {
       phase='subagent-reporting-sessions';
       results.journey=await reportingSessionsJourney({root,binding:b,store,client,location,browser,api});
-      if(process.argv.includes('--release-journeys'))results.releaseJourneys=await releaseJourneys({root,binding:b,store,client,location,browser,api});
+      if(process.argv.includes('--release-journeys')){
+        phase='release-journeys';
+        results.releaseJourneys=await releaseJourneys({root,binding:b,store,client,location,browser,api});
+      }
       check('no-final-credentials',(await client.credential.list()).length===0);
       check('no-remote-provider-access',!records().some(e=>e.type==='forbidden-http'));
       check('no-browser-exceptions',browser.console().exceptions===0);
@@ -390,7 +407,7 @@ if(arg('--server-worker')) {
     write('fallback',{callerOwnedConfig:true,installRequiredExplicitRestart:true,disableAloneRetainedPlugin:true,disabledRuntimeCouldReport:true,explicitRestartRetired:true,callerConfigUnchanged:true,historyRetained:true});
     results.pass=true;results.phase='complete';results.limits=['Linux web only; no Windows/Electron managed-host certification','mid-unlink conflict covered by portable lifecycle regression, not host fault injection','held-permission session may require explicit interruption'];write('results',results);
     }
-  }catch(e){results.pass=false;results.phase=phase;results.failureClass=e instanceof assert.AssertionError?'assertion':'runtime';results.failure=e instanceof Error?e.message.split('\n')[0].replaceAll(root,'<fixture>').slice(0,256):'fixture failure';write('results',results);await browser?.failure();throw e;}
+  }catch(e){results.pass=false;results.phase=phase;results.failureClass=e instanceof assert.AssertionError?'assertion':'runtime';results.failure=e instanceof Error?e.message.split('\n')[0].replaceAll(root,'<fixture>').slice(0,256):'fixture failure';results.failureStack=failureFrames(e);write('results',results);await browser?.failure();throw e;}
   finally{
     store?.close();await browser?.stop();
     if(plain&&plain.exitCode===null){const done=once(plain,'exit');plain.kill('SIGTERM');const timer=setTimeout(()=>plain?.kill('SIGKILL'),3000);try{await done;}finally{clearTimeout(timer);}}
