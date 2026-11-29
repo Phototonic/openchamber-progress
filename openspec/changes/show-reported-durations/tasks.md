@@ -1,6 +1,6 @@
 ## 1. Freeze the read contract
 
-- [ ] 1.1 Announce the additive detail read in `docs/contracts.md` and define its capability, first-page option, optional duration values and bounds in the shared types. Keep protocol/schema 2, the existing timing contracts and all report inputs unchanged. This contract lets service and guest development proceed against the same fixture shape.
+- [x] 1.1 Announce the additive detail read in `docs/contracts.md` and define its capability, first-page option, optional duration values and bounds in the shared types. Keep protocol/schema 2, the existing timing contracts and all report inputs unchanged. This contract lets service and guest development proceed against the same fixture shape.
 
 ## 2. Data: derive the reported spans
 
