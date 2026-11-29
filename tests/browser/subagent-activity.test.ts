@@ -1036,11 +1036,10 @@ test('summary: a host-listed child that may be an unpaged recorded child is neve
   assert.deepEqual(texts(first), ['51+ running']);
   // Loading the remaining row changes nothing: K50 was already in the recorded total.
   assert.deepEqual(texts(rosterFor(input({ census: census('running'), runs: panel(read, [rows[50]]) }))), ['51 running']);
-  // Waiting on an unloaded child: listed (waiting first) but not counted twice; once loaded it is
-  // counted once, as waiting, and not also as running.
+  // Waiting takes precedence even before the record is loaded, without increasing the total.
   const unloaded = rosterFor(input({ census: census('waiting-question'), runs: panel(read, [], { hasMore: true }) }))!;
   assert.equal(unloaded.featured[0].sessionId, 'K50', 'still shown, first');
-  assert.deepEqual(texts(unloaded), ['51+ running'], 'not added to any count while it may be recorded; current activity remains qualified');
+  assert.deepEqual(texts(unloaded), ['1+ waiting for you', '50+ running']);
   assert.deepEqual(texts(rosterFor(input({ census: census('waiting-question'), runs: panel(read, [rows[50]]) }))), ['1 waiting for you', '50 running']);
   // Every recorded child loaded: a host-only child really is unrecorded and is counted (once).
   const extra = censusFor('A', alpha.directory, snap([rec('A', null), rec('K0', 'A', { activity: 'running' }), rec('X1', 'A', { activity: 'running' }), rec('X2', 'A', { activity: 'waiting-permission' })]));

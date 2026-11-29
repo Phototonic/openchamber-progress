@@ -327,19 +327,17 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
   const earlier = [...lead.slice(cap), ...entries.filter((e) => !shown.has(e.key) && !lead.includes(e))];
 
   const read = runs?.state === 'ready' ? runs.read : null;
-  // Recorded counts already cover every recorded child, loaded or not. While some recorded child is
-  // not loaded, a host-only row may be one of them: it is listed but adds to no count, so paging
-  // never changes a total. Each counted child lands in exactly one part.
-  const loadedChildren = new Set(runRows.map((r) => r.childSessionId).filter((id): id is string => !!id)).size;
-  const countable = (e: SubagentEntry) => e.runId !== null || !read || read.counts.children <= loadedChildren;
-  const waiting = [...featured, ...earlier].filter((e) => liveKind(e) === 'waiting' && countable(e));
-  const activeHost = [...entries, ...hostOnly].filter((e) => liveKind(e) !== null && countable(e) && (!e.runId || runRows.find((r) => r.id === e.runId)?.ran.state !== 'running'));
+  const unpagedChildren = !!read && read.counts.children > covered.size;
+  const recordedRunning = new Set(runRows.filter((r) => r.ran.state === 'running').map((r) => r.id));
+  const waiting = [...entries, ...hostOnly].filter((e) => liveKind(e) === 'waiting');
+  const activeHost = [...entries, ...hostOnly].filter((e) => liveKind(e) === 'active' &&
+    (e.runId === null ? !unpagedChildren : !recordedRunning.has(e.runId)));
   const pendingShown = [...entries].filter((e) => (e.ran.kind === 'active' || e.ran.kind === 'waiting') && runRows.find((r) => r.id === e.runId)?.ran.state === 'unknown').length;
   const summary: SummaryPart[] = [];
   // Current activity and recorded history have independent coverage. A history gap cannot
   // hide a currently active child when the host and every recorded child are fully loaded. A
   // truncated run traversal limits the recorded counts themselves, so it still qualifies them.
-  const livePartial = !isComplete(v.census) || !!read && (read.counts.children > loadedChildren || read.coverage.reasons.includes('traversal-limit'));
+  const livePartial = !isComplete(v.census) || unpagedChildren || !!read && read.coverage.reasons.includes('traversal-limit');
   const add = (kind: SummaryPart['kind'], count: number) => {
     const partial = kind === 'waiting' || kind === 'running'
       ? livePartial
@@ -352,7 +350,13 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
   // running above it. This is a floor, not an addition: never counted twice, always qualified then.
   const runningShown = [...featured, ...earlier].filter((e) => liveKind(e) === 'active').length;
   if (read) {
-    const running = Math.max(runningShown, read.counts.running + activeHost.length - waiting.length);
+    // Waiting takes precedence over a recorded Running fact. An unmatched waiting child may
+    // already be in the unpaged running total: allow for that overlap without subtracting a
+    // known, unrelated running record. The result remains a lower bound until coverage is complete.
+    const waitingRecorded = waiting.filter((e) => e.runId !== null && recordedRunning.has(e.runId)).length;
+    const waitingUnmatched = waiting.filter((e) => e.runId === null).length;
+    const waitingUnpaged = unpagedChildren ? Math.min(waitingUnmatched, Math.max(0, read.counts.running - recordedRunning.size)) : 0;
+    const running = Math.max(runningShown, read.counts.running - waitingRecorded - waitingUnpaged + activeHost.length);
     add('running', running);
     add('finished', read.counts.succeeded);
     add('failed', read.counts.failed);
@@ -360,8 +364,7 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
     const unknown = Math.max(0, read.counts.unknown - pendingShown);
     add('unknown', unknown);
   } else {
-    const running = activeHost.length - waiting.length;
-    add('running', running);
+    add('running', activeHost.length);
   }
 
   const notes: RosterNote[] = [];
