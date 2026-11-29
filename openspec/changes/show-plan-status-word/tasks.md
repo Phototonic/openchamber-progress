@@ -1,7 +1,7 @@
 ## 1. Shared report interpretation
 
-- [ ] 1.1 Provide one pure state decision and localized label for the displayed plan. Reuse the existing lifecycle, per-plan inbox membership/count authority, complete detail and quiet-age rules. No I/O, stored state or live activity inputs.
-- [ ] 1.2 Table-test the ordered rules: closed outcomes with leftover tasks, active all-done, pending only, all remaining blocked vs mixed working/blocked, a qualifying request on a quiet plan, and just below/at seven days plus invalid/future time. Test the evidence join with two plans, a device-hidden row, a positive incomplete window and a retained or mismatched row; missing detail must not prove Blocked.
+- [x] 1.1 Provide one pure state decision and localized label for the displayed plan. Reuse the existing lifecycle, per-plan inbox membership/count authority, complete detail and quiet-age rules. No I/O, stored state or live activity inputs.
+- [x] 1.2 Table-test the ordered rules: closed outcomes with leftover tasks, active all-done, pending only, all remaining blocked vs mixed working/blocked, a qualifying request on a quiet plan, and just below/at seven days plus invalid/future time. Test the evidence join with two plans, a device-hidden row, a positive incomplete window and a retained or mismatched row; missing detail must not prove Blocked.
 
 ## 2. Present the word beside the count
 
