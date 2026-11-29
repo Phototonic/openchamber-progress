@@ -25,6 +25,7 @@ import { cancelCopy } from './plan-user-cancel.ts';
 import type { DetailView } from './default-view.ts';
 import { planStatus, planStatusLabel, type PlanStatus } from './plan-status.ts';
 import { doneSpanLabel, planSpanLabel } from './reported-durations-view.ts';
+import { turnObservationFor, turnObservationText, type TurnObservationView } from './turn-observation.ts';
 
 /** `applyDeviceHooks` (phone-layout.ts) applies these to the document element from the host's ready
  * device hints; CSS remains responsive without hints.
@@ -757,6 +758,8 @@ export class ProgressShell {
     archived?: boolean;
     /** Rail only: More goes into `railActions`; Copy update and Handoff note into `railSummaries` (the Hide quiet row). */
     railActions?: HTMLElement; railSummaries?: HTMLElement;
+    /** Board search: the selection's own freshness observation. Otherwise the current list row's. */
+    turn?: TurnObservationView | null;
     renderPanel: (kind: SurfacePanel) => HTMLElement;
     closePanel?: (kind: SurfacePanel) => void;
   }) {
@@ -828,6 +831,9 @@ export class ProgressShell {
       if (vc.env.unverifiedSources.has(plan.sourceId)) meta.append(warningBadge(say('OpenCode install not connected', vc.env.locale)));
       const linked = linkedWorkChips(plan, vc.env);
       if (linked) meta.append(linked);
+      // Turn observation (docs/ui.md): only for a current successful reading with recording on.
+      const turn = !vc.failure && vc.read?.captureEnabled !== false ? turnObservationFor(plan, options.turn === undefined ? plan.turnObservation : options.turn) : null;
+      if (turn) head.append(testid(el('p', 'ap-note ap-turn-note', turnObservationText(turn, vc.env.locale)), 'turn-observation'));
       root.append(head);
       if (summary && options.railActions) (options.railSummaries ?? root).append(summaries);
       // With a headline, the bar stands alone: the header's count is its only fraction.

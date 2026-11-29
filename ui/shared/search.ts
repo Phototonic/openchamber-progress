@@ -20,6 +20,7 @@ import { readSearchState, readSearchWindow, type InboxDemand, type InboxFirst, t
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { formatCount } from './format.ts';
 import { admitsQuiet } from './quiet-plans.ts';
+import { sameTurnObservation, type TurnObservationView } from './turn-observation.ts';
 
 export type SearchStatus = { kind: 'identity' | 'retired' | 'membership' | 'changed' | 'conflict' | 'failed' }
   | { kind: 'blocked'; reason: Exclude<ScopeState, 'ok'> }
@@ -272,7 +273,11 @@ interface Run {
   windows: number;
   changed: Set<string>;
   removed: number;
-  selected: { key: string; plan: SearchPlanView } | null;
+  /**
+   * `turn`: the selection's turn observation from its latest successful freshness row (null when that
+   * row had none); undefined until a freshness read answered for this selection.
+   */
+  selected: { key: string; plan: SearchPlanView; turn?: TurnObservationView | null } | null;
   status: { id: number; message: SearchStatus | null };
 }
 
@@ -455,6 +460,11 @@ export class SearchController {
     const plan = this.planOf(r, key);
     if (plan) r.selected = { key, plan };
   }
+  /** The selection's current turn observation (search-state only: hits and detail pages never supply it). */
+  selectedTurn(key: string): TurnObservationView | null {
+    const s = this.run?.selected;
+    return s?.key === key ? s.turn ?? null : null;
+  }
   /** Current-metadata request plan for the selected hit (detail read only; never painted as detail). */
   selectedPlan(): PlanView | null {
     const s = this.run?.selected;
@@ -501,7 +511,7 @@ export class SearchController {
       if (i === 0) firstInbox = result.inbox;
       rows.push(...result.state.data);
     }
-    let gone = 0, moved = 0, reselect = false;
+    let gone = 0, moved = 0, reselect = false, turned = false;
     const departures = new Map<string, number | null>();
     for (const row of rows) {
       const key = `${row.source}/${row.plan}`;
@@ -517,7 +527,15 @@ export class SearchController {
         r.changed.add(key);
         // The opened plan follows its current metadata, so its detail is re-read once at the new revision.
         const s = r.selected;
-        if (s?.key === key && (s.plan.revision !== row.revision || s.plan.cleanup.revision !== row.cleanup.revision)) { r.selected = { key, plan: { ...s.plan, revision: row.revision!, cleanup: { state: row.cleanup.state, revision: row.cleanup.revision } } }; reselect = true; }
+        if (s?.key === key && (s.plan.revision !== row.revision || s.plan.cleanup.revision !== row.cleanup.revision)) { r.selected = { key, plan: { ...s.plan, revision: row.revision!, cleanup: { state: row.cleanup.state, revision: row.cleanup.revision } }, turn: s.turn }; reselect = true; }
+      }
+      // The selection's turn observation follows this successful row, absence included, even at an
+      // unchanged revision (docs/contracts.md); only an active selection at the row's pin can hold one.
+      const held = r.selected;
+      if (held?.key === key) {
+        const turn = held.plan.lifecycle === 'active' && row.revision === held.plan.revision && row.cleanup.revision === held.plan.cleanup.revision ? row.turnObservation ?? null : null;
+        if (held.turn === undefined ? turn !== null : !sameTurnObservation(held.turn, turn)) turned = true;
+        held.turn = turn;
       }
     }
     // A selection held by the frame follows a plan out whichever page is shown, so it hears of every one.
@@ -530,7 +548,7 @@ export class SearchController {
     const covers = r.firstPage + r.view === asked && r.pages[r.view].every((h) => covered.has(h.plan.key));
     const checked = covers && !r.checked && rows.length > 0;
     if (covers && rows.length) r.checked = true;
-    if (!gone && !moved) { if (checked || reselect) this.host.changed(); return { state: 'fresh', captureEnabled, ...(inbox ? { inbox: firstInbox } : {}) }; }
+    if (!gone && !moved) { if (checked || reselect || turned) this.host.changed(); return { state: 'fresh', captureEnabled, ...(inbox ? { inbox: firstInbox } : {}) }; }
     this.gate.retire();
     r.busy = false; r.pending = false; r.countsCurrent = false;
     if (r.stop !== 'retired' && r.stop !== 'identity' && r.stop !== 'membership') r.stop = 'changed';

@@ -954,6 +954,8 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null) 
   if (picker) picker.classList.add('ap-board-picker');
   return shell.paint(root, vc, plan, {
     board: true, scope: readingScope(vc), picker, archived: vc.ui.archived,
+    // While searching, the list is not re-read: only the selection's freshness row is current.
+    ...(isSearching(vc) ? { turn: plan ? search.selectedTurn(plan.key) : null } : {}),
     closePanel: kind => { if (kind === 'setup') retireSetupSteps(); },
     renderPanel: kind => {
       if (kind === 'setup') return setupBlock(vc);

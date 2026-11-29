@@ -13,6 +13,7 @@ import { P1, P1_ITEMS, plansPage } from './fixtures.ts';
 import * as quiet from '../../ui/shared/quiet-plans.ts';
 import * as planStatus from '../../ui/shared/plan-status.ts';
 import * as cancellation from '../../ui/shared/plan-user-cancel.ts';
+import * as turnObservation from '../../ui/shared/turn-observation.ts';
 import { pageFunction, pageHook } from './page-hooks.ts';
 
 class Element {
@@ -45,7 +46,7 @@ function fixture(locale = 'en', saved: number | null = null) {
     exports, Date, Intl, window, document: { createElement: (tag: string) => new Element(tag) },
     require: (path: string) => ({
       './i18n.ts': i18n, './format.ts': format, './model.ts': model, './live.ts': live, './scope.ts': scope,
-      './quiet-plans.ts': quiet, './plan-user-cancel.ts': cancellation, './plan-status.ts': planStatus, './reported-durations-view.ts': { planSpanLabel: () => null, doneSpanLabel: () => null },
+      './quiet-plans.ts': quiet, './plan-user-cancel.ts': cancellation, './plan-status.ts': planStatus, './turn-observation.ts': turnObservation, './reported-durations-view.ts': { planSpanLabel: () => null, doneSpanLabel: () => null },
       './change-digest-checkpoint.ts': { CheckpointStore: class { async read(identity: unknown) { checkpointReads.push(identity); return saved === null ? { state: 'absent' } : { state: 'saved', revision: saved }; } } },
       './primitives.ts': {
         moreMenu(options: any) {

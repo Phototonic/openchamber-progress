@@ -5,6 +5,7 @@ import { CAPTURE_LIMITS } from '../../shared/document-comparison.ts';
 import { PLAN_USER_CANCEL, PLAN_USER_CANCEL_MAX_BYTES, type UserCancelReceipt, type UserCancelRequest } from '../../shared/user-cancel.ts';
 import { BLOCKER_LIMITS, LIMITS, REPORTED_DURATIONS_LIMITS, MANAGED_ACTION_CODES, MANAGED_ACTION_STAGES, identifier, type PlanActivityRequest, type PlanActivityRow, type PlanGraphRequest, type PlanGraphRead } from '../../shared/progress.ts';
 import { GRAPH_LIMITS, graphInteger, graphItems } from '../../shared/plan-graph.ts';
+import { parseTurnObservation } from './turn-observation.ts';
 import { parseManagedFreshStepProgress, parseManagedStepProgress } from './setup-steps.ts';
 import type { CaptureRequest, CaptureEntry, CaptureIndex, CaptureComparison, CaptureIdentity } from '../../shared/document-comparison.ts';
 import type { DismissLossRequest, DismissLossReply, ReconcileRequest, RunRead, RunRequest, RunRow } from '../../shared/subagent-runs.ts';
@@ -442,7 +443,17 @@ function page<T>(v: unknown, parse: (x: unknown) => T, what: string): { data: T[
 export function parsePlansPage(body: string) {
   const v: unknown = JSON.parse(body);
   check(isRec(v), 'Progress reply is not an object.');
-  return { envelope: parseEnvelope(v), ...page(v, parseSummary, 'Plan list') };
+  const envelope = parseEnvelope(v);
+  const rows = page(v, parseSummary, 'Plan list');
+  // Optional turn observation, checked against each row and this reply's identity (list rows only:
+  // the selected-plan note follows the current list, never a cached detail page).
+  const raw = v.data as unknown[];
+  return { envelope, ...rows, data: rows.data.map((plan, i) => withTurnObservation(plan, isRec(raw[i]) ? raw[i].turnObservation : undefined, envelope)) };
+}
+
+function withTurnObservation(plan: PlanView, v: unknown, e: EnvelopeView): PlanView {
+  const turnObservation = parseTurnObservation(v, { storeId: e.storeId, binding: e.binding, source: plan.sourceId, plan: plan.id, revision: plan.revision, cleanupRev: plan.cleanup?.revision ?? 0 });
+  return turnObservation ? { ...plan, turnObservation } : plan;
 }
 
 export interface TimingView { items: Record<string, { kind: 'exact' | 'lower-bound'; since: string; elapsedAtRead: number }> }
@@ -764,7 +775,8 @@ export function parseSearchState(body: string, storeId: string, keys: SearchKeyV
     check(isRec(row) && row.source === keys[i].source && row.plan === keys[i].plan && typeof row.exists === 'boolean', 'The search freshness read answered for other plans.');
     check(isRec(c) && (c.state === 'visible' || c.state === 'archived' || c.state === 'deleted') && isCount(c.revision), 'The search freshness read has unreadable cleanup metadata.');
     check(row.exists ? isRevision(row.revision) && c.state !== 'deleted' : row.revision === null || isRevision(row.revision), 'The search freshness read has an unreadable revision.');
-    return { source: keys[i].source, plan: keys[i].plan, exists: row.exists, revision: row.revision as number | null, cleanup: { state: c.state as 'visible' | 'archived' | 'deleted', revision: c.revision as number } };
+    const turnObservation = row.exists && c.state === 'visible' ? parseTurnObservation(row.turnObservation, { storeId: id.storeId, binding: id.binding, source: keys[i].source, plan: keys[i].plan, revision: row.revision as number | null, cleanupRev: c.revision as number }) : undefined;
+    return { source: keys[i].source, plan: keys[i].plan, exists: row.exists, revision: row.revision as number | null, cleanup: { state: c.state as 'visible' | 'archived' | 'deleted', revision: c.revision as number }, ...(turnObservation ? { turnObservation } : {}) };
   });
   return { ...id, captureEnabled: v.captureEnabled, data };
 }

@@ -79,6 +79,8 @@ const APP_ZH: typeof APP_EN = {
 const APP_COPY: Record<InterfaceLanguage, typeof APP_EN> = { en: APP_EN, ru: APP_RU, 'zh-CN': APP_ZH };
 
 export const REFRESH_MS = 3000;
+const withoutTurnObservations = (r: StoreRead): StoreRead => r.plans.some(p => p.turnObservation)
+  ? { ...r, plans: r.plans.map(({ turnObservation: _turn, ...p }) => p) } : r;
 export const RETRY_MS = 8000;
 export const RECENT_SCOPES = 8;
 /** Cadence of the one in-place label ticker (ages and whole-minute elapsed times). */
@@ -1119,7 +1121,8 @@ export function startView<U>(spec: ViewSpec<U>) {
       // A failed waiting-delegation refresh is retried on the same terms.
       if ([...details.values()].some((d) => d.value.state === 'error' || d.tokenRead !== undefined)) versions.data++;
       // Only a complete, current-generation list read for a real scope is remembered.
-      if (scope && nextRead && identity) memory.set(memoryKey(key), { read: nextRead, sig, health: nextHealth, at: Date.now() });
+      // Turn observations are evidence for this reply only: a remembered scope never repaints one.
+      if (scope && nextRead && identity) { const kept = withoutTurnObservations(nextRead); memory.set(memoryKey(key), { read: kept, sig: kept === nextRead ? sig : JSON.stringify([key, nextHealth, kept]), health: nextHealth, at: Date.now() }); }
       // Setup status (reload-required, capture off) is shown on every surface. A pending reload is
       // re-read each refresh so the notice clears once the service observes the loaded companion.
       if (setupRefreshDue()) loadSetup();

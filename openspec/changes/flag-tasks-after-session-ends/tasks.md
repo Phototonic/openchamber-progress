@@ -10,10 +10,10 @@
 
 ## 3. Selected-plan line
 
-- [ ] 3.1 Against the published interface, validate the optional annotation and update the shared rail/board presentation on the existing refresh path. Keep focus, report-age and retry wording, filters and Work Status intact. Use localized singular/plural counts for English, Russian and Simplified Chinese. Update `docs/ui.md`.
-- [ ] 3.2 In disposable Chromium, open the plan on the rail and from board search; observe a terminal event and a clearing start without a new report, then switch to an unrelated plan. Check an old report, a failed read, a narrow width and a language change. Capture representative shown and cleared states. The UI can use contract fixtures while the service work proceeds.
+- [x] 3.1 Against the published interface, validate the optional annotation and update the shared rail/board presentation on the existing refresh path. Keep focus, report-age and retry wording, filters and Work Status intact. Use localized singular/plural counts for English, Russian and Simplified Chinese. Update `docs/ui.md`.
+- [x] 3.2 In disposable Chromium, open the plan on the rail and from board search; observe a terminal event and a clearing start without a new report, then switch to an unrelated plan. Check an old report, a failed read, a narrow width and a language change. Capture representative shown and cleared states. The UI can use contract fixtures while the service work proceeds.
 
 ## 4. Join and verify
 
-- [ ] 4.1 Join the service and guest against the same synthetic plan. Deliver an event while both readers are closed, idle-stop/restart the disposable service, open the reader and verify the count; report again and verify removal. Check old-service/new-guest and new-service/old-guest behavior. Use no live profile, production credentials or model.
-- [ ] 4.2 Run root and UI typechecks, build the existing outputs before bundle-dependent checks, and verify the packaged manifest retains the subscription and the nine-entry inventory. Keep generated outputs out of the development change. Report the scope of each check separately from a native host installation.
+- [x] 4.1 Join the service and guest against the same synthetic plan. Deliver an event while both readers are closed, idle-stop/restart the disposable service, open the reader and verify the count; report again and verify removal. Check old-service/new-guest and new-service/old-guest behavior. Use no live profile, production credentials or model.
+- [x] 4.2 Run root and UI typechecks, build the existing outputs before bundle-dependent checks, and verify the packaged manifest retains the subscription and the nine-entry inventory. Keep generated outputs out of the development change. Report the scope of each check separately from a native host installation.
