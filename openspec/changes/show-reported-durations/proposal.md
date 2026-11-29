@@ -7,7 +7,7 @@ The List shows elapsed time while a task is reported in progress, but that time 
 ## What Changes
 
 - Show reported time beside a Done task on the rail and fullscreen board: from its first working report in the completed attempt to the report that marked it done.
-- Show one “ran for” figure for the selected plan: wall time between its first and latest reports. Parallel tasks count once. Neither figure is a measure of effort. Show **unknown** when the reports do not establish a duration.
+- Show one “ran for” figure for the selected plan once it is closed: wall time between its first and last reports. An active plan shows no plan figure, so it never reads lower than a task's live timer. Parallel tasks count once. Neither figure is a measure of effort. Show **unknown** when the reports do not establish a duration.
 
 ### Non-goals
 

@@ -125,18 +125,20 @@ class Node0 {
 const detail = (d?: PlanDetail['reportedDurations'], revision = 4) => ({ revision, reportedDurations: d });
 const KNOWN = detail({ planMs: 480_000, doneMs: new Map([['known', 480_000], ['short', 30_000]]) });
 
-test('known, sub-minute and unknown figures in each language, fixed and never zero', () => {
+test('closed-plan, sub-minute and unknown figures in each language, fixed and never zero', () => {
   const cases = {
-    en: { closed: 'Ran for 8 min between reports', active: '8 min between first and latest report', short: 'Reported time: <1 min', unknown: 'Reported time unknown', plan: 'Run time unknown' },
-    ru: { closed: 'Длился 8 мин по отчётам', active: '8 мин от первого до последнего отчёта', short: 'Время по отчётам: <1 мин', unknown: 'По отчётам время неизвестно', plan: 'Длительность неизвестна' },
-    'zh-CN': { closed: '按报告历时 8 分钟', active: '首次至最新报告间隔 8 分钟', short: '报告用时：<1 分钟', unknown: '报告用时未知', plan: '历时未知' },
+    en: { closed: 'Ran for 8 min between reports', short: 'Reported time: <1 min', unknown: 'Reported time unknown', plan: 'Run time unknown' },
+    ru: { closed: 'Длился 8 мин по отчётам', short: 'Время по отчётам: <1 мин', unknown: 'По отчётам время неизвестно', plan: 'Длительность неизвестна' },
+    'zh-CN': { closed: '按报告历时 8 分钟', short: '报告用时：<1 分钟', unknown: '报告用时未知', plan: '历时未知' },
   };
   for (const [locale, want] of Object.entries(cases)) {
     const closed = planSpanLabel({ lifecycle: 'completed', revision: 4 }, KNOWN, locale)!;
     assert.equal(closed.textContent, want.closed);
     assert.equal(closed.tagName, 'TIME');
     assert.equal((closed as HTMLTimeElement).dateTime, 'PT480S');
-    assert.equal(planSpanLabel({ lifecycle: 'active', revision: 4 }, KNOWN, locale)!.textContent, want.active);
+    // An active plan gets no header figure, known or unknown; its Done rows keep theirs.
+    assert.equal(planSpanLabel({ lifecycle: 'active', revision: 4 }, KNOWN, locale), null);
+    assert.equal(planSpanLabel({ lifecycle: 'active', revision: 4 }, detail({ planMs: null, doneMs: new Map() }), locale), null);
     assert.equal(doneSpanLabel(ITEMS[1], KNOWN, locale)!.textContent, want.short);
     const unknown = doneSpanLabel(ITEMS[2], KNOWN, locale)!;
     assert.equal(unknown.textContent, want.unknown);
@@ -151,8 +153,8 @@ test('known, sub-minute and unknown figures in each language, fixed and never ze
 });
 
 test('figures need complete detail at the plan revision, and only done task rows get one', () => {
-  assert.equal(planSpanLabel({ lifecycle: 'active', revision: 5 }, KNOWN, 'en'), null);
-  assert.equal(planSpanLabel({ lifecycle: 'active', revision: 4 }, null, 'en'), null);
+  assert.equal(planSpanLabel({ lifecycle: 'completed', revision: 5 }, KNOWN, 'en'), null);
+  assert.equal(planSpanLabel({ lifecycle: 'completed', revision: 4 }, null, 'en'), null);
   assert.equal(doneSpanLabel(ITEMS[3], KNOWN, 'en'), null);
   assert.equal(doneSpanLabel(ITEMS[4], KNOWN, 'en'), null);
   assert.equal(doneSpanLabel({ id: 'g', kind: 'group', status: 'done' }, KNOWN, 'en'), null);

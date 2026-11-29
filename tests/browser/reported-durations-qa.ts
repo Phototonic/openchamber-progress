@@ -53,8 +53,10 @@ function report(minute: number, input: Pick<Request, 'op' | 'plan'> & Partial<Re
 const task = (id: string, title: string, status: Status = 'pending'): ItemInput => ({ id, title, kind: 'task', status });
 const change = (minute: number, changes: Record<string, Status>) => report(minute, { op: 'change', plan: 'P1', changes: Object.entries(changes).map(([id, status]) => ({ id, status })) });
 
-// A second plan with one report: no measurable plan span and a done task without a working report.
+// A second plan, closed with both reports at the same instant: no measurable plan span, and a done
+// task without a working report.
 report(-5, { op: 'start', plan: 'P2', title: 'Rotate archive keys', items: [task('u1', 'Archive old logs', 'done'), task('u2', 'Rotate signing keys')] });
+report(-5, { op: 'finish', plan: 'P2', outcome: 'finished', changes: [{ id: 'u2', status: 'skipped' }] });
 // The selected plan: the 8-minute example through a wait, a sub-minute task, an unknown and a skipped one.
 report(0, { op: 'start', plan: 'P1', title: 'Release notes', items: [task('waited', 'Draft the release notes', 'working'), task('quick', 'Tag the build'), task('unknown', 'Check the download mirror'), task('skip', 'Optional benchmark run', 'working'), task('live', 'Publish the notes')] });
 change(2, { waited: 'blocked' });
@@ -192,6 +194,8 @@ try {
   };
   const show = async (list: string[], width: number) => { await evaluate(`qa.show(${javascriptLiteral(list)},${width});true`); for (const fr of list) await wait(fr, `w.innerWidth===${width}`, `${fr} width ${width}`); };
   const shot = async (fr: string, name: string, selector: string, pad = 10) => {
+    // No leftover hover from the last pointer press in the capture.
+    await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1300, y: 1090 });
     await guest(fr, `d.querySelector(${javascriptLiteral(selector)})?.scrollIntoView({block:'start'});return true`);
     await settle();
     const r = await evaluate<number[] | null>(`(()=>{const o=frame('${fr}'),b=o.getBoundingClientRect(),n=o.contentDocument.querySelector(${javascriptLiteral(selector)});if(!n)return null;const a=n.getBoundingClientRect();return [b.x+a.left+scrollX,b.y+a.top+scrollY,a.width,a.height]})()`);
@@ -223,6 +227,14 @@ try {
     await guest('panel', `[...d.querySelectorAll('.oc-sdk-option-label')].find(n=>n.textContent===${javascriptLiteral(title)}).closest('[role="option"]').click();return true`);
     await wait('panel', `d.querySelector('${art(plan)}')`, `rail shows ${plan}`);
   };
+  /** The board's Finished fold holds closed plans; open it before choosing one. */
+  const boardPick = async (plan: string) => {
+    if (!(await guest<boolean>('page', `return !!d.querySelector('[data-testid="plan-row-${plan}"]')?.getClientRects().length`))) {
+      await guest('page', `const s=[...d.querySelectorAll('summary,button')].find(s=>s.textContent.trim().startsWith('Finished'));if(s&&!(s.parentElement.open||s.getAttribute('aria-expanded')==='true'))s.click();return true`);
+      await wait('page', `d.querySelector('[data-testid="plan-row-${plan}"]')?.getClientRects().length`, `board row ${plan}`);
+    }
+    await click('page', `[data-testid="plan-row-${plan}"]`);
+  };
   const closeFold = async (fr: string, group: 'done' | 'skipped') => {
     const sel = `[data-testid="progress-group-${group}"] > details.ap-fold`;
     if (await guest<boolean>(fr, `return !!d.querySelector('${sel}')?.open`)) await click(fr, `${sel} > summary`);
@@ -233,13 +245,14 @@ try {
   await evaluate(`qa.theme('light');true`);
   await evaluate(`qa.context('M');true`);
 
-  // ---------------------------------------------------------------- rail: the 8-minute example (active plan)
+  // ---------------------------------------------------------------- rail: the 8-minute example (active plan: rows only)
   await show(['panel', 'status'], 400);
-  await wait('panel', `d.querySelector('[data-testid="plan-reported-span"]')?.dataset.duration==='480000'`, 'rail header span', 30_000);
+  await wait('panel', `d.querySelector('[data-testid="done-time-waited"]')?.dataset.duration==='480000'`, 'rail Done row span', 30_000);
   check('health:advertises-capability', (await (await fetch(`http://127.0.0.1:${servicePort}/health`, { headers: { authorization: `Bearer ${TOKEN}` } })).json()).reportedDurations === 1);
   await openFold('panel', 'done'); await openFold('panel', 'skipped');
   const active = await reading('panel', 'P1');
-  check('rail:active-header-first-to-latest', active.header?.text === '8 min between first and latest report' && active.header.tag === 'TIME', active.header);
+  // The plan total waits for closure: an active plan shows no header figure, known or unknown.
+  check('rail:active-plan-no-header-figure', active.header === null, active.header);
   check('rail:waited-8-min-through-wait', active.rows.waited?.group === 'done' && active.rows.waited.text === 'Reported time: 8 min' && active.rows.waited.visible === '8 min' && active.rows.waited.duration === '480000', active.rows.waited);
   check('rail:sub-minute-not-zero', active.rows.quick?.text === 'Reported time: <1 min' && active.rows.quick.duration === '30000', active.rows.quick);
   check('rail:missing-start-unknown', active.rows.unknown?.group === 'done' && active.rows.unknown.text === 'Reported time unknown' && active.rows.unknown.visible === 'time unknown' && active.rows.unknown.duration === 'unknown', active.rows.unknown);
@@ -259,17 +272,17 @@ try {
   check('folds:no-detail-read', (await detailReads('panel')) === before, { before, after: await detailReads('panel') });
   before = await detailReads('panel');
   await evaluate(`qa.lang('ru');true`);
-  await wait('panel', `d.querySelector('[data-testid="plan-reported-span"]')?.textContent==='8 мин от первого до последнего отчёта'`, 'Russian header');
+  await wait('panel', `d.querySelector('[data-testid="done-time-waited"]')?.textContent==='Время по отчётам: 8 мин'`, 'Russian rows');
   const ru = await reading('panel', 'P1');
-  check('ru:rows', ru.rows.waited.text === 'Время по отчётам: 8 мин' && ru.rows.quick.text === 'Время по отчётам: <1 мин' && ru.rows.unknown.text === 'По отчётам время неизвестно' && ru.rows.skip.text === null && ru.rows.waited.duration === '480000', ru.rows);
+  check('ru:rows', ru.header === null && ru.rows.waited.text === 'Время по отчётам: 8 мин' && ru.rows.quick.text === 'Время по отчётам: <1 мин' && ru.rows.unknown.text === 'По отчётам время неизвестно' && ru.rows.skip.text === null && ru.rows.waited.duration === '480000', ru.rows);
   await evaluate(`qa.lang('zh-CN');true`);
-  await wait('panel', `d.querySelector('[data-testid="plan-reported-span"]')?.textContent==='首次至最新报告间隔 8 分钟'`, 'Chinese header');
+  await wait('panel', `d.querySelector('[data-testid="done-time-waited"]')?.textContent==='报告用时：8 分钟'`, 'Chinese rows');
   const zh = await reading('panel', 'P1');
-  check('zh:rows', zh.rows.waited.text === '报告用时：8 分钟' && zh.rows.quick.text === '报告用时：<1 分钟' && zh.rows.unknown.text === '报告用时未知', zh.rows);
+  check('zh:rows', zh.header === null && zh.rows.waited.text === '报告用时：8 分钟' && zh.rows.quick.text === '报告用时：<1 分钟' && zh.rows.unknown.text === '报告用时未知', zh.rows);
   await shot('panel', 'rail-active-zh-CN', '[data-testid="progress-root"]');
   check('language:no-detail-read', (await detailReads('panel')) === before, { before, after: await detailReads('panel') });
   await evaluate(`qa.lang('en');true`);
-  await wait('panel', `d.querySelector('[data-testid="plan-reported-span"]')?.textContent==='8 min between first and latest report'`, 'English again');
+  await wait('panel', `d.querySelector('[data-testid="done-time-waited"]')?.textContent==='Reported time: 8 min'`, 'English again');
   // One full label-ticker period (30 s) plus slack: a working timer exists, the fixed figures don't move.
   before = await detailReads('panel');
   const ticking = await guest<string | null>('panel', `return d.querySelector('[data-testid="elapsed-live"]')?.dataset.elapsed??null`);
@@ -282,16 +295,16 @@ try {
   await show(['page'], 1200);
   await wait('page', `d.querySelector('[data-testid="plan-row-P1"]')`, 'board list');
   if (!(await guest<boolean>('page', `return !!d.querySelector('[data-testid="plan-detail"] ${art('P1')}')`))) await click('page', '[data-testid="plan-row-P1"]');
-  await wait('page', `d.querySelector('[data-testid="plan-reported-span"]')?.dataset.duration==='480000'`, 'board header span');
+  await wait('page', `d.querySelector('[data-testid="plan-detail"] [data-testid="done-time-waited"]')?.dataset.duration==='480000'`, 'board Done row span');
   await openFold('page', 'done'); await openFold('page', 'skipped');
   const board = await reading('page', 'P1');
-  check('board:same-figures', board.header?.text === active.header.text && board.rows.waited.text === 'Reported time: 8 min' && board.rows.quick.text === 'Reported time: <1 min' && board.rows.unknown.text === 'Reported time unknown' && board.rows.skip.text === null, board);
+  check('board:same-figures', board.header === null && board.rows.waited.text === 'Reported time: 8 min' && board.rows.quick.text === 'Reported time: <1 min' && board.rows.unknown.text === 'Reported time unknown' && board.rows.skip.text === null, board);
   await shot('page', 'board-active-en', '[data-testid="plan-detail"]');
-  await click('page', '[data-testid="plan-row-P2"]');
+  await boardPick('P2');
   await wait('page', `d.querySelector('[data-testid="plan-detail"] ${art('P2')}')&&d.querySelector('[data-testid="plan-reported-span"]')?.dataset.duration==='unknown'`, 'board unknown plan');
   await openFold('page', 'done');
   const unknownPlan = await reading('page', 'P2');
-  check('board:one-report-plan-unknown', unknownPlan.header?.text === 'Run time unknown' && unknownPlan.header.tag === 'SPAN' && unknownPlan.rows.u1.text === 'Reported time unknown' && unknownPlan.rows.u2.text === null, unknownPlan);
+  check('board:closed-plan-without-span-unknown', unknownPlan.header?.text === 'Run time unknown' && unknownPlan.header.tag === 'SPAN' && unknownPlan.rows.u1.text === 'Reported time unknown' && unknownPlan.rows.u2.text === null, unknownPlan);
   await shot('page', 'unknown', '[data-testid="plan-detail"]');
   await click('page', '[data-testid="plan-row-P1"]');
   await wait('page', `d.querySelector('[data-testid="plan-detail"] ${art('P1')}')`, 'board back to P1');
@@ -300,9 +313,9 @@ try {
   await show(['panel', 'status'], 400);
   change(10, { waited: 'working' });
   await wait('panel', `d.querySelector('[data-testid="item-waited"]')?.dataset.status==='working'`, 'reopened task', 20_000);
-  await wait('panel', `d.querySelector('[data-testid="plan-reported-span"]')?.dataset.duration==='600000'`, 'reopened span');
+  await wait('panel', `!d.querySelector('[data-testid="done-time-waited"]')`, 'reopened row loses its span');
   const reopened = await reading('panel', 'P1');
-  check('reopen:old-span-gone', reopened.rows.waited.text === null && reopened.header.text === '10 min between first and latest report' && reopened.rows.quick.text === 'Reported time: <1 min', reopened);
+  check('reopen:old-span-gone', reopened.rows.waited.text === null && reopened.header === null && reopened.rows.quick.text === 'Reported time: <1 min', reopened);
   report(14, { op: 'finish', plan: 'P1', outcome: 'finished', changes: [{ id: 'waited', status: 'done' }, { id: 'live', status: 'done' }] });
   await wait('panel', `(d.querySelector('${art('P1')}')?.dataset.lifecycle??'completed')!=='active'`, 'finish observed', 20_000);
   await railPick('P1', 'Release notes');
