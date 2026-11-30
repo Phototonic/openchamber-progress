@@ -331,7 +331,7 @@ Entries `ui/{panel,status,page}/index.html` load `main.js`, the generated instal
 ## Surfaces
 
 **Right rail (`ui/panel`).** Shows the scoped plans, never merged. With several, the chooser above the header lists every scoped plan with its done/total or lifecycle. More and Settings share the chooser row. Hide quiet starts the row below it; the selected plan's **Copy update** and **Handoff note** sit at the end of that row as small buttons and wrap below the switch, still end-aligned, when the rail or a translated label is too narrow. Without a plan or summaries the row holds only Hide quiet. The four view segments share one group. Settings and Hide quiet stay available even without a plan.
-- The chosen plan is **persisted per session** in host storage (`rail-plan:<sessionId>`), so it survives panel remounts and reloads.
+- Without a visible manual choice, the rail uses Work Status's **Automatic** rule over the plans the rail can show. It follows new reports without saving an automatic choice. A plan picked in the rail is **persisted per session** in host storage (`rail-plan:<sessionId>`), so it survives panel remounts and reloads. The two pickers don't change each other's choices.
 - Within the frame, recent session choices are also remembered by source-qualified plan key: A → B → A keeps the choice when still visible even if storage returns no saved preference. Store/source or integration-account changes clear this memory. A pending preference reply cannot override a newer explicit picker choice.
 - One group with **Map**, **List**, **Document** and **History** sits below the header, bar and text legend. **List** is the shared Progress list; **Map** is the full dependency map, not a subset. The default is Map for a new supported reading whose complete detail records a task-to-task prerequisite, otherwise List; below 320 CSS pixels a new reading starts on List and Map remains selectable. The choice latches for the reading, including after resizing. Session or plan-picker changes reset it, including A → B → A. No selected session means no group and no graph read.
 - **Host limit.** The host can't open the fullscreen board from the rail (the pinned SDK offers no page opener), so the rail hosts the map itself. Nothing in the rail opens, links to or synchronizes with the board.
@@ -409,8 +409,9 @@ The existing visible refresh reevaluates age without another service read.
 
 **Hide quiet** (with a description of the seven-day rule for assistive technology) is on initially. It is beside the rail chooser
 (even without a selected plan) and the board Filters trigger, and applies to their choices
-and plan lists, but not to Work Status or Needs you. When a saved rail plan is
-hidden, the displayed choice falls back without replacing the saved one.
+and plan lists, but not to Work Status or Needs you. If it hides the saved rail
+plan or the one Work Status would choose automatically, the rail applies the
+automatic rule to its remaining choices without replacing the saved one.
 If this filter leaves no browse choices, the rail and board show only
 **No plans match this filter.** with **Show all plans**, which disables only
 this filter. Partial list coverage remains qualified.

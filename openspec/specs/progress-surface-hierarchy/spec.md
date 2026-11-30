@@ -129,6 +129,20 @@ Work Status SHALL lead with the featured plan’s state and count, keeping the b
 - **WHEN** the user selects the Needs you count or Open progress
 - **THEN** the rail opens with no task payload and no host-session change, and the rail's Needs you shows in its saved state
 
+### Requirement: The rail and Work Status share an automatic plan choice
+
+For the selected session, both surfaces SHALL prefer the most recently reported active plan with explicitly working tasks, with stable plan-key ties, when choosing automatically. If none qualifies, they SHALL use scoped order (owned first, then active/recent). The rail SHALL apply this rule to its visible choices only. A visible manual rail choice SHALL remain saved for that session; it MUST NOT change Work Status's choice, and Work Status's manual choice MUST NOT change the rail's.
+
+#### Scenario: Open or return without a rail pick
+- **WHEN** the rail opens for a session with no valid saved rail choice and shows both an older explicitly working plan and a newer pending plan
+- **THEN** it shows the working plan, as Work Status does in Automatic
+- **AND** reopening or switching back to the session uses the same rule, including when new reports change which eligible plan has the latest work
+
+#### Scenario: Pick another plan in the rail
+- **WHEN** the reader picks a plan in the rail
+- **THEN** the rail remembers the pick when reopened or when returning to that session, while the plan is visible
+- **AND** Work Status keeps its own choice
+
 ### Requirement: Quiet is a factual stored-report age
 
 Rail and board SHALL label active plans whose valid stored report timestamp is at least seven elapsed days old as “No reports for N days,” using whole elapsed days and localized copy. The label MUST NOT infer completion, failure, abandonment or live inactivity. Invalid or future timestamps SHALL produce no quiet classification. No extra service read SHALL be required.
@@ -152,7 +166,7 @@ A remembered filter SHALL exclude quiet plans from rail and board pickers, brows
 
 #### Scenario: Hidden selected plan
 - **WHEN** the selected plan is excluded
-- **THEN** the existing first eligible fallback is shown, or a filter-specific empty state offers Show all plans
+- **THEN** the rail uses the automatic rule among eligible plans and the board uses its existing first eligible fallback, or a filter-specific empty state offers Show all plans if none are eligible
 - **AND** filtering alone does not overwrite the saved rail selection or change lifecycle
 
 #### Scenario: Bounded board search

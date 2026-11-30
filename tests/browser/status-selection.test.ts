@@ -8,9 +8,12 @@ import * as liveModule from '../../ui/shared/live.ts';
 const { EMPTY_LIVE } = liveModule;
 import type { PlanView } from '../../ui/shared/model.ts';
 import * as scopeModule from '../../ui/shared/scope.ts';
+import * as planSelection from '../../ui/shared/plan-selection.ts';
+import * as quietPlans from '../../ui/shared/quiet-plans.ts';
+import { RecentMemory } from '../../ui/shared/refresh.ts';
 import { automaticPlan, StatusSelection } from '../../ui/status/selection.ts';
 import { parsePlansPage } from '../../ui/shared/adapter.ts';
-import { at, plansPage, summary, S } from './fixtures.ts';
+import { at, NOW, plansPage, summary, S } from './fixtures.ts';
 import { HeightSync } from '../../ui/shared/height.ts';
 
 const [execution, acceptance] = parsePlansPage(JSON.stringify(plansPage([
@@ -35,6 +38,30 @@ function statusSpec(globals: Record<string, unknown> = {}, heightModule: object 
     if (name === '../shared/height.ts') return heightModule;
     if (name === '../shared/subagents.ts') return { rosterFor: () => null };
     return {}; // rendering-only imports are deliberately not executed here
+  } });
+  return spec;
+}
+
+function railSpec() {
+  type RailUi = { selected: string | null };
+  let spec!: ViewSpec<RailUi>;
+  const js = ts.transpileModule(readFileSync(new URL('../../ui/panel/main.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  runInNewContext(js, { exports: {}, require: (name: string) => {
+    switch (name) {
+      case '../shared/app.ts': return { RECENT_SCOPES: 8, startView: (value: typeof spec) => { spec = value; } };
+      case '../shared/scope.ts': return scopeModule;
+      case '../shared/plan-selection.ts': return planSelection;
+      case '../shared/quiet-plans.ts': return quietPlans;
+      case '../shared/refresh.ts': return { RecentMemory };
+      case '../shared/dependency-map-view.ts': return { createMapFrame: () => ({ resetReading() {} }) };
+      case '../shared/default-view.ts': return { DefaultViewChoice: class { reset() {} } };
+      case '../shared/components.ts': return { ProgressShell: class {} };
+      case '../shared/inbox-view.ts': return { CompactInbox: class {} };
+      case '../shared/reporting-health.ts': return { ReportingHealth: class {} };
+      default: return {}; // rendering-only imports are deliberately not executed here
+    }
   } });
   return spec;
 }
@@ -74,13 +101,44 @@ test('actual Status height: each disclosure layout requests once; repaints and r
   assert.equal(jobs.filter(j => j.live).length, 0);
 });
 
-test('actual Work Status loads older explicit working plan, not the newer pending plan', () => {
+test('Work Status and the rail load the older explicitly working plan rather than the newer pending plan', () => {
   const spec = statusSpec();
   const vc = { ctx: { connection: { account: 'synthetic' } }, identity: 'store|source|true', read: { plans: [acceptance, execution] }, session: { id: S.M, busy: false }, directory: execution.directory, ui: spec.initialUi() } as ViewContext<Ui>;
   assert.equal(spec.wantDetails(vc)[0].key, execution.key);
-  const scope = scoped([execution, acceptance]);
-  assert.notEqual(scope.kind, 'none');
-  if (scope.kind !== 'none') assert.equal(scopeModule.pickPlan(scope.plans, null)?.key, acceptance.key, 'rail fallback is unchanged');
+  const rail = railSpec();
+  // The controller hooks run without the DOM, SDK or unused environment facts.
+  const railContext = { ...vc, env: { now: NOW }, quiet: { hide: true }, ui: { selected: null } } as unknown as Parameters<typeof rail.wantDetails>[0];
+  assert.equal(rail.wantDetails(railContext)[0]?.key, execution.key);
+  railContext.ui.selected = 'src-local/removed';
+  assert.equal(rail.wantDetails(railContext)[0]?.key, execution.key, 'stale picks use Automatic');
+  railContext.ui.selected = acceptance.key;
+  assert.equal(rail.wantDetails(railContext)[0]?.key, acceptance.key, 'an eligible explicit pick wins');
+
+  const quiet = { ...execution, reportedAt: at(8 * 24 * 60) };
+  railContext.read = { ...vc.read!, plans: [quiet, acceptance] };
+  railContext.ui.selected = execution.key;
+  assert.equal(rail.wantDetails(railContext)[0]?.key, acceptance.key, 'Hide quiet excludes even a saved pick');
+  assert.equal(railContext.ui.selected, execution.key, 'the hidden pick is not overwritten');
+  railContext.session = null;
+  assert.equal(rail.wantDetails(railContext).length, 0, 'no selected session means no fallback plan');
+});
+
+test('rail restores a saved pick even if it already arrived before list identity adoption', async () => {
+  const rail = railSpec();
+  let ui: { selected: string | null } = { selected: null };
+  const context = (identity: string) => ({
+    identity, session: { id: S.M },
+    ui, // Snapshot, just as in the view runtime.
+    setUi: (patch: Partial<typeof ui>) => { ui = { ...ui, ...patch }; },
+    storage: { get: async () => acceptance.key },
+  }) as unknown as Parameters<NonNullable<typeof rail.onContext>>[0];
+  rail.onContext!(context(''));
+  await Promise.resolve();
+  assert.equal(ui.selected, acceptance.key, 'first preference reply arrives');
+  rail.onContext!(context('store|source|true'));
+  assert.equal(ui.selected, null, 'adoption clears the previous reading');
+  await Promise.resolve();
+  assert.equal(ui.selected, acceptance.key, 'the verified reading restores the pick again');
 });
 
 test('Automatic uses latest working report and stable key tie, never completion counts or live activity', () => {
