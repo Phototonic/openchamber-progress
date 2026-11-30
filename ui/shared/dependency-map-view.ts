@@ -1581,6 +1581,27 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   let canvasWidth = 0, canvasHeight = 400, mapWidth = 0;
   let lastLayout: MapLayout | null = null, lastGraph: MapPicture['graph'] | null = null, packedWidth = 0;
   let awaitingOpeningMeasurement = false;
+  let measuredCanvas: { viewport: HTMLElement; region: HTMLElement } | null = null;
+  let measurementFrame = 0;
+  const measureCanvas = () => {
+    if (!measuredCanvas?.viewport.isConnected) return;
+    const { viewport, region } = measuredCanvas;
+    const width = viewport.clientWidth, height = viewport.clientHeight, regionWidth = region.clientWidth;
+    if (!awaitingOpeningMeasurement && width === canvasWidth && height === canvasHeight && regionWidth === mapWidth) return;
+    awaitingOpeningMeasurement = false;
+    canvasWidth = width; canvasHeight = height; mapWidth = regionWidth;
+    latest?.invalidate();
+  };
+  // A host can reveal an already-sized iframe without firing a window resize in the guest.
+  // Measure the attached canvas itself; defer observer-driven repaints out of observer delivery.
+  const canvasObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+    if (!measurementFrame) measurementFrame = requestAnimationFrame(() => { measurementFrame = 0; measureCanvas(); });
+  }) : null;
+  const stopMeasuring = () => {
+    canvasObserver?.disconnect();
+    if (measurementFrame) cancelAnimationFrame(measurementFrame);
+    measurementFrame = 0; measuredCanvas = null;
+  };
   // View as list: reveal the map's selected task once in the canonical list of the same reading.
   let reveal: { id: string | null; identity: string | null } | null = null;
   let listTransition: { frame: number; bridge: HTMLElement; tabIndex: string | null } | null = null;
@@ -1688,7 +1709,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       // (or a list target) with the previous layout's measured height.
       awaitingOpeningMeasurement = !!layout && layout.edges.length === 0 && !interaction.value.initialFramingDone && !reusable;
       lastLayout = layout; lastGraph = graph; packedWidth = width;
-      if (layout && snapshot.picture && canvasWidth > 0 && !awaitingOpeningMeasurement) {
+      if (layout && snapshot.picture && canvasWidth > 0 && canvasHeight > 0 && !awaitingOpeningMeasurement) {
         painting = true;
         try {
           const items = snapshot.picture.detail.detail.items, guidance = snapshot.current && snapshot.picture.detail.plan.lifecycle === 'active';
@@ -1725,13 +1746,17 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
     },
     afterPaint(root, vc, plan, listFocus) {
       latest = vc;
+      stopMeasuring();
       if (shown) {
         if (!listTransition) reveal = null; // back on Map, unless an explicit departure is crossing paint
         const viewport = root.querySelector<HTMLElement>('[data-testid="map-viewport"]');
-        const width = root.querySelector<HTMLElement>('[data-testid="map-region"]')?.clientWidth ?? 0;
-        const openingMeasured = awaitingOpeningMeasurement;
-        awaitingOpeningMeasurement = false;
-        if (viewport && (openingMeasured || viewport.clientWidth !== canvasWidth || viewport.clientHeight !== canvasHeight || width !== mapWidth)) { canvasWidth = viewport.clientWidth; canvasHeight = viewport.clientHeight; mapWidth = width; vc.invalidate(); }
+        const region = root.querySelector<HTMLElement>('[data-testid="map-region"]');
+        if (viewport && region) {
+          measuredCanvas = { viewport, region };
+          measureCanvas();
+          canvasObserver?.observe(viewport);
+          canvasObserver?.observe(region);
+        }
         return;
       }
       const r = reveal; if (!r) return;
@@ -1752,6 +1777,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
     resetReading: forget,
     retire(reason) {
       cancelListTransition();
+      stopMeasuring();
       view.revokeMotion();
       if (reason === 'dispose') { map.dispose(); view.dispose(); interaction.reset(); shown = false; }
       else if (reason === 'hidden') { view.clearAnnouncements(); view.clearHelp(); map.pause(); interaction.leave(); }
