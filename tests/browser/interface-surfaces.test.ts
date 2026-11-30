@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { resolveLanguage } from '../../ui/shared/i18n.ts';
 import * as model from '../../ui/shared/model.ts';
 import * as scope from '../../ui/shared/scope.ts';
+import * as planSelection from '../../ui/shared/plan-selection.ts';
 import * as live from '../../ui/shared/live.ts';
 import * as inbox from '../../ui/shared/inbox.ts';
 import * as defaultView from '../../ui/shared/default-view.ts';
@@ -54,6 +55,7 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
     if (path.endsWith('/i18n.ts')) return { resolveLanguage };
     if (path.endsWith('/model.ts')) return model;
     if (path.endsWith('/scope.ts')) return scope;
+    if (path.endsWith('/plan-selection.ts')) return planSelection;
     if (path.endsWith('/quiet-plans.ts')) return quiet;
     if (path.endsWith('/live.ts')) return live;
     if (path.endsWith('/inbox.ts')) return inbox;
