@@ -48,6 +48,37 @@ count four becomes two person-facing items, with both excluded tasks retained
 in List and Map. It exercises real bounded continuation, cumulative counts and a real 409
 restart as well as keyboard/pointer reading. Not native-host certification.
 
+## Session plan marks Store projection
+
+`projectSessionPlanMarks(store, bindingGeneration, now)` reads the
+controller-admitted Store in a short SQLite read transaction. The result is
+desired state, not a patch: its scope pins the current verified Store/source
+and the publisher-supplied binding generation. An absent or unverified
+binding has null scope; read errors propagate rather than looking like plan
+deletion. The projection retains neither a handle nor a cache, so an
+independent writer's next commit is visible on the next read. It accesses no
+history, host sessions, preferences or schema writes.
+
+Only a visible active plan reported less than seven elapsed days ago can win,
+and only for its same-source recorded verified owner. A current valid
+decision/review annotation reported by the top-level owner uses the shared
+`isNeedsYou` rule. Otherwise a nonempty remaining set all explicitly blocked
+is `blocked`; other eligible plans are `in-progress`. Counts exclude groups
+and skipped tasks and never combine plans. Winners rank by urgency, latest
+stored report time, then session and plan IDs, with at most 200 session-only
+targets.
+
+SQLite filters current plan metadata in primary-key order. This can examine
+the selected source's library; closed, archived, deleted and quiet plans do
+not consume candidate slots. At most 512 candidate slots and 8 MiB of full
+snapshot bodies are admitted, with UTF-8 byte checks before materialization.
+A metadata-only tail probe with no owner index cannot prove any owner
+complete if the slot cap overflows. A byte gap suppresses its owner only, so
+other complete owners can still win. Both limits emit a fixed reason on
+`agent-progress.session-plan-marks.coverage`, with no stored text or identity
+in the diagnostic. Focused disposable-Store tests cover these limits, source
+isolation, lifecycle, seven-day expiry, priority and a separate writer process.
+
 ## Deterministic large-plan QA fixture
 
 `tests/fixtures/large-plan.ts` provides `large-plan-v1`, a synthetic input sequence,

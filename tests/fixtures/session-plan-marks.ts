@@ -46,6 +46,9 @@ export const MARK_READ_LIMIT_CASES = Object.freeze({
   bytes: Object.freeze({ withinBudget: LIMITS.inputBytes, firstExcluded: LIMITS.inputBytes + 1 }),
   // An unchecked plan might outrank owner-alpha's otherwise eligible ordinary plan.
   uncertainOwner: ordinary.target,
+  // An unindexed candidate tail could contain a contender for any owner.
+  overflowExpected: snapshot([]),
+  // A byte gap with known owner does not disqualify an unrelated complete cohort.
   expected: snapshot([fixtureMark('blocked', 'plan-complete-cohort', 'owner-complete')]),
 });
 

@@ -31,13 +31,19 @@ the synthetic snapshots live in
 - Choose one winner per owner, then rank those winners for the desired set:
   urgency above, most recent stored report first, then session ID and plan ID
   in ascending code-unit order. Revisions across plans do not rank. One pass
-  admits at most **512 plan slots** and **8 MiB of raw snapshot bytes**; count
-  skipped/inspected slots and check bytes before reading bodies. Do not read a
+  admits at most **512 candidate slots** after SQLite excludes non-active,
+  archived, deleted and quiet plans using current metadata. The metadata query
+  can scan the selected source to apply these filters; it does not transfer
+  full snapshots. A metadata-only existence probe detects a tail. Count each
+  admitted candidate slot even if its body is skipped. Materialize at most
+  **8 MiB of raw snapshot bodies**, checking UTF-8 size first, never taking a
   split snapshot. Only publish winners for owners whose eligible plan cohort
-  was covered in the admitted read; where the bound leaves that uncertain,
-  omit the owner instead of publishing a provisional mark. This does not claim
-  a global ranking beyond admitted coverage. Output has at most **200** unique
-  ordered session targets.
+  was covered in the admitted read. If the slot bound leaves an unindexed
+  tail, no owner is provably complete. A byte gap omits its known owner, not
+  a separately proved complete owner. The Store projection emits a fixed
+  diagnostic reason for either bound. This does not claim a global ranking
+  beyond admitted coverage. Output has at most **200** unique ordered session
+  targets.
 - `SessionPlanMarksSnapshot` is the complete desired set **for publication**,
   not a patch or a history of commits. Its scope pins Store, verified source
   and a process-local binding generation supplied by the service. No scope
