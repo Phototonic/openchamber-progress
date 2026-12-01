@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, linkSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -221,6 +221,55 @@ test('cached marks withhold reads and in-flight writes when the Store directory 
     chmodSync(directory, 0o700);
     publisher.stop();
   }
+});
+
+test('cached mark admission matches a fresh Store after filesystem changes', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: MARK_TIME });
+  for (const [name, change] of [
+    ['non-private directory', (file: string) => chmodSync(path.dirname(file), 0o755)],
+    ['non-private database', (file: string) => chmodSync(file, 0o644)],
+    ['hard-linked database', (file: string) => linkSync(file, `${file}.alias`)],
+    ...['-journal', '-wal', '-shm'].map(suffix => [`hard-linked ${suffix}`, (file: string) => {
+      writeFileSync(`${file}.alias`, '', { mode: 0o600 });
+      linkSync(`${file}.alias`, file + suffix);
+    }] as const),
+    ['symlinked database', (file: string) => {
+      renameSync(file, `${file}.original`);
+      symlinkSync(`${file}.original`, file);
+    }],
+    ['dangling sidecar symlink', (file: string) => symlinkSync(`${file}.missing`, `${file}-wal`)],
+  ] as const) {
+    await t.test(name, { skip: process.platform === 'win32' && name.startsWith('non-private') }, sub => {
+      const f = admittedStore(sub);
+      f.start('owner-first');
+      assert.equal(f.source.read().marks.length, 1);
+      assert.ok(f.source.isCurrent());
+      change(f.writer.file);
+      let code: string | undefined;
+      assert.throws(() => new Store(f.writer.file, { readOnly: true }).close(), error => {
+        code = (error as { code?: string }).code;
+        return code === 'binding' || code === 'symlink-escape';
+      });
+      assert.throws(() => f.source.isCurrent(), { code });
+      assert.throws(() => f.source.read(), { code });
+    });
+  }
+  await t.test('valid replacement retires the cached physical identity', sub => {
+    const f = admittedStore(sub);
+    f.start('owner-first');
+    const before = f.source.read();
+    const file = f.writer.file;
+    renameSync(file, `${file}.original`);
+    copyFileSync(`${file}.original`, file);
+    const fresh = new Store(file, { readOnly: true });
+    try {
+      assert.equal(f.source.isCurrent(), false);
+      const after = f.source.read();
+      assert.notEqual(after.scope?.bindingGeneration, before.scope?.bindingGeneration);
+      assert.equal(after.scope?.storeId, fresh.list().storeId);
+      assert.deepEqual(after.marks, before.marks);
+    } finally { fresh.close(); }
+  });
 });
 
 test('201 committed sessions coalesce through the SDK at 60 changed writes/rolling minute and 200 held', async t => {

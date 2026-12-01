@@ -90,13 +90,17 @@ checks or callbacks. A changed input fence stops an in-flight batch before its
 next write; an unreadable projection cannot authorize sets or count as an empty
 plan library.
 
-The cached connection rechecks the Store's parent-directory admission on
-reuse and before each callback. On POSIX that requires a canonical, owned
-0700 directory. Losing that privacy refuses reads with `binding` and
-withholds writes; it is not evidence that existing plans disappeared. A read
-refusal retires the connection so restored permissions require fresh admission.
-Windows rechecks the Store's existing directory identity and link rules, not
-POSIX mode or UID.
+The cached connection reruns the same filesystem admission as a fresh Store
+before reuse and each callback: the canonical directory, the database and
+each present journal/WAL/SHM must retain their expected type and privacy.
+Database and sidecar hard links are refused on all platforms; POSIX also
+requires the current owner and 0700/0600 modes. Windows checks native path
+identity and links, not POSIX mode or UID. The database header is rechecked
+without reopening SQLite. A refusal withholds writes and retires the connection
+on read; it is not evidence that existing plans disappeared. An otherwise
+valid replacement directory or database retires the old generation and
+requires a fresh Store admission. Sidecar appearance or disappearance alone
+does not identify a different Store.
 
 The publisher diffs at most 200 desired and 200 acknowledged or possibly held
 targets. It clears obsolete entries before writing current marks, including a

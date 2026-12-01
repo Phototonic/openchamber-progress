@@ -2,7 +2,7 @@ import { lstatSync } from 'node:fs';
 import { ManagedBindingError } from '../shared/managed-binding.ts';
 import { PlatformError } from '../shared/platform.ts';
 import { ProgressError, requireProgress as need } from '../shared/progress.ts';
-import { requireStoreDirectory, Store } from '../shared/store.ts';
+import { admitStoreFilesystem, Store } from '../shared/store.ts';
 import type { SetupController } from './setup-controller.ts';
 import type { MarkSource } from './session-plan-mark-publisher.ts';
 import { SESSION_PLAN_MARK_LIMITS as LIMITS, type SessionPlanMarksSnapshot } from './session-plan-marks-contract.ts';
@@ -13,10 +13,9 @@ const unbound: SessionPlanMarksSnapshot = { scope: null, marks: [] };
 // Revisit quiet expiry even when an input budget prevented projecting winners.
 const MAX_PROJECTION_AGE_MS = 30_000;
 
-function fileKey(path: string, contents: boolean) {
+function descriptorKey(path: string) {
   const s = lstatSync(path, { bigint: true });
-  return [s.dev, s.ino, s.birthtimeNs, s.mode, s.uid,
-    ...(contents ? [s.size, s.mtimeNs, s.ctimeNs] : [])].join(':');
+  return [s.dev, s.ino, s.birthtimeNs, s.mode, s.uid, s.size, s.mtimeNs, s.ctimeNs].join(':');
 }
 
 /** One read-only connection, no transaction held across ticks or SDK calls. */
@@ -51,17 +50,17 @@ export class SessionPlanMarkSource implements MarkSource {
     }
     try {
       const { binding, file, descriptor } = selection, database = binding.database;
-      const next = { file, database, descriptor, fileKey: fileKey(file, true), dbKey: fileKey(database, false) };
       const old = this.input;
+      let next;
+      try { next = { file, database, descriptor, fileKey: descriptorKey(file), dbKey: admitStoreFilesystem(database).identity }; }
+      catch (error) { this.close(); throw error; }
       if (!old || old.file !== file || old.database !== database || old.descriptor !== descriptor ||
           old.fileKey !== next.fileKey || old.dbKey !== next.dbKey) {
         this.close();
         this.store = new Store(database, { readOnly: true, busyMs: 0 });
+        need(this.store.filesystemIdentity === next.dbKey, 'binding');
         this.input = next;
         this.generation++;
-      } else {
-        try { requireStoreDirectory(database); }
-        catch (error) { this.close(); throw error; }
       }
       const now = this.now(), version = this.dataVersion();
       if (!this.snapshot || this.version !== version || now < this.readAt || now >= this.nextProjection) {
@@ -98,10 +97,8 @@ export class SessionPlanMarkSource implements MarkSource {
     const input = this.input;
     if (!input) return true; // The only possible writes are withdrawals.
     const now = this.now();
-    if (now < this.readAt || now >= this.nextProjection ||
-        input.fileKey !== fileKey(input.file, true) || input.dbKey !== fileKey(input.database, false)) return false;
-    requireStoreDirectory(input.database);
-    return this.version === this.dataVersion();
+    return now >= this.readAt && now < this.nextProjection && input.fileKey === descriptorKey(input.file) &&
+      input.dbKey === admitStoreFilesystem(input.database).identity && this.version === this.dataVersion();
   }
 
   private dataVersion() {
