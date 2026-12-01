@@ -14,8 +14,8 @@
 //   time text only and never expires activity or run state (census.ts). Observation currency comes
 //   only from the workspace subscriptions themselves; ctx.connection is the integration link.
 // - sub-agent runs (runs.ts): one visit per eligible section; the same visible list poll re-reads it
-// - full-page History only: one "Since you last reviewed" visit (change-digest.ts), created lazily;
-//   panel/status never construct it, so they start no digest read or checkpoint write
+// - full-page History only: one lazy "Since you last reviewed" visit (change-digest.ts)
+// - panel/status: a separate "Since you last looked" visit over the scoped plans
 // - board search only (spec.freshness/retire): while results are shown, the same poll revalidates
 //   them with one bounded freshness read instead of the list read; every cache reset retires them
 import { connectHost, type HostClient, type HostReadyContext, type SessionSnapshot } from '@openchamber/sdk';
@@ -29,6 +29,9 @@ import type { DocumentBody, HealthView, HistoryEntry, PlanActivityState, PlanAct
 import { LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
 import { RecentMemory, RefreshGate } from './refresh.ts';
 import { DigestController, type DigestPanel } from './change-digest.ts';
+import { ReturnSummaryController } from './return-summary.ts';
+import { returnSummaryOutcome } from './return-summary-view.ts';
+import type { ReturnSummaryPanel } from './return-summary-contract.ts';
 import { RunsController, type RunsClaim, type RunsPanel } from './runs.ts';
 import { CheckpointStore, type CheckpointIdentity } from './change-digest-checkpoint.ts';
 import { cleanupCall, userCancelCall, MAX_LIST_PAGES, readDetail, readPlanHead, readDocument, readHistory, readPlanActivity, readList, setupCall, type DetailResult, type DetailSnapshot, type InboxDemand, type ListScope, type ReadFailure, type FreshnessResult, type ServiceHost, type SetupResult } from './source.ts';
@@ -178,6 +181,8 @@ export interface ViewContext<U> {
   summary: (plan: PlanView) => SummaryView | null;
   /** Full-page History digest of this plan in the current read; null elsewhere (rail, status). */
   digest: (plan: PlanView) => DigestPanel | null;
+  /** Rail/Work Status only. Claim during paint with the whole admitted session list. */
+  returnSummary: (plans: readonly PlanView[]) => ReturnSummaryPanel | null;
   /** Proxy whose requests are refused once `current` is false or the frame is disposed. */
   service: (current: () => boolean) => ServiceHost;
   /** Plan metadata of the last complete detail read of this key, or null (not read, loading, failed). */
@@ -617,21 +622,38 @@ export function startView<U>(spec: ViewSpec<U>) {
   /** The hand-off's short notice, kept while focus stays on that heading (repaints rebuild the root). */
   let handoffNote: { hook: string; notice: NonNullable<Handoff['notice']> } | null = null;
   let digests: DigestController | null = null;
+  let returnSummary: ReturnSummaryController | null = null;
+  let returnScopeFresh = false;
+  let returnRefreshSerial = 0;
+  let returnSave: 'saved' | 'failed' | null = null;
+  let paintedReturnSave: 'saved' | 'failed' | null = null;
+  let returnAnnouncement = 0;
+  const retireReturnSummary = () => {
+    returnSummary?.hidden();
+    returnSave = null;
+    returnAnnouncement++;
+  };
+  function refreshReturnSummary() {
+    if (returnRefreshSerial === listReads) return;
+    returnRefreshSerial = listReads;
+    returnSummary?.refresh();
+  }
   let runs: RunsController | null = null;
   // Created only for surfaces that show the inbox; continuation reads share the guarded proxy.
   let lastQuietHide = true;
   let quietClock = '';
-  let quietAnnouncer: HTMLElement | undefined;
-  function announceQuiet() {
-    if (!quietAnnouncer) {
-      quietAnnouncer = document.createElement('p');
-      quietAnnouncer.className = 'ap-sr';
-      quietAnnouncer.setAttribute('role', 'status');
-      mount!.after(quietAnnouncer);
+  let statusAnnouncer: HTMLElement | undefined;
+  let statusAnnouncement = 0;
+  function announceStatus(text: () => string, current = () => true) {
+    if (!statusAnnouncer) {
+      statusAnnouncer = el('p', 'ap-sr');
+      statusAnnouncer.setAttribute('role', 'status');
+      statusAnnouncer.setAttribute('aria-atomic', 'true');
+      mount!.after(statusAnnouncer);
     }
-    const node = quietAnnouncer;
+    const node = statusAnnouncer, version = ++statusAnnouncement;
     node.textContent = '';
-    requestAnimationFrame(() => { if (!disposed && node.isConnected) node.textContent = quietCopy(language.snapshot().language).changed; });
+    requestAnimationFrame(() => { if (!disposed && version === statusAnnouncement && current() && node.isConnected) node.textContent = text(); });
   }
   const deviceView = spec.needsYou ? new DeviceViewState(host.storage, () => {
     if (deviceView!.quiet.hide !== lastQuietHide) {
@@ -870,7 +892,11 @@ export function startView<U>(spec: ViewSpec<U>) {
     for (const [key, value] of details) if (value.value.state === 'loading') details.delete(key); else if (value.refreshing) details.set(key, { ...value, refreshing: undefined });
     for (const cache of [documents, histories]) for (const [key, value] of cache) if (value.state === 'loading') cache.delete(key);
   };
-  const resetCaches = () => { cancellation?.retire(); retireParts(); details.clear(); documents.clear(); histories.clear(); memory.clear(); runs?.retire(); inbox?.retire('reset'); spec.retire?.('reset'); };
+  const resetCaches = (sameReturnVisit = false) => {
+    cancellation?.retire(); retireParts(); details.clear(); documents.clear(); histories.clear(); memory.clear(); runs?.retire(); inbox?.retire('reset');
+    if (!sameReturnVisit) retireReturnSummary();
+    spec.retire?.('reset');
+  };
   /**
    * Hide boundary: in-flight detail reads are retired, so a held reply released while hidden
    * issues no continuation page and paints nothing; becoming visible reads them again. Completed
@@ -960,6 +986,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     requestedScope = key;
     gate.retire();
     retireParts();
+    returnScopeFresh = false;
+    retireReturnSummary();
     read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null;
     adoptScope(key);
     return true;
@@ -1103,7 +1131,13 @@ export function startView<U>(spec: ViewSpec<U>) {
             const next = nextRead.plans.find((n) => n.key === p.key);
             return !next || (next.cleanup?.revision ?? 0) !== (p.cleanup?.revision ?? 0);
           }).map((p) => p.key));
-          if (changed.size) { resetCaches(); forgetPlans(changed); versions.ui++; }
+          if (changed.size) {
+            // The replacement paint reconciles membership without minting another
+            // return-summary budget for this same visible session visit.
+            resetCaches(!authorityChanged);
+            forgetPlans(changed);
+            versions.ui++;
+          }
         }
         identity = nextIdentity;
         // The source-wide inbox window of this same read; an unchanged one repaints nothing.
@@ -1116,6 +1150,11 @@ export function startView<U>(spec: ViewSpec<U>) {
       }
       // A failed detail is retried once per successful list refresh (poll or Try again), never per paint.
       listReads++;
+      // A remembered or newly shown frame may get an identical list back. It still
+      // needs a paint to claim a fresh visit after the old one was retired.
+      const returnFresh = !!nextRead && document.visibilityState !== 'hidden';
+      if (spec.surface !== 'page' && returnScopeFresh !== returnFresh) versions.data++;
+      returnScopeFresh = returnFresh;
       if (cancellation?.afterRefresh()) versions.data++;
       refreshDetails(generation);
       // A failed waiting-delegation refresh is retried on the same terms.
@@ -1569,7 +1608,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         choose: async (hide) => {
           if (disposed || document.visibilityState === 'hidden' || !deviceView || hide === deviceView.quiet.hide) return false;
           const saved = await deviceView.setQuiet(hide);
-          if (saved && !disposed) announceQuiet();
+          if (saved && !disposed) announceStatus(() => quietCopy(language.snapshot().language).changed);
           return saved;
         },
         retry: () => { if (ctx) void deviceView?.refresh(ctx.features?.deviceStorage === true); } },
@@ -1697,6 +1736,30 @@ export function startView<U>(spec: ViewSpec<U>) {
         });
         return digests.claim({ identity: digestIdentity(p, read), plan: p, capable: health?.planChangeDigests === 1, fresh: !failure });
       },
+      returnSummary: (plans) => {
+        if (spec.surface === 'page' || disposed || !session || !view.read || !returnScopeFresh) return null;
+        returnSummary ??= new ReturnSummaryController({
+          service: guardedHost,
+          storage: host.storage,
+          deviceStorage: () => ctx?.features?.deviceStorage === true,
+          visible: () => document.visibilityState !== 'hidden' && returnScopeFresh && !failure && health?.planChangeDigests === 1,
+          changed: () => { versions.ui++; schedule(); },
+        });
+        const panel = returnSummary.claim({
+          scope: session.id, integrationAccount: ctx?.connection?.account || null,
+          read: view.read, plans, capable: health?.planChangeDigests === 1, fresh: !failure,
+        });
+        const state = panel.view;
+        if (state.state === 'details' && state.save !== 'pending') {
+          paintedReturnSave = state.save;
+          if (returnSave !== state.save) {
+            const outcome = returnSummaryOutcome(state, env.locale);
+            const version = ++returnAnnouncement;
+            if (outcome) announceStatus(() => outcome, () => version === returnAnnouncement && document.visibilityState !== 'hidden');
+          }
+        }
+        return panel;
+      },
       service: (current) => {
         const generation = contextGeneration, owner = cleanupContext();
         const regular = guardedHost(current);
@@ -1735,7 +1798,9 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (!ctx || disposed) return;
     cancellation?.sync();
     const key = `${versions.data}|${versions.live}|${versions.ui}|${versions.ctx}`;
-    if (key === paintedKey) return;
+    // An unchanged successful poll already matches the last painted claim. Otherwise
+    // wait until the replacement paint claims its list; never refresh the old claim.
+    if (key === paintedKey) { refreshReturnSummary(); return; }
     // Replacing a pressed control suppresses its native click. Defer only background
     // paints; navigation, authority changes and explicit UI actions still retire now.
     if (contextGeneration === paintedContextGeneration && versions.ui === paintedUi && pressedTarget?.isConnected) return;
@@ -1835,7 +1900,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     root.dataset.surface = spec.surface;
     root.dataset.testid = 'progress-root';
     root.setAttribute('aria-busy', String(currentScope() !== null && !vc.read && !failure && !(health && !health.ready)));
-    digests?.beginPaint(); runs?.beginPaint();
+    digests?.beginPaint(); runs?.beginPaint(); returnSummary?.beginPaint();
+    paintedReturnSave = null;
     beginInfoPaint(root);
     paintedRuns = null; paintedCensus = null; paintedRunScope = '';
     activityClaimed = false;
@@ -1851,7 +1917,10 @@ export function startView<U>(spec: ViewSpec<U>) {
       root.dataset.countScope = JSON.stringify([identity, vc.session?.id, scopeKey(currentScope()), paintedRunScope]);
     }
     document.documentElement.lang = vc.env.locale;
-    digests?.endPaint(); runs?.endPaint();
+    digests?.endPaint(); runs?.endPaint(); returnSummary?.endPaint();
+    if (returnSave !== paintedReturnSave && paintedReturnSave === null) returnAnnouncement++;
+    returnSave = paintedReturnSave;
+    refreshReturnSummary();
     const article = reading ? root.querySelector<HTMLElement>(READING) : null;
     const list = article?.querySelector<HTMLElement>('ul.ap-items') ?? null;
     const complete = !!article?.querySelector(COMPLETE_TASKS);
@@ -2140,6 +2209,10 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (first) {
       if ((!itemBeforeReady || next.item !== undefined) && spec.surface === 'panel') item = progressItem(next.item);
     } else applyItem(next.item);
+    if (returnSummary && ctx?.features?.deviceStorage !== next.features?.deviceStorage) {
+      if (next.features?.deviceStorage !== true) retireReturnSummary();
+      versions.ctx++;
+    }
     ctx = next;
     language.ready(next.locale, next.features?.deviceStorage === true);
     void deviceView?.refresh(next.features?.deviceStorage === true);
@@ -2205,6 +2278,8 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (activity) { activity = null; versions.ui++; schedule(); }
       html.dataset.apHidden = '';
       digests?.hidden();
+      returnScopeFresh = false;
+      retireReturnSummary();
       runs?.hidden();
       inbox?.retire('hidden');
       spec.retire?.('hidden');
@@ -2223,6 +2298,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     retireSetupSteps();
     language.dispose();
     digests?.dispose();
+    returnSummary?.dispose();
     runs?.retire();
     incomplete.dispose();
     inbox?.retire('dispose');

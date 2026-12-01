@@ -19,6 +19,7 @@ import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView 
 import { automaticPlanForChoices, railPlanKey as storeKey } from '../shared/plan-selection.ts';
 import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
 import { quietEmpty } from '../shared/components.ts';
+import { returnSummaryBlock } from '../shared/return-summary-view.ts';
 
 const messages = {
   en: { heading: 'Agent progress', noSession: 'No session selected', openProgress: 'Open a session to see its progress.', setup: 'Agent Progress is not set up yet', connect: 'Connect it to OpenCode to start showing plans.', capture: 'Recording is off; new progress isn’t saved.', openPlan: 'Open a session to see its plan.', noPlan: 'No plan yet', appears: 'When an agent in this session shares its plan, it shows up here.', about: 'About this plan', contribution: (name: string) => `Helps with ${name}’s plan`, details: 'Details', truncated: 'Some counts may be incomplete.', watched: 'Live sessions watched', helping: 'helping · ' },
@@ -226,6 +227,11 @@ startView<Ui>({
       // D8 wiring (S2-H): the pressed view comes from the frame's default-view decision, and this
       // activation records the explicit choice (including re-pressing the provisional List).
       if (surface(root, vc, plan, choose?.(true) ?? null)) { if (plan) root.append(cleanupBlock(vc, plan)); return; }
+      const summary = vc.returnSummary(choices);
+      const returnBlock = summary && returnSummaryBlock(summary, {
+        language, handoff: vc.handoff, fallback: root => root.querySelector('[data-testid="plan-title"]'),
+      });
+      if (returnBlock) root.append(returnBlock);
       if (plan) root.dataset.readingMode = vc.ui.presentation === 'list' ? 'progress' : vc.ui.presentation;
       const change = (mode: DetailView) => {
         if (mode === 'list' && mapShown) { railMap.leave(true); return; }

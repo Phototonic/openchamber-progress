@@ -92,7 +92,7 @@ function shellContext() {
     read: { plans: [plan], binding: { verified: true }, captureEnabled: true }, health: { ready: true, planGraph: 1 },
     quiet: { hide: true }, live: live.EMPTY_LIVE, env: { locale: 'en', now: 0, live: live.EMPTY_LIVE, boundSource: plan.sourceId, unverifiedSources: new Set() },
     detailResult: () => ({ current: () => true, result: { ok: true, plan, detail: { items } } }),
-    detail: () => null, detailPlan: () => null, summary: () => null, document: () => null,
+    detail: () => null, detailPlan: () => null, summary: () => null, returnSummary: () => null, document: () => null,
   };
   return { vc, plan };
 }
