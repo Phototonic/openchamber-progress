@@ -2176,6 +2176,8 @@ materialization; traversal verifies the combined graph and carries no graph
 across transactions. A cap or invalid graph qualifies coverage as partial
 and suppresses readiness claims. The backend and guest share the
 single-distinct-unmet rule. Composer mentions recheck the local pin and
-remote facts after assembling detail. Guests revalidate the first-page
-overlay on the existing selected-reading refresh cadence without querying
-per task.
+remote facts after assembling detail. Guests revalidate the overlay on the
+existing selected-reading refresh cadence without querying per task. When
+search replaces the list poll, its first batch can return a relation overlay
+for the selected key in the same read transaction as the freshness row;
+other result keys do not traverse relations.

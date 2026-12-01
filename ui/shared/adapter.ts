@@ -766,7 +766,7 @@ export function parseSearchWindow(body: string, request: SearchRequest, expect: 
 }
 
 /** GET /v1/search-state: exactly the requested keys, in order, for the requested store. */
-export function parseSearchState(body: string, storeId: string, keys: SearchKeyView[]): SearchStateView {
+export function parseSearchState(body: string, storeId: string, keys: SearchKeyView[], relations = false): SearchStateView {
   const v: unknown = JSON.parse(body);
   check(isRec(v), 'Search freshness reply is not an object.');
   const id = searchIdentity(v);
@@ -781,7 +781,10 @@ export function parseSearchState(body: string, storeId: string, keys: SearchKeyV
     const turnObservation = row.exists && c.state === 'visible' ? parseTurnObservation(row.turnObservation, { storeId: id.storeId, binding: id.binding, source: keys[i].source, plan: keys[i].plan, revision: row.revision as number | null, cleanupRev: c.revision as number }) : undefined;
     return { source: keys[i].source, plan: keys[i].plan, exists: row.exists, revision: row.revision as number | null, cleanup: { state: c.state as 'visible' | 'archived' | 'deleted', revision: c.revision as number }, ...(turnObservation ? { turnObservation } : {}) };
   });
-  return { ...id, captureEnabled: v.captureEnabled, data };
+  const first = data[0];
+  const planRelations = id.binding.verified && first.exists && first.revision !== null
+    ? readPlanRelations(v.planRelations, { source: first.source, plan: first.plan, revision: first.revision, cleanupRev: first.cleanup.revision }) : null;
+  return { ...id, captureEnabled: v.captureEnabled, data, ...(relations ? { planRelations } : {}) };
 }
 
 /** GET /v1/setup and POST /v1/setup/<action> replies. */

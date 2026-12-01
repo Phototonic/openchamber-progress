@@ -31,7 +31,8 @@ export interface ServiceHost {
 export type FailureKind = 'not-approved' | 'paused' | 'disconnected' | 'unavailable' | 'busy' | 'damaged' | 'incompatible' | 'invalid' | 'not-found' | 'setup-lost' | 'setup-refused';
 export interface ReadFailure { kind: FailureKind; code: string; message: string }
 /** A retired search read supplies neither freshness authority nor capture metadata. */
-export type FreshnessResult = { state: 'fresh'; captureEnabled: boolean; inbox?: InboxFirst } | { state: 'retired' } | { state: 'failed'; failure: ReadFailure; identity: boolean };
+export interface RelationFreshness { key: string; revision: number; cleanupRev: number; value: NonNullable<PlanDetail['relations']> | null }
+export type FreshnessResult = { state: 'fresh'; captureEnabled: boolean; inbox?: InboxFirst; relations?: RelationFreshness } | { state: 'retired' } | { state: 'failed'; failure: ReadFailure; identity: boolean };
 
 /** Bounds per refresh; beyond them the read says it is partial instead of guessing. */
 export const MAX_LIST_PAGES = 10;
@@ -587,11 +588,11 @@ export async function readSearchWindow(host: ServiceHost, request: SearchRequest
 export type SearchStateResult = { ok: true; state: SearchStateView; inbox?: InboxFirst } | { ok: false; failure: ReadFailure; status: number | null };
 
 /** Point-lookup freshness of at most 50 displayed keys (GET /v1/search-state). Failure is never "missing". */
-export async function readSearchState(host: ServiceHost, storeId: string, keys: SearchKeyView[], inbox?: { demand: InboxDemand; mono: () => number }): Promise<SearchStateResult> {
+export async function readSearchState(host: ServiceHost, storeId: string, keys: SearchKeyView[], inbox?: { demand: InboxDemand; mono: () => number }, relations = false): Promise<SearchStateResult> {
   try {
-    const body = await call(host, ROUTES.searchState, { ...searchStateQuery(storeId, keys), ...(inbox ? needsYouListQuery(inbox.demand === 'rows') : {}) });
+    const body = await call(host, ROUTES.searchState, { ...searchStateQuery(storeId, keys), ...(inbox ? needsYouListQuery(inbox.demand === 'rows') : {}), ...(relations ? { planRelations: '1' } : {}) });
     const receivedAt = inbox?.mono() ?? 0;
-    const state = parseSearchState(body, storeId, keys);
+    const state = parseSearchState(body, storeId, keys, relations);
     return { ok: true, state, ...(inbox ? { inbox: firstInbox(true, body, state, inbox.demand === 'rows', receivedAt) } : {}) };
   } catch (error) {
     return { ok: false, failure: classify(error), status: error instanceof HttpError ? error.status : null };

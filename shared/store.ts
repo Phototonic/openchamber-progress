@@ -284,7 +284,17 @@ export class Store {
   documentCaptures(r: CaptureRequest, cursor?: string) { return this.transaction(false, () => captureIndex(this.db, this.readBinding, r, cursor)); }
   documentComparison(r: CaptureRequest, before: number, after: number) { return this.transaction(false, () => captureComparison(this.db, this.readBinding, r, before, after)); }
   search(options: SearchOptions = {}) { return this.transaction(false, () => searchWindow(this.db, this.readBinding, options)); }
-  searchState(storeId: string, keys: SearchKey[]) { return this.transaction(false, () => searchState(this.db, this.readBinding, storeId, keys)); }
+  searchState(storeId: string, keys: SearchKey[], relations = false) {
+    return this.transaction(false, () => {
+      const state = searchState(this.db, this.readBinding, storeId, keys);
+      if (!relations) return state;
+      // The selected key is first. Keep the other result keys as cheap point lookups.
+      const row = state.data[0];
+      return { ...state, planRelations: row.exists && row.revision !== null
+        ? this.relationsAt({ source: row.source, plan: row.plan, revision: row.revision, cleanupRev: row.cleanup.revision })
+        : null };
+    });
+  }
   /** Bounded plan-only discovery; service owns query matching, ordering and display. */
   mentionCandidates(directory:string|null,alive:()=>boolean=()=>true):MentionSearchRead {
     need(directory===null||typeof directory==='string'&&directory.length<=4096&&!directory.includes('\0'));

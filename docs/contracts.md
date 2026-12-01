@@ -1258,6 +1258,13 @@ No remote plan contents, history, document or assignment are projected.
 Unaffected clients need not request this overlay. The five-field
 `planGraph:1` items and schema/protocol 2 are unchanged.
 
+While board search is open, `GET /v1/search-state` may opt in with
+`planRelations=1` on the batch whose first key is the selected plan. The
+reply includes the same projection for that first key only, in the same read
+transaction as its freshness row. Absent/deleted keys yield `null`. Other
+keys stay metadata-only. An unchanged selection needs no relation detail
+request, and a capture/revision change still uses the single detail reload.
+
 Only a current, resolved `done` task satisfies an edge. An archived target is
 unknown while unavailable; restoring it may recover continuously retained
 items. Committed removal, conversion to a group, or plan deletion retires the

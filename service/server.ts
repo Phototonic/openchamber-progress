@@ -266,7 +266,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
       routes['/v1/document-captures']=['storeId','binding','source','plan','cleanupRev','cursor'];
       routes['/v1/needs-you']=['storeId','binding','source','cursor','limit','timing'];
       routes['/v1/plans'].push('needsYou','needsYouTiming','delegationIntent');
-      routes['/v1/search-state'].push('needsYou','needsYouTiming');
+      routes['/v1/search-state'].push('needsYou','needsYouTiming','planRelations');
       routes['/v1/plan'].push('delegationIntent','reportedDurations','planRelations');
       routes['/v1/plan-graph']=['storeId','binding','source','plan','revision','cleanupRev'];
       routes['/v1/document-comparison']=['storeId','binding','source','plan','cleanupRev','before','after'];
@@ -305,7 +305,9 @@ export function createProgressServer(store: Store | undefined, token: string, un
       }
       if(url.pathname==='/v1/search-state') {
         let keys:SearchKey[];try{keys=JSON.parse(url.searchParams.get('keys')??'null');}catch{throw new ProgressError('invalid');}
-        const state=currentStore.searchState(text('storeId',true)!,keys);
+        const relations=url.searchParams.get('planRelations');
+        if(relations!==null&&relations!==String(PLAN_RELATIONS))throw new ProgressError('invalid');
+        const state=currentStore.searchState(text('storeId',true)!,keys,relations!==null);
         const body={...state,...summary(state)};
         const data=turnObservations?.annotate(currentStore,state,state.data);
         return data&&data!==state.data?answer(200,{...body,data},body):answer(200,body);
