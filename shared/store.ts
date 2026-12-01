@@ -18,7 +18,7 @@ import { resumeSelection, type ResumeRequest } from './progress-resume.ts';
 import type { SearchOptions, SearchKey } from './progress.ts';
 import { DIGEST_LIMITS, aggregatePair, capDigest, emptyEvents, endpointCounts, validateDigestSnapshot, type ChangeDigest, type DigestReason, type DigestSnapshot } from './change-digest.ts';
 import { windows, windowsPath, windowsPaths, privatePaths, requirePlatformWriteBoundary,
-  requirePlatformStoreFence, STEP_HEADROOM_MS, syncDirectory, PlatformError } from './platform.ts';
+  requirePlatformStoreFence, STEP_HEADROOM_MS, syncDirectory, PlatformError, SQLITE_SIDECAR_SUFFIXES, withOptionalSqliteSidecar } from './platform.ts';
 import { VERSION, LIMITS, ProgressError, requireProgress as need, validRequest, parseRequest, countItems, validBlockerAnnotation, validBlockerInput, type BlockerInput, type BlockerItemInput, type Actor, type Source, type Capture, type PlanState, type PlanSummary, type Receipt, type Item, type Envelope, type PlanRead, type DocumentRead, type Contribution } from './progress.ts';
 
 import { canonical } from './canonical.ts';
@@ -65,15 +65,18 @@ const freshStoreToken=Symbol('fresh-store-initialization');
 type FreshStoreInitialization={token:typeof freshStoreToken;storeId:string;object:string};
 const storeObject=(s:BigIntStats)=>[s.dev,s.ino,s.birthtimeNs].join(':');
 
-const storeSidecars = ['-journal', '-wal', '-shm'] as const;
 function needsStoreObject(stat: BigIntStats, directory: boolean) {
   need((directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1n) &&
     (!windows || stat.ino !== 0n) &&
     (windows || stat.uid === BigInt(process.getuid?.() ?? -1) && (stat.mode & 0o777n) === (directory ? 0o700n : 0o600n)), 'binding');
 }
-function windowsStoreIdentity(file: string, stat: BigIntStats) {
-  const canonical = windowsPath(file); // Validates the full chain, including junctions.
-  if (canonical !== file) need(storeObject(lstatSync(canonical, { bigint: true })) === storeObject(stat), 'binding');
+function windowsStoreIdentity(file: string, stat: BigIntStats, optional = false) {
+  const canonical = windowsPath(file, optional); // Validates the full chain, including junctions.
+  if (optional || canonical !== file) {
+    const fresh = lstatSync(canonical, { bigint: true });
+    if (optional) needsStoreObject(fresh, false);
+    need(storeObject(fresh) === storeObject(stat), 'binding');
+  }
 }
 
 /** The fresh-open filesystem gate, also used before reusing a SQLite handle.
@@ -91,11 +94,11 @@ export function admitStoreFilesystem(file: string, allowMissing = false) {
     else need(realpathSync(directory) === directory, 'binding');
     const database = lstatSync(file, { bigint: true, throwIfNoEntry: false });
     need(database || allowMissing, 'not-found');
-    for (const suffix of storeSidecars) {
+    for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
       const sidecar = file + suffix, stat = lstatSync(sidecar, { bigint: true, throwIfNoEntry: false });
       if (!stat) continue;
-      if (windows) windowsStoreIdentity(sidecar, stat);
       needsStoreObject(stat, false);
+      if (windows) withOptionalSqliteSidecar(file, sidecar, () => windowsStoreIdentity(sidecar, stat, true), () => windowsStoreIdentity(directory, parent));
     }
     if (!database) return { file, identity: null };
     needsStoreObject(database, false);
@@ -156,11 +159,11 @@ export class Store {
   static createFresh(file:string,options:{storeId:string;validate:()=>void}):Store {
     requirePlatformWriteBoundary();requirePlatformStoreFence(file);
     need(identifier(options.storeId)&&typeof options.validate==='function','binding');
-    const parent=path.dirname(file),sidecars=storeSidecars.map(s=>file+s);
+    const parent=path.dirname(file),sidecars=SQLITE_SIDECAR_SUFFIXES.map(s=>file+s);
     const directory=(()=>{
       options.validate();
       need(path.isAbsolute(file)&&path.resolve(file)===file&&path.basename(file)==='progress.sqlite','binding');
-      if(windows)need(windowsPaths([parent,file,...sidecars],true).every((p,i)=>p===[parent,file,...sidecars][i]),'binding');
+      if(windows)need(windowsPaths([parent,file,...sidecars],true,file).every((p,i)=>p===[parent,file,...sidecars][i]),'binding');
       else need(realpathSync(parent)===parent,'binding');
       const stat=lstatSync(parent,{bigint:true});need(stat.isDirectory()&&!stat.isSymbolicLink()&&privatePaths([parent]),'binding');
       need(![file,...sidecars].some(p=>lstatSync(p,{throwIfNoEntry:false})),'binding');
@@ -171,7 +174,7 @@ export class Store {
     try{
       const reserved=storeObject(fstatSync(fd,{bigint:true}));
       {
-        if(windows)windowsPaths([parent,file,...sidecars],true);
+        if(windows)windowsPaths([parent,file,...sidecars],true,file);
         const stat=lstatSync(file,{bigint:true});
         need(storeObject(lstatSync(parent,{bigint:true}))===directory&&storeObject(stat)===reserved&&stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1n&&
           stat.size===0n&&privatePaths([parent,file])&&!sidecars.some(p=>lstatSync(p,{throwIfNoEntry:false})),'binding');

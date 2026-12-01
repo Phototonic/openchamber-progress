@@ -100,7 +100,10 @@ without reopening SQLite. A refusal withholds writes and retires the connection
 on read; it is not evidence that existing plans disappeared. An otherwise
 valid replacement directory or database retires the old generation and
 requires a fresh Store admission. Sidecar appearance or disappearance alone
-does not identify a different Store.
+does not identify a different Store. If SQLite removes a journal, WAL or SHM
+between filesystem checks, an exact-path missing-file error is treated as
+absence only after rechecking that sidecar. Required files and parent, privacy,
+link and volume checks do not get that exception.
 
 The publisher diffs at most 200 desired and 200 acknowledged or possibly held
 targets. It clears obsolete entries before writing current marks, including a

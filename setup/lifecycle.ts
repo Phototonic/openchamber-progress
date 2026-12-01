@@ -7,7 +7,7 @@ import { VERSION, type CompanionUpdateRead } from '../shared/progress.ts';
 import { type Binding, readBinding, verifyStore } from '../shared/binding.ts';
 import { activationFingerprint } from '../shared/activation.ts';
 import { managedPath } from '../shared/managed-binding.ts';
-import { windows, windowsPath, windowsPaths, privatePaths, privateDirectory, isOwned, syncFile, syncDirectory, PlatformError, sameWindowsObject, sameWindowsDirectory, requirePlatformWriteBoundary } from '../shared/platform.ts';
+import { windows, windowsPath, windowsPaths, privatePaths, privateDirectory, isOwned, syncFile, syncDirectory, PlatformError, sameWindowsObject, sameWindowsDirectory, requirePlatformWriteBoundary, SQLITE_SIDECAR_SUFFIXES, isSqliteSidecar, withOptionalSqliteSidecar } from '../shared/platform.ts';
 import { MANAGED_STEP_LIMITS, type ManagedCaptureObservation, type ManagedStepRef } from '../shared/managed-steps.ts';
 import type {ManagedLegacyEvidence,ManagedPathClaim,ManagedStepJournal} from './managed-step-journal.ts';
 import {compareManagedHistoricalObject,compareManagedVolumePlacement,requireSameManagedVolume,type ManagedVolumeIdentityReader} from './managed-volume-identity.ts';
@@ -242,7 +242,7 @@ export function managedRemovalPlacementClaims(journal:ManagedStepJournal) {
 export function validateMigrationRemoval(journal:ManagedStepJournal,read:ManagedVolumeIdentityReader=unavailableVolume) {
   const layout=removalLayout(journal),{targets,root,manifest,selectors,claims,removed,completed}=layout,m=journal.migration;
   const database=journal.database,historyFile=path.join(targets.storeRoot,'installation-history.jsonl');
-  const extra=[database,...['-journal','-wal','-shm'].map(s=>database+s),historyFile];
+  const extra=[database,...SQLITE_SIDECAR_SUFFIXES.map(s=>database+s),historyFile];
   const evidence=m.legacy.volumeIdentity;
   const validateAbsentPlacement=(file:string)=>{
     if(!evidence?.paths.some(p=>p.path===file))return;
@@ -252,7 +252,7 @@ export function validateMigrationRemoval(journal:ManagedStepJournal,read:Managed
   // All paths come from the structurally checked frozen manifest/claims or
   // fixed Store names. Include ancestors in one new batch; no cached verdict
   // survives the caller's next mutation boundary.
-  if(windows)windowsPaths([...layout.paths,...extra],true);
+  if(windows)windowsPaths([...layout.paths,...extra],true,database);
   const rootRemoved=completed>=m.plan.findIndex(s=>s.name==='record-removal');
   const rootMayBeMissing=rootRemoved||m.step?.name==='record-removal'&&layout.intentFor(root);
   for(const claim of claims.values()){
@@ -286,11 +286,11 @@ export function validateMigrationRemoval(journal:ManagedStepJournal,read:Managed
   const binding=readBinding(path.join(targets.storeRoot,'payloads',manifest.active,'progress-binding.json'));
   need(binding.installId===m.legacyInstallId&&binding.database===database&&binding.storeId===journal.storeId&&canonical(binding.source)===canonical(journal.source),'ownership-invalid');
   removableSelectors({root,manifest,binding,staged:selectors.filter(p=>lstatSync(p,{throwIfNoEntry:false})).map(p=>path.basename(p))});
-  for(const p of extra){
-    const s=lstatSync(p,{bigint:true,throwIfNoEntry:false});if(!s){validateAbsentPlacement(p);continue;}
-    safe(p);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1n&&privatePaths([p]),'store-permissions');
+  for(const p of extra)withOptionalSqliteSidecar(database,p,()=>{
+    const s=lstatSync(p,{bigint:true,throwIfNoEntry:false});if(!s){validateAbsentPlacement(p);return;}
+    safe(p,isSqliteSidecar(database,p));need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1n&&privatePaths([p]),'store-permissions');
     requireSameManagedVolume(compareManagedVolumePlacement({path:p,kind:'file',object:migrationObject(s)},evidence,read));
-  }
+  },()=>{safe(path.dirname(p));validateAbsentPlacement(p);});
   const store=new Store(database,{readOnly:true});let enabled:boolean;
   try{verifyStore(store,binding);store.subagentRunStorage();enabled=store.list({limit:1}).captureEnabled;}finally{store.close();}
   const capture:ManagedCaptureObservation={state:enabled?'on':'off',observedAt:new Date().toISOString()};

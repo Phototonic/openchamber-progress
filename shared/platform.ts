@@ -108,11 +108,12 @@ export function requirePlatformStoreFence(database:string,dataRoot?:string):void
 export function windowsPath(value: string, allowMissing = false): string {
   return windowsPaths([value],allowMissing)[0]!;
 }
-export function windowsPaths(values: string[], allowMissing = false): string[] {
-  return windowsPathsInner(values,allowMissing);
+export function windowsPaths(values: string[], allowMissing = false, database?: string): string[] {
+  return values.map(file => database === undefined
+    ? windowsPathsInner(file, allowMissing)
+    : withOptionalSqliteSidecar(database, file, () => windowsPathsInner(file, allowMissing), () => windowsPathsInner(file, true)));
 }
-function windowsPathsInner(values: string[], allowMissing = false): string[] {
-  return values.map(value=>{
+function windowsPathsInner(value: string, allowMissing: boolean): string {
   if (value.includes('\0') || value.length > 4096 || !/^[a-z]:[\\/]/i.test(value)) throw new PlatformError('path-unverified');
   const normalized = value.replaceAll('/','\\');
   const parts = normalized.slice(3).split('\\').filter(Boolean);
@@ -133,9 +134,25 @@ function windowsPathsInner(values: string[], allowMissing = false): string[] {
     if(path.dirname(p)===p)break;
   }
   return path.join(realpathSync.native(current),...tail);
-  });
 }
 
+export const SQLITE_SIDECAR_SUFFIXES = ['-journal', '-wal', '-shm'] as const;
+export function isSqliteSidecar(database: string, file: string) {
+  return SQLITE_SIDECAR_SUFFIXES.some(suffix => database + suffix === file);
+}
+/** The only relaxed observation is ENOENT for the exact optional leaf, still
+ * absent on recheck. The caller owns parent/volume validation for absence. */
+export function withOptionalSqliteSidecar<T>(database: string, file: string, inspect: () => T, absent: () => T): T {
+  try { return inspect(); }
+  catch (error) {
+    const e = error as NodeJS.ErrnoException | null;
+    const exact = e?.path === file || windows && typeof e?.path === 'string' &&
+      path.normalize(e.path).toLowerCase() === path.normalize(file).toLowerCase();
+    if (e?.code !== 'ENOENT' || !exact || !isSqliteSidecar(database, file) ||
+        lstatSync(file, { throwIfNoEntry: false })) throw error;
+    return absent();
+  }
+}
 /** Windows has no uid to compare, and ownership is not queried: state lives under
  * the user's profile and relies on its default per-user permissions. */
 export function isOwned(file: string) {

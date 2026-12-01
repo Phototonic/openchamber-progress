@@ -61,7 +61,7 @@ function freshCapture(journal:ManagedFreshStepJournal,created:ManagedCreationRes
   return observeManagedFreshStore(j,'strict',read,{createdNow:created,initialPair});
 }
 export function validateManagedStepTarget(env:NodeJS.ProcessEnv,payload:Payload,journal:ManagedSetupStepJournal,created?:ManagedCreationResult,read=managedVolumeIdentityReader) {
-  if(windows)windowsPaths(managedJournalPaths(journal),true);
+  if(windows)windowsPaths(managedJournalPaths(journal),true,journal.database);
   const current=journal.migration.format===3?readManagedFreshStepJournal(env):readManagedStepJournal(env);need(current&&canonical(current)===canonical(journal));
   return validateManagedStepTargetFacts(env,payload,journal,created,read);
 }

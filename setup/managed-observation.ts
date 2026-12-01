@@ -3,7 +3,7 @@ import path from 'node:path';
 import {readManagedBinding,managedBindingFile,ManagedBindingError,managedSourceRoots,managedExpectationFile,readManagedExpectation,managedDefaultStoreRoot} from '../shared/managed-binding.ts';
 import {Store,canonical,digest} from '../shared/store.ts';
 import {verifyStore,type Binding} from '../shared/binding.ts';
-import {requirePlatformWriteBoundary,requirePlatformStoreFence,windows,windowsPaths,PlatformError} from '../shared/platform.ts';
+import {requirePlatformWriteBoundary,requirePlatformStoreFence,windows,windowsPaths,PlatformError,SQLITE_SIDECAR_SUFFIXES} from '../shared/platform.ts';
 import {ProgressError,type SetupRead} from '../shared/progress.ts';
 import {MANAGED_STEP_LIMITS} from '../shared/managed-steps.ts';
 import {readManagedStepJournal,readManagedFreshStepJournal,readMigration,migrationFile,managedJournalPaths,observeInitialJournalSave} from './managed-migration.ts';
@@ -52,7 +52,7 @@ function selection(env:NodeJS.ProcessEnv,expectedDescriptor?:string|null,family?
         // Parsed private claims route ONE known-path batch, not authority. The
         // owner rereads and validates the actual journal/roots/objects below.
         const claims=parseManagedFreshStepJournal(readFileSync(file));
-        if(windows)windowsPaths(managedJournalPaths(claims),true);
+        if(windows)windowsPaths(managedJournalPaths(claims),true,claims.database);
         journal=readManagedFreshStepJournal(env);
       }
       else if(format===1){family?.(false);prior=readMigration(env);}
@@ -65,7 +65,7 @@ function selection(env:NodeJS.ProcessEnv,expectedDescriptor?:string|null,family?
   return {binding,descriptor,journal,prior,legacy,roots,initialPair};
 }
 function storePaths(binding:Binding) {
-  if(windows)windowsPaths([path.dirname(binding.database),binding.database,...['-journal','-wal','-shm'].map(s=>binding.database+s),managedExpectationFile(binding)],true);
+  if(windows)windowsPaths([path.dirname(binding.database),binding.database,...SQLITE_SIDECAR_SUFFIXES.map(s=>binding.database+s),managedExpectationFile(binding)],true,binding.database);
 }
 /** Expected private-state/OS failures can become an unavailable observation.
  * Programming errors must reach the worker's fixed refusal boundary instead of
@@ -106,7 +106,7 @@ function readSetup(env:NodeJS.ProcessEnv,expectedDescriptor:string|null|undefine
   const unavailable=structuredClone(base);
   try{
     if(journal?.migration.format===3){
-      if(windows)windowsPaths(managedJournalPaths(journal),true);
+      if(windows)windowsPaths(managedJournalPaths(journal),true,journal.database);
       // selection() already checked that a present binding matches this journal.
       const observed=observeManagedFreshStore(journal as ManagedFreshStepJournal,b?'selected-status':'strict',read,{initialPair});
       base.delivery!.freshProgress=managedFreshJournalProgress(journal as ManagedFreshStepJournal,observed);

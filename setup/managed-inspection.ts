@@ -5,7 +5,7 @@ import {type Binding,verifyStore} from '../shared/binding.ts';
 import {Store,canonical,digest} from '../shared/store.ts';
 import {activationFingerprint} from '../shared/activation.ts';
 import {managedSourceRoots,managedBindingFile,managedPath,readManagedBinding,managedExpectationFile,managedDefaultStoreRoot,ManagedBindingError} from '../shared/managed-binding.ts';
-import {windows,windowsPaths,privatePaths,isOwned} from '../shared/platform.ts';
+import {windows,windowsPaths,privatePaths,isOwned,SQLITE_SIDECAR_SUFFIXES,withOptionalSqliteSidecar} from '../shared/platform.ts';
 import {MANAGED_INSPECTION_STEPS,MANAGED_STEP_LIMITS,type ManagedInspection,type ManagedCaptureObservation,type ManagedStepProgress} from '../shared/managed-steps.ts';
 import type {ManagedReview} from '../shared/progress.ts';
 import {SetupError,discoverMigrationPaths,migrationEvidence,managedRemovalPlacementClaims,validateMigrationRemoval,type Payload} from './lifecycle.ts';
@@ -43,10 +43,10 @@ export interface ManagedInspectionResult {
   session:ManagedInspectionSession;
 }
 function need(value:unknown,code='managed-review-stale'):asserts value {if(!value)throw new SetupError(code);}
-function batch(paths:string[]) {
+function batch(paths:string[],database?:string) {
   const unique=[...new Set(paths)];
   if(unique.length>MANAGED_STEP_LIMITS.claimPaths)throw new SetupError('managed-step-limit');
-  if(windows)windowsPaths(unique,true);
+  if(windows)windowsPaths(unique,true,database);
 }
 function snapshot(file:string) {
   const s=lstatSync(file,{bigint:true});
@@ -67,10 +67,15 @@ function basePaths(roots:ManagedInspectionSession['roots']) {
   return [roots.configRoot,roots.dataRoot,root,path.join(root,'.ownership.json'),path.join(root,'progress-binding.json'),path.join(root,'migration.json')];
 }
 function storePaths(binding:Binding) {
-  return [path.dirname(binding.database),binding.database,...['-journal','-wal','-shm'].map(s=>binding.database+s),
+  return [path.dirname(binding.database),binding.database,...SQLITE_SIDECAR_SUFFIXES.map(s=>binding.database+s),
     managedExpectationFile(binding),path.join(path.dirname(binding.database),'installation-history.jsonl')];
 }
 function volumeTarget(binding:Binding,file:string,initialPair=false,layoutKind?:ManagedVolumeTarget['kind']):ManagedVolumeTarget|undefined {
+  return withOptionalSqliteSidecar(binding.database,file,()=>observeVolumeTarget(binding,file,initialPair,layoutKind),()=>{
+    managedPath(path.dirname(file));return {path:file,kind:'absent',object:null};
+  });
+}
+function observeVolumeTarget(binding:Binding,file:string,initialPair:boolean,layoutKind?:ManagedVolumeTarget['kind']):ManagedVolumeTarget|undefined {
   try{managedPath(file,true);}
   catch(error){if(error instanceof ManagedBindingError&&error.code==='managed-path-unverified')return;throw error;}
   const stat=lstatSync(file,{bigint:true,throwIfNoEntry:false});
@@ -194,7 +199,7 @@ function reviewFor(session:ManagedInspectionSession,observed:ManagedCaptureObser
  * opaque token alone, or a worker's earlier observation, never authorizes it. */
 export function validateManagedInspectionReview(env:NodeJS.ProcessEnv,payload:Payload,session:ManagedInspectionSession,read=managedVolumeIdentityReader) {
   need(session.stage===MANAGED_INSPECTION_STEPS.length&&session.review&&session.candidate,'managed-inspection-expired');
-  batch(paths(session));sameDiscovery(env,session);
+  batch(paths(session),session.candidate.database);sameDiscovery(env,session);
   const observed=validateCandidate(session,payload,read),review=reviewFor(session,observed);
   need(review.expected===session.review.expected);
   return {candidate:structuredClone(session.candidate),prior:session.prior&&structuredClone(session.prior),
@@ -218,7 +223,7 @@ export function inspectManagedStep(env:NodeJS.ProcessEnv,payload:Payload,prior?:
     session=structuredClone(prior);
     need(session.stage>0&&session.stage<MANAGED_INSPECTION_STEPS.length,'managed-inspection-expired');
     stage=MANAGED_INSPECTION_STEPS[session.stage]!;
-    batch(paths(session));sameDiscovery(env,session);
+    batch(paths(session),session.candidate?.database??session.operation?.database??session.prior?.binding.database??session.binding?.database??session.discovered?.binding.database);sameDiscovery(env,session);
     known=session.operation;
     if(stage==='managed-state'){
       const selected=readManagedBinding(env);
@@ -324,9 +329,14 @@ export function managedFreshObjectClaim(file:string,directory=false):ManagedPath
   need(!s.isSymbolicLink()&&(directory?s.isDirectory():s.isFile()&&s.nlink===1n)&&privatePaths([file]),'managed-migration-conflict');
   return {path:file,kind:directory?'directory':'file',object:{device:String(s.dev),inode:String(s.ino),birthNs:String(s.birthtimeNs)},digest:null};
 }
+function freshSidecarClaim(database:string,file:string):ManagedPathClaim {
+  return withOptionalSqliteSidecar(database,file,()=>managedFreshObjectClaim(file),()=>{
+    managedPath(path.dirname(file));return {path:file,kind:'absent',object:null,digest:null};
+  });
+}
 function freshPaths(s:ManagedFreshInspectionSession) {
   return [...basePaths(s.roots),s.storeRoot,path.join(s.storeRoot,'progress.sqlite'),
-    ...['-journal','-wal','-shm'].map(x=>path.join(s.storeRoot,'progress.sqlite')+x),
+    ...SQLITE_SIDECAR_SUFFIXES.map(x=>path.join(s.storeRoot,'progress.sqlite')+x),
     path.join(s.roots.configRoot,'plugins','agent-progress'),...(s.candidate?managedJournalPaths(s.candidate):[])];
 }
 function freshDiscovery(env:NodeJS.ProcessEnv,s:ManagedFreshInspectionSession) {
@@ -342,7 +352,7 @@ function freshDiscovery(env:NodeJS.ProcessEnv,s:ManagedFreshInspectionSession) {
 export function observeManagedFreshStore(j:ManagedFreshStepJournal,mode:'strict'|'selected-status'='strict',read=managedVolumeIdentityReader,
   options:{initialPair?:boolean;createdNow?:Partial<ManagedFreshStepJournal['migration']['created']>}={}):ManagedCaptureObservation {
   const m=j.migration,f=m.fresh,dir=managedFreshObjectClaim(path.dirname(j.database),true),db=managedFreshObjectClaim(j.database);
-  const sidecars=f.sidecars.map(c=>managedFreshObjectClaim(c.path));
+  const sidecars=f.sidecars.map(c=>freshSidecarClaim(j.database,c.path));
   const expectedDir=m.created.directory??f.directory,expectedDb=m.created.database??f.database;
   // Terminal status retains its separate logical check. Unfinished work must
   // prove placement whenever there is a witness, even on a reused device.
@@ -397,7 +407,7 @@ function freshReview(s:ManagedFreshInspectionSession,observed:ManagedCaptureObse
 }
 export function validateManagedFreshInspectionReview(env:NodeJS.ProcessEnv,payload:Payload,s:ManagedFreshInspectionSession,read=managedVolumeIdentityReader) {
   need(s.family===2&&s.stage===MANAGED_FRESH_INSPECTION_STEPS.length&&s.review&&s.candidate,'managed-inspection-expired');
-  batch(freshPaths(s));freshDiscovery(env,s);
+  batch(freshPaths(s),s.candidate.database);freshDiscovery(env,s);
   const j=s.candidate;
   need(canonical(j.migration.expectation)===canonical(expectation(j,payload)));
   if(s.operation)need(canonical(readManagedFreshStepJournal(env))===canonical(s.operation));
@@ -419,7 +429,7 @@ export function inspectManagedFreshStep(env:NodeJS.ProcessEnv,payload:Payload,pr
     return {session:s,progress:null,inspection:{state:'incomplete',stage:'roots',cursor:s.cursor}};
   }
   s=structuredClone(prior);need(s.family===2&&s.stage>0&&s.stage<MANAGED_FRESH_INSPECTION_STEPS.length,'managed-inspection-expired');
-  const stage=MANAGED_FRESH_INSPECTION_STEPS[s.stage]!;batch(freshPaths(s));
+  const stage=MANAGED_FRESH_INSPECTION_STEPS[s.stage]!;batch(freshPaths(s),path.join(s.storeRoot,'progress.sqlite'));
   // Existing operations may have published a selector since the initial review;
   // this inspection freezes the CURRENT descriptor/journal claims per session.
   need(canonical(managedSourceRoots(env))===canonical(s.roots));
@@ -434,7 +444,7 @@ export function inspectManagedFreshStep(env:NodeJS.ProcessEnv,payload:Payload,pr
   else if(stage==='store'){
     if(!s.operation){
       const database=path.join(s.storeRoot,'progress.sqlite'),directory=managedFreshObjectClaim(s.storeRoot,true),db=managedFreshObjectClaim(database);
-      const sidecars=['-journal','-wal','-shm'].map(x=>managedFreshObjectClaim(database+x));
+      const sidecars=SQLITE_SIDECAR_SUFFIXES.map(x=>freshSidecarClaim(database,database+x));
       let storeId:string=randomUUID(),source:Binding['source']={id:randomUUID(),...s.roots,verified:true},sourceMode:'create'|'reuse'='create',captureState:'unknown'|'on'|'off'='unknown';
       if(db.kind==='absent'){
         need(sidecars.every(c=>c.kind==='absent'),'managed-migration-conflict');
