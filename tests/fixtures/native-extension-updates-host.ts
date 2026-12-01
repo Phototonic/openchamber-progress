@@ -127,7 +127,7 @@ if(arg('--fallback-server')) {
     const prompt=async(input:any)=>{fs.writeFileSync(`${root}/step.json`,JSON.stringify({name:'agent_progress_report',input}));await client.session.prompt({sessionID:main.id,text:'Run the synthetic local fixture.'},{signal:AbortSignal.timeout(15000)});await client.session.wait({sessionID:main.id},{signal:AbortSignal.timeout(20000)});};
     await prompt({op:'start',plan:'P-managed',oid:'start',rev:0,title:'Managed acceptance plan',source:'docs/plans/synthetic.md',items:[{id:'a',title:'First task',kind:'task',status:'done'},{id:'b',title:'Second task',kind:'task',status:'working'}]});results.beforeViews=await browser.views(1,2,1);
     for(const name of ['rail','status','board'])fs.copyFileSync(`${output}/${name}-r1.png`,`${output}/${name}-en.png`);
-    await browser.russianViews();results.languageMenuReopens=browser.languageMenuReopens();check('three-view-russian-captures',true);
+    await browser.russianViews();check('three-view-russian-captures',true);
     const {readServicePid}=await import(pathToFileURL(`${hostDir}/service.js`).href);
     const contextsBefore=await browser.contexts(),beforeRow=await row(),serviceBefore=readServicePid(id);assert.ok(serviceBefore);remember(serviceBefore);
     const persist=`${root}/home/.config/openchamber/extensions.json`,auth=`${root}/home/.config/openchamber/guest-auth.json`;
@@ -154,7 +154,7 @@ if(arg('--fallback-server')) {
     await browser.close();await active();const afterSetup=await service('/v1/setup'),serviceAfter=readServicePid(id);assert.ok(serviceAfter);remember(serviceAfter);check('service-generation-replaced',serviceBefore!==serviceAfter&&!fs.existsSync(`/proc/${serviceBefore}`));check('binding-retained',JSON.stringify(readManagedBinding(env))===JSON.stringify(binding));check('history-retained',store.history(binding.source.id,'P-managed').data.length===1);
     check('watched-update-observation-matches',afterSetup.body.delivery?.observation==='matching');
     results.afterViews=await browser.views(1,2,1);const contextsAfter=await browser.contexts();
-    check('device-language-retained',!!await browser.guest('page','document.querySelector("[data-testid=interface-language] button")?.textContent.includes("Русский")'));await browser.language('page','en');
+    check('device-language-retained',await browser.guest('page','document.documentElement.lang')==='ru');await browser.language('page','en');
     check('loaded-board-context-replaced',contextsBefore.page!==null&&contextsAfter.page!==null&&contextsBefore.page!==contextsAfter.page);
     write('lifecycle',{beforePackageRevision:beforeRow.revision??0,afterPackageRevision:(await row()).revision??0,contextsBefore,contextsAfter,managedObservation:afterSetup.body.delivery?.observation,matchingReportCounts:true,serviceGenerationReplaced:true,previousServiceExited:true,newServiceOnAccess:true,fixtureBuiltRevision:builtRevision,frameBoundary:'board continuously mounted at replacement; rail/status checked on subsequent access',callerOwnedConfig:'separate fallback.json from fresh processes after the browser journey'});
     write('retention',{samePermissions:{grants:true,scopes:true,pausedFlag:true,storageIdentity:true,syntheticAccount:true,syntheticSettings:true,privateBinding:true,history:true,deviceLanguage:true},accountInput:'published host auth-store API seed; no integration/OAuth setup',language:'real SDK device-storage preference selected in UI before update; Russian retained after remount'});
