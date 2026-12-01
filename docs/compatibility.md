@@ -55,6 +55,28 @@ installation or native UI check. Older services omit the optional annotation;
 older readers ignore it. Removing the feature leaves only a disposable
 cache and requires no rollback of reports or Store schema.
 
+### Sidebar marks
+
+Session plan marks add the `marks` capability, derived by OpenChamber from
+`contributes.marks`; the existing service scope is unchanged. Updating from
+1.8.0 asks for one re-approval. Deferring keeps the update but shows no marks.
+Marks exist only while the service runs: the host removes them when it stops
+the service, and the service rebuilds them from a fresh read on its next start.
+
+Isolated OpenChamber 2.8.2 web checks covered approval and deferral from real
+1.8.0 grants, desktop and mobile rendering, replacement and removal with the
+panels closed, and stop followed by a fresh start. Two host limitations apply:
+
+- **Pointer access.** In the compact sidebar row, the host fades a row's marks
+  and shows its action buttons on hover, and those buttons sit over the marks
+  (the same applies to OpenChamber's own marks). A mark can be seen but not
+  hovered or clicked with a pointer. Keyboard focus shows its tooltip.
+- **Opening the panel.** The host renders our mark as a button that should
+  open Agent Progress for that session, but pressing Enter on a focused mark
+  did not open it in the checked run. The cause was not established.
+- **Language.** A mark carries one tooltip for every device, and the service
+  cannot read the panels' per-device language setting, so tooltips are English.
+
 ### Other host surfaces and setup
 
 The rail and board still opt into OpenChamber's phone surfaces on supported

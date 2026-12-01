@@ -22,6 +22,7 @@
         { "id": "insert-progress-update", "label": "Insert progress update", "where": "session", "mode": "background" }
       ],
       "mentions": { "label": "Agent progress" },
+      "marks": true,
       "attach": false,
       "capabilities": ["sessions"],
       "service": { "entry": "build/service/main.js", "runtime": "host", "permissions": {} },

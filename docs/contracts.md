@@ -1,5 +1,31 @@
 # Production contract v2
 
+## Host sidebar marks
+
+OpenChamber 2.8.2 derives the additional `marks` grant from
+`contributes.marks: true`. The existing `sessions`, `service` and
+`opencodePlugin` grants and scoped service permissions are unchanged. Prior
+approval does not cover marks; approving the widened release needs no separate
+companion approval. Deferring the review does not roll back the package.
+
+For a verified selected Store/source, the service may publish one mark per
+recorded owning session. It selects visible active plans reported less than
+seven days ago: a current top-level owner decision or review first, then a
+plan with all remaining tasks explicitly blocked, then any other eligible
+active plan. This is reported plan state, not proof of activity, a host
+permission/question, or a task assignment. Tooltip text contains only fixed
+state copy and optional counts from the winning plan, never plan/task prose
+or a custom destination. The host owns rendering and opens the existing
+Progress panel where row activation is supported. The service sends one
+English tooltip and does not read or upload device preferences.
+
+Publication is bounded to 200 targets and 60 changed writes per rolling
+minute. The service uses the host's current callback token only. Ordinary
+idle stop removes those marks; ordinary wake rebuilds from current Store
+state. No `keepRunning`, schedule, schema, wire route or durable data is added.
+See [the publisher and projection](backend.md#session-plan-marks-store-projection)
+for the ordering, read limits and failure behavior.
+
 ## Quiet plans and user cancellation (additive revision 1)
 
 Quiet labels and hiding use only the active plan's valid stored `reportedAt`:

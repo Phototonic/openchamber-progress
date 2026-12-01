@@ -48,6 +48,82 @@ count four becomes two person-facing items, with both excluded tasks retained
 in List and Map. It exercises real bounded continuation, cumulative counts and a real 409
 restart as well as keyboard/pointer reading. Not native-host certification.
 
+## Session plan marks Store projection
+
+`projectSessionPlanMarks(store, bindingGeneration, now)` reads the
+controller-admitted Store in a short SQLite read transaction. The result is
+desired state, not a patch: its scope pins the current verified Store/source
+and the publisher-supplied binding generation. An absent or unverified
+binding has null scope; read errors propagate rather than looking like plan
+deletion. The projection retains neither a handle nor a cache, so an
+independent writer's next commit is visible on the next read. It accesses no
+history, host sessions, preferences or schema writes.
+
+Only a visible active plan reported less than seven elapsed days ago can win,
+and only for its same-source recorded verified owner. A current valid
+decision/review annotation reported by the top-level owner uses the shared
+`isNeedsYou` rule. Otherwise a nonempty remaining set all explicitly blocked
+is `blocked`; other eligible plans are `in-progress`. Counts exclude groups
+and skipped tasks and never combine plans. Winners rank by urgency, latest
+stored report time, then session and plan IDs, with at most 200 session-only
+targets.
+
+SQLite filters current plan metadata in primary-key order. This can examine
+the selected source's library; closed, archived, deleted and quiet plans do
+not consume candidate slots. At most 512 candidate slots and 8 MiB of full
+snapshot bodies are admitted, with UTF-8 byte checks before materialization.
+A metadata-only tail probe with no owner index cannot prove any owner
+complete if the slot cap overflows. A byte gap suppresses its owner only, so
+other complete owners can still win. Both limits emit a fixed reason on
+`agent-progress.session-plan-marks.coverage`, with no stored text or identity
+in the diagnostic. Focused disposable-Store tests cover these limits, source
+isolation, lifecycle, seven-day expiry, priority and a separate writer process.
+
+The normal service starts one publisher after listening when the host supplies
+its service callback. The publisher uses the same managed descriptor fence as
+ordinary reads but admits a separate read-only SQLite connection and never
+publishes a setup expectation. One unref'd check per second observes the
+selection and SQLite `data_version`; it projects on wake, change, a known
+winner's quiet deadline or a 30-second expiry fallback (for candidates not
+represented in the current desired set). It holds no read transaction across
+checks or callbacks. A changed input fence stops an in-flight batch before its
+next write; an unreadable projection cannot authorize sets or count as an empty
+plan library.
+
+The cached connection reruns the same filesystem admission as a fresh Store
+before reuse and each callback: the canonical directory, the database and
+each present journal/WAL/SHM must retain their expected type and privacy.
+Database and sidecar hard links are refused on all platforms; POSIX also
+requires the current owner and 0700/0600 modes. Windows checks native path
+identity and links, not POSIX mode or UID. The database header is rechecked
+without reopening SQLite. A refusal withholds writes and retires the connection
+on read; it is not evidence that existing plans disappeared. An otherwise
+valid replacement directory or database retires the old generation and
+requires a fresh Store admission. Sidecar appearance or disappearance alone
+does not identify a different Store.
+
+The publisher diffs at most 200 desired and 200 acknowledged or possibly held
+targets. It clears obsolete entries before writing current marks, including a
+binding generation change that reuses a target ID. Replacing a winner in the
+same scope needs no intermediate clear. Identical payloads cost no SDK call.
+Writes are serial and capped at 60 changes per rolling minute; ambiguous
+transport failures count conservatively and leave only the target to
+reconcile. Host rate/full refusals back off without acknowledging the write,
+and denied/ended tokens stop the publisher. There is no persisted queue,
+schedule, keepalive or publication on shutdown. Host token retirement removes
+the marks; the next normal service request rebuilds them from current state.
+The service SDK cannot read the guest's per-device language setting, so it
+uses the designer's English payload without reading or uploading preferences.
+
+`session-plan-mark-publisher.test.ts` covers selector and independent commit
+fences, quiet expiry, replacement, uncertain and late replies, rates, and the
+SDK against the isolated host's actual callback and registry. The focused
+`tests/fixtures/session-plan-marks-host.ts` journey requires the built package,
+the `v1.8.0` distribution tag, OpenChamber 2.8.2, Chromium and the independent
+OpenCode fixture CLI. It uses real host package replacement and permission
+review, a synthetic Store writer, and rendered session rows inside fresh
+loopback-only profiles. It does not exercise a paid model or a live profile.
+
 ## Deterministic large-plan QA fixture
 
 `tests/fixtures/large-plan.ts` provides `large-plan-v1`, a synthetic input sequence,
@@ -359,8 +435,10 @@ returns an honest last-admission snapshot (`starting`, `unconfigured`, `ready`,
 discovery, SQLite open or legacy inspection runs there. Unknown is never ready.
 All real Setup/store operations retain fresh fail-closed checks, descriptor
 pinning, canonical-path, link, hard-link and schema validation (plus mode checks on Linux and macOS). Read-only managed
-validation reads plain filesystem state and keeps no result across operations, never a
-TTL or process-lifetime cache. No admission work is scheduled in the background.
+validation reads plain filesystem state and keeps no admission verdict across operations,
+never a TTL or process-lifetime cache. No Setup or data-route admission is scheduled
+in the background. The separate sidebar mark reader neither updates health's admission
+snapshot nor establishes the package expectation.
 The UI explicitly requests Setup admission then re-reads health on the new
 `starting`/`refused` snapshots; old services without the state field are unchanged.
 Managed step, ordinary Setup read and ordinary capture requests run in dedicated
