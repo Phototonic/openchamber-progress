@@ -33,7 +33,7 @@ const interaction = new DependencyMapInteraction(command => {
   view.command(command);
   if (command.type === 'selection' && !painting) latest?.setUi({ selected: command.id });
   if (command.type === 'filters') { latest?.reading?.set({ status: command.status }); if (!painting) latest?.setUi({ group: command.group }); }
-  if (command.type === 'list') { view.clearHelp(); listReveal = command.id; latest?.setUi({ presentation: 'list' }); }
+  if (command.type === 'list') { view.clearAnnouncements(); view.clearHelp(); listReveal = command.id; latest?.setUi({ presentation: 'list' }); }
 });
 const binding: MapInteractionBinding = { state: () => interaction.value, dispatch: event => interaction.dispatch(event), focusOwner: owns => interaction.focusOwner(owns) };
 if (interactive) flags.mapPreview = {
@@ -77,8 +77,12 @@ startView<Ui>({
     const claim: MapClaim = { account: vc.ctx.connection?.account ?? '', scope: rail ? `rail:${vc.session?.id}` : 'board:all', read: vc.read, plan: p, detail: vc.detailResult(p), health: vc.health, refreshSerial: vc.refreshSerial, active: !interactive || vc.ui.presentation === 'map', visible: document.visibilityState !== 'hidden', failure: vc.failure };
     if (interactive) {
       interaction.identify(mapReadingKey(claim));
-      // Preview-only placement of the shared Plan view switch (production entries stay unwired until S5).
-      root.append(planViewSwitch(vc.ui.presentation, mode => { if (mode === 'map') interaction.enter(document.hasFocus()); else { view.clearHelp(); interaction.leave(); } vc.setUi({ presentation: mode }); }));
+      // The preview places the shared switch separately, but follows the production List reveal path.
+      root.append(planViewSwitch(vc.ui.presentation, mode => {
+        if (mode === 'list' && vc.ui.presentation === 'map') { interaction.leave(true); return; }
+        if (mode === 'map') interaction.enter(document.hasFocus()); else interaction.leave();
+        vc.setUi({ presentation: mode });
+      }));
       if (vc.ui.presentation === 'map' && !interaction.value.active) interaction.enter(false);
       if (vc.ui.presentation === 'list') {
         map.pause();
