@@ -423,8 +423,10 @@ returns an honest last-admission snapshot (`starting`, `unconfigured`, `ready`,
 discovery, SQLite open or legacy inspection runs there. Unknown is never ready.
 All real Setup/store operations retain fresh fail-closed checks, descriptor
 pinning, canonical-path, link, hard-link and schema validation (plus mode checks on Linux and macOS). Read-only managed
-validation reads plain filesystem state and keeps no result across operations, never a
-TTL or process-lifetime cache. No admission work is scheduled in the background.
+validation reads plain filesystem state and keeps no admission verdict across operations,
+never a TTL or process-lifetime cache. No Setup or data-route admission is scheduled
+in the background. The separate sidebar mark reader neither updates health's admission
+snapshot nor establishes the package expectation.
 The UI explicitly requests Setup admission then re-reads health on the new
 `starting`/`refused` snapshots; old services without the state field are unchanged.
 Managed step, ordinary Setup read and ordinary capture requests run in dedicated
