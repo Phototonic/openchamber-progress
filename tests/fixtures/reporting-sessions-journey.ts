@@ -110,10 +110,13 @@ export async function reportingSessionsJourney(o:{root:string;binding:Binding;st
   await wait(currentReading,Boolean,'inactive clicked session scope');await browser.shot('session-action');
   await browser.selectSession('No reported plan');await wait(currentReading,Boolean,'pinned scope after chat switch');check('clicked-scope-pinned',true);
   await click(`[...document.querySelectorAll('button[aria-label="Close panel"]')].findLast(e=>e.checkVisibility())`);
-  await wait(()=>browser.nativeControls.guestContext('panel'),v=>!v,'closed rail retired');await openRail();
+  await wait(()=>browser.nativeControls.guestContext('panel'),v=>!v,'rail no longer visible');await openRail();
   const pinned=()=>browser.guest('panel','document.querySelector("[data-testid=session-action-scope]")?.textContent??null');
-  await wait(pinned,v=>!!v?.includes('Reporting coordinator')&&v.includes('Show current session'),'ordinary reopen retains honest pinned scope');
-  check('ordinary-reopen-retains-item',true);
+  await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=empty-state]")?.checkVisibility()&&!document.querySelector("[data-testid=session-action-scope],[data-testid=plan-reporting-demo]")'),Boolean,'ordinary reopen shows the current empty session without the old pin or plan');
+  check('ordinary-reopen-follows-current-session',true);await browser.shot('ordinary-reopen-current');
+  await actions('Reporting coordinator','Open Agent Progress');
+  await wait(pinned,v=>!!v?.includes('Reporting coordinator')&&v.includes('Show current session'),'fresh session action pins again after ordinary reopen');
+  check('post-reopen-action-repins',true);
   await guestClick('panel','[data-testid="session-action-reset"] button');
   await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=empty-state]")&&!document.querySelector("[data-testid=session-action-scope]")'),Boolean,'explicit reset shows actual empty current session');
   await wait(()=>browser.guest('panel','!!document.activeElement?.closest("[data-testid=empty-state]")'),Boolean,'reset focus lands in empty state');

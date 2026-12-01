@@ -1494,18 +1494,18 @@ unverified ancestry/source still refuse authority.
 The session action uses the existing open-mode panel item contract on OpenChamber
 >=2.7.1 / SDK 2.7.0, without a new capability or background entry. It pins the
 clicked session after source/location verification; ordinary opening restores
-current-session scope when the host actually supplies no item. The isolated
-2.7.1 host retains its previous item on ordinary toolbar reopening
+current-session scope when the host supplies no item. OpenChamber 2.8.2 clears
+the action item on rail close
+([v2.8.2 `usePanelItem.ts`](https://github.com/openchamber/openchamber/blob/v2.8.2/packages/ui/src/components/layout/usePanelItem.ts#L13-L26));
+the isolated 2.7.1 host retained its previous item on ordinary toolbar reopening
 ([upstream issue #6938](https://github.com/openchamber/openchamber/issues/6938)).
-Use the panel's localized **Show current session** control for an explicit
-frame-local reset instead of expecting close/reopen to restore ordinary scope.
-The reset retires pinned reads without a host write, persistence or visibility
-heuristic; retained-item replays do not undo it. See the UI guide's reopening
-limitation, including the observed failure to re-pin the same target after reset
-when a new menu click delivers identical item data, even after close/reopen.
-Use a different session's action before the original one, or reload OpenChamber.
-This is a documented limitation: no action-instance signal exists in the pinned
-SDK item contract; a per-click identifier is requested in #6938.
+The localized **Show current session** control resets scope without closing
+the rail, a host write, persistence or a visibility heuristic. Re-delivery of
+identical item data does not undo that reset. The SDK still lacks a per-click
+identifier, so repeating the same action with the rail open may not re-pin
+until the host clears the item or supplies a different one. On 2.7.1, even
+close/reopen retained the item. See the
+[UI guide](ui.md#native-session-entry-and-optional-host-context) for how to re-pin.
 Optional host agent/resource titles are informational,
 not task authority. Workflows navigation is omitted because this SDK exposes no
 supported destination/availability contract. Linux web evidence does not certify

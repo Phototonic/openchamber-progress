@@ -2545,8 +2545,13 @@ Its explicit localized **Show current session** reset is frame-local: it retires
 pinned reads/selections and adopts the host's current session/directory without
 writing reports, host state or preferences. Retained-item replays must not undo
 that reset; a different valid target or cleared host item ends replay suppression.
-Visibility/chat changes alone never reset the pinned target. OpenChamber 2.7.1
-can retain its item on ordinary reopening; see
+Visibility/chat changes alone never reset the pinned target. OpenChamber 2.8.2
+clears the action item on close
+([v2.8.2 `usePanelItem.ts`](https://github.com/openchamber/openchamber/blob/v2.8.2/packages/ui/src/components/layout/usePanelItem.ts#L13-L26)),
+so ordinary reopening returns to current-session scope without the local reset.
+OpenChamber 2.7.1 retained its item on ordinary reopening. The local reset
+remains available without closing the rail, and an identical item remains
+ambiguous until the host clears or changes it; see
 [upstream issue #6938](https://github.com/openchamber/openchamber/issues/6938) and
 [the UI contract](ui.md#native-session-entry-and-optional-host-context).
 
