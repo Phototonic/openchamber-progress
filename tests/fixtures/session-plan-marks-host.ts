@@ -128,8 +128,8 @@ process.exit(child.status??1);
     } finally { fs.closeSync(log); }
     const timer = setTimeout(() => process.kill(-child!.pid!, 'SIGKILL'), 220_000);
     try {
-      const [code] = await once(child, 'exit');
-      assert.equal(code, 0, 'fixture failed; see fixed-stage results');
+      const [code, signal] = await once(child, 'exit');
+      assert.equal(code, 0, `fixture failed${signal ? ` (${signal})` : ''}; see fixed-stage results`);
       succeeded = true;
     } finally { clearTimeout(timer); }
   } finally {
@@ -459,4 +459,8 @@ process.exit(child.status??1);
     await browser?.stop();
     await host?.stop();
   }
+  // Like the other isolated host workers, do not wait for the published
+  // host's module-level timers after the owned browser and host have stopped.
+  // An assertion or teardown error still throws before this exit.
+  process.exit(0);
 }
