@@ -259,9 +259,9 @@ show('panel', 360); choosePicker('panel', 'P-done'); button('panel', 'cleanup-de
 count = posts();
 evaluate(`qa.hold={surface:'panel',path:'/v1/plan/delete'};true`);
 button('panel', 'cleanup-confirm-delete');
-wait('panel', `d.querySelector('[data-testid="cleanup-confirm-delete"] button')?.disabled`);
 // The ordinary list poll can already have retired the disabled confirmation:
 // the service applied the delete even while its reply is held.
+wait('panel', `(b=>!b||b.disabled)(d.querySelector('[data-testid="cleanup-confirm-delete"] button'))`);
 const duplicate = guest('panel', `const b=d.querySelector('[data-testid="cleanup-confirm-delete"] button');if(!b)return null;const r=b.getBoundingClientRect(),o=d.defaultView.frameElement.getBoundingClientRect();return [r.x+r.width/2+o.x,r.y+r.height/2+o.y]`) as [number, number] | null;
 if (duplicate) cdp('click', ...duplicate.map(String));
 assert.equal(posts(), count + 1);
