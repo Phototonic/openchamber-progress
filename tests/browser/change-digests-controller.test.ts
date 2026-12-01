@@ -187,6 +187,41 @@ const keysOf = (device: Device) => [...device.map.keys()];
 const revisionsOf = (device: Device) => [...device.map.values()].map((v: any) => v.revision).sort((a, b) => a - b);
 // The app also reads its independent language preference; only that exact key is not digest work.
 const checkpointOps = (device: Device) => device.log.filter(entry => entry.key !== 'interface-language.v1');
+const identityFor = (b: Backend, plan: string): checkpoint.CheckpointIdentity => ({
+  integrationAccount: 'account-example', storeId: b.f.storeId, binding: { sourceId: b.f.source.id, verified: true },
+  source: b.f.source.id, plan,
+});
+
+test('individual confirmed deletion frees device quota and removes only the deleted plan’s review and seen markers', async () => {
+  await fixture(async (b, svc, device) => {
+    const a = frame('A', svc, device);
+    try {
+      await a.open('P-done', false, 'progress');
+      const deleted = identityFor(b, 'P-done'), neighbor = identityFor(b, 'P-digest');
+      const review = new checkpoint.CheckpointStore(device.storage(), () => true);
+      // Keep an origin and an acknowledgement, as when older-marker compaction does not finish.
+      const seen = new checkpoint.SeenPointStore(device.storage(), () => true, 0);
+      await review.write(deleted, 2);
+      await seen.write(deleted, 1, true, () => true);
+      await seen.write(deleted, 2, false, () => true);
+      const markers = keysOf(device);
+      for (const id of [neighbor, { ...deleted, integrationAccount: 'account-other' }]) {
+        await review.write(id, 1);
+        await seen.write(id, 1, true, () => true);
+      }
+      for (let i = device.map.size; i < 2000; i++) device.map.set(`unrelated.${i}`, i);
+      const retained = keysOf(device).filter(k => !markers.includes(k));
+      a.vc.requestDelete(a.vc.read!.plans.find(p => p.id === 'P-done')!);
+      await until(() => !!a.vc.cleanup.target, 'individual confirmation');
+      a.vc.confirmDelete();
+      await until(() => !a.vc.read?.plans.some(p => p.id === 'P-done') && !device.map.has(markers[0]), 'confirmed delete and review marker cleanup');
+      await settle();
+      assert.deepEqual(keysOf(device), retained, 'remove both seen keys, retaining all other identities');
+      assert.deepEqual(await review.write(neighbor, 2), { ok: true });
+    } finally { a.stop(); }
+  });
+});
+
 
 test('digest status translates from pinned semantic facts without review writes or reads', async () => {
   await fixture(async (_b, svc, device) => {
@@ -479,14 +514,16 @@ test('deletion elsewhere during Mark reviewed: a post-delete preflight forgets m
   await fixture(async (b, svc, device) => {
     const a = frame('A', svc, device);
     await a.open('P-done'); await ready(a); a.panel!.markReviewed(trusted); await until(() => a.panel!.review === 'saved', 'saved');
+    await new checkpoint.SeenPointStore(device.storage(), () => true, 4).write(identityFor(b, 'P-done'), 1, true, () => true);
     reopenAndFinish(b, 1); await a.poll(); await a.refresh();
     const hold = svc.hold('/v1/plan', 'A', true);
     a.panel!.markReviewed(trusted); await until(() => a.panel!.review === 'pending', 'pending');
     await b.act('delete', 'P-done');
     hold(); await until(() => a.panel?.state === 'unavailable', 'retired');
     assert.equal(a.panel!.unavailable!.reason, 'missing');
-    await until(() => device.map.size === 0, 'markers forgotten');
-    assert.equal(device.writes().length, 1, 'only the earlier, pre-delete acknowledgement was ever written');
+    await settle();
+    assert.equal(device.map.size, 0, 'confirmed 404 removes both kinds of marker');
+    assert.equal(device.writes().length, 2, 'only the earlier, pre-delete markers were ever written');
     a.stop();
   });
   // (b) A preflight reply captured before deletion is released only after this frame's list

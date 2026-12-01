@@ -59,6 +59,12 @@ function parseKey(key: unknown): { hash: string; revision: number } | null {
   return m && Number.isSafeInteger(revision) ? { hash: m[1], revision } : null;
 }
 
+function parseSeenKey(key: string) {
+  const m = SEEN_KEY.exec(key);
+  const revision = m ? Number(m[3]) : NaN;
+  return m && Number.isSafeInteger(revision) ? { hash: m[1], revision, origin: !!m[2] } : null;
+}
+
 /** The whole stored value. Its identity is checked in full, so a hash collision cannot cross contexts. */
 export const checkpointValue = (id: CheckpointIdentity, revision: number) => ({ v: CHECKPOINT_VERSION, id: canonicalIdentity(id), revision });
 function validValue(value: unknown, id: CheckpointIdentity, revision: number) {
@@ -80,6 +86,13 @@ function failureOf(error: unknown): CheckpointFailure {
   return 'failed';
 }
 
+async function deviceKeys(storage: DeviceStorage): Promise<string[] | CheckpointFailure> {
+  let keys: unknown;
+  try { keys = await storage.keys(DEVICE); } catch (error) { return failureOf(error); }
+  if (!Array.isArray(keys) || keys.length > KEYS_MAX) return 'failed';
+  return keys.filter((key): key is string => typeof key === 'string');
+}
+
 export class CheckpointStore {
   private readonly storage: DeviceStorage;
   private readonly supported: () => boolean;
@@ -87,11 +100,10 @@ export class CheckpointStore {
   constructor(storage: DeviceStorage, supported: () => boolean) { this.storage = storage; this.supported = supported; }
 
   private async ownKeys(hash: string): Promise<{ key: string; revision: number }[] | CheckpointFailure> {
-    let keys: unknown;
-    try { keys = await this.storage.keys(DEVICE); } catch (error) { return failureOf(error); }
-    if (!Array.isArray(keys) || keys.length > KEYS_MAX) return 'failed';
+    const keys = await deviceKeys(this.storage);
+    if (typeof keys === 'string') return keys;
     const own: { key: string; revision: number }[] = [];
-    for (const key of keys) { const k = parseKey(key); if (k && k.hash === hash) own.push({ key: key as string, revision: k.revision }); }
+    for (const key of keys) { const k = parseKey(key); if (k && k.hash === hash) own.push({ key, revision: k.revision }); }
     return own.sort((a, b) => b.revision - a.revision);
   }
 
@@ -130,11 +142,17 @@ export class CheckpointStore {
     return { ok: true };
   }
 
-  /** Authoritative deletion: best-effort removal of this context's markers only. Not secure erasure. */
+  /** Authoritative deletion: remove this context's review and seen markers, including origins. */
   async forget(id: CheckpointIdentity) {
     if (!this.supported()) return;
-    const own = await this.ownKeys(contextHash(id));
-    if (typeof own !== 'string') for (const k of own) await this.storage.delete(k.key, DEVICE).catch(() => {});
+    const keys = await deviceKeys(this.storage);
+    if (typeof keys === 'string') return;
+    const review = contextHash(id), seen = sha256Hex(seenIdentity(id));
+    for (const key of keys) {
+      if (parseKey(key)?.hash === review || parseSeenKey(key)?.hash === seen) {
+        await this.storage.delete(key, DEVICE).catch(() => {});
+      }
+    }
   }
 }
 
@@ -162,19 +180,15 @@ export class SeenPointStore {
 
   private async inventory(): Promise<Inventory | CheckpointFailure> {
     if (!this.supported()) return 'unsupported';
-    let keys: unknown;
-    try { keys = await this.storage.keys(DEVICE); } catch (error) { return failureOf(error); }
-    if (!Array.isArray(keys) || keys.length > KEYS_MAX) return 'failed';
+    const keys = await deviceKeys(this.storage);
+    if (typeof keys === 'string') return keys;
     const seen = new Map<string, SeenKey[]>(), reviews = new Map<string, SeenKey>();
     for (const key of keys) {
-      if (typeof key !== 'string') continue;
-      const s = SEEN_KEY.exec(key), r = s ? null : parseKey(key);
+      const s = parseSeenKey(key), r = s ? null : parseKey(key);
       if (s) {
-        const revision = Number(s[3]);
-        if (!Number.isSafeInteger(revision)) continue;
-        const rows = seen.get(s[1]) ?? [];
-        rows.push({ key, revision, origin: !!s[2] });
-        seen.set(s[1], rows);
+        const rows = seen.get(s.hash) ?? [];
+        rows.push({ key, revision: s.revision, origin: s.origin });
+        seen.set(s.hash, rows);
       } else if (r && (reviews.get(r.hash)?.revision ?? 0) < r.revision) {
         reviews.set(r.hash, { key, revision: r.revision, origin: false });
       }

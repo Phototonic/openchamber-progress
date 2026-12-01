@@ -201,10 +201,14 @@ for (const switchAccount of [false, true]) test(`Tidy delete retires only confir
       integrationAccount: account, storeId: f.vc.read!.storeId, binding: { ...f.vc.read!.binding },
       source: f.vc.read!.plans[0].sourceId, plan,
     });
-    const keys = [identity('one'), identity('two'), identity('one', 'other-account'), identity('unrelated')].map(id => {
-      const key = checkpoints.checkpointKey(id, 1);
-      f.markers.set(key, checkpoints.checkpointValue(id, 1)); return key;
-    });
+    const seen = new checkpoints.SeenPointStore(f.vc.storage, () => true, 4);
+    const keys: string[][] = [];
+    for (const id of [identity('one'), identity('two'), identity('one', 'other-account'), identity('unrelated')]) {
+      const before = new Set(f.markers.keys());
+      f.markers.set(checkpoints.checkpointKey(id, 1), checkpoints.checkpointValue(id, 1));
+      assert.deepEqual(await seen.write(id, 1, true, () => true), { ok: true });
+      keys.push([...f.markers.keys()].filter(key => !before.has(key)));
+    }
     f.vc.requestTidy(); await drain(); f.vc.deleteTidy(); await drain();
     if (switchAccount) f.hold(); else f.refuse('two');
     f.vc.confirmTidyDelete();
@@ -212,10 +216,10 @@ for (const switchAccount of [false, true]) test(`Tidy delete retires only confir
       await until(() => f.posts.length === 1);
       f.account(); await drain(); f.release();
     }
-    await until(() => !f.markers.has(keys[0]));
+    await until(() => !f.markers.has(keys[0][0]));
     await drain();
-    assert.equal(f.markers.has(keys[0]), false, 'validated deletion retires the original account marker');
-    assert.ok(keys.slice(1).every(key => f.markers.has(key)), 'refused/unsent plans and other contexts keep their markers');
+    assert.ok(keys[0].every(key => !f.markers.has(key)), 'validated deletion retires review and seen markers for the original account');
+    assert.ok(keys.slice(1).flat().every(key => f.markers.has(key)), 'refused/unsent plans and other contexts keep their markers');
   } finally { f.stop(); }
 });
 
