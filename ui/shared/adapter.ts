@@ -5,7 +5,7 @@ import { CAPTURE_LIMITS } from '../../shared/document-comparison.ts';
 import { PLAN_USER_CANCEL, PLAN_USER_CANCEL_MAX_BYTES, type UserCancelReceipt, type UserCancelRequest } from '../../shared/user-cancel.ts';
 import { BLOCKER_LIMITS, LIMITS, REPORTED_DURATIONS_LIMITS, MANAGED_ACTION_CODES, MANAGED_ACTION_STAGES, identifier, type PlanActivityRequest, type PlanActivityRow, type PlanGraphRequest, type PlanGraphRead } from '../../shared/progress.ts';
 import { GRAPH_LIMITS, graphInteger, graphItems } from '../../shared/plan-graph.ts';
-import { PLAN_RELATIONS, readPlanRelations } from '../../shared/plan-relations.ts';
+import { PLAN_RELATIONS, readChildPlanRollup, readPlanRelations } from '../../shared/plan-relations.ts';
 import { parseTurnObservation } from './turn-observation.ts';
 import { parseManagedFreshStepProgress, parseManagedStepProgress } from './setup-steps.ts';
 import type { CaptureRequest, CaptureEntry, CaptureIndex, CaptureComparison, CaptureIdentity } from '../../shared/document-comparison.ts';
@@ -63,7 +63,7 @@ export function parseHealth(body: string): HealthView & { planComposerHandoff?: 
   const composer = v.planComposerHandoff === 1 ? { planComposerHandoff: 1 as const } : {};
   const userCancel: Pick<HealthView, 'planUserCancel'> = v.ready && v.planUserCancel === PLAN_USER_CANCEL ? { planUserCancel: PLAN_USER_CANCEL } : {};
   const state = v.state === 'starting' || v.state === 'unconfigured' || v.state === 'ready' || v.state === 'refused' ? v.state : undefined;
-  return { ...composer, ...(state ? {state} : {}), ready: v.ready, sqlite: v.sqlite === true, node: optStr(runtime.node), diagnostics: Array.isArray(v.diagnostics) ? v.diagnostics.filter(isStr) : [], ...(v.planGraph === 1 ? { planGraph: 1 as const } : {}), ...(v.ready && v.planRelations === PLAN_RELATIONS ? { planRelations: PLAN_RELATIONS } : {}), ...(v.planCleanup === 1 ? { planCleanup: 1 as const } : {}), ...(v.planCleanupActive === 1 ? { planCleanupActive: 1 as const } : {}), ...userCancel, ...(v.planChangeDigests === 1 ? { planChangeDigests: 1 as const } : {}), ...(v.planTaskSearch === 1 ? { planTaskSearch: 1 as const } : {}), ...(v.documentCaptureComparison === 1 ? { documentCaptureComparison: 1 as const } : {}), ...(v.subagentRuns === 1 ? { subagentRuns: 1 as const } : {}), ...(supportsNeedsYou(v.needsYouInbox) ? { needsYouInbox: 1 as const } : {}), ...(supportsDelegationIntent(v.delegationIntent) ? { delegationIntent: 1 as const } : {}), ...(v.ready === true && v.labelledDelegations === LABELLED_DELEGATIONS ? { labelledDelegations: LABELLED_DELEGATIONS } : {}), ...(v.ready === true && v.reportedDurations === 1 ? { reportedDurations: 1 as const } : {}) };
+  return { ...composer, ...(state ? {state} : {}), ready: v.ready, sqlite: v.sqlite === true, node: optStr(runtime.node), diagnostics: Array.isArray(v.diagnostics) ? v.diagnostics.filter(isStr) : [], ...(v.planGraph === 1 ? { planGraph: 1 as const } : {}), ...(v.ready && v.planRelations === PLAN_RELATIONS ? { planRelations: PLAN_RELATIONS } : {}), ...(v.ready && v.childPlanProgress === 1 ? { childPlanProgress: 1 as const } : {}), ...(v.planCleanup === 1 ? { planCleanup: 1 as const } : {}), ...(v.planCleanupActive === 1 ? { planCleanupActive: 1 as const } : {}), ...userCancel, ...(v.planChangeDigests === 1 ? { planChangeDigests: 1 as const } : {}), ...(v.planTaskSearch === 1 ? { planTaskSearch: 1 as const } : {}), ...(v.documentCaptureComparison === 1 ? { documentCaptureComparison: 1 as const } : {}), ...(v.subagentRuns === 1 ? { subagentRuns: 1 as const } : {}), ...(supportsNeedsYou(v.needsYouInbox) ? { needsYouInbox: 1 as const } : {}), ...(supportsDelegationIntent(v.delegationIntent) ? { delegationIntent: 1 as const } : {}), ...(v.ready === true && v.labelledDelegations === LABELLED_DELEGATIONS ? { labelledDelegations: LABELLED_DELEGATIONS } : {}), ...(v.ready === true && v.reportedDurations === 1 ? { reportedDurations: 1 as const } : {}) };
 }
 
 /**
@@ -473,7 +473,12 @@ export function parsePlansPage(body: string) {
   // Optional turn observation, checked against each row and this reply's identity (list rows only:
   // the selected-plan note follows the current list, never a cached detail page).
   const raw = v.data as unknown[];
-  return { envelope, ...rows, data: rows.data.map((plan, i) => withTurnObservation(plan, isRec(raw[i]) ? raw[i].turnObservation : undefined, envelope)) };
+  return { envelope, ...rows, data: rows.data.map((plan, i) => {
+    const row = raw[i];
+    const childPlans = isRec(row) && envelope.binding.verified && envelope.binding.sourceId === plan.sourceId &&
+      envelope.sources.some(s => s.id === plan.sourceId && s.verified) ? readChildPlanRollup(row.childPlans, plan.id) : undefined;
+    return withTurnObservation(childPlans ? { ...plan, childPlans } : plan, isRec(row) ? row.turnObservation : undefined, envelope);
+  }) };
 }
 
 function withTurnObservation(plan: PlanView, v: unknown, e: EnvelopeView): PlanView {

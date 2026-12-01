@@ -21,7 +21,7 @@ import { createProgressServer } from '../../service/server.ts';
 import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import { RELEASE } from '../../shared/release.ts';
 import { createManagedBindingDirectory, publishPrivateJson } from '../../shared/managed-binding.ts';
-import type { ItemInput } from '../../shared/progress.ts';
+import type { BlockerItemInput, ItemInput } from '../../shared/progress.ts';
 import { searchFixture, seedSearchLibrary } from '../fixtures/plan-task-search.ts';
 import { mapItems, seedMapFixture } from '../fixtures/dependency-map.ts';
 import { digest } from '../../shared/store.ts';
@@ -83,8 +83,13 @@ addEventListener('message',async e=>{
  if(m.type==='hello')ready(f);
  else if(m.type==='workspace-subscribe'){result();const q=m.payload.query;qa.subs.push({frame:f,id:m.payload.subscriptionId,kind:q.kind,projectId:q.projectId});send(f,{type:'workspace',payload:{subscriptionId:m.payload.subscriptionId,snapshot:q.kind==='projects'?projectsSnapshot():q.kind==='sessions'?sessionsSnapshot(q.projectId):worktreesSnapshot(q.projectId)}})}
  else if(m.type==='workspace-unsubscribe'){qa.subs=qa.subs.filter(s=>s.id!==m.payload?.subscriptionId);result()}
- else if(m.type==='storage'){const q=m.payload;qa.storage.push({frame:f,op:q.op,key:q.key??null,scope:q.scope??'instance',at:performance.now()});
+  else if(m.type==='storage'){const q=m.payload;qa.storage.push({frame:f,op:q.op,key:q.key??null,scope:q.scope??'instance',at:performance.now()});
   const reply={storage:true,op:q.op,found:false,...(q.op==='keys'?{keys:[]}:{})};
+  if(window.__childPlans&&q.scope==='device'&&q.key==='progress-view.v1'){
+   if(q.op==='set')qa.childDeviceView=q.value;
+   if(q.op==='delete')delete qa.childDeviceView;
+   result({...reply,...(q.op==='get'&&qa.childDeviceView?{found:true,value:qa.childDeviceView}:{})});return;
+  }
   // Labelled delayed preference seam. Ordinary modes retain their no-saved-preference fixture.
   if(qa.holdPreference&&f==='panel'&&q.op==='get'&&q.key==='rail-plan:M'){qa.holdPreference=false;qa.held.push({tag:'preference',frame:f,path:'storage',go:()=>result({...reply,found:true,value:'source-beta/P-map'})})}
   else if(qa.railPreferences&&f==='panel'&&q.key?.startsWith('rail-plan:')){if(q.op==='set')qa.railPreferences[q.key]=q.value;if(q.op==='delete')delete qa.railPreferences[q.key];result({...reply,...(q.op==='get'&&typeof qa.railPreferences[q.key]==='string'?{found:true,value:qa.railPreferences[q.key]}:{})})}
@@ -225,9 +230,10 @@ function seedKeyboard(f: Fixture) {
  * `keyboard`: neutral shell sentinels before/after the frames and the labelled setup/health seams
  * (keyboard-focus modes only). Mode `keyboard-focus` also seeds the synthetic `KF` session.
  */
-export async function startSearchShell(built = false, reportingSetup = false, mode: 'search' | 'large-plan' | 'keyboard-focus' | 'dependency-map-final' | 'dependency-map-render' | 'dependency-map-interaction' | 'dependency-map-large' | 'dependency-map-attribution' | 'design-refactor' | 'document-markdown' | 'plan-relations' = 'search', keyboard = mode === 'keyboard-focus', productionMap = mode === 'dependency-map-final', design: { guestRoot?: string; slice?: string; source?: boolean } = {}, measure?: { surface: string; allRoutes?: boolean }) {
+export async function startSearchShell(built = false, reportingSetup = false, mode: 'search' | 'large-plan' | 'keyboard-focus' | 'dependency-map-final' | 'dependency-map-render' | 'dependency-map-interaction' | 'dependency-map-large' | 'dependency-map-attribution' | 'design-refactor' | 'document-markdown' | 'plan-relations' = 'search', keyboard = mode === 'keyboard-focus', productionMap = mode === 'dependency-map-final', design: { guestRoot?: string; slice?: string; source?: boolean; relationsCase?: 'requires' | 'children' } = {}, measure?: { surface: string; allRoutes?: boolean }) {
   if (!['search', 'large-plan', 'keyboard-focus', 'dependency-map-final', 'dependency-map-render', 'dependency-map-interaction', 'dependency-map-large', 'dependency-map-attribution', 'design-refactor', 'document-markdown', 'plan-relations'].includes(mode)) throw Error('Unknown search-shell fixture mode');
   const isRelations = mode === 'plan-relations';
+  const isChildren = isRelations && design.relationsCase === 'children';
   const sourceAssets = isRelations && design.source ? createGuestAssets({ source: true }) : null;
   const isDocument = mode === 'document-markdown';
   const isDesign = mode === 'design-refactor';
@@ -243,7 +249,17 @@ export async function startSearchShell(built = false, reportingSetup = false, mo
   const f = searchFixture(!large && !map && !isDesign && !isDocument && !isRelations);
   const replay = large ? createLargePlanReplay(f) : null;
   const designFixture = isDesign ? seedDesignFixture(f, design.slice === 'board') : null;
-  if (isRelations) {
+  if (isChildren) {
+    f.seedPlan('release', 'Release checklist', [{ id:'checks',title:'Verification',kind:'task' }]);
+    const items: BlockerItemInput[] = [
+      { id:'build',title:'Build packages',kind:'task',status:'done' },
+      { id:'verify',title:'Verify output',kind:'task',status:'done' },
+      { id:'signoff',title:'Review notes',kind:'task',status:'blocked',blocker:{ category:'review',reason:'The release notes are ready for review.' } },
+    ];
+    f.seedPlan('verification','Verification checklist',items);
+    f.seedPlan('worker-plan','Worker checklist',items,{ ...f.actor,sessionId:'worker',parentId:f.actor.sessionId,ancestry:[f.actor.sessionId] });
+    f.apply('release',{ op:'relate',item:'checks',action:'set',relation:{ kind:'child-plan',plan:'verification',targetRev:1 } });
+  } else if (isRelations) {
     f.seedPlan('delivery', 'Delivery checklist', [
       { id: 'ship', title: 'Ship delivery', kind: 'task', dependencies: ['package'] },
       { id: 'package', title: 'Package release', kind: 'task', status: 'done' },
@@ -270,6 +286,7 @@ export async function startSearchShell(built = false, reportingSetup = false, mo
     try {
       if (url.pathname === '/') {
         let page = large || preview || productionMap || isRelations ? html.replace('<script>', '<script>window.__largePlan=true;') : html;
+        if (isChildren) page = page.replace('<script>', '<script>window.__childPlans=true;');
         // Browser QA: only these two sandboxed guests and an intercepted SDK destination.
         // Same origin permits DOM inspection; this is not a test of native host isolation.
         if (isDocument) page = page.replace('<script>', '<script>window.__documentMarkdown=true;').replaceAll('<iframe ', '<iframe sandbox="allow-scripts allow-same-origin" ').replace(/<section data-frame="status".*?<\/section>/, '').replace('</body>', '<script>qa.opened=[];qa.toasts=[];</script></body>');

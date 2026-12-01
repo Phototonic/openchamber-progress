@@ -3,7 +3,7 @@ import { GRAPH_LIMITS, graphCheck, graphInteger, graphItems, graphRecord } from 
 import { identifier, type PlanActivityRow, type PlanActivityWindow, type PlanGraphRequest, type PlanGraphRead } from './progress.ts';
 import * as runs from './subagent-runs.ts';
 import { installReceiptIndex, receiptIndexInstalled } from './receipt-index.ts';
-import { editPlanRelation, projectPlanRelations } from './plan-relation-store.ts';
+import { childPlanRollups, editPlanRelation, projectPlanRelations } from './plan-relation-store.ts';
 import type { PlanRelationsRead } from './plan-relations.ts';
 import { parseReportRequest, type Request } from './progress.ts';
 import { currentBinding } from './assignment-binding.ts';
@@ -479,7 +479,7 @@ export class Store {
   }
   private summary(p: StoredPlan): PlanSummary {
     // The service-only annotation is never trusted from a stored snapshot.
-    const { items, links: _links, boundCanonicalPath:_bound, turnObservation:_turn, ...rest } = p as StoredPlan & {turnObservation?: unknown};
+    const { items, links: _links, boundCanonicalPath:_bound, turnObservation:_turn, childPlans:_children, ...rest } = p as StoredPlan & {turnObservation?: unknown; childPlans?: unknown};
     const state=cleanupInstalled(this.db)?cleanupState(this.db,p.sourceId,p.id):undefined;
     return { ...rest, mainSessionKind: this.mainSessionKind(p.sourceId, p.sessionId), ...(state?{cleanup:{state:state.state as 'visible'|'archived',revision:Number(state.generation)}}:{}), counts: countItems(items), working: items.filter(i => i.kind === 'task' && i.status === 'working').map(i => i.id) };
   }
@@ -488,7 +488,7 @@ export class Store {
     const sources = this.db.prepare('SELECT * FROM sources ORDER BY id').all().map(r => ({ id: String(r.id), configRoot: String(r.config_root), dataRoot: String(r.data_root), verified: Boolean(r.verified) }));
     return { protocolVersion: VERSION, schemaVersion: VERSION, storeId: String(meta.store_id), sources, sourceBinding:{...this.readBinding}, captureEnabled: Boolean(meta.enabled), coverage: 'recorded-only', diagnostics: [...(!meta.enabled ? ['capture-disabled'] : []), ...(sources.some(s => !s.verified) ? ['source-unverified'] : []),...(!this.readBinding.verified?['host-source-binding-unverified']:[])] };
   }
-  list(options: { cursor?: number; limit?: number; source?: string; session?: string; directory?: string; archived?:'exclude'|'only' } = {}) {
+  list(options: { cursor?: number; limit?: number; source?: string; session?: string; directory?: string; archived?:'exclude'|'only'; childPlans?: boolean } = {}) {
     return this.transaction(false, () => {
       const limit = options.limit ?? LIMITS.pageSize; const cursor = options.cursor ?? 0;
       need(options.archived===undefined||options.archived==='exclude'||options.archived==='only');
@@ -499,7 +499,15 @@ export class Store {
       const where = ['(? IS NULL OR source=?)',`(? IS NULL OR json_extract(snapshot,'$.sessionId')=? OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=?) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=?))`,`(? IS NULL OR ${directoryExpression("json_extract(snapshot,'$.directory')") }=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.source=plans.source AND ${directoryExpression("json_extract(s.actor,'$.directory')") }=? AND (s.id=json_extract(plans.snapshot,'$.sessionId') OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=s.id) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=s.id))))`].join(' AND ');
       const directory=directoryFilter(options.directory)??null;
       const rows = this.db.prepare(`SELECT snapshot FROM plans WHERE ${where}${cleanupWhere} ORDER BY source,id LIMIT ? OFFSET ?`).all(options.source ?? null,options.source ?? null,options.session ?? null,options.session ?? null,options.session ?? null,options.session ?? null,directory,directory,directory,limit+1,cursor);
-      const data = rows.slice(0,limit).map(r => this.summary(JSON.parse(String(r.snapshot))));
+      const binding = this.readBinding;
+      const childRollup = options.childPlans && binding.verified && binding.sourceId &&
+        this.db.prepare('SELECT verified FROM sources WHERE id=?').get(binding.sourceId)?.verified === 1
+        ? childPlanRollups(this.db, binding.sourceId) : null;
+      const data = rows.slice(0,limit).map(r => {
+        const plan = this.summary(JSON.parse(String(r.snapshot)));
+        const childPlans = plan.sourceId === binding.sourceId ? childRollup?.(plan.id) : undefined;
+        return childPlans ? { ...plan, childPlans } : plan;
+      });
       return { ...this.metadata(), data, nextCursor: rows.length > limit ? String(cursor+limit) : null };
     });
   }
@@ -823,7 +831,7 @@ export class Store {
         }
       }
       let changed: string[] | undefined;
-      if (r.op === 'relate') editPlanRelation(this.db, previous!, r);
+      if (r.op === 'relate') editPlanRelation(this.db, previous!, r, child);
       if (r.op === 'change' || r.op === 'finish' && r.changes) {
         const attributed = r.attributed ?? actor.sessionId;
         if (r.attributed) need(coordinator && r.attributed !== actor.sessionId,'assignment');

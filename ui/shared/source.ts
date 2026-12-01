@@ -301,13 +301,14 @@ export async function readList(host: ServiceHost, scope: ListScope | null, maxPa
     // Older services ignore nothing silently: the extension is requested only when advertised.
     const askInbox = !!inbox && health.needsYouInbox === 1;
     const intentQuery = delegationQuery(delegationVersion(intent, health));
-    const firstBody = await readPage(ROUTES.plans, { ...query(base), ...intentQuery, ...(askInbox ? needsYouListQuery(inbox!.demand === 'rows') : {}) });
+    const childrenQuery: Record<string, string> = health.childPlanProgress === 1 ? { childPlanProgress: '1' } : {};
+    const firstBody = await readPage(ROUTES.plans, { ...query(base), ...intentQuery, ...childrenQuery, ...(askInbox ? needsYouListQuery(inbox!.demand === 'rows') : {}) });
     const receivedAt = inbox?.mono() ?? 0;
     const first = parsePlansPage(firstBody);
     const plans = [...first.data];
     let cursor = first.nextCursor;
     for (let pages = 1; cursor && pages < maxPages; pages++) {
-      const next = parsePlansPage(await readPage(ROUTES.plans, { ...query({ ...base, cursor }), ...intentQuery }));
+      const next = parsePlansPage(await readPage(ROUTES.plans, { ...query({ ...base, cursor }), ...intentQuery, ...childrenQuery }));
       if (next.envelope.storeId !== first.envelope.storeId) throw new ContractError('The progress store changed while reading pages.');
       if (next.envelope.binding.sourceId !== first.envelope.binding.sourceId || next.envelope.binding.verified !== first.envelope.binding.verified) throw new ContractError('The progress binding changed while reading pages.');
       const verification = (e: EnvelopeView) => JSON.stringify(e.sources.map(s => [s.id, s.verified]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
@@ -429,7 +430,12 @@ const cleanupOf = (plan: PlanView) => `${plan.cleanup?.state ?? 'visible'}:${pla
 export function checkedRelations(relations: PlanDetail['relations'], items: readonly ItemView[]): PlanDetail['relations'] {
   if (!relations) return relations;
   const ids = new Set(items.filter(i => i.kind === 'task').map(i => i.id));
-  return [...relations.requires, ...relations.requiredBy].every(r => ids.has(r.item)) ? relations : null;
+  if (![...relations.requires, ...relations.requiredBy].every(r => ids.has(r.item))) return null;
+  if (relations.children?.rows.some(r => !ids.has(r.item))) {
+    const { children: _, ...base } = relations;
+    return base;
+  }
+  return relations;
 }
 
 export async function readDetail(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id'>, mono: () => number = () => performance.now(), expected?: Pick<StoreRead, 'storeId' | 'binding'>, intent: import('../../shared/delegation-view.ts').DelegationQueryVersion = false, durations = false, relations = false): Promise<DetailResult> {

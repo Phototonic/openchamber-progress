@@ -1492,6 +1492,17 @@ backup. Upgrade forward to see current relations again. After a target is
 deleted or its task ID is reused, deliberately verify and relink to the new
 target if still intended; its status cannot satisfy the retired prerequisite.
 
+## Child-plan display and downgrade
+
+Child-plan links are optional, separate display data in the same relation
+namespace. An unmodified 1.9.0 reader loses the child fraction and child
+attention label, but still reads the parent's own counts, states and finish
+rules normally. An older reporter cannot record the link. Stop on an
+unsupported declaration; do not strip it, substitute a session assignment,
+or claim the child has been linked. Retain the database when rolling back
+matching binaries, and upgrade forward to see the current child display again.
+There is no schema/protocol bump, reset, or historical backfill.
+
 ## Assigned-child reporting and session entry compatibility
 
 The current report tool accepts an optional explicit `handoff.taskUpdate` and

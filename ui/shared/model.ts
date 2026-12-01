@@ -1,7 +1,7 @@
 // View model shared by all three surfaces. The wire format lives only in adapter.ts.
 import { countItems } from '../../shared/progress.ts';
 import type { PlanActivityRow } from '../../shared/progress.ts';
-import type { PlanRelationsRead } from '../../shared/plan-relations.ts';
+import type { ChildPlanRollup, PlanRelationsRead } from '../../shared/plan-relations.ts';
 import { isNeedsYou, type MainSessionKind } from '../../shared/needs-you.ts';
 import type { ChangeDigest, DigestEvents, DigestFacet, DigestFacts, DigestReason, DigestReference, DigestScope, DigestTask } from '../../shared/change-digest.ts';
 import { directoryKey } from './path.ts';
@@ -127,6 +127,8 @@ export interface PlanView {
   document: DocumentRefView;
   /** Independent of agent progress revisions; absent on older services. */
   cleanup?: { state: 'visible' | 'archived'; revision: number };
+  /** Separate, optional observations of directly linked plans; never part of these counts. */
+  childPlans?: ChildPlanRollup;
   /**
    * Waiting-delegation token of this list row (shared/delegation-view.ts), independent of the
    * progress revision. Absent: not requested or not supplied; null: supplied but unreadable.
@@ -233,7 +235,7 @@ export interface StoreRead {
   multiPage?: boolean;
 }
 
-export interface HealthView { ready: boolean; sqlite: boolean; node?: string; diagnostics: string[]; planCleanup?: 1; planCleanupActive?: 1; planUserCancel?: 1; planChangeDigests?: 1; planTaskSearch?: 1; documentCaptureComparison?: 1; subagentRuns?: 1; planGraph?: 1; planRelations?: 1; needsYouInbox?: 1; delegationIntent?: 1; labelledDelegations?: 1; reportedDurations?: 1 }
+export interface HealthView { ready: boolean; sqlite: boolean; node?: string; diagnostics: string[]; planCleanup?: 1; planCleanupActive?: 1; planUserCancel?: 1; planChangeDigests?: 1; planTaskSearch?: 1; documentCaptureComparison?: 1; subagentRuns?: 1; planGraph?: 1; planRelations?: 1; childPlanProgress?: 1; needsYouInbox?: 1; delegationIntent?: 1; labelledDelegations?: 1; reportedDurations?: 1 }
 /** Canonical revision-1 graph DTO, with no presentation or detail semantics. */
 export type { PlanGraphRead, PlanGraphRequest, PlanGraphItem } from '../../shared/progress.ts';
 

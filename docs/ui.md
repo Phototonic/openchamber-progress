@@ -2029,3 +2029,23 @@ Each production frame passes its attribution projection (`mapAttribution`, see S
 - **Limits.** Card titles are clamped, with full text in the accessible name and summary. Only the frame acted in announces, never polls. Current browser checks inspect the accessibility tree and live region, not native screen-reader speech. Earlier map layouts had isolated Orca speech-text verification; that is not certification of this layout or other screen readers. Synthetic browser evidence is not physical-phone, native-host resizing or rail-close acceptance.
 
 Phone QA retains native first-tap Help open/close and Map | List switching before gestures. In Chromium touch emulation, the same raw first tap after a canvas pan was suppressed on Help, an independent native disclosure and a plain button outside the map alike: all received uncancelled touch events but no mouse or click events. The driver records that control comparison in `post-pan-controls.json` and requires Help to match the native controls, without retrying to pass. This is a browser/CDP limitation, not evidence that post-pan tapping works on a physical phone; that check remains pending.
+
+### Child plans
+
+When a coordinator links a separate plan to a task, List and Map show
+**Child plan** and the child's reported fraction on the existing task. The
+expanded List row and selected Map inspector show the full child fact. Map
+does not add the child's cards or arrows. The board plan row and Work Status
+show **Child plans**, adding done and total across distinct directly linked
+plans. Work Status uses its existing progress row. For example, the parent
+can remain **In progress · 0/1** even when **Child plans: 2/3** is visible.
+The local fraction, state word and explicit finish never roll up.
+
+**Needs you** in a child fact reflects an already qualifying, current and
+visible inbox request for the child. It does not create a second request or
+increase the parent's badge or the session inbox count. A child with blocked
+work but no current visible qualifying request can show **Blocked** instead;
+hiding the original request on this device also removes its reflected label.
+Unavailable observations show **Progress unknown** when none can be read, or
+mark the available subtotal **Partial** rather than counting missing work as
+zero. The existing refresh picks up child-only reports without a parent report.

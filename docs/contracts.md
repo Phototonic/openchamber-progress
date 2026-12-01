@@ -1229,7 +1229,7 @@ It changes one edge on an existing task in an active, visible plan. The
 source and caller come from the reporting binding, not arguments. For example:
 `{"op":"relate","plan":"delivery","oid":"wire-api","rev":4,"item":"ship","action":"set","relation":{"kind":"requires","plan":"api","item":"verify","targetRev":7}}`.
 Both endpoints use exact IDs; titles, sessions and item IDs in other sources
-are never substitutes. Only `requires` is accepted in this version. `set`
+are never substitutes. For `requires`, `set`
 requires the current target plan revision when the target task exists, or
 `targetRev:0` for an expressly absent task. A stale target pin conflicts;
 unavailable data is not evidence of absence. `remove` names the recorded edge
@@ -1275,6 +1275,35 @@ staging, rename and moves do not break continuous identity. A remote-only
 change can change the equality token at the same local revision. Incomplete
 coverage or a legacy edit that invalidates the combined graph suppresses
 Ready and Unlocks next guidance until current sound evidence is available.
+
+### Child-plan display (`childPlanProgress:1`)
+
+The parent coordinator explicitly links a visible, existing child plan to
+an existing task, using the same `relate` transaction and replay contract:
+`{"op":"relate","plan":"release","oid":"show-checks","rev":2,"item":"checks","action":"set","relation":{"kind":"child-plan","plan":"verification","targetRev":3}}`.
+The child reference has no target task ID. The target revision must be the
+current positive revision. The recorded child-plan owner must be the
+coordinator or a host-verified descendant session in the same source. A
+matching title or session assignment alone never establishes the plan link.
+Neither side gains write authority or an assignment. A self-link, cycle,
+chain in either insertion order, or second child on an occupied task is refused.
+To replace a child, first `remove` the recorded reference with no `targetRev`.
+
+The opted-in `planRelations` detail can add `children: {coverage, rows}`,
+with one `{item, plan, observed}` entry per linked task. Ready `/health`
+also advertises `childPlanProgress:1`. Authenticated `/v1/plans` may opt in
+with `childPlanProgress=1` on each page; bound-source rows with links can
+add a `childPlans: {coverage, plans}` summary. Its `{plan, observed}` entries
+represent distinct targets, without changing list membership. An observation
+contains current target `revision`, `cleanupRev`, `done`, `total`, and whether
+any task is explicitly blocked in an active child. Counts use the normal
+local counting rule (groups and skipped tasks are excluded). Missing,
+archived, retired, invalid or over-budget evidence is null and coverage
+is partial. Children have their own coverage; it does not affect prerequisites.
+Fraction and attention are display only. A child report changes neither the
+parent's own progress, report age, lifecycle, history, nor local rules for
+explicit finish. No additional inbox entry is projected. Schema and protocol
+remain 2.
 
 ## Plan change digests (frozen additive read contract)
 
