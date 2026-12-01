@@ -30,6 +30,13 @@ Use `agent_progress_report`. Every plan mutation requires a fresh `oid` and expe
 routine `change` calls; if the host rejects a call with `op: Missing key`, resend the
 same call with `op` added and the same `oid`.
 
+A progress read can retry once during brief Store contention. Report mutations
+are never replayed automatically. `{"error":"busy"}` is temporary contention,
+not a receipt or evidence of success or loss. Check current progress after the
+contention clears. If still appropriate, deliberately retry the identical full
+input with the same `oid`; a changed update needs a fresh `oid` and current
+revision.
+
 When starting or revising a plan, put real prerequisites in each task's optional `dependencies` array: IDs of tasks in the same plan that must finish first (max 16). Omit it when none are known; never add links just for list order or infer them from titles, sessions or activity. When replacing `items` in `revise` or `stage`/`commit`, include all still-needed links; omitted dependencies are not retained. Do not ask the user to fill them in. Links neither set `blocked` nor enforce execution.
 
 Valid start with a prerequisite (replace synthetic IDs, title and items with the real plan): task-2 needs task-1 finished first; task-1 has no prerequisite.

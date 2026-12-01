@@ -902,7 +902,29 @@ journal,1-second busy timeout. BEGIN IMMEDIATE mutation rechecks enabled/revisio
 validates whole batch and writes state/history/attribution/capture/receipt before
 COMMIT. Receipt is returned only after commit. Same caller/oid/semantic input
 returns original receipt; altered reuse refuses. Expected-revision conflict
-returns current revision. No automatic retry, overwrite or history pruning.
+returns current revision. No automatic mutation retry, overwrite or history pruning.
+
+### Brief Store contention
+
+The guest's ordinary progress list and detail (including a display refresh's
+plan head) can retry an explicit HTTP `503 {"error":"busy"}` once after a brief
+yield. Paging and revision restarts share that retry and the original guest
+request time budget. The owning reading generation must still be current, and
+the normal response identity, revision and paging checks still apply. A second
+busy remains a busy failure with the existing Try again action, not an empty
+read. Health readiness, Setup admission and its coordination-port refusals,
+transport failures, cleanup action counting and all mutation calls do not enter
+this retry path.
+
+The companion retries only the `op:read` Store detail call, outside its failed
+transaction, within the original detail budget and after rechecking the active
+binding. It does not rerun executor initialization, session discovery, capture
+permission or any report mutation. A remaining `{"error":"busy"}` has the same
+shape as before. It is not a receipt or evidence of success or data loss.
+After contention clears, check current progress; retry unchanged input with
+the same operation ID deliberately if appropriate, or use a fresh operation
+ID and current revision for changed input. The service's wire errors, rollback
+journal and one-second SQLite busy timeout are unchanged.
 
 Capture/read happens outside the write transaction. Store revalidates revision
 and source binding inside it, so concurrent rebind/status updates cannot attach a
