@@ -79,6 +79,39 @@ other complete owners can still win. Both limits emit a fixed reason on
 in the diagnostic. Focused disposable-Store tests cover these limits, source
 isolation, lifecycle, seven-day expiry, priority and a separate writer process.
 
+The normal service starts one publisher after listening when the host supplies
+its service callback. The publisher uses the same managed descriptor fence as
+ordinary reads but admits a separate read-only SQLite connection and never
+publishes a setup expectation. One unref'd check per second observes the
+selection and SQLite `data_version`; it projects on wake, change, a known
+winner's quiet deadline or a 30-second expiry fallback (for candidates not
+represented in the current desired set). It holds no read transaction across
+checks or callbacks. A changed input fence stops an in-flight batch before its
+next write; an unreadable projection cannot authorize sets or count as an empty
+plan library.
+
+The publisher diffs at most 200 desired and 200 acknowledged or possibly held
+targets. It clears obsolete entries before writing current marks, including a
+binding generation change that reuses a target ID. Replacing a winner in the
+same scope needs no intermediate clear. Identical payloads cost no SDK call.
+Writes are serial and capped at 60 changes per rolling minute; ambiguous
+transport failures count conservatively and leave only the target to
+reconcile. Host rate/full refusals back off without acknowledging the write,
+and denied/ended tokens stop the publisher. There is no persisted queue,
+schedule, keepalive or publication on shutdown. Host token retirement removes
+the marks; the next normal service request rebuilds them from current state.
+The service SDK cannot read the guest's per-device language setting, so it
+uses the designer's English payload without reading or uploading preferences.
+
+`session-plan-mark-publisher.test.ts` covers selector and independent commit
+fences, quiet expiry, replacement, uncertain and late replies, rates, and the
+SDK against the isolated host's actual callback and registry. The focused
+`tests/fixtures/session-plan-marks-host.ts` journey requires the built package,
+the `v1.8.0` distribution tag, OpenChamber 2.8.2, Chromium and the independent
+OpenCode fixture CLI. It uses real host package replacement and permission
+review, a synthetic Store writer, and rendered session rows inside fresh
+loopback-only profiles. It does not exercise a paid model or a live profile.
+
 ## Deterministic large-plan QA fixture
 
 `tests/fixtures/large-plan.ts` provides `large-plan-v1`, a synthetic input sequence,
