@@ -302,11 +302,11 @@ process.exit(child.status??1);
       }
       return {point:null,target:getComputedStyle(e).pointerEvents,chain:chain(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};
     })()`);
-    const hover = async () => {
+    const hover = async (suffix = '') => {
       await send('Page.bringToFront');
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', pointerType: 'mouse', x: 400, y: 320 });
       const hovered = await hit('Blocked plan');
-      write('hover-hit', hovered);
+      write(`hover-hit${suffix}`, hovered);
       if (!hovered.point) return false;
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', pointerType: 'mouse', ...hovered.point });
       await evaluate('new Promise(r=>requestAnimationFrame(r))');
@@ -361,21 +361,48 @@ process.exit(child.status??1);
       !nativeEvents.includes('forbidden-http'));
     result.stage = 'hover-and-activation';
     if (!hoverTooltip) await browser.shot('blocked-hover-no-tooltip');
-    const decisionHit = await hit('Decision plans');
-    write('activation-hit', decisionHit);
-    if (decisionHit.point) {
-      await click(mark('Decision plans'));
-    } else {
-      // Exercise the real button's keyboard activation even if host row
-      // controls occlude its pointer target in the default compact layout.
-      assert.ok(await evaluate(`(()=>{const e=${mark('Decision plans')};e?.focus();return document.activeElement===e})()`));
-      await key('Enter');
+    const defaultHoverTooltip = hoverTooltip;
+    const defaultDecisionHit = await hit('Decision plans');
+    let detailed = false;
+    if (!defaultHoverTooltip || !defaultDecisionHit.point) {
+      // The 2.8.2 compact row overlays action buttons on the mark. Try the
+      // host's own Detailed rows display mode without altering host CSS.
+      try {
+        await click(text('Session display mode'));
+        await click(`[...document.querySelectorAll('[role^="menuitem"],button')]
+          .find(e=>e.checkVisibility()&&e.textContent.trim()==='Detailed rows')`);
+        await key('Escape');
+        await seen('Decision plans', 'Plan reported waiting for you');
+        detailed = true;
+        if (!hoverTooltip) hoverTooltip = await hover('-detailed');
+      } catch { await key('Escape'); }
     }
-    await wait(() => guestContext('panel'), Boolean, 'native mark opens Progress panel');
-    await wait(() => browser!.guest('panel', 'document.body.innerText'), s => !!s?.includes('Decision plans'), 'Progress panel opens the marked session');
-    await browser.shot('mark-activated');
-    await click(`[...document.querySelectorAll('button[aria-label="Close panel"]')].findLast(e=>e.checkVisibility())`);
-    await wait(() => guestContext('panel'), v => !v, 'panel closed before external writer commits');
+    const decisionHit = await hit('Decision plans');
+    write('activation-hit-compact', defaultDecisionHit);
+    write('activation-hit', decisionHit);
+    let activation = false;
+    try {
+      if (decisionHit.point) {
+        await click(mark('Decision plans'));
+      } else {
+        // Exercise the real button's keyboard activation even if host row
+        // controls occlude its pointer target.
+        assert.ok(await evaluate(`(()=>{const e=${mark('Decision plans')};e?.focus();return document.activeElement===e})()`));
+        const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
+        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...enter });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+      }
+      await wait(() => guestContext('panel'), Boolean, 'native mark opens Progress panel', 5_000);
+      await wait(() => browser!.guest('panel', 'document.body.innerText'), s => !!s?.includes('Decision plans'), 'Progress panel opens the marked session', 5_000);
+      activation = true;
+      await browser.shot('mark-activated');
+    } catch {
+      await browser.shot('mark-activation-not-observed');
+    }
+    if (await guestContext('panel')) {
+      await click(`[...document.querySelectorAll('button[aria-label="Close panel"]')].findLast(e=>e.checkVisibility())`);
+      await wait(() => guestContext('panel'), v => !v, 'panel closed before external writer commits');
+    }
     if (await guestContext('status')) {
       await click(`document.querySelector('button[aria-label="Toggle work-status panel"]')`);
       await wait(() => guestContext('status'), v => !v, 'Work Status closed before lifecycle checks');
@@ -420,8 +447,9 @@ process.exit(child.status??1);
     })()`), Boolean, 'native narrow sidebar mark');
     check('real-mobile-img-selector', mobile?.tag === 'SPAN' && mobile.role === 'img' && mobile.label.includes('Plan reported in progress'));
     await browser.shot('mobile-sidebar-mark');
-    write('rendered', { decision, blocked, ordinary, inventory, mobile, hoverTooltip, consoleExceptions: browser.console().exceptions });
-    check('native-hover-tooltip-observed', hoverTooltip);
+    write('rendered', { decision, blocked, ordinary, inventory, mobile, hoverTooltip, defaultHoverTooltip,
+      defaultPointerActivationAvailable: !!defaultDecisionHit.point, detailed, activation, consoleExceptions: browser.console().exceptions });
+    check('native-hover-and-activation-observed', hoverTooltip && activation);
     result.pass = true;
   } catch (error) {
     result.stage += `:${error instanceof Error ? error.message.split('\n')[0]!.replaceAll(root, '<fixture>') : 'unknown'}`;
