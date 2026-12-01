@@ -41,6 +41,38 @@ function disposition(view: DelegationView) {
   assert(view.result.availability === 'ready'); return view.result.disposition;
 }
 
+test('plural opt-in refresh keeps sibling waiting and refusal receipts independent', async () => httpFixture(async f => {
+  const lint = f.request({ label: 'lint', oid: 'lint' }), docs = f.request({ label: 'docs', oid: 'docs', assign: ['task-2'] });
+  f.declare(lint); f.declare(docs);
+  assert.equal((await f.get('/health')).value.labelledDelegations, 1);
+  assert.equal((await f.get(route)).value.labelledDelegations, undefined);
+  assert.deepEqual((await f.inspect()).result, { availability: 'unavailable', complete: false, reason: 'labelled' });
+  assert.equal((await f.get(route + '&delegationIntent=2', false)).status, 401);
+  const read = async () => {
+    const list = await f.get('/v1/plans?source=source-alpha&delegationIntent=2');
+    const detail = await f.get(route + '&delegationIntent=2');
+    assert.equal(detail.status, 200);
+    assert.equal(detail.value.delegationIntent, undefined);
+    const view = detail.value.labelledDelegations;
+    assert.equal(view.token, list.value.data[0].delegationToken);
+    assert.equal(view.result.complete, true);
+    return { token: view.token, entries: Object.fromEntries(view.result.entries.map((row: any) => [row.label, [row.disposition.state, row.disposition.declaration.taskIds]])) };
+  };
+  const pending = await read();
+  assert.deepEqual(pending.entries, { docs: ['pending', ['task-2']], lint: ['pending', ['task-1']] });
+  f.store.beforeRun(key, f.actor(), 'subagent', { description: '[ap:lint] Lint' }, 1000);
+  f.store.afterRun(key, 0, undefined, 'unconfirmed');
+  const refused = await read();
+  assert.notEqual(refused.token, pending.token);
+  assert.deepEqual(refused.entries, { docs: ['pending', ['task-2']], lint: ['refused', ['task-1']] });
+  f.declare({ ...docs, oid: 'cancel-docs', assign: [] });
+  const cancelled = await read();
+  assert.notEqual(cancelled.token, refused.token);
+  assert.deepEqual(cancelled.entries, { docs: ['cancelled', []], lint: ['refused', ['task-1']] });
+  assert.deepEqual(f.store.delegationRefusals(f.source.id, 'A').refusals.map(r => [r.label, r.declaration.taskIds]), [['lint', ['task-1']]]);
+  assert.equal(f.plan().revision, 1);
+}));
+
 test('capability, opt-in, declaration/reservation/binding and independent tokens are read-only', async () => httpFixture(async f => {
   assert.equal((await f.get('/health')).value.delegationIntent, 1);
   assert.equal((await f.get(route)).value.delegationIntent, undefined);

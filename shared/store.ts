@@ -3,6 +3,8 @@ import { GRAPH_LIMITS, graphCheck, graphInteger, graphItems, graphRecord } from 
 import { identifier, type PlanActivityRow, type PlanActivityWindow, type PlanGraphRequest, type PlanGraphRead } from './progress.ts';
 import * as runs from './subagent-runs.ts';
 import { installReceiptIndex, receiptIndexInstalled } from './receipt-index.ts';
+import { childPlanRollups, editPlanRelation, projectPlanRelations } from './plan-relation-store.ts';
+import type { PlanRelationsRead } from './plan-relations.ts';
 import { parseReportRequest, type Request } from './progress.ts';
 import { currentBinding } from './assignment-binding.ts';
 import { delegationRevision } from './delegation-validation.ts';
@@ -56,6 +58,7 @@ CREATE TABLE contributions(source TEXT NOT NULL, plan TEXT NOT NULL, revision IN
 PRAGMA user_version=2;`;
 type StoredPlan = PlanState & { boundCanonicalPath?: string };
 export interface MentionCandidate { plan: PlanSummary; verified: boolean; locality:number }
+type DetailPage = Envelope & PlanRead & { planRelations?: PlanRelationsRead | null };
 export type MentionDetailPage = Envelope & PlanRead & { assembly?: { itemCount:number; userCancelRevisions:number[] } };
 export interface MentionSearchRead {
   binding: {sourceId:string|null;verified:boolean}; candidates: MentionCandidate[]; limited: boolean;
@@ -195,9 +198,15 @@ export class Store {
   runCaptureUnavailable() { return this.transaction(true,()=>runs.runCaptureUnavailable(this.db)); }
   beforeRun(key:runs.DispatchKey,actor:Actor,tool:'subagent'|'task',input:unknown,at:number,epoch?:number) { return this.transaction(true,()=>runs.beforeRun(this.db,key,actor,tool,input,at,epoch)); }
   afterRun(key:runs.DispatchKey,generation:number,child:Actor|undefined,disposition:'returned'|'failed-unconfirmed'|'unconfirmed') { return this.transaction(true,()=>{
+    const i=runs.reservedIntent(this.db,key);
+    const prior=i?.request.label===undefined?undefined:runs.reservationObservation(this.db,i);
     runs.afterRun(this.db,key,generation,child,disposition);
-    const i=runs.reservedIntent(this.db,key);if(!i)return;
-    if(!child||disposition!=='returned'||!this.runControlInTransaction(i.generation)){runs.settleIntent(this.db,i,undefined,'dispatch-unconfirmed');return;}
+    if(!i||i.request.label!==undefined&&generation!==i.generation)return;
+    const observation=i.request.label===undefined?undefined:runs.reservationObservation(this.db,i);
+    if(!child||disposition!=='returned'||!this.runControlInTransaction(i.generation)||
+      i.request.label!==undefined&&(prior?.state!=='pending'||observation?.state!=='returned'||observation.child!==child.sessionId)){
+      runs.settleIntent(this.db,i,undefined,'dispatch-unconfirmed');return;
+    }
     this.db.exec('SAVEPOINT run_binding');
     try{
       need(i.caller.sourceId===key.source&&i.caller.sessionId===key.parent,'binding');
@@ -281,7 +290,17 @@ export class Store {
   documentCaptures(r: CaptureRequest, cursor?: string) { return this.transaction(false, () => captureIndex(this.db, this.readBinding, r, cursor)); }
   documentComparison(r: CaptureRequest, before: number, after: number) { return this.transaction(false, () => captureComparison(this.db, this.readBinding, r, before, after)); }
   search(options: SearchOptions = {}) { return this.transaction(false, () => searchWindow(this.db, this.readBinding, options)); }
-  searchState(storeId: string, keys: SearchKey[]) { return this.transaction(false, () => searchState(this.db, this.readBinding, storeId, keys)); }
+  searchState(storeId: string, keys: SearchKey[], relations = false) {
+    return this.transaction(false, () => {
+      const state = searchState(this.db, this.readBinding, storeId, keys);
+      if (!relations) return state;
+      // The selected key is first. Keep the other result keys as cheap point lookups.
+      const row = state.data[0];
+      return { ...state, planRelations: row.exists && row.revision !== null
+        ? this.relationsAt({ source: row.source, plan: row.plan, revision: row.revision, cleanupRev: row.cleanup.revision })
+        : null };
+    });
+  }
   /** Bounded plan-only discovery; service owns query matching, ordering and display. */
   mentionCandidates(directory:string|null,alive:()=>boolean=()=>true):MentionSearchRead {
     need(directory===null||typeof directory==='string'&&directory.length<=4096&&!directory.includes('\0'));
@@ -402,6 +421,22 @@ export class Store {
     try { if(!row)return undefined;const p=JSON.parse(String(row.snapshot)) as StoredPlan;need(p.sourceId===source&&p.id===id&&Array.isArray(p.items)&&Array.isArray(p.links),'corrupt');for(const item of p.items)if(!currentBinding(item.assignmentBinding,p,item.id))delete item.assignmentBinding;return p; } catch { throw new ProgressError('corrupt'); }
   }
   get(source: string, id: string) { return this.transaction(false, () => this.raw(source,id)); }
+  planRelations(r: PlanGraphRequest) {
+    return this.transaction(false, () => {
+      need(identifier(r.source) && identifier(r.plan) && graphInteger(r.revision, 1) && graphInteger(r.cleanupRev));
+      need(this.matchesReadBinding(r.binding) &&
+        this.db.prepare('SELECT store_id FROM meta WHERE singleton=1').get()?.store_id === r.storeId, 'conflict');
+      const row = this.db.prepare('SELECT revision FROM plans WHERE source=? AND id=?').get(r.source, r.plan);
+      const state = cleanupInstalled(this.db) ? cleanupState(this.db, r.source, r.plan) : undefined;
+      need(row && state?.state !== 'deleted', 'not-found');
+      need(row.revision === r.revision && (state?.generation ?? 0) === r.cleanupRev, 'conflict');
+      return this.relationsAt(r);
+    });
+  }
+  private relationsAt({ source, plan, revision, cleanupRev }: Pick<PlanGraphRequest, 'source' | 'plan' | 'revision' | 'cleanupRev'>) {
+    if (!this.readBinding.verified || this.db.prepare('SELECT verified FROM sources WHERE id=?').get(source)?.verified !== 1) return null;
+    return projectPlanRelations(this.db, { source, plan, revision, cleanupRev });
+  }
   planGraph(r: PlanGraphRequest): PlanGraphRead {
     return this.transaction(false, () => {
       need(identifier(r.storeId) && identifier(r.source) && identifier(r.plan) && graphInteger(r.revision, 1) && graphInteger(r.cleanupRev));
@@ -444,7 +479,7 @@ export class Store {
   }
   private summary(p: StoredPlan): PlanSummary {
     // The service-only annotation is never trusted from a stored snapshot.
-    const { items, links: _links, boundCanonicalPath:_bound, turnObservation:_turn, ...rest } = p as StoredPlan & {turnObservation?: unknown};
+    const { items, links: _links, boundCanonicalPath:_bound, turnObservation:_turn, childPlans:_children, ...rest } = p as StoredPlan & {turnObservation?: unknown; childPlans?: unknown};
     const state=cleanupInstalled(this.db)?cleanupState(this.db,p.sourceId,p.id):undefined;
     return { ...rest, mainSessionKind: this.mainSessionKind(p.sourceId, p.sessionId), ...(state?{cleanup:{state:state.state as 'visible'|'archived',revision:Number(state.generation)}}:{}), counts: countItems(items), working: items.filter(i => i.kind === 'task' && i.status === 'working').map(i => i.id) };
   }
@@ -453,7 +488,7 @@ export class Store {
     const sources = this.db.prepare('SELECT * FROM sources ORDER BY id').all().map(r => ({ id: String(r.id), configRoot: String(r.config_root), dataRoot: String(r.data_root), verified: Boolean(r.verified) }));
     return { protocolVersion: VERSION, schemaVersion: VERSION, storeId: String(meta.store_id), sources, sourceBinding:{...this.readBinding}, captureEnabled: Boolean(meta.enabled), coverage: 'recorded-only', diagnostics: [...(!meta.enabled ? ['capture-disabled'] : []), ...(sources.some(s => !s.verified) ? ['source-unverified'] : []),...(!this.readBinding.verified?['host-source-binding-unverified']:[])] };
   }
-  list(options: { cursor?: number; limit?: number; source?: string; session?: string; directory?: string; archived?:'exclude'|'only' } = {}) {
+  list(options: { cursor?: number; limit?: number; source?: string; session?: string; directory?: string; archived?:'exclude'|'only'; childPlans?: boolean } = {}) {
     return this.transaction(false, () => {
       const limit = options.limit ?? LIMITS.pageSize; const cursor = options.cursor ?? 0;
       need(options.archived===undefined||options.archived==='exclude'||options.archived==='only');
@@ -464,14 +499,22 @@ export class Store {
       const where = ['(? IS NULL OR source=?)',`(? IS NULL OR json_extract(snapshot,'$.sessionId')=? OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=?) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=?))`,`(? IS NULL OR ${directoryExpression("json_extract(snapshot,'$.directory')") }=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.source=plans.source AND ${directoryExpression("json_extract(s.actor,'$.directory')") }=? AND (s.id=json_extract(plans.snapshot,'$.sessionId') OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=s.id) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=s.id))))`].join(' AND ');
       const directory=directoryFilter(options.directory)??null;
       const rows = this.db.prepare(`SELECT snapshot FROM plans WHERE ${where}${cleanupWhere} ORDER BY source,id LIMIT ? OFFSET ?`).all(options.source ?? null,options.source ?? null,options.session ?? null,options.session ?? null,options.session ?? null,options.session ?? null,directory,directory,directory,limit+1,cursor);
-      const data = rows.slice(0,limit).map(r => this.summary(JSON.parse(String(r.snapshot))));
+      const binding = this.readBinding;
+      const childRollup = options.childPlans && binding.verified && binding.sourceId &&
+        this.db.prepare('SELECT verified FROM sources WHERE id=?').get(binding.sourceId)?.verified === 1
+        ? childPlanRollups(this.db, binding.sourceId) : null;
+      const data = rows.slice(0,limit).map(r => {
+        const plan = this.summary(JSON.parse(String(r.snapshot)));
+        const childPlans = plan.sourceId === binding.sourceId ? childRollup?.(plan.id) : undefined;
+        return childPlans ? { ...plan, childPlans } : plan;
+      });
       return { ...this.metadata(), data, nextCursor: rows.length > limit ? String(cursor+limit) : null };
     });
   }
-  detail(source: string, id: string, page = 0): Envelope & PlanRead { return this.detailPage(source,id,page); }
+  detail(source: string, id: string, page = 0, relations = false): DetailPage { return this.detailPage(source,id,page,undefined,relations); }
   /** Service-only bounded admission, sharing the unchanged legacy projection owner. */
   mentionDetail(source:string,id:string,page=0):MentionDetailPage { return this.detailPage(source,id,page,1024*1024); }
-  private detailPage(source: string, id: string, page: number, snapshotBytes?:number): MentionDetailPage {
+  private detailPage(source: string, id: string, page: number, snapshotBytes?:number, relations = false): MentionDetailPage & DetailPage {
     return this.transaction(false, () => {
       if(snapshotBytes!==undefined){const row=this.db.prepare('SELECT length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id=?').get(source,id);need(row,'not-found');need(Number(row.bytes)<=snapshotBytes,'storage');}
       need(Number.isSafeInteger(page) && page >= 0); const p = this.raw(source,id); need(p, 'not-found');
@@ -496,7 +539,9 @@ export class Store {
         if(r.user_cancel===1)userCancelRevisions.push(Number(r.revision));
         else contributions.push(JSON.parse(String(r.payload)) as Contribution);
       }
-      return { ...this.metadata(), ...(snapshotBytes===undefined?{}:{assembly:{itemCount:p.items.length,userCancelRevisions}}), plan: this.summary(p), links: p.links,
+      const plan = this.summary(p);
+      return { ...this.metadata(), ...(snapshotBytes===undefined?{}:{assembly:{itemCount:p.items.length,userCancelRevisions}}), plan, links: p.links,
+        ...(relations && page === 0 ? { planRelations: this.relationsAt({ source, plan: id, revision: p.revision, cleanupRev: plan.cleanup?.revision ?? 0 }) } : {}),
         items: { data: p.items.slice(start,start+LIMITS.pageSize).map(i => {
           const { blocker, ...item } = i;
           return p.lifecycle === 'active' && i.kind === 'task' && i.status === 'blocked' && validBlockerAnnotation(blocker,p.revision) ? { ...item,blocker } : item;
@@ -726,6 +771,7 @@ export class Store {
       const cleanup=cleanupInstalled(this.db)?cleanupState(this.db,actor.sourceId,r.plan):undefined;
       need(cleanup?.state!=='deleted','not-found');need(cleanup?.state!=='archived','closed');
       const source = this.db.prepare('SELECT verified FROM sources WHERE id=?').get(actor.sourceId); need(source,'binding');
+      if (r.op === 'relate') need(actor.verifiedSource && source.verified === 1 && this.readBinding.verified && this.readBinding.sourceId === actor.sourceId, 'source-unverified');
       const replay = this.db.prepare('SELECT * FROM receipts WHERE source=? AND plan=? AND oid=?').get(actor.sourceId,r.plan,r.oid!);
       if (replay) { need(replay.payload_hash === hash,'operation-reused'); return JSON.parse(String(replay.receipt)) as Receipt; }
       const previous = this.raw(actor.sourceId,r.plan); const revision = previous?.revision ?? 0;
@@ -785,6 +831,7 @@ export class Store {
         }
       }
       let changed: string[] | undefined;
+      if (r.op === 'relate') editPlanRelation(this.db, previous!, r, child);
       if (r.op === 'change' || r.op === 'finish' && r.changes) {
         const attributed = r.attributed ?? actor.sessionId;
         if (r.attributed) need(coordinator && r.attributed !== actor.sessionId,'assignment');
@@ -823,7 +870,7 @@ export class Store {
         p.document = { ...p.document,path:capture.path,checklistSynchronized:false };
         p.boundCanonicalPath = capture.canonicalPath;
       }
-      if (p.document.path && !binding) {
+      if (p.document.path && !binding && r.op !== 'relate') {
         need(capture?.path === p.document.path,'binding');
         const oldHash = p.document.hash;
         p.document.state = capture.state; p.document.checkedAt = capture.checkedAt;

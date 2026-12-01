@@ -1,4 +1,5 @@
 /** Frozen production v2 DTO. Probe v1 types are historical fixtures only. */
+import { validRelation, type PlanRelation, type RelationAction } from './plan-relations.ts';
 export const VERSION = 2 as const;
 export type { ChangeDigest, DigestTask, DigestReference, DigestFacts, DigestEvents, DigestFacet, DigestReason, DigestScope } from './change-digest.ts';
 export const LIMITS = { requestBytes: 16_384, documentBytes: 262_144, pageSize: 20, maxPageSize: 50, chunkItems: 50, chunks: 32, planItems: 1000, responseBytes: 1_048_576 } as const;
@@ -34,14 +35,14 @@ export type DocumentState = 'unbound' | 'captured' | 'denied' | 'missing' | 'mov
 export interface Capture { state: DocumentState; path: string; canonicalPath?: string; text?: string; hash?: string; checkedAt: string }
 export interface DocumentRef { state: DocumentState; path?: string; canonicalPath?: string; captureId?: number; hash?: string; capturedAt?: string; checkedAt?: string; checklistSynchronized: boolean; currentFile: 'not-rechecked' }
 export interface Counts { done: number; total: number; remaining: number; skipped: number }
-export function countItems(items: readonly Item[]): Counts {
+export function countItems(items: readonly Pick<Item, 'kind' | 'status'>[]): Counts {
   const leaves = items.filter(i => i.kind === 'task');
   const done = leaves.filter(i => i.status === 'done').length; const skipped = leaves.filter(i => i.status === 'skipped').length;
   return { done, total: leaves.length - skipped, remaining: leaves.length - skipped - done, skipped };
 }
 export interface Contribution { revision: number; reporterSessionId: string; reporterAgent: string; attributedSessionId: string; mode: 'direct' | 'parent-relay'; itemIds: string[]; reportedAt: string }
-export interface PlanSummary { id: string; sourceId: string; title: string; sessionId: string; mainSessionKind?: import('./needs-you.ts').MainSessionKind; revision: number; structuralRevision: number; lifecycle: Lifecycle; reportedAt: string; directory: string; projectId?: string; counts: Counts; working: string[]; document: DocumentRef; cleanup?: {state:'visible'|'archived';revision:number} }
-export interface PlanState extends Omit<PlanSummary, 'counts' | 'working' | 'mainSessionKind'> { items: Item[]; links: { sessionId: string; itemIds: string[] }[] }
+export interface PlanSummary { id: string; sourceId: string; title: string; sessionId: string; mainSessionKind?: import('./needs-you.ts').MainSessionKind; revision: number; structuralRevision: number; lifecycle: Lifecycle; reportedAt: string; directory: string; projectId?: string; counts: Counts; working: string[]; document: DocumentRef; cleanup?: {state:'visible'|'archived';revision:number}; childPlans?: import('./plan-relations.ts').ChildPlanRollup }
+export interface PlanState extends Omit<PlanSummary, 'counts' | 'working' | 'mainSessionKind' | 'childPlans'> { items: Item[]; links: { sessionId: string; itemIds: string[] }[] }
 export interface Envelope { protocolVersion: 2; schemaVersion: 2; storeId: string; sources: Source[]; sourceBinding: { sourceId: string | null; verified: boolean }; captureEnabled: boolean; coverage: 'recorded-only'; diagnostics: string[] }
 export interface Page<T> { data: T[]; nextCursor: string | null }
 /** A service-authored observation for this exact reading, not a report or session status. */
@@ -210,11 +211,12 @@ export interface ManagedSetupRequest { storeRoot?: string; confirmed?: boolean; 
 export interface Receipt { plan: string; rev: number; structuralRev: number; changed?: string[]; staged?: number }
 export type Reply = Receipt | { error: Code; rev?: number; hint?: ValidationHint };
 export interface Request {
-  op: 'start' | 'read' | 'change' | 'revise' | 'stage' | 'commit' | 'link' | 'delegate' | 'bind' | 'finish';
+  op: 'start' | 'read' | 'change' | 'revise' | 'stage' | 'commit' | 'link' | 'delegate' | 'bind' | 'finish' | 'relate';
   plan: string; oid?: string; rev?: number; title?: string; items?: BlockerItemInput[];
-  changes?: BlockerChangeInput[]; child?: string; assign?: string[]; attributed?: string;
+  changes?: BlockerChangeInput[]; child?: string; assign?: string[]; label?: string; attributed?: string;
   source?: string; confirm?: boolean; outcome?: 'finished' | 'cancelled' | 'failed'; reopen?: boolean;
   upload?: string; chunk?: number; chunks?: number; page?: number;
+  item?: string; action?: RelationAction; relation?: PlanRelation;
 }
 export type BlockerRequest = Request;
 export interface HandoffRequest { op:'handoff'; oid:string; summary:string; outcome:'done'|'partial'|'blocked'; taskUpdate?: { plan:string; rev:number; changes:BlockerChangeInput[] } }
@@ -258,7 +260,8 @@ export function parseReportRequest(value: unknown): Request|HandoffRequest {
   const r = value as Request;
   const fields: Record<Request['op'], string[]> = {
     start: ['title','items','source'], read: ['page'], change: ['changes','attributed'], revise: ['title','items','reopen'],
-    stage: ['upload','chunk','items','reopen'], commit: ['upload','chunks','title','reopen'], link: ['child','assign'], delegate: ['assign'], bind: ['source','confirm'], finish: ['outcome','changes'],
+    stage: ['upload','chunk','items','reopen'], commit: ['upload','chunks','title','reopen'], link: ['child','assign'], delegate: ['assign','label'], bind: ['source','confirm'], finish: ['outcome','changes'],
+    relate: ['item','action','relation'],
   };
   validRequest(Object.hasOwn(fields, r.op), 'op');
   validRequest(identifier(r.plan), 'plan');
@@ -287,6 +290,7 @@ export function parseReportRequest(value: unknown): Request|HandoffRequest {
   if (r.child !== undefined) requireProgress(identifier(r.child));
   if (r.attributed !== undefined) requireProgress(identifier(r.attributed));
   if (r.assign !== undefined) requireProgress(Array.isArray(r.assign) && r.assign.length <= LIMITS.planItems && r.assign.every(identifier));
+  if (Object.hasOwn(r, 'label')) requireProgress(identifier(r.label));
   if (r.upload !== undefined) requireProgress(identifier(r.upload));
   if (r.chunk !== undefined) requireProgress(Number.isInteger(r.chunk) && r.chunk >= 0 && r.chunk < LIMITS.chunks);
   if (r.chunks !== undefined) requireProgress(Number.isInteger(r.chunks) && r.chunks > 0 && r.chunks <= LIMITS.chunks);
@@ -300,16 +304,24 @@ export function parseReportRequest(value: unknown): Request|HandoffRequest {
   requireProgress(r.op !== 'delegate' || (Array.isArray(r.assign) && r.assign.length <= 50 && new Set(r.assign).size === r.assign.length));
   requireProgress(r.op !== 'bind' || !!r.source);
   requireProgress(r.op !== 'finish' || !!r.outcome);
+  validRequest(r.op !== 'relate' || (identifier(r.item) && (r.action === 'set' || r.action === 'remove') && validRelation(r.relation, r.plan, r.action)), 'relate');
   return JSON.parse(JSON.stringify(r)) as Request;
 }
 export const BLOCKER_SCHEMA = { anyOf: [{ type: 'null' }, { type: 'object', additionalProperties: false, properties: { category: { type: 'string', enum: ['decision','dependency','review','external','other'] }, reason: { type: 'string', minLength: 1, maxLength: 512 }, nextAction: { type: 'string', minLength: 1, maxLength: 512 } } }], description: 'Blocked tasks only. Optional complete replacement: category, nonblank reason and nextAction (each at most 512 JS code units, no NUL). Null clears details, not status; omit to retain only verified-current details.' } as const;
 export const REPORT_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['op'], properties: {
-    op: { type: 'string', enum: ['start','read','change','revise','stage','commit','link','delegate','bind','finish','handoff'], description: 'Plan operations require plan; mutations require oid/rev. Handoff takes op, oid, summary, outcome done/partial/blocked and optional taskUpdate; no top-level plan/rev. Delegate persists next-dispatch intent, not assignment. Read accepts only op, plan and optional page. Always include op, including routine change calls; if the host rejects a call with op: Missing key, resend the same call with op added and the same oid.' },
+    op: { type: 'string', enum: ['start','read','change','revise','stage','commit','link','delegate','bind','finish','handoff','relate'], description: 'Plan operations require plan; mutations require oid/rev. Handoff takes op, oid, summary, outcome done/partial/blocked and optional taskUpdate; no top-level plan/rev. Delegate persists next-dispatch intent, not assignment. Read accepts only op, plan and optional page. Always include op, including routine change calls; if the host rejects a call with op: Missing key, resend the same call with op added and the same oid.' },
+    item: { type: 'string', description: 'Relate only: exact existing task ID in the local plan.' },
+    action: { enum: ['set','remove'], description: 'Relate only: attach/relink or remove one relation.' },
+    relation: { type: 'object', additionalProperties: false, required: ['kind','plan'], properties: {
+      kind: { enum: ['requires','child-plan'] }, plan: { type: 'string' }, item: { type: 'string', description: 'Exact target task ID for requires only. Omit for child-plan.' },
+      targetRev: { type: 'integer', minimum: 0, description: 'Set only: current target plan revision. 0 is allowed only for an absent requires task. Omit for remove.' },
+    } },
     plan: { type: 'string', description: 'Plan operations only; omit for handoff. One stable identifier: 1-80 letters, digits, _, ., : or -, starting with a letter or digit. No wildcard/list syntax.' }, oid: { type: 'string', description: 'Required for every mutation; omit for read. Fresh identifier for each new mutation; reuse only to retry identical input.' }, rev: { type: 'integer', minimum: 0, description: 'Required for plan mutations; omit for read and handoff. New start uses 0. Read current revision before updating; use the returned rev.' },
     title: { type: 'string', description: 'Required for start: nonempty plan title, at most 256 characters.' }, items: { type: 'array', maxItems: 50, description: 'Required for start: complete structure with stable item IDs, titles and kinds. Large structures use stage/commit. Empty/all-skipped plans cannot finish successfully.', items: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, kind: { enum: ['task','group'] }, status: { enum: ['pending','working','blocked','done','skipped'] }, parentId: { type: 'string' }, dependencies: { type: 'array', items: { type: 'string' } }, blocker: BLOCKER_SCHEMA }, required: ['id','title','kind'], additionalProperties: false } },
     changes: { type: 'array', minItems: 1, maxItems: 50, description: 'Required for change; optional for coordinator finish. Finish commits explicit task changes and outcome atomically at rev; any refusal applies neither. Use 1–50 unique existing task IDs.', items: { type: 'object', properties: { id: { type: 'string' }, status: { enum: ['pending','working','blocked','done','skipped'] }, blocker: BLOCKER_SCHEMA }, required: ['id','status'], additionalProperties: false } },
     taskUpdate: { type:'object', additionalProperties:false, required:['plan','rev','changes'], description:'Handoff only: optional explicit atomic assigned-task update. Fresh read required; outcome never selects task status. Identical full-input retries only.', properties:{plan:{type:'string'},rev:{type:'integer',minimum:0},changes:{type:'array',minItems:1,maxItems:50,items:{type:'object',additionalProperties:false,required:['id','status'],properties:{id:{type:'string'},status:{enum:['pending','working','blocked','done','skipped']},blocker:BLOCKER_SCHEMA}}}} },
+    label: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$', description: 'Delegate only. Select a disjoint pending assignment with [ap:LABEL] at the start of your native subagent description. Empty assign cancels this label in its declared plan.' },
     child: { type: 'string' }, assign: { type: 'array', items: { type: 'string' } }, attributed: { type: 'string' }, source: { type: 'string' }, confirm: { type: 'boolean' }, outcome: { enum: ['finished','cancelled','failed','done','partial','blocked'] }, summary:{type:'string',minLength:1,maxLength:200,description:'Handoff only: one safe nonblank line; no NUL/newlines. Literal rendering is not secret redaction.'}, reopen: { type: 'boolean' }, upload: { type: 'string' }, chunk: { type: 'integer' }, chunks: { type: 'integer' }, page: { type: 'integer' },
   },
 } as const;
@@ -317,7 +329,8 @@ export const REPORT_SCHEMA = {
 /** Tool-only recovery text. Constant allowlist: never interpolate rejected input. */
 const VALIDATION_HINTS = {
   request: 'Send one request object.',
-  op: 'Use a supported op: start, read, change, revise, stage, commit, link, delegate, bind, finish or handoff.',
+  op: 'Use a supported op: start, read, change, revise, stage, commit, link, delegate, bind, finish, handoff or relate.',
+  relate: 'Relate needs an existing local task, action set or remove, and exact target plan. Only requires names a target item. Set needs its observed plan revision (0 is only for absent requires tasks); remove omits it.',
   plan: 'Use one concrete plan identifier (1-80 letters, digits, _, ., : or -, starting with a letter or digit); read does not accept wildcards.',
   fields: 'Remove unsupported fields for this op. Read accepts only op, plan and optional 0-based page; omit page for a compact summary without items, or set page for paged detail. Mutations also require oid and rev.',
   oid: 'Every mutation requires oid: a fresh identifier (1-80 letters, digits, _, ., : or -, starting with a letter or digit). Reuse only for an identical retry.',

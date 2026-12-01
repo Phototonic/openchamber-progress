@@ -1474,6 +1474,35 @@ operation); its residual child predicate examines no more than that range at
 either history size. Timings are diagnostic, not a latency guarantee. See the
 [backend index contract](backend.md#receipt-lookup-index).
 
+## Cross-plan prerequisites and downgrade
+
+Cross-plan `requires` relations use an optional additive SQLite namespace and
+opt-in reading within schema/protocol **2**. A 1.9.0 companion rejects
+`relate`: a newer service does not upgrade an older reporter, and an agent
+must not silently drop the prerequisite to get a successful report.
+Ordinary plans remain readable and writable without migration or backfill;
+durable guards retire links when an unmodified writer removes an endpoint.
+
+**1.9.0 may show a task as Ready to start or in Unlocks next despite its
+unresolved remote prerequisites until upgraded.** This includes an older
+guest or a service that cannot deliver the new projection. Readiness is
+advice, not execution permission. Retain the store if rolling back matching
+binaries; do not remove the optional table, down-migrate, or restore a stale
+backup. Upgrade forward to see current relations again. After a target is
+deleted or its task ID is reused, deliberately verify and relink to the new
+target if still intended; its status cannot satisfy the retired prerequisite.
+
+## Child-plan display and downgrade
+
+Child-plan links are optional, separate display data in the same relation
+namespace. An unmodified 1.9.0 reader loses the child fraction and child
+attention label, but still reads the parent's own counts, states and finish
+rules normally. An older reporter cannot record the link. Stop on an
+unsupported declaration; do not strip it, substitute a session assignment,
+or claim the child has been linked. Retain the database when rolling back
+matching binaries, and upgrade forward to see the current child display again.
+There is no schema/protocol bump, reset, or historical backfill.
+
 ## Assigned-child reporting and session entry compatibility
 
 The current report tool accepts an optional explicit `handoff.taskUpdate` and
@@ -1510,3 +1539,20 @@ Optional host agent/resource titles are informational,
 not task authority. Workflows navigation is omitted because this SDK exposes no
 supported destination/availability contract. Linux web evidence does not certify
 desktop, relay, macOS or Windows; see the isolated test records for actual coverage.
+
+## Labelled delegation rollback
+
+The labelled hook uses the existing native `subagent.description` input and
+session/message/call tuple, covered by the OpenChamber 2.8.2 / OpenCode 2.2.7
+isolated scripted fixture. The build-time plugin API stays at 2.1.4. Older
+companions reject the `label` report field and cannot reserve labelled
+assignments. Older readers cannot show plural notes; the capable service's
+singleton read is explicitly unavailable in labelled mode.
+
+Settle or cancel outstanding labels before reverting. Retain the existing
+database, receipts and reports; do not down-migrate, restore an older backup
+or restart a real companion automatically. If labels remain, upgrade forward
+to inspect or cancel them. An old writer can still use the singleton workflow
+when no labelled authority remains. With an unsupported runtime, use a
+verified explicit link after dispatch rather than synthesizing label proof from
+order or the child prompt.

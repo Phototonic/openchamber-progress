@@ -9,6 +9,7 @@ import { CaptureController } from '../shared/capture-comparison.ts';
 import { captureComparisonBlock } from '../shared/capture-comparison-view.ts';
 import { digestBlock } from '../shared/change-digest-view.ts';
 import { formatCount, plural } from '../shared/format.ts';
+import { childRollupText } from '../shared/child-plan-progress.ts';
 import { coverageFor, liveLabel, planProject } from '../shared/live.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
 import { runClaim, subagentsBlock } from '../shared/census-view.ts';
@@ -401,7 +402,7 @@ startView<Ui>({
   },
   refreshDetails: (vc) => {
     // Search-state has no delegation token: revalidate the open plan on this same cadence.
-    const selected = isSearching(vc) && vc.health?.delegationIntent === 1 ? search.selectedPlan() : null;
+    const selected = isSearching(vc) && (vc.health?.delegationIntent === 1 || vc.health?.labelledDelegations === 1) ? search.selectedPlan() : null;
     return selected && selected.key === vc.ui.selected ? [selected] : [];
   },
   // Task reading follows the board's own scope and selection (never the host session); the
@@ -411,7 +412,7 @@ startView<Ui>({
     return { plan: p.key, scope: readingScope(vc) };
   },
   // While results are shown, the poll revalidates them (and the selection) instead of the list.
-  freshness: (vc) => (isSearching(vc) && search.freshKeys().length ? (service) => search.revalidate(service, vc.health?.needsYouInbox === 1 ? { demand: 'rows', mono: () => performance.now() } : undefined) : null),
+  freshness: (vc) => (isSearching(vc) && search.freshKeys().length ? (service) => search.revalidate(service, vc.health?.needsYouInbox === 1 ? { demand: 'rows', mono: () => performance.now() } : undefined, vc.health?.planRelations === 1) : null),
   // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller); no hook without a shown map.
   get refreshed() { return boardMap.refreshed; },
   retire: (reason) => { if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); resetBoard(); } captures.retire(); reporting.retire(); boardMap.retire(reason); if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
@@ -1083,6 +1084,17 @@ function planRows(plans: PlanView[], selected: PlanView | null, env: Env, onSele
 
 /** Inbox authority/busy changes do not rebuild a listbox or any unchanged row. */
 function paintRowAttention(row: HTMLElement, plan: PlanView, locale: string) {
+  const env = frame?.env;
+  const textChild = env ? childRollupText(plan.childPlans, plan.sourceId, env.locale, env.childNeedsYou) : '';
+  let child = row.querySelector<HTMLElement>('[data-testid="board-child-plans"]');
+  if (!textChild) child?.remove();
+  else {
+    if (!child) {
+      child = testid(el('span', 'ap-child-progress'), 'board-child-plans');
+      row.querySelector('.oc-sdk-row-main')?.append(child);
+    }
+    if (child.textContent !== textChild) child.textContent = textChild;
+  }
   const { count, complete } = rowAttention(plan);
   let badge = row.querySelector<HTMLElement>('[data-testid="plan-needs-you-count"]');
   if (frame?.inbox?.model.availability !== 'ready' || count === 0) { badge?.remove(); return; }

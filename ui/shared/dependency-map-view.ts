@@ -6,7 +6,7 @@
 // persistent per-frame live region. Without one it stays the S2 read-only, natively scrolled view.
 import { DependencyMap, mapReadingKey, type MapClaim, type MapSnapshot, type MapPicture } from './dependency-map.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
-import type { DerivedTask } from './dependency-derivation.ts';
+import { prerequisiteKey, type DerivedTask } from './dependency-derivation.ts';
 import { DependencyMapInteraction, MAP_PANEL, MAP_TOUCH, MAP_ZOOM, fitProjection, mapPanelWidth, mapAnnouncementText, type MapAnnouncement, type MapInteractionCommand, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
 import { mapAttribution } from './dependency-map-attribution.ts';
 import { button, el, recordedLabel, revealCurrentTask, testid } from './components.ts';
@@ -19,6 +19,7 @@ import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { formatCount } from './format.ts';
 import { canOpen, coverageFor, EMPTY_LIVE, sessionLabel } from './live.ts';
 import { itemNeedsYou, showsLiveness, statusMatch, type BlockerView, type ItemView, type PlanView, type StatusFilter } from './model.ts';
+import { childTaskProgress, type ChildNeedsYou } from './child-plan-progress.ts';
 import type { MapTaskAttribution } from './dependency-map-attribution.ts';
 
 /** The frame's interaction controller, as the view sees it. The controller lives outside the root. */
@@ -37,6 +38,7 @@ export interface DependencyMapViewInput extends MapSnapshot {
   /** Existing source/host navigation gate; called only for a proven running assignee. */
   sessionAction?: (sessionId: string) => HTMLElement | null;
   language?: InterfaceLanguage;
+  childNeedsYou?: ChildNeedsYou;
   /** Frame-local, revision-bound assignment/link/report and live-session proof; never layout input.
    * Absent (map or task entry): provenance/activity unavailable, never “unassigned”. Only a proven
    * live entry on a current picture permits the session-only “Assigned session active now”. */
@@ -86,6 +88,7 @@ export interface DependencyMapViewInput extends MapSnapshot {
 }
 /** The host's pointer hint when it is one the phone layout accepts ('coarse' or 'fine'), else null.
  * Same rule as `applyDeviceHooks`, so the map and the root `data-device-pointer` hook always agree. */
+const INCOMPLETE_PREREQUISITES = { en: 'Prerequisite information is incomplete.', ru: 'Сведения о зависимостях неполны.', 'zh-CN': '前置任务信息不完整。' };
 const pointerHint = (device: ViewContext<unknown>['device']): 'coarse' | 'fine' | null => {
   const hint: unknown = device?.pointer;
   return hint === 'coarse' || hint === 'fine' ? hint : null;
@@ -494,7 +497,10 @@ export function mapMotionPermitted(snapshot: Pick<MapSnapshot, 'state' | 'curren
 /** A waiting task's direct recorded prerequisites, each counted once (hidden by filters or not). */
 export function prerequisiteCounts(fact: Pick<DerivedTask, 'prerequisites'> | undefined) {
   const seen = new Map<string, DerivedTask['prerequisites'][number]>();
-  for (const p of fact?.prerequisites ?? []) if (!seen.has(p.id)) seen.set(p.id, p);
+  for (const p of fact?.prerequisites ?? []) {
+    const key = prerequisiteKey(p);
+    if (!seen.has(key)) seen.set(key, p);
+  }
   const all = [...seen.values()];
   const task = (s: Status) => all.filter(p => p.kind === 'task' && p.status === s).length;
   return { unfinished: all.filter(p => p.kind !== 'task' || p.status !== 'done').length, working: task('working'), blocked: task('blocked') };
@@ -825,7 +831,12 @@ export function createDependencyMapView(): DependencyMapView {
     const bound = p.detail.snapshot?.identity.binding;
     const stateWord = (item: ItemView, kind: Mark) => plan.lifecycle === 'active' && v.current && bound?.verified && bound.sourceId === plan.sourceId && itemNeedsYou(plan, item) ? c.needsYou : marks[kind];
     const facts = v.facts?.tasks;
-    const active = plan.lifecycle === 'active';
+    const childRows = new Map(p.detail.detail.relations?.children?.rows.map(r => [r.item, r]));
+    const childProgress = (id: string) => {
+      const child = childRows.get(id);
+      return child && childTaskProgress(v.current ? child : { ...child, observed: null }, plan.sourceId, language, v.childNeedsYou);
+    };
+    const active = plan.lifecycle === 'active' && plan.cleanup?.state !== 'archived';
     const guidance = active && v.current;
     const ancestors = (id: string) => {
       const out: ItemView[] = []; const seen = new Set<string>([id]);
@@ -850,9 +861,17 @@ export function createDependencyMapView(): DependencyMapView {
     const inCount = new Map<string, number>(), outCount = new Map<string, number>(), hiddenRelCount = new Map<string, number>();
     const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
     for (const [a, z] of edges) { bump(outCount, a); bump(inCount, z); if (visible.has(a) !== visible.has(z)) bump(hiddenRelCount, visible.has(a) ? a : z); }
-    const anyRecorded = items.some(i => i.dependencies?.length);
+    const relations = p.detail.detail.relations;
+    const externalPrereqs = relations?.requires ?? [];
+    const externalDependents = relations?.requiredBy ?? [];
+    const hasExternal = externalPrereqs.length > 0;
+    const unknownLabel = { en: 'Unknown', ru: 'Неизвестно', 'zh-CN': '未知' }[language];
+    const incompleteLabel = INCOMPLETE_PREREQUISITES[language];
+    const externalKey = (endpoint: { plan: string; item: string }) => `${plan.sourceId}/${endpoint.plan}/${endpoint.item}`;
+    const anyRecorded = hasExternal || items.some(i => i.dependencies?.length);
     const groupOwned = groups.filter(g => g.dependencies?.length);
     const unlocking = (id: string) => guidance && byId.get(id)?.status !== 'skipped' ? [...facts?.get(id)?.unlocksNext ?? []] : [];
+    const externalUnlocking = (id: string) => guidance && byId.get(id)?.status !== 'skipped' ? facts?.get(id)?.externalUnlocks?.map(externalKey) ?? [] : [];
     const titleOf = (id: string) => byId.get(id)?.title ?? id;
     const sessionName = v.label ?? ((sid: string) => sessionLabel(sid, EMPTY_LIVE, language));
     const copies = new Map<string, MapAttributionCopy>();
@@ -904,8 +923,9 @@ export function createDependencyMapView(): DependencyMapView {
     // A taskless plan keeps its explanation AND the dependency statement that is true for it: D5's exact
     // sentence when nothing records prerequisites; group-owned prerequisites get the task-to-task wording.
     if (!tasks.length) context.append(groups.length ? c.groupsOnly : c.noTasksYet);
-    if (!anyRecorded) context.append(el('strong', '', c.noPrerequisites), tasks.length ? c.listOrder : '.');
-    else if (!edges.length) context.append(el('strong', '', c.noTaskPrerequisites), c.groupArrows);
+    if (relations === null || relations?.coverage === 'partial') context.append(el('strong', '', incompleteLabel));
+    else if (!anyRecorded) context.append(el('strong', '', c.noPrerequisites), tasks.length ? c.listOrder : '.');
+    else if (!edges.length && !hasExternal) context.append(el('strong', '', c.noTaskPrerequisites), c.groupArrows);
     else context.hidden = true;
     head.append(state, context);
     head.hidden = v.current && v.state === 'ready' && context.hidden;
@@ -1166,7 +1186,7 @@ export function createDependencyMapView(): DependencyMapView {
         if (!visible.has(id)) continue;
         const i = byId.get(id), slot = layout.positions.get(id);
         if (!i || !slot) continue;
-        const fact = facts?.get(id), kind = markOf(i, fact, guidance), unlocks = unlocking(id);
+        const fact = facts?.get(id), kind = markOf(i, fact, guidance), unlocks = [...unlocking(id), ...externalUnlocking(id)];
         const card = testid(el('button', 'ap-map-card'), `map-card-${id}`);
         card.type = 'button';
         Object.assign(card.dataset, { task: id, x: String(slot.x), y: String(slot.y), status: i.status, readiness: guidance ? fact?.group ?? '' : '', unlocks: unlocks.join(','), mark: kind });
@@ -1176,7 +1196,9 @@ export function createDependencyMapView(): DependencyMapView {
         if (b) card.tabIndex = id === roving ? 0 : -1;
         Object.assign(card.style, { left: `${slot.x + PAD}px`, top: `${slot.y + PAD}px`, width: `${m.width}px`, height: `${m.height}px` });
         const path = groupPath(id);
-        const prereqs = inCount.get(id) ?? 0, dependents = outCount.get(id) ?? 0, hiddenRel = hiddenRelCount.get(id) ?? 0;
+        const prereqs = (inCount.get(id) ?? 0) + externalPrereqs.filter(r => r.item === id).length;
+        const dependents = (outCount.get(id) ?? 0) + externalDependents.filter(r => r.item === id).length;
+        const hiddenRel = hiddenRelCount.get(id) ?? 0;
         const statusRow = el('span', 'ap-map-card-status');
         statusRow.append(mark(kind), el('span', 'ap-map-card-word', stateWord(i, kind)));
         const title = el('span', 'ap-map-card-title', i.title);
@@ -1185,6 +1207,7 @@ export function createDependencyMapView(): DependencyMapView {
         card.dataset.attribution = who.kind;
         if (who.live) card.dataset.live = who.live.kind;
         card.append(statusRow, title);
+        const child = childProgress(id);
         if (who.live && who.session) {
           card.dataset.who = '';
           const line = testid(el('span', 'ap-map-card-who'), `map-card-who-${id}`);
@@ -1201,10 +1224,11 @@ export function createDependencyMapView(): DependencyMapView {
           line.append(text);
           card.append(line);
         }
+        if (child) card.append(testid(el('span', 'ap-map-card-child', `${child.label}: ${child.value}`), `map-child-plan-${id}`));
         // The card's name is what a screen reader speaks when a selection focuses it (the map
         // announcer then stays quiet), so it carries title, state and direct counts in full.
         const name = [
-          i.title, stateWord(i, kind), who.live ? who.session ?? '' : '', who.live ? c.sessionOnly(who.live.text) : '',
+          i.title, stateWord(i, kind), child && `${child.label}: ${child.value}`, who.live ? who.session ?? '' : '', who.live ? c.sessionOnly(who.live.text) : '',
           path.length ? c.groupPath(path.join(' › ')) : '',
           c.direct(count(prereqs, 'prerequisite'), count(dependents, 'dependent')),
           hiddenRel ? c.hiddenRelated(count(hiddenRel, 'related')) : '',
@@ -1297,6 +1321,8 @@ export function createDependencyMapView(): DependencyMapView {
       if (explain) inspector.append(el('p', 'ap-note', explain));
       const factsList = el('dl', 'ap-map-facts');
       const fact2 = (label: string, value: string | Node) => { const d = el('div'); d.append(el('dt', '', label)); const dd = el('dd'); dd.append(value); d.append(dd); factsList.append(d); };
+      const child = childProgress(id);
+      if (child) fact2(child.label, testid(el('span', '', child.value), `map-child-fact-${id}`));
       const path = groupPath(id);
       if (selected.status === 'blocked') {
         const bl = selected.reportedBlocker;
@@ -1334,11 +1360,13 @@ export function createDependencyMapView(): DependencyMapView {
         if (open) ws.append(open);
         inspector.append(ws);
       }
-      const relationList = (label: string, ids: readonly string[], none: string, testId: string, kindOf: 'upstream' | 'downstream') => {
+      const relationList = (label: string, ids: readonly string[], none: string, testId: string, kindOf: 'upstream' | 'downstream',
+        stubs: { key: string; status: Status | null }[]) => {
         const sec = testid(el('div', 'ap-map-rel'), testId);
         sec.dataset.related = kindOf;
-        sec.append(el('h4', 'ap-map-rel-h', `${label} (${mapNumber(ids.length, language)})`));
-        if (!ids.length) { sec.append(el('p', 'ap-note', none)); return sec; }
+        const count = ids.length + stubs.length;
+        sec.append(el('h4', 'ap-map-rel-h', `${label} (${mapNumber(count, language)})`));
+        if (!count) { sec.append(el('p', 'ap-note', none)); return sec; }
         const ul = el('ul', 'ap-map-rel-list');
         for (const rid of ids) {
           const r = byId.get(rid); if (!r) continue;
@@ -1362,19 +1390,27 @@ export function createDependencyMapView(): DependencyMapView {
           };
           li.append(btn); ul.append(li);
         }
+        for (const stub of stubs) {
+          const li = testid(el('li', 'ap-map-rel-text'), 'map-external-stub');
+          li.dataset.depState = stub.status ?? 'unknown';
+          li.append(el('span', 'ap-map-rel-title', stub.key), el('span', 'ap-map-rel-sub', stub.status ? marks[stub.status] : unknownLabel));
+          ul.append(li);
+        }
         sec.append(ul);
         return sec;
       };
       const upstream = layout ? edges.filter(([, b]) => b === id).map(([a]) => a) : [];
       const downstream = layout ? edges.filter(([a]) => a === id).map(([, b]) => b) : [];
       const order = (ids: string[]) => layout ? layout.order.filter(n => ids.includes(n)) : ids;
-      inspector.append(relationList(c.prerequisites, order(upstream), c.none, 'map-prerequisites', 'upstream'));
-      inspector.append(relationList(c.dependents, order(downstream), c.noDependents, 'map-dependents', 'downstream'));
-      const unlocks = unlocking(id);
+      inspector.append(relationList(c.prerequisites, order(upstream), relations === null || relations?.coverage === 'partial' ? incompleteLabel : c.none, 'map-prerequisites', 'upstream',
+        externalPrereqs.filter(r => r.item === id).map(r => ({ key: externalKey(r.target), status: v.current ? r.observed?.status ?? null : null }))));
+      inspector.append(relationList(c.dependents, order(downstream), c.noDependents, 'map-dependents', 'downstream',
+        externalDependents.filter(r => r.item === id).map(r => ({ key: externalKey(r.dependent), status: v.current ? r.observed?.status ?? null : null }))));
+      const unlocks = [...order(unlocking(id)).map(titleOf), ...externalUnlocking(id)];
       if (unlocks.length) {
         const u = testid(el('div', 'ap-map-rel'), 'map-unlocks');
         u.append(el('h4', 'ap-map-rel-h', c.unlocks));
-        u.append(el('p', 'ap-note', c.unlockHelp(order(unlocks).map(titleOf).join('; '))));
+        u.append(el('p', 'ap-note', c.unlockHelp(unlocks.join('; '))));
         inspector.append(u);
       }
       // Ancestor groups' own recorded prerequisites: labelled group metadata, never task arrows.
@@ -1737,7 +1773,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
           open.type = 'button'; open.onclick = () => env.openSession?.(id);
           return open;
         },
-        ...snapshot, language: resolveLanguage('auto', vc.env.locale), attribution, label: snapshot.picture ? recordedLabel(snapshot.picture.detail.plan, vc.env) : undefined, interaction: binding, frame, layout, panel,
+        ...snapshot, language: resolveLanguage('auto', vc.env.locale), childNeedsYou: vc.env.childNeedsYou, attribution, label: snapshot.picture ? recordedLabel(snapshot.picture.detail.plan, vc.env) : undefined, interaction: binding, frame, layout, panel,
         facts: snapshot.picture?.facts ?? null, status: vc.reading?.status ?? 'all', group: state.group, selected: state.selected,
         onSelect: id => interaction.dispatch({ type: 'select', id }), onStatus: status => interaction.dispatch({ type: 'filters', status }),
         onGroup: group => interaction.dispatch({ type: 'filters', group }), onRetry: () => { map.pause(); vc.setUi({}); vc.retry(); }, onList: () => { view.clearHelp(); interaction.leave(true); },
@@ -1798,9 +1834,10 @@ export function readinessText(item: ItemView, fact: DerivedTask | undefined, gui
   const counts = prerequisiteCounts(fact), states = cues ? prerequisiteStates(counts, language) : '';
   if (fact?.group === 'ready') return fact.prerequisites.length ? c.readyDeps : c.readyNoDeps;
   if (fact?.group === 'skipped') {
-    const skipped = [...new Set(fact.prerequisites.filter(p => p.kind === 'task' && p.status === 'skipped').map(p => p.id))];
-    return c.skippedDeps(skipped.map(titleOf).join('; ')) + (states ? c.unfinishedStates(states) : '');
+    const skipped = [...new Set(fact.prerequisites.flatMap(p => p.kind === 'task' && p.status === 'skipped' ? [p.plan ? `${p.plan}/${p.id}` : titleOf(p.id)] : []))];
+    return c.skippedDeps(skipped.join('; ')) + (states ? c.unfinishedStates(states) : '');
   }
+  if (fact?.incomplete && !counts.unfinished) return INCOMPLETE_PREREQUISITES[language];
   return c.waitingStates(mapCount(counts.unfinished, 'unfinished', language), states);
 }
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { childPlanProgressModules } from './child-plan-progress-modules.ts';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
 import * as liveModule from '../../ui/shared/live.ts';
 const { EMPTY_LIVE } = liveModule;
@@ -37,7 +38,7 @@ function statusSpec(globals: Record<string, unknown> = {}, heightModule: object 
     if (name === './selection.ts') return { StatusSelection };
     if (name === '../shared/height.ts') return heightModule;
     if (name === '../shared/subagents.ts') return { rosterFor: () => null };
-    return {}; // rendering-only imports are deliberately not executed here
+    return childPlanProgressModules[name] ?? {}; // Other rendering-only imports are not executed here.
   } });
   return spec;
 }

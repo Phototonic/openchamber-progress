@@ -922,8 +922,9 @@ Review rollout checklist
 
 ## Task readiness
 
-Read-only classification of an **active** plan's tasks in the shared **List** (rail and board; see Progress list): the Up next rows' Ready / Waits on N, the ready and waiting chips, and each row's Needs first and Unlocks facts. It says which recorded tasks are ready to start, waiting on recorded prerequisites, or explicitly blocked. It is not permission to start, proof that every real-world prerequisite is known, or a completion claim. Finished, cancelled and failed plans, Work Status, board list rows and the Plan document and History panels have no readiness. There is no cross-plan readiness.
-- **Input.** The selected plan plus its complete detail at the same plan key and revision (`readiness.ts`), derived on each paint; no extra request, cache or polling. Only declared direct prerequisites (`dependencies`, intra-plan item IDs) count; nothing is inferred from activity, age, ancestry, titles or directories, and a done task is not re-judged from its own prerequisites.
+Read-only classification of an **active** plan's tasks in the shared **List** (rail and board; see Progress list): the Up next rows' Ready / Waits on N, the ready and waiting chips, and each row's Needs first and Unlocks facts. It says which recorded tasks are ready to start, waiting on recorded prerequisites, or explicitly blocked. It is not permission to start, proof that every real-world prerequisite is known, or a completion claim. Finished, cancelled and failed plans, Work Status, board list rows and the Plan document and History panels have no readiness.
+- **Input.** The selected plan plus its complete detail at the same plan key and revision (`readiness.ts`). Only declared direct prerequisites count: local `dependencies` or an opted-in `requires` reference to another plan in the same source. Nothing is inferred from activity, age, ancestry, titles or directories, and a task is not re-judged from its own prerequisites.
+- **Other plans.** List facts and the Map inspector show a small `source/plan/task` reference with its reported status or **Unknown**. This reference is not a button to a same-ID local task, and no remote cards or arrows enter the selected graph. Reverse Unlocks next names its dependent by the same qualified identity. Unknown prerequisites keep a task waiting; incomplete evidence cannot produce Ready or Unlocks next. A remote report or cleanup can change advice without a local revision. During board search the selected plan's relation facts ride on the existing freshness call: no relation-only detail request, and no extra read on capture or revision changes. Older services without the capability provide local-only advice (see [Compatibility](compatibility.md#cross-plan-prerequisites-and-downgrade)). Handoff and composer use the same current prerequisite facts; Work Status never requests the overlay.
 - **Shared derivation.** `dependency-derivation.ts` accepts the common structural fields of complete detail or plan-graph items from one caller-validated committed snapshot; its results belong only to that snapshot. `readiness.ts` delegates dependency decisions and preserves display enrichment and stored order. Invalid reason priority is duplicate ID, self-dependency, then cycle, including resolvable group edges; invalid graphs return no partial derivation. Every task, including working/done/skipped tasks, has structural longest-path depth: 0 for no recorded prerequisites, otherwise one plus the maximum prerequisite depth. Groups have no depth, and status or parent containment never changes topology. An unresolved/group direct reference makes task depth null and propagates null through task dependents, without changing direct-readiness precedence. `unlocksNext` is only the pending tasks whose references all resolve to tasks and whose sole distinct non-done prerequisite is the named task: hypothetically reporting only that prerequisite done would make them ready, not authorize work. Fresh on-demand upstream/downstream walks include only resolved task-to-task paths, exclude the start and duplicates, and return null for absent/group query IDs. Preparation and retained storage are O(V + E); each closure costs O(V + E) time and O(V) space, not an eager all-pairs closure table. The dependency map (board Map tab and rail Plan view Map) consumes the same derivation; see Dependency map.
 - **Precedence** (first match wins):
   1. plan not active → no section; detail loading/failed/for another revision → no list;
@@ -932,7 +933,7 @@ Read-only classification of an **active** plan's tasks in the shared **List** (r
   4. reported `blocked` → **Blocked** (below), even with every prerequisite done or none recorded; it is never cleared automatically;
   5. a pending task with any skipped prerequisite → **Waiting — skipped prerequisite**, a distinct subgroup of Waiting. A skipped prerequisite never counts as done; the entry still lists every other reason and appears once;
   6. any other prerequisite not explicitly done, unavailable or a group → **Waiting on prerequisites**;
-  7. otherwise, including an empty or omitted list → **Ready to start**.
+  7. otherwise, with complete evidence (including a known empty set) → **Ready to start**.
 - **Explanations.** Every recorded prerequisite is listed in recorded order with its title and reported status, done ones included, and a task prerequisite is a button. An ID with no item shows the recorded reference and "Prerequisite task unavailable" (no title, no link) and keeps its dependant from being ready; a group reference says it can't count as done. Each entry names its parent group ("In …"); an unresolvable parent reads "Parent group unavailable".
 - **Honest copy.** The counts' ⓘ and each row's Needs first ⓘ say that only recorded prerequisites are used and others may not be recorded. An omitted or empty list is "No prerequisites recorded", never "none exist". This is the shared recorded-information rule for every surface that describes prerequisites (readiness, handoff, History change digests and any later map): absent recorded edges say `No prerequisites recorded`, never "needs nothing", a bare "none" or a claim that an agent verified independence, and no certainty signal is inferred from an empty list. A zero ready group or chip is simply not drawn. Empty, all-skipped and all-done active plans make no completion claim. While any detail page is pending nothing is classified (no rows or chips, no "nothing ready" flash); a failed read keeps the existing Tasks error and Try again. Data kept under the stale banner is qualified by a visible line "Last reported readiness. It may be out of date and isn’t a current recommendation."; a newer revision or lifecycle never reuses the older result.
 - **Attribution.** Assignment comes only from the item's recorded `assigneeSessionId` (no link, owner, reporter or selected-session fallback). Three cases:
@@ -941,13 +942,17 @@ Read-only classification of an **active** plan's tasks in the shared **List** (r
   - neither → "Assignee: Not recorded" (in the expanded row).
 
   "Assigned to the selected session" needs the same recorded session as the surface's comparison session **and** a plan from the verified bound source: the rail compares with its selected session; the board only with an explicit session filter, otherwise labels stay neutral ("Assigned to …" with the live state, such as "Not open in this window"). Host A/B/null changes never filter the board. A plan from another or unverified source never borrows this host's session titles ("Assigned to Session … · from another OpenCode setup"). Reports stay separate from assignment: "Reported directly by …" and "Reported by <reporter> for <child>"; repeated contributions give one line each and never add entries, tasks or counts.
-- **Navigation.** Prerequisites ("Show prerequisite: …") and Unlocks entries ("Show task: …") in an expanded row are native buttons. They use the task view's navigation path (see Task view), so a target hidden by a task filter, such as a done prerequisite under Unfinished, shows all tasks again first. Activation looks only inside the plan article that holds the button (same plan ID, source and revision), opens collapsed ancestor groups, focuses the canonical row `item-<id>` (`tabindex=-1`, focus ring) and scrolls it into view instantly, so reduced motion needs nothing extra. No request, route, deep link or session action; "Open session" keeps its existing gate. A button from a replaced paint does nothing; a missing target in the current article shows a local notice. Refreshes never move focus. Focus that survives a repaint returns only to the same plan (source + ID), never a same-ID item of another plan.
+- **Navigation.** Local prerequisites ("Show prerequisite: …") and Unlocks entries ("Show task: …") in an expanded row are native buttons. They use the task view's navigation path (see Task view), so a target hidden by a task filter, such as a done prerequisite under Unfinished, shows all tasks again first. Activation looks only inside the plan article that holds the button (same plan ID, source and revision), opens collapsed ancestor groups, focuses the canonical row `item-<id>` (`tabindex=-1`, focus ring) and scrolls it into view instantly, so reduced motion needs nothing extra. No request, route, deep link or session action; "Open session" keeps its existing gate. A button from a replaced paint does nothing; a missing target in the current article shows a local notice. Refreshes never move focus. Focus that survives a repaint returns only to the same plan (source + ID), never a same-ID item of another plan.
 - **Limits.** A missing `dependencies` field and an explicit empty list cannot distinguish "none" from "not recorded". Readiness reflects the last read, not live state.
 
 ## Waiting delegation notes
 
 On rail and board task rows, an eligible pending or reserved coordinator handoff
 adds the faint note **Next sub-agent will take this** to the declared tasks only.
+For parallel labelled handoffs the note instead reads **Waiting for sub-agent
+handoff**, with the matching label. Cancelling or binding one declaration
+clears only its own tasks' note on refresh; another label can still wait or show
+its own refusal.
 Expanded facts explain that no work has started and no sub-agent is assigned yet.
 A refused handoff instead says **Sub-agent handoff refused**, with its reason
 and recovery: the coordinator can plan the handoff again for the current plan,
@@ -957,9 +962,10 @@ readiness, filters, summaries or the Needs you inbox. Bound, cancelled,
 invalidated and absent declarations show no note; incomplete or doubtful proof
 never becomes a waiting claim.
 
-The guests opt in only when health advertises `delegationIntent: 1`. The
-ordinary list refresh includes `delegationIntent=1`, and the first detail read
-requests the overlay. A changed row `delegationToken` retires the old note and
+The guests opt in to `delegationIntent=2` on the list and first detail read only
+when health advertises `labelledDelegations: 1`. With only `delegationIntent: 1`
+advertised they request the legacy singleton view, never substituting it for
+one of several declarations. A changed row `delegationToken` retires the old note and
 re-reads detail even when progress revision did not change, keeping task rows
 painted. During board search, the same refresh cadence checks the open plan's
 first detail page with the overlay opted in, because search freshness does not
@@ -2023,3 +2029,23 @@ Each production frame passes its attribution projection (`mapAttribution`, see S
 - **Limits.** Card titles are clamped, with full text in the accessible name and summary. Only the frame acted in announces, never polls. Current browser checks inspect the accessibility tree and live region, not native screen-reader speech. Earlier map layouts had isolated Orca speech-text verification; that is not certification of this layout or other screen readers. Synthetic browser evidence is not physical-phone, native-host resizing or rail-close acceptance.
 
 Phone QA retains native first-tap Help open/close and Map | List switching before gestures. In Chromium touch emulation, the same raw first tap after a canvas pan was suppressed on Help, an independent native disclosure and a plain button outside the map alike: all received uncancelled touch events but no mouse or click events. The driver records that control comparison in `post-pan-controls.json` and requires Help to match the native controls, without retrying to pass. This is a browser/CDP limitation, not evidence that post-pan tapping works on a physical phone; that check remains pending.
+
+### Child plans
+
+When a coordinator links a separate plan to a task, List and Map show
+**Child plan** and the child's reported fraction on the existing task. The
+expanded List row and selected Map inspector show the full child fact. Map
+does not add the child's cards or arrows. The board plan row and Work Status
+show **Child plans**, adding done and total across distinct directly linked
+plans. Work Status uses its existing progress row. For example, the parent
+can remain **In progress · 0/1** even when **Child plans: 2/3** is visible.
+The local fraction, state word and explicit finish never roll up.
+
+**Needs you** in a child fact reflects an already qualifying, current and
+visible inbox request for the child. It does not create a second request or
+increase the parent's badge or the session inbox count. A child with blocked
+work but no current visible qualifying request can show **Blocked** instead;
+hiding the original request on this device also removes its reflected label.
+Unavailable observations show **Progress unknown** when none can be read, or
+mark the available subtotal **Partial** rather than counting missing work as
+zero. The existing refresh picks up child-only reports without a parent report.

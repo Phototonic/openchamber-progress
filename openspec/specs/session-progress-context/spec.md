@@ -39,7 +39,7 @@ Action-scoped reads and selection SHALL require the explicit session, verified s
 
 ### Requirement: Explicit local return to current-session scope
 
-The pinned-scope label SHALL offer a visible, keyboard-accessible localized **Show current session** control, including when the target is unavailable. Reset SHALL retire the pinned reading and use normal host current-session scope without changing host selection or progress. The same retained item replay MUST NOT undo that reset in the current frame. Documentation SHALL distinguish the historical 2.7.1 reopening limitation from the remaining identical-item ambiguity in [OpenChamber issue #6938](https://github.com/openchamber/openchamber/issues/6938).
+The pinned-scope label SHALL offer a visible, keyboard-accessible localized **Show current session** control even for an unavailable target. Reset SHALL retire the pinned reading and return to current-session scope without changing host selection or progress. Replaying the same item MUST NOT undo the reset in that frame. Documentation SHALL distinguish the 2.7.1 reopening limit from the remaining [identical-item ambiguity](https://github.com/openchamber/openchamber/issues/6938).
 
 #### Scenario: Ordinary reopening on a host that retains the action item
 - **WHEN** the user opens session A's Progress, closes the panel and reopens it from the toolbar while B is current, and the host still supplies A's item

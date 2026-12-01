@@ -128,7 +128,7 @@ export function registerSessionActions(host: ActionHost, mono: () => number = ()
       const scope = contextScope(read.plans, item.sessionId);
       const plan = read.plans.find(p => p.key === saved) ?? automaticPlan(scope);
       if (!plan) return 'noPlan';
-      const result = await readDetail(guarded, plan, mono, read);
+      const result = await readDetail(guarded, plan, mono, read, false, false, listed.health?.planRelations === 1);
       checkpoint();
       if (!result.ok) throw new Refusal(failureNotice(result.failure, 'incomplete'));
       if (result.plan.cleanup?.state === 'archived'

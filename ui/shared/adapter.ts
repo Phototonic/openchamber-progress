@@ -5,12 +5,13 @@ import { CAPTURE_LIMITS } from '../../shared/document-comparison.ts';
 import { PLAN_USER_CANCEL, PLAN_USER_CANCEL_MAX_BYTES, type UserCancelReceipt, type UserCancelRequest } from '../../shared/user-cancel.ts';
 import { BLOCKER_LIMITS, LIMITS, REPORTED_DURATIONS_LIMITS, MANAGED_ACTION_CODES, MANAGED_ACTION_STAGES, identifier, type PlanActivityRequest, type PlanActivityRow, type PlanGraphRequest, type PlanGraphRead } from '../../shared/progress.ts';
 import { GRAPH_LIMITS, graphInteger, graphItems } from '../../shared/plan-graph.ts';
+import { PLAN_RELATIONS, readChildPlanRollup, readPlanRelations } from '../../shared/plan-relations.ts';
 import { parseTurnObservation } from './turn-observation.ts';
 import { parseManagedFreshStepProgress, parseManagedStepProgress } from './setup-steps.ts';
 import type { CaptureRequest, CaptureEntry, CaptureIndex, CaptureComparison, CaptureIdentity } from '../../shared/document-comparison.ts';
 import type { DismissLossRequest, DismissLossReply, ReconcileRequest, RunRead, RunRequest, RunRow } from '../../shared/subagent-runs.ts';
 import { NEEDS_YOU_LIMITS, supportsNeedsYou, type NeedsYouRequest } from '../../shared/needs-you.ts';
-import { DELEGATION_VIEW_LIMITS, supportsDelegationIntent } from '../../shared/delegation-view.ts';
+import { DELEGATION_VIEW_LIMITS, LABELLED_DELEGATIONS, supportsDelegationIntent, type DelegationQueryVersion } from '../../shared/delegation-view.ts';
 import type {
   InboxRowView, InboxWindowView, IntentRefusal, IntentView,
   AssignmentBindingView, BlockerCategory, BlockerView, ContributionView, DigestEvents, DigestFacet, DigestFacts, DigestReason, DigestReference, DigestRequest, DigestTask, DigestView, DocumentRefView, DocumentState, HealthView, HistoryEntry, ItemStatus, ItemView, Lifecycle, PlanView, SetupView, SourceView,
@@ -62,7 +63,7 @@ export function parseHealth(body: string): HealthView & { planComposerHandoff?: 
   const composer = v.planComposerHandoff === 1 ? { planComposerHandoff: 1 as const } : {};
   const userCancel: Pick<HealthView, 'planUserCancel'> = v.ready && v.planUserCancel === PLAN_USER_CANCEL ? { planUserCancel: PLAN_USER_CANCEL } : {};
   const state = v.state === 'starting' || v.state === 'unconfigured' || v.state === 'ready' || v.state === 'refused' ? v.state : undefined;
-  return { ...composer, ...(state ? {state} : {}), ready: v.ready, sqlite: v.sqlite === true, node: optStr(runtime.node), diagnostics: Array.isArray(v.diagnostics) ? v.diagnostics.filter(isStr) : [], ...(v.planGraph === 1 ? { planGraph: 1 as const } : {}), ...(v.planCleanup === 1 ? { planCleanup: 1 as const } : {}), ...(v.planCleanupActive === 1 ? { planCleanupActive: 1 as const } : {}), ...userCancel, ...(v.planChangeDigests === 1 ? { planChangeDigests: 1 as const } : {}), ...(v.planTaskSearch === 1 ? { planTaskSearch: 1 as const } : {}), ...(v.documentCaptureComparison === 1 ? { documentCaptureComparison: 1 as const } : {}), ...(v.subagentRuns === 1 ? { subagentRuns: 1 as const } : {}), ...(supportsNeedsYou(v.needsYouInbox) ? { needsYouInbox: 1 as const } : {}), ...(supportsDelegationIntent(v.delegationIntent) ? { delegationIntent: 1 as const } : {}), ...(v.ready === true && v.reportedDurations === 1 ? { reportedDurations: 1 as const } : {}) };
+  return { ...composer, ...(state ? {state} : {}), ready: v.ready, sqlite: v.sqlite === true, node: optStr(runtime.node), diagnostics: Array.isArray(v.diagnostics) ? v.diagnostics.filter(isStr) : [], ...(v.planGraph === 1 ? { planGraph: 1 as const } : {}), ...(v.ready && v.planRelations === PLAN_RELATIONS ? { planRelations: PLAN_RELATIONS } : {}), ...(v.ready && v.childPlanProgress === 1 ? { childPlanProgress: 1 as const } : {}), ...(v.planCleanup === 1 ? { planCleanup: 1 as const } : {}), ...(v.planCleanupActive === 1 ? { planCleanupActive: 1 as const } : {}), ...userCancel, ...(v.planChangeDigests === 1 ? { planChangeDigests: 1 as const } : {}), ...(v.planTaskSearch === 1 ? { planTaskSearch: 1 as const } : {}), ...(v.documentCaptureComparison === 1 ? { documentCaptureComparison: 1 as const } : {}), ...(v.subagentRuns === 1 ? { subagentRuns: 1 as const } : {}), ...(supportsNeedsYou(v.needsYouInbox) ? { needsYouInbox: 1 as const } : {}), ...(supportsDelegationIntent(v.delegationIntent) ? { delegationIntent: 1 as const } : {}), ...(v.ready === true && v.labelledDelegations === LABELLED_DELEGATIONS ? { labelledDelegations: LABELLED_DELEGATIONS } : {}), ...(v.ready === true && v.reportedDurations === 1 ? { reportedDurations: 1 as const } : {}) };
 }
 
 /**
@@ -91,14 +92,16 @@ export function parseReportedDurations(v: unknown): { planMs: number | null; don
  * Waiting-delegation overlay (shared/delegation-view.ts). `delegationIntent=1` is sent on list
  * pages and the first detail page only when health advertises it; older services never see it.
  */
-export const delegationQuery = (asked: boolean): Record<string, string> => (asked ? { delegationIntent: '1' } : {});
+export const delegationQuery = (asked: DelegationQueryVersion): Record<string, string> => (asked ? { delegationIntent: asked === 2 ? '2' : '1' } : {});
+export const delegationVersion = (asked: boolean, health?: Pick<HealthView, 'delegationIntent' | 'labelledDelegations'> | null): DelegationQueryVersion =>
+  asked && (health?.labelledDelegations === LABELLED_DELEGATIONS ? 2 : health?.delegationIntent === 1);
 const tokenText = (v: unknown): v is string => isStr(v) && v.length > 0 && !v.includes('\0') && new TextEncoder().encode(v).length <= DELEGATION_VIEW_LIMITS.tokenBytes;
 const intentId = (v: unknown): v is string => isStr(v) && v.length > 0 && v.length <= DELEGATION_VIEW_LIMITS.identifierCodeUnits && !v.includes('\0');
 const REFUSALS: Record<string, IntentRefusal> = {
   'relevant-change': 'changed', conflict: 'changed', 'structural-change': 'structure', closed: 'closed',
   assignment: 'assignment', 'source-unverified': 'unverified', unverified: 'unverified', 'incomplete-proof': 'unverified', 'missing-proof': 'unverified', budget: 'unverified',
 };
-const UNAVAILABLE = new Set(['budget', 'legacy', 'unverified', 'invalid', 'capture-unavailable']);
+const UNAVAILABLE = new Set(['budget', 'legacy', 'unverified', 'invalid', 'capture-unavailable', 'labelled']);
 function intentDeclaration(v: unknown, revision: number, dispatched: boolean | null, cancelled = false) {
   check(isRec(v) && intentId(v.oid) && intentId(v.coordinatorSessionId) && isInt(v.declaredRevision) && v.declaredRevision >= 1 && v.declaredRevision <= revision, 'unreadable declaration');
   const ids = v.taskIds;
@@ -115,40 +118,62 @@ function intentDeclaration(v: unknown, revision: number, dispatched: boolean | n
  * revision, structure and cleanup). Never throws: doubt is `unknown`, which paints nothing, so an
  * optional overlay cannot fail the detail read or turn into a guess.
  */
-export function parseIntent(v: unknown, envelope: EnvelopeView, plan: PlanView): IntentView {
+export function parseIntent(v: unknown, envelope: EnvelopeView, plan: PlanView, plural = false): IntentView {
   const token = isRec(v) && tokenText(v.token) ? v.token : null;
   try {
-    check(isRec(v) && token !== null && v.protocolVersion === SUPPORTED_PROTOCOL && v.schemaVersion === SUPPORTED_SCHEMA && v.delegationIntent === 1, 'unreadable overlay');
+    check(isRec(v) && token !== null && v.protocolVersion === SUPPORTED_PROTOCOL && v.schemaVersion === SUPPORTED_SCHEMA &&
+      (plural ? v.labelledDelegations === LABELLED_DELEGATIONS : v.delegationIntent === 1), 'unreadable overlay');
     const b = v.sourceBinding, c = v.cleanup;
     check(envelope.binding.verified && v.storeId === envelope.storeId && isRec(b) && b.verified === true && b.sourceId === envelope.binding.sourceId && v.source === plan.sourceId && v.source === b.sourceId, 'overlay for another store or binding');
     check(v.plan === plan.id && v.revision === plan.revision && v.structuralRevision === plan.structuralRevision && isRec(c) && c.state === 'visible' && c.revision === (plan.cleanup?.revision ?? 0) && plan.cleanup?.state !== 'archived', 'overlay for another plan state');
     check(isIso(v.readAt), 'overlay has no read time');
     const r = v.result;
     check(isRec(r), 'overlay has no result');
-    if (r.availability === 'unavailable') { check(r.complete === false && UNAVAILABLE.has(String(r.reason)) && !('disposition' in r), 'unreadable unavailability'); return { token, state: 'unknown' }; }
-    check(r.availability === 'ready' && r.complete === true && isRec(r.disposition), 'unreadable disposition');
-    const d = r.disposition;
+    if (r.availability === 'unavailable') { check(r.complete === false && UNAVAILABLE.has(String(r.reason)) && !('disposition' in r) && !('entries' in r), 'unreadable unavailability'); return { token, state: 'unknown' }; }
+    check(r.availability === 'ready', 'unreadable disposition');
+    if (!plural) {
+      check(r.complete === true, 'unreadable singleton');
+      return parseDisposition(r.disposition, plan.revision, token);
+    }
+    check(typeof r.complete === 'boolean' && Array.isArray(r.entries) && r.entries.length <= DELEGATION_VIEW_LIMITS.receipts && !('disposition' in r), 'unreadable declarations');
+    const notes: Extract<IntentView, { state: 'plural' }>['notes'] = [], labels = new Set<string | null>();
+    for (const entry of r.entries) {
+      check(isRec(entry) && (entry.label === null || isStr(entry.label) && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/.test(entry.label)) && !labels.has(entry.label), 'unreadable label');
+      labels.add(entry.label);
+      check(isRec(entry.disposition) && entry.disposition.state !== 'none' && isRec(entry.disposition.declaration) &&
+        entry.disposition.declaration.coordinatorSessionId === plan.ownerSessionId, 'unreadable labelled declaration');
+      const parsed = parseDisposition(entry.disposition, plan.revision, token);
+      check(parsed.state !== 'unknown', 'unreadable labelled disposition');
+      if (entry.label === null && r.entries.length === 1 && r.complete) return parsed;
+      if (parsed.state === 'waiting' || parsed.state === 'refused') notes.push({ ...parsed, label: entry.label });
+    }
+    return { token, state: 'plural', complete: r.complete, notes };
+  } catch {
+    return { token, state: 'unknown' };
+  }
+}
+
+function parseDisposition(value: unknown, revision: number, token: string): IntentView {
+    check(isRec(value), 'unreadable disposition');
+    const d = value;
     const reason = (x: unknown) => { check(isStr(x) && x.trim().length > 0 && x.length <= DELEGATION_VIEW_LIMITS.reasonCodeUnits && !x.includes('\0'), 'unreadable reason'); return x; };
     switch (d.state) {
       case 'none': return { token, state: 'clear' };
       case 'pending': case 'reserved':
         check(d.eligible === true, 'ineligible waiting intent');
-        return { token, state: 'waiting', taskIds: intentDeclaration(d.declaration, plan.revision, d.state === 'reserved') };
+        return { token, state: 'waiting', taskIds: intentDeclaration(d.declaration, revision, d.state === 'reserved') };
       case 'bound':
-        intentDeclaration(d.declaration, plan.revision, true);
-        check(intentId(d.childSessionId) && isInt(d.boundRevision) && d.boundRevision >= 1 && d.boundRevision <= plan.revision, 'unreadable binding');
+        intentDeclaration(d.declaration, revision, true);
+        check(intentId(d.childSessionId) && isInt(d.boundRevision) && d.boundRevision >= 1 && d.boundRevision <= revision, 'unreadable binding');
         return { token, state: 'clear' };
       case 'cancelled': case 'invalidated':
-        intentDeclaration(d.declaration, plan.revision, null, d.state === 'cancelled'); reason(d.reason);
+        intentDeclaration(d.declaration, revision, null, d.state === 'cancelled'); reason(d.reason);
         return { token, state: 'clear' };
       case 'refused':
         check(d.recovery === 'redeclare-or-link', 'unknown recovery');
-        return { token, state: 'refused', taskIds: intentDeclaration(d.declaration, plan.revision, null), reason: REFUSALS[reason(d.reason)] ?? 'other' };
+        return { token, state: 'refused', taskIds: intentDeclaration(d.declaration, revision, null), reason: REFUSALS[reason(d.reason)] ?? 'other' };
       default: return { token, state: 'unknown' };
     }
-  } catch {
-    return { token, state: 'unknown' };
-  }
 }
 
 /**
@@ -448,7 +473,12 @@ export function parsePlansPage(body: string) {
   // Optional turn observation, checked against each row and this reply's identity (list rows only:
   // the selected-plan note follows the current list, never a cached detail page).
   const raw = v.data as unknown[];
-  return { envelope, ...rows, data: rows.data.map((plan, i) => withTurnObservation(plan, isRec(raw[i]) ? raw[i].turnObservation : undefined, envelope)) };
+  return { envelope, ...rows, data: rows.data.map((plan, i) => {
+    const row = raw[i];
+    const childPlans = isRec(row) && envelope.binding.verified && envelope.binding.sourceId === plan.sourceId &&
+      envelope.sources.some(s => s.id === plan.sourceId && s.verified) ? readChildPlanRollup(row.childPlans, plan.id) : undefined;
+    return withTurnObservation(childPlans ? { ...plan, childPlans } : plan, isRec(row) ? row.turnObservation : undefined, envelope);
+  }) };
 }
 
 function withTurnObservation(plan: PlanView, v: unknown, e: EnvelopeView): PlanView {
@@ -508,7 +538,9 @@ export function parsePlanPage(body: string) {
   return {
     envelope,
     plan,
-    intent: v.delegationIntent === undefined ? undefined : parseIntent(v.delegationIntent, envelope, plan),
+    relations: envelope.binding.verified && envelope.sources.some(s => s.id === plan.sourceId && s.verified)
+      ? readPlanRelations(v.planRelations, { source: plan.sourceId, plan: plan.id, revision: plan.revision, cleanupRev: plan.cleanup?.revision ?? 0 }) : null,
+    intent: v.labelledDelegations !== undefined ? parseIntent(v.labelledDelegations, envelope, plan, true) : v.delegationIntent === undefined ? undefined : parseIntent(v.delegationIntent, envelope, plan),
     items: page(v.items, (x) => parseItem(x, plan.id, plan.revision, plan.ownerSessionId), 'Plan items'),
     contributions: page(v.contributions, (x) => parseContribution(x, plan.id), 'Plan contributions'),
     links: (Array.isArray(v.links) ? v.links : []).map((l) => {
@@ -763,7 +795,7 @@ export function parseSearchWindow(body: string, request: SearchRequest, expect: 
 }
 
 /** GET /v1/search-state: exactly the requested keys, in order, for the requested store. */
-export function parseSearchState(body: string, storeId: string, keys: SearchKeyView[]): SearchStateView {
+export function parseSearchState(body: string, storeId: string, keys: SearchKeyView[], relations = false): SearchStateView {
   const v: unknown = JSON.parse(body);
   check(isRec(v), 'Search freshness reply is not an object.');
   const id = searchIdentity(v);
@@ -778,7 +810,10 @@ export function parseSearchState(body: string, storeId: string, keys: SearchKeyV
     const turnObservation = row.exists && c.state === 'visible' ? parseTurnObservation(row.turnObservation, { storeId: id.storeId, binding: id.binding, source: keys[i].source, plan: keys[i].plan, revision: row.revision as number | null, cleanupRev: c.revision as number }) : undefined;
     return { source: keys[i].source, plan: keys[i].plan, exists: row.exists, revision: row.revision as number | null, cleanup: { state: c.state as 'visible' | 'archived' | 'deleted', revision: c.revision as number }, ...(turnObservation ? { turnObservation } : {}) };
   });
-  return { ...id, captureEnabled: v.captureEnabled, data };
+  const first = data[0];
+  const planRelations = id.binding.verified && first.exists && first.revision !== null
+    ? readPlanRelations(v.planRelations, { source: first.source, plan: first.plan, revision: first.revision, cleanupRev: first.cleanup.revision }) : null;
+  return { ...id, captureEnabled: v.captureEnabled, data, ...(relations ? { planRelations } : {}) };
 }
 
 /** GET /v1/setup and POST /v1/setup/<action> replies. */

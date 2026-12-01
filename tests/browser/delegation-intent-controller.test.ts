@@ -22,7 +22,7 @@ import { currentIntent } from '../../ui/shared/intent.ts';
 import { readingRequest, type InboxReading } from '../../ui/shared/inbox-view.ts';
 import type { PlanDetail, PlanView } from '../../ui/shared/model.ts';
 import { INTENT_CANCELLED, INTENT_PENDING, INTENT_REFUSED } from '../fixtures/attention-contracts.ts';
-import { HEALTH, SRC, planPage, plansPage, setupRead, summary } from './fixtures.ts';
+import { HEALTH, S, SRC, planPage, plansPage, setupRead, summary } from './fixtures.ts';
 
 type Rec = Record<string, any>;
 const reply = (body: unknown, status = 200): GuestRequestResult => ({ status, body: JSON.stringify(body) });
@@ -33,7 +33,7 @@ const ITEMS = [{ id: 'task-a', title: 'Draft', kind: 'task' as const, status: 'p
 const overlay = (base: unknown) => { const v = structuredClone(base) as Rec; Object.assign(v, { storeId: 'store-1', source: SRC, sourceBinding: { sourceId: SRC, verified: true } }); return v; };
 type Ui = { n: number };
 
-function controller(surface: 'panel' | 'status' = 'panel', capable = true, searching = false, inbox = false) {
+function controller(surface: 'panel' | 'status' = 'panel', capable = true, searching = false, inbox = false, plural = false) {
   const listeners: Record<string, (v?: any) => void> = {};
   const requests: GuestRequest[] = [];
   const el = (): any => ({ dataset: {}, children: [], append() {}, replaceChildren() {}, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [], contains: () => false, getAnimations: () => [] });
@@ -41,12 +41,14 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
   const document = { documentElement: el(), head: el(), body: el(), visibilityState: 'visible', activeElement: null, getElementById: (id: string) => id === 'root' ? mount : {}, addEventListener() {}, scrollingElement: { scrollTop: 0 } };
   const state = { token: 'intent-pending', overlay: overlay(INTENT_PENDING) as Rec | null, revision: 3 };
   const plan = () => ({ ...summary('plan-alpha', ITEMS, { revision: state.revision, cleanup: { state: 'visible', revision: 0 } } as never), ...(state.token ? { delegationToken: state.token } : {}) });
-  const normal = (q: GuestRequest) => reply({ ...planPage(plan() as never, ITEMS, [], undefined, []), ...(q.query?.delegationIntent === '1' && state.overlay ? { delegationIntent: state.overlay } : {}) });
+  const normal = (q: GuestRequest) => reply({ ...planPage(plan() as never, ITEMS, [], undefined, []),
+    ...(q.query?.delegationIntent === '1' && state.overlay ? { delegationIntent: state.overlay } : {}),
+    ...(q.query?.delegationIntent === '2' && state.overlay ? { labelledDelegations: state.overlay } : {}) });
   let detail: (q: GuestRequest) => Promise<GuestRequestResult> | GuestRequestResult = normal;
   const host = {
     serviceRequest: async (q: GuestRequest) => {
       requests.push(q);
-      if (q.path === '/health') return reply({ ...HEALTH, ...(capable ? { delegationIntent: 1 } : {}) });
+      if (q.path === '/health') return reply({ ...HEALTH, ...(capable ? { delegationIntent: 1 } : {}), ...(plural ? { labelledDelegations: 1 } : {}) });
       if (q.path === '/v1/setup') return reply(setupRead());
       if (q.path === '/v1/plans') return reply(plansPage([plan() as never]));
       if (q.path === '/v1/plan') return detail(q);
@@ -230,6 +232,36 @@ test('a pending declaration shows from the detail overlay; an unchanged token ne
     for (let i = 0; i < 3; i++) await c.poll();
     assert.equal(c.reads(), reads, 'the note adds no detail read or polling loop of its own');
     assert.ok(c.requests.every((q) => q.method === 'GET'), 'reads only; nothing settles, assigns or dispatches');
+  } finally { c.stop(); }
+});
+
+test('plural note refresh keeps an independent sibling and never clears incomplete evidence as empty', async () => {
+  const c = controller('panel', true, false, false, true);
+  const pending = (label: string, task: string) => ({
+    label, disposition: { state: 'pending', eligible: true, declaration: {
+      oid: label, coordinatorSessionId: S.M, declaredRevision: 2, taskIds: [task], dispatch: null,
+    } },
+  });
+  const lint = pending('lint', 'task-a'), docs = pending('docs', 'task-b');
+  const select = (token: string, entries: unknown[], complete = true) => {
+    const { delegationIntent: _legacy, ...base } = overlay(INTENT_PENDING);
+    c.state.token = token;
+    c.state.overlay = { ...base, token, labelledDelegations: 1, result: { availability: 'ready', complete, entries } };
+  };
+  try {
+    select('pending-two', [lint, docs]); c.ready(); await settle();
+    assert.deepEqual([...c.intent!.tasks], [['task-a', { state: 'waiting', label: 'lint' }], ['task-b', { state: 'waiting', label: 'docs' }]]);
+    assert.ok(c.requests.filter(q => q.path === '/v1/plans' || q.path === '/v1/plan').every(q => q.query?.delegationIntent === '2'));
+    select('lint-cancelled', [
+      { ...lint, disposition: { state: 'cancelled', reason: 'cancelled', declaration: { ...lint.disposition.declaration, taskIds: [] } } },
+      docs,
+    ]);
+    await c.poll();
+    assert.deepEqual([...c.intent!.tasks], [['task-b', { state: 'waiting', label: 'docs' }]]);
+    select('incomplete', [], false); await c.poll();
+    assert.equal(c.intent?.state, 'unknown');
+    assert.equal(c.intent.tasks.size, 0);
+    assert.equal(c.plan.revision, 3);
   } finally { c.stop(); }
 });
 

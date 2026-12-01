@@ -5,6 +5,7 @@ import { mentionBody, searchMentions, resolveMention } from './mentions.ts';
 import { decodeTurnEvent, type OnTurnEvent } from './turn-event-ingress.ts';
 import type { TurnObservations } from './turn-observations.ts';
 import { GRAPH_LIMITS } from '../shared/plan-graph.ts';
+import { PLAN_RELATIONS } from '../shared/plan-relations.ts';
 import { RUN_LIMITS, parseReconcileBody, parseDismissLossBody, type RunRequest } from '../shared/subagent-runs.ts';
 import { parseCaptureBinding } from '../shared/document-captures.ts';
 import { PLAN_USER_CANCEL, PLAN_USER_CANCEL_MAX_BYTES, PLAN_USER_CANCEL_PATH, parseUserCancel } from '../shared/user-cancel.ts';
@@ -241,7 +242,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(!setup&&(!store||standaloneError))return answer(503,{error:standaloneError??'storage'});
         const snapshot=setup?setup.health():{state:'ready',ready:true,sqlite:true,diagnostics:[],subagentRuns:standaloneRuns};
         const {subagentRuns,...health}=snapshot;
-        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(health.ready?{planComposerHandoff:1,planGraph:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,documentCaptureComparison:1,reportedDurations:1,...(subagentRuns?{subagentRuns:1}:{})}:{}),
+        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(health.ready?{planComposerHandoff:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,...(subagentRuns?{subagentRuns:1}:{})}:{}),
           protocolVersion:VERSION,schemaVersion:VERSION,runtime:{node:process.versions.node,bun:process.versions.bun??null}});
       }
       if (url.pathname === '/v1/capture/disable' || url.pathname === '/v1/capture/enable') {
@@ -264,9 +265,9 @@ export function createProgressServer(store: Store | undefined, token: string, un
       const routes: Record<string,string[]> = { '/v1/search':['q','source','session','lifecycle','status','archived','limit','cursor'], '/v1/search-state':['storeId','keys'], '/v1/change-digest':['storeId','source','plan','to','after','cleanupRev'], '/v1/plans':['cursor','limit','source','session','directory','archived'], '/v1/plan':['source','plan','cursor'], '/v1/document':['source','plan','cursor','capture'], '/v1/history':['source','plan','cursor','limit'] };
       routes['/v1/document-captures']=['storeId','binding','source','plan','cleanupRev','cursor'];
       routes['/v1/needs-you']=['storeId','binding','source','cursor','limit','timing'];
-      routes['/v1/plans'].push('needsYou','needsYouTiming','delegationIntent');
-      routes['/v1/search-state'].push('needsYou','needsYouTiming');
-      routes['/v1/plan'].push('delegationIntent','reportedDurations');
+      routes['/v1/plans'].push('needsYou','needsYouTiming','delegationIntent','childPlanProgress');
+      routes['/v1/search-state'].push('needsYou','needsYouTiming','planRelations');
+      routes['/v1/plan'].push('delegationIntent','reportedDurations','planRelations');
       routes['/v1/plan-graph']=['storeId','binding','source','plan','revision','cleanupRev'];
       routes['/v1/document-comparison']=['storeId','binding','source','plan','cleanupRev','before','after'];
       const activity = url.pathname === '/v1/history' && url.searchParams.has('through');
@@ -279,7 +280,8 @@ export function createProgressServer(store: Store | undefined, token: string, un
       if(inboxRoute && Buffer.byteLength(url.search)>NEEDS_YOU_LIMITS.queryBytes)throw new ProgressError('invalid');
       if(url.searchParams.has('needsYou') && url.searchParams.get('needsYou')!=='1')throw new ProgressError('invalid');
       if(url.searchParams.has('needsYouTiming') && (url.searchParams.get('needsYouTiming')!=='1' || !url.searchParams.has('needsYou')))throw new ProgressError('invalid');
-      if(url.searchParams.has('delegationIntent') && url.searchParams.get('delegationIntent')!=='1')throw new ProgressError('invalid');
+      const delegationVersion=url.searchParams.get('delegationIntent');
+      if(delegationVersion!==null && delegationVersion!=='1' && delegationVersion!=='2')throw new ProgressError('invalid');
       const wantsDurations = url.searchParams.has('reportedDurations');
       if(wantsDurations && url.searchParams.get('reportedDurations')!=='1')throw new ProgressError('invalid');
       const number = (key: string, fallback: number) => { const v = url.searchParams.get(key); if (v === null) return fallback; if (!/^\d{1,9}$/.test(v)) throw new ProgressError('invalid'); return Number(v); };
@@ -304,7 +306,9 @@ export function createProgressServer(store: Store | undefined, token: string, un
       }
       if(url.pathname==='/v1/search-state') {
         let keys:SearchKey[];try{keys=JSON.parse(url.searchParams.get('keys')??'null');}catch{throw new ProgressError('invalid');}
-        const state=currentStore.searchState(text('storeId',true)!,keys);
+        const relations=url.searchParams.get('planRelations');
+        if(relations!==null&&relations!==String(PLAN_RELATIONS))throw new ProgressError('invalid');
+        const state=currentStore.searchState(text('storeId',true)!,keys,relations!==null);
         const body={...state,...summary(state)};
         const data=turnObservations?.annotate(currentStore,state,state.data);
         return data&&data!==state.data?answer(200,{...body,data},body):answer(200,body);
@@ -313,8 +317,10 @@ export function createProgressServer(store: Store | undefined, token: string, un
         const archived=url.searchParams.get('archived')??'exclude';if(archived!=='exclude'&&archived!=='only')throw new ProgressError('invalid');
         const cursor=number('cursor',0);
         if(url.searchParams.has('needsYou')&&cursor!==0)throw new ProgressError('invalid');
-        const list=currentStore.list({cursor,limit:number('limit',20),source:text('source'),session:text('session'),directory:text('directory'),archived});
-        const data=url.searchParams.has('delegationIntent')?list.data.map(plan=>({...plan,delegationToken:delegationView(currentStore,list,plan).token})):list.data;
+        const children=url.searchParams.get('childPlanProgress');
+        if(children!==null&&children!=='1')throw new ProgressError('invalid');
+        const list=currentStore.list({cursor,limit:number('limit',20),source:text('source'),session:text('session'),directory:text('directory'),archived,childPlans:children!==null});
+        const data=delegationVersion?list.data.map(plan=>({...plan,delegationToken:delegationView(currentStore,list,plan,undefined,delegationVersion==='2').token})):list.data;
         const body={...list,data,...summary(list)};
         const observed=turnObservations?.annotate(currentStore,list,list.data);
         if(!observed||observed===list.data)return answer(200,body);
@@ -337,12 +343,14 @@ export function createProgressServer(store: Store | undefined, token: string, un
       }
       if (url.pathname === '/v1/plan') {
         const cursor=number('cursor',0);
-        if((url.searchParams.has('delegationIntent')||wantsDurations)&&cursor!==0)throw new ProgressError('invalid');
-        const detail=currentStore.detail(source,plan,cursor);
-        const overlay=url.searchParams.has('delegationIntent')?delegationView(currentStore,detail,detail.plan).view:undefined;
+        const relations=url.searchParams.get('planRelations');
+        if(relations!==null&&relations!==String(PLAN_RELATIONS))throw new ProgressError('invalid');
+        if((delegationVersion!==null||wantsDurations||relations!==null)&&cursor!==0)throw new ProgressError('invalid');
+        const detail=currentStore.detail(source,plan,cursor,relations!==null);
+        const overlay=delegationVersion?delegationView(currentStore,detail,detail.plan,undefined,delegationVersion==='2'):undefined;
         const timing=taskTiming(currentStore,detail);
         const projections=wantsDurations?blockedAndReportedTiming(currentStore,detail):{blockedTiming:blockedTiming(currentStore,detail)};
-        const body={...detail,timing,blockedTiming:projections.blockedTiming,...(overlay?{delegationIntent:overlay}:{})};
+        const body={...detail,timing,blockedTiming:projections.blockedTiming,...(overlay?.view?{delegationIntent:overlay.view}:{}),...(overlay?.labelledView?{labelledDelegations:overlay.labelledView}:{})};
         const duration='reportedDurations' in projections && projections.reportedDurations;
         const base=duration?{...body,reportedDurations:duration}:body;
         const observed=cursor===0?turnObservations?.annotate(currentStore,detail,[detail.plan])[0]:undefined;

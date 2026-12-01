@@ -8,6 +8,8 @@ export const DELEGATION_VIEW_LIMITS = Object.freeze({
   tokenBytes: SEARCH_LIMITS.cursorBytes,
 });
 export function supportsDelegationIntent(value: unknown): value is 1 { return value === 1; }
+export const LABELLED_DELEGATIONS = 1 as const;
+export type DelegationQueryVersion = false | true | 2;
 export interface DelegationViewRequest {
   storeId: string; binding: Envelope['sourceBinding']; source: string; plan: string;
   revision: number; cleanupRev: number; token: string;
@@ -34,11 +36,21 @@ export interface DelegationView extends AttentionPlanIdentity {
   /** No disposition on incomplete/unverifiable evidence: never infer successful binding or absence. */
   result:
     | { availability: 'ready'; complete: true; disposition: DelegationDisposition }
-    | { availability: 'unavailable'; complete: false; reason: 'budget' | 'legacy' | 'unverified' | 'invalid' | 'capture-unavailable' };
+    | { availability: 'unavailable'; complete: false; reason: 'budget' | 'legacy' | 'unverified' | 'invalid' | 'capture-unavailable' | 'labelled' };
+}
+export type LabelledDelegationEntry = {
+  label: string | null;
+  disposition: Exclude<DelegationDisposition, { state: 'none' }>;
+};
+export interface LabelledDelegationsView extends Omit<DelegationView, 'delegationIntent' | 'result'> {
+  labelledDelegations: typeof LABELLED_DELEGATIONS;
+  result:
+    | { availability: 'ready'; complete: boolean; entries: LabelledDelegationEntry[] }
+    | Extract<DelegationView['result'], { availability: 'unavailable' }>;
 }
 /** List metadata and optional detail overlay. Missing fields on old services mean no pending note.
  * health.delegationIntent === 1 gates requesting `delegationIntent=1` on existing list/detail reads.
  * Reads never settle intents, grant authority, dispatch or mutate status. Strict RunRow stays unchanged.
  */
 export interface DelegationListExtension { delegationToken?: string }
-export interface DelegationDetailExtension { delegationIntent?: DelegationView }
+export interface DelegationDetailExtension { delegationIntent?: DelegationView; labelledDelegations?: LabelledDelegationsView }

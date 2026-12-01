@@ -1718,6 +1718,7 @@ these checks did not include a real0.2.4 install/reload or establish a new perfo
 
 `service/delegation-view.ts` projects retained declaration receipts and active
 intent proof without writing. `service/server.ts` advertises `delegationIntent: 1`
+and `labelledDelegations: 1`
 from ready snapshot health without querying the Store, and attaches opted-in list
 tokens and first-detail overlays; existing inbox and
 timing options compose with it. See [the wire contract](contracts.md#waiting-delegation-projection-additive-v2-read).
@@ -1737,6 +1738,9 @@ current-assignment recovery check. A later explicit link or binding covering all
 declared tasks clears the note without rewriting the historical receipt; partial
 coverage keeps it, and unlinking restores it. Recovery changes the token so guests
 retire the old note. A newer declaration supersedes the historical refusal.
+The plural projection applies this per label, with a shared byte budget for
+the retained proof work and a bounded response. A stale or unreadable reservation
+is not eligible; known siblings may still be displayed when coverage is partial.
 
 `delegation-view-service.test.ts` covers HTTP admission, all dispositions,
 identity, refusal mapping, bounds and no-write behavior. The rendered
@@ -1749,12 +1753,15 @@ the board and narrow rail. This is not native-host certification.
 
 `plugin/delegation.ts` owns one hook pair and event subscription, forwarding
 allowlisted run observations to its focused helper. Declarations now persist in
-the same Store and existing plan receipts. There is one pending/reserved intent
-per source/parent, with no TTL or restart re-arming. Database admission order
-reserves the first supported dispatch; result arrival order cannot steal it.
-Second nonempty declarations conflict; explicit cancellation precedes replacement.
-That conflict includes a fixed parallel-dispatch hint: dispatch then link each
-verified child, or declare sequentially and wait for binding before the next.
+the same Store and existing plan receipts. The unlabelled singleton keeps its
+first-admitted dispatch semantics. The optional `delegation_labels` table
+(outside the exact `runs_*` format) holds distinct labels scoped to verified
+source and coordinator. A bounded prefix match on native `execute.before`
+`input.description` selects one declaration in the same transaction that records
+the call; `execute.after` settles only that reserved identity. Result arrival
+order cannot steal it. Both modes share the live-intent budget, have no TTL, and
+do not re-arm on restart. The older singleton table has an additive guard that
+refuses mixing modes, including an insert by a 1.9.0 writer.
 
 Structured returned identity and complete native same-source/project/location
 immediate-child ancestry are required. Unsupported aliases and text results do
@@ -1778,6 +1785,10 @@ transaction, or records a fixed refusal without losing the dispatch observation.
 Assignment is unioned with the child's current IDs. Status/reporters/counts/report
 time remain unchanged; explicit `link` and restricted-child task relay are intact.
 Capture toggles and plan closure/deletion fence intent even under old writers.
+Optional cleanup guards retire labelled authority on archive. If an older
+writer installs cleanup first, the recorded cleanup generation still fences
+the old intent on capture, replay and settlement, including after restore.
+New declarations remove those inactive rows; no archived receipt is rewritten.
 Partial registrations dispose safely, and late disposed lookups cannot publish.
 
 Receipts retain additive declaration/source/dispatch identity and fixed refusal
@@ -2147,3 +2158,56 @@ schema installation, detail traversal, capture bytes or host session reads.
 ## Plan graph read
 
 The additive revision-1 `/v1/plan-graph` contract is owned by `Store.planGraph` in one read transaction. It checks store/service binding, current progress revision and cleanup generation and projects only complete recorded graph facts. SQL CASE admission bounds the current snapshot to 8 MiB before driver materialization; invalid or oversized input fails closed. The existing 1 MiB encoded response ceiling remains authoritative, with 413 rather than a graph prefix. No history, contribution or timing scan is used, and reads do not install schema objects or mutate receipts/revisions. Capture-off and read-only legacy stores remain readable. `tests/backend/plan-graph-service.test.ts` covers authenticated real HTTP/SQLite, held replies across actual mutations, cleanup/binding conflicts, staged 1,000-item budgets and separately labelled fault-only input/output failures. See `docs/contracts.md` for the frozen DTO and error semantics.
+
+## Plan relation storage and reads
+
+`shared/plan-relations.ts` owns the shared reference format and opted-in read
+validation. `shared/plan-relation-store.ts` owns the independent
+`plan_relation_*` namespace, outside the exact-format cleanup and run
+namespaces. A capable `relate` write installs it in the same transaction as
+the revision and receipt; it is not installed by opening a store, health, or
+reading a plan. The primary key indexes outgoing references by source, local
+plan, kind and task; the incoming index selects live targets by source and
+target plan. A `child-plan` relation uses the empty target-item slot. No
+existing snapshot or history backfill
+is necessary.
+
+SQL triggers on committed structural snapshot replacement and plan deletion
+maintain endpoint continuity even for an already-open older binary. They
+remove outgoing declarations for lost local tasks and retire incoming
+target tasks without removing the dependent's wait. The delete trigger stores
+no snapshot or title of the deleted plan. Ordinary status writes and staging
+do not recertify or retire links. An archive stays unavailable until restored;
+there is no relay of status, cleanup, writes or authority between plans.
+
+The Store projects both ends in one read transaction using keyed lookups,
+an at-most 128-edge window per direction and a shared traversal budget (32
+snapshots, 8 MiB, 4,096 visits). Snapshot bytes are admitted in SQL before
+materialization; traversal verifies the combined graph and carries no graph
+across transactions. A cap or invalid graph qualifies coverage as partial
+and suppresses readiness claims. The backend and guest share the
+single-distinct-unmet rule. Composer mentions recheck the local pin and
+remote facts after assembling detail. Guests revalidate the overlay on the
+existing selected-reading refresh cadence without querying per task. When
+search replaces the list poll, its first batch can return a relation overlay
+for the selected key in the same read transaction as the freshness row;
+other result keys do not traverse relations.
+
+Child-plan admission reuses the explicit session ancestry check in the
+companion and rechecks the recorded target owner and revision in the Store
+transaction. It checks incoming and outgoing live child edges to reject a
+second nesting level regardless of insertion order. Archiving does not
+discard the link; deletion retires it without retaining child contents.
+Removing or converting the parent task clears its edge, including on older
+structural writers. These use the same relation triggers and schema.
+
+Detail child facts and opt-in list summaries read only directly referenced
+current snapshots. Each uses a separate bounded read budget (32 snapshots,
+8 MiB; at most 128 detail edges or 32 distinct compact references per parent);
+list pages share the snapshot budget across their rows. In board search,
+the selected task's child facts travel on the same `planRelations` overlay
+in `/v1/search-state`, with no separate freshness request. No additional
+history scan, host request, parent mutation or inbox scan is needed.
+The guest joins any positive child attention hint to the existing
+device-filtered inbox at the same source, plan and revision pins.
+No second inbox entry or count is authored.
