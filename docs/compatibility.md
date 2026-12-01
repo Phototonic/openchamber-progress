@@ -23,6 +23,20 @@ Earlier global-companion runs do not certify managed delivery. Installer, web UI
 and native results retain distinct scopes; no Windows/Electron certification
 is implied.
 
+### Git install and update transport
+
+From OpenChamber 2.8.2, the host intentionally accepts private and loopback Git
+hosts, including company Git servers, and supports SSH host aliases. The host
+still disables HTTPS Git redirects and rejects credentials embedded in HTTPS
+Git URLs. This is the host's policy, not an Agent Progress permission.
+
+Our Git distribution gate exercises the real host installer and updater with
+one disposable local Git repository. It checks default-branch, tag and
+explicit-branch installs, update discovery and replacement, service startup,
+and refusal of invalid packages without replacing the installed copy. It does
+not certify OpenChamber's network policy or access to public or private Git
+servers. Historical host results below retain their original scope.
+
 ### Turn observation approval
 
 Updating from a version without the subscription widens **Run a local

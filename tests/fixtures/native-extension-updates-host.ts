@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import dns from 'node:dns/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -15,7 +14,7 @@ import { readManagedBinding, managedBindingFile, managedExpectationFile } from '
 import { Store } from '../../shared/store.ts';
 import { nativeUpdatesBrowser } from '../browser/native-extension-updates-qa.ts';
 import { requireRuntimeVersion } from './runtime-version.ts';
-import { javascriptLiteral as literal } from '../../shared/javascript-literal.ts';
+import { writeGuestGitRemote } from './guest-git-remote.ts';
 
 const arg=(name:string)=>{const i=process.argv.indexOf(name);return i<0?undefined:process.argv[i+1];};
 const hostModule=arg('--host-module'),binary=arg('--opencode-binary'),chromium=arg('--chromium'),artifacts=arg('--artifacts');
@@ -35,7 +34,6 @@ if(arg('--fallback-server')) {
   let server:any,stopping=false;
   process.once('SIGTERM',async()=>{if(stopping)return;stopping=true;await server?.stop();process.exit(0);});
   try{
-    const lookup=dns.lookup;dns.lookup=(async(name:string,options:any)=>name==='native-updates-fixture.example'?[{address:'93.184.216.34',family:4}]:lookup(name,options)) as typeof dns.lookup;
     const {startWebUiServer}=await import(pathToFileURL(serverEntry).href);server=await startWebUiServer({port:0,host:'127.0.0.1',apiOnly:false,attachSignals:false});
     for(const end=Date.now()+100000;!server.isReady();){assert.ok(Date.now()<end,'fallback ready');await new Promise(r=>setTimeout(r,50));}
     const info=server.getOpenCodeProcessInfo();assert.equal(info.managed,true);fs.writeFileSync(arg('--fallback-server')!,JSON.stringify({webPort:server.getPort(),nativePid:info.pid,nativePort:info.port}));
@@ -85,28 +83,16 @@ if(arg('--fallback-server')) {
   const commit=(message:string)=>{git(['add','--all']);git(['add','-f','--',...entries.filter(e=>fs.existsSync(`${work}/${e}`))]);git(['-c','user.name=Package Fixture','-c','user.email=package-fixture@example.invalid','commit','-m',message]);return git(['rev-parse','HEAD']);};
   let server:any,browser:Awaited<ReturnType<typeof nativeUpdatesBrowser>>|undefined,store:Store|undefined,phase='prepare';const owned:number[]=[];
   const remember=(pid:number)=>{owned.push(pid);fs.writeFileSync(`${root}/owned-pids.json`,JSON.stringify(owned));};
-  const source='https://native-updates-fixture.example/fixture/progress.git',commands=`${root}/git-commands.jsonl`;
+  const source='https://native-updates-fixture.example/fixture/progress.git';
+  const {binary:wrapper,commands}=writeGuestGitRemote(root,source,bare);
   const operations=()=>fs.existsSync(commands)?fs.readFileSync(commands,'utf8').trim().split('\n').filter(Boolean).map(s=>JSON.parse(s)):[];
   const fetches=()=>operations().filter(c=>c.op==='fetch').length;
-  const originalLookup=dns.lookup;
   try {
-    // Explicit fixture-only DNS seam; only one origin is mapped and all host
-    // public-address policy executes unchanged. Namespace has no egress.
-    dns.lookup=(async(name:string,options:any)=>{if(name==='native-updates-fixture.example')return [{address:'93.184.216.34',family:4}];return originalLookup(name,options);}) as typeof dns.lookup;
     git(['init','--initial-branch=main']);const manifest=JSON.parse(fs.readFileSync(`${work}/package.json`,'utf8')),baseline=manifest.version;
     const next=(n:number)=>{const [a,b,c]=baseline.split('.').map(Number);return `${a}.${b}.${c+n}`;};
     const publishRefs=(...refs:string[])=>git(['fetch','--no-tags',work,...refs.map(ref=>{const full=`refs/${ref===`v${baseline}`?'tags':'heads'}/${ref}`;return `${full}:${full}`;})],bare);
     const initial=commit('Synthetic baseline');git(['tag',`v${baseline}`]);git(['branch','dev']);git(['init','--bare','--initial-branch=main',bare],root);git(['remote','add','origin',`file://${bare}`]);publishRefs('main','dev',`v${baseline}`);
-    const wrapper=`${root}/fixture-git.cjs`;
-    fs.writeFileSync(wrapper,`#!${process.execPath}\n`+`
-const fs=require('node:fs'),assert=require('node:assert/strict'),{spawnSync}=require('node:child_process');
-const root=${literal(root)},source=${literal(source)},bare=${literal(`file://${bare}`)},args=process.argv.slice(2);let i=0;while(args[i]==='-c')i+=2;const op=args[i];assert.ok(['clone','fetch','show'].includes(op));
-if(op!=='show'){assert.ok(args.includes('http.followRedirects=false'));assert.ok(args.includes('http.curloptResolve=native-updates-fixture.example:443:93.184.216.34'));}
-if(op==='clone'){const p=args.indexOf('--');assert.equal(args[p+1],source);assert.ok(args[p+2].startsWith(root+'/'));args[p+1]=bare;}
-else{assert.ok(process.cwd().startsWith(root+'/'));if(op==='fetch'){assert.equal(spawnSync('/usr/bin/git',['config','--get','remote.origin.url'],{encoding:'utf8'}).stdout.trim(),bare);assert.equal(args[args.indexOf('--')+1],'origin');}else assert.deepEqual(args,['show','FETCH_HEAD:package.json']);}
-fs.appendFileSync(${literal(commands)},JSON.stringify({op,ref:op==='fetch'?args.at(-1):null})+'\\n');
-const r=spawnSync('/usr/bin/git',['-c','credential.helper=','-c','core.hooksPath=/dev/null',...args],{env:process.env,stdio:'inherit'});process.exit(r.status??1);
-`);fs.chmodSync(wrapper,0o700);process.env.OPENCHAMBER_GIT_BINARY=wrapper;
+    process.env.OPENCHAMBER_GIT_BINARY=wrapper;
     const buildVersion=(version:string,added=false)=>{
       const m=JSON.parse(fs.readFileSync(`${work}/package.json`,'utf8'));m.version=version;if(added)m.openchamber.contributes.capabilities=['sessions','model'];fs.writeFileSync(`${work}/package.json`,JSON.stringify(m,null,2)+'\n');
       const release=`${work}/shared/release.ts`;fs.writeFileSync(release,fs.readFileSync(release,'utf8').replace(/export const RELEASE = '[^']+'/,`export const RELEASE = '${version}'`));
@@ -115,7 +101,7 @@ const r=spawnSync('/usr/bin/git',['-c','credential.helper=','-c','core.hooksPath
       assert.equal(JSON.parse(fs.readFileSync(`${work}/build/companion/package.json`,'utf8')).version,version);
       const revision=commit(`Synthetic built ${version}`);publishRefs(git(['branch','--show-current']));(results.fixtureBuilds??=[]).push({version,revision,bundles:Object.fromEntries(entries.map(e=>[e,hash(`${work}/${e}`)]))});return revision;
     };
-    write('versions',{host:hostVersion,opencode:'2.2.7',node:process.version,bun:spawnSync('bun',['--version'],{encoding:'utf8',timeout:5000}).stdout.trim(),chromium:spawnSync(chromium,['--version'],{env,encoding:'utf8',timeout:5000}).stdout.trim(),sourceRevision:spawnSync('/usr/bin/git',['rev-parse','HEAD'],{encoding:'utf8',timeout:5000}).stdout.trim(),candidateBundles:results.bundles,fixtureInitialCommit:initial,seams:['fixture-only DNS and constrained Git executable mapping to local bare remote','synthetic version builds in disposable projection','local scripted provider; no paid model']});
+    write('versions',{host:hostVersion,opencode:'2.2.7',node:process.version,bun:spawnSync('bun',['--version'],{encoding:'utf8',timeout:5000}).stdout.trim(),chromium:spawnSync(chromium,['--version'],{env,encoding:'utf8',timeout:5000}).stdout.trim(),sourceRevision:spawnSync('/usr/bin/git',['rev-parse','HEAD'],{encoding:'utf8',timeout:5000}).stdout.trim(),candidateBundles:results.bundles,fixtureInitialCommit:initial,seams:['constrained Git executable maps one origin to a local bare remote; no DNS override','synthetic version builds in disposable projection','local scripted provider; no paid model']});
     phase='start-host';const {startWebUiServer}=await import(pathToFileURL(serverEntry).href);server=await startWebUiServer({port:0,host:'127.0.0.1',apiOnly:false,attachSignals:false});await wait(async()=>server.isReady(),Boolean,'owned host ready',100000);
     const info=server.getOpenCodeProcessInfo();assert.equal(info.managed,true);remember(info.pid);
     const vars=Object.fromEntries(fs.readFileSync(`/proc/${info.pid}/environ`,'utf8').split('\0').filter(Boolean).map(v=>{const i=v.indexOf('=');return[v.slice(0,i),v.slice(i+1)];}));assert.equal(vars.HOME,env.HOME);
@@ -234,5 +220,5 @@ const r=spawnSync('/usr/bin/git',['-c','credential.helper=','-c','core.hooksPath
     results.limits=['Final merged-byte QA required; this execution records supplied bundle hashes','Ref matrix and failed-update preservation use separate actual installer gate','Desktop/Windows/macOS not tested','Continuously loaded board remount measured; rail/status read again on subsequent access; no all-session cancellation guarantee'];
     check('no-retired-route-requests',updateRequests===0);results.pass=true;phase='complete';
   }catch(e){results.failure=e instanceof Error?e.message.split('\n')[0].replaceAll(root,'<fixture>').slice(0,256):'fixture failure';await browser?.failure();throw e;}
-  finally{results.phase=phase;write('results',results);dns.lookup=originalLookup;store?.close();await browser?.stop();await server?.stop();process.exit(results.pass?0:1);}
+  finally{results.phase=phase;write('results',results);store?.close();await browser?.stop();await server?.stop();process.exit(results.pass?0:1);}
 }
