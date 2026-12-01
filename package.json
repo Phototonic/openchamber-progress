@@ -6,7 +6,7 @@
   "type": "module",
   "openchamber": {
     "apiVersion": 1,
-    "engines": { "openchamber": ">=2.7.1" },
+    "engines": { "openchamber": ">=2.8.2" },
     "contributes": {
       "opencodePlugin": "build/companion",
       "tools": [
@@ -45,7 +45,7 @@
     "check": "bun run build:all && bun run typecheck && node --experimental-strip-types --test tests/backend/*.test.ts && node --experimental-strip-types scripts/package.ts && node --experimental-strip-types scripts/verify-package.ts"
   },
   "dependencies": {
-    "@openchamber/sdk": "2.7.1",
+    "@openchamber/sdk": "2.8.2",
     "@opencode/plugin": "2.1.4",
     "markdown-it": "15.0.3"
   },

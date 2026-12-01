@@ -10,12 +10,18 @@ checkout. Historical built-dev evidence below describes its tested revision,
 not current development-branch installation support. See the
 [promotion guide](../CONTRIBUTING.md#versioned-main-promotions-and-releases).
 
-The managed-delivery candidate requires **OpenChamber >=2.7.1** with build SDK
-**2.7.1** (plugin SDK 2.1.4 unchanged). Earlier global-companion runs below are
-historical and do not certify managed delivery. Isolated Linux web 2.7.1 /
-independent OpenCode 2.2.7 acceptance is described below, including the native Git
-update journey. Installer, web UI and native results retain distinct scopes;
-no Windows/Electron certification is implied.
+The current distribution requires **OpenChamber 2.8.2 or later** and builds with
+exactly **`@openchamber/sdk` 2.8.2**. The plugin SDK remains 2.1.4; the host floor
+does not change the independent OpenCode requirements. The installer enforces
+the declared floor; use an earlier supported Agent Progress release if you
+cannot upgrade OpenChamber.
+
+The current floor is a distribution requirement, not a claim that every host
+or platform has been tested. The isolated Linux web 2.7.1 / independent OpenCode
+2.2.7 acceptance below, including the native Git update journey, is historical.
+Earlier global-companion runs do not certify managed delivery. Installer, web UI
+and native results retain distinct scopes; no Windows/Electron certification
+is implied.
 
 ### Turn observation approval
 
@@ -25,12 +31,11 @@ starts in any project. Choose **Review permissions → Allow and enable** to
 approve the new scope. Deferring does not roll back the update or restore
 the previous service approval, so service-backed views may be unavailable
 until re-approval. The subscription is metadata-only and does not ask to
-**Read what the agent says in the background**. The SDK and host floor
-remain **2.7.1**.
+**Read what the agent says in the background**.
 
-The extracted 2.7.1 manifest parser, grant comparison and dispatcher were
-exercised against a disposable loopback service and SQLite Store. The old
-scope did not dispatch; the approved scope delivered without a guest frame
+In the earlier 2.7.1 validation, the extracted manifest parser, grant comparison
+and dispatcher were exercised against a disposable loopback service and SQLite
+Store. The old scope did not dispatch; the approved scope delivered without a guest frame
 and read no transcript. This is service/module evidence, not a live host
 installation or native UI check. Older services omit the optional annotation;
 older readers ignore it. Removing the feature leaves only a disposable
@@ -38,9 +43,8 @@ cache and requires no rollback of reports or Store schema.
 
 ### Other host surfaces and setup
 
-The rail and board opt into OpenChamber's phone surfaces on **host 2.7.1+**.
-Older hosts ignore the mobile field, per SDK 2.7.1; the package's host floor
-remains >=2.7.1. The owner approved shipping the opt-in for 1.4.0, with
+The rail and board still opt into OpenChamber's phone surfaces on supported
+hosts. The owner approved shipping the opt-in for 1.4.0, with
 physical-phone acceptance on the live release and a hotfix if needed. Parser,
 package and emulated-touch checks do not establish physical-phone acceptance.
 
@@ -738,8 +742,9 @@ releases are accepted but not separately certified. The test requires Node 24.x
 wrong-version binary fails closed; do not substitute the managed PATH launcher,
 download a runtime, or select the older installer-based native case for this check.
 
-The host range is distinct from `@opencode/plugin`/client **2.1.4** and the current
-build dependency `@openchamber/sdk` **2.7.0** (current candidate minimum OpenChamber host **2.7.1**).
+The OpenCode runtime range is distinct from `@opencode/plugin`/client **2.1.4**
+and from the OpenChamber floor and build SDK listed under
+[current use and development](#current-use-and-development).
 Verified independent2.2.2 archive SHA-256:
 `3a38b8c284450a5ca81a2c1ebbf29ebe05e618518f095da0066652167eb0eb33`;
 executable SHA-256:

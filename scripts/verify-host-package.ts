@@ -20,6 +20,7 @@ if(!process.argv.includes('--isolated-worker')) {
 }else {
 const openchamberVersion=hostPackageVersion(moduleFile);
 const expectRefusal=process.argv.includes('--expect-refusal');
+if(!expectRefusal)assert.equal(openchamberVersion,'2.8.2','acceptance must exercise the minimum supported host');
 const {installGuestFromPath}=await import(pathToFileURL(moduleFile).href);
 for(const [kind,artifact] of [['folder',process.argv[2]],['zip',`${process.argv[2]}.zip`]]) {
   const persist=path.join(process.env.HOME!,`extensions-${kind}.json`);
@@ -27,7 +28,7 @@ for(const [kind,artifact] of [['folder',process.argv[2]],['zip',`${process.argv[
   if(expectRefusal){
     assert.equal(result.ok,false,'older host must refuse the unchanged candidate');
     assert.equal(result.code,'host-too-old','normal host version feedback required');
-    assert.equal(result.required,'2.7.1');
+    assert.equal(result.required,'2.8.2');
     assert.equal(existsSync(persist),false,'refusal must not register an installation');
     console.log(JSON.stringify({actualHostInstaller:kind,hostVersion:openchamberVersion,accepted:false,code:result.code,required:result.required}));
     continue;

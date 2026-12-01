@@ -17,5 +17,5 @@ test('composer contributions use one built background entry without content perm
   ]);
   assert.deepEqual(requestedGuestCapabilities(c).sort(),['opencodePlugin','service','sessions']);
   assert.equal(c.opencodePlugin,'build/companion');
-  assert.equal(parsed.manifest.engines?.openchamber,'>=2.7.1');
+  assert.equal(parsed.manifest.engines?.openchamber,'>=2.8.2');
 });

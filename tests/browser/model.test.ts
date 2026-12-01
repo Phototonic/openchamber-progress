@@ -638,8 +638,8 @@ test('motion CSS: gated, compositor-only keyframes, stopped by reduced motion (p
   for (const f of frames) for (const [, prop] of f.matchAll(/[{;]([a-z-]+):/g)) assert.ok(['opacity', 'transform'].includes(prop), `${prop} in ${f}`);
   assert.match(CSS, /@media\(prefers-reduced-motion:reduce\)\{\*,\*::before,\*::after\{animation:none!important/);
   assert.match(CSS, /\[data-ap-hidden\] \*,\[data-ap-hidden\] \*::before,\[data-ap-hidden\] \*::after\{animation:none!important\}/);
-  // Readable text token for the status text, with the base colour only as an older-host fallback.
-  assert.match(CSS, /\.ap-working-text\{color:var\(--oc-info-text,var\(--oc-info\)\)\}/);
+  // Use the supported host's readable text token, not its base accent.
+  assert.match(CSS, /\.ap-working-text\{color:var\(--oc-info-text\)\}/);
 });
 
 test('map motion CSS: one gated SVG bead flow, dash offset only, on the shared period, never overriding the global stops', () => {
@@ -836,6 +836,6 @@ test('official-main dismissal made while a check is held stays; reloads and newe
 });
 
 test('elapsed labels are blue (readable info text); an unknown start stays muted', () => {
-  assert.match(CSS, /\.ap-elapsed\{color:var\(--oc-info-text,var\(--oc-info\)\);/);
+  assert.match(CSS, /\.ap-elapsed\{color:var\(--oc-info-text\);/);
   assert.match(CSS, /\.ap-elapsed\[data-kind="unknown"\]\{color:var\(--oc-muted\)\}/);
 });

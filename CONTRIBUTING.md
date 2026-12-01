@@ -22,7 +22,7 @@ Larger changes to behaviour, storage or compatibility are proposed under `opensp
 
 ## Local development
 
-Use **Node.js 24.x >= 24.19.0** and **Bun 1.3.14**; dependencies are pinned in `package.json` and `bun.lock`. Node 24.19.0 is the tested baseline and CI's release gate uses exactly 24.19.0 and a second job runs the newest 24.x; later 24.x releases are accepted but not separately certified. Linux integration was tested with OpenCode 2.1.4 and OpenChamber 2.5.1; native Windows validation used OpenCode 2.1.4 and OpenChamber 2.5.2. Current native runtime tests use the OpenCode baseline below. These are tested configurations, not proof of every newer runtime. Linux package checks also need system `zip` and `unzip`.
+Use **Node.js 24.x >= 24.19.0** and **Bun 1.3.14**; dependencies are pinned in `package.json` and `bun.lock`. This distribution requires **OpenChamber 2.8.2 or later** and builds with exactly **`@openchamber/sdk` 2.8.2**. Node 24.19.0 is the tested baseline and CI's release gate uses exactly 24.19.0 and a second job runs the newest 24.x; later 24.x releases are accepted but not separately certified. Historical Linux integration used OpenCode 2.1.4 and OpenChamber 2.5.1; historical native Windows validation used OpenCode 2.1.4 and OpenChamber 2.5.2. Current native runtime tests use the OpenCode baseline below. These are tested configurations, not proof of every newer runtime. Linux package checks also need system `zip` and `unzip`.
 
 For native Windows development, use local NTFS storage. No native helper, compiler or child process is part of the runtime: Windows permission checks are plain Node filesystem calls, and state relies on the user profile's default permissions. After the frozen dependency install, run `node --experimental-strip-types --test tests/backend/windows-platform.test.ts`, the root/UI typechecks, and the relevant browser tests. The Windows suite creates and cleans isolated fixtures under a fresh drive-root folder; it does not use a live profile or model. One fixture sets an owner-only ACL with the built-in `icacls` to prove that existing ACLs keep working and are never modified; the product never applies or queries an ACL. The existing Linux isolation/auth/performance helpers are not Windows tests. ZIP production can remain on Linux; Windows consumers install the built outputs without compiling.
 
@@ -256,18 +256,18 @@ Assembly writes the extension and companion folders/ZIPs under `build/artifacts/
 
 `bun run check` combines the full runtime build, root typecheck, backend tests, package assembly, and package verification. It **does not** include the UI typecheck or browser tests. Use it for relevant integration changes, not as a mandatory gate for a typo or documentation-only PR.
 
-The actual OpenChamber folder/ZIP installer check runs only when `AGENT_PROGRESS_HOST_MODULE` points to an isolated host's `server/lib/guests/install.js`. That module is not supplied by this repository and may come from a separate host checkout/extracted test environment. Without it, package verification reports the host check as not run; do not claim host installation was tested. The Git-distribution gate also needs this module and a disposable source-tree projection: see [distribution validation](docs/setup.md#git-distribution-validation-and-main-promotion). Neither gate authorizes installation into a real host.
+The actual OpenChamber folder/ZIP installer check runs only when `AGENT_PROGRESS_HOST_MODULE` points to an isolated OpenChamber 2.8.2 web package's `build/server/lib/guests/install.js`. That module is not supplied by this repository; use an unmodified extracted host package with its own manifest and dependencies. For the separate below-floor refusal check, use an isolated older host installer with `--expect-refusal`. Without a supplied module, package verification reports the host check as not run; do not claim host installation was tested. A supplied wrong or unloadable module fails the gate rather than skipping it. The Git-distribution gate also needs the 2.8.2 module and a disposable source-tree projection: see [distribution validation](docs/setup.md#git-distribution-validation-and-main-promotion). Neither gate authorizes installation into a real host.
 
-With the same variable pointing to an isolated **2.7.1** host, the focused
+With the same variable pointing to an isolated **2.8.2** host, the focused
 `node --experimental-strip-types --test tests/backend/turn-event-ingress.test.ts`
 check also runs that host's manifest parser, grant comparison and session-event
-dispatcher against a disposable loopback service. If the modules are missing
-or unloadable the host-module check is reported as not run; the ingress tests
-still run. No host process or guest frame is started.
+dispatcher against a disposable loopback service. Without the variable, only
+the host-module case is reported as not run. A supplied wrong or broken module
+fails the case. No host process or guest frame is started.
 
 The release preparer runs the opt-in real-host journeys from the promotion
 checkout before its PR merges; ordinary CI does not run them. They require Linux isolation tools (`unshare -Urn`, `ip`),
-an isolated OpenChamber 2.7.1 host module, an independent OpenCode 2.2.7 binary,
+an isolated OpenChamber 2.8.2 host module, an independent OpenCode 2.2.7 binary,
 and Chromium. Never use a live profile: the fixture creates synthetic HOME/XDG
 directories and uses a credential-free scripted provider, not paid models.
 
