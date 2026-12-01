@@ -1743,7 +1743,10 @@ export function startView<U>(spec: ViewSpec<U>) {
           storage: host.storage,
           deviceStorage: () => ctx?.features?.deviceStorage === true,
           visible: () => document.visibilityState !== 'hidden' && returnScopeFresh && !failure && health?.planChangeDigests === 1,
-          changed: () => { versions.ui++; schedule(); },
+          changed: (kind) => {
+            if (kind === 'data') bump();
+            else { versions.ui++; schedule(); }
+          },
         });
         const panel = returnSummary.claim({
           scope: session.id, integrationAccount: ctx?.connection?.account || null,

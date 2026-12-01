@@ -70,7 +70,8 @@ export interface ReturnSummaryHost {
   storage: DeviceStorage;
   deviceStorage: () => boolean;
   visible: () => boolean;
-  changed: () => void;
+  /** Only open, close and retry are UI actions. Comparisons and save results are background data. */
+  changed: (kind: 'action' | 'data') => void;
 }
 
 export interface ReturnSummaryReading {

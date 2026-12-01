@@ -15,6 +15,7 @@ import { awayContent, awayPlans, AWAY_SESSION } from './return-summary-fixture.t
 
 const trusted = { isTrusted: true }, digest = '/v1/change-digest', head = '/v1/plan';
 const seenAcknowledgement = /^sv1\.[a-f0-9]+\.[0-9]+$/;
+const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve));
 
 async function until(condition: () => boolean, description: string) {
   const deadline = Date.now() + 2000;
@@ -60,6 +61,8 @@ async function fixture(t: TestContext) {
   function frame(options: { deviceStorage?: boolean; available?: () => boolean } = {}) {
     let claim: ReturnSummaryClaim | null = null, paints = 0;
     const log: GuestRequest[] = [];
+    const completed: GuestRequest[] = [];
+    const notifications: ('action' | 'data')[] = [];
     const holds = new Map<string, { gate: ReturnType<typeof deferred<void>>; finished: ReturnType<typeof deferred<void>> }>();
     const controller = new ReturnSummaryController({
       service: () => ({
@@ -71,12 +74,12 @@ async function fixture(t: TestContext) {
             const reply = await serviceRequest(q);
             if (hold) await hold.gate.promise;
             return reply;
-          } finally { hold?.finished.resolve(); }
+          } finally { completed.push(q); hold?.finished.resolve(); }
         },
       }),
       storage: device.storage(), deviceStorage: () => options.deviceStorage ?? true,
       visible: () => claim?.fresh !== false && (options.available?.() ?? true),
-      changed: () => { paint(); },
+      changed: kind => { notifications.push(kind); paint(); },
     });
     t.after(() => controller.dispose());
     function paint() {
@@ -87,7 +90,7 @@ async function fixture(t: TestContext) {
       return panel;
     }
     return {
-      log, controller,
+      log, completed, notifications, controller,
       claim: (next: ReturnSummaryClaim | null) => { claim = next; return paint(); },
       paint, paints: () => paints,
       hold(path: string) {
@@ -104,7 +107,7 @@ test('list recovery never leaves an interrupted seen save pending', async (t) =>
   const { device, list, change, frame, point } = await fixture(t);
   const a = frame();
   a.claim(await list());
-  await until(() => device.writes().length === 2 && a.paints() > 1, 'origins saved');
+  await until(() => device.map.size === 2, 'origins saved');
   change('rollout', 'done');
   const reading = await list();
   a.claim(reading);
@@ -126,7 +129,7 @@ test('seen save interrupted during checkpoint lookup retires even before a stale
   let available = true;
   const a = frame({ available: () => available });
   a.claim(await list());
-  await until(() => device.writes().length === 2 && a.paints() > 1, 'origins saved');
+  await until(() => device.map.size === 2, 'origins saved');
   change('rollout', 'done');
   const reading = await list();
   a.claim(reading);
@@ -149,7 +152,7 @@ test('first visit initializes only scoped plans; reversed transitions count, nev
   const { device, list, change, frame, point } = await fixture(t);
   const a = frame();
   a.claim(await list());
-  await until(() => device.writes().length === 2 && a.paints() > 1, 'two scoped origins');
+  await until(() => device.map.size === 2, 'two scoped origins');
   assert.equal(a.log.length, 0);
   assert.equal(a.paint()?.view.state, 'hidden');
   assert.deepEqual(await point('outside'), { state: 'absent' });
@@ -171,7 +174,8 @@ test('first visit initializes only scoped plans; reversed transitions count, nev
   const ready = a.paints();
   a.paint()?.openDetails({ isTrusted: false });
   a.controller.refresh();
-  await until(() => a.paints() > ready + 1, 'existing refresh settled');
+  await nextTurn(); // the unchanged refresh only reads the in-memory device, not HTTP
+  assert.equal(a.paints(), ready + 1, 'unchanged visible comparison does not invalidate the frame');
   assert.equal(a.paint()?.view.state, 'summary');
   assert.equal(device.writes().length, 2, 'polling and scripted activation do not acknowledge');
   assert.equal(a.log.length, 2, 'unchanged refresh does not repeat interval reads');
@@ -203,11 +207,13 @@ test('valid History point seeds only once; partial coverage is displayed and onl
     const v = a.paint()?.view;
     return v?.state === 'details' && v.save === 'saved';
   }, 'retained, saved details');
+  assert.deepEqual(a.notifications.slice(-2), ['action', 'data'], 'opening is explicit; completing a save is background data');
   assert.deepEqual(await point('docs'), { state: 'saved', revision: 2 }, 'first origin only');
   assert.deepEqual(await point('rollout'), { state: 'saved', revision: 4 });
   assert.deepEqual(await history.read(identity('rollout')), { state: 'saved', revision: 1 });
   assert.equal(device.writes().filter(l => l.key?.startsWith('rv1.')).length, 1);
   a.paint()?.closeDetails();
+  assert.equal(a.notifications.at(-1), 'action');
   assert.equal(a.paint()?.view.state, 'hidden');
   const alreadyRead = b.log.length;
   b.controller.refresh();
@@ -219,7 +225,7 @@ test('two frames opening different displayed revisions converge without rewindin
   const { device, list, change, frame, history, identity, point } = await fixture(t);
   const a = frame(), b = frame();
   a.claim(await list());
-  await until(() => device.writes().length === 2 && a.paints() > 1, 'origins saved');
+  await until(() => device.map.size === 2, 'origins saved');
   change('rollout', 'done');
   a.claim(await list());
   await until(() => a.paint()?.view.state === 'summary', 'revision two is displayed');
@@ -259,7 +265,7 @@ test('failed seen write preserves the point and explicit retry can save it; malf
   const { device, list, change, frame, point } = await fixture(t);
   const a = frame();
   a.claim(await list());
-  await until(() => device.writes().length === 2 && a.paints() > 1, 'origins saved');
+  await until(() => device.map.size === 2, 'origins saved');
   change('rollout', 'done');
   a.claim(await list());
   await until(() => a.paint()?.view.state === 'summary', 'highlight');
@@ -290,7 +296,7 @@ test('parked/different readings drop held work, and changed cleanup retires a pr
   const { device, list, change, frame, point } = await fixture(t);
   const a = frame();
   a.claim(await list());
-  await until(() => device.writes().length === 2 && a.paints() > 1, 'origins saved');
+  await until(() => device.map.size === 2, 'origins saved');
   change('rollout', 'done');
   const reading = await list();
   const releaseDigest = a.hold(digest);
@@ -309,13 +315,12 @@ test('parked/different readings drop held work, and changed cleanup retires a pr
   const detached = a.paint()!;
   detached.openDetails(trusted);
   await until(() => a.log.some(q => q.path === head), 'held preflight');
-  const paints = a.paints();
   // The UI has received a newer cleanup generation while the previous live head was in flight.
   a.claim({ ...reading, plans: reading.plans.map(p => p.id === 'rollout' ? {
     ...p, cleanup: { state: 'visible', revision: (p.cleanup?.revision ?? 0) + 1 },
   } : p) });
-  releaseHead();
-  await until(() => a.paints() > paints + 1, 'new reading settled after releasing old preflight');
+  await releaseHead();
+  await until(() => a.completed.some(q => q.path === digest && q.query?.cleanupRev === '1'), 'new reading settled after releasing old preflight');
   detached.openDetails(trusted);
   assert.equal(a.paint()?.view.state, 'hidden');
   assert.deepEqual(await point('rollout'), { state: 'saved', revision: 1 });
@@ -326,7 +331,7 @@ test('retiring a held comparison on a membership switch does not cache it as set
   const { device, list, change, frame } = await fixture(t);
   const a = frame();
   a.claim(await list());
-  await until(() => device.writes().length === 2 && a.paints() > 1, 'origins saved');
+  await until(() => device.map.size === 2, 'origins saved');
   change('rollout', 'done');
   const sameTarget = await list();
   const release = a.hold(digest);
@@ -361,14 +366,16 @@ test('the plan cap and whole-visit digest cap do not advance excluded plans or r
   const a = frame();
   const scope = await list();
   a.claim(scope);
-  await until(() => device.writes().length === B.plans && a.paints() > 1, 'only admitted plans initialized');
+  await until(() => device.map.size === B.plans, 'only admitted plans initialized');
   const ids = scope.plans.slice(0, B.plans).map(p => p.id);
   for (let round = 0; round < B.digests / B.plans + 1; round++) {
     for (const p of scope.plans) change(p.id, round % 2 ? 'blocked' : 'done');
-    const next = await list(), before = a.paints();
+    const next = await list();
+    const expected = Math.min((round + 1) * B.plans, B.digests);
     a.claim({ ...next, plans: scope.plans.map(p => next.plans.find(n => n.id === p.id)!) });
-    await until(() => a.paints() > before + 1, 'changed set settled');
-    assert.equal(a.log.length, Math.min((round + 1) * B.plans, B.digests));
+    await until(() => a.completed.length === expected, 'bounded comparison requests settled');
+    await nextTurn();
+    assert.equal(a.log.length, expected);
     if (round === 0) {
       const view = a.paint()!.view;
       assert.equal(view.state, 'summary');

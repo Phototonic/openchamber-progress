@@ -4,7 +4,7 @@ import { SeenPointStore, type CheckpointIdentity } from './change-digest-checkpo
 import type { PlanView } from './model.ts';
 import {
   RETURN_SUMMARY_LIMITS as B, type ReturnSummaryClaim, type ReturnSummaryContent, type ReturnSummaryHost,
-  type ReturnSummaryPanel, type ReturnSummaryPlan, type ReturnSummaryReading,
+  type ReturnSummaryPanel, type ReturnSummaryPlan, type ReturnSummaryReading, type ReturnSummaryView,
 } from './return-summary-contract.ts';
 import { readChangeDigest, readPlanHead } from './source.ts';
 
@@ -31,11 +31,13 @@ type Reading = {
   details: Details | null;
   saveQueued: boolean;
   budget: Budget;
+  reportedView: string;
 };
 
 const hiddenPanel: ReturnSummaryPanel = {
   view: { state: 'hidden' }, openDetails: () => {}, closeDetails: () => {}, retrySave: () => {},
 };
+const hiddenViewKey = JSON.stringify(hiddenPanel.view);
 const cleanup = (plan: PlanView) => plan.cleanup?.revision ?? 0;
 const visiblePlan = (plan: PlanView) => (plan.cleanup?.state ?? 'visible') === 'visible';
 const sameBinding = (a: CheckpointIdentity['binding'], b: CheckpointIdentity['binding']) =>
@@ -92,7 +94,7 @@ export class ReturnSummaryController implements ReturnSummaryReading {
           originAt: p.revision, triedOrigin: false, point: null,
         }] as const;
       }));
-      this.reading = { membership, plans, planReads, omitted, reread: true, details: null, saveQueued: false, budget: this.visit.budget };
+      this.reading = { membership, plans, planReads, omitted, reread: true, details: null, saveQueued: false, budget: this.visit.budget, reportedView: hiddenViewKey };
     } else {
       if (plans.some(p => prior.plans.find(old => old.key === p.key)?.revision !== p.revision)) prior.reread = true;
       prior.plans = plans;
@@ -144,7 +146,7 @@ export class ReturnSummaryController implements ReturnSummaryReading {
       // that never settled must not be revived as pending or retried on recovery.
       if (reading && (reading === saving || !this.current(reading))) {
         this.reading = null;
-        this.host.changed();
+        if (reading.reportedView !== hiddenViewKey) this.host.changed('data');
       } else this.schedule();
     }
   }
@@ -212,7 +214,7 @@ export class ReturnSummaryController implements ReturnSummaryReading {
         partial: !attempt.complete, counts: { completed, blocked },
       };
     }
-    if (current()) this.host.changed();
+    if (current()) this.notify(r, 'data');
   }
 
   private content(r: Reading): ReturnSummaryContent | null {
@@ -230,27 +232,45 @@ export class ReturnSummaryController implements ReturnSummaryReading {
     return plans.length ? { counts: { completed, blocked }, plans, partial } : null;
   }
 
-  private panel(r: Reading): ReturnSummaryPanel {
+  private view(r: Reading): ReturnSummaryView {
     const details = r.details;
-    if (details?.shown) return {
+    if (details?.shown) return { state: 'details', content: details.content, save: details.save };
+    const content = details?.save === 'pending' ? null : this.content(r);
+    return content ? { state: 'summary', content } : hiddenPanel.view;
+  }
+
+  private notify(r: Reading, kind: Parameters<ReturnSummaryHost['changed']>[0]) {
+    // Compare only the bounded visible projection, not checkpoint or request bookkeeping.
+    // An unrelated paint may already have rendered it while a comparison was in flight.
+    const key = JSON.stringify(this.view(r));
+    if (key === r.reportedView) return;
+    r.reportedView = key;
+    this.host.changed(kind);
+  }
+
+  private panel(r: Reading): ReturnSummaryPanel {
+    const view = this.view(r);
+    r.reportedView = JSON.stringify(view);
+    const details = r.details;
+    if (view.state === 'details' && details) return {
       ...hiddenPanel,
-      view: { state: 'details', content: details.content, save: details.save },
+      view,
       closeDetails: () => {
         if (!this.current(r) || r.details !== details) return;
         details.shown = false;
         if (details.save !== 'pending') r.details = null;
-        this.host.changed();
+        this.notify(r, 'action');
       },
       retrySave: (event) => {
         if (!event.isTrusted || !this.current(r) || r.details !== details || !details.shown || details.save !== 'failed') return;
         this.enqueueSave(r, details);
       },
     };
-    const content = details?.save === 'pending' ? null : this.content(r);
-    if (!content) return hiddenPanel;
+    if (view.state !== 'summary') return hiddenPanel;
+    const { content } = view;
     return {
       ...hiddenPanel,
-      view: { state: 'summary', content },
+      view,
       openDetails: (event) => {
         if (!event.isTrusted || !this.current(r) || r.details || JSON.stringify(content) !== JSON.stringify(this.content(r))) return;
         this.enqueueSave(r, r.details = { content, remaining: content.plans, save: 'pending', shown: true });
@@ -261,7 +281,7 @@ export class ReturnSummaryController implements ReturnSummaryReading {
   private enqueueSave(r: Reading, details: Details) {
     details.save = 'pending';
     r.saveQueued = true;
-    this.host.changed();
+    this.notify(r, 'action');
     this.schedule();
   }
 
@@ -307,6 +327,6 @@ export class ReturnSummaryController implements ReturnSummaryReading {
     details.save = remaining.length ? 'failed' : 'saved';
     if (!details.shown) r.details = null;
     r.reread = true;
-    this.host.changed();
+    this.notify(r, 'data');
   }
 }
