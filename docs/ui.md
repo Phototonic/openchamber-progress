@@ -569,29 +569,31 @@ Board browsing and filters remain independent. No compose/send/status request,
 background frame, cross-frame selection or guessed page URL is used for opening.
 Both existing background insertion actions keep their established behavior.
 
-**Host reopening limitation:** an isolated OpenChamber 2.7.1 check found that
-closing and reopening the existing panel retains its previous action item.
-That does not deliver the ordinary no-item transition above: the panel remains
-pinned ([upstream issue #6938](https://github.com/openchamber/openchamber/issues/6938)).
-Do not assume closing it restored current-session scope. The pinned-scope row
-offers **Show current session** (**Показать текущую сессию** in Russian, **显示当前会话** in Chinese), including
+**Closing and reopening the rail:** OpenChamber 2.8.2 clears the action item
+on close ([v2.8.2 `usePanelItem.ts`](https://github.com/openchamber/openchamber/blob/v2.8.2/packages/ui/src/components/layout/usePanelItem.ts#L13-L26)).
+An ordinary reopen follows the current chat, even if the guest frame stayed
+mounted. OpenChamber 2.7.1 retained the previous item on the same path, so the
+rail stayed pinned ([upstream issue #6938](https://github.com/openchamber/openchamber/issues/6938)).
+
+The pinned-scope row offers **Show current session** (**Показать текущую сессию** in Russian, **显示当前会话** in Chinese), including
 when the pinned target is unavailable. This explicit local reset returns this
 frame to the host's actual current session/directory, or the ordinary no-session
-state. It retires old pinned reads and selections without a host/store write,
+state without closing the rail. It is no longer needed as a workaround for
+ordinary reopening on 2.8.2, but remains available for an in-place reset. It
+retires old pinned reads and selections without a host/store write,
 cross-frame message or persisted preference. When the focused reset disappears,
 focus moves to the resulting state's heading. Chat changes and visibility alone
 never unpin. Re-delivery of the retained item must not undo an explicit reset;
 a genuinely different or host-cleared item ends that replay suppression.
 
-A further isolated 2.7.1 check found a limitation after reset: deliberately
-choosing **Open Agent Progress** for the same session again supplies the same
-item data as a replay, and the panel stays on the current session instead of
-pinning that target again, including after close/reopen. Use a different session's
-action first, then the original session's action, or reload OpenChamber. The
-supported item has no action-instance identifier; a per-click identifier has been
-requested in #6938. A host-cleared item also remains distinct. The reset lasts
-for the guest frame: do not infer a new action from visibility, size or chat
-changes to work around this documented ambiguity.
+After an in-place reset, choosing **Open Agent Progress** for the same session
+again while the rail stays open can still be indistinguishable from a replay:
+the [v2.8.2 session item](https://github.com/openchamber/openchamber/blob/v2.8.2/packages/sdk/src/contract.ts#L239-L247)
+has no per-click identifier. On 2.8.2, closing the rail clears the item so
+the same session's action can pin again. On 2.7.1, closing and reopening did
+not clear the item; use a different session's action before the original one
+or reload OpenChamber. Do not infer a new action from changes in visibility,
+size or the current chat.
 
 Expanded **Sessions** has one localized section heading; the participant list
 retains every participant and optional host fact without repeating that heading.
