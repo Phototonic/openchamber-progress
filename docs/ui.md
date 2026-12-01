@@ -454,12 +454,14 @@ no URL and no plan or task text:
 - **Tooltip.** The host puts the extension name first. The text starts
   with the plan state word (see [Plan status word](#plan-status-word)) and says that the state was reported. The count is
   left out when the total is zero or the counts are inconsistent. English, Russian and
-  Simplified Chinese copies exist, but a mark carries a single tooltip, so the
-  publisher chooses one language for every device.
+  Simplified Chinese copies exist, but a mark carries a single tooltip and the
+  service cannot read the panels' per-device language, so the publisher uses English.
 - **Samples.** The host draws marks at 12 px. Synthetic rows in OpenChamber's default light and
   dark tokens were inspected at 1× and 3×. At 1× the thin `pause` glyph is the
-  lightest of the three, so the real-row check in the host must still confirm it
-  stays legible next to the row time.
+  lightest of the three; the isolated 2.8.2 host check confirmed it stays legible
+  next to the live row time.
+- **Interaction.** See docs/compatibility.md "Sidebar marks": on hover the host
+  covers row marks with its action buttons, so marks are read-only for pointers.
 
 ### Turn ended with tasks still marked working
 
