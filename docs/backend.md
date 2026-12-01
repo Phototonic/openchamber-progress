@@ -910,8 +910,9 @@ The guest's ordinary progress list and detail (including a display refresh's
 plan head) can retry an explicit HTTP `503 {"error":"busy"}` once after a brief
 yield. Paging and revision restarts share that retry and the original guest
 request time budget. The owning reading generation must still be current, and
-the normal response identity, revision and paging checks still apply. A second
-busy remains a busy failure with the existing Try again action, not an empty
+the normal response identity, revision and paging checks still apply. A display
+head with a newer poll already queued leaves the next attempt to that poll. A
+second busy remains a busy failure with the existing Try again action, not an empty
 read. Health readiness, Setup admission and its coordination-port refusals,
 transport failures, cleanup action counting and all mutation calls do not enter
 this retry path.

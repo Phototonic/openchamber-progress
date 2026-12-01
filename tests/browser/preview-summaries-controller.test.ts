@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { appCountsModules } from './app-counts-stub.ts';
+import { storeBusyClock } from './store-busy-clock.ts';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import type { SummaryView, ViewContext, ViewSpec } from '../../ui/shared/app.ts';
 import * as source from '../../ui/shared/source.ts';
@@ -168,13 +169,19 @@ test('language-only preview translation keeps its snapshot and retires stale cli
   }
 });
 
-test('historical summary-only translation stays historical with no additional read', async () => {
+const detailCursors = (c: ReturnType<typeof controller>, from = 0) =>
+  c.requests.slice(from).filter(q => q.path === '/v1/plan').map(q => q.query?.cursor);
+
+test('historical summary-only translation stays historical with no additional read', async t => {
+  const settleBusy = storeBusyClock(t, settle);
   const c = controller();
   try {
     c.state.items = pagedSummaryItems(); c.state.rows = [summaryPlan(c.state.items)];
     const normal = c.normal;
     c.route(q => q.query?.cursor ? reply({ error: 'busy' }, 503) : normal(q));
-    c.ready(); await settle(); c.view!.open('handoff'); await settle();
+    c.ready(); await settleBusy(); c.view!.open('handoff'); await settle();
+    assert.deepEqual(detailCursors(c), [undefined, '1', '1']);
+    assert.equal(c.readStarts, 1);
     c.view!.summaryOnly(); await settle();
     const reads = c.requests.length;
     assert.match(c.view!.preview!.text!, /summary-only historical snapshot/);
@@ -225,12 +232,15 @@ test('held unequal continuation streams cannot copy a partial prefix; whole plan
   assert.equal(c.view!.preview!.text, text); old.copy(); assert.equal(c.writes.length, 0); c.stop();
 });
 
-test('failure after validated first page offers explicit historical fallback; initial failure is retry-only', async () => {
+test('failure after validated first page offers explicit historical fallback; initial failure is retry-only', async t => {
+  const settleBusy = storeBusyClock(t, settle);
   for (const firstPage of [false, true]) {
     const c = controller(); c.state.items = pagedSummaryItems(); c.state.rows = [summaryPlan(c.state.items)];
     const normal = c.normal;
     c.route((q) => !firstPage || q.query?.cursor ? reply({ error: 'busy' }, 503) : normal(q));
-    c.ready(); await settle(); c.view!.open('handoff'); await settle();
+    c.ready(); await settleBusy(); c.view!.open('handoff'); await settle();
+    assert.deepEqual(detailCursors(c), firstPage ? [undefined, '1', '1'] : [undefined, undefined]);
+    assert.equal(c.readStarts, 1);
     assert.equal(c.view!.preview!.text, null); assert.match(c.view!.preview!.message, /busy \(HTTP 503\)/);
     assert.equal(c.view!.preview!.canSummaryOnly, firstPage);
     c.view!.summaryOnly(); await settle();
@@ -335,11 +345,14 @@ test('store, binding and account changes retire old snapshots, callbacks and hel
   }
 });
 
-test('historical summary-only snapshots do not survive leaving a reading identity, even on return', async () => {
+test('historical summary-only snapshots do not survive leaving a reading identity, even on return', async t => {
+  const settleBusy = storeBusyClock(t, settle);
   const c = controller(); c.state.items = pagedSummaryItems(); c.state.rows = [summaryPlan(c.state.items)];
   const normal = c.normal;
   c.route((q) => q.query?.cursor ? reply({ error: 'busy' }, 503) : normal(q));
-  c.ready(); await settle(); c.view!.open('handoff'); await settle();
+  c.ready(); await settleBusy(); c.view!.open('handoff'); await settle();
+  assert.deepEqual(detailCursors(c), [undefined, '1', '1']);
+  assert.equal(c.readStarts, 1);
   assert.equal(c.view!.preview!.canSummaryOnly, true); const old = c.view!;
   c.route(() => reply({ error: 'unavailable' }, 503));
   c.ready('B'); await settle(); c.ready('A'); await settle(); c.view!.open('handoff'); await settle();
@@ -412,11 +425,14 @@ test('retired copy completion cannot steal Close focus or focus a replacement pr
   }
 });
 
-test('chosen summary-only text survives another failed refresh, advances on success and retires on scope change', async () => {
+test('chosen summary-only text survives another failed refresh, advances on success and retires on scope change', async t => {
+  const settleBusy = storeBusyClock(t, settle);
   const c = controller('page'); c.state.items = pagedSummaryItems(); c.state.rows = [summaryPlan(c.state.items)];
   const normal = c.normal;
   c.route((q) => q.query?.cursor ? reply({ error: 'busy' }, 503) : normal(q));
-  c.ready(); await settle(); c.view!.open('handoff'); await settle(); c.view!.summaryOnly(); await settle();
+  c.ready(); await settleBusy(); c.view!.open('handoff'); await settle(); c.view!.summaryOnly(); await settle();
+  assert.deepEqual(detailCursors(c), [undefined, '1', '1']);
+  assert.equal(c.readStarts, 1);
   const chosen = c.view!.preview!; const old = c.view!;
   const text = c.control('summary-text'); text.focus(); text.setSelectionRange(3, 18, 'forward'); text.scrollTop = 42;
   c.route(() => reply({ error: 'unavailable' }, 503));
@@ -471,12 +487,18 @@ test('capture-triggered held reads obey loading and scope retirement guards', as
   assert.equal(c.view!.preview!.text, currentText); assert.equal(c.writes.length, 0); c.stop();
 });
 
-test('failed capture-triggered reads retry only after a new list refresh, not a repaint', async () => {
+test('failed capture-triggered reads retry only after a new list refresh, not a repaint', async t => {
+  const settleBusy = storeBusyClock(t, settle);
   const c = controller(); c.ready(); await settle(); c.view!.open('progress'); await settle();
   c.route(() => reply({ error: 'busy' }, 503));
   c.state.envelope = summaryEnvelope({ captureEnabled: false, diagnostics: ['capture-disabled'] });
-  const starts = c.readStarts; c.vc.retry(); await settle(); assert.equal(c.readStarts, starts + 1);
+  const starts = c.readStarts, requests = c.requests.length;
+  c.vc.retry(); await settleBusy(); assert.equal(c.readStarts, starts + 1);
+  assert.deepEqual(detailCursors(c, requests), [undefined, undefined]);
   for (let i = 0; i < 3; i++) { c.vc.setUi({ selected: null }); await settle(); }
   assert.equal(c.readStarts, starts + 1, 'a failed read is not retried per paint');
-  c.vc.retry(); await settle(); assert.equal(c.readStarts, starts + 2, 'a new list refresh permits the existing bounded retry'); c.stop();
+  assert.deepEqual(detailCursors(c, requests), [undefined, undefined], 'no wire retries on repaint');
+  c.vc.retry(); await settleBusy(); assert.equal(c.readStarts, starts + 2, 'a new list refresh permits the existing bounded retry');
+  assert.deepEqual(detailCursors(c, requests), [undefined, undefined, undefined, undefined]);
+  c.stop();
 });

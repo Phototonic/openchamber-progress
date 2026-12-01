@@ -24,6 +24,8 @@ export interface ServiceHost {
   serviceRequest(request: GuestRequest): Promise<GuestRequestResult>;
   /** The owning frame's existing generation fence, when this is a scoped read. */
   isReadCurrent?(): boolean;
+  /** A narrower dispatch fence, e.g. a newer head refresh is already queued. */
+  canRetryRead?(): boolean;
 }
 
 export type FailureKind = 'not-approved' | 'paused' | 'disconnected' | 'unavailable' | 'busy' | 'damaged' | 'incompatible' | 'invalid' | 'not-found' | 'setup-lost' | 'setup-refused';
@@ -82,17 +84,18 @@ async function call(host: ServiceHost, path: string, q?: Record<string, string>,
  * (including pagination and revision restarts) shares one retry and deadline. */
 function progressRead(host: ServiceHost) {
   const deadline = performance.now() + GUEST_REQUEST_TIMEOUT_MS;
+  const canRetry = () => host.isReadCurrent?.() !== false && host.canRetryRead?.() !== false;
   let retried = false;
   return async (path: typeof ROUTES.plans | typeof ROUTES.plan, query?: Record<string, string>) => {
     try { return await call(host, path, query); }
     catch (error) {
       if (retried || !(error instanceof HttpError) || error.status !== 503 || error.code !== 'busy') throw error;
       const pause = 25;
-      if (host.isReadCurrent?.() === false || deadline - performance.now() <= pause) throw error;
+      if (!canRetry() || deadline - performance.now() <= pause) throw error;
       retried = true;
       await new Promise<void>(resolve => setTimeout(resolve, pause));
       const remaining = deadline - performance.now();
-      if (remaining <= 0 || host.isReadCurrent?.() === false) throw error;
+      if (remaining <= 0 || !canRetry()) throw error;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const result = await Promise.race([

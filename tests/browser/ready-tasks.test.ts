@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { appCountsModules } from './app-counts-stub.ts';
+import { storeBusyClock } from './store-busy-clock.ts';
 import type { GuestRequest, GuestRequestResult, HostReadyContext } from '@openchamber/sdk';
 import { countItems, type Item, type PlanSummary } from '../../shared/progress.ts';
 import { parsePlanPage, parsePlansPage } from '../../ui/shared/adapter.ts';
@@ -363,15 +364,16 @@ test('actual controller: held continuation shows loading; context or store chang
   c.stop();
 });
 
-test('actual controller: a failed detail stays a stable error and is retried once per list refresh, never per paint', async () => {
+test('actual controller: a failed detail stays a stable error and is retried once per list refresh, never per paint', async t => {
+  const settleBusy = storeBusyClock(t, settle);
   const c = controller();
   c.setRoute((q) => (page(q) ? reply({ error: 'busy' }, 503) : reply(readyPage(c.items.summary, c.items.list, [], 0))));
-  c.ready(SA); await settle();
-  const details = () => c.requests.filter((q) => q.path === '/v1/plan').length;
-  assert.equal(details(), 2, 'first page plus the failing continuation, once');
+  c.ready(SA); await settleBusy();
+  const details = () => c.requests.filter((q) => q.path === '/v1/plan').map(q => page(q));
+  assert.deepEqual(details(), [0, 1, 1], 'one detail read, with a single continuation retry');
   assert.deepEqual(readinessIn(c.vc), { state: 'unavailable' });
-  c.retry(); await settle();
-  assert.equal(details(), 4, 'Try again / the next poll retries exactly once');
+  c.retry(); await settleBusy();
+  assert.deepEqual(details(), [0, 1, 1, 0, 1, 1], 'Try again / the next poll starts a single new detail read');
   assert.deepEqual(readinessIn(c.vc), { state: 'unavailable' });
   c.setRoute((q) => reply(readyPage(c.items.summary, c.items.list, [], page(q))));
   c.retry(); await settle();

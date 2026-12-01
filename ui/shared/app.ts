@@ -1378,7 +1378,13 @@ export function startView<U>(spec: ViewSpec<U>) {
       const before = details.get(p.key);
       headReads.set(p.key, pending);
       const intent = asksIntent && health?.delegationIntent === 1;
-      void readPlanHead(guardedHost(current), p, intent).then(result => {
+      void readPlanHead({
+        ...guardedHost(current),
+        // Preserve the coalesced poll. A busy head it already overtook must
+        // not spend another request ahead of it. Ordinary successes still
+        // use the existing result checks below.
+        canRetryRead: () => !pending.queued,
+      }, p, intent).then(result => {
         if (!current() || headReads.get(p.key) !== pending) return;
         const cached = details.get(p.key);
         const sameIdentity = result.ok && result.envelope.storeId === read?.storeId && result.envelope.binding.sourceId === read.binding.sourceId && result.envelope.binding.verified === read.binding.verified;
