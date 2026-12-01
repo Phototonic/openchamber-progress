@@ -2,9 +2,9 @@
 
 This freezes the service-internal handoff for [task 2.1](tasks.md); it does not
 enable marks. The types and comparator live in
-[`service/session-plan-marks-contract.ts`](../../../service/session-plan-marks-contract.ts);
+[`service/session-plan-marks-contract.ts`](../../../../service/session-plan-marks-contract.ts);
 the synthetic snapshots live in
-[`tests/fixtures/session-plan-marks.ts`](../../../tests/fixtures/session-plan-marks.ts).
+[`tests/fixtures/session-plan-marks.ts`](../../../../tests/fixtures/session-plan-marks.ts).
 
 ## Store projection
 
