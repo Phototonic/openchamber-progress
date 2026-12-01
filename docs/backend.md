@@ -2147,3 +2147,37 @@ schema installation, detail traversal, capture bytes or host session reads.
 ## Plan graph read
 
 The additive revision-1 `/v1/plan-graph` contract is owned by `Store.planGraph` in one read transaction. It checks store/service binding, current progress revision and cleanup generation and projects only complete recorded graph facts. SQL CASE admission bounds the current snapshot to 8 MiB before driver materialization; invalid or oversized input fails closed. The existing 1 MiB encoded response ceiling remains authoritative, with 413 rather than a graph prefix. No history, contribution or timing scan is used, and reads do not install schema objects or mutate receipts/revisions. Capture-off and read-only legacy stores remain readable. `tests/backend/plan-graph-service.test.ts` covers authenticated real HTTP/SQLite, held replies across actual mutations, cleanup/binding conflicts, staged 1,000-item budgets and separately labelled fault-only input/output failures. See `docs/contracts.md` for the frozen DTO and error semantics.
+
+## Plan relation storage and reads
+
+`shared/plan-relations.ts` owns the shared reference format and opted-in read
+validation. `shared/plan-relation-store.ts` owns the independent
+`plan_relation_*` namespace, outside the exact-format cleanup and run
+namespaces. A capable `relate` write installs it in the same transaction as
+the revision and receipt; it is not installed by opening a store, health, or
+reading a plan. The primary key indexes outgoing references by source, local
+plan, kind and task; the incoming index selects live targets by source and
+target plan. A plan-level relation may use the reserved empty target-item
+slot when that kind is implemented. No existing snapshot or history backfill
+is necessary.
+
+SQL triggers on committed structural snapshot replacement and plan deletion
+maintain endpoint continuity even for an already-open older binary. They
+remove outgoing declarations for lost local tasks and retire incoming
+target tasks without removing the dependent's wait. The delete trigger stores
+no snapshot or title of the deleted plan. Ordinary status writes and staging
+do not recertify or retire links. An archive stays unavailable until restored;
+there is no relay of status, cleanup, writes or authority between plans.
+
+The Store projects both ends in one read transaction using keyed lookups,
+an at-most 128-edge window per direction and a shared traversal budget (32
+snapshots, 8 MiB, 4,096 visits). Snapshot bytes are admitted in SQL before
+materialization; traversal verifies the combined graph and carries no graph
+across transactions. A cap or invalid graph qualifies coverage as partial
+and suppresses readiness claims. The backend and guest share the
+single-distinct-unmet rule. Composer mentions recheck the local pin and
+remote facts after assembling detail. Guests revalidate the overlay on the
+existing selected-reading refresh cadence without querying per task. When
+search replaces the list poll, its first batch can return a relation overlay
+for the selected key in the same read transaction as the freshness row;
+other result keys do not traverse relations.

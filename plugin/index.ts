@@ -52,14 +52,14 @@ async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefin
     // restarting the deadline or retrying any other part of the executor.
     const deadline = performance.now() + 2_250;
     const pause = 25;
-    try { return current.detail(source, plan, page); }
+    try { return current.detail(source, plan, page, page === 0); }
     catch (error) {
       if (!(error instanceof ProgressError) || error.code !== 'busy' || deadline - performance.now() <= pause) throw error;
       try { await delay(pause, undefined, { signal: abort.signal }); }
       catch { throw error; } // Retirement must not leave a queued retry.
       guard();
       if (deadline - performance.now() < 1_000) throw error;
-      const result = current.detail(source, plan, page);
+      const result = current.detail(source, plan, page, page === 0);
       if (performance.now() >= deadline) throw error;
       return result;
     }
@@ -148,6 +148,7 @@ async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefin
             need(delegation,'binding');
             return {content:JSON.stringify(delegation.declare(r,actor))};
           }
+          if (r.op === 'relate') return {content:JSON.stringify(current.apply(r,actor))};
            const previous = current.get(actor.sourceId,r.plan);
           let child: Actor | undefined;
           const childID = r.child ?? r.attributed;
@@ -177,12 +178,15 @@ async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefin
   }
 }
 
+const RELATE_HELP = `Verified coordinators use relate for prerequisites in another plan in the same source. Read both exact plan IDs and the target task first. Example: {"op":"relate","plan":"delivery","oid":"wire-api","rev":4,"item":"ship","action":"set","relation":{"kind":"requires","plan":"api","item":"verify","targetRev":7}}. Use targetRev:0 only to deliberately record an absent task. Remove with action:"remove" and the same endpoint without targetRev. If refused, read again; stop if unsupported or identity is uncertain. Never drop the relation to get a successful report. It does not change the target or grant permission to start.`;
+
 const START_HELP = `Every plan mutation requires a fresh oid and expected rev; reuse an oid only for an identical retry. New start requires plan, title, complete items and rev:0.
 When starting or revising a plan, put real prerequisites in each task's optional dependencies array: IDs of tasks in the same plan that must finish first (max 16). Omit it when none are known; never add links just for list order or infer them from titles, sessions or activity. When replacing items in revise or stage/commit, include all still-needed links; omitted dependencies are not retained. Do not ask the user to fill them in. Links neither set blocked nor enforce execution.
 Valid start with a prerequisite (replace synthetic IDs, title and items with the real plan): task-2 needs task-1 finished first; task-1 has no prerequisite.
 \`\`\`json
 {"op":"start","plan":"synthetic-plan","title":"Synthetic report","oid":"start-1","rev":0,"items":[{"id":"task-1","title":"Prepare sample data","kind":"task","status":"working"},{"id":"task-2","title":"Summarize sample data","kind":"task","status":"pending","dependencies":["task-1"]}]}
 \`\`\`
+${RELATE_HELP}
 Read uses only op=read, one concrete plan identifier and optional 0-based page; no wildcard, oid or rev. Omit page for a compact summary without items; explicit page returns paged detail. Read the current revision before updating an existing plan. Source is optional; denied document access still commits valid checklist changes with diagnostics. Never manufacture a file or report automatically on each turn. Empty/all-skipped plans cannot finish successfully. Coordinator finish may include changes for 1–50 unique existing tasks, committed atomically with the outcome at rev; refusal applies neither. Finished still requires all actionable work resolved after changes. Retry only identical full input with the same oid; read after conflict. Older tools reject finish changes: inspect state before deliberately reporting separately, never silently strip changes.
 For known assigned work, coordinators should read and declare op=delegate with plan, oid, expected rev and assign task IDs (max50) before supported dispatch. Include plan/task IDs and the reporting expectation in the assignment; IDs alone grant no authority. Durable intent reserves the first subsequently admitted supported subagent dispatch in database order; it survives restart without a five-minute expiry. Declaration is not assignment or dispatch. Identical retries never re-arm; a second nonempty declaration conflicts. ${PARALLEL_DELEGATION_HINT} Empty assign explicitly cancels before re-declaration. Verified immediate child/source/project/location and complete ancestry are required for automatic binding; an unconfirmed reserved call consumes intent instead of transferring it. Binding can tolerate intervening unrelated reports or assignments only with complete retained proof; relevant changes or incomplete proof refuse. Read a refusal before deliberately re-declaring or explicitly linking. Installed tools are trusted to report their structured child identity; task aliases and result text are not identity proof. Explicit link and assigned parent relay remain the fallback. Binding never changes task status, counts, report time or reporting permissions. Report after binding only, on naturally occurring contexts: no automatic preparation or resume; a first-turn-only child may have no task reports.
 A permitted child may optionally send one final op=handoff with fresh oid, safe single-line summary (max200 JavaScript code units, no NUL/newlines) and outcome done/partial/blocked. No top-level plan/rev, child, attributed identity or source is accepted. Optional taskUpdate:{plan,rev,changes} atomically commits explicit changes for 1–50 unique currently assigned tasks with the claim, returning taskReceipt. Read current state first; report actual working, blocked with safe reason/nextAction when known, and final done/blocked changes. Never change siblings, structure or plan lifecycle. Bare handoff is claim-only; outcome never selects task status or acceptance. Host completion is independent and absence is normal. Identical full-input retries use the same oid; altered reuse or another claim for that execution conflicts. Older tools reject taskUpdate; inspect state before deliberately using separate reports, never strip fields automatically. Never expose a tool hidden by host policy, relay a handoff for another session, copy prompts/results or include secrets. Bounds and literal rendering do not redact secrets. A run/claim marked done can still have explicitly blocked tasks; only explicit task reports change them.`;
@@ -196,6 +200,7 @@ Valid start (replace synthetic values with the real plan; task-2 requires task-1
 Load the agent-progress skill when writing, receiving or coordinating plans and before dispatching sub-agents: it has delegation, staging, handoff and blocker rules.
 Tracker updates are not Agent Progress reports. Mirror actionable structure at PLAN_READY handoff; review approval and owner approval are separate, existing canonical gates only. A write is not readiness, dispatch is not work start, and worker completion is not accepted handoff. Repeated guidance or already-current state needs no report. Never invent review tasks, infer progress or report automatically per turn.
 Read uses only op=read, one concrete plan ID and optional 0-based page; no oid/rev. Read current revision before updating and after compaction/conflict. Batch changes. Report only real same-plan prerequisites; omit dependencies when none are known, and retain still-needed links in full structural replacements. Source is optional; never manufacture a file; document capture still needs read permission.
+${RELATE_HELP}
 For parallel sub-agents, dispatch first then op=link each verified returned child, or op=delegate one at a time and wait for binding. A declaration is not assignment. Children report only explicitly assigned tasks after verified binding, on naturally occurring eligible contexts; restricted tools stay restricted. Needs-input keeps actual work pending/blocked. If work moves back to the prerequisites of a task that is working, mark it blocked with changes:[{id,status:"blocked",blocker:{category:"dependency",reason}}], or set it back to pending if none of its own work was done; leave a task that is already blocked as it is. Before a handoff, and when a prerequisite finishes, read the current plan: once every prerequisite the task still lists is done, set the task you blocked this way back to working or pending, since an explicit blocked task never becomes Ready. A prerequisite the plan no longer lists no longer holds it; a still-listed skipped prerequisite counts as unfinished. Finish successfully only when all actionable work is resolved.`;
 
 const GUIDANCE = `${REPORT_CHECKLIST}

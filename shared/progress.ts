@@ -1,4 +1,5 @@
 /** Frozen production v2 DTO. Probe v1 types are historical fixtures only. */
+import { validRelation, type PlanRelation, type RelationAction } from './plan-relations.ts';
 export const VERSION = 2 as const;
 export type { ChangeDigest, DigestTask, DigestReference, DigestFacts, DigestEvents, DigestFacet, DigestReason, DigestScope } from './change-digest.ts';
 export const LIMITS = { requestBytes: 16_384, documentBytes: 262_144, pageSize: 20, maxPageSize: 50, chunkItems: 50, chunks: 32, planItems: 1000, responseBytes: 1_048_576 } as const;
@@ -210,11 +211,12 @@ export interface ManagedSetupRequest { storeRoot?: string; confirmed?: boolean; 
 export interface Receipt { plan: string; rev: number; structuralRev: number; changed?: string[]; staged?: number }
 export type Reply = Receipt | { error: Code; rev?: number; hint?: ValidationHint };
 export interface Request {
-  op: 'start' | 'read' | 'change' | 'revise' | 'stage' | 'commit' | 'link' | 'delegate' | 'bind' | 'finish';
+  op: 'start' | 'read' | 'change' | 'revise' | 'stage' | 'commit' | 'link' | 'delegate' | 'bind' | 'finish' | 'relate';
   plan: string; oid?: string; rev?: number; title?: string; items?: BlockerItemInput[];
   changes?: BlockerChangeInput[]; child?: string; assign?: string[]; attributed?: string;
   source?: string; confirm?: boolean; outcome?: 'finished' | 'cancelled' | 'failed'; reopen?: boolean;
   upload?: string; chunk?: number; chunks?: number; page?: number;
+  item?: string; action?: RelationAction; relation?: PlanRelation;
 }
 export type BlockerRequest = Request;
 export interface HandoffRequest { op:'handoff'; oid:string; summary:string; outcome:'done'|'partial'|'blocked'; taskUpdate?: { plan:string; rev:number; changes:BlockerChangeInput[] } }
@@ -259,6 +261,7 @@ export function parseReportRequest(value: unknown): Request|HandoffRequest {
   const fields: Record<Request['op'], string[]> = {
     start: ['title','items','source'], read: ['page'], change: ['changes','attributed'], revise: ['title','items','reopen'],
     stage: ['upload','chunk','items','reopen'], commit: ['upload','chunks','title','reopen'], link: ['child','assign'], delegate: ['assign'], bind: ['source','confirm'], finish: ['outcome','changes'],
+    relate: ['item','action','relation'],
   };
   validRequest(Object.hasOwn(fields, r.op), 'op');
   validRequest(identifier(r.plan), 'plan');
@@ -300,12 +303,19 @@ export function parseReportRequest(value: unknown): Request|HandoffRequest {
   requireProgress(r.op !== 'delegate' || (Array.isArray(r.assign) && r.assign.length <= 50 && new Set(r.assign).size === r.assign.length));
   requireProgress(r.op !== 'bind' || !!r.source);
   requireProgress(r.op !== 'finish' || !!r.outcome);
+  validRequest(r.op !== 'relate' || (identifier(r.item) && (r.action === 'set' || r.action === 'remove') && validRelation(r.relation, r.plan, r.action)), 'relate');
   return JSON.parse(JSON.stringify(r)) as Request;
 }
 export const BLOCKER_SCHEMA = { anyOf: [{ type: 'null' }, { type: 'object', additionalProperties: false, properties: { category: { type: 'string', enum: ['decision','dependency','review','external','other'] }, reason: { type: 'string', minLength: 1, maxLength: 512 }, nextAction: { type: 'string', minLength: 1, maxLength: 512 } } }], description: 'Blocked tasks only. Optional complete replacement: category, nonblank reason and nextAction (each at most 512 JS code units, no NUL). Null clears details, not status; omit to retain only verified-current details.' } as const;
 export const REPORT_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['op'], properties: {
-    op: { type: 'string', enum: ['start','read','change','revise','stage','commit','link','delegate','bind','finish','handoff'], description: 'Plan operations require plan; mutations require oid/rev. Handoff takes op, oid, summary, outcome done/partial/blocked and optional taskUpdate; no top-level plan/rev. Delegate persists next-dispatch intent, not assignment. Read accepts only op, plan and optional page. Always include op, including routine change calls; if the host rejects a call with op: Missing key, resend the same call with op added and the same oid.' },
+    op: { type: 'string', enum: ['start','read','change','revise','stage','commit','link','delegate','bind','finish','handoff','relate'], description: 'Plan operations require plan; mutations require oid/rev. Handoff takes op, oid, summary, outcome done/partial/blocked and optional taskUpdate; no top-level plan/rev. Delegate persists next-dispatch intent, not assignment. Read accepts only op, plan and optional page. Always include op, including routine change calls; if the host rejects a call with op: Missing key, resend the same call with op added and the same oid.' },
+    item: { type: 'string', description: 'Relate only: exact existing task ID in the local plan.' },
+    action: { enum: ['set','remove'], description: 'Relate only: attach/relink or remove one relation.' },
+    relation: { type: 'object', additionalProperties: false, required: ['kind','plan','item'], properties: {
+      kind: { enum: ['requires'] }, plan: { type: 'string' }, item: { type: 'string' },
+      targetRev: { type: 'integer', minimum: 0, description: 'Set only: current target plan revision, or 0 to declare an absent target task. Omit for remove.' },
+    } },
     plan: { type: 'string', description: 'Plan operations only; omit for handoff. One stable identifier: 1-80 letters, digits, _, ., : or -, starting with a letter or digit. No wildcard/list syntax.' }, oid: { type: 'string', description: 'Required for every mutation; omit for read. Fresh identifier for each new mutation; reuse only to retry identical input.' }, rev: { type: 'integer', minimum: 0, description: 'Required for plan mutations; omit for read and handoff. New start uses 0. Read current revision before updating; use the returned rev.' },
     title: { type: 'string', description: 'Required for start: nonempty plan title, at most 256 characters.' }, items: { type: 'array', maxItems: 50, description: 'Required for start: complete structure with stable item IDs, titles and kinds. Large structures use stage/commit. Empty/all-skipped plans cannot finish successfully.', items: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, kind: { enum: ['task','group'] }, status: { enum: ['pending','working','blocked','done','skipped'] }, parentId: { type: 'string' }, dependencies: { type: 'array', items: { type: 'string' } }, blocker: BLOCKER_SCHEMA }, required: ['id','title','kind'], additionalProperties: false } },
     changes: { type: 'array', minItems: 1, maxItems: 50, description: 'Required for change; optional for coordinator finish. Finish commits explicit task changes and outcome atomically at rev; any refusal applies neither. Use 1–50 unique existing task IDs.', items: { type: 'object', properties: { id: { type: 'string' }, status: { enum: ['pending','working','blocked','done','skipped'] }, blocker: BLOCKER_SCHEMA }, required: ['id','status'], additionalProperties: false } },
@@ -317,7 +327,8 @@ export const REPORT_SCHEMA = {
 /** Tool-only recovery text. Constant allowlist: never interpolate rejected input. */
 const VALIDATION_HINTS = {
   request: 'Send one request object.',
-  op: 'Use a supported op: start, read, change, revise, stage, commit, link, delegate, bind, finish or handoff.',
+  op: 'Use a supported op: start, read, change, revise, stage, commit, link, delegate, bind, finish, handoff or relate.',
+  relate: 'Relate needs an existing local task, action set or remove, and exact target plan and item. Set needs the observed target revision (0 means absent); remove omits it.',
   plan: 'Use one concrete plan identifier (1-80 letters, digits, _, ., : or -, starting with a letter or digit); read does not accept wildcards.',
   fields: 'Remove unsupported fields for this op. Read accepts only op, plan and optional 0-based page; omit page for a compact summary without items, or set page for paged detail. Mutations also require oid and rev.',
   oid: 'Every mutation requires oid: a fresh identifier (1-80 letters, digits, _, ., : or -, starting with a letter or digit). Reuse only for an identical retry.',

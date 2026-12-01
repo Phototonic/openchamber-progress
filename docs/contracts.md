@@ -1222,6 +1222,60 @@ A reply is one observed snapshot, not a freshness promise after delivery. Consum
 
 The dependency map (board Map tab and rail Plan view Map) pairs this graph with complete cached detail at the identical reading identity, progress revision, structural metadata and cleanup state, also checking common item fields and coverage/order. It never uses a failed detail prefix or merges a new header with an old graph. See [Dependency map → Snapshot and geometry](ui.md#snapshot-and-geometry) for frame-local retirement/retry and layout ownership. This adds no wire revision or backend behavior.
 
+## Cross-plan prerequisites (`planRelations:1`)
+
+`relate` is a coordinator-only report in the existing verified store/source.
+It changes one edge on an existing task in an active, visible plan. The
+source and caller come from the reporting binding, not arguments. For example:
+`{"op":"relate","plan":"delivery","oid":"wire-api","rev":4,"item":"ship","action":"set","relation":{"kind":"requires","plan":"api","item":"verify","targetRev":7}}`.
+Both endpoints use exact IDs; titles, sessions and item IDs in other sources
+are never substitutes. Only `requires` is accepted in this version. `set`
+requires the current target plan revision when the target task exists, or
+`targetRev:0` for an expressly absent task. A stale target pin conflicts;
+unavailable data is not evidence of absence. `remove` names the recorded edge
+without `targetRev`, even if its target no longer exists.
+
+The expected revision and receipt are local. One transaction records the edge,
+ordinary local revision and receipt; it does not advance the local structural
+revision, change a task status, re-read a document, edit the target or grant
+target authority. The normal operation ID and full-input/caller replay rules
+apply. A replay never reattaches a removed or retired edge. A combined
+dependency cycle, or inability to verify a live insertion within bounds, is
+refused. The report does not affect local finish eligibility.
+
+Ready `/health` advertises `planRelations:1`. Clients request
+`planRelations=1` on the authenticated first `/v1/plan` page only. That
+page (and explicit companion `read` page 0) adds the pinned `planRelations`
+projection defined in `shared/plan-relations.ts`, with source, plan, progress
+revision, cleanup generation, coverage, equality token and bounded
+`requires`/`requiredBy` lists. Each remote reference has exact plan/item IDs
+and a status observed with its current progress and cleanup revisions, or a
+null observation. `requiredBy.unlocks` means this task is the only distinct
+unfinished prerequisite of a current pending task in the other plan. The
+enclosing envelope supplies store and source-binding identity. An unverified
+read, absent negotiated value, or invalid pin is unavailable, not empty.
+No remote plan contents, history, document or assignment are projected.
+Unaffected clients need not request this overlay. The five-field
+`planGraph:1` items and schema/protocol 2 are unchanged.
+
+While board search is open, `GET /v1/search-state` may opt in with
+`planRelations=1` on the batch whose first key is the selected plan. The
+reply includes the same projection for that first key only, in the same read
+transaction as its freshness row. Absent/deleted keys yield `null`. Other
+keys stay metadata-only. An unchanged selection needs no relation detail
+request, and a capture/revision change still uses the single detail reload.
+
+Only a current, resolved `done` task satisfies an edge. An archived target is
+unknown while unavailable; restoring it may recover continuously retained
+items. Committed removal, conversion to a group, or plan deletion retires the
+target even across older writes. A later task with the same ID never
+reconnects the edge; a coordinator must verify it and explicitly relink.
+The local task's removal retires its outgoing declarations. Uncommitted
+staging, rename and moves do not break continuous identity. A remote-only
+change can change the equality token at the same local revision. Incomplete
+coverage or a legacy edit that invalidates the combined graph suppresses
+Ready and Unlocks next guidance until current sound evidence is available.
+
 ## Plan change digests (frozen additive read contract)
 
 See also the independent **Plan/task search revision 1** contract above. Search

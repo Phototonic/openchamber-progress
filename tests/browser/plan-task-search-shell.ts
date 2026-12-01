@@ -34,6 +34,7 @@ import { seedMapAttribution } from '../fixtures/dependency-map-attribution.ts';
 import { seedDesignFixture } from '../fixtures/design-refactor.ts';
 import { isolatedEnvironment } from '../fixtures/managed.ts';
 import { freshSetupFixture } from './fresh-setup-fixture.ts';
+import { createGuestAssets } from './source-guests.ts';
 
 const LIGHT = { mode: 'light', tokens: { background: '#fafafa', elevated: '#ffffff', foreground: '#202124', muted: '#64676e', subtle: '#74777e', border: '#dedfe3', hover: '#f0f1f3', selection: '#e7eefb', focus: '#376bc4', primary: '#316ac3', mutedSurface: '#f3f4f6', elevatedForeground: '#202124', active: '#e7e9ed', selectionForeground: '#173964', primaryForeground: '#ffffff', primaryText: '#24579e', successText: '#237044', warningText: '#855900', errorText: '#ad3030', infoText: '#24579e', success: '#27824d', warning: '#a66c00', error: '#c23d3d', info: '#316ac3', font: 'system-ui, sans-serif', mono: 'monospace', radius: '6px' } };
 const DARK = { background: '#191b20', elevated: '#24272e', foreground: '#e6e8ee', muted: '#a4a9b4', subtle: '#9298a4', border: '#414650', hover: '#343944', selection: '#293d60', focus: '#90b8ff', primary: '#83aff7', mutedSurface: '#24272e', elevatedForeground: '#e6e8ee', active: '#3b4350', selectionForeground: '#e0ebff', primaryText: '#a6c7ff', successText: '#86dca3', warningText: '#e8c372', errorText: '#ff9e9e', infoText: '#a6c7ff', success: '#6fc58c', warning: '#d9b367', error: '#ee8989', info: '#83aff7' };
@@ -120,7 +121,7 @@ addEventListener('message',async e=>{
     if(q.path==='/health'&&(qa.stripSearch||qa.stripComparison||qa.stripGraph)){const b=JSON.parse(reply.body);if(qa.stripSearch)delete b.planTaskSearch;if(qa.stripComparison)delete b.documentCaptureComparison;if(qa.stripGraph)delete b.planGraph;reply.body=JSON.stringify(b)}record(f,q,reply,performance.now()-t0);return reply};
   const deliver=p=>p.then(result,()=>{qa.errors.push('fixture proxy failed');fail('HOST_UNAVAILABLE','Fixture proxy unavailable')});
   const hold=qa.holds.find(h=>h.path===q.path&&(!h.frame||h.frame===f)&&(h.plan===undefined||q.query?.plan===h.plan)&&(h.cursor===undefined||!!q.query?.cursor===h.cursor));
-  if(hold){qa.holds=qa.holds.filter(h=>h!==hold);const reply=forward();qa.held.push({tag:hold.tag,frame:f,path:q.path,go:()=>deliver(reply)})}
+  if(hold){qa.holds=qa.holds.filter(h=>h!==hold);const reply=forward(),entry={tag:hold.tag,frame:f,path:q.path,ready:false,go:()=>deliver(reply)};qa.held.push(entry);void reply.then(()=>{entry.ready=true},()=>{})}
   else deliver(forward());
  }else if(m.id)result();
 });
@@ -224,8 +225,10 @@ function seedKeyboard(f: Fixture) {
  * `keyboard`: neutral shell sentinels before/after the frames and the labelled setup/health seams
  * (keyboard-focus modes only). Mode `keyboard-focus` also seeds the synthetic `KF` session.
  */
-export async function startSearchShell(built = false, reportingSetup = false, mode: 'search' | 'large-plan' | 'keyboard-focus' | 'dependency-map-final' | 'dependency-map-render' | 'dependency-map-interaction' | 'dependency-map-large' | 'dependency-map-attribution' | 'design-refactor' | 'document-markdown' = 'search', keyboard = mode === 'keyboard-focus', productionMap = mode === 'dependency-map-final', design: { guestRoot?: string; slice?: string } = {}, measure?: { surface: string; allRoutes?: boolean }) {
-  if (!['search', 'large-plan', 'keyboard-focus', 'dependency-map-final', 'dependency-map-render', 'dependency-map-interaction', 'dependency-map-large', 'dependency-map-attribution', 'design-refactor', 'document-markdown'].includes(mode)) throw Error('Unknown search-shell fixture mode');
+export async function startSearchShell(built = false, reportingSetup = false, mode: 'search' | 'large-plan' | 'keyboard-focus' | 'dependency-map-final' | 'dependency-map-render' | 'dependency-map-interaction' | 'dependency-map-large' | 'dependency-map-attribution' | 'design-refactor' | 'document-markdown' | 'plan-relations' = 'search', keyboard = mode === 'keyboard-focus', productionMap = mode === 'dependency-map-final', design: { guestRoot?: string; slice?: string; source?: boolean } = {}, measure?: { surface: string; allRoutes?: boolean }) {
+  if (!['search', 'large-plan', 'keyboard-focus', 'dependency-map-final', 'dependency-map-render', 'dependency-map-interaction', 'dependency-map-large', 'dependency-map-attribution', 'design-refactor', 'document-markdown', 'plan-relations'].includes(mode)) throw Error('Unknown search-shell fixture mode');
+  const isRelations = mode === 'plan-relations';
+  const sourceAssets = isRelations && design.source ? createGuestAssets({ source: true }) : null;
   const isDocument = mode === 'document-markdown';
   const isDesign = mode === 'design-refactor';
   const large = mode === 'large-plan' || mode === 'dependency-map-large';
@@ -237,13 +240,20 @@ export async function startSearchShell(built = false, reportingSetup = false, mo
   const primitiveRoot = isDesign ? mkdtempSync('/tmp/opencode/design-primitives-') : null;
   if (primitiveRoot) execFileSync('bun', ['node_modules/@openchamber/sdk/scripts/bundle-guest.ts', 'tests/browser/design-primitives-guest.ts', `${primitiveRoot}/main.js`], { stdio: 'pipe' });
   if (previewRoot) execFileSync('bun', ['node_modules/@openchamber/sdk/scripts/bundle-guest.ts', 'tests/browser/dependency-map-guest.ts', `${previewRoot}/main.js`], { stdio: 'pipe' });
-  const f = searchFixture(!large && !map && !isDesign && !isDocument);
+  const f = searchFixture(!large && !map && !isDesign && !isDocument && !isRelations);
   const replay = large ? createLargePlanReplay(f) : null;
   const designFixture = isDesign ? seedDesignFixture(f, design.slice === 'board') : null;
-  if (replay) replay.seed(); else if (map) seedMapFixture(f); else if (!isDesign && !isDocument) { seedSearchLibrary(f); seedExtras(f); }
+  if (isRelations) {
+    f.seedPlan('delivery', 'Delivery checklist', [
+      { id: 'ship', title: 'Ship delivery', kind: 'task', dependencies: ['package'] },
+      { id: 'package', title: 'Package release', kind: 'task', status: 'done' },
+    ]);
+    f.seedPlan('api', 'API checklist', [{ id: 'verify', title: 'Verify API', kind: 'task', status: 'working' }], { ...f.actor, sessionId: 'N' });
+    f.apply('delivery', { op: 'relate', item: 'ship', action: 'set', relation: { kind: 'requires', plan: 'api', item: 'verify', targetRev: 1 } });
+  } else if (replay) replay.seed(); else if (map) seedMapFixture(f); else if (!isDesign && !isDocument) { seedSearchLibrary(f); seedExtras(f); }
   let attribution = mode === 'dependency-map-attribution' ? seedMapAttribution(f) : null;
   if (mode === 'keyboard-focus') seedKeyboard(f);
-  const second = searchFixture(!large && !map && !isDesign && !isDocument);
+  const second = searchFixture(!large && !map && !isDesign && !isDocument && !isRelations);
   if (isDesign) seedDesignFixture(second, design.slice === 'board');
   if (map) seedMapFixture(second);
   if (attribution) seedMapAttribution(second);
@@ -259,7 +269,7 @@ export async function startSearchShell(built = false, reportingSetup = false, mo
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     try {
       if (url.pathname === '/') {
-        let page = large || preview || productionMap ? html.replace('<script>', '<script>window.__largePlan=true;') : html;
+        let page = large || preview || productionMap || isRelations ? html.replace('<script>', '<script>window.__largePlan=true;') : html;
         // Browser QA: only these two sandboxed guests and an intercepted SDK destination.
         // Same origin permits DOM inspection; this is not a test of native host isolation.
         if (isDocument) page = page.replace('<script>', '<script>window.__documentMarkdown=true;').replaceAll('<iframe ', '<iframe sandbox="allow-scripts allow-same-origin" ').replace(/<section data-frame="status".*?<\/section>/, '').replace('</body>', '<script>qa.opened=[];qa.toasts=[];</script></body>');
@@ -280,7 +290,7 @@ export async function startSearchShell(built = false, reportingSetup = false, mo
         else throw Error('Unknown fixture step');
         res.end('{}');
       }
-      else if (/^\/ui\/(page|panel|status)\/(index\.html|main\.js)$/.test(url.pathname)) { res.setHeader('content-type', url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); const isPreview = previewRoot && /^\/ui\/(page|panel)\/main.js$/.test(url.pathname); let body = (isPreview ? previewPrefix : '') + readFileSync(isPreview ? `${previewRoot}/main.js` : path.join(design.guestRoot ?? '.', url.pathname.slice(1)), 'utf8'); if (url.pathname.endsWith('.html')) {
+      else if (/^\/ui\/(page|panel|status)\/(index\.html|main\.js)$/.test(url.pathname)) { res.setHeader('content-type', url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); const isPreview = previewRoot && /^\/ui\/(page|panel)\/main.js$/.test(url.pathname); let body = (isPreview ? previewPrefix : '') + (sourceAssets?.read(url.pathname) ?? readFileSync(isPreview ? `${previewRoot}/main.js` : path.join(design.guestRoot ?? '.', url.pathname.slice(1)), 'utf8')); if (url.pathname.endsWith('.html')) {
         if (measure) body = body.replace('<head>', `<head><script>Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>${JSON.stringify(url.pathname.includes('/' + measure.surface + '/'))}?"visible":"hidden"});</script>`);
         body = body.replace('</body>', preferenceBarrier + '</body>');
       } res.end(body); }
@@ -342,7 +352,7 @@ export async function startSearchShell(built = false, reportingSetup = false, mo
     if (!r.ok) throw new Error(`fixture ${action} failed (${r.status})`);
   }
   return {
-    ...(measure || isDocument ? { fixture: f } : {}), freshSetup, port: (server.address() as { port: number }).port, storeId: f.storeId, secondStoreId: second.storeId, source: f.alpha.id,
+    ...(measure || isDocument || isRelations ? { fixture: f } : {}), freshSetup, port: (server.address() as { port: number }).port, storeId: f.storeId, secondStoreId: second.storeId, source: f.alpha.id,
     previewHash: previewRoot ? createHash('sha256').update(previewPrefix).update(readFileSync(`${previewRoot}/main.js`)).digest('hex') : null,
     largePlan: replay, probeLargePlan, graphProbes,
     mapAttribution: attribution,
@@ -395,6 +405,6 @@ export async function startSearchShell(built = false, reportingSetup = false, mo
       }
     },
     archived: (plan: string) => f.store.detail(f.alpha.id, plan).plan.cleanup?.state === 'archived',
-    async stop() { server.close(); server.closeAllConnections(); await Promise.all(services.map((s) => s.stop())); if (previewRoot) rmSync(previewRoot, { recursive: true, force: true }); if (primitiveRoot) rmSync(primitiveRoot, { recursive: true, force: true }); },
+    async stop() { server.close(); server.closeAllConnections(); await Promise.all(services.map((s) => s.stop())); sourceAssets?.dispose(); if (previewRoot) rmSync(previewRoot, { recursive: true, force: true }); if (primitiveRoot) rmSync(primitiveRoot, { recursive: true, force: true }); },
   };
 }

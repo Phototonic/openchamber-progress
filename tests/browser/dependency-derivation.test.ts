@@ -4,6 +4,7 @@ import type { PlanGraphItem } from '../../shared/progress.ts';
 import type { ItemView } from '../../ui/shared/model.ts';
 import { deriveDependencies, invalidDependencyReason, type DependencyItem, type DependencyDerivation } from '../../ui/shared/dependency-derivation.ts';
 import { READY_ITEMS } from './ready-tasks-fixtures.ts';
+import type { PlanRelationsRead } from '../../shared/plan-relations.ts';
 
 const task = (id: string, dependencies?: readonly string[], status: DependencyItem['status'] = 'pending'): DependencyItem => ({ id, kind: 'task', status, dependencies });
 const group = (id: string, dependencies?: readonly string[]): DependencyItem => ({ id, kind: 'group', status: 'pending', dependencies });
@@ -14,6 +15,29 @@ function valid(items: readonly DependencyItem[]) {
 }
 const members = (actual: ReadonlySet<string> | null, expected: string[]) => assert.deepEqual(actual, new Set(expected));
 const depths = (r: ReturnType<typeof valid>) => new Map([...r.tasks].map(([id, t]) => [id, t.depth]));
+
+test('combined readiness qualifies identities and suppresses unlocks on unknown or partial evidence', () => {
+  const items = [task('verify', [], 'working'), task('ship', ['verify']), task('blocked', ['verify'], 'blocked')];
+  const remote = { plan: 'api', item: 'verify' };
+  const read: PlanRelationsRead = { version: 1, source: 'source-alpha', plan: 'delivery', revision: 2, cleanupRev: 0,
+    token: 'a'.repeat(64), coverage: 'complete', requires: [], requiredBy: [] };
+  const derive = (status: DependencyItem['status'] | null, coverage: PlanRelationsRead['coverage'] = 'complete') => {
+    const requires = [{ item: 'ship', target: remote, observed: status ? { revision: 3, cleanupRev: 0, status } : null }];
+    const result = deriveDependencies(items, { ...read, requires, coverage });
+    assert.equal(result.state, 'valid');
+    return result.tasks;
+  };
+  assert.equal(derive('working').get('ship')?.group, 'waiting');
+  assert.deepEqual(derive('working').get('verify')?.unlocksNext, new Set(), 'two distinct unmet tasks have the same ID');
+  assert.deepEqual(derive('done').get('verify')?.unlocksNext, new Set(['ship']));
+  assert.equal(derive('done').get('blocked')?.group, 'blocked');
+  assert.equal(derive('skipped').get('ship')?.group, 'skipped');
+  assert.equal(derive(null).get('ship')?.incomplete, true);
+  assert.deepEqual(derive('done', 'partial').get('verify')?.unlocksNext, new Set());
+  const unproved = deriveDependencies([task('ship')], null);
+  assert.equal(unproved.state, 'valid');
+  assert.equal(unproved.tasks.get('ship')?.group, 'waiting', 'missing negotiated projection is not verified empty');
+});
 function freeze<T>(value: T): T {
   if (value && typeof value === 'object') { Object.freeze(value); for (const v of Object.values(value)) freeze(v); }
   return value;

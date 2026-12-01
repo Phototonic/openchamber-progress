@@ -117,8 +117,11 @@ export class DependencyMap {
       // Same revision, replaced detail (e.g. a capture-setting change): reuse the matched graph with
       // a frozen copy of the new detail so snapshot-level fields never stay stale while marked current.
       if (result !== this.accepted) {
+        const detail = freeze(structuredClone(result));
+        const facts = deriveDependencies(old.graph.items, detail.detail.relations);
+        if (facts.state !== 'valid') return wait();
         this.accepted = result;
-        this.snapshot = { state: 'ready', picture: Object.freeze({ ...old, detail: freeze(structuredClone(result)) }), current: true }; return this.snapshot;
+        this.snapshot = { state: 'ready', picture: Object.freeze({ ...old, detail, facts }), current: true }; return this.snapshot;
       }
       this.snapshot = { state: 'ready', picture: old, current: true }; return this.snapshot;
     }
@@ -142,7 +145,7 @@ export class DependencyMap {
       if (!r.ok) {
         this.snapshot = { state: r.reason === 'conflict' ? 'updating' : r.reason === 'not-found' ? 'not-found' : r.reason === 'unavailable' ? 'unavailable' : 'error', picture: r.reason === 'not-found' ? null : old, current: false, failure: r.failure };
       } else {
-        const facts = deriveDependencies(r.graph.items);
+        const facts = deriveDependencies(r.graph.items, detail.detail.relations);
         if (!paired(expected, detail, r.graph) || facts.state !== 'valid') this.snapshot = { state: 'updating', picture: old, current: false, failure: invalid() };
         else {
           this.settled = revision; this.accepted = result;

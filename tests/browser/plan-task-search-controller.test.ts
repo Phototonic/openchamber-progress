@@ -108,7 +108,7 @@ function frame(svc: SearchProxy, surface: 'page' | 'panel' | 'status' = 'page', 
     ...(board ? {
       partsKey: (c: ViewContext<Ui>) => (active(c) ? JSON.stringify([c.ui.search!.key, c.ui.selected]) : null),
       retainParts: (c: ViewContext<Ui>) => (active(c) ? new Set([...recent, ...(c.ui.selected ? [c.ui.selected] : [])]) : null),
-      freshness: (c: ViewContext<Ui>) => (active(c) && search.freshKeys().length ? (service: source.ServiceHost) => search.revalidate(service) : null),
+      freshness: (c: ViewContext<Ui>) => (active(c) && search.freshKeys().length ? (service: source.ServiceHost) => search.revalidate(service, undefined, c.health?.planRelations === 1) : null),
       retire: (reason: 'reset' | 'hidden' | 'dispose') => { if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
     } : {}),
   };
@@ -276,6 +276,36 @@ test('opened hit: detail from the existing loader, revision change re-read once,
     assert.equal(failing.vc.failure?.kind, 'busy');
     assert.ok(failing.search.view()!.page.hits.length > 0, 'results stay, marked by the stale banner');
     failing.stop(); a.stop();
+  });
+});
+
+test('search freshness updates the selected relation facts without an additional detail request', async () => {
+  await withBackend(false, async (b, svc) => {
+    b.f.seedPlan('relation-delivery', 'Relation deliverable', [{ id: 'ship', title: 'Ship', kind: 'task' }]);
+    b.f.seedPlan('relation-api', 'Relation API', [{ id: 'verify', title: 'Verify', kind: 'task', status: 'working' }]);
+    const a = frame(svc);
+    try {
+      await a.loaded(); await a.submit({ q: 'relation' }); await a.open('source-alpha/relation-api');
+      const facts = () => {
+        const selected = a.search.selectedPlan();
+        const detail = selected && a.vc.detail(selected);
+        return detail?.state === 'ready' ? detail.value.relations : undefined;
+      };
+      assert.deepEqual(facts()?.requiredBy, []);
+      const requestCount = svc.count('/v1/plan');
+      b.f.apply('relation-delivery', { op: 'relate', item: 'ship', action: 'set', relation: { kind: 'requires', plan: 'relation-api', item: 'verify', targetRev: 1 } });
+      await a.poll();
+      assert.equal(facts()?.requiredBy[0]?.unlocks,true,'incoming edge appears without a local revision');
+      assert.equal(facts()?.revision,1);
+      assert.equal(svc.count('/v1/plan'),requestCount);
+      await a.open('source-alpha/relation-delivery');
+      const before = svc.count('/v1/plan');
+      b.f.apply('relation-api', { op: 'change', changes: [{ id: 'verify', status: 'done' }] });
+      await a.poll();
+      assert.equal(facts()?.requires[0]?.observed?.status,'done');
+      assert.equal(facts()?.revision,2);
+      assert.equal(svc.count('/v1/plan'),before,'remote change uses only the existing search-state request');
+    } finally { a.stop(); }
   });
 });
 
