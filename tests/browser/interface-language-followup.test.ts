@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { childPlanProgressModules } from './child-plan-progress-modules.ts';
 import * as i18n from '../../ui/shared/i18n.ts';
 import * as format from '../../ui/shared/format.ts';
 import * as model from '../../ui/shared/model.ts';
@@ -32,7 +33,7 @@ function fixture() {
     const code = ts.transpileModule(readFileSync(new URL(`../../ui/shared/${file}.ts`, import.meta.url), 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText;
-    runInNewContext(code + extra, { exports, require: (name: string) => imports[name] ?? {},
+    runInNewContext(code + extra, { exports, require: (name: string) => imports[name] ?? childPlanProgressModules[name] ?? {},
       document: { body, createElement: () => new Element() }, requestAnimationFrame: (run: () => void) => frames.push(run) });
     return exports;
   };

@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { appCountsModules } from './app-counts-stub.ts';
+import { childPlanProgressModules } from './child-plan-progress-modules.ts';
 import * as source from '../../ui/shared/source.ts';
 import * as checkpoint from '../../ui/shared/change-digest-checkpoint.ts';
 import * as cleanup from '../../ui/shared/cleanup.ts';
@@ -286,7 +287,7 @@ test('schema diagnostics and 503 replies render incompatible copy; host failure 
   }).outputText,{
     exports:components,
     document:{createElement:()=>({dataset:{},setAttribute(){}})},
-    require:(name:string)=>name==='@openchamber/sdk/ui'?{mountBanner:(_slot:unknown,value:typeof banner)=>{banner=value;}}:name==='./i18n.ts'?i18n:{},
+    require:(name:string)=>name==='@openchamber/sdk/ui'?{mountBanner:(_slot:unknown,value:typeof banner)=>{banner=value;}}:name==='./i18n.ts'?i18n:childPlanProgressModules[name]??{},
   });
   for(const [reply,kind] of [
     [response(failedHealth('schema')),'incompatible'],

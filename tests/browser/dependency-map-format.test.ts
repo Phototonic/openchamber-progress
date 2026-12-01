@@ -6,6 +6,7 @@ import ts from 'typescript';
 import * as format from '../../ui/shared/format.ts';
 import * as model from '../../ui/shared/model.ts';
 import { resolveLanguage } from '../../ui/shared/i18n.ts';
+import { childPlanProgressModules } from './child-plan-progress-modules.ts';
 
 // Execute the production renderer without loading SDK widgets or a browser.
 function harness() {
@@ -37,7 +38,7 @@ function harness() {
         el, testid: (node: any, id: string) => { node.dataset.testid = id; return node; },
         lifecycleBadge: () => el('span'), button: (parent: any) => { const node = el('span'); parent.append(node); return node; },
       };
-      return {};
+      return childPlanProgressModules[path] ?? {};
     },
   });
   return { exports, nodes, host: Object.assign(el('main'), { ownerDocument: document }) };

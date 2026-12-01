@@ -14,6 +14,7 @@ import { projectStatus } from '../../ui/status/projection.ts';
 import { parsePlansPage } from '../../ui/shared/adapter.ts';
 import * as planStatus from '../../ui/shared/plan-status.ts';
 import * as childProgress from '../../ui/shared/child-plan-progress.ts';
+import { childPlanProgressModules } from './child-plan-progress-modules.ts';
 import { at, plansPage, summary, S } from './fixtures.ts';
 
 class Node {
@@ -71,7 +72,7 @@ function harness() {
     if (name.endsWith('/projection.ts')) return { projectStatus };
     if (name.endsWith('/inbox.ts')) return { scopeInbox };
     if (name.endsWith('/plan-status.ts')) return planStatus;
-    if (name.endsWith('/child-plan-progress.ts')) return childProgress;
+    if (childPlanProgressModules[name]) return childPlanProgressModules[name];
     if (name.endsWith('/census-view.ts')) return { runClaim: () => ({}) };
     if (name.endsWith('/census.ts')) return { censusFor: () => null, planFacts: () => null };
     if (name.endsWith('/subagents.ts')) return { rosterFor: (v: any) => v.runs?.roster ?? null };
