@@ -146,6 +146,8 @@ const RUSSIAN = {
   'Loading progress': 'Загрузка прогресса', 'Setup is needed': 'Нужна настройка', 'Progress loaded again': 'Прогресс снова загружен',
   'Showing progress from {time}': 'Показан прогресс на {time}', '{failure}. This may be out of date.': '{failure}. Данные могут быть устаревшими.', 'Last refresh error': 'Ошибка последнего обновления',
   'Next sub-agent will take this': 'Следующий субагент возьмёт эту задачу', 'Sub-agent handoff refused': 'Передача субагенту отклонена', 'Sub-agent handoff': 'Передача субагенту',
+  'Waiting for sub-agent handoff': 'Ожидает передачи субагенту',
+  'Waiting for a matching dispatch. This handoff has not assigned a sub-agent.': 'Ожидает запуска с этой меткой. Эта передача ещё не назначила субагента.',
   'Waiting for the next sub-agent the coordinator starts. No work has started, and no sub-agent is assigned yet.': 'Ждёт следующего субагента, которого запустит координатор. Работа не начата, субагент пока не назначен.',
   'Not applied: the plan changed after the handoff was planned.': 'Не применена: план изменился после того, как передачу запланировали.',
   'Not applied: the plan’s task structure changed.': 'Не применена: изменилась структура задач плана.',
@@ -261,6 +263,8 @@ const CHINESE: Record<CopyKey, string> = {
   'Loading progress': '正在加载进度', 'Setup is needed': '需要设置', 'Progress loaded again': '进度已重新加载',
   'Showing progress from {time}': '显示 {time} 的进度', '{failure}. This may be out of date.': '{failure}。信息可能已过期。', 'Last refresh error': '上次刷新错误',
   'Next sub-agent will take this': '下一个子智能体将接手此任务', 'Sub-agent handoff refused': '子智能体交接被拒绝', 'Sub-agent handoff': '子智能体交接',
+  'Waiting for sub-agent handoff': '等待移交给子智能体',
+  'Waiting for a matching dispatch. This handoff has not assigned a sub-agent.': '等待匹配的启动请求。此次交接尚未分配子智能体。',
   'Waiting for the next sub-agent the coordinator starts. No work has started, and no sub-agent is assigned yet.': '等待协调者启动下一个子智能体。工作尚未开始，也尚未分配子智能体。',
   'Not applied: the plan changed after the handoff was planned.': '未生效：交接安排后计划发生了变化。',
   'Not applied: the plan’s task structure changed.': '未生效：计划的任务结构发生了变化。',
@@ -1730,11 +1734,12 @@ function rowFacts(p: Paint, row: ProgressRow) {
   if (item.status === 'working') { const e = elapsedLabel(p.plan, item, p.detail, p.env); if (e) { testid(e, `task-elapsed-${item.id}`); add(say('Reported working', locale), e, e.textContent ?? ''); } }
   const intent = p.intent?.tasks.get(item.id);
   if (intent) {
-    const lines = intent.state === 'waiting' ? [say('Waiting for the next sub-agent the coordinator starts. No work has started, and no sub-agent is assigned yet.', locale)]
+    const lines = intent.state === 'waiting' ? [say(intent.label ? 'Waiting for a matching dispatch. This handoff has not assigned a sub-agent.' : 'Waiting for the next sub-agent the coordinator starts. No work has started, and no sub-agent is assigned yet.', locale)]
       : [say(REFUSAL_COPY[intent.reason], locale), say('The coordinator can plan the handoff again for the current plan, or link the task to a session.', locale)];
     const holder = el('span', 'ap-intent-fact');
     for (const line of lines) holder.append(el('span', '', line));
-    add(say('Sub-agent handoff', locale), holder, lines.join(' '), `delegation-fact-${item.id}`).dataset.intent = intent.state;
+    if (intent.label) holder.append(el('bdi', '', intent.label));
+    add(say('Sub-agent handoff', locale), holder, [...lines, intent.label ?? ''].join(' ').trim(), `delegation-fact-${item.id}`).dataset.intent = intent.state;
   }
   // Needs first: every recorded prerequisite in recorded order, including done ones.
   const prereqs = prerequisitesOf(p, item);
@@ -1874,7 +1879,9 @@ function intentNote(p: Paint, itemId: string) {
   const line = testid(el('span', 'ap-intent'), waiting ? ATTENTION_HOOKS.pending : ATTENTION_HOOKS.refused);
   line.dataset.intent = intent.state;
   if (!waiting) { line.dataset.reason = intent.reason; line.append(icon('warning')); }
-  line.append(el('span', 'ap-intent-text', say(waiting ? 'Next sub-agent will take this' : 'Sub-agent handoff refused', p.env.locale)));
+  const text = el('span', 'ap-intent-text', say(waiting ? intent.label ? 'Waiting for sub-agent handoff' : 'Next sub-agent will take this' : 'Sub-agent handoff refused', p.env.locale));
+  if (intent.label) text.append(' · ', el('bdi', '', intent.label));
+  line.append(text);
   return line;
 }
 

@@ -1528,3 +1528,20 @@ Optional host agent/resource titles are informational,
 not task authority. Workflows navigation is omitted because this SDK exposes no
 supported destination/availability contract. Linux web evidence does not certify
 desktop, relay, macOS or Windows; see the isolated test records for actual coverage.
+
+## Labelled delegation rollback
+
+The labelled hook uses the existing native `subagent.description` input and
+session/message/call tuple, covered by the OpenChamber 2.8.2 / OpenCode 2.2.7
+isolated scripted fixture. The build-time plugin API stays at 2.1.4. Older
+companions reject the `label` report field and cannot reserve labelled
+assignments. Older readers cannot show plural notes; the capable service's
+singleton read is explicitly unavailable in labelled mode.
+
+Settle or cancel outstanding labels before reverting. Retain the existing
+database, receipts and reports; do not down-migrate, restore an older backup
+or restart a real companion automatically. If labels remain, upgrade forward
+to inspect or cancel them. An old writer can still use the singleton workflow
+when no labelled authority remains. With an unsupported runtime, use a
+verified explicit link after dispatch rather than synthesizing label proof from
+order or the child prompt.

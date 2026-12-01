@@ -1718,6 +1718,7 @@ these checks did not include a real0.2.4 install/reload or establish a new perfo
 
 `service/delegation-view.ts` projects retained declaration receipts and active
 intent proof without writing. `service/server.ts` advertises `delegationIntent: 1`
+and `labelledDelegations: 1`
 from ready snapshot health without querying the Store, and attaches opted-in list
 tokens and first-detail overlays; existing inbox and
 timing options compose with it. See [the wire contract](contracts.md#waiting-delegation-projection-additive-v2-read).
@@ -1737,6 +1738,9 @@ current-assignment recovery check. A later explicit link or binding covering all
 declared tasks clears the note without rewriting the historical receipt; partial
 coverage keeps it, and unlinking restores it. Recovery changes the token so guests
 retire the old note. A newer declaration supersedes the historical refusal.
+The plural projection applies this per label, with a shared byte budget for
+the retained proof work and a bounded response. A stale or unreadable reservation
+is not eligible; known siblings may still be displayed when coverage is partial.
 
 `delegation-view-service.test.ts` covers HTTP admission, all dispositions,
 identity, refusal mapping, bounds and no-write behavior. The rendered
@@ -1749,12 +1753,15 @@ the board and narrow rail. This is not native-host certification.
 
 `plugin/delegation.ts` owns one hook pair and event subscription, forwarding
 allowlisted run observations to its focused helper. Declarations now persist in
-the same Store and existing plan receipts. There is one pending/reserved intent
-per source/parent, with no TTL or restart re-arming. Database admission order
-reserves the first supported dispatch; result arrival order cannot steal it.
-Second nonempty declarations conflict; explicit cancellation precedes replacement.
-That conflict includes a fixed parallel-dispatch hint: dispatch then link each
-verified child, or declare sequentially and wait for binding before the next.
+the same Store and existing plan receipts. The unlabelled singleton keeps its
+first-admitted dispatch semantics. The optional `delegation_labels` table
+(outside the exact `runs_*` format) holds distinct labels scoped to verified
+source and coordinator. A bounded prefix match on native `execute.before`
+`input.description` selects one declaration in the same transaction that records
+the call; `execute.after` settles only that reserved identity. Result arrival
+order cannot steal it. Both modes share the live-intent budget, have no TTL, and
+do not re-arm on restart. The older singleton table has an additive guard that
+refuses mixing modes, including an insert by a 1.9.0 writer.
 
 Structured returned identity and complete native same-source/project/location
 immediate-child ancestry are required. Unsupported aliases and text results do
@@ -1778,6 +1785,10 @@ transaction, or records a fixed refusal without losing the dispatch observation.
 Assignment is unioned with the child's current IDs. Status/reporters/counts/report
 time remain unchanged; explicit `link` and restricted-child task relay are intact.
 Capture toggles and plan closure/deletion fence intent even under old writers.
+Optional cleanup guards retire labelled authority on archive. If an older
+writer installs cleanup first, the recorded cleanup generation still fences
+the old intent on capture, replay and settlement, including after restore.
+New declarations remove those inactive rows; no archived receipt is rewritten.
 Partial registrations dispose safely, and late disposed lookups cannot publish.
 
 Receipts retain additive declaration/source/dispatch identity and fixed refusal

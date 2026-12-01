@@ -148,9 +148,12 @@ export type IntentRefusal = 'changed' | 'structure' | 'closed' | 'assignment' | 
  * was refused; `clear`: none, bound, cancelled or invalidated; `unknown`: unavailable, legacy,
  * unverifiable or unreadable evidence, which shows nothing rather than a guess.
  */
-export type IntentView =
+export type IntentNote =
   | { token: string; state: 'waiting'; taskIds: string[] }
-  | { token: string; state: 'refused'; taskIds: string[]; reason: IntentRefusal }
+  | { token: string; state: 'refused'; taskIds: string[]; reason: IntentRefusal };
+export type IntentView =
+  | IntentNote
+  | { token: string; state: 'plural'; complete: boolean; notes: Array<IntentNote & { label: string | null }> }
   | { token: string; state: 'clear' }
   | { token: string | null; state: 'unknown' };
 
@@ -230,7 +233,7 @@ export interface StoreRead {
   multiPage?: boolean;
 }
 
-export interface HealthView { ready: boolean; sqlite: boolean; node?: string; diagnostics: string[]; planCleanup?: 1; planCleanupActive?: 1; planUserCancel?: 1; planChangeDigests?: 1; planTaskSearch?: 1; documentCaptureComparison?: 1; subagentRuns?: 1; planGraph?: 1; planRelations?: 1; needsYouInbox?: 1; delegationIntent?: 1; reportedDurations?: 1 }
+export interface HealthView { ready: boolean; sqlite: boolean; node?: string; diagnostics: string[]; planCleanup?: 1; planCleanupActive?: 1; planUserCancel?: 1; planChangeDigests?: 1; planTaskSearch?: 1; documentCaptureComparison?: 1; subagentRuns?: 1; planGraph?: 1; planRelations?: 1; needsYouInbox?: 1; delegationIntent?: 1; labelledDelegations?: 1; reportedDurations?: 1 }
 /** Canonical revision-1 graph DTO, with no presentation or detail semantics. */
 export type { PlanGraphRead, PlanGraphRequest, PlanGraphItem } from '../../shared/progress.ts';
 

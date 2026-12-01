@@ -198,9 +198,15 @@ export class Store {
   runCaptureUnavailable() { return this.transaction(true,()=>runs.runCaptureUnavailable(this.db)); }
   beforeRun(key:runs.DispatchKey,actor:Actor,tool:'subagent'|'task',input:unknown,at:number,epoch?:number) { return this.transaction(true,()=>runs.beforeRun(this.db,key,actor,tool,input,at,epoch)); }
   afterRun(key:runs.DispatchKey,generation:number,child:Actor|undefined,disposition:'returned'|'failed-unconfirmed'|'unconfirmed') { return this.transaction(true,()=>{
+    const i=runs.reservedIntent(this.db,key);
+    const prior=i?.request.label===undefined?undefined:runs.reservationObservation(this.db,i);
     runs.afterRun(this.db,key,generation,child,disposition);
-    const i=runs.reservedIntent(this.db,key);if(!i)return;
-    if(!child||disposition!=='returned'||!this.runControlInTransaction(i.generation)){runs.settleIntent(this.db,i,undefined,'dispatch-unconfirmed');return;}
+    if(!i||i.request.label!==undefined&&generation!==i.generation)return;
+    const observation=i.request.label===undefined?undefined:runs.reservationObservation(this.db,i);
+    if(!child||disposition!=='returned'||!this.runControlInTransaction(i.generation)||
+      i.request.label!==undefined&&(prior?.state!=='pending'||observation?.state!=='returned'||observation.child!==child.sessionId)){
+      runs.settleIntent(this.db,i,undefined,'dispatch-unconfirmed');return;
+    }
     this.db.exec('SAVEPOINT run_binding');
     try{
       need(i.caller.sourceId===key.source&&i.caller.sessionId===key.parent,'binding');

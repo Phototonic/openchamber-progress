@@ -4,9 +4,10 @@ import { identifier, ProgressError, requireProgress as need, type Actor, type Re
 import { DELEGATION_VIEW_LIMITS, type DelegationDeclaration } from './delegation-view.ts';
 import { cleanupInstalled, cleanupState } from './cleanup.ts';
 import { canonical } from './canonical.ts';
+import { LIVE_DELEGATION_LIMIT, dispatchLabel, installLabelledIntents, installLabelledCleanupGuards, labelledIntentsInstalled } from './labelled-intents.ts';
 
 /** Sub-agent runs revision 1. Neither a run nor a claim is task-report authority. */
-export const RUN_LIMITS = Object.freeze({ parent:1024, total:16384, candidates:256, candidateAdoptionMs:300000, observationEpochs:32, jobs:64, claims:256, intents:128, page:50, dtoBytes:4096, responseBytes:262144, queryBytes:16384, cursorBytes:4096, traversal:2000, depth:32, calls:64, elapsedMs:10000 });
+export const RUN_LIMITS = Object.freeze({ parent:1024, total:16384, candidates:256, candidateAdoptionMs:300000, observationEpochs:32, jobs:64, claims:256, intents:LIVE_DELEGATION_LIMIT, page:50, dtoBytes:4096, responseBytes:262144, queryBytes:16384, cursorBytes:4096, traversal:2000, depth:32, calls:64, elapsedMs:10000 });
 export type RunBinding = { sourceId:string|null; verified:boolean };
 export type RunState = 'unknown'|'running'|'succeeded'|'failed'|'interrupted';
 export type RunReason = 'user'|'shutdown'|'superseded'|'inactivity'|'unknown';
@@ -274,7 +275,8 @@ function capacity(db:DatabaseSync,parent?:{source:string;parent:string}):boolean
     if(!fullParent&&retainedCount(db)<RUN_LIMITS.total)return true;
     // A retained row also carries a verified ancestry edge. Never remove the
     // last copy while outgoing retained rows still rely on it for root scope.
-    const victim=db.prepare(`SELECT id,source,child,payload FROM runs_rows WHERE terminal=1 AND NOT EXISTS(SELECT 1 FROM runs_intents i WHERE i.dispatch=runs_rows.id)
+    const labelled = labelledIntentsInstalled(db) ? 'AND NOT EXISTS(SELECT 1 FROM delegation_labels i WHERE i.dispatch=runs_rows.id)' : '';
+    const victim=db.prepare(`SELECT id,source,child,payload FROM runs_rows WHERE terminal=1 AND NOT EXISTS(SELECT 1 FROM runs_intents i WHERE i.dispatch=runs_rows.id) ${labelled}
       AND (child IS NULL OR NOT EXISTS(SELECT 1 FROM runs_rows d WHERE d.source=runs_rows.source AND d.parent=runs_rows.child)
         OR EXISTS(SELECT 1 FROM runs_rows edge WHERE edge.source=runs_rows.source AND edge.parent=runs_rows.parent AND edge.child=runs_rows.child AND edge.id!=runs_rows.id))
       ${fullParent?'AND source=? AND parent=?':''} ORDER BY at,id LIMIT 1`).get(...(fullParent?[parent!.source,parent!.parent]:[]));
@@ -308,17 +310,35 @@ function captureIdentity(db:DatabaseSync,actor:Actor) {
     UNION ALL SELECT 1 FROM contributions WHERE source=? AND json_extract(payload,'$.attributedSessionId')=? LIMIT 1`).get(actor.sourceId,actor.sessionId,actor.sessionId,actor.sourceId,actor.sessionId);
   if(!participant)db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(actor.sourceId,actor.sessionId,JSON.stringify(actor));
 }
-export interface DurableIntent { request:Request; caller:Pick<Actor,'sourceId'|'sessionId'>; generation:number; bindOid:string; dispatch:string|null }
-export function activeIntent(db:DatabaseSync,source:string,parent:string):DurableIntent|null {
-  const r=db.prepare('SELECT dispatch,CASE WHEN length(CAST(payload AS BLOB))<=16384 THEN payload END AS payload FROM runs_intents WHERE source=? AND parent=?').get(source,parent);
+export interface DurableIntent { request:Request; caller:Pick<Actor,'sourceId'|'sessionId'>; generation:number; bindOid:string; dispatch:string|null; cleanupRev?:number }
+function readIntent(r:Record<string,unknown>|undefined):DurableIntent|null {
   if(!r)return null;need(typeof r.payload==='string','corrupt');return {...JSON.parse(r.payload),dispatch:r.dispatch} as DurableIntent;
+}
+export function activeIntent(db:DatabaseSync,source:string,parent:string,label?:string):DurableIntent|null {
+  if(label!==undefined&&!labelledIntentsInstalled(db))return null;
+  return readIntent(label===undefined
+    ? db.prepare('SELECT dispatch,CASE WHEN length(CAST(payload AS BLOB))<=16384 THEN payload END AS payload FROM runs_intents WHERE source=? AND parent=?').get(source,parent)
+    : db.prepare('SELECT dispatch,payload FROM delegation_labels WHERE source=? AND parent=? AND label=?').get(source,parent,label));
+}
+export function labelledIntentCount(db:DatabaseSync,source:string,parent:string,plan?:string):number {
+  if(!labelledIntentsInstalled(db))return 0;
+  return Number((plan===undefined
+    ? db.prepare('SELECT count(*) AS n FROM delegation_labels WHERE source=? AND parent=?').get(source,parent)
+    : db.prepare('SELECT count(*) AS n FROM delegation_labels WHERE source=? AND parent=? AND plan=?').get(source,parent,plan))!.n);
+}
+export function labelledFenceReason(d:{generation?:unknown;cleanupRev?:unknown},generation:number,cleanupRev:number) {
+  if(!integer(d.generation)||!integer(d.cleanupRev))return 'invalid';
+  return d.cleanupRev!==cleanupRev?'closed':d.generation!==generation?'capture-disabled':null;
 }
 function intentDisposition(db:DatabaseSync,i:DurableIntent,state:'pending'|'reserved'|'retired'|'bound',reason?:string,dispatch?:string,receipt?:Receipt) {
   const run=dispatch?db.prepare('SELECT message,call,child FROM runs_rows WHERE id=? AND source=? AND parent=?').get(dispatch,i.caller.sourceId,i.caller.sessionId):undefined;
   const declaration:DelegationDeclaration={oid:i.request.oid!,coordinatorSessionId:i.caller.sessionId,declaredRevision:i.request.rev!,taskIds:[...i.request.assign!],dispatch:run?{tool:'subagent',messageId:String(run.message),callId:String(run.call)}:null};
   // Additive receipt metadata only: keep legacy state/reason, request hash and
   // the exact run DDL/public row untouched. Older writers can still retire it.
-  const reply={plan:i.request.plan,rev:i.request.rev,delegation:{state,memoryOnly:false,lostOnRestart:false,requires:'supported-next-delegation',sourceId:i.caller.sourceId,declaration,...(dispatch?{dispatchId:dispatch}:{}),...(reason?{reason}:{}),...(state==='retired'&&reason!=='cancelled'?{recovery:'redeclare-or-link'}:{}),...(receipt?{receipt,childSessionId:run?.child}:{})}};
+  const fields={state,memoryOnly:false,lostOnRestart:false,sourceId:i.caller.sourceId,declaration,...(dispatch?{dispatchId:dispatch}:{}),...(reason?{reason}:{}),...(state==='retired'&&reason!=='cancelled'?{recovery:'redeclare-or-link'}:{}),...(receipt?{receipt,childSessionId:run?.child}:{})};
+  const reply={plan:i.request.plan,rev:i.request.rev,...(i.request.label===undefined
+    ? {delegation:{...fields,requires:'supported-next-delegation'}}
+    : {labelledDelegation:{...fields,requires:'matching-labelled-dispatch',label:i.request.label,generation:i.generation,cleanupRev:i.cleanupRev}})};
   db.prepare('UPDATE receipts SET receipt=? WHERE source=? AND plan=? AND oid=?').run(JSON.stringify(reply),i.caller.sourceId,i.request.plan,i.request.oid!);return reply;
 }
 export class PendingDelegationError extends ProgressError { constructor(){super('conflict');} }
@@ -326,6 +346,14 @@ export class PendingDelegationError extends ProgressError { constructor(){super(
  * or session-owned runs; restoring a plan must not resurrect an earlier intent. */
 export function retireCleanupIntent(db:DatabaseSync,source:string,plan:string) {
   if(runStorageCompatibility(db)!=='absent')db.prepare('DELETE FROM runs_intents WHERE source=? AND plan=?').run(source,plan);
+  if(labelledIntentsInstalled(db)){
+    installLabelledCleanupGuards(db);
+    db.prepare('DELETE FROM delegation_labels WHERE source=? AND plan=?').run(source,plan);
+  }
+}
+export function reservationObservation(db:DatabaseSync,i:DurableIntent) {
+  return db.prepare(`SELECT child,message,call,json_extract(payload,'$.ran.dispatchState') AS state FROM runs_rows WHERE id=? AND generation=? AND source=? AND parent=?`)
+    .get(i.dispatch!,i.generation,i.caller.sourceId,i.caller.sessionId);
 }
 export function declareIntent(db:DatabaseSync,r:Request,actor:Actor,validate:()=>void) {
   const c=runControl(db);need(c.enabled,'disabled');const payloadHash=hash([r,actor.sourceId,actor.sessionId]);
@@ -335,6 +363,13 @@ export function declareIntent(db:DatabaseSync,r:Request,actor:Actor,validate:()=
   if(old){
     need(old.payload_hash===payloadHash,'operation-reused');
     const receipt=JSON.parse(String(old.receipt));
+    const labelled=receipt.labelledDelegation;
+    if(r.label!==undefined&&['pending','reserved'].includes(labelled?.state)){
+      const reason=labelledFenceReason(labelled,c.generation,Number(cleanup?.generation??0));
+      const intent=activeIntent(db,actor.sourceId,actor.sessionId,r.label);
+      if(reason||intent?.request.plan!==r.plan||intent.request.oid!==r.oid)
+        return {...receipt,labelledDelegation:{...labelled,state:'retired',reason:reason??'missing-proof',recovery:'redeclare-or-link'}};
+    }
     if(cleanup?.state==='visible'&&['pending','reserved'].includes(receipt.delegation?.state)){
       const intent=activeIntent(db,actor.sourceId,actor.sessionId);
       if(intent?.request.plan!==r.plan||intent.request.oid!==r.oid)
@@ -342,21 +377,52 @@ export function declareIntent(db:DatabaseSync,r:Request,actor:Actor,validate:()=
     }
     return receipt;
   }
-  validate();const current=activeIntent(db,actor.sourceId,actor.sessionId);
-  if(r.assign!.length&&current)throw new PendingDelegationError();
-  else if(current){intentDisposition(db,current,'retired','cancelled',current.dispatch??undefined);db.prepare('DELETE FROM runs_intents WHERE source=? AND parent=?').run(actor.sourceId,actor.sessionId);}
-  need(!r.assign!.length||Number(db.prepare('SELECT count(*) AS n FROM runs_intents').get()!.n)<RUN_LIMITS.intents,'busy');
-  const i:DurableIntent={request:r,caller:{sourceId:actor.sourceId,sessionId:actor.sessionId},generation:c.generation,bindOid:`binding-${randomUUID()}`,dispatch:null};
+  validate();
+  if(r.label!==undefined)installLabelledIntents(db);
+  const labelled=labelledIntentsInstalled(db);
+  // An older cleanup writer can create its optional tables on first use.
+  // Discard rows fenced by its cleanup generation before testing live capacity.
+  if(labelled&&cleanupInstalled(db))db.exec(`DELETE FROM delegation_labels WHERE EXISTS(SELECT 1 FROM cleanup_state c WHERE c.source=delegation_labels.source AND c.plan=delegation_labels.plan AND c.generation!=delegation_labels.cleanup_rev)`);
+  const current=activeIntent(db,actor.sourceId,actor.sessionId,r.label);
+  if(r.label===undefined?labelledIntentCount(db,actor.sourceId,actor.sessionId)>0:activeIntent(db,actor.sourceId,actor.sessionId))throw new PendingDelegationError();
+  if(r.assign!.length){
+    if(current)throw new PendingDelegationError();
+    if(r.label!==undefined&&db.prepare(`SELECT 1 FROM delegation_labels i,json_each(i.payload,'$.request.assign') item
+      WHERE i.source=? AND i.plan=? AND item.value IN (SELECT value FROM json_each(?)) LIMIT 1`).get(actor.sourceId,r.plan,JSON.stringify(r.assign)))throw new PendingDelegationError();
+    const count=db.prepare(`SELECT (SELECT count(*) FROM runs_intents)${labelled?'+(SELECT count(*) FROM delegation_labels)':''} AS n`).get()!.n;
+    need(Number(count)<RUN_LIMITS.intents,'busy');
+  } else if(current){
+    if(r.label!==undefined&&current.request.plan!==r.plan)throw new PendingDelegationError();
+    intentDisposition(db,current,'retired','cancelled',current.dispatch??undefined);
+    deleteIntent(db,current);
+  }
+  const i:DurableIntent={request:r,caller:{sourceId:actor.sourceId,sessionId:actor.sessionId},generation:c.generation,bindOid:`binding-${randomUUID()}`,dispatch:null,...(r.label===undefined?{}:{cleanupRev:Number(cleanup?.generation??0)})};
   db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)').run(actor.sourceId,r.plan,r.oid!,payloadHash,'{}');
-  if(r.assign!.length)db.prepare('INSERT INTO runs_intents VALUES(?,?,?,?,?,NULL,?)').run(actor.sourceId,actor.sessionId,r.plan,r.oid!,c.generation,JSON.stringify(i));
+  if(r.assign!.length){
+    if(r.label===undefined)db.prepare('INSERT INTO runs_intents VALUES(?,?,?,?,?,NULL,?)').run(actor.sourceId,actor.sessionId,r.plan,r.oid!,c.generation,JSON.stringify(i));
+    else db.prepare('INSERT INTO delegation_labels VALUES(?,?,?,?,?,?,NULL,?,?)').run(actor.sourceId,actor.sessionId,r.label,r.plan,r.oid!,c.generation,i.cleanupRev!,JSON.stringify(i));
+  }
   return intentDisposition(db,i,r.assign!.length?'pending':'retired',r.assign!.length?undefined:'cancelled');
 }
-export function reservedIntent(db:DatabaseSync,k:DispatchKey):DurableIntent|null {const i=activeIntent(db,k.source,k.parent);return i?.dispatch===keyId(k)?i:null;}
+function reservedById(db:DatabaseSync,source:string,parent:string,dispatch:string):DurableIntent|null {
+  const i=activeIntent(db,source,parent);
+  if(i?.dispatch===dispatch)return i;
+  if(!labelledIntentsInstalled(db))return null;
+  const found=readIntent(db.prepare('SELECT dispatch,payload FROM delegation_labels WHERE source=? AND parent=? AND dispatch=?').get(source,parent,dispatch));
+  if(!found)return null;
+  const cleanup=cleanupInstalled(db)?cleanupState(db,source,found.request.plan):undefined;
+  return found.cleanupRev===Number(cleanup?.generation??0)?found:null;
+}
+export function reservedIntent(db:DatabaseSync,k:DispatchKey):DurableIntent|null {return reservedById(db,k.source,k.parent,keyId(k));}
+function deleteIntent(db:DatabaseSync,i:DurableIntent) {
+  if(i.request.label===undefined)db.prepare('DELETE FROM runs_intents WHERE source=? AND parent=? AND oid=?').run(i.caller.sourceId,i.caller.sessionId,i.request.oid!);
+  else db.prepare('DELETE FROM delegation_labels WHERE source=? AND parent=? AND label=? AND oid=?').run(i.caller.sourceId,i.caller.sessionId,i.request.label,i.request.oid!);
+}
 export function settleIntent(db:DatabaseSync,i:DurableIntent,receipt?:Receipt,reason?:string) {
-  intentDisposition(db,i,receipt?'bound':'retired',reason,i.dispatch??undefined,receipt);db.prepare('DELETE FROM runs_intents WHERE source=? AND parent=? AND dispatch=?').run(i.caller.sourceId,i.caller.sessionId,i.dispatch!);
+  intentDisposition(db,i,receipt?'bound':'retired',reason,i.dispatch??undefined,receipt);deleteIntent(db,i);
 }
 export interface DelegationRefusal {
-  plan:string; declaration:DelegationDeclaration; reason:string; recovery:'redeclare-or-link';
+  plan:string; label?:string; declaration:DelegationDeclaration; reason:string; recovery:'redeclare-or-link';
 }
 export interface DelegationRefusals {
   sourceId:string; sessionId:string; complete:boolean; refusals:DelegationRefusal[];
@@ -385,27 +451,33 @@ export function delegationAssignmentRecovery(db:DatabaseSync,sourceId:string,pla
 export function delegationRefusals(db:DatabaseSync,binding:RunBinding,sourceId:string,sessionId:string):DelegationRefusals {
   need(identifier(sourceId)&&identifier(sessionId));
   const result:DelegationRefusals={sourceId,sessionId,complete:true,refusals:[]};
-  if(!binding.verified||binding.sourceId!==sourceId||db.prepare('SELECT verified FROM sources WHERE id=?').get(sourceId)?.verified!==1||!runControl(db).enabled){result.complete=false;return result;}
+  if(!binding.verified||binding.sourceId!==sourceId||db.prepare('SELECT verified FROM sources WHERE id=?').get(sourceId)?.verified!==1){result.complete=false;return result;}
+  const control=runControl(db);
+  if(!control.enabled){result.complete=false;return result;}
   const rows=db.prepare('SELECT plan,oid,length(CAST(receipt AS BLOB)) AS bytes,CASE WHEN length(CAST(receipt AS BLOB))<=16384 THEN receipt END AS receipt FROM receipts WHERE source=? ORDER BY rowid DESC LIMIT ?').all(sourceId,DELEGATION_VIEW_LIMITS.receipts+1);
   result.complete=rows.length<=DELEGATION_VIEW_LIMITS.receipts;
   let bytes=0;
-  const seen=new Set<string>();
+  const seen=new Set<string>(), unreadablePlans=new Set<string>();
   for(const row of rows.slice(0,DELEGATION_VIEW_LIMITS.receipts)){
     bytes+=Number(row.bytes);if(bytes>DELEGATION_VIEW_LIMITS.inputBytes){result.complete=false;break;}
-    if(typeof row.receipt!=='string'){result.complete=false;seen.add(String(row.plan));continue;}
-    let r:any;try{r=JSON.parse(row.receipt);}catch{result.complete=false;seen.add(String(row.plan));continue;}
-    const d=r?.delegation;if(!d)continue;
+    if(typeof row.receipt!=='string'){result.complete=false;unreadablePlans.add(String(row.plan));continue;}
+    let r:any;try{r=JSON.parse(row.receipt);}catch{result.complete=false;unreadablePlans.add(String(row.plan));continue;}
+    const d=r?.labelledDelegation??r?.delegation;if(!d)continue;
+    const label=r?.labelledDelegation?d.label:undefined;
+    if(r?.labelledDelegation&&!identifier(label)){result.complete=false;unreadablePlans.add(String(row.plan));continue;}
     // A malformed newer declaration also supersedes older evidence. Do not
     // resurrect an old refusal just because the latest metadata is unreadable.
-    if(seen.has(String(row.plan)))continue;seen.add(String(row.plan));
+    const key=label===undefined?String(row.plan):JSON.stringify([row.plan,label]);
+    if(seen.has(key)||unreadablePlans.has(String(row.plan)))continue;
     const a=d.declaration;
-    if(!a){result.complete=false;continue;}
+    if(!a){result.complete=false;seen.add(key);continue;}
     if(d.sourceId!==sourceId||a.coordinatorSessionId!==sessionId)continue;
+    seen.add(key);
     if(!identifier(row.plan)||r.plan!==row.plan||a.oid!==row.oid||!identifier(a.oid)||!Number.isSafeInteger(a.declaredRevision)||a.declaredRevision<1||r.rev!==a.declaredRevision||!Array.isArray(a.taskIds)||a.taskIds.length>DELEGATION_VIEW_LIMITS.tasks||!a.taskIds.every(identifier)||new Set(a.taskIds).size!==a.taskIds.length||a.dispatch!==null&&(!a.dispatch||a.dispatch.tool!=='subagent'||!identifier(a.dispatch.messageId)||!identifier(a.dispatch.callId))){result.complete=false;continue;}
     // Only the latest declaration per plan matters. A fresh pending/bound/cancel
     // declaration must not resurrect an older refusal in coordinator guidance.
-    const cleanup=cleanupInstalled(db)?String(cleanupState(db,sourceId,r.plan)?.state??''):'';
-    if(['archived','deleted'].includes(cleanup))continue;
+    const cleanup=cleanupInstalled(db)?cleanupState(db,sourceId,r.plan):undefined;
+    if(cleanup?.state==='archived'||cleanup?.state==='deleted')continue;
     // Read a pending/reserved receipt as the per-plan reader does (ui/shared/adapter.ts
     // intentDeclaration): pending names no dispatch, reserved names one, both declare a task.
     // A failing receipt is unreadable evidence, never a `closed` refusal. Retired (both
@@ -414,10 +486,13 @@ export function delegationRefusals(db:DatabaseSync,binding:RunBinding,sourceId:s
     // Cleanup retires an intent without rewriting its guarded receipt. Only a
     // restored plan (explicit visible cleanup record, as replay requires) explains
     // a pending/reserved receipt with no active intent; otherwise it is incomplete.
-    const orphaned=['pending','reserved'].includes(d.state)&&!db.prepare('SELECT 1 FROM runs_intents WHERE source=? AND parent=? AND plan=? AND oid=?').get(sourceId,sessionId,r.plan,row.oid);
-    if(orphaned&&cleanup!=='visible'){result.complete=false;continue;}
-    const reason=orphaned?'closed':d.reason;
-    if(!orphaned&&d.state!=='retired'||reason==='cancelled'||!a.taskIds.length)continue;
+    const pending=['pending','reserved'].includes(d.state);
+    const current=pending?activeIntent(db,sourceId,sessionId,label):null;
+    const orphaned=pending&&(!current||current.request.plan!==r.plan||current.request.oid!==row.oid);
+    const fence=pending&&label!==undefined?labelledFenceReason(d,control.generation,Number(cleanup?.generation??0)):null;
+    if(fence==='invalid'||orphaned&&!fence&&label===undefined&&cleanup?.state!=='visible'){result.complete=false;continue;}
+    const reason=fence??(orphaned?(label===undefined?'closed':'missing-proof'):d.reason);
+    if(!orphaned&&!fence&&d.state!=='retired'||reason==='cancelled'||!a.taskIds.length)continue;
     // Explicit links have no delegation receipt. Read the bounded current
     // assignment instead; historical refusals and their exact retries stay intact.
     const recovery=delegationAssignmentRecovery(db,sourceId,r.plan,sessionId,a,DELEGATION_VIEW_LIMITS.inputBytes-bytes);
@@ -426,7 +501,7 @@ export function delegationRefusals(db:DatabaseSync,binding:RunBinding,sourceId:s
     if(recovery.recovered)continue;
     if(result.refusals.length===3){result.complete=false;continue;}
     const reasons=['relevant-change','conflict','structural-change','closed','assignment','source-unverified','unverified','incomplete-proof','missing-proof','budget','dispatch-unconfirmed','binding','disabled','capture-disabled','not-found','storage','corrupt','schema','busy'];
-    result.refusals.push({plan:r.plan,declaration:{oid:a.oid,coordinatorSessionId:sessionId,declaredRevision:a.declaredRevision,taskIds:[...a.taskIds],dispatch:a.dispatch?{tool:'subagent',messageId:a.dispatch.messageId,callId:a.dispatch.callId}:null},reason:reasons.includes(reason)?reason:'unverified',recovery:'redeclare-or-link'});
+    result.refusals.push({plan:r.plan,...(label===undefined?{}:{label}),declaration:{oid:a.oid,coordinatorSessionId:sessionId,declaredRevision:a.declaredRevision,taskIds:[...a.taskIds],dispatch:a.dispatch?{tool:'subagent',messageId:a.dispatch.messageId,callId:a.dispatch.callId}:null},reason:reasons.includes(reason)?reason:'unverified',recovery:'redeclare-or-link'});
   }
   return result;
 }
@@ -524,12 +599,27 @@ export function beforeRun(db:DatabaseSync,k:DispatchKey,actor:Actor,tool:'subage
   const id=keyId(k);if(db.prepare('SELECT 1 FROM runs_rows WHERE id=?').get(id))return;
   if(!capacity(db,k))return;
   const i=obj(input)?input:{};
-  const intent=tool==='subagent'?activeIntent(db,k.source,k.parent):null;
+  const label=tool==='subagent'?dispatchLabel(i.description):null;
+  // The modes are exclusive. A singleton, when present, retains its exact
+  // next-dispatch semantics regardless of the description.
+  let intent=tool==='subagent'?activeIntent(db,k.source,k.parent)??(label===null?null:activeIntent(db,k.source,k.parent,label)):null;
+  if(intent?.request.label!==undefined){
+    const cleanup=cleanupInstalled(db)?cleanupState(db,k.source,intent.request.plan):undefined;
+    // A settled receipt can survive ordinary run pruning. Its call must never
+    // reserve a later declaration reusing the label.
+    const replay=db.prepare(`SELECT 1 FROM receipts WHERE source=? AND json_type(receipt,'$.labelledDelegation.dispatchId')='text'
+      AND json_extract(receipt,'$.labelledDelegation.dispatchId')=? LIMIT 1`).get(k.source,id);
+    if(intent.request.label!==label||labelledFenceReason(intent,control.generation,Number(cleanup?.generation??0))||replay)intent=null;
+  }
   const r:StoredRunRow={id,kind:'dispatch',source:k.source,parentSessionId:k.parent,childSessionId:null,tool,agent:metadataString(i.agent,80),description:metadataString(i.description??i.title,200),dispatch:{messageId:k.message,callId:k.call,at},planContext:intent&&!intent.dispatch?{plan:intent.request.plan,revision:intent.request.rev!,observedAt:at}:associatedPlan(db,actor,at),ran:{state:'unknown',dispatchState:'pending',startedAt:null,endedAt:null,updatedAt:at,provenance:'dispatch',eventId:null,sequence:null,errorType:null,interruptionReason:null},claimed:null,accepted:null};
   const payload=JSON.stringify({...r,_epoch:epoch});
   if(Buffer.byteLength(payload)>RUN_LIMITS.dtoBytes){runCaptureUnavailable(db);return;}
   db.prepare('INSERT INTO runs_rows VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,k.source,k.parent,null,k.message,k.call,control.generation,0,at,payload);
-  if(intent&&!intent.dispatch){db.prepare('UPDATE runs_intents SET dispatch=? WHERE source=? AND parent=? AND dispatch IS NULL').run(id,k.source,k.parent);intentDisposition(db,intent,'reserved',undefined,id);}
+  if(intent&&!intent.dispatch){
+    if(intent.request.label===undefined)db.prepare('UPDATE runs_intents SET dispatch=? WHERE source=? AND parent=? AND dispatch IS NULL').run(id,k.source,k.parent);
+    else db.prepare('UPDATE delegation_labels SET dispatch=? WHERE source=? AND parent=? AND label=? AND dispatch IS NULL').run(id,k.source,k.parent,intent.request.label);
+    intentDisposition(db,intent,'reserved',undefined,id);
+  }
   // Use the existing session owner, without exposing the filesystem location in DTOs.
   captureIdentity(db,actor);bump(db);
 }
@@ -702,8 +792,9 @@ export function observeExecution(db:DatabaseSync,e:ExecutionObservation,epoch=ob
   e={source:e.source,child:e.child,id:e.id,sequence:e.sequence,at:e.at,state:e.state,errorType:e.state==='failed'?safeErrorType(e.errorType):null,interruptionReason:e.state==='interrupted'&&['user','shutdown','superseded','inactivity'].includes(String(e.interruptionReason))?e.interruptionReason:e.state==='interrupted'?'unknown':null};
   if(e.state==='failed'||e.state==='interrupted') {
     for(const pending of db.prepare("SELECT payload FROM runs_rows WHERE source=? AND parent=? AND child IS NULL AND at<=? AND json_extract(payload,'$.ran.dispatchState')='pending' LIMIT 1024").all(e.source,e.child,e.at)) {
-      const r=row(pending.payload);r.ran.dispatchState='unconfirmed';save(db,r);
-      const i=activeIntent(db,e.source,e.child);if(i?.dispatch===r.id)settleIntent(db,i,undefined,'parent-execution-ended');
+      const r=row(pending.payload), i=reservedById(db,e.source,e.child,r.id);
+      r.ran.dispatchState='unconfirmed';save(db,r);
+      if(i)settleIntent(db,i,undefined,'parent-execution-ended');
     }
   }
   // Root terminal events above still retire their pending dispatch authority,

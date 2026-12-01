@@ -13,7 +13,7 @@ import {
   ContractError, errorCode, parseLastAction, parseDocumentPage, parseHealth, parseHistoryPage, parsePlanActivity, parsePlanPage, parsePlansPage, parseSetup, query, ROUTES, setupBody,
   cleanupBody, parseCleanupReceipt, parseUserCancelReceipt, type CleanupAction, type CleanupRequest, type EnvelopeView, type SetupAction,
   digestQuery, parseChangeDigest, parseSearchState, parseSearchWindow, searchQuery, searchStateQuery,
-  NEEDS_YOU_ROUTE, needsYouListQuery, needsYouQuery, parseNeedsYouWindow, delegationQuery, durationsQuery,
+  NEEDS_YOU_ROUTE, needsYouListQuery, needsYouQuery, parseNeedsYouWindow, delegationQuery, delegationVersion, durationsQuery,
 } from './adapter.ts';
 import { NEEDS_YOU_LIMITS, type NeedsYouRequest } from '../../shared/needs-you.ts';
 import { SEARCH_LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
@@ -300,7 +300,7 @@ export async function readList(host: ServiceHost, scope: ListScope | null, maxPa
     const base = { limit: LIST_LIMIT, session: scope.session ?? null, directory: scope.session ? null : scope.directory ?? null, archived: health.planCleanup ? scope.archived ?? 'exclude' : null };
     // Older services ignore nothing silently: the extension is requested only when advertised.
     const askInbox = !!inbox && health.needsYouInbox === 1;
-    const intentQuery = delegationQuery(intent && health.delegationIntent === 1);
+    const intentQuery = delegationQuery(delegationVersion(intent, health));
     const firstBody = await readPage(ROUTES.plans, { ...query(base), ...intentQuery, ...(askInbox ? needsYouListQuery(inbox!.demand === 'rows') : {}) });
     const receivedAt = inbox?.mono() ?? 0;
     const first = parsePlansPage(firstBody);
@@ -432,7 +432,7 @@ export function checkedRelations(relations: PlanDetail['relations'], items: read
   return [...relations.requires, ...relations.requiredBy].every(r => ids.has(r.item)) ? relations : null;
 }
 
-export async function readDetail(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id'>, mono: () => number = () => performance.now(), expected?: Pick<StoreRead, 'storeId' | 'binding'>, intent = false, durations = false, relations = false): Promise<DetailResult> {
+export async function readDetail(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id'>, mono: () => number = () => performance.now(), expected?: Pick<StoreRead, 'storeId' | 'binding'>, intent: import('../../shared/delegation-view.ts').DelegationQueryVersion = false, durations = false, relations = false): Promise<DetailResult> {
   const readPage = progressRead(host);
   let snapshot: DetailSnapshot | null = null;
   try {
@@ -606,7 +606,7 @@ export type PlanHeadResult = { ok: true; envelope: EnvelopeView; plan: PlanView;
  * contribution cursors are never followed: one bounded live read, not a detail or history download.
  * Task-row readers may opt into the validated intent overlay and its token on this same head.
  */
-export async function readPlanHead(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id'>, intent = false, retryBusy = true, relations = false): Promise<PlanHeadResult> {
+export async function readPlanHead(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id'>, intent: import('../../shared/delegation-view.ts').DelegationQueryVersion = false, retryBusy = true, relations = false): Promise<PlanHeadResult> {
   try {
     const q = { ...query({ source: plan.sourceId, plan: plan.id }), ...delegationQuery(intent), ...(relations ? { planRelations: '1' } : {}) };
     // Cleanup counting deliberately spends exactly one request per budgeted step.

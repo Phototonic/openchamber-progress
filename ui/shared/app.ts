@@ -35,6 +35,7 @@ import type { ReturnSummaryPanel } from './return-summary-contract.ts';
 import { RunsController, type RunsClaim, type RunsPanel } from './runs.ts';
 import { CheckpointStore, type CheckpointIdentity } from './change-digest-checkpoint.ts';
 import { cleanupCall, userCancelCall, MAX_LIST_PAGES, checkedRelations, readDetail, readPlanHead, readDocument, readHistory, readPlanActivity, readList, setupCall, type DetailResult, type DetailSnapshot, type InboxDemand, type ListScope, type ReadFailure, type FreshnessResult, type RelationFreshness, type ServiceHost, type SetupResult } from './source.ts';
+import { delegationVersion } from './adapter.ts';
 import { InboxController, type InboxPanel } from './inbox.ts';
 import { DeviceViewState } from './device-view-state.ts';
 import { quietCopy, quietDays } from './quiet-plans.ts';
@@ -1432,7 +1433,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       const pending = { reading: key, queued: false, current };
       const before = details.get(p.key);
       headReads.set(p.key, pending);
-      const intent = asksIntent && health?.delegationIntent === 1;
+      const intent = delegationVersion(asksIntent, health);
       void readPlanHead({
         ...guardedHost(current),
         // Preserve the coalesced poll. A busy head it already overtook must
@@ -1538,7 +1539,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       const own = () => !disposed && id === identity && generation === cacheGeneration && details.get(p.key) === pending;
       detailQueue = detailQueue.then(async () => {
         if (!own()) return;
-        let result = await readDetail(guardedHost(own), p, undefined, undefined, asksIntent && health?.delegationIntent === 1, asksDurations && health?.reportedDurations === 1, wantsRelations());
+        let result = await readDetail(guardedHost(own), p, undefined, undefined, delegationVersion(asksIntent, health), asksDurations && health?.reportedDurations === 1, wantsRelations());
         if (!own()) return;
         // A capture toggle can overtake a queued/held detail read at the same plan revision.
         if (captureEnabled !== read?.captureEnabled) { details.delete(p.key); bump(); return; }
@@ -1563,7 +1564,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     const own = () => !disposed && id === identity && generation === cacheGeneration && details.get(p.key) === pending;
     detailQueue = detailQueue.then(async () => {
       if (!own()) return;
-      let result = await readDetail(guardedHost(own), p, undefined, undefined, asksIntent && health?.delegationIntent === 1, asksDurations && health?.reportedDurations === 1, wantsRelations());
+      let result = await readDetail(guardedHost(own), p, undefined, undefined, delegationVersion(asksIntent, health), asksDurations && health?.reportedDurations === 1, wantsRelations());
       if (!own()) return;
       if (captureEnabled !== read?.captureEnabled) { details.delete(p.key); bump(); return; }
       if (result.snapshot && !matchesSnapshot(result.snapshot, p)) result = { ok: false, snapshot: null, cause: { kind: 'identity-contract' }, failure: { kind: 'invalid', code: 'CONTRACT', message: 'The detail reading identity was refused.' } };

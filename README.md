@@ -19,7 +19,7 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
 - **See who reported an update.** In a plan's **List**, open **Activity** below the tasks. Page back to earlier updates to see who reported them and which task IDs they named.
 - **See how the work connects.** Plans with recorded prerequisites open on an interactive dependency map, with pan, zoom, keyboard navigation and a clear *Ready* / *Unlocks next* view. Blue beads travel along the arrows from a task reported working to the tasks waiting on it, and an arrow from a blocked task ends in a stop bar.
 - **Know when it's your turn.** *Needs you* shows decisions and reviews the main session asks you to handle, with **Open session**, **Copy reply** and **Hide**.
-- **Watch your sub-agents.** Running sub-agents get one line each, and everything else stays tucked away until you ask.
+- **Watch your sub-agents.** Running sub-agents get one line each. When your coordinator prepares several handoffs, each waiting note shows which handoff its tasks belong to.
 - **Open the right session's progress.** Choose **Open Agent Progress** in a session's menu, even while another chat is visible. The panel stays on the clicked session. Choose **Show current session** to follow the visible chat again without closing the rail; see [what happens when you reopen it](docs/ui.md#native-session-entry-and-optional-host-context).
 - **Read the saved plan.** Choose **Document** beside **Map** and **List**.
 - **Plan views and actions.** Switch between Map, List, Document and History. **Copy update** and **Handoff note** open previews; use the **Settings** gear for language, Setup and Troubleshooting.

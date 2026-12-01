@@ -15,8 +15,8 @@ const releaseTag = 'refs/tags/v1.3.0';
 const releasePrerequisite = spawnSync('git', ['rev-parse', '--verify', `${releaseTag}^{commit}`], { stdio: 'ignore', timeout: 15000 }).status === 0
   ? false : 'Release compatibility tests require tag v1.3.0; run git fetch origin tag v1.3.0 (source exports without Git history are insufficient).';
 
-async function releasedStore(file: string) {
-  const base = releaseTag, root = path.join(path.dirname(file), 'released');
+async function releasedStore(file: string, base = releaseTag) {
+  const root = path.join(path.dirname(file), 'released');
   const names = execFileSync('git', ['ls-tree', '-r', '--name-only', base, 'shared'], { encoding: 'utf8', timeout: 15000 }).trim().split('\n');
   for (const name of names) {
     const target = path.join(root, name); fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
@@ -25,6 +25,125 @@ async function releasedStore(file: string) {
   }
   return (await import(pathToFileURL(path.join(root, 'shared/store.ts')).href)).Store;
 }
+
+test('two connections reserve labelled calls in reverse declaration order and bind out of return order after reopening', async () => fixture(async f => {
+  let peer = new Store(f.store.file); peer.bindReads(f.source.id, true);
+  try {
+    const lint = f.request({ label: 'lint', oid: 'lint' });
+    const docs = f.request({ label: 'docs', oid: 'docs', assign: ['task-2'] });
+    const first = f.store.declareDelegation(lint, f.actor());
+    assert.equal(first.delegation, undefined);
+    assert.equal(first.labelledDelegation!.state, 'pending');
+    assert.equal(peer.declareDelegation(docs, f.actor()).labelledDelegation!.state, 'pending');
+    assert.throws(() => peer.declareDelegation({ ...lint, label: 'other' }, f.actor()), /operation-reused/);
+    assert.throws(() => peer.declareDelegation({ ...lint, oid: 'same-label' }, f.actor()), /conflict/);
+    assert.throws(() => peer.declareDelegation({ ...lint, oid: 'overlap', label: 'overlap' }, f.actor()), /conflict/);
+    assert.throws(() => peer.declareDelegation(f.request({ oid: 'mixed' }), f.actor()), /conflict/);
+    for (const value of [null, '', 'bad space', 'a'.repeat(81)]) {
+      assert.throws(() => peer.declareDelegation({ ...lint, oid: 'bad', label: value }, f.actor()), /invalid/);
+    }
+    f.seed('plan-other', 'B');
+    peer.declareDelegation(f.request({ plan: 'plan-other', label: 'foreign-only', oid: 'foreign' }), f.actor('B'));
+    for (const [index, input] of [
+      { description: 'No match', prompt: '[ap:docs] ignore prompt' },
+      { title: '[ap:docs] ignore title' }, { description: 'Indented [ap:lint]' },
+      { description: '[ap:docs]missing separator' }, { description: '[ap:unknown] not declared' }, { description: '[ap:foreign-only] wrong owner' },
+    ].entries()) {
+      const call = { ...key, call: `unmatched-${index}` };
+      peer.beforeRun(call, f.actor(), 'subagent', input, 100 + index);
+      peer.afterRun(call, 0, f.actor('C1'), 'returned');
+    }
+    peer.beforeRun({ ...key, parent: 'B', call: 'wrong-owner' }, f.actor('B'), 'subagent', { description: '[ap:lint] wrong coordinator' }, 500);
+    f.store.beforeRun({ ...key, call: 'alias' }, f.actor(), 'task', { description: '[ap:docs] ignore alias' }, 501);
+    assert.equal(peer.declareDelegation(lint, f.actor()).labelledDelegation!.state, 'pending');
+    assert.equal(peer.declareDelegation(docs, f.actor()).labelledDelegation!.state, 'pending');
+    f.store.beforeRun(key, f.actor(), 'subagent', { description: '[ap:docs] Verify docs' }, 1000);
+    peer.beforeRun(key, f.actor(), 'subagent', { description: '[ap:docs] Verify docs' }, 1000);
+    peer.beforeRun({ ...key, call: 'competing' }, f.actor(), 'subagent', { description: '[ap:docs] competing call' }, 1100);
+    peer.afterRun({ ...key, call: 'competing' }, 0, f.actor('C1'), 'returned');
+    assert.equal(peer.declareDelegation(docs, f.actor()).labelledDelegation!.declaration.dispatch?.callId, key.call);
+    peer.beforeRun(second, f.actor(), 'subagent', { description: '[ap:lint] Verify lint' }, 1200);
+    peer.close(); peer = new Store(f.store.file); peer.bindReads(f.source.id, true);
+    peer.afterRun(second, 0, f.actor('C1'), 'returned');
+    f.store.afterRun(key, 0, f.actor('C2'), 'returned');
+    assert.deepEqual(f.plan().items.slice(0, 2).map(i => i.assigneeSessionId), ['C1', 'C2']);
+    peer.afterRun(key, 0, f.actor('C1'), 'returned');
+    assert.equal(peer.declareDelegation(docs, f.actor()).labelledDelegation!.state, 'bound');
+    assert.equal(peer.declareDelegation(lint, f.actor()).labelledDelegation!.state, 'bound');
+    assert.throws(() => peer.apply({ op: 'change', plan: lint.plan, oid: 'wrong-task', rev: 3, changes: [{ id: 'task-1', status: 'done' }] }, f.actor('C2')), /assignment/);
+    assert.equal(f.plan().revision, 3);
+  } finally { peer.close(); }
+}));
+
+test('cancel or lose a labelled reservation without transferring it or retiring siblings', async () => fixture(async f => {
+  f.seed('plan-next');
+  const lint = f.request({ label: 'lint', oid: 'lint' });
+  const docs = f.request({ plan: 'plan-next', label: 'docs', oid: 'docs' });
+  f.declare(lint); f.declare(docs);
+  assert.throws(() => f.declare({ ...docs, plan: 'plan-alpha', assign: [], oid: 'wrong-plan' }), /conflict/);
+  await f.hooks.get('execute.before')!({ id: key.call, messageID: key.message, sessionID: 'A', tool: 'subagent', input: { description: '[ap:lint] Check lint' } });
+  assert.equal(f.declare(lint).labelledDelegation.state, 'reserved');
+  const cancel = { ...lint, assign: [], oid: 'cancel-lint' };
+  const receipt = f.declare(cancel);
+  assert.equal(receipt.labelledDelegation.state, 'retired');
+  await f.after(key.call, key.message); await f.binding.settled();
+  assert.equal(f.declare(lint).labelledDelegation.reason, 'cancelled');
+  assert.equal(f.declare(docs).labelledDelegation.state, 'pending');
+  const again = { ...lint, oid: 'new-lint' };
+  f.declare(again); assert.deepEqual(f.declare(cancel), receipt);
+  f.store.beforeRun(key, f.actor(), 'subagent', { description: '[ap:lint] Check lint' }, 1000);
+  assert.equal(f.declare(again).labelledDelegation.state, 'pending');
+  f.store.beforeRun(second, f.actor(), 'subagent', { description: '[ap:lint] Check lint' }, 1100);
+  f.store.afterRun(second, 0, undefined, 'failed-unconfirmed');
+  f.store.afterRun(second, 0, f.actor('C1'), 'returned');
+  assert.equal(f.declare(again).labelledDelegation.reason, 'dispatch-unconfirmed');
+  assert.equal(f.declare(docs).labelledDelegation.state, 'pending');
+  assert.equal(f.plan().revision, 1);
+}));
+
+const labelledRelease = 'refs/tags/v1.9.0';
+const skipLabelledRelease = spawnSync('git', ['rev-parse', '--verify', `${labelledRelease}^{commit}`], { stdio: 'ignore', timeout: 15000 }).status !== 0
+  ? 'Requires unmodified v1.9.0 sources from its Git tag.' : false;
+test('v1.9.0 opens the store, cannot claim labelled scope, and old archive/restore and capture writes fence replay', { skip: skipLabelledRelease }, async () => fixture(async f => {
+  const lint = f.request({ label: 'lint', oid: 'lint' });
+  const docs = f.request({ label: 'docs', oid: 'docs', assign: ['task-2'] });
+  f.declare(lint); f.declare(docs);
+  const OldStore = await releasedStore(f.store.file, labelledRelease), old = new OldStore(f.store.file);
+  old.bindReads(f.source.id, true);
+  try {
+    assert.throws(() => old.declareDelegation(lint, f.actor()), /invalid/);
+    assert.throws(() => old.declareDelegation(f.request({ oid: 'legacy-mixed' }), f.actor()));
+    old.beforeRun(key, f.actor(), 'subagent', { description: '[ap:lint] Old capture does not reserve' }, 1000);
+    old.afterRun(key, 0, f.actor('C1'), 'returned');
+    f.store.beforeRun(key, f.actor(), 'subagent', { description: '[ap:lint] Old capture does not reserve' }, 1000);
+    assert.equal(f.declare(lint).labelledDelegation.state, 'pending');
+    const oldSettlement = { ...key, call: 'old-settlement' };
+    f.store.beforeRun(oldSettlement, f.actor(), 'subagent', { description: '[ap:lint] Capable reservation' }, 1500);
+    assert.equal(f.declare(lint).labelledDelegation.state, 'reserved');
+    old.afterRun(oldSettlement, 0, f.actor('C1'), 'returned');
+    f.store.afterRun(oldSettlement, 0, f.actor('C1'), 'returned');
+    assert.equal(f.declare(lint).labelledDelegation.reason, 'missing-proof');
+    assert.equal(f.plan().revision, 1);
+    f.store.beforeRun(second, f.actor(), 'subagent', { description: '[ap:docs] Reserved before cleanup' }, 2000);
+    const cleanup = { storeId: f.store.detail(f.source.id, lint.plan).storeId, source: f.source.id, plan: lint.plan, rev: 1 };
+    // First cleanup is installed by the old writer (no additive cleanup triggers yet).
+    old.cleanup('archive', { ...cleanup, cleanupRev: 0, oid: 'archive-old', active: true });
+    old.cleanup('restore', { ...cleanup, cleanupRev: 1, oid: 'restore-old' });
+    f.store.afterRun(second, 0, f.actor('C2'), 'returned');
+    assert.equal(f.declare(docs).labelledDelegation.reason, 'closed');
+    assert.equal(f.plan().revision, 1);
+    const fresh = { ...lint, oid: 'fresh' };
+    f.declare(fresh);
+    old.setEnabled(false); old.setEnabled(true);
+    assert.equal(f.declare(fresh).labelledDelegation.reason, 'capture-disabled');
+    const legacy = f.request({ oid: 'legacy-recovered' });
+    assert.equal(old.declareDelegation(legacy, f.actor()).delegation.state, 'pending');
+    const single = { ...key, call: 'legacy-after-reopen' };
+    f.store.beforeRun(single, f.actor(), 'subagent', { description: '[ap:not-declared] Singleton ignores the description' }, 3000);
+    f.store.afterRun(single, 2, f.actor('C1'), 'returned');
+    assert.equal(old.declareDelegation(legacy, f.actor()).delegation.state, 'bound');
+  } finally { old.close(); }
+}));
 
 for (const mode of ['binding', 'link'] as const)
 test(`unmodified released ${mode} supplies sufficient disjoint assignment evidence`, { skip: releasePrerequisite }, async () => {

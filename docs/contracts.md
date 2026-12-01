@@ -2449,7 +2449,9 @@ Ready snapshot health advertises `delegationIntent: 1` without data admission or
 Store queries. After starting/refused admission, clients use the fresh health
 capabilities, not the earlier snapshot. Only then may clients opt in with
 `delegationIntent=1` on existing GET `/v1/plans` and first-page `/v1/plan`
-reads. Other values and detail continuations with this option are refused.
+reads. Separately, ready health `labelledDelegations: 1` lets clients opt in to
+`delegationIntent=2`. Other values and detail continuations with either option
+are refused.
 The option composes with `needsYou=1` and `needsYouTiming=1` on lists.
 Without opt-in, existing replies are unchanged.
 
@@ -2471,8 +2473,19 @@ reason codes are `relevant-change`, `conflict`, `structural-change`, `closed`,
 `assignment`, `source-unverified`, `unverified`, `incomplete-proof`,
 `missing-proof` and `budget`. Unknown internal refusal reasons map to
 `unverified`, busy to `budget`, and not-found to `missing-proof`.
-Incomplete evidence has no disposition and explicitly reports `budget`,
-`legacy`, `unverified`, `invalid` or `capture-unavailable`.
+Incomplete singleton evidence has no disposition and explicitly reports `budget`,
+`legacy`, `unverified`, `invalid` or `capture-unavailable`. If the coordinator
+has live labelled work or the plan's newest declaration was labelled, the
+singleton view is unavailable (`reason:"labelled"`), never the first sibling.
+
+Version 2 uses a separate `labelledDelegations` detail field with the same
+identity/token pins and `labelledDelegations:1`. A `ready` result carries
+`{complete, entries:[{label, disposition}]}`: one entry per retained current
+label in that plan, or `label:null` for the applicable unlabelled intent.
+Each entry describes its own disposition and task scope. A bounded partial
+result may contain independently verified entries, but an incomplete empty
+set cannot prove absence. Receipt order is newest first; another label's
+receipt does not retire a sibling's waiting or refusal evidence.
 
 This is read-only. Projection never settles or consumes an intent, dispatches,
 binds, installs storage, grants reporting permission, or changes task status,
@@ -2482,22 +2495,28 @@ below remain authoritative.
 ## Declared delegation and assignment attribution (optional v2 metadata)
 
 `delegate` extends the existing report request with `plan`, fresh `oid`, expected
-`rev`, and `assign` (at most 50 unique task IDs). The trusted coordinator may
-declare its next supported delegation; an empty array cancels its pending intent
-for that plan. Declaration is not assignment, dispatch, progress or completion.
+`rev`, `assign` (at most 50 unique task IDs), and optional `label` (a
+case-sensitive plan-style identifier, 1–80 ASCII characters). The trusted
+coordinator may declare one unlabelled next dispatch, or several labelled
+dispatches with distinct labels across its plans and disjoint tasks in each
+plan. The modes cannot coexist for the same verified source/coordinator. Empty
+`assign` cancels the named label in its declared plan, or the unlabelled singleton
+if no label is supplied. Declaration is not assignment, dispatch, progress or
+completion.
 It does not advance a plan revision, refresh report age or capture a document.
 Declaration and disposition use the existing plan receipt lifecycle. The response's
 `delegation` contains `state` (`pending`, `reserved`, `retired`, `bound`),
 `memoryOnly:false`, `lostOnRestart:false` and `requires:"supported-next-delegation"`;
 reservation includes a dispatch ID, retirement a fixed reason, and binding an
 ordinary assignment `receipt`. There is no five-minute expiry. Identical retries
-never re-arm consumed intent. A second nonempty declaration conflicts without
-replacing the first; an empty assignment cancels before deliberate re-declaration.
-Only one delegation can be pending per coordinator. For parallel sub-agents,
-dispatch first, then explicitly link each verified returned child session to its
-tasks; or delegate one at a time and wait for binding before declaring the next.
-The second-nonempty-declaration conflict includes this fixed recipe in `hint`;
-ordinary revision conflicts do not.
+never re-arm consumed intent. A conflicting declaration does not replace its
+predecessor; conflicts include a fixed recipe in `hint` (ordinary revision
+conflicts do not). Labelled replies instead carry `labelledDelegation`, including
+`label`, `requires:"matching-labelled-dispatch"` and the capture/cleanup fences;
+they never carry the singleton `delegation` field. On an unsupported tool or
+runtime, do not strip `label` on retry. Use explicit link after verified dispatch
+or deliberately use the supported singleton workflow once labelled work is
+settled or cancelled.
 
 Cleanup fences declarations before receipt replay. Archiving in-progress work
 removes its pending/reserved intent atomically, leaving the plan payload and
@@ -2508,9 +2527,15 @@ and no waiting-delegation note is shown. Restore does not revive that authority:
 an old pending/reserved receipt is explained as `retired` with reason `closed`
 without a stored rewrite; a fresh declaration can reserve the next dispatch.
 
-One intent per source/parent (128/store) reserves the first subsequently admitted
-supported `subagent` dispatch atomically in database order, not result-arrival
-order or a one-call-per-message census. It remains reserved after a crash and
+The store shares a 128-live-intent limit across both modes. An unlabelled intent
+reserves the first admitted supported `subagent` dispatch atomically in database
+order. A labelled intent reserves only when the verified coordinator's own
+native `subagent` input has literal `[ap:LABEL]` at the start of `description`,
+followed by a space or end of string. No match (including a missing, malformed,
+unknown, foreign or already-reserved label in labelled mode) reserves nothing
+and does not block the native call. Title, prompt and result text are not
+searched. Reservation uses source/session/message/call identity, never
+result-arrival order or a one-call-per-message census. It survives a crash and
 cannot transfer to a later call. A failed/unconfirmed reserved call consumes it.
 Native failure/interruption of the parent retires an unresolved reservation; it
 does not prove child failure. Matching structured child identity, verified source,
@@ -2541,8 +2566,9 @@ recovery; readers may derive recovery from the fixed retired reason. These field
 change neither schema/protocol 2, request hashes nor original replay identity.
 
 The companion's advisory, read-only refusal projection admits at most 128 newest
-source receipts, at most 16 KiB each, and returns at most three current-per-plan
-refusals with a completeness flag. Legacy, malformed, oversized or omitted
+source receipts, at most 16 KiB each, and returns at most three current refusals
+keyed per plan and label (per plan for unlabelled) with a completeness flag.
+Legacy, malformed, oversized or omitted
 evidence is incomplete, never proof of success or absence. Newer pending, bound,
 cancelled or malformed declaration evidence suppresses older refusals. Current
 assignments also suppress a refusal when all its tasks are assigned to linked
