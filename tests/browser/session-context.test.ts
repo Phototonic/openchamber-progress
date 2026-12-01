@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { appCountsModules } from './app-counts-stub.ts';
+import { storeBusyClock } from './store-busy-clock.ts';
 import * as source from '../../ui/shared/source.ts';
 import * as checkpoint from '../../ui/shared/change-digest-checkpoint.ts';
 import * as cleanup from '../../ui/shared/cleanup.ts';
@@ -857,13 +858,16 @@ test('retired health/part replies cannot start continuation requests or stale ac
   c.stop();
 });
 
-test('a failed B read cannot expose A or leave its error on a later draft/empty scope', async () => {
+test('a failed B read cannot expose A or leave its error on a later draft/empty scope', async t => {
+  const settleBusy = storeBusyClock(t, settle);
   const c = controller(); c.ready('A'); await settle(); assert.ok(c.vc.read);
   let fail = true;
   c.intercept((q, next) => q.path === '/v1/plans' && q.query?.session === 'B' && fail ? Promise.resolve(response({ error: 'busy' }, 503)) : next());
-  c.ready('B'); await settle(); assert.equal(c.vc.read as unknown, null); assert.equal(c.vc.failure?.kind, 'busy');
+  const attempts = () => c.requests.filter(q => q.path === '/v1/plans' && q.query?.session === 'B').length;
+  c.ready('B'); await settle(); assert.equal(c.vc.read as unknown, null); assert.equal(attempts(), 1);
+  await settleBusy(); assert.equal(attempts(), 2); assert.equal(c.vc.read as unknown, null); assert.equal(c.vc.failure?.kind, 'busy');
   c.ready(undefined); await settle(); assert.equal(c.vc.failure as unknown, null); assert.equal(c.vc.read as unknown, null);
-  fail = false; c.ready('B'); await settle(); assert.deepEqual(c.vc.read?.plans, []); c.stop();
+  fail = false; c.ready('B'); await settle(); assert.deepEqual(c.vc.read?.plans, []); assert.equal(attempts(), 3); c.stop();
 });
 
 test('actual board controller keeps explicit session filter and archive mode through host A/null/B snapshots', async () => {

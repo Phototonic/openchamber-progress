@@ -940,6 +940,12 @@ except the bounded mention POST reads specified above:
 
 Unknown routes/queries404; wrong method405; auth401; invalid parameters400;
 not-found404; unavailable/corrupt/schema/busy stores503 with fixed codes.
+Each service request still makes one bounded admission attempt. For an explicit
+Store `busy`, the guest may retry an ordinary progress list or detail read once
+within its original reading and deadline; the companion may retry only the detail
+call for `op:read` while its binding is current. Setup and mutations are never
+replayed automatically. Persistent busy keeps the existing failure shape and manual
+recovery path; it is neither a receipt nor evidence of data loss.
 No-body/query POST `/v1/capture/disable` and `/v1/capture/enable` change the
 transactional control, not history. Disable remains available for a loaded
 instance even with modified files; enabling requires verified installed ownership.

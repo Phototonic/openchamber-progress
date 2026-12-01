@@ -949,10 +949,14 @@ export function startView<U>(spec: ViewSpec<U>) {
   const currentScope = () => targetState() ? null : spec.scope({ session, directory }, ui);
   // The proxy cannot abort an already sent request. Retired reads must also stop
   // issuing continuation pages after a held health/detail/document reply arrives.
-  const guardedHost = (current: () => boolean) => ({
-    serviceRequest: (request: Parameters<HostClient['serviceRequest']>[0]) =>
-      !disposed && current() ? host.serviceRequest(request) : Promise.reject(new Error('Retired read')),
-  });
+  const guardedHost = (current: () => boolean): ServiceHost => {
+    const isReadCurrent = () => !disposed && current();
+    return {
+      isReadCurrent,
+      serviceRequest: request =>
+        isReadCurrent() ? host.serviceRequest(request) : Promise.reject(new Error('Retired read')),
+    };
+  };
   /** Latest context wins: retire the read only when the list scope really changed. */
   function scopeMoved() {
     const key = scopeKey(currentScope());
@@ -1058,7 +1062,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       // The store or binding moved: the list read below adopts it and resets what belonged to the old one.
     }
     const listHost = guardedHost(() => generation === gate.current);
-    let result = await readList({ serviceRequest: (request) => request.path === '/v1/setup'
+    let result = await readList({ ...listHost, serviceRequest: (request) => request.path === '/v1/setup'
       ? trackSetup(setupReads, setupActions, () => listHost.serviceRequest(request))
       : listHost.serviceRequest(request) }, scope, MAX_LIST_PAGES, spec.needsYou ? { demand: spec.needsYou, mono: () => performance.now() } : undefined, asksIntent);
     if (disposed || generation !== gate.current) return; // a retired context owns nothing
@@ -1374,7 +1378,13 @@ export function startView<U>(spec: ViewSpec<U>) {
       const before = details.get(p.key);
       headReads.set(p.key, pending);
       const intent = asksIntent && health?.delegationIntent === 1;
-      void readPlanHead(guardedHost(current), p, intent).then(result => {
+      void readPlanHead({
+        ...guardedHost(current),
+        // Preserve the coalesced poll. A busy head it already overtook must
+        // not spend another request ahead of it. Ordinary successes still
+        // use the existing result checks below.
+        canRetryRead: () => !pending.queued,
+      }, p, intent).then(result => {
         if (!current() || headReads.get(p.key) !== pending) return;
         const cached = details.get(p.key);
         const sameIdentity = result.ok && result.envelope.storeId === read?.storeId && result.envelope.binding.sourceId === read.binding.sourceId && result.envelope.binding.verified === read.binding.verified;
