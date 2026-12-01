@@ -101,11 +101,9 @@ assignment; those IDs alone grant no authority. Use `op=delegate` with
 `plan`, fresh `oid`, expected `rev` and `assign` (at most 50 unique task IDs).
 Without `label`, one intent can be pending per coordinator; the first admitted
 supported dispatch reserves it in database order. For parallel assignments,
-give each declaration a distinct `label` and disjoint tasks. For example:
-
-```json
-{"op":"delegate","plan":"release","oid":"declare-lint","rev":3,"label":"lint","assign":["check-lint"]}
-```
+give each declaration a distinct `label` and disjoint tasks. For a plan named
+`release` already at revision 3 with an unassigned `check-lint` task, use
+`{"op":"delegate","plan":"release","oid":"declare-lint","rev":3,"label":"lint","assign":["check-lint"]}`.
 
 Declare `docs` separately for `check-docs`. In your own native `subagent` call,
 start the **description** with `[ap:docs] Check the docs` or
