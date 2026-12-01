@@ -1,3 +1,7 @@
+## Archive status
+
+This archive records the development scope, not approval to promote. Cross-plan prerequisites landed in #259, labelled delegations in #260, and child-plan progress in #261. Those PRs record feature-level verification; the original feature checklists below are retained. Release preparation does not certify a promotion build or publish a release.
+
 ## 1. External prerequisites and the relation contract
 
 - [ ] 1.1 Establish the shared relation request, strict parser/receipt, negotiated read shape and representative endpoint fixtures. Leave the released local graph and session-link contracts intact.
@@ -21,4 +25,4 @@
 
 ## 4. Release handoff
 
-- [ ] 4.1 At release preparation, include the accepted 1.9.0 readiness caveat in `release-notes/1.10.0.md`; describe child progress as a separate display and labels as intent selection, not authority. Build locally for checks; retain all nine generated outputs only through the normal main promotion, not feature PRs. Do not publish or archive this change as part of feature implementation.
+- [x] 4.1 At release preparation, include the accepted 1.9.0 readiness caveat in `release-notes/1.10.0.md`; describe child progress as a separate display and labels as intent selection, not authority. Build locally for checks; retain all nine generated outputs only through the normal main promotion, not feature PRs. Do not publish or archive this change as part of feature implementation.
