@@ -209,6 +209,15 @@ The same duplicate-PR job conditions above apply to security scans; neither push
 
 If Gitleaks flags a synthetic test fixture, confirm it cannot be a real credential, then add a narrowly scoped allowlist in `.gitleaks.toml` with a comment naming the file and explaining why the value is synthetic. Never disable the scan or broadly exempt tests. Treat a potentially real credential as a security issue: do not publish it, and arrange private reporting and rotation rather than allowlisting it.
 
+`bun audit` currently reports two moderate findings in the source-install
+dependency tree: [glob GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c)
+and [minimatch GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249).
+Neither package is bundled or imported by the shipped extension or companion.
+The `glob` 13.0.7 pin still fixes the earlier abort-handling advisory. The fixes
+for the remaining findings require majors outside the consumers' declared
+ranges and change matching behavior. Keep the findings visible and revisit the
+pins when compatible fixes are available or upstream adopts the patched majors.
+
 ### Build locally, commit source only
 
 TypeScript is the source of truth. The nine outputs owned by `scripts/build-all.ts` are ignored on source branches: service, setup, companion entry/manifest/skill, background script and three guest bundles. A UI-source PR into `dev` includes source, tests and docs, never bundles. When rebasing an older PR, keep deletions in generated-file modify/delete conflicts. Never merge `main` into `dev` or move `dev` forward to a release merge.
