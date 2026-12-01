@@ -832,14 +832,17 @@ ${PHONE_CSS}
 .ap-library-title{font-size:16px;font-weight:600}
 .ap-library-filters,.ap-library-actions,.ap-rail-chooser{display:flex;align-items:center;gap:6px 10px}
 .ap-library-filters{flex-wrap:wrap;min-width:0}
-.ap-rail-bar{display:grid;gap:2px}
-.ap-rail-chooser{justify-content:flex-end}
+.ap-rail-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:2px}
+.ap-rail-chooser{flex-wrap:wrap;justify-content:flex-end}
 .ap-rail-chooser>.ap-picker{flex:1 1 auto;min-width:0}
+.ap-rail-chooser :is(.oc-sdk-select,.oc-sdk-trigger){max-width:100%}
+.ap-rail-chooser .oc-sdk-trigger{height:auto;min-height:24px;white-space:normal;overflow-wrap:anywhere;text-align:start}
 /* Hide quiet at the start; the plan's two summary buttons stay small at the end and wrap below it when narrow */
 .ap-rail-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}
-.ap-rail-tools>.ap-quiet-check{min-width:0}
+.ap-rail-tools>.ap-quiet-check{min-width:0;overflow-wrap:anywhere}
 .ap-rail-summaries{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;margin-inline-start:auto;min-width:0;max-width:100%}
-.ap-rail-summaries .oc-sdk-btn[data-size]{white-space:normal;height:auto;min-height:28px;padding-inline:8px;overflow-wrap:anywhere}
+.ap-rail-summaries>*{min-width:0;max-width:100%}
+.ap-rail-summaries .oc-sdk-btn[data-size]{max-width:100%;white-space:normal;height:auto;min-height:28px;padding-inline:8px;overflow-wrap:anywhere}
 .ap-library-actions{margin-inline-start:auto}
 .ap-library-actions .ap-inbox-toggle{width:auto;min-height:32px;padding:0 8px;border-radius:calc(var(--oc-radius,9px) - 2px);white-space:nowrap}
 .ap-library-actions .ap-inbox-toggle:hover{background:var(--oc-hover)}
@@ -938,7 +941,8 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 @media(max-width:819px){.ap-board-picker{display:block}.ap-board>.ap-plan-list>.ap-board-project{display:none}.ap-board:has(.ap-document-view){grid-template-rows:auto minmax(0,1fr)}}
 @media(max-width:500px){.ap-board-bar .ap-search-field,.ap-library-title{flex-basis:100%}.ap-library-actions{gap:2px}.ap-more-popup{max-width:min(232px,calc(100vw - 40px))}}
 @media(max-width:320px){.ap-library-actions{justify-content:flex-end;flex:1 1 auto}.ap-board-bar .ap-search-row{gap:4px}.ap-filters-trigger{padding-inline:6px}}
-@media(max-width:240px){.ap[data-surface="panel"] .ap-surface-view-switch{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Two segments per row when there is room for both 44px targets and the 2px gap. */
+@media(max-width:240px){.ap[data-surface="panel"] .ap-surface-view-switch{grid-template-columns:repeat(auto-fit,minmax(min(100%,max(44px,calc((100% - 2px) / 2))),1fr))}}
 @media(pointer:coarse){.ap-more-row,.ap-more .ap-actions-btn,.ap-list-help>summary,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn,.ap-rail-summaries .oc-sdk-btn[data-size]{min-height:44px;min-width:44px}}
 [data-device-pointer="coarse"] :is(.ap-more-row,.ap-more .ap-actions-btn,.ap-list-help>summary,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn,.ap-rail-summaries .oc-sdk-btn[data-size]){min-height:44px;min-width:44px}
 @media(forced-colors:active){

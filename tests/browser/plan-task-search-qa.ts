@@ -543,7 +543,7 @@ try {
         await command(surface, { type: 'fit' }); await frames2();
         const z = (await state(surface)).transform.zoom;
         if (surface === 'panel') { await show(['panel'], width === 360 ? 600 : 360); await frames2(); await show(['panel'], width); await frames2(); check(`interaction:panel-${width}:resize-retains-zoom`, (await state(surface)).transform.zoom === z); }
-        // Real shared list and canonical reveal, not a fabricated list. Native switches are preview-only.
+        // Real shared list and canonical reveal, not a fabricated list.
         await click(surface, '[data-testid="map-help-trigger"]'); await frames2();
         await click(surface, '[data-testid="plan-view-list"]');
         await wait(surface, `d.querySelector('[data-testid="item-B"]')`, 'canonical list');
@@ -551,8 +551,14 @@ try {
         check(`interaction:${surface}-${width}:explicit-list-target`, (await state(surface)).selected === 'B');
         check(`help:${surface}-${width}:list-return-closes`, await guest(surface, `return !d.querySelector('[data-testid="map-help"]').open`));
         await command(surface, { type: 'select', id: 'C' }); await frames2();
-        await click(surface, '[data-testid="map-list"] button'); await wait(surface, `d.activeElement?.dataset.testid==='item-C'`, 'canonical map-to-list reveal');
-        check(`interaction:${surface}-${width}:canonical-return`, await guest(surface, `return d.querySelectorAll('[data-testid="item-C"]').length===1`));
+        const listButton = '[data-testid="plan-view-list"] button';
+        await wait(surface, `d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='C'&&d.querySelector('${listButton}')?.getAttribute('aria-pressed')==='false'`, 'selected card and ready-map List switch');
+        await shot(`${surface}-${width}-before-list`, '[data-testid="progress-root"]', 0, 900, surface);
+        await guest(surface, `d.querySelector('${listButton}').focus();return true`);
+        await key('Enter');
+        await wait(surface, `d.activeElement?.dataset.testid==='item-C'`, 'canonical map-to-list reveal');
+        check(`interaction:${surface}-${width}:canonical-return`, await guest(surface, `const a=d.activeElement;return !d.querySelector('[data-testid="map-region"]')&&d.querySelectorAll('${listButton}[aria-pressed="true"]').length===1&&a.closest('article[data-testid="plan-P-map"][data-source="source-alpha"]')?.querySelectorAll('[data-testid="item-C"]').length===1`));
+        await shot(`${surface}-${width}-after-list`, '[data-testid="progress-root"]', 0, 900, surface);
         await click(surface, '[data-testid="plan-view-map"]'); await ready(surface);
         check(`interaction:${surface}-${width}:consumed-target-not-replayed`, (await state(surface)).selected === 'C');
         await shot(`${surface}-${width}-controller-preview`, region, 0, 1200, surface);
@@ -612,7 +618,7 @@ try {
         check(`interaction:${tag}:one-persistent-announcer`, await guest(surface, `const a=d.querySelectorAll('[data-testid="map-announcer"]');return a.length===1&&!d.getElementById('root').contains(a[0])&&a[0].getAttribute('aria-live')==='polite'`));
         check(`interaction:${tag}:one-canvas-tab-stop`, await guest(surface, `const v=d.querySelector('[data-testid="map-viewport"]'),cards=[...v.querySelectorAll('[data-task]')];return v.getAttribute('role')==='region'&&!!v.getAttribute('aria-label')&&cards.length>0&&cards.every(n=>n.tagName==='BUTTON')&&cards.filter(n=>n.tabIndex===0).length===1&&!d.querySelector('[data-testid="map-region"] [role="application"],[role="tree"],[role="grid"],[role="listbox"]')`));
         // Keyboard entry from the last toolbar control, then scoped keys.
-        await focusOn(surface, '[data-testid="map-pan-right"]'); await key('Tab'); await frames2();
+        await focusOn(surface, '[data-testid="map-help-trigger"]'); await key('Tab'); await frames2();
         let a = await active(surface);
         check(`interaction:${tag}:tab-enters-roving-card`, a.inCanvas && a.task === 'C' && /solid/.test(a.outline), undefined, a);
         await shot(`${tag}-keyboard-focus`, '[data-testid="map-viewport"]', 40, 900, surface);
@@ -622,7 +628,7 @@ try {
         const spoken = (await said(surface)).slice(heard), focusedName = await guest<string>(surface, `return d.activeElement?.getAttribute('aria-label')??''`);
         // Selection speech once: a move that focuses the card is spoken from the card's own name, and
         // the live region stays quiet (no second copy). The name carries title, state and counts.
-        check(`interaction:${tag}:selection-spoken-once`, spoken.length === 0 && /^Join both unfinished branches\. Waiting\./.test(focusedName) && /2 direct recorded prerequisites, 0 direct dependents/.test(focusedName), undefined, { spoken, focusedName });
+        check(`interaction:${tag}:selection-spoken-once`, spoken.length === 0 && /^Join both unfinished branches\. Waiting on earlier tasks\./.test(focusedName) && /2 direct recorded prerequisites, 0 direct dependents/.test(focusedName), undefined, { spoken, focusedName });
         await key('['); await frames2(); a = await active(surface);
         check(`interaction:${tag}:bracket-first-prerequisite`, a.task === 'B' && (await state(surface)).selected === 'B', undefined, a);
         await key(']'); await frames2(); a = await active(surface);
@@ -636,28 +642,30 @@ try {
         check(`interaction:${tag}:modified-keys-not-intercepted`, JSON.stringify((await state(surface)).transform) === JSON.stringify(t));
         await key('f'); await frames2();
         check(`interaction:${tag}:F-fits-all`, JSON.stringify((await state(surface)).transform) !== JSON.stringify(t) && (await said(surface)).some(s => /^Fit all/.test(s)));
+        await focusOn(surface, '[data-testid="map-help-trigger"]'); await key('Enter'); await frames2();
         await focusOn(surface, '[data-testid="map-group"]'); t = (await state(surface)).transform; await key('-'); await frames2();
         check(`interaction:${tag}:keys-ignored-outside-canvas`, JSON.stringify((await state(surface)).transform) === JSON.stringify(t));
+        await key('Escape'); await frames2();
         // Tab leaves forwards and Shift+Tab returns to the same roving card: no trap.
         await focusOn(surface, '[data-testid="map-card-D"]'); await key('Tab'); a = await active(surface);
-        check(`interaction:${tag}:tab-leaves-canvas`, !a.inCanvas && a.tag === 'BUTTON', undefined, a);
+        check(`interaction:${tag}:tab-leaves-canvas`, !a.inCanvas && a.testid === 'map-inspector', undefined, a);
         await key('Tab', 1, 8); a = await active(surface);
         check(`interaction:${tag}:shift-tab-returns-to-roving-card`, a.task === 'D', undefined, a);
         // Toolbar: keyboard operation and visible focus.
-        await focusOn(surface, '[data-testid="map-pan-right"]'); await key('Tab', 1, 8); await key('Tab', 1, 8); await key('Tab', 1, 8); await key('Tab', 1, 8);
+        await focusOn(surface, '[data-testid="map-zoom-out"]'); await key('Tab', 3);
         a = await active(surface);
         check(`interaction:${tag}:toolbar-tab-order`, a.testid === 'map-focus-current' && /solid/.test(a.outline), undefined, a);
         t = (await state(surface)).transform; await focusOn(surface, '[data-testid="map-zoom-in"]'); await key('Enter'); await frames2();
         const zin = (await state(surface)).transform;
-        await focusOn(surface, '[data-testid="map-pan-left"]'); await key(' '); await frames2();
-        const panned = (await state(surface)).transform;
+        await focusOn(surface, '[data-testid="map-zoom-out"]'); await key(' '); await frames2();
+        const zout = (await state(surface)).transform;
         await focusOn(surface, '[data-testid="map-fit-all"]'); await key('Enter'); await frames2();
         await focusOn(surface, '[data-testid="map-focus-current"]'); await key('Enter'); await frames2();
         const toolSaid = await said(surface);
-        check(`interaction:${tag}:toolbar-keyboard-operable`, zin.zoom > t.zoom && panned.x > zin.x && near(panned.y, zin.y) && toolSaid.some(s => /^Zoom /.test(s)) && toolSaid.some(s => /^View moved left/.test(s)) && toolSaid.some(s => /^Focused current reported work/.test(s)), undefined, { t, zin, panned, toolSaid: toolSaid.slice(-4) });
+        check(`interaction:${tag}:toolbar-keyboard-operable`, zin.zoom > t.zoom && zout.zoom < zin.zoom && toolSaid.some(s => /^Zoom /.test(s)) && toolSaid.some(s => /^Fit all:/.test(s)) && toolSaid.some(s => /^Focused current work/.test(s)), undefined, { t, zin, zout, toolSaid: toolSaid.slice(-4) });
         // A background click after panning the selected card away must not undo the pan.
         await command(surface, { type: 'select', id: 'D' }); await frames2();
-        await focusOn(surface, '[data-testid="map-pan-right"]');
+        await focusOn(surface, '[data-testid="map-help-trigger"]');
         let offPoint = await background(surface); if (!offPoint) throw Error(`no map background in ${tag}`);
         await c.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: offPoint[0], y: offPoint[1], deltaX: 3000, deltaY: 0 }); await frames2();
         check(`interaction:${tag}:clear-away-setup`, !(await inView(surface, 'D')) && (await state(surface)).selected === 'D');
@@ -667,7 +675,7 @@ try {
         const afterClear = (await state(surface)).transform;
         clearTransitions.push({ surface, width, before: beforeClear, after: afterClear });
         check(`interaction:${tag}:clear-away-keeps-viewport`, JSON.stringify(afterClear) === JSON.stringify(beforeClear) && (await state(surface)).selected === null && (await active(surface)).inCanvas && (await said(surface)).slice(beforeSpeech).filter(s => s === 'Selection cleared.').length === 1 && await guest(surface, `return !d.querySelector('[data-testid="map-inspector"]').dataset.selected&&!d.querySelector('[data-testid="map-viewport"] [data-related], [data-testid="map-viewport"] [data-path]')`), undefined, { beforeClear, afterClear });
-        await focusOn(surface, '[data-testid="map-pan-right"]'); await key('Tab'); await frames2();
+        await focusOn(surface, '[data-testid="map-help-trigger"]'); await key('Tab'); await frames2();
         check(`interaction:${tag}:tab-reentry-reveals-after-clear`, (await active(surface)).task === 'D' && await inView(surface, 'D'));
         // Real background click and Escape clear the inspector and relationship highlights once.
         await command(surface, { type: 'select', id: 'D' }); await frames2();
@@ -723,6 +731,7 @@ try {
         check(`interaction:${tag}:downstream-highlight`, ['B', 'C', 'D', 'E', 'F'].every(id => m[id] === 'downstream') && m.A === 'selected' && !Object.values(m).includes('upstream'), undefined, m);
         if (surface === 'page') await mapShot('downstream-highlight', surface);
         // Filters through real input: the pressed pair, the group select by keyboard, then the no-match clear.
+        await focusOn(surface, '[data-testid="map-help-trigger"]'); await key('Enter'); await frames2();
         await click(surface, '[data-testid="map-status-unfinished"]'); await frames2();
         const ids = () => guest<string[]>(surface, `return [...d.querySelectorAll('[data-task]')].map(n=>n.dataset.task)`);
         check(`interaction:${tag}:unfinished-pressed-filter`, (await state(surface)).status === 'unfinished' && !(await ids()).some(id => ['A', 'S'].includes(id)) && await guest(surface, `return d.querySelector('[data-testid="map-status-unfinished"] button').getAttribute('aria-pressed')==='true'`));
@@ -735,7 +744,7 @@ try {
         check(`interaction:${tag}:polls-silent`, (await said(surface)).length === quiet);
         // Review regression: passive focus restoration after a poll repaint must not undo the reader's
         // pan; genuine keyboard entry still pans the roving card into view.
-        await focusOn(surface, '[data-testid="map-pan-right"]'); await key('Tab'); a = await active(surface);
+        await focusOn(surface, '[data-testid="map-help-trigger"]'); await key('Tab'); a = await active(surface);
         const rover = a.task as string;
         p = (await background(surface))!;
         await c.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: p[0], y: p[1], deltaX: 3000, deltaY: 0 }); await frames2();
@@ -760,9 +769,12 @@ try {
       // never survives leaving Map (the live region outlives the repainted root).
       const tools = (...ids: string[]) => guest('page', `for(const id of ${javascriptLiteral(ids)})(d.querySelector('[data-testid="'+id+'"] button')??d.querySelector('[data-testid="'+id+'"]')).click();return true`);
       const announcerText = () => guest<string>('page', `return d.querySelector('[data-testid="map-announcer"]').textContent`);
-      await tools('map-pan-left', 'map-pan-left', 'map-pan-up'); await frames2(); await frames2();
-      check('interaction:repeat-announcement-yields-to-newer', await announcerText() === 'View moved up.', undefined, await announcerText());
-      await tools('map-pan-left', 'map-pan-left', 'plan-view-list'); await wait('page', `d.querySelector('[data-testid="item-B"]')`, 'list after leaving map'); await frames2(); await frames2();
+      // Two Zoom in activations at the limit repeat the same text. Dispatch in one turn
+      // so a newer Zoom out outcome or the List switch can supersede that deferred repeat.
+      await command('page', { type: 'zoom', factor: 100 });
+      await tools('map-zoom-in', 'map-zoom-in', 'map-zoom-out'); await frames2(); await frames2();
+      check('interaction:repeat-announcement-yields-to-newer', await announcerText() === 'Zoom 167%.', undefined, await announcerText());
+      await tools('map-zoom-in', 'map-zoom-in', 'plan-view-list'); await wait('page', `d.querySelector('[data-testid="item-B"]')`, 'list after leaving map'); await frames2(); await frames2();
       check('interaction:repeat-announcement-retired-with-map', await announcerText() === '' && await guest('page', `return d.querySelectorAll('[data-testid="map-announcer"]').length===1`), undefined, await announcerText());
       await click('page', '[data-testid="plan-view-map"]'); await ready('page');
       await theme('dark'); await focusOn('page', '[data-testid="map-card-A"]'); await key('ArrowRight'); await frames2();
@@ -816,7 +828,7 @@ try {
         await guest('page', `const picker=d.querySelector('[data-testid="map-plan"]');picker.value='P-map-none';picker.dispatchEvent(new w.Event('change',{bubbles:true}));return true`);
         await wait('page', `d.querySelector('${region}')?.dataset.state==='ready'&&d.querySelector('[data-testid="map-card-A"]')&&d.querySelector('[data-testid="map-card-B"]')&&w.mapPreview.state.selected===null`, 'fresh unselected edgeless map');
         check(`help:identity-${target}:closed`, await guest('page', `return !d.querySelector('[data-testid="map-help"]').open`));
-        if (target === 'canvas') { await focusOn('page', '[data-testid="map-pan-right"]'); await key('Tab'); }
+        if (target === 'canvas') { await focusOn('page', '[data-testid="map-help-trigger"]'); await key('Tab'); }
         else await click('page', target === 'toolbar' ? '[data-testid="map-zoom-in"]' : '[data-testid="plan-view-map"] button');
         await frames2();
         const focusBefore = await active('page'), noticeMark = (await said('page')).length;

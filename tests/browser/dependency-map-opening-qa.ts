@@ -190,8 +190,8 @@ try {
       check(`${name}:literal-child-blocker-details`, await guest(surface, `const n=d.querySelector('[data-testid="map-inspector"]');return n.textContent.includes('<b>Ask the main session</b>')&&n.textContent.includes('Choose a format')&&!n.querySelector('b')`));
       await key('Escape');
       await wait(surface, `d.querySelector('[data-testid="map-inspector"]')?.dataset.selected===''`);
-      const toolbar = await guest(surface, `const n=[...d.querySelectorAll('[data-testid="map-toolbar"] :is(.oc-sdk-btn,.ap-map-tool,summary)')].filter(x=>x.getClientRects().length);return {boxes:n.map(x=>({id:x.dataset.testid??x.closest('[data-testid]')?.dataset.testid,y:x.getBoundingClientRect().y,width:x.getBoundingClientRect().width})),overflow:d.documentElement.scrollWidth>w.innerWidth}`);
-      check(`${name}:one-toolbar-row`, toolbar.boxes.every((x:any)=>Math.abs(x.y-toolbar.boxes[0].y)<6)&&!toolbar.overflow, toolbar);
+      const toolbar = await guest(surface, `const n=[...d.querySelectorAll('[data-testid="map-toolbar"] :is(.ap-map-tool,.ap-map-help-trigger)')].filter(x=>x.getClientRects().length);return {boxes:n.map(x=>{const r=x.getBoundingClientRect();return {id:x.dataset.testid,y:r.y,width:r.width,height:r.height}}),overflow:d.documentElement.scrollWidth>w.innerWidth}`);
+      check(`${name}:one-tool-row`, toolbar.boxes.length===5&&toolbar.boxes.every((x:any)=>Math.abs(x.y-toolbar.boxes[0].y)<6&&(width!==390||x.width>=44&&x.height>=44))&&!toolbar.overflow, toolbar);
       check(`${name}:no-redundant-rows`, await guest(surface, `return !d.querySelector('.ap-map-card-foot')&&!d.querySelector('[data-testid="map-summary"]')&&!!d.querySelector('[data-testid="map-focus-current"]')&&!d.querySelector('[data-testid="map-pan-right"]')`));
       await activate(surface, '[data-testid="map-help-trigger"]');
       await wait(surface, `d.querySelector('[data-testid="map-help"]').open`);
