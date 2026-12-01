@@ -7,7 +7,7 @@ Remember a small, fixed set of view choices on the device, with honest failure w
 
 ### Requirement: Bounded view states include the quiet-plan filter
 
-The extension SHALL continue to remember hidden Needs you items, rail/board Needs you expansion, incomplete-count dismissal and one shared quiet-plan filter on the device. The board's saved expansion SHALL apply to its relocated inbox. Other disclosures, filters, map and reading positions, selections and panels SHALL remain unstored apart from established language, History review points and per-session rail choice. Existing records MUST NOT be rewritten merely because controls moved.
+The extension SHALL remember hidden Needs you items, rail/board inbox expansion, incomplete-count dismissal and one shared quiet filter on the device. Board expansion applies to the relocated inbox. Apart from language, History review, per-session rail choice and bounded return-summary points, other disclosures, filters, positions, selections and panels SHALL remain unstored. Moving controls MUST NOT rewrite records.
 
 #### Scenario: Reload
 - **WHEN** the person reloads after successfully saving inbox expansion, hiding an item, dismissing the indicator and choosing a quiet filter
@@ -77,3 +77,17 @@ The quiet filter SHALL reuse host device-storage gating and existing refresh own
 #### Scenario: Mixed guest versions
 - **WHEN** an older frame reads its original view-state record after the filter was saved
 - **THEN** its Needs you and incomplete-count preferences remain valid and unchanged
+
+### Requirement: Seen summary does not mean reviewed plan
+
+Return-summary revisions SHALL use separate host device points partitioned by account, installation, Store, binding and plan. After initialization, only trusted activation opening current details SHALL advance the displayed targets. Mount, repaint, visibility and dwell MUST NOT acknowledge changes. Summary points MUST NOT acknowledge newer revisions, mark History reviewed or modify progress.
+
+#### Scenario: Another frame or newer report
+- **WHEN** rail details for revision four open while Work Status is mounted and a fifth revision is reported before the point is saved
+- **THEN** only revision four is acknowledged; the second surface converges on its existing refresh and a later fifth revision remains comparable
+- **AND** a newer saved point is never rewound and the board's Mark reviewed action retains its separate meaning
+
+#### Scenario: A failed write or unsupported storage
+- **WHEN** a point cannot be read or saved, or device storage is not advertised
+- **THEN** the guest does not claim a durable acknowledgement, overwrite a malformed point or fall back to instance, server or browser storage
+- **AND** another binding or a same-ID plan from another source cannot inherit the point

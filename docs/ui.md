@@ -429,7 +429,7 @@ Tidy still targets only eligible closed plans.
 ### Sidebar mark design
 
 When the service publishes session plan marks (see the
-[marks contract](../openspec/changes/release-1-9-0/marks-contract.md)),
+[marks contract](../openspec/changes/archive/2026-12-01-release-1-9-0/marks-contract.md)),
 OpenChamber draws them; no guest renders a badge. `service/session-plan-mark-design.ts`
 turns the reported state and whole-plan counts into the host payload, which has
 no URL and no plan or task text:

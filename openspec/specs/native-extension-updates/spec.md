@@ -45,7 +45,7 @@ For at least one release, authenticated body-free, query-free GET `/v1/extension
 
 ### Requirement: Version-qualified native update evidence
 
-Acceptance SHALL exercise actual OpenChamber web 2.7.1 Git installation, automatic Settings check, explicit Check for updates and Update through a disposable real web UI. It SHALL record exact versions and candidate identity, distinguish source inspection and test seams from observations, and verify unchanged-permission retention and added-permission approval. No live profile, copied credentials, externally published Git fixture, paid model or real-instance restart SHALL be used.
+Acceptance SHALL exercise Git install, automatic and explicit checks, Update, retained grants and widened approval in the real minimum-version web UI. Record versions and candidate identity; distinguish observations from inspected source and fixture seams. Use disposable profiles and local Git only: no copied credentials, paid models or real-instance restart.
 
 #### Scenario: Same permissions and retained state
 - **WHEN** the selected Git ref advances to a higher built package version without requesting more capabilities and the user explicitly updates
@@ -54,10 +54,10 @@ Acceptance SHALL exercise actual OpenChamber web 2.7.1 Git installation, automat
 - **AND** Agent Progress's device preference, verified private binding and recorded history remain intact
 
 #### Scenario: Additional capability approval
-- **WHEN** a synthetic next version requests an additional capability
-- **THEN** the real host's approval dialog and deferred/accepted states are exercised
-- **AND** unapproved capability use remains unavailable
-- **AND** evidence records whether files have already been replaced, without describing Not now as a rollback unless proven
+- **WHEN** an already approved installation updates to the candidate adding sidebar marks
+- **THEN** the real host's approval dialog and deferred/accepted states are exercised for the complete release grant difference
+- **AND** unapproved capability use remains unavailable; approval of the update needs no second companion prompt
+- **AND** evidence records whether files have already been replaced, without describing Not now as a rollback
 
 #### Scenario: Cached and explicit checks
 - **WHEN** Settings → Extensions is reopened after a successful check inside the hour window and Check for updates is then explicitly selected
