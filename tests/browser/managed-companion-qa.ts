@@ -141,11 +141,11 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
         waitForGuest:()=>wait(()=>guest('panel','!!document.querySelector("[data-surface]")'),Boolean,'rail open'),
       });
     };
-    const openBoard=async()=>{
+    const openBoard=async(expectedState='[data-testid=empty-state],[data-testid=plan-list-heading],[data-testid=plan-title]')=>{
       if(await guestContext('panel'))await click(`[...document.querySelectorAll('button[aria-label="Close panel"]')].findLast(e=>e.checkVisibility())`);
       if(!await guestContext('page'))await click(`[...document.querySelectorAll('button')].find(e=>e.checkVisibility()&&e.textContent.trim()==='Agent progress')`);
       await wait(()=>guestContext('page'),Boolean,'visible board');
-      await wait(()=>guest('page','!document.querySelector("[data-testid=state-loading],[data-testid=detail-loading]")&&!!document.querySelector("[data-testid=empty-state],[data-testid=plan-list-heading],[data-testid=plan-title]")'),Boolean,'board initial read settled');
+      await wait(()=>guest('page',`!document.querySelector("[data-testid=state-loading],[data-testid=detail-loading]")&&!!document.querySelector(${literal(expectedState)})?.checkVisibility()`),Boolean,'board initial read settled');
     };
     const moreItem=async(surface:'panel'|'page',item:string)=>{
       const trigger=item==='sessions'?'more-trigger':'settings-trigger';
@@ -198,10 +198,10 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
       if(await evaluate('location.href==="about:blank"'))await send('Page.navigate',{url});else await send('Page.reload');
       // readyState can still describe the OLD document immediately after reload.
       // Wait for this navigation's load event before inspecting the new target.
-      await wait(async()=>events.slice(navigation).some(e=>e.method==='Page.loadEventFired'),Boolean,'fresh host page loaded');await openBoard();
-      // A newly painted board state can replace the transient More menu. For
-      // the integrity shot, wait for the board warning before opening Setup.
-      if(beforeSetup)await wait(()=>guest('page',`!!document.querySelector(${literal(beforeSetup)})?.checkVisibility()`),Boolean,'expected board state before Setup');
+      await wait(async()=>events.slice(navigation).some(e=>e.method==='Page.loadEventFired'),Boolean,'fresh host page loaded');
+      // A fault injection can deliberately refuse a progress read. Wait for
+      // that visible board state before opening Setup instead of requiring plans.
+      await openBoard(beforeSetup);
       await openSetup('page');
       await wait(()=>guest('page',`!!document.querySelector(${literal(selector)})`),Boolean,'current Setup state');
       if(await guest('page',`!!document.querySelector(${literal(selector)})?.closest('[data-testid="setup-details"]:not([open])')`))

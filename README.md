@@ -71,7 +71,7 @@ No build step or dependency install is needed. Prefer a download? Each version i
 
 **Updating:** Git installs use **Settings → Extensions → Check for updates → Update**. The URL above follows the remote default branch (`main` here); append `#main` to select it explicitly, or a published tag such as `#v1.1.1` to stay on that tag. A fixed tag does not follow later releases. `dev` is source only and not installable. Existing `#dev` installations keep their files when an update lacks built entries; replace them with a default-branch or tagged installation. Offers depend on a higher package version, not just a new commit: same-version changes produce no offer. Folder and ZIP installs need manual replacement, not Git update checks. See [update and approval details](docs/setup.md#updates-observations-and-integrity).
 
-**Requires:** OpenChamber 2.7.1 or later. Linux OpenCode 2.2.7 and historical Linux/native Windows 2.1.4 checks have different scopes; they do not certify every managed host/platform. See [tested configurations](docs/compatibility.md).
+**Requires:** OpenChamber 2.8.2 or later. If you cannot update OpenChamber, use an earlier Agent Progress release supported by your host. Linux OpenCode 2.2.7 and historical Linux/native Windows 2.1.4 checks have different scopes; they do not certify every managed host/platform. See [tested configurations](docs/compatibility.md).
 
 ## Good to know
 

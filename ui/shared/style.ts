@@ -82,9 +82,9 @@ button{font:inherit}
    Decorative only: the bar width, counts and text never change with it.
    Text pulse: the text keeps the host's readable info-text colour; an identical overlay fades in
    towards the foreground, so every phase has at least the token's own contrast. */
-.ap-working-text{color:var(--oc-info-text,var(--oc-info))}
+.ap-working-text{color:var(--oc-info-text)}
 [data-motion="on"] .ap-working-text{position:relative;display:inline-block;white-space:nowrap}
-[data-motion="on"] .ap-working-text::after{content:attr(data-text) / "";position:absolute;inset:0;color:color-mix(in srgb,var(--oc-info-text,var(--oc-info)) 55%,var(--oc-fg));opacity:0;animation:ap-text-pulse 2.4s ease-in-out infinite}
+[data-motion="on"] .ap-working-text::after{content:attr(data-text) / "";position:absolute;inset:0;color:color-mix(in srgb,var(--oc-info-text) 55%,var(--oc-fg));opacity:0;animation:ap-text-pulse 2.4s ease-in-out infinite}
 [data-motion="on"] .ap-seg [data-k="working"]{position:relative;overflow:hidden}
 [data-motion="on"] .ap-seg [data-k="working"]::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--oc-bg) 55%,transparent),transparent);transform:translateX(-100%);animation:ap-sheen 2.4s ease-in-out infinite}
 [data-motion="on"] :is([data-testid="progress-group-now"],[data-testid="current-work"]) .ap-mark[data-status="working"] .ap-mark-core{transform-box:fill-box;transform-origin:center;animation:ap-dot-pulse 2.4s ease-in-out infinite}
@@ -93,7 +93,7 @@ button{font:inherit}
 @keyframes ap-dot-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.7)}}
 [data-ap-hidden] *,[data-ap-hidden] *::before,[data-ap-hidden] *::after{animation:none!important}
 
-.ap-elapsed{color:var(--oc-info-text,var(--oc-info));font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ap-elapsed{color:var(--oc-info-text);font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ap-elapsed[data-kind="unknown"]{color:var(--oc-muted)}
 
 /* Section heading */
@@ -128,7 +128,7 @@ summary:focus-visible,.ap-link:focus-visible,pre:focus-visible,.ap-tasks-h:focus
 .ap-group>summary .ap-grow{flex:1 1 0}
 .ap-branch{display:flex;flex-wrap:wrap;gap:0 8px;width:100%;padding-left:24px;font-weight:400;font-size:11.5px;color:var(--oc-muted)}
 .ap-branch>*+*::before{content:"·";margin-right:8px}
-.ap-branch [data-k="working"]{color:var(--oc-info-text,var(--oc-info))}
+.ap-branch [data-k="working"]{color:var(--oc-info-text)}
 .ap-branch [data-k="blocked"]{color:var(--oc-warning-text,var(--oc-warning))}
 .ap-branch [data-k="lead"]+*::before{content:none}
 .ap-context{font-weight:400;font-size:11px;color:var(--oc-muted)}
@@ -226,12 +226,12 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-warn{display:flex;align-items:flex-start;gap:6px;min-width:0;font-size:11.5px;line-height:1.45;color:var(--oc-fg)}
 .ap-warn>.ap-icon{width:14px;height:14px;margin-top:1px;color:var(--oc-warning-text,var(--oc-warning))}
 .ap-warn[data-tone="error"]>.ap-icon{color:var(--oc-error-text,var(--oc-error))}
-.ap-warn[data-tone="info"]>.ap-icon{color:var(--oc-info-text,var(--oc-info))}
+.ap-warn[data-tone="info"]>.ap-icon{color:var(--oc-info-text)}
 .ap-warn[data-tone="neutral"]>.ap-icon{color:var(--oc-muted)}
 .ap-warn-text{min-width:0;overflow-wrap:anywhere}
 .ap-warn-badge{display:inline-flex;align-items:center;max-width:100%;padding:0 6px;border-radius:5px;font-size:11px;font-weight:500;line-height:18px;overflow-wrap:anywhere;background:color-mix(in srgb,var(--oc-warning) 14%,transparent);color:var(--oc-warning-text,var(--oc-fg))}
 .ap-warn-badge[data-tone="error"]{background:color-mix(in srgb,var(--oc-error) 14%,transparent);color:var(--oc-error-text,var(--oc-fg))}
-.ap-warn-badge[data-tone="info"]{background:color-mix(in srgb,var(--oc-info) 14%,transparent);color:var(--oc-info-text,var(--oc-fg))}
+.ap-warn-badge[data-tone="info"]{background:color-mix(in srgb,var(--oc-info) 14%,transparent);color:var(--oc-info-text)}
 .ap-warn-badge[data-tone="neutral"]{background:var(--oc-muted-surface);color:var(--oc-muted)}
 @media(forced-colors:active){.ap-warn-badge{border:1px solid CanvasText}.ap-warn[data-tone]>.ap-icon{color:CanvasText}}
 
@@ -303,7 +303,7 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-obs-label{font-weight:500}
 .ap-obs-mark{display:inline-block;vertical-align:-1px;margin-right:6px;width:9px;height:9px;border-radius:50%;border:1.5px solid color-mix(in srgb,var(--oc-muted) 80%,transparent)}
 .ap-obs[data-state="active"] .ap-obs-mark{border-color:var(--oc-info);background:radial-gradient(circle,var(--oc-info) 0 2.5px,transparent 3px)}
-.ap-obs[data-state="active"] .ap-obs-label{color:var(--oc-info-text,var(--oc-info))}
+.ap-obs[data-state="active"] .ap-obs-label{color:var(--oc-info-text)}
 .ap-obs[data-state="waiting"] .ap-obs-mark{border-radius:1px;transform:rotate(45deg) scale(.85);border-color:var(--oc-warning)}
 .ap-obs[data-state="waiting"] .ap-obs-label{color:var(--oc-warning-text,var(--oc-warning))}
 .ap-obs[data-state="ended"] .ap-obs-mark{background:color-mix(in srgb,var(--oc-muted) 70%,transparent);border-color:transparent}

@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- Agent Progress now requires OpenChamber 2.8.2 or later and builds with SDK 2.8.2. Use an earlier supported Agent Progress release if you cannot update OpenChamber.
+
 ## [1.8.0] - 2026-11-29
 
 Find text in saved plan documents, see reported plan status and durations, and spot tasks still marked working after a verified session's turn ends. The minimum host and build SDK remain OpenChamber 2.7.1. Protocol and schema stay at 2.

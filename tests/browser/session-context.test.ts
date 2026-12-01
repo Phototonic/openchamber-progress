@@ -470,16 +470,17 @@ test('live adapter exposes optional host context without altering session identi
     workspace.start(); await settle();
     callbacks.get('projects')!({ state: 'ready', projects: actionLive().projects }); workspace.want(['project']); await settle();
     const raw = { ...actionLive().sessions.get('project')!.records[0], createdAt: 1, updatedAt: 1, items: [], agent: 'Host agent', links: [{ title: 'Host issue', kind: 'issue', url: 'https://example.invalid/issue', linkedAt: 1 }] };
-    callbacks.get('sessions')!({ state: 'ready', sessions: [raw], coverage: [{ directory: '/fixture/Alpha', state: 'ready' }] });
+    const publish = (session: object) => callbacks.get('sessions')!({ state: 'ready', sessions: [session], coverage: [{ directory: '/fixture/Alpha', state: 'ready' }] });
+    publish(raw);
     const saved = workspace.snapshot.sessions.get('project')!.records[0];
     assert.equal(saved.id, 'A'); assert.equal(saved.activity, 'idle'); assert.equal(saved.agent, 'Host agent'); assert.deepEqual(saved.links, raw.links);
     const replacement = [{ title: 'Host change', kind: 'change', url: 'https://example.invalid/change', linkedAt: 2 }];
-    callbacks.get('sessions')!({ state: 'ready', sessions: [{ ...raw, links: replacement }] });
+    publish({ ...raw, links: replacement });
     assert.deepEqual(workspace.snapshot.sessions.get('project')!.records[0].links, replacement);
-    callbacks.get('sessions')!({ state: 'ready', sessions: [{ ...raw, links: undefined }] });
+    publish({ ...raw, links: undefined });
     const removed = workspace.snapshot.sessions.get('project')!.records[0];
     assert.equal(removed.id, 'A'); assert.equal(removed.links, undefined);
-    callbacks.get('sessions')!({ state: 'ready', sessions: [{ ...raw, agent: {}, links: {} }] });
+    publish({ ...raw, agent: {}, links: {} });
     const malformed = workspace.snapshot.sessions.get('project')!.records[0];
     assert.equal(malformed.id, 'A'); assert.equal(malformed.activity, 'idle'); assert.equal(malformed.agent, undefined); assert.equal(malformed.links, undefined);
   } finally { workspace.dispose(); await settle(); }

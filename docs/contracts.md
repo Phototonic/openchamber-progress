@@ -131,8 +131,8 @@ checkpoints keep their existing contract. Older guests make no activity read.
 
 ## Plan composer handoff revision 1
 
-The candidate requires **OpenChamber >=2.7.1**; the build SDK remains pinned at
-**2.7.0**. Older hosts refuse installation with their normal host-version feedback,
+The package requires **OpenChamber >=2.8.2** and is built against SDK **2.8.2**
+(this section was introduced when the floor was 2.7.1). Older hosts refuse installation with their normal host-version feedback,
 rather than installing with omitted contributions. This floor does not certify
 every newer host or mobile/Electron configuration.
 

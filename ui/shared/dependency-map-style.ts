@@ -30,7 +30,7 @@ export const MAP_CSS = `
 /* Pills wrap their own words at 400% zoom in a narrow rail instead of widening the page */
 .ap-map-stat{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px 6px;max-width:100%;min-width:0;overflow-wrap:anywhere;padding:3px 10px 3px 7px;border:1px solid var(--oc-border);border-radius:999px;background:var(--oc-bg);font-size:12px;font-variant-numeric:tabular-nums}
 .ap-map-stat strong{font-weight:650}
-.ap-map-stat[data-kind="working"] strong{color:var(--oc-info-text,var(--oc-info))}
+.ap-map-stat[data-kind="working"] strong{color:var(--oc-info-text)}
 .ap-map-stat[data-kind="ready"] strong{color:var(--oc-success-text,var(--oc-success))}
 .ap-map-stat[data-kind="blocked"] strong{color:var(--oc-warning-text,var(--oc-warning))}
 /* Unlocks next is guidance, not an alarm or a selection: neutral, so orange keeps meaning Blocked,
@@ -190,7 +190,7 @@ export const MAP_CSS = `
 @keyframes ap-map-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:-40}}
 .ap-map-card-status{display:flex;align-items:center;gap:6px;min-width:0;font-size:11px;font-weight:600;line-height:16px}
 .ap-map-card-word{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--oc-muted)}
-:is(.ap-map-card,.ap-map-card-status)[data-mark="working"] .ap-map-card-word{color:var(--oc-info-text,var(--oc-info))}
+:is(.ap-map-card,.ap-map-card-status)[data-mark="working"] .ap-map-card-word{color:var(--oc-info-text)}
 :is(.ap-map-card,.ap-map-card-status)[data-mark="ready"] .ap-map-card-word{color:var(--oc-success-text,var(--oc-success))}
 :is(.ap-map-card,.ap-map-card-status)[data-mark="blocked"] .ap-map-card-word{color:var(--oc-warning-text,var(--oc-warning))}
 .ap-map-card-title{flex:0 1 auto;min-height:0;max-height:calc(2em * 1.35);font-size:12.5px;font-weight:500;line-height:1.35;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
@@ -210,7 +210,7 @@ export const MAP_CSS = `
 .ap-map-card-who[data-attribution="assigned"] .ap-map-card-who-text{color:var(--oc-fg)}
 .ap-map-live-mark{display:inline-block;width:8px;height:8px;margin:0 4px 0 1px;border-radius:2px;background:var(--oc-info);vertical-align:0;forced-color-adjust:none}
 .ap-map-live-mark[data-live="waiting"]{background:transparent;border:1.5px solid var(--oc-warning)}
-.ap-map-who-live{display:inline-flex;align-items:center;gap:2px;font-weight:600;color:var(--oc-info-text,var(--oc-info))}
+.ap-map-who-live{display:inline-flex;align-items:center;gap:2px;font-weight:600;color:var(--oc-info-text)}
 .ap-map-who-live[data-live="waiting"]{color:var(--oc-warning-text,var(--oc-warning))}
 .ap-map-who-note{display:block;margin-top:2px;font-size:11.5px;color:var(--oc-muted);white-space:normal}
 .ap-map-card-unlocks{flex:none;display:inline-flex;align-items:center;gap:5px;padding:0 7px;border-radius:999px;background:var(--oc-muted-surface);color:var(--oc-fg);font-weight:600}
