@@ -163,8 +163,10 @@ export function isOwned(file: string) {
 export function sameWindowsDirectory(left:string,right:string) {
   return sameWindowsObject(left,right,true);
 }
-export function sameWindowsObject(left:string,right:string,directory=false) {
-  const [a,b]=windowsPaths([left,right]);
+export function sameWindowsObject(left:string,right:string,directory=false,options?:{allowMissing?:boolean}) {
+  // An optional sidecar still needs two real stats to establish identity.
+  // Let a disappearing leaf reach lstat so the caller can check exact ENOENT.
+  const [a,b]=windowsPaths([left,right],options?.allowMissing);
   const first=lstatSync(a!,{bigint:true}),second=lstatSync(b!,{bigint:true});
   return (!directory||first.isDirectory()&&second.isDirectory())&&first.ino!==0n&&first.dev===second.dev&&first.ino===second.ino;
 }

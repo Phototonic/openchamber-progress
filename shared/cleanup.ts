@@ -81,7 +81,7 @@ function backup(db:DatabaseSync,file:string) {
       withOptionalSqliteSidecar(file,sidecar,()=>{
         if(!lstatSync(sidecar,{throwIfNoEntry:false}))return;
         const [name]=windowsPaths([sidecar],true);
-        need(sameWindowsObject(name!,sidecar)&&privatePaths([sidecar]),'binding');
+        need(sameWindowsObject(name!,sidecar,false,{allowMissing:true})&&privatePaths([sidecar]),'binding');
       },()=>{need(sameWindowsDirectory(resolved[0]!,parent),'binding');});
     }
   }else need(realpathSync(parent)===parent,'binding');
