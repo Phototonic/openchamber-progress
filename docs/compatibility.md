@@ -10,12 +10,32 @@ checkout. Historical built-dev evidence below describes its tested revision,
 not current development-branch installation support. See the
 [promotion guide](../CONTRIBUTING.md#versioned-main-promotions-and-releases).
 
-The managed-delivery candidate requires **OpenChamber >=2.7.1** with build SDK
-**2.7.1** (plugin SDK 2.1.4 unchanged). Earlier global-companion runs below are
-historical and do not certify managed delivery. Isolated Linux web 2.7.1 /
-independent OpenCode 2.2.7 acceptance is described below, including the native Git
-update journey. Installer, web UI and native results retain distinct scopes;
-no Windows/Electron certification is implied.
+The current distribution requires **OpenChamber 2.8.2 or later** and builds with
+exactly **`@openchamber/sdk` 2.8.2**. The plugin SDK remains 2.1.4; the host floor
+does not change the independent OpenCode requirements. The installer enforces
+the declared floor; use an earlier supported Agent Progress release if you
+cannot upgrade OpenChamber.
+
+The current floor is a distribution requirement, not a claim that every host
+or platform has been tested. The isolated Linux web 2.7.1 / independent OpenCode
+2.2.7 acceptance below, including the native Git update journey, is historical.
+Earlier global-companion runs do not certify managed delivery. Installer, web UI
+and native results retain distinct scopes; no Windows/Electron certification
+is implied.
+
+### Git install and update transport
+
+From OpenChamber 2.8.2, the host intentionally accepts private and loopback Git
+hosts, including company Git servers, and supports SSH host aliases. The host
+still disables HTTPS Git redirects and rejects credentials embedded in HTTPS
+Git URLs. This is the host's policy, not an Agent Progress permission.
+
+Our Git distribution gate exercises the real host installer and updater with
+one disposable local Git repository. It checks default-branch, tag and
+explicit-branch installs, update discovery and replacement, service startup,
+and refusal of invalid packages without replacing the installed copy. It does
+not certify OpenChamber's network policy or access to public or private Git
+servers. Historical host results below retain their original scope.
 
 ### Turn observation approval
 
@@ -25,22 +45,42 @@ starts in any project. Choose **Review permissions → Allow and enable** to
 approve the new scope. Deferring does not roll back the update or restore
 the previous service approval, so service-backed views may be unavailable
 until re-approval. The subscription is metadata-only and does not ask to
-**Read what the agent says in the background**. The SDK and host floor
-remain **2.7.1**.
+**Read what the agent says in the background**.
 
-The extracted 2.7.1 manifest parser, grant comparison and dispatcher were
-exercised against a disposable loopback service and SQLite Store. The old
-scope did not dispatch; the approved scope delivered without a guest frame
+In the earlier 2.7.1 validation, the extracted manifest parser, grant comparison
+and dispatcher were exercised against a disposable loopback service and SQLite
+Store. The old scope did not dispatch; the approved scope delivered without a guest frame
 and read no transcript. This is service/module evidence, not a live host
 installation or native UI check. Older services omit the optional annotation;
 older readers ignore it. Removing the feature leaves only a disposable
 cache and requires no rollback of reports or Store schema.
 
+### Sidebar marks
+
+Session plan marks add the `marks` capability, derived by OpenChamber from
+`contributes.marks`; the existing service scope is unchanged. Updating from
+1.8.0 asks for one re-approval. Deferring keeps the update but shows no marks.
+Marks exist only while the service runs: the host removes them when it stops
+the service, and the service rebuilds them from a fresh read on its next start.
+
+Isolated OpenChamber 2.8.2 web checks covered approval and deferral from real
+1.8.0 grants, desktop and mobile rendering, replacement and removal with the
+panels closed, and stop followed by a fresh start. Two host limitations apply:
+
+- **Pointer access.** In the compact sidebar row, the host fades a row's marks
+  and shows its action buttons on hover, and those buttons sit over the marks
+  (the same applies to OpenChamber's own marks). A mark can be seen but not
+  hovered or clicked with a pointer. Keyboard focus shows its tooltip.
+- **Opening the panel.** The host renders our mark as a button that should
+  open Agent Progress for that session, but pressing Enter on a focused mark
+  did not open it in the checked run. The cause was not established.
+- **Language.** A mark carries one tooltip for every device, and the service
+  cannot read the panels' per-device language setting, so tooltips are English.
+
 ### Other host surfaces and setup
 
-The rail and board opt into OpenChamber's phone surfaces on **host 2.7.1+**.
-Older hosts ignore the mobile field, per SDK 2.7.1; the package's host floor
-remains >=2.7.1. The owner approved shipping the opt-in for 1.4.0, with
+The rail and board still opt into OpenChamber's phone surfaces on supported
+hosts. The owner approved shipping the opt-in for 1.4.0, with
 physical-phone acceptance on the live release and a hotfix if needed. Parser,
 package and emulated-touch checks do not establish physical-phone acceptance.
 
@@ -196,6 +236,12 @@ real integration/OAuth setup.
   observation, not independent attestation of which cached importer executed.
   The add/remove/toggle restart caveat remains separate. No automatic restart,
   all-session activation or graceful cancellation guarantee is established.
+
+  After replacement, Agent Progress publishes the new expected companion version
+  on the service's first ordinary progress data read. Setup-only status reads can
+  still show the previous expected version until then, even after a companion
+  report succeeds. This follows the same service-admission path used with
+  OpenChamber 2.7.1; it is not a new 2.8.2 host behavior.
 
 The compatibility route remains network-free unknown/unavailable for at least one
 release. Old cached notices last until a successful compatibility read or remount;
@@ -738,8 +784,9 @@ releases are accepted but not separately certified. The test requires Node 24.x
 wrong-version binary fails closed; do not substitute the managed PATH launcher,
 download a runtime, or select the older installer-based native case for this check.
 
-The host range is distinct from `@opencode/plugin`/client **2.1.4** and the current
-build dependency `@openchamber/sdk` **2.7.0** (current candidate minimum OpenChamber host **2.7.1**).
+The OpenCode runtime range is distinct from `@opencode/plugin`/client **2.1.4**
+and from the OpenChamber floor and build SDK listed under
+[current use and development](#current-use-and-development).
 Verified independent2.2.2 archive SHA-256:
 `3a38b8c284450a5ca81a2c1ebbf29ebe05e618518f095da0066652167eb0eb33`;
 executable SHA-256:
@@ -1447,18 +1494,18 @@ unverified ancestry/source still refuse authority.
 The session action uses the existing open-mode panel item contract on OpenChamber
 >=2.7.1 / SDK 2.7.0, without a new capability or background entry. It pins the
 clicked session after source/location verification; ordinary opening restores
-current-session scope when the host actually supplies no item. The isolated
-2.7.1 host retains its previous item on ordinary toolbar reopening
+current-session scope when the host supplies no item. OpenChamber 2.8.2 clears
+the action item on rail close
+([v2.8.2 `usePanelItem.ts`](https://github.com/openchamber/openchamber/blob/v2.8.2/packages/ui/src/components/layout/usePanelItem.ts#L13-L26));
+the isolated 2.7.1 host retained its previous item on ordinary toolbar reopening
 ([upstream issue #6938](https://github.com/openchamber/openchamber/issues/6938)).
-Use the panel's localized **Show current session** control for an explicit
-frame-local reset instead of expecting close/reopen to restore ordinary scope.
-The reset retires pinned reads without a host write, persistence or visibility
-heuristic; retained-item replays do not undo it. See the UI guide's reopening
-limitation, including the observed failure to re-pin the same target after reset
-when a new menu click delivers identical item data, even after close/reopen.
-Use a different session's action before the original one, or reload OpenChamber.
-This is a documented limitation: no action-instance signal exists in the pinned
-SDK item contract; a per-click identifier is requested in #6938.
+The localized **Show current session** control resets scope without closing
+the rail, a host write, persistence or a visibility heuristic. Re-delivery of
+identical item data does not undo that reset. The SDK still lacks a per-click
+identifier, so repeating the same action with the rail open may not re-pin
+until the host clears the item or supplies a different one. On 2.7.1, even
+close/reopen retained the item. See the
+[UI guide](ui.md#native-session-entry-and-optional-host-context) for how to re-pin.
 Optional host agent/resource titles are informational,
 not task authority. Workflows navigation is omitted because this SDK exposes no
 supported destination/availability contract. Linux web evidence does not certify

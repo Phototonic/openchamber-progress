@@ -2,7 +2,9 @@
 
 ## Install, review, confirm
 
-Use **OpenChamber 2.7.1 or later**. Install Agent Progress through **Settings →
+Use **OpenChamber 2.8.2 or later**. Older hosts refuse this distribution; use an
+earlier Agent Progress release supported by your host if you cannot update
+OpenChamber. Install Agent Progress through **Settings →
 Extensions**, using the repository Git URL or a release ZIP. No consumer build,
 dependency installation or permanent global plugin is needed. Git installs execute
 the committed JavaScript. The extension contributes `build/companion`, including
@@ -551,7 +553,9 @@ No routine version bump or automatic release is implied.
 Follow [CONTRIBUTING](https://github.com/Phototonic/openchamber-progress/blob/main/CONTRIBUTING.md)
 for full-history disposable CI, nine-entry parity, SDK validation and release policy.
 Never clear existing archives to make CI run. Actual host folder/ZIP/Git and native
-runtime gates remain separate from portable checks.
+runtime gates remain separate from portable checks. Use the isolated
+OpenChamber 2.8.2 web package's `build/server/lib/guests/install.js` for the
+positive installer gates.
 
 ```sh
 # From the promotion checkout, not source-only dev:

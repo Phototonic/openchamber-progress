@@ -6,6 +6,7 @@ import { lifecycle } from '../../setup/lifecycle.ts';
 import { Store } from '../../shared/store.ts';
 import { SetupController } from '../../service/setup-controller.ts';
 import { isolatedEnvironment } from '../fixtures/managed.ts';
+import { holdStoreCommit, progressRows } from '../fixtures/store-contention.ts';
 
 function fixture(){
   const root=fs.mkdtempSync('/tmp/opencode/agent-progress-plugin-setup-');
@@ -65,4 +66,98 @@ test('successful setup retains its store for reports and closes on successful di
     try{const binding=JSON.parse(fs.readFileSync(f.binding,'utf8'));assert.deepEqual(observer.status().reportingIdentity,{storeId:binding.storeId,sourceId:binding.source.id,verified:true});}finally{observer.close();}
     await dispose!();assert.equal(f.fds(),0);
   }finally{f.cleanup();}
+});
+
+test('companion retries only the detail read under an independent SQLite lock', async t => {
+  const f = fixture();
+  let execute: (value: unknown, caller: unknown) => Promise<{ content: string }>;
+  let permissions = 0, identities = 0;
+  const disposer = await setupLegacy({
+    session: { hook: async () => ({ dispose: async () => {} }), get: async ({ sessionID }: { sessionID: string }) => {
+      identities++;
+      return { id: sessionID, location: { directory: `${f.root}/project` }, agent: 'synthetic', projectID: 'project_fixture' };
+    } },
+    permission: { assert: async () => { permissions++; } },
+    skill: { transform: async () => {} },
+    tool: { hook: async () => ({ dispose: async () => {} }),
+      transform: async (callback: any) => callback({ namespace() {}, add(value: any) { execute = value.execute; } }) },
+    rpc: { register: async () => {} },
+  } as any, f.binding);
+  const caller = { sessionID: 'ses_fixture', agent: 'synthetic' };
+  const report = async (input: unknown) => JSON.parse((await execute(input, caller)).content);
+  const database = `${f.root}/store/progress.sqlite`;
+  const observer = new Store(database, { readOnly: true });
+  try {
+    fs.writeFileSync(`${f.root}/project/plan.md`, '**Synthetic work**\n');
+    const plan = 'contention';
+    assert.equal((await report({ op: 'start', plan, oid: 'start', rev: 0, title: 'Synthetic plan',
+      items: [{ id: 'task', title: 'Synthetic task', kind: 'task' }], source: 'plan.md' })).rev, 1);
+    const capturePermissions = permissions;
+    assert.ok(capturePermissions > 0, 'document capture seam is active');
+    const before = progressRows(observer.db);
+    const detail = Store.prototype.detail;
+    let release: () => void;
+    let releaseOnBusy = false;
+    let retireOnBusy = false;
+    const attempts: { status: string; ms: number; page: number }[] = [];
+    t.mock.method(Store.prototype, 'detail', function (this: Store, ...args: Parameters<Store['detail']>) {
+      const start = performance.now();
+      let status = 'ok';
+      try { return detail.apply(this, args); }
+      catch (error) {
+        status = (error as { code: string }).code;
+        if (releaseOnBusy && status === 'busy') release();
+        if (retireOnBusy && status === 'busy') {
+          const binding = JSON.parse(fs.readFileSync(f.binding, 'utf8'));
+          fs.writeFileSync(f.binding, JSON.stringify({ ...binding, storeId: 'retired-synthetic-store' }));
+        }
+        throw error;
+      } finally { attempts.push({ status, ms: Math.round(performance.now() - start), page: args[2] ?? 0 }); }
+    });
+    for (const clear of [true, false]) {
+      attempts.length = 0; identities = 0; permissions = 0;
+      releaseOnBusy = clear;
+      release = holdStoreCommit(database);
+      try {
+        const reply = await report({ op: 'read', plan, ...(clear ? { page: 0 } : {}) });
+        t.diagnostic(JSON.stringify({ clear, attempts, identities, permissions }));
+        assert.deepEqual(attempts.map(a => [a.status, a.page]), [['busy', 0], [clear ? 'ok' : 'busy', 0]]);
+        if (clear) {
+          assert.equal(reply.plan.revision, 1); assert.equal(reply.items.data[0].id, 'task');
+        } else {
+          assert.deepEqual(reply, { error: 'busy' });
+        }
+        assert.equal(identities, 1); assert.equal(permissions, 0);
+      } finally { release(); }
+      assert.deepEqual(progressRows(observer.db), before);
+    }
+
+    const apply = Store.prototype.apply;
+    let mutations = 0;
+    t.mock.method(Store.prototype, 'apply', function (this: Store, ...args: Parameters<Store['apply']>) {
+      if (++mutations > 1) return apply.apply(this, args);
+      // Lock only the mutation boundary, after real capture permission and preflight.
+      // It is available again immediately after refusal: replay would succeed and be detected.
+      const unlock = holdStoreCommit(database);
+      try { return apply.apply(this, args); } finally { unlock(); }
+    });
+    const reply = await report({ op: 'change', plan, oid: 'change', rev: 1, changes: [{ id: 'task', status: 'done' }] });
+    t.diagnostic(JSON.stringify({ mutationReply: reply, mutations, permissions, detailAttempts: attempts.length - 2 }));
+    assert.deepEqual(reply, { error: 'busy' });
+    assert.equal(mutations, 1); assert.equal(permissions, capturePermissions); assert.equal(attempts.length, 2);
+    assert.deepEqual(progressRows(observer.db), before);
+
+    attempts.length = 0;
+    retireOnBusy = releaseOnBusy = true;
+    release = holdStoreCommit(database);
+    try {
+      const retired = await report({ op: 'read', plan });
+      t.diagnostic(JSON.stringify({ retired, attempts }));
+      assert.deepEqual(attempts.map(a => a.status), ['busy']);
+      assert.ok(['binding', 'busy'].includes(retired.error), 'retired read must return only a refusal');
+      const next = await report({ op: 'read', plan });
+      assert.ok(['binding', 'storage'].includes(next.error), 'subsequent read must not use the retired binding');
+    } finally { release(); }
+    assert.deepEqual(progressRows(observer.db), before);
+  } finally { observer.close(); await disposer?.(); f.cleanup(); }
 });

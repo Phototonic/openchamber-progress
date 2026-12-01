@@ -1,9 +1,5 @@
 // service/main.ts
 import { readFileSync as readFileSync9 } from "node:fs";
-
-// service/server.ts
-import http from "node:http";
-import path19 from "node:path";
 // node_modules/@openchamber/sdk/dist/scrollbar-style.js
 var GUEST_SCROLLING_ATTRIBUTE = "data-oc-scrolling";
 var GUEST_SCROLLBAR_CSS = `
@@ -153,6 +149,11 @@ var readSessionEventRequest = (body) => {
   return request;
 };
 // node_modules/@openchamber/sdk/dist/service-host.js
+var SERVICE_HOST_PATH = "/service/call";
+var OPENCHAMBER_HOST_CALLBACK_URL_ENV = "OPENCHAMBER_HOST_CALLBACK_URL";
+var SERVICE_MARKS_MAX = 200;
+var SERVICE_MARK_RATE_MAX = 60;
+var SERVICE_HOST_TIMEOUT_MS = 30000;
 var SERVICE_SCHEDULE_IDLE_MS = 10 * 60000;
 var MENTIONS_SEARCH_PATH = "/mentions/search";
 var MENTIONS_RESOLVE_PATH = "/mentions/resolve";
@@ -161,6 +162,56 @@ var MENTIONS_IDLE_MS = 10 * 60000;
 var MENTIONS_ITEMS_MAX = 20;
 var MENTION_TITLE_MAX = 120;
 var MENTION_TEXT_MAX = 16000;
+class ServiceHostError extends Error {
+  code;
+  status;
+  constructor(message, code, status) {
+    super(message);
+    this.name = "ServiceHostError";
+    this.code = code;
+    this.status = status;
+  }
+}
+var createServiceHost = ({ env }) => {
+  const call = async (method, input) => {
+    const base = env[OPENCHAMBER_HOST_CALLBACK_URL_ENV];
+    const token = env.OPENCHAMBER_SERVICE_TOKEN;
+    if (!base || !token)
+      throw new ServiceHostError("This service was not started by OpenChamber.", "HOST_UNAVAILABLE", 0);
+    let response;
+    try {
+      response = await fetch(`${base.replace(/\/+$/, "")}${SERVICE_HOST_PATH}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ method, input }),
+        signal: AbortSignal.timeout(SERVICE_HOST_TIMEOUT_MS)
+      });
+    } catch {
+      throw new ServiceHostError("OpenChamber did not answer.", "HOST_UNAVAILABLE", 0);
+    }
+    const body = await response.json().catch(() => null);
+    if (response.ok && body?.result !== undefined)
+      return body.result;
+    throw new ServiceHostError(body?.error?.message ?? `OpenChamber answered HTTP ${response.status}.`, body?.error?.code ?? "HOST_UNAVAILABLE", response.status);
+  };
+  return {
+    sessions: {
+      start: (input) => call("sessions.start", input),
+      send: (sessionId, prompt) => call("sessions.send", { sessionId, prompt }),
+      retry: (sessionId) => call("sessions.retry", { sessionId }),
+      status: (sessionId) => call("sessions.status", { sessionId }),
+      lastReply: (sessionId) => call("sessions.lastReply", { sessionId }),
+      stop: (sessionId) => call("sessions.stop", { sessionId }),
+      answerPermission: (sessionId, requestId, answer) => call("sessions.answerPermission", { sessionId, requestId, ...answer }),
+      answerForm: (sessionId, formId, values, message) => call("sessions.answerForm", { sessionId, formId, values, ...message === undefined ? {} : { message } })
+    },
+    setInstructions: (directory, text) => call("instructions.set", { directory, text }),
+    emit: (topic, data) => call("panels.emit", { topic, data }),
+    readSettings: () => call("settings.read", {}).then(({ settings }) => settings),
+    needsConfiguration: (message) => call("status.set", { needsConfiguration: message }),
+    setMark: (target, mark) => call("marks.set", { target, mark })
+  };
+};
 // node_modules/@openchamber/sdk/dist/file-editor.js
 var patternExpressions = new Map;
 // node_modules/@openchamber/sdk/dist/contract.js
@@ -211,7 +262,9 @@ var HOST_PUSH_TYPES = new Set([
   "file-open",
   "file-snapshot",
   "file-saved",
-  "generate-late"
+  "generate-late",
+  "microphone-audio",
+  "microphone-ended"
 ]);
 // node_modules/@openchamber/sdk/dist/service-providers.js
 var BROWSER_CONTROL_ACTIONS = [
@@ -237,6 +290,10 @@ var QUOTA_PROVIDER_IDLE_MS = 10 * 60000;
 // node_modules/@openchamber/sdk/dist/service-surface.js
 var SURFACE_CONTROLLERS = ["none", "agent", "user"];
 var CONTROLLERS = new Set(SURFACE_CONTROLLERS);
+// service/server.ts
+import http from "node:http";
+import path19 from "node:path";
+
 // service/mentions.ts
 import { setImmediate } from "node:timers/promises";
 
@@ -609,7 +666,7 @@ import { createHash as createHash3 } from "node:crypto";
 // shared/cleanup.ts
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID, createHash as createHash2 } from "node:crypto";
-import { openSync as openSync2, closeSync as closeSync2, lstatSync as lstatSync2, unlinkSync, realpathSync as realpathSync2, existsSync as existsSync2 } from "node:fs";
+import { openSync as openSync2, closeSync as closeSync2, lstatSync as lstatSync2, unlinkSync, realpathSync as realpathSync2 } from "node:fs";
 import path2 from "node:path";
 
 // shared/platform.ts
@@ -851,39 +908,52 @@ function requirePlatformStoreFence(database, dataRoot) {
 function windowsPath(value, allowMissing = false) {
   return windowsPaths([value], allowMissing)[0];
 }
-function windowsPaths(values, allowMissing = false) {
-  return windowsPathsInner(values, allowMissing);
+function windowsPaths(values, allowMissing = false, database) {
+  return values.map((file) => database === undefined ? windowsPathsInner(file, allowMissing) : withOptionalSqliteSidecar(database, file, () => windowsPathsInner(file, allowMissing), () => windowsPathsInner(file, true)));
 }
-function windowsPathsInner(values, allowMissing = false) {
-  return values.map((value) => {
-    if (value.includes("\x00") || value.length > 4096 || !/^[a-z]:[\\/]/i.test(value))
+function windowsPathsInner(value, allowMissing) {
+  if (value.includes("\x00") || value.length > 4096 || !/^[a-z]:[\\/]/i.test(value))
+    throw new PlatformError("path-unverified");
+  const normalized = value.replaceAll("/", "\\");
+  const parts = normalized.slice(3).split("\\").filter(Boolean);
+  if (parts.some((p) => p === "." || p === ".." || /[<>:"|?*\x00-\x1f]/.test(p) || /[. ]$/.test(p) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(p)))
+    throw new PlatformError("path-unverified");
+  const clean = normalized.slice(0, 3) + parts.join("\\");
+  let current = clean;
+  const tail = [];
+  while (!existsSync(current)) {
+    if (lstatSync(current, { throwIfNoEntry: false }))
+      throw new PlatformError("symlink-escape");
+    if (!allowMissing)
       throw new PlatformError("path-unverified");
-    const normalized = value.replaceAll("/", "\\");
-    const parts = normalized.slice(3).split("\\").filter(Boolean);
-    if (parts.some((p) => p === "." || p === ".." || /[<>:"|?*\x00-\x1f]/.test(p) || /[. ]$/.test(p) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(p)))
+    tail.unshift(path.basename(current));
+    const parent = path.dirname(current);
+    if (parent === current)
       throw new PlatformError("path-unverified");
-    const clean = normalized.slice(0, 3) + parts.join("\\");
-    let current = clean;
-    const tail = [];
-    while (!existsSync(current)) {
-      if (lstatSync(current, { throwIfNoEntry: false }))
-        throw new PlatformError("symlink-escape");
-      if (!allowMissing)
-        throw new PlatformError("path-unverified");
-      tail.unshift(path.basename(current));
-      const parent = path.dirname(current);
-      if (parent === current)
-        throw new PlatformError("path-unverified");
-      current = parent;
-    }
-    for (let p = current;; p = path.dirname(p)) {
-      if (lstatSync(p).isSymbolicLink())
-        throw new PlatformError("symlink-escape");
-      if (path.dirname(p) === p)
-        break;
-    }
-    return path.join(realpathSync.native(current), ...tail);
-  });
+    current = parent;
+  }
+  for (let p = current;; p = path.dirname(p)) {
+    if (lstatSync(p).isSymbolicLink())
+      throw new PlatformError("symlink-escape");
+    if (path.dirname(p) === p)
+      break;
+  }
+  return path.join(realpathSync.native(current), ...tail);
+}
+var SQLITE_SIDECAR_SUFFIXES = ["-journal", "-wal", "-shm"];
+function isSqliteSidecar(database, file) {
+  return SQLITE_SIDECAR_SUFFIXES.some((suffix) => database + suffix === file);
+}
+function withOptionalSqliteSidecar(database, file, inspect, absent) {
+  try {
+    return inspect();
+  } catch (error) {
+    const e = error;
+    const exact = e?.path === file || windows && typeof e?.path === "string" && path.normalize(e.path).toLowerCase() === path.normalize(file).toLowerCase();
+    if (e?.code !== "ENOENT" || !exact || !isSqliteSidecar(database, file) || lstatSync(file, { throwIfNoEntry: false }))
+      throw error;
+    return absent();
+  }
 }
 function isOwned(file) {
   if (windows) {
@@ -895,8 +965,8 @@ function isOwned(file) {
 function sameWindowsDirectory(left, right) {
   return sameWindowsObject(left, right, true);
 }
-function sameWindowsObject(left, right, directory = false) {
-  const [a, b] = windowsPaths([left, right]);
+function sameWindowsObject(left, right, directory = false, options) {
+  const [a, b] = windowsPaths([left, right], options?.allowMissing);
   const first = lstatSync(a, { bigint: true }), second = lstatSync(b, { bigint: true });
   return (!directory || first.isDirectory() && second.isDirectory()) && first.ino !== 0n && first.dev === second.dev && first.ino === second.ino;
 }
@@ -1043,9 +1113,20 @@ function backup(db, file) {
   const owned = lstatSync2(parent);
   requireProgress(owned.isDirectory() && !owned.isSymbolicLink() && privatePaths([parent]), "binding");
   if (windows) {
-    const secured = [parent, file, ...["-journal", "-wal", "-shm"].map((s) => file + s)].filter(existsSync2);
+    const secured = [parent, file];
     const resolved = windowsPaths(secured);
-    requireProgress(existsSync2(file) && sameWindowsDirectory(resolved[0], parent) && resolved.every((v, i) => sameWindowsObject(v, secured[i])) && privatePaths(secured), "binding");
+    requireProgress(sameWindowsDirectory(resolved[0], parent) && resolved.every((v, i) => sameWindowsObject(v, secured[i])) && privatePaths(secured), "binding");
+    for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+      const sidecar = file + suffix;
+      withOptionalSqliteSidecar(file, sidecar, () => {
+        if (!lstatSync2(sidecar, { throwIfNoEntry: false }))
+          return;
+        const [name] = windowsPaths([sidecar], true);
+        requireProgress(sameWindowsObject(name, sidecar, false, { allowMissing: true }) && privatePaths([sidecar]), "binding");
+      }, () => {
+        requireProgress(sameWindowsDirectory(resolved[0], parent), "binding");
+      });
+    }
   } else
     requireProgress(realpathSync2(parent) === parent, "binding");
   const destination = path2.join(path2.dirname(file), `cleanup-backup-${randomUUID()}.sqlite`);
@@ -3889,7 +3970,7 @@ function delegationRevision(db, binding, intent) {
 
 // shared/store.ts
 import { randomUUID as randomUUID3, createHash as createHash6 } from "node:crypto";
-import { existsSync as existsSync3, lstatSync as lstatSync3, openSync as openSync3, readSync, closeSync as closeSync3, realpathSync as realpathSync3, chmodSync, fstatSync, fsyncSync as fsyncSync2 } from "node:fs";
+import { lstatSync as lstatSync3, openSync as openSync3, readSync, closeSync as closeSync3, realpathSync as realpathSync3, chmodSync, fstatSync, fsyncSync as fsyncSync2 } from "node:fs";
 import path3 from "node:path";
 
 // shared/progress-resume.ts
@@ -4037,10 +4118,63 @@ CREATE TABLE contributions(source TEXT NOT NULL, plan TEXT NOT NULL, revision IN
 PRAGMA user_version=2;`;
 var freshStoreToken = Symbol("fresh-store-initialization");
 var storeObject = (s) => [s.dev, s.ino, s.birthtimeNs].join(":");
+function needsStoreObject(stat, directory) {
+  requireProgress((directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1n) && (!windows || stat.ino !== 0n) && (windows || stat.uid === BigInt(process.getuid?.() ?? -1) && (stat.mode & 0o777n) === (directory ? 0o700n : 0o600n)), "binding");
+}
+function windowsStoreIdentity(file, stat, optional = false) {
+  const canonical2 = windowsPath(file, optional);
+  if (optional || canonical2 !== file) {
+    const fresh = lstatSync3(canonical2, { bigint: true });
+    if (optional)
+      needsStoreObject(fresh, false);
+    requireProgress(storeObject(fresh) === storeObject(stat), "binding");
+  }
+}
+function admitStoreFilesystem(file, allowMissing = false) {
+  try {
+    if (windows)
+      file = windowsPath(file, true);
+    requireProgress(path3.isAbsolute(file), "binding");
+    const directory = path3.dirname(file), parent = lstatSync3(directory, { bigint: true });
+    needsStoreObject(parent, true);
+    if (windows)
+      windowsStoreIdentity(directory, parent);
+    else
+      requireProgress(realpathSync3(directory) === directory, "binding");
+    const database = lstatSync3(file, { bigint: true, throwIfNoEntry: false });
+    requireProgress(database || allowMissing, "not-found");
+    for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+      const sidecar = file + suffix, stat = lstatSync3(sidecar, { bigint: true, throwIfNoEntry: false });
+      if (!stat)
+        continue;
+      needsStoreObject(stat, false);
+      if (windows)
+        withOptionalSqliteSidecar(file, sidecar, () => windowsStoreIdentity(sidecar, stat, true), () => windowsStoreIdentity(directory, parent));
+    }
+    if (!database)
+      return { file, identity: null };
+    needsStoreObject(database, false);
+    const identity2 = storeObject(database);
+    const fd = openSync3(file, "r"), head2 = Buffer.alloc(16);
+    try {
+      const opened = fstatSync(fd, { bigint: true });
+      needsStoreObject(opened, false);
+      requireProgress(storeObject(opened) === identity2, "binding");
+      readSync(fd, head2, 0, head2.length, 0);
+    } finally {
+      closeSync3(fd);
+    }
+    requireProgress(head2.toString("binary") === "SQLite format 3\x00", "corrupt");
+    return { file, identity: `${storeObject(parent)}/${identity2}` };
+  } catch (e) {
+    throw e instanceof PlatformError ? e : storageError(e);
+  }
+}
 
 class Store {
   db;
   file;
+  filesystemIdentity = null;
   readOnly;
   readBinding = { sourceId: null, verified: false };
   constructor(file, options = {}, fresh) {
@@ -4050,32 +4184,16 @@ class Store {
       if (fresh) {
         requirePlatformWriteBoundary();
         requireProgress(fresh.token === freshStoreToken && storeObject(lstatSync3(file, { bigint: true })) === fresh.object, "binding");
+        const directory = path3.dirname(file);
+        needsStoreObject(lstatSync3(directory, { bigint: true }), true);
+        if (!windows)
+          requireProgress(realpathSync3(directory) === directory, "binding");
+      } else {
+        const admission = admitStoreFilesystem(file, options.create === true && !options.readOnly);
+        this.file = file = admission.file;
+        this.filesystemIdentity = admission.identity;
       }
-      if (windows && !fresh) {
-        file = windowsPath(file, true);
-        this.file = file;
-      }
-      requireProgress(path3.isAbsolute(file), "binding");
-      const parent = lstatSync3(path3.dirname(file));
-      requireProgress(parent.isDirectory() && !parent.isSymbolicLink() && (windows ? !!fresh || sameWindowsDirectory(windowsPath(path3.dirname(file)), path3.dirname(file)) : parent.uid === process.getuid?.() && realpathSync3(path3.dirname(file)) === path3.dirname(file) && (parent.mode & 511) === 448), "binding");
-      const existed = existsSync3(file);
-      requireProgress(existed || options.create && !options.readOnly, "not-found");
-      if (windows && !fresh) {
-        const secured = [path3.dirname(file), file, ...["-journal", "-wal", "-shm"].map((s) => file + s)].filter(existsSync3);
-        requireProgress(windowsPaths(secured).every((v, i) => sameWindowsObject(v, secured[i])) && privatePaths(secured), "binding");
-      }
-      if (existed && !fresh) {
-        const stat = lstatSync3(file);
-        requireProgress(stat.isFile() && !stat.isSymbolicLink() && (windows || stat.uid === process.getuid?.() && (stat.mode & 511) === 384), "binding");
-        const fd = openSync3(file, "r");
-        const head2 = Buffer.alloc(16);
-        try {
-          readSync(fd, head2, 0, 16, 0);
-        } finally {
-          closeSync3(fd);
-        }
-        requireProgress(head2.toString("binary") === "SQLite format 3\x00", "corrupt");
-      }
+      const existed = !!fresh || this.filesystemIdentity !== null;
       this.db = new DatabaseSync2(file, { readOnly: options.readOnly ?? false });
       if (fresh)
         requireProgress(storeObject(lstatSync3(file, { bigint: true })) === fresh.object, "binding");
@@ -4114,12 +4232,12 @@ class Store {
     requirePlatformWriteBoundary();
     requirePlatformStoreFence(file);
     requireProgress(identifier(options.storeId) && typeof options.validate === "function", "binding");
-    const parent = path3.dirname(file), sidecars = ["-journal", "-wal", "-shm"].map((s) => file + s);
+    const parent = path3.dirname(file), sidecars = SQLITE_SIDECAR_SUFFIXES.map((s) => file + s);
     const directory = (() => {
       options.validate();
       requireProgress(path3.isAbsolute(file) && path3.resolve(file) === file && path3.basename(file) === "progress.sqlite", "binding");
       if (windows)
-        requireProgress(windowsPaths([parent, file, ...sidecars], true).every((p, i) => p === [parent, file, ...sidecars][i]), "binding");
+        requireProgress(windowsPaths([parent, file, ...sidecars], true, file).every((p, i) => p === [parent, file, ...sidecars][i]), "binding");
       else
         requireProgress(realpathSync3(parent) === parent, "binding");
       const stat = lstatSync3(parent, { bigint: true });
@@ -4133,7 +4251,7 @@ class Store {
       const reserved = storeObject(fstatSync(fd, { bigint: true }));
       {
         if (windows)
-          windowsPaths([parent, file, ...sidecars], true);
+          windowsPaths([parent, file, ...sidecars], true, file);
         const stat = lstatSync3(file, { bigint: true });
         requireProgress(storeObject(lstatSync3(parent, { bigint: true })) === directory && storeObject(stat) === reserved && stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && stat.size === 0n && privatePaths([parent, file]) && !sidecars.some((p) => lstatSync3(p, { throwIfNoEntry: false })), "binding");
       }
@@ -5218,7 +5336,7 @@ function javascriptLiteral(value) {
 
 // setup/lifecycle.ts
 import { randomUUID as randomUUID5 } from "node:crypto";
-import { existsSync as existsSync4, lstatSync as lstatSync6, realpathSync as realpathSync6, mkdirSync as mkdirSync2, readFileSync as readFileSync3, readdirSync, writeFileSync as writeFileSync2, renameSync as renameSync2, rmSync, rmdirSync, appendFileSync, unlinkSync as unlinkSync3 } from "node:fs";
+import { existsSync as existsSync2, lstatSync as lstatSync6, realpathSync as realpathSync6, mkdirSync as mkdirSync2, readFileSync as readFileSync3, readdirSync, writeFileSync as writeFileSync2, renameSync as renameSync2, rmSync, rmdirSync, appendFileSync, unlinkSync as unlinkSync3 } from "node:fs";
 import path7 from "node:path";
 
 // shared/binding.ts
@@ -5568,7 +5686,7 @@ function safe2(p, allowMissing = false) {
   }
   need2(path7.isAbsolute(p) && path7.resolve(p) === p, "path-unverified");
   let current = p;
-  while (!existsSync4(current)) {
+  while (!existsSync2(current)) {
     need2(allowMissing, "path-unverified");
     const parent = path7.dirname(current);
     need2(parent !== current, "path-unverified");
@@ -5589,7 +5707,7 @@ function atomic(file, content, stagingRoot) {
     renameSync2(tmp, file);
     fsyncDir(path7.dirname(file));
   } finally {
-    if (existsSync4(tmp))
+    if (existsSync2(tmp))
       rmSync(tmp);
   }
 }
@@ -5657,12 +5775,12 @@ function verifyFiles(root, expected, extras = []) {
   need2(readdirSync(root).every((name2) => Object.hasOwn(expected, name2) || extras.includes(name2)), "foreign-files");
   const files = Object.keys(expected).map((name2) => path7.join(root, name2));
   if (windows) {
-    const extraFiles = extras.map((name2) => path7.join(root, name2)).filter(existsSync4), all = [root, ...files, ...extraFiles];
+    const extraFiles = extras.map((name2) => path7.join(root, name2)).filter(existsSync2), all = [root, ...files, ...extraFiles];
     need2(windowsPaths(all).every((v, i) => sameWindowsObject(v, all[i])) && privatePaths(all) && extraFiles.every((p) => lstatSync6(p).isFile()), "modified-owned-files");
   }
   for (const [name2, hash3] of Object.entries(expected)) {
     const file = path7.join(root, name2);
-    need2(existsSync4(file), "modified-owned-files");
+    need2(existsSync2(file), "modified-owned-files");
     if (!windows)
       safe2(file);
     const st = lstatSync6(file);
@@ -5678,37 +5796,37 @@ function inspect2(targets) {
     need2(lstatSync6(root).isDirectory() && isOwned(root), "path-unverified");
   const packageRoot = path7.join(targets.configRoot, "plugins", "agent-progress");
   safe2(packageRoot, true);
-  if (existsSync4(targets.storeRoot))
+  if (existsSync2(targets.storeRoot))
     need2(lstatSync6(targets.storeRoot).isDirectory() && (windows ? privatePaths([targets.storeRoot]) : (lstatSync6(targets.storeRoot).mode & 511) === 448), "store-permissions");
   const payloadRoot = path7.join(targets.storeRoot, "payloads");
   safe2(payloadRoot, true);
-  if (windows && existsSync4(payloadRoot))
+  if (windows && existsSync2(payloadRoot))
     need2(privatePaths([payloadRoot]), "store-permissions");
   if (windows) {
     const historyFile = path7.join(targets.storeRoot, "installation-history.jsonl");
     safe2(historyFile, true);
-    if (existsSync4(historyFile))
+    if (existsSync2(historyFile))
       need2(lstatSync6(historyFile).isFile() && privatePaths([historyFile]), "store-permissions");
   }
   return {
     targets,
     packageRoot,
     verified: targets.confirmed,
-    installed: existsSync4(packageRoot),
+    installed: existsSync2(packageRoot),
     version: null,
     fingerprint: null,
     diagnostics: [],
     activation: "unknown",
     separateLifecycle: true,
     historyRetained: true,
-    recovery: { stagedPackages: readdirSync(windows && existsSync4(path7.dirname(packageRoot)) ? path7.dirname(packageRoot) : targets.configRoot).filter((n) => n.startsWith(".agent-progress-stage-")).length, stagedActivations: readdirSync(windows && existsSync4(packageRoot) ? packageRoot : targets.configRoot).filter((n) => n.startsWith(".agent-progress-activation-")).length, stagedReleases: existsSync4(payloadRoot) ? readdirSync(payloadRoot).filter((n) => n.startsWith(".staged-")).length : 0 }
+    recovery: { stagedPackages: readdirSync(windows && existsSync2(path7.dirname(packageRoot)) ? path7.dirname(packageRoot) : targets.configRoot).filter((n) => n.startsWith(".agent-progress-stage-")).length, stagedActivations: readdirSync(windows && existsSync2(packageRoot) ? packageRoot : targets.configRoot).filter((n) => n.startsWith(".agent-progress-activation-")).length, stagedReleases: existsSync2(payloadRoot) ? readdirSync(payloadRoot).filter((n) => n.startsWith(".staged-")).length : 0 }
   };
 }
 function owned(targets) {
   const info = inspect2(targets);
   need2(info.installed, "not-installed");
   const manifestFile = path7.join(info.packageRoot, ".ownership.json");
-  need2(existsSync4(manifestFile), "collision");
+  need2(existsSync2(manifestFile), "collision");
   safe2(manifestFile);
   if (windows)
     need2(privatePaths([info.packageRoot, manifestFile]), "ownership-invalid");
@@ -5874,7 +5992,7 @@ function managedRemovalPlacementClaims(journal) {
 function validateMigrationRemoval(journal, read = unavailableVolume) {
   const layout = removalLayout(journal), { targets, root, manifest, selectors, claims, removed, completed } = layout, m = journal.migration;
   const database = journal.database, historyFile = path7.join(targets.storeRoot, "installation-history.jsonl");
-  const extra = [database, ...["-journal", "-wal", "-shm"].map((s) => database + s), historyFile];
+  const extra = [database, ...SQLITE_SIDECAR_SUFFIXES.map((s) => database + s), historyFile];
   const evidence = m.legacy.volumeIdentity;
   const validateAbsentPlacement = (file) => {
     if (!evidence?.paths.some((p) => p.path === file))
@@ -5883,7 +6001,7 @@ function validateMigrationRemoval(journal, read = unavailableVolume) {
     requireSameManagedVolume(compareManagedVolumePlacement({ path: file, kind: "absent", object: null }, evidence, read));
   };
   if (windows)
-    windowsPaths([...layout.paths, ...extra], true);
+    windowsPaths([...layout.paths, ...extra], true, database);
   const rootRemoved = completed >= m.plan.findIndex((s) => s.name === "record-removal");
   const rootMayBeMissing = rootRemoved || m.step?.name === "record-removal" && layout.intentFor(root);
   for (const claim of claims.values()) {
@@ -5919,16 +6037,20 @@ function validateMigrationRemoval(journal, read = unavailableVolume) {
   const binding = readBinding(path7.join(targets.storeRoot, "payloads", manifest.active, "progress-binding.json"));
   need2(binding.installId === m.legacyInstallId && binding.database === database && binding.storeId === journal.storeId && canonical(binding.source) === canonical(journal.source), "ownership-invalid");
   removableSelectors({ root, manifest, binding, staged: selectors.filter((p) => lstatSync6(p, { throwIfNoEntry: false })).map((p) => path7.basename(p)) });
-  for (const p of extra) {
-    const s = lstatSync6(p, { bigint: true, throwIfNoEntry: false });
-    if (!s) {
+  for (const p of extra)
+    withOptionalSqliteSidecar(database, p, () => {
+      const s = lstatSync6(p, { bigint: true, throwIfNoEntry: false });
+      if (!s) {
+        validateAbsentPlacement(p);
+        return;
+      }
+      safe2(p, isSqliteSidecar(database, p));
+      need2(s.isFile() && !s.isSymbolicLink() && s.nlink === 1n && privatePaths([p]), "store-permissions");
+      requireSameManagedVolume(compareManagedVolumePlacement({ path: p, kind: "file", object: migrationObject(s) }, evidence, read));
+    }, () => {
+      safe2(path7.dirname(p));
       validateAbsentPlacement(p);
-      continue;
-    }
-    safe2(p);
-    need2(s.isFile() && !s.isSymbolicLink() && s.nlink === 1n && privatePaths([p]), "store-permissions");
-    requireSameManagedVolume(compareManagedVolumePlacement({ path: p, kind: "file", object: migrationObject(s) }, evidence, read));
-  }
+    });
   const store = new Store(database, { readOnly: true });
   let enabled;
   try {
@@ -6078,7 +6200,7 @@ function migrationRemovalComplete(journal, read) {
 function history(targets, event) {
   const file = path7.join(targets.storeRoot, "installation-history.jsonl");
   safe2(file, true);
-  if (windows && existsSync4(file))
+  if (windows && existsSync2(file))
     need2(privatePaths([file]), "store-permissions");
   appendFileSync(file, JSON.stringify(event) + `
 `, { mode: 384 });
@@ -6113,7 +6235,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
   if (action === "inspect" || action === "dry-run") {
     const o = info.installed ? owned(targets) : undefined;
     const payloadRoot2 = path7.join(targets.storeRoot, "payloads");
-    const unreferenced = existsSync4(payloadRoot2) && readdirSync(payloadRoot2).some((id) => {
+    const unreferenced = existsSync2(payloadRoot2) && readdirSync(payloadRoot2).some((id) => {
       if (!/^[a-f0-9]{64}$/.test(id) || o?.manifest.releases[id])
         return false;
       try {
@@ -6131,7 +6253,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
   need2(targets.confirmed, "confirmation-required");
   if (action === "disable" || action === "enable" || action === "remove-capture") {
     const file = path7.join(targets.storeRoot, "progress.sqlite");
-    need2(existsSync4(file), "not-installed");
+    need2(existsSync2(file), "not-installed");
     const store2 = new Store(file);
     try {
       if (action === "remove-capture") {
@@ -6167,7 +6289,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
   const old = info.installed ? owned(targets) : undefined;
   if (old && !readFileSync3(path7.join(old.root, "index.js"), "utf8").includes("plugin.setupLegacy?"))
     throw new SetupError("legacy-update-requires-managed-migration");
-  if (!existsSync4(targets.storeRoot))
+  if (!existsSync2(targets.storeRoot))
     privateDirectory(targets.storeRoot, true);
   const store = new Store(path7.join(targets.storeRoot, "progress.sqlite"), { create: true });
   let binding;
@@ -6188,7 +6310,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
   safe2(payloadRoot, true);
   privateDirectory(payloadRoot, true);
   const releaseRoot = path7.join(payloadRoot, release);
-  if (existsSync4(releaseRoot))
+  if (existsSync2(releaseRoot))
     verifyFiles(releaseRoot, releaseHash);
   else {
     const stage = path7.join(payloadRoot, `.staged-${randomUUID5()}`);
@@ -6206,14 +6328,14 @@ function lifecycleInner(action, targets, payload, testBoundary) {
     manifest = { product: "openchamber-agent-progress", installId: binding.installId, active: release, files: hashes(rootFiles), releases: { [release]: { version: payload.version, files: releaseHash } } };
     const plugins = path7.dirname(info.packageRoot);
     safe2(plugins, true);
-    if (windows && !existsSync4(plugins))
+    if (windows && !existsSync2(plugins))
       privateDirectory(plugins, true);
     const stage = path7.join(windows ? plugins : targets.configRoot, `.agent-progress-stage-${randomUUID5()}`);
     writeFiles(stage, { ...rootFiles, ".ownership.json": JSON.stringify(manifest) });
     testBoundary?.("before-activation");
     if (!windows)
       mkdirSync2(plugins, { recursive: true, mode: 448 });
-    need2(!existsSync4(info.packageRoot), "collision");
+    need2(!existsSync2(info.packageRoot), "collision");
     renameSync2(stage, info.packageRoot);
     fsyncDir(plugins);
   }
@@ -6489,7 +6611,7 @@ function scan(store, detail, now, options, durationDetail) {
 }
 
 // shared/release.ts
-var RELEASE = "1.8.0";
+var RELEASE = "1.9.0";
 
 // service/request-worker.ts
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
@@ -6497,7 +6619,7 @@ import path18 from "node:path";
 import { randomUUID as randomUUID8 } from "node:crypto";
 
 // service/setup-controller.ts
-import { existsSync as existsSync5, readFileSync as readFileSync5, realpathSync as realpathSync8, lstatSync as lstatSync10, writeFileSync as writeFileSync3, renameSync as renameSync3, unlinkSync as unlinkSync4, closeSync as closeSync6, openSync as openSync6 } from "node:fs";
+import { existsSync as existsSync3, readFileSync as readFileSync5, realpathSync as realpathSync8, lstatSync as lstatSync10, writeFileSync as writeFileSync3, renameSync as renameSync3, unlinkSync as unlinkSync4, closeSync as closeSync6, openSync as openSync6 } from "node:fs";
 import path12 from "node:path";
 import { homedir as homedir4 } from "node:os";
 import { randomUUID as randomUUID6 } from "node:crypto";
@@ -7065,20 +7187,27 @@ function readRemovalReceipt(record3, retained, evidence, read = () => ({ kind: "
   if (lstatSync7(legacy, { throwIfNoEntry: false }))
     conflict();
   placement({ path: legacy, kind: "absent", object: null });
-  for (const file2 of [b.database, ...["-journal", "-wal", "-shm"].map((suffix) => b.database + suffix)]) {
-    const stat = lstatSync7(file2, { bigint: true, throwIfNoEntry: false });
-    if (!stat) {
-      if (evidence?.paths.some((p) => p.path === file2)) {
-        managedPath(file2, true);
-        placement({ path: file2, kind: "absent", object: null });
-      }
-      continue;
+  const absent = (file2) => {
+    if (evidence?.paths.some((p) => p.path === file2)) {
+      managedPath(file2, true);
+      placement({ path: file2, kind: "absent", object: null });
     }
-    managedPath(file2);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || !privatePaths([file2]))
-      conflict();
-    placement(observation(file2, "file", stat));
-  }
+  };
+  for (const file2 of [b.database, ...SQLITE_SIDECAR_SUFFIXES.map((suffix) => b.database + suffix)])
+    withOptionalSqliteSidecar(b.database, file2, () => {
+      const stat = lstatSync7(file2, { bigint: true, throwIfNoEntry: false });
+      if (!stat) {
+        absent(file2);
+        return;
+      }
+      managedPath(file2, isSqliteSidecar(b.database, file2));
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || !privatePaths([file2]))
+        conflict();
+      placement(observation(file2, "file", stat));
+    }, () => {
+      managedPath(path9.dirname(file2));
+      absent(file2);
+    });
   const store = new Store(b.database, { readOnly: true });
   try {
     verifyStore(store, b);
@@ -7184,12 +7313,15 @@ function validateJournalRoots(env, file, journal) {
 function validateFreshJournalPaths(env, file, journal) {
   validateJournalRoots(env, file, journal);
   const m = journal.migration;
-  for (const [p, directory] of [[path9.dirname(journal.database), true], [journal.database, false], ...m.fresh.sidecars.map((c) => [c.path, false])]) {
-    managedPath(p, true);
-    const s = lstatSync7(p, { throwIfNoEntry: false });
-    if (s && (!privatePaths([p]) || s.isSymbolicLink() || (directory ? !s.isDirectory() : !s.isFile() || s.nlink !== 1)))
-      throw new SetupError("managed-migration-conflict");
-  }
+  for (const [p, directory] of [[path9.dirname(journal.database), true], [journal.database, false], ...m.fresh.sidecars.map((c) => [c.path, false])])
+    withOptionalSqliteSidecar(journal.database, p, () => {
+      managedPath(p, true);
+      const s = lstatSync7(p, { throwIfNoEntry: false });
+      if (s && (!privatePaths([p]) || s.isSymbolicLink() || (directory ? !s.isDirectory() : !s.isFile() || s.nlink !== 1)))
+        throw new SetupError("managed-migration-conflict");
+    }, () => {
+      managedPath(path9.dirname(p));
+    });
   if ((m.fresh.directory.kind === "directory" || m.created.directory) && !lstatSync7(path9.dirname(journal.database), { throwIfNoEntry: false })?.isDirectory() || (m.fresh.database.kind === "file" || m.created.database) && !lstatSync7(journal.database, { throwIfNoEntry: false })?.isFile())
     throw new SetupError("managed-migration-conflict");
 }
@@ -7276,7 +7408,7 @@ function writeManagedStepJournal(env, next, expected, validate) {
   publishManagedJournal(env, next, expected, validate);
   const written = (() => {
     if (windows)
-      windowsPaths(managedJournalPaths(next), true);
+      windowsPaths(managedJournalPaths(next), true, next.database);
     return next.migration.format === 3 ? readManagedFreshStepJournal(env) : readManagedStepJournal(env);
   })();
   if (!written || canonical(written) !== canonical(next))
@@ -7382,7 +7514,7 @@ function upgradeManagedStepJournal(env, next, expected, validate, read) {
     throw new SetupError("managed-step-conflict");
   const file = (() => {
     if (windows)
-      windowsPaths(managedJournalPaths(checked), true);
+      windowsPaths(managedJournalPaths(checked), true, checked.database);
     const file2 = migrationFile(env), root = path9.dirname(file2), names = readdirSync2(root);
     if (names.includes(".configuration-lock"))
       throw new SetupError("managed-configuration-busy");
@@ -7412,7 +7544,7 @@ function upgradeManagedStepJournal(env, next, expected, validate, read) {
   publishPrivateJson(file, checked, true);
   const written = (() => {
     if (windows)
-      windowsPaths(managedJournalPaths(checked), true);
+      windowsPaths(managedJournalPaths(checked), true, checked.database);
     return readManagedStepJournal(env);
   })();
   if (!written || canonical(written) !== canonical(checked))
@@ -7424,7 +7556,7 @@ function publishManagedJournal(env, next, expected, validate) {
   const known = managedJournalPaths(checked);
   const file = (() => {
     if (windows)
-      windowsPaths(known, true);
+      windowsPaths(known, true, next.database);
     const current = checked.migration.format === 3 ? readManagedFreshStepJournal(env) : readManagedStepJournal(env);
     if (expected ? !current || canonical(current) !== canonical(expected) : !!current)
       throw new SetupError("managed-step-conflict");
@@ -7666,6 +7798,19 @@ class SetupController {
     this.refresh();
   }
   bindingFile;
+  readManagedSelection() {
+    if (!this.managedEnv)
+      return;
+    const binding = readManagedBinding(this.managedEnv);
+    if (!binding)
+      return;
+    const file = managedBindingFile(this.managedEnv);
+    const descriptor = digest(readFileSync5(file));
+    if (this.expectedDescriptor !== null && descriptor !== this.expectedDescriptor)
+      throw new ManagedBindingError("managed-binding-modified");
+    this.expectedDescriptor = descriptor;
+    return { binding, file, descriptor };
+  }
   current() {
     this.refresh();
     return { store: this.store, error: this.fixedError?.code ?? this.error, configured: !!this.binding };
@@ -7731,8 +7876,8 @@ class SetupController {
     this.checked = true;
     if (this.managedEnv) {
       try {
-        const b = readManagedBinding(this.managedEnv);
-        if (!b) {
+        const selection = this.readManagedSelection();
+        if (!selection) {
           if (this.expectedDescriptor !== null)
             throw new ManagedBindingError("managed-binding-modified");
           this.close();
@@ -7742,12 +7887,8 @@ class SetupController {
           this.error = "binding";
           return;
         }
-        const descriptor = digest(readFileSync5(managedBindingFile(this.managedEnv)));
-        if (this.expectedDescriptor !== null && descriptor !== this.expectedDescriptor)
-          throw new ManagedBindingError("managed-binding-modified");
-        this.binding = b;
-        this.expectedDescriptor = descriptor;
-        this.load(b);
+        this.binding = selection.binding;
+        this.load(selection.binding);
         this.managedDiagnostic = undefined;
       } catch (e) {
         this.close();
@@ -7849,7 +7990,7 @@ class SetupController {
       this.validateDescriptor();
       lifecycle("inspect", targets);
       const database = path12.join(targets.storeRoot, "progress.sqlite");
-      if (existsSync5(database)) {
+      if (existsSync3(database)) {
         const probe = new Store(database, { readOnly: true });
         try {
           probe.subagentRunStorage();
@@ -8735,12 +8876,12 @@ function need5(value, code = "managed-review-stale") {
   if (!value)
     throw new SetupError(code);
 }
-function batch(paths) {
+function batch(paths, database) {
   const unique = [...new Set(paths)];
   if (unique.length > MANAGED_STEP_LIMITS.claimPaths)
     throw new SetupError("managed-step-limit");
   if (windows)
-    windowsPaths(unique, true);
+    windowsPaths(unique, true, database);
 }
 function snapshot(file) {
   const s = lstatSync11(file, { bigint: true });
@@ -8766,12 +8907,18 @@ function storePaths(binding) {
   return [
     path14.dirname(binding.database),
     binding.database,
-    ...["-journal", "-wal", "-shm"].map((s) => binding.database + s),
+    ...SQLITE_SIDECAR_SUFFIXES.map((s) => binding.database + s),
     managedExpectationFile(binding),
     path14.join(path14.dirname(binding.database), "installation-history.jsonl")
   ];
 }
 function volumeTarget(binding, file, initialPair = false, layoutKind) {
+  return withOptionalSqliteSidecar(binding.database, file, () => observeVolumeTarget(binding, file, initialPair, layoutKind), () => {
+    managedPath(path14.dirname(file));
+    return { path: file, kind: "absent", object: null };
+  });
+}
+function observeVolumeTarget(binding, file, initialPair, layoutKind) {
   try {
     managedPath(file, true);
   } catch (error) {
@@ -8912,7 +9059,7 @@ function reviewFor(session, observed) {
 }
 function validateManagedInspectionReview(env, payload, session, read = readLinuxManagedVolumeIdentity) {
   need5(session.stage === MANAGED_INSPECTION_STEPS.length && session.review && session.candidate, "managed-inspection-expired");
-  batch(paths(session));
+  batch(paths(session), session.candidate.database);
   sameDiscovery(env, session);
   const observed = validateCandidate(session, payload, read), review = reviewFor(session, observed);
   need5(review.expected === session.review.expected);
@@ -8948,7 +9095,7 @@ function inspectManagedStep(env, payload, prior, storeRoot, read = readLinuxMana
     session = structuredClone(prior);
     need5(session.stage > 0 && session.stage < MANAGED_INSPECTION_STEPS.length, "managed-inspection-expired");
     stage = MANAGED_INSPECTION_STEPS[session.stage];
-    batch(paths(session));
+    batch(paths(session), session.candidate?.database ?? session.operation?.database ?? session.prior?.binding.database ?? session.binding?.database ?? session.discovered?.binding.database);
     sameDiscovery(env, session);
     known = session.operation;
     if (stage === "managed-state") {
@@ -9073,12 +9220,18 @@ function managedFreshObjectClaim(file, directory = false) {
   need5(!s.isSymbolicLink() && (directory ? s.isDirectory() : s.isFile() && s.nlink === 1n) && privatePaths([file]), "managed-migration-conflict");
   return { path: file, kind: directory ? "directory" : "file", object: { device: String(s.dev), inode: String(s.ino), birthNs: String(s.birthtimeNs) }, digest: null };
 }
+function freshSidecarClaim(database, file) {
+  return withOptionalSqliteSidecar(database, file, () => managedFreshObjectClaim(file), () => {
+    managedPath(path14.dirname(file));
+    return { path: file, kind: "absent", object: null, digest: null };
+  });
+}
 function freshPaths(s) {
   return [
     ...basePaths(s.roots),
     s.storeRoot,
     path14.join(s.storeRoot, "progress.sqlite"),
-    ...["-journal", "-wal", "-shm"].map((x) => path14.join(s.storeRoot, "progress.sqlite") + x),
+    ...SQLITE_SIDECAR_SUFFIXES.map((x) => path14.join(s.storeRoot, "progress.sqlite") + x),
     path14.join(s.roots.configRoot, "plugins", "agent-progress"),
     ...s.candidate ? managedJournalPaths(s.candidate) : []
   ];
@@ -9094,7 +9247,7 @@ function freshDiscovery(env, s) {
 }
 function observeManagedFreshStore(j, mode = "strict", read = readLinuxManagedVolumeIdentity, options = {}) {
   const m = j.migration, f = m.fresh, dir = managedFreshObjectClaim(path14.dirname(j.database), true), db = managedFreshObjectClaim(j.database);
-  const sidecars = f.sidecars.map((c) => managedFreshObjectClaim(c.path));
+  const sidecars = f.sidecars.map((c) => freshSidecarClaim(j.database, c.path));
   const expectedDir = m.created.directory ?? f.directory, expectedDb = m.created.database ?? f.database;
   const ignoreDevice = mode === "selected-status" && m.state === "complete";
   const comparable = (object) => ignoreDevice && object ? { ...object, device: "0" } : object;
@@ -9177,7 +9330,7 @@ function freshReview(s, observed) {
 }
 function validateManagedFreshInspectionReview(env, payload, s, read = readLinuxManagedVolumeIdentity) {
   need5(s.family === 2 && s.stage === MANAGED_FRESH_INSPECTION_STEPS.length && s.review && s.candidate, "managed-inspection-expired");
-  batch(freshPaths(s));
+  batch(freshPaths(s), s.candidate.database);
   freshDiscovery(env, s);
   const j = s.candidate;
   need5(canonical(j.migration.expectation) === canonical(expectation(j, payload)));
@@ -9202,7 +9355,7 @@ function inspectManagedFreshStep(env, payload, prior, storeRoot, read = readLinu
   s = structuredClone(prior);
   need5(s.family === 2 && s.stage > 0 && s.stage < MANAGED_FRESH_INSPECTION_STEPS.length, "managed-inspection-expired");
   const stage = MANAGED_FRESH_INSPECTION_STEPS[s.stage];
-  batch(freshPaths(s));
+  batch(freshPaths(s), path14.join(s.storeRoot, "progress.sqlite"));
   need5(canonical(managedSourceRoots(env)) === canonical(s.roots));
   need5(canonical(claim(container(env))) === canonical(s.selection) && canonical(claim(migrationFile(env))) === canonical(s.record));
   if (stage === "managed-state") {
@@ -9220,7 +9373,7 @@ function inspectManagedFreshStep(env, payload, prior, storeRoot, read = readLinu
   else if (stage === "store") {
     if (!s.operation) {
       const database = path14.join(s.storeRoot, "progress.sqlite"), directory = managedFreshObjectClaim(s.storeRoot, true), db = managedFreshObjectClaim(database);
-      const sidecars = ["-journal", "-wal", "-shm"].map((x) => managedFreshObjectClaim(database + x));
+      const sidecars = SQLITE_SIDECAR_SUFFIXES.map((x) => freshSidecarClaim(database, database + x));
       let storeId = randomUUID7(), source = { id: randomUUID7(), ...s.roots, verified: true }, sourceMode = "create", captureState2 = "unknown";
       if (db.kind === "absent") {
         need5(sidecars.every((c) => c.kind === "absent"), "managed-migration-conflict");
@@ -9365,7 +9518,7 @@ function freshCapture(journal, created, read, initialPair) {
 }
 function validateManagedStepTarget(env, payload, journal, created, read = readLinuxManagedVolumeIdentity) {
   if (windows)
-    windowsPaths(managedJournalPaths(journal), true);
+    windowsPaths(managedJournalPaths(journal), true, journal.database);
   const current = journal.migration.format === 3 ? readManagedFreshStepJournal(env) : readManagedStepJournal(env);
   need6(current && canonical(current) === canonical(journal));
   return validateManagedStepTargetFacts(env, payload, journal, created, read);
@@ -9675,7 +9828,7 @@ function loadOperation(env, request, hint) {
   }
   const known = parseJournal(hint, request.version);
   if (windows)
-    windowsPaths(managedJournalPaths(known), true);
+    windowsPaths(managedJournalPaths(known), true, known.database);
   const current = request.version === 2 ? readManagedFreshStepJournal(env) : readManagedStepJournal(env);
   need7(current && current.migration.operationId === request.operationId, "not-found");
   return current;
@@ -9795,7 +9948,7 @@ function advance(env, payload, request, budget, hint, remember, read) {
           budget.require();
           const current = (() => {
             if (windows)
-              windowsPaths(managedJournalPaths(running), true);
+              windowsPaths(managedJournalPaths(running), true, running.database);
             return request.version === 2 ? readManagedFreshStepJournal(env) : readManagedStepJournal(env);
           })();
           if (current && canonical(current) === canonical(running))
@@ -9972,7 +10125,7 @@ function selection(env, expectedDescriptor, family) {
         family?.(true);
         const claims2 = parseManagedFreshStepJournal(readFileSync8(file));
         if (windows)
-          windowsPaths(managedJournalPaths(claims2), true);
+          windowsPaths(managedJournalPaths(claims2), true, claims2.database);
         journal = readManagedFreshStepJournal(env);
       } else if (format === 1) {
         family?.(false);
@@ -9989,7 +10142,7 @@ function selection(env, expectedDescriptor, family) {
 }
 function storePaths2(binding) {
   if (windows)
-    windowsPaths([path17.dirname(binding.database), binding.database, ...["-journal", "-wal", "-shm"].map((s) => binding.database + s), managedExpectationFile(binding)], true);
+    windowsPaths([path17.dirname(binding.database), binding.database, ...SQLITE_SIDECAR_SUFFIXES.map((s) => binding.database + s), managedExpectationFile(binding)], true, binding.database);
 }
 function observationDiagnostic(error) {
   const filesystem = error instanceof Error && ["EACCES", "EPERM", "EIO", "ENOSPC", "EEXIST", "EBUSY", "ENOENT", "ENOTDIR", "EROFS", "EMFILE", "ENFILE"].includes(error.code ?? "");
@@ -10060,7 +10213,7 @@ function readSetup(env, expectedDescriptor, read, family) {
   try {
     if (journal?.migration.format === 3) {
       if (windows)
-        windowsPaths(managedJournalPaths(journal), true);
+        windowsPaths(managedJournalPaths(journal), true, journal.database);
       const observed = observeManagedFreshStore(journal, b ? "selected-status" : "strict", read, { initialPair });
       base.delivery.freshProgress = managedFreshJournalProgress(journal, observed);
       base.captureEnabled = observed.state === "unknown" ? null : observed.state === "on";
@@ -10458,6 +10611,9 @@ var NEEDS_YOU_LIMITS = Object.freeze({
   timingInputBytes: BLOCKER_LIMITS.inputBytes,
   textCodeUnits: BLOCKER_LIMITS.textCodeUnits
 });
+function isNeedsYou(category, reporterSessionId, mainSessionId, mainSessionKind) {
+  return (category === "decision" || category === "review") && reporterSessionId === mainSessionId && mainSessionKind === "top-level";
+}
 
 // service/needs-you.ts
 var hash4 = (v) => createHash9("sha256").update(JSON.stringify(v)).digest("hex");
@@ -11842,11 +11998,405 @@ class TurnObservations {
   }
 }
 
+// service/session-plan-mark-publisher.ts
+import { performance as performance2 } from "node:perf_hooks";
+
+// service/session-plan-mark-design.ts
+var SESSION_PLAN_MARK_GLYPHS = Object.freeze({
+  "needs-you": Object.freeze({ icon: "user", tone: "warning" }),
+  blocked: Object.freeze({ icon: "pause", tone: "warning" }),
+  "in-progress": Object.freeze({ icon: "list-check-2", tone: "neutral" })
+});
+var COPY = {
+  en: {
+    state: { "needs-you": "Plan reported waiting for you", blocked: "Plan reported blocked", "in-progress": "Plan reported in progress" },
+    counts: (done, total) => `${done} of ${total} done`,
+    join: " · "
+  },
+  ru: {
+    state: { "needs-you": "По отчёту, план ждёт вашего ответа", blocked: "По отчёту, план заблокирован", "in-progress": "По отчёту, план в работе" },
+    counts: (done, total) => `выполнено ${done} из ${total}`,
+    join: " · "
+  },
+  "zh-CN": {
+    state: { "needs-you": "据报告，计划等待你处理", blocked: "据报告，计划受阻", "in-progress": "据报告，计划进行中" },
+    counts: (done, total) => `已完成 ${done}/${total}`,
+    join: " · "
+  }
+};
+var count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
+function sessionPlanMarkPayload({ state, counts }, language = "en") {
+  const { icon, tone } = SESSION_PLAN_MARK_GLYPHS[state];
+  const copy = COPY[language];
+  const done = count(counts.done);
+  const total = count(counts.total);
+  const text2 = total && done !== null && done <= total ? copy.state[state] + copy.join + copy.counts(done, total) : copy.state[state];
+  return { icon, tone, text: text2 };
+}
+
+// service/session-plan-marks-contract.ts
+var SESSION_PLAN_MARK_STATES = ["needs-you", "blocked", "in-progress"];
+var SESSION_PLAN_MARK_LIMITS = Object.freeze({
+  quietMs: 7 * 24 * 60 * 60 * 1000,
+  planSlots: 512,
+  inputBytes: 8 * 1024 * 1024,
+  targets: SERVICE_MARKS_MAX,
+  changes: SERVICE_MARK_RATE_MAX,
+  changeWindowMs: 60000
+});
+var compareId = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+function compareSessionPlanMarks(a, b) {
+  return SESSION_PLAN_MARK_STATES.indexOf(a.state) - SESSION_PLAN_MARK_STATES.indexOf(b.state) || b.reportedAtMs - a.reportedAtMs || compareId(a.target.sessionId, b.target.sessionId) || compareId(a.planId, b.planId);
+}
+
+// service/session-plan-mark-publisher.ts
+var MARK_CHECK_MS = 1000;
+function sameScope(a, b) {
+  return a === b || !!(a && b && a.storeId === b.storeId && a.sourceId === b.sourceId && a.bindingGeneration === b.bindingGeneration);
+}
+
+class SessionPlanMarkPublisher {
+  held = new Map;
+  writes = [];
+  scope = null;
+  retryAt = 0;
+  stopped = false;
+  active = false;
+  timer;
+  source;
+  host;
+  clock;
+  constructor(source, host, clock = () => performance2.now()) {
+    this.source = source;
+    this.host = host;
+    this.clock = clock;
+  }
+  start() {
+    if (this.stopped || this.timer)
+      return;
+    const tick = () => {
+      this.timer = setTimeout(tick, MARK_CHECK_MS).unref();
+      this.reconcile();
+    };
+    this.timer = setTimeout(tick, 0).unref();
+  }
+  stop() {
+    if (this.stopped)
+      return;
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.held.clear();
+    this.writes.length = 0;
+    this.source.close();
+  }
+  async reconcile() {
+    if (this.active || this.stopped || this.clock() < this.retryAt)
+      return;
+    this.active = true;
+    try {
+      const snapshot3 = this.source.read();
+      const desired = new Map;
+      if (snapshot3.scope) {
+        for (const { target, state, counts } of snapshot3.marks.slice(0, SESSION_PLAN_MARK_LIMITS.targets)) {
+          desired.set(target.sessionId, sessionPlanMarkPayload({ state, counts }));
+        }
+      }
+      const same3 = sameScope(this.scope, snapshot3.scope);
+      for (const sessionId of this.held.keys()) {
+        if ((!same3 || !desired.has(sessionId)) && !await this.send(sessionId, null))
+          return;
+      }
+      if (this.stopped)
+        return;
+      this.scope = snapshot3.scope;
+      for (const [sessionId, mark2] of desired) {
+        const current = this.held.get(sessionId);
+        if (current?.icon === mark2.icon && current.tone === mark2.tone && current.text === mark2.text)
+          continue;
+        if (!await this.send(sessionId, mark2))
+          return;
+      }
+    } catch {} finally {
+      this.active = false;
+    }
+  }
+  async send(sessionId, mark2) {
+    if (this.stopped)
+      return false;
+    const now = this.clock();
+    while (this.writes.length && now - this.writes[0] >= SESSION_PLAN_MARK_LIMITS.changeWindowMs)
+      this.writes.shift();
+    if (this.writes.length >= SESSION_PLAN_MARK_LIMITS.changes || !this.source.isCurrent())
+      return false;
+    let saved;
+    try {
+      saved = (await this.host.setMark({ sessionId }, mark2)).saved === true;
+    } catch (error) {
+      if (this.stopped)
+        return false;
+      if (error instanceof ServiceHostError) {
+        if (error.status === 401 || error.status === 403) {
+          this.stop();
+          return false;
+        }
+        if (error.code === "TOO_MANY_EVENTS" || error.code === "TOO_MANY_MARKS") {
+          this.retryAt = this.clock() + (error.code === "TOO_MANY_EVENTS" ? SESSION_PLAN_MARK_LIMITS.changeWindowMs : MARK_CHECK_MS);
+          return false;
+        }
+      }
+      saved = false;
+    }
+    if (this.stopped)
+      return false;
+    this.writes.push(this.clock());
+    if (!saved) {
+      this.held.set(sessionId, null);
+      this.retryAt = this.clock() + MARK_CHECK_MS;
+      return false;
+    }
+    if (mark2)
+      this.held.set(sessionId, mark2);
+    else
+      this.held.delete(sessionId);
+    return true;
+  }
+}
+
+// service/session-plan-mark-source.ts
+import { lstatSync as lstatSync16 } from "node:fs";
+
+// service/session-plan-marks.ts
+import { channel } from "node:diagnostics_channel";
+var coverage = channel("agent-progress.session-plan-marks.coverage");
+var unbound = Object.freeze({ scope: null, marks: Object.freeze([]) });
+function readMarks(store, scope, now) {
+  const db = store.db, source = scope.sourceId, installed = cleanupInstalled(db);
+  const cutoff = new Date(now - SESSION_PLAN_MARK_LIMITS.quietMs);
+  const cutoffText = Number.isFinite(cutoff.getTime()) ? cutoff.toISOString() : "";
+  const reportedAt = "json_extract(p.snapshot,'$.reportedAt')";
+  const owner = "json_extract(p.snapshot,'$.sessionId')";
+  const eligible = `CASE
+      ${installed ? "WHEN EXISTS(SELECT 1 FROM cleanup_state c WHERE c.source=p.source AND c.plan=p.id AND c.state<>'visible') THEN 0" : ""}
+      WHEN json_extract(p.snapshot,'$.lifecycle') IS NOT 'active' THEN 0
+      WHEN ? IS NOT NULL AND length(${reportedAt})=24 AND ${reportedAt}<=? THEN 0
+      ELSE 1 END`;
+  const dates = [cutoffText.length === 24 ? cutoffText : null, cutoffText];
+  const candidates = db.prepare(`
+    SELECT p.id, p.revision, octet_length(p.snapshot) AS bytes,
+      CASE WHEN typeof(${owner})='text' AND length(${owner})<=80 THEN ${owner} END AS owner
+    FROM plans p WHERE p.source=? AND ${eligible}
+    ORDER BY p.id LIMIT ?
+  `).all(source, ...dates, SESSION_PLAN_MARK_LIMITS.planSlots);
+  if (candidates.length === SESSION_PLAN_MARK_LIMITS.planSlots) {
+    const last = candidates[candidates.length - 1].id;
+    const more = db.prepare(`SELECT 1 FROM plans p WHERE p.source=? AND p.id>? AND ${eligible} LIMIT 1`).get(source, last, ...dates);
+    if (more)
+      return { marks: [], gap: "plan-slots" };
+  }
+  const body = db.prepare("SELECT CASE WHEN octet_length(snapshot)<=? THEN snapshot END AS snapshot FROM plans WHERE source=? AND id=?");
+  const actor = db.prepare("SELECT CASE WHEN octet_length(actor)<=16384 THEN actor END AS actor FROM sessions WHERE source=? AND id=?");
+  const kinds = new Map;
+  function verifiedOwner(session) {
+    if (!kinds.has(session)) {
+      const text2 = actor.get(source, session)?.actor;
+      let kind = null;
+      if (typeof text2 === "string") {
+        try {
+          const a = JSON.parse(text2);
+          if (a?.sourceId === source && a.sessionId === session && a.verifiedSource === true)
+            kind = a.parentId === null ? "top-level" : identifier(a.parentId) ? "subagent" : "unknown";
+        } catch {}
+      }
+      kinds.set(session, kind);
+    }
+    return kinds.get(session);
+  }
+  const winners = new Map, incomplete = new Set;
+  let bytesLeft = SESSION_PLAN_MARK_LIMITS.inputBytes;
+  for (const row2 of candidates) {
+    if (!identifier(row2.id) || !identifier(row2.owner) || incomplete.has(row2.owner))
+      continue;
+    const sessionId = row2.owner;
+    const kind = verifiedOwner(sessionId);
+    if (!kind)
+      continue;
+    requireProgress(typeof row2.bytes === "number" && row2.bytes > 0, "corrupt");
+    if (row2.bytes > bytesLeft) {
+      incomplete.add(sessionId);
+      winners.delete(sessionId);
+      continue;
+    }
+    const text2 = body.get(bytesLeft, source, row2.id)?.snapshot;
+    requireProgress(typeof text2 === "string", "corrupt");
+    bytesLeft -= row2.bytes;
+    let plan2;
+    try {
+      plan2 = JSON.parse(text2);
+    } catch {
+      continue;
+    }
+    if (!validateDigestSnapshot(plan2, source, row2.id, Number(row2.revision)) || plan2.sessionId !== sessionId || plan2.lifecycle !== "active" || typeof plan2.title !== "string" || !plan2.title.trim() || plan2.title.length > 256)
+      continue;
+    const reportedAtMs = Date.parse(plan2.reportedAt);
+    if (now - reportedAtMs >= SESSION_PLAN_MARK_LIMITS.quietMs)
+      continue;
+    const { done, total, remaining } = countItems(plan2.items);
+    const blocked = plan2.items.filter((item) => item.kind === "task" && item.status === "blocked");
+    const needsYou2 = blocked.some(({ blocker: blocker2 }) => validBlockerAnnotation(blocker2, plan2.revision) && isNeedsYou(blocker2.category, blocker2.reporterSessionId, sessionId, kind));
+    const mark2 = {
+      target: { sessionId },
+      planId: plan2.id,
+      reportedAtMs,
+      state: needsYou2 ? "needs-you" : remaining > 0 && blocked.length === remaining ? "blocked" : "in-progress",
+      counts: { done, total }
+    };
+    const previous = winners.get(sessionId);
+    if (!previous || compareSessionPlanMarks(mark2, previous) < 0)
+      winners.set(sessionId, mark2);
+  }
+  return {
+    marks: [...winners.values()].sort(compareSessionPlanMarks).slice(0, SESSION_PLAN_MARK_LIMITS.targets),
+    ...incomplete.size ? { gap: "snapshot-bytes" } : {}
+  };
+}
+function projectSessionPlanMarks(store, bindingGeneration, now = Date.now()) {
+  const sourceId = store?.verifiedReadSource();
+  if (!store || !identifier(sourceId))
+    return unbound;
+  requireProgress(Number.isSafeInteger(bindingGeneration) && bindingGeneration >= 0 && Number.isFinite(new Date(now).getTime()));
+  const db = store.db;
+  let snapshot3 = unbound, gap;
+  try {
+    db.exec("BEGIN");
+  } catch (error) {
+    throw storageError(error);
+  }
+  try {
+    const current = db.prepare("SELECT verified FROM sources WHERE id=?").get(sourceId);
+    if (current?.verified === 1) {
+      const storeId = db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id;
+      requireProgress(identifier(storeId), "corrupt");
+      const scope = { storeId, sourceId, bindingGeneration };
+      const read = readMarks(store, scope, now);
+      snapshot3 = { scope, marks: read.marks };
+      gap = read.gap;
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {}
+    throw storageError(error);
+  }
+  if (gap)
+    coverage.publish({ reason: gap });
+  return snapshot3;
+}
+
+// service/session-plan-mark-source.ts
+var unbound2 = { scope: null, marks: [] };
+var MAX_PROJECTION_AGE_MS = 30000;
+function descriptorKey(path21) {
+  const s = lstatSync16(path21, { bigint: true });
+  return [s.dev, s.ino, s.birthtimeNs, s.mode, s.uid, s.size, s.mtimeNs, s.ctimeNs].join(":");
+}
+
+class SessionPlanMarkSource {
+  store;
+  input;
+  generation = 0;
+  wasVerified = false;
+  version;
+  snapshot;
+  readAt = 0;
+  nextProjection = 0;
+  select;
+  now;
+  constructor(select, now = Date.now) {
+    this.select = select;
+    this.now = now;
+  }
+  read() {
+    let selection2;
+    try {
+      selection2 = this.select();
+    } catch (error) {
+      if (!(error instanceof ManagedBindingError || error instanceof ProgressError || error instanceof PlatformError))
+        throw error;
+    }
+    if (!selection2?.binding.source.verified) {
+      this.close();
+      return unbound2;
+    }
+    try {
+      const { binding, file, descriptor } = selection2, database = binding.database;
+      const old = this.input;
+      let next;
+      try {
+        next = { file, database, descriptor, fileKey: descriptorKey(file), dbKey: admitStoreFilesystem(database).identity };
+      } catch (error) {
+        this.close();
+        throw error;
+      }
+      if (!old || old.file !== file || old.database !== database || old.descriptor !== descriptor || old.fileKey !== next.fileKey || old.dbKey !== next.dbKey) {
+        this.close();
+        this.store = new Store(database, { readOnly: true, busyMs: 0 });
+        requireProgress(this.store.filesystemIdentity === next.dbKey, "binding");
+        this.input = next;
+        this.generation++;
+      }
+      const now = this.now(), version2 = this.dataVersion();
+      if (!this.snapshot || this.version !== version2 || now < this.readAt || now >= this.nextProjection) {
+        const store = this.store;
+        store.subagentRunStorage();
+        const row2 = store.db.prepare(`SELECT m.store_id, s.verified, s.config_root, s.data_root
+          FROM meta m LEFT JOIN sources s ON s.id=? WHERE m.singleton=1`).get(binding.source.id);
+        requireProgress(row2, "corrupt");
+        const verified = row2.store_id === binding.storeId && row2.verified === 1 && row2.config_root === binding.source.configRoot && row2.data_root === binding.source.dataRoot;
+        if (verified && !store.verifiedReadSource())
+          store.bindReads(binding.source.id, true);
+        const snapshot3 = verified ? projectSessionPlanMarks(store, this.generation, now) : unbound2;
+        if (this.wasVerified && !snapshot3.scope)
+          this.generation++;
+        this.wasVerified = !!snapshot3.scope;
+        this.snapshot = snapshot3;
+        this.version = version2;
+        this.readAt = now;
+        this.nextProjection = snapshot3.marks.reduce((next2, mark2) => Math.min(next2, mark2.reportedAtMs + SESSION_PLAN_MARK_LIMITS.quietMs), now + MAX_PROJECTION_AGE_MS);
+      }
+      return this.snapshot;
+    } catch (error) {
+      this.snapshot = undefined;
+      if (!this.input)
+        this.close();
+      throw error;
+    }
+  }
+  isCurrent() {
+    const input = this.input;
+    if (!input)
+      return true;
+    const now = this.now();
+    return now >= this.readAt && now < this.nextProjection && input.fileKey === descriptorKey(input.file) && input.dbKey === admitStoreFilesystem(input.database).identity && this.version === this.dataVersion();
+  }
+  dataVersion() {
+    return Number(this.store.db.prepare("PRAGMA data_version").get().data_version);
+  }
+  close() {
+    this.store?.close();
+    this.store = undefined;
+    this.input = undefined;
+    this.snapshot = undefined;
+    this.wasVerified = false;
+  }
+}
+
 // service/main.ts
 if (isSetupRequestWorker()) {
   runSetupRequestWorker();
 } else {
   let setup;
+  let marks;
   try {
     const port = Number(process.env.OPENCHAMBER_SERVICE_PORT);
     const token = process.env.OPENCHAMBER_SERVICE_TOKEN;
@@ -11862,16 +12412,23 @@ if (isSetupRequestWorker()) {
       else if (active.configured)
         throw new Error("session-event-unavailable");
     }, observations);
+    if (process.env[OPENCHAMBER_HOST_CALLBACK_URL_ENV])
+      marks = new SessionPlanMarkPublisher(new SessionPlanMarkSource(() => admittedSetup.readManagedSelection()), createServiceHost({ env: process.env }));
     server.on("error", () => {
+      marks?.stop();
       setup?.close();
       process.exitCode = 1;
     });
-    server.listen(port, "127.0.0.1");
-    process.on("SIGTERM", () => server.close(() => {
-      setup?.close();
-      process.exit(0);
-    }));
+    server.listen(port, "127.0.0.1", () => marks?.start());
+    process.on("SIGTERM", () => {
+      marks?.stop();
+      server.close(() => {
+        setup?.close();
+        process.exit(0);
+      });
+    });
   } catch (e) {
+    marks?.stop();
     setup?.close();
     console.error(e instanceof SetupError || e instanceof PlatformError ? e.code : "agent-progress-service-unavailable");
     process.exitCode = 1;

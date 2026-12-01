@@ -552,8 +552,12 @@ test('an open completed preview and its copy callbacks wait for the post-toggle 
 test('remembered scopes cannot restore obsolete capture state or pretend their lists were refreshed', async () => {
   await withBackend(false, async (b, svc) => {
     let failList = false;
-    const a = frame({ ...svc, serviceRequest: (q: GuestRequest) => q.path === '/v1/plans' && failList
-      ? Promise.resolve({ status: 503, body: '{"error":"busy"}' }) : svc.serviceRequest(q) } as SearchProxy);
+    const busyAttempts: (string | undefined)[] = [];
+    const a = frame({ ...svc, serviceRequest: async (q: GuestRequest) => {
+      if (q.path !== '/v1/plans' || !failList) return svc.serviceRequest(q);
+      busyAttempts.push(q.query?.archived);
+      return { status: 503, body: '{"error":"busy"}' };
+    } } as SearchProxy);
     try {
       await a.loaded();
       a.vc.setUi({ archived: true }); await settle(); await a.loaded();
@@ -565,7 +569,11 @@ test('remembered scopes cannot restore obsolete capture state or pretend their l
       failList = true;
       a.vc.setUi({ archived: true, search: null, selected: null }); await settle();
       assert.equal(a.vc.read, null, 'the other scope with obsolete capture state was evicted');
+      await until(() => a.vc.failure?.kind === 'busy', 'archive read exhausted its one busy retry');
+      assert.deepEqual(busyAttempts, ['only', 'only']);
       a.vc.setUi({ archived: false }); await settle();
+      await until(() => a.vc.failure?.kind === 'busy', 'current scope read exhausted its one busy retry');
+      assert.deepEqual(busyAttempts, ['only', 'only', 'exclude', 'exclude']);
       assert.equal(a.vc.failure?.kind, 'busy');
       assert.equal(a.vc.read!.captureEnabled, false, 'the remembered current scope keeps accepted capture state');
       assert.ok(a.vc.lastGoodAt! <= listBeforeToggle, 'capture metadata did not refresh the cached list age');

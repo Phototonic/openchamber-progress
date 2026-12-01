@@ -338,7 +338,7 @@ export class LiveWorkspace {
       let lastReadyComplete = false;
       sub.release = this.host.onSessions(id, (s) => {
         if (this.subs.get(id) !== sub) return;
-        const coverage = Array.isArray(s.coverage) ? s.coverage.map((c) => ({ directory: c.directory, state: c.state })) : undefined;
+        const coverage = s.coverage.map((c) => ({ directory: c.directory, state: c.state }));
         if (s.state !== 'ready') {
           // A reload keeps the last ready rows (as not current, census.ts); a failure shows none.
           const reload = s.state === 'loading' && lastReady !== null;
@@ -356,8 +356,7 @@ export class LiveWorkspace {
         });
         if (seen.size > SEEN_LIMIT) { const listed = new Set(s.sessions.map((r) => r.id)); for (const id of seen.keys()) if (!listed.has(id)) seen.delete(id); }
         lastReady = records;
-        lastReadyComplete = !!coverage && coverage.every((c) => c.state === 'ready');
-        // Absent coverage (an older host) cannot establish a complete census.
+        lastReadyComplete = coverage.every((c) => c.state === 'ready');
         this.snap.sessions.set(id, { state: 'ready', records, coverage });
         this.snap.seq = this.seq;
         this.onChange();

@@ -13,7 +13,7 @@ import {readManagedStepJournal,readManagedFreshStepJournal,migrationFile,writeMi
 import {inspectManagedStep,inspectManagedFreshStep,type ManagedInspectionSession,type ManagedFreshInspectionSession} from '../../setup/managed-inspection.ts';
 import {beginManagedStep,advanceManagedStep,controlManagedStep} from '../../setup/managed-step-engine.ts';
 import {PlatformRequestBudget,withPlatformRequestBudget,writerTarget} from '../../shared/platform.ts';
-import {Store,digest} from '../../shared/store.ts';
+import {admitStoreFilesystem,Store,digest} from '../../shared/store.ts';
 import {observeManagedSetup} from '../../setup/managed-observation.ts';
 import {nextAction} from '../../ui/shared/setup-steps.ts';
 import type {ManagedStepRequest,ManagedFreshStepRequest} from '../../shared/managed-steps.ts';
@@ -629,6 +629,68 @@ function fixture(receipt=false,read?:ManagedVolumeIdentityReader){
   const capture=(enabled?:boolean)=>{const store=new Store(journal().database);try{if(enabled!==undefined)store.setEnabled(enabled);return store.list().captureEnabled;}finally{store.close();}};
   return {root,env,targets,journal,review,request,advance,control,until,capture,cleanup(){fs.rmSync(root,{recursive:true,force:true});}};
 }
+
+function rollbackAfterRealpath(t:TestContext,database:string,action:()=>void) {
+  const sidecar=database+'-journal',writer=new DatabaseSync(database);
+  try{
+    writer.exec('BEGIN IMMEDIATE; UPDATE meta SET enabled=1-enabled');
+    assert.ok(fs.existsSync(sidecar),'SQLite created a real rollback journal');
+    const realpath=fs.realpathSync;
+    let rolledBack=false;
+    const mock=t.mock.method(fs,'realpathSync',Object.assign((file:fs.PathLike,options?:any)=>{
+      const canonical=realpath(file,options);
+      if(file===sidecar&&!rolledBack){
+        writer.exec('ROLLBACK');rolledBack=true;
+        assert.equal(fs.existsSync(sidecar),false,'SQLite removed the journal after realpath');
+      }
+      return canonical;
+    },{native:realpath.native}) as typeof realpath);
+    syncBuiltinESMExports();
+    try{action();}
+    finally{mock.mock.restore();syncBuiltinESMExports();}
+    assert.ok(rolledBack,'migration checked the live journal');
+  }finally{writer.close();}
+}
+
+for(const receipt of [false,true])test(`migration ${receipt?'receipt':'manifest'} admits a rollback journal removed during path verification`,nativeVolumeFixture,t=>{
+  const f=fixture(receipt);
+  try{
+    assert.equal(f.request().step.name,'expectation');
+    rollbackAfterRealpath(t,f.journal().database,()=>assert.equal(f.advance().disposition,'applied'));
+  }finally{f.cleanup();}
+});
+
+test('fresh retained Store admits a rollback journal removed during path verification',nativeVolumeFixture,t=>{
+  const f=freshFixture('reuse');
+  try{
+    f.begin();assert.equal(f.request().step.name,'expectation');
+    rollbackAfterRealpath(t,f.database,()=>assert.equal(f.advance().disposition,'applied'));
+  }finally{f.cleanup();}
+});
+
+test('Store admission keeps the persistent identity when SQLite removes a checked journal',t=>{
+  const f=fixture(),database=f.journal().database,sidecar=database+'-journal';
+  const writer=new DatabaseSync(database);
+  try{
+    const before=admitStoreFilesystem(database);
+    writer.exec('BEGIN IMMEDIATE; UPDATE meta SET enabled=1-enabled');
+    assert.ok(fs.existsSync(sidecar));
+    const lstat=fs.lstatSync;
+    let rolledBack=false;
+    const mock=t.mock.method(fs,'lstatSync',((file,options)=>{
+      const stat=lstat(file,options);
+      if(file===sidecar&&!rolledBack){
+        writer.exec('ROLLBACK');rolledBack=true;
+        assert.equal(fs.existsSync(sidecar),false);
+      }
+      return stat;
+    }) as typeof lstat);
+    syncBuiltinESMExports();
+    try{assert.deepEqual(admitStoreFilesystem(database),before);}
+    finally{mock.mock.restore();syncBuiltinESMExports();}
+    assert.ok(rolledBack,'admission checked the live journal');
+  }finally{writer.close();f.cleanup();}
+});
 
 for(const receipt of [false,true])test(`migration ${receipt?'receipt':'manifest'} inspection freezes independently proved managed destinations`,nativeVolumeFixture,()=>{
   const volume=fixtureVolume();

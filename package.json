@@ -1,12 +1,12 @@
 {
   "name": "openchamber-agent-progress-probe",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "license": "MIT",
   "type": "module",
   "openchamber": {
     "apiVersion": 1,
-    "engines": { "openchamber": ">=2.7.1" },
+    "engines": { "openchamber": ">=2.8.2" },
     "contributes": {
       "opencodePlugin": "build/companion",
       "tools": [
@@ -22,6 +22,7 @@
         { "id": "insert-progress-update", "label": "Insert progress update", "where": "session", "mode": "background" }
       ],
       "mentions": { "label": "Agent progress" },
+      "marks": true,
       "attach": false,
       "capabilities": ["sessions"],
       "service": { "entry": "build/service/main.js", "runtime": "host", "permissions": {} },
@@ -45,9 +46,13 @@
     "check": "bun run build:all && bun run typecheck && node --experimental-strip-types --test tests/backend/*.test.ts && node --experimental-strip-types scripts/package.ts && node --experimental-strip-types scripts/verify-package.ts"
   },
   "dependencies": {
-    "@openchamber/sdk": "2.7.1",
+    "@openchamber/sdk": "2.8.2",
     "@opencode/plugin": "2.1.4",
     "markdown-it": "15.0.3"
+  },
+  "overrides": {
+    "gaxios": "7.3.1",
+    "glob": "13.0.7"
   },
   "devDependencies": {
     "@types/node": "24.19.2",

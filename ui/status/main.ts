@@ -16,6 +16,7 @@ import { projectStatus, type StatusProjection } from './projection.ts';
 import { afterAnimationFrames, HeightSync } from '../shared/height.ts';
 import { scopeInbox } from '../shared/inbox.ts';
 import { planStatus, type PlanStatus } from '../shared/plan-status.ts';
+import { returnSummaryBlock } from '../shared/return-summary-view.ts';
 
 type Ui = { selection: StatusSelection };
 const messages = {
@@ -123,7 +124,7 @@ startView<Ui>({
     reportAgeShown = false;
     statusShown = null;
     const { read, failure, env } = vc;
-    const t = messages[resolveLanguage('auto', env.locale)];
+    const language = resolveLanguage('auto', env.locale), t = messages[language];
     if (!read) {
       if (!vc.session?.id) root.append(emptyBlock('unscoped-state', t.noSession, t.openSession, true));
       if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale));
@@ -186,6 +187,12 @@ startView<Ui>({
     }
     statusShown = featuredStatus(vc, plan);
     box.append(head, statusProgress(p, statusShown, env.locale));
+    const summary = vc.returnSummary(scope.plans);
+    const returnBlock = summary && returnSummaryBlock(summary, {
+      language, handoff: vc.handoff, fallback: root => root.querySelector('[data-testid="status-plan-title"]'),
+    });
+    // Opening details repaints, so the same afterPaint synchronizer measures the expanded card.
+    if (returnBlock) box.append(returnBlock);
     // Reuse the roster's proven, deduplicated session counts, never task-working counts.
     // No roster/pager is mounted here; failures still have an undismissable compact home.
     const session = vc.session?.id;

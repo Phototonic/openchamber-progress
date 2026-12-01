@@ -5,6 +5,8 @@ import path from 'node:path';
 import cp from 'node:child_process';
 import {syncBuiltinESMExports} from 'node:module';
 import {pathToFileURL} from 'node:url';
+import {DatabaseSync} from 'node:sqlite';
+import {cleanupFixture} from '../fixtures/cleanup.ts';
 
 /** Windows permission checks must never start a process. Portable proof: an
  * isolated source copy is switched to the Windows code path (the platform flag and
@@ -12,6 +14,60 @@ import {pathToFileURL} from 'node:url';
  * entry point is spied on. Real NTFS behaviour is covered by the native Windows
  * suite; this test only proves that nothing on these paths can spawn. */
 const spawnApis=['spawn','spawnSync','exec','execSync','execFile','execFileSync','fork'] as const;
+
+function windowsSource(root:string,dirs:string[]) {
+  const source=path.join(root,'source');
+  for(const dir of dirs)fs.cpSync(path.resolve(dir),path.join(source,dir),{recursive:true});
+  const platform=path.join(source,'shared/platform.ts');
+  let text=fs.readFileSync(platform,'utf8');
+  assert.ok(text.includes("export const windows = process.platform === 'win32';"));
+  text=text.replace("export const windows = process.platform === 'win32';",'export const windows = true;');
+  const start=text.indexOf("  if (value.includes('\\0')",text.indexOf('function windowsPathsInner('));
+  const end=text.indexOf('  let current = clean;',start);
+  assert.ok(start>0&&end>start);
+  // Disposable POSIX paths stand in for drive-absolute NTFS paths.
+  text=text.slice(0,start)+"  if (!path.isAbsolute(value) || path.resolve(value) !== value) throw new PlatformError('path-unverified');\n  const clean = value;\n"+text.slice(end);
+  fs.writeFileSync(platform,text);
+  return source;
+}
+
+for(const [stage,rollbackAt,replacement] of [
+  ['initial path check',1,false],
+  ['both identity path checks',3,false],
+  ['replacement by a dangling symlink',1,true],
+] as const)test(`Windows cleanup sidecar after ${stage}`,{skip:process.platform==='win32'},async t=>{
+  const f=cleanupFixture(),database=f.store.file,sidecar=database+'-journal';
+  const writer=new DatabaseSync(database);
+  try{
+    const source=windowsSource(f.root,['shared']);
+    const {Store}=await import(pathToFileURL(path.join(source,'shared/store.ts')).href) as typeof import('../../shared/store.ts');
+    const store=new Store(database);
+    try{
+      writer.exec('BEGIN IMMEDIATE; UPDATE meta SET enabled=1-enabled');
+      assert.ok(fs.existsSync(sidecar),'a real SQLite journal is present');
+      const resolveNative=fs.realpathSync.native;
+      let calls=0,rolledBack=false;
+      const native=(file:fs.PathLike,options?:any)=>{
+        const resolved=resolveNative(file,options);
+        if(file===sidecar&&++calls===rollbackAt){
+          writer.exec('ROLLBACK');rolledBack=true;
+          assert.equal(fs.existsSync(sidecar),false);
+          if(replacement)fs.symlinkSync(path.join(f.root,'missing-target'),sidecar);
+        }
+        return resolved;
+      };
+      const mock=t.mock.method(fs.realpathSync,'native',native as typeof resolveNative);
+      syncBuiltinESMExports();
+      try{
+        if(!replacement)assert.equal(store.cleanup('archive',f.body()).cleanup.state,'archived');
+        else assert.throws(()=>store.cleanup('archive',f.body()),{code:'storage'});
+      }finally{mock.mock.restore();syncBuiltinESMExports();}
+      assert.ok(rolledBack,'cleanup canonicalized the journal before SQLite removed it');
+      assert.equal(fs.readdirSync(path.dirname(database)).filter(name=>name.startsWith('cleanup-backup-')).length,replacement?0:1);
+      assert.equal(store.list().captureEnabled,true);
+    }finally{store.close();}
+  }finally{writer.close();f.cleanup();}
+});
 
 test('no product source starts a process or imports child_process',()=>{
   const offenders:string[]=[];
@@ -33,19 +89,8 @@ test('Windows setup, service and companion paths start no process',{skip:process
   const phase=(name:string)=>{phases[name]=calls.length;calls.length=0;};
   let dispose:undefined|(()=>Promise<void>),setup:any;
   try{
-    const source=path.join(root,'source');
-    for(const dir of ['shared','setup','service','plugin'])fs.cpSync(path.resolve(dir),path.join(source,dir),{recursive:true});
+    const source=windowsSource(root,['shared','setup','service','plugin']);
     fs.symlinkSync(path.resolve('node_modules'),path.join(source,'node_modules'));
-    const platform=path.join(source,'shared/platform.ts');
-    let text=fs.readFileSync(platform,'utf8');
-    assert.ok(text.includes("export const windows = process.platform === 'win32';"));
-    text=text.replace("export const windows = process.platform === 'win32';",'export const windows = true;');
-    const start=text.indexOf("  if (value.includes('\\0')",text.indexOf('function windowsPathsInner('));
-    const end=text.indexOf('  let current = clean;',start);
-    assert.ok(start>0&&end>start);
-    // Disposable POSIX paths stand in for drive-absolute NTFS paths.
-    text=text.slice(0,start)+"  if (!path.isAbsolute(value) || path.resolve(value) !== value) throw new PlatformError('path-unverified');\n  const clean = value;\n"+text.slice(end);
-    fs.writeFileSync(platform,text);
 
     const env:NodeJS.ProcessEnv={PATH:process.env.PATH??'/usr/bin:/bin',HOME:`${root}/home`,XDG_CONFIG_HOME:`${root}/config`,XDG_DATA_HOME:`${root}/data`,SystemRoot:'C:\\Windows'};
     for(const dir of ['home','config/opencode','data/opencode','project'])fs.mkdirSync(`${root}/${dir}`,{recursive:true,mode:0o700});
