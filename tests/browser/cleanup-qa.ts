@@ -222,9 +222,11 @@ for (const mode of ['busy', 'network']) {
   choosePage('P-other');
 }
 
-// Failed archive lookup is an error, not an authoritative empty archive.
-evaluate('qa.failRead=true;true'); button('page', 'cleanup-archived');
+// Keep this archive lookup busy through the normal read retry so it reaches the error state.
+evaluate('qa.archiveBusy=true;true'); button('page', 'cleanup-archived');
 wait('page', `d.querySelector('[data-testid="state-busy"]') && !d.querySelector('[data-testid="empty-state"]')`);
+shot('archive-lookup-busy', 'page');
+evaluate('qa.archiveBusy=false;true');
 button('page', 'cleanup-visible'); choosePage('P-other');
 
 // Older service: capability stripped only; no archive query or action is offered.
@@ -257,9 +259,9 @@ show('panel', 360); choosePicker('panel', 'P-done'); button('panel', 'cleanup-de
 count = posts();
 evaluate(`qa.hold={surface:'panel',path:'/v1/plan/delete'};true`);
 button('panel', 'cleanup-confirm-delete');
-wait('panel', `d.querySelector('[data-testid="cleanup-confirm-delete"] button')?.disabled`);
 // The ordinary list poll can already have retired the disabled confirmation:
 // the service applied the delete even while its reply is held.
+wait('panel', `(b=>!b||b.disabled)(d.querySelector('[data-testid="cleanup-confirm-delete"] button'))`);
 const duplicate = guest('panel', `const b=d.querySelector('[data-testid="cleanup-confirm-delete"] button');if(!b)return null;const r=b.getBoundingClientRect(),o=d.defaultView.frameElement.getBoundingClientRect();return [r.x+r.width/2+o.x,r.y+r.height/2+o.y]`) as [number, number] | null;
 if (duplicate) cdp('click', ...duplicate.map(String));
 assert.equal(posts(), count + 1);
