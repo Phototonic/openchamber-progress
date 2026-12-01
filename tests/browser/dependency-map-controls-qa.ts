@@ -66,8 +66,8 @@ try {
       check(`${name}:frame`, frame.height===expected&&frame.coarse===coarse, { ...frame, expected });
       await guest(`d.querySelector('[data-testid="map-toolbar"]').scrollIntoView({block:'start'});return true`); await settle();
       await shot(`${name}-rail`);
-      const tools = await guest(`return [...d.querySelectorAll('[data-testid="map-toolbar"] :is(.oc-sdk-btn,.ap-map-tool,summary)')].filter(n=>n.getClientRects().length).map(n=>{const r=n.getBoundingClientRect();return {y:r.y,width:r.width,height:r.height}})`);
-      check(`${name}:one-row-targets`, tools.every((n:any)=>Math.abs(n.y-tools[0].y)<6&&(!coarse||n.width>=44&&n.height>=44)), tools);
+      const tools = await guest(`return [...d.querySelectorAll('[data-testid="map-toolbar"] :is(.ap-map-tool,.ap-map-help-trigger)')].filter(n=>n.getClientRects().length).map(n=>{const r=n.getBoundingClientRect();return {id:n.dataset.testid,y:r.y,width:r.width,height:r.height}})`);
+      check(`${name}:one-row-targets`, tools.length===5&&tools.every((n:any)=>Math.abs(n.y-tools[0].y)<6&&(!coarse||n.width>=44&&n.height>=44)), tools);
       const current = await guest(`return d.querySelector('[data-testid="map-focus-current"]')?.getAttribute('aria-label')`);
       check(`${name}:translated-current`, current==={en:'Focus current work',ru:'Показать текущую работу','zh-CN':'聚焦当前工作'}[locale as 'en'], current);
       if (current) {
@@ -89,6 +89,21 @@ try {
       check(`${name}:help-escape`, await guest(`return !d.querySelector('[data-testid="map-help"]').open&&d.activeElement?.dataset.testid==='map-help-trigger'`));
     }
   }
+  // With a coarse pointer at 400% the header and Plan view switch must still fit, not
+  // borrow space from the document's horizontal scroll or overlap their targets.
+  await evaluate(`(()=>{const n=document.querySelector('section[data-frame="panel"]');n.style.width='90px';n.style.zoom='4';frame('panel').style.height='211px';return true})()`);
+  await wait(`w.innerWidth===90&&d.querySelector('[data-testid="map-region"]').dataset.pointer==='coarse'`);
+  await settle();
+  const zoomed = await guest(`const y=w.scrollY;w.scrollTo(10000,y);const scrollX=w.scrollX;w.scrollTo(0,y);
+    const button=n=>{const r=n.getBoundingClientRect();return {id:n.dataset.testid??n.closest('[data-testid]')?.dataset.testid,x:r.x,right:r.right,y:r.y,bottom:r.bottom,width:r.width,height:r.height}};
+    const header=[...d.querySelectorAll('.ap-rail-chooser button,.ap-rail-tools button,.ap-rail-tools label')].filter(n=>n.getClientRects().length).map(button);
+    const switchButtons=[...d.querySelectorAll('[data-testid="plan-view"] button')].map(button);
+    return {width:d.body.clientWidth,scrollWidth:d.documentElement.scrollWidth,scrollX,header,switchButtons}`);
+  const fits = (n: { x: number; right: number; width: number; height: number }) => n.x>=0&&n.right<=zoomed.width&&n.width>=44&&n.height>=44;
+  check('400%-coarse:no-document-overflow', zoomed.scrollX===0&&zoomed.scrollWidth<=zoomed.width, zoomed);
+  check('400%-coarse:header-and-switch-targets', zoomed.header.length===6&&zoomed.switchButtons.length===4&&[...zoomed.header,...zoomed.switchButtons].every(fits)&&zoomed.switchButtons.every((n: { y: number }, i: number) => i===0||n.y>=zoomed.switchButtons[i-1].bottom), zoomed);
+  await guest(`d.querySelector('.ap-rail-chooser').scrollIntoView({block:'start'});return true`); await settle();
+  await shot('400%-coarse-rail');
   check('console', browser.page.errors.length===0, browser.page.errors);
   writeFileSync(join(artifacts,'controls.json'), JSON.stringify({ evidence:'Synthetic host, source guests, disposable service; not physical phone or native host', before, checks },null,2));
   console.log(JSON.stringify({ before, checks:checks.length, failed:checks.filter(c=>!c.pass).length }));
