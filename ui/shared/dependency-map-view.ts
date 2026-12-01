@@ -19,6 +19,7 @@ import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { formatCount } from './format.ts';
 import { canOpen, coverageFor, EMPTY_LIVE, sessionLabel } from './live.ts';
 import { itemNeedsYou, showsLiveness, statusMatch, type BlockerView, type ItemView, type PlanView, type StatusFilter } from './model.ts';
+import { childTaskProgress, type ChildNeedsYou } from './child-plan-progress.ts';
 import type { MapTaskAttribution } from './dependency-map-attribution.ts';
 
 /** The frame's interaction controller, as the view sees it. The controller lives outside the root. */
@@ -37,6 +38,7 @@ export interface DependencyMapViewInput extends MapSnapshot {
   /** Existing source/host navigation gate; called only for a proven running assignee. */
   sessionAction?: (sessionId: string) => HTMLElement | null;
   language?: InterfaceLanguage;
+  childNeedsYou?: ChildNeedsYou;
   /** Frame-local, revision-bound assignment/link/report and live-session proof; never layout input.
    * Absent (map or task entry): provenance/activity unavailable, never “unassigned”. Only a proven
    * live entry on a current picture permits the session-only “Assigned session active now”. */
@@ -829,6 +831,11 @@ export function createDependencyMapView(): DependencyMapView {
     const bound = p.detail.snapshot?.identity.binding;
     const stateWord = (item: ItemView, kind: Mark) => plan.lifecycle === 'active' && v.current && bound?.verified && bound.sourceId === plan.sourceId && itemNeedsYou(plan, item) ? c.needsYou : marks[kind];
     const facts = v.facts?.tasks;
+    const childRows = new Map(p.detail.detail.relations?.children?.rows.map(r => [r.item, r]));
+    const childProgress = (id: string) => {
+      const child = childRows.get(id);
+      return child && childTaskProgress(v.current ? child : { ...child, observed: null }, plan.sourceId, language, v.childNeedsYou);
+    };
     const active = plan.lifecycle === 'active' && plan.cleanup?.state !== 'archived';
     const guidance = active && v.current;
     const ancestors = (id: string) => {
@@ -1200,6 +1207,7 @@ export function createDependencyMapView(): DependencyMapView {
         card.dataset.attribution = who.kind;
         if (who.live) card.dataset.live = who.live.kind;
         card.append(statusRow, title);
+        const child = childProgress(id);
         if (who.live && who.session) {
           card.dataset.who = '';
           const line = testid(el('span', 'ap-map-card-who'), `map-card-who-${id}`);
@@ -1216,10 +1224,11 @@ export function createDependencyMapView(): DependencyMapView {
           line.append(text);
           card.append(line);
         }
+        if (child) card.append(testid(el('span', 'ap-map-card-child', `${child.label}: ${child.value}`), `map-child-plan-${id}`));
         // The card's name is what a screen reader speaks when a selection focuses it (the map
         // announcer then stays quiet), so it carries title, state and direct counts in full.
         const name = [
-          i.title, stateWord(i, kind), who.live ? who.session ?? '' : '', who.live ? c.sessionOnly(who.live.text) : '',
+          i.title, stateWord(i, kind), child && `${child.label}: ${child.value}`, who.live ? who.session ?? '' : '', who.live ? c.sessionOnly(who.live.text) : '',
           path.length ? c.groupPath(path.join(' › ')) : '',
           c.direct(count(prereqs, 'prerequisite'), count(dependents, 'dependent')),
           hiddenRel ? c.hiddenRelated(count(hiddenRel, 'related')) : '',
@@ -1312,6 +1321,8 @@ export function createDependencyMapView(): DependencyMapView {
       if (explain) inspector.append(el('p', 'ap-note', explain));
       const factsList = el('dl', 'ap-map-facts');
       const fact2 = (label: string, value: string | Node) => { const d = el('div'); d.append(el('dt', '', label)); const dd = el('dd'); dd.append(value); d.append(dd); factsList.append(d); };
+      const child = childProgress(id);
+      if (child) fact2(child.label, testid(el('span', '', child.value), `map-child-fact-${id}`));
       const path = groupPath(id);
       if (selected.status === 'blocked') {
         const bl = selected.reportedBlocker;
@@ -1762,7 +1773,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
           open.type = 'button'; open.onclick = () => env.openSession?.(id);
           return open;
         },
-        ...snapshot, language: resolveLanguage('auto', vc.env.locale), attribution, label: snapshot.picture ? recordedLabel(snapshot.picture.detail.plan, vc.env) : undefined, interaction: binding, frame, layout, panel,
+        ...snapshot, language: resolveLanguage('auto', vc.env.locale), childNeedsYou: vc.env.childNeedsYou, attribution, label: snapshot.picture ? recordedLabel(snapshot.picture.detail.plan, vc.env) : undefined, interaction: binding, frame, layout, panel,
         facts: snapshot.picture?.facts ?? null, status: vc.reading?.status ?? 'all', group: state.group, selected: state.selected,
         onSelect: id => interaction.dispatch({ type: 'select', id }), onStatus: status => interaction.dispatch({ type: 'filters', status }),
         onGroup: group => interaction.dispatch({ type: 'filters', group }), onRetry: () => { map.pause(); vc.setUi({}); vc.retry(); }, onList: () => { view.clearHelp(); interaction.leave(true); },

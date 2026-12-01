@@ -17,6 +17,7 @@ import { afterAnimationFrames, HeightSync } from '../shared/height.ts';
 import { scopeInbox } from '../shared/inbox.ts';
 import { planStatus, type PlanStatus } from '../shared/plan-status.ts';
 import { returnSummaryBlock } from '../shared/return-summary-view.ts';
+import { childRollupText } from '../shared/child-plan-progress.ts';
 
 type Ui = { selection: StatusSelection };
 const messages = {
@@ -186,7 +187,7 @@ startView<Ui>({
       head.append(holder);
     }
     statusShown = featuredStatus(vc, plan);
-    box.append(head, statusProgress(p, statusShown, env.locale));
+    box.append(head, statusProgress(p, statusShown, env.locale, childRollupText(plan.childPlans, plan.sourceId, env.locale, env.childNeedsYou)));
     const summary = vc.returnSummary(scope.plans);
     const returnBlock = summary && returnSummaryBlock(summary, {
       language, handoff: vc.handoff, fallback: root => root.querySelector('[data-testid="status-plan-title"]'),
@@ -274,7 +275,7 @@ startView<Ui>({
  * accessible summary retains remaining/skipped and reported working/blocked facts without
  * adding visible chips.
  */
-function statusProgress(p: StatusProjection, status: PlanStatus | null, locale: string) {
+function statusProgress(p: StatusProjection, status: PlanStatus | null, locale: string, child: string) {
   const language = resolveLanguage('auto', locale), t = messages[language];
   const s: PlanSummary = p.summary;
   const wrap = el('div', 'ap-progress ap-status-progress');
@@ -288,6 +289,7 @@ function statusProgress(p: StatusProjection, status: PlanStatus | null, locale: 
   allDone(counts, s);
   if (status) line.append(planStatusWord(status, language, 'ap-status-word'), statusSeparator(language));
   line.append(counts);
+  if (child) line.append(testid(el('span', 'ap-child-progress', child), 'status-child-plans'));
   wrap.append(line);
   if (bar) wrap.append(bar);
   return wrap;

@@ -37,6 +37,7 @@ import { CheckpointStore, type CheckpointIdentity } from './change-digest-checkp
 import { cleanupCall, userCancelCall, MAX_LIST_PAGES, checkedRelations, readDetail, readPlanHead, readDocument, readHistory, readPlanActivity, readList, setupCall, type DetailResult, type DetailSnapshot, type InboxDemand, type ListScope, type ReadFailure, type FreshnessResult, type RelationFreshness, type ServiceHost, type SetupResult } from './source.ts';
 import { delegationVersion } from './adapter.ts';
 import { InboxController, type InboxPanel } from './inbox.ts';
+import { childAttention } from './child-plan-progress.ts';
 import { DeviceViewState } from './device-view-state.ts';
 import { quietCopy, quietDays } from './quiet-plans.ts';
 import { cancelCopy, cancelPin, PlanUserCancel } from './plan-user-cancel.ts';
@@ -1646,12 +1647,16 @@ export function startView<U>(spec: ViewSpec<U>) {
     const openWebUrl = (url: string) => {
       void host.openUrl(url).catch(() => host.toast({ kind: 'error', message: APP_COPY[language.snapshot().language].linkFailed }).catch(() => {}));
     };
+    const inboxPanel = inbox && read && identity && readScope === scopeKey(currentScope()) ? inbox.panel() : null;
     const env: Env = {
       device: ctx?.device,
       locale: language.snapshot().language, now: Date.now(), mono: performance.now(), live: live.snapshot,
       boundSource: read && read.binding.verified ? read.binding.sourceId : null,
       unverifiedSources: new Set(read ? read.sources.filter((s) => !s.verified).map((s) => s.id) : []),
       view: { fresh: !failure, captureEnabled: read?.captureEnabled ?? false },
+      // A device that supports hiding must supply its choices before we reflect
+      // requests. A missing/read-failed preference must not resurrect one here.
+      childNeedsYou: !failure && (!ctx?.features?.deviceStorage || deviceView?.canHide) ? childAttention(inboxPanel) : undefined,
       // Components offer this only for sessions the host currently lists and the verified bound source.
       openSession: (id) => { void host.openSession(id).catch(() => host.toast({ kind: 'error', message: APP_COPY[language.snapshot().language].sessionFailed }).catch(() => {})); },
       openDocumentUrl: openWebUrl,
@@ -1847,7 +1852,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         paintedRuns = runs.claim({ ...claim, owner: JSON.stringify([ctx?.connection?.account ?? '', identity]), capable: health?.subagentRuns === 1 });
         return paintedRuns;
       },
-      inbox: inbox && read && identity && readScope === scopeKey(currentScope()) ? inbox.panel() : null,
+      inbox: inboxPanel,
     };
     return view;
   }

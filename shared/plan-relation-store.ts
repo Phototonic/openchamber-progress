@@ -3,11 +3,11 @@ import { createHash } from 'node:crypto';
 import { cleanupInstalled, cleanupState } from './cleanup.ts';
 import { externalPrerequisite, singleUnmet, type DependencyPrerequisite } from './dependency-derivation.ts';
 import { graphItems } from './plan-graph.ts';
-import { PLAN_RELATIONS, RELATION_LIMITS, type PlanRelationsRead, type ObservedTask, type RelationEndpoint } from './plan-relations.ts';
-import { ProgressError, requireProgress as need, type PlanGraphItem, type PlanState, type Request } from './progress.ts';
+import { PLAN_RELATIONS, RELATION_LIMITS, type PlanRelationsRead, type ChildPlanRead, type ChildPlanRollup, type ObservedTask, type RelationEndpoint } from './plan-relations.ts';
+import { countItems, identifier, ProgressError, requireProgress as need, type Actor, type PlanGraphItem, type PlanState, type Request } from './progress.ts';
 
 // Outside the cleanup/runs namespaces. No base table/history changes. An empty
-// target_item is reserved for plan-level references; lane A only writes requires.
+// target_item denotes a plan-level reference.
 const table = 'plan_relation_edges';
 const retainedTasks = `SELECT json_extract(value,'$.id') FROM json_each(NEW.snapshot,'$.items')
   WHERE json_extract(value,'$.kind')='task' AND json_type(value,'$.id')='text'`;
@@ -40,7 +40,7 @@ function installed(db: DatabaseSync) {
 }
 
 type Edge = { plan: string; item: string; target_plan: string; target_item: string; live: 0 | 1 };
-type Snapshot = { revision: number; cleanupRev: number; visible: boolean; active: boolean; items: Map<string, PlanGraphItem> };
+type Snapshot = { revision: number; cleanupRev: number; visible: boolean; active: boolean; owner: unknown; items: Map<string, PlanGraphItem> };
 const unknown = Symbol('unknown relation snapshot');
 const columns = 'plan,item,target_plan,target_item,live';
 const target = (r: Edge): RelationEndpoint => ({ plan: r.target_plan, item: r.target_item });
@@ -79,7 +79,7 @@ class RelationGraph {
           if (p?.sourceId === this.source && p.id === plan && p.revision === raw.revision && Number.isSafeInteger(p.revision) &&
               p.revision > 0 && ['active','finished','cancelled','failed'].includes(p.lifecycle)) {
             snapshot = { revision: p.revision, cleanupRev: Number(state?.generation ?? 0), visible: state?.state !== 'archived',
-              active: p.lifecycle === 'active', items: new Map(graphItems(p.items).map(i => [i.id, i])) };
+              active: p.lifecycle === 'active', owner: p.sessionId, items: new Map(graphItems(p.items).map(i => [i.id, i])) };
           }
         } catch (error) {
           if (!(error instanceof SyntaxError) && !(error instanceof ProgressError && error.code === 'corrupt')) throw error;
@@ -147,10 +147,10 @@ class RelationGraph {
 }
 
 /** Called only inside the normal, verified coordinator report transaction. */
-export function editPlanRelation(db: DatabaseSync, local: PlanState, r: Request) {
+export function editPlanRelation(db: DatabaseSync, local: PlanState, r: Request, child?: Actor) {
   const link = r.relation!;
   need(local.items.some(i => i.id === r.item && i.kind === 'task'));
-  const values = [local.sourceId, local.id, link.kind, r.item!, link.plan, link.item] as const;
+  const values = [local.sourceId, local.id, link.kind, r.item!, link.plan, link.kind === 'requires' ? link.item : ''] as const;
   const hasStorage = installed(db);
   if (r.action === 'remove') {
     need(hasStorage && db.prepare(`DELETE FROM ${table} WHERE source=? AND plan=? AND kind=? AND item=? AND target_plan=? AND target_item=?`).run(...values).changes === 1, 'not-found');
@@ -160,15 +160,73 @@ export function editPlanRelation(db: DatabaseSync, local: PlanState, r: Request)
   const graph = new RelationGraph(db, local.sourceId);
   const p = graph.snapshot(link.plan);
   need(p !== unknown && (!p || p.visible), 'conflict');
-  // 0 expressly names an absent task (even in a present plan). A group is not a task.
-  const live = p?.items.get(link.item)?.kind === 'task';
-  need(link.targetRev === (live ? p!.revision : 0), 'conflict');
+  let live: boolean;
+  if (link.kind === 'child-plan') {
+    need(p && p.revision === link.targetRev, 'conflict');
+    need(identifier(p.owner) && (p.owner === local.sessionId ||
+      child?.sessionId === p.owner && child.sourceId === local.sourceId && child.verifiedSource &&
+      child.ancestry?.includes(local.sessionId)), 'assignment');
+    // Retired edges still occupy their row until explicitly removed, but do not
+    // give a deleted identity new ancestry. Archived live edges can reappear.
+    const occupied = db.prepare(`SELECT 1 FROM ${table} WHERE source=? AND plan=? AND kind='child-plan' AND item=? AND target_plan<>? LIMIT 1`);
+    const incoming = db.prepare(`SELECT 1 FROM ${table} WHERE source=? AND target_plan=? AND kind='child-plan' AND live=1 LIMIT 1`);
+    const outgoing = db.prepare(`SELECT 1 FROM ${table} WHERE source=? AND plan=? AND kind='child-plan' AND live=1 LIMIT 1`);
+    need(!occupied.get(local.sourceId, local.id, r.item!, link.plan) && !incoming.get(local.sourceId, local.id) &&
+      !outgoing.get(local.sourceId, link.plan), 'invalid');
+    live = true;
+  } else {
+    // 0 expressly names an absent task (even in a present plan). A group is not a task.
+    live = p?.items.get(link.item)?.kind === 'task';
+    need(link.targetRev === (live ? p!.revision : 0), 'conflict');
+  }
   db.prepare(`INSERT INTO ${table}(source,plan,kind,item,target_plan,target_item,live) VALUES(?,?,?,?,?,?,?)
     ON CONFLICT(source,plan,kind,item,target_plan,target_item) DO UPDATE SET live=excluded.live`).run(...values, Number(live));
-  const count = db.prepare(`SELECT count(*) AS n FROM (SELECT 1 FROM ${table} WHERE source=? AND plan=? AND kind='requires' LIMIT ?)`)
-    .get(local.sourceId, local.id, RELATION_LIMITS.edges + 1);
+  const count = db.prepare(`SELECT count(*) AS n FROM (SELECT 1 FROM ${table} WHERE source=? AND plan=? AND kind=? LIMIT ?)`)
+    .get(local.sourceId, local.id, link.kind, RELATION_LIMITS.edges + 1);
   need(Number(count?.n) <= RELATION_LIMITS.edges, 'invalid');
-  if (live) need(graph.acyclic({ plan: local.id, item: r.item! }), 'invalid');
+  if (live && link.kind === 'requires') need(graph.acyclic({ plan: local.id, item: r.item! }), 'invalid');
+}
+
+function childObserver(db: DatabaseSync, source: string) {
+  const graph = new RelationGraph(db, source);
+  const facts = new Map<string, ChildPlanRead['rows'][number]['observed']>();
+  return (plan: string, live: boolean) => {
+    if (!live) return null;
+    if (!facts.has(plan)) {
+      const p = graph.snapshot(plan);
+      if (p && p !== unknown && p.visible) {
+        const items = [...p.items.values()];
+        const { done, total } = countItems(items);
+        facts.set(plan, { revision: p.revision, cleanupRev: p.cleanupRev, done, total,
+          blocked: p.active && items.some(i => i.kind === 'task' && i.status === 'blocked') });
+      } else facts.set(plan, null);
+    }
+    return facts.get(plan) ?? null;
+  };
+}
+
+function readChildTasks(db: DatabaseSync, source: string, plan: string): ChildPlanRead | undefined {
+  const outgoing = db.prepare(`SELECT ${columns} FROM ${table} WHERE source=? AND plan=? AND kind='child-plan'
+    ORDER BY item,target_plan LIMIT ?`);
+  const edges = outgoing.all(source, plan, RELATION_LIMITS.edges + 1) as Edge[];
+  if (!edges.length) return undefined;
+  const observe = childObserver(db, source);
+  const rows = edges.slice(0, RELATION_LIMITS.edges).map(e => ({ plan: e.target_plan, item: e.item, observed: observe(e.target_plan, e.live === 1) }));
+  return { coverage: edges.length <= RELATION_LIMITS.edges && rows.every(r => r.observed !== null) ? 'complete' : 'partial', rows };
+}
+
+/** Compact reads share the snapshot budget across the requested list page. */
+export function childPlanRollups(db: DatabaseSync, source: string): (plan: string) => ChildPlanRollup | undefined {
+  if (!installed(db)) return () => undefined;
+  const observe = childObserver(db, source);
+  const targets = db.prepare(`SELECT target_plan, max(live) AS live FROM ${table} WHERE source=? AND plan=? AND kind='child-plan'
+    GROUP BY target_plan ORDER BY target_plan LIMIT ?`);
+  return plan => {
+    const rows = targets.all(source, plan, RELATION_LIMITS.plans + 1) as Pick<Edge, 'target_plan' | 'live'>[];
+    if (!rows.length) return undefined;
+    const plans = rows.slice(0, RELATION_LIMITS.plans).map(r => ({ plan: r.target_plan, observed: observe(r.target_plan, r.live === 1) }));
+    return { coverage: rows.length <= RELATION_LIMITS.plans && plans.every(r => r.observed !== null) ? 'complete' : 'partial', plans };
+  };
 }
 
 /** Read only; the caller pins the enclosing plan and verified store identity. */
@@ -176,7 +234,9 @@ export function projectPlanRelations(db: DatabaseSync, pin: Pick<PlanRelationsRe
   const { source, plan } = pin;
   const requires: PlanRelationsRead['requires'] = [], requiredBy: PlanRelationsRead['requiredBy'] = [];
   let coverage: PlanRelationsRead['coverage'] = 'complete';
+  let children: ChildPlanRead | undefined;
   if (installed(db)) {
+    children = readChildTasks(db, source, plan);
     const read = (column: 'plan' | 'target_plan', live: string) => db.prepare(`SELECT ${columns} FROM ${table}
       WHERE source=? AND ${column}=? AND kind='requires' ${live} ORDER BY plan,item,target_plan,target_item LIMIT ?`)
       .all(source, plan, RELATION_LIMITS.edges + 1) as Edge[];
@@ -201,6 +261,6 @@ export function projectPlanRelations(db: DatabaseSync, pin: Pick<PlanRelationsRe
       for (const r of requiredBy) r.unlocks = false;
     }
   }
-  const facts = { version: PLAN_RELATIONS, ...pin, coverage, requires, requiredBy } as const;
+  const facts = { version: PLAN_RELATIONS, ...pin, coverage, requires, requiredBy, ...(children ? { children } : {}) } as const;
   return { ...facts, token: createHash('sha256').update(JSON.stringify(facts)).digest('hex') };
 }

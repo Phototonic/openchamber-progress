@@ -9,6 +9,7 @@ import { CaptureController } from '../shared/capture-comparison.ts';
 import { captureComparisonBlock } from '../shared/capture-comparison-view.ts';
 import { digestBlock } from '../shared/change-digest-view.ts';
 import { formatCount, plural } from '../shared/format.ts';
+import { childRollupText } from '../shared/child-plan-progress.ts';
 import { coverageFor, liveLabel, planProject } from '../shared/live.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
 import { runClaim, subagentsBlock } from '../shared/census-view.ts';
@@ -1083,6 +1084,17 @@ function planRows(plans: PlanView[], selected: PlanView | null, env: Env, onSele
 
 /** Inbox authority/busy changes do not rebuild a listbox or any unchanged row. */
 function paintRowAttention(row: HTMLElement, plan: PlanView, locale: string) {
+  const env = frame?.env;
+  const textChild = env ? childRollupText(plan.childPlans, plan.sourceId, env.locale, env.childNeedsYou) : '';
+  let child = row.querySelector<HTMLElement>('[data-testid="board-child-plans"]');
+  if (!textChild) child?.remove();
+  else {
+    if (!child) {
+      child = testid(el('span', 'ap-child-progress'), 'board-child-plans');
+      row.querySelector('.oc-sdk-row-main')?.append(child);
+    }
+    if (child.textContent !== textChild) child.textContent = textChild;
+  }
   const { count, complete } = rowAttention(plan);
   let badge = row.querySelector<HTMLElement>('[data-testid="plan-needs-you-count"]');
   if (frame?.inbox?.model.availability !== 'ready' || count === 0) { badge?.remove(); return; }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { childPlanProgressModules } from './child-plan-progress-modules.ts';
 
 function fixture() {
   // The primitive seam models its two global listeners retaining the content.
@@ -25,7 +26,7 @@ function fixture() {
       if (options.open) { h.open = true; listeners.set(docListener, content); listeners.set(windowListener, content); }
       handles.push(h); return h;
     },
-  } : {} });
+  } : childPlanProgressModules[name] ?? {} });
   return { exports, handles, listeners };
 }
 

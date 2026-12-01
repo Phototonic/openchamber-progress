@@ -176,6 +176,18 @@ or identity is uncertain, stop and tell the coordinator. Never silently drop
 the prerequisite or put another plan's task ID in local `dependencies`.
 This does not change the target, grant write authority, or start work.
 
+When a separately reported plan represents one of your tasks, the coordinator
+can link it for display if they own it or its owner is a verified descendant
+session in the same source. Read both plans and use their exact IDs and current
+revisions, never a title or a session assignment alone:
+`{"op":"relate","plan":"release","oid":"show-checks","rev":2,"item":"checks","action":"set","relation":{"kind":"child-plan","plan":"verification","targetRev":3}}`.
+Omit the target item and any session ID. Only one level is supported; unlink
+before replacing a task's child. Remove by naming the same task and child plan
+with `action:"remove"` and no `targetRev`. The child display is not a task status,
+assignment, prerequisite or change to the parent's local finish. If unsupported
+or ownership is uncertain, stop; never strip the relation or substitute a
+session link.
+
 For a deliberately blocked task, optionally report `blocker` with only
 `category`, `reason` and `nextAction`. Categories are `decision`, `dependency`,
 `review`, `external`, `other`; each prose field must be nonblank, at most 512

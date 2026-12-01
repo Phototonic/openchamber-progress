@@ -26,6 +26,7 @@ import type { DetailView } from './default-view.ts';
 import { planStatus, planStatusLabel, type PlanStatus } from './plan-status.ts';
 import { doneSpanLabel, planSpanLabel } from './reported-durations-view.ts';
 import { turnObservationFor, turnObservationText, type TurnObservationView } from './turn-observation.ts';
+import { childTaskProgress, type ChildNeedsYou } from './child-plan-progress.ts';
 
 /** `applyDeviceHooks` (phone-layout.ts) applies these to the document element from the host's ready
  * device hints; CSS remains responsive without hints.
@@ -339,6 +340,7 @@ export interface Env {
   unverifiedSources: ReadonlySet<string>;
   /** The last read succeeded and capture is on; together with an active plan this gates motion. */
   view: { fresh: boolean; captureEnabled: boolean };
+  childNeedsYou?: ChildNeedsYou;
   openSession?: (sessionId: string) => void;
   openDocumentUrl?: (url: string) => void;
   /** For explicit activation of an admitted live session link. */
@@ -1676,8 +1678,15 @@ function rowMeta(p: Paint, row: ProgressRow) {
     const open = new Set(facts.filter(f => f.kind !== 'task' || f.status !== 'done').map(prerequisiteKey)).size;
     if (open) meta.append(el('span', 'ap-muted', say('Waits on {n}', p.env.locale, { n: open })));
   }
+  const child = childRowFact(p, item.id);
+  if (child) meta.append(testid(el('span', 'ap-child-progress', `${child.label}: ${child.value}`), `list-child-plan-${item.id}`));
   if (item.status === 'blocked' && item.reportedBlocker?.state === 'invalid') meta.append(testid(warningLine(say('Reported details couldn’t be read', p.env.locale), 'warning', 'span'), `task-blocker-warning-${item.id}`));
   return meta.childNodes.length ? meta : null;
+}
+
+function childRowFact(p: Paint, id: string) {
+  const fact = p.detail.relations?.children?.rows.find(r => r.item === id);
+  return fact && childTaskProgress(fact, p.plan.sourceId, p.env.locale, p.env.childNeedsYou);
 }
 
 /** Recorded prerequisites of any task, in recorded order (done ones too); never inferred. */
@@ -1716,6 +1725,8 @@ function rowFacts(p: Paint, row: ProgressRow) {
     return dd;
   };
   text.push([say('Status', locale), row.state ? say(STATE_WORD[row.state], locale) : statusLabel(item.status, locale)]);
+  const child = childRowFact(p, item.id);
+  if (child) add(child.label, child.value, child.value, `list-child-fact-${item.id}`);
   // Reported blocker details: the same facts and hooks as before, now in the row.
   if (item.status === 'blocked') {
     const b = item.reportedBlocker;

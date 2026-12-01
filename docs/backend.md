@@ -2168,8 +2168,8 @@ namespaces. A capable `relate` write installs it in the same transaction as
 the revision and receipt; it is not installed by opening a store, health, or
 reading a plan. The primary key indexes outgoing references by source, local
 plan, kind and task; the incoming index selects live targets by source and
-target plan. A plan-level relation may use the reserved empty target-item
-slot when that kind is implemented. No existing snapshot or history backfill
+target plan. A `child-plan` relation uses the empty target-item slot. No
+existing snapshot or history backfill
 is necessary.
 
 SQL triggers on committed structural snapshot replacement and plan deletion
@@ -2192,3 +2192,22 @@ existing selected-reading refresh cadence without querying per task. When
 search replaces the list poll, its first batch can return a relation overlay
 for the selected key in the same read transaction as the freshness row;
 other result keys do not traverse relations.
+
+Child-plan admission reuses the explicit session ancestry check in the
+companion and rechecks the recorded target owner and revision in the Store
+transaction. It checks incoming and outgoing live child edges to reject a
+second nesting level regardless of insertion order. Archiving does not
+discard the link; deletion retires it without retaining child contents.
+Removing or converting the parent task clears its edge, including on older
+structural writers. These use the same relation triggers and schema.
+
+Detail child facts and opt-in list summaries read only directly referenced
+current snapshots. Each uses a separate bounded read budget (32 snapshots,
+8 MiB; at most 128 detail edges or 32 distinct compact references per parent);
+list pages share the snapshot budget across their rows. In board search,
+the selected task's child facts travel on the same `planRelations` overlay
+in `/v1/search-state`, with no separate freshness request. No additional
+history scan, host request, parent mutation or inbox scan is needed.
+The guest joins any positive child attention hint to the existing
+device-filtered inbox at the same source, plan and revision pins.
+No second inbox entry or count is authored.
