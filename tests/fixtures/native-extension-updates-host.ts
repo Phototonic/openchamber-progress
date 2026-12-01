@@ -1,4 +1,4 @@
-/** Actual web 2.7.1 update acceptance; owns only fresh HOME/XDG/network/browser roots. */
+/** Actual web update acceptance; owns only fresh HOME/XDG/network/browser roots. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,6 +9,7 @@ import { once } from 'node:events';
 import { networkInterfaces } from 'node:os';
 import { createHash } from 'node:crypto';
 import { OpenCode } from '@opencode/client';
+import { hostPackageVersion } from '../../scripts/host-package-version.ts';
 import { isolatedEnvironment } from './managed.ts';
 import { readManagedBinding, managedBindingFile, managedExpectationFile } from '../../shared/managed-binding.ts';
 import { Store } from '../../shared/store.ts';
@@ -20,9 +21,11 @@ const arg=(name:string)=>{const i=process.argv.indexOf(name);return i<0?undefine
 const hostModule=arg('--host-module'),binary=arg('--opencode-binary'),chromium=arg('--chromium'),artifacts=arg('--artifacts');
 assert.ok(hostModule&&binary&&chromium&&artifacts,'explicit host module, independent CLI, Chromium and artifact directory required');
 for(const file of [hostModule,binary,chromium])assert.ok(path.isAbsolute(file)&&fs.statSync(file).isFile());
-const serverEntry=path.basename(hostModule)==='install.js'?path.resolve(path.dirname(hostModule),'../../index.js'):hostModule;
+const hostEntry=fs.realpathSync(hostModule);
+const serverEntry=path.basename(hostEntry)==='install.js'?path.resolve(path.dirname(hostEntry),'../../index.js'):hostEntry;
 const hostDir=path.resolve(path.dirname(serverEntry),'lib/guests');
-assert.equal(JSON.parse(fs.readFileSync(path.resolve(path.dirname(serverEntry),'../package.json'),'utf8')).version,'2.7.1');
+const hostVersion=hostPackageVersion(serverEntry);
+assert.equal(hostVersion,'2.8.2','OpenChamber 2.8.2 host package required');
 const output=path.resolve(artifacts);fs.mkdirSync(output,{recursive:true});
 const write=(name:string,value:unknown)=>fs.writeFileSync(`${output}/${name}.json`,JSON.stringify(value,null,2)+'\n');
 const hash=(file:string)=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -75,7 +78,7 @@ if(arg('--fallback-server')) {
 }else {
   const root=arg('--worker')!,env=process.env,work=`${root}/work`,bare=`${root}/remote.git`,id='agent-progress-probe';
   assert.notEqual(fs.readlinkSync('/proc/self/ns/net'),arg('--parent-network'));assert.deepEqual(Object.keys(networkInterfaces()),['lo']);assert.equal(env.HOME,`${root}/home`);
-  const results:any={pass:false,host:'2.7.1',scope:'Linux web; local bare Git mapping; no public Git reachability or desktop certification',checks:[],bundles:Object.fromEntries(entries.map(e=>[e,hash(e)]))};
+  const results:any={pass:false,host:hostVersion,scope:'Linux web; local bare Git mapping; no public Git reachability or desktop certification',checks:[],bundles:Object.fromEntries(entries.map(e=>[e,hash(e)]))};
   const check=(id:string,pass:boolean)=>{results.checks.push({id,pass});write('results',results);assert.ok(pass,id);};
   const wait=async<T>(fn:()=>Promise<T>,ok:(v:T)=>boolean,label:string,ms=20000)=>{for(const end=Date.now()+ms;;){let v:T|undefined;try{v=await fn();}catch{}if(v!==undefined&&ok(v))return v;assert.ok(Date.now()<end,label);await new Promise(r=>setTimeout(r,50));}};
   const git=(args:string[],cwd=work)=>{assert.ok(cwd===root||cwd.startsWith(root+'/'));const r=spawnSync('/usr/bin/git',['-c','credential.helper=','-c','core.hooksPath=/dev/null',...args],{cwd,env,encoding:'utf8',timeout:30000,maxBuffer:4000000});assert.equal(r.status,0,`${args[0]} failed`);return r.stdout.trim();};
@@ -112,7 +115,7 @@ const r=spawnSync('/usr/bin/git',['-c','credential.helper=','-c','core.hooksPath
       assert.equal(JSON.parse(fs.readFileSync(`${work}/build/companion/package.json`,'utf8')).version,version);
       const revision=commit(`Synthetic built ${version}`);publishRefs(git(['branch','--show-current']));(results.fixtureBuilds??=[]).push({version,revision,bundles:Object.fromEntries(entries.map(e=>[e,hash(`${work}/${e}`)]))});return revision;
     };
-    write('versions',{host:'2.7.1',opencode:'2.2.7',node:process.version,bun:spawnSync('bun',['--version'],{encoding:'utf8',timeout:5000}).stdout.trim(),chromium:spawnSync(chromium,['--version'],{env,encoding:'utf8',timeout:5000}).stdout.trim(),sourceRevision:spawnSync('/usr/bin/git',['rev-parse','HEAD'],{encoding:'utf8',timeout:5000}).stdout.trim(),candidateBundles:results.bundles,fixtureInitialCommit:initial,seams:['fixture-only DNS and constrained Git executable mapping to local bare remote','synthetic version builds in disposable projection','local scripted provider; no paid model']});
+    write('versions',{host:hostVersion,opencode:'2.2.7',node:process.version,bun:spawnSync('bun',['--version'],{encoding:'utf8',timeout:5000}).stdout.trim(),chromium:spawnSync(chromium,['--version'],{env,encoding:'utf8',timeout:5000}).stdout.trim(),sourceRevision:spawnSync('/usr/bin/git',['rev-parse','HEAD'],{encoding:'utf8',timeout:5000}).stdout.trim(),candidateBundles:results.bundles,fixtureInitialCommit:initial,seams:['fixture-only DNS and constrained Git executable mapping to local bare remote','synthetic version builds in disposable projection','local scripted provider; no paid model']});
     phase='start-host';const {startWebUiServer}=await import(pathToFileURL(serverEntry).href);server=await startWebUiServer({port:0,host:'127.0.0.1',apiOnly:false,attachSignals:false});await wait(async()=>server.isReady(),Boolean,'owned host ready',100000);
     const info=server.getOpenCodeProcessInfo();assert.equal(info.managed,true);remember(info.pid);
     const vars=Object.fromEntries(fs.readFileSync(`/proc/${info.pid}/environ`,'utf8').split('\0').filter(Boolean).map(v=>{const i=v.indexOf('=');return[v.slice(0,i),v.slice(i+1)];}));assert.equal(vars.HOME,env.HOME);
@@ -166,7 +169,7 @@ const r=spawnSync('/usr/bin/git',['-c','credential.helper=','-c','core.hooksPath
     write('retention',{samePermissions:{grants:true,scopes:true,pausedFlag:true,storageIdentity:true,syntheticAccount:true,syntheticSettings:true,privateBinding:true,history:true,deviceLanguage:true},accountInput:'published host auth-store API seed; no integration/OAuth setup',language:'real SDK device-storage preference selected in UI before update; Russian retained after remount'});
     // Exercise paused state independently: disabled remains disabled after replacement.
     await api('PUT',`/api/guests/${id}/enabled`,{enabled:false});const paused=await readExtensionStore(persist);const {updateGuest,checkAllGuestUpdates,clearGuestUpdateCache,UPDATE_CHECK_TTL_MS}=await import(pathToFileURL(`${hostDir}/updates.js`).href);const {listInstalledGuests}=await import(pathToFileURL(`${hostDir}/catalog.js`).href);
-    const guest=(await listInstalledGuests({persistPath:persist})).find((g:any)=>g.id===id);assert.ok(guest);const repeated=await updateGuest({guest,origin:guest.gitOrigin,persistPath:persist,openchamberVersion:'2.7.1',gitBinary:wrapper});check('paused-explicit-module-update',repeated.ok);assert.deepEqual(await readExtensionStore(persist),paused);await api('PUT',`/api/guests/${id}/enabled`,{enabled:true});await active();
+    const guest=(await listInstalledGuests({persistPath:persist})).find((g:any)=>g.id===id);assert.ok(guest);const repeated=await updateGuest({guest,origin:guest.gitOrigin,persistPath:persist,openchamberVersion:hostVersion,gitBinary:wrapper});check('paused-explicit-module-update',repeated.ok);assert.deepEqual(await readExtensionStore(persist),paused);await api('PUT',`/api/guests/${id}/enabled`,{enabled:true});await active();
     phase='clock-seam';clearGuestUpdateCache(persist);const now=Date.now();await checkAllGuestUpdates({persistPath:persist,gitBinary:wrapper,now});n=fetches();await checkAllGuestUpdates({persistPath:persist,gitBinary:wrapper,now:now+UPDATE_CHECK_TTL_MS-1});check('module-clock-before-ttl-cached',fetches()===n);await checkAllGuestUpdates({persistPath:persist,gitBinary:wrapper,now:now+UPDATE_CHECK_TTL_MS});check('module-clock-at-ttl-fetches',fetches()>n);cadence.clockSeam={beforeBoundaryFetches:0,atBoundaryFetches:fetches()-n,elapsedBrowserHour:false};
     phase='added-capability-deferral';buildVersion(next(2),true);await browser.settings();await browser.check();await browser.update(next(2),true);await browser.defer();const deferred=await row();write('approval',{deferred:{version:deferred.version,capabilities:deferred.capabilities,enabled:deferred.enabled}});check('deferred-bytes-already-replaced',deferred.version===next(2));check('unapproved-capability-not-granted',!deferred.capabilities.granted.includes('model'));
     // Empty input is also invalid AFTER approval, so even a broken permission

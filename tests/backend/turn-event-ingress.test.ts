@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -71,23 +71,20 @@ test('consumer failure returns a fixed error rather than acknowledging or exposi
   await reply(await service.request(JSON.stringify(turnEventWire())), 503, { error: 'session-event-unavailable' });
 });
 
-test('OpenChamber 2.7.1 parses and dispatches the subscription only after scope approval, with no frame or transcript', { timeout: 10_000 }, async t => {
-  const moduleFile = process.env.AGENT_PROGRESS_HOST_MODULE;
-  if (!moduleFile || !path.isAbsolute(moduleFile)) return t.skip('not run: supply an isolated host install.js via AGENT_PROGRESS_HOST_MODULE');
-  let sdk, schemas, grant, events;
-  try {
-    if (hostPackageVersion(moduleFile) !== '2.7.1') return t.skip('not run: host package is not OpenChamber 2.7.1');
-    const resolve = createRequire(moduleFile).resolve;
-    const sibling = (name: string) => pathToFileURL(path.join(path.dirname(moduleFile), name)).href;
-    [sdk, schemas, grant, events] = await Promise.all([
-      import(pathToFileURL(resolve('@openchamber/sdk')).href),
-      import(pathToFileURL(resolve('@openchamber/sdk/schemas')).href),
-      import(sibling('grant-scope.js')),
-      import(sibling('session-events.js')),
-    ]);
-  } catch {
-    return t.skip('not run: could not load the isolated OpenChamber 2.7.1 modules');
-  }
+test('OpenChamber 2.8.2 parses and dispatches the subscription only after scope approval, with no frame or transcript', { timeout: 10_000 }, async t => {
+  const supplied = process.env.AGENT_PROGRESS_HOST_MODULE;
+  if (!supplied) return t.skip('not run: supply an isolated host install.js via AGENT_PROGRESS_HOST_MODULE');
+  assert.ok(path.isAbsolute(supplied), 'explicit absolute host installer path required');
+  const moduleFile = realpathSync(supplied);
+  assert.equal(hostPackageVersion(moduleFile), '2.8.2', 'OpenChamber 2.8.2 host package required');
+  const resolve = createRequire(moduleFile).resolve;
+  const sibling = (name: string) => pathToFileURL(path.join(path.dirname(moduleFile), name)).href;
+  const [sdk, schemas, grant, events] = await Promise.all([
+    import(pathToFileURL(resolve('@openchamber/sdk')).href),
+    import(pathToFileURL(resolve('@openchamber/sdk/schemas')).href),
+    import(sibling('grant-scope.js')),
+    import(sibling('session-events.js')),
+  ]);
 
   // The extracted host catalog uses this same host-resolved SDK parser.
   const rawPackage = readFileSync(new URL('../../package.json', import.meta.url), 'utf8');
