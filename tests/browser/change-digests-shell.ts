@@ -2,7 +2,7 @@
 // disposable HTTP services over SQLite (cleanup-service fixture; current TypeScript service by
 // default, the checked-in generated service with `built`). The bearer stays in this process.
 // Frames: page/page2 share device namespace `profile-1`; page3 uses `profile-2`; panel/status are
-// present to prove they start no digest work. Labelled QA seams only (never shipped): held
+// present for scoped return-summary or unscoped History checks. Labelled QA seams only: held
 // service replies, storage faults, the device-storage feature flag, account and store switches.
 // NOT native-host, relay or cross-device proof.
 import { createServer, type Server } from 'node:http';
@@ -21,7 +21,7 @@ const frames=${JSON.stringify(FRAMES)},surfaceOf=f=>f.startsWith('page')?'page':
 const send=(f,m)=>frame(f).contentWindow.postMessage({channel:'openchamber.sdk',v:1,...m},'*');
 window.frame=frame;
 // devices: one Map per synthetic device namespace (browser profile + runtime + installation).
-window.qa={account:'account-example',session:'session-example',store:0,deviceStorage:true,ns:{page:'profile-1',page2:'profile-1',page3:'profile-2',panel:'profile-1',status:'profile-1'},devices:{},instance:new Map(),
+window.qa={account:'account-example',session:new URLSearchParams(location.search).has('unscoped')?null:'session-example',store:0,deviceStorage:true,ns:{page:'profile-1',page2:'profile-1',page3:'profile-2',panel:'profile-1',status:'profile-1'},devices:{},instance:new Map(),
  holds:[],held:[],requests:[],storageLog:[],storageFaults:[],errors:[],flight:0,stripDigests:false,partialInbox:false,locale:'en'};
 const device=f=>qa.devices[qa.ns[f]]??=new Map();
 const ready=f=>send(f,{type:'ready',payload:{theme,locale:qa.locale,directory:'/fixture/Alpha',session:qa.session?{id:qa.session,title:'Example session',busy:false}:null,surface:surfaceOf(f),connection:{connected:true,account:qa.account},settings:{},item:null,...(qa.deviceStorage?{features:{deviceStorage:true}}:{})}});
@@ -197,6 +197,36 @@ export async function startDigestShell(built = false, layout = false) {
     /** Revision-bound fixture: more than 128 revisions after the baseline. */
     many(n: number) { for (let i = 0; i < n; i++) status('P-gap', 'T2', i % 2 ? 'pending' : 'working'); },
     advance(plan: string, id: string) { status(plan, id, 'working'); },
+    /** Two contributors in one selected session, and one plan whose changes must never count. */
+    returnSummary: (() => {
+      const session = 'session-return';
+      const plan = 'P-return-completions', blocker = 'P-return-blocker', outside = 'P-return-outside';
+      const applyReturn = (id: string, request: Record<string, unknown>) => {
+        const result = s0.store.apply({
+          ...request, plan: id, rev: rev(id), oid: `qa-return-${++fixtureWrites}`,
+        }, { ...actor, sessionId: id === outside ? 'session-elsewhere' : session });
+        return result.rev;
+      };
+      const change = (id: string, changes: Record<string, string>) => applyReturn(id, {
+        op: 'change', changes: Object.entries(changes).map(([id, status]) => ({ id, status })),
+      });
+      return {
+        session, plan, blocker, outside,
+        start() {
+          const tasks = (...titles: string[]) => titles.map((title, i) => ({ id: `T${i}`, title, kind: 'task', status: 'pending' }));
+          applyReturn(plan, { op: 'start', title: 'Publish the illustrated reference and accompanying examples', items: tasks('Illustrate method', 'Check examples', 'Proofread reference') });
+          applyReturn(blocker, { op: 'start', title: 'Prepare the narrated demonstration and accessible transcript', items: tasks('Record narration', 'Prepare transcript') });
+          applyReturn(outside, { op: 'start', title: 'Other session example', items: tasks('Check scope') });
+        },
+        highlights() {
+          change(outside, { T0: 'done' });
+          change(plan, { T0: 'done', T1: 'done' });
+          change(blocker, { T0: 'blocked' });
+        },
+        later: () => change(plan, { T2: 'done' }),
+        duringSave: () => change(blocker, { T1: 'blocked' }),
+      };
+    })(),
     /** Focused recorded-prerequisite fixture on `P-prerequisites`; statuses are retained by every revise. */
     prerequisites: (() => {
       const plan = 'P-prerequisites';

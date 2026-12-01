@@ -80,7 +80,7 @@ function harness() {
   const vc: any = {
     ui: spec.initialUi(), ctx: {}, identity: 'test', session: { id: S.M }, directory: '/fixture/Alpha',
     read: { plans: [plan], binding: { verified: true }, captureEnabled: true, truncated: false },
-    detail: () => null, detailPlan: () => null, runs: () => null, live: EMPTY_LIVE,
+    detail: () => null, detailPlan: () => null, runs: () => null, returnSummary: () => null, live: EMPTY_LIVE,
     env: { locale: 'en', now: Date.parse(at(0)), live: EMPTY_LIVE, boundSource: plan.sourceId, view: { fresh: true, captureEnabled: true } },
     host: { openSurface: async (surface: string) => { opens.push(surface); } },
     invalidate: () => { invalidations++; },

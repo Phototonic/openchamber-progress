@@ -14,6 +14,8 @@ import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
 import type { DigestPanel } from '../../ui/shared/change-digest.ts';
 import * as digestModule from '../../ui/shared/change-digest.ts';
 import * as checkpoint from '../../ui/shared/change-digest-checkpoint.ts';
+import * as returnSummary from '../../ui/shared/return-summary.ts';
+import type { ReturnSummaryPanel } from '../../ui/shared/return-summary-contract.ts';
 import * as source from '../../ui/shared/source.ts';
 import * as summaries from '../../ui/shared/summary.ts';
 import * as cleanup from '../../ui/shared/cleanup.ts';
@@ -83,10 +85,10 @@ async function until(cond: () => boolean, what: string, ms = 4000) {
 }
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); await new Promise((r) => setTimeout(r, 20)); for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
 
-function frame(label: string, svc: Proxy, device: Device, options: { account?: string; features?: boolean; surface?: 'page' | 'panel' | 'status' } = {}) {
+function frame(label: string, svc: Proxy, device: Device, options: { account?: string; features?: boolean; surface?: 'page' | 'panel' | 'status'; returnSession?: string } = {}) {
   const surface = options.surface ?? 'page';
   const listeners: Record<string, (v?: any) => void> = {};
-  const docListeners: Record<string, () => void> = {};
+  const docListeners: Record<string, (event?: any) => void> = {};
   class Node {
     dataset: Record<string, string> = {}; children: Node[] = [];
     get firstElementChild() { return this.children[0] ?? null; }
@@ -98,7 +100,9 @@ function frame(label: string, svc: Proxy, device: Device, options: { account?: s
   }
   const node = () => new Node();
   const mount = node();
-  const document = { documentElement: node(), head: node(), body: node(), visibilityState: 'visible', activeElement: null, getElementById: (id: string) => (id === 'root' ? mount : {}), addEventListener: (name: string, fn: () => void) => { docListeners[name] = fn; }, scrollingElement: { scrollTop: 0 } };
+  let pickerOpen = false;
+  mount.querySelectorAll = (selector?: string) => pickerOpen && selector === '[aria-haspopup][aria-expanded="true"]' ? [node()] : [];
+  const document = { documentElement: node(), head: node(), body: node(), visibilityState: 'visible', activeElement: null, getElementById: (id: string) => (id === 'root' ? mount : {}), addEventListener: (name: string, fn: (event?: any) => void) => { docListeners[name] = fn; }, scrollingElement: { scrollTop: 0 } };
   let account = options.account ?? 'account-example';
   const host = {
     serviceRequest: (q: GuestRequest) => svc.call(label, q),
@@ -111,7 +115,7 @@ function frame(label: string, svc: Proxy, device: Device, options: { account?: s
   const exports: any = {};
   runInNewContext(APP, {
     AbortController,
-    exports, document, navigator: {}, crypto: globalThis.crypto, queueMicrotask, performance, console, setTimeout: () => 1, clearTimeout() {},
+    exports, document, navigator: {}, crypto: globalThis.crypto, queueMicrotask, performance, console, setTimeout: () => 1, clearTimeout() {}, requestAnimationFrame: queueMicrotask,
     window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } },
     require: (name: string) => {
       if (name in appCountsModules) return appCountsModules[name];
@@ -129,6 +133,7 @@ function frame(label: string, svc: Proxy, device: Device, options: { account?: s
       if (name === './i18n.ts') return i18n;
       if (name === './change-digest.ts') return digestModule;
       if (name === './change-digest-checkpoint.ts') return checkpoint;
+      if (name === './return-summary.ts') return returnSummary;
       if (name === './components.ts') return { el: node, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };
       if (name === './live.ts') return { LiveWorkspace: class { snapshot = EMPTY_LIVE; sessionSubscriptionCount = 0; start() {} restart() {} want() {} dispose() {} } };
       if (name === './official.ts') return { OfficialMainState: class { check = async () => ({ next: null, apply: () => false }); } };
@@ -137,6 +142,7 @@ function frame(label: string, svc: Proxy, device: Device, options: { account?: s
   });
   let vc!: ViewContext<Ui>;
   let panel: DigestPanel | null = null;
+  let away: ReturnSummaryPanel | null = null;
   let paints = 0;
   const selected = (c: ViewContext<Ui>) => c.read?.plans.find((p) => p.key === c.ui.selected) ?? null;
   const spec: ViewSpec<Ui> = {
@@ -151,13 +157,20 @@ function frame(label: string, svc: Proxy, device: Device, options: { account?: s
       const p = selected(c);
       // Panel/status ask too, to prove they get nothing; the page asks only on its History tab.
       panel = p && (surface !== 'page' || c.ui.tab === 'history') ? c.digest(p) : null;
+      if (options.returnSession && c.read) away = c.returnSummary(c.read.plans);
     },
   };
   exports.startView(spec);
-  const ready = () => listeners.ready({ session: null, directory: null, connection: { connected: true, account }, locale: 'en', surface, settings: {}, item: null, theme: {}, ...(options.features === false ? {} : { features: { deviceStorage: true } }) });
+  const ready = () => listeners.ready({ session: options.returnSession ? { id: options.returnSession } : null, directory: null, connection: { connected: true, account }, locale: 'en', surface, settings: {}, item: null, theme: {}, ...(options.features === false ? {} : { features: { deviceStorage: true } }) });
   ready();
   return {
-    get vc() { return vc; }, get panel() { return panel; }, get paints() { return paints; },
+    get vc() { return vc; }, get panel() { return panel; }, get paints() { return paints; }, get away() { return away; },
+    picker: (open: boolean) => { pickerOpen = open; },
+    press(active: boolean) {
+      const control = { isConnected: true, closest: (selector: string) => selector === '#root' ? mount : control, setPointerCapture() {} };
+      if (active) docListeners.pointerdown({ button: 0, target: control, pointerId: 1 });
+      else docListeners.pointercancel();
+    },
     open: async (plan = 'P-digest', archived = false, tab: Ui['tab'] = 'history') => {
       await until(() => !!vc, `${label} painted`);
       if (vc.ui.archived !== archived) vc.setUi({ archived, selected: null });
@@ -187,6 +200,73 @@ const keysOf = (device: Device) => [...device.map.keys()];
 const revisionsOf = (device: Device) => [...device.map.values()].map((v: any) => v.revision).sort((a, b) => a - b);
 // The app also reads its independent language preference; only that exact key is not digest work.
 const checkpointOps = (device: Device) => device.log.filter(entry => entry.key !== 'interface-language.v1');
+const identityFor = (b: Backend, plan: string): checkpoint.CheckpointIdentity => ({
+  integrationAccount: 'account-example', storeId: b.f.storeId, binding: { sourceId: b.f.source.id, verified: true },
+  source: b.f.source.id, plan,
+});
+
+test('individual confirmed deletion frees device quota and removes only the deleted plan’s review and seen markers', async () => {
+  await fixture(async (b, svc, device) => {
+    const a = frame('A', svc, device);
+    try {
+      await a.open('P-done', false, 'progress');
+      const deleted = identityFor(b, 'P-done'), neighbor = identityFor(b, 'P-digest');
+      const review = new checkpoint.CheckpointStore(device.storage(), () => true);
+      // Keep an origin and an acknowledgement, as when older-marker compaction does not finish.
+      const seen = new checkpoint.SeenPointStore(device.storage(), () => true, 0);
+      await review.write(deleted, 2);
+      await seen.write(deleted, 1, true, () => true);
+      await seen.write(deleted, 2, false, () => true);
+      const markers = keysOf(device);
+      for (const id of [neighbor, { ...deleted, integrationAccount: 'account-other' }]) {
+        await review.write(id, 1);
+        await seen.write(id, 1, true, () => true);
+      }
+      for (let i = device.map.size; i < 2000; i++) device.map.set(`unrelated.${i}`, i);
+      const retained = keysOf(device).filter(k => !markers.includes(k));
+      a.vc.requestDelete(a.vc.read!.plans.find(p => p.id === 'P-done')!);
+      await until(() => !!a.vc.cleanup.target, 'individual confirmation');
+      a.vc.confirmDelete();
+      await until(() => !a.vc.read?.plans.some(p => p.id === 'P-done') && !device.map.has(markers[0]), 'confirmed delete and review marker cleanup');
+      await settle();
+      assert.deepEqual(keysOf(device), retained, 'remove both seen keys, retaining all other identities');
+      assert.deepEqual(await review.write(neighbor, 2), { ok: true });
+    } finally { a.stop(); }
+  });
+});
+
+test('unchanged return-summary comparison does not request a paint, even when there is no line', async () => {
+  await fixture(async (b, svc, device) => {
+    const a = frame('A', svc, device, { surface: 'panel', returnSession: b.f.actor.sessionId });
+    try {
+      await until(() => a.away?.view.state === 'hidden' && device.map.size === 2, 'empty comparison initialized');
+      await settle();
+      const paints = a.paints;
+      await a.poll();
+      assert.equal(a.paints, paints, 'unchanged checkpoint refresh should not repaint the frame');
+    } finally { a.stop(); }
+  });
+});
+
+for (const guard of ['picker', 'press'] as const) test(`a changed background return-summary comparison waits behind an active ${guard}`, async () => {
+  await fixture(async (b, svc, device) => {
+    const a = frame('A', svc, device, { surface: 'panel', returnSession: b.f.actor.sessionId });
+    try {
+      await until(() => a.away?.view.state === 'hidden' && device.map.size === 2, 'empty comparison initialized');
+      b.f.change('done');
+      await a.poll(); await until(() => a.away?.view.state === 'summary', 'one completion to display');
+      a[guard](true);
+      const paints = a.paints;
+      const seen = new checkpoint.SeenPointStore(device.storage(), () => true, 4);
+      await seen.write(identityFor(b, 'P-digest'), b.revision(), false, () => true);
+      await a.poll();
+      assert.equal(a.paints, paints, `another frame acknowledging the line must not replace this ${guard}`);
+      a[guard](false);
+      if (guard === 'picker') a.vc.invalidate(); // The fixture does not run the real picker's paint timer.
+      await until(() => a.away?.view.state === 'hidden', 'acknowledgement appears after the interaction');
+    } finally { a.stop(); }
+  });
+});
 
 test('digest status translates from pinned semantic facts without review writes or reads', async () => {
   await fixture(async (_b, svc, device) => {
@@ -479,14 +559,16 @@ test('deletion elsewhere during Mark reviewed: a post-delete preflight forgets m
   await fixture(async (b, svc, device) => {
     const a = frame('A', svc, device);
     await a.open('P-done'); await ready(a); a.panel!.markReviewed(trusted); await until(() => a.panel!.review === 'saved', 'saved');
+    await new checkpoint.SeenPointStore(device.storage(), () => true, 4).write(identityFor(b, 'P-done'), 1, true, () => true);
     reopenAndFinish(b, 1); await a.poll(); await a.refresh();
     const hold = svc.hold('/v1/plan', 'A', true);
     a.panel!.markReviewed(trusted); await until(() => a.panel!.review === 'pending', 'pending');
     await b.act('delete', 'P-done');
     hold(); await until(() => a.panel?.state === 'unavailable', 'retired');
     assert.equal(a.panel!.unavailable!.reason, 'missing');
-    await until(() => device.map.size === 0, 'markers forgotten');
-    assert.equal(device.writes().length, 1, 'only the earlier, pre-delete acknowledgement was ever written');
+    await settle();
+    assert.equal(device.map.size, 0, 'confirmed 404 removes both kinds of marker');
+    assert.equal(device.writes().length, 2, 'only the earlier, pre-delete markers were ever written');
     a.stop();
   });
   // (b) A preflight reply captured before deletion is released only after this frame's list

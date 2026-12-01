@@ -394,6 +394,36 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-digest-actions button{max-width:100%;white-space:normal;min-height:28px}
 .ap-digest [aria-disabled="true"]{opacity:.55;cursor:not-allowed}
 .ap-digest button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
+/* "Since you last looked" (rail and Work Status): one quiet line that opens in place. Static; the
+   line and its details share one muted card, and words carry every count. */
+.ap-return{display:flex;flex-direction:column;min-width:0;border-radius:var(--oc-radius,10px);background:var(--oc-muted-surface)}
+.ap-return-line{display:flex;align-items:flex-start;gap:6px;width:100%;min-width:0;min-height:28px;margin:0;padding:5px 8px;border:0;border-radius:inherit;background:none;color:var(--oc-fg);font-size:12px;line-height:1.45;text-align:start;cursor:pointer}
+.ap-return-line:hover{background:var(--oc-hover)}
+.ap-return-line:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
+.ap-return-line>.ap-icon{width:14px;height:14px;margin-top:2px;color:var(--oc-info-text,var(--oc-info))}
+.ap-return-line>.ap-icon:last-child{color:var(--oc-muted)}
+.ap-return-line[aria-expanded="true"]>.ap-icon:last-child{transform:rotate(180deg)}
+.ap-return-line[aria-expanded="true"]{border-bottom-left-radius:0;border-bottom-right-radius:0}
+.ap-return-text{flex:1 1 auto;min-width:0;font-weight:500;overflow-wrap:anywhere}
+.ap-return-details{display:flex;flex-direction:column;gap:8px;min-width:0;padding:8px 8px 8px 28px;border-top:1px solid var(--oc-border)}
+.ap-return-plans{display:flex;flex-direction:column;gap:8px;min-width:0}
+.ap-return-plan{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ap-return-plan-title{font-size:12px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.ap-return-plan-counts{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:12px;font-variant-numeric:tabular-nums}
+.ap-return-count{display:inline-flex;align-items:center;gap:4px;min-width:0}
+.ap-return-count>.ap-mark{width:12px;height:12px}
+.ap-return-range{font-size:11px;color:var(--oc-muted)}
+.ap-return-details .ap-note,.ap-return-details .ap-warn{overflow-wrap:anywhere}
+.ap-return-actions{gap:6px}
+.ap-return-actions button{max-width:100%;white-space:normal;min-height:28px}
+.ap-return button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
+/* Work Status keeps the card short: no leading icon, update ranges or per-change note (the rail shows them). */
+.ap[data-surface="status"] :is(.ap-return-line>.ap-icon:first-child,.ap-return-range,.ap-return-per-change){display:none}
+.ap[data-surface="status"] .ap-return-line{padding:4px 6px}
+.ap[data-surface="status"] .ap-return-details{gap:6px;padding:6px}
+.ap[data-surface="status"] .ap-return-plan-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) :is(.ap-return-line,.ap-return-actions button){min-height:44px}html:not([data-device-pointer="fine"]) .ap-return-line{align-items:center}html:not([data-device-pointer="fine"]) .ap-return-line>.ap-icon{margin-top:0}}
+@media(forced-colors:active){.ap-return{border:1px solid CanvasText}.ap-return-line>.ap-icon{color:CanvasText}.ap-return-details{border-top-color:CanvasText}}
 .ap-history{display:flex;flex-direction:column}
 .ap-history-row{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--oc-border);font-size:12px}
 .ap-history-rev{font-weight:600;font-variant-numeric:tabular-nums}
