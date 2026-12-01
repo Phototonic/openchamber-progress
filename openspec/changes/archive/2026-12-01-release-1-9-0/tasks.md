@@ -1,3 +1,7 @@
+## Archive status
+
+This archive records the accepted development scope, not approval to promote. The host floor and isolated installer checks landed in #249, marks in #250, the return summary in #248, dependency handling in #251, map checks in #246, and read contention handling in #247. The linked PRs record feature-level verification. On OpenChamber 2.8.2, pointer hover is obstructed and opening the panel from a keyboard-focused mark was not observed; see `docs/compatibility.md`. The task-activity feasibility item is not a shipped feature. The separate release-candidate checks and maintainer approval in 8.2 are not certified by this archive.
+
 ## 1. Host floor and isolated validation kit
 
 - [ ] 1.1 Raise the install engine and exact SDK pin together. Update the lock, package verifiers, pinned-host assertions, current README/Setup/compatibility/contributor guidance and changelog inputs. Remove only fallbacks that support exclusively hosts below the floor; preserve optional features, mixed Progress versions and explicit legacy recovery.
@@ -39,5 +43,5 @@
 
 ## 8. Release acceptance
 
-- [ ] 8.1 Reconcile the guides and release-note inputs with what actually passed, including the floor, exactly one new grant, idle mark lifetime, summary clearing, any audit deferral and honest platform scope. Prepare matching release and companion versions and curated notes only in release preparation.
+- [x] 8.1 Reconcile the guides and release-note inputs with what actually passed, including the floor, exactly one new grant, idle mark lifetime, summary clearing, any audit deferral and honest platform scope. Prepare matching release and companion versions and curated notes only in release preparation.
 - [ ] 8.2 Validate accepted source in disposable full-history portable CI; build all nine outputs reproducibly, with none tracked on development. On the separate built promotion candidate verify SDK checks, package and Git projections, actual floor/refusal installer behavior, managed lifecycle, native update deferral/reapproval and the isolated scripted release journeys. Do not promote without passing required gates and maintainer approval.
