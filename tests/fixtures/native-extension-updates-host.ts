@@ -151,7 +151,11 @@ if(arg('--fallback-server')) {
     fs.writeFileSync(`${work}/fixture-marker.txt`,'same-version changed bytes\n');commit('Synthetic same-version change');publishRefs('main');await browser.check();check('same-version-no-offer',!(await row()).update);
     phase='higher-version-update';const builtRevision=buildVersion(next(1));await browser.check();await browser.available();check('check-does-not-install',(await row()).version===baseline);await browser.update(next(1),false);
     check('native-update-installed',(await row()).version===next(1));assert.deepEqual(await readExtensionStore(persist),trustBefore,'grants/scopes/storage/paused unchanged');assert.deepEqual(await getGuestAuth(id,auth),authBefore);
-    await browser.close();await active();const afterSetup=await service('/v1/setup'),serviceAfter=readServicePid(id);assert.ok(serviceAfter);remember(serviceAfter);check('service-generation-replaced',serviceBefore!==serviceAfter&&!fs.existsSync(`/proc/${serviceBefore}`));check('binding-retained',JSON.stringify(readManagedBinding(env))===JSON.stringify(binding));check('history-retained',store.history(binding.source.id,'P-managed').data.length===1);
+    await browser.close();await active();const firstSetup=await service('/v1/setup'),serviceAfter=readServicePid(id);assert.ok(serviceAfter);remember(serviceAfter);check('service-generation-replaced',serviceBefore!==serviceAfter&&!fs.existsSync(`/proc/${serviceBefore}`));check('binding-retained',JSON.stringify(readManagedBinding(env))===JSON.stringify(binding));check('history-retained',store.history(binding.source.id,'P-managed').data.length===1);
+    // An active inventory entry can still be the old companion while OpenCode
+    // reconciles watched sources. Require the new observation without a report or reload.
+    const afterSetup=firstSetup.body.delivery?.observation==='matching'?firstSetup:
+      await wait(()=>service('/v1/setup'),reply=>reply.body.delivery?.observation==='matching','watched companion observes replacement');
     check('watched-update-observation-matches',afterSetup.body.delivery?.observation==='matching');
     results.afterViews=await browser.views(1,2,1);const contextsAfter=await browser.contexts();
     check('device-language-retained',await browser.guest('page','document.documentElement.lang')==='ru');await browser.language('page','en');
