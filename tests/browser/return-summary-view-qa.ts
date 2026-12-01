@@ -6,6 +6,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -51,7 +52,7 @@ try {
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
     await settle();
   };
-  const at = (selector: string) => evaluate<[number, number]>(`const n=d.querySelector(${JSON.stringify(selector)});if(!n)throw Error('Missing '+${JSON.stringify(selector)});const a=n.getBoundingClientRect();return [a.x+Math.min(20,a.width/2),a.y+a.height/2]`);
+  const at = (selector: string) => evaluate<[number, number]>(`const n=d.querySelector(${javascriptLiteral(selector)});if(!n)throw Error('Missing '+${javascriptLiteral(selector)});const a=n.getBoundingClientRect();return [a.x+Math.min(20,a.width/2),a.y+a.height/2]`);
   const tap = async (selector: string) => {
     const [x, y] = await at(selector);
     await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
@@ -60,7 +61,7 @@ try {
   };
   const focused = () => evaluate<string | null>('return d.activeElement?.closest("[data-testid]")?.dataset.testid ?? null');
   const shot = async (name: string, selector: string) => {
-    const clip = await evaluate(`const r=d.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:Math.max(0,r.x-8),y:Math.max(0,r.y-8),width:r.width+16,height:r.height+16,scale:1}`);
+    const clip = await evaluate(`const r=d.querySelector(${javascriptLiteral(selector)}).getBoundingClientRect();return {x:Math.max(0,r.x-8),y:Math.max(0,r.y-8),width:r.width+16,height:r.height+16,scale:1}`);
     const { data } = await send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: true });
     writeFileSync(join(output, `${name}.png`), Buffer.from(data, 'base64'));
   };
