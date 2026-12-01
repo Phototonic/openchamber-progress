@@ -1903,6 +1903,11 @@ unchanged. Ambiguous publication, partial databases, sidecars and uncheckpointed
 folders are retained/refused, never repaired/adopted. Rollback retains format 3;
 readers that predate format 3 refuse it, even complete records.
 
+Only SQLite's optional journal, WAL and SHM may disappear during a filesystem
+check. If the exact sidecar is still absent on recheck, Setup uses the normal
+absence path, including any recorded volume proof. This does not admit orphaned
+sidecars, bypass present-file safety checks, or tolerate loss of a required file.
+
 Setup exposes only optional `freshProgress` for format 3 and `migrationProgress`
 for format 2, never translating families. Before a fresh journal exists,
 `delivery.migration` is `none` and progress is absent. Durable fresh progress has

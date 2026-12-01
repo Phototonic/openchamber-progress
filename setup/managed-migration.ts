@@ -2,7 +2,7 @@ import {lstatSync,opendirSync,readFileSync,readdirSync,type BigIntStats} from 'n
 import path from 'node:path';
 import {readBinding,type Binding,verifyStore} from '../shared/binding.ts';
 import {managedBindingFile,managedSourceRoots,managedPath,publishPrivateJson,ManagedBindingError,managedExpectationFile,readManagedBinding,readInitialJournalPair,finishInitialJournalPair} from '../shared/managed-binding.ts';
-import {privatePaths,isOwned,PlatformError,requirePlatformWriteBoundary,requirePlatformStoreFence,windows,windowsPaths} from '../shared/platform.ts';
+import {privatePaths,isOwned,PlatformError,requirePlatformWriteBoundary,requirePlatformStoreFence,windows,windowsPaths,SQLITE_SIDECAR_SUFFIXES,isSqliteSidecar,withOptionalSqliteSidecar} from '../shared/platform.ts';
 import {Store,canonical,storageError,digest} from '../shared/store.ts';
 import {ProgressError} from '../shared/progress.ts';
 import {SetupError,migrationBinding,validateMigrationRemoval,type Targets} from './lifecycle.ts';
@@ -92,17 +92,17 @@ export function readRemovalReceipt(record:MigrationRecord,retained?:ManagedRemov
   // A receipt cannot authorize removing or overlooking remaining discovery.
   if(lstatSync(legacy,{throwIfNoEntry:false}))conflict();
   placement({path:legacy,kind:'absent',object:null});
-  for(const file of [b.database,...['-journal','-wal','-shm'].map(suffix=>b.database+suffix)]){
-    const stat=lstatSync(file,{bigint:true,throwIfNoEntry:false});
-    if(!stat){
-      if(evidence?.paths.some(p=>p.path===file)){
-        managedPath(file,true);placement({path:file,kind:'absent',object:null});
-      }
-      continue;
+  const absent=(file:string)=>{
+    if(evidence?.paths.some(p=>p.path===file)){
+      managedPath(file,true);placement({path:file,kind:'absent',object:null});
     }
-    managedPath(file);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1n||!privatePaths([file]))conflict();
+  };
+  for(const file of [b.database,...SQLITE_SIDECAR_SUFFIXES.map(suffix=>b.database+suffix)])withOptionalSqliteSidecar(b.database,file,()=>{
+    const stat=lstatSync(file,{bigint:true,throwIfNoEntry:false});
+    if(!stat){absent(file);return;}
+    managedPath(file,isSqliteSidecar(b.database,file));if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1n||!privatePaths([file]))conflict();
     placement(observation(file,'file',stat));
-  }
+  },()=>{managedPath(path.dirname(file));absent(file);});
   const store=new Store(b.database,{readOnly:true});
   try{verifyStore(store,b);store.subagentRunStorage();}finally{store.close();}
   const file=managedPath(path.join(path.dirname(b.database),'installation-history.jsonl'));
@@ -176,10 +176,10 @@ function validateJournalRoots(env:NodeJS.ProcessEnv,file:string,journal:ManagedS
 function validateFreshJournalPaths(env:NodeJS.ProcessEnv,file:string,journal:ManagedFreshStepJournal) {
   validateJournalRoots(env,file,journal);
   const m=journal.migration;
-  for(const [p,directory] of [[path.dirname(journal.database),true],[journal.database,false],...m.fresh.sidecars.map(c=>[c.path,false] as const)] as const){
+  for(const [p,directory] of [[path.dirname(journal.database),true],[journal.database,false],...m.fresh.sidecars.map(c=>[c.path,false] as const)] as const)withOptionalSqliteSidecar(journal.database,p,()=>{
     managedPath(p,true);const s=lstatSync(p,{throwIfNoEntry:false});
     if(s&&(!privatePaths([p])||s.isSymbolicLink()||(directory?!s.isDirectory():!s.isFile()||s.nlink!==1)))throw new SetupError('managed-migration-conflict');
-  }
+  },()=>{managedPath(path.dirname(p));});
   if((m.fresh.directory.kind==='directory'||m.created.directory)&&!lstatSync(path.dirname(journal.database),{throwIfNoEntry:false})?.isDirectory()||
     (m.fresh.database.kind==='file'||m.created.database)&&!lstatSync(journal.database,{throwIfNoEntry:false})?.isFile())
     throw new SetupError('managed-migration-conflict');
@@ -265,7 +265,7 @@ export function validateManagedJournalChange(prior:ManagedSetupStepJournal,next:
  * expected is a compare-before-publication claim, not authority or an OS lock. */
 export function writeManagedStepJournal(env:NodeJS.ProcessEnv,next:ManagedSetupStepJournal,expected?:ManagedSetupStepJournal,validate?:()=>void):void {
   publishManagedJournal(env,next,expected,validate);
-  const written=(()=>{if(windows)windowsPaths(managedJournalPaths(next),true);return next.migration.format===3?readManagedFreshStepJournal(env):readManagedStepJournal(env);})();
+  const written=(()=>{if(windows)windowsPaths(managedJournalPaths(next),true,next.database);return next.migration.format===3?readManagedFreshStepJournal(env):readManagedStepJournal(env);})();
   if(!written||canonical(written)!==canonical(next))throw new SetupError('managed-step-unsettled');
 }
 
@@ -373,7 +373,7 @@ export function upgradeManagedStepJournal(env:NodeJS.ProcessEnv,next:ManagedStep
   if(expected.phase==='complete'||canonical(managedJournalBinding(checked))!==canonical(expected.binding)||
     m.legacyInstallId!==expected.legacyInstallId||m.capture.state!=='unknown')throw new SetupError('managed-step-conflict');
   const file=(()=>{
-    if(windows)windowsPaths(managedJournalPaths(checked),true);
+    if(windows)windowsPaths(managedJournalPaths(checked),true,checked.database);
     // Reuse the strict journal reader's container refusals even though its
     // format-2 parser cannot be used until after the upgrade.
     const file=migrationFile(env),root=path.dirname(file),names=readdirSync(root);
@@ -398,7 +398,7 @@ export function upgradeManagedStepJournal(env:NodeJS.ProcessEnv,next:ManagedStep
     return file;
   })();
   requirePlatformWriteBoundary();publishPrivateJson(file,checked,true);
-  const written=(()=>{if(windows)windowsPaths(managedJournalPaths(checked),true);return readManagedStepJournal(env);})();
+  const written=(()=>{if(windows)windowsPaths(managedJournalPaths(checked),true,checked.database);return readManagedStepJournal(env);})();
   if(!written||canonical(written)!==canonical(checked))throw new SetupError('managed-step-unsettled');
 }
 
@@ -408,7 +408,7 @@ function publishManagedJournal(env:NodeJS.ProcessEnv,next:ManagedSetupStepJourna
   const checked=next.migration.format===3?parseManagedFreshStepJournal(JSON.stringify(next)):parseManagedStepJournal(JSON.stringify(next));
   const known=managedJournalPaths(checked);
   const file=(()=>{
-    if(windows)windowsPaths(known,true);
+    if(windows)windowsPaths(known,true,next.database);
     const current=checked.migration.format===3?readManagedFreshStepJournal(env):readManagedStepJournal(env);
     if(expected? !current||canonical(current)!==canonical(expected):!!current)throw new SetupError('managed-step-conflict');
     if(current)validateManagedJournalChange(current,checked);

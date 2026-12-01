@@ -1,9 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID, createHash } from 'node:crypto';
-import { openSync, closeSync, lstatSync, unlinkSync, realpathSync, existsSync } from 'node:fs';
+import { openSync, closeSync, lstatSync, unlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { identifier, ProgressError, requireProgress as need } from './progress.ts';
-import { windows, windowsPaths, sameWindowsObject, sameWindowsDirectory, privatePaths } from './platform.ts';
+import { windows, windowsPaths, sameWindowsObject, sameWindowsDirectory, privatePaths, SQLITE_SIDECAR_SUFFIXES, withOptionalSqliteSidecar } from './platform.ts';
 
 export type CleanupAction = 'archive' | 'restore' | 'delete';
 export interface CleanupRequest { storeId:string; source:string; plan:string; rev:number; cleanupRev:number; oid:string; confirmed?:true; active?:true }
@@ -73,9 +73,17 @@ function backup(db:DatabaseSync,file:string) {
   const parent=path.dirname(file);const owned=lstatSync(parent);
   need(owned.isDirectory()&&!owned.isSymbolicLink()&&privatePaths([parent]),'binding');
   if(windows){
-    const secured=[parent,file,...['-journal','-wal','-shm'].map(s=>file+s)].filter(existsSync);
+    const secured=[parent,file];
     const resolved=windowsPaths(secured);
-    need(existsSync(file)&&sameWindowsDirectory(resolved[0]!,parent)&&resolved.every((v,i)=>sameWindowsObject(v,secured[i]!))&&privatePaths(secured),'binding');
+    need(sameWindowsDirectory(resolved[0]!,parent)&&resolved.every((v,i)=>sameWindowsObject(v,secured[i]!))&&privatePaths(secured),'binding');
+    for(const suffix of SQLITE_SIDECAR_SUFFIXES){
+      const sidecar=file+suffix;
+      withOptionalSqliteSidecar(file,sidecar,()=>{
+        if(!lstatSync(sidecar,{throwIfNoEntry:false}))return;
+        const [name]=windowsPaths([sidecar],true);
+        need(sameWindowsObject(name!,sidecar,false,{allowMissing:true})&&privatePaths([sidecar]),'binding');
+      },()=>{need(sameWindowsDirectory(resolved[0]!,parent),'binding');});
+    }
   }else need(realpathSync(parent)===parent,'binding');
   const destination=path.join(path.dirname(file),`cleanup-backup-${randomUUID()}.sqlite`);
   const fd=openSync(destination,'wx',0o600);closeSync(fd);
