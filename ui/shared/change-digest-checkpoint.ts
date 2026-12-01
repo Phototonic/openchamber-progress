@@ -38,11 +38,15 @@ const DEVICE = { scope: 'device' } as const;
 /** SDK namespace bound: a longer key list is not a reply this reader trusts. */
 const KEYS_MAX = 2000;
 const KEY = /^rv1\.([0-9a-f]{64})\.([1-9][0-9]{0,15})$/;
+const SEEN_KEY = /^sv1\.([0-9a-f]{64})\.(o\.)?([1-9][0-9]{0,15})$/;
 
 /** Canonical, versioned tuple. JSON null is the absent-integration-account sentinel, distinct from any string. */
 export function canonicalIdentity(id: CheckpointIdentity) {
-  return JSON.stringify(['agent-progress.review', CHECKPOINT_VERSION, id.integrationAccount || null, id.storeId, id.binding.sourceId, id.binding.verified, id.source, id.plan]);
+  return pointIdentity(id, 'review');
 }
+
+const pointIdentity = (id: CheckpointIdentity, kind: 'review' | 'seen') =>
+  JSON.stringify([`agent-progress.${kind}`, CHECKPOINT_VERSION, id.integrationAccount || null, id.storeId, id.binding.sourceId, id.binding.verified, id.source, id.plan]);
 
 export const contextHash = (id: CheckpointIdentity) => sha256Hex(canonicalIdentity(id));
 /** `rv1.<sha256 of the canonical tuple>.<revision>`: at most 86 characters (SDK limit 128). */
@@ -58,9 +62,13 @@ function parseKey(key: unknown): { hash: string; revision: number } | null {
 /** The whole stored value. Its identity is checked in full, so a hash collision cannot cross contexts. */
 export const checkpointValue = (id: CheckpointIdentity, revision: number) => ({ v: CHECKPOINT_VERSION, id: canonicalIdentity(id), revision });
 function validValue(value: unknown, id: CheckpointIdentity, revision: number) {
+  return validPoint(value, canonicalIdentity(id), revision);
+}
+
+function validPoint(value: unknown, identity: string, revision: number) {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const v = value as Record<string, unknown>;
-  return Object.keys(v).length === 3 && v.v === CHECKPOINT_VERSION && v.id === canonicalIdentity(id) && v.revision === revision;
+  return Object.keys(v).length === 3 && v.v === CHECKPOINT_VERSION && v.id === identity && v.revision === revision;
 }
 
 function failureOf(error: unknown): CheckpointFailure {
@@ -127,6 +135,112 @@ export class CheckpointStore {
     if (!this.supported()) return;
     const own = await this.ownKeys(contextHash(id));
     if (typeof own !== 'string') for (const k of own) await this.storage.delete(k.key, DEVICE).catch(() => {});
+  }
+}
+
+type SeenRead = { point: CheckpointRead; seed?: number };
+type SeenKey = { key: string; revision: number; origin: boolean };
+type Inventory = { seen: Map<string, SeenKey[]>; reviews: Map<string, SeenKey> };
+const unavailable = (reason: CheckpointFailure): CheckpointRead => ({ state: 'unavailable', reason });
+const seenIdentity = (id: CheckpointIdentity) => pointIdentity(id, 'seen');
+
+/**
+ * One bounded inventory shared by the return summary's admitted plans. Seen acknowledgements
+ * are highest-wins. Before any acknowledgement, concurrent first observations are lowest-wins
+ * under a distinct origin key: a later initializer that raced an empty inventory cannot
+ * acknowledge over an earlier origin. History is read-only and only seeds a missing origin.
+ */
+export class SeenPointStore {
+  private readonly storage: DeviceStorage;
+  private readonly supported: () => boolean;
+  private readonly maxDeletes: number;
+  constructor(storage: DeviceStorage, supported: () => boolean, maxDeletes: number) {
+    this.storage = storage;
+    this.supported = supported;
+    this.maxDeletes = maxDeletes;
+  }
+
+  private async inventory(): Promise<Inventory | CheckpointFailure> {
+    if (!this.supported()) return 'unsupported';
+    let keys: unknown;
+    try { keys = await this.storage.keys(DEVICE); } catch (error) { return failureOf(error); }
+    if (!Array.isArray(keys) || keys.length > KEYS_MAX) return 'failed';
+    const seen = new Map<string, SeenKey[]>(), reviews = new Map<string, SeenKey>();
+    for (const key of keys) {
+      if (typeof key !== 'string') continue;
+      const s = SEEN_KEY.exec(key), r = s ? null : parseKey(key);
+      if (s) {
+        const revision = Number(s[3]);
+        if (!Number.isSafeInteger(revision)) continue;
+        const rows = seen.get(s[1]) ?? [];
+        rows.push({ key, revision, origin: !!s[2] });
+        seen.set(s[1], rows);
+      } else if (r && (reviews.get(r.hash)?.revision ?? 0) < r.revision) {
+        reviews.set(r.hash, { key, revision: r.revision, origin: false });
+      }
+    }
+    return { seen, reviews };
+  }
+
+  private async value(row: SeenKey, identity: string): Promise<CheckpointRead | 'raced'> {
+    try {
+      const value = await this.storage.get(row.key, DEVICE);
+      if (value === undefined) return 'raced';
+      return validPoint(value, identity, row.revision) ? { state: 'saved', revision: row.revision } : unavailable('malformed');
+    } catch (error) { return unavailable(failureOf(error)); }
+  }
+
+  /** One inventory, at most one reread for raced records; stop on retirement between RPCs. */
+  async read(ids: readonly CheckpointIdentity[], current: () => boolean, seedHistory = false): Promise<SeenRead[]> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!current()) return [];
+      const inv = await this.inventory();
+      if (typeof inv === 'string') return ids.map(() => ({ point: unavailable(inv) }));
+      const results: SeenRead[] = [];
+      let retry = false;
+      for (const id of ids) {
+        if (!current()) return [];
+        const identity = seenIdentity(id), rows = inv.seen.get(sha256Hex(identity)) ?? [];
+        const selected = rows.reduce<SeenKey | undefined>((best, row) =>
+          !best || (row.origin !== best.origin ? !row.origin : row.origin ? row.revision < best.revision : row.revision > best.revision) ? row : best, undefined);
+        if (selected) {
+          const point = await this.value(selected, identity);
+          if (point === 'raced') retry = true;
+          results.push({ point: point === 'raced' ? unavailable('disagreement') : point });
+        } else {
+          const previous = seedHistory ? inv.reviews.get(contextHash(id)) : undefined;
+          const seed = previous ? await this.value(previous, canonicalIdentity(id)) : null;
+          if (seed === 'raced') retry = true;
+          results.push(seed === 'raced'
+            ? { point: unavailable('disagreement') }
+            : { point: { state: 'absent' }, ...(seed?.state === 'saved' ? { seed: seed.revision } : {}) });
+        }
+      }
+      if (!retry || attempt === 1) return results;
+    }
+    return [];
+  }
+
+  /** Writes must follow a current, non-malformed read. Compaction never deletes a higher point. */
+  async write(id: CheckpointIdentity, revision: number, origin: boolean, current: () => boolean): Promise<CheckpointWrite> {
+    if (!current()) return { ok: false, reason: 'failed' };
+    if (!this.supported()) return { ok: false, reason: 'unsupported' };
+    if (!Number.isSafeInteger(revision) || revision < 1) return { ok: false, reason: 'failed' };
+    const identity = seenIdentity(id), hash = sha256Hex(identity);
+    const key = `sv1.${hash}.${origin ? 'o.' : ''}${revision}`;
+    try { await this.storage.set(key, { v: CHECKPOINT_VERSION, id: identity, revision } as never, DEVICE); }
+    catch (error) { return { ok: false, reason: failureOf(error) }; }
+    if (!origin && current()) {
+      const inv = await this.inventory();
+      if (typeof inv !== 'string') {
+        const older = (inv.seen.get(hash) ?? []).filter(row => row.revision < revision || row.origin && row.revision === revision);
+        for (const row of older.slice(0, this.maxDeletes)) {
+          if (!current()) break;
+          await this.storage.delete(row.key, DEVICE).catch(() => {});
+        }
+      }
+    }
+    return { ok: true };
   }
 }
 
