@@ -82,9 +82,9 @@ button{font:inherit}
    Decorative only: the bar width, counts and text never change with it.
    Text pulse: the text keeps the host's readable info-text colour; an identical overlay fades in
    towards the foreground, so every phase has at least the token's own contrast. */
-.ap-working-text{color:var(--oc-info-text,var(--oc-info))}
+.ap-working-text{color:var(--oc-info-text)}
 [data-motion="on"] .ap-working-text{position:relative;display:inline-block;white-space:nowrap}
-[data-motion="on"] .ap-working-text::after{content:attr(data-text) / "";position:absolute;inset:0;color:color-mix(in srgb,var(--oc-info-text,var(--oc-info)) 55%,var(--oc-fg));opacity:0;animation:ap-text-pulse 2.4s ease-in-out infinite}
+[data-motion="on"] .ap-working-text::after{content:attr(data-text) / "";position:absolute;inset:0;color:color-mix(in srgb,var(--oc-info-text) 55%,var(--oc-fg));opacity:0;animation:ap-text-pulse 2.4s ease-in-out infinite}
 [data-motion="on"] .ap-seg [data-k="working"]{position:relative;overflow:hidden}
 [data-motion="on"] .ap-seg [data-k="working"]::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--oc-bg) 55%,transparent),transparent);transform:translateX(-100%);animation:ap-sheen 2.4s ease-in-out infinite}
 [data-motion="on"] :is([data-testid="progress-group-now"],[data-testid="current-work"]) .ap-mark[data-status="working"] .ap-mark-core{transform-box:fill-box;transform-origin:center;animation:ap-dot-pulse 2.4s ease-in-out infinite}
@@ -93,7 +93,7 @@ button{font:inherit}
 @keyframes ap-dot-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.7)}}
 [data-ap-hidden] *,[data-ap-hidden] *::before,[data-ap-hidden] *::after{animation:none!important}
 
-.ap-elapsed{color:var(--oc-info-text,var(--oc-info));font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ap-elapsed{color:var(--oc-info-text);font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ap-elapsed[data-kind="unknown"]{color:var(--oc-muted)}
 
 /* Section heading */
@@ -128,7 +128,7 @@ summary:focus-visible,.ap-link:focus-visible,pre:focus-visible,.ap-tasks-h:focus
 .ap-group>summary .ap-grow{flex:1 1 0}
 .ap-branch{display:flex;flex-wrap:wrap;gap:0 8px;width:100%;padding-left:24px;font-weight:400;font-size:11.5px;color:var(--oc-muted)}
 .ap-branch>*+*::before{content:"·";margin-right:8px}
-.ap-branch [data-k="working"]{color:var(--oc-info-text,var(--oc-info))}
+.ap-branch [data-k="working"]{color:var(--oc-info-text)}
 .ap-branch [data-k="blocked"]{color:var(--oc-warning-text,var(--oc-warning))}
 .ap-branch [data-k="lead"]+*::before{content:none}
 .ap-context{font-weight:400;font-size:11px;color:var(--oc-muted)}
@@ -226,12 +226,12 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-warn{display:flex;align-items:flex-start;gap:6px;min-width:0;font-size:11.5px;line-height:1.45;color:var(--oc-fg)}
 .ap-warn>.ap-icon{width:14px;height:14px;margin-top:1px;color:var(--oc-warning-text,var(--oc-warning))}
 .ap-warn[data-tone="error"]>.ap-icon{color:var(--oc-error-text,var(--oc-error))}
-.ap-warn[data-tone="info"]>.ap-icon{color:var(--oc-info-text,var(--oc-info))}
+.ap-warn[data-tone="info"]>.ap-icon{color:var(--oc-info-text)}
 .ap-warn[data-tone="neutral"]>.ap-icon{color:var(--oc-muted)}
 .ap-warn-text{min-width:0;overflow-wrap:anywhere}
 .ap-warn-badge{display:inline-flex;align-items:center;max-width:100%;padding:0 6px;border-radius:5px;font-size:11px;font-weight:500;line-height:18px;overflow-wrap:anywhere;background:color-mix(in srgb,var(--oc-warning) 14%,transparent);color:var(--oc-warning-text,var(--oc-fg))}
 .ap-warn-badge[data-tone="error"]{background:color-mix(in srgb,var(--oc-error) 14%,transparent);color:var(--oc-error-text,var(--oc-fg))}
-.ap-warn-badge[data-tone="info"]{background:color-mix(in srgb,var(--oc-info) 14%,transparent);color:var(--oc-info-text,var(--oc-fg))}
+.ap-warn-badge[data-tone="info"]{background:color-mix(in srgb,var(--oc-info) 14%,transparent);color:var(--oc-info-text)}
 .ap-warn-badge[data-tone="neutral"]{background:var(--oc-muted-surface);color:var(--oc-muted)}
 @media(forced-colors:active){.ap-warn-badge{border:1px solid CanvasText}.ap-warn[data-tone]>.ap-icon{color:CanvasText}}
 
@@ -303,7 +303,7 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-obs-label{font-weight:500}
 .ap-obs-mark{display:inline-block;vertical-align:-1px;margin-right:6px;width:9px;height:9px;border-radius:50%;border:1.5px solid color-mix(in srgb,var(--oc-muted) 80%,transparent)}
 .ap-obs[data-state="active"] .ap-obs-mark{border-color:var(--oc-info);background:radial-gradient(circle,var(--oc-info) 0 2.5px,transparent 3px)}
-.ap-obs[data-state="active"] .ap-obs-label{color:var(--oc-info-text,var(--oc-info))}
+.ap-obs[data-state="active"] .ap-obs-label{color:var(--oc-info-text)}
 .ap-obs[data-state="waiting"] .ap-obs-mark{border-radius:1px;transform:rotate(45deg) scale(.85);border-color:var(--oc-warning)}
 .ap-obs[data-state="waiting"] .ap-obs-label{color:var(--oc-warning-text,var(--oc-warning))}
 .ap-obs[data-state="ended"] .ap-obs-mark{background:color-mix(in srgb,var(--oc-muted) 70%,transparent);border-color:transparent}
@@ -394,6 +394,36 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-digest-actions button{max-width:100%;white-space:normal;min-height:28px}
 .ap-digest [aria-disabled="true"]{opacity:.55;cursor:not-allowed}
 .ap-digest button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
+/* "Since you last looked" (rail and Work Status): one quiet line that opens in place. Static; the
+   line and its details share one muted card, and words carry every count. */
+.ap-return{display:flex;flex-direction:column;min-width:0;border-radius:var(--oc-radius,10px);background:var(--oc-muted-surface)}
+.ap-return-line{display:flex;align-items:flex-start;gap:6px;width:100%;min-width:0;min-height:28px;margin:0;padding:5px 8px;border:0;border-radius:inherit;background:none;color:var(--oc-fg);font-size:12px;line-height:1.45;text-align:start;cursor:pointer}
+.ap-return-line:hover{background:var(--oc-hover)}
+.ap-return-line:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
+.ap-return-line>.ap-icon{width:14px;height:14px;margin-top:2px;color:var(--oc-info-text,var(--oc-info))}
+.ap-return-line>.ap-icon:last-child{color:var(--oc-muted)}
+.ap-return-line[aria-expanded="true"]>.ap-icon:last-child{transform:rotate(180deg)}
+.ap-return-line[aria-expanded="true"]{border-bottom-left-radius:0;border-bottom-right-radius:0}
+.ap-return-text{flex:1 1 auto;min-width:0;font-weight:500;overflow-wrap:anywhere}
+.ap-return-details{display:flex;flex-direction:column;gap:8px;min-width:0;padding:8px 8px 8px 28px;border-top:1px solid var(--oc-border)}
+.ap-return-plans{display:flex;flex-direction:column;gap:8px;min-width:0}
+.ap-return-plan{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ap-return-plan-title{font-size:12px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.ap-return-plan-counts{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:12px;font-variant-numeric:tabular-nums}
+.ap-return-count{display:inline-flex;align-items:center;gap:4px;min-width:0}
+.ap-return-count>.ap-mark{width:12px;height:12px}
+.ap-return-range{font-size:11px;color:var(--oc-muted)}
+.ap-return-details .ap-note,.ap-return-details .ap-warn{overflow-wrap:anywhere}
+.ap-return-actions{gap:6px}
+.ap-return-actions button{max-width:100%;white-space:normal;min-height:28px}
+.ap-return button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
+/* Work Status keeps the card short: no leading icon, update ranges or per-change note (the rail shows them). */
+.ap[data-surface="status"] :is(.ap-return-line>.ap-icon:first-child,.ap-return-range,.ap-return-per-change){display:none}
+.ap[data-surface="status"] .ap-return-line{padding:4px 6px}
+.ap[data-surface="status"] .ap-return-details{gap:6px;padding:6px}
+.ap[data-surface="status"] .ap-return-plan-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) :is(.ap-return-line,.ap-return-actions button){min-height:44px}html:not([data-device-pointer="fine"]) .ap-return-line{align-items:center}html:not([data-device-pointer="fine"]) .ap-return-line>.ap-icon{margin-top:0}}
+@media(forced-colors:active){.ap-return{border:1px solid CanvasText}.ap-return-line>.ap-icon{color:CanvasText}.ap-return-details{border-top-color:CanvasText}}
 .ap-history{display:flex;flex-direction:column}
 .ap-history-row{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--oc-border);font-size:12px}
 .ap-history-rev{font-weight:600;font-variant-numeric:tabular-nums}
@@ -832,14 +862,17 @@ ${PHONE_CSS}
 .ap-library-title{font-size:16px;font-weight:600}
 .ap-library-filters,.ap-library-actions,.ap-rail-chooser{display:flex;align-items:center;gap:6px 10px}
 .ap-library-filters{flex-wrap:wrap;min-width:0}
-.ap-rail-bar{display:grid;gap:2px}
-.ap-rail-chooser{justify-content:flex-end}
+.ap-rail-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:2px}
+.ap-rail-chooser{flex-wrap:wrap;justify-content:flex-end}
 .ap-rail-chooser>.ap-picker{flex:1 1 auto;min-width:0}
+.ap-rail-chooser :is(.oc-sdk-select,.oc-sdk-trigger){max-width:100%}
+.ap-rail-chooser .oc-sdk-trigger{height:auto;min-height:24px;white-space:normal;overflow-wrap:anywhere;text-align:start}
 /* Hide quiet at the start; the plan's two summary buttons stay small at the end and wrap below it when narrow */
 .ap-rail-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}
-.ap-rail-tools>.ap-quiet-check{min-width:0}
+.ap-rail-tools>.ap-quiet-check{min-width:0;overflow-wrap:anywhere}
 .ap-rail-summaries{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;margin-inline-start:auto;min-width:0;max-width:100%}
-.ap-rail-summaries .oc-sdk-btn[data-size]{white-space:normal;height:auto;min-height:28px;padding-inline:8px;overflow-wrap:anywhere}
+.ap-rail-summaries>*{min-width:0;max-width:100%}
+.ap-rail-summaries .oc-sdk-btn[data-size]{max-width:100%;white-space:normal;height:auto;min-height:28px;padding-inline:8px;overflow-wrap:anywhere}
 .ap-library-actions{margin-inline-start:auto}
 .ap-library-actions .ap-inbox-toggle{width:auto;min-height:32px;padding:0 8px;border-radius:calc(var(--oc-radius,9px) - 2px);white-space:nowrap}
 .ap-library-actions .ap-inbox-toggle:hover{background:var(--oc-hover)}
@@ -938,7 +971,8 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 @media(max-width:819px){.ap-board-picker{display:block}.ap-board>.ap-plan-list>.ap-board-project{display:none}.ap-board:has(.ap-document-view){grid-template-rows:auto minmax(0,1fr)}}
 @media(max-width:500px){.ap-board-bar .ap-search-field,.ap-library-title{flex-basis:100%}.ap-library-actions{gap:2px}.ap-more-popup{max-width:min(232px,calc(100vw - 40px))}}
 @media(max-width:320px){.ap-library-actions{justify-content:flex-end;flex:1 1 auto}.ap-board-bar .ap-search-row{gap:4px}.ap-filters-trigger{padding-inline:6px}}
-@media(max-width:240px){.ap[data-surface="panel"] .ap-surface-view-switch{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Two segments per row when there is room for both 44px targets and the 2px gap. */
+@media(max-width:240px){.ap[data-surface="panel"] .ap-surface-view-switch{grid-template-columns:repeat(auto-fit,minmax(min(100%,max(44px,calc((100% - 2px) / 2))),1fr))}}
 @media(pointer:coarse){.ap-more-row,.ap-more .ap-actions-btn,.ap-list-help>summary,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn,.ap-rail-summaries .oc-sdk-btn[data-size]{min-height:44px;min-width:44px}}
 [data-device-pointer="coarse"] :is(.ap-more-row,.ap-more .ap-actions-btn,.ap-list-help>summary,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn,.ap-rail-summaries .oc-sdk-btn[data-size]){min-height:44px;min-width:44px}
 @media(forced-colors:active){

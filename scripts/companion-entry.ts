@@ -6,7 +6,7 @@ import path from 'node:path';
 export function verifyCompanionEntry(root: string) {
   const manifest=JSON.parse(readFileSync(path.join(root,'package.json'),'utf8'));
   assert.equal(manifest.openchamber.contributes.opencodePlugin,'build/companion');
-  assert.equal(manifest.openchamber.engines.openchamber,'>=2.7.1');
+  assert.equal(manifest.openchamber.engines.openchamber,'>=2.8.2');
   const folder=path.join(realpathSync(root),manifest.openchamber.contributes.opencodePlugin);
   assert.equal(lstatSync(folder).isDirectory(),true);
   assert.equal(realpathSync(folder),folder,'plugin folder must not escape the package');

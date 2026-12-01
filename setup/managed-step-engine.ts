@@ -120,7 +120,7 @@ function loadOperation(env:NodeJS.ProcessEnv,request:MutationRequest,hint?:Manag
   // Only trusted supervisor transport may supply hints. Even there, parse and
   // compare against the private durable record before following the claims.
   const known=parseJournal(hint,request.version);
-  if(windows)windowsPaths(managedJournalPaths(known),true);
+  if(windows)windowsPaths(managedJournalPaths(known),true,known.database);
   const current=request.version===2?readManagedFreshStepJournal(env):readManagedStepJournal(env);need(current&&current.migration.operationId===request.operationId,'not-found');
   // The hint only supplies prebatch paths. Another process may have advanced
   // the same journal; use the freshly read record, never reject valid work or
@@ -221,7 +221,7 @@ function advance(env:NodeJS.ProcessEnv,payload:Payload,request:Extract<ManagedSe
         // known pending/no-intent state when publication may already be durable.
         try{
           budget.require();
-          const current=(()=>{if(windows)windowsPaths(managedJournalPaths(running),true);return request.version===2?readManagedFreshStepJournal(env):readManagedStepJournal(env);})();
+          const current=(()=>{if(windows)windowsPaths(managedJournalPaths(running),true,running.database);return request.version===2?readManagedFreshStepJournal(env):readManagedStepJournal(env);})();
           if(current&&canonical(current)===canonical(running))published=true;
           else if(current&&canonical(current)===canonical(prior))return result(prior,'refused',unknownCapture,diagnostic(error,prior));
           else return result(running,'refused',unknownCapture,diagnostic(error,running,true));

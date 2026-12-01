@@ -1,28 +1,30 @@
-/** Actual web 2.7.1 update acceptance; owns only fresh HOME/XDG/network/browser roots. */
+/** Actual web update acceptance; owns only fresh HOME/XDG/network/browser roots. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import dns from 'node:dns/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { networkInterfaces } from 'node:os';
 import { createHash } from 'node:crypto';
 import { OpenCode } from '@opencode/client';
+import { hostPackageVersion } from '../../scripts/host-package-version.ts';
 import { isolatedEnvironment } from './managed.ts';
 import { readManagedBinding, managedBindingFile, managedExpectationFile } from '../../shared/managed-binding.ts';
 import { Store } from '../../shared/store.ts';
 import { nativeUpdatesBrowser } from '../browser/native-extension-updates-qa.ts';
 import { requireRuntimeVersion } from './runtime-version.ts';
-import { javascriptLiteral as literal } from '../../shared/javascript-literal.ts';
+import { writeGuestGitRemote } from './guest-git-remote.ts';
 
 const arg=(name:string)=>{const i=process.argv.indexOf(name);return i<0?undefined:process.argv[i+1];};
 const hostModule=arg('--host-module'),binary=arg('--opencode-binary'),chromium=arg('--chromium'),artifacts=arg('--artifacts');
 assert.ok(hostModule&&binary&&chromium&&artifacts,'explicit host module, independent CLI, Chromium and artifact directory required');
 for(const file of [hostModule,binary,chromium])assert.ok(path.isAbsolute(file)&&fs.statSync(file).isFile());
-const serverEntry=path.basename(hostModule)==='install.js'?path.resolve(path.dirname(hostModule),'../../index.js'):hostModule;
+const hostEntry=fs.realpathSync(hostModule);
+const serverEntry=path.basename(hostEntry)==='install.js'?path.resolve(path.dirname(hostEntry),'../../index.js'):hostEntry;
 const hostDir=path.resolve(path.dirname(serverEntry),'lib/guests');
-assert.equal(JSON.parse(fs.readFileSync(path.resolve(path.dirname(serverEntry),'../package.json'),'utf8')).version,'2.7.1');
+const hostVersion=hostPackageVersion(serverEntry);
+assert.equal(hostVersion,'2.8.2','OpenChamber 2.8.2 host package required');
 const output=path.resolve(artifacts);fs.mkdirSync(output,{recursive:true});
 const write=(name:string,value:unknown)=>fs.writeFileSync(`${output}/${name}.json`,JSON.stringify(value,null,2)+'\n');
 const hash=(file:string)=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -32,7 +34,6 @@ if(arg('--fallback-server')) {
   let server:any,stopping=false;
   process.once('SIGTERM',async()=>{if(stopping)return;stopping=true;await server?.stop();process.exit(0);});
   try{
-    const lookup=dns.lookup;dns.lookup=(async(name:string,options:any)=>name==='native-updates-fixture.example'?[{address:'93.184.216.34',family:4}]:lookup(name,options)) as typeof dns.lookup;
     const {startWebUiServer}=await import(pathToFileURL(serverEntry).href);server=await startWebUiServer({port:0,host:'127.0.0.1',apiOnly:false,attachSignals:false});
     for(const end=Date.now()+100000;!server.isReady();){assert.ok(Date.now()<end,'fallback ready');await new Promise(r=>setTimeout(r,50));}
     const info=server.getOpenCodeProcessInfo();assert.equal(info.managed,true);fs.writeFileSync(arg('--fallback-server')!,JSON.stringify({webPort:server.getPort(),nativePid:info.pid,nativePort:info.port}));
@@ -75,35 +76,23 @@ if(arg('--fallback-server')) {
 }else {
   const root=arg('--worker')!,env=process.env,work=`${root}/work`,bare=`${root}/remote.git`,id='agent-progress-probe';
   assert.notEqual(fs.readlinkSync('/proc/self/ns/net'),arg('--parent-network'));assert.deepEqual(Object.keys(networkInterfaces()),['lo']);assert.equal(env.HOME,`${root}/home`);
-  const results:any={pass:false,host:'2.7.1',scope:'Linux web; local bare Git mapping; no public Git reachability or desktop certification',checks:[],bundles:Object.fromEntries(entries.map(e=>[e,hash(e)]))};
+  const results:any={pass:false,host:hostVersion,scope:'Linux web; local bare Git mapping; no public Git reachability or desktop certification',checks:[],bundles:Object.fromEntries(entries.map(e=>[e,hash(e)]))};
   const check=(id:string,pass:boolean)=>{results.checks.push({id,pass});write('results',results);assert.ok(pass,id);};
   const wait=async<T>(fn:()=>Promise<T>,ok:(v:T)=>boolean,label:string,ms=20000)=>{for(const end=Date.now()+ms;;){let v:T|undefined;try{v=await fn();}catch{}if(v!==undefined&&ok(v))return v;assert.ok(Date.now()<end,label);await new Promise(r=>setTimeout(r,50));}};
   const git=(args:string[],cwd=work)=>{assert.ok(cwd===root||cwd.startsWith(root+'/'));const r=spawnSync('/usr/bin/git',['-c','credential.helper=','-c','core.hooksPath=/dev/null',...args],{cwd,env,encoding:'utf8',timeout:30000,maxBuffer:4000000});assert.equal(r.status,0,`${args[0]} failed`);return r.stdout.trim();};
   const commit=(message:string)=>{git(['add','--all']);git(['add','-f','--',...entries.filter(e=>fs.existsSync(`${work}/${e}`))]);git(['-c','user.name=Package Fixture','-c','user.email=package-fixture@example.invalid','commit','-m',message]);return git(['rev-parse','HEAD']);};
   let server:any,browser:Awaited<ReturnType<typeof nativeUpdatesBrowser>>|undefined,store:Store|undefined,phase='prepare';const owned:number[]=[];
   const remember=(pid:number)=>{owned.push(pid);fs.writeFileSync(`${root}/owned-pids.json`,JSON.stringify(owned));};
-  const source='https://native-updates-fixture.example/fixture/progress.git',commands=`${root}/git-commands.jsonl`;
+  const source='https://native-updates-fixture.example/fixture/progress.git';
+  const {binary:wrapper,commands}=writeGuestGitRemote(root,source,bare);
   const operations=()=>fs.existsSync(commands)?fs.readFileSync(commands,'utf8').trim().split('\n').filter(Boolean).map(s=>JSON.parse(s)):[];
   const fetches=()=>operations().filter(c=>c.op==='fetch').length;
-  const originalLookup=dns.lookup;
   try {
-    // Explicit fixture-only DNS seam; only one origin is mapped and all host
-    // public-address policy executes unchanged. Namespace has no egress.
-    dns.lookup=(async(name:string,options:any)=>{if(name==='native-updates-fixture.example')return [{address:'93.184.216.34',family:4}];return originalLookup(name,options);}) as typeof dns.lookup;
     git(['init','--initial-branch=main']);const manifest=JSON.parse(fs.readFileSync(`${work}/package.json`,'utf8')),baseline=manifest.version;
     const next=(n:number)=>{const [a,b,c]=baseline.split('.').map(Number);return `${a}.${b}.${c+n}`;};
     const publishRefs=(...refs:string[])=>git(['fetch','--no-tags',work,...refs.map(ref=>{const full=`refs/${ref===`v${baseline}`?'tags':'heads'}/${ref}`;return `${full}:${full}`;})],bare);
     const initial=commit('Synthetic baseline');git(['tag',`v${baseline}`]);git(['branch','dev']);git(['init','--bare','--initial-branch=main',bare],root);git(['remote','add','origin',`file://${bare}`]);publishRefs('main','dev',`v${baseline}`);
-    const wrapper=`${root}/fixture-git.cjs`;
-    fs.writeFileSync(wrapper,`#!${process.execPath}\n`+`
-const fs=require('node:fs'),assert=require('node:assert/strict'),{spawnSync}=require('node:child_process');
-const root=${literal(root)},source=${literal(source)},bare=${literal(`file://${bare}`)},args=process.argv.slice(2);let i=0;while(args[i]==='-c')i+=2;const op=args[i];assert.ok(['clone','fetch','show'].includes(op));
-if(op!=='show'){assert.ok(args.includes('http.followRedirects=false'));assert.ok(args.includes('http.curloptResolve=native-updates-fixture.example:443:93.184.216.34'));}
-if(op==='clone'){const p=args.indexOf('--');assert.equal(args[p+1],source);assert.ok(args[p+2].startsWith(root+'/'));args[p+1]=bare;}
-else{assert.ok(process.cwd().startsWith(root+'/'));if(op==='fetch'){assert.equal(spawnSync('/usr/bin/git',['config','--get','remote.origin.url'],{encoding:'utf8'}).stdout.trim(),bare);assert.equal(args[args.indexOf('--')+1],'origin');}else assert.deepEqual(args,['show','FETCH_HEAD:package.json']);}
-fs.appendFileSync(${literal(commands)},JSON.stringify({op,ref:op==='fetch'?args.at(-1):null})+'\\n');
-const r=spawnSync('/usr/bin/git',['-c','credential.helper=','-c','core.hooksPath=/dev/null',...args],{env:process.env,stdio:'inherit'});process.exit(r.status??1);
-`);fs.chmodSync(wrapper,0o700);process.env.OPENCHAMBER_GIT_BINARY=wrapper;
+    process.env.OPENCHAMBER_GIT_BINARY=wrapper;
     const buildVersion=(version:string,added=false)=>{
       const m=JSON.parse(fs.readFileSync(`${work}/package.json`,'utf8'));m.version=version;if(added)m.openchamber.contributes.capabilities=['sessions','model'];fs.writeFileSync(`${work}/package.json`,JSON.stringify(m,null,2)+'\n');
       const release=`${work}/shared/release.ts`;fs.writeFileSync(release,fs.readFileSync(release,'utf8').replace(/export const RELEASE = '[^']+'/,`export const RELEASE = '${version}'`));
@@ -112,7 +101,7 @@ const r=spawnSync('/usr/bin/git',['-c','credential.helper=','-c','core.hooksPath
       assert.equal(JSON.parse(fs.readFileSync(`${work}/build/companion/package.json`,'utf8')).version,version);
       const revision=commit(`Synthetic built ${version}`);publishRefs(git(['branch','--show-current']));(results.fixtureBuilds??=[]).push({version,revision,bundles:Object.fromEntries(entries.map(e=>[e,hash(`${work}/${e}`)]))});return revision;
     };
-    write('versions',{host:'2.7.1',opencode:'2.2.7',node:process.version,bun:spawnSync('bun',['--version'],{encoding:'utf8',timeout:5000}).stdout.trim(),chromium:spawnSync(chromium,['--version'],{env,encoding:'utf8',timeout:5000}).stdout.trim(),sourceRevision:spawnSync('/usr/bin/git',['rev-parse','HEAD'],{encoding:'utf8',timeout:5000}).stdout.trim(),candidateBundles:results.bundles,fixtureInitialCommit:initial,seams:['fixture-only DNS and constrained Git executable mapping to local bare remote','synthetic version builds in disposable projection','local scripted provider; no paid model']});
+    write('versions',{host:hostVersion,opencode:'2.2.7',node:process.version,bun:spawnSync('bun',['--version'],{encoding:'utf8',timeout:5000}).stdout.trim(),chromium:spawnSync(chromium,['--version'],{env,encoding:'utf8',timeout:5000}).stdout.trim(),sourceRevision:spawnSync('/usr/bin/git',['rev-parse','HEAD'],{encoding:'utf8',timeout:5000}).stdout.trim(),candidateBundles:results.bundles,fixtureInitialCommit:initial,seams:['constrained Git executable maps one origin to a local bare remote; no DNS override','synthetic version builds in disposable projection','local scripted provider; no paid model']});
     phase='start-host';const {startWebUiServer}=await import(pathToFileURL(serverEntry).href);server=await startWebUiServer({port:0,host:'127.0.0.1',apiOnly:false,attachSignals:false});await wait(async()=>server.isReady(),Boolean,'owned host ready',100000);
     const info=server.getOpenCodeProcessInfo();assert.equal(info.managed,true);remember(info.pid);
     const vars=Object.fromEntries(fs.readFileSync(`/proc/${info.pid}/environ`,'utf8').split('\0').filter(Boolean).map(v=>{const i=v.indexOf('=');return[v.slice(0,i),v.slice(i+1)];}));assert.equal(vars.HOME,env.HOME);
@@ -127,13 +116,18 @@ const r=spawnSync('/usr/bin/git',['-c','credential.helper=','-c','core.hooksPath
     const nativeRuntime=fs.readFileSync(`${root}/events.jsonl`,'utf8').split('\n').filter(Boolean).map(s=>JSON.parse(s)).find(e=>e.type==='observer-ready');write('native-runtime',{node:nativeRuntime?.node??null,bun:nativeRuntime?.bun??null,hostFiles:Object.fromEntries(['updates.js','install.js','routes.js'].map(f=>[f,hash(`${hostDir}/${f}`)]))});
     const session=(title:string)=>client.session.create({location,agent:'build',title,model:{providerID:'managed-fixture',id:'script'},permissions:[{action:'*',resource:'*',effect:'allow'}]});
     await session('Setup fixture');phase='real-ui-git-install';browser=await nativeUpdatesBrowser({chromium,root,artifacts:output,url});await browser.install(source);await active();
-    check('unconfigured-after-install',(await service('/v1/setup')).body.delivery.configuration==='unconfigured'&&!fs.existsSync(managedBindingFile(env)));await browser.openRail();await wait(()=>browser!.guest('panel','!!document.querySelector("[data-testid=setup-inspect]")'),Boolean,'visible unconfigured Setup');await browser.shot('unconfigured-en');await browser.language('panel','ru');await browser.shot('unconfigured-ru');await browser.language('panel','en');
+    check('unconfigured-after-install',(await service('/v1/setup')).body.delivery.configuration==='unconfigured'&&!fs.existsSync(managedBindingFile(env)));
+    await browser.openRail();
+    // The rail shows the unconfigured notice; configure() opens the Setup form.
+    await wait(()=>browser!.guest('panel','document.querySelector("[data-testid=setup-needed]")?.checkVisibility()'),Boolean,'visible unconfigured rail notice');
+    check('unconfigured-notice-visible',true);
+    await browser.shot('unconfigured-en');await browser.language('panel','ru');await browser.shot('unconfigured-ru');await browser.language('panel','en');
     await browser.configure();const binding=readManagedBinding(env);assert.ok(binding);store=new Store(binding.database);
     const main=await session('Managed acceptance');await browser.selectSession('Managed acceptance');
     const prompt=async(input:any)=>{fs.writeFileSync(`${root}/step.json`,JSON.stringify({name:'agent_progress_report',input}));await client.session.prompt({sessionID:main.id,text:'Run the synthetic local fixture.'},{signal:AbortSignal.timeout(15000)});await client.session.wait({sessionID:main.id},{signal:AbortSignal.timeout(20000)});};
     await prompt({op:'start',plan:'P-managed',oid:'start',rev:0,title:'Managed acceptance plan',source:'docs/plans/synthetic.md',items:[{id:'a',title:'First task',kind:'task',status:'done'},{id:'b',title:'Second task',kind:'task',status:'working'}]});results.beforeViews=await browser.views(1,2,1);
     for(const name of ['rail','status','board'])fs.copyFileSync(`${output}/${name}-r1.png`,`${output}/${name}-en.png`);
-    await browser.russianViews();results.languageMenuReopens=browser.languageMenuReopens();check('three-view-russian-captures',true);
+    await browser.russianViews();check('three-view-russian-captures',true);
     const {readServicePid}=await import(pathToFileURL(`${hostDir}/service.js`).href);
     const contextsBefore=await browser.contexts(),beforeRow=await row(),serviceBefore=readServicePid(id);assert.ok(serviceBefore);remember(serviceBefore);
     const persist=`${root}/home/.config/openchamber/extensions.json`,auth=`${root}/home/.config/openchamber/guest-auth.json`;
@@ -157,16 +151,20 @@ const r=spawnSync('/usr/bin/git',['-c','credential.helper=','-c','core.hooksPath
     fs.writeFileSync(`${work}/fixture-marker.txt`,'same-version changed bytes\n');commit('Synthetic same-version change');publishRefs('main');await browser.check();check('same-version-no-offer',!(await row()).update);
     phase='higher-version-update';const builtRevision=buildVersion(next(1));await browser.check();await browser.available();check('check-does-not-install',(await row()).version===baseline);await browser.update(next(1),false);
     check('native-update-installed',(await row()).version===next(1));assert.deepEqual(await readExtensionStore(persist),trustBefore,'grants/scopes/storage/paused unchanged');assert.deepEqual(await getGuestAuth(id,auth),authBefore);
-    await browser.close();await active();const afterSetup=await service('/v1/setup'),serviceAfter=readServicePid(id);assert.ok(serviceAfter);remember(serviceAfter);check('service-generation-replaced',serviceBefore!==serviceAfter&&!fs.existsSync(`/proc/${serviceBefore}`));check('binding-retained',JSON.stringify(readManagedBinding(env))===JSON.stringify(binding));check('history-retained',store.history(binding.source.id,'P-managed').data.length===1);
+    await browser.close();await active();const firstSetup=await service('/v1/setup'),serviceAfter=readServicePid(id);assert.ok(serviceAfter);remember(serviceAfter);check('service-generation-replaced',serviceBefore!==serviceAfter&&!fs.existsSync(`/proc/${serviceBefore}`));check('binding-retained',JSON.stringify(readManagedBinding(env))===JSON.stringify(binding));check('history-retained',store.history(binding.source.id,'P-managed').data.length===1);
+    // An active inventory entry can still be the old companion while OpenCode
+    // reconciles watched sources. Require the new observation without a report or reload.
+    const afterSetup=firstSetup.body.delivery?.observation==='matching'?firstSetup:
+      await wait(()=>service('/v1/setup'),reply=>reply.body.delivery?.observation==='matching','watched companion observes replacement');
     check('watched-update-observation-matches',afterSetup.body.delivery?.observation==='matching');
     results.afterViews=await browser.views(1,2,1);const contextsAfter=await browser.contexts();
-    check('device-language-retained',!!await browser.guest('page','document.querySelector("[data-testid=interface-language] button")?.textContent.includes("Русский")'));await browser.language('page','en');
+    check('device-language-retained',await browser.guest('page','document.documentElement.lang')==='ru');await browser.language('page','en');
     check('loaded-board-context-replaced',contextsBefore.page!==null&&contextsAfter.page!==null&&contextsBefore.page!==contextsAfter.page);
     write('lifecycle',{beforePackageRevision:beforeRow.revision??0,afterPackageRevision:(await row()).revision??0,contextsBefore,contextsAfter,managedObservation:afterSetup.body.delivery?.observation,matchingReportCounts:true,serviceGenerationReplaced:true,previousServiceExited:true,newServiceOnAccess:true,fixtureBuiltRevision:builtRevision,frameBoundary:'board continuously mounted at replacement; rail/status checked on subsequent access',callerOwnedConfig:'separate fallback.json from fresh processes after the browser journey'});
     write('retention',{samePermissions:{grants:true,scopes:true,pausedFlag:true,storageIdentity:true,syntheticAccount:true,syntheticSettings:true,privateBinding:true,history:true,deviceLanguage:true},accountInput:'published host auth-store API seed; no integration/OAuth setup',language:'real SDK device-storage preference selected in UI before update; Russian retained after remount'});
     // Exercise paused state independently: disabled remains disabled after replacement.
     await api('PUT',`/api/guests/${id}/enabled`,{enabled:false});const paused=await readExtensionStore(persist);const {updateGuest,checkAllGuestUpdates,clearGuestUpdateCache,UPDATE_CHECK_TTL_MS}=await import(pathToFileURL(`${hostDir}/updates.js`).href);const {listInstalledGuests}=await import(pathToFileURL(`${hostDir}/catalog.js`).href);
-    const guest=(await listInstalledGuests({persistPath:persist})).find((g:any)=>g.id===id);assert.ok(guest);const repeated=await updateGuest({guest,origin:guest.gitOrigin,persistPath:persist,openchamberVersion:'2.7.1',gitBinary:wrapper});check('paused-explicit-module-update',repeated.ok);assert.deepEqual(await readExtensionStore(persist),paused);await api('PUT',`/api/guests/${id}/enabled`,{enabled:true});await active();
+    const guest=(await listInstalledGuests({persistPath:persist})).find((g:any)=>g.id===id);assert.ok(guest);const repeated=await updateGuest({guest,origin:guest.gitOrigin,persistPath:persist,openchamberVersion:hostVersion,gitBinary:wrapper});check('paused-explicit-module-update',repeated.ok);assert.deepEqual(await readExtensionStore(persist),paused);await api('PUT',`/api/guests/${id}/enabled`,{enabled:true});await active();
     phase='clock-seam';clearGuestUpdateCache(persist);const now=Date.now();await checkAllGuestUpdates({persistPath:persist,gitBinary:wrapper,now});n=fetches();await checkAllGuestUpdates({persistPath:persist,gitBinary:wrapper,now:now+UPDATE_CHECK_TTL_MS-1});check('module-clock-before-ttl-cached',fetches()===n);await checkAllGuestUpdates({persistPath:persist,gitBinary:wrapper,now:now+UPDATE_CHECK_TTL_MS});check('module-clock-at-ttl-fetches',fetches()>n);cadence.clockSeam={beforeBoundaryFetches:0,atBoundaryFetches:fetches()-n,elapsedBrowserHour:false};
     phase='added-capability-deferral';buildVersion(next(2),true);await browser.settings();await browser.check();await browser.update(next(2),true);await browser.defer();const deferred=await row();write('approval',{deferred:{version:deferred.version,capabilities:deferred.capabilities,enabled:deferred.enabled}});check('deferred-bytes-already-replaced',deferred.version===next(2));check('unapproved-capability-not-granted',!deferred.capabilities.granted.includes('model'));
     // Empty input is also invalid AFTER approval, so even a broken permission
@@ -183,10 +181,10 @@ const r=spawnSync('/usr/bin/git',['-c','credential.helper=','-c','core.hooksPath
     };
     const installed=(await readExtensionStore(persist)).paths.find((p:string)=>p.includes('/extensions/agent-progress-probe'));assert.ok(installed);
     const companion=`${installed}/build/companion/index.js`,companionBytes=fs.readFileSync(companion),expectation=managedExpectationFile(binding),expectedBytes=fs.readFileSync(expectation);
-    const observationShots=async(name:string)=>{await browser!.setupShot(`${name}-en`,'[data-testid="managed-load-observation"]');await browser!.language('page','ru');await browser!.shot(`${name}-ru`);await browser!.language('page','en');};
+    const observationShots=async(name:string,beforeSetup?:string)=>{await browser!.setupShot(`${name}-en`,'[data-testid="managed-load-observation"]',beforeSetup);await browser!.language('page','ru');await browser!.shot(`${name}-ru`);await browser!.language('page','en');};
     try{
       // Labelled filesystem-fault seam, NOT a naturally occurring update state.
-      fs.writeFileSync(expectation,'invalid synthetic expectation');check('unknown-on-unreadable-expectation',(await service('/v1/setup')).body.delivery.observation==='unknown');await observationShots('managed-unknown');
+      fs.writeFileSync(expectation,'invalid synthetic expectation');check('unknown-on-unreadable-expectation',(await service('/v1/setup')).body.delivery.observation==='unknown');await observationShots('managed-unknown','[data-testid="state-setup-refused"]');
     }finally{fs.writeFileSync(expectation,expectedBytes);}
     try{
       // Keep the service's baseline alive while explicit reload loads changed
@@ -216,20 +214,25 @@ const r=spawnSync('/usr/bin/git',['-c','credential.helper=','-c','core.hooksPath
       fallbackClient=OpenCode.make({baseUrl:`http://127.0.0.1:${info.nativePort}`,headers:{authorization:`Basic ${Buffer.from(`opencode:${raw.OPENCODE_PASSWORD||raw.OPENCODE_SERVER_PASSWORD}`).toString('base64')}`}});fallbackUrl=`http://127.0.0.1:${info.webPort}`;
       await wait(()=>fallbackClient.plugin.list({location} as any),v=>v.data.some(p=>p.id==='agent-progress'&&p.state.status==='active'),'caller-config plugin warmed');check('fallback-no-credentials',(await fallbackClient.credential.list()).length===0);
     };
-    await startFallback();const fallbackBefore=await fallbackSetup();
+    const admitFallbackRead=async()=>{
+      const r=await fallbackApi('POST',`/api/guests/${id}/service/request`,{method:'GET',path:'/v1/plans?limit=1'});
+      assert.equal(r.status,200,'ordinary progress read admitted');
+    };
+    const matchingFallback=()=>wait(fallbackSetup,setup=>setup.delivery.observation==='matching','caller-owned companion observation');
+    await startFallback();await admitFallbackRead();const fallbackBefore=await matchingFallback();
     assert.equal(fallbackBefore.delivery.observation,'matching','caller-owned observation before replacement');check('fallback-before-matches',true);
     buildVersion(next(3),true);await fallbackApi('POST',`/api/guests/${id}/update`);const fallbackAfter=await fallbackSetup();
-    check('fallback-after-replacement-observed',['different','matching'].includes(fallbackAfter.delivery.observation));
     const fallbackSession=await fallbackClient.session.create({location,agent:'build',title:'Synthetic caller config',model:{providerID:'managed-fixture',id:'script'},permissions:[{action:'*',resource:'*',effect:'allow'}]});
     const fallbackPrompt=async(rev:number)=>{fs.writeFileSync(`${root}/step.json`,JSON.stringify({name:'agent_progress_report',input:{op:rev===0?'start':'revise',plan:'P-fallback-update',oid:`caller-${rev}`,rev,title:'Synthetic caller config plan',...(rev===0?{items:[{id:'a',title:'Synthetic task',kind:'task'}]}:{})}}));await fallbackClient.session.prompt({sessionID:fallbackSession.id,text:'Run the synthetic local fixture.'},{signal:AbortSignal.timeout(15000)});await fallbackClient.session.wait({sessionID:fallbackSession.id},{signal:AbortSignal.timeout(20000)});};
-    await fallbackPrompt(0);const fallbackAfterTurn=await fallbackSetup();
-    assert.equal(fallbackAfterTurn.delivery.observation,'matching','caller-owned observation after next report turn');check('fallback-after-next-turn-matches',true);
+    // Setup status alone does not publish the new service's expectation.
+    await fallbackPrompt(0);await admitFallbackRead();const fallbackAfterTurn=await matchingFallback();
+    check('fallback-after-next-turn-matches',fallbackAfterTurn.delivery.expectedVersion===next(3));
     check('fallback-report-works',store.get(binding.source.id,'P-fallback-update')?.revision===1);
-    await server.stop();server=undefined;await startFallback();await fallbackPrompt(1);const fallbackRestarted=await fallbackSetup();check('fallback-explicit-restart-matches',fallbackRestarted.delivery.observation==='matching');check('caller-config-not-edited',fs.readFileSync(caller,'utf8')==='{}');check('fallback-history-retained',store.history(binding.source.id,'P-managed').data.length===3&&store.history(binding.source.id,'P-fallback-update').data.length===2);
+    await server.stop();server=undefined;await startFallback();await fallbackPrompt(1);await admitFallbackRead();const fallbackRestarted=await matchingFallback();check('fallback-explicit-restart-matches',fallbackRestarted.delivery.expectedVersion===next(3));check('caller-config-not-edited',fs.readFileSync(caller,'utf8')==='{}');check('fallback-history-retained',store.history(binding.source.id,'P-managed').data.length===3&&store.history(binding.source.id,'P-fallback-update').data.length===2);
     write('fallback',{boundary:'real API Git replacement on separate caller-owned-config host processes; no UI consent shortcut (unchanged approved capabilities)',beforeVersion:next(2),afterVersion:next(3),beforeObservation:fallbackBefore.delivery.observation,afterReplacementObservation:fallbackAfter.delivery.observation,afterNextTurnObservation:fallbackAfterTurn.delivery.observation,afterExplicitRestartObservation:fallbackRestarted.delivery.observation,callerConfigUnchanged:true,retainedMainHistoryRevisions:3,fallbackHistoryRevisions:2,automaticRestartPerformed:false});
     check('fallback-no-provider-transport',!fs.readFileSync(`${root}/events.jsonl`,'utf8').includes('forbidden-http'));
     results.limits=['Final merged-byte QA required; this execution records supplied bundle hashes','Ref matrix and failed-update preservation use separate actual installer gate','Desktop/Windows/macOS not tested','Continuously loaded board remount measured; rail/status read again on subsequent access; no all-session cancellation guarantee'];
     check('no-retired-route-requests',updateRequests===0);results.pass=true;phase='complete';
   }catch(e){results.failure=e instanceof Error?e.message.split('\n')[0].replaceAll(root,'<fixture>').slice(0,256):'fixture failure';await browser?.failure();throw e;}
-  finally{results.phase=phase;write('results',results);dns.lookup=originalLookup;store?.close();await browser?.stop();await server?.stop();process.exit(results.pass?0:1);}
+  finally{results.phase=phase;write('results',results);store?.close();await browser?.stop();await server?.stop();process.exit(results.pass?0:1);}
 }

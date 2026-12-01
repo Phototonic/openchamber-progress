@@ -49,39 +49,52 @@ function requirePlatformStoreFence(database, dataRoot) {
 function windowsPath(value, allowMissing = false) {
   return windowsPaths([value], allowMissing)[0];
 }
-function windowsPaths(values, allowMissing = false) {
-  return windowsPathsInner(values, allowMissing);
+function windowsPaths(values, allowMissing = false, database) {
+  return values.map((file) => database === undefined ? windowsPathsInner(file, allowMissing) : withOptionalSqliteSidecar(database, file, () => windowsPathsInner(file, allowMissing), () => windowsPathsInner(file, true)));
 }
-function windowsPathsInner(values, allowMissing = false) {
-  return values.map((value) => {
-    if (value.includes("\x00") || value.length > 4096 || !/^[a-z]:[\\/]/i.test(value))
+function windowsPathsInner(value, allowMissing) {
+  if (value.includes("\x00") || value.length > 4096 || !/^[a-z]:[\\/]/i.test(value))
+    throw new PlatformError("path-unverified");
+  const normalized = value.replaceAll("/", "\\");
+  const parts = normalized.slice(3).split("\\").filter(Boolean);
+  if (parts.some((p) => p === "." || p === ".." || /[<>:"|?*\x00-\x1f]/.test(p) || /[. ]$/.test(p) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(p)))
+    throw new PlatformError("path-unverified");
+  const clean = normalized.slice(0, 3) + parts.join("\\");
+  let current = clean;
+  const tail = [];
+  while (!existsSync(current)) {
+    if (lstatSync(current, { throwIfNoEntry: false }))
+      throw new PlatformError("symlink-escape");
+    if (!allowMissing)
       throw new PlatformError("path-unverified");
-    const normalized = value.replaceAll("/", "\\");
-    const parts = normalized.slice(3).split("\\").filter(Boolean);
-    if (parts.some((p) => p === "." || p === ".." || /[<>:"|?*\x00-\x1f]/.test(p) || /[. ]$/.test(p) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(p)))
+    tail.unshift(path.basename(current));
+    const parent = path.dirname(current);
+    if (parent === current)
       throw new PlatformError("path-unverified");
-    const clean = normalized.slice(0, 3) + parts.join("\\");
-    let current = clean;
-    const tail = [];
-    while (!existsSync(current)) {
-      if (lstatSync(current, { throwIfNoEntry: false }))
-        throw new PlatformError("symlink-escape");
-      if (!allowMissing)
-        throw new PlatformError("path-unverified");
-      tail.unshift(path.basename(current));
-      const parent = path.dirname(current);
-      if (parent === current)
-        throw new PlatformError("path-unverified");
-      current = parent;
-    }
-    for (let p = current;; p = path.dirname(p)) {
-      if (lstatSync(p).isSymbolicLink())
-        throw new PlatformError("symlink-escape");
-      if (path.dirname(p) === p)
-        break;
-    }
-    return path.join(realpathSync.native(current), ...tail);
-  });
+    current = parent;
+  }
+  for (let p = current;; p = path.dirname(p)) {
+    if (lstatSync(p).isSymbolicLink())
+      throw new PlatformError("symlink-escape");
+    if (path.dirname(p) === p)
+      break;
+  }
+  return path.join(realpathSync.native(current), ...tail);
+}
+var SQLITE_SIDECAR_SUFFIXES = ["-journal", "-wal", "-shm"];
+function isSqliteSidecar(database, file) {
+  return SQLITE_SIDECAR_SUFFIXES.some((suffix) => database + suffix === file);
+}
+function withOptionalSqliteSidecar(database, file, inspect, absent) {
+  try {
+    return inspect();
+  } catch (error) {
+    const e = error;
+    const exact = e?.path === file || windows && typeof e?.path === "string" && path.normalize(e.path).toLowerCase() === path.normalize(file).toLowerCase();
+    if (e?.code !== "ENOENT" || !exact || !isSqliteSidecar(database, file) || lstatSync(file, { throwIfNoEntry: false }))
+      throw error;
+    return absent();
+  }
 }
 function isOwned(file) {
   if (windows) {
@@ -93,8 +106,8 @@ function isOwned(file) {
 function sameWindowsDirectory(left, right) {
   return sameWindowsObject(left, right, true);
 }
-function sameWindowsObject(left, right, directory = false) {
-  const [a, b] = windowsPaths([left, right]);
+function sameWindowsObject(left, right, directory = false, options) {
+  const [a, b] = windowsPaths([left, right], options?.allowMissing);
   const first = lstatSync(a, { bigint: true }), second = lstatSync(b, { bigint: true });
   return (!directory || first.isDirectory() && second.isDirectory()) && first.ino !== 0n && first.dev === second.dev && first.ino === second.ino;
 }
@@ -363,7 +376,7 @@ function javascriptLiteral(value) {
 
 // setup/lifecycle.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
-import { existsSync as existsSync4, lstatSync as lstatSync5, realpathSync as realpathSync5, mkdirSync as mkdirSync2, readFileSync as readFileSync2, readdirSync, writeFileSync, renameSync, rmSync, rmdirSync, appendFileSync, unlinkSync as unlinkSync2 } from "node:fs";
+import { existsSync as existsSync2, lstatSync as lstatSync5, realpathSync as realpathSync5, mkdirSync as mkdirSync2, readFileSync as readFileSync2, readdirSync, writeFileSync, renameSync, rmSync, rmdirSync, appendFileSync, unlinkSync as unlinkSync2 } from "node:fs";
 import path5 from "node:path";
 
 // shared/store.ts
@@ -438,7 +451,7 @@ var DELEGATION_VIEW_LIMITS = Object.freeze({
 // shared/cleanup.ts
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID, createHash } from "node:crypto";
-import { openSync as openSync2, closeSync as closeSync2, lstatSync as lstatSync3, unlinkSync, realpathSync as realpathSync3, existsSync as existsSync2 } from "node:fs";
+import { openSync as openSync2, closeSync as closeSync2, lstatSync as lstatSync3, unlinkSync, realpathSync as realpathSync3 } from "node:fs";
 import path3 from "node:path";
 var definitions = {
   cleanup_format: "CREATE TABLE cleanup_format(singleton INTEGER PRIMARY KEY CHECK(singleton=1), version INTEGER NOT NULL CHECK(version=1))",
@@ -510,9 +523,20 @@ function backup(db, file) {
   const owned = lstatSync3(parent);
   requireProgress(owned.isDirectory() && !owned.isSymbolicLink() && privatePaths([parent]), "binding");
   if (windows) {
-    const secured = [parent, file, ...["-journal", "-wal", "-shm"].map((s) => file + s)].filter(existsSync2);
+    const secured = [parent, file];
     const resolved = windowsPaths(secured);
-    requireProgress(existsSync2(file) && sameWindowsDirectory(resolved[0], parent) && resolved.every((v, i) => sameWindowsObject(v, secured[i])) && privatePaths(secured), "binding");
+    requireProgress(sameWindowsDirectory(resolved[0], parent) && resolved.every((v, i) => sameWindowsObject(v, secured[i])) && privatePaths(secured), "binding");
+    for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+      const sidecar = file + suffix;
+      withOptionalSqliteSidecar(file, sidecar, () => {
+        if (!lstatSync3(sidecar, { throwIfNoEntry: false }))
+          return;
+        const [name] = windowsPaths([sidecar], true);
+        requireProgress(sameWindowsObject(name, sidecar, false, { allowMissing: true }) && privatePaths([sidecar]), "binding");
+      }, () => {
+        requireProgress(sameWindowsDirectory(resolved[0], parent), "binding");
+      });
+    }
   } else
     requireProgress(realpathSync3(parent) === parent, "binding");
   const destination = path3.join(path3.dirname(file), `cleanup-backup-${randomUUID()}.sqlite`);
@@ -2527,7 +2551,7 @@ function captureComparison(db, binding, r, before, after) {
 
 // shared/store.ts
 import { randomUUID as randomUUID3, createHash as createHash5 } from "node:crypto";
-import { existsSync as existsSync3, lstatSync as lstatSync4, openSync as openSync3, readSync, closeSync as closeSync3, realpathSync as realpathSync4, chmodSync, fstatSync, fsyncSync as fsyncSync2 } from "node:fs";
+import { lstatSync as lstatSync4, openSync as openSync3, readSync, closeSync as closeSync3, realpathSync as realpathSync4, chmodSync, fstatSync, fsyncSync as fsyncSync2 } from "node:fs";
 import path4 from "node:path";
 
 // shared/plan-task-search.ts
@@ -2901,10 +2925,63 @@ CREATE TABLE contributions(source TEXT NOT NULL, plan TEXT NOT NULL, revision IN
 PRAGMA user_version=2;`;
 var freshStoreToken = Symbol("fresh-store-initialization");
 var storeObject = (s) => [s.dev, s.ino, s.birthtimeNs].join(":");
+function needsStoreObject(stat, directory) {
+  requireProgress((directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1n) && (!windows || stat.ino !== 0n) && (windows || stat.uid === BigInt(process.getuid?.() ?? -1) && (stat.mode & 0o777n) === (directory ? 0o700n : 0o600n)), "binding");
+}
+function windowsStoreIdentity(file, stat, optional = false) {
+  const canonical2 = windowsPath(file, optional);
+  if (optional || canonical2 !== file) {
+    const fresh = lstatSync4(canonical2, { bigint: true });
+    if (optional)
+      needsStoreObject(fresh, false);
+    requireProgress(storeObject(fresh) === storeObject(stat), "binding");
+  }
+}
+function admitStoreFilesystem(file, allowMissing = false) {
+  try {
+    if (windows)
+      file = windowsPath(file, true);
+    requireProgress(path4.isAbsolute(file), "binding");
+    const directory = path4.dirname(file), parent = lstatSync4(directory, { bigint: true });
+    needsStoreObject(parent, true);
+    if (windows)
+      windowsStoreIdentity(directory, parent);
+    else
+      requireProgress(realpathSync4(directory) === directory, "binding");
+    const database = lstatSync4(file, { bigint: true, throwIfNoEntry: false });
+    requireProgress(database || allowMissing, "not-found");
+    for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+      const sidecar = file + suffix, stat = lstatSync4(sidecar, { bigint: true, throwIfNoEntry: false });
+      if (!stat)
+        continue;
+      needsStoreObject(stat, false);
+      if (windows)
+        withOptionalSqliteSidecar(file, sidecar, () => windowsStoreIdentity(sidecar, stat, true), () => windowsStoreIdentity(directory, parent));
+    }
+    if (!database)
+      return { file, identity: null };
+    needsStoreObject(database, false);
+    const identity2 = storeObject(database);
+    const fd = openSync3(file, "r"), head2 = Buffer.alloc(16);
+    try {
+      const opened = fstatSync(fd, { bigint: true });
+      needsStoreObject(opened, false);
+      requireProgress(storeObject(opened) === identity2, "binding");
+      readSync(fd, head2, 0, head2.length, 0);
+    } finally {
+      closeSync3(fd);
+    }
+    requireProgress(head2.toString("binary") === "SQLite format 3\x00", "corrupt");
+    return { file, identity: `${storeObject(parent)}/${identity2}` };
+  } catch (e) {
+    throw e instanceof PlatformError ? e : storageError(e);
+  }
+}
 
 class Store {
   db;
   file;
+  filesystemIdentity = null;
   readOnly;
   readBinding = { sourceId: null, verified: false };
   constructor(file, options = {}, fresh) {
@@ -2914,32 +2991,16 @@ class Store {
       if (fresh) {
         requirePlatformWriteBoundary();
         requireProgress(fresh.token === freshStoreToken && storeObject(lstatSync4(file, { bigint: true })) === fresh.object, "binding");
+        const directory = path4.dirname(file);
+        needsStoreObject(lstatSync4(directory, { bigint: true }), true);
+        if (!windows)
+          requireProgress(realpathSync4(directory) === directory, "binding");
+      } else {
+        const admission = admitStoreFilesystem(file, options.create === true && !options.readOnly);
+        this.file = file = admission.file;
+        this.filesystemIdentity = admission.identity;
       }
-      if (windows && !fresh) {
-        file = windowsPath(file, true);
-        this.file = file;
-      }
-      requireProgress(path4.isAbsolute(file), "binding");
-      const parent = lstatSync4(path4.dirname(file));
-      requireProgress(parent.isDirectory() && !parent.isSymbolicLink() && (windows ? !!fresh || sameWindowsDirectory(windowsPath(path4.dirname(file)), path4.dirname(file)) : parent.uid === process.getuid?.() && realpathSync4(path4.dirname(file)) === path4.dirname(file) && (parent.mode & 511) === 448), "binding");
-      const existed = existsSync3(file);
-      requireProgress(existed || options.create && !options.readOnly, "not-found");
-      if (windows && !fresh) {
-        const secured = [path4.dirname(file), file, ...["-journal", "-wal", "-shm"].map((s) => file + s)].filter(existsSync3);
-        requireProgress(windowsPaths(secured).every((v, i) => sameWindowsObject(v, secured[i])) && privatePaths(secured), "binding");
-      }
-      if (existed && !fresh) {
-        const stat = lstatSync4(file);
-        requireProgress(stat.isFile() && !stat.isSymbolicLink() && (windows || stat.uid === process.getuid?.() && (stat.mode & 511) === 384), "binding");
-        const fd = openSync3(file, "r");
-        const head2 = Buffer.alloc(16);
-        try {
-          readSync(fd, head2, 0, 16, 0);
-        } finally {
-          closeSync3(fd);
-        }
-        requireProgress(head2.toString("binary") === "SQLite format 3\x00", "corrupt");
-      }
+      const existed = !!fresh || this.filesystemIdentity !== null;
       this.db = new DatabaseSync2(file, { readOnly: options.readOnly ?? false });
       if (fresh)
         requireProgress(storeObject(lstatSync4(file, { bigint: true })) === fresh.object, "binding");
@@ -2978,12 +3039,12 @@ class Store {
     requirePlatformWriteBoundary();
     requirePlatformStoreFence(file);
     requireProgress(identifier(options.storeId) && typeof options.validate === "function", "binding");
-    const parent = path4.dirname(file), sidecars = ["-journal", "-wal", "-shm"].map((s) => file + s);
+    const parent = path4.dirname(file), sidecars = SQLITE_SIDECAR_SUFFIXES.map((s) => file + s);
     const directory = (() => {
       options.validate();
       requireProgress(path4.isAbsolute(file) && path4.resolve(file) === file && path4.basename(file) === "progress.sqlite", "binding");
       if (windows)
-        requireProgress(windowsPaths([parent, file, ...sidecars], true).every((p, i) => p === [parent, file, ...sidecars][i]), "binding");
+        requireProgress(windowsPaths([parent, file, ...sidecars], true, file).every((p, i) => p === [parent, file, ...sidecars][i]), "binding");
       else
         requireProgress(realpathSync4(parent) === parent, "binding");
       const stat = lstatSync4(parent, { bigint: true });
@@ -2997,7 +3058,7 @@ class Store {
       const reserved = storeObject(fstatSync(fd, { bigint: true }));
       {
         if (windows)
-          windowsPaths([parent, file, ...sidecars], true);
+          windowsPaths([parent, file, ...sidecars], true, file);
         const stat = lstatSync4(file, { bigint: true });
         requireProgress(storeObject(lstatSync4(parent, { bigint: true })) === directory && storeObject(stat) === reserved && stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && stat.size === 0n && privatePaths([parent, file]) && !sidecars.some((p) => lstatSync4(p, { throwIfNoEntry: false })), "binding");
       }
@@ -4118,7 +4179,7 @@ function safe2(p, allowMissing = false) {
   }
   need(path5.isAbsolute(p) && path5.resolve(p) === p, "path-unverified");
   let current = p;
-  while (!existsSync4(current)) {
+  while (!existsSync2(current)) {
     need(allowMissing, "path-unverified");
     const parent = path5.dirname(current);
     need(parent !== current, "path-unverified");
@@ -4139,7 +4200,7 @@ function atomic(file, content, stagingRoot) {
     renameSync(tmp, file);
     fsyncDir(path5.dirname(file));
   } finally {
-    if (existsSync4(tmp))
+    if (existsSync2(tmp))
       rmSync(tmp);
   }
 }
@@ -4207,12 +4268,12 @@ function verifyFiles(root, expected, extras = []) {
   need(readdirSync(root).every((name2) => Object.hasOwn(expected, name2) || extras.includes(name2)), "foreign-files");
   const files = Object.keys(expected).map((name2) => path5.join(root, name2));
   if (windows) {
-    const extraFiles = extras.map((name2) => path5.join(root, name2)).filter(existsSync4), all = [root, ...files, ...extraFiles];
+    const extraFiles = extras.map((name2) => path5.join(root, name2)).filter(existsSync2), all = [root, ...files, ...extraFiles];
     need(windowsPaths(all).every((v, i) => sameWindowsObject(v, all[i])) && privatePaths(all) && extraFiles.every((p) => lstatSync5(p).isFile()), "modified-owned-files");
   }
   for (const [name2, hash3] of Object.entries(expected)) {
     const file = path5.join(root, name2);
-    need(existsSync4(file), "modified-owned-files");
+    need(existsSync2(file), "modified-owned-files");
     if (!windows)
       safe2(file);
     const st = lstatSync5(file);
@@ -4228,37 +4289,37 @@ function inspect(targets) {
     need(lstatSync5(root).isDirectory() && isOwned(root), "path-unverified");
   const packageRoot = path5.join(targets.configRoot, "plugins", "agent-progress");
   safe2(packageRoot, true);
-  if (existsSync4(targets.storeRoot))
+  if (existsSync2(targets.storeRoot))
     need(lstatSync5(targets.storeRoot).isDirectory() && (windows ? privatePaths([targets.storeRoot]) : (lstatSync5(targets.storeRoot).mode & 511) === 448), "store-permissions");
   const payloadRoot = path5.join(targets.storeRoot, "payloads");
   safe2(payloadRoot, true);
-  if (windows && existsSync4(payloadRoot))
+  if (windows && existsSync2(payloadRoot))
     need(privatePaths([payloadRoot]), "store-permissions");
   if (windows) {
     const historyFile = path5.join(targets.storeRoot, "installation-history.jsonl");
     safe2(historyFile, true);
-    if (existsSync4(historyFile))
+    if (existsSync2(historyFile))
       need(lstatSync5(historyFile).isFile() && privatePaths([historyFile]), "store-permissions");
   }
   return {
     targets,
     packageRoot,
     verified: targets.confirmed,
-    installed: existsSync4(packageRoot),
+    installed: existsSync2(packageRoot),
     version: null,
     fingerprint: null,
     diagnostics: [],
     activation: "unknown",
     separateLifecycle: true,
     historyRetained: true,
-    recovery: { stagedPackages: readdirSync(windows && existsSync4(path5.dirname(packageRoot)) ? path5.dirname(packageRoot) : targets.configRoot).filter((n) => n.startsWith(".agent-progress-stage-")).length, stagedActivations: readdirSync(windows && existsSync4(packageRoot) ? packageRoot : targets.configRoot).filter((n) => n.startsWith(".agent-progress-activation-")).length, stagedReleases: existsSync4(payloadRoot) ? readdirSync(payloadRoot).filter((n) => n.startsWith(".staged-")).length : 0 }
+    recovery: { stagedPackages: readdirSync(windows && existsSync2(path5.dirname(packageRoot)) ? path5.dirname(packageRoot) : targets.configRoot).filter((n) => n.startsWith(".agent-progress-stage-")).length, stagedActivations: readdirSync(windows && existsSync2(packageRoot) ? packageRoot : targets.configRoot).filter((n) => n.startsWith(".agent-progress-activation-")).length, stagedReleases: existsSync2(payloadRoot) ? readdirSync(payloadRoot).filter((n) => n.startsWith(".staged-")).length : 0 }
   };
 }
 function owned(targets) {
   const info = inspect(targets);
   need(info.installed, "not-installed");
   const manifestFile = path5.join(info.packageRoot, ".ownership.json");
-  need(existsSync4(manifestFile), "collision");
+  need(existsSync2(manifestFile), "collision");
   safe2(manifestFile);
   if (windows)
     need(privatePaths([info.packageRoot, manifestFile]), "ownership-invalid");
@@ -4296,7 +4357,7 @@ function removableSelectors(o) {
 function history(targets, event) {
   const file = path5.join(targets.storeRoot, "installation-history.jsonl");
   safe2(file, true);
-  if (windows && existsSync4(file))
+  if (windows && existsSync2(file))
     need(privatePaths([file]), "store-permissions");
   appendFileSync(file, JSON.stringify(event) + `
 `, { mode: 384 });
@@ -4331,7 +4392,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
   if (action === "inspect" || action === "dry-run") {
     const o = info.installed ? owned(targets) : undefined;
     const payloadRoot2 = path5.join(targets.storeRoot, "payloads");
-    const unreferenced = existsSync4(payloadRoot2) && readdirSync(payloadRoot2).some((id) => {
+    const unreferenced = existsSync2(payloadRoot2) && readdirSync(payloadRoot2).some((id) => {
       if (!/^[a-f0-9]{64}$/.test(id) || o?.manifest.releases[id])
         return false;
       try {
@@ -4349,7 +4410,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
   need(targets.confirmed, "confirmation-required");
   if (action === "disable" || action === "enable" || action === "remove-capture") {
     const file = path5.join(targets.storeRoot, "progress.sqlite");
-    need(existsSync4(file), "not-installed");
+    need(existsSync2(file), "not-installed");
     const store2 = new Store(file);
     try {
       if (action === "remove-capture") {
@@ -4385,7 +4446,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
   const old = info.installed ? owned(targets) : undefined;
   if (old && !readFileSync2(path5.join(old.root, "index.js"), "utf8").includes("plugin.setupLegacy?"))
     throw new SetupError("legacy-update-requires-managed-migration");
-  if (!existsSync4(targets.storeRoot))
+  if (!existsSync2(targets.storeRoot))
     privateDirectory(targets.storeRoot, true);
   const store = new Store(path5.join(targets.storeRoot, "progress.sqlite"), { create: true });
   let binding;
@@ -4406,7 +4467,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
   safe2(payloadRoot, true);
   privateDirectory(payloadRoot, true);
   const releaseRoot = path5.join(payloadRoot, release);
-  if (existsSync4(releaseRoot))
+  if (existsSync2(releaseRoot))
     verifyFiles(releaseRoot, releaseHash);
   else {
     const stage = path5.join(payloadRoot, `.staged-${randomUUID4()}`);
@@ -4424,14 +4485,14 @@ function lifecycleInner(action, targets, payload, testBoundary) {
     manifest = { product: "openchamber-agent-progress", installId: binding.installId, active: release, files: hashes(rootFiles), releases: { [release]: { version: payload.version, files: releaseHash } } };
     const plugins = path5.dirname(info.packageRoot);
     safe2(plugins, true);
-    if (windows && !existsSync4(plugins))
+    if (windows && !existsSync2(plugins))
       privateDirectory(plugins, true);
     const stage = path5.join(windows ? plugins : targets.configRoot, `.agent-progress-stage-${randomUUID4()}`);
     writeFiles(stage, { ...rootFiles, ".ownership.json": JSON.stringify(manifest) });
     testBoundary?.("before-activation");
     if (!windows)
       mkdirSync2(plugins, { recursive: true, mode: 448 });
-    need(!existsSync4(info.packageRoot), "collision");
+    need(!existsSync2(info.packageRoot), "collision");
     renameSync(stage, info.packageRoot);
     fsyncDir(plugins);
   }
@@ -4447,7 +4508,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
 }
 
 // shared/release.ts
-var RELEASE = "1.8.0";
+var RELEASE = "1.9.0";
 
 // setup/cli.ts
 try {

@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { appCountsModules } from './app-counts-stub.ts';
+import { storeBusyClock } from './store-busy-clock.ts';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
 import * as source from '../../ui/shared/source.ts';
@@ -261,7 +262,8 @@ test('a token-only change retires the note before the reply and keeps the tasks 
   } finally { c.stop(); }
 });
 
-test('a failed token refresh keeps the tasks without a note and retries after the next list read', async () => {
+test('a failed token refresh keeps the tasks without a note and retries after the next list read', async t => {
+  const settleBusy = storeBusyClock(t, settle);
   const c = controller();
   try {
     c.ready(); await settle();
@@ -269,13 +271,15 @@ test('a failed token refresh keeps the tasks without a note and retries after th
     c.state.token = 'intent-reserved-later';
     const reads = c.reads();
     await c.poll();
-    assert.equal(c.reads(), reads + 1);
+    assert.equal(c.reads(), reads + 1, 'first detail wire attempt');
+    await settleBusy();
+    assert.equal(c.reads(), reads + 2, 'one busy retry inside the same refresh');
     assert.equal(c.detail?.state, 'ready', 'a failed overlay refresh never replaces ready tasks with an error');
     assert.equal(c.intent?.state, 'stale');
     c.route(c.normal);
     c.state.overlay = { ...overlay(INTENT_PENDING), token: 'intent-reserved-later' };
     await c.poll();
-    assert.equal(c.reads(), reads + 2, 'retried once on the next list read');
+    assert.equal(c.reads(), reads + 3, 'retried once on the next list read');
     assert.equal(c.intent?.state, 'waiting');
   } finally { c.stop(); }
 });

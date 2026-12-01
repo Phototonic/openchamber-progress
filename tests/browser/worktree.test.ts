@@ -114,12 +114,13 @@ test('membership arrives without new reports, updates/removes, selects only owni
   assert.equal(placeOf(plans[2], h.ws.snapshot).projectLabel, b.name);
   const oldSession = h.calls.findLast((c) => c.kind === 'sessions' && c.id === b.id)!;
   const record = { id: 'work-b', title: 'External B', projectId: b.id, directory: wb.directory, parentId: null, archivedAt: null, worktree: wb, activity: 'idle' as const, outcome: null };
-  oldSession.cb({ state: 'ready', sessions: [record] });
+  const sessionSnapshot = { state: 'ready', sessions: [record], coverage: [{ directory: wb.directory, state: 'ready' }] };
+  oldSession.cb(sessionSnapshot);
   assert.equal(coverageFor('work-b', wb.directory, h.ws.snapshot).kind, 'live');
   assert.equal(liveLabel(coverageFor('work-b', wb.directory, h.ws.snapshot)).label, 'Idle');
   assert.deepEqual(projectsFor([plans[2]], h.ws.snapshot), [b.id]);
   h.trees(b.id, []); h.ws.want(projectsFor(plans, h.ws.snapshot)); await flush();
-  oldSession.cb({ state: 'ready', sessions: [{ id: 'work-b', projectId: b.id }] });
+  oldSession.cb(sessionSnapshot);
   assert.equal(placeOf(plans[2], h.ws.snapshot).projectKey, `d:${wb.directory}`);
   assert.ok(!h.ws.snapshot.sessions.has(b.id));
   h.trees(a.id, [wa, wb]); h.ws.want(projectsFor(plans, h.ws.snapshot)); await flush();

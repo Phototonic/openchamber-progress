@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createServiceHost, OPENCHAMBER_HOST_CALLBACK_URL_ENV } from '@openchamber/sdk';
 import { createProgressServer } from './server.ts';
 import { SetupController } from './setup-controller.ts';
 import { RELEASE } from '../shared/release.ts';
@@ -6,11 +7,14 @@ import { SetupError } from '../setup/lifecycle.ts';
 import { PlatformError } from '../shared/platform.ts';
 import { isSetupRequestWorker, runSetupRequestWorker } from './request-worker.ts';
 import { TurnObservations } from './turn-observations.ts';
+import { SessionPlanMarkPublisher } from './session-plan-mark-publisher.ts';
+import { SessionPlanMarkSource } from './session-plan-mark-source.ts';
 
 if(isSetupRequestWorker()) {
   runSetupRequestWorker();
 } else {
 let setup: SetupController | undefined;
+let marks: SessionPlanMarkPublisher | undefined;
 try {
   const port=Number(process.env.OPENCHAMBER_SERVICE_PORT);const token=process.env.OPENCHAMBER_SERVICE_TOKEN;
   if(!Number.isInteger(port)||port<1||port>65535||!token)throw new Error();
@@ -22,7 +26,10 @@ try {
     if(active.store)observations.observe(active.store,event);
     else if(active.configured)throw new Error('session-event-unavailable');
   },observations);
-  server.on('error',()=>{setup?.close();process.exitCode=1;});server.listen(port,'127.0.0.1');
-  process.on('SIGTERM',()=>server.close(()=>{setup?.close();process.exit(0);}));
-}catch(e){setup?.close();console.error(e instanceof SetupError||e instanceof PlatformError?e.code:'agent-progress-service-unavailable');process.exitCode=1;}
+  if (process.env[OPENCHAMBER_HOST_CALLBACK_URL_ENV]) marks = new SessionPlanMarkPublisher(
+    new SessionPlanMarkSource(() => admittedSetup.readManagedSelection()), createServiceHost({ env: process.env }));
+  server.on('error',()=>{marks?.stop();setup?.close();process.exitCode=1;});
+  server.listen(port,'127.0.0.1',()=>marks?.start());
+  process.on('SIGTERM',()=>{marks?.stop();server.close(()=>{setup?.close();process.exit(0);});});
+}catch(e){marks?.stop();setup?.close();console.error(e instanceof SetupError||e instanceof PlatformError?e.code:'agent-progress-service-unavailable');process.exitCode=1;}
 }

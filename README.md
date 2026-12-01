@@ -20,7 +20,7 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
 - **See how the work connects.** Plans with recorded prerequisites open on an interactive dependency map, with pan, zoom, keyboard navigation and a clear *Ready* / *Unlocks next* view. Blue beads travel along the arrows from a task reported working to the tasks waiting on it, and an arrow from a blocked task ends in a stop bar.
 - **Know when it's your turn.** *Needs you* shows decisions and reviews the main session asks you to handle, with **Open session**, **Copy reply** and **Hide**.
 - **Watch your sub-agents.** Running sub-agents get one line each, and everything else stays tucked away until you ask.
-- **Open the right session's progress.** Choose **Open Agent Progress** in a session's menu, even while another chat is visible. The panel stays on the clicked session. Choose **Show current session** to follow the visible chat again; see the [host reopening limitation](docs/ui.md#native-session-entry-and-optional-host-context).
+- **Open the right session's progress.** Choose **Open Agent Progress** in a session's menu, even while another chat is visible. The panel stays on the clicked session. Choose **Show current session** to follow the visible chat again without closing the rail; see [what happens when you reopen it](docs/ui.md#native-session-entry-and-optional-host-context).
 - **Read the saved plan.** Choose **Document** beside **Map** and **List**.
 - **Plan views and actions.** Switch between Map, List, Document and History. **Copy update** and **Handoff note** open previews; use the **Settings** gear for language, Setup and Troubleshooting.
 - **Make room for current plans.** The rail and board hide active plans that haven’t reported in seven days by default. Use **Hide quiet** by the rail plan chooser or board Filters to change that. No reports does not mean the work has stopped or finished.
@@ -71,7 +71,7 @@ No build step or dependency install is needed. Prefer a download? Each version i
 
 **Updating:** Git installs use **Settings → Extensions → Check for updates → Update**. The URL above follows the remote default branch (`main` here); append `#main` to select it explicitly, or a published tag such as `#v1.1.1` to stay on that tag. A fixed tag does not follow later releases. `dev` is source only and not installable. Existing `#dev` installations keep their files when an update lacks built entries; replace them with a default-branch or tagged installation. Offers depend on a higher package version, not just a new commit: same-version changes produce no offer. Folder and ZIP installs need manual replacement, not Git update checks. See [update and approval details](docs/setup.md#updates-observations-and-integrity).
 
-**Requires:** OpenChamber 2.7.1 or later. Linux OpenCode 2.2.7 and historical Linux/native Windows 2.1.4 checks have different scopes; they do not certify every managed host/platform. See [tested configurations](docs/compatibility.md).
+**Requires:** OpenChamber 2.8.2 or later. If you cannot update OpenChamber, use an earlier Agent Progress release supported by your host. Linux OpenCode 2.2.7 and historical Linux/native Windows 2.1.4 checks have different scopes; they do not certify every managed host/platform. See [tested configurations](docs/compatibility.md).
 
 ## Good to know
 

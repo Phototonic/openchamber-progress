@@ -21,6 +21,7 @@ import { EMPTY_LIVE } from '../../ui/shared/live.ts';
 import { contextListScope } from '../../ui/shared/scope.ts';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
 import type { GuestRequest, GuestRequestResult, HostReadyContext } from '@openchamber/sdk';
+import { GUEST_REQUEST_TIMEOUT_MS } from '@openchamber/sdk';
 import type { ReadFailure } from '../../ui/shared/source.ts';
 import { HEALTH, HEALTH_UNCONFIGURED, plansPage, planPage, setupRead, envelope, docRef, summary } from './fixtures.ts';
 import {parseSetup,parseLastAction} from '../../ui/shared/adapter.ts';
@@ -206,6 +207,68 @@ test('list and detail reads distinguish the coordination-port refusal from an ou
   assert.deepEqual(await source.setupCall({ serviceRequest: async () => response({ error: busy }, 503) }, null), { ok: false, code: busy });
 });
 
+test('only an explicit Store 503 busy retries the same detail request once', async () => {
+  for (const [status, code, attempts] of [[503, 'busy', 2], [502, 'busy', 1], [503, 'managed-step-port-busy', 1], [503, 'corrupt', 1], [503, 'schema', 1], [401, 'unauthorized', 1]] as const) {
+    const requests: GuestRequest[] = [];
+    const r = await source.readDetail({ serviceRequest: async q => {
+      requests.push(q);
+      return response({ error: code }, status);
+    } }, row);
+    assert.ok(!r.ok);
+    assert.equal(r.failure.code, code);
+    assert.equal(requests.length, attempts, code);
+    assert.deepEqual(requests.at(-1), requests[0]);
+  }
+  let calls = 0;
+  const host = { serviceRequest: async () => {
+    calls++;
+    throw Object.assign(new Error('synthetic transport failure'), { code: 'busy', status: 503 });
+  } };
+  assert.equal((await source.readDetail(host, row)).ok, false);
+  assert.equal(calls, 1);
+  calls = 0;
+  assert.equal((await source.setupCall({ serviceRequest: async () => { calls++; return response({ error: 'busy' }, 503); } }, null)).ok, false);
+  assert.equal(calls, 1);
+});
+
+test('detail pagination and revision restarts share one busy retry budget', async () => {
+  const calls: GuestRequest[] = [];
+  const r = await source.readDetail({ serviceRequest: async q => {
+    calls.push(q);
+    if (calls.length === 1 || calls.length === 4) return response({ error: 'busy' }, 503);
+    const page = planPage(calls.length === 3 ? { ...row, revision: row.revision + 1 } : row, items, []);
+    if (calls.length === 2) page.items.nextCursor = '1';
+    return response(page);
+  } }, row);
+  assert.ok(!r.ok);
+  assert.equal(r.failure.kind, 'busy');
+  assert.deepEqual(calls.map(q => q.query?.cursor), [undefined, undefined, '1', undefined]);
+});
+
+test('an expired or retired detail reading never dispatches the busy retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  for (const retire of [false, true]) {
+    let calls = 0, current = true;
+    const pending = source.readDetail({
+      isReadCurrent: () => current,
+      serviceRequest: async () => {
+        calls++;
+        return response({ error: 'busy' }, 503);
+      },
+    }, row);
+    await settle(); // first refusal handled; retry has yielded
+    if (retire) current = false;
+    else now += GUEST_REQUEST_TIMEOUT_MS;
+    t.mock.timers.tick(GUEST_REQUEST_TIMEOUT_MS);
+    const result = await pending;
+    assert.ok(!result.ok);
+    assert.equal(result.failure.kind, 'busy');
+    assert.equal(calls, 1);
+  }
+});
+
 test('readList classifies a configured binding failure as unavailable with identity copy', async () => {
   const calls: GuestRequest[] = [];
   const result = await source.readList({ serviceRequest: async q => { calls.push(q); return response(failedHealth('binding')); } }, { session: 'A' });
@@ -315,9 +378,51 @@ function controller() {
   return { requests, get vc() { return vc; },
     intercept: (fn: (q: GuestRequest, next: () => Promise<GuestRequestResult>) => Promise<GuestRequestResult>) => { const next = handler; handler = q => fn(q, () => next(q)); },
     ready: (id: string | null) => listeners.ready({ session: id ? { id } : id, directory: '/fixture/Alpha', connection: { account: 'fixture' }, locale: 'en', surface: spec.surface } as HostReadyContext),
+    session: (id: string) => listeners.session({ id }),
     stop: () => listeners.pagehide(),
   };
 }
+
+test('a failed busy refresh retains last-good data and manual Retry recovers', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const c = controller();
+  let busy = false;
+  try {
+    c.intercept(async (q, next) => q.path === '/v1/plans' && busy ? response({ error: 'busy' }, 503) : next());
+    c.ready('A'); await settle();
+    const lastGood = c.vc.lastGoodAt;
+    assert.ok(lastGood);
+    let mark = c.requests.length;
+    busy = true; c.vc.retry();
+    await settle(); t.mock.timers.tick(100); await settle();
+    assert.equal(c.vc.failure?.kind, 'busy');
+    assert.equal(c.vc.lastGoodAt, lastGood);
+    assert.equal(c.vc.read?.plans[0]?.id, 'P-A');
+    assert.equal(c.requests.slice(mark).filter(q => q.path === '/v1/plans').length, 2);
+    busy = false; mark = c.requests.length; c.vc.retry(); await settle();
+    assert.equal(c.vc.failure, null);
+    assert.equal(c.requests.slice(mark).filter(q => q.path === '/v1/plans').length, 1);
+  } finally { c.stop(); }
+});
+
+test('a retired held list refusal cannot retry or populate the new session', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const c = controller();
+  let release!: (result: GuestRequestResult) => void;
+  const pending = new Promise<GuestRequestResult>(resolve => { release = resolve; });
+  const requests = () => c.requests.filter(q => q.path === '/v1/plans').map(q => q.query?.session);
+  try {
+    c.intercept((q, next) => q.path === '/v1/plans' && q.query?.session === 'A' ? pending : next());
+    c.ready('A'); await settle();
+    assert.deepEqual(requests(), ['A']);
+    c.session('B'); await settle();
+    release(response({ error: 'busy' }, 503));
+    await settle(); t.mock.timers.tick(100); await settle();
+    assert.deepEqual(requests(), ['A', 'B']);
+    assert.equal(c.vc.failure, null);
+    assert.deepEqual(c.vc.read?.plans, []);
+  } finally { c.stop(); }
+});
 
 test('fresh Setup review waits for its own status read and excludes passive reads until the action replies', async () => {
   const c = controller();

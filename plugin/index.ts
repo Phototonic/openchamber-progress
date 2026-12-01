@@ -2,6 +2,7 @@ import { Plugin, Skill } from '@opencode/plugin';
 import type { SessionHooks } from '@opencode/plugin/effect/session';
 import { fileURLToPath } from 'node:url';
 import { readFileSync, lstatSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { readBinding, verifyStore, type Binding } from '../shared/binding.ts';
 import { readManagedBinding, managedSourceRoots } from '../shared/managed-binding.ts';
@@ -46,6 +47,23 @@ async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefin
     catch(e) { retired=true;abort.abort();void cleanup();throw e; }
   }
   function authorized() { try{guard();return true;}catch{return false;} }
+  async function readDetail(current: Store, source: string, plan: string, page: number) {
+    // Allow two existing 1-second SQLite waits plus room to yield, without
+    // restarting the deadline or retrying any other part of the executor.
+    const deadline = performance.now() + 2_250;
+    const pause = 25;
+    try { return current.detail(source, plan, page); }
+    catch (error) {
+      if (!(error instanceof ProgressError) || error.code !== 'busy' || deadline - performance.now() <= pause) throw error;
+      try { await delay(pause, undefined, { signal: abort.signal }); }
+      catch { throw error; } // Retirement must not leave a queued retry.
+      guard();
+      if (deadline - performance.now() < 1_000) throw error;
+      const result = current.detail(source, plan, page);
+      if (performance.now() >= deadline) throw error;
+      return result;
+    }
+  }
   async function cleanup() {
     const pending=[delegation?.dispose(),deactivate?.(),dormant?.dispose()];
     delegation=undefined;deactivate=undefined;dormant=undefined;
@@ -122,7 +140,8 @@ async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefin
               return {content:JSON.stringify(current.handoff(r,child,observedAt,observedEpoch,captured))};
            }
           if (r.op === 'read') {
-             const view=current.detail(actor.sourceId,r.plan,r.page??0);
+            const view=await readDetail(current,actor.sourceId,r.plan,r.page??0);
+            guard();
             return {content:JSON.stringify(r.page===undefined?{plan:r.plan,rev:view.plan.revision,structuralRev:view.plan.structuralRevision,lifecycle:view.plan.lifecycle,counts:view.plan.counts,documentState:view.plan.document.state,detailPageSize:20}:view)};
           }
           if (r.op === 'delegate') {
@@ -184,6 +203,7 @@ Keep using your canonical planner/task workflow. This tool mirrors it, never rep
 Tracker updates are not Agent Progress reports. For tracked plan work, explicitly mirror meaningful unreported canonical state at PLAN_READY handoff, review approval, owner approval and work start; do not report again if already current. These are actual canonical states, not events the plugin detects. At PLAN_READY mirror the actionable structure, not implementation completion or approval. Review approval and owner approval are separate; reflect existing canonical gate/work items only, never invent review tasks to report. Work start means actual work, not a dispatch having run.
 Conditional native dispatch/tracker hints ask only whether meaningful canonical state remains unreported. They are not report receipts, assignments or evidence of work start, review, approval or completion; already-current state needs no mutation.
 ${START_HELP}
+The tool can retry a read once during brief Store contention; it never automatically replays a report mutation. A busy error is temporary contention, not a receipt or proof of success or loss. Check current progress after contention clears. If still appropriate, deliberately retry the identical full input with the same oid; a changed update needs a fresh oid and current revision.
 Blocked tasks may optionally include blocker:{category?,reason?,nextAction?}; categories are decision/dependency/review/external/other. Prose must be nonblank, at most 512 JS code units each, without NUL. Supply purpose-written safe summaries, never private prompts, transcripts or raw tool output; bounds do not redact secrets. Missing parts are unknown. An object completely replaces details; null clears details without resolving status. Omission retains only verified-current details on a continuously blocked task. Groups reject blocker; non-null objects require blocked status. A metadata-only change repeats status:"blocked". Start/revise/staged task entries also accept blocker; staging publishes nothing before commit. Leaving blocked or closing clears details; re-entry/reopen without an explicit object is unknown. Older writers can invalidate optional details: deliberately re-report rather than resurrecting text. Do not send unsupported fields automatically to older tools. Waiting durations are derived from reported status history, not caller input, actual model activity or approval.
 Start unrelated objectives as separate plan IDs. Mirror the complete structure once with stable item IDs; groups are not work. Start with op=start, plan/title/items, oid and rev=0. Routine changes send only changes:[{id,status}] with the latest rev and a fresh oid. Batch changes. Status: pending, working, blocked, done, skipped. If work moves back to the prerequisites of a task that is working, mark it blocked with changes:[{id,status:"blocked",blocker:{category:"dependency",reason}}], or set it back to pending if none of its own work was done; leave a task that is already blocked as it is. Before a handoff, and when a prerequisite finishes, read the current plan: once every prerequisite the task still lists is done, set the task you blocked this way back to working or pending, since an explicit blocked task never becomes Ready. A prerequisite the plan no longer lists no longer holds it; a still-listed skipped prerequisite counts as unfinished. Read after compaction/conflict before writing. Retry identical input with the same oid only; altered reuse refuses. Every call needs op, including change; if the host rejects a call with "op: Missing key", resend the same call with op added and the same oid.
 Large structures: op=stage with upload/chunk/items (max50/chunk and16KiB/request; at most32 chunks/1000 items), then op=commit with upload/chunks/title and expected rev. Chunks are not a committed plan. Explicitly report limits rather than dropping work. Never truncate a plan or call staging complete. Revise retains item statuses unless explicitly changed. Bind a canonical file using op=bind/source; confirm=true only when its checklist is mirrored. The original document remains authoritative; permission/read failure still commits valid checklist changes with diagnostics.

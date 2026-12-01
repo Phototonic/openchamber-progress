@@ -86,6 +86,19 @@ export class SetupController {
     this.refresh();
   }
   private readonly bindingFile: string;
+  /** Same selector and descriptor fence as managed reads, without expectation
+   * publication, setup health changes or opening a writable Store. */
+  readManagedSelection() {
+    if (!this.managedEnv) return;
+    const binding = readManagedBinding(this.managedEnv);
+    if (!binding) return;
+    const file = managedBindingFile(this.managedEnv);
+    const descriptor = digest(readFileSync(file));
+    if (this.expectedDescriptor !== null && descriptor !== this.expectedDescriptor)
+      throw new ManagedBindingError('managed-binding-modified');
+    this.expectedDescriptor = descriptor;
+    return { binding, file, descriptor };
+  }
   current() { this.refresh();return {store:this.store,error:this.fixedError?.code??this.error,configured:!!this.binding}; }
   /** The first managed data admission may publish the package expectation.
    * Coordinate that existing write with migration/capture; subsequent reads
@@ -125,15 +138,13 @@ export class SetupController {
     this.checked=true;
     if(this.managedEnv) {
       try {
-        const b=readManagedBinding(this.managedEnv);
-        if(!b){
+        const selection=this.readManagedSelection();
+        if(!selection){
           if(this.expectedDescriptor!==null)throw new ManagedBindingError('managed-binding-modified');
           this.close();this.binding=undefined;this.managedDiagnostic=undefined;this.fixedError=undefined;this.error='binding';return;
         }
-        const descriptor=digest(readFileSync(managedBindingFile(this.managedEnv)));
-        if(this.expectedDescriptor!==null&&descriptor!==this.expectedDescriptor)throw new ManagedBindingError('managed-binding-modified');
-        this.binding=b;this.expectedDescriptor=descriptor;
-        this.load(b);this.managedDiagnostic=undefined;
+        this.binding=selection.binding;
+        this.load(selection.binding);this.managedDiagnostic=undefined;
       }catch(e){this.close();this.recordError(e);this.managedDiagnostic=e instanceof ManagedBindingError?e.code:platformErrorCode(e)??storageError(e).code;}
       return;
     }

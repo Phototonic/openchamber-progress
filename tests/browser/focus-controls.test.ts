@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { appCountsModules } from './app-counts-stub.ts';
+import { storeBusyClock } from './store-busy-clock.ts';
 import type { GuestRequest, GuestRequestResult, HostReadyContext } from '@openchamber/sdk';
 import { countItems, type Item, type PlanSummary } from '../../shared/progress.ts';
 import { parsePlanPage } from '../../ui/shared/adapter.ts';
@@ -399,7 +400,8 @@ function controller(options: { surface?: 'panel' | 'status'; heads?: boolean } =
 }
 const status = (vc: ViewContext<Ui>) => vc.reading?.status ?? null;
 
-test('inbox heads coalesce held refreshes and reject a retired same-plan reading', async () => {
+test('inbox heads coalesce held refreshes and reject a retired same-plan reading', async t => {
+  const settleBusy = storeBusyClock(t, settle);
   const c = controller({ heads: true });
   c.ready(SA); await settle();
   const original = c.route;
@@ -411,16 +413,33 @@ test('inbox heads coalesce held refreshes and reject a retired same-plan reading
   assert.equal(heads, 1, 'the second refresh must wait for the held head');
   held.resolve(reply({ error: 'busy' }, 503)); await settle();
   assert.equal(heads, 2, 'one coalesced current refresh follows the retired reply');
+  await settleBusy();
+  assert.equal(heads, 2, 'the superseded head did not spend an extra wire attempt');
   assert.equal(c.observed.at(-1)?.state, 'ready', 'the superseded busy reply cannot replace ready detail');
   assert.ok(c.observed.every(p => p.state !== 'error'));
 
+  const yielding = deferred<GuestRequestResult>();
+  let yieldedAttempts = 0;
+  c.setRoute(q => ++yieldedAttempts === 1 ? yielding.promise : original(q));
+  c.retry(); await settle();
+  yielding.resolve(reply({ error: 'busy' }, 503)); await settle();
+  c.retry(); await settle();
+  assert.equal(yieldedAttempts, 1, 'a newer poll queues during the busy yield');
+  await settleBusy();
+  assert.equal(yieldedAttempts, 2, 'only the queued poll reaches the wire');
+  assert.ok(c.observed.every(p => p.state !== 'error'));
+
   const retired = deferred<GuestRequestResult>();
-  c.setRoute(() => retired.promise);
+  let retiredAttempts = 0;
+  c.setRoute(() => { retiredAttempts++; return retired.promise; });
   c.retry(); await settle();
   c.vc.setUi({ selected: 'new-inbox-token' }); await settle();
   c.setRoute(original);
   c.retry(); await settle();
-  retired.resolve(reply({ error: 'busy' }, 503)); await settle();
+  const before = c.requests.filter(q => q.path === '/v1/plan').length;
+  retired.resolve(reply({ error: 'busy' }, 503)); await settleBusy();
+  assert.equal(retiredAttempts, 1);
+  assert.equal(c.requests.filter(q => q.path === '/v1/plan').length, before, 'no attempt after retirement');
   assert.equal(c.observed.at(-1)?.state, 'ready', 'same plan key under another reading token rejects the old reply');
   c.stop();
 });
@@ -448,7 +467,8 @@ test('inbox slow heads advance detail even when every head outlasts the poll int
   } finally { c.stop(); }
 });
 
-test('inbox old successful heads cannot replace newer detail success or failure, or a new account', async () => {
+test('inbox old successful heads cannot replace newer detail success or failure, or a new account', async t => {
+  const settleBusy = storeBusyClock(t, settle);
   for (const outcome of ['success', 'failure', 'account'] as const) {
     const c = controller({ heads: true });
     const held = deferred<void>();
@@ -462,10 +482,16 @@ test('inbox old successful heads cannot replace newer detail success or failure,
       c.poll(); await settle();
       assert.ok(started);
       c.state.revision = 6;
-      if (outcome === 'failure') c.setRoute(() => reply({ error: 'busy' }, 503));
+      let busyAttempts = 0;
+      if (outcome === 'failure') c.setRoute(() => { busyAttempts++; return reply({ error: 'busy' }, 503); });
       if (outcome === 'account') c.ready(SA, 'replacement-account');
       else c.poll();
       await settle();
+      if (outcome === 'failure') {
+        assert.equal(busyAttempts, 1, 'one newer detail attempt while the old head is held');
+        await settleBusy();
+        assert.equal(busyAttempts, 2, 'the newer detail gets only one busy retry');
+      }
       const newer = c.observed.at(-1)!;
       assert.equal(newer.state, outcome === 'failure' ? 'error' : 'ready');
       if (outcome !== 'failure') assert.equal(newer.cached, 6);
@@ -571,7 +597,8 @@ test('a held same-plan revision keeps the reading and never exposes a partial pr
   c.stop();
 });
 
-test('cadence and budgets hold: 3 s / 8 s polling, at most two list reads in flight, bounded detail retry, hidden pause', async () => {
+test('cadence and budgets hold: 3 s / 8 s polling, at most two list reads in flight, bounded detail retry, hidden pause', async t => {
+  const settleBusy = storeBusyClock(t, settle);
   const c = controller();
   c.state.items = Array.from({ length: 21 }, (_, n): Item => ({ id: `T${n}`, title: `Task ${n}`, kind: 'task', status: 'pending' }));
   c.ready(SA); await settle();
@@ -583,20 +610,29 @@ test('cadence and budgets hold: 3 s / 8 s polling, at most two list reads in fli
   c.ready(SB); c.ready(SA); c.ready(SB); c.ready(SA); await settle();
   const hold = c.state.listHold; c.state.listHold = null; hold.resolve(); await settle();
   assert.ok(c.maxInFlight <= 2, `list reads in flight: ${c.maxInFlight}`);
-  c.state.listFails = true; c.retry(); await settle();
+  const lists = () => c.requests.filter(q => q.path === '/v1/plans').length;
+  const beforeBusyList = lists();
+  c.state.listFails = true; c.retry(); await settleBusy();
+  assert.equal(lists(), beforeBusyList + 2, 'one retry in the same logical list refresh');
+  assert.ok(c.maxInFlight <= 2, 'busy retry does not widen list overlap');
   assert.equal(c.timers.at(-1), 8000);
   c.state.listFails = false; c.retry(); await settle();
   // A failed continuation is retried once per successful list refresh, never per paint.
   const normal = c.route;
   c.setRoute((q) => (q.path === '/v1/plan' && page(q) ? reply({ error: 'busy' }, 503) : normal(q)));
-  c.state.revision = 9; c.retry(); await settle();
   const details = () => c.requests.filter((q) => q.path === '/v1/plan').length;
+  const firstDetail = details();
+  const firstRead = c.readStarts;
+  c.state.revision = 9; c.retry(); await settleBusy();
   const failed = details();
+  assert.equal(failed, firstDetail + 3, 'first page, continuation and its single busy retry');
+  assert.equal(c.readStarts, firstRead + 1);
   c.vc.reading!.set({ status: 'all' }); await settle(); c.vc.reading!.set({ status: 'unfinished' }); await settle();
   assert.equal(details(), failed, 'repaints from reading changes never retry the failed detail');
   assert.equal(c.vc.detail(c.vc.read!.plans[0])?.state, 'error');
-  c.retry(); await settle();
-  assert.equal(details(), failed + 2, 'the next list refresh retries the detail exactly once');
+  c.retry(); await settleBusy();
+  assert.equal(c.readStarts, firstRead + 2, 'the next list refresh retries the detail exactly once');
+  assert.equal(details(), failed + 3, 'the new logical read has its own wire budget');
   // Hidden: no timer is planned; visible again re-reads at once.
   const timers = c.timers.length;
   c.hide();
@@ -621,11 +657,19 @@ function holdSecondPage(c: Harness) {
   const normal = c.route;
   const held = deferred<GuestRequestResult>();
   let waiting = false;
-  c.setRoute((q) => { if (q.path === '/v1/plan' && page(q) === 1 && !waiting) { waiting = true; return held.promise; } return normal(q); });
+  let heldBusy = false;
+  c.setRoute((q) => {
+    if (q.path === '/v1/plan' && page(q) === 1) {
+      if (!waiting) { waiting = true; return held.promise; }
+      if (heldBusy) return reply({ error: 'busy' }, 503);
+    }
+    return normal(q);
+  });
   return {
     get waiting() { return waiting; },
     release: async () => { held.resolve(await normal({ path: '/v1/plan', method: 'GET', query: { cursor: '1' } } as GuestRequest)); },
-    fail: () => held.resolve(reply({ error: 'busy' }, 503)),
+    fail: () => { heldBusy = true; held.resolve(reply({ error: 'busy' }, 503)); },
+    clear: () => { heldBusy = false; },
   };
 }
 /** 20 repaints without new data: reading changes, live-workspace snapshots and same-session metadata. */
@@ -766,14 +810,17 @@ test('re-reads: identity and list-generation retirement stop the held read; noth
 });
 
 test('re-reads: a failed read stays an error under repaints and is retried once by the next list refresh', async (t) => {
+  const settleBusy = storeBusyClock(t, settle);
   const c = controller();
   c.state.items = RACE_ITEMS;
   const hold = holdSecondPage(c);
   c.ready(SA); await settle();
-  hold.fail(); await settle();
+  hold.fail(); await settleBusy();
+  assert.deepEqual(detailRequests(c).map(q => page(q)), [0, 1, 1], 'one continuation retry, not a new detail read');
   assert.equal(c.vc.detail(c.vc.read!.plans[0])?.state, 'error');
   const forced = await repaints(c);
   assert.equal(c.readStarts, 1, 'no retry per paint');
+  hold.clear();
   c.poll(); await settle();
   assert.equal(c.readStarts, 2, 'the next list refresh retries exactly once');
   assert.equal(shownRevision(c), 5, 'the retry recovers; no permanent loading');

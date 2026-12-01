@@ -3,9 +3,8 @@
 // headless Chromium with a fresh disposable profile, drives real CDP pointer/keyboard input, and
 // stops only what it started. Never downloads a browser, attaches to an existing one or uses a
 // real profile. Synthetic SDK-shell coverage only: not native-host, relay or cross-device proof.
-// `--only prerequisites` runs just the focused recorded-prerequisite wording case (P:B1–B5) on its
-// own synthetic plan and skips every other scenario; the default runs everything else as before.
-// Usage: node --experimental-strip-types tests/browser/change-digests-qa.ts --artifacts <dir> [--built-service] [--chromium <path>] [--only prerequisites]
+// `--only prerequisites` and `--only return-summary` run focused cases on their own fixtures.
+// Usage: node --experimental-strip-types tests/browser/change-digests-qa.ts --artifacts <dir> [--built-service] [--chromium <path>] [--only prerequisites|return-summary]
 import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import { DEVICE_VIEW_KEY, QUIET_VIEW_RECORD } from '../../ui/shared/device-view-state.ts';
 import { boardInput } from './board-qa.ts';
@@ -20,10 +19,10 @@ import { PREREQ_LONG, PREREQ_TITLE, SOURCE, startDigestShell } from './change-di
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
-if (!artifacts) throw new Error('usage: change-digests-qa.ts --artifacts <dir> [--built-service] [--chromium <path>] [--only prerequisites]');
+if (!artifacts) throw new Error('usage: change-digests-qa.ts --artifacts <dir> [--built-service] [--chromium <path>] [--only prerequisites|return-summary]');
 const built = process.argv.includes('--built-service');
 const only = arg('--only');
-if (only !== undefined && only !== 'prerequisites') throw new Error(`unknown --only case "${only}" (supported: prerequisites)`);
+if (only !== undefined && only !== 'prerequisites' && only !== 'return-summary') throw new Error(`unknown --only case "${only}" (supported: prerequisites, return-summary)`);
 mkdirSync(artifacts, { recursive: true });
 /** The guest bundles this run serves (read from disk per request), hashed at start. */
 const bundles = Object.fromEntries(['panel', 'status', 'page'].map((s) => [`ui/${s}/main.js`, createHash('sha256').update(readFileSync(`ui/${s}/main.js`)).digest('hex')]));
@@ -97,6 +96,7 @@ const profile = mkdtempSync('/tmp/opencode/change-digests-qa-');
 const fx = await startDigestShell(built);
 // The focused plan is seeded before the guests load, so its first list read already has it.
 const prereqStart = only === 'prerequisites' ? fx.prerequisites.start() : null;
+if (only === 'return-summary') fx.returnSummary.start();
 const origin = `http://127.0.0.1:${fx.port}`;
 const chrome = spawn(chromium, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-sync', '--hide-scrollbars', '--window-size=1280,1100', 'about:blank'], { stdio: 'ignore', detached: true });
 // Observe termination from launch, including signal exits and failed spawns.
@@ -124,7 +124,7 @@ try {
   await c.send('Runtime.enable'); await c.send('Page.enable');
   await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  await c.send('Page.navigate', { url: `${origin}/` });
+  await c.send('Page.navigate', { url: `${origin}/${only === 'prerequisites' ? '' : '?unscoped'}` });
 
   const evaluate = async <T = any>(expression: string): Promise<T> => {
     const r = await c.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: false });
@@ -146,9 +146,13 @@ try {
       await c.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: k === ' ' ? 'Space' : k, modifiers, windowsVirtualKeyCode: codes[k] ?? 0 });
     }
   };
-  const click = async (f: string, selector: string) => {
+  const pointFor = async (f: string, selector: string) => {
     const point = await evaluate<[number, number] | null>(`(async()=>{const fr=frame('${f}'),d=fr.contentDocument,s=${javascriptLiteral(selector)};d.querySelector(s)?.scrollIntoView({block:'nearest'});fr.scrollIntoView({block:'nearest'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const n=d.querySelector(s);if(!n)return null;const a=n.getBoundingClientRect(),o=fr.getBoundingClientRect(),x=a.x+Math.min(16,a.width/2),y=a.y+a.height/2;return n.contains(d.elementFromPoint(x,y))?[o.x+x,o.y+y]:null})()`);
     if (!point) throw new Error(`missing or covered ${selector} in ${f}`);
+    return point;
+  };
+  const click = async (f: string, selector: string) => {
+    const point = await pointFor(f, selector);
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, x: point[0], y: point[1], button: 'left', clickCount: 1 });
   };
   const show = async (list: string[], width: number) => { await evaluate(`qa.show(${javascriptLiteral(list)},${width});true`); for (const f of list) await wait(f, `w.innerWidth===${width}`, `${f} width ${width}`); };
@@ -232,7 +236,125 @@ try {
   await wait('panel', `!!d.querySelector('[data-testid="progress-root"]')`, 'panel guest mounted');
   await theme('light');
 
-  if (only === 'prerequisites') {
+  if (only === 'return-summary') {
+    const fixture = fx.returnSummary;
+    const test = (id: string) => `[data-testid="return-summary${id ? `-${id}` : ''}"]`;
+    const line = test('line'), summary = test(''), progress = '[data-testid="progress-root"]';
+    const lineHas = (f: string, text: string) => wait(f, `d.querySelector('${line}')?.textContent.replace(/\\s/g,' ').includes(${javascriptLiteral(text)})`, text);
+    const saveIs = (f: string, state: string) => wait(f, `d.querySelector('${summary}')?.dataset.save==='${state}'`, `summary save ${state}`);
+    const clear = (f: string) => wait(f, `!d.querySelector('${summary}')`, 'return summary cleared');
+    const reviewRecords = () => evaluate<Record<string, unknown>>(`Object.fromEntries([...qa.devices['profile-1']].filter(([k])=>k.startsWith('rv1.')))`);
+    const seenPoints = (n: number) => wait('panel', `qa.deviceKeys('profile-1').filter(k=>k.startsWith('sv1.')).length===${n}`, `${n} session seen points`);
+    const layout = (f: string) => guest<{ w: number; lines: number; fits: boolean; unique: boolean }>(f, `const n=d.querySelector('${line} .ap-return-text'),s=getComputedStyle(n),cw=d.documentElement.clientWidth;return {w:w.innerWidth,lines:Math.round(n.getBoundingClientRect().height/parseFloat(s.lineHeight)),fits:d.documentElement.scrollWidth<=cw&&d.querySelector('${summary}').getBoundingClientRect().right<=cw,unique:d.querySelectorAll('${summary}').length===1}`);
+    const locale = async (lang: string) => {
+      await evaluate(`qa.locale=${javascriptLiteral(lang)};qa.ready();true`);
+      for (const f of ['panel', 'status']) await wait(f, `d.documentElement.lang===${javascriptLiteral(lang)}`, `interface language ${lang}`);
+    };
+    const dimensions = { panel: 390, status: 190 };
+    const surfaces = ['panel', 'status'] as const;
+    const showSurface = (f: typeof surfaces[number]) => show([f], dimensions[f]);
+    const layouts: Record<string, unknown> = {};
+
+    await show(['page'], 1100);
+    await select('page', fixture.plan);
+    await settled('page', fixture.plan);
+    await click('page', H(fixture.plan, 'digest-mark-reviewed'));
+    await wait('page', `d.querySelector('${D(fixture.plan)}')?.dataset.review==='saved'`, 'baseline explicitly marked reviewed');
+    const reviewBefore = await reviewRecords();
+    check('A:one-history-point-before-session', Object.keys(reviewBefore).length === 1);
+    await evaluate(`qa.session=${javascriptLiteral(fixture.session)};qa.ready();true`);
+    await seenPoints(2);
+    await flightDone();
+    for (const f of surfaces) await clear(f);
+    check('A:first-visit-does-not-summarize', true, ['One valid History seed, one first-observed revision; no revision-zero comparison']);
+    fixture.highlights();
+    for (const lang of ['en', 'ru', 'zh-CN']) {
+      await locale(lang);
+      for (const f of surfaces) {
+        await showSurface(f);
+        await lineHas(f, { en: '2 tasks done, 1 blocked', ru: 'выполнено — 2, заблокировано — 1', 'zh-CN': '已完成 2 项，受阻 1 项' }[lang]!);
+        const l = await layout(f);
+        layouts[`${f}-${lang}`] = l;
+        check(`A:${f}:${lang}:narrow-line`, l.fits && l.unique && l.w === dimensions[f] && (f !== 'status' || l.lines > 0 && l.lines <= 3), undefined, l);
+        await shot(f, `${f}-line-${lang}`, summary);
+      }
+    }
+    facts.returnSummaryLayouts = layouts;
+    await locale('en');
+    await showSurface('panel');
+    await setHidden('panel', true);
+    const beforeVisible = await evaluate<number>(`qa.storageLog.filter(r=>r.frame==='panel'&&r.scope==='device'&&r.op==='keys').length`);
+    await setHidden('panel', false);
+    await wait('panel', `qa.storageLog.filter(r=>r.frame==='panel'&&r.scope==='device'&&r.op==='keys').length>${beforeVisible}`, 'fresh summary reading after showing the unchanged list');
+    await lineHas('panel', '2 tasks done, 1 blocked');
+    await guest('panel', `d.querySelector('${line}').focus()`);
+    await key('Enter');
+    await saveIs('panel', 'saved');
+    const announcer = '#root + [role="status"][aria-atomic="true"]';
+    await wait('panel', `d.querySelector('${announcer}')?.textContent==='Marked as seen on this device.'`, 'one polite save announcement');
+    const details = await guest<{ rows: string[]; expanded: boolean; owned: boolean; focused: boolean }>('panel', `const b=d.querySelector('${line}');return {rows:[...d.querySelectorAll('${test('plan')}')].map(n=>n.dataset.key),expanded:b.getAttribute('aria-expanded')==='true',owned:d.getElementById(b.getAttribute('aria-controls'))===d.querySelector('${test('details')}'),focused:d.activeElement===b}`);
+    check('A:enter-opens-two-scoped-contributors', details.expanded && details.owned && details.focused && same(details.rows.sort(), [fixture.plan, fixture.blocker].map(id => `${SOURCE}/${id}`).sort()), undefined, details);
+    await shot('panel', 'panel-details-en', summary);
+    await locale('ru');
+    check('A:repaint-does-not-repeat-save-announcement', await text('panel', announcer) === 'Marked as seen on this device.');
+    await shot('panel', 'panel-details-ru', summary);
+    await locale('en');
+    await key('Escape');
+    await clear('panel');
+    await wait('panel', `d.activeElement?.dataset.testid==='plan-title'`, 'focus falls back to the rail plan title');
+    await shot('panel', 'panel-cleared', progress);
+    await showSurface('status');
+    await polls('status', 1);
+    await clear('status');
+    await shot('status', 'status-cleared', progress);
+    check('A:rail-save-clears-both-on-normal-refresh', true);
+
+    fixture.later();
+    for (const f of surfaces) await lineHas(f, '1 task done since you last looked');
+    // Hold the acknowledgement head read so another report is recorded while details
+    // are already open. This is the real store write path, not an injected digest result.
+    await flightDone();
+    const beforeHeight = await guest<number>('status', 'return w.innerHeight');
+    await evaluate(`qa.holds.push({tag:'return-save',frame:'status',path:'/v1/plan',plan:${javascriptLiteral(fixture.plan)},before:true});true`);
+    await c.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+    const touchTarget = await guest<number>('status', `return d.querySelector('${line}').getBoundingClientRect().height`);
+    const [x, y] = await pointFor('status', line);
+    await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await saveIs('status', 'pending');
+    await wait('status', `qa.held.some(h=>h.tag==='return-save')`, 'held Work Status head check');
+    await wait('status', `w.innerHeight>${beforeHeight}`, 'Work Status requested expanded height');
+    check('A:touch-opens-and-resizes-work-status', touchTarget >= 44, undefined, { touchTarget, beforeHeight });
+    fixture.duringSave();
+    await evaluate(`qa.release('return-save')`);
+    await saveIs('status', 'saved');
+    await shot('status', 'status-details-en', summary);
+    await locale('zh-CN');
+    await shot('status', 'status-details-zh-CN', summary);
+    await locale('en');
+    await c.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await click('status', `${test('close')} button`);
+    for (const f of surfaces) await lineHas(f, '1 blocked since you last looked');
+    // The late report may be compared before or after Close. If its line was not
+    // yet painted at Close, focus parks at the title and the refresh must not steal it.
+    const closeFocus = await guest<string>('status', 'return d.activeElement?.dataset.testid');
+    check('A:status-close-keeps-a-reading-focus-target', ['return-summary-line', 'status-plan-title'].includes(closeFocus), undefined, closeFocus);
+    check('A:later-report-stays-unseen-on-both', true);
+
+    await show(['page'], 1100);
+    await reenter('page', fixture.plan);
+    const board = await digestState('page', fixture.plan);
+    const untouched = same(await reviewRecords(), reviewBefore);
+    const mark = await guest<boolean>('page', `const b=d.querySelector('${H(fixture.plan, 'digest-mark-reviewed')}');return !!b&&b.getAttribute('aria-disabled')!=='true'`);
+    check('A:history-is-still-unreviewed', untouched && board?.after === '1' && board?.to === String(fx.revision(fixture.plan)) && mark, undefined, { untouched, board, mark });
+    await shot('page', 'history-unreviewed', D(fixture.plan));
+    const guestDigests = await evaluate<string[]>(`qa.requests.filter(q=>['panel','status'].includes(q.frame)&&q.path==='/v1/change-digest').map(q=>q.query.plan)`);
+    const outsideScope = guestDigests.filter(id => id !== fixture.plan && id !== fixture.blocker).length;
+    const requests = { digestReads: guestDigests.length, outsideScope };
+    const scoped = guestDigests.length > 0 && outsideScope === 0;
+    requestResults.push({ interaction: 'scoped rail and Work Status', counts: requests, expectation: 'digest reads only for the two plans in the selected session', pass: scoped });
+    check('A:no-out-of-session-digest', scoped, undefined, guestDigests);
+  } else if (only === 'prerequisites') {
     // ---------------------------------------------------------------- P: recorded prerequisite wording (focused)
     const P = fx.prerequisites.plan;
     const RA = `article[data-testid="plan-${P}"][data-source="${SOURCE}"]`;
@@ -387,7 +509,7 @@ try {
     const closedDigest = sumOf(closed1.digest) - sumOf(closed0.digest);
     // More's New History dot may read a saved review point; it must not read
     // the digest or write a checkpoint until the reader explicitly marks one.
-    requestResults.push({ interaction: 'history-closed: List plus panel/status polling across 3 polls and a new revision', counts: { digestRequests: closedDigest, deviceWrites: closed1.deviceSet - closed0.deviceSet, deviceKeyReads: closed1.deviceKeys - closed0.deviceKeys, panelStatusDigestRequests: (closed1.digest.panel ?? 0) + (closed1.digest.status ?? 0) }, expectation: 'zero digest requests and writes; checkpoint reads allowed for the More history dot', pass: closedDigest === 0 && closed1.deviceSet === 0 });
+    requestResults.push({ interaction: 'history-closed: List plus unscoped panel/status across 3 polls and a new revision', counts: { digestRequests: closedDigest, deviceWrites: closed1.deviceSet - closed0.deviceSet, deviceKeyReads: closed1.deviceKeys - closed0.deviceKeys, panelStatusDigestRequests: (closed1.digest.panel ?? 0) + (closed1.digest.status ?? 0) }, expectation: 'zero digest requests and writes; checkpoint reads allowed for the More history dot', pass: closedDigest === 0 && closed1.deviceSet === 0 });
     check('V6:history-closed-no-digest-or-checkpoint-write', requestResults.at(-1)!.pass, undefined, requestResults.at(-1));
 
     // ------------------------------------------------------------------ S1 initial view + Enter
@@ -739,7 +861,7 @@ try {
     // records. Do not count those as checkpoint reads on either surface.
     const otherDeviceRecords = javascriptLiteral([DEVICE_VIEW_KEY, QUIET_VIEW_RECORD, LANGUAGE_KEY]);
     const surfaces = await evaluate<{ panel: boolean; status: boolean; requests: number; storage: number }>(`({panel:!!frame('panel').contentDocument.querySelector('[data-testid="change-digest"]'),status:!!frame('status').contentDocument.querySelector('[data-testid="change-digest"]'),requests:qa.requests.filter(r=>r.path==='/v1/change-digest'&&(r.frame==='panel'||r.frame==='status')).length,storage:qa.storageLog.filter(l=>l.scope==='device'&&(l.frame==='panel'||l.frame==='status')&&!${otherDeviceRecords}.includes(l.key)).length})`);
-    check('S7:panel-status-unchanged', !surfaces.panel && !surfaces.status && surfaces.requests === 0 && surfaces.storage === 0, ['Rail and Work Status show no digest UI and start no digest or checkpoint work'], surfaces);
+    check('S7:unscoped-panel-status-inert', !surfaces.panel && !surfaces.status && surfaces.requests === 0 && surfaces.storage === 0, ['Unscoped rail and Work Status show no digest UI and start no digest or checkpoint work'], surfaces);
     requestResults.push({ interaction: 'whole run: panel/status frames', counts: { digestRequests: surfaces.requests, deviceStorageOps: surfaces.storage }, expectation: 'zero', pass: surfaces.requests === 0 && surfaces.storage === 0 });
     const getKeys = await evaluate<{ own: boolean; total: number }>(`(()=>{const gets=qa.storageLog.filter(l=>l.scope==='device'&&l.op==='get'&&!${otherDeviceRecords}.includes(l.key));return {own:gets.every(g=>/^rv1\\.[0-9a-f]{64}\\.\\d+$/.test(g.key)),total:gets.length}})()`);
     requestResults.push({ interaction: 'whole run: device value reads', counts: { gets: getKeys.total }, expectation: 'only revision-addressed checkpoint keys are fetched (enumeration via one bounded keys() per read)', pass: getKeys.own });
@@ -769,7 +891,10 @@ try {
   }
   await fx.stop();
   const evidenceClass = `synthetic SDK shell, real disposable HTTP service over SQLite (${built ? 'built generated service' : 'current TypeScript service'}), isolated headless Linux Chromium, current guest bundles`;
-  const mode = only ? { mode: `focused: ${only}`, selected: ['P:B1', 'P:B2', 'P:B3', 'P:B4', 'P:B5'], skipped: ['V6', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7'] } : { mode: 'full', selected: ['V6', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7'], skipped: ['P:B1–B5 (run with --only prerequisites)'] };
+  const historyCases = ['V6', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7'];
+  const mode = only === 'return-summary' ? { mode: 'focused: return-summary', selected: ['A'], skipped: [...historyCases, 'P:B1–B5'] }
+    : only === 'prerequisites' ? { mode: 'focused: prerequisites', selected: ['P:B1', 'P:B2', 'P:B3', 'P:B4', 'P:B5'], skipped: [...historyCases, 'A'] }
+    : { mode: 'full History', selected: historyCases, skipped: ['P:B1–B5 (run with --only prerequisites)', 'A (run with --only return-summary)'] };
   const summary = { evidenceClass, ...mode, nativeHostProof: false, crossDeviceProof: false, passed: !failure && results.every((r) => r.pass) && races.every((r) => r.pass), failure, assertions: results.length, results, facts, screenshots: shots, bundles };
   writeFileSync(join(artifacts, 'results.json'), `${JSON.stringify(summary, null, 2)}\n`);
   writeFileSync(join(artifacts, 'race-results.json'), `${JSON.stringify({ evidenceClass, mode: mode.mode, passed: !failure && races.every((r) => r.pass), assertions: races.length, results: races }, null, 2)}\n`);

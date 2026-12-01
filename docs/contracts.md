@@ -1,5 +1,31 @@
 # Production contract v2
 
+## Host sidebar marks
+
+OpenChamber 2.8.2 derives the additional `marks` grant from
+`contributes.marks: true`. The existing `sessions`, `service` and
+`opencodePlugin` grants and scoped service permissions are unchanged. Prior
+approval does not cover marks; approving the widened release needs no separate
+companion approval. Deferring the review does not roll back the package.
+
+For a verified selected Store/source, the service may publish one mark per
+recorded owning session. It selects visible active plans reported less than
+seven days ago: a current top-level owner decision or review first, then a
+plan with all remaining tasks explicitly blocked, then any other eligible
+active plan. This is reported plan state, not proof of activity, a host
+permission/question, or a task assignment. Tooltip text contains only fixed
+state copy and optional counts from the winning plan, never plan/task prose
+or a custom destination. The host owns rendering and opens the existing
+Progress panel where row activation is supported. The service sends one
+English tooltip and does not read or upload device preferences.
+
+Publication is bounded to 200 targets and 60 changed writes per rolling
+minute. The service uses the host's current callback token only. Ordinary
+idle stop removes those marks; ordinary wake rebuilds from current Store
+state. No `keepRunning`, schedule, schema, wire route or durable data is added.
+See [the publisher and projection](backend.md#session-plan-marks-store-projection)
+for the ordering, read limits and failure behavior.
+
 ## Quiet plans and user cancellation (additive revision 1)
 
 Quiet labels and hiding use only the active plan's valid stored `reportedAt`:
@@ -131,8 +157,8 @@ checkpoints keep their existing contract. Older guests make no activity read.
 
 ## Plan composer handoff revision 1
 
-The candidate requires **OpenChamber >=2.7.1**; the build SDK remains pinned at
-**2.7.0**. Older hosts refuse installation with their normal host-version feedback,
+The package requires **OpenChamber >=2.8.2** and is built against SDK **2.8.2**
+(this section was introduced when the floor was 2.7.1). Older hosts refuse installation with their normal host-version feedback,
 rather than installing with omitted contributions. This floor does not certify
 every newer host or mobile/Electron configuration.
 
@@ -940,6 +966,12 @@ except the bounded mention POST reads specified above:
 
 Unknown routes/queries404; wrong method405; auth401; invalid parameters400;
 not-found404; unavailable/corrupt/schema/busy stores503 with fixed codes.
+Each service request still makes one bounded admission attempt. For an explicit
+Store `busy`, the guest may retry an ordinary progress list or detail read once
+within its original reading and deadline; the companion may retry only the detail
+call for `op:read` while its binding is current. Setup and mutations are never
+replayed automatically. Persistent busy keeps the existing failure shape and manual
+recovery path; it is neither a receipt nor evidence of data loss.
 No-body/query POST `/v1/capture/disable` and `/v1/capture/enable` change the
 transactional control, not history. Disable remains available for a loaded
 instance even with modified files; enabling requires verified installed ownership.
@@ -1871,6 +1903,11 @@ unchanged. Ambiguous publication, partial databases, sidecars and uncheckpointed
 folders are retained/refused, never repaired/adopted. Rollback retains format 3;
 readers that predate format 3 refuse it, even complete records.
 
+Only SQLite's optional journal, WAL and SHM may disappear during a filesystem
+check. If the exact sidecar is still absent on recheck, Setup uses the normal
+absence path, including any recorded volume proof. This does not admit orphaned
+sidecars, bypass present-file safety checks, or tolerate loss of a required file.
+
 Setup exposes only optional `freshProgress` for format 3 and `migrationProgress`
 for format 2, never translating families. Before a fresh journal exists,
 `delivery.migration` is `none` and progress is absent. Durable fresh progress has
@@ -2513,8 +2550,13 @@ Its explicit localized **Show current session** reset is frame-local: it retires
 pinned reads/selections and adopts the host's current session/directory without
 writing reports, host state or preferences. Retained-item replays must not undo
 that reset; a different valid target or cleared host item ends replay suppression.
-Visibility/chat changes alone never reset the pinned target. OpenChamber 2.7.1
-can retain its item on ordinary reopening; see
+Visibility/chat changes alone never reset the pinned target. OpenChamber 2.8.2
+clears the action item on close
+([v2.8.2 `usePanelItem.ts`](https://github.com/openchamber/openchamber/blob/v2.8.2/packages/ui/src/components/layout/usePanelItem.ts#L13-L26)),
+so ordinary reopening returns to current-session scope without the local reset.
+OpenChamber 2.7.1 retained its item on ordinary reopening. The local reset
+remains available without closing the rail, and an identical item remains
+ambiguous until the host clears or changes it; see
 [upstream issue #6938](https://github.com/openchamber/openchamber/issues/6938) and
 [the UI contract](ui.md#native-session-entry-and-optional-host-context).
 

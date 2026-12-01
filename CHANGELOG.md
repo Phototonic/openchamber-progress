@@ -4,6 +4,31 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-01
+
+OpenChamber sidebar rows can show reported plan state, and the rail and Work Status can show what changed since the last visit. Protocol and schema stay at 2.
+
+### Added
+
+- The service publishes one sidebar mark per verified session with an eligible active plan, prioritizing waiting for you, then blocked, then in progress. Quiet and closed plans do not contribute. Marks are bounded and process-owned; the host removes them when the service stops. The new `marks` capability requires one re-approval; the existing service grant is unchanged. On OpenChamber 2.8.2, row actions cover marks on hover, keyboard focus shows the English tooltip, and opening the panel from a mark was not observed (#250).
+- The rail and Work Status summarize task completions and new blockers across up to four eligible plans in the session. Opening details marks only the displayed changes as seen on this device; later reports stay unseen and History's review point is unchanged (#248).
+
+### Changed
+
+- Agent Progress now requires OpenChamber 2.8.2 or later and builds with SDK 2.8.2. Use an earlier supported Agent Progress release if you cannot update OpenChamber (#249).
+
+### Fixed
+
+- The rail and Work Status share the automatic featured-plan rule. The rail still applies Hide quiet first and keeps manual choices independent; a saved rail choice is restored against the current load rather than dropped during store adoption (#244).
+- The dependency map measures its own canvas once visible, so it responds to pan and zoom when the rail opens directly on Map (#245).
+- The rail header reflows at 400% zoom without whole-rail horizontal scrolling. Rendered map checks now distinguish the view switch from the tool row and exercise List reveal and focus through the current controls (#246).
+- The rail, Work Status and companion retry an eligible progress read once on explicit SQLite Store busy, within the original deadline and reading or binding. Persistent busy keeps the existing recovery path; Setup, permission, transport failures and mutations are not retried (#247).
+- Setup, cleanup and Store admission treat an optional SQLite journal, WAL or SHM file that disappears between validation steps as absent instead of failing with `ENOENT`. Required files and ownership, mode, link and volume checks still refuse (#254).
+
+### Security
+
+- Pinned glob 13.0.7 and deduplicated gaxios 7.3.1 to clear glob GHSA-3g3m-2fjr-6pw4. Two moderate advisories remain in development installs only: glob GHSA-qxr8-q827-836c and minimatch GHSA-g3hv-75wg-m249. Neither affected dependency is bundled into or imported by the shipped extension or companion (#251).
+
 ## [1.8.0] - 2026-11-29
 
 Find text in saved plan documents, see reported plan status and durations, and spot tasks still marked working after a verified session's turn ends. The minimum host and build SDK remain OpenChamber 2.7.1. Protocol and schema stay at 2.
@@ -458,7 +483,8 @@ The first major release: a calmer, at-a-glance progress experience with an inter
 
 Baseline before automated releases; see the repository history.
 
-[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/Phototonic/openchamber-progress/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.6.0...v1.7.0

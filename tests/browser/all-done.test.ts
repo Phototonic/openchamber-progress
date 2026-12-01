@@ -85,7 +85,7 @@ function fixture() {
     spec.paint(root as unknown as HTMLElement, {
       ui, ctx: {}, identity: 'fixture-store', session: { id: 'M' }, directory: plan.directory,
       read: { plans: [plan], captureEnabled: true, binding: { verified: false } },
-      detail: () => null, detailPlan: () => null, failure: null,
+      detail: () => null, detailPlan: () => null, returnSummary: () => null, failure: null,
       env: { locale: 'en', now: Date.parse(plan.reportedAt), live: live.EMPTY_LIVE, view: { fresh: true, captureEnabled: true } },
     } as unknown as ViewContext<Ui>);
     return root;
