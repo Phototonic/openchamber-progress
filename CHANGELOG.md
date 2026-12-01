@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-02
+
+Tasks can wait on work in other plans, show linked child-plan progress, and be handed off through several pending delegations. The OpenChamber minimum stays at 2.8.2, no new host permissions are required, and protocol and schema stay at 2.
+
+### Added
+
+- Cross-plan prerequisites affect Ready, Unlocks next and Handoff suggestions without changing task status or finish rules. Map shows a compact reference to the other plan; List shows what the task is waiting on. Missing, archived or deleted targets are shown as unknown, and a reused ID cannot satisfy the prerequisite without an explicit relink. Downgrading to 1.9.0 can show a task waiting only on another plan as Ready to start or in Unlocks next; upgrading again restores the correct view without migration (#259).
+- A task can show one linked child plan's progress separately in Map, List, the board and Work Status. Child progress does not roll up into the parent plan's own counts or change its state or finish rules (#261).
+- Coordinators can declare several pending delegations with distinct labels and task sets. `[ap:LABEL]` in the sub-agent description selects a pending delegation without replacing verified child binding. Each pending delegation has its own waiting or refusal note, and cancellation leaves the others intact. The unlabelled single-delegation workflow is unchanged (#260).
+
 ## [1.9.0] - 2026-12-01
 
 OpenChamber sidebar rows can show reported plan state, and the rail and Work Status can show what changed since the last visit. Protocol and schema stay at 2.
@@ -483,7 +493,8 @@ The first major release: a calmer, at-a-glance progress experience with an inter
 
 Baseline before automated releases; see the repository history.
 
-[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/Phototonic/openchamber-progress/compare/v1.7.0...v1.7.1
