@@ -247,11 +247,11 @@ const REFUSAL_REASONS:Record<string,string>={
 export function delegationRefusalText(selection:DelegationRefusals):string {
   if(!selection.refusals.length)return selection.complete?'':'Additional refusal evidence may be unavailable or omitted.';
   const header='## Delegation not applied';
-  const recovery='Read current state. To recover, re-declare at the current revision before a new dispatch, or explicitly link the verified returned child session to its tasks. A refusal grants no assignment and changes no task status.';
+  const recovery='Read current state. To recover, re-declare at the current revision before a new dispatch (include [ap:LABEL] in the native description for a labelled declaration), or explicitly link the verified returned child session to its tasks. A refusal grants no assignment and changes no task status.';
   const lines:string[]=[];let omitted=!selection.complete;
   for(const refusal of selection.refusals.slice(0,3)){
     const d=refusal.declaration;let tasks=d.taskIds.slice();
-    const prefix=`- Plan ${JSON.stringify(refusal.plan)}, declaration ${JSON.stringify(d.oid)} at revision ${d.declaredRevision}`;
+    const prefix=`- Plan ${JSON.stringify(refusal.plan)}, declaration ${JSON.stringify(d.oid)}${refusal.label===undefined?'':` (label ${JSON.stringify(refusal.label)})`} at revision ${d.declaredRevision}`;
     let line='';
     do {
       line=`${prefix}; tasks ${JSON.stringify(tasks)}${tasks.length<d.taskIds.length?' (additional task IDs omitted)':''}: not applied because ${REFUSAL_REASONS[refusal.reason]??'binding could not be safely verified'}.`;

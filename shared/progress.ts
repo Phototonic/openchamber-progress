@@ -213,7 +213,7 @@ export type Reply = Receipt | { error: Code; rev?: number; hint?: ValidationHint
 export interface Request {
   op: 'start' | 'read' | 'change' | 'revise' | 'stage' | 'commit' | 'link' | 'delegate' | 'bind' | 'finish' | 'relate';
   plan: string; oid?: string; rev?: number; title?: string; items?: BlockerItemInput[];
-  changes?: BlockerChangeInput[]; child?: string; assign?: string[]; attributed?: string;
+  changes?: BlockerChangeInput[]; child?: string; assign?: string[]; label?: string; attributed?: string;
   source?: string; confirm?: boolean; outcome?: 'finished' | 'cancelled' | 'failed'; reopen?: boolean;
   upload?: string; chunk?: number; chunks?: number; page?: number;
   item?: string; action?: RelationAction; relation?: PlanRelation;
@@ -260,7 +260,7 @@ export function parseReportRequest(value: unknown): Request|HandoffRequest {
   const r = value as Request;
   const fields: Record<Request['op'], string[]> = {
     start: ['title','items','source'], read: ['page'], change: ['changes','attributed'], revise: ['title','items','reopen'],
-    stage: ['upload','chunk','items','reopen'], commit: ['upload','chunks','title','reopen'], link: ['child','assign'], delegate: ['assign'], bind: ['source','confirm'], finish: ['outcome','changes'],
+    stage: ['upload','chunk','items','reopen'], commit: ['upload','chunks','title','reopen'], link: ['child','assign'], delegate: ['assign','label'], bind: ['source','confirm'], finish: ['outcome','changes'],
     relate: ['item','action','relation'],
   };
   validRequest(Object.hasOwn(fields, r.op), 'op');
@@ -290,6 +290,7 @@ export function parseReportRequest(value: unknown): Request|HandoffRequest {
   if (r.child !== undefined) requireProgress(identifier(r.child));
   if (r.attributed !== undefined) requireProgress(identifier(r.attributed));
   if (r.assign !== undefined) requireProgress(Array.isArray(r.assign) && r.assign.length <= LIMITS.planItems && r.assign.every(identifier));
+  if (Object.hasOwn(r, 'label')) requireProgress(identifier(r.label));
   if (r.upload !== undefined) requireProgress(identifier(r.upload));
   if (r.chunk !== undefined) requireProgress(Number.isInteger(r.chunk) && r.chunk >= 0 && r.chunk < LIMITS.chunks);
   if (r.chunks !== undefined) requireProgress(Number.isInteger(r.chunks) && r.chunks > 0 && r.chunks <= LIMITS.chunks);
@@ -320,6 +321,7 @@ export const REPORT_SCHEMA = {
     title: { type: 'string', description: 'Required for start: nonempty plan title, at most 256 characters.' }, items: { type: 'array', maxItems: 50, description: 'Required for start: complete structure with stable item IDs, titles and kinds. Large structures use stage/commit. Empty/all-skipped plans cannot finish successfully.', items: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, kind: { enum: ['task','group'] }, status: { enum: ['pending','working','blocked','done','skipped'] }, parentId: { type: 'string' }, dependencies: { type: 'array', items: { type: 'string' } }, blocker: BLOCKER_SCHEMA }, required: ['id','title','kind'], additionalProperties: false } },
     changes: { type: 'array', minItems: 1, maxItems: 50, description: 'Required for change; optional for coordinator finish. Finish commits explicit task changes and outcome atomically at rev; any refusal applies neither. Use 1–50 unique existing task IDs.', items: { type: 'object', properties: { id: { type: 'string' }, status: { enum: ['pending','working','blocked','done','skipped'] }, blocker: BLOCKER_SCHEMA }, required: ['id','status'], additionalProperties: false } },
     taskUpdate: { type:'object', additionalProperties:false, required:['plan','rev','changes'], description:'Handoff only: optional explicit atomic assigned-task update. Fresh read required; outcome never selects task status. Identical full-input retries only.', properties:{plan:{type:'string'},rev:{type:'integer',minimum:0},changes:{type:'array',minItems:1,maxItems:50,items:{type:'object',additionalProperties:false,required:['id','status'],properties:{id:{type:'string'},status:{enum:['pending','working','blocked','done','skipped']},blocker:BLOCKER_SCHEMA}}}} },
+    label: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$', description: 'Delegate only. Select a disjoint pending assignment with [ap:LABEL] at the start of your native subagent description. Empty assign cancels this label in its declared plan.' },
     child: { type: 'string' }, assign: { type: 'array', items: { type: 'string' } }, attributed: { type: 'string' }, source: { type: 'string' }, confirm: { type: 'boolean' }, outcome: { enum: ['finished','cancelled','failed','done','partial','blocked'] }, summary:{type:'string',minLength:1,maxLength:200,description:'Handoff only: one safe nonblank line; no NUL/newlines. Literal rendering is not secret redaction.'}, reopen: { type: 'boolean' }, upload: { type: 'string' }, chunk: { type: 'integer' }, chunks: { type: 'integer' }, page: { type: 'integer' },
   },
 } as const;

@@ -401,7 +401,7 @@ startView<Ui>({
   },
   refreshDetails: (vc) => {
     // Search-state has no delegation token: revalidate the open plan on this same cadence.
-    const selected = isSearching(vc) && vc.health?.delegationIntent === 1 ? search.selectedPlan() : null;
+    const selected = isSearching(vc) && (vc.health?.delegationIntent === 1 || vc.health?.labelledDelegations === 1) ? search.selectedPlan() : null;
     return selected && selected.key === vc.ui.selected ? [selected] : [];
   },
   // Task reading follows the board's own scope and selection (never the host session); the

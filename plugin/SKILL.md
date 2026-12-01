@@ -99,14 +99,31 @@ For known assigned work, read the plan and declare before the next supported
 `subagent` dispatch. Include plan/task IDs and the reporting expectation in the
 assignment; those IDs alone grant no authority. Use `op=delegate` with
 `plan`, fresh `oid`, expected `rev` and `assign` (at most 50 unique task IDs).
-Empty `assign` explicitly cancels the parent's pending declaration. This does not
-dispatch a child or assign tasks. Intent persists across restart without a
-five-minute expiry and atomically reserves the first subsequently admitted
-supported dispatch in database order. Only one delegation can be pending per
-coordinator. For parallel sub-agents, dispatch first, then link each returned
-child session to its tasks; or delegate one at a time and wait for binding before
-declaring the next. A second nonempty declaration conflicts; cancel before
-re-declaring. Identical retries do not re-arm consumed intent.
+Without `label`, one intent can be pending per coordinator; the first admitted
+supported dispatch reserves it in database order. For parallel assignments,
+give each declaration a distinct `label` and disjoint tasks. For example:
+
+```json
+{"op":"delegate","plan":"release","oid":"declare-lint","rev":3,"label":"lint","assign":["check-lint"]}
+```
+
+Declare `docs` separately for `check-docs`. In your own native `subagent` call,
+start the **description** with `[ap:docs] Check the docs` or
+`[ap:lint] Check lint` to select the matching intent; order does not matter.
+The prefix is case-sensitive and must be at the start, followed by a space or
+the end of the description. Do not put it in the prompt in place of the
+description. The label selects the declaration; it does not prove who the child
+is. Do not mix labelled and unlabelled declarations while any are outstanding.
+Empty `assign` cancels just the specified label in its declared plan, or the
+unlabelled singleton if no label was used. Duplicate labels or overlapping work
+conflict without replacing earlier declarations. Intent survives restart, and
+identical retries never re-arm it. Neither mode dispatches or assigns by itself.
+
+If the tool or runtime does not support labelled dispatch, do not strip the
+field and retry as if it were equivalent. Read current state, then deliberately
+use the unlabelled singleton on a supported dispatch, or explicitly `link` the
+verified child returned by each dispatch to its tasks. Cancel any outstanding
+labelled declarations before switching to the unlabelled workflow.
 Verified immediate child/source/project/location and complete ancestry are
 required; installed `subagent` tools are trusted to report their structured child
 identity. No native message-wide one-call census is required. `task` aliases and

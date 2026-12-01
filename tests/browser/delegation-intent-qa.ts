@@ -50,7 +50,9 @@ const ITEMS: Item[] = [
   { id: 'task-d', title: 'Choose the archive format', kind: 'task', status: 'done' },
 ];
 if (real) {
-  real.store.apply({ op: 'revise', plan: 'plan-alpha', oid: 'rendered-items', rev: 1, title: 'Export pipeline', items: ITEMS }, real.actor());
+  real.store.apply({ op: 'revise', plan: 'plan-alpha', oid: 'rendered-items', rev: 1, title: 'Export pipeline', items: [
+    ...ITEMS, { id: 'task-e', title: 'Review the help page', kind: 'task' },
+  ] }, real.actor());
   real.declare(real.request({ assign: ['task-a', 'task-b'] }));
 }
 const plan = (): PlanSummary => ({
@@ -117,7 +119,8 @@ addEventListener('message',async e=>{
   const q=m.payload;qa.requests.push({frame:f,method:q.method,path:q.path,intent:q.query?.delegationIntent??null,cursor:q.query?.cursor??null,plan:q.query?.plan??null,at:performance.now()});
    const r=await fetch('/service',{method:'POST',body:JSON.stringify(q)}),reply=await r.json();
    const body=JSON.parse(reply.body),state=body.delegationIntent?.result?.disposition?.state;
-   if(state)qa.responses.push({frame:f,state});result(reply);
+   for(const value of state?[state]:(body.labelledDelegations?.result?.entries??[]).map(e=>e.disposition.state))qa.responses.push({frame:f,state:value});
+   result(reply);
  }else if(m.id)result();
 });
 `;
@@ -302,6 +305,21 @@ try {
     await state('clear');
     check('real:bound-no-note-and-assigned', (await notes('panel')).length === 0 && real.plan().items.filter(i => ['task-a','task-b'].includes(i.id)).every(i => i.assigneeSessionId === 'C1'));
     await shot('panel', 'real-bound', ART);
+    real.declare(real.request({ oid: 'label-lint', label: 'lint', assign: ['task-c'] }));
+    real.declare(real.request({ oid: 'label-docs', label: 'docs', assign: ['task-e'] }));
+    await state('plural', 'delegation-pending');
+    check('real:two-labelled-waiting-notes', same((await notes('panel')).map(n => [n.task, n.intent, n.text.split(' · ').at(-1)]), [
+      ['task-c', 'waiting', 'lint'], ['task-e', 'waiting', 'docs'],
+    ]));
+    await shot('panel', 'two-waiting', ART);
+    const labelledRevision = real.plan().revision;
+    real.declare(real.request({ oid: 'cancel-lint', label: 'lint', assign: [] }));
+    await evaluate(`qa.phone(true);true`); await show(['panel'], 390);
+    await wait('panel', `d.querySelectorAll('${ART} [data-testid="delegation-pending"]').length===1&&d.querySelector('${ART} [data-testid="item-task-e"] [data-testid="delegation-pending"]')`, 'docs survives lint cancellation');
+    check('real:only-docs-still-waiting', same((await notes('panel')).map(n => n.task), ['task-e']) && real.plan().revision === labelledRevision);
+    await shot('panel', 'siblings', ART);
+    await evaluate(`qa.phone(false);true`);
+    real.declare(real.request({ oid: 'cancel-docs', label: 'docs', assign: [] }));
     await show(['page'], 1200);
     await wait('page', `d.querySelector('[data-testid="plan-row-plan-alpha"]')`, 'board real list');
     await click('page', '[data-testid="plan-row-plan-alpha"]');

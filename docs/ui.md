@@ -949,6 +949,10 @@ Read-only classification of an **active** plan's tasks in the shared **List** (r
 
 On rail and board task rows, an eligible pending or reserved coordinator handoff
 adds the faint note **Next sub-agent will take this** to the declared tasks only.
+For parallel labelled handoffs the note instead reads **Waiting for sub-agent
+handoff**, with the matching label. Cancelling or binding one declaration
+clears only its own tasks' note on refresh; another label can still wait or show
+its own refusal.
 Expanded facts explain that no work has started and no sub-agent is assigned yet.
 A refused handoff instead says **Sub-agent handoff refused**, with its reason
 and recovery: the coordinator can plan the handoff again for the current plan,
@@ -958,9 +962,10 @@ readiness, filters, summaries or the Needs you inbox. Bound, cancelled,
 invalidated and absent declarations show no note; incomplete or doubtful proof
 never becomes a waiting claim.
 
-The guests opt in only when health advertises `delegationIntent: 1`. The
-ordinary list refresh includes `delegationIntent=1`, and the first detail read
-requests the overlay. A changed row `delegationToken` retires the old note and
+The guests opt in to `delegationIntent=2` on the list and first detail read only
+when health advertises `labelledDelegations: 1`. With only `delegationIntent: 1`
+advertised they request the legacy singleton view, never substituting it for
+one of several declarations. A changed row `delegationToken` retires the old note and
 re-reads detail even when progress revision did not change, keeping task rows
 painted. During board search, the same refresh cadence checks the open plan's
 first detail page with the overlay opted in, because search freshness does not
