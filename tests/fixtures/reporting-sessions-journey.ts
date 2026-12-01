@@ -105,6 +105,9 @@ export async function reportingSessionsJourney(o:{root:string;binding:Binding;st
     await click(`[...document.querySelectorAll('[role="menuitem"]')].find(e=>e.textContent==='Export')`);
     fs.writeFileSync(`${root}/journey-stage.json`,JSON.stringify({phase:'extension-action',title,action}));
     await click(text(action));
+    // The host menu restores focus as it closes. Don't race that return when
+    // the next action enters the guest and tests its own focus handoff.
+    await wait(()=>evaluate('!document.activeElement?.closest("[role=menu],[role=menuitem]")&&![...document.querySelectorAll("[role=menu]")].some(e=>e.checkVisibility())'),Boolean,'host action menu closed and released focus');
   };
   await browser.selectSession('Other chat');await actions('Reporting coordinator','Open Agent Progress');
   await wait(currentReading,Boolean,'inactive clicked session scope');await browser.shot('session-action');
@@ -119,7 +122,7 @@ export async function reportingSessionsJourney(o:{root:string;binding:Binding;st
   check('post-reopen-action-repins',true);
   await guestClick('panel','[data-testid="session-action-reset"] button');
   await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=empty-state]")&&!document.querySelector("[data-testid=session-action-scope]")'),Boolean,'explicit reset shows actual empty current session');
-  await wait(()=>browser.guest('panel','!!document.activeElement?.closest("[data-testid=empty-state]")'),Boolean,'reset focus lands in empty state');
+  await wait(()=>browser.guest('panel','document.hasFocus()&&!!document.activeElement?.closest("[data-testid=empty-state]")'),Boolean,'reset focus lands in empty state');
   check('explicit-reset-current-session-and-focus',true);await browser.shot('session-action-reset');
   await actions('Reporting coordinator','Open Agent Progress');
   await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=empty-state]")&&!document.querySelector("[data-testid=session-action-scope]")'),Boolean,'documented identical-item limitation retains reset');check('same-target-repeat-stays-reset-documented-limit',true);
@@ -135,7 +138,7 @@ export async function reportingSessionsJourney(o:{root:string;binding:Binding;st
   await wait(()=>browser.guest('panel','document.hasFocus()&&!!document.activeElement?.closest("[data-testid=session-action-reset]")'),Boolean,'reset owns keyboard focus');
   await key(' ','Space');
   await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=empty-state]")&&!document.querySelector("[data-testid=session-action-scope]")'),Boolean,'Russian reset returns to current session');
-  await wait(()=>browser.guest('panel','!!document.activeElement?.closest("[data-testid=empty-state]")'),Boolean,'Russian reset focus');await browser.shot('session-action-reset-ru');check('russian-reset-focus',true);await language('en');
+  await wait(()=>browser.guest('panel','document.hasFocus()&&!!document.activeElement?.closest("[data-testid=empty-state]")'),Boolean,'Russian reset focus');await browser.shot('session-action-reset-ru');check('russian-reset-focus',true);await language('en');
   await actions('No reported plan','Open Agent Progress');
   await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=empty-state]")'),Boolean,'complete empty session');await browser.shot('empty-or-unavailable');
   await report({op:'start',plan:'reporting-secondary',oid:'secondary',rev:0,title:'Other reported plan',items:[{id:'other',title:'Other task',kind:'task'}]});
