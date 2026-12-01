@@ -23,6 +23,7 @@ OpenChamber sidebar rows can show reported plan state, and the rail and Work Sta
 - The dependency map measures its own canvas once visible, so it responds to pan and zoom when the rail opens directly on Map (#245).
 - The rail header reflows at 400% zoom without whole-rail horizontal scrolling. Rendered map checks now distinguish the view switch from the tool row and exercise List reveal and focus through the current controls (#246).
 - The rail, Work Status and companion retry an eligible progress read once on explicit SQLite Store busy, within the original deadline and reading or binding. Persistent busy keeps the existing recovery path; Setup, permission, transport failures and mutations are not retried (#247).
+- Setup, cleanup and Store admission treat an optional SQLite journal, WAL or SHM file that disappears between validation steps as absent instead of failing with `ENOENT`. Required files and ownership, mode, link and volume checks still refuse (#254).
 
 ### Security
 
