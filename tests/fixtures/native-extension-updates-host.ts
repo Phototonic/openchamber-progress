@@ -181,10 +181,10 @@ if(arg('--fallback-server')) {
     };
     const installed=(await readExtensionStore(persist)).paths.find((p:string)=>p.includes('/extensions/agent-progress-probe'));assert.ok(installed);
     const companion=`${installed}/build/companion/index.js`,companionBytes=fs.readFileSync(companion),expectation=managedExpectationFile(binding),expectedBytes=fs.readFileSync(expectation);
-    const observationShots=async(name:string)=>{await browser!.setupShot(`${name}-en`,'[data-testid="managed-load-observation"]');await browser!.language('page','ru');await browser!.shot(`${name}-ru`);await browser!.language('page','en');};
+    const observationShots=async(name:string,beforeSetup?:string)=>{await browser!.setupShot(`${name}-en`,'[data-testid="managed-load-observation"]',beforeSetup);await browser!.language('page','ru');await browser!.shot(`${name}-ru`);await browser!.language('page','en');};
     try{
       // Labelled filesystem-fault seam, NOT a naturally occurring update state.
-      fs.writeFileSync(expectation,'invalid synthetic expectation');check('unknown-on-unreadable-expectation',(await service('/v1/setup')).body.delivery.observation==='unknown');await observationShots('managed-unknown');
+      fs.writeFileSync(expectation,'invalid synthetic expectation');check('unknown-on-unreadable-expectation',(await service('/v1/setup')).body.delivery.observation==='unknown');await observationShots('managed-unknown','[data-testid="state-setup-refused"]');
     }finally{fs.writeFileSync(expectation,expectedBytes);}
     try{
       // Keep the service's baseline alive while explicit reload loads changed
