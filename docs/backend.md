@@ -90,6 +90,14 @@ checks or callbacks. A changed input fence stops an in-flight batch before its
 next write; an unreadable projection cannot authorize sets or count as an empty
 plan library.
 
+The cached connection rechecks the Store's parent-directory admission on
+reuse and before each callback. On POSIX that requires a canonical, owned
+0700 directory. Losing that privacy refuses reads with `binding` and
+withholds writes; it is not evidence that existing plans disappeared. A read
+refusal retires the connection so restored permissions require fresh admission.
+Windows rechecks the Store's existing directory identity and link rules, not
+POSIX mode or UID.
+
 The publisher diffs at most 200 desired and 200 acknowledged or possibly held
 targets. It clears obsolete entries before writing current marks, including a
 binding generation change that reuses a target ID. Replacing a winner in the

@@ -2,7 +2,7 @@ import { lstatSync } from 'node:fs';
 import { ManagedBindingError } from '../shared/managed-binding.ts';
 import { PlatformError } from '../shared/platform.ts';
 import { ProgressError, requireProgress as need } from '../shared/progress.ts';
-import { Store } from '../shared/store.ts';
+import { requireStoreDirectory, Store } from '../shared/store.ts';
 import type { SetupController } from './setup-controller.ts';
 import type { MarkSource } from './session-plan-mark-publisher.ts';
 import { SESSION_PLAN_MARK_LIMITS as LIMITS, type SessionPlanMarksSnapshot } from './session-plan-marks-contract.ts';
@@ -59,6 +59,9 @@ export class SessionPlanMarkSource implements MarkSource {
         this.store = new Store(database, { readOnly: true, busyMs: 0 });
         this.input = next;
         this.generation++;
+      } else {
+        try { requireStoreDirectory(database); }
+        catch (error) { this.close(); throw error; }
       }
       const now = this.now(), version = this.dataVersion();
       if (!this.snapshot || this.version !== version || now < this.readAt || now >= this.nextProjection) {
@@ -95,9 +98,10 @@ export class SessionPlanMarkSource implements MarkSource {
     const input = this.input;
     if (!input) return true; // The only possible writes are withdrawals.
     const now = this.now();
-    return now >= this.readAt && now < this.nextProjection &&
-      input.fileKey === fileKey(input.file, true) && input.dbKey === fileKey(input.database, false) &&
-      this.version === this.dataVersion();
+    if (now < this.readAt || now >= this.nextProjection ||
+        input.fileKey !== fileKey(input.file, true) || input.dbKey !== fileKey(input.database, false)) return false;
+    requireStoreDirectory(input.database);
+    return this.version === this.dataVersion();
   }
 
   private dataVersion() {

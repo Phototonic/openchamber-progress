@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -183,6 +183,44 @@ test('reader detects independent commits, expires quiet marks and fences a chang
   assert.equal(f.source.read().scope, null);
   writeFileSync(descriptor, text);
   assert.notEqual(f.source.read().scope?.bindingGeneration, start.scope?.bindingGeneration);
+});
+
+test('cached marks withhold reads and in-flight writes when the Store directory loses privacy', {
+  skip: process.platform === 'win32' && 'POSIX directory mode test',
+}, async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: MARK_TIME });
+  const f = admittedStore(t);
+  f.start('owner-first');
+  f.start('owner-next');
+  const initial = f.source.read();
+  assert.equal(initial.marks.length, 2);
+  assert.ok(f.source.isCurrent());
+  const directory = path.dirname(f.writer.file);
+  const calls: Array<ServiceMark | null> = [];
+  const publisher = new SessionPlanMarkPublisher(f.source, {
+    async setMark(_target, mark) {
+      calls.push(mark);
+      if (calls.length === 1) chmodSync(directory, 0o755);
+      return saved;
+    },
+  });
+  try {
+    await publisher.reconcile();
+    assert.throws(() => new Store(f.writer.file, { readOnly: true }), { code: 'binding' });
+    assert.throws(() => f.source.isCurrent(), { code: 'binding' });
+    assert.throws(() => f.source.read(), { code: 'binding' });
+    await publisher.reconcile();
+    // An inadmissible read is not an empty library. No new sets or inferred clears.
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0]);
+    chmodSync(directory, 0o700);
+    await publisher.reconcile();
+    assert.equal(calls.length, 4);
+    assert.equal(calls[1], null, 'fresh admission clears held marks from the retired generation before publishing');
+  } finally {
+    chmodSync(directory, 0o700);
+    publisher.stop();
+  }
 });
 
 test('201 committed sessions coalesce through the SDK at 60 changed writes/rolling minute and 200 held', async t => {

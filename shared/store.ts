@@ -65,6 +65,19 @@ const freshStoreToken=Symbol('fresh-store-initialization');
 type FreshStoreInitialization={token:typeof freshStoreToken;storeId:string;object:string};
 const storeObject=(s:BigIntStats)=>[s.dev,s.ino,s.birthtimeNs].join(':');
 
+/** Recheck the directory even when reusing an already-open SQLite connection. */
+export function requireStoreDirectory(file: string) {
+  try { checkStoreDirectory(file, false); }
+  catch (error) { throw error instanceof PlatformError ? error : storageError(error); }
+}
+function checkStoreDirectory(file: string, fresh: boolean) {
+  need(path.isAbsolute(file), 'binding');
+  const directory = path.dirname(file), parent = lstatSync(directory);
+  need(parent.isDirectory() && !parent.isSymbolicLink() &&
+    (windows ? fresh || sameWindowsDirectory(windowsPath(directory), directory) :
+      parent.uid === process.getuid?.() && realpathSync(directory) === directory && (parent.mode & 0o777) === 0o700), 'binding');
+}
+
 export class Store {
   readonly db!: DatabaseSync;
   readonly file: string;
@@ -79,8 +92,7 @@ export class Store {
         need(fresh.token===freshStoreToken&&storeObject(lstatSync(file,{bigint:true}))===fresh.object,'binding');
       }
       if(windows&&!fresh){file=windowsPath(file,true);this.file=file;}
-      need(path.isAbsolute(file), 'binding');
-      const parent = lstatSync(path.dirname(file)); need(parent.isDirectory() && !parent.isSymbolicLink() && (windows?!!fresh||sameWindowsDirectory(windowsPath(path.dirname(file)),path.dirname(file)):parent.uid===process.getuid?.() && realpathSync(path.dirname(file)) === path.dirname(file) && (parent.mode & 0o777) === 0o700), 'binding');
+      checkStoreDirectory(file, !!fresh);
       const existed = existsSync(file);
       need(existed || (options.create && !options.readOnly), 'not-found');
       if(windows&&!fresh){const secured=[path.dirname(file),file,...['-journal','-wal','-shm'].map(s=>file+s)].filter(existsSync);need(windowsPaths(secured).every((v,i)=>sameWindowsObject(v,secured[i]!))&&privatePaths(secured),'binding');}
