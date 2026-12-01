@@ -86,7 +86,9 @@ try {
     const railLines = await evaluate(`return [...d.querySelectorAll('[data-gallery="panel"] [data-testid="return-summary-line"]')].map(n=>[n.closest('.qa-col').dataset.language,Math.round(n.getBoundingClientRect().height)])`);
     check(`${theme}:rail-line-two-lines`, railLines.every((h: any[]) => h[1] <= 45), railLines);
     const lineFacts = await evaluate(`const l=d.querySelector('[data-gallery="panel"] [data-language="en"] [data-sample="partial"] [data-testid="return-summary-line"]');return {text:l.textContent,expanded:l.getAttribute('aria-expanded'),described:d.getElementById(l.getAttribute('aria-describedby'))?.textContent}`);
-    check(`${theme}:partial-qualified`, /^2\+\scompletions, 1\+\snew blocker since you last looked$/.test(lineFacts.text) && lineFacts.expanded === 'false' && /Counts may be higher/.test(lineFacts.described ?? ''), lineFacts);
+    check(`${theme}:partial-qualified`, /^2\+\stasks done, 1\+\sblocked since you last looked$/.test(lineFacts.text) && lineFacts.expanded === 'false' && /Counts may be higher/.test(lineFacts.described ?? ''), lineFacts);
+    const detailsCopy = await evaluate<{ counts: string[]; note: string }>(`const a=d.querySelector('[data-gallery="panel"] [data-language="en"] [data-sample="details · saved"]');return {counts:[...a.querySelectorAll('.ap-return-count > span:last-child')].map(n=>n.textContent.replace(/\\s/g,' ')),note:a.querySelector('.ap-return-per-change').textContent}`);
+    check(`${theme}:details-use-task-wording-and-keep-note`, detailsCopy.counts.sort().join(', ') === '1 blocked, 2 tasks done' && detailsCopy.note === 'Counted per recorded change, not per task.', detailsCopy);
   }
 
   // Live stand-in (light theme from the last pass is dark; reload light for interaction shots).

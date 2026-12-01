@@ -26,13 +26,13 @@ interface Copy {
   close: string;
 }
 
-// A number never wraps away from its words (U+00A0): "1 new blocker" or "блокировок — 1" stay whole.
+// Keep the number with its count label (U+00A0), e.g. "1 blocked" or "заблокировано — 1".
 const NB = ' ';
 const enCount = (one: string, many: string) => (n: number, shown: string) => `${shown}${NB}${n === 1 ? one : many}`;
 const COPY: Record<InterfaceLanguage, Copy> = {
   en: {
     line: (parts) => `${parts.join(', ')} since you last looked`,
-    completions: enCount('completion', 'completions'), blockers: enCount('new blocker', 'new blockers'),
+    completions: enCount('task done', 'tasks done'), blockers: (_n, shown) => `${shown}${NB}blocked`,
     region: 'Changes since you last looked',
     partial: 'Counts may be higher: not every change could be compared.',
     perChange: 'Counted per recorded change, not per task.',
@@ -44,7 +44,7 @@ const COPY: Record<InterfaceLanguage, Copy> = {
   // Russian counts use "label — N", which needs no plural forms and reads as a tally of changes.
   ru: {
     line: (parts) => `Пока вас не было: ${parts.join(', ')}`,
-    completions: (_n, shown) => `выполнено${NB}—${NB}${shown}`, blockers: (_n, shown) => `блокировок${NB}—${NB}${shown}`,
+    completions: (_n, shown) => `выполнено${NB}—${NB}${shown}`, blockers: (_n, shown) => `заблокировано${NB}—${NB}${shown}`,
     region: 'Изменения, пока вас не было',
     partial: 'Чисел может быть больше: не всё удалось сравнить.',
     perChange: 'Подсчёт по записанным изменениям, а не по задачам.',
@@ -55,7 +55,7 @@ const COPY: Record<InterfaceLanguage, Copy> = {
   },
   'zh-CN': {
     line: (parts) => `自上次查看以来：${parts.join('，')}`,
-    completions: (_n, shown) => `完成${NB}${shown}${NB}次`, blockers: (_n, shown) => `新受阻${NB}${shown}${NB}次`,
+    completions: (_n, shown) => `已完成${NB}${shown}${NB}项`, blockers: (_n, shown) => `受阻${NB}${shown}${NB}项`,
     region: '上次查看以来的变更',
     partial: '实际数量可能更多：部分变更无法比较。',
     perChange: '按记录的每次变更计数，而非按任务计数。',

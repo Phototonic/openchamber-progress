@@ -272,7 +272,7 @@ try {
       await locale(lang);
       for (const f of surfaces) {
         await showSurface(f);
-        await lineHas(f, { en: '2 completions, 1 new blocker', ru: 'выполнено — 2, блокировок — 1', 'zh-CN': '完成 2 次，新受阻 1 次' }[lang]!);
+        await lineHas(f, { en: '2 tasks done, 1 blocked', ru: 'выполнено — 2, заблокировано — 1', 'zh-CN': '已完成 2 项，受阻 1 项' }[lang]!);
         const l = await layout(f);
         layouts[`${f}-${lang}`] = l;
         check(`A:${f}:${lang}:narrow-line`, l.fits && l.unique && l.w === dimensions[f] && (f !== 'status' || l.lines > 0 && l.lines <= 3), undefined, l);
@@ -286,7 +286,7 @@ try {
     const beforeVisible = await evaluate<number>(`qa.storageLog.filter(r=>r.frame==='panel'&&r.scope==='device'&&r.op==='keys').length`);
     await setHidden('panel', false);
     await wait('panel', `qa.storageLog.filter(r=>r.frame==='panel'&&r.scope==='device'&&r.op==='keys').length>${beforeVisible}`, 'fresh summary reading after showing the unchanged list');
-    await lineHas('panel', '2 completions, 1 new blocker');
+    await lineHas('panel', '2 tasks done, 1 blocked');
     await guest('panel', `d.querySelector('${line}').focus()`);
     await key('Enter');
     await saveIs('panel', 'saved');
@@ -310,7 +310,7 @@ try {
     check('A:rail-save-clears-both-on-normal-refresh', true);
 
     fixture.later();
-    for (const f of surfaces) await lineHas(f, '1 completion since you last looked');
+    for (const f of surfaces) await lineHas(f, '1 task done since you last looked');
     // Hold the acknowledgement head read so another report is recorded while details
     // are already open. This is the real store write path, not an injected digest result.
     await flightDone();
@@ -334,7 +334,7 @@ try {
     await locale('en');
     await c.send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await click('status', `${test('close')} button`);
-    for (const f of surfaces) await lineHas(f, '1 new blocker since you last looked');
+    for (const f of surfaces) await lineHas(f, '1 blocked since you last looked');
     // The late report may be compared before or after Close. If its line was not
     // yet painted at Close, focus parks at the title and the refresh must not steal it.
     const closeFocus = await guest<string>('status', 'return d.activeElement?.dataset.testid');
