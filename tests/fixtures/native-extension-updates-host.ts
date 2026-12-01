@@ -116,7 +116,12 @@ if(arg('--fallback-server')) {
     const nativeRuntime=fs.readFileSync(`${root}/events.jsonl`,'utf8').split('\n').filter(Boolean).map(s=>JSON.parse(s)).find(e=>e.type==='observer-ready');write('native-runtime',{node:nativeRuntime?.node??null,bun:nativeRuntime?.bun??null,hostFiles:Object.fromEntries(['updates.js','install.js','routes.js'].map(f=>[f,hash(`${hostDir}/${f}`)]))});
     const session=(title:string)=>client.session.create({location,agent:'build',title,model:{providerID:'managed-fixture',id:'script'},permissions:[{action:'*',resource:'*',effect:'allow'}]});
     await session('Setup fixture');phase='real-ui-git-install';browser=await nativeUpdatesBrowser({chromium,root,artifacts:output,url});await browser.install(source);await active();
-    check('unconfigured-after-install',(await service('/v1/setup')).body.delivery.configuration==='unconfigured'&&!fs.existsSync(managedBindingFile(env)));await browser.openRail();await wait(()=>browser!.guest('panel','!!document.querySelector("[data-testid=setup-inspect]")'),Boolean,'visible unconfigured Setup');await browser.shot('unconfigured-en');await browser.language('panel','ru');await browser.shot('unconfigured-ru');await browser.language('panel','en');
+    check('unconfigured-after-install',(await service('/v1/setup')).body.delivery.configuration==='unconfigured'&&!fs.existsSync(managedBindingFile(env)));
+    await browser.openRail();
+    // The rail shows the unconfigured notice; configure() opens the Setup form.
+    await wait(()=>browser!.guest('panel','document.querySelector("[data-testid=setup-needed]")?.checkVisibility()'),Boolean,'visible unconfigured rail notice');
+    check('unconfigured-notice-visible',true);
+    await browser.shot('unconfigured-en');await browser.language('panel','ru');await browser.shot('unconfigured-ru');await browser.language('panel','en');
     await browser.configure();const binding=readManagedBinding(env);assert.ok(binding);store=new Store(binding.database);
     const main=await session('Managed acceptance');await browser.selectSession('Managed acceptance');
     const prompt=async(input:any)=>{fs.writeFileSync(`${root}/step.json`,JSON.stringify({name:'agent_progress_report',input}));await client.session.prompt({sessionID:main.id,text:'Run the synthetic local fixture.'},{signal:AbortSignal.timeout(15000)});await client.session.wait({sessionID:main.id},{signal:AbortSignal.timeout(20000)});};
