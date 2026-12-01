@@ -13,7 +13,8 @@ export type { ReadinessGroup, InvalidReason } from './dependency-derivation.ts';
 export type Prerequisite =
   | { kind: 'task'; id: string; title: string; status: ItemStatus }
   | { kind: 'not-task'; id: string; title: string }
-  | { kind: 'unresolved'; id: string };
+  | { kind: 'unresolved'; id: string }
+  | { kind: 'external'; id: string; plan: string; status: ItemStatus | null };
 
 /** Parent context: top level, a known parent, or a recorded parent this detail does not contain. */
 export type ParentContext = { kind: 'none' } | { kind: 'known'; id: string; title: string } | { kind: 'unknown'; id: string };
@@ -71,13 +72,13 @@ export function invalidReason(items: readonly ItemView[]): InvalidReason | null 
  * a pending task with any skipped prerequisite → skipped waiting (with all its reasons); any other
  * prerequisite not explicitly done → waiting; otherwise ready (from recorded prerequisites only).
  */
-export function readiness(plan: { key: string; revision: number; lifecycle: Lifecycle }, detail: DetailState | null): Readiness {
-  if (plan.lifecycle !== 'active') return { state: 'closed' };
+export function readiness(plan: { key: string; revision: number; lifecycle: Lifecycle; cleanup?: { state: 'visible' | 'archived' } }, detail: DetailState | null): Readiness {
+  if (plan.lifecycle !== 'active' || plan.cleanup?.state === 'archived') return { state: 'closed' };
   if (!detail || detail.state === 'loading') return { state: 'loading' };
   if (detail.state === 'error') return { state: 'unavailable' };
   const d = detail.value;
   if (d.key !== plan.key || d.revision !== plan.revision) return { state: 'loading' };
-  const derived = deriveDependencies(d.items);
+  const derived = deriveDependencies(d.items, d.relations);
   if (derived.state === 'invalid') return { state: 'invalid', reason: derived.reason };
   const byId = new Map(d.items.map((i) => [i.id, i]));
   const groups: Record<ReadinessGroup, ReadinessEntry[]> = { ready: [], waiting: [], skipped: [], blocked: [] };
@@ -85,8 +86,9 @@ export function readiness(plan: { key: string; revision: number; lifecycle: Life
   for (const item of d.items) {
     const task = derived.tasks.get(item.id);
     if (!task || task.group === null) continue;
-    const prerequisites = task.prerequisites.map((p): Prerequisite => p.kind === 'unresolved'
-      ? { ...p } : { ...p, title: byId.get(p.id)!.title });
+    const prerequisites = task.prerequisites.map((p): Prerequisite =>
+      p.kind !== 'not-task' && p.plan ? { kind: 'external', id: p.id, plan: p.plan, status: p.kind === 'task' ? p.status : null }
+        : p.kind === 'unresolved' ? { kind: 'unresolved', id: p.id } : { ...p, title: byId.get(p.id)!.title });
     const entryIncomplete = task.incomplete;
     const group = task.group;
     incomplete ||= entryIncomplete;
@@ -94,7 +96,7 @@ export function readiness(plan: { key: string; revision: number; lifecycle: Life
     groups[group].push({
       item, group, prerequisites, incomplete: entryIncomplete,
       parent: parentOf(item, byId),
-      recorded: item.dependencies === undefined ? 'omitted' : item.dependencies.length ? 'listed' : 'empty',
+      recorded: prerequisites.length ? 'listed' : item.dependencies === undefined ? 'omitted' : 'empty',
       assigneeSessionId: item.assigneeSessionId ?? null,
       linkedSessionIds: item.assigneeSessionId ? [] : [...new Set(d.links.filter((l) => l.itemIds.includes(item.id)).map((l) => l.sessionId))],
       reports,

@@ -1,5 +1,6 @@
 // Pure summary input contract. Callers own complete, identity-checked page assembly; no
 // document body, timing, paths, blocker details or live session state is consumed here.
+import type { PlanRelationsRead } from './plan-relations.ts';
 export type SummaryLanguage = 'en' | 'ru' | 'zh-CN';
 export type SummaryStatus = 'pending' | 'working' | 'blocked' | 'done' | 'skipped';
 export type SummaryLifecycle = 'active' | 'completed' | 'cancelled' | 'failed';
@@ -28,5 +29,5 @@ export type DetailFailureCause =
 /** Only complete accepted reads may be passed here. Completeness is not inferred from counts. */
 export interface SummaryInput {
   ok: true; plan: SummaryPlan; snapshot: DetailSnapshot | null;
-  detail: { key: string; revision: number; items: SummaryItem[]; contributions: { mode: 'direct' | 'parent-relay' }[] };
+  detail: { key: string; revision: number; items: SummaryItem[]; contributions: { mode: 'direct' | 'parent-relay' }[]; relations?: PlanRelationsRead | null };
 }

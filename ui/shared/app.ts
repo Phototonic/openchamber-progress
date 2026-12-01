@@ -34,7 +34,7 @@ import { returnSummaryOutcome } from './return-summary-view.ts';
 import type { ReturnSummaryPanel } from './return-summary-contract.ts';
 import { RunsController, type RunsClaim, type RunsPanel } from './runs.ts';
 import { CheckpointStore, type CheckpointIdentity } from './change-digest-checkpoint.ts';
-import { cleanupCall, userCancelCall, MAX_LIST_PAGES, readDetail, readPlanHead, readDocument, readHistory, readPlanActivity, readList, setupCall, type DetailResult, type DetailSnapshot, type InboxDemand, type ListScope, type ReadFailure, type FreshnessResult, type ServiceHost, type SetupResult } from './source.ts';
+import { cleanupCall, userCancelCall, MAX_LIST_PAGES, checkedRelations, readDetail, readPlanHead, readDocument, readHistory, readPlanActivity, readList, setupCall, type DetailResult, type DetailSnapshot, type InboxDemand, type ListScope, type ReadFailure, type FreshnessResult, type ServiceHost, type SetupResult } from './source.ts';
 import { InboxController, type InboxPanel } from './inbox.ts';
 import { DeviceViewState } from './device-view-state.ts';
 import { quietCopy, quietDays } from './quiet-plans.ts';
@@ -1149,6 +1149,11 @@ export function startView<U>(spec: ViewSpec<U>) {
       }
       const sig = JSON.stringify([key, nextHealth, nextRead]);
       if (sig !== readSig || failure) {
+        if (spec.surface !== 'status' && health?.planRelations !== nextHealth.planRelations && details.size) {
+          // The same store can reconnect through a different service version. Never
+          // retain facts negotiated with the previous capability.
+          retireParts(); details.clear();
+        }
         readSig = sig; read = nextRead; readScope = key; health = nextHealth; versions.data++;
         retirePendingTidy(health);
       }
@@ -1403,28 +1408,36 @@ export function startView<U>(spec: ViewSpec<U>) {
   }
 
   const headReads = new Map<string, { reading: string; queued: boolean; current: () => boolean }>();
+  const wantsRelations = () => spec.surface !== 'status' && health?.planRelations === 1;
+  const headPlans = () => {
+    const vc = context();
+    const selected = spec.refreshDetails?.(vc) ?? [];
+    if (!wantsRelations()) return selected;
+    return [...new Map([...selected, ...spec.wantDetails(vc).filter(p => details.get(p.key)?.value.state === 'ready')].map(p => [p.key, p])).values()];
+  };
   function refreshDetails(refresh: number) {
-    if (!read || !spec.refreshDetails || document.visibilityState === 'hidden') return;
+    if (!read || document.visibilityState === 'hidden' || !spec.refreshDetails && !wantsRelations()) return;
     const generation = cacheGeneration, id = identity;
-    for (const p of spec.refreshDetails(context())) {
+    for (const p of headPlans()) {
       // A plan key alone cannot distinguish leaving and reopening the same inbox task.
       const readingKey = () => JSON.stringify(spec.reading?.(context()) ?? null);
       const key = readingKey(), bound = reading;
-      const current = () => !disposed && refresh === gate.current && generation === cacheGeneration && id === identity && readingKey() === key && (!bound || reading === bound) && document.visibilityState !== 'hidden' && !!spec.refreshDetails?.(context()).some(n => n.key === p.key);
+      const current = () => !disposed && refresh === gate.current && generation === cacheGeneration && id === identity && readingKey() === key && (!bound || reading === bound) && document.visibilityState !== 'hidden' && headPlans().some(n => n.key === p.key);
       const previous = headReads.get(p.key);
       if (previous?.reading === key && previous.current()) { previous.queued = true; continue; }
       const pending = { reading: key, queued: false, current };
       const before = details.get(p.key);
       headReads.set(p.key, pending);
       const intent = asksIntent && health?.delegationIntent === 1;
+      const relations = wantsRelations();
       void readPlanHead({
         ...guardedHost(current),
         // Preserve the coalesced poll. A busy head it already overtook must
         // not spend another request ahead of it. Ordinary successes still
         // use the existing result checks below.
         canRetryRead: () => !pending.queued,
-      }, p, intent).then(result => {
-        if (!current() || headReads.get(p.key) !== pending) return;
+      }, p, intent, true, relations).then(result => {
+        if (!current() || headReads.get(p.key) !== pending || relations && pending.queued) return;
         const cached = details.get(p.key);
         const sameIdentity = result.ok && result.envelope.storeId === read?.storeId && result.envelope.binding.sourceId === read.binding.sourceId && result.envelope.binding.verified === read.binding.verified;
         if (result.ok && sameIdentity) {
@@ -1436,16 +1449,19 @@ export function startView<U>(spec: ViewSpec<U>) {
           // At the same revision, a head can still retire a declaration. Search polls do not
           // refresh the list token. Adopt only the overlay, never the head's partial task page;
           // keep complete detail/timing, and never overwrite a detail read that overtook us.
-          if (intent && cached?.value.state === 'ready' && cached.result?.ok &&
+          if ((intent || relations) && cached?.value.state === 'ready' && cached.result?.ok &&
             result.plan.revision === cached.revision && (result.plan.cleanup?.revision ?? 0) === cached.cleanup) {
             if (cached !== before || cached.refreshing) return;
-            const token = result.plan.delegationToken;
+            const token = intent ? result.plan.delegationToken : cached.result.plan.delegationToken;
             const listed = read?.plans.find(n => n.key === p.key);
             if (read && listed && listed.revision === result.plan.revision && (listed.cleanup?.revision ?? 0) === cached.cleanup && listed.delegationToken !== token) {
               read = { ...read, plans: read.plans.map(n => n === listed ? { ...n, delegationToken: token } : n) };
             }
-            if (cached.result.plan.delegationToken === token && JSON.stringify(cached.value.value.intent) === JSON.stringify(result.intent)) return;
-            const detail = { ...cached.value.value, intent: result.intent };
+            const previousRelations = cached.value.value.relations;
+            const nextRelations = relations ? checkedRelations(result.relations ?? null, cached.value.value.items) : previousRelations;
+            if ((!intent || cached.result.plan.delegationToken === token && JSON.stringify(cached.value.value.intent) === JSON.stringify(result.intent)) &&
+              (previousRelations === nextRelations || previousRelations?.token && previousRelations.token === nextRelations?.token)) return;
+            const detail = { ...cached.value.value, ...(intent ? { intent: result.intent } : {}), ...(relations ? { relations: nextRelations } : {}) };
             details.set(p.key, { ...cached, requestedToken: cached.requestedToken === undefined ? undefined : token,
               value: { state: 'ready', value: detail }, result: { ...cached.result, plan: { ...cached.result.plan, delegationToken: token }, detail } });
             bump();
@@ -1494,7 +1510,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       const own = () => !disposed && id === identity && generation === cacheGeneration && details.get(p.key) === pending;
       detailQueue = detailQueue.then(async () => {
         if (!own()) return;
-        let result = await readDetail(guardedHost(own), p, undefined, undefined, asksIntent && health?.delegationIntent === 1, asksDurations && health?.reportedDurations === 1);
+        let result = await readDetail(guardedHost(own), p, undefined, undefined, asksIntent && health?.delegationIntent === 1, asksDurations && health?.reportedDurations === 1, wantsRelations());
         if (!own()) return;
         // A capture toggle can overtake a queued/held detail read at the same plan revision.
         if (captureEnabled !== read?.captureEnabled) { details.delete(p.key); bump(); return; }
@@ -1518,7 +1534,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     const own = () => !disposed && id === identity && generation === cacheGeneration && details.get(p.key) === pending;
     detailQueue = detailQueue.then(async () => {
       if (!own()) return;
-      let result = await readDetail(guardedHost(own), p, undefined, undefined, asksIntent && health?.delegationIntent === 1, asksDurations && health?.reportedDurations === 1);
+      let result = await readDetail(guardedHost(own), p, undefined, undefined, asksIntent && health?.delegationIntent === 1, asksDurations && health?.reportedDurations === 1, wantsRelations());
       if (!own()) return;
       if (captureEnabled !== read?.captureEnabled) { details.delete(p.key); bump(); return; }
       if (result.snapshot && !matchesSnapshot(result.snapshot, p)) result = { ok: false, snapshot: null, cause: { kind: 'identity-contract' }, failure: { kind: 'invalid', code: 'CONTRACT', message: 'The detail reading identity was refused.' } };

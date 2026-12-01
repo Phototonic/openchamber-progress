@@ -5,6 +5,7 @@ import { CAPTURE_LIMITS } from '../../shared/document-comparison.ts';
 import { PLAN_USER_CANCEL, PLAN_USER_CANCEL_MAX_BYTES, type UserCancelReceipt, type UserCancelRequest } from '../../shared/user-cancel.ts';
 import { BLOCKER_LIMITS, LIMITS, REPORTED_DURATIONS_LIMITS, MANAGED_ACTION_CODES, MANAGED_ACTION_STAGES, identifier, type PlanActivityRequest, type PlanActivityRow, type PlanGraphRequest, type PlanGraphRead } from '../../shared/progress.ts';
 import { GRAPH_LIMITS, graphInteger, graphItems } from '../../shared/plan-graph.ts';
+import { PLAN_RELATIONS, readPlanRelations } from '../../shared/plan-relations.ts';
 import { parseTurnObservation } from './turn-observation.ts';
 import { parseManagedFreshStepProgress, parseManagedStepProgress } from './setup-steps.ts';
 import type { CaptureRequest, CaptureEntry, CaptureIndex, CaptureComparison, CaptureIdentity } from '../../shared/document-comparison.ts';
@@ -62,7 +63,7 @@ export function parseHealth(body: string): HealthView & { planComposerHandoff?: 
   const composer = v.planComposerHandoff === 1 ? { planComposerHandoff: 1 as const } : {};
   const userCancel: Pick<HealthView, 'planUserCancel'> = v.ready && v.planUserCancel === PLAN_USER_CANCEL ? { planUserCancel: PLAN_USER_CANCEL } : {};
   const state = v.state === 'starting' || v.state === 'unconfigured' || v.state === 'ready' || v.state === 'refused' ? v.state : undefined;
-  return { ...composer, ...(state ? {state} : {}), ready: v.ready, sqlite: v.sqlite === true, node: optStr(runtime.node), diagnostics: Array.isArray(v.diagnostics) ? v.diagnostics.filter(isStr) : [], ...(v.planGraph === 1 ? { planGraph: 1 as const } : {}), ...(v.planCleanup === 1 ? { planCleanup: 1 as const } : {}), ...(v.planCleanupActive === 1 ? { planCleanupActive: 1 as const } : {}), ...userCancel, ...(v.planChangeDigests === 1 ? { planChangeDigests: 1 as const } : {}), ...(v.planTaskSearch === 1 ? { planTaskSearch: 1 as const } : {}), ...(v.documentCaptureComparison === 1 ? { documentCaptureComparison: 1 as const } : {}), ...(v.subagentRuns === 1 ? { subagentRuns: 1 as const } : {}), ...(supportsNeedsYou(v.needsYouInbox) ? { needsYouInbox: 1 as const } : {}), ...(supportsDelegationIntent(v.delegationIntent) ? { delegationIntent: 1 as const } : {}), ...(v.ready === true && v.reportedDurations === 1 ? { reportedDurations: 1 as const } : {}) };
+  return { ...composer, ...(state ? {state} : {}), ready: v.ready, sqlite: v.sqlite === true, node: optStr(runtime.node), diagnostics: Array.isArray(v.diagnostics) ? v.diagnostics.filter(isStr) : [], ...(v.planGraph === 1 ? { planGraph: 1 as const } : {}), ...(v.ready && v.planRelations === PLAN_RELATIONS ? { planRelations: PLAN_RELATIONS } : {}), ...(v.planCleanup === 1 ? { planCleanup: 1 as const } : {}), ...(v.planCleanupActive === 1 ? { planCleanupActive: 1 as const } : {}), ...userCancel, ...(v.planChangeDigests === 1 ? { planChangeDigests: 1 as const } : {}), ...(v.planTaskSearch === 1 ? { planTaskSearch: 1 as const } : {}), ...(v.documentCaptureComparison === 1 ? { documentCaptureComparison: 1 as const } : {}), ...(v.subagentRuns === 1 ? { subagentRuns: 1 as const } : {}), ...(supportsNeedsYou(v.needsYouInbox) ? { needsYouInbox: 1 as const } : {}), ...(supportsDelegationIntent(v.delegationIntent) ? { delegationIntent: 1 as const } : {}), ...(v.ready === true && v.reportedDurations === 1 ? { reportedDurations: 1 as const } : {}) };
 }
 
 /**
@@ -508,6 +509,8 @@ export function parsePlanPage(body: string) {
   return {
     envelope,
     plan,
+    relations: envelope.binding.verified && envelope.sources.some(s => s.id === plan.sourceId && s.verified)
+      ? readPlanRelations(v.planRelations, { source: plan.sourceId, plan: plan.id, revision: plan.revision, cleanupRev: plan.cleanup?.revision ?? 0 }) : null,
     intent: v.delegationIntent === undefined ? undefined : parseIntent(v.delegationIntent, envelope, plan),
     items: page(v.items, (x) => parseItem(x, plan.id, plan.revision, plan.ownerSessionId), 'Plan items'),
     contributions: page(v.contributions, (x) => parseContribution(x, plan.id), 'Plan contributions'),

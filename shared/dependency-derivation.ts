@@ -1,5 +1,6 @@
 // Pure dependency facts for one complete committed snapshot. No hierarchy or history edges.
 import type { PlanGraphItem } from './progress.ts';
+import type { PlanRelationsRead, RelationEndpoint } from './plan-relations.ts';
 
 export type DependencyItem =
   Readonly<Pick<PlanGraphItem, 'id' | 'kind' | 'status'>> & {
@@ -8,9 +9,11 @@ export type DependencyItem =
 export type ReadinessGroup = 'ready' | 'waiting' | 'skipped' | 'blocked';
 export type InvalidReason = 'duplicate-id' | 'self-dependency' | 'cycle';
 export type DependencyPrerequisite =
-  | { readonly kind: 'task'; readonly id: string; readonly status: PlanGraphItem['status'] }
+  | { readonly kind: 'task'; readonly id: string; readonly status: PlanGraphItem['status']; readonly plan?: string }
   | { readonly kind: 'not-task'; readonly id: string }
-  | { readonly kind: 'unresolved'; readonly id: string };
+  | { readonly kind: 'unresolved'; readonly id: string; readonly plan?: string };
+export const prerequisiteKey = (fact: DependencyPrerequisite): string =>
+  fact.kind !== 'not-task' && fact.plan ? `${fact.plan}/${fact.id}` : fact.id;
 export interface DerivedTask {
   readonly status: PlanGraphItem['status'];
   readonly group: ReadinessGroup | null;
@@ -18,6 +21,7 @@ export interface DerivedTask {
   readonly incomplete: boolean;
   readonly depth: number | null;
   readonly unlocksNext: ReadonlySet<string>;
+  readonly externalUnlocks?: readonly RelationEndpoint[];
 }
 export type DependencyDerivation =
   | { readonly state: 'invalid'; readonly reason: InvalidReason }
@@ -73,12 +77,42 @@ type Task = {
   -readonly [K in keyof DerivedTask]: K extends 'unlocksNext' ? Set<string> : DerivedTask[K];
 };
 
-export function deriveDependencies(items: readonly DependencyItem[]): DependencyDerivation {
+/** The distinct direct prerequisite that alone would make a pending task ready. */
+export function singleUnmet(status: PlanGraphItem['status'], facts: readonly DependencyPrerequisite[]): DependencyPrerequisite | undefined {
+  if (status !== 'pending') return;
+  let only: Extract<DependencyPrerequisite, { kind: 'task' }> | undefined;
+  for (const fact of facts) {
+    if (fact.kind !== 'task') return;
+    if (fact.status === 'done') continue;
+    if (only && prerequisiteKey(only) !== prerequisiteKey(fact)) return;
+    only = fact;
+  }
+  return only;
+}
+
+export function externalPrerequisite(r: PlanRelationsRead['requires'][number]): DependencyPrerequisite {
+  const key = { id: r.target.item, plan: r.target.plan };
+  return r.observed ? { ...key, kind: 'task', status: r.observed.status } : { ...key, kind: 'unresolved' };
+}
+
+/** undefined is an unnegotiated local-only read; null is unavailable negotiated evidence. */
+export function deriveDependencies(items: readonly DependencyItem[], relations?: PlanRelationsRead | null): DependencyDerivation {
   const graph = inspect(items);
   if (graph.state === 'invalid') return graph;
   const tasks = new Map<string, Task>();
   const prerequisites = new Map<string, Set<string>>();
   const dependents = new Map<string, Set<string>>();
+  const external = new Map<string, DependencyPrerequisite[]>();
+  const reverse = new Map<string, RelationEndpoint[]>();
+  const partial = relations === null || relations?.coverage === 'partial';
+  for (const row of relations?.requires ?? []) {
+    const list = external.get(row.item) ?? [];
+    list.push(externalPrerequisite(row)); external.set(row.item, list);
+  }
+  if (!partial) for (const row of relations?.requiredBy ?? []) if (row.unlocks) {
+    const list = reverse.get(row.item) ?? [];
+    list.push({ ...row.dependent }); reverse.set(row.item, list);
+  }
   for (const item of items) {
     if (item.kind !== 'task') continue;
     prerequisites.set(item.id, new Set());
@@ -95,21 +129,19 @@ export function deriveDependencies(items: readonly DependencyItem[]): Dependency
       dependents.get(id)!.add(item.id);
       return { kind: 'task', id, status: target.status };
     });
-    const incomplete = facts.some((p) => p.kind !== 'task');
+    facts.push(...external.get(item.id) ?? []);
+    const incomplete = partial || facts.some((p) => p.kind !== 'task');
     const group = item.status === 'blocked' ? 'blocked'
       : item.status !== 'pending' ? null
       : facts.some((p) => p.kind === 'task' && p.status === 'skipped') ? 'skipped'
-      : facts.every((p) => p.kind === 'task' && p.status === 'done') ? 'ready' : 'waiting';
-    tasks.set(item.id, { status: item.status, group, prerequisites: facts, incomplete, depth: incomplete ? null : 0, unlocksNext: new Set() });
+      : !incomplete && facts.every((p) => p.kind === 'task' && p.status === 'done') ? 'ready' : 'waiting';
+    tasks.set(item.id, { status: item.status, group, prerequisites: facts, incomplete, depth: incomplete ? null : 0, unlocksNext: new Set(),
+      ...(reverse.has(item.id) ? { externalUnlocks: reverse.get(item.id) } : {}) });
   }
   for (const [id, task] of tasks) {
-    if (task.status !== 'pending' || task.incomplete) continue;
-    let only: string | undefined;
-    let count = 0;
-    for (const dep of prerequisites.get(id)!) {
-      if (tasks.get(dep)!.status !== 'done') { only = dep; count++; }
-    }
-    if (count === 1) tasks.get(only!)!.unlocksNext.add(id);
+    if (task.incomplete) continue;
+    const only = singleUnmet(task.status, task.prerequisites);
+    if (only?.kind === 'task' && only.plan === undefined) tasks.get(only.id)!.unlocksNext.add(id);
   }
   for (const id of graph.order) {
     const task = tasks.get(id);

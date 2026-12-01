@@ -1474,6 +1474,24 @@ operation); its residual child predicate examines no more than that range at
 either history size. Timings are diagnostic, not a latency guarantee. See the
 [backend index contract](backend.md#receipt-lookup-index).
 
+## Cross-plan prerequisites and downgrade
+
+Cross-plan `requires` relations use an optional additive SQLite namespace and
+opt-in reading within schema/protocol **2**. A 1.9.0 companion rejects
+`relate`: a newer service does not upgrade an older reporter, and an agent
+must not silently drop the prerequisite to get a successful report.
+Ordinary plans remain readable and writable without migration or backfill;
+durable guards retire links when an unmodified writer removes an endpoint.
+
+**1.9.0 may show a task as Ready to start or in Unlocks next despite its
+unresolved remote prerequisites until upgraded.** This includes an older
+guest or a service that cannot deliver the new projection. Readiness is
+advice, not execution permission. Retain the store if rolling back matching
+binaries; do not remove the optional table, down-migrate, or restore a stale
+backup. Upgrade forward to see current relations again. After a target is
+deleted or its task ID is reused, deliberately verify and relink to the new
+target if still intended; its status cannot satisfy the retired prerequisite.
+
 ## Assigned-child reporting and session entry compatibility
 
 The current report tool accepts an optional explicit `handoff.taskUpdate` and

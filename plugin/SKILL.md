@@ -147,6 +147,20 @@ reports. Repeated guidance is not a reason to report. Older tools reject
 `taskUpdate`; inspect current state before deliberately using separate change and
 bare handoff operations, never automatically strip the unsupported field.
 
+For a real prerequisite in another plan in the **same verified source**, only
+the local coordinator uses `relate`. Read both exact plan IDs, the target task,
+and both revisions first. For example:
+`{"op":"relate","plan":"delivery","oid":"wire-api","rev":4,"item":"ship","action":"set","relation":{"kind":"requires","plan":"api","item":"verify","targetRev":7}}`.
+Use `targetRev:0` only to deliberately record an absent task. A paged read's
+`planRelations` shows what was recorded, including unresolved prerequisites.
+To remove, name the same task and target, use `action:"remove"`, omit `targetRev`,
+and supply a fresh local revision and operation ID. To reconnect an unknown
+endpoint, verify its identity and current revision before making a fresh set.
+After a conflict, read again before doing anything; if the tool is unsupported
+or identity is uncertain, stop and tell the coordinator. Never silently drop
+the prerequisite or put another plan's task ID in local `dependencies`.
+This does not change the target, grant write authority, or start work.
+
 For a deliberately blocked task, optionally report `blocker` with only
 `category`, `reason` and `nextAction`. Categories are `decision`, `dependency`,
 `review`, `external`, `other`; each prose field must be nonblank, at most 512
