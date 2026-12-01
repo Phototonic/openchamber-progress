@@ -426,6 +426,41 @@ its confirmation. Bulk cleanup is unavailable for that retired search until
 it is explicitly refreshed or replaced, even if the preference is changed back.
 Tidy still targets only eligible closed plans.
 
+### Sidebar mark design
+
+When the service publishes session plan marks (see the
+[marks contract](../openspec/changes/release-1-9-0/marks-contract.md)),
+OpenChamber draws them; no guest renders a badge. `service/session-plan-mark-design.ts`
+turns the reported state and whole-plan counts into the host payload, which has
+no URL and no plan or task text:
+
+| State | Host icon | Tone | Tooltip (English) |
+| --- | --- | --- | --- |
+| `needs-you` | `user` (person) | `warning` | Plan reported waiting for you · 3 of 8 done |
+| `blocked` | `pause` (two bars) | `warning` | Plan reported blocked · 3 of 8 done |
+| `in-progress` | `list-check-2` (checklist) | `neutral` | Plan reported in progress · 3 of 8 done |
+
+- **Shape first.** Each state has its own silhouette, so colour is never the
+  only difference. The three icons avoid the shapes OpenChamber 2.8.2 uses on session rows:
+  permission `shield`, question or page `question` (warning), failed turn
+  `error-warning` (error), running `circle` (info), finished-unread
+  `checkbox-circle` (success), goal `target` and pinned `pushpin`. A plan mark
+  can sit beside them on the same row.
+- **Tone.** Waiting for you and Blocked share the host's amber "waiting" tone.
+  In progress stays neutral, so it is not read as the host's live, running blue:
+  it describes the plan's last report, not activity. `list-check-2` is also the
+  icon of the report tool card. Blocked uses `pause`, not `lock`, because an amber lock
+  beside the host's permission shield would suggest granting access.
+- **Tooltip.** The host puts the extension name first. The text starts
+  with the plan state word (see [Plan status word](#plan-status-word)) and says that the state was reported. The count is
+  left out when the total is zero or the counts are inconsistent. English, Russian and
+  Simplified Chinese copies exist, but a mark carries a single tooltip, so the
+  publisher chooses one language for every device.
+- **Samples.** The host draws marks at 12 px. Synthetic rows in OpenChamber's default light and
+  dark tokens were inspected at 1× and 3×. At 1× the thin `pause` glyph is the
+  lightest of the three, so the real-row check in the host must still confirm it
+  stays legible next to the row time.
+
 ### Turn ended with tasks still marked working
 
 When the service returns a valid turn observation (docs/contracts.md "Turn observation") for the
