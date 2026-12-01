@@ -309,7 +309,7 @@ process.exit(child.status??1);
       }
       return {point:null,target:getComputedStyle(e).pointerEvents,chain:chain(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};
     })()`);
-    const tooltip = (copy: string) => evaluate(`Array.from(document.querySelectorAll('[role="tooltip"],[data-slot="tooltip-content"]'))
+    const tooltip = (copy: string) => evaluate<boolean>(`Array.from(document.querySelectorAll('[role="tooltip"],[data-slot="tooltip-content"]'))
       .some(e=>e.checkVisibility()&&e.textContent.includes(${literal(copy)}))`);
     const focusMark = (title: string) => evaluate(`(()=>{
       const e=${mark(title)};e?.focus();return document.activeElement===e
