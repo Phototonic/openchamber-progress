@@ -214,16 +214,21 @@ if(arg('--fallback-server')) {
       fallbackClient=OpenCode.make({baseUrl:`http://127.0.0.1:${info.nativePort}`,headers:{authorization:`Basic ${Buffer.from(`opencode:${raw.OPENCODE_PASSWORD||raw.OPENCODE_SERVER_PASSWORD}`).toString('base64')}`}});fallbackUrl=`http://127.0.0.1:${info.webPort}`;
       await wait(()=>fallbackClient.plugin.list({location} as any),v=>v.data.some(p=>p.id==='agent-progress'&&p.state.status==='active'),'caller-config plugin warmed');check('fallback-no-credentials',(await fallbackClient.credential.list()).length===0);
     };
-    await startFallback();const fallbackBefore=await fallbackSetup();
+    const admitFallbackRead=async()=>{
+      const r=await fallbackApi('POST',`/api/guests/${id}/service/request`,{method:'GET',path:'/v1/plans?limit=1'});
+      assert.equal(r.status,200,'ordinary progress read admitted');
+    };
+    const matchingFallback=()=>wait(fallbackSetup,setup=>setup.delivery.observation==='matching','caller-owned companion observation');
+    await startFallback();await admitFallbackRead();const fallbackBefore=await matchingFallback();
     assert.equal(fallbackBefore.delivery.observation,'matching','caller-owned observation before replacement');check('fallback-before-matches',true);
     buildVersion(next(3),true);await fallbackApi('POST',`/api/guests/${id}/update`);const fallbackAfter=await fallbackSetup();
-    check('fallback-after-replacement-observed',['different','matching'].includes(fallbackAfter.delivery.observation));
     const fallbackSession=await fallbackClient.session.create({location,agent:'build',title:'Synthetic caller config',model:{providerID:'managed-fixture',id:'script'},permissions:[{action:'*',resource:'*',effect:'allow'}]});
     const fallbackPrompt=async(rev:number)=>{fs.writeFileSync(`${root}/step.json`,JSON.stringify({name:'agent_progress_report',input:{op:rev===0?'start':'revise',plan:'P-fallback-update',oid:`caller-${rev}`,rev,title:'Synthetic caller config plan',...(rev===0?{items:[{id:'a',title:'Synthetic task',kind:'task'}]}:{})}}));await fallbackClient.session.prompt({sessionID:fallbackSession.id,text:'Run the synthetic local fixture.'},{signal:AbortSignal.timeout(15000)});await fallbackClient.session.wait({sessionID:fallbackSession.id},{signal:AbortSignal.timeout(20000)});};
-    await fallbackPrompt(0);const fallbackAfterTurn=await fallbackSetup();
-    assert.equal(fallbackAfterTurn.delivery.observation,'matching','caller-owned observation after next report turn');check('fallback-after-next-turn-matches',true);
+    // Setup status alone does not publish the new service's expectation.
+    await fallbackPrompt(0);await admitFallbackRead();const fallbackAfterTurn=await matchingFallback();
+    check('fallback-after-next-turn-matches',fallbackAfterTurn.delivery.expectedVersion===next(3));
     check('fallback-report-works',store.get(binding.source.id,'P-fallback-update')?.revision===1);
-    await server.stop();server=undefined;await startFallback();await fallbackPrompt(1);const fallbackRestarted=await fallbackSetup();check('fallback-explicit-restart-matches',fallbackRestarted.delivery.observation==='matching');check('caller-config-not-edited',fs.readFileSync(caller,'utf8')==='{}');check('fallback-history-retained',store.history(binding.source.id,'P-managed').data.length===3&&store.history(binding.source.id,'P-fallback-update').data.length===2);
+    await server.stop();server=undefined;await startFallback();await fallbackPrompt(1);await admitFallbackRead();const fallbackRestarted=await matchingFallback();check('fallback-explicit-restart-matches',fallbackRestarted.delivery.expectedVersion===next(3));check('caller-config-not-edited',fs.readFileSync(caller,'utf8')==='{}');check('fallback-history-retained',store.history(binding.source.id,'P-managed').data.length===3&&store.history(binding.source.id,'P-fallback-update').data.length===2);
     write('fallback',{boundary:'real API Git replacement on separate caller-owned-config host processes; no UI consent shortcut (unchanged approved capabilities)',beforeVersion:next(2),afterVersion:next(3),beforeObservation:fallbackBefore.delivery.observation,afterReplacementObservation:fallbackAfter.delivery.observation,afterNextTurnObservation:fallbackAfterTurn.delivery.observation,afterExplicitRestartObservation:fallbackRestarted.delivery.observation,callerConfigUnchanged:true,retainedMainHistoryRevisions:3,fallbackHistoryRevisions:2,automaticRestartPerformed:false});
     check('fallback-no-provider-transport',!fs.readFileSync(`${root}/events.jsonl`,'utf8').includes('forbidden-http'));
     results.limits=['Final merged-byte QA required; this execution records supplied bundle hashes','Ref matrix and failed-update preservation use separate actual installer gate','Desktop/Windows/macOS not tested','Continuously loaded board remount measured; rail/status read again on subsequent access; no all-session cancellation guarantee'];

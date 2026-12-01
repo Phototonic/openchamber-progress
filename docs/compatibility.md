@@ -215,6 +215,12 @@ real integration/OAuth setup.
   The add/remove/toggle restart caveat remains separate. No automatic restart,
   all-session activation or graceful cancellation guarantee is established.
 
+  After replacement, Agent Progress publishes the new expected companion version
+  on the service's first ordinary progress data read. Setup-only status reads can
+  still show the previous expected version until then, even after a companion
+  report succeeds. This follows the same service-admission path used with
+  OpenChamber 2.7.1; it is not a new 2.8.2 host behavior.
+
 The compatibility route remains network-free unknown/unavailable for at least one
 release. Old cached notices last until a successful compatibility read or remount;
 new guests never call the route. Source/built-service, mixed-version and portable
