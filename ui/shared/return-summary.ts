@@ -63,7 +63,7 @@ export class ReturnSummaryController implements ReturnSummaryReading {
 
   claim(claim: ReturnSummaryClaim): ReturnSummaryPanel {
     this.claimed = true;
-    if (this.disposed || !this.host.visible()) return hiddenPanel;
+    if (this.disposed) return hiddenPanel;
     const { scope, read, integrationAccount } = claim;
     const { storeId, binding } = read;
     const key = JSON.stringify([scope, integrationAccount || null, storeId, binding.sourceId, binding.verified]);
@@ -71,7 +71,7 @@ export class ReturnSummaryController implements ReturnSummaryReading {
       this.visit = { key, budget: { digests: B.digests, heads: B.headReads, writes: B.checkpointWrites } };
       this.reading = null;
     }
-    if (!scope || !claim.fresh || !claim.capable || !this.host.deviceStorage() ||
+    if (!scope || !claim.fresh || !claim.capable || !this.host.visible() || !this.host.deviceStorage() ||
       !binding.verified || !binding.sourceId || !read.sources.some(s => s.id === binding.sourceId && s.verified)) {
       this.reading = null;
       return hiddenPanel;
@@ -121,12 +121,17 @@ export class ReturnSummaryController implements ReturnSummaryReading {
   }
 
   private async drain() {
+    let saving: Reading | null = null;
     try {
       let r: Reading | null;
       while ((r = this.reading) && this.current(r)) {
         if (r.saveQueued && r.details) {
+          const details = r.details;
+          saving = r;
           r.saveQueued = false;
-          await this.save(r, r.details);
+          await this.save(r, details);
+          if (details.save === 'pending') break;
+          saving = null;
         } else if (r.reread) {
           r.reread = false;
           await this.compare(r);
@@ -134,7 +139,13 @@ export class ReturnSummaryController implements ReturnSummaryReading {
       }
     } finally {
       this.running = false;
-      if (this.reading && this.current(this.reading)) this.schedule();
+      const reading = this.reading;
+      // Authority can drop before the next paint, at any save boundary. A consumed save
+      // that never settled must not be revived as pending or retried on recovery.
+      if (reading && (reading === saving || !this.current(reading))) {
+        this.reading = null;
+        this.host.changed();
+      } else this.schedule();
     }
   }
 

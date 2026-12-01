@@ -57,22 +57,25 @@ async function fixture(t: TestContext) {
   const history = new CheckpointStore(device.storage(), () => true);
   const points = new SeenPointStore(device.storage(), () => true, B.checkpointDeletesPerWrite);
   const point = async (id: string) => (await points.read([identity(id)], () => true))[0].point;
-  function frame(options: { deviceStorage?: boolean } = {}) {
+  function frame(options: { deviceStorage?: boolean; available?: () => boolean } = {}) {
     let claim: ReturnSummaryClaim | null = null, paints = 0;
     const log: GuestRequest[] = [];
-    const holds = new Map<string, ReturnType<typeof deferred<void>>>();
+    const holds = new Map<string, { gate: ReturnType<typeof deferred<void>>; finished: ReturnType<typeof deferred<void>> }>();
     const controller = new ReturnSummaryController({
       service: () => ({
         serviceRequest: async q => {
           const hold = holds.get(q.path);
           if (hold) holds.delete(q.path);
           log.push(q);
-          const reply = await serviceRequest(q);
-          if (hold) await hold.promise;
-          return reply;
+          try {
+            const reply = await serviceRequest(q);
+            if (hold) await hold.gate.promise;
+            return reply;
+          } finally { hold?.finished.resolve(); }
         },
       }),
-      storage: device.storage(), deviceStorage: () => options.deviceStorage ?? true, visible: () => true,
+      storage: device.storage(), deviceStorage: () => options.deviceStorage ?? true,
+      visible: () => claim?.fresh !== false && (options.available?.() ?? true),
       changed: () => { paint(); },
     });
     t.after(() => controller.dispose());
@@ -88,12 +91,59 @@ async function fixture(t: TestContext) {
       claim: (next: ReturnSummaryClaim | null) => { claim = next; return paint(); },
       paint, paints: () => paints,
       hold(path: string) {
-        const gate = deferred(); holds.set(path, gate); t.after(() => gate.resolve()); return gate.resolve;
+        const gate = deferred(), finished = deferred();
+        holds.set(path, { gate, finished }); t.after(() => gate.resolve());
+        return async () => { gate.resolve(); await finished.promise; await new Promise(resolve => setImmediate(resolve)); };
       },
     };
   }
   return { f, device, add, change, list, frame, history, identity, points, point };
 }
+
+test('list recovery never leaves an interrupted seen save pending', async (t) => {
+  const { device, list, change, frame, point } = await fixture(t);
+  const a = frame();
+  a.claim(await list());
+  await until(() => device.writes().length === 2 && a.paints() > 1, 'origins saved');
+  change('rollout', 'done');
+  const reading = await list();
+  a.claim(reading);
+  await until(() => a.paint()?.view.state === 'summary', 'first change displayed');
+  const release = a.hold(head);
+  a.paint()?.openDetails(trusted);
+  await until(() => a.log.some(q => q.path === head), 'save preflight in flight');
+  assert.equal(a.claim({ ...reading, fresh: false })?.view.state, 'hidden');
+  await release();
+  assert.deepEqual(await point('rollout'), { state: 'saved', revision: 1 });
+  const recovered = a.claim(reading)?.view;
+  assert.notEqual(recovered?.state === 'details' ? recovered.save : null, 'pending', 'recovery must not resurrect a pending save');
+  await until(() => a.paint()?.view.state === 'summary', 'unacknowledged change is available again');
+  assert.deepEqual(await point('rollout'), { state: 'saved', revision: 1 });
+});
+
+test('seen save interrupted during checkpoint lookup retires even before a stale paint', async (t) => {
+  const { device, list, change, frame, point } = await fixture(t);
+  let available = true;
+  const a = frame({ available: () => available });
+  a.claim(await list());
+  await until(() => device.writes().length === 2 && a.paints() > 1, 'origins saved');
+  change('rollout', 'done');
+  const reading = await list();
+  a.claim(reading);
+  await until(() => a.paint()?.view.state === 'summary', 'first change displayed');
+  const release = device.hold('keys');
+  t.after(() => release());
+  a.paint()?.openDetails(trusted);
+  await until(() => device.holds.length === 0, 'save checkpoint lookup in flight');
+  available = false;
+  const paints = a.paints();
+  release();
+  await until(() => a.paints() > paints, 'interrupted save invalidates its reading without a stale claim');
+  available = true;
+  a.claim(reading);
+  await until(() => a.paint()?.view.state === 'summary', 'original change remains selectable');
+  assert.deepEqual(await point('rollout'), { state: 'saved', revision: 1 });
+});
 
 test('first visit initializes only scoped plans; reversed transitions count, never net task totals', async (t) => {
   const { device, list, change, frame, point } = await fixture(t);
