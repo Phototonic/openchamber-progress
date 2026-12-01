@@ -16,7 +16,7 @@ seedFinishedSession();
 const theme = { mode: 'light', tokens: { background: '#fafafa', elevated: '#ffffff', foreground: '#202124', muted: '#64676e', subtle: '#74777e', border: '#dedfe3', hover: '#f0f1f3', selection: '#e7eefb', focus: '#376bc4', primary: '#316ac3', mutedSurface: '#f3f4f6', elevatedForeground: '#202124', active: '#e7e9ed', selectionForeground: '#173964', primaryForeground: '#ffffff', primaryText: '#24579e', successText: '#237044', warningText: '#855900', errorText: '#ad3030', infoText: '#24579e', success: '#27824d', warning: '#a66c00', error: '#c23d3d', info: '#316ac3', font: 'system-ui, sans-serif', mono: 'monospace', radius: '6px' } };
 const script = `
 const theme=${JSON.stringify(theme)},storage=new Map();
-window.qa={store:0,old:false,fail:null,hold:null,held:[],requests:[],responses:[],session:'M',errors:[]};
+window.qa={store:0,old:false,fail:null,archiveBusy:false,hold:null,held:[],requests:[],responses:[],session:'M',errors:[]};
 const frame=s=>document.querySelector('iframe[data-surface="'+s+'"]');
 const send=(s,m)=>frame(s).contentWindow.postMessage({channel:'openchamber.sdk',v:1,...m},'*');
 const ready=s=>send(s,{type:'ready',payload:{theme,locale:'en',directory:'/fixture/Alpha',session:{id:qa.session,title:'Example session',busy:false},surface:s,connection:{connected:true,account:'fixture'},settings:{},item:null}});
@@ -33,7 +33,7 @@ addEventListener('message',async e=>{
  else if(m.type==='storage'){const q=m.payload;if(q.op==='set')storage.set(q.key,q.value);if(q.op==='delete')storage.delete(q.key);result({storage:true,op:q.op,found:storage.has(q.key),value:storage.get(q.key)})}
  else if(m.type==='service-request'){
   const q=m.payload;qa.requests.push({surface:s,method:q.method,path:q.path,query:q.query,body:q.body?JSON.parse(q.body):null});
-  if(qa.failRead&&s==='page'&&q.path==='/v1/plans'&&q.query?.archived==='only'){qa.failRead=false;result({status:503,body:JSON.stringify({error:'busy'})});return;}
+  if(qa.archiveBusy&&s==='page'&&q.path==='/v1/plans'&&q.query?.archived==='only'){result({status:503,body:JSON.stringify({error:'busy'})});return;}
   if(q.method==='POST'&&qa.fail){const mode=qa.fail;qa.fail=null;if(mode==='network'){send(s,{type:'result',id:m.id,ok:false,code:'HOST_UNAVAILABLE',error:'Fixture network unavailable'});return;}result({status:503,body:JSON.stringify({error:'busy'})});return;}
   try{const reply=await fetch('/service',{method:'POST',body:JSON.stringify({request:q,store:qa.store})}).then(r=>r.json());
    if(q.path==='/health'&&qa.old){const body=JSON.parse(reply.body);delete body.planCleanup;reply.body=JSON.stringify(body)}

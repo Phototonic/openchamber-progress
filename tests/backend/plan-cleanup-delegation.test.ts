@@ -3,6 +3,26 @@ import assert from 'node:assert/strict';
 import { cleanupFixture } from '../fixtures/cleanup.ts';
 import { delegationView } from '../../service/delegation-view.ts';
 
+test('labelled reservation cannot bind after archive and restore; another plan stays live',()=>{
+  const f=cleanupFixture();
+  try{
+    f.store.bindReads(f.source.id,true);f.store.installSubagentRuns();f.store.installDelegationControl();
+    f.store.apply({op:'start',plan:'P-sibling',rev:0,oid:'start',title:'Sibling',items:[{id:'B',kind:'task',title:'Second'}]},f.actor);
+    const request={op:'delegate',plan:'P-active',rev:1,oid:'declare',assign:['A'],label:'lint'};
+    const sibling={...request,plan:'P-sibling',assign:['B'],label:'docs'};
+    f.store.declareDelegation(request,f.actor); f.store.declareDelegation(sibling,f.actor);
+    const key={source:f.source.id,parent:'M',message:'message',call:'call'};
+    f.store.beforeRun(key,f.actor,'subagent',{description:'[ap:lint] Lint'},1000);
+    f.store.cleanup('archive',{...f.body('P-active',0,'cleanup',1),active:true});
+    f.store.cleanup('restore',f.body('P-active',1,'restore',1));
+    f.store.afterRun(key,0,{...f.child,directory:f.actor.directory},'returned');
+    assert.equal(f.store.get(f.source.id,'P-active')!.revision,1);
+    assert.equal(f.store.declareDelegation(request,f.actor).labelledDelegation?.reason,'closed');
+    assert.equal(f.store.declareDelegation(sibling,f.actor).labelledDelegation?.state,'pending');
+    assert.equal(f.store.declareDelegation({...request,oid:'fresh'},f.actor).labelledDelegation?.state,'pending');
+  }finally{f.cleanup();}
+});
+
 test('archive then restore before dispatch cannot revive an unreserved delegation',()=>{
   const f=cleanupFixture();
   try{

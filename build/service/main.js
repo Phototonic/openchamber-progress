@@ -297,6 +297,21 @@ import path19 from "node:path";
 // service/mentions.ts
 import { setImmediate } from "node:timers/promises";
 
+// shared/plan-relations.ts
+var PLAN_RELATIONS = 1;
+var RELATION_LIMITS = { edges: 128, plans: 32, visits: 4096, snapshotBytes: 8 * 1024 * 1024 };
+function validRelation(value, localPlan, action) {
+  if (!record(value) || !identifier(value.plan) || value.plan === localPlan)
+    return false;
+  const keys = action === "set" ? ["kind", "plan", "targetRev"] : ["kind", "plan"];
+  if (value.kind === "child-plan")
+    return exact(value, ...keys) && (action === "remove" || integer(value.targetRev, 1));
+  return value.kind === "requires" && identifier(value.item) && exact(value, ...keys, "item") && (action === "remove" || integer(value.targetRev));
+}
+var record = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+var integer = (v, min = 0) => Number.isSafeInteger(v) && Number(v) >= min;
+var exact = (v, ...keys) => Object.keys(v).length === keys.length && keys.every((k) => Object.hasOwn(v, k));
+
 // shared/progress.ts
 var VERSION = 2;
 var LIMITS = { requestBytes: 16384, documentBytes: 262144, pageSize: 20, maxPageSize: 50, chunkItems: 50, chunks: 32, planItems: 1000, responseBytes: 1048576 };
@@ -430,9 +445,10 @@ function parseReportRequest(value) {
     stage: ["upload", "chunk", "items", "reopen"],
     commit: ["upload", "chunks", "title", "reopen"],
     link: ["child", "assign"],
-    delegate: ["assign"],
+    delegate: ["assign", "label"],
     bind: ["source", "confirm"],
-    finish: ["outcome", "changes"]
+    finish: ["outcome", "changes"],
+    relate: ["item", "action", "relation"]
   };
   validRequest(Object.hasOwn(fields, r.op), "op");
   validRequest(identifier(r.plan), "plan");
@@ -474,6 +490,8 @@ function parseReportRequest(value) {
     requireProgress(identifier(r.attributed));
   if (r.assign !== undefined)
     requireProgress(Array.isArray(r.assign) && r.assign.length <= LIMITS.planItems && r.assign.every(identifier));
+  if (Object.hasOwn(r, "label"))
+    requireProgress(identifier(r.label));
   if (r.upload !== undefined)
     requireProgress(identifier(r.upload));
   if (r.chunk !== undefined)
@@ -491,11 +509,13 @@ function parseReportRequest(value) {
   requireProgress(r.op !== "delegate" || Array.isArray(r.assign) && r.assign.length <= 50 && new Set(r.assign).size === r.assign.length);
   requireProgress(r.op !== "bind" || !!r.source);
   requireProgress(r.op !== "finish" || !!r.outcome);
+  validRequest(r.op !== "relate" || identifier(r.item) && (r.action === "set" || r.action === "remove") && validRelation(r.relation, r.plan, r.action), "relate");
   return JSON.parse(JSON.stringify(r));
 }
 var VALIDATION_HINTS = {
   request: "Send one request object.",
-  op: "Use a supported op: start, read, change, revise, stage, commit, link, delegate, bind, finish or handoff.",
+  op: "Use a supported op: start, read, change, revise, stage, commit, link, delegate, bind, finish, handoff or relate.",
+  relate: "Relate needs an existing local task, action set or remove, and exact target plan. Only requires names a target item. Set needs its observed plan revision (0 is only for absent requires tasks); remove omits it.",
   plan: "Use one concrete plan identifier (1-80 letters, digits, _, ., : or -, starting with a letter or digit); read does not accept wildcards.",
   fields: "Remove unsupported fields for this op. Read accepts only op, plan and optional 0-based page; omit page for a compact summary without items, or set page for paged detail. Mutations also require oid and rev.",
   oid: "Every mutation requires oid: a fresh identifier (1-80 letters, digits, _, ., : or -, starting with a letter or digit). Reuse only for an identical retry.",
@@ -764,7 +784,7 @@ function parseStepRequest(value, version) {
   const text = (v, max) => typeof v === "string" && v.length > 0 && !v.includes("\x00") && new TextEncoder().encode(v).length <= max;
   const uuid = (v) => typeof v === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
   const digest = (v) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
-  const integer = (v) => Number.isSafeInteger(v) && v >= 0;
+  const integer2 = (v) => Number.isSafeInteger(v) && v >= 0;
   if (r.version !== version)
     return;
   if (r.action === "inspect") {
@@ -782,7 +802,7 @@ function parseStepRequest(value, version) {
     if (!keys(["version", "action", "operationId"]) || Object.hasOwn(r, "operationId") && !uuid(r.operationId))
       return;
   } else if (["advance", "pause", "resume", "abandon"].includes(r.action)) {
-    if (!keys(["version", "action", "operationId", "expectedSequence", ...r.action === "advance" ? ["step"] : r.action === "resume" ? ["review"] : []]) || !uuid(r.operationId) || !integer(r.expectedSequence))
+    if (!keys(["version", "action", "operationId", "expectedSequence", ...r.action === "advance" ? ["step"] : r.action === "resume" ? ["review"] : []]) || !uuid(r.operationId) || !integer2(r.expectedSequence))
       return;
     if (r.action === "resume" && Object.hasOwn(r, "review")) {
       const review = r.review;
@@ -797,7 +817,7 @@ function parseStepRequest(value, version) {
       if (!s || typeof s !== "object" || Array.isArray(s))
         return;
       const step = s;
-      if (!Object.keys(step).every((k) => ["name", "batch"].includes(k)) || !(version === 1 ? MANAGED_MIGRATION_STEPS : MANAGED_FRESH_STEPS).includes(step.name) || !integer(step.batch) || !["remove-selector", "remove-discovery"].includes(step.name) && step.batch !== 0)
+      if (!Object.keys(step).every((k) => ["name", "batch"].includes(k)) || !(version === 1 ? MANAGED_MIGRATION_STEPS : MANAGED_FRESH_STEPS).includes(step.name) || !integer2(step.batch) || !["remove-selector", "remove-discovery"].includes(step.name) && step.batch !== 0)
         return;
     }
   } else
@@ -949,8 +969,8 @@ function withOptionalSqliteSidecar(database, file, inspect, absent) {
     return inspect();
   } catch (error) {
     const e = error;
-    const exact = e?.path === file || windows && typeof e?.path === "string" && path.normalize(e.path).toLowerCase() === path.normalize(file).toLowerCase();
-    if (e?.code !== "ENOENT" || !exact || !isSqliteSidecar(database, file) || lstatSync(file, { throwIfNoEntry: false }))
+    const exact2 = e?.path === file || windows && typeof e?.path === "string" && path.normalize(e.path).toLowerCase() === path.normalize(file).toLowerCase();
+    if (e?.code !== "ENOENT" || !exact2 || !isSqliteSidecar(database, file) || lstatSync(file, { throwIfNoEntry: false }))
       throw error;
     return absent();
   }
@@ -1409,6 +1429,7 @@ function searchState(db, binding, storeId, keys) {
 }
 
 // shared/dependency-derivation.ts
+var prerequisiteKey = (fact) => fact.kind !== "not-task" && fact.plan ? `${fact.plan}/${fact.id}` : fact.id;
 function inspect(items) {
   const byId = new Map;
   for (const item of items) {
@@ -1450,13 +1471,48 @@ function inspect(items) {
   }
   return { state: "valid", byId, order };
 }
-function deriveDependencies(items) {
+function singleUnmet(status, facts2) {
+  if (status !== "pending")
+    return;
+  let only;
+  for (const fact of facts2) {
+    if (fact.kind !== "task")
+      return;
+    if (fact.status === "done")
+      continue;
+    if (only && prerequisiteKey(only) !== prerequisiteKey(fact))
+      return;
+    only = fact;
+  }
+  return only;
+}
+function externalPrerequisite(r) {
+  const key = { id: r.target.item, plan: r.target.plan };
+  return r.observed ? { ...key, kind: "task", status: r.observed.status } : { ...key, kind: "unresolved" };
+}
+function deriveDependencies(items, relations) {
   const graph = inspect(items);
   if (graph.state === "invalid")
     return graph;
   const tasks2 = new Map;
   const prerequisites = new Map;
   const dependents = new Map;
+  const external = new Map;
+  const reverse = new Map;
+  const partial = relations === null || relations?.coverage === "partial";
+  for (const row of relations?.requires ?? []) {
+    const list = external.get(row.item) ?? [];
+    list.push(externalPrerequisite(row));
+    external.set(row.item, list);
+  }
+  if (!partial) {
+    for (const row of relations?.requiredBy ?? [])
+      if (row.unlocks) {
+        const list = reverse.get(row.item) ?? [];
+        list.push({ ...row.dependent });
+        reverse.set(row.item, list);
+      }
+  }
   for (const item of items) {
     if (item.kind !== "task")
       continue;
@@ -1477,23 +1533,25 @@ function deriveDependencies(items) {
       dependents.get(id).add(item.id);
       return { kind: "task", id, status: target.status };
     });
-    const incomplete = facts2.some((p) => p.kind !== "task");
-    const group = item.status === "blocked" ? "blocked" : item.status !== "pending" ? null : facts2.some((p) => p.kind === "task" && p.status === "skipped") ? "skipped" : facts2.every((p) => p.kind === "task" && p.status === "done") ? "ready" : "waiting";
-    tasks2.set(item.id, { status: item.status, group, prerequisites: facts2, incomplete, depth: incomplete ? null : 0, unlocksNext: new Set });
+    facts2.push(...external.get(item.id) ?? []);
+    const incomplete = partial || facts2.some((p) => p.kind !== "task");
+    const group = item.status === "blocked" ? "blocked" : item.status !== "pending" ? null : facts2.some((p) => p.kind === "task" && p.status === "skipped") ? "skipped" : !incomplete && facts2.every((p) => p.kind === "task" && p.status === "done") ? "ready" : "waiting";
+    tasks2.set(item.id, {
+      status: item.status,
+      group,
+      prerequisites: facts2,
+      incomplete,
+      depth: incomplete ? null : 0,
+      unlocksNext: new Set,
+      ...reverse.has(item.id) ? { externalUnlocks: reverse.get(item.id) } : {}
+    });
   }
   for (const [id, task] of tasks2) {
-    if (task.status !== "pending" || task.incomplete)
+    if (task.incomplete)
       continue;
-    let only;
-    let count = 0;
-    for (const dep of prerequisites.get(id)) {
-      if (tasks2.get(dep).status !== "done") {
-        only = dep;
-        count++;
-      }
-    }
-    if (count === 1)
-      tasks2.get(only).unlocksNext.add(id);
+    const only = singleUnmet(task.status, task.prerequisites);
+    if (only?.kind === "task" && only.plan === undefined)
+      tasks2.get(only.id).unlocksNext.add(id);
   }
   for (const id of graph.order) {
     const task = tasks2.get(id);
@@ -1783,9 +1841,9 @@ function warningSection(s, language) {
   return w.length ? ["", `## ${TEXT[language].freshness}`, ...w.map((line) => `- ${line}`)] : [];
 }
 function suggestedTask(result) {
-  if (result.plan.lifecycle !== "active")
+  if (result.plan.lifecycle !== "active" || result.plan.cleanup?.state === "archived")
     return;
-  const r = deriveDependencies(result.detail.items);
+  const r = deriveDependencies(result.detail.items, result.detail.relations);
   if (r.state !== "valid" || [...r.tasks.values()].some((task) => task.group !== null && task.incomplete))
     return;
   return result.detail.items.find((item) => r.tasks.get(item.id)?.group === "ready");
@@ -1826,13 +1884,20 @@ function full(result, handoff, language, composer) {
   if (working.length + blocked.length + pending.length === p.counts.remaining)
     lines.push(t.breakdown(working.length, blocked.length, pending.length));
   const byId = new Map(d.items.map((i) => [i.id, i]));
+  const relationCoverage = d.relations === null || d.relations?.coverage === "partial";
   const prerequisites = (item) => {
-    if (!item.dependencies?.length)
-      return t.noPrerequisites;
-    return t.prerequisites(item.dependencies.map((id) => {
+    const facts2 = (item.dependencies ?? []).map((id) => {
       const target = byId.get(id);
       return !target ? t.unavailablePrerequisite : target.kind !== "task" ? t.groupPrerequisite(markdownLiteral(target.title)) : `${markdownLiteral(target.title)} (${t.status[target.status]}${target.status === "skipped" ? t.skipped : ""})`;
-    }).join("; "));
+    });
+    for (const r of d.relations?.requires ?? [])
+      if (r.item === item.id) {
+        const label = markdownLiteral(`${d.relations.source}/${r.target.plan}/${r.target.item}`);
+        facts2.push(`${label} (${r.observed ? t.status[r.observed.status] : t.unavailablePrerequisite})`);
+      }
+    if (relationCoverage)
+      facts2.push(t.unavailablePrerequisite);
+    return facts2.length ? t.prerequisites(facts2.join("; ")) : t.noPrerequisites;
   };
   const sections = [];
   const section = (title, items, empty, isBlocked = false) => {
@@ -1940,7 +2005,10 @@ function searchMentions(store, query, directory, alive) {
 }
 async function resolveMention(source, key, alive) {
   const acquire = typeof source === "function" ? source : () => source;
-  const store = { mentionDetail: (...args) => acquire().mentionDetail(...args) };
+  const store = {
+    mentionDetail: (...args) => acquire().mentionDetail(...args),
+    planRelations: (...args) => acquire().planRelations(...args)
+  };
   return resolveFrom(store, key, alive);
 }
 async function resolveFrom(store, key, alive) {
@@ -2009,7 +2077,9 @@ async function resolveFrom(store, key, alive) {
       revision++;
     requireProgress(revision - 1 === p.revision, "conflict");
     const plan = { key, id, sourceId: source, title: p.title, ownerSessionId: p.sessionId, revision: p.revision, lifecycle: p.lifecycle === "finished" ? "completed" : p.lifecycle, reportedAt: p.reportedAt, counts: p.counts, cleanup: p.cleanup, document: p.document };
-    const input = { ok: true, plan, snapshot: { plan: { ...plan, counts: p.counts }, identity: { storeId: first.storeId, binding: first.sourceBinding, sourceId: source, planId: id }, captureEnabled: first.captureEnabled, diagnostics: first.diagnostics }, detail: { key, revision: p.revision, items, contributions } };
+    check();
+    const relations = store.planRelations({ storeId: first.storeId, binding: first.sourceBinding, source, plan: id, revision: p.revision, cleanupRev: p.cleanup?.revision ?? 0 });
+    const input = { ok: true, plan, snapshot: { plan: { ...plan, counts: p.counts }, identity: { storeId: first.storeId, binding: first.sourceBinding, sourceId: source, planId: id }, captureEnabled: first.captureEnabled, diagnostics: first.diagnostics }, detail: { key, revision: p.revision, items, contributions, relations } };
     const sourceState = !first.sourceBinding.verified || first.sources.find((s) => s.id === source)?.verified !== true ? "unverified" : first.sourceBinding.sourceId === source ? "bound" : "other";
     check();
     const text = formatComposerSummary(input, "handoff", "en", { source: sourceState });
@@ -2099,6 +2169,7 @@ var DELEGATION_VIEW_LIMITS = Object.freeze({
   responseBytes: SEARCH_LIMITS.responseBytes,
   tokenBytes: SEARCH_LIMITS.cursorBytes
 });
+var LABELLED_DELEGATIONS = 1;
 
 // shared/canonical.ts
 function canonical(value) {
@@ -2109,8 +2180,54 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
+// shared/labelled-intents.ts
+var LIVE_DELEGATION_LIMIT = 128;
+var definitions2 = {
+  delegation_labels: `CREATE TABLE delegation_labels(source TEXT NOT NULL,parent TEXT NOT NULL,label TEXT NOT NULL,plan TEXT NOT NULL,oid TEXT NOT NULL,generation INTEGER NOT NULL,dispatch TEXT UNIQUE,cleanup_rev INTEGER NOT NULL,payload TEXT NOT NULL CHECK(json_valid(payload) AND length(CAST(payload AS BLOB))<=16384),PRIMARY KEY(source,parent,label))`,
+  delegation_labels_legacy: `CREATE TRIGGER delegation_labels_legacy BEFORE INSERT ON runs_intents WHEN EXISTS(SELECT 1 FROM delegation_labels WHERE source=NEW.source AND parent=NEW.parent) OR (SELECT (SELECT count(*) FROM runs_intents)+(SELECT count(*) FROM delegation_labels))>=${LIVE_DELEGATION_LIMIT} BEGIN SELECT RAISE(ABORT,'delegation-label-conflict'); END`,
+  delegation_labels_capture: `CREATE TRIGGER delegation_labels_capture AFTER UPDATE OF enabled ON meta WHEN NEW.enabled!=OLD.enabled BEGIN DELETE FROM delegation_labels; END`,
+  delegation_labels_close: `CREATE TRIGGER delegation_labels_close AFTER UPDATE ON plans WHEN json_extract(NEW.snapshot,'$.lifecycle')!='active' BEGIN
+    UPDATE receipts SET receipt=json_set(receipt,'$.labelledDelegation.state','retired','$.labelledDelegation.reason','closed') WHERE source=NEW.source AND plan=NEW.id AND oid IN(SELECT oid FROM delegation_labels WHERE source=NEW.source AND plan=NEW.id);
+    DELETE FROM delegation_labels WHERE source=NEW.source AND plan=NEW.id; END`,
+  delegation_labels_delete: `CREATE TRIGGER delegation_labels_delete AFTER DELETE ON plans BEGIN DELETE FROM delegation_labels WHERE source=OLD.source AND plan=OLD.id; END`,
+  delegation_labels_run_delete: `CREATE TRIGGER delegation_labels_run_delete AFTER DELETE ON runs_rows WHEN EXISTS(SELECT 1 FROM delegation_labels WHERE dispatch=OLD.id) BEGIN DELETE FROM delegation_labels WHERE dispatch=OLD.id; END`,
+  delegation_labels_run_settle: `CREATE TRIGGER delegation_labels_run_settle AFTER UPDATE OF payload ON runs_rows WHEN json_extract(OLD.payload,'$.ran.dispatchState')='pending' AND json_extract(NEW.payload,'$.ran.dispatchState')!='pending' BEGIN DELETE FROM delegation_labels WHERE dispatch=NEW.id; END`,
+  delegation_labels_dispatch: `CREATE INDEX delegation_labels_dispatch ON receipts(source,json_extract(receipt,'$.labelledDelegation.dispatchId')) WHERE json_type(receipt,'$.labelledDelegation.dispatchId')='text'`
+};
+var cleanupGuards = {
+  delegation_labels_archive_insert: `CREATE TRIGGER delegation_labels_archive_insert AFTER INSERT ON cleanup_state WHEN NEW.state!='visible' BEGIN DELETE FROM delegation_labels WHERE source=NEW.source AND plan=NEW.plan; END`,
+  delegation_labels_archive_update: `CREATE TRIGGER delegation_labels_archive_update AFTER UPDATE ON cleanup_state WHEN NEW.state!='visible' BEGIN DELETE FROM delegation_labels WHERE source=NEW.source AND plan=NEW.plan; END`
+};
+var normalize2 = (sql) => sql.trim().replace(/\s+/g, " ");
+function labelledIntentsInstalled(db) {
+  const rows = db.prepare("SELECT name,sql FROM sqlite_master WHERE name='delegation_labels' OR name GLOB 'delegation_labels_*'").all();
+  if (!rows.length)
+    return false;
+  const expected = { ...definitions2, ...rows.length > Object.keys(definitions2).length ? cleanupGuards : {} };
+  requireProgress(rows.length === Object.keys(expected).length && rows.every((r) => typeof r.name === "string" && Object.hasOwn(expected, r.name) && normalize2(String(r.sql)) === normalize2(expected[r.name])), "schema");
+  return true;
+}
+function installLabelledCleanupGuards(db) {
+  if (!labelledIntentsInstalled(db) || !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cleanup_state'").get())
+    return;
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='delegation_labels_archive_insert'").get())
+    for (const sql of Object.values(cleanupGuards))
+      db.exec(sql);
+}
+function installLabelledIntents(db) {
+  if (!labelledIntentsInstalled(db))
+    for (const sql of Object.values(definitions2))
+      db.exec(sql);
+  installLabelledCleanupGuards(db);
+}
+function dispatchLabel(description) {
+  if (typeof description !== "string")
+    return null;
+  return /^\[ap:([A-Za-z0-9][A-Za-z0-9_.:-]{0,79})\](?: |(?![\s\S]))/.exec(description.slice(0, 86))?.[1] ?? null;
+}
+
 // shared/subagent-runs.ts
-var RUN_LIMITS = Object.freeze({ parent: 1024, total: 16384, candidates: 256, candidateAdoptionMs: 300000, observationEpochs: 32, jobs: 64, claims: 256, intents: 128, page: 50, dtoBytes: 4096, responseBytes: 262144, queryBytes: 16384, cursorBytes: 4096, traversal: 2000, depth: 32, calls: 64, elapsedMs: 1e4 });
+var RUN_LIMITS = Object.freeze({ parent: 1024, total: 16384, candidates: 256, candidateAdoptionMs: 300000, observationEpochs: 32, jobs: 64, claims: 256, intents: LIVE_DELEGATION_LIMIT, page: 50, dtoBytes: 4096, responseBytes: 262144, queryBytes: 16384, cursorBytes: 4096, traversal: 2000, depth: 32, calls: 64, elapsedMs: 1e4 });
 function parseRunBody(text, allowed) {
   let value;
   try {
@@ -2175,10 +2292,10 @@ var versionOne = {
   runs_progress_change: "CREATE TRIGGER runs_progress_change AFTER UPDATE ON plans BEGIN UPDATE runs_format SET revision=revision+1 WHERE singleton=1; END"
 };
 var normalized2 = (s) => s.trim().replace(/\s+/g, " ");
-var integer = (v) => Number.isSafeInteger(v) && Number(v) >= 0;
+var integer2 = (v) => Number.isSafeInteger(v) && Number(v) >= 0;
 var obj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-var timestamp = (v) => integer(v) && v <= 8640000000000000;
-var definitions2 = { ...versionOne, runs_format: "CREATE TABLE runs_format(singleton INTEGER PRIMARY KEY CHECK(singleton=1), version INTEGER NOT NULL CHECK(version=2), revision INTEGER NOT NULL, generation INTEGER NOT NULL, loss INTEGER NOT NULL CHECK(loss IN(0,1)), last_loss_at INTEGER, loss_sequence INTEGER NOT NULL, dismissed_loss_sequence INTEGER NOT NULL)" };
+var timestamp = (v) => integer2(v) && v <= 8640000000000000;
+var definitions3 = { ...versionOne, runs_format: "CREATE TABLE runs_format(singleton INTEGER PRIMARY KEY CHECK(singleton=1), version INTEGER NOT NULL CHECK(version=2), revision INTEGER NOT NULL, generation INTEGER NOT NULL, loss INTEGER NOT NULL CHECK(loss IN(0,1)), last_loss_at INTEGER, loss_sequence INTEGER NOT NULL, dismissed_loss_sequence INTEGER NOT NULL)" };
 var epochless = { ...versionOne };
 delete epochless.runs_observation_epoch;
 epochless.runs_capture_epoch = epochless.runs_capture_epoch.replace(" UPDATE runs_observation_epoch SET invalid_through=epoch,epoch=epoch+1 WHERE singleton=1;", "");
@@ -2188,13 +2305,13 @@ function validateRuns(db, expected, version, epochs = true) {
   for (const r2 of rows)
     requireProgress(typeof r2.name === "string" && expected[r2.name] !== undefined && normalized2(String(r2.sql)) === normalized2(expected[r2.name]), "schema");
   const f = db.prepare("SELECT * FROM runs_format").all();
-  requireProgress(f.length === 1 && f[0].singleton === 1 && f[0].version === version && integer(f[0].revision) && integer(f[0].generation) && [0, 1].includes(Number(f[0].loss)), "schema");
+  requireProgress(f.length === 1 && f[0].singleton === 1 && f[0].version === version && integer2(f[0].revision) && integer2(f[0].generation) && [0, 1].includes(Number(f[0].loss)), "schema");
   const r = f[0];
   if (version === 2)
-    requireProgress(integer(r.loss_sequence) && integer(r.dismissed_loss_sequence) && r.dismissed_loss_sequence <= r.loss_sequence && (r.loss_sequence === 0 ? r.last_loss_at === null && r.dismissed_loss_sequence === 0 : r.loss === 1 && timestamp(r.last_loss_at)), "schema");
+    requireProgress(integer2(r.loss_sequence) && integer2(r.dismissed_loss_sequence) && r.dismissed_loss_sequence <= r.loss_sequence && (r.loss_sequence === 0 ? r.last_loss_at === null && r.dismissed_loss_sequence === 0 : r.loss === 1 && timestamp(r.last_loss_at)), "schema");
   if (epochs) {
     const e = db.prepare("SELECT * FROM runs_observation_epoch").all();
-    requireProgress(e.length === 1 && e[0].singleton === 1 && integer(e[0].epoch) && integer(e[0].invalid_through) && e[0].invalid_through <= e[0].epoch, "schema");
+    requireProgress(e.length === 1 && e[0].singleton === 1 && integer2(e[0].epoch) && integer2(e[0].invalid_through) && e[0].invalid_through <= e[0].epoch, "schema");
   }
   return r;
 }
@@ -2204,7 +2321,7 @@ function runFormat(db) {
     return null;
   const format = rows.find((r) => r.name === "runs_format");
   const version = normalized2(String(format?.sql)) === normalized2(versionOne.runs_format) ? 1 : 2;
-  validateRuns(db, version === 1 ? versionOne : definitions2, version);
+  validateRuns(db, version === 1 ? versionOne : definitions3, version);
   return version;
 }
 function runsInstalled(db) {
@@ -2234,25 +2351,25 @@ function installRuns(db) {
       return;
     const f = validateMigrationInput(db, oldEpochless);
     if (oldEpochless) {
-      db.exec(definitions2.runs_observation_epoch);
+      db.exec(definitions3.runs_observation_epoch);
       db.exec("INSERT INTO runs_observation_epoch VALUES(1,0,0)");
     }
     const triggers = ["runs_capture_epoch", "runs_plan_delete", "runs_progress_change"];
     for (const name of triggers)
       db.exec(`DROP TRIGGER ${name}`);
     db.exec("DROP TABLE runs_format");
-    db.exec(definitions2.runs_format);
+    db.exec(definitions3.runs_format);
     db.prepare("INSERT INTO runs_format VALUES(1,2,?,?,?,NULL,0,0)").run(Number(f.revision) + 1, f.generation, f.loss);
     for (const name of triggers)
-      db.exec(definitions2[name]);
-    validateRuns(db, definitions2, 2);
+      db.exec(definitions3[name]);
+    validateRuns(db, definitions3, 2);
     return;
   }
-  for (const sql of Object.values(definitions2))
+  for (const sql of Object.values(definitions3))
     db.exec(sql);
   db.exec("INSERT INTO runs_format VALUES(1,2,0,0,0,NULL,0,0)");
   db.exec("INSERT INTO runs_observation_epoch VALUES(1,0,0)");
-  validateRuns(db, definitions2, 2);
+  validateRuns(db, definitions3, 2);
 }
 function runControl(db) {
   requireProgress(runFormat(db) === 2, "schema");
@@ -2264,7 +2381,7 @@ function bump(db) {
 }
 function loss(db) {
   const now = Date.now(), f = db.prepare("SELECT loss_sequence,revision FROM runs_format WHERE singleton=1").get();
-  requireProgress(timestamp(now) && integer(f.loss_sequence) && f.loss_sequence < Number.MAX_SAFE_INTEGER && integer(f.revision) && f.revision < Number.MAX_SAFE_INTEGER, "schema");
+  requireProgress(timestamp(now) && integer2(f.loss_sequence) && f.loss_sequence < Number.MAX_SAFE_INTEGER && integer2(f.revision) && f.revision < Number.MAX_SAFE_INTEGER, "schema");
   db.prepare("UPDATE runs_format SET loss=1,last_loss_at=?,loss_sequence=loss_sequence+1,revision=revision+1 WHERE singleton=1").run(now);
 }
 function observationEpoch(db) {
@@ -2287,15 +2404,15 @@ function runCaptureUnavailable(db) {
   }
 }
 function claimValue(value) {
-  requireProgress(obj(value) && Object.keys(value).length === 6 && Object.keys(value).every((k) => ["oid", "outcome", "summary", "reportedAt", "sessionId", "association"].includes(k)) && identifier(value.oid) && identifier(value.sessionId) && ["done", "partial", "blocked"].includes(value.outcome) && typeof value.summary === "string" && value.summary.trim().length > 0 && value.summary.length <= 200 && !/[\u0000\r\n\u2028\u2029]/.test(value.summary) && integer(value.reportedAt) && ["execution", "session-only"].includes(value.association), "corrupt");
+  requireProgress(obj(value) && Object.keys(value).length === 6 && Object.keys(value).every((k) => ["oid", "outcome", "summary", "reportedAt", "sessionId", "association"].includes(k)) && identifier(value.oid) && identifier(value.sessionId) && ["done", "partial", "blocked"].includes(value.outcome) && typeof value.summary === "string" && value.summary.trim().length > 0 && value.summary.length <= 200 && !/[\u0000\r\n\u2028\u2029]/.test(value.summary) && integer2(value.reportedAt) && ["execution", "session-only"].includes(value.association), "corrupt");
   return { oid: value.oid, outcome: value.outcome, summary: value.summary, reportedAt: value.reportedAt, sessionId: value.sessionId, association: value.association };
 }
 function startEvent(value) {
-  requireProgress(Array.isArray(value) && value.length === 2 && identifier(value[0]) && integer(value[1]), "corrupt");
+  requireProgress(Array.isArray(value) && value.length === 2 && identifier(value[0]) && integer2(value[1]), "corrupt");
   return value;
 }
 function epochList(value) {
-  requireProgress(Array.isArray(value) && value.length <= RUN_LIMITS.observationEpochs && value.every(integer) && new Set(value).size === value.length, "corrupt");
+  requireProgress(Array.isArray(value) && value.length <= RUN_LIMITS.observationEpochs && value.every(integer2) && new Set(value).size === value.length, "corrupt");
   return value;
 }
 function factContinuity(startEpochs, factEpochs, startSequence, factSequence) {
@@ -2334,7 +2451,7 @@ function mergeEpochs(db, known, observed) {
 }
 function runEventEpochs(db, r, kind) {
   const value = db.prepare(`SELECT json_extract(payload,'$._${kind}Epochs') AS epochs,json_extract(payload,'$._epoch') AS epoch FROM runs_rows WHERE id=?`).get(r.id);
-  return value?.epochs ? epochList(JSON.parse(String(value.epochs))) : integer(value?.epoch) ? [Number(value.epoch)] : [];
+  return value?.epochs ? epochList(JSON.parse(String(value.epochs))) : integer2(value?.epoch) ? [Number(value.epoch)] : [];
 }
 function claimFence(value) {
   requireProgress(Array.isArray(value) && value.length === 2 && identifier(value[0]) && typeof value[1] === "string" && /^[a-f0-9]{64}$/.test(value[1]), "corrupt");
@@ -2360,7 +2477,7 @@ function row(value) {
     delete r._startEvent;
   }
   if (Object.hasOwn(r, "_epoch")) {
-    requireProgress(integer(r._epoch), "corrupt");
+    requireProgress(integer2(r._epoch), "corrupt");
     delete r._epoch;
   }
   for (const key of ["_startEpochs", "_endEpochs", "_claimEpochs"])
@@ -2369,19 +2486,19 @@ function row(value) {
       delete r[key];
     }
   if (Object.hasOwn(r, "_refresh")) {
-    requireProgress(Array.isArray(r._refresh) && r._refresh.length === 2 && integer(r._refresh[0]) && [0, 1, false, true].includes(r._refresh[1]), "corrupt");
+    requireProgress(Array.isArray(r._refresh) && r._refresh.length === 2 && integer2(r._refresh[0]) && [0, 1, false, true].includes(r._refresh[1]), "corrupt");
     delete r._refresh;
   }
   const keys = (v, allowed) => obj(v) && Object.keys(v).length === allowed.length && Object.keys(v).every((k) => allowed.includes(k));
-  const time = (v) => v === null || integer(v);
+  const time = (v) => v === null || integer2(v);
   requireProgress(keys(r, ["id", "kind", "source", "parentSessionId", "childSessionId", "tool", "agent", "description", "dispatch", "planContext", "ran", "claimed", "accepted"]) && ["dispatch", "historical-session"].includes(r.kind) && [null, "subagent", "task"].includes(r.tool) && (r.agent === null || typeof r.agent === "string" && r.agent.length <= 80) && (r.description === null || typeof r.description === "string" && r.description.length <= 200), "corrupt");
-  requireProgress(r.dispatch === null || keys(r.dispatch, ["messageId", "callId", "at"]) && identifier(r.dispatch.messageId) && identifier(r.dispatch.callId) && integer(r.dispatch.at), "corrupt");
-  requireProgress(r.planContext === null || keys(r.planContext, ["plan", "revision", "observedAt"]) && identifier(r.planContext.plan) && integer(r.planContext.revision) && integer(r.planContext.observedAt), "corrupt");
-  requireProgress(keys(r.ran, ["state", "dispatchState", "startedAt", "endedAt", "updatedAt", "provenance", "eventId", "sequence", "errorType", "interruptionReason"]) && ["pending", "returned", "failed-unconfirmed", "unconfirmed", "historical"].includes(r.ran.dispatchState) && ["dispatch", "native-event", "native-session"].includes(r.ran.provenance) && time(r.ran.startedAt) && time(r.ran.endedAt) && integer(r.ran.updatedAt) && (r.ran.eventId === null || identifier(r.ran.eventId)) && time(r.ran.sequence) && (r.ran.errorType === null || r.ran.errorType === safeErrorType(r.ran.errorType)) && [null, "user", "shutdown", "superseded", "inactivity", "unknown"].includes(r.ran.interruptionReason), "corrupt");
+  requireProgress(r.dispatch === null || keys(r.dispatch, ["messageId", "callId", "at"]) && identifier(r.dispatch.messageId) && identifier(r.dispatch.callId) && integer2(r.dispatch.at), "corrupt");
+  requireProgress(r.planContext === null || keys(r.planContext, ["plan", "revision", "observedAt"]) && identifier(r.planContext.plan) && integer2(r.planContext.revision) && integer2(r.planContext.observedAt), "corrupt");
+  requireProgress(keys(r.ran, ["state", "dispatchState", "startedAt", "endedAt", "updatedAt", "provenance", "eventId", "sequence", "errorType", "interruptionReason"]) && ["pending", "returned", "failed-unconfirmed", "unconfirmed", "historical"].includes(r.ran.dispatchState) && ["dispatch", "native-event", "native-session"].includes(r.ran.provenance) && time(r.ran.startedAt) && time(r.ran.endedAt) && integer2(r.ran.updatedAt) && (r.ran.eventId === null || identifier(r.ran.eventId)) && time(r.ran.sequence) && (r.ran.errorType === null || r.ran.errorType === safeErrorType(r.ran.errorType)) && [null, "user", "shutdown", "superseded", "inactivity", "unknown"].includes(r.ran.interruptionReason), "corrupt");
   if (r.claimed)
     claimValue(r.claimed);
   if (r.accepted)
-    requireProgress(keys(r.accepted, ["plan", "revision", "items", "omittedItems"]) && identifier(r.accepted.plan) && integer(r.accepted.revision) && integer(r.accepted.omittedItems) && Array.isArray(r.accepted.items) && r.accepted.items.length <= 50 && r.accepted.items.every((i) => keys(i, ["id", "status"]) && identifier(i.id) && ["pending", "working", "blocked", "done", "skipped"].includes(i.status)), "corrupt");
+    requireProgress(keys(r.accepted, ["plan", "revision", "items", "omittedItems"]) && identifier(r.accepted.plan) && integer2(r.accepted.revision) && integer2(r.accepted.omittedItems) && Array.isArray(r.accepted.items) && r.accepted.items.length <= 50 && r.accepted.items.every((i) => keys(i, ["id", "status"]) && identifier(i.id) && ["pending", "working", "blocked", "done", "skipped"].includes(i.status)), "corrupt");
   return r;
 }
 function save(db, r, retiredClaim, provenStart, evidence) {
@@ -2432,7 +2549,8 @@ function capacity(db, parent) {
     const fullParent = parent && Number(db.prepare("SELECT count(*) AS n FROM runs_rows WHERE source=? AND parent=?").get(parent.source, parent.parent).n) >= RUN_LIMITS.parent;
     if (!fullParent && retainedCount(db) < RUN_LIMITS.total)
       return true;
-    const victim = db.prepare(`SELECT id,source,child,payload FROM runs_rows WHERE terminal=1 AND NOT EXISTS(SELECT 1 FROM runs_intents i WHERE i.dispatch=runs_rows.id)
+    const labelled = labelledIntentsInstalled(db) ? "AND NOT EXISTS(SELECT 1 FROM delegation_labels i WHERE i.dispatch=runs_rows.id)" : "";
+    const victim = db.prepare(`SELECT id,source,child,payload FROM runs_rows WHERE terminal=1 AND NOT EXISTS(SELECT 1 FROM runs_intents i WHERE i.dispatch=runs_rows.id) ${labelled}
       AND (child IS NULL OR NOT EXISTS(SELECT 1 FROM runs_rows d WHERE d.source=runs_rows.source AND d.parent=runs_rows.child)
         OR EXISTS(SELECT 1 FROM runs_rows edge WHERE edge.source=runs_rows.source AND edge.parent=runs_rows.parent AND edge.child=runs_rows.child AND edge.id!=runs_rows.id))
       ${fullParent ? "AND source=? AND parent=?" : ""} ORDER BY at,id LIMIT 1`).get(...fullParent ? [parent.source, parent.parent] : []);
@@ -2482,17 +2600,32 @@ function captureIdentity(db, actor) {
   if (!participant)
     db.prepare("INSERT INTO sessions VALUES(?,?,?)").run(actor.sourceId, actor.sessionId, JSON.stringify(actor));
 }
-function activeIntent(db, source, parent) {
-  const r = db.prepare("SELECT dispatch,CASE WHEN length(CAST(payload AS BLOB))<=16384 THEN payload END AS payload FROM runs_intents WHERE source=? AND parent=?").get(source, parent);
+function readIntent(r) {
   if (!r)
     return null;
   requireProgress(typeof r.payload === "string", "corrupt");
   return { ...JSON.parse(r.payload), dispatch: r.dispatch };
 }
+function activeIntent(db, source, parent, label) {
+  if (label !== undefined && !labelledIntentsInstalled(db))
+    return null;
+  return readIntent(label === undefined ? db.prepare("SELECT dispatch,CASE WHEN length(CAST(payload AS BLOB))<=16384 THEN payload END AS payload FROM runs_intents WHERE source=? AND parent=?").get(source, parent) : db.prepare("SELECT dispatch,payload FROM delegation_labels WHERE source=? AND parent=? AND label=?").get(source, parent, label));
+}
+function labelledIntentCount(db, source, parent, plan) {
+  if (!labelledIntentsInstalled(db))
+    return 0;
+  return Number((plan === undefined ? db.prepare("SELECT count(*) AS n FROM delegation_labels WHERE source=? AND parent=?").get(source, parent) : db.prepare("SELECT count(*) AS n FROM delegation_labels WHERE source=? AND parent=? AND plan=?").get(source, parent, plan)).n);
+}
+function labelledFenceReason(d, generation, cleanupRev) {
+  if (!integer2(d.generation) || !integer2(d.cleanupRev))
+    return "invalid";
+  return d.cleanupRev !== cleanupRev ? "closed" : d.generation !== generation ? "capture-disabled" : null;
+}
 function intentDisposition(db, i, state, reason, dispatch, receipt) {
   const run = dispatch ? db.prepare("SELECT message,call,child FROM runs_rows WHERE id=? AND source=? AND parent=?").get(dispatch, i.caller.sourceId, i.caller.sessionId) : undefined;
   const declaration = { oid: i.request.oid, coordinatorSessionId: i.caller.sessionId, declaredRevision: i.request.rev, taskIds: [...i.request.assign], dispatch: run ? { tool: "subagent", messageId: String(run.message), callId: String(run.call) } : null };
-  const reply = { plan: i.request.plan, rev: i.request.rev, delegation: { state, memoryOnly: false, lostOnRestart: false, requires: "supported-next-delegation", sourceId: i.caller.sourceId, declaration, ...dispatch ? { dispatchId: dispatch } : {}, ...reason ? { reason } : {}, ...state === "retired" && reason !== "cancelled" ? { recovery: "redeclare-or-link" } : {}, ...receipt ? { receipt, childSessionId: run?.child } : {} } };
+  const fields2 = { state, memoryOnly: false, lostOnRestart: false, sourceId: i.caller.sourceId, declaration, ...dispatch ? { dispatchId: dispatch } : {}, ...reason ? { reason } : {}, ...state === "retired" && reason !== "cancelled" ? { recovery: "redeclare-or-link" } : {}, ...receipt ? { receipt, childSessionId: run?.child } : {} };
+  const reply = { plan: i.request.plan, rev: i.request.rev, ...i.request.label === undefined ? { delegation: { ...fields2, requires: "supported-next-delegation" } } : { labelledDelegation: { ...fields2, requires: "matching-labelled-dispatch", label: i.request.label, generation: i.generation, cleanupRev: i.cleanupRev } } };
   db.prepare("UPDATE receipts SET receipt=? WHERE source=? AND plan=? AND oid=?").run(JSON.stringify(reply), i.caller.sourceId, i.request.plan, i.request.oid);
   return reply;
 }
@@ -2505,6 +2638,13 @@ class PendingDelegationError extends ProgressError {
 function retireCleanupIntent(db, source, plan) {
   if (runStorageCompatibility(db) !== "absent")
     db.prepare("DELETE FROM runs_intents WHERE source=? AND plan=?").run(source, plan);
+  if (labelledIntentsInstalled(db)) {
+    installLabelledCleanupGuards(db);
+    db.prepare("DELETE FROM delegation_labels WHERE source=? AND plan=?").run(source, plan);
+  }
+}
+function reservationObservation(db, i) {
+  return db.prepare(`SELECT child,message,call,json_extract(payload,'$.ran.dispatchState') AS state FROM runs_rows WHERE id=? AND generation=? AND source=? AND parent=?`).get(i.dispatch, i.generation, i.caller.sourceId, i.caller.sessionId);
 }
 function declareIntent(db, r, actor, validate) {
   const c = runControl(db);
@@ -2517,6 +2657,13 @@ function declareIntent(db, r, actor, validate) {
   if (old) {
     requireProgress(old.payload_hash === payloadHash, "operation-reused");
     const receipt = JSON.parse(String(old.receipt));
+    const labelled2 = receipt.labelledDelegation;
+    if (r.label !== undefined && ["pending", "reserved"].includes(labelled2?.state)) {
+      const reason = labelledFenceReason(labelled2, c.generation, Number(cleanup2?.generation ?? 0));
+      const intent = activeIntent(db, actor.sourceId, actor.sessionId, r.label);
+      if (reason || intent?.request.plan !== r.plan || intent.request.oid !== r.oid)
+        return { ...receipt, labelledDelegation: { ...labelled2, state: "retired", reason: reason ?? "missing-proof", recovery: "redeclare-or-link" } };
+    }
     if (cleanup2?.state === "visible" && ["pending", "reserved"].includes(receipt.delegation?.state)) {
       const intent = activeIntent(db, actor.sourceId, actor.sessionId);
       if (intent?.request.plan !== r.plan || intent.request.oid !== r.oid)
@@ -2525,27 +2672,62 @@ function declareIntent(db, r, actor, validate) {
     return receipt;
   }
   validate();
-  const current = activeIntent(db, actor.sourceId, actor.sessionId);
-  if (r.assign.length && current)
+  if (r.label !== undefined)
+    installLabelledIntents(db);
+  const labelled = labelledIntentsInstalled(db);
+  if (labelled && cleanupInstalled(db))
+    db.exec(`DELETE FROM delegation_labels WHERE EXISTS(SELECT 1 FROM cleanup_state c WHERE c.source=delegation_labels.source AND c.plan=delegation_labels.plan AND c.generation!=delegation_labels.cleanup_rev)`);
+  const current = activeIntent(db, actor.sourceId, actor.sessionId, r.label);
+  if (r.label === undefined ? labelledIntentCount(db, actor.sourceId, actor.sessionId) > 0 : activeIntent(db, actor.sourceId, actor.sessionId))
     throw new PendingDelegationError;
-  else if (current) {
+  if (r.assign.length) {
+    if (current)
+      throw new PendingDelegationError;
+    if (r.label !== undefined && db.prepare(`SELECT 1 FROM delegation_labels i,json_each(i.payload,'$.request.assign') item
+      WHERE i.source=? AND i.plan=? AND item.value IN (SELECT value FROM json_each(?)) LIMIT 1`).get(actor.sourceId, r.plan, JSON.stringify(r.assign)))
+      throw new PendingDelegationError;
+    const count = db.prepare(`SELECT (SELECT count(*) FROM runs_intents)${labelled ? "+(SELECT count(*) FROM delegation_labels)" : ""} AS n`).get().n;
+    requireProgress(Number(count) < RUN_LIMITS.intents, "busy");
+  } else if (current) {
+    if (r.label !== undefined && current.request.plan !== r.plan)
+      throw new PendingDelegationError;
     intentDisposition(db, current, "retired", "cancelled", current.dispatch ?? undefined);
-    db.prepare("DELETE FROM runs_intents WHERE source=? AND parent=?").run(actor.sourceId, actor.sessionId);
+    deleteIntent(db, current);
   }
-  requireProgress(!r.assign.length || Number(db.prepare("SELECT count(*) AS n FROM runs_intents").get().n) < RUN_LIMITS.intents, "busy");
-  const i = { request: r, caller: { sourceId: actor.sourceId, sessionId: actor.sessionId }, generation: c.generation, bindOid: `binding-${randomUUID2()}`, dispatch: null };
+  const i = { request: r, caller: { sourceId: actor.sourceId, sessionId: actor.sessionId }, generation: c.generation, bindOid: `binding-${randomUUID2()}`, dispatch: null, ...r.label === undefined ? {} : { cleanupRev: Number(cleanup2?.generation ?? 0) } };
   db.prepare("INSERT INTO receipts VALUES(?,?,?,?,?)").run(actor.sourceId, r.plan, r.oid, payloadHash, "{}");
-  if (r.assign.length)
-    db.prepare("INSERT INTO runs_intents VALUES(?,?,?,?,?,NULL,?)").run(actor.sourceId, actor.sessionId, r.plan, r.oid, c.generation, JSON.stringify(i));
+  if (r.assign.length) {
+    if (r.label === undefined)
+      db.prepare("INSERT INTO runs_intents VALUES(?,?,?,?,?,NULL,?)").run(actor.sourceId, actor.sessionId, r.plan, r.oid, c.generation, JSON.stringify(i));
+    else
+      db.prepare("INSERT INTO delegation_labels VALUES(?,?,?,?,?,?,NULL,?,?)").run(actor.sourceId, actor.sessionId, r.label, r.plan, r.oid, c.generation, i.cleanupRev, JSON.stringify(i));
+  }
   return intentDisposition(db, i, r.assign.length ? "pending" : "retired", r.assign.length ? undefined : "cancelled");
 }
+function reservedById(db, source, parent, dispatch) {
+  const i = activeIntent(db, source, parent);
+  if (i?.dispatch === dispatch)
+    return i;
+  if (!labelledIntentsInstalled(db))
+    return null;
+  const found = readIntent(db.prepare("SELECT dispatch,payload FROM delegation_labels WHERE source=? AND parent=? AND dispatch=?").get(source, parent, dispatch));
+  if (!found)
+    return null;
+  const cleanup2 = cleanupInstalled(db) ? cleanupState(db, source, found.request.plan) : undefined;
+  return found.cleanupRev === Number(cleanup2?.generation ?? 0) ? found : null;
+}
 function reservedIntent(db, k) {
-  const i = activeIntent(db, k.source, k.parent);
-  return i?.dispatch === keyId(k) ? i : null;
+  return reservedById(db, k.source, k.parent, keyId(k));
+}
+function deleteIntent(db, i) {
+  if (i.request.label === undefined)
+    db.prepare("DELETE FROM runs_intents WHERE source=? AND parent=? AND oid=?").run(i.caller.sourceId, i.caller.sessionId, i.request.oid);
+  else
+    db.prepare("DELETE FROM delegation_labels WHERE source=? AND parent=? AND label=? AND oid=?").run(i.caller.sourceId, i.caller.sessionId, i.request.label, i.request.oid);
 }
 function settleIntent(db, i, receipt, reason) {
   intentDisposition(db, i, receipt ? "bound" : "retired", reason, i.dispatch ?? undefined, receipt);
-  db.prepare("DELETE FROM runs_intents WHERE source=? AND parent=? AND dispatch=?").run(i.caller.sourceId, i.caller.sessionId, i.dispatch);
+  deleteIntent(db, i);
 }
 function delegationAssignmentRecovery(db, sourceId, plan, sessionId, a, budget) {
   const current = db.prepare("SELECT length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM plans WHERE source=? AND id=?").get(Math.max(0, budget), sourceId, plan);
@@ -2573,14 +2755,19 @@ function delegationAssignmentRecovery(db, sourceId, plan, sessionId, a, budget) 
 function delegationRefusals(db, binding, sourceId, sessionId) {
   requireProgress(identifier(sourceId) && identifier(sessionId));
   const result = { sourceId, sessionId, complete: true, refusals: [] };
-  if (!binding.verified || binding.sourceId !== sourceId || db.prepare("SELECT verified FROM sources WHERE id=?").get(sourceId)?.verified !== 1 || !runControl(db).enabled) {
+  if (!binding.verified || binding.sourceId !== sourceId || db.prepare("SELECT verified FROM sources WHERE id=?").get(sourceId)?.verified !== 1) {
+    result.complete = false;
+    return result;
+  }
+  const control = runControl(db);
+  if (!control.enabled) {
     result.complete = false;
     return result;
   }
   const rows = db.prepare("SELECT plan,oid,length(CAST(receipt AS BLOB)) AS bytes,CASE WHEN length(CAST(receipt AS BLOB))<=16384 THEN receipt END AS receipt FROM receipts WHERE source=? ORDER BY rowid DESC LIMIT ?").all(sourceId, DELEGATION_VIEW_LIMITS.receipts + 1);
   result.complete = rows.length <= DELEGATION_VIEW_LIMITS.receipts;
   let bytes = 0;
-  const seen = new Set;
+  const seen = new Set, unreadablePlans = new Set;
   for (const row2 of rows.slice(0, DELEGATION_VIEW_LIMITS.receipts)) {
     bytes += Number(row2.bytes);
     if (bytes > DELEGATION_VIEW_LIMITS.inputBytes) {
@@ -2589,7 +2776,7 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
     }
     if (typeof row2.receipt !== "string") {
       result.complete = false;
-      seen.add(String(row2.plan));
+      unreadablePlans.add(String(row2.plan));
       continue;
     }
     let r;
@@ -2597,40 +2784,51 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
       r = JSON.parse(row2.receipt);
     } catch {
       result.complete = false;
-      seen.add(String(row2.plan));
+      unreadablePlans.add(String(row2.plan));
       continue;
     }
-    const d = r?.delegation;
+    const d = r?.labelledDelegation ?? r?.delegation;
     if (!d)
       continue;
-    if (seen.has(String(row2.plan)))
+    const label = r?.labelledDelegation ? d.label : undefined;
+    if (r?.labelledDelegation && !identifier(label)) {
+      result.complete = false;
+      unreadablePlans.add(String(row2.plan));
       continue;
-    seen.add(String(row2.plan));
+    }
+    const key = label === undefined ? String(row2.plan) : JSON.stringify([row2.plan, label]);
+    if (seen.has(key) || unreadablePlans.has(String(row2.plan)))
+      continue;
     const a = d.declaration;
     if (!a) {
       result.complete = false;
+      seen.add(key);
       continue;
     }
     if (d.sourceId !== sourceId || a.coordinatorSessionId !== sessionId)
       continue;
+    seen.add(key);
     if (!identifier(row2.plan) || r.plan !== row2.plan || a.oid !== row2.oid || !identifier(a.oid) || !Number.isSafeInteger(a.declaredRevision) || a.declaredRevision < 1 || r.rev !== a.declaredRevision || !Array.isArray(a.taskIds) || a.taskIds.length > DELEGATION_VIEW_LIMITS.tasks || !a.taskIds.every(identifier) || new Set(a.taskIds).size !== a.taskIds.length || a.dispatch !== null && (!a.dispatch || a.dispatch.tool !== "subagent" || !identifier(a.dispatch.messageId) || !identifier(a.dispatch.callId))) {
       result.complete = false;
       continue;
     }
-    const cleanup2 = cleanupInstalled(db) ? String(cleanupState(db, sourceId, r.plan)?.state ?? "") : "";
-    if (["archived", "deleted"].includes(cleanup2))
+    const cleanup2 = cleanupInstalled(db) ? cleanupState(db, sourceId, r.plan) : undefined;
+    if (cleanup2?.state === "archived" || cleanup2?.state === "deleted")
       continue;
     if (["pending", "reserved"].includes(d.state) && (d.state === "reserved" !== (a.dispatch !== null) || !a.taskIds.length)) {
       result.complete = false;
       continue;
     }
-    const orphaned = ["pending", "reserved"].includes(d.state) && !db.prepare("SELECT 1 FROM runs_intents WHERE source=? AND parent=? AND plan=? AND oid=?").get(sourceId, sessionId, r.plan, row2.oid);
-    if (orphaned && cleanup2 !== "visible") {
+    const pending = ["pending", "reserved"].includes(d.state);
+    const current = pending ? activeIntent(db, sourceId, sessionId, label) : null;
+    const orphaned = pending && (!current || current.request.plan !== r.plan || current.request.oid !== row2.oid);
+    const fence = pending && label !== undefined ? labelledFenceReason(d, control.generation, Number(cleanup2?.generation ?? 0)) : null;
+    if (fence === "invalid" || orphaned && !fence && label === undefined && cleanup2?.state !== "visible") {
       result.complete = false;
       continue;
     }
-    const reason = orphaned ? "closed" : d.reason;
-    if (!orphaned && d.state !== "retired" || reason === "cancelled" || !a.taskIds.length)
+    const reason = fence ?? (orphaned ? label === undefined ? "closed" : "missing-proof" : d.reason);
+    if (!orphaned && !fence && d.state !== "retired" || reason === "cancelled" || !a.taskIds.length)
       continue;
     const recovery = delegationAssignmentRecovery(db, sourceId, r.plan, sessionId, a, DELEGATION_VIEW_LIMITS.inputBytes - bytes);
     bytes += recovery.bytes;
@@ -2643,7 +2841,7 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
       continue;
     }
     const reasons = ["relevant-change", "conflict", "structural-change", "closed", "assignment", "source-unverified", "unverified", "incomplete-proof", "missing-proof", "budget", "dispatch-unconfirmed", "binding", "disabled", "capture-disabled", "not-found", "storage", "corrupt", "schema", "busy"];
-    result.refusals.push({ plan: r.plan, declaration: { oid: a.oid, coordinatorSessionId: sessionId, declaredRevision: a.declaredRevision, taskIds: [...a.taskIds], dispatch: a.dispatch ? { tool: "subagent", messageId: a.dispatch.messageId, callId: a.dispatch.callId } : null }, reason: reasons.includes(reason) ? reason : "unverified", recovery: "redeclare-or-link" });
+    result.refusals.push({ plan: r.plan, ...label === undefined ? {} : { label }, declaration: { oid: a.oid, coordinatorSessionId: sessionId, declaredRevision: a.declaredRevision, taskIds: [...a.taskIds], dispatch: a.dispatch ? { tool: "subagent", messageId: a.dispatch.messageId, callId: a.dispatch.callId } : null }, reason: reasons.includes(reason) ? reason : "unverified", recovery: "redeclare-or-link" });
   }
   return result;
 }
@@ -2726,7 +2924,7 @@ function handoff(db, r, actor, now, epoch = observationEpoch(db)) {
     return { handoff: stagedClaim(String(staged.payload)).claim };
   }
   const runs = db.prepare("SELECT payload FROM runs_rows WHERE source=? AND child=? ORDER BY at DESC LIMIT 2").all(actor.sourceId, actor.sessionId).map((v) => row(v.payload));
-  if (!integer(epoch))
+  if (!integer2(epoch))
     return { error: "invalid" };
   const epochs = observationInterrupted(db, epoch) ? [] : [epoch];
   const current = claimOwners(db, actor.sourceId, actor.sessionId, { oid: r.oid, outcome: r.outcome, summary: r.summary, reportedAt: now, sessionId: actor.sessionId, association: "session-only" }, epochs);
@@ -2768,7 +2966,7 @@ function associatedPlan(db, actor, at) {
 }
 function beforeRun(db, k, actor, tool, input, at, epoch = observationEpoch(db)) {
   validKey(k);
-  requireProgress(integer(at) && integer(epoch));
+  requireProgress(integer2(at) && integer2(epoch));
   const control = runControl(db);
   if (!control.enabled)
     return;
@@ -2780,7 +2978,15 @@ function beforeRun(db, k, actor, tool, input, at, epoch = observationEpoch(db)) 
   if (!capacity(db, k))
     return;
   const i = obj(input) ? input : {};
-  const intent = tool === "subagent" ? activeIntent(db, k.source, k.parent) : null;
+  const label = tool === "subagent" ? dispatchLabel(i.description) : null;
+  let intent = tool === "subagent" ? activeIntent(db, k.source, k.parent) ?? (label === null ? null : activeIntent(db, k.source, k.parent, label)) : null;
+  if (intent?.request.label !== undefined) {
+    const cleanup2 = cleanupInstalled(db) ? cleanupState(db, k.source, intent.request.plan) : undefined;
+    const replay = db.prepare(`SELECT 1 FROM receipts WHERE source=? AND json_type(receipt,'$.labelledDelegation.dispatchId')='text'
+      AND json_extract(receipt,'$.labelledDelegation.dispatchId')=? LIMIT 1`).get(k.source, id);
+    if (intent.request.label !== label || labelledFenceReason(intent, control.generation, Number(cleanup2?.generation ?? 0)) || replay)
+      intent = null;
+  }
   const r = { id, kind: "dispatch", source: k.source, parentSessionId: k.parent, childSessionId: null, tool, agent: metadataString(i.agent, 80), description: metadataString(i.description ?? i.title, 200), dispatch: { messageId: k.message, callId: k.call, at }, planContext: intent && !intent.dispatch ? { plan: intent.request.plan, revision: intent.request.rev, observedAt: at } : associatedPlan(db, actor, at), ran: { state: "unknown", dispatchState: "pending", startedAt: null, endedAt: null, updatedAt: at, provenance: "dispatch", eventId: null, sequence: null, errorType: null, interruptionReason: null }, claimed: null, accepted: null };
   const payload = JSON.stringify({ ...r, _epoch: epoch });
   if (Buffer.byteLength(payload) > RUN_LIMITS.dtoBytes) {
@@ -2789,7 +2995,10 @@ function beforeRun(db, k, actor, tool, input, at, epoch = observationEpoch(db)) 
   }
   db.prepare("INSERT INTO runs_rows VALUES(?,?,?,?,?,?,?,?,?,?)").run(id, k.source, k.parent, null, k.message, k.call, control.generation, 0, at, payload);
   if (intent && !intent.dispatch) {
-    db.prepare("UPDATE runs_intents SET dispatch=? WHERE source=? AND parent=? AND dispatch IS NULL").run(id, k.source, k.parent);
+    if (intent.request.label === undefined)
+      db.prepare("UPDATE runs_intents SET dispatch=? WHERE source=? AND parent=? AND dispatch IS NULL").run(id, k.source, k.parent);
+    else
+      db.prepare("UPDATE delegation_labels SET dispatch=? WHERE source=? AND parent=? AND label=? AND dispatch IS NULL").run(id, k.source, k.parent, intent.request.label);
     intentDisposition(db, intent, "reserved", undefined, id);
   }
   captureIdentity(db, actor);
@@ -2824,7 +3033,7 @@ function adopt(db, r, c) {
   if (r.ran.startedAt === null) {
     const generation = runControl(db).generation;
     const stored = db.prepare("SELECT generation,json_extract(payload,'$._epoch') AS epoch FROM runs_rows WHERE id=?").get(r.id);
-    if (stored?.generation !== generation || !integer(stored.epoch) || !factContinuity([stored.epoch], eventEpochs(c, "start")))
+    if (stored?.generation !== generation || !integer2(stored.epoch) || !factContinuity([stored.epoch], eventEpochs(c, "start")))
       return false;
     const staged = candidate(db, r.source, r.childSessionId);
     if (staged && candidateStarts(staged).some((s) => s.event.sequence < c.start.sequence && s.event.at >= r.dispatch.at && !db.prepare("SELECT 1 FROM runs_rows WHERE source=? AND child=? AND json_extract(payload,'$._startEvent[0]')=? LIMIT 1").get(r.source, r.childSessionId, s.event.id)))
@@ -3014,15 +3223,14 @@ function observeExecution(db, e, epoch = observationEpoch(db)) {
   const control = runControl(db);
   if (!control.enabled)
     return;
-  requireProgress(integer(epoch) && identifier(e.source) && identifier(e.child) && identifier(e.id) && integer(e.sequence) && integer(e.at) && ["running", "succeeded", "failed", "interrupted"].includes(e.state), "invalid");
+  requireProgress(integer2(epoch) && identifier(e.source) && identifier(e.child) && identifier(e.id) && integer2(e.sequence) && integer2(e.at) && ["running", "succeeded", "failed", "interrupted"].includes(e.state), "invalid");
   e = { source: e.source, child: e.child, id: e.id, sequence: e.sequence, at: e.at, state: e.state, errorType: e.state === "failed" ? safeErrorType(e.errorType) : null, interruptionReason: e.state === "interrupted" && ["user", "shutdown", "superseded", "inactivity"].includes(String(e.interruptionReason)) ? e.interruptionReason : e.state === "interrupted" ? "unknown" : null };
   if (e.state === "failed" || e.state === "interrupted") {
     for (const pending of db.prepare("SELECT payload FROM runs_rows WHERE source=? AND parent=? AND child IS NULL AND at<=? AND json_extract(payload,'$.ran.dispatchState')='pending' LIMIT 1024").all(e.source, e.child, e.at)) {
-      const r = row(pending.payload);
+      const r = row(pending.payload), i = reservedById(db, e.source, e.child, r.id);
       r.ran.dispatchState = "unconfirmed";
       save(db, r);
-      const i = activeIntent(db, e.source, e.child);
-      if (i?.dispatch === r.id)
+      if (i)
         settleIntent(db, i, undefined, "parent-execution-ended");
     }
   }
@@ -3250,7 +3458,7 @@ function readRuns(db, binding, r, now = Date.now()) {
   requireProgress(r.view === undefined || r.view === "useful" || r.view === "history");
   requireProgress(r.plan === undefined === (r.cleanupRev === undefined));
   if (r.plan !== undefined) {
-    requireProgress(identifier(r.plan) && integer(r.cleanupRev));
+    requireProgress(identifier(r.plan) && integer2(r.cleanupRev));
     const plan = db.prepare(`SELECT json_extract(snapshot,'$.sessionId') AS owner,
       EXISTS(SELECT 1 FROM json_each(snapshot,'$.links') l WHERE json_extract(l.value,'$.sessionId')=?) AS linked FROM plans WHERE source=? AND id=?`).get(r.root, r.source, r.plan);
     requireProgress(plan, "not-found");
@@ -3295,7 +3503,7 @@ function readRuns(db, binding, r, now = Date.now()) {
     } catch {
       requireProgress(false);
     }
-    requireProgress(obj(c) && Object.keys(c).length === 3 && c.key === identityKey && c.revision === out.revision && integer(c.offset) && c.offset <= RUN_LIMITS.total, "conflict");
+    requireProgress(obj(c) && Object.keys(c).length === 3 && c.key === identityKey && c.revision === out.revision && integer2(c.offset) && c.offset <= RUN_LIMITS.total, "conflict");
     offset = c.offset;
   }
   const rows = db.prepare(`WITH ranked AS (SELECT *,row_number() OVER (PARTITION BY child ORDER BY
@@ -3335,14 +3543,14 @@ function readRuns(db, binding, r, now = Date.now()) {
   return out;
 }
 function dismissLoss(db, binding, r, now = Date.now()) {
-  requireProgress(obj(r) && Object.keys(r).length === 5 && Object.keys(r).every((k) => ["storeId", "binding", "source", "root", "observedLossSequence"].includes(k)) && integer(r.observedLossSequence) && r.observedLossSequence > 0);
+  requireProgress(obj(r) && Object.keys(r).length === 5 && Object.keys(r).every((k) => ["storeId", "binding", "source", "root", "observedLossSequence"].includes(k)) && integer2(r.observedLossSequence) && r.observedLossSequence > 0);
   const m = identity(db, binding, r);
   requireProgress(runFormat(db) === 2, "schema");
   const f = db.prepare("SELECT * FROM runs_format WHERE singleton=1").get();
   const coalesced = r.observedLossSequence <= Number(f.dismissed_loss_sequence);
   if (!coalesced) {
     requireProgress(r.observedLossSequence === f.loss_sequence, "conflict");
-    requireProgress(integer(f.revision) && f.revision < Number.MAX_SAFE_INTEGER, "schema");
+    requireProgress(integer2(f.revision) && f.revision < Number.MAX_SAFE_INTEGER, "schema");
     db.prepare("UPDATE runs_format SET dismissed_loss_sequence=?,revision=revision+1 WHERE singleton=1").run(r.observedLossSequence);
     f.dismissed_loss_sequence = r.observedLossSequence;
     f.revision++;
@@ -3380,7 +3588,7 @@ function recoveryWork(db, j) {
     return { queue: [{ id: j.root, depth: 0 }], seen: [j.root] };
   requireProgress(typeof r.payload === "string", "corrupt");
   const w = JSON.parse(r.payload);
-  requireProgress(Array.isArray(w.queue) && w.queue.length <= RUN_LIMITS.total && Array.isArray(w.seen) && w.seen.length <= RUN_LIMITS.total && w.seen.every(identifier) && w.queue.every((n) => identifier(n.id) && integer(n.depth) && n.depth <= 32 && (n.cursor === undefined || typeof n.cursor === "string" && Buffer.byteLength(n.cursor) <= 4096)), "corrupt");
+  requireProgress(Array.isArray(w.queue) && w.queue.length <= RUN_LIMITS.total && Array.isArray(w.seen) && w.seen.length <= RUN_LIMITS.total && w.seen.every(identifier) && w.queue.every((n) => identifier(n.id) && integer2(n.depth) && n.depth <= 32 && (n.cursor === undefined || typeof n.cursor === "string" && Buffer.byteLength(n.cursor) <= 4096)), "corrupt");
   return w;
 }
 function saveRecoveryWork(db, j, w) {
@@ -3394,7 +3602,7 @@ function saveRecoveryWork(db, j, w) {
 }
 function refreshGapOutcome(db, r, e) {
   const previous = db.prepare("SELECT json_extract(payload,'$._refresh[0]') AS sequence FROM runs_rows WHERE id=?").get(r.id);
-  if (integer(previous?.sequence) && previous.sequence >= e.sequence)
+  if (integer2(previous?.sequence) && previous.sequence >= e.sequence)
     return;
   const marker = JSON.stringify([e.sequence, 1]);
   if (Number(db.prepare("SELECT length(CAST(json_set(payload,'$._refresh',json(?)) AS BLOB)) AS bytes FROM runs_rows WHERE id=?").get(marker, r.id).bytes) > RUN_LIMITS.dtoBytes)
@@ -3463,7 +3671,7 @@ function recoveryAlive(db, j) {
 function publishHistory(db, j, s) {
   if (!recoveryAlive(db, j))
     return;
-  requireProgress(identifier(s.id) && identifier(s.parent) && integer(s.createdAt) && integer(s.updatedAt) && (s.idleAt === null || integer(s.idleAt)));
+  requireProgress(identifier(s.id) && identifier(s.parent) && integer2(s.createdAt) && integer2(s.updatedAt) && (s.idleAt === null || integer2(s.idleAt)));
   const recorded = db.prepare("SELECT payload FROM runs_rows WHERE source=? AND child=? AND message IS NOT NULL ORDER BY at DESC LIMIT 2").all(j.source, s.id).map((v) => row(v.payload));
   if (recorded.length) {
     if (s.idleAt === null || s.outcome === null || recorded.some((r2) => r2.ran.endedAt === s.idleAt && r2.ran.state === s.outcome))
@@ -3643,7 +3851,7 @@ function compareCaptureText(before, after) {
 }
 
 // shared/document-captures.ts
-var integer2 = (v, min = 0) => Number.isSafeInteger(v) && Number(v) >= min;
+var integer3 = (v, min = 0) => Number.isSafeInteger(v) && Number(v) >= min;
 var same = (a, b) => a.sourceId === b.sourceId && a.verified === b.verified;
 function parseCaptureBinding(value) {
   requireProgress(value && Buffer.byteLength(value) <= 256);
@@ -3658,7 +3866,7 @@ function parseCaptureBinding(value) {
 }
 var validTime = (v) => typeof v === "string" && v.length <= 40 && Number.isFinite(Date.parse(v));
 function head(db, binding, r) {
-  requireProgress(identifier(r.storeId) && identifier(r.source) && identifier(r.plan) && integer2(r.cleanupRev));
+  requireProgress(identifier(r.storeId) && identifier(r.source) && identifier(r.plan) && integer3(r.cleanupRev));
   requireProgress(r.binding && same(binding, r.binding), "conflict");
   const meta = db.prepare("SELECT CASE WHEN length(store_id)<=80 THEN store_id END AS store_id,enabled FROM meta WHERE singleton=1").get();
   requireProgress(meta.store_id === r.storeId, "conflict");
@@ -3670,7 +3878,7 @@ function head(db, binding, r) {
       CASE WHEN length(CAST(json_extract(snapshot,'$.document') AS BLOB))<=32768 THEN json_extract(snapshot,'$.document') END
     END AS document FROM plans WHERE source=? AND id=?`).get(CAPTURE_LIMITS.snapshotBytes, CAPTURE_LIMITS.snapshotBytes, CAPTURE_LIMITS.snapshotBytes, CAPTURE_LIMITS.snapshotBytes, r.source, r.plan);
   requireProgress(row2, "not-found");
-  requireProgress(integer2(row2.revision, 1) && Number(row2.bytes) <= CAPTURE_LIMITS.snapshotBytes, "corrupt");
+  requireProgress(integer3(row2.revision, 1) && Number(row2.bytes) <= CAPTURE_LIMITS.snapshotBytes, "corrupt");
   requireProgress(row2.snapshot_id === r.plan && row2.snapshot_source === r.source && row2.snapshot_revision === row2.revision, "corrupt");
   const cleanup2 = (cleanupInstalled(db) ? cleanupState(db, r.source, r.plan) : undefined) ?? { generation: 0, state: "visible" };
   requireProgress(Number(cleanup2.generation) === r.cleanupRev && cleanup2.state !== "deleted", "conflict");
@@ -3684,7 +3892,7 @@ function head(db, binding, r) {
   requireProgress(doc && typeof doc === "object" && !Array.isArray(doc) && ["unbound", "captured", "denied", "missing", "moved", "oversized", "non-text", "unavailable", "changed-during-read"].includes(String(doc.state)) && typeof doc.checklistSynchronized === "boolean", "corrupt");
   for (const key of ["path", "canonicalPath"])
     requireProgress(doc[key] === undefined || typeof doc[key] === "string" && doc[key].length <= 4096, "corrupt");
-  requireProgress(doc.captureId === undefined || integer2(doc.captureId, 1), "corrupt");
+  requireProgress(doc.captureId === undefined || integer3(doc.captureId, 1), "corrupt");
   requireProgress(doc.checkedAt === undefined || validTime(doc.checkedAt), "corrupt");
   return {
     identity: { ...r, binding: { ...binding }, protocolVersion: 2, schemaVersion: 2, documentCaptureComparison: 1, sourceBinding: { ...binding } },
@@ -3698,7 +3906,7 @@ var projection = `id, revision,
  CASE WHEN length(CAST(captured_at AS BLOB))<=40 THEN captured_at END AS captured_at,
  CASE WHEN length(CAST(canonical_path AS BLOB))<=16384 THEN substr(canonical_path,1,4097) END AS canonical_path`;
 function entry(row2) {
-  requireProgress(integer2(row2.id, 1) && integer2(row2.revision, 1) && identifier(row2.source) && identifier(row2.plan) && typeof row2.hash === "string" && /^[a-f0-9]{64}$/.test(row2.hash) && validTime(row2.captured_at) && typeof row2.canonical_path === "string" && row2.canonical_path.length <= 4096 && !row2.canonical_path.includes("\x00"), "corrupt");
+  requireProgress(integer3(row2.id, 1) && integer3(row2.revision, 1) && identifier(row2.source) && identifier(row2.plan) && typeof row2.hash === "string" && /^[a-f0-9]{64}$/.test(row2.hash) && validTime(row2.captured_at) && typeof row2.canonical_path === "string" && row2.canonical_path.length <= 4096 && !row2.canonical_path.includes("\x00"), "corrupt");
   return { id: row2.id, revision: row2.revision, hash: row2.hash, capturedAt: row2.captured_at, path: row2.canonical_path };
 }
 function decodeCursor(raw, r) {
@@ -3709,7 +3917,7 @@ function decodeCursor(raw, r) {
   } catch {
     requireProgress(false);
   }
-  requireProgress(c && typeof c === "object" && Object.keys(c).length === 4 && integer2(c.ceiling) && c.ceiling < Number.MAX_SAFE_INTEGER && integer2(c.revision, 1) && integer2(c.before, 1) && c.before <= c.ceiling + 1);
+  requireProgress(c && typeof c === "object" && Object.keys(c).length === 4 && integer3(c.ceiling) && c.ceiling < Number.MAX_SAFE_INTEGER && integer3(c.revision, 1) && integer3(c.before, 1) && c.before <= c.ceiling + 1);
   const i = c.identity;
   requireProgress(i && i.storeId === r.storeId && i.source === r.source && i.plan === r.plan && i.cleanupRev === r.cleanupRev && i.binding && same(i.binding, r.binding), "conflict");
   return { identity: r, ceiling: c.ceiling, revision: c.revision, before: c.before };
@@ -3717,7 +3925,7 @@ function decodeCursor(raw, r) {
 function captureIndex(db, binding, r, cursor) {
   const h = head(db, binding, r);
   const max = Number(db.prepare("SELECT coalesce(max(id),0) AS id FROM captures").get().id);
-  requireProgress(integer2(max) && max < Number.MAX_SAFE_INTEGER, "corrupt");
+  requireProgress(integer3(max) && max < Number.MAX_SAFE_INTEGER, "corrupt");
   const c = cursor !== undefined ? decodeCursor(cursor, r) : { identity: r, ceiling: max, revision: h.current.revision, before: max + 1 };
   requireProgress(c.revision <= h.current.revision, "conflict");
   const rows = db.prepare(`SELECT ${projection} FROM captures WHERE id<? AND id<=? ORDER BY id DESC LIMIT ?`).all(c.before, c.ceiling, CAPTURE_LIMITS.rows);
@@ -3749,7 +3957,7 @@ function captureIndex(db, binding, r, cursor) {
   return out;
 }
 function captureComparison(db, binding, r, before, after) {
-  requireProgress(integer2(before, 1) && integer2(after, 1) && before <= after);
+  requireProgress(integer3(before, 1) && integer3(after, 1) && before <= after);
   const h = head(db, binding, r);
   const read = (id) => {
     const row2 = db.prepare(`SELECT ${projection},length(CAST(text AS BLOB)) AS bytes FROM captures WHERE id=? AND source=? AND plan=?`).get(id, r.source, r.plan);
@@ -3774,14 +3982,14 @@ var PLAN_USER_CANCEL = 1;
 var PLAN_USER_CANCEL_PATH = "/v1/plan/cancel";
 var PLAN_USER_CANCEL_MAX_BYTES = 16384;
 var USER_CANCEL_ACTOR = { kind: "user", action: "cancel" };
-var record = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-var integer3 = (v, min) => typeof v === "number" && Number.isSafeInteger(v) && v >= min;
+var record2 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+var integer4 = (v, min) => typeof v === "number" && Number.isSafeInteger(v) && v >= min;
 function parseUserCancel(v) {
-  requireProgress(record(v) && Object.keys(v).length === 8);
+  requireProgress(record2(v) && Object.keys(v).length === 8);
   const { storeId, binding, source, plan, rev, cleanupRev, oid, confirmed } = v;
   requireProgress(identifier(storeId) && identifier(source) && identifier(plan) && identifier(oid));
-  requireProgress(integer3(rev, 1) && integer3(cleanupRev, 0) && confirmed === true);
-  requireProgress(record(binding) && Object.keys(binding).length === 2);
+  requireProgress(integer4(rev, 1) && integer4(cleanupRev, 0) && confirmed === true);
+  requireProgress(record2(binding) && Object.keys(binding).length === 2);
   const { sourceId, verified } = binding;
   requireProgress((sourceId === null || identifier(sourceId)) && typeof verified === "boolean");
   return { storeId, binding: { sourceId, verified }, source, plan, rev, cleanupRev, oid, confirmed };
@@ -3813,6 +4021,296 @@ function installReceiptIndex(db) {
   receiptIndexInstalled(db);
 }
 
+// shared/plan-relation-store.ts
+import { createHash as createHash5 } from "node:crypto";
+var table = "plan_relation_edges";
+var retainedTasks = `SELECT json_extract(value,'$.id') FROM json_each(NEW.snapshot,'$.items')
+  WHERE json_extract(value,'$.kind')='task' AND json_type(value,'$.id')='text'`;
+var definitions4 = {
+  [table]: `CREATE TABLE ${table} (
+    source TEXT NOT NULL, plan TEXT NOT NULL, item TEXT NOT NULL, kind TEXT NOT NULL,
+    target_plan TEXT NOT NULL, target_item TEXT NOT NULL, live INTEGER NOT NULL CHECK(live IN (0,1)),
+    CHECK(plan<>target_plan), PRIMARY KEY(source,plan,kind,item,target_plan,target_item)
+  ) WITHOUT ROWID`,
+  plan_relation_incoming: `CREATE INDEX plan_relation_incoming ON ${table}(source,target_plan,kind,plan,item,target_item) WHERE live=1`,
+  plan_relation_membership: `CREATE TRIGGER plan_relation_membership AFTER UPDATE OF snapshot ON plans
+    WHEN json_extract(OLD.snapshot,'$.structuralRevision') <> json_extract(NEW.snapshot,'$.structuralRevision')
+    BEGIN
+      DELETE FROM ${table} WHERE source=OLD.source AND plan=OLD.id AND item NOT IN (${retainedTasks});
+      UPDATE ${table} SET live=0 WHERE source=OLD.source AND target_plan=OLD.id AND live=1 AND target_item<>'' AND target_item NOT IN (${retainedTasks});
+    END`,
+  plan_relation_deleted: `CREATE TRIGGER plan_relation_deleted AFTER DELETE ON plans BEGIN
+    DELETE FROM ${table} WHERE source=OLD.source AND plan=OLD.id;
+    UPDATE ${table} SET live=0 WHERE source=OLD.source AND target_plan=OLD.id AND live=1;
+  END`
+};
+var normalize3 = (sql) => sql.trim().replace(/\s+/g, " ");
+function installed(db) {
+  const rows = db.prepare("SELECT name,sql FROM sqlite_master WHERE name GLOB 'plan_relation_*'").all();
+  if (!rows.length)
+    return false;
+  const schema = definitions4;
+  requireProgress(rows.length === Object.keys(schema).length && rows.every((r) => typeof r.name === "string" && Object.hasOwn(schema, r.name) && normalize3(String(r.sql)) === normalize3(schema[r.name])), "schema");
+  return true;
+}
+var unknown = Symbol("unknown relation snapshot");
+var columns = "plan,item,target_plan,target_item,live";
+var target = (r) => ({ plan: r.target_plan, item: r.target_item });
+var dependent = (r) => ({ plan: r.plan, item: r.item });
+var keyOf = (e) => `${e.plan}/${e.item}`;
+
+class RelationGraph {
+  snapshots = new Map;
+  outgoing = new Map;
+  checked = new Set;
+  cleanup;
+  db;
+  source;
+  bytes = RELATION_LIMITS.snapshotBytes;
+  visits = 0;
+  limited = false;
+  constructor(db, source) {
+    this.db = db;
+    this.source = source;
+    this.cleanup = cleanupInstalled(db);
+  }
+  snapshot(plan) {
+    if (this.snapshots.has(plan))
+      return this.snapshots.get(plan);
+    if (this.snapshots.size >= RELATION_LIMITS.plans) {
+      this.limited = true;
+      return unknown;
+    }
+    const raw = this.db.prepare(`SELECT revision,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot
+      FROM plans WHERE source=? AND id=?`).get(this.bytes, this.source, plan);
+    const state = this.cleanup ? cleanupState(this.db, this.source, plan) : undefined;
+    let snapshot = null;
+    if (raw && state?.state !== "deleted") {
+      snapshot = unknown;
+      if (typeof raw.snapshot === "string") {
+        this.bytes -= Buffer.byteLength(raw.snapshot);
+        try {
+          const p = JSON.parse(raw.snapshot);
+          if (p?.sourceId === this.source && p.id === plan && p.revision === raw.revision && Number.isSafeInteger(p.revision) && p.revision > 0 && ["active", "finished", "cancelled", "failed"].includes(p.lifecycle)) {
+            snapshot = {
+              revision: p.revision,
+              cleanupRev: Number(state?.generation ?? 0),
+              visible: state?.state !== "archived",
+              active: p.lifecycle === "active",
+              owner: p.sessionId,
+              items: new Map(graphItems(p.items).map((i) => [i.id, i]))
+            };
+          }
+        } catch (error) {
+          if (!(error instanceof SyntaxError) && !(error instanceof ProgressError && error.code === "corrupt"))
+            throw error;
+        }
+      }
+      if (snapshot === unknown)
+        this.limited = true;
+    }
+    this.snapshots.set(plan, snapshot);
+    return snapshot;
+  }
+  edges(e) {
+    let cached = this.outgoing.get(e.plan);
+    if (!cached) {
+      cached = new Map;
+      const rows = this.db.prepare(`SELECT ${columns} FROM ${table} WHERE source=? AND plan=? AND kind='requires'
+        ORDER BY item,target_plan,target_item LIMIT ?`).all(this.source, e.plan, RELATION_LIMITS.edges + 1);
+      if (rows.length > RELATION_LIMITS.edges)
+        this.limited = true;
+      for (const row2 of rows) {
+        const edges = cached.get(row2.item) ?? [];
+        edges.push(row2);
+        cached.set(row2.item, edges);
+      }
+      this.outgoing.set(e.plan, cached);
+    }
+    return cached.get(e.item) ?? [];
+  }
+  observe(e) {
+    const p = this.snapshot(e.plan);
+    if (!p || p === unknown || !p.visible)
+      return null;
+    const i = p.items.get(e.item);
+    return i?.kind === "task" ? { revision: p.revision, cleanupRev: p.cleanupRev, status: i.status } : null;
+  }
+  acyclic(start) {
+    const visiting = new Set;
+    const stack = [{ e: start, exit: false }];
+    while (stack.length) {
+      if (++this.visits > RELATION_LIMITS.visits || this.limited) {
+        this.limited = true;
+        return false;
+      }
+      const { e, exit } = stack.pop();
+      const key = keyOf(e);
+      if (exit) {
+        visiting.delete(key);
+        this.checked.add(key);
+        continue;
+      }
+      if (this.checked.has(key))
+        continue;
+      if (visiting.has(key))
+        return false;
+      const p = this.snapshot(e.plan);
+      if (!p || p === unknown || p.items.get(e.item)?.kind !== "task") {
+        this.limited = true;
+        return false;
+      }
+      visiting.add(key);
+      stack.push({ e, exit: true });
+      for (const id of p.items.get(e.item).dependencies)
+        stack.push({ e: { plan: e.plan, item: id }, exit: false });
+      for (const edge of this.edges(e))
+        if (edge.live)
+          stack.push({ e: target(edge), exit: false });
+    }
+    return true;
+  }
+  unlocks(edge) {
+    const p = this.snapshot(edge.plan);
+    if (!p || p === unknown || !p.visible || !p.active)
+      return false;
+    const i = p.items.get(edge.item);
+    if (i?.kind !== "task" || i.status !== "pending")
+      return false;
+    const facts2 = i.dependencies.map((id) => {
+      const task = p.items.get(id);
+      return { kind: "task", id, status: task.status };
+    });
+    for (const r of this.edges(dependent(edge)))
+      facts2.push(externalPrerequisite({ item: r.item, target: target(r), observed: r.live ? this.observe(target(r)) : null }));
+    const only = singleUnmet(i.status, facts2);
+    return only?.kind === "task" && only.id === edge.target_item && only.plan === edge.target_plan;
+  }
+}
+function editPlanRelation(db, local, r, child) {
+  const link = r.relation;
+  requireProgress(local.items.some((i) => i.id === r.item && i.kind === "task"));
+  const values = [local.sourceId, local.id, link.kind, r.item, link.plan, link.kind === "requires" ? link.item : ""];
+  const hasStorage = installed(db);
+  if (r.action === "remove") {
+    requireProgress(hasStorage && db.prepare(`DELETE FROM ${table} WHERE source=? AND plan=? AND kind=? AND item=? AND target_plan=? AND target_item=?`).run(...values).changes === 1, "not-found");
+    return;
+  }
+  if (!hasStorage)
+    for (const sql of Object.values(definitions4))
+      db.exec(sql);
+  const graph = new RelationGraph(db, local.sourceId);
+  const p = graph.snapshot(link.plan);
+  requireProgress(p !== unknown && (!p || p.visible), "conflict");
+  let live;
+  if (link.kind === "child-plan") {
+    requireProgress(p && p.revision === link.targetRev, "conflict");
+    requireProgress(identifier(p.owner) && (p.owner === local.sessionId || child?.sessionId === p.owner && child.sourceId === local.sourceId && child.verifiedSource && child.ancestry?.includes(local.sessionId)), "assignment");
+    const occupied = db.prepare(`SELECT 1 FROM ${table} WHERE source=? AND plan=? AND kind='child-plan' AND item=? AND target_plan<>? LIMIT 1`);
+    const incoming = db.prepare(`SELECT 1 FROM ${table} WHERE source=? AND target_plan=? AND kind='child-plan' AND live=1 LIMIT 1`);
+    const outgoing = db.prepare(`SELECT 1 FROM ${table} WHERE source=? AND plan=? AND kind='child-plan' AND live=1 LIMIT 1`);
+    requireProgress(!occupied.get(local.sourceId, local.id, r.item, link.plan) && !incoming.get(local.sourceId, local.id) && !outgoing.get(local.sourceId, link.plan), "invalid");
+    live = true;
+  } else {
+    live = p?.items.get(link.item)?.kind === "task";
+    requireProgress(link.targetRev === (live ? p.revision : 0), "conflict");
+  }
+  db.prepare(`INSERT INTO ${table}(source,plan,kind,item,target_plan,target_item,live) VALUES(?,?,?,?,?,?,?)
+    ON CONFLICT(source,plan,kind,item,target_plan,target_item) DO UPDATE SET live=excluded.live`).run(...values, Number(live));
+  const count = db.prepare(`SELECT count(*) AS n FROM (SELECT 1 FROM ${table} WHERE source=? AND plan=? AND kind=? LIMIT ?)`).get(local.sourceId, local.id, link.kind, RELATION_LIMITS.edges + 1);
+  requireProgress(Number(count?.n) <= RELATION_LIMITS.edges, "invalid");
+  if (live && link.kind === "requires")
+    requireProgress(graph.acyclic({ plan: local.id, item: r.item }), "invalid");
+}
+function childObserver(db, source) {
+  const graph = new RelationGraph(db, source);
+  const facts2 = new Map;
+  return (plan, live) => {
+    if (!live)
+      return null;
+    if (!facts2.has(plan)) {
+      const p = graph.snapshot(plan);
+      if (p && p !== unknown && p.visible) {
+        const items = [...p.items.values()];
+        const { done, total } = countItems(items);
+        facts2.set(plan, {
+          revision: p.revision,
+          cleanupRev: p.cleanupRev,
+          done,
+          total,
+          blocked: p.active && items.some((i) => i.kind === "task" && i.status === "blocked")
+        });
+      } else
+        facts2.set(plan, null);
+    }
+    return facts2.get(plan) ?? null;
+  };
+}
+function readChildTasks(db, source, plan) {
+  const outgoing = db.prepare(`SELECT ${columns} FROM ${table} WHERE source=? AND plan=? AND kind='child-plan'
+    ORDER BY item,target_plan LIMIT ?`);
+  const edges = outgoing.all(source, plan, RELATION_LIMITS.edges + 1);
+  if (!edges.length)
+    return;
+  const observe = childObserver(db, source);
+  const rows = edges.slice(0, RELATION_LIMITS.edges).map((e) => ({ plan: e.target_plan, item: e.item, observed: observe(e.target_plan, e.live === 1) }));
+  return { coverage: edges.length <= RELATION_LIMITS.edges && rows.every((r) => r.observed !== null) ? "complete" : "partial", rows };
+}
+function childPlanRollups(db, source) {
+  if (!installed(db))
+    return () => {
+      return;
+    };
+  const observe = childObserver(db, source);
+  const targets = db.prepare(`SELECT target_plan, max(live) AS live FROM ${table} WHERE source=? AND plan=? AND kind='child-plan'
+    GROUP BY target_plan ORDER BY target_plan LIMIT ?`);
+  return (plan) => {
+    const rows = targets.all(source, plan, RELATION_LIMITS.plans + 1);
+    if (!rows.length)
+      return;
+    const plans = rows.slice(0, RELATION_LIMITS.plans).map((r) => ({ plan: r.target_plan, observed: observe(r.target_plan, r.live === 1) }));
+    return { coverage: rows.length <= RELATION_LIMITS.plans && plans.every((r) => r.observed !== null) ? "complete" : "partial", plans };
+  };
+}
+function projectPlanRelations(db, pin) {
+  const { source, plan } = pin;
+  const requires = [], requiredBy = [];
+  let coverage = "complete";
+  let children;
+  if (installed(db)) {
+    children = readChildTasks(db, source, plan);
+    const read = (column, live) => db.prepare(`SELECT ${columns} FROM ${table}
+      WHERE source=? AND ${column}=? AND kind='requires' ${live} ORDER BY plan,item,target_plan,target_item LIMIT ?`).all(source, plan, RELATION_LIMITS.edges + 1);
+    const outgoing = read("plan", ""), incoming = read("target_plan", "AND live=1");
+    const graph = new RelationGraph(db, source);
+    let valid = outgoing.length <= RELATION_LIMITS.edges && incoming.length <= RELATION_LIMITS.edges;
+    for (const r of outgoing.slice(0, RELATION_LIMITS.edges)) {
+      const observed = r.live ? graph.observe(target(r)) : null;
+      const sound = !r.live || graph.acyclic(dependent(r));
+      valid &&= sound;
+      requires.push({ item: r.item, target: target(r), observed: sound ? observed : null });
+    }
+    for (const r of incoming.slice(0, RELATION_LIMITS.edges)) {
+      const observed = graph.observe(dependent(r));
+      const sound = graph.acyclic(dependent(r));
+      valid &&= sound;
+      requiredBy.push({
+        item: r.target_item,
+        dependent: dependent(r),
+        observed: sound ? observed : null,
+        unlocks: sound && observed !== null && graph.observe(target(r)) !== null && graph.unlocks(r)
+      });
+    }
+    if (!valid || graph.limited) {
+      coverage = "partial";
+      for (const r of requiredBy)
+        r.unlocks = false;
+    }
+  }
+  const facts2 = { version: PLAN_RELATIONS, ...pin, coverage, requires, requiredBy, ...children ? { children } : {} };
+  return { ...facts2, token: createHash5("sha256").update(JSON.stringify(facts2)).digest("hex") };
+}
+
 // shared/assignment-binding.ts
 function currentBinding(value, plan, itemId) {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -3824,7 +4322,7 @@ function currentBinding(value, plan, itemId) {
 }
 
 // shared/delegation-validation.ts
-import { createHash as createHash5 } from "node:crypto";
+import { createHash as createHash6 } from "node:crypto";
 var DELEGATION_PROOF_LIMITS = { snapshots: DIGEST_LIMITS.snapshots, bytes: DIGEST_LIMITS.bytes };
 function plan(value, source, id, revision, owner) {
   const p = value;
@@ -3903,11 +4401,11 @@ function disjointLink(previous, next, c, assigned) {
     requireProgress(taskFacts(expected, next) === taskFacts(b, next), "conflict");
   }
 }
-function delegationRevision(db, binding, intent) {
+function delegationRevision(db, binding, intent, budget) {
   const r = parseRequest(intent.request), source = intent.caller.sourceId, owner = intent.caller.sessionId;
   requireProgress(r.op === "delegate" && r.assign.length > 0 && identifier(source) && identifier(owner), "conflict");
   const receipt = db.prepare("SELECT payload_hash FROM receipts WHERE source=? AND plan=? AND oid=?").get(source, r.plan, r.oid);
-  requireProgress(receipt?.payload_hash === createHash5("sha256").update(canonical([r, source, owner])).digest("hex"), "conflict");
+  requireProgress(receipt?.payload_hash === createHash6("sha256").update(canonical([r, source, owner])).digest("hex"), "conflict");
   requireProgress(binding.verified && binding.sourceId === source && db.prepare("SELECT verified FROM sources WHERE id=?").get(source)?.verified === 1, "source-unverified");
   const control = runControl(db);
   requireProgress(control.enabled && control.generation === intent.generation, "disabled");
@@ -3918,6 +4416,10 @@ function delegationRevision(db, binding, intent) {
   const admit = (text) => {
     requireProgress(typeof text === "string", "conflict");
     bytes += Buffer.byteLength(text);
+    if (budget) {
+      budget.remaining -= Buffer.byteLength(text);
+      requireProgress(budget.remaining >= 0, "busy");
+    }
     requireProgress(bytes <= DELEGATION_PROOF_LIMITS.bytes, "conflict");
     try {
       return JSON.parse(text);
@@ -3969,7 +4471,7 @@ function delegationRevision(db, binding, intent) {
 }
 
 // shared/store.ts
-import { randomUUID as randomUUID3, createHash as createHash6 } from "node:crypto";
+import { randomUUID as randomUUID3, createHash as createHash7 } from "node:crypto";
 import { lstatSync as lstatSync3, openSync as openSync3, readSync, closeSync as closeSync3, realpathSync as realpathSync3, chmodSync, fstatSync, fsyncSync as fsyncSync2 } from "node:fs";
 import path3 from "node:path";
 
@@ -4005,7 +4507,7 @@ function resumeSelection(db, binding, r, now = () => performance.now()) {
   if (meta.store_id !== r.storeId || meta.enabled !== 1 || source?.verified !== 1)
     return null;
   requireProgress(Number(db.prepare("PRAGMA busy_timeout").get().timeout) <= 1000, "binding");
-  const installed = cleanupInstalled(db);
+  const installed2 = cleanupInstalled(db);
   const result = { storeId: r.storeId, sourceId: r.sourceId, sessionId: r.sessionId, candidates: [], omitted: false, incomplete: false, limit: null, work: { planSlots: 0, snapshots: 0, inputBytes: 0 } };
   const start = now();
   let last = start;
@@ -4043,7 +4545,7 @@ function resumeSelection(db, binding, r, now = () => performance.now()) {
       throw new ProgressError("corrupt");
     }
     const p = validPlan2(value, r.sourceId, row2.id, Number(row2.revision));
-    const cleanup2 = installed ? db.prepare("SELECT state,generation FROM cleanup_state WHERE source=? AND plan=?").get(r.sourceId, row2.id) : undefined;
+    const cleanup2 = installed2 ? db.prepare("SELECT state,generation FROM cleanup_state WHERE source=? AND plan=?").get(r.sourceId, row2.id) : undefined;
     if (cleanup2)
       requireProgress(["visible", "archived", "deleted"].includes(String(cleanup2.state)) && Number.isSafeInteger(cleanup2.generation) && Number(cleanup2.generation) > 0 && cleanup2.state !== "deleted", "corrupt");
     if (expired())
@@ -4077,7 +4579,7 @@ function resumeSelection(db, binding, r, now = () => performance.now()) {
 
 // shared/store.ts
 function digest(value) {
-  return createHash6("sha256").update(value).digest("hex");
+  return createHash7("sha256").update(value).digest("hex");
 }
 var userCancelActor = JSON.stringify(USER_CANCEL_ACTOR);
 function activityTime(value) {
@@ -4304,11 +4806,13 @@ class Store {
   }
   afterRun(key, generation, child, disposition) {
     return this.transaction(true, () => {
-      afterRun(this.db, key, generation, child, disposition);
       const i = reservedIntent(this.db, key);
-      if (!i)
+      const prior = i?.request.label === undefined ? undefined : reservationObservation(this.db, i);
+      afterRun(this.db, key, generation, child, disposition);
+      if (!i || i.request.label !== undefined && generation !== i.generation)
         return;
-      if (!child || disposition !== "returned" || !this.runControlInTransaction(i.generation)) {
+      const observation = i.request.label === undefined ? undefined : reservationObservation(this.db, i);
+      if (!child || disposition !== "returned" || !this.runControlInTransaction(i.generation) || i.request.label !== undefined && (prior?.state !== "pending" || observation?.state !== "returned" || observation.child !== child.sessionId)) {
         settleIntent(this.db, i, undefined, "dispatch-unconfirmed");
         return;
       }
@@ -4449,8 +4953,14 @@ class Store {
   search(options = {}) {
     return this.transaction(false, () => searchWindow(this.db, this.readBinding, options));
   }
-  searchState(storeId, keys) {
-    return this.transaction(false, () => searchState(this.db, this.readBinding, storeId, keys));
+  searchState(storeId, keys, relations = false) {
+    return this.transaction(false, () => {
+      const state = searchState(this.db, this.readBinding, storeId, keys);
+      if (!relations)
+        return state;
+      const row2 = state.data[0];
+      return { ...state, planRelations: row2.exists && row2.revision !== null ? this.relationsAt({ source: row2.source, plan: row2.plan, revision: row2.revision, cleanupRev: row2.cleanup.revision }) : null };
+    });
   }
   mentionCandidates(directory, alive = () => true) {
     requireProgress(directory === null || typeof directory === "string" && directory.length <= 4096 && !directory.includes("\x00"));
@@ -4502,7 +5012,7 @@ class Store {
       }
       const project = sessionsComplete && !projectUnknown && projects.size === 1 ? [...projects][0] : undefined;
       let source = "", id = "";
-      const installed = cleanupInstalled(this.db);
+      const installed2 = cleanupInstalled(this.db);
       const next = this.db.prepare("SELECT source,id,revision,length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE (source,id)>(?,?) ORDER BY source,id LIMIT 1");
       const snapshot = this.db.prepare("SELECT CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM plans WHERE source=? AND id=?");
       let exhausted = false;
@@ -4516,7 +5026,7 @@ class Store {
         source = String(row2.source);
         id = String(row2.id);
         requireProgress(identifier(source) && identifier(id), "corrupt");
-        const state = installed ? cleanupState(this.db, source, id) : undefined;
+        const state = installed2 ? cleanupState(this.db, source, id) : undefined;
         if (state && state.state !== "visible")
           continue;
         const bytes = Number(row2.bytes);
@@ -4664,6 +5174,22 @@ class Store {
   get(source, id) {
     return this.transaction(false, () => this.raw(source, id));
   }
+  planRelations(r) {
+    return this.transaction(false, () => {
+      requireProgress(identifier(r.source) && identifier(r.plan) && graphInteger(r.revision, 1) && graphInteger(r.cleanupRev));
+      requireProgress(this.matchesReadBinding(r.binding) && this.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id === r.storeId, "conflict");
+      const row2 = this.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(r.source, r.plan);
+      const state = cleanupInstalled(this.db) ? cleanupState(this.db, r.source, r.plan) : undefined;
+      requireProgress(row2 && state?.state !== "deleted", "not-found");
+      requireProgress(row2.revision === r.revision && (state?.generation ?? 0) === r.cleanupRev, "conflict");
+      return this.relationsAt(r);
+    });
+  }
+  relationsAt({ source, plan: plan2, revision, cleanupRev }) {
+    if (!this.readBinding.verified || this.db.prepare("SELECT verified FROM sources WHERE id=?").get(source)?.verified !== 1)
+      return null;
+    return projectPlanRelations(this.db, { source, plan: plan2, revision, cleanupRev });
+  }
   planGraph(r) {
     return this.transaction(false, () => {
       requireProgress(identifier(r.storeId) && identifier(r.source) && identifier(r.plan) && graphInteger(r.revision, 1) && graphInteger(r.cleanupRev));
@@ -4732,7 +5258,7 @@ class Store {
     }
   }
   summary(p) {
-    const { items, links: _links, boundCanonicalPath: _bound, turnObservation: _turn, ...rest } = p;
+    const { items, links: _links, boundCanonicalPath: _bound, turnObservation: _turn, childPlans: _children, ...rest } = p;
     const state = cleanupInstalled(this.db) ? cleanupState(this.db, p.sourceId, p.id) : undefined;
     return { ...rest, mainSessionKind: this.mainSessionKind(p.sourceId, p.sessionId), ...state ? { cleanup: { state: state.state, revision: Number(state.generation) } } : {}, counts: countItems(items), working: items.filter((i) => i.kind === "task" && i.status === "working").map((i) => i.id) };
   }
@@ -4746,23 +5272,29 @@ class Store {
       const limit = options.limit ?? LIMITS.pageSize;
       const cursor = options.cursor ?? 0;
       requireProgress(options.archived === undefined || options.archived === "exclude" || options.archived === "only");
-      const installed = cleanupInstalled(this.db);
-      const cleanupWhere = installed ? ` AND ${options.archived === "only" ? "" : "NOT "}EXISTS(SELECT 1 FROM cleanup_state cs WHERE cs.source=plans.source AND cs.plan=plans.id AND cs.state='archived')` : options.archived === "only" ? " AND 0" : "";
+      const installed2 = cleanupInstalled(this.db);
+      const cleanupWhere = installed2 ? ` AND ${options.archived === "only" ? "" : "NOT "}EXISTS(SELECT 1 FROM cleanup_state cs WHERE cs.source=plans.source AND cs.plan=plans.id AND cs.state='archived')` : options.archived === "only" ? " AND 0" : "";
       requireProgress(Number.isSafeInteger(cursor) && cursor >= 0 && Number.isInteger(limit) && limit > 0 && limit <= LIMITS.maxPageSize);
       const where = ["(? IS NULL OR source=?)", `(? IS NULL OR json_extract(snapshot,'$.sessionId')=? OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=?) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=?))`, `(? IS NULL OR ${directoryExpression("json_extract(snapshot,'$.directory')")}=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.source=plans.source AND ${directoryExpression("json_extract(s.actor,'$.directory')")}=? AND (s.id=json_extract(plans.snapshot,'$.sessionId') OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=s.id) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=s.id))))`].join(" AND ");
       const directory = directoryFilter(options.directory) ?? null;
       const rows = this.db.prepare(`SELECT snapshot FROM plans WHERE ${where}${cleanupWhere} ORDER BY source,id LIMIT ? OFFSET ?`).all(options.source ?? null, options.source ?? null, options.session ?? null, options.session ?? null, options.session ?? null, options.session ?? null, directory, directory, directory, limit + 1, cursor);
-      const data = rows.slice(0, limit).map((r) => this.summary(JSON.parse(String(r.snapshot))));
+      const binding = this.readBinding;
+      const childRollup = options.childPlans && binding.verified && binding.sourceId && this.db.prepare("SELECT verified FROM sources WHERE id=?").get(binding.sourceId)?.verified === 1 ? childPlanRollups(this.db, binding.sourceId) : null;
+      const data = rows.slice(0, limit).map((r) => {
+        const plan2 = this.summary(JSON.parse(String(r.snapshot)));
+        const childPlans = plan2.sourceId === binding.sourceId ? childRollup?.(plan2.id) : undefined;
+        return childPlans ? { ...plan2, childPlans } : plan2;
+      });
       return { ...this.metadata(), data, nextCursor: rows.length > limit ? String(cursor + limit) : null };
     });
   }
-  detail(source, id, page = 0) {
-    return this.detailPage(source, id, page);
+  detail(source, id, page = 0, relations = false) {
+    return this.detailPage(source, id, page, undefined, relations);
   }
   mentionDetail(source, id, page = 0) {
     return this.detailPage(source, id, page, 1024 * 1024);
   }
-  detailPage(source, id, page, snapshotBytes) {
+  detailPage(source, id, page, snapshotBytes, relations = false) {
     return this.transaction(false, () => {
       if (snapshotBytes !== undefined) {
         const row2 = this.db.prepare("SELECT length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id=?").get(source, id);
@@ -4796,11 +5328,13 @@ class Store {
         else
           contributions.push(JSON.parse(String(r.payload)));
       }
+      const plan2 = this.summary(p);
       return {
         ...this.metadata(),
         ...snapshotBytes === undefined ? {} : { assembly: { itemCount: p.items.length, userCancelRevisions } },
-        plan: this.summary(p),
+        plan: plan2,
         links: p.links,
+        ...relations && page === 0 ? { planRelations: this.relationsAt({ source, plan: id, revision: p.revision, cleanupRev: plan2.cleanup?.revision ?? 0 }) } : {},
         items: { data: p.items.slice(start, start + LIMITS.pageSize).map((i) => {
           const { blocker, ...item } = i;
           return p.lifecycle === "active" && i.kind === "task" && i.status === "blocked" && validBlockerAnnotation(blocker, p.revision) ? { ...item, blocker } : item;
@@ -4964,25 +5498,25 @@ class Store {
           reason("invalid-snapshot");
         return p;
       };
-      const target = load(to);
-      if (!target)
+      const target2 = load(to);
+      if (!target2)
         return result;
       result.validTarget = true;
-      result.interval.targetLifecycle = target.lifecycle;
-      result.interval.targetReportedAt = target.reportedAt;
+      result.interval.targetLifecycle = target2.lifecycle;
+      result.interval.targetReportedAt = target2.reportedAt;
       result.interval.coverageStart = result.interval.coverageEnd = to;
-      result.interval.coverageStartReportedAt = result.interval.coverageEndReportedAt = target.reportedAt;
-      result.counts.after = countItems(target.items);
+      result.interval.coverageStartReportedAt = result.interval.coverageEndReportedAt = target2.reportedAt;
+      result.counts.after = countItems(target2.items);
       if (after === undefined) {
         result.availability = "initial";
         result.complete = true;
         return result;
       }
-      const baseline = after === to ? target : load(after, true);
+      const baseline = after === to ? target2 : load(after, true);
       result.availability = baseline ? "comparison" : "baseline-unavailable";
       if (baseline)
-        result.counts = endpointCounts(baseline, target);
-      let newer = target;
+        result.counts = endpointCounts(baseline, target2);
+      let newer = target2;
       while (newer.revision > after) {
         if (result.work.intervalSnapshots >= DIGEST_LIMITS.snapshots) {
           reason("revision-bound");
@@ -5004,7 +5538,7 @@ class Store {
           reason("invalid-snapshot");
           break;
         }
-        aggregatePair(result, older, newer, target);
+        aggregatePair(result, older, newer, target2);
         newer = older;
         result.interval.coverageStart = older.revision;
         result.interval.coverageStartReportedAt = older.reportedAt;
@@ -5097,6 +5631,8 @@ class Store {
       requireProgress(cleanup2?.state !== "archived", "closed");
       const source = this.db.prepare("SELECT verified FROM sources WHERE id=?").get(actor.sourceId);
       requireProgress(source, "binding");
+      if (r.op === "relate")
+        requireProgress(actor.verifiedSource && source.verified === 1 && this.readBinding.verified && this.readBinding.sourceId === actor.sourceId, "source-unverified");
       const replay = this.db.prepare("SELECT * FROM receipts WHERE source=? AND plan=? AND oid=?").get(actor.sourceId, r.plan, r.oid);
       if (replay) {
         requireProgress(replay.payload_hash === hash3, "operation-reused");
@@ -5180,6 +5716,8 @@ class Store {
         }
       }
       let changed;
+      if (r.op === "relate")
+        editPlanRelation(this.db, previous, r, child);
       if (r.op === "change" || r.op === "finish" && r.changes) {
         const attributed = r.attributed ?? actor.sessionId;
         if (r.attributed)
@@ -5239,7 +5777,7 @@ class Store {
         p.document = { ...p.document, path: capture.path, checklistSynchronized: false };
         p.boundCanonicalPath = capture.canonicalPath;
       }
-      if (p.document.path && !binding) {
+      if (p.document.path && !binding && r.op !== "relate") {
         requireProgress(capture?.path === p.document.path, "binding");
         const oldHash = p.document.hash;
         p.document.state = capture.state;
@@ -5375,7 +5913,7 @@ import { closeSync as closeSync4, constants, fstatSync as fstatSync2, fsyncSync 
 import path5 from "node:path";
 import { homedir } from "node:os";
 import { randomUUID as randomUUID4 } from "node:crypto";
-import { createHash as createHash7 } from "node:crypto";
+import { createHash as createHash8 } from "node:crypto";
 class ManagedBindingError extends Error {
   code;
   constructor(code = "managed-binding-invalid") {
@@ -5477,7 +6015,7 @@ function stableFile(a, b) {
 }
 function initialJournalStage(file, bytes) {
   need(path5.basename(file) === "migration.json");
-  return `${file}.stage-prepare-${createHash7("sha256").update(bytes).digest("hex")}`;
+  return `${file}.stage-prepare-${createHash8("sha256").update(bytes).digest("hex")}`;
 }
 function readInitialJournalPair(file, maxBytes) {
   const before = lstatSync5(file, { bigint: true, throwIfNoEntry: false });
@@ -5547,7 +6085,7 @@ function publishPrivateJson(file, value, replace = false, initialJournal = false
   }
 }
 function managedExpectationFile(binding) {
-  const identity2 = createHash7("sha256").update(JSON.stringify([binding.source.id, binding.installId])).digest("hex");
+  const identity2 = createHash8("sha256").update(JSON.stringify([binding.source.id, binding.installId])).digest("hex");
   return path5.join(path5.dirname(binding.database), `managed-expectation-${identity2}.json`);
 }
 function readManagedExpectation(binding) {
@@ -5655,18 +6193,18 @@ function migrationOwnership(bytes) {
     throw new SetupError("managed-journal-unsupported");
   };
   const object = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-  const exact = (v, names) => Object.keys(v).length === names.length && names.every((n) => Object.hasOwn(v, n));
-  const hashes = (v, names) => object(v) && exact(v, names) && Object.values(v).every((h) => typeof h === "string" && /^[a-f0-9]{64}$/.test(h));
+  const exact2 = (v, names) => Object.keys(v).length === names.length && names.every((n) => Object.hasOwn(v, n));
+  const hashes = (v, names) => object(v) && exact2(v, names) && Object.values(v).every((h) => typeof h === "string" && /^[a-f0-9]{64}$/.test(h));
   let m;
   try {
     m = JSON.parse(bytes);
   } catch {
     return invalid();
   }
-  if (!object(m) || !exact(m, ["product", "installId", "active", "files", "releases"]) || m.product !== "openchamber-agent-progress" || typeof m.installId !== "string" || !m.installId || m.installId.length > 256 || m.installId.includes("\x00") || typeof m.active !== "string" || !/^[a-f0-9]{64}$/.test(m.active) || !object(m.releases) || !Object.hasOwn(m.releases, m.active) || !hashes(m.files, ["SKILL.md", "index.js", "package.json", "progress-binding.json", "remove.js"]))
+  if (!object(m) || !exact2(m, ["product", "installId", "active", "files", "releases"]) || m.product !== "openchamber-agent-progress" || typeof m.installId !== "string" || !m.installId || m.installId.length > 256 || m.installId.includes("\x00") || typeof m.active !== "string" || !/^[a-f0-9]{64}$/.test(m.active) || !object(m.releases) || !Object.hasOwn(m.releases, m.active) || !hashes(m.files, ["SKILL.md", "index.js", "package.json", "progress-binding.json", "remove.js"]))
     return invalid();
   for (const [id, r] of Object.entries(m.releases)) {
-    if (!/^[a-f0-9]{64}$/.test(id) || !object(r) || !exact(r, ["version", "files"]) || typeof r.version !== "string" || !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(r.version) || !hashes(r.files, ["SKILL.md", "index.js", "progress-binding.json"]))
+    if (!/^[a-f0-9]{64}$/.test(id) || !object(r) || !exact2(r, ["version", "files"]) || typeof r.version !== "string" || !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(r.version) || !hashes(r.files, ["SKILL.md", "index.js", "progress-binding.json"]))
       return invalid();
   }
   return m;
@@ -6611,7 +7149,7 @@ function scan(store, detail, now, options, durationDetail) {
 }
 
 // shared/release.ts
-var RELEASE = "1.9.0";
+var RELEASE = "1.10.0";
 
 // service/request-worker.ts
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
@@ -6634,19 +7172,19 @@ function need3(value) {
   if (!value)
     throw new SetupError("managed-journal-unsupported");
 }
-function record2(value) {
+function record3(value) {
   need3(value !== null && typeof value === "object" && !Array.isArray(value));
 }
 function keys(value, names) {
-  record2(value);
+  record3(value);
   need3(Object.keys(value).length === names.length && names.every((name2) => Object.hasOwn(value, name2)));
 }
 function reviewKeys(value, names) {
-  record2(value);
+  record3(value);
   keys(value, Object.hasOwn(value, "volumeIdentity") ? [...names, "volumeIdentity"] : names);
 }
 var hash3 = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
-var integer4 = (value) => Number.isSafeInteger(value) && value >= 0;
+var integer5 = (value) => Number.isSafeInteger(value) && value >= 0;
 var text = (value, max = 256) => typeof value === "string" && value.length > 0 && !value.includes("\x00") && Buffer.byteLength(value) <= max;
 var version = (value) => text(value) && /^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(value);
 function pathname(value) {
@@ -6683,7 +7221,7 @@ function capture(value) {
 }
 function step(value, fresh = false) {
   keys(value, ["name", "batch"]);
-  need3((fresh ? MANAGED_FRESH_STEPS : MANAGED_MIGRATION_STEPS).includes(value.name) && integer4(value.batch));
+  need3((fresh ? MANAGED_FRESH_STEPS : MANAGED_MIGRATION_STEPS).includes(value.name) && integer5(value.batch));
   need3(["remove-selector", "remove-discovery"].includes(value.name) || value.batch === 0);
 }
 function sameManagedStep(a, b) {
@@ -6717,14 +7255,14 @@ function claims(value, known, anticipated = false, objectOnly = false) {
 }
 function intent(value, known, fresh = false) {
   keys(value, ["requestDigest", "expectedSequence", "step", "effect", "before", "after", "captureBefore", "captureReviewSequence"]);
-  need3(hash3(value.requestDigest) && integer4(value.expectedSequence));
+  need3(hash3(value.requestDigest) && integer5(value.expectedSequence));
   step(value.step, fresh);
   need3(value.step.name !== "prepare" && ["intent", "uncertain", "committed"].includes(value.effect));
   const objectOnly = fresh && ["create-store"].includes(value.step.name);
   claims(value.before, known, false, objectOnly);
   claims(value.after, known, true, objectOnly);
   capture(value.captureBefore);
-  need3(value.captureReviewSequence === null || integer4(value.captureReviewSequence) && value.captureReviewSequence > 0 && value.captureReviewSequence <= value.expectedSequence && ["enable", "disable"].includes(value.step.name));
+  need3(value.captureReviewSequence === null || integer5(value.captureReviewSequence) && value.captureReviewSequence > 0 && value.captureReviewSequence <= value.expectedSequence && ["enable", "disable"].includes(value.step.name));
 }
 function managedJournalBinding(journal) {
   const { protocolVersion, schemaVersion, installId, version: version2, database, storeId, source } = journal;
@@ -6789,7 +7327,7 @@ function parseManagedFreshStepJournal(bytes) {
   need3(m.format === 3 && m.planKind === "fresh" && m.product === "openchamber-agent-progress-managed");
   need3(m.phase === "pending" || m.phase === "complete");
   need3(typeof m.operationId === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(m.operationId));
-  need3(integer4(m.sequence) && m.sequence >= 1 && typeof m.state === "string" && Object.hasOwn(MANAGED_OPERATION_TRANSITIONS, m.state));
+  need3(integer5(m.sequence) && m.sequence >= 1 && typeof m.state === "string" && Object.hasOwn(MANAGED_OPERATION_TRANSITIONS, m.state));
   keys(m.consent, ["reviewDigest", "targetDigest", "planDigest"]);
   need3(Object.values(m.consent).every(hash3));
   keys(m.expectation, ["version", "fingerprint"]);
@@ -6844,7 +7382,7 @@ function parseManagedFreshStepJournal(bytes) {
   need3(m.state === "running" || m.receipt !== null);
   if (m.receipt !== null) {
     keys(m.receipt, ["requestDigest", "expectedSequence", "sequence", "step", "outcome"]);
-    need3(hash3(m.receipt.requestDigest) && integer4(m.receipt.expectedSequence) && integer4(m.receipt.sequence) && m.receipt.sequence === m.sequence && m.receipt.sequence === m.receipt.expectedSequence + 1 && ["applied", "failed"].includes(m.receipt.outcome));
+    need3(hash3(m.receipt.requestDigest) && integer5(m.receipt.expectedSequence) && integer5(m.receipt.sequence) && m.receipt.sequence === m.sequence && m.receipt.sequence === m.receipt.expectedSequence + 1 && ["applied", "failed"].includes(m.receipt.outcome));
     if (m.receipt.step !== null)
       step(m.receipt.step, true);
     const receipt = m.receipt;
@@ -6867,7 +7405,7 @@ function parseManagedFreshStepJournal(bytes) {
   };
   for (const renewal of m.captureRenewals) {
     keys(renewal, ["reviewDigest", "sequence", "priorIntent"]);
-    need3(hash3(renewal.reviewDigest) && integer4(renewal.sequence) && renewal.sequence > previous && renewal.sequence <= m.sequence);
+    need3(hash3(renewal.reviewDigest) && integer5(renewal.sequence) && renewal.sequence > previous && renewal.sequence <= m.sequence);
     intent(renewal.priorIntent, known, true);
     const i = renewal.priorIntent;
     need3(i.step.name === "enable" && i.expectedSequence < renewal.sequence && plan2.findIndex((s) => sameManagedStep(s, i.step)) <= completed + 1 && facts2.storeMode === "create");
@@ -6956,13 +7494,13 @@ function parseManagedStepJournal(bytes) {
   need3(m.format === 2 && m.product === "openchamber-agent-progress-managed");
   need3(["pending", "removed", "complete"].includes(m.phase) && text(m.legacyInstallId) && m.legacyInstallId !== raw.installId);
   need3(typeof m.operationId === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(m.operationId));
-  need3(integer4(m.sequence) && m.sequence >= 1 && typeof m.state === "string" && Object.hasOwn(MANAGED_OPERATION_TRANSITIONS, m.state));
+  need3(integer5(m.sequence) && m.sequence >= 1 && typeof m.state === "string" && Object.hasOwn(MANAGED_OPERATION_TRANSITIONS, m.state));
   keys(m.consent, ["reviewDigest", "targetDigest", "planDigest"]);
   need3(Object.values(m.consent).every(hash3));
   keys(m.expectation, ["version", "fingerprint"]);
   need3(version(m.expectation.version) && hash3(m.expectation.fingerprint));
   const known = new Set, legacy = m.legacy;
-  record2(legacy);
+  record3(legacy);
   if (legacy.kind === "manifest") {
     reviewKeys(legacy, ["kind", "ownership", "ownershipDigest", "claims"]);
     need3(text(legacy.ownership, MANAGED_STEP_LIMITS.journalBytes) && hash3(legacy.ownershipDigest) && digest(legacy.ownership) === legacy.ownershipDigest);
@@ -6981,7 +7519,7 @@ function parseManagedStepJournal(bytes) {
     } catch {
       throw new SetupError("managed-journal-unsupported");
     }
-    record2(event);
+    record3(event);
     need3(event.action === "remove-capture" && event.installId === m.legacyInstallId);
   }
   claims(legacy.claims, known);
@@ -7027,7 +7565,7 @@ function parseManagedStepJournal(bytes) {
   need3(m.state === "running" || m.receipt !== null);
   if (m.receipt !== null) {
     keys(m.receipt, ["requestDigest", "expectedSequence", "sequence", "step", "outcome"]);
-    need3(hash3(m.receipt.requestDigest) && integer4(m.receipt.expectedSequence) && integer4(m.receipt.sequence) && m.receipt.sequence === m.sequence && m.receipt.sequence === m.receipt.expectedSequence + 1 && ["applied", "failed"].includes(m.receipt.outcome));
+    need3(hash3(m.receipt.requestDigest) && integer5(m.receipt.expectedSequence) && integer5(m.receipt.sequence) && m.receipt.sequence === m.sequence && m.receipt.sequence === m.receipt.expectedSequence + 1 && ["applied", "failed"].includes(m.receipt.outcome));
     if (m.receipt.step !== null)
       step(m.receipt.step);
     need3(sameManagedStep(m.receipt.step, m.step) || sameManagedStep(m.receipt.step, m.lastCompleted));
@@ -7050,7 +7588,7 @@ function parseManagedStepJournal(bytes) {
   };
   for (const renewal of renewals) {
     keys(renewal, ["reviewDigest", "sequence", "priorIntent"]);
-    need3(hash3(renewal.reviewDigest) && integer4(renewal.sequence) && renewal.sequence > previous && renewal.sequence <= m.sequence);
+    need3(hash3(renewal.reviewDigest) && integer5(renewal.sequence) && renewal.sequence > previous && renewal.sequence <= m.sequence);
     intent(renewal.priorIntent, known);
     need3(["enable", "disable"].includes(renewal.priorIntent.step.name) && renewal.priorIntent.expectedSequence < renewal.sequence);
     const priorIntent = renewal.priorIntent;
@@ -7119,11 +7657,11 @@ function readMigration(env) {
   }
   return { binding, phase: m.phase, legacyInstallId: m.legacyInstallId };
 }
-function writeMigration(env, record3) {
+function writeMigration(env, record4) {
   const { prior, file } = { prior: readMigration(env), file: migrationFile(env) };
-  if (prior && (canonical(prior.binding) !== canonical(record3.binding) || prior.legacyInstallId !== record3.legacyInstallId))
+  if (prior && (canonical(prior.binding) !== canonical(record4.binding) || prior.legacyInstallId !== record4.legacyInstallId))
     throw new SetupError("managed-migration-conflict");
-  publishPrivateJson(file, { ...record3.binding, migration: { format: 1, product: "openchamber-agent-progress-managed", phase: record3.phase, legacyInstallId: record3.legacyInstallId } }, !!prior);
+  publishPrivateJson(file, { ...record4.binding, migration: { format: 1, product: "openchamber-agent-progress-managed", phase: record4.phase, legacyInstallId: record4.legacyInstallId } }, !!prior);
 }
 function sameMigrationTarget(a, b) {
   return a.database === b.database && a.storeId === b.storeId && canonical(a.source) === canonical(b.source);
@@ -7147,8 +7685,8 @@ function legacyMigration(env) {
     throw migrationError(e);
   }
 }
-function removalRecorded(record3) {
-  const file = path9.join(path9.dirname(record3.binding.database), "installation-history.jsonl");
+function removalRecorded(record4) {
+  const file = path9.join(path9.dirname(record4.binding.database), "installation-history.jsonl");
   managedPath(file);
   const s = lstatSync7(file);
   if (!s.isFile() || s.isSymbolicLink() || !privatePaths([path9.dirname(file), file]))
@@ -7157,14 +7695,14 @@ function removalRecorded(record3) {
 `).some((line) => {
     try {
       const e = JSON.parse(line);
-      return e.action === "remove-capture" && e.installId === record3.legacyInstallId;
+      return e.action === "remove-capture" && e.installId === record4.legacyInstallId;
     } catch {
       return false;
     }
   });
 }
-function readRemovalReceipt(record3, retained, evidence, read = () => ({ kind: "unavailable" })) {
-  const b = record3.binding;
+function readRemovalReceipt(record4, retained, evidence, read = () => ({ kind: "unavailable" })) {
+  const b = record4.binding;
   const conflict = () => {
     throw new SetupError("managed-migration-conflict");
   };
@@ -7174,7 +7712,7 @@ function readRemovalReceipt(record3, retained, evidence, read = () => ({ kind: "
     object: { device: String(s.dev), inode: String(s.ino), birthNs: String(s.birthtimeNs) }
   });
   const placement = (live2) => requireSameManagedVolume(compareManagedVolumePlacement(live2, evidence, read));
-  if (!b.source.verified || !record3.legacyInstallId || record3.legacyInstallId === b.installId)
+  if (!b.source.verified || !record4.legacyInstallId || record4.legacyInstallId === b.installId)
     conflict();
   for (const root of [b.source.configRoot, b.source.dataRoot, path9.dirname(b.database)]) {
     managedPath(root);
@@ -7242,7 +7780,7 @@ function readRemovalReceipt(record3, retained, evidence, read = () => ({ kind: "
       continue;
     try {
       const event = JSON.parse(line);
-      if (event?.action === "remove-capture" && event.installId === record3.legacyInstallId) {
+      if (event?.action === "remove-capture" && event.installId === record4.legacyInstallId) {
         entry2 = line;
         break;
       }
@@ -8073,21 +8611,21 @@ class SetupController {
     this.migrationDiagnostic = undefined;
     const observed = (state, captureEnabled = null) => ({ state, captureEnabled });
     try {
-      const record3 = readMigration(this.managedEnv), legacy = legacyMigration(this.managedEnv);
-      if (record3) {
-        if (record3.phase === "complete" && (!this.binding || legacy))
+      const record4 = readMigration(this.managedEnv), legacy = legacyMigration(this.managedEnv);
+      if (record4) {
+        if (record4.phase === "complete" && (!this.binding || legacy))
           return observed("conflict");
-        if (this.binding && canonical(this.binding) !== canonical(record3.binding))
+        if (this.binding && canonical(this.binding) !== canonical(record4.binding))
           return observed("conflict");
-        if (legacy && !sameMigrationTarget(legacy.binding, record3.binding))
+        if (legacy && !sameMigrationTarget(legacy.binding, record4.binding))
           return observed("conflict");
-        if (record3.phase === "complete" && !legacy)
+        if (record4.phase === "complete" && !legacy)
           return observed("complete");
         if (!this.store) {
-          const probe = new Store(record3.binding.database, { readOnly: true });
+          const probe = new Store(record4.binding.database, { readOnly: true });
           let enabled;
           try {
-            verifyStore(probe, record3.binding);
+            verifyStore(probe, record4.binding);
             probe.subagentRunStorage();
             enabled = probe.list({ limit: 1 }).captureEnabled;
           } finally {
@@ -8198,18 +8736,18 @@ class SetupController {
     if (freshOnly)
       refuseMigrationPresence(roots.configRoot, file, freshOnly);
     const b = readManagedBinding(env);
-    const record3 = readMigration(env), legacy = legacyMigration(env);
-    if (record3 && (b ? canonical(record3.binding) !== canonical(b) : record3.phase === "complete") || legacy && b && !sameMigrationTarget(legacy.binding, b) || legacy && record3 && !sameMigrationTarget(legacy.binding, record3.binding))
+    const record4 = readMigration(env), legacy = legacyMigration(env);
+    if (record4 && (b ? canonical(record4.binding) !== canonical(b) : record4.phase === "complete") || legacy && b && !sameMigrationTarget(legacy.binding, b) || legacy && record4 && !sameMigrationTarget(legacy.binding, record4.binding))
       throw new SetupError("managed-migration-conflict");
     if (this.expectedDescriptor !== null && (!b || digest(readFileSync5(file)) !== this.expectedDescriptor))
       throw new ManagedBindingError("managed-binding-modified");
-    const retained = b ?? record3?.binding ?? legacy?.binding;
+    const retained = b ?? record4?.binding ?? legacy?.binding;
     const selected = managedPath(storeRoot ?? (retained ? path12.dirname(retained.database) : managedDefaultStoreRoot(roots.dataRoot)), true);
     if ([roots.configRoot, roots.dataRoot, path12.dirname(file)].includes(selected))
       throw new SetupError("managed-selection-conflict");
     const targets = { ...roots, storeRoot: selected, confirmed: true };
     if (retained && path12.dirname(retained.database) !== selected)
-      throw new SetupError(legacy || record3 ? "managed-migration-conflict" : "managed-selection-conflict");
+      throw new SetupError(legacy || record4 ? "managed-migration-conflict" : "managed-selection-conflict");
     if (!legacy)
       lifecycle("inspect", targets);
     if (lstatSync10(selected, { throwIfNoEntry: false }) && !isOwned(selected))
@@ -8250,10 +8788,10 @@ class SetupController {
       sourceId,
       sources,
       enabled,
-      migration: record3 ?? null,
+      migration: record4 ?? null,
       legacy: legacy ? { fingerprint: legacy.fingerprint, ownership: legacy.ownership } : null
     }));
-    return { review: { expected, targets: { ...roots, storeRoot: selected }, storeId, sourceId }, binding: b, targets, record: record3, legacy };
+    return { review: { expected, targets: { ...roots, storeRoot: selected }, storeId, sourceId }, binding: b, targets, record: record4, legacy };
   }
   runManaged(action, body, freshOnly = false) {
     if (!body || typeof body !== "object" || Array.isArray(body))
@@ -8388,23 +8926,23 @@ class SetupController {
         verifyStore(store, retained);
         store.subagentRunStorage();
         const binding = prior?.binding ?? candidate2.binding ?? { ...retained, installId: `managed-${digest(JSON.stringify([retained.storeId, retained.source]))}`, version: this.readonlyPayload().version };
-        const record3 = prior ?? { binding, phase: "pending", legacyInstallId: legacy.binding.installId };
+        const record4 = prior ?? { binding, phase: "pending", legacyInstallId: legacy.binding.installId };
         this.establishExpectation(binding);
         this.migrationStage = "migration-record";
-        writeMigration(env, record3);
+        writeMigration(env, record4);
         store.setEnabled(false);
         this.migrationStage = "legacy-removal";
         if (legacy)
           lifecycle("remove-capture", candidate2.targets);
         this.migrationStage = "migration-record";
-        record3.phase = "removed";
-        writeMigration(env, record3);
+        record4.phase = "removed";
+        writeMigration(env, record4);
         this.migrationStage = "binding-publication";
         if (!candidate2.binding)
           publishPrivateJson(file, binding);
         this.migrationStage = "migration-record";
-        record3.phase = "complete";
-        writeMigration(env, record3);
+        record4.phase = "complete";
+        writeMigration(env, record4);
         this.migrationStage = "capture-enable";
         store.setEnabled(true);
       } catch (e) {
@@ -8508,7 +9046,7 @@ function managedDiagnostic(error) {
 }
 
 // setup/managed-volume-identity-linux.ts
-import { createHash as createHash8 } from "node:crypto";
+import { createHash as createHash9 } from "node:crypto";
 import fs from "node:fs";
 import { posix as path13 } from "node:path";
 var BTRFS_MAGIC = 0x9123683en;
@@ -8642,7 +9180,7 @@ class Probe {
     return id[1];
   }
 }
-function targetMount(probe, id, target) {
+function targetMount(probe, id, target2) {
   probe.rule = "mountinfo-read";
   const text2 = probe.text(MOUNTINFO, MAX_MOUNT_BYTES);
   probe.rule = "mountinfo-format";
@@ -8659,7 +9197,7 @@ function targetMount(probe, id, target) {
     seen.add(fields2[0]);
     const point = decode(fields2[4]);
     need4(absolute(point));
-    if (!within(point, target))
+    if (!within(point, target2))
       continue;
     const mount = {
       id: fields2[0],
@@ -8755,8 +9293,8 @@ function partition(probe, sys) {
   return { number, extent: ["partition", start, size] };
 }
 function exactDiskLink(probe, file, block) {
-  const target = probe.io(() => fs.readlinkSync(file));
-  return (target === `../../${block.name}` || target === block.node) && probe.realpath(file) === block.node;
+  const target2 = probe.io(() => fs.readlinkSync(file));
+  return (target2 === `../../${block.name}` || target2 === block.node) && probe.realpath(file) === block.node;
 }
 function backing(probe, mount) {
   const block = mountBlock(probe, mount.source);
@@ -8799,21 +9337,21 @@ function backing(probe, mount) {
   need4(current.sys === block.sys && current.number === block.number && current.node === block.node && currentPart.number === part.number && currentPart.extent.join() === part.extent.join() && exactDiskLink(probe, link, block) && singleMember(probe, uuid, block));
   return { uuid, wwn, extent: part.extent };
 }
-function targetStat(probe, target) {
-  const stat = probe.lstat(target.path), claim = target.object;
-  if (target.kind === "absent") {
+function targetStat(probe, target2) {
+  const stat = probe.lstat(target2.path), claim = target2.object;
+  if (target2.kind === "absent") {
     need4(claim === null && !stat);
     return;
   }
-  need4(stat && claim && (target.kind === "directory" ? stat.isDirectory() : target.kind === "file" && stat.isFile()) && String(stat.dev) === claim.device && String(stat.ino) === claim.inode && String(stat.birthtimeNs) === claim.birthNs);
+  need4(stat && claim && (target2.kind === "directory" ? stat.isDirectory() : target2.kind === "file" && stat.isFile()) && String(stat.dev) === claim.device && String(stat.ino) === claim.inode && String(stat.birthtimeNs) === claim.birthNs);
   return stat;
 }
-function observe(target, probe) {
-  need4(absolute(target.path) && target.path.split("/").length <= MAX_COMPONENTS + 1);
-  const stat = targetStat(probe, target);
-  let anchor = target.path, anchorStat = stat;
+function observe(target2, probe) {
+  need4(absolute(target2.path) && target2.path.split("/").length <= MAX_COMPONENTS + 1);
+  const stat = targetStat(probe, target2);
+  let anchor = target2.path, anchorStat = stat;
   while (!anchorStat?.isDirectory()) {
-    need4(!anchorStat || anchor === target.path && target.kind === "file");
+    need4(!anchorStat || anchor === target2.path && target2.kind === "file");
     need4(anchor !== "/");
     anchor = path13.dirname(anchor);
     anchorStat = probe.lstat(anchor);
@@ -8824,7 +9362,7 @@ function observe(target, probe) {
   const type = probe.io(() => fs.statfsSync(anchor, { bigint: true })).type;
   need4(type === BTRFS_MAGIC || type === BigInt.asIntN(32, BTRFS_MAGIC));
   return probe.withDirectory(anchor, (fd) => {
-    const id = probe.directoryMount(fd, dir), mount = targetMount(probe, id, target.path);
+    const id = probe.directoryMount(fd, dir), mount = targetMount(probe, id, target2.path);
     probe.rule = "mount-subvolume";
     const subvolid = subvolume(mount);
     need4(within(mount.point, anchor));
@@ -8844,7 +9382,7 @@ function observe(target, probe) {
       }
       need4(same2(chain.get(anchor), dir) && (!stat || stat.dev === root.dev));
       const identity2 = backing(probe, mount);
-      const mountAgain = targetMount(probe, id, target.path);
+      const mountAgain = targetMount(probe, id, target2.path);
       probe.rule = "mount-recheck";
       need4(mountAgain.line === mount.line);
       probe.rule = "target-recheck";
@@ -8852,21 +9390,21 @@ function observe(target, probe) {
         const fresh = probe.lstat(file);
         need4(fresh?.isDirectory() && same2(fresh, previous));
       }
-      targetStat(probe, target);
+      targetStat(probe, target2);
       if (!stat)
-        for (let current = path13.dirname(target.path);current !== anchor; current = path13.dirname(current)) {
+        for (let current = path13.dirname(target2.path);current !== anchor; current = path13.dirname(current)) {
           need4(!probe.lstat(current));
         }
       probe.check();
-      return createHash8("sha256").update(JSON.stringify(["linux-btrfs-v1", identity2.uuid, subvolid, identity2.wwn, ...identity2.extent])).digest("hex");
+      return createHash9("sha256").update(JSON.stringify(["linux-btrfs-v1", identity2.uuid, subvolid, identity2.wwn, ...identity2.extent])).digest("hex");
     });
   });
 }
-var readLinuxManagedVolumeIdentity = (target) => {
+var readLinuxManagedVolumeIdentity = (target2) => {
   if (process.platform !== "linux")
     return { kind: "unavailable" };
   try {
-    return { kind: "verified", fingerprint: observe(target, new Probe) };
+    return { kind: "verified", fingerprint: observe(target2, new Probe) };
   } catch {
     return { kind: "unavailable" };
   }
@@ -8944,15 +9482,15 @@ function enrollVolumeIdentity(binding, read, manifest = []) {
   for (const file of managedVolumeFixedPaths(binding)) {
     if (targets.has(file))
       continue;
-    const target = volumeTarget(binding, file);
-    if (target)
-      targets.set(file, target);
+    const target2 = volumeTarget(binding, file);
+    if (target2)
+      targets.set(file, target2);
   }
   const paths = [];
-  for (const target of targets.values()) {
-    const proof = read(target);
+  for (const target2 of targets.values()) {
+    const proof = read(target2);
     if (proof.kind === "verified")
-      paths.push({ path: target.path, fingerprint: proof.fingerprint });
+      paths.push({ path: target2.path, fingerprint: proof.fingerprint });
   }
   if (paths.length > MANAGED_STEP_LIMITS.claimPaths)
     throw new SetupError("managed-step-limit");
@@ -9345,11 +9883,11 @@ function inspectManagedFreshStep(env, payload, prior, storeRoot, read = readLinu
   if (!prior) {
     const roots = managedSourceRoots(env), selected = storeRoot ?? managedDefaultStoreRoot(roots.dataRoot);
     batch([...basePaths(roots), selected]);
-    const target = managedPath(selected, true);
-    need5(![roots.configRoot, roots.dataRoot, path14.join(roots.dataRoot, "agent-progress-managed")].includes(target), "managed-selection-conflict");
+    const target2 = managedPath(selected, true);
+    need5(![roots.configRoot, roots.dataRoot, path14.join(roots.dataRoot, "agent-progress-managed")].includes(target2), "managed-selection-conflict");
     for (const root of Object.values(roots))
       need5(lstatSync11(root).isDirectory() && isOwned(root), "path-unverified");
-    s = { family: 2, nonce: randomUUID7(), cursor: randomUUID7(), stage: 1, roots, storeRoot: target, ...storeRoot !== undefined ? { explicitStoreRoot: true } : {}, selection: claim(container(env)), record: claim(migrationFile(env)) };
+    s = { family: 2, nonce: randomUUID7(), cursor: randomUUID7(), stage: 1, roots, storeRoot: target2, ...storeRoot !== undefined ? { explicitStoreRoot: true } : {}, selection: claim(container(env)), record: claim(migrationFile(env)) };
     return { session: s, progress: null, inspection: { state: "incomplete", stage: "roots", cursor: s.cursor } };
   }
   s = structuredClone(prior);
@@ -10595,7 +11133,7 @@ class SetupRequestWorker {
 }
 
 // service/needs-you.ts
-import { createHash as createHash9 } from "node:crypto";
+import { createHash as createHash10 } from "node:crypto";
 
 // shared/needs-you.ts
 var NEEDS_YOU_LIMITS = Object.freeze({
@@ -10616,7 +11154,7 @@ function isNeedsYou(category, reporterSessionId, mainSessionId, mainSessionKind)
 }
 
 // service/needs-you.ts
-var hash4 = (v) => createHash9("sha256").update(JSON.stringify(v)).digest("hex");
+var hash4 = (v) => createHash10("sha256").update(JSON.stringify(v)).digest("hex");
 var safe3 = (v, min = 0) => Number.isSafeInteger(v) && Number(v) >= min;
 var fields2 = (v, keys2) => Object.keys(v).length === keys2.length && Object.keys(v).every((k) => keys2.includes(k));
 function cursor(text2) {
@@ -10670,7 +11208,7 @@ function needsYou(store, request, now = new Date) {
   try {
     const meta = db.prepare("SELECT store_id,enabled FROM meta WHERE singleton=1").get();
     requireProgress(meta.store_id === request.storeId && db.prepare("SELECT verified FROM sources WHERE id=?").get(request.source)?.verified === 1, "conflict");
-    const installed = cleanupInstalled(db);
+    const installed2 = cleanupInstalled(db);
     const r = {
       protocolVersion: 2,
       schemaVersion: 2,
@@ -10707,7 +11245,7 @@ function needsYou(store, request, now = new Date) {
         r.coverage.exhausted = true;
         break;
       }
-      const id = String(row2.id), revision = Number(row2.revision), cleanup2 = installed ? cleanupState(db, request.source, id) : undefined;
+      const id = String(row2.id), revision = Number(row2.revision), cleanup2 = installed2 ? cleanupState(db, request.source, id) : undefined;
       const generation = Number(cleanup2?.generation ?? 0), visible = (cleanup2?.state ?? "visible") === "visible";
       requireProgress(identifier(id), "corrupt");
       if (pending)
@@ -10808,14 +11346,14 @@ function needsYou(store, request, now = new Date) {
 }
 
 // service/delegation-view.ts
-import { createHash as createHash10 } from "node:crypto";
-var hash5 = (value) => createHash10("sha256").update(JSON.stringify(value)).digest("hex");
-var integer5 = (value, min = 0) => Number.isSafeInteger(value) && Number(value) >= min;
+import { createHash as createHash11 } from "node:crypto";
+var hash5 = (value) => createHash11("sha256").update(JSON.stringify(value)).digest("hex");
+var integer6 = (value, min = 0) => Number.isSafeInteger(value) && Number(value) >= min;
 var id = (value) => typeof value === "string" && value.length <= DELEGATION_VIEW_LIMITS.identifierCodeUnits && identifier(value);
 var refusalReasons = new Set(["relevant-change", "conflict", "structural-change", "closed", "assignment", "source-unverified", "unverified", "incomplete-proof", "missing-proof", "budget"]);
 var refusalReason = (reason) => typeof reason === "string" && refusalReasons.has(reason) ? reason : reason === "busy" ? "budget" : reason === "not-found" ? "missing-proof" : "unverified";
 function declaration(value, oid, owner, revision) {
-  if (!value || value.oid !== oid || !id(value.oid) || value.coordinatorSessionId !== owner || !integer5(value.declaredRevision, 1) || value.declaredRevision > revision || !Array.isArray(value.taskIds) || value.taskIds.length > DELEGATION_VIEW_LIMITS.tasks || !value.taskIds.every(id) || new Set(value.taskIds).size !== value.taskIds.length || value.dispatch !== null && (!value.dispatch || !["subagent", "task"].includes(value.dispatch.tool) || !id(value.dispatch.messageId) || !id(value.dispatch.callId)))
+  if (!value || value.oid !== oid || !id(value.oid) || value.coordinatorSessionId !== owner || !integer6(value.declaredRevision, 1) || value.declaredRevision > revision || !Array.isArray(value.taskIds) || value.taskIds.length > DELEGATION_VIEW_LIMITS.tasks || !value.taskIds.every(id) || new Set(value.taskIds).size !== value.taskIds.length || value.dispatch !== null && (!value.dispatch || !["subagent", "task"].includes(value.dispatch.tool) || !id(value.dispatch.messageId) || !id(value.dispatch.callId)))
     return;
   return {
     oid,
@@ -10825,7 +11363,7 @@ function declaration(value, oid, owner, revision) {
     dispatch: value.dispatch === null ? null : { tool: value.dispatch.tool, messageId: value.dispatch.messageId, callId: value.dispatch.callId }
   };
 }
-function delegationView(store, envelope, plan2, now = new Date) {
+function delegationView(store, envelope, plan2, now = new Date, plural = false) {
   const identity2 = [envelope.storeId, envelope.sourceBinding, plan2.sourceId, plan2.id, plan2.sessionId, plan2.revision, plan2.structuralRevision, plan2.cleanup ?? { state: "visible", revision: 0 }];
   if (!envelope.sourceBinding.verified || envelope.sourceBinding.sourceId !== plan2.sourceId)
     return { token: hash5([identity2, "unverified"]) };
@@ -10841,120 +11379,166 @@ function delegationView(store, envelope, plan2, now = new Date) {
     const storage = runStorageCompatibility(db);
     const control2 = storage === "current" ? db.prepare("SELECT generation,loss,loss_sequence FROM runs_format WHERE singleton=1").get() : undefined;
     const facts2 = [identity2, envelope.captureEnabled, storage, control2];
-    let result2 = { availability: "unavailable", complete: false, reason: "legacy" };
-    const unavailable2 = (reason) => {
-      result2 = { availability: "unavailable", complete: false, reason };
-    };
-    if (storage === "current") {
+    const unavailable2 = (reason) => ({ availability: "unavailable", complete: false, reason });
+    const ready = (disposition) => ({ availability: "ready", complete: true, disposition });
+    let result2 = unavailable2("legacy");
+    let labelledResult = result2;
+    if (control2 && meta.enabled) {
       const intentRow = db.prepare("SELECT plan,oid,dispatch,length(CAST(payload AS BLOB)) AS bytes,CASE WHEN length(CAST(payload AS BLOB))<=16384 THEN payload END AS payload FROM runs_intents WHERE source=? AND parent=?").get(plan2.sourceId, plan2.sessionId);
       facts2.push(intentRow);
+      const labelCount = labelledIntentCount(db, plan2.sourceId, plan2.sessionId);
       const rows = db.prepare("SELECT rowid,oid,length(CAST(receipt AS BLOB)) AS bytes,CASE WHEN length(CAST(receipt AS BLOB))<=16384 THEN receipt END AS receipt FROM receipts WHERE source=? AND plan=? ORDER BY rowid DESC LIMIT ?").all(plan2.sourceId, plan2.id, DELEGATION_VIEW_LIMITS.receipts + 1);
       facts2.push(rows);
-      result2 = { availability: "ready", complete: true, disposition: { state: "none" } };
-      let found = false;
+      const budget = { remaining: DELEGATION_VIEW_LIMITS.inputBytes - rows.reduce((n, row2) => n + Number(row2.bytes), 0) };
+      const evaluate = (r, d, oid, label) => {
+        const a = declaration(d.declaration, oid, plan2.sessionId, plan2.revision);
+        if (!a)
+          return unavailable2(d.declaration ? "invalid" : "legacy");
+        if (d.sourceId !== plan2.sourceId || r.plan !== plan2.id || r.rev !== a.declaredRevision)
+          return unavailable2("invalid");
+        const refused = (reason) => {
+          const recovery = delegationAssignmentRecovery(db, plan2.sourceId, plan2.id, plan2.sessionId, a, plural ? budget.remaining : DELEGATION_VIEW_LIMITS.inputBytes);
+          if (plural) {
+            budget.remaining -= recovery.bytes;
+            if (!recovery.complete)
+              return unavailable2("budget");
+          }
+          facts2.push(recovery);
+          return ready(recovery.recovered ? { state: "none" } : { state: "refused", declaration: a, reason: refusalReason(reason), recovery: "redeclare-or-link" });
+        };
+        const disabled = () => ready({ state: "invalidated", declaration: a, reason: "capture-disabled" });
+        if (d.state === "pending" || d.state === "reserved") {
+          if (!a.taskIds.length || d.state === "pending" !== (a.dispatch === null))
+            return unavailable2("invalid");
+          if (label !== undefined) {
+            const fence = labelledFenceReason(d, Number(control2.generation), Number(cleanup2?.generation ?? 0));
+            if (fence === "invalid")
+              return unavailable2("invalid");
+            if (fence === "capture-disabled")
+              return disabled();
+            if (fence === "closed")
+              return refused(fence);
+          } else if (!intentRow || intentRow.plan !== plan2.id || intentRow.oid !== a.oid) {
+            return cleanup2?.state === "visible" ? refused("closed") : unavailable2("invalid");
+          } else if (typeof intentRow.payload !== "string")
+            return unavailable2("invalid");
+          try {
+            const intent2 = activeIntent(db, plan2.sourceId, plan2.sessionId, label);
+            if (!intent2 || intent2.request.oid !== a.oid)
+              return label !== undefined && a.dispatch && identifier(d.dispatchId) ? refused("missing-proof") : unavailable2("invalid");
+            requireProgress(intent2.caller.sourceId === plan2.sourceId && intent2.caller.sessionId === plan2.sessionId && intent2.request.plan === plan2.id && intent2.request.rev === a.declaredRevision && intent2.request.label === label && JSON.stringify(intent2.request.assign) === JSON.stringify(a.taskIds) && intent2.dispatch === null === (a.dispatch === null), "conflict");
+            if (a.dispatch) {
+              requireProgress(d.dispatchId === intent2.dispatch, "binding");
+              const dispatch = reservationObservation(db, intent2);
+              requireProgress(dispatch?.message === a.dispatch.messageId && dispatch.call === a.dispatch.callId && (label === undefined || dispatch.state === "pending"), "binding");
+            }
+            delegationRevision(db, envelope.sourceBinding, intent2, plural ? budget : undefined);
+            return ready({ state: d.state, eligible: true, declaration: a });
+          } catch (error) {
+            if (!(error instanceof ProgressError))
+              return unavailable2("invalid");
+            if (error.code === "disabled")
+              return disabled();
+            if (plural && budget.remaining < 0)
+              return unavailable2("budget");
+            return refused(error.code);
+          }
+        }
+        if (d.state === "retired") {
+          if (d.reason === "cancelled")
+            return ready({ state: "cancelled", declaration: a, reason: "cancelled" });
+          if (d.reason === "disabled" || d.reason === "capture-disabled")
+            return disabled();
+          return a.taskIds.length ? refused(d.reason) : unavailable2("invalid");
+        }
+        if (d.state === "bound" && a.taskIds.length && a.dispatch && id(d.childSessionId) && d.receipt?.plan === plan2.id && integer6(d.receipt.rev, a.declaredRevision) && d.receipt.rev <= plan2.revision)
+          return ready({ state: "bound", declaration: a, childSessionId: d.childSessionId, boundRevision: d.receipt.rev });
+        return unavailable2("invalid");
+      };
+      result2 = ready({ state: "none" });
+      const entries = [];
+      const seen = new Set;
+      let complete = rows.length <= DELEGATION_VIEW_LIMITS.receipts, sawMode = false, sawLegacy = false;
       for (const row2 of rows.slice(0, DELEGATION_VIEW_LIMITS.receipts)) {
-        if (typeof row2.receipt !== "string") {
-          unavailable2("budget");
-          found = true;
+        if (typeof row2.receipt !== "string" || plural && budget.remaining < 0) {
+          if (!sawMode)
+            result2 = unavailable2("budget");
+          complete = false;
           break;
         }
         let r;
         try {
           r = JSON.parse(row2.receipt);
         } catch {
-          unavailable2("invalid");
-          found = true;
+          if (!sawMode)
+            result2 = unavailable2("invalid");
+          complete = false;
           break;
         }
         if (!r || typeof r !== "object" || Array.isArray(r)) {
-          unavailable2("invalid");
-          found = true;
+          if (!sawMode)
+            result2 = unavailable2("invalid");
+          complete = false;
           break;
         }
-        const d = r?.delegation;
-        if (!d)
+        const labelled = r.labelledDelegation !== undefined;
+        const d = labelled ? r.labelledDelegation : r.delegation;
+        if (!d) {
+          if (labelled) {
+            complete = false;
+            if (!sawMode)
+              result2 = unavailable2("invalid");
+            break;
+          }
           continue;
+        }
         if (d.declaration?.coordinatorSessionId && d.declaration.coordinatorSessionId !== plan2.sessionId)
           continue;
-        found = true;
-        const a = declaration(d.declaration, String(row2.oid), plan2.sessionId, plan2.revision);
-        if (!a) {
-          unavailable2(d.declaration ? "invalid" : "legacy");
+        const first = !sawMode;
+        sawMode = true;
+        if (!plural) {
+          result2 = labelled || labelCount ? unavailable2("labelled") : evaluate(r, d, String(row2.oid));
           break;
         }
-        if (d.sourceId !== plan2.sourceId || r.plan !== plan2.id || r.rev !== a.declaredRevision) {
-          unavailable2("invalid");
-          break;
+        let label;
+        if (labelled) {
+          if (!identifier(d.label)) {
+            complete = false;
+            break;
+          }
+          const seenLabel = d.label;
+          if (seen.has(seenLabel))
+            continue;
+          seen.add(seenLabel);
+          label = seenLabel;
+        } else {
+          if (sawLegacy || labelCount || !first && intentRow?.oid !== row2.oid)
+            continue;
+          sawLegacy = true;
         }
-        const ready = (disposition) => {
-          result2 = { availability: "ready", complete: true, disposition };
-        };
-        const refused = (reason) => {
-          const recovery = delegationAssignmentRecovery(db, plan2.sourceId, plan2.id, plan2.sessionId, a, DELEGATION_VIEW_LIMITS.inputBytes);
-          facts2.push(recovery);
-          ready(recovery.recovered ? { state: "none" } : { state: "refused", declaration: a, reason: refusalReason(reason), recovery: "redeclare-or-link" });
-        };
-        if (d.state === "pending" || d.state === "reserved") {
-          if (!a.taskIds.length || d.state === "pending" !== (a.dispatch === null)) {
-            unavailable2("invalid");
-            break;
-          }
-          if (!intentRow || intentRow.plan !== plan2.id || intentRow.oid !== a.oid) {
-            if (cleanup2?.state === "visible")
-              refused("closed");
-            else
-              unavailable2("invalid");
-            break;
-          }
-          if (typeof intentRow.payload !== "string") {
-            unavailable2("invalid");
-            break;
-          }
-          try {
-            const intent2 = activeIntent(db, plan2.sourceId, plan2.sessionId);
-            requireProgress(intent2 && intent2.caller.sourceId === plan2.sourceId && intent2.caller.sessionId === plan2.sessionId && intent2.request.plan === plan2.id && intent2.request.oid === a.oid && intent2.request.rev === a.declaredRevision && JSON.stringify(intent2.request.assign) === JSON.stringify(a.taskIds) && intent2.dispatch === null === (a.dispatch === null) && intent2.dispatch === intentRow.dispatch, "conflict");
-            if (a.dispatch) {
-              requireProgress(d.dispatchId === intent2.dispatch, "binding");
-              const dispatch = db.prepare("SELECT message,call FROM runs_rows WHERE id=? AND source=? AND parent=?").get(intent2.dispatch, plan2.sourceId, plan2.sessionId);
-              requireProgress(dispatch?.message === a.dispatch.messageId && dispatch.call === a.dispatch.callId, "binding");
-            }
-            delegationRevision(db, envelope.sourceBinding, intent2);
-            ready({ state: d.state, eligible: true, declaration: a });
-          } catch (error) {
-            if (!(error instanceof ProgressError)) {
-              unavailable2("invalid");
-              break;
-            }
-            if (error.code === "disabled")
-              ready({ state: "invalidated", declaration: a, reason: "capture-disabled" });
-            else
-              refused(error.code);
-          }
-        } else if (d.state === "retired") {
-          if (d.reason === "cancelled")
-            ready({ state: "cancelled", declaration: a, reason: "cancelled" });
-          else if (d.reason === "disabled" || d.reason === "capture-disabled")
-            ready({ state: "invalidated", declaration: a, reason: "capture-disabled" });
-          else if (a.taskIds.length)
-            refused(d.reason);
-          else
-            unavailable2("invalid");
-        } else if (d.state === "bound" && a.taskIds.length && a.dispatch && id(d.childSessionId) && d.receipt?.plan === plan2.id && integer5(d.receipt.rev, a.declaredRevision) && d.receipt.rev <= plan2.revision) {
-          ready({ state: "bound", declaration: a, childSessionId: d.childSessionId, boundRevision: d.receipt.rev });
-        } else
-          unavailable2("invalid");
-        break;
+        const projected = evaluate(r, d, String(row2.oid), label);
+        if (projected.availability !== "ready")
+          complete = false;
+        else if (projected.disposition.state !== "none")
+          entries.push({ label: label ?? null, disposition: projected.disposition });
       }
-      if (!found && (rows.length > DELEGATION_VIEW_LIMITS.receipts || intentRow?.plan === plan2.id))
-        unavailable2("budget");
-      if (!meta.enabled)
-        unavailable2("capture-unavailable");
-    }
-    const token = hash5([facts2, result2]);
-    const view = (plan2.cleanup?.state ?? "visible") === "visible" ? {
+      if (labelCount)
+        result2 = unavailable2("labelled");
+      else if (!sawMode && (rows.length > DELEGATION_VIEW_LIMITS.receipts || intentRow?.plan === plan2.id) && result2.availability === "ready")
+        result2 = unavailable2("budget");
+      if (labelCount && seen.size < labelledIntentCount(db, plan2.sourceId, plan2.sessionId, plan2.id) || intentRow?.plan === plan2.id && !sawLegacy)
+        complete = false;
+      while (Buffer.byteLength(JSON.stringify(entries)) > DELEGATION_VIEW_LIMITS.responseBytes / 2) {
+        entries.pop();
+        complete = false;
+      }
+      labelledResult = { availability: "ready", complete, entries };
+    } else if (control2)
+      result2 = labelledResult = unavailable2("capture-unavailable");
+    const token = hash5([facts2, plural ? labelledResult : result2]);
+    const body = {
       protocolVersion: 2,
       schemaVersion: 2,
-      delegationIntent: 1,
       storeId: envelope.storeId,
       sourceBinding: { sourceId: plan2.sourceId, verified: true },
       source: plan2.sourceId,
@@ -10963,11 +11547,12 @@ function delegationView(store, envelope, plan2, now = new Date) {
       structuralRevision: plan2.structuralRevision,
       cleanup: { state: "visible", revision: plan2.cleanup?.revision ?? 0 },
       token,
-      readAt: now.toISOString(),
-      result: result2
-    } : undefined;
+      readAt: now.toISOString()
+    };
     db.exec("COMMIT");
-    return { token, ...view ? { view } : {} };
+    if ((plan2.cleanup?.state ?? "visible") !== "visible")
+      return { token };
+    return plural ? { token, labelledView: { ...body, labelledDelegations: LABELLED_DELEGATIONS, result: labelledResult } } : { token, view: { ...body, delegationIntent: 1, result: result2 } };
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
@@ -11347,7 +11932,7 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           ok: true,
           ...health,
           ...setup?.managed ? { managedMigrationSteps: 1, managedFreshSteps: 1 } : {},
-          ...health.ready ? { planComposerHandoff: 1, planGraph: 1, planCleanup: 1, planCleanupActive: 1, planUserCancel: PLAN_USER_CANCEL, planChangeDigests: 1, planTaskSearch: 1, needsYouInbox: 1, delegationIntent: 1, documentCaptureComparison: 1, reportedDurations: 1, ...subagentRuns ? { subagentRuns: 1 } : {} } : {},
+          ...health.ready ? { planComposerHandoff: 1, planGraph: 1, planRelations: PLAN_RELATIONS, childPlanProgress: 1, planCleanup: 1, planCleanupActive: 1, planUserCancel: PLAN_USER_CANCEL, planChangeDigests: 1, planTaskSearch: 1, needsYouInbox: 1, delegationIntent: 1, labelledDelegations: 1, documentCaptureComparison: 1, reportedDurations: 1, ...subagentRuns ? { subagentRuns: 1 } : {} } : {},
           protocolVersion: VERSION,
           schemaVersion: VERSION,
           runtime: { node: process.versions.node, bun: process.versions.bun ?? null }
@@ -11381,9 +11966,9 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
       const routes = { "/v1/search": ["q", "source", "session", "lifecycle", "status", "archived", "limit", "cursor"], "/v1/search-state": ["storeId", "keys"], "/v1/change-digest": ["storeId", "source", "plan", "to", "after", "cleanupRev"], "/v1/plans": ["cursor", "limit", "source", "session", "directory", "archived"], "/v1/plan": ["source", "plan", "cursor"], "/v1/document": ["source", "plan", "cursor", "capture"], "/v1/history": ["source", "plan", "cursor", "limit"] };
       routes["/v1/document-captures"] = ["storeId", "binding", "source", "plan", "cleanupRev", "cursor"];
       routes["/v1/needs-you"] = ["storeId", "binding", "source", "cursor", "limit", "timing"];
-      routes["/v1/plans"].push("needsYou", "needsYouTiming", "delegationIntent");
-      routes["/v1/search-state"].push("needsYou", "needsYouTiming");
-      routes["/v1/plan"].push("delegationIntent", "reportedDurations");
+      routes["/v1/plans"].push("needsYou", "needsYouTiming", "delegationIntent", "childPlanProgress");
+      routes["/v1/search-state"].push("needsYou", "needsYouTiming", "planRelations");
+      routes["/v1/plan"].push("delegationIntent", "reportedDurations", "planRelations");
       routes["/v1/plan-graph"] = ["storeId", "binding", "source", "plan", "revision", "cleanupRev"];
       routes["/v1/document-comparison"] = ["storeId", "binding", "source", "plan", "cleanupRev", "before", "after"];
       const activity = url.pathname === "/v1/history" && url.searchParams.has("through");
@@ -11404,7 +11989,8 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         throw new ProgressError("invalid");
       if (url.searchParams.has("needsYouTiming") && (url.searchParams.get("needsYouTiming") !== "1" || !url.searchParams.has("needsYou")))
         throw new ProgressError("invalid");
-      if (url.searchParams.has("delegationIntent") && url.searchParams.get("delegationIntent") !== "1")
+      const delegationVersion = url.searchParams.get("delegationIntent");
+      if (delegationVersion !== null && delegationVersion !== "1" && delegationVersion !== "2")
         throw new ProgressError("invalid");
       const wantsDurations = url.searchParams.has("reportedDurations");
       if (wantsDurations && url.searchParams.get("reportedDurations") !== "1")
@@ -11459,7 +12045,10 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         } catch {
           throw new ProgressError("invalid");
         }
-        const state = currentStore.searchState(text2("storeId", true), keys2);
+        const relations = url.searchParams.get("planRelations");
+        if (relations !== null && relations !== String(PLAN_RELATIONS))
+          throw new ProgressError("invalid");
+        const state = currentStore.searchState(text2("storeId", true), keys2, relations !== null);
         const body = { ...state, ...summary(state) };
         const data = turnObservations?.annotate(currentStore, state, state.data);
         return data && data !== state.data ? answer(200, { ...body, data }, body) : answer(200, body);
@@ -11471,8 +12060,11 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         const cursor2 = number("cursor", 0);
         if (url.searchParams.has("needsYou") && cursor2 !== 0)
           throw new ProgressError("invalid");
-        const list = currentStore.list({ cursor: cursor2, limit: number("limit", 20), source: text2("source"), session: text2("session"), directory: text2("directory"), archived });
-        const data = url.searchParams.has("delegationIntent") ? list.data.map((plan3) => ({ ...plan3, delegationToken: delegationView(currentStore, list, plan3).token })) : list.data;
+        const children = url.searchParams.get("childPlanProgress");
+        if (children !== null && children !== "1")
+          throw new ProgressError("invalid");
+        const list = currentStore.list({ cursor: cursor2, limit: number("limit", 20), source: text2("source"), session: text2("session"), directory: text2("directory"), archived, childPlans: children !== null });
+        const data = delegationVersion ? list.data.map((plan3) => ({ ...plan3, delegationToken: delegationView(currentStore, list, plan3, undefined, delegationVersion === "2").token })) : list.data;
         const body = { ...list, data, ...summary(list) };
         const observed = turnObservations?.annotate(currentStore, list, list.data);
         if (!observed || observed === list.data)
@@ -11492,14 +12084,14 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         return answer(200, currentStore.planGraph({ storeId: text2("storeId", true), binding: parseCaptureBinding(url.searchParams.get("binding")), source, plan: plan2, revision: pin("revision", 1), cleanupRev: pin("cleanupRev", 0) }));
       }
       if (comparisonRoute) {
-        const integer6 = (key, min) => {
+        const integer7 = (key, min) => {
           const value = url.searchParams.get(key);
           if (value === null || !/^\d{1,16}$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < min)
             throw new ProgressError("invalid");
           return Number(value);
         };
-        const r = { storeId: text2("storeId", true), binding: parseCaptureBinding(url.searchParams.get("binding")), source, plan: plan2, cleanupRev: integer6("cleanupRev", 0) };
-        return answer(200, url.pathname === "/v1/document-captures" ? currentStore.documentCaptures(r, url.searchParams.get("cursor") ?? undefined) : currentStore.documentComparison(r, integer6("before", 1), integer6("after", 1)));
+        const r = { storeId: text2("storeId", true), binding: parseCaptureBinding(url.searchParams.get("binding")), source, plan: plan2, cleanupRev: integer7("cleanupRev", 0) };
+        return answer(200, url.pathname === "/v1/document-captures" ? currentStore.documentCaptures(r, url.searchParams.get("cursor") ?? undefined) : currentStore.documentComparison(r, integer7("before", 1), integer7("after", 1)));
       }
       if (digestRoute) {
         const revision = (key, minimum) => {
@@ -11512,13 +12104,16 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
       }
       if (url.pathname === "/v1/plan") {
         const cursor2 = number("cursor", 0);
-        if ((url.searchParams.has("delegationIntent") || wantsDurations) && cursor2 !== 0)
+        const relations = url.searchParams.get("planRelations");
+        if (relations !== null && relations !== String(PLAN_RELATIONS))
           throw new ProgressError("invalid");
-        const detail = currentStore.detail(source, plan2, cursor2);
-        const overlay = url.searchParams.has("delegationIntent") ? delegationView(currentStore, detail, detail.plan).view : undefined;
+        if ((delegationVersion !== null || wantsDurations || relations !== null) && cursor2 !== 0)
+          throw new ProgressError("invalid");
+        const detail = currentStore.detail(source, plan2, cursor2, relations !== null);
+        const overlay = delegationVersion ? delegationView(currentStore, detail, detail.plan, undefined, delegationVersion === "2") : undefined;
         const timing = taskTiming(currentStore, detail);
         const projections = wantsDurations ? blockedAndReportedTiming(currentStore, detail) : { blockedTiming: blockedTiming(currentStore, detail) };
-        const body = { ...detail, timing, blockedTiming: projections.blockedTiming, ...overlay ? { delegationIntent: overlay } : {} };
+        const body = { ...detail, timing, blockedTiming: projections.blockedTiming, ...overlay?.view ? { delegationIntent: overlay.view } : {}, ...overlay?.labelledView ? { labelledDelegations: overlay.labelledView } : {} };
         const duration = "reportedDurations" in projections && projections.reportedDurations;
         const base = duration ? { ...body, reportedDurations: duration } : body;
         const observed = cursor2 === 0 ? turnObservations?.annotate(currentStore, detail, [detail.plan])[0] : undefined;
@@ -11566,8 +12161,8 @@ import path20 from "node:path";
 // service/turn-observation-evidence.ts
 import { lstatSync as lstatSync14 } from "node:fs";
 var TURN_OBSERVATION_LIMITS = { slots: 64, snapshotBytes: 1024 * 1024, inputBytes: 8 * 1024 * 1024, records: 256, cacheBytes: 512 * 1024 };
-var integer6 = (v, min = 0) => Number.isSafeInteger(v) && Number(v) >= min;
-var record3 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+var integer7 = (v, min = 0) => Number.isSafeInteger(v) && Number(v) >= min;
+var record4 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 var directory = (v) => typeof v === "string" && !!v.trim() && v.length <= 4096 && !v.includes("\x00");
 var stamp = (v) => typeof v === "string" && v.length === 24 && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v ? Date.parse(v) : NaN;
 function readTurnFacts(store, action) {
@@ -11598,13 +12193,13 @@ function turnScope(store, identity2) {
   let proof;
   if (formats !== "absent") {
     const generation = db.prepare("SELECT generation FROM runs_format WHERE singleton=1").get()?.generation;
-    if (integer6(generation))
+    if (integer7(generation))
       proof = ["runs", generation];
   } else {
     const sql = (name2, type) => String(db.prepare("SELECT sql FROM sqlite_master WHERE name=? AND type=?").get(name2, type)?.sql).trim().replace(/\s+/g, " ");
     if (sql("delegation_control", "table") === "CREATE TABLE delegation_control(singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation INTEGER NOT NULL)" && sql("delegation_capture_epoch", "trigger") === "CREATE TRIGGER delegation_capture_epoch AFTER UPDATE OF enabled ON meta WHEN NEW.enabled != OLD.enabled BEGIN UPDATE delegation_control SET generation=generation+1 WHERE singleton=1; END") {
       const control2 = store.delegationControl();
-      if (control2.enabled && integer6(control2.generation))
+      if (control2.enabled && integer7(control2.generation))
         proof = ["delegation", control2.generation];
     }
   }
@@ -11624,7 +12219,7 @@ function actorRow(db, source, session, budget) {
   if (budget)
     budget.remaining -= Buffer.byteLength(row2.actor);
   const a = JSON.parse(row2.actor);
-  return record3(a) && a.sourceId === source && a.sessionId === session && directory(a.directory) && (a.projectId === undefined || directory(a.projectId)) && (a.parentId === null ? Array.isArray(a.ancestry) && a.ancestry.length === 0 : identifier(a.parentId) && Array.isArray(a.ancestry) && a.ancestry[0] === a.parentId && a.ancestry.length <= 32 && a.ancestry.every(identifier) && !a.ancestry.includes(session) && new Set(a.ancestry).size === a.ancestry.length) ? a : null;
+  return record4(a) && a.sourceId === source && a.sessionId === session && directory(a.directory) && (a.projectId === undefined || directory(a.projectId)) && (a.parentId === null ? Array.isArray(a.ancestry) && a.ancestry.length === 0 : identifier(a.parentId) && Array.isArray(a.ancestry) && a.ancestry[0] === a.parentId && a.ancestry.length <= 32 && a.ancestry.every(identifier) && !a.ancestry.includes(session) && new Set(a.ancestry).size === a.ancestry.length) ? a : null;
 }
 function turnActor(db, source, session, budget) {
   const actor = actorRow(db, source, session, budget);
@@ -11655,24 +12250,24 @@ function childOf(child, owner) {
   const a = child.ancestry;
   return child.parentId !== null && Array.isArray(a) && a.length <= 32 && a[0] === child.parentId && a.every(identifier) && !a.includes(child.sessionId) && new Set(a).size === a.length && a.includes(owner);
 }
-function cleanupPin(db, installed, source, plan2) {
-  const state = installed ? cleanupState(db, source, plan2) : undefined;
+function cleanupPin(db, installed2, source, plan2) {
+  const state = installed2 ? cleanupState(db, source, plan2) : undefined;
   if (!state)
     return 0;
-  return state.state === "visible" && integer6(state.generation) ? state.generation : undefined;
+  return state.state === "visible" && integer7(state.generation) ? state.generation : undefined;
 }
 function taskCount(p, actor, role) {
   if (!Array.isArray(p.items) || p.items.length > LIMITS.planItems || !Array.isArray(p.links) || p.links.length > 64)
     return 0;
   const items = new Map;
   for (const i of p.items) {
-    if (!record3(i) || !identifier(i.id) || items.has(i.id) || i.kind !== "task" && i.kind !== "group" || typeof i.status !== "string" || !["pending", "working", "blocked", "done", "skipped"].includes(i.status) || i.assigneeSessionId !== undefined && !identifier(i.assigneeSessionId) || i.reporterSessionId !== undefined && !identifier(i.reporterSessionId))
+    if (!record4(i) || !identifier(i.id) || items.has(i.id) || i.kind !== "task" && i.kind !== "group" || typeof i.status !== "string" || !["pending", "working", "blocked", "done", "skipped"].includes(i.status) || i.assigneeSessionId !== undefined && !identifier(i.assigneeSessionId) || i.reporterSessionId !== undefined && !identifier(i.reporterSessionId))
       return 0;
     items.set(i.id, i);
   }
   const assigned = new Map, children = new Set;
   for (const l of p.links) {
-    if (!record3(l) || !identifier(l.sessionId) || l.sessionId === p.sessionId || children.has(l.sessionId) || !Array.isArray(l.itemIds) || l.itemIds.length > LIMITS.planItems)
+    if (!record4(l) || !identifier(l.sessionId) || l.sessionId === p.sessionId || children.has(l.sessionId) || !Array.isArray(l.itemIds) || l.itemIds.length > LIMITS.planItems)
       return 0;
     children.add(l.sessionId);
     for (const id2 of l.itemIds) {
@@ -11692,21 +12287,21 @@ function taskCount(p, actor, role) {
 }
 function matchedTurnPlans(db, scope, actor, event, budget) {
   const matches = [];
-  const installed = cleanupInstalled(db);
+  const installed2 = cleanupInstalled(db);
   const next = db.prepare("SELECT id,revision,length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id>? ORDER BY id LIMIT 1");
   const snapshot3 = db.prepare("SELECT CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS value FROM plans WHERE source=? AND id=?");
   const contribution = db.prepare("SELECT CASE WHEN length(CAST(payload AS BLOB))<=? THEN payload END AS value FROM contributions WHERE source=? AND plan=? AND revision=?");
   let after = "";
   for (let slot = 0;slot < TURN_OBSERVATION_LIMITS.slots; slot++) {
     const row2 = next.get(scope.source, after);
-    if (!row2 || !identifier(row2.id) || !integer6(row2.revision, 1) || !integer6(row2.bytes, 1))
+    if (!row2 || !identifier(row2.id) || !integer7(row2.revision, 1) || !integer7(row2.bytes, 1))
       break;
     const plan2 = after = row2.id, revision = row2.revision;
     if (row2.bytes > TURN_OBSERVATION_LIMITS.snapshotBytes)
       continue;
     if (row2.bytes > budget.remaining)
       break;
-    const cleanupRev = cleanupPin(db, installed, scope.source, plan2);
+    const cleanupRev = cleanupPin(db, installed2, scope.source, plan2);
     if (cleanupRev === undefined)
       continue;
     budget.remaining -= row2.bytes;
@@ -11714,7 +12309,7 @@ function matchedTurnPlans(db, scope, actor, event, budget) {
     if (typeof text2 !== "string")
       continue;
     const p = JSON.parse(text2);
-    if (!record3(p) || p.id !== plan2 || p.sourceId !== scope.source || p.revision !== revision || p.lifecycle !== "active" || !identifier(p.sessionId) || !(stamp(p.reportedAt) < event.at))
+    if (!record4(p) || p.id !== plan2 || p.sourceId !== scope.source || p.revision !== revision || p.lifecycle !== "active" || !identifier(p.sessionId) || !(stamp(p.reportedAt) < event.at))
       continue;
     const role = p.sessionId === actor.sessionId ? "main" : "subagent";
     if (role === "subagent" && !childOf(actor, p.sessionId))
@@ -11730,7 +12325,7 @@ function matchedTurnPlans(db, scope, actor, event, budget) {
       continue;
     budget.remaining -= Buffer.byteLength(payload);
     const c = JSON.parse(payload);
-    if (!record3(c) || c.revision !== revision || !(stamp(c.reportedAt) < event.at))
+    if (!record4(c) || c.revision !== revision || !(stamp(c.reportedAt) < event.at))
       continue;
     matches.push({
       observation: { storeId: scope.storeId, source: scope.source, plan: plan2, revision, cleanupRev, kind: event.kind, role, workingTaskCount },
@@ -11740,17 +12335,17 @@ function matchedTurnPlans(db, scope, actor, event, budget) {
   }
   return matches;
 }
-function liveTurnPin(db, installed, observation, session, owner, proof, actor) {
+function liveTurnPin(db, installed2, observation, session, owner, proof, actor) {
   if (!actor || (observation.role === "main" ? owner !== session : !childOf(actor, owner)))
     return false;
   const coordinator = owner === session ? actor : actorRow(db, observation.source, owner);
-  return coordinator?.verifiedSource === true && actorProof(actor, coordinator) === proof && cleanupPin(db, installed, observation.source, observation.plan) === observation.cleanupRev && db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(observation.source, observation.plan)?.revision === observation.revision;
+  return coordinator?.verifiedSource === true && actorProof(actor, coordinator) === proof && cleanupPin(db, installed2, observation.source, observation.plan) === observation.cleanupRev && db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(observation.source, observation.plan)?.revision === observation.revision;
 }
 
 // service/turn-observations.ts
 var FILE = "turn-observations.json";
 var hash6 = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
-var time = (v, min = 1) => integer6(v, min) && v <= 8640000000000000;
+var time = (v, min = 1) => integer7(v, min) && v <= 8640000000000000;
 var empty = (scope = null, cutoff = 0) => ({ scope, cutoff, events: new Map, sessions: new Map, plans: new Map });
 var hasPin = (p) => ("observation" in p);
 var mark = (v) => time(v.at) && identifier(v.session);
@@ -11766,7 +12361,7 @@ function entries(v, valid) {
   return out;
 }
 function observation(value, plan2) {
-  return record3(value) && identifier(value.storeId) && identifier(value.source) && value.plan === plan2 && integer6(value.revision, 1) && integer6(value.cleanupRev) && (value.kind === "turn-finished" || value.kind === "turn-failed") && (value.role === "main" || value.role === "subagent") && integer6(value.workingTaskCount, 1) && value.workingTaskCount <= LIMITS.planItems;
+  return record4(value) && identifier(value.storeId) && identifier(value.source) && value.plan === plan2 && integer7(value.revision, 1) && integer7(value.cleanupRev) && (value.kind === "turn-finished" || value.kind === "turn-failed") && (value.role === "main" || value.role === "subagent") && integer7(value.workingTaskCount, 1) && value.workingTaskCount <= LIMITS.planItems;
 }
 function parseCache(bytes) {
   let v;
@@ -11775,11 +12370,11 @@ function parseCache(bytes) {
   } catch {
     return null;
   }
-  if (!record3(v) || v.version !== 1 || !(v.scope === null || hash6(v.scope)) || !time(v.cutoff, 0))
+  if (!record4(v) || v.version !== 1 || !(v.scope === null || hash6(v.scope)) || !time(v.cutoff, 0))
     return null;
-  const events = entries(v.events, (e) => record3(e) && mark(e) && hash6(e.proof));
+  const events = entries(v.events, (e) => record4(e) && mark(e) && hash6(e.proof));
   const sessions = entries(v.sessions, (entry2) => time(entry2));
-  const plans = entries(v.plans, (p, id2) => record3(p) && mark(p) && (!("observation" in p) || identifier(p.owner) && hash6(p.proof) && observation(p.observation, id2) && (p.observation.role === "main" ? p.owner === p.session : p.owner !== p.session)));
+  const plans = entries(v.plans, (p, id2) => record4(p) && mark(p) && (!("observation" in p) || identifier(p.owner) && hash6(p.proof) && observation(p.observation, id2) && (p.observation.role === "main" ? p.owner === p.session : p.owner !== p.session)));
   const cutoff = v.cutoff;
   if (!events || !sessions || !plans || [...events.values()].some((e) => e.at > cutoff && (sessions.get(e.session) ?? 0) < e.at) || [...plans.values()].some((p) => hasPin(p) && (sessions.get(p.session) ?? 0) < p.at))
     return null;
@@ -11936,7 +12531,7 @@ class TurnObservations {
           changed = state;
         if (!scope || !state.plans.size)
           return rows;
-        const installed = cleanupInstalled(store.db);
+        const installed2 = cleanupInstalled(store.db);
         const actors = new Map;
         let annotated = false;
         const data = rows.map((row2) => {
@@ -11949,7 +12544,7 @@ class TurnObservations {
           const o = p.observation;
           if (!actors.has(p.session))
             actors.set(p.session, turnActor(store.db, scope.source, p.session));
-          if (o.source !== source || o.storeId !== identity2.storeId || p.at > this.now() || !liveTurnPin(store.db, installed, o, p.session, p.owner, p.proof, actors.get(p.session))) {
+          if (o.source !== source || o.storeId !== identity2.storeId || p.at > this.now() || !liveTurnPin(store.db, installed2, o, p.session, p.owner, p.proof, actors.get(p.session))) {
             state.plans.set(id2, { session: p.session, at: p.at });
             changed = state;
             return row2;
@@ -12097,8 +12692,8 @@ class SessionPlanMarkPublisher {
       const snapshot3 = this.source.read();
       const desired = new Map;
       if (snapshot3.scope) {
-        for (const { target, state, counts } of snapshot3.marks.slice(0, SESSION_PLAN_MARK_LIMITS.targets)) {
-          desired.set(target.sessionId, sessionPlanMarkPayload({ state, counts }));
+        for (const { target: target2, state, counts } of snapshot3.marks.slice(0, SESSION_PLAN_MARK_LIMITS.targets)) {
+          desired.set(target2.sessionId, sessionPlanMarkPayload({ state, counts }));
         }
       }
       const same3 = sameScope(this.scope, snapshot3.scope);
@@ -12170,13 +12765,13 @@ import { channel } from "node:diagnostics_channel";
 var coverage = channel("agent-progress.session-plan-marks.coverage");
 var unbound = Object.freeze({ scope: null, marks: Object.freeze([]) });
 function readMarks(store, scope, now) {
-  const db = store.db, source = scope.sourceId, installed = cleanupInstalled(db);
+  const db = store.db, source = scope.sourceId, installed2 = cleanupInstalled(db);
   const cutoff = new Date(now - SESSION_PLAN_MARK_LIMITS.quietMs);
   const cutoffText = Number.isFinite(cutoff.getTime()) ? cutoff.toISOString() : "";
   const reportedAt = "json_extract(p.snapshot,'$.reportedAt')";
   const owner = "json_extract(p.snapshot,'$.sessionId')";
   const eligible = `CASE
-      ${installed ? "WHEN EXISTS(SELECT 1 FROM cleanup_state c WHERE c.source=p.source AND c.plan=p.id AND c.state<>'visible') THEN 0" : ""}
+      ${installed2 ? "WHEN EXISTS(SELECT 1 FROM cleanup_state c WHERE c.source=p.source AND c.plan=p.id AND c.state<>'visible') THEN 0" : ""}
       WHEN json_extract(p.snapshot,'$.lifecycle') IS NOT 'active' THEN 0
       WHEN ? IS NOT NULL AND length(${reportedAt})=24 AND ${reportedAt}<=? THEN 0
       ELSE 1 END`;

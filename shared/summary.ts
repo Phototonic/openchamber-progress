@@ -263,8 +263,8 @@ function warningSection(s: DetailSnapshot, language: InterfaceLanguage): string[
 
 /** Stored-order suggestion from the same dependency decision owner used by UI readiness. */
 export function suggestedTask(result: CompleteDetailResult): ItemView | undefined {
-  if (result.plan.lifecycle !== 'active') return undefined;
-  const r = deriveDependencies(result.detail.items);
+  if (result.plan.lifecycle !== 'active' || result.plan.cleanup?.state === 'archived') return undefined;
+  const r = deriveDependencies(result.detail.items, result.detail.relations);
   if (r.state !== 'valid' || [...r.tasks.values()].some((task) => task.group !== null && task.incomplete)) return undefined;
   return result.detail.items.find((item) => r.tasks.get(item.id)?.group === 'ready');
 }
@@ -313,15 +313,21 @@ function full(result: CompleteDetailResult, handoff: boolean, language: Interfac
   if (handoff) lines.push(t.origin(markdownLiteral(p.ownerSessionId)), t.coverage(p.revision));
   if (working.length + blocked.length + pending.length === p.counts.remaining) lines.push(t.breakdown(working.length, blocked.length, pending.length));
   const byId = new Map(d.items.map((i) => [i.id, i]));
+  const relationCoverage = d.relations === null || d.relations?.coverage === 'partial';
   // Descriptions report edges, not readiness: still valid on closed/invalid graphs.
   const prerequisites = (item: ItemView) => {
-    if (!item.dependencies?.length) return t.noPrerequisites;
-    return t.prerequisites(item.dependencies.map((id) => {
+    const facts = (item.dependencies ?? []).map((id) => {
       const target = byId.get(id);
       return !target ? t.unavailablePrerequisite : target.kind !== 'task'
         ? t.groupPrerequisite(markdownLiteral(target.title))
         : `${markdownLiteral(target.title)} (${t.status[target.status]}${target.status === 'skipped' ? t.skipped : ''})`;
-    }).join('; '));
+    });
+    for (const r of d.relations?.requires ?? []) if (r.item === item.id) {
+      const label = markdownLiteral(`${d.relations!.source}/${r.target.plan}/${r.target.item}`);
+      facts.push(`${label} (${r.observed ? t.status[r.observed.status] : t.unavailablePrerequisite})`);
+    }
+    if (relationCoverage) facts.push(t.unavailablePrerequisite);
+    return facts.length ? t.prerequisites(facts.join('; ')) : t.noPrerequisites;
   };
   const sections: { heading: string[]; rows: string[] }[] = [];
   const section = (title: string, items: ItemView[], empty: string, isBlocked = false) => {

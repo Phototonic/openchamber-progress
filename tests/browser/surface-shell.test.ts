@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { childPlanProgressModules } from './child-plan-progress-modules.ts';
 import * as i18n from '../../ui/shared/i18n.ts';
 import * as format from '../../ui/shared/format.ts';
 import * as model from '../../ui/shared/model.ts';
@@ -45,6 +46,7 @@ function fixture(locale = 'en', saved: number | null = null) {
   runInNewContext(code, {
     exports, Date, Intl, window, document: { createElement: (tag: string) => new Element(tag) },
     require: (path: string) => ({
+      ...childPlanProgressModules,
       './i18n.ts': i18n, './format.ts': format, './model.ts': model, './live.ts': live, './scope.ts': scope,
       './quiet-plans.ts': quiet, './plan-user-cancel.ts': cancellation, './plan-status.ts': planStatus, './turn-observation.ts': turnObservation, './reported-durations-view.ts': { planSpanLabel: () => null, doneSpanLabel: () => null },
       './change-digest-checkpoint.ts': { CheckpointStore: class { async read(identity: unknown) { checkpointReads.push(identity); return saved === null ? { state: 'absent' } : { state: 'saved', revision: saved }; } } },

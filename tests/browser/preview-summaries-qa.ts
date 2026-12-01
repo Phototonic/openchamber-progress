@@ -457,21 +457,27 @@ try {
   });
 
   // ------------------------------------------------ Step 5c: archive → Archived plans → copy (archived) → restore
+  const chooseArchiveMode = async (archived: boolean) => {
+    await board.openFilters();
+    const mode = `[data-testid="cleanup-${archived ? 'archived' : 'visible'}"] button`;
+    await click('page', mode);
+    await wait('page', `d.querySelector('${mode}')?.getAttribute('aria-pressed')==='true'`, `switched to ${archived ? 'Archived' : 'Current'} plans`);
+  };
   const mutations0 = (await effects()).mutations;
   await progressUi.action('page', 'cleanup-archive');
-  await wait('page', `d.querySelector('[data-testid="cleanup-notice"]')&&!d.querySelector('${row('P-archive')}')`, 'archived via UI');
+  // The success notice and missing row can both appear in the loading paint. Filters
+  // and its mode buttons move when the loaded board's search controls come back.
+  await wait('page', `d.querySelector('[data-testid="cleanup-notice"]')&&d.querySelector('${row('P-delete')}')&&!d.querySelector('${row('P-archive')}')`, 'Current list settles after archive');
   await wait('page', `!d.querySelector('[data-testid="plan-detail"] [data-testid="plan-P-archive"]')&&!d.querySelector('[data-testid="summary-preview"]')`, 'removed selection retires preview');
-  await board.openFilters();
-  await click('page', '[data-testid="cleanup-archived"] button');
+  await chooseArchiveMode(true);
   await wait('page', `d.querySelector('${row('P-archive')}')`, 'archived list');
   await selectBoard('P-archive');
   const archived = await openAndCopy('page', 'handoff', 'P-archive', 'S5:archived');
   check('S5:archived-title', archived.startsWith('Plan: Completed export example (P\\-archive) (archived)\nLifecycle: Finished'), ['Archived plan readable; regenerated title carries (archived)']);
   await shot('page', 'archived-handoff', '[data-testid="plan-detail"]');
   await progressUi.action('page', 'cleanup-restore');
-  await wait('page', `!d.querySelector('${row('P-archive')}')`, 'restored out of archived list');
-  await board.openFilters();
-  await click('page', '[data-testid="cleanup-visible"] button');
+  await wait('page', `d.querySelector('[data-testid="cleanup-notice"]')&&d.querySelector('[data-testid="empty-state"]')&&!d.querySelector('${row('P-archive')}')`, 'Archived list settles after restore');
+  await chooseArchiveMode(false);
   await wait('page', `d.querySelector('${row('P-archive')}')`);
   await selectBoard('P-archive');
   const restored = await openAndCopy('page', 'handoff', 'P-archive', 'S5:restored');

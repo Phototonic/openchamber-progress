@@ -1222,6 +1222,89 @@ A reply is one observed snapshot, not a freshness promise after delivery. Consum
 
 The dependency map (board Map tab and rail Plan view Map) pairs this graph with complete cached detail at the identical reading identity, progress revision, structural metadata and cleanup state, also checking common item fields and coverage/order. It never uses a failed detail prefix or merges a new header with an old graph. See [Dependency map → Snapshot and geometry](ui.md#snapshot-and-geometry) for frame-local retirement/retry and layout ownership. This adds no wire revision or backend behavior.
 
+## Cross-plan prerequisites (`planRelations:1`)
+
+`relate` is a coordinator-only report in the existing verified store/source.
+It changes one edge on an existing task in an active, visible plan. The
+source and caller come from the reporting binding, not arguments. For example:
+`{"op":"relate","plan":"delivery","oid":"wire-api","rev":4,"item":"ship","action":"set","relation":{"kind":"requires","plan":"api","item":"verify","targetRev":7}}`.
+Both endpoints use exact IDs; titles, sessions and item IDs in other sources
+are never substitutes. For `requires`, `set`
+requires the current target plan revision when the target task exists, or
+`targetRev:0` for an expressly absent task. A stale target pin conflicts;
+unavailable data is not evidence of absence. `remove` names the recorded edge
+without `targetRev`, even if its target no longer exists.
+
+The expected revision and receipt are local. One transaction records the edge,
+ordinary local revision and receipt; it does not advance the local structural
+revision, change a task status, re-read a document, edit the target or grant
+target authority. The normal operation ID and full-input/caller replay rules
+apply. A replay never reattaches a removed or retired edge. A combined
+dependency cycle, or inability to verify a live insertion within bounds, is
+refused. The report does not affect local finish eligibility.
+
+Ready `/health` advertises `planRelations:1`. Clients request
+`planRelations=1` on the authenticated first `/v1/plan` page only. That
+page (and explicit companion `read` page 0) adds the pinned `planRelations`
+projection defined in `shared/plan-relations.ts`, with source, plan, progress
+revision, cleanup generation, coverage, equality token and bounded
+`requires`/`requiredBy` lists. Each remote reference has exact plan/item IDs
+and a status observed with its current progress and cleanup revisions, or a
+null observation. `requiredBy.unlocks` means this task is the only distinct
+unfinished prerequisite of a current pending task in the other plan. The
+enclosing envelope supplies store and source-binding identity. An unverified
+read, absent negotiated value, or invalid pin is unavailable, not empty.
+No remote plan contents, history, document or assignment are projected.
+Unaffected clients need not request this overlay. The five-field
+`planGraph:1` items and schema/protocol 2 are unchanged.
+
+While board search is open, `GET /v1/search-state` may opt in with
+`planRelations=1` on the batch whose first key is the selected plan. The
+reply includes the same projection for that first key only, in the same read
+transaction as its freshness row. Absent/deleted keys yield `null`. Other
+keys stay metadata-only. An unchanged selection needs no relation detail
+request, and a capture/revision change still uses the single detail reload.
+
+Only a current, resolved `done` task satisfies an edge. An archived target is
+unknown while unavailable; restoring it may recover continuously retained
+items. Committed removal, conversion to a group, or plan deletion retires the
+target even across older writes. A later task with the same ID never
+reconnects the edge; a coordinator must verify it and explicitly relink.
+The local task's removal retires its outgoing declarations. Uncommitted
+staging, rename and moves do not break continuous identity. A remote-only
+change can change the equality token at the same local revision. Incomplete
+coverage or a legacy edit that invalidates the combined graph suppresses
+Ready and Unlocks next guidance until current sound evidence is available.
+
+### Child-plan display (`childPlanProgress:1`)
+
+The parent coordinator explicitly links a visible, existing child plan to
+an existing task, using the same `relate` transaction and replay contract:
+`{"op":"relate","plan":"release","oid":"show-checks","rev":2,"item":"checks","action":"set","relation":{"kind":"child-plan","plan":"verification","targetRev":3}}`.
+The child reference has no target task ID. The target revision must be the
+current positive revision. The recorded child-plan owner must be the
+coordinator or a host-verified descendant session in the same source. A
+matching title or session assignment alone never establishes the plan link.
+Neither side gains write authority or an assignment. A self-link, cycle,
+chain in either insertion order, or second child on an occupied task is refused.
+To replace a child, first `remove` the recorded reference with no `targetRev`.
+
+The opted-in `planRelations` detail can add `children: {coverage, rows}`,
+with one `{item, plan, observed}` entry per linked task. Ready `/health`
+also advertises `childPlanProgress:1`. Authenticated `/v1/plans` may opt in
+with `childPlanProgress=1` on each page; bound-source rows with links can
+add a `childPlans: {coverage, plans}` summary. Its `{plan, observed}` entries
+represent distinct targets, without changing list membership. An observation
+contains current target `revision`, `cleanupRev`, `done`, `total`, and whether
+any task is explicitly blocked in an active child. Counts use the normal
+local counting rule (groups and skipped tasks are excluded). Missing,
+archived, retired, invalid or over-budget evidence is null and coverage
+is partial. Children have their own coverage; it does not affect prerequisites.
+Fraction and attention are display only. A child report changes neither the
+parent's own progress, report age, lifecycle, history, nor local rules for
+explicit finish. No additional inbox entry is projected. Schema and protocol
+remain 2.
+
 ## Plan change digests (frozen additive read contract)
 
 See also the independent **Plan/task search revision 1** contract above. Search
@@ -2395,7 +2478,9 @@ Ready snapshot health advertises `delegationIntent: 1` without data admission or
 Store queries. After starting/refused admission, clients use the fresh health
 capabilities, not the earlier snapshot. Only then may clients opt in with
 `delegationIntent=1` on existing GET `/v1/plans` and first-page `/v1/plan`
-reads. Other values and detail continuations with this option are refused.
+reads. Separately, ready health `labelledDelegations: 1` lets clients opt in to
+`delegationIntent=2`. Other values and detail continuations with either option
+are refused.
 The option composes with `needsYou=1` and `needsYouTiming=1` on lists.
 Without opt-in, existing replies are unchanged.
 
@@ -2417,8 +2502,19 @@ reason codes are `relevant-change`, `conflict`, `structural-change`, `closed`,
 `assignment`, `source-unverified`, `unverified`, `incomplete-proof`,
 `missing-proof` and `budget`. Unknown internal refusal reasons map to
 `unverified`, busy to `budget`, and not-found to `missing-proof`.
-Incomplete evidence has no disposition and explicitly reports `budget`,
-`legacy`, `unverified`, `invalid` or `capture-unavailable`.
+Incomplete singleton evidence has no disposition and explicitly reports `budget`,
+`legacy`, `unverified`, `invalid` or `capture-unavailable`. If the coordinator
+has live labelled work or the plan's newest declaration was labelled, the
+singleton view is unavailable (`reason:"labelled"`), never the first sibling.
+
+Version 2 uses a separate `labelledDelegations` detail field with the same
+identity/token pins and `labelledDelegations:1`. A `ready` result carries
+`{complete, entries:[{label, disposition}]}`: one entry per retained current
+label in that plan, or `label:null` for the applicable unlabelled intent.
+Each entry describes its own disposition and task scope. A bounded partial
+result may contain independently verified entries, but an incomplete empty
+set cannot prove absence. Receipt order is newest first; another label's
+receipt does not retire a sibling's waiting or refusal evidence.
 
 This is read-only. Projection never settles or consumes an intent, dispatches,
 binds, installs storage, grants reporting permission, or changes task status,
@@ -2428,22 +2524,28 @@ below remain authoritative.
 ## Declared delegation and assignment attribution (optional v2 metadata)
 
 `delegate` extends the existing report request with `plan`, fresh `oid`, expected
-`rev`, and `assign` (at most 50 unique task IDs). The trusted coordinator may
-declare its next supported delegation; an empty array cancels its pending intent
-for that plan. Declaration is not assignment, dispatch, progress or completion.
+`rev`, `assign` (at most 50 unique task IDs), and optional `label` (a
+case-sensitive plan-style identifier, 1–80 ASCII characters). The trusted
+coordinator may declare one unlabelled next dispatch, or several labelled
+dispatches with distinct labels across its plans and disjoint tasks in each
+plan. The modes cannot coexist for the same verified source/coordinator. Empty
+`assign` cancels the named label in its declared plan, or the unlabelled singleton
+if no label is supplied. Declaration is not assignment, dispatch, progress or
+completion.
 It does not advance a plan revision, refresh report age or capture a document.
 Declaration and disposition use the existing plan receipt lifecycle. The response's
 `delegation` contains `state` (`pending`, `reserved`, `retired`, `bound`),
 `memoryOnly:false`, `lostOnRestart:false` and `requires:"supported-next-delegation"`;
 reservation includes a dispatch ID, retirement a fixed reason, and binding an
 ordinary assignment `receipt`. There is no five-minute expiry. Identical retries
-never re-arm consumed intent. A second nonempty declaration conflicts without
-replacing the first; an empty assignment cancels before deliberate re-declaration.
-Only one delegation can be pending per coordinator. For parallel sub-agents,
-dispatch first, then explicitly link each verified returned child session to its
-tasks; or delegate one at a time and wait for binding before declaring the next.
-The second-nonempty-declaration conflict includes this fixed recipe in `hint`;
-ordinary revision conflicts do not.
+never re-arm consumed intent. A conflicting declaration does not replace its
+predecessor; conflicts include a fixed recipe in `hint` (ordinary revision
+conflicts do not). Labelled replies instead carry `labelledDelegation`, including
+`label`, `requires:"matching-labelled-dispatch"` and the capture/cleanup fences;
+they never carry the singleton `delegation` field. On an unsupported tool or
+runtime, do not strip `label` on retry. Use explicit link after verified dispatch
+or deliberately use the supported singleton workflow once labelled work is
+settled or cancelled.
 
 Cleanup fences declarations before receipt replay. Archiving in-progress work
 removes its pending/reserved intent atomically, leaving the plan payload and
@@ -2454,9 +2556,15 @@ and no waiting-delegation note is shown. Restore does not revive that authority:
 an old pending/reserved receipt is explained as `retired` with reason `closed`
 without a stored rewrite; a fresh declaration can reserve the next dispatch.
 
-One intent per source/parent (128/store) reserves the first subsequently admitted
-supported `subagent` dispatch atomically in database order, not result-arrival
-order or a one-call-per-message census. It remains reserved after a crash and
+The store shares a 128-live-intent limit across both modes. An unlabelled intent
+reserves the first admitted supported `subagent` dispatch atomically in database
+order. A labelled intent reserves only when the verified coordinator's own
+native `subagent` input has literal `[ap:LABEL]` at the start of `description`,
+followed by a space or end of string. No match (including a missing, malformed,
+unknown, foreign or already-reserved label in labelled mode) reserves nothing
+and does not block the native call. Title, prompt and result text are not
+searched. Reservation uses source/session/message/call identity, never
+result-arrival order or a one-call-per-message census. It survives a crash and
 cannot transfer to a later call. A failed/unconfirmed reserved call consumes it.
 Native failure/interruption of the parent retires an unresolved reservation; it
 does not prove child failure. Matching structured child identity, verified source,
@@ -2487,8 +2595,9 @@ recovery; readers may derive recovery from the fixed retired reason. These field
 change neither schema/protocol 2, request hashes nor original replay identity.
 
 The companion's advisory, read-only refusal projection admits at most 128 newest
-source receipts, at most 16 KiB each, and returns at most three current-per-plan
-refusals with a completeness flag. Legacy, malformed, oversized or omitted
+source receipts, at most 16 KiB each, and returns at most three current refusals
+keyed per plan and label (per plan for unlabelled) with a completeness flag.
+Legacy, malformed, oversized or omitted
 evidence is incomplete, never proof of success or absence. Newer pending, bound,
 cancelled or malformed declaration evidence suppresses older refusals. Current
 assignments also suppress a refusal when all its tasks are assigned to linked

@@ -99,14 +99,29 @@ For known assigned work, read the plan and declare before the next supported
 `subagent` dispatch. Include plan/task IDs and the reporting expectation in the
 assignment; those IDs alone grant no authority. Use `op=delegate` with
 `plan`, fresh `oid`, expected `rev` and `assign` (at most 50 unique task IDs).
-Empty `assign` explicitly cancels the parent's pending declaration. This does not
-dispatch a child or assign tasks. Intent persists across restart without a
-five-minute expiry and atomically reserves the first subsequently admitted
-supported dispatch in database order. Only one delegation can be pending per
-coordinator. For parallel sub-agents, dispatch first, then link each returned
-child session to its tasks; or delegate one at a time and wait for binding before
-declaring the next. A second nonempty declaration conflicts; cancel before
-re-declaring. Identical retries do not re-arm consumed intent.
+Without `label`, one intent can be pending per coordinator; the first admitted
+supported dispatch reserves it in database order. For parallel assignments,
+give each declaration a distinct `label` and disjoint tasks. For a plan named
+`release` already at revision 3 with an unassigned `check-lint` task, use
+`{"op":"delegate","plan":"release","oid":"declare-lint","rev":3,"label":"lint","assign":["check-lint"]}`.
+
+Declare `docs` separately for `check-docs`. In your own native `subagent` call,
+start the **description** with `[ap:docs] Check the docs` or
+`[ap:lint] Check lint` to select the matching intent; order does not matter.
+The prefix is case-sensitive and must be at the start, followed by a space or
+the end of the description. Do not put it in the prompt in place of the
+description. The label selects the declaration; it does not prove who the child
+is. Do not mix labelled and unlabelled declarations while any are outstanding.
+Empty `assign` cancels just the specified label in its declared plan, or the
+unlabelled singleton if no label was used. Duplicate labels or overlapping work
+conflict without replacing earlier declarations. Intent survives restart, and
+identical retries never re-arm it. Neither mode dispatches or assigns by itself.
+
+If the tool or runtime does not support labelled dispatch, do not strip the
+field and retry as if it were equivalent. Read current state, then deliberately
+use the unlabelled singleton on a supported dispatch, or explicitly `link` the
+verified child returned by each dispatch to its tasks. Cancel any outstanding
+labelled declarations before switching to the unlabelled workflow.
 Verified immediate child/source/project/location and complete ancestry are
 required; installed `subagent` tools are trusted to report their structured child
 identity. No native message-wide one-call census is required. `task` aliases and
@@ -146,6 +161,32 @@ reports. A first-turn-only child may finish before binding and have no direct
 reports. Repeated guidance is not a reason to report. Older tools reject
 `taskUpdate`; inspect current state before deliberately using separate change and
 bare handoff operations, never automatically strip the unsupported field.
+
+For a real prerequisite in another plan in the **same verified source**, only
+the local coordinator uses `relate`. Read both exact plan IDs, the target task,
+and both revisions first. For example:
+`{"op":"relate","plan":"delivery","oid":"wire-api","rev":4,"item":"ship","action":"set","relation":{"kind":"requires","plan":"api","item":"verify","targetRev":7}}`.
+Use `targetRev:0` only to deliberately record an absent task. A paged read's
+`planRelations` shows what was recorded, including unresolved prerequisites.
+To remove, name the same task and target, use `action:"remove"`, omit `targetRev`,
+and supply a fresh local revision and operation ID. To reconnect an unknown
+endpoint, verify its identity and current revision before making a fresh set.
+After a conflict, read again before doing anything; if the tool is unsupported
+or identity is uncertain, stop and tell the coordinator. Never silently drop
+the prerequisite or put another plan's task ID in local `dependencies`.
+This does not change the target, grant write authority, or start work.
+
+When a separately reported plan represents one of your tasks, the coordinator
+can link it for display if they own it or its owner is a verified descendant
+session in the same source. Read both plans and use their exact IDs and current
+revisions, never a title or a session assignment alone:
+`{"op":"relate","plan":"release","oid":"show-checks","rev":2,"item":"checks","action":"set","relation":{"kind":"child-plan","plan":"verification","targetRev":3}}`.
+Omit the target item and any session ID. Only one level is supported; unlink
+before replacing a task's child. Remove by naming the same task and child plan
+with `action:"remove"` and no `targetRev`. The child display is not a task status,
+assignment, prerequisite or change to the parent's local finish. If unsupported
+or ownership is uncertain, stop; never strip the relation or substitute a
+session link.
 
 For a deliberately blocked task, optionally report `blocker` with only
 `category`, `reason` and `nextAction`. Categories are `decision`, `dependency`,

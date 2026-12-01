@@ -63,16 +63,32 @@ function revealPagePlan(id: string) {
   }
   wait('page', visible);
 }
+function focusControl(surface: string, selector: string) {
+  const control = `d.querySelector(${javascriptLiteral(selector)})`;
+  wait(surface, `${control}?.getClientRects().length>0 && !${control}.disabled`);
+  guest(surface, `d.defaultView.focus();${control}?.focus({preventScroll:true});return true;`);
+  wait(surface, `document.activeElement===d.defaultView.frameElement && d.hasFocus() && d.activeElement===${control}`);
+}
 function choosePicker(surface: string, id: string) {
   const picker = `[data-testid="${surface === 'status' ? 'status-plan-selector' : 'plan-selector'}"] button`;
-  wait(surface, `d.querySelector('${picker}')`);
-  guest(surface, `const b=d.querySelector('${picker}');d.defaultView.focus();b.scrollIntoView({block:'nearest'});b.focus();return new Promise(r=>d.defaultView.requestAnimationFrame(()=>d.defaultView.requestAnimationFrame(()=>r(true))));`);
-  // A frame just shown takes keyboard focus asynchronously: send Enter only once it owns focus.
-  wait(surface, `document.activeElement===d.defaultView.frameElement && d.hasFocus() && d.activeElement===d.querySelector('${picker}')`);
+  if (surface === 'status') {
+    // The SDK closes an open picker on resize. Wait for the shown frame to fit
+    // its current card before opening it, not just for the requested width.
+    wait(surface, `d.querySelector('main') && d.defaultView.innerHeight===Math.ceil(d.querySelector('main').getBoundingClientRect().height)`);
+  }
+  focusControl(surface, picker);
   key('Enter');
-  wait(surface, `d.querySelector('[role="listbox"]')`);
-  const index = guest(surface, `return [...d.querySelectorAll('.oc-sdk-popup [role="option"]')].findIndex(n=>n.id.endsWith('-source-fixture/${id}'));`);
-  assert.ok(index >= 0); key('Home'); if (index) key('ArrowDown', index); key('Enter'); selected(surface, id);
+  const focused = `document.activeElement===d.defaultView.frameElement && d.hasFocus() && d.activeElement?.matches('.oc-sdk-popup [role="listbox"]')`;
+  wait(surface, focused);
+  const options: string[] = guest(surface, `return [...d.activeElement.querySelectorAll('[role="option"]')].map(n=>n.id);`);
+  const index = options.findIndex(option => option.endsWith(`-source-fixture/${id}`));
+  assert.ok(index >= 0);
+  const fromEnd = options.length - 1 - index;
+  if (fromEnd < index) { key('End'); if (fromEnd) key('ArrowUp', fromEnd); }
+  else { key('Home'); if (index) key('ArrowDown', index); }
+  wait(surface, `${focused} && d.activeElement.getAttribute('aria-activedescendant')===${javascriptLiteral(options[index])}`);
+  key('Enter');
+  selected(surface, id);
 }
 const posts = () => evaluate(`qa.requests.filter(q=>q.method==='POST').length`);
 // CDP subprocesses block this runner's event loop between fetches; do not reuse an
@@ -222,9 +238,11 @@ for (const mode of ['busy', 'network']) {
   choosePage('P-other');
 }
 
-// Failed archive lookup is an error, not an authoritative empty archive.
-evaluate('qa.failRead=true;true'); button('page', 'cleanup-archived');
+// Keep this archive lookup busy through the normal read retry so it reaches the error state.
+evaluate('qa.archiveBusy=true;true'); button('page', 'cleanup-archived');
 wait('page', `d.querySelector('[data-testid="state-busy"]') && !d.querySelector('[data-testid="empty-state"]')`);
+shot('archive-lookup-busy', 'page');
+evaluate('qa.archiveBusy=false;true');
 button('page', 'cleanup-visible'); choosePage('P-other');
 
 // Older service: capability stripped only; no archive query or action is offered.
@@ -257,9 +275,9 @@ show('panel', 360); choosePicker('panel', 'P-done'); button('panel', 'cleanup-de
 count = posts();
 evaluate(`qa.hold={surface:'panel',path:'/v1/plan/delete'};true`);
 button('panel', 'cleanup-confirm-delete');
-wait('panel', `d.querySelector('[data-testid="cleanup-confirm-delete"] button')?.disabled`);
 // The ordinary list poll can already have retired the disabled confirmation:
 // the service applied the delete even while its reply is held.
+wait('panel', `(b=>!b||b.disabled)(d.querySelector('[data-testid="cleanup-confirm-delete"] button'))`);
 const duplicate = guest('panel', `const b=d.querySelector('[data-testid="cleanup-confirm-delete"] button');if(!b)return null;const r=b.getBoundingClientRect(),o=d.defaultView.frameElement.getBoundingClientRect();return [r.x+r.width/2+o.x,r.y+r.height/2+o.y]`) as [number, number] | null;
 if (duplicate) cdp('click', ...duplicate.map(String));
 assert.equal(posts(), count + 1);
@@ -288,11 +306,12 @@ async function searchSelection() {
 // Explicit search picks span presentation pages. A real external archive of an
 // off-page pick must retire only that pick, not the rest of the selection.
 show('page'); button('page', 'cleanup-visible');
-wait('page', `d.querySelector('#ap-search-q')`);
+wait('page', `d.querySelector('[data-testid="plan-list-heading"]') && d.querySelector('#ap-search-q')`);
 click('page', '#ap-search-q'); cdp('type', 'P-page-'); key('Enter');
 wait('page', `d.querySelector('[data-testid="search-more"] button')`);
 button('page', 'selection-mode');
 const hit = (plan: string) => `[data-testid="search-plan-source-fixture/${plan}"]`;
+const searchPage = (n: number) => `d.querySelector('[data-testid="search-results"][data-page="${n}"]') && !d.querySelector('[data-testid="search-loading"]')`;
 const displayedPicks = (): string[] => guest('page', `return [...d.querySelectorAll('button[data-testid^="search-plan-source-fixture/P-page-"][aria-pressed="false"]')].map(n=>n.dataset.plan)`);
 const expectCount = (n: number) => wait('page', `d.querySelector('[data-testid="selection-count"]')?.textContent==='${n} selected'`);
 const [departed, confirmed, refused] = displayedPicks();
@@ -300,15 +319,23 @@ assert.ok(departed && confirmed && refused);
 for (const plan of [departed, confirmed, refused]) click('page', hit(plan));
 expectCount(3);
 button('page', 'search-more');
-wait('page', `d.querySelector('[data-testid="search-prev"] button') && !d.querySelector('[data-testid="search-loading"]')`);
+wait('page', searchPage(2));
 const [lost] = displayedPicks();
 assert.ok(lost && ![departed, confirmed, refused].includes(lost));
 click('page', hit(lost)); expectCount(4);
 assert.equal((await fixture(`/archive-elsewhere?plan=${departed}`, 'POST')).ok, true);
-button('page', 'search-prev');
-expectCount(3);
+// Previous is inside the scrolling results list. Activate the focused control
+// rather than carrying pointer coordinates across the browser subprocesses.
+focusControl('page', '[data-testid="search-prev"] button');
+key('Enter');
+wait('page', searchPage(1));
+// The first paint reuses cached results. Wait for the freshness read to remove
+// the archived hit and to leave a known retained pick selected.
 wait('page', `!d.querySelector(${javascriptLiteral(hit(departed))}) && d.querySelector(${javascriptLiteral(hit(confirmed))})?.getAttribute('aria-pressed')==='true'`);
-button('page', 'search-next');
+expectCount(3);
+focusControl('page', '[data-testid="search-next"] button');
+key('Enter');
+wait('page', searchPage(2));
 wait('page', `d.querySelector(${javascriptLiteral(hit(lost))})?.getAttribute('aria-pressed')==='true'`);
 
 // One real refusal after confirmation, one real mutation whose reply is lost,

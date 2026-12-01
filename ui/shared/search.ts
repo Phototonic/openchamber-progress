@@ -16,7 +16,7 @@ import { directoryKey } from './path.ts';
 import { directoryWithin } from './model.ts';
 import { ALL, placeOf, trustedPlan } from './scope.ts';
 import { RefreshGate } from './refresh.ts';
-import { readSearchState, readSearchWindow, type InboxDemand, type InboxFirst, type ReadFailure, type FreshnessResult, type ServiceHost } from './source.ts';
+import { readSearchState, readSearchWindow, type InboxDemand, type InboxFirst, type ReadFailure, type FreshnessResult, type RelationFreshness, type ServiceHost } from './source.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { formatCount } from './format.ts';
 import { admitsQuiet } from './quiet-plans.ts';
@@ -494,7 +494,7 @@ export class SearchController {
    * every retained page; changed revisions/cleanup generations stay visibly qualified. Either retires
    * continuation and count authority. A failure is stale, never "missing".
    */
-  async revalidate(service: ServiceHost, inbox?: { demand: InboxDemand; mono: () => number }): Promise<FreshnessResult> {
+  async revalidate(service: ServiceHost, inbox?: { demand: InboxDemand; mono: () => number }, relations = false): Promise<FreshnessResult> {
     const r = this.run;
     const keys = this.freshKeys();
     const generation = this.freshness;
@@ -509,9 +509,11 @@ export class SearchController {
     const askedPage = r.firstPage + r.view;
     let captureEnabled = true;
     let firstInbox: InboxFirst | undefined;
+    let firstRelations: RelationFreshness | undefined;
     for (let i = 0; i < keys.length; i += STATE_KEYS) {
       if (!current()) return { state: 'retired' };
-      const result = await readSearchState(service, r.identity.storeId, keys.slice(i, i + STATE_KEYS), i === 0 ? inbox : undefined);
+      const relationBatch = i === 0 && relations && asked !== null;
+      const result = await readSearchState(service, r.identity.storeId, keys.slice(i, i + STATE_KEYS), i === 0 ? inbox : undefined, relationBatch);
       if (!current()) return { state: 'retired' }; // retired meanwhile: its answer owns nothing
       if (!result.ok) return { state: 'failed', failure: result.failure, identity: result.status === 409 };
       const b = result.state.binding;
@@ -519,6 +521,11 @@ export class SearchController {
       if (i > 0 && captureEnabled !== result.state.captureEnabled) return { state: 'failed', failure: { kind: 'busy', code: 'CAPTURE_CHANGED', message: 'Capture state changed during the freshness read. Try again.' }, identity: false };
       captureEnabled = result.state.captureEnabled;
       if (i === 0) firstInbox = result.inbox;
+      if (relationBatch) {
+        const [first] = result.state.data;
+        if (first.exists && first.revision !== null) firstRelations = { key: `${first.source}/${first.plan}`, revision: first.revision,
+          cleanupRev: first.cleanup.revision, value: result.state.planRelations ?? null };
+      }
       rows.push(...result.state.data);
     }
     let gone = 0, moved = 0, reselect = false, turned = false;
@@ -558,13 +565,15 @@ export class SearchController {
     const covers = r.firstPage + r.view === askedPage && r.pages[r.view].every((h) => covered.has(h.plan.key));
     const checked = covers && !r.checked && rows.length > 0;
     if (covers && rows.length) r.checked = true;
-    if (!gone && !moved) { if (checked || reselect || turned) this.host.changed(); return { state: 'fresh', captureEnabled, ...(inbox ? { inbox: firstInbox } : {}) }; }
+    const fresh = (): FreshnessResult => ({ state: 'fresh', captureEnabled, ...(inbox ? { inbox: firstInbox } : {}),
+      ...(firstRelations && r.selected?.epoch === asked && r.selected.key === firstRelations.key ? { relations: firstRelations } : {}) });
+    if (!gone && !moved) { if (checked || reselect || turned) this.host.changed(); return fresh(); }
     this.gate.retire();
     r.busy = false; r.pending = false; r.countsCurrent = false;
     if (r.stop !== 'retired' && r.stop !== 'identity' && r.stop !== 'membership') r.stop = 'changed';
     this.say(r, gone ? { kind: 'removed', count: gone } : { kind: 'changed' });
     this.host.changed();
-    return { state: 'fresh', captureEnabled, ...(inbox ? { inbox: firstInbox } : {}) };
+    return fresh();
   }
 
   /** The current state for painting, or null when not searching. */

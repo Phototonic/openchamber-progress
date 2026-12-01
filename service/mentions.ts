@@ -42,10 +42,11 @@ export function searchMentions(store:Store,query:string,directory:string|null,al
 // every page instead of holding one across awaits; each page is still checked against the pinned identity.
 export async function resolveMention(source:Store|(()=>Store),key:string,alive:()=>boolean) {
   const acquire=typeof source==='function'?source:()=>source;
-  const store={mentionDetail:(...args:Parameters<Store['mentionDetail']>)=>acquire().mentionDetail(...args)};
+  const store={mentionDetail:(...args:Parameters<Store['mentionDetail']>)=>acquire().mentionDetail(...args),
+    planRelations:(...args:Parameters<Store['planRelations']>)=>acquire().planRelations(...args)};
   return resolveFrom(store,key,alive);
 }
-async function resolveFrom(store:Pick<Store,'mentionDetail'>,key:string,alive:()=>boolean) {
+async function resolveFrom(store:Pick<Store,'mentionDetail'|'planRelations'>,key:string,alive:()=>boolean) {
   const [source,id]=key.split('/'),deadline=performance.now()+MENTIONS_RESOLVE_TIMEOUT_MS-2000;
   let bytes=0,pinned:string|undefined;
   const check=()=>need(alive()&&performance.now()<deadline,'storage');
@@ -91,7 +92,10 @@ async function resolveFrom(store:Pick<Store,'mentionDetail'>,key:string,alive:()
     while(userCancelRevisions.has(revision))revision++;
     need(revision-1===p.revision,'conflict');
     const plan:SummaryInput['plan']={key,id,sourceId:source,title:p.title,ownerSessionId:p.sessionId,revision:p.revision,lifecycle:p.lifecycle==='finished'?'completed':p.lifecycle,reportedAt:p.reportedAt,counts:p.counts,cleanup:p.cleanup,document:p.document};
-    const input:SummaryInput={ok:true,plan,snapshot:{plan:{...plan,counts:p.counts},identity:{storeId:first.storeId,binding:first.sourceBinding,sourceId:source,planId:id},captureEnabled:first.captureEnabled,diagnostics:first.diagnostics},detail:{key,revision:p.revision,items,contributions}};
+    // Read the remote facts after paging, under the local pins, not from a held first page.
+    check();
+    const relations=store.planRelations({storeId:first.storeId,binding:first.sourceBinding,source,plan:id,revision:p.revision,cleanupRev:p.cleanup?.revision??0});
+    const input:SummaryInput={ok:true,plan,snapshot:{plan:{...plan,counts:p.counts},identity:{storeId:first.storeId,binding:first.sourceBinding,sourceId:source,planId:id},captureEnabled:first.captureEnabled,diagnostics:first.diagnostics},detail:{key,revision:p.revision,items,contributions,relations}};
     const sourceState=!first.sourceBinding.verified||first.sources.find(s=>s.id===source)?.verified!==true?'unverified':first.sourceBinding.sourceId===source?'bound':'other';
     check();const text=formatComposerSummary(input,'handoff','en',{source:sourceState});need(text!==null&&text.length>0&&text.length<=MENTION_TEXT_MAX,'storage');return {text};
   }

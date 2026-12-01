@@ -105,7 +105,7 @@ function disjointLink(previous: PlanState, next: PlanState, c: Contribution, ass
  * retain strict conflict behavior, rather than guessing from equal endpoints.
  * Read projections may use this predicate but must never settle the intent.
  */
-export function delegationRevision(db: DatabaseSync, binding: { sourceId: string | null; verified: boolean }, intent: DurableIntent): number {
+export function delegationRevision(db: DatabaseSync, binding: { sourceId: string | null; verified: boolean }, intent: DurableIntent, budget?: { remaining: number }): number {
   const r = parseRequest(intent.request), source = intent.caller.sourceId, owner = intent.caller.sessionId;
   need(r.op === 'delegate' && r.assign!.length > 0 && identifier(source) && identifier(owner), 'conflict');
   // The original receipt, not a reconstructed current request, pins scope and
@@ -120,6 +120,7 @@ export function delegationRevision(db: DatabaseSync, binding: { sourceId: string
   let bytes = 0;
   const admit = (text: unknown) => {
     need(typeof text === 'string', 'conflict'); bytes += Buffer.byteLength(text);
+    if (budget) { budget.remaining -= Buffer.byteLength(text); need(budget.remaining >= 0, 'busy'); }
     need(bytes <= DELEGATION_PROOF_LIMITS.bytes, 'conflict');
     try { return JSON.parse(text); } catch { need(false, 'conflict'); }
   };

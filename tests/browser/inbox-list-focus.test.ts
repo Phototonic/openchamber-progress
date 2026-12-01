@@ -5,12 +5,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { childPlanProgressModules } from './child-plan-progress-modules.ts';
 
 function moduleAt(name: string, dependencies: Record<string, unknown>, fixture = '') {
   const exports: Record<string, any> = {};
   const code = readFileSync(new URL(`../../ui/shared/${name}.ts`, import.meta.url), 'utf8') + fixture;
   runInNewContext(ts.transpileModule(code, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
-    exports, require: (id: string) => dependencies[id] ?? {},
+    exports, require: (id: string) => dependencies[id] ?? childPlanProgressModules[id] ?? {},
   });
   return exports;
 }

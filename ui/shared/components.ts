@@ -2,7 +2,7 @@
 import { mountBadge, mountBanner, mountButton, mountEmpty, mountSelect, mountSpinner, type MenuItem, type SelectOption, type Tone } from '@openchamber/sdk/ui';
 import type { Loadable, ReadingView, SummaryView, ViewContext } from './app.ts';
 import { languageMessages, resolveLanguage, type InterfaceLanguage } from './i18n.ts';
-import { deriveDependencies } from './dependency-derivation.ts';
+import { deriveDependencies, prerequisiteKey, type DerivedTask } from './dependency-derivation.ts';
 import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown } from './document-markdown.ts';
 import { documentFind } from './document-find.ts';
 import { absoluteTime, baseName, clockTime, elapsedText, formatCount, relativeAge } from './format.ts';
@@ -26,6 +26,7 @@ import type { DetailView } from './default-view.ts';
 import { planStatus, planStatusLabel, type PlanStatus } from './plan-status.ts';
 import { doneSpanLabel, planSpanLabel } from './reported-durations-view.ts';
 import { turnObservationFor, turnObservationText, type TurnObservationView } from './turn-observation.ts';
+import { childTaskProgress, type ChildNeedsYou } from './child-plan-progress.ts';
 
 /** `applyDeviceHooks` (phone-layout.ts) applies these to the document element from the host's ready
  * device hints; CSS remains responsive without hints.
@@ -146,6 +147,8 @@ const RUSSIAN = {
   'Loading progress': 'Загрузка прогресса', 'Setup is needed': 'Нужна настройка', 'Progress loaded again': 'Прогресс снова загружен',
   'Showing progress from {time}': 'Показан прогресс на {time}', '{failure}. This may be out of date.': '{failure}. Данные могут быть устаревшими.', 'Last refresh error': 'Ошибка последнего обновления',
   'Next sub-agent will take this': 'Следующий субагент возьмёт эту задачу', 'Sub-agent handoff refused': 'Передача субагенту отклонена', 'Sub-agent handoff': 'Передача субагенту',
+  'Waiting for sub-agent handoff': 'Ожидает передачи субагенту',
+  'Waiting for a matching dispatch. This handoff has not assigned a sub-agent.': 'Ожидает запуска с этой меткой. Эта передача ещё не назначила субагента.',
   'Waiting for the next sub-agent the coordinator starts. No work has started, and no sub-agent is assigned yet.': 'Ждёт следующего субагента, которого запустит координатор. Работа не начата, субагент пока не назначен.',
   'Not applied: the plan changed after the handoff was planned.': 'Не применена: план изменился после того, как передачу запланировали.',
   'Not applied: the plan’s task structure changed.': 'Не применена: изменилась структура задач плана.',
@@ -261,6 +264,8 @@ const CHINESE: Record<CopyKey, string> = {
   'Loading progress': '正在加载进度', 'Setup is needed': '需要设置', 'Progress loaded again': '进度已重新加载',
   'Showing progress from {time}': '显示 {time} 的进度', '{failure}. This may be out of date.': '{failure}。信息可能已过期。', 'Last refresh error': '上次刷新错误',
   'Next sub-agent will take this': '下一个子智能体将接手此任务', 'Sub-agent handoff refused': '子智能体交接被拒绝', 'Sub-agent handoff': '子智能体交接',
+  'Waiting for sub-agent handoff': '等待移交给子智能体',
+  'Waiting for a matching dispatch. This handoff has not assigned a sub-agent.': '等待匹配的启动请求。此次交接尚未分配子智能体。',
   'Waiting for the next sub-agent the coordinator starts. No work has started, and no sub-agent is assigned yet.': '等待协调者启动下一个子智能体。工作尚未开始，也尚未分配子智能体。',
   'Not applied: the plan changed after the handoff was planned.': '未生效：交接安排后计划发生了变化。',
   'Not applied: the plan’s task structure changed.': '未生效：计划的任务结构发生了变化。',
@@ -335,6 +340,7 @@ export interface Env {
   unverifiedSources: ReadonlySet<string>;
   /** The last read succeeded and capture is on; together with an active plan this gates motion. */
   view: { fresh: boolean; captureEnabled: boolean };
+  childNeedsYou?: ChildNeedsYou;
   openSession?: (sessionId: string) => void;
   openDocumentUrl?: (url: string) => void;
   /** For explicit activation of an admitted live session link. */
@@ -1411,7 +1417,11 @@ function prerequisiteRow(plan: PlanView, p: Prerequisite, locale: InterfaceLangu
   const li = el('li', 'ap-ready-dep');
   li.dataset.dep = p.id;
   li.dataset.depState = p.kind === 'task' ? p.status : p.kind;
-  if (p.kind === 'task') li.append(quietGlyph(p.status, locale), navLink(plan, p.id, p.title, say('Show prerequisite: {title}', locale, { title: p.title })), el('span', 'ap-muted', statusLabel(p.status, locale)));
+  if (p.kind === 'external') {
+    li.dataset.depState = p.status ?? 'unknown';
+    li.append(el('code', 'ap-ready-ref', `${plan.sourceId}/${p.plan}/${p.id}`), el('span', p.status ? 'ap-muted' : 'ap-doc-warn', p.status ? statusLabel(p.status, locale) : say('Unknown', locale)));
+  }
+  else if (p.kind === 'task') li.append(quietGlyph(p.status, locale), navLink(plan, p.id, p.title, say('Show prerequisite: {title}', locale, { title: p.title })), el('span', 'ap-muted', statusLabel(p.status, locale)));
   else if (p.kind === 'not-task') li.append(el('span', 'ap-ready-ref', p.title), el('span', 'ap-doc-warn', say('A group, not a task: it can’t count as done', locale)));
   else li.append(el('code', 'ap-ready-ref', p.id), el('span', 'ap-doc-warn', say('Prerequisite task unavailable', locale)));
   return li;
@@ -1490,7 +1500,7 @@ interface Paint {
   byId: Map<string, ItemView>;
   entries: Map<string, ReadinessEntry>;
   /** Unlocks next per task; only for an active plan with valid recorded dependencies. */
-  unlocks: ReadonlyMap<string, ReadonlySet<string>> | null;
+  dependencyTasks: ReadonlyMap<string, DerivedTask> | null;
   who: Attribution | null;
   label: (id: string) => string;
   trusted: boolean;
@@ -1664,21 +1674,31 @@ function rowMeta(p: Paint, row: ProgressRow) {
   else if (item.status === 'done') { const d = doneSpanLabel(item, p.detail, p.env.locale); if (d) meta.append(d); }
   else if (row.state === 'ready') { const w = el('span', 'ap-trow-ready', say('Ready', p.env.locale)); w.setAttribute('aria-hidden', 'true'); meta.append(w); }
   else if (row.state === 'waiting') {
-    const open = (item.dependencies ?? []).filter((id) => p.byId.get(id)?.status !== 'done').length;
+    const facts = p.dependencyTasks?.get(item.id)?.prerequisites ?? [];
+    const open = new Set(facts.filter(f => f.kind !== 'task' || f.status !== 'done').map(prerequisiteKey)).size;
     if (open) meta.append(el('span', 'ap-muted', say('Waits on {n}', p.env.locale, { n: open })));
   }
+  const child = childRowFact(p, item.id);
+  if (child) meta.append(testid(el('span', 'ap-child-progress', `${child.label}: ${child.value}`), `list-child-plan-${item.id}`));
   if (item.status === 'blocked' && item.reportedBlocker?.state === 'invalid') meta.append(testid(warningLine(say('Reported details couldn’t be read', p.env.locale), 'warning', 'span'), `task-blocker-warning-${item.id}`));
   return meta.childNodes.length ? meta : null;
+}
+
+function childRowFact(p: Paint, id: string) {
+  const fact = p.detail.relations?.children?.rows.find(r => r.item === id);
+  return fact && childTaskProgress(fact, p.plan.sourceId, p.env.locale, p.env.childNeedsYou);
 }
 
 /** Recorded prerequisites of any task, in recorded order (done ones too); never inferred. */
 function prerequisitesOf(p: Paint, item: ItemView): Prerequisite[] {
   const entry = p.entries.get(item.id);
   if (entry) return entry.prerequisites;
-  return (item.dependencies ?? []).map((id): Prerequisite => {
+  const local = (item.dependencies ?? []).map((id): Prerequisite => {
     const dep = p.byId.get(id);
     return !dep ? { kind: 'unresolved', id } : dep.kind === 'task' ? { kind: 'task', id, status: dep.status, title: dep.title } : { kind: 'not-task', id, title: dep.title };
   });
+  for (const row of p.detail.relations?.requires ?? []) if (row.item === item.id) local.push({ kind: 'external', id: row.target.item, plan: row.target.plan, status: row.observed?.status ?? null });
+  return local;
 }
 
 /**
@@ -1705,6 +1725,8 @@ function rowFacts(p: Paint, row: ProgressRow) {
     return dd;
   };
   text.push([say('Status', locale), row.state ? say(STATE_WORD[row.state], locale) : statusLabel(item.status, locale)]);
+  const child = childRowFact(p, item.id);
+  if (child) add(child.label, child.value, child.value, `list-child-fact-${item.id}`);
   // Reported blocker details: the same facts and hooks as before, now in the row.
   if (item.status === 'blocked') {
     const b = item.reportedBlocker;
@@ -1723,35 +1745,43 @@ function rowFacts(p: Paint, row: ProgressRow) {
   if (item.status === 'working') { const e = elapsedLabel(p.plan, item, p.detail, p.env); if (e) { testid(e, `task-elapsed-${item.id}`); add(say('Reported working', locale), e, e.textContent ?? ''); } }
   const intent = p.intent?.tasks.get(item.id);
   if (intent) {
-    const lines = intent.state === 'waiting' ? [say('Waiting for the next sub-agent the coordinator starts. No work has started, and no sub-agent is assigned yet.', locale)]
+    const lines = intent.state === 'waiting' ? [say(intent.label ? 'Waiting for a matching dispatch. This handoff has not assigned a sub-agent.' : 'Waiting for the next sub-agent the coordinator starts. No work has started, and no sub-agent is assigned yet.', locale)]
       : [say(REFUSAL_COPY[intent.reason], locale), say('The coordinator can plan the handoff again for the current plan, or link the task to a session.', locale)];
     const holder = el('span', 'ap-intent-fact');
     for (const line of lines) holder.append(el('span', '', line));
-    add(say('Sub-agent handoff', locale), holder, lines.join(' '), `delegation-fact-${item.id}`).dataset.intent = intent.state;
+    if (intent.label) holder.append(el('bdi', '', intent.label));
+    add(say('Sub-agent handoff', locale), holder, [...lines, intent.label ?? ''].join(' ').trim(), `delegation-fact-${item.id}`).dataset.intent = intent.state;
   }
   // Needs first: every recorded prerequisite in recorded order, including done ones.
   const prereqs = prerequisitesOf(p, item);
   const needsTerm = el('span', 'ap-rfacts-term');
   needsTerm.dataset.term = say('Needs first', locale);
   needsTerm.append(say('Needs first', locale), info(`${p.plan.key}|needs|${item.id}`, say('About prerequisites of {title}', locale, { title: item.title }), [say('Only prerequisites an agent recorded are listed. Others may not be recorded, so “No prerequisites recorded” doesn’t mean there are none.', locale), say('A blocked task doesn’t mean anyone must act; it stays blocked until an agent reports otherwise.', locale)]));
-  if (!prereqs.length) add(needsTerm, el('span', 'ap-ready-none', say('No prerequisites recorded', locale)), say('No prerequisites recorded', locale));
+  if (!prereqs.length) {
+    const label = p.detail.relations === null || p.detail.relations?.coverage === 'partial' ? say('Prerequisite task unavailable', locale) : say('No prerequisites recorded', locale);
+    add(needsTerm, el('span', 'ap-ready-none', label), label);
+  }
   else {
     const ul = el('ul', 'ap-ready-deps');
     ul.setAttribute('aria-label', say('Prerequisites of {title}', locale, { title: item.title }));
     for (const pr of prereqs) ul.append(prerequisiteRow(p.plan, pr, locale));
-    add(needsTerm, ul, prereqs.map((pr) => pr.kind === 'task' ? `${pr.title} (${statusLabel(pr.status, locale)})` : pr.kind === 'not-task' ? `${pr.title} (${say('a group', locale)})` : `${pr.id} (${say('unavailable', locale)})`).join('; '));
+    add(needsTerm, ul, prereqs.map((pr) => pr.kind === 'external' ? `${p.plan.sourceId}/${pr.plan}/${pr.id} (${pr.status ? statusLabel(pr.status, locale) : say('Unknown', locale)})`
+      : pr.kind === 'task' ? `${pr.title} (${statusLabel(pr.status, locale)})` : pr.kind === 'not-task' ? `${pr.title} (${say('a group', locale)})` : `${pr.id} (${say('unavailable', locale)})`).join('; '));
   }
   if (p.entries.get(item.id)?.incomplete) dl.append(el('p', 'ap-doc-warn', say('A recorded prerequisite is unavailable, so this task can’t be shown as ready.', locale)));
   // Unlocks next: tasks whose last unfinished recorded prerequisite this is (if it were reported done).
-  const unlocks = [...p.unlocks?.get(item.id) ?? []].map((id) => p.byId.get(id)).filter((i): i is ItemView => !!i);
-  if (unlocks.length) {
+  const facts = p.dependencyTasks?.get(item.id);
+  const unlocks = [...facts?.unlocksNext ?? []].map((id) => p.byId.get(id)).filter((i): i is ItemView => !!i);
+  const external = facts?.externalUnlocks?.map(u => `${p.plan.sourceId}/${u.plan}/${u.item}`) ?? [];
+  if (unlocks.length || external.length) {
     const ul = el('ul', 'ap-ready-deps');
     ul.setAttribute('aria-label', say('Tasks {title} would unlock', locale, { title: item.title }));
     for (const u of unlocks) { const li = el('li', 'ap-ready-dep'); li.append(quietGlyph(u.status, locale), navLink(p.plan, u.id, u.title, say('Show task: {title}', locale, { title: u.title })), el('span', 'ap-muted', statusLabel(u.status, locale))); ul.append(li); }
+    for (const key of external) ul.append(testid(el('li', 'ap-ready-dep', key), `external-unlock-${item.id}`));
     const term = el('span', 'ap-rfacts-term');
     term.dataset.term = say('Unlocks', locale);
     term.append(say('Unlocks', locale), info(`${p.plan.key}|unlocks|${item.id}`, say('About what {title} unlocks', locale, { title: item.title }), say('If this task is reported done, each task listed would have every recorded prerequisite done. From recorded prerequisites only; not permission to start.', locale)));
-    add(term, ul, unlocks.map((u) => u.title).join('; '));
+    add(term, ul, [...unlocks.map((u) => u.title), ...external].join('; '));
   }
   // Group context (attention order shows tasks outside their hierarchy).
   if (item.parentId) {
@@ -1860,7 +1890,9 @@ function intentNote(p: Paint, itemId: string) {
   const line = testid(el('span', 'ap-intent'), waiting ? ATTENTION_HOOKS.pending : ATTENTION_HOOKS.refused);
   line.dataset.intent = intent.state;
   if (!waiting) { line.dataset.reason = intent.reason; line.append(icon('warning')); }
-  line.append(el('span', 'ap-intent-text', say(waiting ? 'Next sub-agent will take this' : 'Sub-agent handoff refused', p.env.locale)));
+  const text = el('span', 'ap-intent-text', say(waiting ? intent.label ? 'Waiting for sub-agent handoff' : 'Next sub-agent will take this' : 'Sub-agent handoff refused', p.env.locale));
+  if (intent.label) text.append(' · ', el('bdi', '', intent.label));
+  line.append(text);
   return line;
 }
 
@@ -2182,12 +2214,12 @@ export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options
     const r = proj.readiness;
     const entries = new Map<string, ReadinessEntry>();
     if (r.state === 'ready') for (const list of Object.values(r.groups)) for (const e of list) entries.set(e.item.id, e);
-    const derived = proj.guidance ? deriveDependencies(ready.items) : null;
+    const derived = proj.guidance && plan.cleanup?.state !== 'archived' ? deriveDependencies(ready.items, ready.relations) : null;
     const index = reading ? participantIndex(plan, ready) : null;
     paint = {
       plan, detail: ready, env, proj, reading, compareSession: options.compareSession ?? null,
       byId: new Map(ready.items.map((i) => [i.id, i])), entries,
-      unlocks: derived?.state === 'valid' ? new Map([...derived.tasks].map(([id, t]) => [id, t.unlocksNext])) : null,
+      dependencyTasks: derived?.state === 'valid' ? derived.tasks : null,
       who: reading && index ? { filter: reading.participant, index } : null,
       label: recordedLabel(plan, env), trusted: trustedSource(plan, env),
       intent: currentIntent(plan, ready),

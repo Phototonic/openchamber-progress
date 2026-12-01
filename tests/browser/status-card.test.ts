@@ -13,6 +13,8 @@ import { StatusSelection } from '../../ui/status/selection.ts';
 import { projectStatus } from '../../ui/status/projection.ts';
 import { parsePlansPage } from '../../ui/shared/adapter.ts';
 import * as planStatus from '../../ui/shared/plan-status.ts';
+import * as childProgress from '../../ui/shared/child-plan-progress.ts';
+import { childPlanProgressModules } from './child-plan-progress-modules.ts';
 import { at, plansPage, summary, S } from './fixtures.ts';
 
 class Node {
@@ -70,6 +72,7 @@ function harness() {
     if (name.endsWith('/projection.ts')) return { projectStatus };
     if (name.endsWith('/inbox.ts')) return { scopeInbox };
     if (name.endsWith('/plan-status.ts')) return planStatus;
+    if (childPlanProgressModules[name]) return childPlanProgressModules[name];
     if (name.endsWith('/census-view.ts')) return { runClaim: () => ({}) };
     if (name.endsWith('/census.ts')) return { censusFor: () => null, planFacts: () => null };
     if (name.endsWith('/subagents.ts')) return { rosterFor: (v: any) => v.runs?.roster ?? null };
@@ -116,6 +119,34 @@ test('five compact rows retain whole-plan summary without old rows or fresh time
   assert.equal(hook(root, 'status-stale-time'), undefined);
   for (const id of ['current-work', 'more-plans', 'subagent-activity', 'state-chip', 'incomplete-counts']) assert.equal(hook(root, id), undefined);
   assert.equal(hook(root, 'status-activity'), undefined, 'no invented activity when every known count is zero');
+});
+
+test('compact child totals qualify partial coverage and reflect only the visible inbox request', () => {
+  const h = harness();
+  const child = { plan:'tracking',observed:{ done:2,total:3,revision:2,cleanupRev:0,blocked:true } };
+  const other = { plan:'verify',observed:{ done:1,total:2,revision:1,cleanupRev:0,blocked:false } };
+  h.vc.read.plans = [{ ...plan,childPlans:{ coverage:'partial',plans:[child,other,{ plan:'absent',observed:null }] } }];
+  const request = { source:plan.sourceId, plan:child.plan, planKey:`${plan.sourceId}/${child.plan}`, revision:2, cleanupRev:0,
+    task:{ id:'review' }, blocker:{ state:'reported',reportedRevision:1 } };
+  let hidden = false;
+  h.vc.inbox = {
+    model:{ availability:'ready',needsYou:[request],alsoBlocked:[],counts:{ needsYou:1,alsoBlocked:0 },complete:true },
+    device:{ hidden:() => hidden },storeId:'store',
+  };
+  const paint = () => {
+    h.vc.env.childNeedsYou = childProgress.childAttention(h.vc.inbox);
+    return h.paint();
+  };
+  const root = paint();
+  assert.equal(hook(root,'status-child-plans')?.textContent,'Child plans: 3/5 · Partial · Needs you');
+  assert.equal(hook(root,'state-word')?.dataset.status,'in-progress');
+  assert.equal(hook(root,'counts')?.dataset.total,'2');
+  assert.equal(hook(root,'needs-you-count'),undefined,'no extra in-scope count from the parent');
+  request.revision--;
+  assert.equal(hook(paint(),'status-child-plans')?.textContent,'Child plans: 3/5 · Partial · Blocked');
+  request.revision++;
+  hidden = true;
+  assert.equal(hook(paint(),'status-child-plans')?.textContent,'Child plans: 3/5 · Partial · Blocked');
 });
 
 test('only active reports older than one hour show time; recording off takes its place', () => {
