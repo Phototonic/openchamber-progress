@@ -66,3 +66,31 @@ for (const fault of ['missing-tail', 'empty', 'wrong-cursor'] as const) test(`Hi
   assert.equal((await readHistory(host, { sourceId: P1.sourceId, id: P1.id, revision: 3 })).ok, false);
   assert.equal(calls, 1);
 });
+
+test('counted history checks the selected store and binding on every revision window', async () => {
+  const identity = envelope();
+  const expected = { storeId: identity.storeId, binding: identity.sourceBinding, sources: identity.sources };
+  for (const moved of [{ storeId: 'replacement' }, { sourceBinding: { ...expected.binding, verified: false } }]) {
+    let calls = 0;
+    const host: ServiceHost = { async serviceRequest() {
+      calls++;
+      return { status: 200, body: JSON.stringify(envelope({ ...(calls === 2 ? moved : {}), data: [], nextCursor: null })) };
+    } };
+    const result = await readHistory(host, { ...P1, revision: LIST_LIMIT + 1 }, 5, true, expected);
+    assert.equal(result.ok, false);
+    assert.equal(calls, 2);
+  }
+});
+
+test('counted history qualifies missing rows and absent counts in the requested revision window', async () => {
+  const counts = { total: 2, done: 1, remaining: 1, skipped: 0 };
+  const host: ServiceHost = { async serviceRequest() {
+    return { status: 200, body: JSON.stringify(envelope({ data: [1, 3].map(revision => ({
+      revision, reportedAt: P1.reportedAt, ...(revision === 1 ? { counts } : {}),
+    })), nextCursor: null })) };
+  } };
+  const result = await readHistory(host, { ...P1, revision: 3 }, 5, true);
+  assert.ok(result.ok);
+  assert.equal(result.gap, true);
+  assert.deepEqual(result.entries.map(e => e.counts), [counts, undefined]);
+});

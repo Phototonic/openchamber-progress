@@ -1711,7 +1711,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       },
       history: (p) => histories.get(`${p.key}@${p.revision}`) ?? null,
       requestHistory: (p) => {
-        if (!canReadPart()) return;
+        if (!canReadPart() || !read) return;
         const k = `${p.key}@${p.revision}`;
         const existing = histories.get(k);
         if (existing && existing.state !== 'error') return;
@@ -1720,7 +1720,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         const id = identity;
         const generation = cacheGeneration;
         const own = () => !disposed && id === identity && generation === cacheGeneration && histories.get(k) === pending;
-        void readHistory(guardedHost(own), p, 5, health?.historyCounts === 1).then((r) => {
+        void readHistory(guardedHost(own), p, 5, health?.historyCounts === 1, read).then((r) => {
           if (!own()) return;
           histories.set(k, r.ok ? { state: 'ready', value: { entries: r.entries, gap: r.gap, truncated: r.truncated } } : { state: 'error', failure: r.failure });
           bump();

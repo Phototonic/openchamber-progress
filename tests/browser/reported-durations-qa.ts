@@ -333,8 +333,11 @@ try {
   await shot('page', 'board-finished-en', '[data-testid="plan-detail"]');
   await click('page', '[data-testid="plan-view-history"] button');
   await wait('page', `d.querySelector('figcaption')?.textContent.includes('Scope and completions')`, 'historical task counts');
-  await click('page','[data-testid="inspect-revision-2"] button');
-  await wait('page', `d.querySelector('[data-testid="revision-2"]')?.textContent.includes('Draft the release notes')`, 'revision point opens its recorded changes');
+  await shot('page', 'scope-and-completions', '.ap-scope-chart', 2);
+  await click('page', '.ap-scope-chart rect:nth-of-type(2)');
+  await wait('page', `d.querySelector('[data-testid="revision-2"]')?.textContent.includes('Draft the release notes · Reported blocked')`, 'chart point opens the recorded change');
+  await click('page', '[data-testid="inspect-revision-1"] button');
+  await wait('page', `d.querySelector('[data-testid="revision-1"]')?.textContent.includes('No earlier report to compare')`, 'initial revision has no previous comparison');
   check('board:plan-scope-history', true);
 
   // ---------------------------------------------------------------- narrow translated rail, dark theme
@@ -347,10 +350,25 @@ try {
   const narrowRows = await reading('panel', 'P1');
   check('narrow:ru-figures', narrowRows.rows.waited.text === 'Время по отчётам: 4 мин' && narrowRows.rows.unknown.text === 'По отчётам время неизвестно', narrowRows.rows);
   await shot('panel', 'rail-narrow-ru-dark', '[data-testid="progress-root"]');
+  await click('panel', '[data-testid="plan-view-history"] button');
+  await wait('panel', `d.querySelector('.ap-scope-chart figcaption')?.textContent.includes('Объём плана')`, 'narrow rail scope history');
+  const narrowHistory = await noOverflow('panel');
+  check('rail:history-no-horizontal-overflow', narrowHistory.ok, narrowHistory);
+  await click('panel', '[data-testid="plan-view-list"] button');
   await evaluate(`qa.lang('zh-CN');true`);
   await wait('panel', `d.querySelector('[data-testid="plan-reported-span"]')?.textContent==='按报告历时 14 分钟'`, 'narrow Chinese header');
   check('narrow:zh-no-horizontal-overflow', (await noOverflow('panel')).ok);
   await evaluate(`qa.lang('en');qa.theme('light');true`);
+
+  // Exercise a retained window with a real missing revision and one isolated observation.
+  f.store.db.prepare('DELETE FROM contributions WHERE source=? AND plan=? AND revision=1').run(f.source.id, 'P2');
+  f.store.db.prepare('DELETE FROM revisions WHERE source=? AND plan=? AND revision=1').run(f.source.id, 'P2');
+  await show(['page'], 1200);
+  await boardPick('P2');
+  await click('page', '[data-testid="plan-view-history"] button');
+  await wait('page', `d.querySelector('[data-testid="history-P2"]')?.textContent.includes('missing in this interval')`, 'retained history gap is disclosed');
+  const isolated = await guest<boolean>('page', `const svg=d.querySelector('[data-testid="history-P2"] svg');return !!svg && ['total','done'].every(k=>Number(svg.querySelector('.ap-scope-'+k+' circle')?.getAttribute('r'))>=1 && !svg.querySelector('.ap-scope-'+k+' path')?.getAttribute('d')?.includes('L'))`);
+  check('board:isolated-revision-markers', isolated);
 
   const all = await requests();
   check('requests:reads-only-first-page-opt-in-status-never', all.every((q) => q.method === 'GET' || q.path.startsWith('/v1/subagent-runs')) && all.filter((q) => q.durations !== null).every((q) => q.path === '/v1/plan' && !q.cursor && q.frame !== 'status'));

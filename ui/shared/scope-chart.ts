@@ -20,42 +20,78 @@ export function scopeChart(entries: readonly HistoryEntry[], locale: InterfaceLa
   const figure = document.createElement('figure');
   const caption = document.createElement('figcaption');
   const [title, scope, done] = labels[locale];
-  caption.textContent = `${title} · ┄ ${scope} · ━ ${done}`;
+  figure.className = 'ap-scope-chart';
+  caption.append(title);
+  const legend = document.createElement('div');
+  legend.className = 'ap-scope-legend';
+  for (const [key, label] of [['total', scope], ['done', done]]) {
+    const entry = document.createElement('span');
+    entry.className = 'ap-scope-' + key;
+    entry.textContent = label;
+    legend.append(entry);
+  }
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 300 66');
+  svg.setAttribute('viewBox', '0 0 320 88');
   svg.setAttribute('aria-hidden', 'true');
-  svg.style.cssText = 'display:block;width:100%;max-height:8rem';
+  const span = last.revision - first.revision;
+  const x = (revision: number) => span ? 28 + 284 * (revision - first.revision) / span : 170;
+  const y = (count: number) => 65 - 56 * count / peak;
+  const axisLabel = (text: string, at: number, top: number, anchor: string) => {
+    const label = document.createElementNS(ns, 'text');
+    label.setAttribute('x', String(at)); label.setAttribute('y', String(top));
+    label.setAttribute('text-anchor', anchor);
+    label.textContent = text;
+    svg.append(label);
+  };
+  for (const count of [0, peak]) {
+    axisLabel(String(count), 23, y(count) + 3, 'end');
+    const line = document.createElementNS(ns, 'line');
+    line.setAttribute('x1', '28'); line.setAttribute('x2', '312');
+    line.setAttribute('y1', String(y(count))); line.setAttribute('y2', String(y(count)));
+    svg.append(line);
+  }
+  axisLabel('r' + first.revision, x(first.revision), 82, span ? 'start' : 'middle');
+  if (span) axisLabel('r' + last.revision, x(last.revision), 82, 'end');
   for (const key of ['total', 'done'] as const) {
+    const group = document.createElementNS(ns, 'g');
+    group.setAttribute('class', 'ap-scope-' + key);
     const path = document.createElementNS(ns, 'path');
-    let previous = -1;
     const parts: string[] = [];
-    for (const entry of entries) {
+    group.append(path);
+    for (const [i, entry] of entries.entries()) {
       if (!entry.counts) continue;
-      const x = 3 + 294 * (entry.revision - first.revision) / Math.max(1, last.revision - first.revision);
-      const y = 62 - 58 * entry.counts[key] / peak;
-      parts.push(`${entry.revision === previous + 1 ? 'L' : 'M'}${x} ${y} l0.1 0`);
-      previous = entry.revision;
+      const previous = entries[i - 1], next = entries[i + 1];
+      const connected = previous?.counts && previous.revision + 1 === entry.revision;
+      const px = x(entry.revision), py = y(entry.counts[key]);
+      parts.push(`${connected ? 'L' : 'M'}${px} ${py}`);
+      if (entries.length <= 24 || (!connected && !(next?.counts && next.revision === entry.revision + 1))) {
+        const dot = document.createElementNS(ns, 'circle');
+        dot.setAttribute('cx', String(px)); dot.setAttribute('cy', String(py));
+        dot.setAttribute('r', key === 'total' ? '2.8' : '1.7');
+        group.append(dot);
+      }
     }
     path.setAttribute('d', parts.join(' '));
-    path.setAttribute('fill', 'none');
-    path.setAttribute('stroke', 'currentColor');
-    path.setAttribute('stroke-width', key === 'total' ? '2' : '1.5');
-    if (key === 'total') path.setAttribute('stroke-dasharray', '4 3');
-    svg.append(path);
+    svg.append(group);
   }
-  if (inspect) for (const entry of entries) {
+  const width = 284 / Math.max(1, span);
+  for (const entry of entries) {
     if (!entry.counts) continue;
-    const x = 3 + 294 * (entry.revision - first.revision) / Math.max(1, last.revision - first.revision);
     const target = document.createElementNS(ns, 'rect');
-    const width = 294 / Math.max(1, last.revision - first.revision + 1);
-    target.setAttribute('x', String(x - width / 2)); target.setAttribute('width', String(width));
-    target.setAttribute('height', '66'); target.setAttribute('fill', 'transparent');
+    const left = Math.max(24, x(entry.revision) - width / 2);
+    const right = Math.min(316, x(entry.revision) + width / 2);
+    target.setAttribute('x', String(left)); target.setAttribute('width', String(right - left));
+    target.setAttribute('height', '70'); target.setAttribute('fill', 'transparent');
     const hint = document.createElementNS(ns, 'title');
     hint.textContent = 'r' + entry.revision + ' · ' + entry.reportedAt + ' · ' + revisionCounts(entry, locale);
-    target.append(hint); target.style.cursor = 'pointer'; target.onclick = () => inspect(entry.revision);
+    target.append(hint);
+    if (inspect) {
+      target.style.cursor = 'pointer';
+      target.onclick = () => inspect(entry.revision);
+    }
     svg.append(target);
   }
-  figure.append(caption, svg);
+  figure.append(caption, legend, svg);
   return figure;
 }

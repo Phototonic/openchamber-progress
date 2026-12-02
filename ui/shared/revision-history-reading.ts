@@ -1,4 +1,6 @@
 import { historyBlock } from './components.ts';
+import { sameBinding } from './change-digest.ts';
+import { occurrenceText } from './change-digest-view.ts';
 import { readChangeDigest } from './source.ts';
 import type { PlanView } from './model.ts';
 import type { ViewContext } from './app.ts';
@@ -8,13 +10,17 @@ export function revisionHistory<U>(vc: ViewContext<U>, plan: PlanView) {
   const scope = JSON.stringify([read?.storeId, read?.binding, plan.key, plan.revision, plan.cleanup?.revision]);
   return historyBlock(plan, vc.history(plan), vc.env, () => vc.requestHistory(plan),
     reading && read && vc.health?.planChangeDigests === 1 ? {
+      describe: events => occurrenceText(events, vc.env.locale),
       selected: reading.revisionDetail?.scope === scope ? reading.revisionDetail : undefined,
       inspect: revision => {
         const claim = { scope, revision, result: 'loading' as const };
         const own = () => reading.current()?.revisionDetail === claim;
         reading.set({ revisionDetail: claim }, root => root.querySelector<HTMLElement>('[data-testid="inspect-revision-' + revision + '"] button')?.focus());
         void readChangeDigest(vc.service(own), { storeId: read.storeId, source: plan.sourceId, plan: plan.id, to: revision, after: revision > 1 ? revision - 1 : null, cleanupRev: plan.cleanup?.revision ?? 0 }).then(r => {
-          if (own()) reading.set({ revisionDetail: { scope, revision, result: r.ok ? r.digest : 'unavailable' } });
+          if (!own()) return;
+          const result = r.ok && sameBinding(read.binding, r.digest.sourceBinding) && r.digest.cleanup.state === (plan.cleanup?.state ?? 'visible')
+            ? r.digest : 'unavailable';
+          reading.set({ revisionDetail: { scope, revision, result } });
         });
       },
     } : undefined);

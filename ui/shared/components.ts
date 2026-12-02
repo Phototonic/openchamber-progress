@@ -1,6 +1,6 @@
 import { assignmentStates } from './assignment-state.ts';
 import { completionOutcomes } from './completion-preview.ts';
-import type { ReadingState } from './model.ts';
+import type { DigestEvents, ReadingState } from './model.ts';
 import { revisionCounts, scopeChart } from './scope-chart.ts';
 // DOM building blocks shared by the three surfaces. Every string lands through textContent.
 import { mountBadge, mountBanner, mountButton, mountEmpty, mountSelect, mountSpinner, type MenuItem, type SelectOption, type Tone } from '@openchamber/sdk/ui';
@@ -2480,16 +2480,16 @@ export function planActivityBlock(plan: PlanView, view: PlanActivityView, env: E
 }
 
 export function historyBlock(plan: PlanView, value: Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }> | null, env: Env, retry?: () => void,
-  point?: { inspect: (rev: number) => void; selected?: ReadingState['revisionDetail'] }) {
+  point?: { inspect: (rev: number) => void; describe: (events: DigestEvents) => string; selected?: ReadingState['revisionDetail'] }) {
   const section = testid(el('section', 'ap-section'), `history-${plan.id}`);
   section.append(el('h3', 'ap-h', say('Revisions', env.locale)));
   if (!value || value.state !== 'ready') { section.append(partState('history-loading', say('history', env.locale), value, retry, env.locale)); return section; }
   const ul = el('ul', 'ap-history');
   const entries = value.value.entries;
   const labels = {
-    en: ['Recorded revisions are missing in this interval.', 'Inspect revision', 'Change details unavailable', 'No task changes recorded', 'Partial change details'],
-    ru: ['В интервале отсутствуют некоторые ревизии.', 'Посмотреть ревизию', 'Данные об изменениях недоступны', 'Изменения задач не зафиксированы', 'Неполные данные об изменениях'],
-    'zh-CN': ['此区间缺少部分修订记录。', '查看修订', '变更详情不可用', '没有记录到任务变更', '变更详情不完整'],
+    en: ['Recorded revisions are missing in this interval.', 'Inspect revision', 'Change details unavailable', 'No task changes recorded', 'Partial change details', 'Initial revision. No earlier report to compare.', 'Earlier revision unavailable for comparison.'],
+    ru: ['В интервале отсутствуют некоторые ревизии.', 'Посмотреть ревизию', 'Данные об изменениях недоступны', 'Изменения задач не зафиксированы', 'Неполные данные об изменениях', 'Первая ревизия. Предыдущего отчёта для сравнения нет.', 'Предыдущая ревизия недоступна для сравнения.'],
+    'zh-CN': ['此区间缺少部分修订记录。', '查看修订', '变更详情不可用', '没有记录到任务变更', '变更详情不完整', '这是首次修订，没有更早的报告可供比较。', '无法获取较早的修订以进行比较。'],
   }[env.locale];
   if (value.value.gap) section.append(el('p', 'ap-note', labels[0]));
   const chart = scopeChart(entries, env.locale, point?.inspect);
@@ -2508,11 +2508,13 @@ export function historyBlock(plan: PlanView, value: Loadable<{ entries: HistoryE
         const result = point.selected.result;
         const box = el('div', 'ap-note');
         if (result === 'loading') box.append(loadingBlock(env.locale));
-        else if (result === 'unavailable') box.textContent = labels[2];
+        else if (result === 'unavailable' || result.availability === 'target-unavailable') box.textContent = labels[2];
+        else if (result.availability === 'initial') box.textContent = labels[5];
+        else if (result.availability === 'baseline-unavailable') box.textContent = labels[6];
         else {
           if (!result.complete || result.details.truncated) box.append(labels[4]);
           if (result.complete && !result.tasks.length) box.append(labels[3]);
-          for (const task of result.tasks) box.append(el('p', '', task.title + ' · ' + statusLabel(task.status, env.locale)));
+          for (const task of result.tasks) box.append(el('p', '', task.title + ' · ' + point.describe(task.occurrences)));
         }
         li.append(box);
       }

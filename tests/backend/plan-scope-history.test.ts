@@ -19,3 +19,20 @@ test('scope counts preserve skipped, shrinking and missing revisions', () => {
     assert.deepEqual(history(), [[1,1,0],[3,1,0],[4,1,0]]);
   } finally { f.cleanup(); }
 });
+
+test('history separates scope growth and completions, then reflects reopened tasks', () => {
+  const f = productionFixture(), plan = 'example', source = f.source.id;
+  try {
+    const items = (count: number, done: number) => [
+      { id: 'work', title: 'Work', kind: 'group' },
+      { id: 'optional', title: 'Optional', kind: 'task', status: 'skipped' },
+      ...Array.from({ length: count }, (_, i) => ({ id: 'task-' + i, title: 'Task ' + i, kind: 'task', status: i < done ? 'done' : 'pending' })),
+    ];
+    f.store.apply({ op: 'start', plan, rev: 0, oid: 'start', title: 'Delivery', items: items(8, 6) }, f.actor);
+    f.store.apply({ op: 'revise', plan, rev: 1, oid: 'grow', items: items(14, 8) }, f.actor);
+    f.store.apply({ op: 'change', plan, rev: 2, oid: 'reopen', changes: [{ id: 'task-0', status: 'working' }] }, f.actor);
+    const rows = f.store.history(source, plan, 0, 3, true, 0).data;
+    assert.deepEqual(rows.map(r => [r.counts?.done, r.counts?.total, r.counts?.skipped]), [[6, 8, 1], [8, 14, 1], [7, 14, 1]]);
+    assert.deepEqual(rows.at(-1)?.counts, f.store.detail(source, plan).plan.counts);
+  } finally { f.cleanup(); }
+});

@@ -424,6 +424,19 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap[data-surface="status"] .ap-return-plan-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 @media(pointer:coarse){html:not([data-device-pointer="fine"]) :is(.ap-return-line,.ap-return-actions button){min-height:44px}html:not([data-device-pointer="fine"]) .ap-return-line{align-items:center}html:not([data-device-pointer="fine"]) .ap-return-line>.ap-icon{margin-top:0}}
 @media(forced-colors:active){.ap-return{border:1px solid CanvasText}.ap-return-line>.ap-icon{color:CanvasText}.ap-return-details{border-top-color:CanvasText}}
+.ap-scope-chart{margin:8px 0 14px;padding:10px 12px;border:1px solid var(--oc-border);border-radius:6px;max-width:34rem}
+.ap-scope-chart figcaption{font-weight:600}
+.ap-scope-legend{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--oc-muted);font-size:11px;margin-block:4px}
+.ap-scope-legend span::before{content:"";display:inline-block;vertical-align:middle;width:16px;margin-inline-end:5px;border-top:2px solid currentColor}
+.ap-scope-legend .ap-scope-total::before{border-top-style:dashed}
+.ap-scope-chart svg{display:block;width:100%;overflow:visible}
+.ap-scope-chart svg text{fill:var(--oc-muted);font-size:8px;font-variant-numeric:tabular-nums}
+.ap-scope-chart svg line{stroke:var(--oc-border);stroke-width:0.7}
+.ap-scope-chart .ap-scope-done{color:var(--oc-primary)}
+.ap-scope-chart svg path{fill:none;stroke:currentColor;stroke-width:1.6}
+.ap-scope-chart .ap-scope-total path{stroke-dasharray:4 3}
+.ap-scope-chart circle{stroke:currentColor;stroke-width:1;fill:var(--oc-bg)}
+.ap-scope-chart .ap-scope-done circle{fill:currentColor}
 .ap-history{display:flex;flex-direction:column}
 .ap-history-row{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--oc-border);font-size:12px}
 .ap-history-rev{font-weight:600;font-variant-numeric:tabular-nums}
