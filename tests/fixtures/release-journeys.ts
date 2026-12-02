@@ -176,6 +176,6 @@ export async function releaseJourneys(o:Parameters<typeof reportingSessionsJourn
   const linked = await report({ op: 'relate', plan: discovery, oid: 'link-origin', rev: 1, item: 'migration', action: 'set',
     relation: { kind: 'discovered-from', plan: discovery, item: 'setup' } }, b.id);
   check('installed-companion-discovery', linked.rev === 2 &&
-    (await readJourneyStore(() => store.detail(binding.source.id, discovery))).items.data.some(i => i.id === 'migration' && 'discoveredFrom' in i && i.discoveredFrom === 'setup'));
+    (await readJourneyStore(() => store.detail(binding.source.id, discovery))).items.data.some(i => i.id === 'migration' && i.discoveredFrom === 'setup'));
   return {checks,realDispatches:3,parallelChildren:2,atomicFinish:{conflict:true,replay:true,oneRevision:true},intentStates:['pending','reserved','cancelled','refused'],limits:['Host/source switching with a held reply remain unexecuted; not certified by this journey.','Reconnect covers browser transport plus reload, not host-process restart or mobile relay.','Linux web only; physical phone acceptance is owner-only.']};
 }

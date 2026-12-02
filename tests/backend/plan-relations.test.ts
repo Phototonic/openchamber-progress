@@ -208,6 +208,33 @@ test('absence never reconnects; admission rejects a cross-plan cycle and reads q
   } finally { f.cleanup(); }
 });
 
+test('discovery edits name exact same-plan endpoints and leave progress intact', () => {
+  const f = productionFixture(), plan = 'release', source = f.source.id;
+  try {
+    f.store.bindReads(source, true);
+    f.store.apply(start(plan, task('origin'), task('followup'), task('second')), f.actor);
+    const edit = (rev: number, oid: string, target: string, action: 'set' | 'remove' = 'set') => ({
+      op: 'relate', plan, item: 'followup', rev, oid, action, relation: { kind: 'discovered-from', plan, item: target },
+    });
+    const read = () => f.store.detail(source, plan);
+    const before = read();
+    const set = edit(1, 'set', 'origin');
+    assert.throws(() => f.store.apply({ ...set, relation: { ...set.relation, targetRev: 1 } }, f.actor), { code: 'invalid' });
+    assert.throws(() => f.store.apply({ ...set, relation: { ...set.relation, plan: 'other' } }, f.actor), { code: 'invalid' });
+    assert.throws(() => f.store.apply(edit(1, 'self', 'followup'), f.actor), { code: 'invalid' });
+    f.store.apply(set, f.actor);
+    f.store.apply(edit(2, 'replace', 'second'), f.actor);
+    const origin = () => read().items.data.find(i => i.id === 'followup')?.discoveredFrom;
+    assert.equal(origin(), 'second');
+    assert.throws(() => f.store.apply(edit(3, 'wrong-endpoint', 'origin', 'remove'), f.actor), { code: 'not-found' });
+    assert.equal(origin(), 'second');
+    f.store.apply(edit(3, 'remove', 'second', 'remove'), f.actor);
+    assert.equal(origin(), undefined);
+    assert.deepEqual(read().plan.counts, before.plan.counts);
+    assert.deepEqual(read().items, before.items);
+  } finally { f.cleanup(); }
+});
+
 test('a released writer retires discovery links across removal and ID reuse', async () => {
   const f = productionFixture(), source = f.source.id, plan = 'release';
   let old: Store | undefined;
@@ -221,7 +248,7 @@ test('a released writer retires discovery links across removal and ID reuse', as
       relation: { kind: 'discovered-from', plan, item: 'installer' } };
     f.store.apply(rel, f.actor);
     assert.deepEqual(f.store.apply(rel, f.actor).rev, 2);
-    const origin = () => (f.store.detail(source, plan).items.data.find(i => i.id === 'migration') as { discoveredFrom?: string } | undefined)?.discoveredFrom;
+    const origin = () => f.store.detail(source, plan).items.data.find(i => i.id === 'migration')?.discoveredFrom;
     assert.equal(origin(), 'installer');
     assert.equal(project(f.store, source, plan).requires.length, 0);
     assert.equal(old.detail(source, plan).plan.counts.total, 2);
