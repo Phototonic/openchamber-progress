@@ -2211,3 +2211,7 @@ history scan, host request, parent mutation or inbox scan is needed.
 The guest joins any positive child attention hint to the existing
 device-filtered inbox at the same source, plan and revision pins.
 No second inbox entry or count is authored.
+
+## Closed-plan measurements
+
+Closed-plan Insights scans at most 128 consecutive snapshots and 8 MiB per plan. Each adjacent pair contributes its reported elapsed time for each continuously present task that was blocked at the start while the plan was active. Simultaneous waits count once per task. A missing snapshot or reversed clock ends coverage. The plan span requires coverage back to revision one. A single snapshot cannot establish blocked time.

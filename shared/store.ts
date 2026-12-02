@@ -627,6 +627,41 @@ export class Store {
         storeId, sourceBinding: { ...this.readBinding }, source, plan, cleanupRev, rows, nextThrough: oldest === 1 ? null : oldest - 1 };
     });
   }
+  closedPlanInsights(source: string, plan: string, revision: number) {
+    return this.transaction(false, () => {
+      const live = this.db.prepare("SELECT revision,json_extract(snapshot,'$.lifecycle') AS lifecycle FROM plans WHERE source=? AND id=?").get(source, plan);
+      need(live, 'not-found');
+      need(live.revision === revision && live.lifecycle !== 'active', 'conflict');
+      const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
+      need(cleanup?.state !== 'deleted', 'not-found');
+      const lookup = this.db.prepare('SELECT CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM revisions WHERE source=? AND plan=? AND revision=?');
+      let budget: number = DIGEST_LIMITS.bytes;
+      let first = revision + 1, lastTime: number | null = null, firstTime: number | null = null;
+      let next: DigestSnapshot | null = null, blockedMs = 0;
+      for (let r = revision; r > 0 && revision - r < DIGEST_LIMITS.snapshots; r--) {
+        const raw = lookup.get(budget, source, plan, r)?.snapshot;
+        if (typeof raw !== 'string') break;
+        budget -= Buffer.byteLength(raw);
+        let current: DigestSnapshot | null;
+        try { current = validateDigestSnapshot(JSON.parse(raw), source, plan, r); } catch { break; }
+        if (!current) break;
+        const time = Date.parse(current.reportedAt);
+        if (firstTime !== null && time > firstTime) break;
+        if (next && firstTime !== null) {
+          const endTasks = new Set(next.items.filter(i => i.kind === 'task').map(i => i.id));
+          const blocked = current.items.filter(i => i.kind === 'task' && i.status === 'blocked' && endTasks.has(i.id));
+          if (current.lifecycle === 'active') blockedMs += blocked.length * (firstTime - time);
+        }
+        first = r; firstTime = time; lastTime ??= time; next = current;
+      }
+      const identity = this.metadata();
+      return { planInsights: 1, storeId: identity.storeId, sourceBinding: identity.sourceBinding, source, plan, revision,
+        cleanupRev: cleanup?.generation ?? 0, oldest: next ? first : null,
+        spanMs: first === 1 && lastTime !== null && firstTime !== null && lastTime > firstTime ? lastTime - firstTime : null,
+        blockedMs: first < revision && Number.isSafeInteger(blockedMs) ? blockedMs : null };
+    });
+  }
+
   changeDigest(request: { storeId: string; source: string; plan: string; to: number; after?: number; cleanupRev: number }): ChangeDigest {
     const { source, plan, to, after, cleanupRev } = request;
     need(Number.isSafeInteger(to) && to > 0 && (after === undefined || Number.isSafeInteger(after) && after > 0 && after <= to) && Number.isSafeInteger(cleanupRev) && cleanupRev >= 0);

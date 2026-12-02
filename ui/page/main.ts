@@ -1,3 +1,5 @@
+import { closedPlanInsights } from '../shared/closed-plan-insights.ts';
+import { readPlanInsights } from '../shared/source.ts';
 import { mountList, type Tone } from '@openchamber/sdk/ui';
 import { mountLiveSelect, preserveLiveSelects } from '../shared/live-select.ts';
 import { startView, type ViewContext } from '../shared/app.ts';
@@ -8,7 +10,7 @@ import type { DigestPanel } from '../shared/change-digest.ts';
 import { CaptureController } from '../shared/capture-comparison.ts';
 import { captureComparisonBlock } from '../shared/capture-comparison-view.ts';
 import { digestBlock } from '../shared/change-digest-view.ts';
-import { formatCount, plural } from '../shared/format.ts';
+import { elapsedText, formatCount, plural } from '../shared/format.ts';
 import { childRollupText } from '../shared/child-plan-progress.ts';
 import { coverageFor, liveLabel, planProject } from '../shared/live.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
@@ -77,7 +79,7 @@ type Submitted = { key: string; owner: string; criteria: SearchCriteria };
  * `reveal`: token of an explicit list selection whose detail is scrolled into view once (narrow layout).
  * `search`: the submitted board search (null: ordinary browsing); `draft`: its unsubmitted selects.
  */
-type Ui = { filters: Filters; selected: string | null; tab: Tab; reveal: number; setup: SetupUi; archived: boolean; search: Submitted | null; draft: SearchDraft; problem: Problem | null };
+type Ui = { insightsPage?: number | null; filters: Filters; selected: string | null; tab: Tab; reveal: number; setup: SetupUi; archived: boolean; search: Submitted | null; draft: SearchDraft; problem: Problem | null };
 
 const boardDerivation = new BoardDerivation();
 const selection = new PlanSelection();
@@ -438,10 +440,16 @@ startView<Ui>({
     shell.reconcile(vc, mapPlan, { board: true, scope: readingScope(vc) });
     boardMap.sync(vc, mapPlan, readingScope(vc), ui.tab === 'map' && !!mapPlan && !shell.activePanel);
     const modes = testid(el('div', 'ap-row'), 'cleanup-modes');
-    const mode = (archived: boolean) => { endSearch(); vc.setUi({ archived, selected: null, filters: NO_FILTERS, reveal: 0, search: null, draft: NO_DRAFT, problem: null }); };
+    const mode = (archived: boolean) => { endSearch(); vc.setUi({ archived, insightsPage: null, selected: null, filters: NO_FILTERS, reveal: 0, search: null, draft: NO_DRAFT, problem: null }); };
     button(modes, 'cleanup-visible', t.current, () => mode(false), ui.archived ? 'ghost' : 'outline');
     button(modes, 'cleanup-archived', t.archived, () => mode(true), ui.archived ? 'outline' : 'ghost', vc.health?.ready === true && !vc.health.planCleanup);
     modes.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(i === (ui.archived ? 1 : 0))));
+    const insights = !!read && vc.health?.planInsights === 1 && ui.insightsPage != null && !ui.search;
+    if (!insights) insightPage = null;
+    if (read && vc.health?.planInsights === 1 && !ui.search) {
+      const toggle = button(modes, 'board-insights', insightLabels[env.locale][0], () => vc.setUi({ insightsPage: insights ? null : 0 }), insights ? 'outline' : 'ghost');
+      toggle.querySelector('button')?.setAttribute('aria-pressed', String(insights));
+    }
     if (!read) {
       root.append(boardTop(vc, null, modes, null, false));
       root.append(cleanupNotice(vc));
@@ -490,6 +498,7 @@ startView<Ui>({
       root.append(p);
     }
     if (v) { root.append(searchStrip(v)); searchBoard(root, vc, v); footer(root, vc, selectedPlan(vc)); return; }
+    if (insights) { root.append(insightsPage(vc)); footer(root, vc, null); return; }
     if (empty) {
       const select = selectionControl(vc); if (select) root.append(select);
       root.append(emptyBlock('empty-state', ui.archived ? t.noArchived : t.noPlans, ui.archived ? t.archivedHelp : t.plansHelp));
@@ -814,6 +823,47 @@ function openHit(vc: ViewContext<Ui>, v: SearchViewState, hit: SearchHitView, ta
 }
 
 /** Progress / Document / History of one selected plan (board browsing and search alike). */
+type Insight = Awaited<ReturnType<typeof readPlanInsights>>;
+let insightPage: { key: string; rows?: (Insight | null)[] } | null = null;
+const insightLabels = {
+  en: ['Insights', 'Reported span', 'Blocked task time', 'Coverage', 'Unknown', 'Previous', 'Next', 'No closed plans in this view.', 'Shows observed intervals for the closed plans loaded here. Overlapping waits count once per blocked task.', 'Historical session outcomes and reporting reliability are unavailable.', 'Partial plan list'],
+  ru: ['Аналитика', 'Длительность по отчётам', 'Время блокировки задач', 'Охват', 'Неизвестно', 'Назад', 'Далее', 'В этом списке нет закрытых планов.', 'Показаны интервалы по отчётам закрытых планов. Одновременные ожидания учитываются для каждой задачи.', 'История исходов сессий и надёжности отчётов недоступна.', 'Неполный список планов'],
+  'zh-CN': ['分析', '报告时长', '任务受阻时间', '覆盖范围', '未知', '上一页', '下一页', '此视图中没有已关闭的计划。', '显示已加载的已关闭计划的观测区间。重叠等待按各受阻任务分别计算。', '没有可用的历史会话结果和报告可靠性数据。', '计划列表不完整'],
+} as const;
+
+function insightsPage(vc: ViewContext<Ui>) {
+  const words = insightLabels[vc.env.locale], read = vc.read!;
+  const plans = derivedBoard(vc).plans.filter(p => p.lifecycle !== 'active');
+  const offset = Math.min(vc.ui.insightsPage ?? 0, Math.max(0, Math.floor((plans.length - 1) / 6) * 6));
+  const page = plans.slice(offset, offset + 6);
+  const requests = page.map(p => ({ storeId: read.storeId, binding: read.binding, source: p.sourceId, plan: p.id, through: p.revision, cleanupRev: p.cleanup?.revision ?? 0 }));
+  const key = JSON.stringify([ownerOf(vc), requests, offset, vc.ui.archived, vc.ui.filters]);
+  if (insightPage?.key !== key) {
+    const claim: NonNullable<typeof insightPage> = { key };
+    insightPage = claim;
+    const current = () => insightPage === claim;
+    void Promise.all(requests.map(r => readPlanInsights(vc.service(current), r).catch(() => null))).then(rows => {
+      if (current()) { claim.rows = rows; vc.invalidate(); }
+    });
+  }
+  const section = testid(el('section', 'ap-section'), 'insights-page');
+  section.append(el('h2', 'ap-h', words[0]), el('p', 'ap-note', words[8]), el('p', 'ap-note', words[9]));
+  if (read.truncated) section.append(el('p', 'ap-note', words[10]));
+  if (!page.length) section.append(el('p', 'ap-note', words[7]));
+  else if (!insightPage.rows) section.append(loadingBlock(vc.env.locale));
+  else for (const [i, p] of page.entries()) {
+    const row = insightPage.rows[i], card = el('section', 'ap-section');
+    button(card, 'insight-plan-' + p.id, p.title, () => vc.setUi({ selected: p.key, tab: 'history', insightsPage: null, reveal: ++reveals }), 'ghost');
+    const amount = (ms?: number | null) => ms == null ? words[4] : ms === 0 ? '0 min' : elapsedText(ms, vc.env.locale) ?? words[4];
+    card.append(el('p', '', words[1] + ' · ' + amount(row?.spanMs)), el('p', '', words[2] + ' · ' + amount(row?.blockedMs)),
+      el('p', 'ap-note', words[3] + ' · ' + (row?.oldest ? 'r' + row.oldest + '–r' + p.revision : words[4])));
+    section.append(card);
+  }
+  if (offset) button(section, 'insights-previous', words[5], () => vc.setUi({ insightsPage: offset - 6 }), 'outline');
+  if (offset + 6 < plans.length) button(section, 'insights-next', words[6], () => vc.setUi({ insightsPage: offset + 6 }), 'outline');
+  return section;
+}
+
 function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, compareSession: string | null) {
   const { env, ui } = vc;
   // Layout hook only: the Map tab uses the full detail column, the text tabs a reading width.
@@ -858,6 +908,11 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     if (panel) {
       shell.reviewedThrough(panel.reviewedThrough);
       article.append(digestBlock(panel, env, (item, title) => { pendingTask = { key: plan.key, item, title, stage: 'detail', origin: 'history' }; panel.announce(said(messages.en.opening(title), messages.ru.opening(title), messages['zh-CN'].opening(title))); }));
+    }
+    const current = vc.detail(plan);
+    if (current?.state === 'ready') {
+      const insights = closedPlanInsights(plan, current.value, env.locale);
+      if (insights) article.append(insights);
     }
     article.append(historyBlock(plan, vc.history(plan), env, () => vc.requestHistory(plan)));
     detail.append(article);

@@ -2952,3 +2952,7 @@ resumed execution: ambiguous evidence is a separate historical session observati
 never dispatch success. Ordinary GETs and settled automatic POSTs do not repeat
 recovery or update recorded times. Deleting a plan removes association/intent
 without erasing independent run/claim facts or promising secure erasure.
+
+## Closed-plan insights
+
+Ready health advertises planInsights revision 1. The history route accepts source, plan, through and insights=1 for a closed plan. The response pins the identity and oldest proved revision, and returns reported span and blocked task time in milliseconds. Unknown values are null.

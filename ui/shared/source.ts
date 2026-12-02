@@ -4,7 +4,7 @@ import { PLAN_USER_CANCEL_PATH, type UserCancelRequest } from '../../shared/user
 import type { CancelResult } from './plan-user-cancel.ts';
 import type { DetailSnapshot as SharedDetailSnapshot, DetailFailureCause } from '../../shared/summary-types.ts';
 export type { DetailFailureCause } from '../../shared/summary-types.ts';
-import { planGraphQuery, parsePlanGraph } from './adapter.ts';
+import { planGraphQuery, parsePlanGraph, parsePlanInsights } from './adapter.ts';
 import type { PlanGraphRequest, PlanGraphRead } from './model.ts';
 import type { CaptureRequest, CaptureIndex, CaptureComparison } from '../../shared/document-comparison.ts';
 import { CAPTURE_ROUTES, captureQuery, parseCaptureIndex, parseCaptureComparison, parseRunRead, reconcileBody, dismissLossBody, parseDismissLossReply, RUN_ROUTES, runQuery } from './adapter.ts';
@@ -524,6 +524,10 @@ export async function readDocument(host: ServiceHost, plan: Pick<PlanView, 'sour
 }
 
 export type HistoryResult = { ok: true; entries: HistoryEntry[]; truncated: boolean } | { ok: false; failure: ReadFailure };
+
+export async function readPlanInsights(host: ServiceHost, r: PlanActivityRequest) {
+  return parsePlanInsights(await call(host, ROUTES.history, query({ source: r.source, plan: r.plan, through: r.through, insights: '1' })), r);
+}
 
 export async function readPlanActivity(host: ServiceHost, r: PlanActivityRequest) {
   try {
