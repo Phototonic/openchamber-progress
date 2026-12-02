@@ -45,6 +45,7 @@ export type DocumentState = 'unbound' | 'captured' | 'denied' | 'missing' | 'mov
 export interface Counts { done: number; total: number; remaining: number; skipped: number }
 
 export interface ItemView {
+  discoveredFrom?: string;
   id: string;
   title: string;
   kind: 'group' | 'task';

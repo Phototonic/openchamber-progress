@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { editDiscovery } from './task-discovery.ts';
 import { createHash } from 'node:crypto';
 import { cleanupInstalled, cleanupState } from './cleanup.ts';
 import { externalPrerequisite, singleUnmet, type DependencyPrerequisite } from './dependency-derivation.ts';
@@ -149,6 +150,7 @@ class RelationGraph {
 /** Called only inside the normal, verified coordinator report transaction. */
 export function editPlanRelation(db: DatabaseSync, local: PlanState, r: Request, child?: Actor) {
   const link = r.relation!;
+  if (link.kind === 'discovered-from') return editDiscovery(db, local, r.item!, link.item, r.action === 'remove');
   need(local.items.some(i => i.id === r.item && i.kind === 'task'));
   const values = [local.sourceId, local.id, link.kind, r.item!, link.plan, link.kind === 'requires' ? link.item : ''] as const;
   const hasStorage = installed(db);

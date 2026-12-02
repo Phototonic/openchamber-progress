@@ -431,6 +431,7 @@ function parseItem(v: unknown, planId: string, revision: number, coordinator?: s
     assigneeSessionId: optStr(v.assigneeSessionId), reporterSessionId: optStr(v.reporterSessionId),
     ...(blocker ? { reportedBlocker: blocker } : {}),
     ...(binding ? { delegation: binding } : {}),
+    ...(v.kind === 'task' && identifier(v.discoveredFrom) && v.discoveredFrom !== v.id ? { discoveredFrom: v.discoveredFrom } : {}),
   };
 }
 

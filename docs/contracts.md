@@ -2952,3 +2952,7 @@ resumed execution: ambiguous evidence is a separate historical session observati
 never dispatch success. Ordinary GETs and settled automatic POSTs do not repeat
 recovery or update recorded times. Deleting a plan removes association/intent
 without erasing independent run/claim facts or promising secure erasure.
+
+## Task discovery origins
+
+The coordinator can set or remove `discovered-from` through the revision-checked `relate` report. Both endpoints must be distinct tasks of the same plan. Each discovered task has at most one origin. Detail items can return its ID in `discoveredFrom`.

@@ -1504,6 +1504,7 @@ interface Paint {
   /** Unlocks next per task; only for an active plan with valid recorded dependencies. */
   dependencyTasks: ReadonlyMap<string, DerivedTask> | null;
   assignmentLines: ReadonlyMap<string, string>;
+  discoveries: ReadonlyMap<string, string[]>;
   who: Attribution | null;
   label: (id: string) => string;
   trusted: boolean;
@@ -1794,6 +1795,11 @@ function rowFacts(p: Paint, row: ProgressRow) {
   // Assignee: recorded assignment only; a link is context, never an assignment.
   const state = (id: string) => (p.trusted ? liveLabel(coverageFor(id, p.plan.directory, p.env.live), locale).label : say('from another OpenCode setup', locale));
   const who = assignment({ assigneeSessionId: item.assigneeSessionId ?? null }, p.compareSession, p.plan.sourceId, p.env.boundSource);
+  const discoveryLabels = { en: ['Discovered while working on', 'Work discovered'], ru: ['Обнаружено при работе над задачей', 'Обнаруженные задачи'], 'zh-CN': ['源自任务', '发现的任务'] }[locale];
+  const origin = item.discoveredFrom && p.byId.get(item.discoveredFrom);
+  if (origin && origin.kind === 'task') add(discoveryLabels[0], origin.title, origin.title, `task-origin-${item.id}`);
+  const discoveries = item.kind === 'task' && p.discoveries.get(item.id)?.join(', ');
+  if (discoveries) add(discoveryLabels[1], discoveries, discoveries, `task-discoveries-${item.id}`);
   const linked = item.assigneeSessionId ? [] : [...new Set(p.detail.links.filter((l) => l.itemIds.includes(item.id)).map((l) => l.sessionId))];
   if (who.kind === 'none') {
     const dd = add(say('Assignee', locale), say('Not recorded', locale), say('Not recorded', locale), `task-assignee-${item.id}`);
@@ -2283,8 +2289,15 @@ export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options
     if (r.state === 'ready') for (const list of Object.values(r.groups)) for (const e of list) entries.set(e.item.id, e);
     const derived = proj.guidance && plan.cleanup?.state !== 'archived' ? deriveDependencies(ready.items, ready.relations) : null;
     const index = reading ? participantIndex(plan, ready) : null;
+    const discoveries = new Map<string, string[]>();
+    for (const item of ready.items) {
+      if (!item.discoveredFrom || item.kind !== 'task') continue;
+      const titles = discoveries.get(item.discoveredFrom);
+      if (titles) titles.push(item.title);
+      else discoveries.set(item.discoveredFrom, [item.title]);
+    }
     paint = {
-      plan, detail: ready, env, proj, reading, compareSession: options.compareSession ?? null,
+      discoveries, plan, detail: ready, env, proj, reading, compareSession: options.compareSession ?? null,
       byId: new Map(ready.items.map((i) => [i.id, i])), entries,
       dependencyTasks: derived?.state === 'valid' ? derived.tasks : null,
       assignmentLines: assignmentStates(plan, ready, env),

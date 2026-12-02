@@ -2071,3 +2071,11 @@ In an active plan, open **List → Preview task completions** on the board or ra
 Selections change only the preview. A new plan revision or a change to the recorded relations closes it. Incomplete relation coverage makes the preview unavailable.
 
 ![Completion preview with Code review and Migration test selected](images/joint-completion-preview.png)
+
+## Task discovery origins
+
+Expand a task in List on the board or rail. **Discovered while working on** shows the original task. On that task, **Work discovered** lists the follow-ups. For example, checking the installer can reveal a separate migration bug. The coordinator records the relationship explicitly. Readiness and progress counts stay independent of it.
+
+Removing either task retires the link, including when an older writer later reuses the same ID.
+
+![Migration task with its recorded installer origin](images/task-discovery-origin.png)
