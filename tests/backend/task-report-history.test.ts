@@ -62,6 +62,9 @@ test('large adjacent snapshots page within the byte budget and retain missing at
     }
     // An individually readable snapshot may not fit alongside its neighbour in one request.
     f.store.db.prepare("UPDATE revisions SET snapshot=json_set(snapshot,'$.padding',?) WHERE plan=?").run('x'.repeat(5 * 1024 * 1024), plan);
+    const badBlocker = JSON.stringify({ reason: 'Invalid annotation', reportedRevision: 4, validAtRevision: 4,
+      reportedAt: new Date(0).toISOString(), reporterSessionId: f.actor.sessionId, attributedSessionId: f.actor.sessionId, mode: 'direct' });
+    f.store.db.prepare("UPDATE revisions SET snapshot=json_set(snapshot,'$.items[0].blocker',?) WHERE plan=? AND revision=4").run(badBlocker, plan);
     f.store.db.prepare('DELETE FROM contributions WHERE plan=? AND revision=3').run(plan);
     let cursor: string | undefined;
     const seen: number[] = [], req = { storeId: '', binding: { sourceId: source, verified: true }, source, plan, through: 5, cleanupRev: 0 };
@@ -77,6 +80,7 @@ test('large adjacent snapshots page within the byte budget and retain missing at
       assert.equal(page.resume, undefined);
       seen.push(...page.rows.map(row => row.revision));
       if (from === 5) assert.deepEqual([page.rows[0].before, page.rows[0].status], ['blocked', 'working']);
+      if (from === 4) assert.equal(page.rows[0].reason, undefined, 'a string containing JSON is not a blocker annotation');
       if (from === 3) { assert.equal(page.missingAttribution, true); assert.deepEqual(page.rows, []); }
       if (page.complete) break;
       assert.ok(page.nextCursor);

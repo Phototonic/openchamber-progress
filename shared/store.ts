@@ -675,9 +675,10 @@ export class Store {
         const prefix = '$.items[' + seed + ']';
         const row = this.db.prepare(`SELECT json_extract(snapshot, ?) AS id, json_extract(snapshot, ?) AS kind,
           json_extract(snapshot, ?) AS status,
-          CASE WHEN length(CAST(json_extract(snapshot, ?) AS BLOB)) <= 8192 THEN json_extract(snapshot, ?) END AS blocker FROM revisions
+          CASE WHEN json_type(snapshot, ?) = 'object' AND length(CAST(json_extract(snapshot, ?) AS BLOB)) <= 8192
+            THEN json_extract(snapshot, ?) END AS blocker FROM revisions
           WHERE source=? AND plan=? AND revision=?`).get(prefix + '.id', prefix + '.kind', prefix + '.status',
-            prefix + '.blocker', prefix + '.blocker', source, plan, from);
+            prefix + '.blocker', prefix + '.blocker', prefix + '.blocker', source, plan, from);
         need(row && row.id === item && row.kind === 'task' && ['pending','working','blocked','done','skipped'].includes(String(row.status)), 'corrupt');
         const blocker = typeof row.blocker === 'string' ? JSON.parse(row.blocker) : null;
         const reason = row.status === 'blocked' && validBlockerAnnotation(blocker, from) ? blocker.reason : undefined;
