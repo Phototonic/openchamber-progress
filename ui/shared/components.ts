@@ -1923,7 +1923,7 @@ function taskRow(p: Paint, row: ProgressRow, children: HTMLElement | null = null
   end.append(icon('chevron-down'));
   summary.append(end);
   const assigned = p.assignmentLines.get(item.id);
-  if (assigned) summary.append(el('span', 'ap-muted', assigned));
+  if (assigned) summary.append(el('span', 'ap-trow-assignment ap-muted', assigned));
   const note = intentNote(p, item.id);
   if (note) summary.append(note);
   // The facts exist only while the row is open: a collapsed row (and its focused canonical `li`)

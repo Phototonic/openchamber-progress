@@ -11,7 +11,7 @@ export function assignmentStates(plan: PlanView, detail: PlanDetail, env: Env) {
   const census = censusFor(plan.ownerSessionId, plan.directory, env.live);
   if (census.state !== 'ready' || census.gaps.length) return lines;
   const stream = env.live.sessions.get(census.project.id);
-  if (stream?.state !== 'ready' || !stream.coverage?.length) return lines;
+  if (!stream?.coverage?.length) return lines;
   const descendants = new Set(census.rows.map(row => row.id));
   const live = new Map(stream.records.filter(row => descendants.has(row.id) && row.archivedAt === null).map(row => [row.id, row]));
   const linked = new Map(detail.links.map(link => [link.sessionId, new Set(link.itemIds)]));

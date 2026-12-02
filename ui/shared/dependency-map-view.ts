@@ -1212,11 +1212,12 @@ export function createDependencyMapView(): DependencyMapView {
         // A proven running session gets one line without taking the title's second line.
         const who = attributionOf(id);
         card.dataset.attribution = who.kind;
-        if (who.live) card.dataset.live = who.live.kind;
         card.append(statusRow, title);
         const child = childProgress(id);
         const assigned = v.current ? v.assignmentLine?.(id) : null;
-        if (assigned || (who.live && who.session)) {
+        const runMark = assigned ? null : who.live;
+        if (runMark) card.dataset.live = runMark.kind;
+        if (assigned || (runMark && who.session)) {
           card.dataset.who = '';
           const line = testid(el('span', 'ap-map-card-who'), `map-card-who-${id}`);
           line.dataset.attribution = who.kind;
@@ -1224,9 +1225,9 @@ export function createDependencyMapView(): DependencyMapView {
           // Session activity: a small square (status marks are round) placed on the assigned SESSION's
           // name, never beside the task's status words. Inline in this fixed line, so it moves nothing
           // else; its words are in the card's name and the inspector.
-          if (who.live && who.session) {
+          if (runMark && who.session) {
             const live = testid(el('span', 'ap-map-live-mark'), `map-card-live-${id}`);
-            live.dataset.live = who.live.kind; live.setAttribute('aria-hidden', 'true');
+            live.dataset.live = runMark.kind; live.setAttribute('aria-hidden', 'true');
             text.append(live);
           }
           text.append(assigned ?? who.session ?? '');
@@ -1237,7 +1238,7 @@ export function createDependencyMapView(): DependencyMapView {
         // The card's name is what a screen reader speaks when a selection focuses it (the map
         // announcer then stays quiet), so it carries title, state and direct counts in full.
         const name = [
-          i.title, stateWord(i, kind), child && `${child.label}: ${child.value}`, assigned ?? (who.live ? who.session ?? '' : ''), who.live ? c.sessionOnly(who.live.text) : '',
+          i.title, stateWord(i, kind), child && `${child.label}: ${child.value}`, assigned ?? (runMark ? who.session ?? '' : ''), runMark ? c.sessionOnly(runMark.text) : '',
           path.length ? c.groupPath(path.join(' › ')) : '',
           c.direct(count(prereqs, 'prerequisite'), count(dependents, 'dependent')),
           hiddenRel ? c.hiddenRelated(count(hiddenRel, 'related')) : '',

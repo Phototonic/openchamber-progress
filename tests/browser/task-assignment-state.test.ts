@@ -23,6 +23,13 @@ test('assignment state needs a task-specific assignment and unambiguous current 
   assert.equal(assignmentStates(plan, detail, { ...env, view: { ...env.view, fresh: false } }).size, 0);
   env.live.sessions.set(project.id, { ...stream, coverage: [{ directory: project.directory, state: 'loading' }] });
   assert.equal(assignmentStates(plan, detail, env).size, 0);
+  const reload = { ...stream, state: 'loading' as const, reload: { complete: true } };
+  env.live.sessions.set(project.id, { ...reload, coverage: [{ directory: project.directory, state: 'loading' }] });
+  assert.equal(assignmentStates(plan, detail, env).get('I3'), 'Assigned to reviewer · Running');
+  env.live.sessions.set(project.id, { ...reload, coverage: [{ directory: project.directory, state: 'error' }] });
+  assert.equal(assignmentStates(plan, detail, env).size, 0);
+  env.live.sessions.set(project.id, { ...reload, coverage: [] });
+  assert.equal(assignmentStates(plan, detail, env).size, 0);
   env.live.sessions.set(project.id, { ...stream, records: [root, child, child] });
   assert.equal(assignmentStates(plan, detail, env).size, 0);
 });

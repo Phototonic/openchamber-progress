@@ -576,6 +576,7 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-trow>summary.ap-trow-line:hover{background:var(--oc-hover)}
 .ap-trow-line>.ap-mark{margin-top:0}
 .ap-trow-title{flex:1 1 10rem;min-width:0;line-height:1.4;overflow-wrap:anywhere}
+.ap-trow-assignment{flex:1 0 100%;min-width:0;padding-inline-start:25px;font-size:11.5px;line-height:1.4;overflow-wrap:anywhere;box-sizing:border-box}
 .ap-trow-line>.ap-context{flex:none}
 .ap-trow-li[data-status="skipped"] .ap-trow-title{color:var(--oc-muted);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--oc-muted) 60%,transparent)}
 .ap-trow-li[data-status="done"]>.ap-trow>summary .ap-trow-title{color:var(--oc-muted)}
