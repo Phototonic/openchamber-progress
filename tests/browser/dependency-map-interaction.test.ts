@@ -292,3 +292,19 @@ test('follow keeps the same working card in view after a structural update', () 
   update({});
   assert.equal(commands.length, 0, 'an unchanged report does not move the viewport');
 });
+
+test('an explicit task reveal takes control while following a different task', () => {
+  const { c, update } = setup(360);
+  update({ guidance: true });
+  c.dispatch({ type: 'follow' });
+  const before = c.value.transform;
+  c.listTarget('D');
+  c.enter(false);
+  update({});
+  assert.equal(c.value.selected, 'D');
+  assert.equal(c.value.following, false);
+  assert.notDeepEqual(c.value.transform, before);
+  const revealed = c.value.transform;
+  update({ working: ['C'] });
+  assert.deepEqual(c.value.transform, revealed);
+});

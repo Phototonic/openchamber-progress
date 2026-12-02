@@ -1,10 +1,11 @@
+import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { checkReadingSurfaces } from './reading-surface-fixture.ts';
 
 await checkReadingSurfaces(() => {}, async ({ frame, run, guest, wait, click, hook, node, screenshot }) => {
   const sessions = ['M','map-child','map-linked'].map((id,i) => ({ id, title:id, projectId:'alpha', directory:'/fixture/main', parentId: i ? 'M' : null, archivedAt:null, worktree:null, activity:i ? 'running':'idle', outcome:null, items:[], agent:['build','explorer','reviewer'][i] }));
-  const updateLive = (rows: typeof sessions, state = 'ready') => run("qa.sessionCoverage={alpha:[{directory:'/fixture/main',state:" + JSON.stringify(state) + "}]};qa.setSessions('alpha'," + JSON.stringify(rows) + ")");
+  const updateLive = (rows: typeof sessions, state = 'ready') => run("qa.sessionCoverage={alpha:[{directory:'/fixture/main',state:" + javascriptLiteral(state) + "}]};qa.setSessions('alpha'," + javascriptLiteral(rows) + ")");
   await updateLive(sessions);
   await click(hook('plan-view-map') + ' button');
   const follow = node(hook('map-follow-working'));

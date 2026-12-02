@@ -322,6 +322,8 @@ export class DependencyMapInteraction {
     if (!this.pending || !this.input || this.input.current === false || !this.state.active) return;
     const p = this.pending; this.pending = null;
     if (this.input.layout.positions.has(p.id)) {
+      this.followed = null;
+      this.state = { ...this.state, following: false };
       this.select(p.id, this.ownsFocus && p.generation === this.state.generation, true);
       this.state = { ...this.state, initialFramingDone: true };
     } else if (this.ownsFocus) this.announce({ kind: 'list-removed' });
