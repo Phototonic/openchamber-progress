@@ -2049,3 +2049,7 @@ hiding the original request on this device also removes its reflected label.
 Unavailable observations show **Progress unknown** when none can be read, or
 mark the available subtotal **Partial** rather than counting missing work as
 zero. The existing refresh picks up child-only reports without a parent report.
+
+## Joint completion preview
+
+Preview several task completions in List. Read the newly ready and already-ready tasks and the prerequisites that still hold up other work. The preview belongs to its current plan revision and relation snapshot.

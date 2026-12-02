@@ -1,3 +1,4 @@
+import { newlyReady } from '../../ui/shared/completion-preview.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PlanGraphItem } from '../../shared/progress.ts';
@@ -222,4 +223,20 @@ test('U10 — same IDs across independent snapshots do not retain status, topolo
   members(reused.downstream('A'), []);
   assert.equal(first.tasks.get('B')!.depth, 1);
   members(first.tasks.get('A')!.unlocksNext, ['B']);
+});
+
+test('joint preview admits only direct pending dependants with all prerequisites satisfied', () => {
+  const items = [task('review'), task('test'), task('deploy', ['review', 'test']), task('next', ['deploy']),
+    task('explicit', ['test'], 'blocked'), task('omitted', [], 'skipped'), task('skipWait', ['omitted', 'test']),
+    task('missingWait', ['test', 'missing']), task('external', ['test'])];
+  const read: PlanRelationsRead = { version: 1, source: 'source-alpha', plan: 'delivery', revision: 2, cleanupRev: 0,
+    token: 'a'.repeat(64), coverage: 'complete', requiredBy: [], requires: [{ item: 'external',
+      target: { plan: 'other', item: 'review' }, observed: { revision: 1, cleanupRev: 0, status: 'pending' } }] };
+  const facts = deriveDependencies(items, read);
+  assert.equal(facts.state, 'valid');
+  assert.deepEqual(newlyReady(facts.tasks, new Set(['review'])), []);
+  assert.deepEqual(newlyReady(facts.tasks, new Set(['review', 'test', 'omitted'])), ['deploy']);
+  const partial = deriveDependencies(items, { ...read, coverage: 'partial' });
+  assert.equal(partial.state, 'valid');
+  assert.deepEqual(newlyReady(partial.tasks, new Set(['review', 'test'])), []);
 });
