@@ -523,7 +523,7 @@ export async function readDocument(host: ServiceHost, plan: Pick<PlanView, 'sour
   }
 }
 
-export type HistoryResult = { ok: true; entries: HistoryEntry[]; truncated: boolean } | { ok: false; failure: ReadFailure };
+export type HistoryResult = { ok: true; entries: HistoryEntry[]; gap?: boolean; truncated: boolean } | { ok: false; failure: ReadFailure };
 
 export async function readPlanActivity(host: ServiceHost, r: PlanActivityRequest) {
   try {
@@ -537,7 +537,7 @@ export async function readPlanActivity(host: ServiceHost, r: PlanActivityRequest
 }
 
 /** Read a suffix through the listed revision; keep wire order for transition labels in historyBlock. */
-export async function readHistory(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id' | 'revision'>, maxPages = 5): Promise<HistoryResult> {
+export async function readHistory(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id' | 'revision'>, maxPages = 5, scopeCounts = false): Promise<HistoryResult> {
   try {
     if (!Number.isSafeInteger(plan.revision) || plan.revision < 1 || !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 5) throw new ContractError('Invalid history read boundary.');
     // Committed revisions start at 1 and append atomically, without per-row retention.
@@ -545,6 +545,18 @@ export async function readHistory(host: ServiceHost, plan: Pick<PlanView, 'sourc
     // than trusting that equivalence for a damaged, imported or future sparse store.
     const start = Math.max(0, plan.revision - maxPages * LIST_LIMIT);
     const entries: HistoryEntry[] = [];
+    if (scopeCounts) {
+      for (let afterRevision = start; afterRevision < plan.revision; afterRevision += LIST_LIMIT) {
+        const limit = Math.min(LIST_LIMIT, plan.revision - afterRevision);
+        const page = parseHistoryPage(await call(host, ROUTES.history, query({ source: plan.sourceId, plan: plan.id, limit, scopeCounts: '1', afterRevision })));
+        let previous = afterRevision;
+        for (const row of page.data) {
+          if (row.revision <= previous || row.revision > afterRevision + limit) throw new ContractError('Invalid revision window.');
+          entries.push(row); previous = row.revision;
+        }
+      }
+      return { ok: true, entries, truncated: start > 0, gap: entries.length !== plan.revision - start };
+    }
     let cursor: string | null = start ? String(start) : null;
     let pages = 0;
     do {

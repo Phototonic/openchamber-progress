@@ -2952,3 +2952,7 @@ resumed execution: ambiguous evidence is a separate historical session observati
 never dispatch success. Ordinary GETs and settled automatic POSTs do not repeat
 recovery or update recorded times. Deleting a plan removes association/intent
 without erasing independent run/claim facts or promising secure erasure.
+
+## Revision counts
+
+Ready health advertises historyCounts revision 1. Request scopeCounts=1 on the history route to include the same counts as the plan header. afterRevision and limit select a fixed inclusive-end range even when retained revisions are missing.

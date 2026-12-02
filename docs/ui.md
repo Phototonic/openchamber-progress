@@ -2049,3 +2049,7 @@ hiding the original request on this device also removes its reflected label.
 Unavailable observations show **Progress unknown** when none can be read, or
 mark the available subtotal **Partial** rather than counting missing work as
 zero. The existing refresh picks up child-only reports without a parent report.
+
+## Scope and completions
+
+History plots counted and completed tasks with a text equivalent. Select a point or its revision button for recorded changes. Missing revisions break both series.
