@@ -101,7 +101,7 @@ const shell = `<!doctype html><html><head><meta charset="utf-8"><title>Reported 
 
 const assets = createGuestAssets({ source: process.argv.includes('--source') });
 const servicePort = (service.address() as { port: number }).port;
-let expireTaskCursor = false;
+let expireTaskCursor = false, rejectInsights = false;
 const server: Server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   try {
@@ -114,6 +114,10 @@ const server: Server = createServer(async (req, res) => {
       const target = new URL(q.path, `http://127.0.0.1:${servicePort}`);
       for (const [key, value] of Object.entries(q.query ?? {})) target.searchParams.set(key, String(value));
       if (expireTaskCursor && target.searchParams.has('older')) target.searchParams.set('older', 'expired');
+      if (rejectInsights && target.searchParams.has('insights')) {
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ status: 503, body: '{"error":"busy"}' })); return;
+      }
       const reply = await fetch(target, { method: q.method, headers: { authorization: `Bearer ${TOKEN}`, ...(q.body ? { 'content-type': 'application/json' } : {}) }, ...(q.body ? { body: q.body } : {}) });
       res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ status: reply.status, body: await reply.text() })); return;
     }
@@ -348,13 +352,29 @@ try {
   await wait('page', `d.querySelector('[data-testid="revision-1"]')?.textContent.includes('No earlier report to compare')`, 'initial revision has no previous comparison');
   check('board:plan-scope-history', true);
   await wait('page', `d.querySelector('[data-testid="closed-plan-insights"]')?.textContent.includes('Median reported span')`, 'closed plan insights');
-  await guest('page', `d.querySelector('[data-testid="board-insights"] button').click();return true`);
-  await wait('page', `d.querySelector('[data-testid="insights-page"]')`, 'board opens Insights');
-  await wait('page', `d.querySelector('[data-testid="insights-page"]')?.textContent.includes('Blocked task time · 3 min')`, 'cross-plan observed blocked time');
+  const timingEvidence = await guest<string[]>('page', `return [...d.querySelectorAll('[data-testid="closed-plan-insights"] dd')].map(n=>n.textContent)`);
+  check('board:median-and-completion-coverage', timingEvidence.join(',') === '4 min,3 / 4', timingEvidence);
+  await click('page', '[data-testid="plan-view-map"] button');
+  await wait('page', `d.querySelector('[data-testid="map-host"]')`, 'Map opens before Insights');
+  rejectInsights = true;
+  await click('page', '[data-testid="board-insights"] button');
+  await wait('page', `d.querySelector('[data-testid="insights-retry"] button')`, 'failed reads offer retry');
+  rejectInsights = false;
+  await click('page', '[data-testid="insights-retry"] button');
+  await wait('page', `d.querySelector('[data-testid="insight-plan-P1"]')?.closest('article')?.querySelectorAll('dd')[1]?.textContent==='3 min'`, 'observed blocked time after retry');
   await wait('page', `d.querySelector('[data-testid="insights-page"]')?.textContent.includes('Rotate archive keys')`, 'second closed plan');
   check('board:plan-insights', true);
   await shot('page', 'closed-plan-insights', '[data-testid="insights-page"]', 2);
-  await click('page', '[data-testid="insight-plan-P1"] button');
+  const requestMark = (await requests()).length;
+  await new Promise(resolve => setTimeout(resolve, 6500));
+  const hiddenReads = (await requests()).slice(requestMark).filter(q => q.frame === 'page' &&
+    (q.path === '/v1/plan-graph' || q.path === '/v1/plan' && q.durations !== null));
+  check('board:insights-retires-hidden-detail-and-map', hiddenReads.length === 0, hiddenReads);
+  // Exercise a retained window with a real missing revision and one isolated observation.
+  f.store.db.prepare('DELETE FROM contributions WHERE source=? AND plan=? AND revision=1').run(f.source.id, 'P2');
+  f.store.db.prepare('DELETE FROM revisions WHERE source=? AND plan=? AND revision=1').run(f.source.id, 'P2');
+  await click('page', '[data-testid="insight-plan-P2"] button');
+  await wait('page', `d.querySelector('[data-testid="plan-P2"] [data-testid="closed-plan-insights"]')`, 'another card opens its own History');
 
   // ---------------------------------------------------------------- narrow translated rail, dark theme
   await evaluate(`qa.lang('ru');qa.theme('dark');true`);
@@ -379,9 +399,6 @@ try {
   check('narrow:zh-no-horizontal-overflow', (await noOverflow('panel')).ok);
   await evaluate(`qa.lang('en');qa.theme('light');true`);
 
-  // Exercise a retained window with a real missing revision and one isolated observation.
-  f.store.db.prepare('DELETE FROM contributions WHERE source=? AND plan=? AND revision=1').run(f.source.id, 'P2');
-  f.store.db.prepare('DELETE FROM revisions WHERE source=? AND plan=? AND revision=1').run(f.source.id, 'P2');
   await show(['page'], 1200);
   await boardPick('P2');
   await click('page', '[data-testid="plan-view-history"] button');
@@ -407,6 +424,20 @@ try {
   await guest('page', historyButton('Older reports') + '.click();return true');
   await wait('page', `[...d.querySelectorAll('[data-testid="task-report-panel"] .ap-history-rev')].some(n=>n.textContent==='r1')`, 'older page reaches task creation');
   check('board:recover-expired-cursor-and-page', true);
+  for (let n = 0; n < 5; n++) {
+    const plan = 'archive-' + n;
+    report(16, { op: 'start', plan, title: 'Archive batch ' + n, items: [task('file', 'File records')] });
+    report(17, { op: 'finish', plan, outcome: 'finished', changes: [{ id: 'file', status: 'done' }] });
+  }
+  await click('page', '[data-testid="board-insights"] button');
+  await wait('page', `d.querySelector('[data-testid="insights-next"] button') && d.querySelectorAll('.ap-insight button').length===6`, 'six plans per page', 20000);
+  const firstTitles = await guest<string[]>('page', `return [...d.querySelectorAll('.ap-insight button')].map(b=>b.textContent)`);
+  await click('page', '[data-testid="insights-next"] button');
+  await wait('page', `d.querySelectorAll('.ap-insight button').length===1`, 'last page of seven');
+  const lastTitle = await guest<string>('page', `return d.querySelector('.ap-insight button').textContent`);
+  check('board:insights-pages-disjoint', !firstTitles.includes(lastTitle));
+  await click('page', '[data-testid="insights-previous"] button');
+  await wait('page', `d.querySelectorAll('.ap-insight button').length===6`, 'previous page restored');
   const all = await requests();
   check('requests:reads-only-first-page-opt-in-status-never', all.every((q) => q.method === 'GET' || q.path.startsWith('/v1/subagent-runs')) && all.filter((q) => q.durations !== null).every((q) => q.path === '/v1/plan' && !q.cursor && q.frame !== 'status'));
   check('no-console-errors', c.errors.length === 0, c.errors);

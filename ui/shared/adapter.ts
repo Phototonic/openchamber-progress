@@ -582,10 +582,12 @@ export function parseHistoryPage(body: string) {
 export function parsePlanInsights(body: string, r: PlanActivityRequest) {
   const v: unknown = JSON.parse(body);
   const error = 'Invalid insights projection.';
-  check(isRec(v) && v.planInsights === 1 && v.source === r.source && v.plan === r.plan && v.revision === r.through &&
+  check(isRec(v), error);
+  versions(v);
+  check(v.planInsights === 1 && v.source === r.source && v.plan === r.plan && v.revision === r.through &&
     v.storeId === r.storeId && v.cleanupRev === r.cleanupRev && isRec(v.sourceBinding) && v.sourceBinding.sourceId === r.binding.sourceId &&
-    v.sourceBinding.verified === r.binding.verified && (v.oldest === null || isRevision(v.oldest) && v.oldest <= r.through) &&
-    (v.spanMs === null || v.oldest === 1 && isCount(v.spanMs)) &&
+    v.sourceBinding.verified === r.binding.verified && (v.oldest === null || isRevision(v.oldest) && v.oldest <= r.through && r.through - v.oldest < 128) &&
+    (v.spanMs === null || r.through > 1 && v.oldest === 1 && isRevision(v.spanMs)) &&
     (v.blockedMs === null || isRevision(v.oldest) && v.oldest < r.through && isCount(v.blockedMs)), error);
   return { oldest: v.oldest, spanMs: v.spanMs, blockedMs: v.blockedMs };
 }

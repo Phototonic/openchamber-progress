@@ -729,37 +729,50 @@ export class Store {
     });
   }
   closedPlanInsights(source: string, plan: string, revision: number) {
+    need(identifier(source) && identifier(plan) && Number.isSafeInteger(revision) && revision > 0);
     return this.transaction(false, () => {
-      const live = this.db.prepare("SELECT revision,json_extract(snapshot,'$.lifecycle') AS lifecycle FROM plans WHERE source=? AND id=?").get(source, plan);
+      const live = this.db.prepare("SELECT revision,json_extract(snapshot,'$.lifecycle') AS lifecycle,json_extract(snapshot,'$.id') AS id,json_extract(snapshot,'$.sourceId') AS source,json_extract(snapshot,'$.revision') AS head FROM plans WHERE source=? AND id=?").get(source, plan);
       need(live, 'not-found');
+      need(live.id === plan && live.source === source && live.head === live.revision, 'corrupt');
       need(live.revision === revision && live.lifecycle !== 'active', 'conflict');
+      need(['finished', 'failed', 'cancelled'].includes(String(live.lifecycle)), 'corrupt');
       const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
       need(cleanup?.state !== 'deleted', 'not-found');
-      const lookup = this.db.prepare('SELECT CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM revisions WHERE source=? AND plan=? AND revision=?');
+      const storeId = this.db.prepare('SELECT store_id FROM meta WHERE singleton=1').get()?.store_id;
+      need(identifier(storeId), 'corrupt');
+      const lookup = this.db.prepare(`SELECT actor=? AS user_cancel,
+        CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot
+        FROM revisions WHERE source=? AND plan=? AND revision=?`);
       let budget: number = DIGEST_LIMITS.bytes;
-      let first = revision + 1, lastTime: number | null = null, firstTime: number | null = null;
-      let next: DigestSnapshot | null = null, blockedMs = 0;
+      let oldest: number | null = null, firstTime: number | null = null, lastReport: number | null = null;
+      let next: DigestSnapshot | null = null, nextWasReport = false;
+      let blockedMs = 0, measuredInterval = false;
+      const now = Date.now();
       for (let r = revision; r > 0 && revision - r < DIGEST_LIMITS.snapshots; r--) {
-        const raw = lookup.get(budget, source, plan, r)?.snapshot;
-        if (typeof raw !== 'string') break;
-        budget -= Buffer.byteLength(raw);
+        const row = lookup.get(userCancelActor, budget, source, plan, r);
+        if (typeof row?.snapshot !== 'string') break;
+        budget -= Buffer.byteLength(row.snapshot);
         let current: DigestSnapshot | null;
-        try { current = validateDigestSnapshot(JSON.parse(raw), source, plan, r); } catch { break; }
-        if (!current) break;
+        try { current = validateDigestSnapshot(JSON.parse(row.snapshot), source, plan, r); } catch { break; }
+        if (!current || (r === revision && current.lifecycle !== live.lifecycle)) break;
+        const report = row.user_cancel !== 1;
+        if (!report && current.lifecycle !== 'cancelled') break;
         const time = Date.parse(current.reportedAt);
-        if (firstTime !== null && time > firstTime) break;
-        if (next && firstTime !== null) {
+        if (time > now || (firstTime !== null && time > firstTime)) break;
+        if (report && nextWasReport && next && firstTime !== null && current.lifecycle === 'active' && time < firstTime) {
           const endTasks = new Set(next.items.filter(i => i.kind === 'task').map(i => i.id));
           const blocked = current.items.filter(i => i.kind === 'task' && i.status === 'blocked' && endTasks.has(i.id));
-          if (current.lifecycle === 'active') blockedMs += blocked.length * (firstTime - time);
+          blockedMs += blocked.length * (firstTime - time);
+          measuredInterval = true;
         }
-        first = r; firstTime = time; lastTime ??= time; next = current;
+        if (report) lastReport ??= time;
+        oldest = r; firstTime = time; next = current; nextWasReport = report;
       }
-      const identity = this.metadata();
-      return { planInsights: 1, storeId: identity.storeId, sourceBinding: identity.sourceBinding, source, plan, revision,
-        cleanupRev: cleanup?.generation ?? 0, oldest: next ? first : null,
-        spanMs: first === 1 && lastTime !== null && firstTime !== null && lastTime > firstTime ? lastTime - firstTime : null,
-        blockedMs: first < revision && Number.isSafeInteger(blockedMs) ? blockedMs : null };
+      const span = oldest === 1 && lastReport !== null && firstTime !== null ? lastReport - firstTime : null;
+      return { protocolVersion: VERSION, schemaVersion: VERSION, planInsights: 1, storeId, sourceBinding: { ...this.readBinding },
+        source, plan, revision, cleanupRev: cleanup?.generation ?? 0, oldest,
+        spanMs: span !== null && span > 0 && Number.isSafeInteger(span) ? span : null,
+        blockedMs: measuredInterval && Number.isSafeInteger(blockedMs) ? blockedMs : null };
     });
   }
 

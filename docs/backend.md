@@ -2224,4 +2224,4 @@ The service signs each continuation for the store, binding, cleanup generation, 
 
 ## Closed-plan measurements
 
-Closed-plan Insights scans at most 128 consecutive snapshots and 8 MiB per plan. Each adjacent pair contributes its reported elapsed time for each continuously present task that was blocked at the start while the plan was active. Simultaneous waits count once per task. A missing snapshot or reversed clock ends coverage. The plan span requires coverage back to revision one. A single snapshot cannot establish blocked time.
+Closed-plan Insights scans at most 128 consecutive snapshots and 8 MiB per plan. Each adjacent pair contributes its reported elapsed time for each continuously present task that was blocked at the start while the plan was active. Simultaneous waits count once per task. User cancellation is a lifecycle action and adds no reported elapsed time. Intervals must advance the clock. A missing snapshot, future timestamp or reversed clock ends coverage. The plan span requires coverage back to revision one. A single snapshot cannot establish blocked time.

@@ -2098,4 +2098,8 @@ Expand a task and choose **Task report history**, or select the task in **Histor
 
 ## Closed-plan Insights
 
-Board Insights uses current filters and shows six closed plans per page with reported spans, observed blocked task time and revision coverage. A closed plan in History shows the median completed-task span and its evidence coverage.
+Choose **Insights** on the board to compare up to six closed plans per page using the current filters. Each plan shows its reported span, total observed blocked task time, and the revisions covered. Two tasks blocked for the same minute contribute two task-minutes. When only part of the history is available, the blocked figure applies to those revisions alone.
+
+Select a plan title to open its History and see the median reported span for completed tasks alongside the number of tasks with timing evidence. Historical missed-report rates and reporter rankings require session evidence the store does not retain.
+
+![Closed plans with their reported spans, blocked task time and revision coverage](images/closed-plan-insights.png)

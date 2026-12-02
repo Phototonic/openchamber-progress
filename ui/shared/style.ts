@@ -447,6 +447,11 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-activity-toggle::before{content:"";flex:none;width:6px;height:6px;border-inline-end:1.5px solid currentColor;border-block-end:1.5px solid currentColor;transform:rotate(-45deg)}
 .ap-activity-toggle[aria-expanded="true"]::before{transform:rotate(45deg)}
 .ap-activity-body:not([hidden]){display:flex;flex-direction:column;gap:6px}
+.ap-insights{display:grid;gap:10px}
+.ap-insights h2{margin:0;font-size:16px}
+.ap-insights-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
+.ap-insight{min-width:0;border:1px solid var(--oc-border);border-radius:6px;padding:10px;background:var(--oc-elevated);overflow-wrap:anywhere}
+.ap-insight .ap-facts{margin:6px 0 0}
 .ap-task-history label{display:grid;gap:4px;min-width:0}
 .ap-task-history select{width:100%;min-width:0;max-width:100%;box-sizing:border-box;font:inherit;color:var(--oc-fg);background:var(--oc-bg);border:1px solid var(--oc-border);border-radius:4px;padding:5px}
 .ap-activity-controls{display:flex;flex-wrap:wrap;gap:6px}
