@@ -129,8 +129,7 @@ test('registered relate: exact identity, verified ownership, atomic receipt and 
   }
 });
 
-async function released(root: string) {
-  const rev = 'refs/tags/v1.9.0';
+async function released(root: string, rev = 'refs/tags/v1.9.0') {
   const git = (args: string[]) => execFileSync('git', args, { encoding: 'utf8', timeout: 15_000 });
   for (const name of git(['ls-tree','-r','--name-only',rev,'shared']).trim().split('\n')) {
     const path = join(root,name); mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -207,4 +206,30 @@ test('absence never reconnects; admission rejects a cross-plan cycle and reads q
     assert.equal(project(store,source,'delivery').coverage,'complete');
     assert.equal(readiness(store,source).group,'ready');
   } finally { f.cleanup(); }
+});
+
+test('a released writer retires discovery links across removal and ID reuse', async () => {
+  const f = productionFixture(), source = f.source.id, plan = 'release';
+  let old: Store | undefined;
+  try {
+    const { OldStore } = await released(join(f.root, 'baseline'), 'refs/tags/v1.10.0');
+    old = new OldStore(f.store.file);
+    f.store.bindReads(source, true);
+    const tasks = [task('installer'), task('migration')];
+    f.store.apply(start(plan, ...tasks), f.actor);
+    const rel = { op: 'relate', plan, rev: 1, oid: 'discovered', item: 'migration', action: 'set',
+      relation: { kind: 'discovered-from', plan, item: 'installer' } };
+    f.store.apply(rel, f.actor);
+    assert.deepEqual(f.store.apply(rel, f.actor).rev, 2);
+    const origin = () => (f.store.detail(source, plan).items.data.find(i => i.id === 'migration') as { discoveredFrom?: string } | undefined)?.discoveredFrom;
+    assert.equal(origin(), 'installer');
+    assert.equal(project(f.store, source, plan).requires.length, 0);
+    assert.equal(old.detail(source, plan).plan.counts.total, 2);
+    old.apply({ op: 'revise', plan, oid: 'drop', rev: 2, items: [tasks[0]] }, f.actor);
+    old.apply({ op: 'revise', plan, oid: 'reuse', rev: 3, items: tasks }, f.actor);
+    assert.equal(origin(), undefined);
+    f.store.apply({ ...rel, rev: 4, oid: 'record-again' }, f.actor);
+    old.apply({ op: 'revise', plan, oid: 'drop-origin', rev: 5, items: [tasks[1]] }, f.actor);
+    assert.equal(origin(), undefined);
+  } finally { old?.close(); f.cleanup(); }
 });

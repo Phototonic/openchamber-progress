@@ -314,7 +314,7 @@ export const REPORT_SCHEMA = {
     item: { type: 'string', description: 'Relate only: exact existing task ID in the local plan.' },
     action: { enum: ['set','remove'], description: 'Relate only: attach/relink or remove one relation.' },
     relation: { type: 'object', additionalProperties: false, required: ['kind','plan'], properties: {
-      kind: { enum: ['requires','child-plan'] }, plan: { type: 'string' }, item: { type: 'string', description: 'Exact target task ID for requires only. Omit for child-plan.' },
+      kind: { enum: ['requires','child-plan','discovered-from'] }, plan: { type: 'string' }, item: { type: 'string', description: 'Exact target task for requires or same-plan discovered-from. Omit for child-plan.' },
       targetRev: { type: 'integer', minimum: 0, description: 'Set only: current target plan revision. 0 is allowed only for an absent requires task. Omit for remove.' },
     } },
     plan: { type: 'string', description: 'Plan operations only; omit for handoff. One stable identifier: 1-80 letters, digits, _, ., : or -, starting with a letter or digit. No wildcard/list syntax.' }, oid: { type: 'string', description: 'Required for every mutation; omit for read. Fresh identifier for each new mutation; reuse only to retry identical input.' }, rev: { type: 'integer', minimum: 0, description: 'Required for plan mutations; omit for read and handoff. New start uses 0. Read current revision before updating; use the returned rev.' },

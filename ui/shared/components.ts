@@ -1791,6 +1791,11 @@ function rowFacts(p: Paint, row: ProgressRow) {
   // Assignee: recorded assignment only; a link is context, never an assignment.
   const state = (id: string) => (p.trusted ? liveLabel(coverageFor(id, p.plan.directory, p.env.live), locale).label : say('from another OpenCode setup', locale));
   const who = assignment({ assigneeSessionId: item.assigneeSessionId ?? null }, p.compareSession, p.plan.sourceId, p.env.boundSource);
+  const discoveryLabels = { en: ['Discovered while working on', 'Work discovered'], ru: ['Обнаружено при работе над задачей', 'Обнаруженные задачи'], 'zh-CN': ['源自任务', '发现的任务'] }[locale];
+  const origin = item.discoveredFrom && p.byId.get(item.discoveredFrom);
+  if (origin && origin.kind === 'task') add(discoveryLabels[0], origin.title, origin.title);
+  const discoveries = p.detail.items.filter(other => other.discoveredFrom === item.id).map(other => other.title);
+  if (discoveries.length) add(discoveryLabels[1], discoveries.join(', '), discoveries.join(', '));
   const linked = item.assigneeSessionId ? [] : [...new Set(p.detail.links.filter((l) => l.itemIds.includes(item.id)).map((l) => l.sessionId))];
   if (who.kind === 'none') {
     const dd = add(say('Assignee', locale), say('Not recorded', locale), say('Not recorded', locale), `task-assignee-${item.id}`);

@@ -2211,3 +2211,7 @@ history scan, host request, parent mutation or inbox scan is needed.
 The guest joins any positive child attention hint to the existing
 device-filtered inbox at the same source, plan and revision pins.
 No second inbox entry or count is authored.
+
+## Task discovery storage
+
+The first discovery write creates an independent table and cleanup triggers inside the report transaction. Removing either task or changing it to a group retires the link, including when an older writer revises the plan. Detail reads never create tables.

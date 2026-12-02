@@ -2049,3 +2049,7 @@ hiding the original request on this device also removes its reflected label.
 Unavailable observations show **Progress unknown** when none can be read, or
 mark the available subtotal **Partial** rather than counting missing work as
 zero. The existing refresh picks up child-only reports without a parent report.
+
+## Task discovery origins
+
+The expanded task row shows its discovery origin and the tasks discovered from it. Removing either endpoint retires the link even if a later writer reuses the task ID.

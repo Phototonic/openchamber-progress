@@ -6,7 +6,7 @@ export const RELATION_LIMITS = { edges: 128, plans: 32, visits: 4096, snapshotBy
 export type RelationAction = 'set' | 'remove';
 export interface RequiresRelation { kind: 'requires'; plan: string; item: string; targetRev?: number }
 export interface ChildPlanRelation { kind: 'child-plan'; plan: string; targetRev?: number }
-export type PlanRelation = RequiresRelation | ChildPlanRelation;
+export type PlanRelation = RequiresRelation | ChildPlanRelation | { kind: 'discovered-from'; plan: string; item: string };
 export interface RelationEndpoint { plan: string; item: string }
 export interface ObservedTask { revision: number; cleanupRev: number; status: Status }
 export interface RequiresFact { item: string; target: RelationEndpoint; observed: ObservedTask | null }
@@ -39,7 +39,9 @@ export interface PlanRelationsRead {
 }
 
 export function validRelation(value: unknown, localPlan: string, action: RelationAction): value is PlanRelation {
-  if (!record(value) || !identifier(value.plan) || value.plan === localPlan) return false;
+  if (!record(value) || !identifier(value.plan)) return false;
+  if (value.kind === 'discovered-from') return value.plan === localPlan && identifier(value.item) && exact(value,'kind','plan','item');
+  if (value.plan === localPlan) return false;
   const keys = action === 'set' ? ['kind', 'plan', 'targetRev'] : ['kind', 'plan'];
   if (value.kind === 'child-plan') return exact(value, ...keys) && (action === 'remove' || integer(value.targetRev, 1));
   return value.kind === 'requires' && identifier(value.item) && exact(value, ...keys, 'item') &&
