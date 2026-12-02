@@ -101,7 +101,7 @@ test('valid descendant hit and later actionable representation are accepted', ()
 function adapter(points: any[], selected = true, failSend = false) {
   const sends: any[] = [], evaluations: string[] = [];
   const a: NativeAdapter = {
-    evaluate: async expression => { evaluations.push(expression); return expression.startsWith('location.href') ? selected : expression.startsWith('document.querySelector') ? false : points.shift() ?? null; },
+    evaluate: async expression => { evaluations.push(expression); return expression.includes('[data-session-row-box][aria-current="page"]') ? selected : expression.startsWith('document.querySelector') ? false : points.shift() ?? null; },
     send: async (method, params) => { if (failSend) throw new Error('protocol error'); sends.push({ method, params }); },
     wait: bounded([() => {}]),
   };

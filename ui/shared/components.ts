@@ -1,3 +1,5 @@
+import { assignmentStates } from './assignment-state.ts';
+import { completionOutcomes } from './completion-preview.ts';
 // DOM building blocks shared by the three surfaces. Every string lands through textContent.
 import { mountBadge, mountBanner, mountButton, mountEmpty, mountSelect, mountSpinner, type MenuItem, type SelectOption, type Tone } from '@openchamber/sdk/ui';
 import type { Loadable, ReadingView, SummaryView, ViewContext } from './app.ts';
@@ -1501,6 +1503,7 @@ interface Paint {
   entries: Map<string, ReadinessEntry>;
   /** Unlocks next per task; only for an active plan with valid recorded dependencies. */
   dependencyTasks: ReadonlyMap<string, DerivedTask> | null;
+  assignmentLines: ReadonlyMap<string, string>;
   who: Attribution | null;
   label: (id: string) => string;
   trusted: boolean;
@@ -1925,6 +1928,8 @@ function taskRow(p: Paint, row: ProgressRow, children: HTMLElement | null = null
   if (meta) end.append(meta);
   end.append(icon('chevron-down'));
   summary.append(end);
+  const assigned = p.assignmentLines.get(item.id);
+  if (assigned) summary.append(el('span', 'ap-trow-assignment ap-muted', assigned));
   const note = intentNote(p, item.id);
   if (note) summary.append(note);
   // The facts exist only while the row is open: a collapsed row (and its focused canonical `li`)
@@ -2051,6 +2056,66 @@ function tasksHeading(locale: InterfaceLanguage) {
   return h;
 }
 
+function completionPreview(p: Paint) {
+  const { reading, dependencyTasks: tasks } = p;
+  const relations = p.detail.relations;
+  if (!reading || !tasks || !p.env.view.fresh || !relations) return null;
+  const candidates = [...tasks].filter(([, t]) => ['pending', 'working', 'blocked'].includes(t.status));
+  if (candidates.length < 2) return null;
+  if (relations.coverage !== 'complete') {
+    const unavailable = {
+      en: 'Completion preview unavailable because prerequisite coverage is incomplete.',
+      ru: 'Предпросмотр завершения недоступен: данные о зависимостях неполны.',
+      'zh-CN': '前置条件信息不完整，暂时无法预览任务完成后的变化。',
+    }[p.env.locale];
+    return testid(el('p', 'ap-note', unavailable), 'preview-unavailable');
+  }
+  const words = {
+    en: ['Preview task completions', 'Assume these tasks finish', 'Would become ready', 'None'],
+    ru: ['Предпросмотр завершения задач', 'Если завершить эти задачи', 'Станут готовы', 'Нет'],
+    'zh-CN': ['预览任务完成后的变化', '假设这些任务已完成', '将就绪的任务', '无'],
+  }[p.env.locale];
+  const state = reading.preview;
+  const open = state?.revision === p.plan.revision && state.token === relations.token;
+  const box = el('section', 'ap-section ap-completion-preview');
+  const set = (selected: string[]) => reading.set({ preview: { revision: p.plan.revision, token: relations.token, selected } });
+  const toggle = button(box, 'preview-toggle', words[0], () => open ? reading.set({ preview: null }) : set([]), 'ghost');
+  toggle.querySelector('button')?.setAttribute('aria-expanded', String(open));
+  if (!open) return box;
+  const selected = new Set(state.selected);
+  const field = el('fieldset', 'ap-preview-options');
+  field.append(el('legend', '', words[1]));
+  for (const [id] of candidates) {
+    const label = el('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox'; input.checked = selected.has(id); input.dataset.testid = `preview-item-${id}`;
+    input.onchange = () => { if (input.checked) selected.add(id); else selected.delete(id); set([...selected]); };
+    label.append(input, el('span', '', p.byId.get(id)!.title)); field.append(label);
+  }
+  const outcomes = completionOutcomes(tasks, selected);
+  const result = outcomes.ready.map(id => p.byId.get(id)!.title);
+  const output = el('p', 'ap-note', `${words[2]} · ${result.join(', ') || words[3]}`);
+  output.setAttribute('role', 'status');
+  const labels = {
+    en: ['Already ready', 'Still waiting', 'Reported blocked', 'Prerequisite unknown'],
+    ru: ['Уже готовы', 'Ещё ожидают', 'Сообщено о блокировке', 'Условие неизвестно'],
+    'zh-CN': ['已就绪', '仍在等待', '已报告受阻', '前置条件未知'],
+  }[p.env.locale];
+  box.append(field, output, el('p', 'ap-note', labels[0] + ' · ' + (outcomes.already.map(id => p.byId.get(id)!.title).join(', ') || words[3])));
+  if (outcomes.waiting.size) {
+    box.append(el('h4', 'ap-h', labels[1]));
+    const list = el('ul');
+    for (const [id, fact] of outcomes.waiting) {
+      const reasons = fact.prerequisites.map(pr => 'plan' in pr && pr.plan ? pr.plan + '/' + pr.id : p.byId.get(pr.id)?.title ?? pr.id);
+      if (fact.blocked) reasons.push(labels[2]);
+      if (fact.incomplete) reasons.push(labels[3]);
+      list.append(el('li', '', p.byId.get(id)!.title + ' · ' + reasons.join(', ')));
+    }
+    box.append(list);
+  }
+  return box;
+}
+
 /**
  * The one canonical task list of a complete detail: attention groups (default) or the recorded
  * hierarchy (plan order), never both. Filtered-out rows stay materialized with `hidden`.
@@ -2064,6 +2129,8 @@ function taskList(p: Paint) {
   const notice = testid(el('p', 'ap-note ap-focus-notice'), 'focus-notice');
   notice.setAttribute('role', 'status');
   section.append(filterLine(p), notice);
+  const preview = completionPreview(p);
+  if (preview) section.append(preview);
   if (!p.detail.items.length) { section.append(el('p', 'ap-note', say('This plan has no tasks yet.', p.env.locale))); return section; }
   const taskCount = p.detail.items.filter((i) => i.kind === 'task').length;
   if (!taskCount) section.append(testid(el('p', 'ap-note', say('No task rows are recorded in this plan, only groups.', p.env.locale)), 'focus-no-tasks'));
@@ -2225,6 +2292,7 @@ export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options
       plan, detail: ready, env, proj, reading, compareSession: options.compareSession ?? null,
       byId: new Map(ready.items.map((i) => [i.id, i])), entries,
       dependencyTasks: derived?.state === 'valid' ? derived.tasks : null,
+      assignmentLines: assignmentStates(plan, ready, env),
       who: reading && index ? { filter: reading.participant, index } : null,
       label: recordedLabel(plan, env), trusted: trustedSource(plan, env),
       intent: currentIntent(plan, ready),

@@ -412,6 +412,7 @@ export const ALL_PARTICIPANTS: ParticipantFilter = { kind: 'all' };
 export type ProgressState = ItemStatus | 'ready' | 'waiting';
 export type ProgressOrder = 'attention' | 'plan';
 export interface ReadingState {
+  preview?: { revision: number; token: string; selected: string[] } | null;
   status: StatusFilter; participant: ParticipantFilter; cursor: Record<JumpKind, string | null>;
   /** List-only fields; never broaden the Map's existing status predicate. */
   state?: ProgressState | null;
