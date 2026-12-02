@@ -1,6 +1,7 @@
 import type { ReadingView } from './app.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { statusLabel, type PlanDetail, type TaskReportWindow } from './model.ts';
+import { el, reportPhrase } from './components.ts';
 import { absoluteTime } from './format.ts';
 
 type TaskLoader = (item: string, current: () => boolean, cursor?: string) => Promise<TaskReportWindow>;
@@ -17,58 +18,62 @@ export function openTaskReport(reading: ReadingView, scope: string, item: string
 }
 
 export function taskReportView(detail: PlanDetail, reading: ReadingView, scope: string, locale: InterfaceLanguage,
-  load: TaskLoader) {
+  sessionLabel: (id: string) => string, load: TaskLoader) {
   const words = {
-    en: ['Task report history', 'Choose a task', 'Loading…', 'History unavailable', 'Older history is unavailable', 'Added', 'Reported by', 'on behalf of', 'No task reports in this window', 'Retry'],
-    ru: ['История отчётов по задаче', 'Выберите задачу', 'Загрузка…', 'История недоступна', 'Более ранняя история недоступна', 'Добавлена', 'Автор отчёта', 'от имени', 'В этом интервале нет отчётов по задаче', 'Повторить'],
-    'zh-CN': ['任务报告历史', '选择任务', '加载中…', '历史记录不可用', '更早的历史记录不可用', '已添加', '报告者', '代表', '此范围内没有任务报告', '重试'],
+    en: { title: 'Task report history', choose: 'Choose a task', loading: 'Loading…', failed: 'History unavailable', partial: 'Older history is unavailable', added: 'Added', empty: 'No task reports or changes recorded in this window', unknown: 'Some revisions have no reporter details. Reports naming this task may be missing.', retry: 'Retry', latest: 'Latest reports', older: 'Older reports' },
+    ru: { title: 'История отчётов по задаче', choose: 'Выберите задачу', loading: 'Загрузка…', failed: 'История недоступна', partial: 'Более ранняя история недоступна', added: 'Добавлена', empty: 'В этом интервале нет записанных отчётов или изменений задачи', unknown: 'Для некоторых версий нет сведений об авторе отчёта. Отчёты с упоминанием задачи могут отсутствовать.', retry: 'Повторить', latest: 'Последние отчёты', older: 'Более ранние отчёты' },
+    'zh-CN': { title: '任务报告历史', choose: '选择任务', loading: '加载中…', failed: '历史记录不可用', partial: '更早的历史记录不可用', added: '已添加', empty: '此范围内没有记录任务报告或变更', unknown: '部分修订缺少报告者信息，可能遗漏提及此任务的报告。', retry: '重试', latest: '最新报告', older: '更早的报告' },
   }[locale];
-  const section = document.createElement('section'); section.className = 'ap-section'; section.dataset.testid = 'task-report-panel';
-  const label = document.createElement('label'); label.textContent = words[0];
-  const select = document.createElement('select'); select.dataset.testid = 'task-history-select';
-  select.append(new Option(words[1], ''));
+  const section = el('section', 'ap-section ap-activity ap-task-history');
+  section.dataset.testid = 'task-report-panel';
+  const label = el('label', 'ap-h', words.title);
+  const select = el('select');
+  select.dataset.testid = 'task-history-select';
+  select.append(new Option(words.choose, ''));
   for (const item of detail.items) if (item.kind === 'task') select.append(new Option(item.title, item.id));
   const saved = reading.taskHistory?.scope === scope ? reading.taskHistory : null;
   select.value = saved?.item ?? '';
-  const change = () => {
-    const item = select.value;
-    if (!item) { reading.set({ taskHistory: null }); return; }
-    openTaskReport(reading, scope, item, load);
+  select.onchange = () => {
+    if (select.value) openTaskReport(reading, scope, select.value, load);
+    else reading.set({ taskHistory: null });
   };
-  select.onchange = change; label.append(select); section.append(label);
+  label.append(select);
+  section.append(label);
   if (!saved) return section;
-  const panel = document.createElement('div'); panel.setAttribute('aria-live', 'polite'); section.append(panel);
+  const panel = el('div');
+  panel.setAttribute('aria-live', 'polite');
+  section.append(panel);
+  const controls = el('div', 'ap-activity-controls');
+  const action = (title: string, cursor?: string) => {
+    const button = el('button', 'ap-activity-button', title);
+    button.type = 'button';
+    button.onclick = () => openTaskReport(reading, scope, saved.item, load, cursor);
+    controls.append(button);
+  };
   const result = saved.result;
   if (typeof result === 'string') {
-    panel.textContent = result === 'loading' ? words[2] : words[3];
-    if (result === 'unavailable') {
-      const retry = document.createElement('button'); retry.textContent = words[9]; retry.onclick = () => openTaskReport(reading, scope, saved.item, load, saved.cursor); panel.append(retry);
+    panel.append(el('p', 'ap-note', result === 'loading' ? words.loading : words.failed));
+    if (result === 'unavailable') action(words.retry, saved.cursor);
+  } else {
+    const list = el('ul', 'ap-history');
+    for (const row of result.rows) {
+      const li = el('li', 'ap-history-row');
+      const time = el('time', '', absoluteTime(row.reportedAt, locale));
+      time.dateTime = row.reportedAt;
+      const status = statusLabel(row.status, locale);
+      const change = row.before && row.before !== row.status ? statusLabel(row.before, locale) + ' → ' + status : status;
+      li.append(el('span', 'ap-history-rev', 'r' + row.revision), time, el('span', '', row.added ? words.added + ' · ' + status : change));
+      if (row.reason) li.append(el('span', '', row.reason));
+      if (row.report) li.append(el('span', 'ap-muted', reportPhrase(row.report.mode, row.report.reporterSessionId, row.report.attributedSessionId, sessionLabel, locale)));
+      list.append(li);
     }
-    return section;
+    if (result.rows.length) panel.append(list);
+    else if (!result.missingAttribution) panel.append(el('p', 'ap-note', words.empty));
+    if (result.missingAttribution) panel.append(el('p', 'ap-note', words.unknown));
+    if (result.nextCursor) action(words.older, result.nextCursor);
+    else if (!result.complete) panel.append(el('p', 'ap-note', words.partial + ' (r' + result.oldest + ')'));
   }
-  const list = document.createElement('ul');
-  for (const row of result.rows) {
-    const li = document.createElement('li');
-    const facts = [`r${row.revision}`, absoluteTime(row.reportedAt, locale)];
-    if (row.added) facts.push(words[5]);
-    const status = statusLabel(row.status, locale);
-    facts.push(row.before && row.before !== row.status ? `${statusLabel(row.before, locale)} → ${status}` : status);
-    if (row.reason) facts.push(row.reason);
-    if (row.report) facts.push(`${words[6]} ${row.report.reporterSessionId}` + (row.report.mode === 'parent-relay' ? ` ${words[7]} ${row.report.attributedSessionId}` : ''));
-    li.textContent = facts.join(' · '); list.append(li);
-  }
-  if (!result.rows.length) panel.append(words[8]);
-  panel.append(list);
-  if (result.nextCursor) {
-    const older = document.createElement('button'); older.type = 'button';
-    older.textContent = { en: 'Older reports', ru: 'Более ранние отчёты', 'zh-CN': '更早的报告' }[locale];
-    older.onclick = () => openTaskReport(reading, scope, saved.item, load, result.nextCursor!);
-    panel.append(older);
-  } else if (!result.complete) panel.append(`${words[4]} (r${result.oldest})`);
-  if (saved.cursor) {
-    const newest = document.createElement('button'); newest.type = 'button';
-    newest.textContent = { en: 'Latest reports', ru: 'Последние отчёты', 'zh-CN': '最新报告' }[locale];
-    newest.onclick = change; panel.append(newest);
-  }
+  if (saved.cursor && result !== 'loading') action(words.latest);
+  panel.append(controls);
   return section;
 }

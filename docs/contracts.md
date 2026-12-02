@@ -2963,4 +2963,4 @@ Ready health advertises historyCounts revision 1. Request scopeCounts=1 on the h
 
 ## Task report history
 
-Ready health advertises taskHistory revision 1. Supply source, plan, item and the current revision in through on the history route. Continue with the opaque older cursor. Each page matches the store, source binding, cleanup generation and head. Conflicting or restarted reads reopen from the latest page.
+Ready health advertises taskHistory revision 1. Supply source, plan, item and the current revision in through on the history route. Continue with the opaque older cursor. A `resume` response asks the guest to complete the same window with one additional read before displaying it. Each page matches the store, source binding, cleanup generation and head. Conflicting or restarted reads reopen from the latest page.

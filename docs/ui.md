@@ -2090,4 +2090,8 @@ Each revision row gives its report time and both counts. Select a chart point or
 
 ## Task report history
 
-Open task report history from a task row or the History picker. Pages show recorded transitions, proved blocker reasons, direct and relayed reports and incomplete coverage.
+Expand a task and choose **Task report history**, or select the task in **History** on the board or rail. Each row shows the revision, report time and recorded status. An arrow marks a verified status change. A report can name the task even when its status stays the same. Direct and relayed reports use the same session labels as Activity.
+
+**Older reports** follows the same task back to its first appearance. A removed task ID starts a new history if it is reused. The view flags gaps in snapshots and reporter details. If a service restart interrupts paging, **Latest reports** opens a fresh page.
+
+![Report history of a task that was blocked, resumed and later reopened](images/task-report-history.png)

@@ -526,8 +526,14 @@ export async function readDocument(host: ServiceHost, plan: Pick<PlanView, 'sour
 export type HistoryResult = { ok: true; entries: HistoryEntry[]; gap?: boolean; truncated: boolean } | { ok: false; failure: ReadFailure };
 
 export async function readTaskHistory(host: ServiceHost, r: PlanActivityRequest, item: string, older?: string) {
-  const body = await call(host, ROUTES.history, query({ source: r.source, plan: r.plan, through: r.through, item, older }));
-  return parseTaskHistory(body, r, item, older ? Number(older.split('.')[0]) : r.through);
+  const from = older ? Number(older.split('.')[0]) : r.through;
+  const page = async (cursor?: string) => parseTaskHistory(await call(host, ROUTES.history,
+    query({ source: r.source, plan: r.plan, through: r.through, item, older: cursor })), r, item, from);
+  const first = await page(older);
+  if (!first.resume) return first;
+  const resumed = await page(first.resume);
+  if (resumed.resume) throw new ContractError('Invalid task history continuation.');
+  return resumed;
 }
 
 export async function readPlanActivity(host: ServiceHost, r: PlanActivityRequest) {

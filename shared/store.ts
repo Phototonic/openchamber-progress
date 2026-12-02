@@ -646,37 +646,71 @@ export class Store {
       const live = this.db.prepare('SELECT revision FROM plans WHERE source=? AND id=?').get(source, plan);
       need(live, 'not-found');
       need(live.revision === revision, 'conflict');
-      const identity = this.metadata();
-      const cleanupRev = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan)?.generation ?? 0 : 0;
-      const cursorFor = (from: number) => {
-        const fields = [identity.storeId, identity.sourceBinding, cleanupRev, source, plan, item, revision, from];
-        return String(from) + '.' + createHmac('sha256', taskCursorKey).update(JSON.stringify(fields)).digest('hex');
+      const storeId = this.db.prepare('SELECT store_id FROM meta WHERE singleton=1').get()?.store_id;
+      need(identifier(storeId), 'corrupt');
+      const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
+      need(cleanup?.state !== 'deleted', 'not-found');
+      const cleanupRev = cleanup?.generation ?? 0;
+      type Sample = { revision: number; status: Item['status']; reason?: string };
+      const cursorFor = (from: number, seed = '') => {
+        const fields = [storeId, this.readBinding, cleanupRev, source, plan, item, revision, from, seed];
+        const signature = createHmac('sha256', taskCursorKey).update(JSON.stringify(fields)).digest('hex');
+        return [from, signature, ...(seed ? [seed] : [])].join('.');
       };
-      const from = cursor === undefined ? revision : Number(cursor.split('.', 1)[0]);
-      need(cursor === undefined || (Number.isSafeInteger(from) && from > 0 && from < revision && cursor === cursorFor(from)), 'conflict');
+      const [position, , seed = ''] = cursor?.split('.') ?? [];
+      const from = cursor === undefined ? revision : Number(position);
+      need(cursor === undefined || (cursor.length <= 8192 && Number.isSafeInteger(from) && from > 0 &&
+        (from < revision || (from === revision && seed)) && cursor === cursorFor(from, seed)), 'conflict');
       const lookup = this.db.prepare(`SELECT length(CAST(snapshot AS BLOB)) AS bytes,
         CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot
         FROM revisions WHERE source=? AND plan=? AND revision=?`);
       let budget: number = DIGEST_LIMITS.bytes;
       let complete = false;
-      const samples: { revision: number; status: Item['status']; reason?: string }[] = [];
-      for (let rev = from; rev >= 1 && samples.length <= LIMITS.pageSize; rev--) {
+      // A signed, already-validated sample lets two large adjacent snapshots be compared
+      // across requests without raising the per-request byte budget.
+      const samples: Sample[] = [];
+      let itemIndex = -1;
+      if (seed) {
+        // The cursor contains only an array index. Keep task text and blocker reasons out of URLs.
+        const prefix = '$.items[' + seed + ']';
+        const row = this.db.prepare(`SELECT json_extract(snapshot, ?) AS id, json_extract(snapshot, ?) AS kind,
+          json_extract(snapshot, ?) AS status,
+          CASE WHEN length(CAST(json_extract(snapshot, ?) AS BLOB)) <= 8192 THEN json_extract(snapshot, ?) END AS blocker FROM revisions
+          WHERE source=? AND plan=? AND revision=?`).get(prefix + '.id', prefix + '.kind', prefix + '.status',
+            prefix + '.blocker', prefix + '.blocker', source, plan, from);
+        need(row && row.id === item && row.kind === 'task' && ['pending','working','blocked','done','skipped'].includes(String(row.status)), 'corrupt');
+        const blocker = typeof row.blocker === 'string' ? JSON.parse(row.blocker) : null;
+        const reason = row.status === 'blocked' && validBlockerAnnotation(blocker, from) ? blocker.reason : undefined;
+        samples.push({ revision: from, status: row.status as Item['status'], ...(reason ? { reason } : {}) });
+      }
+      let budgetBoundary = false;
+      for (let rev = from - samples.length; rev >= 1 && samples.length <= LIMITS.pageSize; rev--) {
         const row = lookup.get(budget, source, plan, rev);
-        if (!row || typeof row.snapshot !== 'string') break;
+        if (!row || typeof row.snapshot !== 'string') {
+          budgetBoundary = !!row && Number(row.bytes) > budget && Number(row.bytes) <= DIGEST_LIMITS.bytes;
+          break;
+        }
         budget -= Number(row.bytes);
         let snapshot: DigestSnapshot | null;
         let raw: PlanState;
         try { raw = JSON.parse(row.snapshot); snapshot = validateDigestSnapshot(raw, source, plan, rev); } catch { break; }
         if (!snapshot) break;
-        const current = snapshot.items.find(i => i.id === item && i.kind === 'task');
+        itemIndex = snapshot.items.findIndex(i => i.id === item && i.kind === 'task');
+        const current = snapshot.items[itemIndex];
         if (!current) { need(rev !== revision, 'not-found'); complete = true; break; }
-        const blocker = raw.items.find(i => i.id === item)?.blocker;
+        const blocker = raw.items[itemIndex].blocker;
         const reason = current.status === 'blocked' && validBlockerAnnotation(blocker, rev) ? blocker.reason : undefined;
         samples.push({ revision: rev, status: current.status, ...(reason ? { reason } : {}) });
         if (rev === 1) complete = true;
       }
       need(samples.length, 'corrupt');
-      const page = samples.slice(0, LIMITS.pageSize);
+      const identity = { protocolVersion: VERSION, schemaVersion: VERSION, taskHistory: 1, storeId,
+        sourceBinding: { ...this.readBinding }, cleanupRev, source, plan, item, revision, from };
+      if (budgetBoundary && samples.length === 1) {
+        const resume = cursorFor(from, String(itemIndex));
+        return { ...identity, oldest: from, complete: false, rows: [], missingAttribution: false, nextCursor: null, resume };
+      }
+      const page = budgetBoundary ? samples.slice(0, -1) : samples.slice(0, LIMITS.pageSize);
       const oldest = page[page.length - 1].revision;
       const nextCursor = samples.length > page.length ? cursorFor(oldest - 1) : null;
       if (nextCursor) complete = false;
@@ -690,9 +724,7 @@ export class Store {
         if (!report && !added && (before === null || before === sample.status)) return [];
         return [{ ...sample, before, added, report, reportedAt: event.reportedAt }];
       });
-      return { protocolVersion: VERSION, schemaVersion: VERSION, taskHistory: 1, storeId: activity.storeId,
-        sourceBinding: activity.sourceBinding, cleanupRev: activity.cleanupRev, source, plan, item, revision,
-        oldest, from, nextCursor, complete, rows };
+      return { ...identity, oldest, nextCursor, complete, rows, missingAttribution: activity.rows.some(row => row.kind === 'unavailable') };
     });
   }
   changeDigest(request: { storeId: string; source: string; plan: string; to: number; after?: number; cleanupRev: number }): ChangeDigest {

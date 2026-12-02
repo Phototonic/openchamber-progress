@@ -579,7 +579,7 @@ export function parseHistoryPage(body: string) {
   };
 }
 
-export function parseTaskHistory(body: string, r: PlanActivityRequest, item: string, from = r.through): import('./model.ts').TaskReportWindow {
+export function parseTaskHistory(body: string, r: PlanActivityRequest, item: string, from = r.through): import('./model.ts').TaskReportWindow & { resume?: string } {
   const v: unknown = JSON.parse(body);
   const error = 'Invalid task history window.';
   check(isRec(v), error);
@@ -588,7 +588,7 @@ export function parseTaskHistory(body: string, r: PlanActivityRequest, item: str
     v.sourceBinding.sourceId === r.binding.sourceId && v.sourceBinding.verified === r.binding.verified &&
     v.source === r.source && v.plan === r.plan && v.cleanupRev === r.cleanupRev && v.item === item &&
     v.revision === r.through && isRevision(v.oldest) && v.from === from && v.oldest <= from && from - v.oldest < LIMITS.pageSize &&
-    typeof v.complete === 'boolean' && Array.isArray(v.rows) && v.rows.length <= from - v.oldest + 1, error);
+    typeof v.missingAttribution === 'boolean' && typeof v.complete === 'boolean' && Array.isArray(v.rows) && v.rows.length <= from - v.oldest + 1, error);
   const { oldest, complete } = v;
   const nextCursor = v.nextCursor;
   check(nextCursor === null || (!complete && oldest > 1 && typeof nextCursor === 'string' && /^\d{1,16}\.[a-f0-9]{64}$/.test(nextCursor) && nextCursor.split('.')[0] === String(oldest - 1)), error);
@@ -606,7 +606,12 @@ export function parseTaskHistory(body: string, r: PlanActivityRequest, item: str
     return { ...(typeof row.reason === 'string' ? { reason: row.reason } : {}), revision: row.revision, reportedAt: row.reportedAt, before: row.before as ItemStatus | null, status: row.status as ItemStatus, added: row.added,
       report: a && { mode: a.mode as 'direct' | 'parent-relay', reporterSessionId: a.reporterSessionId as string, attributedSessionId: a.attributedSessionId as string } };
   });
-  return { oldest, complete, rows, nextCursor };
+  if (v.resume !== undefined) {
+    check(typeof v.resume === 'string' && v.resume.length <= 8192 && /^\d{1,16}\.[a-f0-9]{64}\.\d{1,4}$/.test(v.resume) &&
+      v.resume.split('.')[0] === String(from) && oldest === from && !complete && !rows.length && nextCursor === null, error);
+    return { oldest, complete, rows, nextCursor, missingAttribution: false, resume: v.resume };
+  }
+  return { oldest, complete, rows, nextCursor, missingAttribution: v.missingAttribution };
 }
 
 /** GET /v1/history with an inclusive revision boundary, never an offset. */

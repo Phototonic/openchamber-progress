@@ -32,3 +32,56 @@ test('older pages prove the boundary transition, preserve reporter roles, and st
     assert.equal(partial.oldest, 4); assert.equal(partial.complete, false); assert.equal(partial.nextCursor, null);
   } finally { f.cleanup(); }
 });
+
+test('a removed task or intervening group ends a lifetime even when the task ID is reused', () => {
+  for (const asGroup of [false, true]) {
+    const f = productionFixture();
+    try {
+      const plan = 'lifetimes', source = f.source.id;
+      const task = { id: 'a', kind: 'task' as const, title: 'First task', status: 'blocked' as const };
+      const other = { id: 'b', kind: 'task' as const, title: 'Other task' };
+      f.store.apply({ op: 'start', plan, rev: 0, oid: 'start', title: 'Review', items: [task, other] }, f.actor);
+      f.store.apply({ op: 'revise', plan, rev: 1, oid: 'remove', items: asGroup ? [{ id: 'a', kind: 'group', title: 'Group' }, other] : [other] }, f.actor);
+      assert.throws(() => f.store.taskReportHistory(source, plan, 'a', 2), { code: 'not-found' });
+      f.store.apply({ op: 'revise', plan, rev: 2, oid: 'reuse', items: [{ ...task, title: 'Replacement', status: 'pending' }, other] }, f.actor);
+      const history = f.store.taskReportHistory(source, plan, 'a', 3);
+      assert.deepEqual(history.rows.map(row => [row.revision, row.added, row.before, row.status]), [[3, true, null, 'pending']]);
+      assert.equal(history.complete, true);
+      assert.equal(history.nextCursor, null);
+    } finally { f.cleanup(); }
+  }
+});
+
+test('large adjacent snapshots page within the byte budget and retain missing attribution', () => {
+  const f = productionFixture();
+  try {
+    const plan = 'large', source = f.source.id;
+    f.store.apply({ op: 'start', plan, rev: 0, oid: 'start', title: 'Review', items: [{ id: 'x', kind: 'task', title: 'Fix' }] }, f.actor);
+    for (let rev = 1; rev < 5; rev++) {
+      f.store.apply({ op: 'change', plan, rev, oid: 'change-' + rev, changes: [{ id: 'x', status: rev === 4 ? 'working' : 'blocked' }] }, f.actor);
+    }
+    // An individually readable snapshot may not fit alongside its neighbour in one request.
+    f.store.db.prepare("UPDATE revisions SET snapshot=json_set(snapshot,'$.padding',?) WHERE plan=?").run('x'.repeat(5 * 1024 * 1024), plan);
+    f.store.db.prepare('DELETE FROM contributions WHERE plan=? AND revision=3').run(plan);
+    let cursor: string | undefined;
+    const seen: number[] = [], req = { storeId: '', binding: { sourceId: source, verified: true }, source, plan, through: 5, cleanupRev: 0 };
+    f.store.bindReads(source, true);
+    for (let from = 5; from >= 1; from--) {
+      let result = f.store.taskReportHistory(source, plan, 'x', 5, cursor);
+      req.storeId = result.storeId;
+      if ('resume' in result && result.resume) {
+        assert.equal(parseTaskHistory(JSON.stringify(result), req, 'x', from).resume, result.resume);
+        result = f.store.taskReportHistory(source, plan, 'x', 5, result.resume);
+      }
+      const page = parseTaskHistory(JSON.stringify(result), req, 'x', from);
+      assert.equal(page.resume, undefined);
+      seen.push(...page.rows.map(row => row.revision));
+      if (from === 5) assert.deepEqual([page.rows[0].before, page.rows[0].status], ['blocked', 'working']);
+      if (from === 3) { assert.equal(page.missingAttribution, true); assert.deepEqual(page.rows, []); }
+      if (page.complete) break;
+      assert.ok(page.nextCursor);
+      cursor = page.nextCursor;
+    }
+    assert.deepEqual(seen, [5, 4, 2, 1]);
+  } finally { f.cleanup(); }
+});

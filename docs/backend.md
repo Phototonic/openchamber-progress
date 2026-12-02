@@ -2218,6 +2218,6 @@ The first discovery write creates an independent table and cleanup triggers insi
 
 ## Task lifetime and report attribution
 
-Task history walks backwards from the current revision. A page returns at most 20 revisions. It reads one adjacent snapshot beyond the page when available, within an 8 MiB input budget, to prove the oldest transition and continuation. A task’s absence or change in kind ends its lifetime. A missing, invalid or oversized earlier snapshot ends known coverage. Only a validated contribution naming the task supplies reporter attribution. A revision-qualified blocker annotation can supply the reason.
+Task history walks backwards from the current revision. A page returns at most 20 revisions. It uses an adjacent snapshot to prove the oldest transition, and shortens the page when the 8 MiB snapshot budget fills. If two adjacent snapshots only fit in separate requests, the guest follows one signed continuation for the already validated task position. Each request stays within its byte budget. A task’s absence or change in kind ends its lifetime. A missing, invalid or oversized earlier snapshot ends known coverage. Only a validated contribution naming the task supplies reporter attribution. A revision-qualified blocker annotation can supply the reason.
 
 The service signs each continuation for the store, binding, cleanup generation, source, plan, task and head revision. The next page starts at the adjacent revision. After a service restart, reopen from the latest page.

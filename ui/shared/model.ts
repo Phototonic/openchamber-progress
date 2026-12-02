@@ -412,7 +412,7 @@ export const ALL_PARTICIPANTS: ParticipantFilter = { kind: 'all' };
 export type ProgressState = ItemStatus | 'ready' | 'waiting';
 export type ProgressOrder = 'attention' | 'plan';
 export interface TaskReportWindow {
-  oldest: number; complete: boolean; nextCursor: string | null;
+  oldest: number; complete: boolean; missingAttribution: boolean; nextCursor: string | null;
   rows: { revision: number; reportedAt: string; status: ItemStatus; before: ItemStatus | null; added: boolean; reason?: string;
     report: { mode: 'direct' | 'parent-relay'; reporterSessionId: string; attributedSessionId: string } | null }[];
 }
