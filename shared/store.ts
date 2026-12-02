@@ -11,7 +11,7 @@ import { delegationRevision } from './delegation-validation.ts';
 import { parseUserCancel, PLAN_USER_CANCEL_MAX_BYTES, USER_CANCEL_ACTOR, type HistoryAttribution, type UserCancelReceipt } from './user-cancel.ts';
 import { captureIndex, captureComparison } from './document-captures.ts';
 import type { CaptureRequest } from './document-comparison.ts';
-import { randomUUID, createHash } from 'node:crypto';
+import { randomUUID, createHash, createHmac, randomBytes } from 'node:crypto';
 import { lstatSync, openSync, readSync, closeSync, realpathSync, chmodSync, fstatSync, fsyncSync, type BigIntStats } from 'node:fs';
 import path from 'node:path';
 import { cleanupInstalled, cleanupState, mutateCleanup, parseCleanup, type CleanupAction } from './cleanup.ts';
@@ -26,6 +26,7 @@ import { VERSION, LIMITS, ProgressError, requireProgress as need, validRequest, 
 import { canonical } from './canonical.ts';
 export { canonical } from './canonical.ts';
 export function digest(value: string | Uint8Array) { return createHash('sha256').update(value).digest('hex'); }
+const taskCursorKey = randomBytes(32);
 const userCancelActor = JSON.stringify(USER_CANCEL_ACTOR);
 function activityTime(value: unknown): value is string {
   return typeof value === 'string' && value.length === 24 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
@@ -578,53 +579,111 @@ export class Store {
   }
   planActivity(source: string, plan: string, through: number): PlanActivityWindow {
     need(identifier(source) && identifier(plan) && Number.isSafeInteger(through) && through > 0);
+    return this.transaction(false, () => this.activityRows(source, plan, through));
+  }
+
+  private activityRows(source: string, plan: string, through: number, first?: number): PlanActivityWindow {
+    const live = this.db.prepare('SELECT revision FROM plans WHERE source=? AND id=?').get(source, plan);
+    const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
+    need(live && cleanup?.state !== 'deleted', 'not-found');
+    const cleanupRev = cleanup?.generation ?? 0;
+    need(graphInteger(live.revision, 1) && graphInteger(cleanupRev), 'corrupt');
+    need(through <= live.revision);
+    const oldest = first ?? Math.max(1, through - LIMITS.pageSize + 1);
+    const revisions = this.db.prepare(`
+      SELECT r.revision, r.actor=? AS user_cancel,
+        CASE WHEN length(json_extract(r.snapshot,'$.reportedAt'))=24 THEN json_extract(r.snapshot,'$.reportedAt') END AS recorded_at,
+        CASE WHEN length(json_extract(r.actor,'$.sessionId'))<=80 THEN json_extract(r.actor,'$.sessionId') END AS reporter,
+        json_extract(r.actor,'$.sourceId')=r.source AS matching_actor_source,
+        json_extract(r.actor,'$.sessionId')=json_extract(r.snapshot,'$.sessionId') AS coordinator,
+        json_extract(r.snapshot,'$.lifecycle')='cancelled' AS cancelled,
+        CASE WHEN json_extract(r.snapshot,'$.id')=r.plan AND json_extract(r.snapshot,'$.sourceId')=r.source
+          AND json_extract(r.snapshot,'$.revision')=r.revision THEN 1 END AS matching_snapshot,
+        c.revision AS contribution_revision,
+        CASE WHEN length(CAST(c.payload AS BLOB))<=? THEN c.payload END AS contribution
+      FROM revisions r LEFT JOIN contributions c ON c.source=r.source AND c.plan=r.plan AND c.revision=r.revision
+      WHERE r.source=? AND r.plan=? AND r.revision BETWEEN ? AND ?
+      ORDER BY r.revision DESC
+    `).all(userCancelActor, LIMITS.requestBytes, source, plan, oldest, through);
+    need(revisions.length === through - oldest + 1, 'corrupt');
+    const rows = revisions.map((r, i): PlanActivityRow => {
+      const revision = through - i;
+      need(r.revision === revision && r.matching_snapshot === 1, 'corrupt');
+      if (r.user_cancel === 1 || r.contribution_revision === null) {
+        need(r.contribution_revision === null && (r.user_cancel !== 1 || r.cancelled === 1) && activityTime(r.recorded_at), 'corrupt');
+        return { revision, reportedAt: r.recorded_at, kind: r.user_cancel === 1 ? 'user' : 'unavailable' };
+      }
+      need(typeof r.contribution === 'string', 'corrupt');
+      const c: unknown = JSON.parse(r.contribution);
+      need(graphRecord(c) && c.revision === revision && activityTime(c.reportedAt) &&
+        identifier(c.reporterSessionId) && c.reporterSessionId === r.reporter && r.matching_actor_source === 1 &&
+        identifier(c.attributedSessionId) &&
+        (c.mode === 'direct' && c.reporterSessionId === c.attributedSessionId ||
+          c.mode === 'parent-relay' && r.coordinator === 1 && c.reporterSessionId !== c.attributedSessionId) &&
+        Array.isArray(c.itemIds) && c.itemIds.length <= 50 && c.itemIds.every(identifier) &&
+        new Set(c.itemIds).size === c.itemIds.length, 'corrupt');
+      return { revision, reportedAt: c.reportedAt, kind: 'report', mode: c.mode,
+        reporterSessionId: c.reporterSessionId, attributedSessionId: c.attributedSessionId, itemIds: c.itemIds };
+    });
+    const storeId = this.db.prepare('SELECT store_id FROM meta WHERE singleton=1').get()?.store_id;
+    need(identifier(storeId), 'corrupt');
+    return { protocolVersion: VERSION, schemaVersion: VERSION, planActivity: 1,
+      storeId, sourceBinding: { ...this.readBinding }, source, plan, cleanupRev, rows, nextThrough: oldest === 1 ? null : oldest - 1 };
+  }
+
+  taskReportHistory(source: string, plan: string, item: string, revision: number, cursor?: string) {
+    need(identifier(source) && identifier(plan) && identifier(item) && Number.isSafeInteger(revision) && revision > 0);
     return this.transaction(false, () => {
       const live = this.db.prepare('SELECT revision FROM plans WHERE source=? AND id=?').get(source, plan);
-      const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
-      need(live && cleanup?.state !== 'deleted', 'not-found');
-      const cleanupRev = cleanup?.generation ?? 0;
-      need(graphInteger(live.revision, 1) && graphInteger(cleanupRev), 'corrupt');
-      need(through <= live.revision);
-      const oldest = Math.max(1, through - LIMITS.pageSize + 1);
-      const revisions = this.db.prepare(`
-        SELECT r.revision, r.actor=? AS user_cancel,
-          CASE WHEN length(json_extract(r.snapshot,'$.reportedAt'))=24 THEN json_extract(r.snapshot,'$.reportedAt') END AS recorded_at,
-          CASE WHEN length(json_extract(r.actor,'$.sessionId'))<=80 THEN json_extract(r.actor,'$.sessionId') END AS reporter,
-          json_extract(r.actor,'$.sourceId')=r.source AS matching_actor_source,
-          json_extract(r.actor,'$.sessionId')=json_extract(r.snapshot,'$.sessionId') AS coordinator,
-          json_extract(r.snapshot,'$.lifecycle')='cancelled' AS cancelled,
-          CASE WHEN json_extract(r.snapshot,'$.id')=r.plan AND json_extract(r.snapshot,'$.sourceId')=r.source
-            AND json_extract(r.snapshot,'$.revision')=r.revision THEN 1 END AS matching_snapshot,
-          c.revision AS contribution_revision,
-          CASE WHEN length(CAST(c.payload AS BLOB))<=? THEN c.payload END AS contribution
-        FROM revisions r LEFT JOIN contributions c ON c.source=r.source AND c.plan=r.plan AND c.revision=r.revision
-        WHERE r.source=? AND r.plan=? AND r.revision BETWEEN ? AND ?
-        ORDER BY r.revision DESC
-      `).all(userCancelActor, LIMITS.requestBytes, source, plan, oldest, through);
-      need(revisions.length === through - oldest + 1, 'corrupt');
-      const rows = revisions.map((r, i): PlanActivityRow => {
-        const revision = through - i;
-        need(r.revision === revision && r.matching_snapshot === 1, 'corrupt');
-        if (r.user_cancel === 1 || r.contribution_revision === null) {
-          need(r.contribution_revision === null && (r.user_cancel !== 1 || r.cancelled === 1) && activityTime(r.recorded_at), 'corrupt');
-          return { revision, reportedAt: r.recorded_at, kind: r.user_cancel === 1 ? 'user' : 'unavailable' };
-        }
-        need(typeof r.contribution === 'string', 'corrupt');
-        const c: unknown = JSON.parse(r.contribution);
-        need(graphRecord(c) && c.revision === revision && activityTime(c.reportedAt) &&
-          identifier(c.reporterSessionId) && c.reporterSessionId === r.reporter && r.matching_actor_source === 1 &&
-          identifier(c.attributedSessionId) &&
-          (c.mode === 'direct' && c.reporterSessionId === c.attributedSessionId ||
-            c.mode === 'parent-relay' && r.coordinator === 1 && c.reporterSessionId !== c.attributedSessionId) &&
-          Array.isArray(c.itemIds) && c.itemIds.length <= 50 && c.itemIds.every(identifier) &&
-          new Set(c.itemIds).size === c.itemIds.length, 'corrupt');
-        return { revision, reportedAt: c.reportedAt, kind: 'report', mode: c.mode,
-          reporterSessionId: c.reporterSessionId, attributedSessionId: c.attributedSessionId, itemIds: c.itemIds };
+      need(live, 'not-found');
+      need(live.revision === revision, 'conflict');
+      const identity = this.metadata();
+      const cleanupRev = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan)?.generation ?? 0 : 0;
+      const cursorFor = (from: number) => {
+        const fields = [identity.storeId, identity.sourceBinding, cleanupRev, source, plan, item, revision, from];
+        return String(from) + '.' + createHmac('sha256', taskCursorKey).update(JSON.stringify(fields)).digest('hex');
+      };
+      const from = cursor === undefined ? revision : Number(cursor.split('.', 1)[0]);
+      need(cursor === undefined || (Number.isSafeInteger(from) && from > 0 && from < revision && cursor === cursorFor(from)), 'conflict');
+      const lookup = this.db.prepare(`SELECT length(CAST(snapshot AS BLOB)) AS bytes,
+        CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot
+        FROM revisions WHERE source=? AND plan=? AND revision=?`);
+      let budget: number = DIGEST_LIMITS.bytes;
+      let complete = false;
+      const samples: { revision: number; status: Item['status']; reason?: string }[] = [];
+      for (let rev = from; rev >= 1 && samples.length <= LIMITS.pageSize; rev--) {
+        const row = lookup.get(budget, source, plan, rev);
+        if (!row || typeof row.snapshot !== 'string') break;
+        budget -= Number(row.bytes);
+        let snapshot: DigestSnapshot | null;
+        let raw: PlanState;
+        try { raw = JSON.parse(row.snapshot); snapshot = validateDigestSnapshot(raw, source, plan, rev); } catch { break; }
+        if (!snapshot) break;
+        const current = snapshot.items.find(i => i.id === item && i.kind === 'task');
+        if (!current) { need(rev !== revision, 'not-found'); complete = true; break; }
+        const blocker = raw.items.find(i => i.id === item)?.blocker;
+        const reason = current.status === 'blocked' && validBlockerAnnotation(blocker, rev) ? blocker.reason : undefined;
+        samples.push({ revision: rev, status: current.status, ...(reason ? { reason } : {}) });
+        if (rev === 1) complete = true;
+      }
+      need(samples.length, 'corrupt');
+      const page = samples.slice(0, LIMITS.pageSize);
+      const oldest = page[page.length - 1].revision;
+      const nextCursor = samples.length > page.length ? cursorFor(oldest - 1) : null;
+      if (nextCursor) complete = false;
+      const activity = this.activityRows(source, plan, from, oldest);
+      const rows = page.flatMap((sample, i) => {
+        const event = activity.rows[i];
+        const report = event.kind === 'report' && event.itemIds.includes(item)
+          ? { mode: event.mode, reporterSessionId: event.reporterSessionId, attributedSessionId: event.attributedSessionId } : null;
+        const before = samples[i + 1]?.status ?? null;
+        const added = complete && i === samples.length - 1;
+        if (!report && !added && (before === null || before === sample.status)) return [];
+        return [{ ...sample, before, added, report, reportedAt: event.reportedAt }];
       });
-      const storeId = this.db.prepare('SELECT store_id FROM meta WHERE singleton=1').get()?.store_id;
-      need(identifier(storeId), 'corrupt');
-      return { protocolVersion: VERSION, schemaVersion: VERSION, planActivity: 1,
-        storeId, sourceBinding: { ...this.readBinding }, source, plan, cleanupRev, rows, nextThrough: oldest === 1 ? null : oldest - 1 };
+      return { protocolVersion: VERSION, schemaVersion: VERSION, taskHistory: 1, storeId: activity.storeId,
+        sourceBinding: activity.sourceBinding, cleanupRev: activity.cleanupRev, source, plan, item, revision,
+        oldest, from, nextCursor, complete, rows };
     });
   }
   changeDigest(request: { storeId: string; source: string; plan: string; to: number; after?: number; cleanupRev: number }): ChangeDigest {

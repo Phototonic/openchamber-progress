@@ -1482,6 +1482,7 @@ const INVALID_COPY: Record<InvalidReason, CopyKey> = {
 };
 
 export interface DetailHooks {
+  taskHistory?: (id: string) => void;
   detail: Loadable<PlanDetail> | null;
   activity?: PlanActivityView | null;
   summary?: SummaryView | null;
@@ -1491,6 +1492,7 @@ export interface DetailHooks {
 
 /** One painted plan detail: everything a row, chip or panel needs, computed once per paint. */
 interface Paint {
+  taskHistory?: (id: string) => void;
   plan: PlanView;
   detail: PlanDetail;
   env: Env;
@@ -1931,6 +1933,7 @@ function taskRow(p: Paint, row: ProgressRow, children: HTMLElement | null = null
     if (body.childNodes.length) return;
     const { dl, text } = rowFacts(p, row);
     body.append(dl);
+    if (p.taskHistory) button(body, `task-history-${item.id}`, { en: 'Task report history', ru: 'История отчётов по задаче', 'zh-CN': '任务报告历史' }[p.env.locale], () => p.taskHistory!(item.id), 'ghost');
   };
   details.addEventListener('toggle', fill);
   fill();
@@ -2217,7 +2220,7 @@ export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options
     const derived = proj.guidance && plan.cleanup?.state !== 'archived' ? deriveDependencies(ready.items, ready.relations) : null;
     const index = reading ? participantIndex(plan, ready) : null;
     paint = {
-      plan, detail: ready, env, proj, reading, compareSession: options.compareSession ?? null,
+      taskHistory: hooks.taskHistory, plan, detail: ready, env, proj, reading, compareSession: options.compareSession ?? null,
       byId: new Map(ready.items.map((i) => [i.id, i])), entries,
       dependencyTasks: derived?.state === 'valid' ? derived.tasks : null,
       who: reading && index ? { filter: reading.participant, index } : null,

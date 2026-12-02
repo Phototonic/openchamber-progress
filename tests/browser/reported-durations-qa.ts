@@ -205,7 +205,8 @@ try {
     shots.push(`${name}.png`);
   };
   const requests = () => evaluate<any[]>('qa.requests');
-  const detailReads = async (fr: string) => (await requests()).filter((q) => q.frame === fr && q.path === '/v1/plan').length;
+  // The relation head poll shares /v1/plan. Only a detail read requests the timing projection.
+  const detailReads = async (fr: string) => (await requests()).filter((q) => q.frame === fr && q.path === '/v1/plan' && q.durations === '1').length;
   const noOverflow = (fr: string) => guest<{ ok: boolean; sw: number; cw: number; out: string[] }>(fr, `const cw=d.documentElement.clientWidth,sw=d.documentElement.scrollWidth,out=[...d.querySelectorAll('[data-testid="progress-root"] *')].filter(n=>{const r=n.getBoundingClientRect();return r.width>0&&!n.closest('.ap-sr')&&(r.right>cw+0.5||r.left<-0.5)}).map(n=>n.dataset.testid||n.className||n.tagName).slice(0,8);return {ok:sw<=cw&&!out.length,sw,cw,out}`);
   const art = (plan: string) => `article[data-testid="plan-${plan}"]`;
   /** The header phrase and every Done/Skipped row's figure, as rendered. */
@@ -330,6 +331,12 @@ try {
   const boardFinished = await reading('page', 'P1');
   check('board:finished', boardFinished.header.text === 'Ran for 14 min between reports' && boardFinished.rows.waited.text === 'Reported time: 4 min', boardFinished);
   await shot('page', 'board-finished-en', '[data-testid="plan-detail"]');
+  await guest('page', `const toggle=d.querySelector('[data-testid="item-toggle-waited"]');if(!toggle.open)toggle.querySelector('summary').click();return true`);
+  await wait('page', `d.querySelector('[data-testid="task-history-waited"] button')`, 'expanded row exposes report history');
+  await click('page', '[data-testid="task-history-waited"] button');
+  await wait('page', `d.querySelector('[data-testid="task-history-select"]')?.value==='waited'`, 'row opens its own task history');
+  await wait('page', `d.querySelector('[data-testid="task-history-select"]')?.closest('section').textContent.includes('Blocked → In progress')`, 'blocked task resumed');
+  check('board:task-report-history', true);
 
   // ---------------------------------------------------------------- narrow translated rail, dark theme
   await evaluate(`qa.lang('ru');qa.theme('dark');true`);

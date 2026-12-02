@@ -2211,3 +2211,9 @@ history scan, host request, parent mutation or inbox scan is needed.
 The guest joins any positive child attention hint to the existing
 device-filtered inbox at the same source, plan and revision pins.
 No second inbox entry or count is authored.
+
+## Task lifetime and report attribution
+
+Task history walks backwards from the current revision. A page returns at most 20 revisions. It reads one adjacent snapshot beyond the page when available, within an 8 MiB input budget, to prove the oldest transition and continuation. A task’s absence or change in kind ends its lifetime. A missing, invalid or oversized earlier snapshot ends known coverage. Only a validated contribution naming the task supplies reporter attribution. A revision-qualified blocker annotation can supply the reason.
+
+The service signs each continuation for the store, binding, cleanup generation, source, plan, task and head revision. The next page starts at the adjacent revision. After a service restart, reopen from the latest page.

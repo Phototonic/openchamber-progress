@@ -2952,3 +2952,7 @@ resumed execution: ambiguous evidence is a separate historical session observati
 never dispatch success. Ordinary GETs and settled automatic POSTs do not repeat
 recovery or update recorded times. Deleting a plan removes association/intent
 without erasing independent run/claim facts or promising secure erasure.
+
+## Task report history
+
+Ready health advertises taskHistory revision 1. Supply source, plan, item and the current revision in through on the history route. Continue with the opaque older cursor. Each page matches the store, source binding, cleanup generation and head. Conflicting or restarted reads reopen from the latest page.

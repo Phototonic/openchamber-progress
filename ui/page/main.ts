@@ -1,3 +1,4 @@
+import { taskHistoryReading } from '../shared/task-history-reading.ts';
 import { mountList, type Tone } from '@openchamber/sdk/ui';
 import { mountLiveSelect, preserveLiveSelects } from '../shared/live-select.ts';
 import { startView, type ViewContext } from '../shared/app.ts';
@@ -828,6 +829,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     if (mode === 'map') boardMap.enter(); else boardMap.leave();
     chooseTab(vc, mode === 'list' ? 'progress' : mode);
   };
+  const retrospective = taskHistoryReading(vc, plan, () => chooseTab(vc, 'history'));
   const viewSwitch = shell.switchView(ui.tab === 'progress' ? 'list' : ui.tab, change, env.locale);
   if (ui.tab !== 'map') detail.append(viewSwitch);
   detail.dataset.readingMode = ui.tab;
@@ -859,6 +861,9 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
       shell.reviewedThrough(panel.reviewedThrough);
       article.append(digestBlock(panel, env, (item, title) => { pendingTask = { key: plan.key, item, title, stage: 'detail', origin: 'history' }; panel.announce(said(messages.en.opening(title), messages.ru.opening(title), messages['zh-CN'].opening(title))); }));
     }
+    const current = vc.detail(plan);
+    const task = current?.state === 'ready' && retrospective.taskPicker(current.value);
+    if (task) article.append(task);
     article.append(historyBlock(plan, vc.history(plan), env, () => vc.requestHistory(plan)));
     detail.append(article);
   } else {
@@ -867,6 +872,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     const article = planDetail(plan, env, {
       detail: vc.detail(plan), summary: vc.summary(plan), retryDetail: vc.retry, document: docHooks,
       activity: vc.planActivity(plan),
+      taskHistory: retrospective.open,
     }, { document: 'omit', compareSession, reading: vc.reading, pending: viewChoice.current.pending, shell: true });
     // An explicit task focus/reveal or pointer selection here is what the Map tab opens on.
     boardMap.listTargets(article);

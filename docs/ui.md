@@ -2049,3 +2049,7 @@ hiding the original request on this device also removes its reflected label.
 Unavailable observations show **Progress unknown** when none can be read, or
 mark the available subtotal **Partial** rather than counting missing work as
 zero. The existing refresh picks up child-only reports without a parent report.
+
+## Task report history
+
+Open task report history from a task row or the History picker. Pages show recorded transitions, proved blocker reasons, direct and relayed reports and incomplete coverage.
