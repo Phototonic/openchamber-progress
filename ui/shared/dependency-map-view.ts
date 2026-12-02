@@ -1,3 +1,4 @@
+import { assignmentStates } from './assignment-state.ts';
 // Dependency map renderer (Designer-owned). Shared by the board and the right rail.
 // Every recorded string lands through textContent. Geometry comes from the frame owner's full-plan
 // layout and is never recomputed or filtered here: filters only hide cards/arrows in place.
@@ -33,6 +34,7 @@ export interface MapInteractionBinding {
 }
 
 export interface DependencyMapViewInput extends MapSnapshot {
+  assignmentLine?: (id: string) => string | null;
   /** Created by the shell for this paint, mounted here rather than moved after attachment. */
   viewSwitch?: HTMLElement;
   /** Existing source/host navigation gate; called only for a proven running assignee. */
@@ -1208,7 +1210,8 @@ export function createDependencyMapView(): DependencyMapView {
         if (who.live) card.dataset.live = who.live.kind;
         card.append(statusRow, title);
         const child = childProgress(id);
-        if (who.live && who.session) {
+        const assigned = v.current ? v.assignmentLine?.(id) : null;
+        if (assigned || (who.live && who.session)) {
           card.dataset.who = '';
           const line = testid(el('span', 'ap-map-card-who'), `map-card-who-${id}`);
           line.dataset.attribution = who.kind;
@@ -1219,8 +1222,9 @@ export function createDependencyMapView(): DependencyMapView {
           if (who.live && who.session) {
             const live = testid(el('span', 'ap-map-live-mark'), `map-card-live-${id}`);
             live.dataset.live = who.live.kind; live.setAttribute('aria-hidden', 'true');
-            text.append(live, who.session);
+            text.append(live);
           }
+          text.append(assigned ?? who.session ?? '');
           line.append(text);
           card.append(line);
         }
@@ -1228,7 +1232,7 @@ export function createDependencyMapView(): DependencyMapView {
         // The card's name is what a screen reader speaks when a selection focuses it (the map
         // announcer then stays quiet), so it carries title, state and direct counts in full.
         const name = [
-          i.title, stateWord(i, kind), child && `${child.label}: ${child.value}`, who.live ? who.session ?? '' : '', who.live ? c.sessionOnly(who.live.text) : '',
+          i.title, stateWord(i, kind), child && `${child.label}: ${child.value}`, assigned ?? (who.live ? who.session ?? '' : ''), who.live ? c.sessionOnly(who.live.text) : '',
           path.length ? c.groupPath(path.join(' › ')) : '',
           c.direct(count(prereqs, 'prerequisite'), count(dependents, 'dependent')),
           hiddenRel ? c.hiddenRelated(count(hiddenRel, 'related')) : '',
@@ -1763,8 +1767,11 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
         } finally { painting = false; }
       }
       const state = interaction.value;
+      const assignmentLines = snapshot.current && snapshot.picture
+        ? assignmentStates(input.plan, snapshot.picture.detail.detail, vc.env) : null;
       host.dataset.canvasWidth = String(canvasWidth);
       view.render(host, {
+        assignmentLine: id => assignmentLines?.get(id) ?? null,
         viewSwitch: input.viewSwitch,
         sessionAction: id => {
           const env = vc.env;
