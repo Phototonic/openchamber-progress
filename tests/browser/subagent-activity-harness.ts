@@ -1,4 +1,5 @@
 /** Test-only readiness and native coordinate-input seams. No host state injection. */
+import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 export interface NativeAdapter {
   evaluate(expression: string, frame?: string): Promise<any>;
   send(method: string, params?: object): Promise<any>;
@@ -73,7 +74,7 @@ export function rosterSnapshot(ids: RosterIds) {
     featured: !r.closest('[data-testid="observed-more"]'),
     facts: Array.from(r.querySelectorAll<HTMLElement>('[data-fact]')).map(f => f.dataset.fact!),
   }));
-  const summary = Array.from(section?.querySelectorAll<HTMLElement>('[data-testid="subagent-count"] [data-kind]') ?? []).map(n => n.dataset.kind!);
+  const summary = Array.from(section?.querySelectorAll<HTMLElement>('[data-testid="subagent-count"] [data-kind], [data-testid="subagent-count-more"] [data-kind]') ?? []).map(n => n.dataset.kind!);
   const text = section?.textContent ?? '';
   const ready = !!document.querySelector('[data-testid="plan-plan-alpha"]') &&
     !document.querySelector('[data-testid="detail-loading"], [data-testid="failure-state"], [data-testid="setup-needed"]') &&
@@ -151,7 +152,7 @@ export function nativeActions(adapter: NativeAdapter) {
     const accepted = await waitForActionable(adapter, targets, label);
     for (const type of ['mousePressed', 'mouseReleased']) await adapter.send('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, ...accepted });
   };
-  const selected = (id: string) => adapter.evaluate(`location.href.includes(${JSON.stringify(id)})`);
+  const selected = (id: string) => adapter.evaluate(`document.querySelector('[data-session-row-box][aria-current="page"]')?.getAttribute('data-session-row') === ${javascriptLiteral(id)}`);
   const select = async (id: string, label: string) => {
     // The host retains non-interactive sidebar rows while closed. Reveal it
     // through its real toggle, only when the read-only pressed state says closed.
