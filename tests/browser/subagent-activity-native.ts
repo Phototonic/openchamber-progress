@@ -149,12 +149,13 @@ export async function nativeProductionViews(root: string, env: Record<string, st
     panel = await guestFrame('panel');
     assertRoster(await readyRosterSnapshot(host.controls, panel, ids), 'rail after A→B→draft→A', 6);
     evidence.stage = 'page-screenshot';
-    // OpenChamber 2.7 places extension pages in the sidebar's More menu.
-    await actions.click(`[...document.querySelectorAll('button[aria-label="More"]')]`, 'native page open');
-    await actions.click(`[...document.querySelectorAll('[role="menuitem"]')].filter(n=>n.textContent.trim()==='Activity probe')`, 'native page open');
+    await actions.click(`[...document.querySelectorAll('button[aria-label="Close panel"]')].filter(n=>n.checkVisibility()).slice(-1)`, 'native page open');
+    await actions.click(`[...document.querySelectorAll('button')].filter(n=>n.checkVisibility() && n.textContent.trim()==='Activity probe')`, 'native page open');
     const page = await guestFrame('page');
     assert.ok(await wait(() => evaluate(`Boolean(document.querySelector('[data-testid="plan-row-plan-alpha"]'))`, page)), 'native page plan');
     await evaluate(`document.querySelector('[data-testid="plan-row-plan-alpha"]').click()`, page);
+    assert.ok(await wait(() => evaluate(`!!document.querySelector('[data-testid="plan-view-list"] button')`, page)), 'board offers the task list');
+    await evaluate(`document.querySelector('[data-testid="plan-view-list"] button').click()`, page);
     const pageRoster = await readyRosterSnapshot(host.controls, page, ids);
     assertRoster(pageRoster, 'page', 10);
     evidence.pageRoster = sanitize(pageRoster);
