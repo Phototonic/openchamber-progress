@@ -245,11 +245,12 @@ test('task copy preview translates labels but keeps literal facts; old completio
 test('actual expanded task facts keep mixed-language values and recorded provenance on both languages', () => {
   const { components: c } = fixture();
   const item = { id: 'a', kind: 'task', title: '<b>Original title</b>', status: 'blocked', assigneeSessionId: 'session-a',
-    dependencies: ['b'], reportedBlocker: { state: 'reported', category: 'review', reason: 'Исходная <img>причина',
+    dependencies: ['b'], discoveredFrom: 'b', reportedBlocker: { state: 'reported', category: 'review', reason: 'Исходная <img>причина',
       nextAction: 'Original <script>next</script>', mode: 'parent-relay', reporterSessionId: 'main', attributedSessionId: 'session-a' } };
   const detail = { items: [item], links: [], contributions: [] };
   const p = { plan: { key: 'source/plan', sourceId: 'source', lifecycle: 'active' }, detail,
     env: { locale: 'en', boundSource: null }, entries: new Map(), unlocks: null, who: null,
+    discoveries: new Map([['a', ['Migration follow-up']]]),
     byId: new Map([['b', { id: 'b', kind: 'task', title: 'Original prerequisite', status: 'done' }]]),
     label: (id: string) => `Original ${id}`, compareSession: null, trusted: false };
   const en = c.rowFacts(p, { item, state: 'blocked', visibility: 'match' });
@@ -262,6 +263,10 @@ test('actual expanded task facts keep mixed-language values and recorded provena
   assert.doesNotMatch(en.dl.textContent, /Asks you to/, 'a generic blocked task does not imply it needs the user');
   assert.equal(ru.text.find(([k]: string[]) => k === 'Сначала нужны')[1], `Original prerequisite (${model.statusLabel('done', 'ru')})`);
   assert.match(ru.dl.textContent, /Сведения: передан сессией Original main за Original session-a/);
+  assert.match(en.dl.textContent, /Discovered while working on.*Original prerequisite/);
+  assert.match(en.dl.textContent, /Work discovered.*Migration follow-up/);
+  assert.match(ru.dl.textContent, /Обнаружено при работе над задачей.*Original prerequisite/);
+  assert.match(ru.dl.textContent, /Обнаруженные задачи.*Migration follow-up/);
   assert.equal(en.text.length, ru.text.length, 'same set of facts, no extra export data');
 });
 
