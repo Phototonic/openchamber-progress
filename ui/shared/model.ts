@@ -45,6 +45,7 @@ export type DocumentState = 'unbound' | 'captured' | 'denied' | 'missing' | 'mov
 export interface Counts { done: number; total: number; remaining: number; skipped: number }
 
 export interface ItemView {
+  discoveredFrom?: string;
   id: string;
   title: string;
   kind: 'group' | 'task';
@@ -411,6 +412,7 @@ export const ALL_PARTICIPANTS: ParticipantFilter = { kind: 'all' };
 export type ProgressState = ItemStatus | 'ready' | 'waiting';
 export type ProgressOrder = 'attention' | 'plan';
 export interface ReadingState {
+  preview?: { revision: number; token: string; selected: string[] } | null;
   revisionDetail?: { scope: string; revision: number; result: DigestView | 'loading' | 'unavailable' };
   status: StatusFilter; participant: ParticipantFilter; cursor: Record<JumpKind, string | null>;
   /** List-only fields; never broaden the Map's existing status predicate. */

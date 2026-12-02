@@ -109,7 +109,7 @@ export interface ReportedDurations {
   /** Sparse: only current done task IDs with proved spans have own entries. */
   doneMs: Record<string, number>;
 }
-export interface PlanRead { plan: PlanSummaryRead; items: Page<Item>; contributions: Page<Contribution>; links: PlanState['links']; timing?: PlanTiming; blockedTiming?: BlockedTiming; reportedDurations?: ReportedDurations }
+export interface PlanRead { plan: PlanSummaryRead; items: Page<Item & { discoveredFrom?: string }>; contributions: Page<Contribution>; links: PlanState['links']; timing?: PlanTiming; blockedTiming?: BlockedTiming; reportedDurations?: ReportedDurations }
 /** Additive graph read revision 1; independent of detail pagination. */
 export interface PlanGraphItem { id: string; kind: 'task' | 'group'; status: Status; parentId: string | null; dependencies: string[] }
 export interface PlanGraphRequest { storeId: string; binding: Envelope['sourceBinding']; source: string; plan: string; revision: number; cleanupRev: number }
@@ -314,8 +314,8 @@ export const REPORT_SCHEMA = {
     item: { type: 'string', description: 'Relate only: exact existing task ID in the local plan.' },
     action: { enum: ['set','remove'], description: 'Relate only: attach/relink or remove one relation.' },
     relation: { type: 'object', additionalProperties: false, required: ['kind','plan'], properties: {
-      kind: { enum: ['requires','child-plan'] }, plan: { type: 'string' }, item: { type: 'string', description: 'Exact target task ID for requires only. Omit for child-plan.' },
-      targetRev: { type: 'integer', minimum: 0, description: 'Set only: current target plan revision. 0 is allowed only for an absent requires task. Omit for remove.' },
+      kind: { enum: ['requires','child-plan','discovered-from'] }, plan: { type: 'string' }, item: { type: 'string', description: 'Exact target task for requires or same-plan discovered-from. Omit for child-plan.' },
+      targetRev: { type: 'integer', minimum: 0, description: 'Required when setting requires or child-plan: current target plan revision. Use 0 only for an absent requires task. Omit for discovered-from and all removals.' },
     } },
     plan: { type: 'string', description: 'Plan operations only; omit for handoff. One stable identifier: 1-80 letters, digits, _, ., : or -, starting with a letter or digit. No wildcard/list syntax.' }, oid: { type: 'string', description: 'Required for every mutation; omit for read. Fresh identifier for each new mutation; reuse only to retry identical input.' }, rev: { type: 'integer', minimum: 0, description: 'Required for plan mutations; omit for read and handoff. New start uses 0. Read current revision before updating; use the returned rev.' },
     title: { type: 'string', description: 'Required for start: nonempty plan title, at most 256 characters.' }, items: { type: 'array', maxItems: 50, description: 'Required for start: complete structure with stable item IDs, titles and kinds. Large structures use stage/commit. Empty/all-skipped plans cannot finish successfully.', items: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, kind: { enum: ['task','group'] }, status: { enum: ['pending','working','blocked','done','skipped'] }, parentId: { type: 'string' }, dependencies: { type: 'array', items: { type: 'string' } }, blocker: BLOCKER_SCHEMA }, required: ['id','title','kind'], additionalProperties: false } },

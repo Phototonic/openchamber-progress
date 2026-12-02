@@ -4,6 +4,7 @@ import { identifier, type PlanActivityRow, type PlanActivityWindow, type PlanGra
 import * as runs from './subagent-runs.ts';
 import { installReceiptIndex, receiptIndexInstalled } from './receipt-index.ts';
 import { childPlanRollups, editPlanRelation, projectPlanRelations } from './plan-relation-store.ts';
+import { discoveryOrigins } from './task-discovery.ts';
 import type { PlanRelationsRead } from './plan-relations.ts';
 import { parseReportRequest, type Request } from './progress.ts';
 import { currentBinding } from './assignment-binding.ts';
@@ -540,10 +541,14 @@ export class Store {
         else contributions.push(JSON.parse(String(r.payload)) as Contribution);
       }
       const plan = this.summary(p);
+      const pageItems = p.items.slice(start,start+LIMITS.pageSize);
+      const origins = snapshotBytes === undefined ? discoveryOrigins(this.db,source,id,pageItems.map(i => i.id)) : new Map<string,string>();
       return { ...this.metadata(), ...(snapshotBytes===undefined?{}:{assembly:{itemCount:p.items.length,userCancelRevisions}}), plan, links: p.links,
         ...(relations && page === 0 ? { planRelations: this.relationsAt({ source, plan: id, revision: p.revision, cleanupRev: plan.cleanup?.revision ?? 0 }) } : {}),
-        items: { data: p.items.slice(start,start+LIMITS.pageSize).map(i => {
-          const { blocker, ...item } = i;
+        items: { data: pageItems.map(i => {
+          const { blocker, ...base } = i;
+          const origin = origins.get(i.id);
+          const item = origin ? { ...base, discoveredFrom: origin } : base;
           return p.lifecycle === 'active' && i.kind === 'task' && i.status === 'blocked' && validBlockerAnnotation(blocker,p.revision) ? { ...item,blocker } : item;
         }), nextCursor: p.items.length > start+LIMITS.pageSize ? String(page+1) : null },
         contributions: { data: contributions, nextCursor: rows.length > LIMITS.pageSize ? String(page+1) : null },
