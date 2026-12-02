@@ -63,7 +63,7 @@ export function parseHealth(body: string): HealthView & { planComposerHandoff?: 
   const composer = v.planComposerHandoff === 1 ? { planComposerHandoff: 1 as const } : {};
   const userCancel: Pick<HealthView, 'planUserCancel'> = v.ready && v.planUserCancel === PLAN_USER_CANCEL ? { planUserCancel: PLAN_USER_CANCEL } : {};
   const state = v.state === 'starting' || v.state === 'unconfigured' || v.state === 'ready' || v.state === 'refused' ? v.state : undefined;
-  return { ...(v.ready === true && v.historyCounts === 1 ? { historyCounts: 1 as const } : {}), ...(v.ready === true && v.taskHistory === 1 ? { taskHistory: 1 as const } : {}), ...composer, ...(state ? {state} : {}), ready: v.ready, sqlite: v.sqlite === true, node: optStr(runtime.node), diagnostics: Array.isArray(v.diagnostics) ? v.diagnostics.filter(isStr) : [], ...(v.planGraph === 1 ? { planGraph: 1 as const } : {}), ...(v.ready && v.planRelations === PLAN_RELATIONS ? { planRelations: PLAN_RELATIONS } : {}), ...(v.ready && v.childPlanProgress === 1 ? { childPlanProgress: 1 as const } : {}), ...(v.planCleanup === 1 ? { planCleanup: 1 as const } : {}), ...(v.planCleanupActive === 1 ? { planCleanupActive: 1 as const } : {}), ...userCancel, ...(v.planChangeDigests === 1 ? { planChangeDigests: 1 as const } : {}), ...(v.planTaskSearch === 1 ? { planTaskSearch: 1 as const } : {}), ...(v.documentCaptureComparison === 1 ? { documentCaptureComparison: 1 as const } : {}), ...(v.subagentRuns === 1 ? { subagentRuns: 1 as const } : {}), ...(supportsNeedsYou(v.needsYouInbox) ? { needsYouInbox: 1 as const } : {}), ...(supportsDelegationIntent(v.delegationIntent) ? { delegationIntent: 1 as const } : {}), ...(v.ready === true && v.labelledDelegations === LABELLED_DELEGATIONS ? { labelledDelegations: LABELLED_DELEGATIONS } : {}), ...(v.ready === true && v.reportedDurations === 1 ? { reportedDurations: 1 as const } : {}) };
+  return { ...(v.ready === true && v.historyCounts === 1 ? { historyCounts: 1 as const } : {}), ...(v.ready === true && v.taskHistory === 1 ? { taskHistory: 1 as const } : {}), ...(v.ready === true && v.planInsights === 1 ? { planInsights: 1 as const } : {}), ...composer, ...(state ? {state} : {}), ready: v.ready, sqlite: v.sqlite === true, node: optStr(runtime.node), diagnostics: Array.isArray(v.diagnostics) ? v.diagnostics.filter(isStr) : [], ...(v.planGraph === 1 ? { planGraph: 1 as const } : {}), ...(v.ready && v.planRelations === PLAN_RELATIONS ? { planRelations: PLAN_RELATIONS } : {}), ...(v.ready && v.childPlanProgress === 1 ? { childPlanProgress: 1 as const } : {}), ...(v.planCleanup === 1 ? { planCleanup: 1 as const } : {}), ...(v.planCleanupActive === 1 ? { planCleanupActive: 1 as const } : {}), ...userCancel, ...(v.planChangeDigests === 1 ? { planChangeDigests: 1 as const } : {}), ...(v.planTaskSearch === 1 ? { planTaskSearch: 1 as const } : {}), ...(v.documentCaptureComparison === 1 ? { documentCaptureComparison: 1 as const } : {}), ...(v.subagentRuns === 1 ? { subagentRuns: 1 as const } : {}), ...(supportsNeedsYou(v.needsYouInbox) ? { needsYouInbox: 1 as const } : {}), ...(supportsDelegationIntent(v.delegationIntent) ? { delegationIntent: 1 as const } : {}), ...(v.ready === true && v.labelledDelegations === LABELLED_DELEGATIONS ? { labelledDelegations: LABELLED_DELEGATIONS } : {}), ...(v.ready === true && v.reportedDurations === 1 ? { reportedDurations: 1 as const } : {}) };
 }
 
 /**
@@ -577,6 +577,19 @@ export function parseHistoryPage(body: string) {
       return { ...(counts ? { counts } : {}), revision: x.revision, structuralRevision: isInt(x.structuralRevision) ? x.structuralRevision : x.revision, lifecycle: LIFECYCLES[String(x.lifecycle)] ?? 'active', reportedAt: x.reportedAt, ...(x.lifecycle === 'cancelled' && x.actor === 'user' ? { actor: 'user' } : {}) };
     }, 'History'),
   };
+}
+
+export function parsePlanInsights(body: string, r: PlanActivityRequest) {
+  const v: unknown = JSON.parse(body);
+  const error = 'Invalid insights projection.';
+  check(isRec(v), error);
+  versions(v);
+  check(v.planInsights === 1 && v.source === r.source && v.plan === r.plan && v.revision === r.through &&
+    v.storeId === r.storeId && v.cleanupRev === r.cleanupRev && isRec(v.sourceBinding) && v.sourceBinding.sourceId === r.binding.sourceId &&
+    v.sourceBinding.verified === r.binding.verified && (v.oldest === null || isRevision(v.oldest) && v.oldest <= r.through && r.through - v.oldest < 128) &&
+    (v.spanMs === null || r.through > 1 && v.oldest === 1 && isRevision(v.spanMs)) &&
+    (v.blockedMs === null || isRevision(v.oldest) && v.oldest < r.through && isCount(v.blockedMs)), error);
+  return { oldest: v.oldest, spanMs: v.spanMs, blockedMs: v.blockedMs };
 }
 
 export function parseTaskHistory(body: string, r: PlanActivityRequest, item: string, from = r.through): import('./model.ts').TaskReportWindow & { resume?: string } {
