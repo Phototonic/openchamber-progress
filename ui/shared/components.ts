@@ -1,3 +1,4 @@
+import { assignmentStates } from './assignment-state.ts';
 import { completionOutcomes } from './completion-preview.ts';
 // DOM building blocks shared by the three surfaces. Every string lands through textContent.
 import { mountBadge, mountBanner, mountButton, mountEmpty, mountSelect, mountSpinner, type MenuItem, type SelectOption, type Tone } from '@openchamber/sdk/ui';
@@ -1502,6 +1503,7 @@ interface Paint {
   entries: Map<string, ReadinessEntry>;
   /** Unlocks next per task; only for an active plan with valid recorded dependencies. */
   dependencyTasks: ReadonlyMap<string, DerivedTask> | null;
+  assignmentLines: ReadonlyMap<string, string>;
   who: Attribution | null;
   label: (id: string) => string;
   trusted: boolean;
@@ -1921,6 +1923,8 @@ function taskRow(p: Paint, row: ProgressRow, children: HTMLElement | null = null
   if (meta) end.append(meta);
   end.append(icon('chevron-down'));
   summary.append(end);
+  const assigned = p.assignmentLines.get(item.id);
+  if (assigned) summary.append(el('span', 'ap-trow-assignment ap-muted', assigned));
   const note = intentNote(p, item.id);
   if (note) summary.append(note);
   // The facts exist only while the row is open: a collapsed row (and its focused canonical `li`)
@@ -2275,6 +2279,7 @@ export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options
       plan, detail: ready, env, proj, reading, compareSession: options.compareSession ?? null,
       byId: new Map(ready.items.map((i) => [i.id, i])), entries,
       dependencyTasks: derived?.state === 'valid' ? derived.tasks : null,
+      assignmentLines: assignmentStates(plan, ready, env),
       who: reading && index ? { filter: reading.participant, index } : null,
       label: recordedLabel(plan, env), trusted: trustedSource(plan, env),
       intent: currentIntent(plan, ready),
