@@ -1,8 +1,9 @@
+import { revisionHistory } from '../shared/revision-history-reading.ts';
 import { mountList, type Tone } from '@openchamber/sdk/ui';
 import { mountLiveSelect, preserveLiveSelects } from '../shared/live-select.ts';
 import { startView, type ViewContext } from '../shared/app.ts';
 import {
-  advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, historyBlock, loadingBlock, narrowSurface, partState, peopleBlock, planDetail, planPicker, ProgressShell, recordedLabel, retryRead, revealCurrentTask, staleBlock, testid, type Env,
+  advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, partState, peopleBlock, planDetail, planPicker, ProgressShell, recordedLabel, retryRead, revealCurrentTask, staleBlock, testid, type Env,
 } from '../shared/components.ts';
 import type { DigestPanel } from '../shared/change-digest.ts';
 import { CaptureController } from '../shared/capture-comparison.ts';
@@ -859,7 +860,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
       shell.reviewedThrough(panel.reviewedThrough);
       article.append(digestBlock(panel, env, (item, title) => { pendingTask = { key: plan.key, item, title, stage: 'detail', origin: 'history' }; panel.announce(said(messages.en.opening(title), messages.ru.opening(title), messages['zh-CN'].opening(title))); }));
     }
-    article.append(historyBlock(plan, vc.history(plan), env, () => vc.requestHistory(plan)));
+    article.append(revisionHistory(vc, plan));
     detail.append(article);
   } else {
     // D8 wiring (S2-H): pass `pending: true` while this reading's default view is undecided, so

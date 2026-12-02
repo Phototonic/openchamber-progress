@@ -1,5 +1,7 @@
 import { assignmentStates } from './assignment-state.ts';
 import { completionOutcomes } from './completion-preview.ts';
+import type { DigestEvents, ReadingState } from './model.ts';
+import { revisionCounts, scopeChart } from './scope-chart.ts';
 // DOM building blocks shared by the three surfaces. Every string lands through textContent.
 import { mountBadge, mountBanner, mountButton, mountEmpty, mountSelect, mountSpinner, type MenuItem, type SelectOption, type Tone } from '@openchamber/sdk/ui';
 import type { Loadable, ReadingView, SummaryView, ViewContext } from './app.ts';
@@ -2477,19 +2479,46 @@ export function planActivityBlock(plan: PlanView, view: PlanActivityView, env: E
   return section;
 }
 
-export function historyBlock(plan: PlanView, value: Loadable<{ entries: HistoryEntry[]; truncated: boolean }> | null, env: Env, retry?: () => void) {
+export function historyBlock(plan: PlanView, value: Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }> | null, env: Env, retry?: () => void,
+  point?: { inspect: (rev: number) => void; describe: (events: DigestEvents) => string; selected?: ReadingState['revisionDetail'] }) {
   const section = testid(el('section', 'ap-section'), `history-${plan.id}`);
   section.append(el('h3', 'ap-h', say('Revisions', env.locale)));
   if (!value || value.state !== 'ready') { section.append(partState('history-loading', say('history', env.locale), value, retry, env.locale)); return section; }
   const ul = el('ul', 'ap-history');
   const entries = value.value.entries;
-  const kind = (i: number) => say(entries[i].revision === 1 ? 'plan reported' : i === 0 ? 'progress update' : entries[i].structuralRevision !== entries[i - 1].structuralRevision ? 'tasks revised' : entries[i].lifecycle !== entries[i - 1].lifecycle ? 'outcome reported' : 'progress update', env.locale);
+  const labels = {
+    en: ['Recorded revisions are missing in this interval.', 'Inspect revision', 'Change details unavailable', 'No task changes recorded', 'Partial change details', 'Initial revision. No earlier report to compare.', 'Earlier revision unavailable for comparison.'],
+    ru: ['В интервале отсутствуют некоторые ревизии.', 'Посмотреть ревизию', 'Данные об изменениях недоступны', 'Изменения задач не зафиксированы', 'Неполные данные об изменениях', 'Первая ревизия. Предыдущего отчёта для сравнения нет.', 'Предыдущая ревизия недоступна для сравнения.'],
+    'zh-CN': ['此区间缺少部分修订记录。', '查看修订', '变更详情不可用', '没有记录到任务变更', '变更详情不完整', '这是首次修订，没有更早的报告可供比较。', '无法获取较早的修订以进行比较。'],
+  }[env.locale];
+  if (value.value.gap) section.append(el('p', 'ap-note', labels[0]));
+  const chart = scopeChart(entries, env.locale, point?.inspect);
+  if (chart) section.append(chart);
+  const kind = (i: number) => say(entries[i].revision === 1 ? 'plan reported' : i === 0 || entries[i-1].revision + 1 !== entries[i].revision ? 'progress update' : entries[i].structuralRevision !== entries[i - 1].structuralRevision ? 'tasks revised' : entries[i].lifecycle !== entries[i - 1].lifecycle ? 'outcome reported' : 'progress update', env.locale);
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i];
     const li = testid(el('li', 'ap-history-row'), `revision-${e.revision}`);
     li.append(revisionNumber(e.revision, env.locale), e.actor === 'user' ? userCancellation(env.locale) : el('span', 'ap-muted', kind(i)));
     if (e.lifecycle !== 'active' && e.actor !== 'user') li.append(el('span', 'ap-muted', lifecycleLabel(e.lifecycle, env.locale)));
     li.append(revisionTime(e.reportedAt, env));
+    if (e.counts) li.append(el('span', 'ap-muted', revisionCounts(e, env.locale)));
+    if (point && e.counts) {
+      button(li, 'inspect-revision-' + e.revision, labels[1] + ' ' + e.revision, () => point.inspect(e.revision), 'ghost');
+      if (point.selected?.revision === e.revision) {
+        const result = point.selected.result;
+        const box = el('div', 'ap-note');
+        if (result === 'loading') box.append(loadingBlock(env.locale));
+        else if (result === 'unavailable' || result.availability === 'target-unavailable') box.textContent = labels[2];
+        else if (result.availability === 'initial') box.textContent = labels[5];
+        else if (result.availability === 'baseline-unavailable') box.textContent = labels[6];
+        else {
+          if (!result.complete || result.details.truncated) box.append(labels[4]);
+          if (result.complete && !result.tasks.length) box.append(labels[3]);
+          for (const task of result.tasks) box.append(el('p', '', task.title + ' · ' + point.describe(task.occurrences)));
+        }
+        li.append(box);
+      }
+    }
     ul.append(li);
   }
   section.append(ul);

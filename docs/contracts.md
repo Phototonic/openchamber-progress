@@ -2956,3 +2956,7 @@ without erasing independent run/claim facts or promising secure erasure.
 ## Task discovery origins
 
 The coordinator can set or remove `discovered-from` through the revision-checked `relate` report. Both endpoints must be distinct tasks of the same plan. Each discovered task has at most one origin. Detail items can return its ID in `discoveredFrom`.
+
+## Revision counts
+
+Ready health advertises historyCounts revision 1. Request scopeCounts=1 on the history route to include the same counts as the plan header. afterRevision and limit select a fixed inclusive-end range even when retained revisions are missing.

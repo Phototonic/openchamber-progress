@@ -242,7 +242,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(!setup&&(!store||standaloneError))return answer(503,{error:standaloneError??'storage'});
         const snapshot=setup?setup.health():{state:'ready',ready:true,sqlite:true,diagnostics:[],subagentRuns:standaloneRuns};
         const {subagentRuns,...health}=snapshot;
-        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(health.ready?{planComposerHandoff:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,...(subagentRuns?{subagentRuns:1}:{})}:{}),
+        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(health.ready?{planComposerHandoff:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,...(subagentRuns?{subagentRuns:1}:{})}:{}),
           protocolVersion:VERSION,schemaVersion:VERSION,runtime:{node:process.versions.node,bun:process.versions.bun??null}});
       }
       if (url.pathname === '/v1/capture/disable' || url.pathname === '/v1/capture/enable') {
@@ -262,7 +262,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
       }
       const active=setup?await setup.currentForRequest():{store,error:unavailableCode};const currentStore=active.store;
       if (req.method !== 'GET') return answer(405,{error:'method-not-allowed'});
-      const routes: Record<string,string[]> = { '/v1/search':['q','source','session','lifecycle','status','archived','limit','cursor'], '/v1/search-state':['storeId','keys'], '/v1/change-digest':['storeId','source','plan','to','after','cleanupRev'], '/v1/plans':['cursor','limit','source','session','directory','archived'], '/v1/plan':['source','plan','cursor'], '/v1/document':['source','plan','cursor','capture'], '/v1/history':['source','plan','cursor','limit'] };
+      const routes: Record<string,string[]> = { '/v1/search':['q','source','session','lifecycle','status','archived','limit','cursor'], '/v1/search-state':['storeId','keys'], '/v1/change-digest':['storeId','source','plan','to','after','cleanupRev'], '/v1/plans':['cursor','limit','source','session','directory','archived'], '/v1/plan':['source','plan','cursor'], '/v1/document':['source','plan','cursor','capture'], '/v1/history':['source','plan','cursor','limit','scopeCounts','afterRevision'] };
       routes['/v1/document-captures']=['storeId','binding','source','plan','cleanupRev','cursor'];
       routes['/v1/needs-you']=['storeId','binding','source','cursor','limit','timing'];
       routes['/v1/plans'].push('needsYou','needsYouTiming','delegationIntent','childPlanProgress');
@@ -363,7 +363,10 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if (!/^\d{1,16}$/.test(value) || !Number.isSafeInteger(through) || through <= 0) throw new ProgressError('invalid');
         return answer(200, currentStore.planActivity(source, plan, through));
       }
-      return answer(200,currentStore.history(source,plan,number('cursor',0),number('limit',20)));
+      const scopeCounts = url.searchParams.get('scopeCounts');
+      if (url.searchParams.has('afterRevision') && (url.searchParams.has('cursor') || scopeCounts !== '1')) throw new ProgressError('invalid');
+      if (scopeCounts !== null && scopeCounts !== '1') throw new ProgressError('invalid');
+      return answer(200,currentStore.history(source,plan,number('cursor',0),number('limit',20),scopeCounts === '1', url.searchParams.has('afterRevision') ? number('afterRevision',0) : undefined));
     } catch (e) {
       if(stepRoute)return stepRefusal(managedDiagnostic(e));
       const workerCode=managedDiagnostic(e);

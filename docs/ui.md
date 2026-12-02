@@ -2079,3 +2079,11 @@ Expand a task in List on the board or rail. **Discovered while working on** show
 Removing either task retires the link, including when an older writer later reuses the same ID.
 
 ![Migration task with its recorded installer origin](images/task-discovery-origin.png)
+
+## Scope and completions
+
+Open **History** on the board or rail to compare counted tasks with completed tasks at each recorded revision. The chart uses the plan header’s counting rules. Adding work can raise the counted line while completing a task raises the completed line. Skipping a task removes it from the count, and reopening a completed task lowers the completed line.
+
+Each revision row gives its report time and both counts. Select a chart point or use the row’s **Inspect revision** button to see what changed since the preceding report. The chart shows up to 250 recent revisions. Missing observations interrupt the lines, and a notice identifies incomplete coverage.
+
+![Chart of counted and completed tasks across reported revisions](images/scope-and-completions.png)

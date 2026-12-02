@@ -119,7 +119,7 @@ export function groupTasks(tasks: DigestTask[], language: InterfaceLanguage = 'e
   return GROUPS.filter((g) => out.has(g.id)).map((g) => ({ ...g, title: language === 'ru' ? ruTitles[g.id] : language === 'zh-CN' ? zhTitles[g.id] : g.title, tasks: out.get(g.id)! }));
 }
 
-const occurrenceText = (e: DigestEvents, language: InterfaceLanguage) => FACET_ORDER.filter((f) => e[f]).map((f) => (e[f] > 1 ? `${facets(language)[f]} ×${e[f]}` : facets(language)[f])).join(' · ');
+export const occurrenceText = (e: DigestEvents, language: InterfaceLanguage) => FACET_ORDER.filter((f) => e[f]).map((f) => (e[f] > 1 ? `${facets(language)[f]} ×${e[f]}` : facets(language)[f])).join(' · ');
 
 /**
  * Recorded prerequisite IDs of one side. An empty list (omitted or `[]`) only means none were

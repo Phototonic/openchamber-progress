@@ -1,6 +1,7 @@
+import { revisionHistory } from '../shared/revision-history-reading.ts';
 import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
 import { RecentMemory } from '../shared/refresh.ts';
-import { advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, historyBlock, loadingBlock, narrowSurface, peopleBlock, planDetail, planPicker, ProgressShell, quietCheck, quietNotice, recoveredHeading, retryRead, staleBlock, testid } from '../shared/components.ts';
+import { advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, peopleBlock, planDetail, planPicker, ProgressShell, quietCheck, quietNotice, recoveredHeading, retryRead, staleBlock, testid } from '../shared/components.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
 import { CompactInbox, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';
@@ -252,7 +253,7 @@ startView<Ui>({
         return;
       } else if (plan && vc.ui.presentation === 'history') {
         if (!vc.history(plan)) vc.requestHistory(plan);
-        root.append(historyBlock(plan, vc.history(plan), env, () => vc.requestHistory(plan)), cleanupBlock(vc, plan));
+        root.append(revisionHistory(vc, plan), cleanupBlock(vc, plan));
       } else if (plan) {
         // D8 wiring (S2-H): pass `pending: true` while this reading's default view is undecided, so
         // only the loading placeholder paints (no complete rows) until List or Map is settled.
