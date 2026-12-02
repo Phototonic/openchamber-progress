@@ -2049,3 +2049,9 @@ hiding the original request on this device also removes its reflected label.
 Unavailable observations show **Progress unknown** when none can be read, or
 mark the available subtotal **Partial** rather than counting missing work as
 zero. The existing refresh picks up child-only reports without a parent report.
+
+## Follow reported work
+
+Turn on **Follow work** in the Map toolbar to keep a reported in-progress task in view. When several tasks are in progress, the map stays with the current one until its report changes. Panning, zooming, choosing another task or leaving Map ends the follow. Selection and keyboard focus stay with the reader.
+
+![Map toolbar with Follow work enabled](images/follow-reported-work.png)

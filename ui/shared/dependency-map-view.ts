@@ -642,6 +642,7 @@ export function createDependencyMapView(): DependencyMapView {
   }
   function applyViewport() {
     const b = binding(); if (!b || !worldNode) return;
+    regionNode?.querySelector('[data-testid="map-follow-working"]')?.setAttribute('aria-pressed', String(!!b.state().following));
     const t = b.state().transform;
     // Slot coordinates are unpadded; the world carries PAD of padding on every side.
     worldNode.style.transform = `translate(${t.x - PAD * t.zoom}px,${t.y - PAD * t.zoom}px) scale(${t.zoom})`;
@@ -1013,7 +1014,11 @@ export function createDependencyMapView(): DependencyMapView {
       const fit = tool('map-fit-all', 'fit', c.fit, () => binding()?.dispatch({ type: 'fit' }));
       const current = tool('map-focus-current', 'current', c.current, () => binding()?.dispatch({ type: 'current' }));
       if (v.viewSwitch) toolbar.append(v.viewSwitch);
-      toolbar.append(zoomSet, fit, current, zoomNode);
+      const followLabel = { en: 'Follow work', ru: 'Следить за работой', 'zh-CN': '跟随工作' }[language];
+      const follow = tool('map-follow-working', 'current', followLabel, () => binding()?.dispatch({ type: 'follow' }), true);
+      follow.setAttribute('aria-pressed', String(!!st!.following));
+      follow.disabled = !guidance;
+      toolbar.append(zoomSet, fit, current, follow, zoomNode);
       stage.append(toolbar);
 
       // Keys only while the canvas (a card or the empty target) owns focus; never modified/browser keys.

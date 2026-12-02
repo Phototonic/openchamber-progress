@@ -256,3 +256,39 @@ test('background click and Escape clear once; drags and interrupted pointers ret
   c.dispatch({ type: 'select', id: 'D' }); commands.length = 0; c.leave(true);
   assert.ok(commands.some(x => x.type === 'list' && x.id === 'D'));
 });
+
+test('follow retains a visible working target, advances once and yields to manual pan', () => {
+  const { c, update, commands } = setup(360);
+  update({ guidance: true, working: ['B', 'C'] });
+  c.dispatch({ type: 'follow' });
+  const original = c.value.transform;
+  update({ working: ['C', 'B'] });
+  assert.deepEqual(c.value.transform, original);
+  update({ working: ['C'] });
+  assert.notDeepEqual(c.value.transform, original);
+  const last = c.value.transform;
+  update({ working: [] });
+  assert.deepEqual(c.value.transform, last);
+  assert.equal(c.value.selected, null);
+  assert.equal(commands.some(cmd => cmd.type === 'focus'), false);
+  c.dispatch({ type: 'pan', x: 16, y: 4 });
+  assert.equal(c.value.following, false);
+  const manual = c.value.transform;
+  update({ working: ['D'] });
+  assert.deepEqual(c.value.transform, manual);
+});
+
+test('follow keeps the same working card in view after a structural update', () => {
+  const { c, input, update, commands } = setup(360);
+  update({ guidance: true });
+  c.dispatch({ type: 'follow' });
+  const before = c.value.transform;
+  const positions = new Map(input.layout.positions);
+  const slot = positions.get('B')!;
+  positions.set('B', { ...slot, x: slot.x + 900 });
+  update({ layout: { ...input.layout, positions } });
+  assert.equal(c.value.transform.x, before.x - 900 * before.zoom);
+  commands.length = 0;
+  update({});
+  assert.equal(commands.length, 0, 'an unchanged report does not move the viewport');
+});
