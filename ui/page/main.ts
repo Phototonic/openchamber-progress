@@ -292,7 +292,8 @@ document.addEventListener('pointercancel', endFiltersPress, true);
 window.addEventListener('blur', endFiltersPress);
 
 type Insight = Awaited<ReturnType<typeof readPlanInsights>>;
-let insightPage: { key: string; rows?: (Insight | null)[] } | null = null;
+let insightPage: { key: string; invalidate: () => void; rows?: (Insight | null)[] } | null = null;
+let insightBatchPending = false;
 const insightLabels = {
   en: { title: 'Insights', span: 'Reported span', blocked: 'Blocked task time', covered: 'Blocked task time in covered revisions', coverage: 'Revision coverage', unknown: 'Unknown', previous: 'Previous', next: 'Next', empty: 'No closed plans in this view.', note: 'Overlapping waits count once per blocked task.', limits: 'Historical session outcomes and reporting reliability are unavailable.', partial: 'Only the loaded plans are shown.', zero: '0 min', failed: 'Couldn’t load measurements.', retry: 'Retry measurements' },
   ru: { title: 'Аналитика', span: 'Длительность по отчётам', blocked: 'Время блокировки задач', covered: 'Время блокировки за охваченные версии', coverage: 'Охваченные версии', unknown: 'Неизвестно', previous: 'Назад', next: 'Далее', empty: 'В этом списке нет закрытых планов.', note: 'Одновременные ожидания учитываются для каждой задачи.', limits: 'История исходов сессий и надёжности отчётов недоступна.', partial: 'Показаны только загруженные планы.', zero: '0 мин', failed: 'Не удалось загрузить показатели.', retry: 'Повторить загрузку' },
@@ -845,12 +846,17 @@ function insightsPage(vc: ViewContext<Ui>) {
   const page = plans.slice(offset, offset + 6);
   const requests = page.map(p => ({ storeId: read.storeId, binding: read.binding, source: p.sourceId, plan: p.id, through: p.revision, cleanupRev: p.cleanup?.revision ?? 0 }));
   const key = JSON.stringify([ownerOf(vc), requests, offset, vc.ui.archived, vc.ui.filters]);
-  if (insightPage?.key !== key) {
-    const claim: NonNullable<typeof insightPage> = { key };
-    insightPage = claim;
+  if (insightPage?.key !== key) insightPage = { key, invalidate: vc.invalidate };
+  // The host cannot abort sent requests. Keep a single six-plan batch across visits and
+  // let the latest visible page start its batch on the first paint after that batch settles.
+  if (!insightBatchPending && !insightPage.rows) {
+    const claim = insightPage;
     const current = () => insightPage === claim;
+    insightBatchPending = true;
     void Promise.all(requests.map(r => readPlanInsights(vc.service(current), r).catch(() => null))).then(rows => {
-      if (current()) { claim.rows = rows; vc.invalidate(); }
+      insightBatchPending = false;
+      if (current()) claim.rows = rows;
+      insightPage?.invalidate();
     });
   }
   const section = testid(el('section', 'ap-section ap-insights'), 'insights-page');
