@@ -1,10 +1,12 @@
 import { closedPlanInsights } from '../shared/closed-plan-insights.ts';
 import { readPlanInsights } from '../shared/source.ts';
+import { taskHistoryReading } from '../shared/task-history-reading.ts';
+import { revisionHistory } from '../shared/revision-history-reading.ts';
 import { mountList, type Tone } from '@openchamber/sdk/ui';
 import { mountLiveSelect, preserveLiveSelects } from '../shared/live-select.ts';
 import { startView, type ViewContext } from '../shared/app.ts';
 import {
-  advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, historyBlock, loadingBlock, narrowSurface, partState, peopleBlock, planDetail, planPicker, ProgressShell, recordedLabel, retryRead, revealCurrentTask, staleBlock, testid, type Env,
+  advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, partState, peopleBlock, planDetail, planPicker, ProgressShell, recordedLabel, retryRead, revealCurrentTask, staleBlock, testid, type Env,
 } from '../shared/components.ts';
 import type { DigestPanel } from '../shared/change-digest.ts';
 import { CaptureController } from '../shared/capture-comparison.ts';
@@ -878,6 +880,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     if (mode === 'map') boardMap.enter(); else boardMap.leave();
     chooseTab(vc, mode === 'list' ? 'progress' : mode);
   };
+  const retrospective = taskHistoryReading(vc, plan, () => chooseTab(vc, 'history'));
   const viewSwitch = shell.switchView(ui.tab === 'progress' ? 'list' : ui.tab, change, env.locale);
   if (ui.tab !== 'map') detail.append(viewSwitch);
   detail.dataset.readingMode = ui.tab;
@@ -914,7 +917,9 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
       const insights = closedPlanInsights(plan, current.value, env.locale);
       if (insights) article.append(insights);
     }
-    article.append(historyBlock(plan, vc.history(plan), env, () => vc.requestHistory(plan)));
+    const task = current?.state === 'ready' && retrospective.taskPicker(current.value);
+    if (task) article.append(task);
+    article.append(revisionHistory(vc, plan));
     detail.append(article);
   } else {
     // D8 wiring (S2-H): pass `pending: true` while this reading's default view is undecided, so
@@ -922,6 +927,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     const article = planDetail(plan, env, {
       detail: vc.detail(plan), summary: vc.summary(plan), retryDetail: vc.retry, document: docHooks,
       activity: vc.planActivity(plan),
+      taskHistory: retrospective.open,
     }, { document: 'omit', compareSession, reading: vc.reading, pending: viewChoice.current.pending, shell: true });
     // An explicit task focus/reveal or pointer selection here is what the Map tab opens on.
     boardMap.listTargets(article);

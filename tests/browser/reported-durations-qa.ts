@@ -101,6 +101,7 @@ const shell = `<!doctype html><html><head><meta charset="utf-8"><title>Reported 
 
 const assets = createGuestAssets({ source: process.argv.includes('--source') });
 const servicePort = (service.address() as { port: number }).port;
+let expireTaskCursor = false;
 const server: Server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   try {
@@ -112,6 +113,7 @@ const server: Server = createServer(async (req, res) => {
       const q = JSON.parse(body) as GuestRequest;
       const target = new URL(q.path, `http://127.0.0.1:${servicePort}`);
       for (const [key, value] of Object.entries(q.query ?? {})) target.searchParams.set(key, String(value));
+      if (expireTaskCursor && target.searchParams.has('older')) target.searchParams.set('older', 'expired');
       const reply = await fetch(target, { method: q.method, headers: { authorization: `Bearer ${TOKEN}`, ...(q.body ? { 'content-type': 'application/json' } : {}) }, ...(q.body ? { body: q.body } : {}) });
       res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ status: reply.status, body: await reply.text() })); return;
     }
@@ -331,13 +333,28 @@ try {
   const boardFinished = await reading('page', 'P1');
   check('board:finished', boardFinished.header.text === 'Ran for 14 min between reports' && boardFinished.rows.waited.text === 'Reported time: 4 min', boardFinished);
   await shot('page', 'board-finished-en', '[data-testid="plan-detail"]');
-  await click('page', '[data-testid="plan-view-history"] button');
+  await guest('page', `const toggle=d.querySelector('[data-testid="item-toggle-waited"]');if(!toggle.open)toggle.querySelector('summary').click();return true`);
+  await wait('page', `d.querySelector('[data-testid="task-history-waited"] button')`, 'expanded row exposes report history');
+  await click('page', '[data-testid="task-history-waited"] button');
+  await wait('page', `d.querySelector('[data-testid="task-history-select"]')?.value==='waited'`, 'row opens its own task history');
+  await wait('page', `d.querySelector('[data-testid="task-history-select"]')?.closest('section').textContent.includes('Blocked → In progress')`, 'blocked task resumed');
+  check('board:task-report-history', true);
+  await shot('page', 'task-report-history', '[data-testid="task-report-panel"]', 2);
+  await wait('page', `d.querySelector('figcaption')?.textContent.includes('Scope and completions')`, 'historical task counts');
+  await shot('page', 'scope-and-completions', '.ap-scope-chart', 2);
+  await click('page', '.ap-scope-chart rect:nth-of-type(2)');
+  await wait('page', `d.querySelector('[data-testid="revision-2"]')?.textContent.includes('Draft the release notes · Reported blocked')`, 'chart point opens the recorded change');
+  await click('page', '[data-testid="inspect-revision-1"] button');
+  await wait('page', `d.querySelector('[data-testid="revision-1"]')?.textContent.includes('No earlier report to compare')`, 'initial revision has no previous comparison');
+  check('board:plan-scope-history', true);
   await wait('page', `d.querySelector('[data-testid="closed-plan-insights"]')?.textContent.includes('Median reported span')`, 'closed plan insights');
   await guest('page', `d.querySelector('[data-testid="board-insights"] button').click();return true`);
   await wait('page', `d.querySelector('[data-testid="insights-page"]')`, 'board opens Insights');
   await wait('page', `d.querySelector('[data-testid="insights-page"]')?.textContent.includes('Blocked task time · 3 min')`, 'cross-plan observed blocked time');
   await wait('page', `d.querySelector('[data-testid="insights-page"]')?.textContent.includes('Rotate archive keys')`, 'second closed plan');
   check('board:plan-insights', true);
+  await shot('page', 'closed-plan-insights', '[data-testid="insights-page"]', 2);
+  await click('page', '[data-testid="insight-plan-P1"] button');
 
   // ---------------------------------------------------------------- narrow translated rail, dark theme
   await evaluate(`qa.lang('ru');qa.theme('dark');true`);
@@ -349,11 +366,47 @@ try {
   const narrowRows = await reading('panel', 'P1');
   check('narrow:ru-figures', narrowRows.rows.waited.text === 'Время по отчётам: 4 мин' && narrowRows.rows.unknown.text === 'По отчётам время неизвестно', narrowRows.rows);
   await shot('panel', 'rail-narrow-ru-dark', '[data-testid="progress-root"]');
+  await click('panel', '[data-testid="plan-view-history"] button');
+  await wait('panel', `d.querySelector('.ap-scope-chart figcaption')?.textContent.includes('Объём плана')`, 'narrow rail scope history');
+  await guest('panel', `const s=d.querySelector('[data-testid="task-history-select"]');s.value='waited';s.dispatchEvent(new w.Event('change'));return true`);
+  await wait('panel', `d.querySelector('[data-testid="task-report-panel"] li')`, 'translated task reports');
+  await guest('panel', `const s=d.querySelector('[data-testid="task-history-select"]');s.options[s.options.length-1].textContent='Длинное название '.repeat(28);return true`);
+  const narrowHistory = await noOverflow('panel');
+  check('rail:history-no-horizontal-overflow', narrowHistory.ok, narrowHistory);
+  await click('panel', '[data-testid="plan-view-list"] button');
   await evaluate(`qa.lang('zh-CN');true`);
   await wait('panel', `d.querySelector('[data-testid="plan-reported-span"]')?.textContent==='按报告历时 14 分钟'`, 'narrow Chinese header');
   check('narrow:zh-no-horizontal-overflow', (await noOverflow('panel')).ok);
   await evaluate(`qa.lang('en');qa.theme('light');true`);
 
+  // Exercise a retained window with a real missing revision and one isolated observation.
+  f.store.db.prepare('DELETE FROM contributions WHERE source=? AND plan=? AND revision=1').run(f.source.id, 'P2');
+  f.store.db.prepare('DELETE FROM revisions WHERE source=? AND plan=? AND revision=1').run(f.source.id, 'P2');
+  await show(['page'], 1200);
+  await boardPick('P2');
+  await click('page', '[data-testid="plan-view-history"] button');
+  await wait('page', `d.querySelector('[data-testid="history-P2"]')?.textContent.includes('missing in this interval')`, 'retained history gap is disclosed');
+  const isolated = await guest<boolean>('page', `const svg=d.querySelector('[data-testid="history-P2"] svg');return !!svg && ['total','done'].every(k=>Number(svg.querySelector('.ap-scope-'+k+' circle')?.getAttribute('r'))>=1 && !svg.querySelector('.ap-scope-'+k+' path')?.getAttribute('d')?.includes('L'))`);
+  check('board:isolated-revision-markers', isolated);
+
+  report(15, { op: 'start', plan: 'P3', title: 'Paged task reports', items: [task('x', 'Inspect reports')] });
+  for (let n = 0; n < 22; n++) report(15 + n / 60, { op: 'change', plan: 'P3', changes: [{ id: 'x', status: 'working' }] });
+  await wait('page', `d.querySelector('[data-testid="plan-row-P3"]')`, 'paged plan observed', 20_000);
+  await boardPick('P3');
+  await click('page', '[data-testid="plan-view-history"] button');
+  await wait('page', `d.querySelector('[data-testid="task-history-select"] option[value="x"]')`, 'picker has the current task');
+  await guest('page', `const s=d.querySelector('[data-testid="task-history-select"]');s.value='x';s.dispatchEvent(new w.Event('change'));return true`);
+  const historyButton = (title: string) => `[...d.querySelectorAll('[data-testid="task-report-panel"] button')].find(b=>b.textContent===${javascriptLiteral(title)})`;
+  await wait('page', historyButton('Older reports'), 'latest page loaded');
+  expireTaskCursor = true;
+  await guest('page', historyButton('Older reports') + '.click();return true');
+  await wait('page', historyButton('Latest reports'), 'expired cursor offers a fresh page');
+  expireTaskCursor = false;
+  await guest('page', historyButton('Latest reports') + '.click();return true');
+  await wait('page', historyButton('Older reports'), 'fresh page recovered');
+  await guest('page', historyButton('Older reports') + '.click();return true');
+  await wait('page', `[...d.querySelectorAll('[data-testid="task-report-panel"] .ap-history-rev')].some(n=>n.textContent==='r1')`, 'older page reaches task creation');
+  check('board:recover-expired-cursor-and-page', true);
   const all = await requests();
   check('requests:reads-only-first-page-opt-in-status-never', all.every((q) => q.method === 'GET' || q.path.startsWith('/v1/subagent-runs')) && all.filter((q) => q.durations !== null).every((q) => q.path === '/v1/plan' && !q.cursor && q.frame !== 'status'));
   check('no-console-errors', c.errors.length === 0, c.errors);

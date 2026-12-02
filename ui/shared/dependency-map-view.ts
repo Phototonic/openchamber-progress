@@ -1,3 +1,4 @@
+import { assignmentStates } from './assignment-state.ts';
 // Dependency map renderer (Designer-owned). Shared by the board and the right rail.
 // Every recorded string lands through textContent. Geometry comes from the frame owner's full-plan
 // layout and is never recomputed or filtered here: filters only hide cards/arrows in place.
@@ -33,6 +34,7 @@ export interface MapInteractionBinding {
 }
 
 export interface DependencyMapViewInput extends MapSnapshot {
+  assignmentLine?: (id: string) => string | null;
   /** Created by the shell for this paint, mounted here rather than moved after attachment. */
   viewSwitch?: HTMLElement;
   /** Existing source/host navigation gate; called only for a proven running assignee. */
@@ -642,6 +644,7 @@ export function createDependencyMapView(): DependencyMapView {
   }
   function applyViewport() {
     const b = binding(); if (!b || !worldNode) return;
+    regionNode?.querySelector('[data-testid="map-follow-working"]')?.setAttribute('aria-pressed', String(!!b.state().following));
     const t = b.state().transform;
     // Slot coordinates are unpadded; the world carries PAD of padding on every side.
     worldNode.style.transform = `translate(${t.x - PAD * t.zoom}px,${t.y - PAD * t.zoom}px) scale(${t.zoom})`;
@@ -1013,7 +1016,11 @@ export function createDependencyMapView(): DependencyMapView {
       const fit = tool('map-fit-all', 'fit', c.fit, () => binding()?.dispatch({ type: 'fit' }));
       const current = tool('map-focus-current', 'current', c.current, () => binding()?.dispatch({ type: 'current' }));
       if (v.viewSwitch) toolbar.append(v.viewSwitch);
-      toolbar.append(zoomSet, fit, current, zoomNode);
+      const followLabel = { en: 'Follow work', ru: 'Следить за работой', 'zh-CN': '跟随工作' }[language];
+      const follow = tool('map-follow-working', 'current', followLabel, () => binding()?.dispatch({ type: 'follow' }), true);
+      follow.setAttribute('aria-pressed', String(!!st!.following));
+      follow.disabled = !guidance;
+      toolbar.append(zoomSet, fit, current, follow, zoomNode);
       stage.append(toolbar);
 
       // Keys only while the canvas (a card or the empty target) owns focus; never modified/browser keys.
@@ -1205,10 +1212,12 @@ export function createDependencyMapView(): DependencyMapView {
         // A proven running session gets one line without taking the title's second line.
         const who = attributionOf(id);
         card.dataset.attribution = who.kind;
-        if (who.live) card.dataset.live = who.live.kind;
         card.append(statusRow, title);
         const child = childProgress(id);
-        if (who.live && who.session) {
+        const assigned = v.current ? v.assignmentLine?.(id) : null;
+        const runMark = assigned ? null : who.live;
+        if (runMark) card.dataset.live = runMark.kind;
+        if (assigned || (runMark && who.session)) {
           card.dataset.who = '';
           const line = testid(el('span', 'ap-map-card-who'), `map-card-who-${id}`);
           line.dataset.attribution = who.kind;
@@ -1216,11 +1225,12 @@ export function createDependencyMapView(): DependencyMapView {
           // Session activity: a small square (status marks are round) placed on the assigned SESSION's
           // name, never beside the task's status words. Inline in this fixed line, so it moves nothing
           // else; its words are in the card's name and the inspector.
-          if (who.live && who.session) {
+          if (runMark && who.session) {
             const live = testid(el('span', 'ap-map-live-mark'), `map-card-live-${id}`);
-            live.dataset.live = who.live.kind; live.setAttribute('aria-hidden', 'true');
-            text.append(live, who.session);
+            live.dataset.live = runMark.kind; live.setAttribute('aria-hidden', 'true');
+            text.append(live);
           }
+          text.append(assigned ?? who.session ?? '');
           line.append(text);
           card.append(line);
         }
@@ -1228,7 +1238,7 @@ export function createDependencyMapView(): DependencyMapView {
         // The card's name is what a screen reader speaks when a selection focuses it (the map
         // announcer then stays quiet), so it carries title, state and direct counts in full.
         const name = [
-          i.title, stateWord(i, kind), child && `${child.label}: ${child.value}`, who.live ? who.session ?? '' : '', who.live ? c.sessionOnly(who.live.text) : '',
+          i.title, stateWord(i, kind), child && `${child.label}: ${child.value}`, assigned ?? (runMark ? who.session ?? '' : ''), runMark ? c.sessionOnly(runMark.text) : '',
           path.length ? c.groupPath(path.join(' › ')) : '',
           c.direct(count(prereqs, 'prerequisite'), count(dependents, 'dependent')),
           hiddenRel ? c.hiddenRelated(count(hiddenRel, 'related')) : '',
@@ -1763,8 +1773,11 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
         } finally { painting = false; }
       }
       const state = interaction.value;
+      const assignmentLines = snapshot.current && snapshot.picture
+        ? assignmentStates(input.plan, snapshot.picture.detail.detail, vc.env) : null;
       host.dataset.canvasWidth = String(canvasWidth);
       view.render(host, {
+        assignmentLine: id => assignmentLines?.get(id) ?? null,
         viewSwitch: input.viewSwitch,
         sessionAction: id => {
           const env = vc.env;
