@@ -1,3 +1,4 @@
+import { taskHistoryReading } from '../shared/task-history-reading.ts';
 import { revisionHistory } from '../shared/revision-history-reading.ts';
 import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
 import { RecentMemory } from '../shared/refresh.ts';
@@ -239,6 +240,7 @@ startView<Ui>({
         if (mode === 'map') railMap.enter(); else railMap.leave();
         chooseView(vc, mode);
       };
+      const retrospective = plan && taskHistoryReading(vc, plan, () => chooseView(vc, 'history'));
       const viewSwitch = plan && session ? shell.switchView(vc.ui.presentation, change, language) : undefined;
       if (viewSwitch && !mapShown) root.append(viewSwitch);
       if (plan && mapShown && session) {
@@ -253,11 +255,14 @@ startView<Ui>({
         return;
       } else if (plan && vc.ui.presentation === 'history') {
         if (!vc.history(plan)) vc.requestHistory(plan);
+        const current = vc.detail(plan);
+        const task = current?.state === 'ready' && retrospective!.taskPicker(current.value);
+        if (task) root.append(task);
         root.append(revisionHistory(vc, plan), cleanupBlock(vc, plan));
       } else if (plan) {
         // D8 wiring (S2-H): pass `pending: true` while this reading's default view is undecided, so
         // only the loading placeholder paints (no complete rows) until List or Map is settled.
-        const article = planDetail(plan, env, { ...hooks(vc, plan), activity: vc.planActivity(plan) }, {
+        const article = planDetail(plan, env, { ...hooks(vc, plan), activity: vc.planActivity(plan), taskHistory: retrospective?.open }, {
           document: 'omit', compareSession: scope.kind === 'session' ? scope.sessionId : null, reading: vc.reading, shell: true,
           pending: viewChoice.current.pending,
         });

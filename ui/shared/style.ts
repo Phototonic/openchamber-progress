@@ -447,6 +447,8 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-activity-toggle::before{content:"";flex:none;width:6px;height:6px;border-inline-end:1.5px solid currentColor;border-block-end:1.5px solid currentColor;transform:rotate(-45deg)}
 .ap-activity-toggle[aria-expanded="true"]::before{transform:rotate(45deg)}
 .ap-activity-body:not([hidden]){display:flex;flex-direction:column;gap:6px}
+.ap-task-history label{display:grid;gap:4px;min-width:0}
+.ap-task-history select{width:100%;min-width:0;max-width:100%;box-sizing:border-box;font:inherit;color:var(--oc-fg);background:var(--oc-bg);border:1px solid var(--oc-border);border-radius:4px;padding:5px}
 .ap-activity-controls{display:flex;flex-wrap:wrap;gap:6px}
 .ap-activity-button{padding:2px 8px;border-color:var(--oc-border);font-size:12px}
 .ap-activity-button[aria-disabled="true"]{color:var(--oc-muted);cursor:default}

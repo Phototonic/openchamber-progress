@@ -2960,3 +2960,7 @@ The coordinator can set or remove `discovered-from` through the revision-checked
 ## Revision counts
 
 Ready health advertises historyCounts revision 1. Request scopeCounts=1 on the history route to include the same counts as the plan header. afterRevision and limit select a fixed inclusive-end range even when retained revisions are missing.
+
+## Task report history
+
+Ready health advertises taskHistory revision 1. Supply source, plan, item and the current revision in through on the history route. Continue with the opaque older cursor. A `resume` response asks the guest to complete the same window with one additional read before displaying it. Each page matches the store, source binding, cleanup generation and head. Conflicting or restarted reads reopen from the latest page.
