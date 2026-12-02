@@ -1,0 +1,60 @@
+import { javascriptLiteral } from '../../shared/javascript-literal.ts';
+import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { startSearchShell } from './plan-task-search-shell.ts';
+
+type Fixture = Awaited<ReturnType<typeof startSearchShell>>;
+type Surface = 'page' | 'panel';
+
+export async function checkReadingSurfaces(
+  setup: (fixture: Fixture) => void,
+  check: (context: {
+    frame: Surface; fx: Fixture; run: (code: string) => Promise<any>;
+    guest: (code: string) => Promise<any>; wait: (condition: string) => Promise<void>;
+    click: (selector: string) => Promise<void>; hook: (id: string) => string;
+    node: (selector: string) => string; label: (id: string, text: string) => string;
+    screenshot: () => Promise<Buffer>;
+  }) => Promise<void>,
+) {
+  const fx = await startSearchShell(false, false, 'dependency-map-attribution', false, true);
+  const browser = await launchChromium(chromiumPath(process.env.CHROMIUM));
+  const c = browser.page;
+  try {
+    const run = async (expression: string) => {
+      const v = await c.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+      if (v.exceptionDetails) throw Error(v.exceptionDetails.exception?.description ?? v.exceptionDetails.text);
+      return v.result.value;
+    };
+    let frame: Surface = 'page';
+    const guest = (expr: string) => run(`(()=>{const w=window.frame('${frame}').contentWindow,d=w.document;return (${expr})})()`);
+    const wait = async (condition: string) => {
+      const until = Date.now() + 15000;
+      while (Date.now() < until) {
+        if (await guest(condition)) return;
+        await new Promise(r => setTimeout(r, 90));
+      }
+      throw Error(frame + ' timed out: ' + condition + ' · ' + await guest('d.body.innerText.slice(0,900)'));
+    };
+    const hook = (id: string) => `[data-testid="${id}"]`;
+    const node = (selector: string) => 'd.querySelector(' + javascriptLiteral(selector) + ')';
+    const click = async (selector: string) => { await wait(node(selector)); await guest(node(selector) + '.click()'); };
+    const label = (id: string, text: string) => node(hook(id)) + '?.textContent.includes(' + javascriptLiteral(text) + ')';
+
+    setup(fx);
+    await c.send('Page.enable'); await c.send('Runtime.enable');
+    await c.send('Emulation.setEmulatedMedia', { features: [{name:'prefers-reduced-motion',value:'reduce'}] });
+    await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
+    await wait('d.body != null');
+    await run("qa.show(['page','panel'],650);qa.railPreferences={'rail-plan:M':'source-alpha/P-map'};qa.reload('panel');qa.context('M')");
+    await click('[data-testid="plan-row-P-map"][data-source="source-alpha"]');
+    for (frame of ['page','panel'] as const) {
+      await run(`qa.show(['${frame}'],650)`);
+      const screenshot = async () => {
+        const clip = await guest("(()=>{const e=d.querySelector('[data-testid=map-host]'),r=e.getBoundingClientRect(),f=w.frameElement.getBoundingClientRect();return {x:Math.max(0,r.x+f.x),y:Math.max(0,r.y+f.y),width:Math.min(r.width,f.width),height:Math.min(r.height,650),scale:1}})()");
+        const png = await c.send('Page.captureScreenshot', {format:'png',clip,captureBeyondViewport:true});
+        return Buffer.from(png.data,'base64');
+      };
+      await check({ frame, fx, run, guest, wait, click, hook, node, label, screenshot });
+      console.log(frame + ' passed');
+    }
+  } finally { await browser.stop(); await fx.stop(); }
+}
