@@ -1,3 +1,7 @@
+import { assignmentStates } from './assignment-state.ts';
+import { completionOutcomes } from './completion-preview.ts';
+import type { DigestEvents, ReadingState } from './model.ts';
+import { revisionCounts, scopeChart } from './scope-chart.ts';
 // DOM building blocks shared by the three surfaces. Every string lands through textContent.
 import { mountBadge, mountBanner, mountButton, mountEmpty, mountSelect, mountSpinner, type MenuItem, type SelectOption, type Tone } from '@openchamber/sdk/ui';
 import type { Loadable, ReadingView, SummaryView, ViewContext } from './app.ts';
@@ -1503,6 +1507,8 @@ interface Paint {
   entries: Map<string, ReadinessEntry>;
   /** Unlocks next per task; only for an active plan with valid recorded dependencies. */
   dependencyTasks: ReadonlyMap<string, DerivedTask> | null;
+  assignmentLines: ReadonlyMap<string, string>;
+  discoveries: ReadonlyMap<string, string[]>;
   who: Attribution | null;
   label: (id: string) => string;
   trusted: boolean;
@@ -1793,6 +1799,11 @@ function rowFacts(p: Paint, row: ProgressRow) {
   // Assignee: recorded assignment only; a link is context, never an assignment.
   const state = (id: string) => (p.trusted ? liveLabel(coverageFor(id, p.plan.directory, p.env.live), locale).label : say('from another OpenCode setup', locale));
   const who = assignment({ assigneeSessionId: item.assigneeSessionId ?? null }, p.compareSession, p.plan.sourceId, p.env.boundSource);
+  const discoveryLabels = { en: ['Discovered while working on', 'Work discovered'], ru: ['Обнаружено при работе над задачей', 'Обнаруженные задачи'], 'zh-CN': ['源自任务', '发现的任务'] }[locale];
+  const origin = item.discoveredFrom && p.byId.get(item.discoveredFrom);
+  if (origin && origin.kind === 'task') add(discoveryLabels[0], origin.title, origin.title, `task-origin-${item.id}`);
+  const discoveries = item.kind === 'task' && p.discoveries.get(item.id)?.join(', ');
+  if (discoveries) add(discoveryLabels[1], discoveries, discoveries, `task-discoveries-${item.id}`);
   const linked = item.assigneeSessionId ? [] : [...new Set(p.detail.links.filter((l) => l.itemIds.includes(item.id)).map((l) => l.sessionId))];
   if (who.kind === 'none') {
     const dd = add(say('Assignee', locale), say('Not recorded', locale), say('Not recorded', locale), `task-assignee-${item.id}`);
@@ -1922,6 +1933,8 @@ function taskRow(p: Paint, row: ProgressRow, children: HTMLElement | null = null
   if (meta) end.append(meta);
   end.append(icon('chevron-down'));
   summary.append(end);
+  const assigned = p.assignmentLines.get(item.id);
+  if (assigned) summary.append(el('span', 'ap-trow-assignment ap-muted', assigned));
   const note = intentNote(p, item.id);
   if (note) summary.append(note);
   // The facts exist only while the row is open: a collapsed row (and its focused canonical `li`)
@@ -2049,6 +2062,66 @@ function tasksHeading(locale: InterfaceLanguage) {
   return h;
 }
 
+function completionPreview(p: Paint) {
+  const { reading, dependencyTasks: tasks } = p;
+  const relations = p.detail.relations;
+  if (!reading || !tasks || !p.env.view.fresh || !relations) return null;
+  const candidates = [...tasks].filter(([, t]) => ['pending', 'working', 'blocked'].includes(t.status));
+  if (candidates.length < 2) return null;
+  if (relations.coverage !== 'complete') {
+    const unavailable = {
+      en: 'Completion preview unavailable because prerequisite coverage is incomplete.',
+      ru: 'Предпросмотр завершения недоступен: данные о зависимостях неполны.',
+      'zh-CN': '前置条件信息不完整，暂时无法预览任务完成后的变化。',
+    }[p.env.locale];
+    return testid(el('p', 'ap-note', unavailable), 'preview-unavailable');
+  }
+  const words = {
+    en: ['Preview task completions', 'Assume these tasks finish', 'Would become ready', 'None'],
+    ru: ['Предпросмотр завершения задач', 'Если завершить эти задачи', 'Станут готовы', 'Нет'],
+    'zh-CN': ['预览任务完成后的变化', '假设这些任务已完成', '将就绪的任务', '无'],
+  }[p.env.locale];
+  const state = reading.preview;
+  const open = state?.revision === p.plan.revision && state.token === relations.token;
+  const box = el('section', 'ap-section ap-completion-preview');
+  const set = (selected: string[]) => reading.set({ preview: { revision: p.plan.revision, token: relations.token, selected } });
+  const toggle = button(box, 'preview-toggle', words[0], () => open ? reading.set({ preview: null }) : set([]), 'ghost');
+  toggle.querySelector('button')?.setAttribute('aria-expanded', String(open));
+  if (!open) return box;
+  const selected = new Set(state.selected);
+  const field = el('fieldset', 'ap-preview-options');
+  field.append(el('legend', '', words[1]));
+  for (const [id] of candidates) {
+    const label = el('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox'; input.checked = selected.has(id); input.dataset.testid = `preview-item-${id}`;
+    input.onchange = () => { if (input.checked) selected.add(id); else selected.delete(id); set([...selected]); };
+    label.append(input, el('span', '', p.byId.get(id)!.title)); field.append(label);
+  }
+  const outcomes = completionOutcomes(tasks, selected);
+  const result = outcomes.ready.map(id => p.byId.get(id)!.title);
+  const output = el('p', 'ap-note', `${words[2]} · ${result.join(', ') || words[3]}`);
+  output.setAttribute('role', 'status');
+  const labels = {
+    en: ['Already ready', 'Still waiting', 'Reported blocked', 'Prerequisite unknown'],
+    ru: ['Уже готовы', 'Ещё ожидают', 'Сообщено о блокировке', 'Условие неизвестно'],
+    'zh-CN': ['已就绪', '仍在等待', '已报告受阻', '前置条件未知'],
+  }[p.env.locale];
+  box.append(field, output, el('p', 'ap-note', labels[0] + ' · ' + (outcomes.already.map(id => p.byId.get(id)!.title).join(', ') || words[3])));
+  if (outcomes.waiting.size) {
+    box.append(el('h4', 'ap-h', labels[1]));
+    const list = el('ul');
+    for (const [id, fact] of outcomes.waiting) {
+      const reasons = fact.prerequisites.map(pr => 'plan' in pr && pr.plan ? pr.plan + '/' + pr.id : p.byId.get(pr.id)?.title ?? pr.id);
+      if (fact.blocked) reasons.push(labels[2]);
+      if (fact.incomplete) reasons.push(labels[3]);
+      list.append(el('li', '', p.byId.get(id)!.title + ' · ' + reasons.join(', ')));
+    }
+    box.append(list);
+  }
+  return box;
+}
+
 /**
  * The one canonical task list of a complete detail: attention groups (default) or the recorded
  * hierarchy (plan order), never both. Filtered-out rows stay materialized with `hidden`.
@@ -2062,6 +2135,8 @@ function taskList(p: Paint) {
   const notice = testid(el('p', 'ap-note ap-focus-notice'), 'focus-notice');
   notice.setAttribute('role', 'status');
   section.append(filterLine(p), notice);
+  const preview = completionPreview(p);
+  if (preview) section.append(preview);
   if (!p.detail.items.length) { section.append(el('p', 'ap-note', say('This plan has no tasks yet.', p.env.locale))); return section; }
   const taskCount = p.detail.items.filter((i) => i.kind === 'task').length;
   if (!taskCount) section.append(testid(el('p', 'ap-note', say('No task rows are recorded in this plan, only groups.', p.env.locale)), 'focus-no-tasks'));
@@ -2219,10 +2294,18 @@ export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options
     if (r.state === 'ready') for (const list of Object.values(r.groups)) for (const e of list) entries.set(e.item.id, e);
     const derived = proj.guidance && plan.cleanup?.state !== 'archived' ? deriveDependencies(ready.items, ready.relations) : null;
     const index = reading ? participantIndex(plan, ready) : null;
+    const discoveries = new Map<string, string[]>();
+    for (const item of ready.items) {
+      if (!item.discoveredFrom || item.kind !== 'task') continue;
+      const titles = discoveries.get(item.discoveredFrom);
+      if (titles) titles.push(item.title);
+      else discoveries.set(item.discoveredFrom, [item.title]);
+    }
     paint = {
-      taskHistory: hooks.taskHistory, plan, detail: ready, env, proj, reading, compareSession: options.compareSession ?? null,
+      taskHistory: hooks.taskHistory, discoveries, plan, detail: ready, env, proj, reading, compareSession: options.compareSession ?? null,
       byId: new Map(ready.items.map((i) => [i.id, i])), entries,
       dependencyTasks: derived?.state === 'valid' ? derived.tasks : null,
+      assignmentLines: assignmentStates(plan, ready, env),
       who: reading && index ? { filter: reading.participant, index } : null,
       label: recordedLabel(plan, env), trusted: trustedSource(plan, env),
       intent: currentIntent(plan, ready),
@@ -2399,19 +2482,46 @@ export function planActivityBlock(plan: PlanView, view: PlanActivityView, env: E
   return section;
 }
 
-export function historyBlock(plan: PlanView, value: Loadable<{ entries: HistoryEntry[]; truncated: boolean }> | null, env: Env, retry?: () => void) {
+export function historyBlock(plan: PlanView, value: Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }> | null, env: Env, retry?: () => void,
+  point?: { inspect: (rev: number) => void; describe: (events: DigestEvents) => string; selected?: ReadingState['revisionDetail'] }) {
   const section = testid(el('section', 'ap-section'), `history-${plan.id}`);
   section.append(el('h3', 'ap-h', say('Revisions', env.locale)));
   if (!value || value.state !== 'ready') { section.append(partState('history-loading', say('history', env.locale), value, retry, env.locale)); return section; }
   const ul = el('ul', 'ap-history');
   const entries = value.value.entries;
-  const kind = (i: number) => say(entries[i].revision === 1 ? 'plan reported' : i === 0 ? 'progress update' : entries[i].structuralRevision !== entries[i - 1].structuralRevision ? 'tasks revised' : entries[i].lifecycle !== entries[i - 1].lifecycle ? 'outcome reported' : 'progress update', env.locale);
+  const labels = {
+    en: ['Recorded revisions are missing in this interval.', 'Inspect revision', 'Change details unavailable', 'No task changes recorded', 'Partial change details', 'Initial revision. No earlier report to compare.', 'Earlier revision unavailable for comparison.'],
+    ru: ['В интервале отсутствуют некоторые ревизии.', 'Посмотреть ревизию', 'Данные об изменениях недоступны', 'Изменения задач не зафиксированы', 'Неполные данные об изменениях', 'Первая ревизия. Предыдущего отчёта для сравнения нет.', 'Предыдущая ревизия недоступна для сравнения.'],
+    'zh-CN': ['此区间缺少部分修订记录。', '查看修订', '变更详情不可用', '没有记录到任务变更', '变更详情不完整', '这是首次修订，没有更早的报告可供比较。', '无法获取较早的修订以进行比较。'],
+  }[env.locale];
+  if (value.value.gap) section.append(el('p', 'ap-note', labels[0]));
+  const chart = scopeChart(entries, env.locale, point?.inspect);
+  if (chart) section.append(chart);
+  const kind = (i: number) => say(entries[i].revision === 1 ? 'plan reported' : i === 0 || entries[i-1].revision + 1 !== entries[i].revision ? 'progress update' : entries[i].structuralRevision !== entries[i - 1].structuralRevision ? 'tasks revised' : entries[i].lifecycle !== entries[i - 1].lifecycle ? 'outcome reported' : 'progress update', env.locale);
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i];
     const li = testid(el('li', 'ap-history-row'), `revision-${e.revision}`);
     li.append(revisionNumber(e.revision, env.locale), e.actor === 'user' ? userCancellation(env.locale) : el('span', 'ap-muted', kind(i)));
     if (e.lifecycle !== 'active' && e.actor !== 'user') li.append(el('span', 'ap-muted', lifecycleLabel(e.lifecycle, env.locale)));
     li.append(revisionTime(e.reportedAt, env));
+    if (e.counts) li.append(el('span', 'ap-muted', revisionCounts(e, env.locale)));
+    if (point && e.counts) {
+      button(li, 'inspect-revision-' + e.revision, labels[1] + ' ' + e.revision, () => point.inspect(e.revision), 'ghost');
+      if (point.selected?.revision === e.revision) {
+        const result = point.selected.result;
+        const box = el('div', 'ap-note');
+        if (result === 'loading') box.append(loadingBlock(env.locale));
+        else if (result === 'unavailable' || result.availability === 'target-unavailable') box.textContent = labels[2];
+        else if (result.availability === 'initial') box.textContent = labels[5];
+        else if (result.availability === 'baseline-unavailable') box.textContent = labels[6];
+        else {
+          if (!result.complete || result.details.truncated) box.append(labels[4]);
+          if (result.complete && !result.tasks.length) box.append(labels[3]);
+          for (const task of result.tasks) box.append(el('p', '', task.title + ' · ' + point.describe(task.occurrences)));
+        }
+        li.append(box);
+      }
+    }
     ul.append(li);
   }
   section.append(ul);

@@ -63,7 +63,7 @@ export function parseHealth(body: string): HealthView & { planComposerHandoff?: 
   const composer = v.planComposerHandoff === 1 ? { planComposerHandoff: 1 as const } : {};
   const userCancel: Pick<HealthView, 'planUserCancel'> = v.ready && v.planUserCancel === PLAN_USER_CANCEL ? { planUserCancel: PLAN_USER_CANCEL } : {};
   const state = v.state === 'starting' || v.state === 'unconfigured' || v.state === 'ready' || v.state === 'refused' ? v.state : undefined;
-  return { ...(v.ready === true && v.taskHistory === 1 ? { taskHistory: 1 as const } : {}), ...composer, ...(state ? {state} : {}), ready: v.ready, sqlite: v.sqlite === true, node: optStr(runtime.node), diagnostics: Array.isArray(v.diagnostics) ? v.diagnostics.filter(isStr) : [], ...(v.planGraph === 1 ? { planGraph: 1 as const } : {}), ...(v.ready && v.planRelations === PLAN_RELATIONS ? { planRelations: PLAN_RELATIONS } : {}), ...(v.ready && v.childPlanProgress === 1 ? { childPlanProgress: 1 as const } : {}), ...(v.planCleanup === 1 ? { planCleanup: 1 as const } : {}), ...(v.planCleanupActive === 1 ? { planCleanupActive: 1 as const } : {}), ...userCancel, ...(v.planChangeDigests === 1 ? { planChangeDigests: 1 as const } : {}), ...(v.planTaskSearch === 1 ? { planTaskSearch: 1 as const } : {}), ...(v.documentCaptureComparison === 1 ? { documentCaptureComparison: 1 as const } : {}), ...(v.subagentRuns === 1 ? { subagentRuns: 1 as const } : {}), ...(supportsNeedsYou(v.needsYouInbox) ? { needsYouInbox: 1 as const } : {}), ...(supportsDelegationIntent(v.delegationIntent) ? { delegationIntent: 1 as const } : {}), ...(v.ready === true && v.labelledDelegations === LABELLED_DELEGATIONS ? { labelledDelegations: LABELLED_DELEGATIONS } : {}), ...(v.ready === true && v.reportedDurations === 1 ? { reportedDurations: 1 as const } : {}) };
+  return { ...(v.ready === true && v.historyCounts === 1 ? { historyCounts: 1 as const } : {}), ...(v.ready === true && v.taskHistory === 1 ? { taskHistory: 1 as const } : {}), ...composer, ...(state ? {state} : {}), ready: v.ready, sqlite: v.sqlite === true, node: optStr(runtime.node), diagnostics: Array.isArray(v.diagnostics) ? v.diagnostics.filter(isStr) : [], ...(v.planGraph === 1 ? { planGraph: 1 as const } : {}), ...(v.ready && v.planRelations === PLAN_RELATIONS ? { planRelations: PLAN_RELATIONS } : {}), ...(v.ready && v.childPlanProgress === 1 ? { childPlanProgress: 1 as const } : {}), ...(v.planCleanup === 1 ? { planCleanup: 1 as const } : {}), ...(v.planCleanupActive === 1 ? { planCleanupActive: 1 as const } : {}), ...userCancel, ...(v.planChangeDigests === 1 ? { planChangeDigests: 1 as const } : {}), ...(v.planTaskSearch === 1 ? { planTaskSearch: 1 as const } : {}), ...(v.documentCaptureComparison === 1 ? { documentCaptureComparison: 1 as const } : {}), ...(v.subagentRuns === 1 ? { subagentRuns: 1 as const } : {}), ...(supportsNeedsYou(v.needsYouInbox) ? { needsYouInbox: 1 as const } : {}), ...(supportsDelegationIntent(v.delegationIntent) ? { delegationIntent: 1 as const } : {}), ...(v.ready === true && v.labelledDelegations === LABELLED_DELEGATIONS ? { labelledDelegations: LABELLED_DELEGATIONS } : {}), ...(v.ready === true && v.reportedDurations === 1 ? { reportedDurations: 1 as const } : {}) };
 }
 
 /**
@@ -431,6 +431,7 @@ function parseItem(v: unknown, planId: string, revision: number, coordinator?: s
     assigneeSessionId: optStr(v.assigneeSessionId), reporterSessionId: optStr(v.reporterSessionId),
     ...(blocker ? { reportedBlocker: blocker } : {}),
     ...(binding ? { delegation: binding } : {}),
+    ...(v.kind === 'task' && identifier(v.discoveredFrom) && v.discoveredFrom !== v.id ? { discoveredFrom: v.discoveredFrom } : {}),
   };
 }
 
@@ -571,7 +572,9 @@ export function parseHistoryPage(body: string) {
     envelope: parseEnvelope(v),
     ...page(v, (x): HistoryEntry => {
       check(isRec(x) && isInt(x.revision) && isStr(x.reportedAt), 'History has an unreadable revision.');
-      return { revision: x.revision, structuralRevision: isInt(x.structuralRevision) ? x.structuralRevision : x.revision, lifecycle: LIFECYCLES[String(x.lifecycle)] ?? 'active', reportedAt: x.reportedAt, ...(x.lifecycle === 'cancelled' && x.actor === 'user' ? { actor: 'user' } : {}) };
+      const counts = x.counts === undefined ? undefined : parseCounts(x.counts);
+      if (counts) check(counts.done >= 0 && counts.remaining >= 0 && counts.skipped >= 0 && counts.done + counts.remaining === counts.total, "Invalid revision counts.");
+      return { ...(counts ? { counts } : {}), revision: x.revision, structuralRevision: isInt(x.structuralRevision) ? x.structuralRevision : x.revision, lifecycle: LIFECYCLES[String(x.lifecycle)] ?? 'active', reportedAt: x.reportedAt, ...(x.lifecycle === 'cancelled' && x.actor === 'user' ? { actor: 'user' } : {}) };
     }, 'History'),
   };
 }

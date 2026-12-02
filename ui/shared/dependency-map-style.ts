@@ -103,6 +103,7 @@ export const MAP_CSS = `
 .ap-map-tool[data-text]{padding:0 9px 0 7px}
 .ap-map-tool:hover{background:var(--oc-hover,color-mix(in srgb,var(--oc-fg) 6%,var(--oc-bg)))}
 .ap-map-tool:active{background:color-mix(in srgb,var(--oc-fg) 10%,var(--oc-bg))}
+.ap-map-tool[aria-pressed="true"]{border-color:currentColor;background:var(--oc-muted-surface);box-shadow:inset 0 0 0 1px currentColor;font-weight:600}
 .ap-map-tool:focus{outline:none}
 .ap-map-tool:focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px}
 .ap-map-icon{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
@@ -263,6 +264,7 @@ export const MAP_CSS = `
 .ap-map-group-list li{display:flex;flex-direction:column;gap:1px;min-width:0;padding-left:10px;border-left:2px solid var(--oc-border)}
 .ap-map-group-name{font-weight:500;overflow-wrap:anywhere}
 @media(forced-colors:active){
+.ap-map-tool[aria-pressed="true"]{border:2px solid Highlight;color:Highlight}
 .ap-map-viewport{background:Canvas;border-color:CanvasText}
 .ap-map-card,.ap-map-card[data-mark]{border-color:CanvasText;background:Canvas;color:CanvasText;box-shadow:none}
 .ap-map :is(.ap-map-card,.ap-map-card-status,.ap-map-stats) :is(.ap-map-card-word,.ap-map-card-title,.ap-map-card-foot,strong,.ap-map-card-unlocks){color:CanvasText}

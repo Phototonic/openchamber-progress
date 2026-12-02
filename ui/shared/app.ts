@@ -145,7 +145,7 @@ export interface ViewContext<U> {
   detail: (plan: PlanView) => Loadable<PlanDetail> | null;
   document: (plan: PlanView) => Loadable<DocumentBody> | null;
   requestDocument: (plan: PlanView) => void;
-  history: (plan: PlanView) => Loadable<{ entries: HistoryEntry[]; truncated: boolean }> | null;
+  history: (plan: PlanView) => Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }> | null;
   requestHistory: (plan: PlanView) => void;
   /** Claim only when painting the selected plan's List. No claim retires the visit. */
   planActivity: (plan: PlanView) => PlanActivityView | null;
@@ -586,7 +586,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   const asksDurations = spec.surface !== 'status';
   let listReads = 0;
   const documents = new Map<string, Loadable<DocumentBody>>();
-  const histories = new Map<string, Loadable<{ entries: HistoryEntry[]; truncated: boolean }>>();
+  const histories = new Map<string, Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }>>();
   let setup: Loadable<SetupView> | null = null;
   let detailQueue: Promise<void> = Promise.resolve();
   let cacheGeneration = 0;
@@ -1711,18 +1711,18 @@ export function startView<U>(spec: ViewSpec<U>) {
       },
       history: (p) => histories.get(`${p.key}@${p.revision}`) ?? null,
       requestHistory: (p) => {
-        if (!canReadPart()) return;
+        if (!canReadPart() || !read) return;
         const k = `${p.key}@${p.revision}`;
         const existing = histories.get(k);
         if (existing && existing.state !== 'error') return;
-        const pending: Loadable<{ entries: HistoryEntry[]; truncated: boolean }> = { state: 'loading' };
+        const pending: Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }> = { state: 'loading' };
         histories.set(k, pending);
         const id = identity;
         const generation = cacheGeneration;
         const own = () => !disposed && id === identity && generation === cacheGeneration && histories.get(k) === pending;
-        void readHistory(guardedHost(own), p).then((r) => {
+        void readHistory(guardedHost(own), p, 5, health?.historyCounts === 1, read).then((r) => {
           if (!own()) return;
-          histories.set(k, r.ok ? { state: 'ready', value: { entries: r.entries, truncated: r.truncated } } : { state: 'error', failure: r.failure });
+          histories.set(k, r.ok ? { state: 'ready', value: { entries: r.entries, gap: r.gap, truncated: r.truncated } } : { state: 'error', failure: r.failure });
           bump();
         });
         bump();
@@ -2064,6 +2064,9 @@ export function startView<U>(spec: ViewSpec<U>) {
       const candidates = [...root.querySelectorAll<HTMLElement>(`[data-testid="${CSS_ESCAPE(f.id)}"]`)];
       const owner = candidates.find((n) => (f.id === 'plan-selector' || planScope(n) === f.plan) && (n.closest<HTMLElement>('[data-project]')?.dataset.project ?? null) === f.project && (n.dataset.state ?? null) === f.state && (n.closest<HTMLElement>('[data-info]')?.dataset.info ?? null) === f.info && (n.dataset.focusKey ?? null) === f.key);
       const target = f.index < 0 ? owner : owner?.querySelectorAll<HTMLElement>(FOCUSABLE)[f.index];
+      if (!target && sameReading && article && (f.id.startsWith('preview-item-') || f.id === 'preview-toggle')) {
+        backFallback = article.querySelector<HTMLElement>('[data-testid="preview-toggle"] button') ?? article.querySelector<HTMLElement>(TASKS_HEADING);
+      }
       const landing = target ?? backFallback ?? (coverage && back === focus ? coverageLanding(root, coverage) : null);
       if (landing) restoreFocus(landing);
     }

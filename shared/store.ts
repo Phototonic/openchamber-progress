@@ -4,6 +4,7 @@ import { identifier, type PlanActivityRow, type PlanActivityWindow, type PlanGra
 import * as runs from './subagent-runs.ts';
 import { installReceiptIndex, receiptIndexInstalled } from './receipt-index.ts';
 import { childPlanRollups, editPlanRelation, projectPlanRelations } from './plan-relation-store.ts';
+import { discoveryOrigins } from './task-discovery.ts';
 import type { PlanRelationsRead } from './plan-relations.ts';
 import { parseReportRequest, type Request } from './progress.ts';
 import { currentBinding } from './assignment-binding.ts';
@@ -541,10 +542,14 @@ export class Store {
         else contributions.push(JSON.parse(String(r.payload)) as Contribution);
       }
       const plan = this.summary(p);
+      const pageItems = p.items.slice(start,start+LIMITS.pageSize);
+      const origins = snapshotBytes === undefined ? discoveryOrigins(this.db,source,id,pageItems.map(i => i.id)) : new Map<string,string>();
       return { ...this.metadata(), ...(snapshotBytes===undefined?{}:{assembly:{itemCount:p.items.length,userCancelRevisions}}), plan, links: p.links,
         ...(relations && page === 0 ? { planRelations: this.relationsAt({ source, plan: id, revision: p.revision, cleanupRev: plan.cleanup?.revision ?? 0 }) } : {}),
-        items: { data: p.items.slice(start,start+LIMITS.pageSize).map(i => {
-          const { blocker, ...item } = i;
+        items: { data: pageItems.map(i => {
+          const { blocker, ...base } = i;
+          const origin = origins.get(i.id);
+          const item = origin ? { ...base, discoveredFrom: origin } : base;
           return p.lifecycle === 'active' && i.kind === 'task' && i.status === 'blocked' && validBlockerAnnotation(blocker,p.revision) ? { ...item,blocker } : item;
         }), nextCursor: p.items.length > start+LIMITS.pageSize ? String(page+1) : null },
         contributions: { data: contributions, nextCursor: rows.length > LIMITS.pageSize ? String(page+1) : null },
@@ -565,15 +570,19 @@ export class Store {
       return { ...envelope, document, text: chars ? chars.slice(cursor,cursor+16_384).join('') : null, nextCursor: chars && chars.length > cursor+16_384 ? String(cursor+16_384) : null };
     });
   }
-  history(source: string, id: string, cursor = 0, limit = LIMITS.pageSize as number) {
+  history(source: string, id: string, cursor = 0, limit = LIMITS.pageSize as number, scopeCounts = false, afterRevision?: number) {
     return this.transaction(false, () => {
       need(Number.isSafeInteger(cursor) && cursor >= 0 && Number.isInteger(limit) && limit > 0 && limit <= LIMITS.maxPageSize);
       need(this.raw(source,id),'not-found');
-      const rows = this.db.prepare('SELECT snapshot, actor=? AS user_cancel FROM revisions WHERE source=? AND plan=? ORDER BY revision LIMIT ? OFFSET ?').all(userCancelActor,source,id,limit+1,cursor);
+      if (afterRevision !== undefined) need(scopeCounts && Number.isSafeInteger(afterRevision) && afterRevision >= 0);
+      const rows = afterRevision === undefined
+        ? this.db.prepare('SELECT snapshot, actor=? AS user_cancel FROM revisions WHERE source=? AND plan=? ORDER BY revision LIMIT ? OFFSET ?').all(userCancelActor,source,id,limit+1,cursor)
+        : this.db.prepare('SELECT snapshot, actor=? AS user_cancel FROM revisions WHERE source=? AND plan=? AND revision>? AND revision<=? ORDER BY revision LIMIT ?').all(userCancelActor,source,id,afterRevision,afterRevision+limit,limit);
+
       return { ...this.metadata(), data: rows.slice(0,limit).map(r => {
         const p = JSON.parse(String(r.snapshot)) as PlanState;
         const attribution: HistoryAttribution = r.user_cancel === 1 ? {actor:'user'} : {};
-        return { revision:p.revision,structuralRevision:p.structuralRevision,lifecycle:p.lifecycle,reportedAt:p.reportedAt,...attribution };
+        return { revision:p.revision,structuralRevision:p.structuralRevision,lifecycle:p.lifecycle,reportedAt:p.reportedAt,...(scopeCounts ? { counts: countItems(p.items) } : {}),...attribution };
       }), nextCursor: rows.length > limit ? String(cursor+limit) : null };
     });
   }

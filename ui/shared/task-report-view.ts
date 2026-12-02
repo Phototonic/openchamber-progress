@@ -23,7 +23,7 @@ export function taskReportView(detail: PlanDetail, reading: ReadingView, scope: 
     ru: ['История отчётов по задаче', 'Выберите задачу', 'Загрузка…', 'История недоступна', 'Более ранняя история недоступна', 'Добавлена', 'Автор отчёта', 'от имени', 'В этом интервале нет отчётов по задаче', 'Повторить'],
     'zh-CN': ['任务报告历史', '选择任务', '加载中…', '历史记录不可用', '更早的历史记录不可用', '已添加', '报告者', '代表', '此范围内没有任务报告', '重试'],
   }[locale];
-  const section = document.createElement('section'); section.className = 'ap-section';
+  const section = document.createElement('section'); section.className = 'ap-section'; section.dataset.testid = 'task-report-panel';
   const label = document.createElement('label'); label.textContent = words[0];
   const select = document.createElement('select'); select.dataset.testid = 'task-history-select';
   select.append(new Option(words[1], ''));

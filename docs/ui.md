@@ -2006,13 +2006,13 @@ Both production frames bind interaction; the shared stylesheet carries no map co
 
 ### Attribution and session activity
 
-Each production frame passes its attribution projection (`mapAttribution`, see Sub-agents) to the view, computed from the surface's existing run visit. The map's wording is deliberately **stricter than the task list's** (Attribution, above): the list keeps "Assigned to …" from the recorded assignee alone, while the map says Assigned only with verified delegation. The separate roster stays as it is on each surface (board rooted in the plan's coordinator, rail in its selected session), with its own counts, coverage and disclosures; the map adds no participant, filter, count or roster row. All words are literal text, and session names use the same source-safe rule as Session labels (`recordedLabel`): host titles only for the verified bound source, plain "Session …" otherwise and when the frame passes no label.
+Each production frame passes its attribution projection (`mapAttribution`, see Sub-agents) to the view, computed from the surface's existing run visit. The map's wording is deliberately **stricter than the task list's** (Attribution, above): the list keeps "Assigned to …" from the recorded assignee alone, while the map requires verified delegation or the current host-backed assignment described below. The separate roster stays as it is on each surface (board rooted in the plan's coordinator, rail in its selected session), with its own counts, coverage and disclosures; the map adds no participant, filter, count or roster row. All words are literal text, and session names use the same source-safe rule as Session labels (`recordedLabel`): host titles only for the verified bound source, plain "Session …" otherwise and when the frame passes no label.
 
-- **Card line.** One 16 px line names only a proven active or waiting assigned session, inside the fixed card slot without taking the title's second line. The delegation binding must be adapter-validated, current for the displayed revision and match both assignee and coordinator in the verified bound source. Links, recorded-but-unverified assignees and report authors are not card rows. Missing proof means no line, never “unassigned”.
+- **Card line.** A verified host-backed assignment takes precedence. Otherwise one 16 px line names a proven active or waiting assigned session, inside the fixed card slot without taking the title's second line. The delegation binding must be adapter-validated, current for the displayed revision and match both assignee and coordinator in the verified bound source. Links, recorded-but-unverified assignees and report authors are not card rows. Missing proof means no line, never “unassigned”.
 - **Status is independent.** Neither assignment nor activity alters status, readiness, Unlocks next, counts, filters or geometry. Needs you wording uses only the shared blocker predicate, never running-session state.
-- **Session activity mark.** Only when the projection proves it (the bound child's loaded, consistently latest, verified run on this frame's existing run visit, with the roster's own activity rules) **and** the picture is current. It is a small square on the assigned session's name, never beside the task's status words: filled for active, outlined for waiting for input. Status marks are round, so shape tells them apart, and colour only reinforces. No animation. The card's accessible name adds "Assigned session active now, session activity only" (or "…waiting for input now…"). An Updating/superseded picture, a failed or foreign run read, another child's run, a terminal run without observed resume, a link, a report or a task status never shows it. The mark sits inside the fixed line, so it appearing or disappearing moves nothing.
+- **Session activity mark.** The host-backed line spells out the session state. The fallback line gets a square only when the projection proves it (the bound child's loaded, consistently latest, verified run on this frame's existing run visit, with the roster's own activity rules) **and** the picture is current. It is a small square on the assigned session's name, never beside the task's status words: filled for active, outlined for waiting for input. Status marks are round, so shape tells them apart, and colour only reinforces. No animation. The card's accessible name adds "Assigned session active now, session activity only" (or "…waiting for input now…"). An Updating/superseded picture, a failed or foreign run read, another child's run, a terminal run without observed resume, a link, a report or a task status never shows it. The mark sits inside the fixed line, so it appearing or disappearing moves nothing.
 - **Selected-task summary.** A proven running assignee keeps its name and session-only activity wording. **Open session** appears only when the existing source-bound host-session open gate also holds; it does not send a message or change task status. Assignment/report authorship and blocker-detail provenance stay in Troubleshooting → Advanced details (`advanced-report-authorship`), not in the compact summary.
-- **Assignment definitions.** These longer definitions live here rather than in `map-help`: Assigned to means a verified delegation for this revision; Unverified assignee is recorded without a verified delegation; Linked to is a session link, not an assignment. The square shows that assigned session's activity (filled: active; outlined: waiting for input), not which task it is working on. Card accessible names and the selected-task summary retain the corresponding facts.
+- **Assignment definitions.** These longer definitions live here rather than in `map-help`: In the run projection, Assigned to means a verified delegation for this revision; Unverified assignee is recorded without a verified delegation; Linked to is a session link, not an assignment. The square shows that assigned session's activity (filled: active; outlined: waiting for input), not which task it is working on. Card accessible names and the selected-task summary retain the corresponding facts.
 - **Rail scope.** Each frame proves activity only from its own run visit. A rail rooted in a contributing child gets no running-name line or mark for a bound child outside that subtree, even while the board shows one; its assignment remains in Advanced details.
 - **Themes.** Host tokens in light and dark. In forced colours the line uses `CanvasText`, the active square is filled `CanvasText` and the waiting square is outlined. Slightly tighter padding preserves the two-line title in cards with a session line.
 - **QA hooks.** Card `data-attribution` (`assigned`/`recorded`/`linked`/`none`/`unavailable`) and `data-live` (`active`/`waiting`, proven only), `map-card-who-<id>` (`data-attribution`) and `map-card-live-<id>` (`data-live`); summary `map-attribution` (`data-assignment`, `data-live`) and `map-open-session`. `map-toolbar` holds the single switch/tools row; `map-filter-clear` is the active-filter action, `map-opening-hint` the Fit/count hint, and `map-help-trigger[data-filtered]` marks a non-default filter.
@@ -2049,6 +2049,44 @@ hiding the original request on this device also removes its reflected label.
 Unavailable observations show **Progress unknown** when none can be read, or
 mark the available subtotal **Partial** rather than counting missing work as
 zero. The existing refresh picks up child-only reports without a parent report.
+
+## Follow reported work
+
+Turn on **Follow work** in the Map toolbar to keep a reported in-progress task in view. When several tasks are in progress, the map stays with the current one until its report changes. Panning, zooming, choosing another task or leaving Map ends the follow. Selection and keyboard focus stay with the reader.
+
+![Map toolbar with Follow work enabled](images/follow-reported-work.png)
+
+## Verified task assignments
+
+Map cards and List rows can show **Assigned to reviewer · Running**. The words after the agent name describe the session’s last reported state. Task status still comes from progress reports.
+
+The plan must have a current recorded assignee and either a verified delegation for this revision or an explicit link between that same session and task. The host must identify the agent as a descendant of the plan owner on the verified source with complete project coverage. A routine refresh retains the line while that coverage remains valid.
+
+![List row showing an assigned reviewer and its running session](images/task-assignment-state.png)
+
+## Joint completion preview
+
+In an active plan, open **List → Preview task completions** on the board or rail and select unfinished tasks. For example, if Deploy requires both Code review and Migration test, selecting both puts Deploy under **Would become ready**. Deploy’s own dependants still wait for Deploy. **Already ready** lists work you could start now. **Still waiting** lists affected tasks with remaining prerequisites or a reported blocker.
+
+Selections change only the preview. A new plan revision or a change to the recorded relations closes it. Incomplete relation coverage makes the preview unavailable.
+
+![Completion preview with Code review and Migration test selected](images/joint-completion-preview.png)
+
+## Task discovery origins
+
+Expand a task in List on the board or rail. **Discovered while working on** shows the original task. On that task, **Work discovered** lists the follow-ups. For example, checking the installer can reveal a separate migration bug. The coordinator records the relationship explicitly. Readiness and progress counts stay independent of it.
+
+Removing either task retires the link, including when an older writer later reuses the same ID.
+
+![Migration task with its recorded installer origin](images/task-discovery-origin.png)
+
+## Scope and completions
+
+Open **History** on the board or rail to compare counted tasks with completed tasks at each recorded revision. The chart uses the plan header’s counting rules. Adding work can raise the counted line while completing a task raises the completed line. Skipping a task removes it from the count, and reopening a completed task lowers the completed line.
+
+Each revision row gives its report time and both counts. Select a chart point or use the row’s **Inspect revision** button to see what changed since the preceding report. The chart shows up to 250 recent revisions. Missing observations interrupt the lines, and a notice identifies incomplete coverage.
+
+![Chart of counted and completed tasks across reported revisions](images/scope-and-completions.png)
 
 ## Task report history
 
