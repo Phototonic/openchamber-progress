@@ -121,12 +121,12 @@ export async function nativeProductionViews(root: string, env: Record<string, st
     if (!await evaluate(`!!document.querySelector('button[aria-label="Toggle work-status panel"][aria-pressed="true"]')`))
       await clickMain(`document.querySelector('button[aria-label="Toggle work-status panel"]')`, 'work-status open');
     const status = await guestFrame('status');
-    const statusRoster = await readyRosterSnapshot(host.controls, status, ids);
-    assertRoster(statusRoster, 'status', 3);
-    assert.ok(!await evaluate(`!!document.querySelector('[aria-label="About sub-agent records"]')`, status), 'status: no expanded records info on the compact card');
-    evidence.statusRoster = sanitize(statusRoster);
-    await shot(status, 'native-status-roster');
-    evidence.status = { roster: true };
+    const statusPlan = '[data-testid="plan-plan-alpha"]';
+    assert.ok(await wait(() => evaluate(`!!document.querySelector(${javascriptLiteral(statusPlan)})`, status)), 'Work Status shows the selected plan');
+    assert.ok(!await evaluate(`!!document.querySelector('[data-testid="subagent-activity"], [data-testid="observed-more"]')`, status), 'Work Status keeps detailed records in the rail');
+    assert.ok(!await evaluate(`!!document.querySelector('[data-testid="status-activity"] span')`, status), 'idle sessions contribute no running or waiting count');
+    await shot(status, 'native-status-progress', null, statusPlan);
+    evidence.status = { selectedPlan: true, compact: true };
     evidence.stage = 'selection-B';
     // Defect A natively: B has a real native child (its wrong-parent dispatch) but no plan.
     await actions.select(ids.b, 'select B');

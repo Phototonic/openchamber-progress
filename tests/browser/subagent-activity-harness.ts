@@ -73,7 +73,7 @@ export function rosterSnapshot(ids: RosterIds) {
     featured: !r.closest('[data-testid="observed-more"]'),
     facts: Array.from(r.querySelectorAll<HTMLElement>('[data-fact]')).map(f => f.dataset.fact!),
   }));
-  const summary = Array.from(section?.querySelectorAll<HTMLElement>('[data-testid="subagent-count"] [data-kind]') ?? []).map(n => n.dataset.kind!);
+  const summary = Array.from(section?.querySelectorAll<HTMLElement>('[data-testid="subagent-count"] [data-kind], [data-testid="subagent-count-more"] [data-kind]') ?? []).map(n => n.dataset.kind!);
   const text = section?.textContent ?? '';
   const ready = !!document.querySelector('[data-testid="plan-plan-alpha"]') &&
     !document.querySelector('[data-testid="detail-loading"], [data-testid="failure-state"], [data-testid="setup-needed"]') &&
