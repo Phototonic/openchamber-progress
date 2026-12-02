@@ -1,3 +1,4 @@
+import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import { chromiumPath, launchChromium } from './phone-cdp.ts';
 import { startSearchShell } from './plan-task-search-shell.ts';
 
@@ -34,9 +35,9 @@ export async function checkReadingSurfaces(
       throw Error(frame + ' timed out: ' + condition + ' · ' + await guest('d.body.innerText.slice(0,900)'));
     };
     const hook = (id: string) => `[data-testid="${id}"]`;
-    const node = (selector: string) => 'd.querySelector(' + JSON.stringify(selector) + ')';
+    const node = (selector: string) => 'd.querySelector(' + javascriptLiteral(selector) + ')';
     const click = async (selector: string) => { await wait(node(selector)); await guest(node(selector) + '.click()'); };
-    const label = (id: string, text: string) => node(hook(id)) + '?.textContent.includes(' + JSON.stringify(text) + ')';
+    const label = (id: string, text: string) => node(hook(id)) + '?.textContent.includes(' + javascriptLiteral(text) + ')';
 
     setup(fx);
     await c.send('Page.enable'); await c.send('Runtime.enable');
