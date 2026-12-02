@@ -2063,3 +2063,11 @@ Map cards and List rows can show **Assigned to reviewer · Running**. The words 
 The plan must have a current recorded assignee and either a verified delegation for this revision or an explicit link between that same session and task. The host must identify the agent as a descendant of the plan owner on the verified source with complete project coverage. A routine refresh retains the line while that coverage remains valid.
 
 ![List row showing an assigned reviewer and its running session](images/task-assignment-state.png)
+
+## Joint completion preview
+
+In an active plan, open **List → Preview task completions** on the board or rail and select unfinished tasks. For example, if Deploy requires both Code review and Migration test, selecting both puts Deploy under **Would become ready**. Deploy’s own dependants still wait for Deploy. **Already ready** lists work you could start now. **Still waiting** lists affected tasks with remaining prerequisites or a reported blocker.
+
+Selections change only the preview. A new plan revision or a change to the recorded relations closes it. Incomplete relation coverage makes the preview unavailable.
+
+![Completion preview with Code review and Migration test selected](images/joint-completion-preview.png)
