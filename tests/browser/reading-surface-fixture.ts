@@ -12,7 +12,7 @@ export async function checkReadingSurfaces(
     guest: (code: string) => Promise<any>; wait: (condition: string) => Promise<void>;
     click: (selector: string) => Promise<void>; hook: (id: string) => string;
     node: (selector: string) => string; label: (id: string, text: string) => string;
-    screenshot: () => Promise<Buffer>;
+    screenshot: (selector?: string) => Promise<Buffer>;
   }) => Promise<void>,
 ) {
   const fx = await startSearchShell(false, false, 'dependency-map-attribution', false, true);
@@ -41,6 +41,7 @@ export async function checkReadingSurfaces(
 
     setup(fx);
     await c.send('Page.enable'); await c.send('Runtime.enable');
+    await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await c.send('Emulation.setEmulatedMedia', { features: [{name:'prefers-reduced-motion',value:'reduce'}] });
     await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
     await wait('d.body != null');
@@ -48,8 +49,8 @@ export async function checkReadingSurfaces(
     await click('[data-testid="plan-row-P-map"][data-source="source-alpha"]');
     for (frame of ['page','panel'] as const) {
       await run(`qa.show(['${frame}'],650)`);
-      const screenshot = async () => {
-        const clip = await guest("(()=>{const e=d.querySelector('[data-testid=map-host]'),r=e.getBoundingClientRect(),f=w.frameElement.getBoundingClientRect();return {x:Math.max(0,r.x+f.x),y:Math.max(0,r.y+f.y),width:Math.min(r.width,f.width),height:Math.min(r.height,650),scale:1}})()");
+      const screenshot = async (selector = hook('map-host')) => {
+        const clip = await guest("(()=>{const e=d.querySelector(" + javascriptLiteral(selector) + "),r=e.getBoundingClientRect(),f=w.frameElement.getBoundingClientRect();return {x:Math.max(0,r.x+f.x+w.parent.scrollX),y:Math.max(0,r.y+f.y+w.parent.scrollY),width:Math.min(r.width,f.width),height:Math.min(r.height,650),scale:1}})()");
         const png = await c.send('Page.captureScreenshot', {format:'png',clip,captureBeyondViewport:true});
         return Buffer.from(png.data,'base64');
       };

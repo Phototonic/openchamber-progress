@@ -2051,16 +2051,20 @@ function tasksHeading(locale: InterfaceLanguage) {
   return h;
 }
 
-/**
- * The one canonical task list of a complete detail: attention groups (default) or the recorded
- * hierarchy (plan order), never both. Filtered-out rows stay materialized with `hidden`.
- */
 function completionPreview(p: Paint) {
   const { reading, dependencyTasks: tasks } = p;
   const relations = p.detail.relations;
   if (!reading || !tasks || !p.env.view.fresh || !relations) return null;
   const candidates = [...tasks].filter(([, t]) => ['pending', 'working', 'blocked'].includes(t.status));
   if (candidates.length < 2) return null;
+  if (relations.coverage !== 'complete') {
+    const unavailable = {
+      en: 'Completion preview unavailable because prerequisite coverage is incomplete.',
+      ru: 'Предпросмотр завершения недоступен: данные о зависимостях неполны.',
+      'zh-CN': '前置条件信息不完整，暂时无法预览任务完成后的变化。',
+    }[p.env.locale];
+    return testid(el('p', 'ap-note', unavailable), 'preview-unavailable');
+  }
   const words = {
     en: ['Preview task completions', 'Assume these tasks finish', 'Would become ready', 'None'],
     ru: ['Предпросмотр завершения задач', 'Если завершить эти задачи', 'Станут готовы', 'Нет'],
@@ -2068,20 +2072,20 @@ function completionPreview(p: Paint) {
   }[p.env.locale];
   const state = reading.preview;
   const open = state?.revision === p.plan.revision && state.token === relations.token;
-  const box = el('section', 'ap-section');
+  const box = el('section', 'ap-section ap-completion-preview');
   const set = (selected: string[]) => reading.set({ preview: { revision: p.plan.revision, token: relations.token, selected } });
   const toggle = button(box, 'preview-toggle', words[0], () => open ? reading.set({ preview: null }) : set([]), 'ghost');
   toggle.querySelector('button')?.setAttribute('aria-expanded', String(open));
   if (!open) return box;
   const selected = new Set(state.selected);
-  const field = el('fieldset', 'ap-facts');
+  const field = el('fieldset', 'ap-preview-options');
   field.append(el('legend', '', words[1]));
   for (const [id] of candidates) {
     const label = el('label');
     const input = document.createElement('input');
     input.type = 'checkbox'; input.checked = selected.has(id); input.dataset.testid = `preview-item-${id}`;
     input.onchange = () => { if (input.checked) selected.add(id); else selected.delete(id); set([...selected]); };
-    label.append(input, p.byId.get(id)!.title); field.append(label);
+    label.append(input, el('span', '', p.byId.get(id)!.title)); field.append(label);
   }
   const outcomes = completionOutcomes(tasks, selected);
   const result = outcomes.ready.map(id => p.byId.get(id)!.title);
@@ -2107,6 +2111,10 @@ function completionPreview(p: Paint) {
   return box;
 }
 
+/**
+ * The one canonical task list of a complete detail: attention groups (default) or the recorded
+ * hierarchy (plan order), never both. Filtered-out rows stay materialized with `hidden`.
+ */
 function taskList(p: Paint) {
   const section = el('section', 'ap-section ap-tasks');
   // Painted from complete detail, even without task rows (app.ts: not a loading gap).

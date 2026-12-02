@@ -18,7 +18,3 @@ export function completionOutcomes(tasks: ReadonlyMap<string, DerivedTask>, sele
   }
   return { ready, already, waiting };
 }
-
-export function newlyReady(tasks: ReadonlyMap<string, DerivedTask>, selected: ReadonlySet<string>) {
-  return completionOutcomes(tasks, selected).ready;
-}
