@@ -68,6 +68,7 @@ try {
       if (item.id === 'A') return { ...item, title: 'Prepare release notes' };
       if (item.id === 'B') return { ...item, title: 'Review the release notes' };
       if (item.id === 'C') return { ...item, status: 'working' };
+      if (item.id === 'F') return { ...item, title: 'Überprüfung der übersetzten Versionshinweise vor der Veröffentlichung abschließen' };
       return item;
     }),
     ...Array.from({ length: 21 }, (_, n) => ({
@@ -132,7 +133,7 @@ try {
   const noOverflow = (f: string) => guest<boolean>(f, `return d.documentElement.scrollWidth<=d.documentElement.clientWidth`);
   const shot = async (name: string, f: string, selector = region, height = 1400) => {
     await guest(f, `d.querySelector(${literal(selector)})?.scrollIntoView({block:'start'});return true`); await frames2();
-    const r = await evaluate<number[]>(`(()=>{const fr=frame(${literal(f)}),n=fr.contentDocument.querySelector(${literal(selector)}),a=n.getBoundingClientRect(),o=fr.getBoundingClientRect();return [o.x+a.x,o.y+Math.max(0,a.y),a.width,Math.min(a.height,o.height-Math.max(0,a.y))]})()`);
+    const r = await evaluate<number[]>(`(()=>{const fr=frame(${literal(f)}),n=fr.contentDocument.querySelector(${literal(selector)}),a=n.getBoundingClientRect(),o=fr.getBoundingClientRect();return [scrollX+o.x+a.x,scrollY+o.y+Math.max(0,a.y),a.width,Math.min(a.height,o.height-Math.max(0,a.y))]})()`);
     const png = await c.send('Page.captureScreenshot', { format: 'png', clip: { x: Math.max(0, r[0] - 8), y: Math.max(0, r[1] - 8), width: r[2] + 16, height: Math.min(r[3] + 16, height), scale: 1 } });
     writeFileSync(join(artifacts, `${name}.png`), Buffer.from(png.data, 'base64')); shots.push(`${name}.png`);
   };
@@ -250,7 +251,21 @@ try {
       && measured.connected && measured.prerequisiteVisible >= 44 && measured.visibleHeight >= 44
       && measured.prerequisiteLabel === '← Prepare release notes', measured);
   };
+  const checkCardType = async (surface: string, label: string) => {
+    const cards = await guest<boolean>(surface, `return ['A','B','F'].every(id => {
+      const card = d.querySelector('[data-testid="map-card-'+id+'"]');
+      const title = card.querySelector('.ap-map-card-title'), status = card.querySelector('.ap-map-card-status');
+      const word = status.querySelector('.ap-map-card-word'), titleStyle = getComputedStyle(title), wordStyle = getComputedStyle(word);
+      return title.offsetTop + title.offsetHeight <= status.offsetTop && status.offsetTop + status.offsetHeight <= card.clientHeight
+        && parseFloat(titleStyle.fontSize) > parseFloat(wordStyle.fontSize) && Number(titleStyle.fontWeight) > Number(wordStyle.fontWeight)
+        && card.getAttribute('aria-label').includes(title.textContent) && card.getAttribute('aria-label').includes(word.textContent)
+        && status.querySelector('.ap-map-mark').dataset.mark === card.dataset.status
+        && (id !== 'F' || title.offsetHeight === 2 * parseFloat(titleStyle.lineHeight));
+    })`);
+    check(`${label}-title-first-done-working-blocked`, cards);
+  };
   await checkOpening('page');
+  await checkCardType('page', 'phone-board');
   const prerequisitePoint = await guest<[number, number]>('page', `const v=d.querySelector('${viewport}').getBoundingClientRect(),
     r=d.querySelector('${hook('map-card-A')}').getBoundingClientRect(), outer=w.frameElement.getBoundingClientRect();
     return [outer.left+(Math.max(v.left,r.left)+r.right)/2,outer.top+(Math.max(v.top,r.top)+Math.min(v.bottom,r.bottom))/2]`);
@@ -387,6 +402,7 @@ try {
   check('rail-root-pointer-hook-host-ready', await guest('panel', `return d.documentElement.getAttribute('${POINTER_HOOK}')==='coarse'&&d.querySelector('${region}').dataset.pointer==='coarse'`));
   check('rail-coarse-and-targets', await guest('panel', `return d.querySelector('${region}').dataset.pointer==='coarse'`) && (await smallTargets('panel')).length === 0 && await noOverflow('panel'), await smallTargets('panel'));
   await checkOpening('panel');
+  await checkCardType('panel', 'phone-rail');
   await toolbarWidths('panel', 'en');
   await tap(await need('panel', hook('map-card-B')));
   await wait('panel', `d.querySelector('${inspector}')?.dataset.selected==='B'`, 'rail tap selected');
@@ -411,6 +427,8 @@ try {
   const fitAll = await need('page', hook('map-fit-all'));
   await mouse('mouseMoved', fitAll, 0); await mouse('mousePressed', fitAll); await mouse('mouseReleased', fitAll, 0); await frames2();
   await focusCurrent('page', 'mouse');
+  await checkCardType('page', 'desktop-board');
+  await shot('map-desktop-opening', 'page', viewport);
   // The following mouse/card cases deliberately start from the whole-plan view.
   await guest('page', `d.querySelector('${hook('map-fit-all')}').focus();return true`); await key('Enter');
   const card = await need('page', hook('map-card-C'));
@@ -441,6 +459,12 @@ try {
   check('toolbar-forced-colors-follow', await guest('page', `const btn=d.querySelector('${hook('map-follow-working')}');
     return w.matchMedia('(forced-colors:active)').matches && btn.getAttribute('aria-pressed')==='true'
       && getComputedStyle(btn).borderTopWidth==='2px' && btn.matches(':focus-visible')`));
+  const cardSlots = () => guest('page', `return [...d.querySelectorAll('.ap-map-card')].map(card =>
+    [card.dataset.task, card.offsetLeft, card.offsetTop, card.offsetWidth, card.offsetHeight])`);
+  const beforeReport = await cardSlots();
+  fx.reportMap('P-map', { op: 'change', changes: [{ id: 'F', status: 'done' }] });
+  await wait('page', `d.querySelector('${hook('map-card-F')} .ap-map-card-word')?.textContent==='Done'`, 'blocked task completed');
+  check('status-report-preserves-card-slots', beforeReport.length === 30 && JSON.stringify(await cardSlots()) === JSON.stringify(beforeReport));
   check('no-page-errors', c.errors.length === 0, c.errors);
 } catch (error) {
   failure = error instanceof Error ? error.message : String(error);
