@@ -12,7 +12,7 @@ export async function checkReadingSurfaces(
     guest: (code: string) => Promise<any>; wait: (condition: string) => Promise<void>;
     click: (selector: string) => Promise<void>; hook: (id: string) => string;
     node: (selector: string) => string; label: (id: string, text: string) => string;
-    enableTouch: () => Promise<unknown>;
+    enableTouch: () => Promise<unknown>; tap: (selector: string) => Promise<void>;
     key: (value: 'Enter' | 'Escape') => Promise<void>;
     screenshot: (selector?: string) => Promise<Buffer>;
   }) => Promise<void>,
@@ -63,7 +63,15 @@ export async function checkReadingSurfaces(
         });
       };
       const enableTouch = () => c.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-      await check({ enableTouch, key, frame, fx, run, guest, wait, click, hook, node, label, screenshot });
+      const tap = async (selector: string) => {
+        await wait(node(selector));
+        const point = await guest(`(()=>{const e=${node(selector)};e.scrollIntoView({block:'center'});
+          const r=e.getBoundingClientRect(),f=w.frameElement.getBoundingClientRect();
+          return {x:f.x+r.x+r.width/2,y:f.y+r.y+r.height/2}})()`);
+        await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+        await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      await check({ tap, enableTouch, key, frame, fx, run, guest, wait, click, hook, node, label, screenshot });
       console.log(frame + ' passed');
     }
   } finally { await browser.stop(); await fx.stop(); }

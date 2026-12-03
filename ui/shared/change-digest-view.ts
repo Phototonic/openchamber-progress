@@ -1,3 +1,4 @@
+import type { HistoryMapLink } from './history-map-reading.ts';
 // "Since you last reviewed" section above Revisions in full-page History (docs/ui.md). Text only;
 // recorded titles land through textContent. All async state and action authority stay in
 // change-digest.ts; this file only paints one DigestPanel. No animation, no auto-scroll.
@@ -222,7 +223,7 @@ function unavailableText(panel: DigestPanel, language: InterfaceLanguage): { tex
   }
 }
 
-export function digestBlock(panel: DigestPanel, env: Env, onViewTask: (itemId: string, title: string) => void) {
+export function digestBlock(panel: DigestPanel, env: Env, onViewTask: (itemId: string, title: string) => void, mapLink?: HistoryMapLink) {
   const language = resolveLanguage('auto', env.locale), copy = COPY[language], ru = language === 'ru', zh = language === 'zh-CN';
   const section = testid(el('section', 'ap-section ap-digest'), 'change-digest');
   const heading = el('h3', 'ap-h', copy.heading);
@@ -303,7 +304,7 @@ export function digestBlock(panel: DigestPanel, env: Env, onViewTask: (itemId: s
         const g = testid(el('section', 'ap-digest-group'), `digest-group-${group.id}`);
         g.append(el('h4', 'ap-digest-h', zh ? `${group.title}（${group.tasks.length}）` : `${group.title} (${group.tasks.length})`));
         const list = el('ul', 'ap-digest-tasks');
-        for (const t of group.tasks) list.append(taskRow(t, env, onViewTask));
+        for (const t of group.tasks) list.append(taskRow(t, env, onViewTask, mapLink));
         g.append(list);
         section.append(g);
       }
@@ -334,7 +335,7 @@ export function digestBlock(panel: DigestPanel, env: Env, onViewTask: (itemId: s
   return section;
 }
 
-function taskRow(t: DigestTask, env: Env, onViewTask: (itemId: string, title: string) => void) {
+function taskRow(t: DigestTask, env: Env, onViewTask: (itemId: string, title: string) => void, mapLink?: HistoryMapLink) {
   const language = resolveLanguage('auto', env.locale), copy = COPY[language], ru = language === 'ru', zh = language === 'zh-CN';
   const li = testid(el('li', 'ap-digest-task'), `digest-task-${t.id}`);
   li.dataset.present = String(t.presentAtTarget);
@@ -353,6 +354,7 @@ function taskRow(t: DigestTask, env: Env, onViewTask: (itemId: string, title: st
   for (const r of t.references) {
     const n = testid(el('li'), `digest-history-${t.id}-${r.to}`);
     n.append(el('b', '', `${ru ? 'Ревизия' : zh ? '修订' : 'Revision'} ${r.from} → ${r.to}`), document.createTextNode(' · '), age(r.reportedAt, env), el('p', '', referenceText(r, language)));
+    mapLink?.(n, 'digest', t.id, r.to, r);
     ol.append(n);
   }
   entry.append(ol);

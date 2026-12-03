@@ -452,6 +452,10 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-insights-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
 .ap-insight{min-width:0;border:1px solid var(--oc-border);border-radius:6px;padding:10px;background:var(--oc-elevated);overflow-wrap:anywhere}
 .ap-insight .ap-facts{margin:6px 0 0}
+.ap-history-map-context{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;padding-block:4px}
+.ap-task-report-row>.ap-activity-button{justify-self:start}
+.ap-history-row p>.ap-activity-button,.ap-digest-refs .ap-activity-button{margin-inline-start:6px}
+@media(pointer:coarse){.ap-history-map-context button,.ap-digest-refs .ap-activity-button,.ap-history-row p>.ap-activity-button{min-height:44px}}
 .ap-task-history label{display:grid;gap:4px;min-width:0}
 .ap-task-history select{width:100%;min-width:0;max-width:100%;box-sizing:border-box;font:inherit;color:var(--oc-fg);background:var(--oc-bg);border:1px solid var(--oc-border);border-radius:4px;padding:5px}
 .ap-task-report-row{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;overflow-wrap:anywhere;padding:6px 0;border-bottom:1px solid var(--oc-border)}

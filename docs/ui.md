@@ -2102,6 +2102,14 @@ Expand a task and choose **Task report history**, or select the task in **Histor
 
 ![Report history of a task that was blocked, resumed and later reopened](images/task-report-history.png)
 
+### From History to Map
+
+Choose **Show on map** on a blocker report or a recorded prerequisite change to select that task in the current map. Inspected revisions on both surfaces and individual change-digest references on the board offer the same action. The map names the event revision and the revision its arrows describe. A reported blocker alone adds no arrow.
+
+**Back to History** and the **History** tab return to the originating entry. If the graph is unavailable or the historical task was removed, History explains why the jump is unavailable. If a new revision arrives during the visit, the reader returns to History with the original event revision identified. When structure has changed, old entries are checked against the current task’s recorded lifetime so a reused ID cannot open a replacement task.
+
+![A revision 10 prerequisite change shown on the current map at revision 11](images/history-show-on-map.png)
+
 ## Closed-plan Insights
 
 Choose **Insights** on the board to compare up to six closed plans per page using the current filters. The board reads one page at a time. If you page or change filters while measurements are loading, the latest visible page loads next. Each plan shows its reported span, total observed blocked task time, and the revisions covered. Two tasks blocked for the same minute contribute two task-minutes. When only part of the history is available, the blocked figure applies to those revisions alone.

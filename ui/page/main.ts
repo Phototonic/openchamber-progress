@@ -1,3 +1,4 @@
+import { historyMapReading, restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
 import { closedPlanInsights } from '../shared/closed-plan-insights.ts';
 import { readPlanInsights } from '../shared/source.ts';
 import { taskHistoryReading } from '../shared/task-history-reading.ts';
@@ -548,6 +549,7 @@ startView<Ui>({
   // An explicit selection reveals its detail once; later paints (polls, task jumps) never scroll back to it.
   afterPaint(root, vc) {
     shell.afterPaint(root);
+    restoreHistoryMapFocus(root, vc.reading);
     captures.endPaint();
     const input = root.querySelector<HTMLInputElement>('#ap-search-q');
     if (caret && input && document.activeElement === input) input.setSelectionRange(caret[0], caret[1]);
@@ -904,12 +906,15 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
   const census = trusted(plan, env) ? censusFor(plan.ownerSessionId, plan.directory, vc.live) : null;
   const runs = runRequest && trusted(plan, env) ? vc.runs(runRequest, census ?? undefined) : null;
   if (surface(detail, vc, plan)) { detail.append(cleanupBlock(vc, plan)); return; }
+  const navigation = historyMapReading(vc, plan, item => { boardMap.enter(item); chooseTab(vc, 'map'); }, () => chooseTab(vc, 'history'));
   const change = (mode: DetailView) => {
+    if (mode === 'history' && navigation?.visiting) { navigation.back(); return; }
+    navigation?.cancel();
     if (mode === 'list' && ui.tab === 'map') { boardMap.leave(true); return; }
     if (mode === 'map') boardMap.enter(); else boardMap.leave();
     chooseTab(vc, mode === 'list' ? 'progress' : mode);
   };
-  const retrospective = taskHistoryReading(vc, plan, () => chooseTab(vc, 'history'));
+  const retrospective = taskHistoryReading(vc, plan, () => chooseTab(vc, 'history'), navigation?.link);
   const viewSwitch = shell.switchView(ui.tab === 'progress' ? 'list' : ui.tab, change, env.locale);
   if (ui.tab !== 'map') detail.append(viewSwitch);
   detail.dataset.readingMode = ui.tab;
@@ -922,7 +927,8 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
   if (ui.tab === 'map') {
     const host = testid(el('div', 'ap-map-host'), 'map-host');
     detail.append(host);
-    boardMap.paint(host, vc, { plan, viewSwitch, scope: readingScope(vc), runs: runRequest ? { request: runRequest.request, panel: runs } : null, census: censusFor(plan.ownerSessionId, plan.directory, vc.live) });
+    const result = boardMap.paint(host, vc, { plan, viewSwitch, scope: readingScope(vc), runs: runRequest ? { request: runRequest.request, panel: runs } : null, census: censusFor(plan.ownerSessionId, plan.directory, vc.live) });
+    navigation?.map(host, result);
   } else if (ui.tab === 'document') {
     const document = documentBlock(plan, env, 'inline', docHooks);
     const comparison = vc.read ? captureComparisonBlock(captures.claim({
@@ -935,11 +941,13 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     const article = testid(el('article', 'ap-plan'), `plan-${plan.id}`);
     article.dataset.source = plan.sourceId;
     if (!vc.history(plan)) vc.requestHistory(plan);
+    const notice = navigation.historyNotice();
+    if (notice) article.append(notice);
     // Full-page History only: the digest sits above the existing metadata Revisions.
     const panel = shownDigest = vc.digest(plan);
     if (panel) {
       shell.reviewedThrough(panel.reviewedThrough);
-      article.append(digestBlock(panel, env, (item, title) => { pendingTask = { key: plan.key, item, title, stage: 'detail', origin: 'history' }; panel.announce(said(messages.en.opening(title), messages.ru.opening(title), messages['zh-CN'].opening(title))); }));
+      article.append(digestBlock(panel, env, (item, title) => { pendingTask = { key: plan.key, item, title, stage: 'detail', origin: 'history' }; panel.announce(said(messages.en.opening(title), messages.ru.opening(title), messages['zh-CN'].opening(title))); }, navigation.link));
     }
     const current = vc.detail(plan);
     if (vc.health?.planInsights === 1 && current?.state === 'ready') {
@@ -948,7 +956,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     }
     const task = current?.state === 'ready' && retrospective.taskPicker(current.value);
     if (task) article.append(task);
-    article.append(revisionHistory(vc, plan));
+    article.append(revisionHistory(vc, plan, navigation?.link));
     detail.append(article);
   } else {
     // D8 wiring (S2-H): pass `pending: true` while this reading's default view is undecided, so

@@ -40,12 +40,12 @@ await checkReadingSurfaces(fx => {
   await wait(node(panel) + "?.textContent.includes('reported directly by Editorial review')");
   const entries = await guest(`[...d.querySelectorAll('${rows}')].map(row => ({
     event: row.firstElementChild.textContent,
-    reason: row.children.length === 3 ? row.children[1].textContent : null,
-    revision: row.lastElementChild.firstElementChild.textContent,
-    time: row.lastElementChild.querySelector('time')?.dateTime,
-    reporter: row.lastElementChild.textContent.includes('reported directly by Editorial review'),
-    ordered: row.lastElementChild.getBoundingClientRect().top >= row.firstElementChild.getBoundingClientRect().bottom,
-    weight: +w.getComputedStyle(row.firstElementChild).fontWeight > +w.getComputedStyle(row.lastElementChild.firstElementChild).fontWeight,
+    reason: row.querySelector(':scope > span:not([data-testid])')?.textContent ?? null,
+    revision: row.querySelector('.ap-task-report-meta').firstElementChild.textContent,
+    time: row.querySelector('.ap-task-report-meta').querySelector('time')?.dateTime,
+    reporter: row.querySelector('.ap-task-report-meta').textContent.includes('reported directly by Editorial review'),
+    ordered: row.querySelector('.ap-task-report-meta').getBoundingClientRect().top >= row.firstElementChild.getBoundingClientRect().bottom,
+    weight: +w.getComputedStyle(row.firstElementChild).fontWeight > +w.getComputedStyle(row.querySelector('.ap-task-report-meta').firstElementChild).fontWeight,
   }))`);
   assert.deepEqual(entries.map((r: { event: string }) => r.event), [
     'Done → In progress', 'In progress → Done', 'Reported · In progress', 'Blocked → In progress', 'In progress → Blocked', 'Added · In progress',
@@ -58,7 +58,7 @@ await checkReadingSurfaces(fx => {
     // The structural revision that adds a task need not have a task-specific reporter.
     assert.equal(row.reporter, index < entries.length - 1);
   }
-  assert.equal(await guest(node(panel) + ".querySelector('li :is(button, a, input, [tabindex])') !== null"), false);
+  assert.equal(await guest(node(panel) + ".querySelectorAll('li button').length"), 2);
   if (frame === 'page' && process.env.TASK_HISTORY_SCREENSHOT) {
     await guest(node(panel) + ".scrollIntoView({block:'center'})");
     await writeFile(process.env.TASK_HISTORY_SCREENSHOT, await screenshot(panel));

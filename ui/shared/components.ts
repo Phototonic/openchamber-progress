@@ -1,3 +1,4 @@
+import type { HistoryMapLink } from './history-map-reading.ts';
 import { assignmentStates } from './assignment-state.ts';
 import { canAssumeCompletion, completionOutcomes } from './completion-preview.ts';
 import type { DigestEvents, ReadingState } from './model.ts';
@@ -2491,7 +2492,7 @@ export function planActivityBlock(plan: PlanView, view: PlanActivityView, env: E
 }
 
 export function historyBlock(plan: PlanView, value: Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }> | null, env: Env, retry?: () => void,
-  point?: { inspect: (rev: number) => void; describe: (events: DigestEvents) => string; selected?: ReadingState['revisionDetail'] }) {
+  point?: { mapLink?: HistoryMapLink; inspect: (rev: number) => void; describe: (events: DigestEvents) => string; selected?: ReadingState['revisionDetail'] }) {
   const section = testid(el('section', 'ap-section'), `history-${plan.id}`);
   section.append(el('h3', 'ap-h', say('Revisions', env.locale)));
   if (!value || value.state !== 'ready') { section.append(partState('history-loading', say('history', env.locale), value, retry, env.locale)); return section; }
@@ -2525,7 +2526,12 @@ export function historyBlock(plan: PlanView, value: Loadable<{ entries: HistoryE
         else {
           if (!result.complete || result.details.truncated) box.append(labels[4]);
           if (result.complete && !result.tasks.length) box.append(labels[3]);
-          for (const task of result.tasks) box.append(el('p', '', task.title + ' · ' + point.describe(task.occurrences)));
+          for (const task of result.tasks) {
+            const row = el('p', '', task.title + ' · ' + point.describe(task.occurrences));
+            const reference = task.references.find(ref => ref.to === e.revision);
+            if (reference) point.mapLink?.(row, 'revision', task.id, e.revision, reference);
+            box.append(row);
+          }
         }
         li.append(box);
       }
