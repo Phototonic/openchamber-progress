@@ -2112,8 +2112,10 @@ Choose **Show on map** on a blocker report or a recorded prerequisite change to 
 
 ## Closed-plan Insights
 
-Choose **Insights** on the board to compare up to six closed plans per page using the current filters. The board reads one page at a time. If you page or change filters while measurements are loading, the latest visible page loads next. Each plan shows its reported span, total observed blocked task time, and the revisions covered. Two tasks blocked for the same minute contribute two task-minutes. When only part of the history is available, the blocked figure applies to those revisions alone.
+Choose **Insights** on the board to compare up to six closed plans per page using the current filters. The board reads one page at a time. If you page or change filters while measurements are loading, the latest visible page loads next. Wide boards share column headings across plans. On phones, each plan groups the same three labeled measurements beneath its title. An unknown duration reads **Unknown** and a measured zero reads **0 min**. Partial blocked time is labeled **Covered revisions only**. Two tasks blocked for the same minute contribute two task-minutes.
 
 Select a plan title to open its History and see the median reported span for completed tasks alongside the number of tasks with timing evidence. Historical missed-report rates and reporter rankings require session evidence the store does not retain.
 
 ![Closed plans with their reported spans, blocked task time and revision coverage](images/closed-plan-insights.png)
+
+![The same plans stacked on a phone, including unknown timing and measured zero](images/closed-plan-insights-phone.png)
