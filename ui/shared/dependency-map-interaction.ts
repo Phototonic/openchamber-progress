@@ -72,8 +72,8 @@ export function mapAnnouncementText(m: MapAnnouncement, language: InterfaceLangu
 
 // Fit all must admit even a 1,000-card chain in a narrow rail. Readable initial framing is
 // separate from this intentionally tiny overview limit; it falls back to a current-work card.
-// `fit` (100%) is the board's framing limit: there Fit all, Focus current work and initial entry never
-// magnify past it (the input's `framingMax`); only the zoom controls go above it, up to `max`.
+// The board and single-row touch maps cap automatic framing at `fit` (100%).
+// Explicit zoom can still magnify cards up to `max`.
 export const MAP_ZOOM = Object.freeze({ min: 0.0001, max: 2, threshold: 0.7, readable: 0.8, step: 1.2, fit: 1 });
 /**
  * Touch gestures (pointerType touch only; mouse and pen keep the desktop rules). `slop`: CSS px a
@@ -115,7 +115,7 @@ export interface MapInteractionInput {
   guidance?: boolean;
   viewport: MapViewport;
   status: StatusFilter;
-  /** Highest zoom that framing may choose (Fit all, Focus current work, initial entry). Default `MAP_ZOOM.max`; the board passes `MAP_ZOOM.fit`. */
+  /** Highest zoom that framing may choose (Fit all, Focus current work, initial entry). Defaults to `MAP_ZOOM.max`. */
   framingMax?: number;
   /** Lowest zoom initial framing / Focus current work accept before centring one card instead. Default
    * `MAP_ZOOM.readable`; a coarse-pointer frame passes `MAP_TOUCH.readable`. Presentation only. */
@@ -402,6 +402,21 @@ export class DependencyMapInteraction {
       // A narrow viewport may require less than the usual readable zoom for a whole card.
       const zoom = Math.min(readable, Math.max(MAP_ZOOM.min, (room.width - 16) / i.layout.metrics.width));
       t = { zoom, x: room.width / 2 - (p.x + i.layout.metrics.width / 2) * zoom, y: room.height / 2 - (p.y + i.layout.metrics.height / 2) * zoom };
+      if (readable === MAP_TOUCH.readable) {
+        // Move toward the nearest visible direct prerequisite while keeping the target whole.
+        let distance = Infinity;
+        for (const [from, to] of i.layout.edges) {
+          if (to !== first || !visible.has(from)) continue;
+          const upstream = i.layout.positions.get(from)!;
+          const dx = p.x - upstream.x, dy = p.y - upstream.y;
+          const squared = dx * dx + dy * dy;
+          if (squared >= distance) continue;
+          distance = squared;
+          const x = (room.width - (upstream.x + p.x + i.layout.metrics.width) * zoom) / 2;
+          const y = (room.height - (upstream.y + p.y + i.layout.metrics.height) * zoom) / 2;
+          t = anchorSelection(undefined, p, { x, y, zoom }, i.layout.metrics, room, 4);
+        }
+      }
     }
     this.viewport(t);
     return true;

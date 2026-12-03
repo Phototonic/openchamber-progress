@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { javascriptLiteral as literal } from '../../shared/javascript-literal.ts';
 import { createGuestAssets, type GuestSurface } from './source-guests.ts';
 import { startSearchShell } from './plan-task-search-shell.ts';
+import { mapItems } from '../fixtures/dependency-map.ts';
 import { PHONE_LAYOUT_HOOKS } from '../../ui/shared/components.ts';
 
 const POINTER_HOOK = PHONE_LAYOUT_HOOKS.pointer;
@@ -61,6 +62,20 @@ let failure: string | null = null, browserVersion = '';
 const facts: Record<string, unknown> = { source: assets.source, evidenceClass: 'synthetic SDK shell, real Chromium touch emulation; not physical-phone proof' };
 try {
   fx = await startSearchShell(false, false, 'dependency-map-final', false, true, { guestRoot: scratch });
+  // Thirty tasks with parallel work and a shared prerequisite, rendered through the production guests.
+  fx.reportMap('P-map', { op: 'revise', title: 'Dependency map fixture', items: [
+    ...mapItems.map(item => {
+      if (item.id === 'A') return { ...item, title: 'Prepare release notes' };
+      if (item.id === 'B') return { ...item, title: 'Review the release notes' };
+      if (item.id === 'C') return { ...item, status: 'working' };
+      if (item.id === 'F') return { ...item, title: 'Überprüfung der übersetzten Versionshinweise vor der Veröffentlichung abschließen' };
+      return item;
+    }),
+    ...Array.from({ length: 21 }, (_, n) => ({
+      id: `check-${n}`, title: `Verify package ${n + 1}`, kind: 'task',
+      dependencies: [n < 7 ? 'D' : `check-${n - 7}`],
+    })),
+  ] });
   const profile = join(scratch, 'profile');
   chrome = spawn(chromium, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-sync', '--hide-scrollbars', '--window-size=1280,1000', 'about:blank'], { stdio: 'ignore', detached: true, env });
   let devtools = '';
@@ -118,7 +133,7 @@ try {
   const noOverflow = (f: string) => guest<boolean>(f, `return d.documentElement.scrollWidth<=d.documentElement.clientWidth`);
   const shot = async (name: string, f: string, selector = region, height = 1400) => {
     await guest(f, `d.querySelector(${literal(selector)})?.scrollIntoView({block:'start'});return true`); await frames2();
-    const r = await evaluate<number[]>(`(()=>{const fr=frame(${literal(f)}),n=fr.contentDocument.querySelector(${literal(selector)}),a=n.getBoundingClientRect(),o=fr.getBoundingClientRect();return [o.x+a.x,o.y+Math.max(0,a.y),a.width,Math.min(a.height,o.height-Math.max(0,a.y))]})()`);
+    const r = await evaluate<number[]>(`(()=>{const fr=frame(${literal(f)}),n=fr.contentDocument.querySelector(${literal(selector)}),a=n.getBoundingClientRect(),o=fr.getBoundingClientRect();return [scrollX+o.x+a.x,scrollY+o.y+Math.max(0,a.y),a.width,Math.min(a.height,o.height-Math.max(0,a.y))]})()`);
     const png = await c.send('Page.captureScreenshot', { format: 'png', clip: { x: Math.max(0, r[0] - 8), y: Math.max(0, r[1] - 8), width: r[2] + 16, height: Math.min(r[3] + 16, height), scale: 1 } });
     writeFileSync(join(artifacts, `${name}.png`), Buffer.from(png.data, 'base64')); shots.push(`${name}.png`);
   };
@@ -139,6 +154,21 @@ try {
     await wait(f, 'w.innerWidth===1200', `${f} at 1200`);
   };
   const ready = (f: string) => wait(f, `d.querySelector('${region}')?.dataset.current==='true'&&d.querySelector('${viewport}')&&d.querySelector('${hook('map-world')}')`, 'current map');
+  const toolbarWidths = async (f: string, locale: string) => {
+    for (const width of [320, 360, 430, 390]) {
+      await evaluate(`qa.show([${literal(f)}],${width});true`);
+      await wait(f, `w.innerWidth===${width}`, `${f} at ${width}`);
+      await frames2();
+      const geometry = await guest(f, `const bar=d.querySelector('${hook('map-toolbar')}').getBoundingClientRect(),
+        controls=[...d.querySelectorAll('.ap-map-toolbar .ap-map-tool,.ap-map-toolbar .ap-map-help-trigger')],
+        rects=controls.map(n=>n.getBoundingClientRect());
+        return {width:bar.width, tops:rects.map(r=>r.top), fits:rects.every((r,i)=>r.width>=44&&r.height>=44
+          &&r.left>=bar.left&&r.right<=bar.right&&(!i||r.left>=rects[i-1].right)), count:rects.length,
+          followFits:controls[4].scrollWidth<=controls[4].clientWidth && controls[4].getAttribute('aria-label')===controls[4].textContent};`);
+      check(`${f}-${locale}-toolbar-${width}`, geometry.count===6 && Math.max(...geometry.tops)-Math.min(...geometry.tops)<1
+        && geometry.fits && geometry.followFits, geometry);
+    }
+  };
   const smallTargets = (f: string) => guest<string[]>(f, `return [...d.querySelectorAll('${region} :is(.ap-map-tool,.ap-map-select,.oc-sdk-btn,.ap-map-help-trigger,.ap-map-rel-item),.ap-map-switch .oc-sdk-btn')].filter(n=>n.getClientRects().length).map(n=>{const r=n.getBoundingClientRect();return [n.dataset.testid??n.closest('[data-testid]')?.dataset.testid??n.className,Math.round(r.width),Math.round(r.height)]}).filter(([,w,h])=>w<44||h<44).map(x=>x.join(':'))`);
   const focusCurrent = async (f: string, input: 'touch' | 'mouse') => {
     await guest(f, `d.querySelector('${hook('map-toolbar')}').scrollIntoView({block:'center'});return true`); await settle(f);
@@ -199,12 +229,50 @@ try {
   check('board-no-horizontal-overflow', await noOverflow('page'));
   check('board-touch-action', await guest('page', `return getComputedStyle(d.querySelector('${viewport}')).touchAction==='none'`));
   check('board-44px-targets', (await smallTargets('page')).length === 0, await smallTargets('page'));
+  await toolbarWidths('page', 'en');
   // Readable framing: the current-work card is drawn at full size inside the canvas.
   const first = await guest<{ id: string; width: number; inside: boolean; zoom: string }>('page', `const v=d.querySelector('${viewport}').getBoundingClientRect(),n=d.querySelector('[data-testid="map-card-B"]'),r=n.getBoundingClientRect();return {id:n.dataset.task,width:Math.round(r.width),inside:r.left>=v.left-1&&r.right<=v.right+1&&r.top>=v.top-1&&r.bottom<=v.bottom+1,zoom:d.querySelector('${hook('map-zoom-level')}').textContent}`);
   check('board-readable-initial-framing', first.width >= 219 && first.inside, first);
   const canvasHeight = await guest<number>('page', `return d.querySelector('${viewport}').getBoundingClientRect().height`);
   check('board-canvas-leaves-page-scroll-room', canvasHeight <= 300, { canvasHeight });
   await shot('map', 'page');
+  const opening = (f: string) => guest(f, `const view=d.querySelector('${viewport}').getBoundingClientRect(),
+    before=d.querySelector('${hook('map-card-A')}').getBoundingClientRect(),
+    active=d.querySelector('${hook('map-card-B')}').getBoundingClientRect();
+    return {tasks:d.querySelectorAll('.ap-map-card').length, activeWidth:active.width,
+      prerequisiteVisible:Math.max(0,Math.min(view.right,before.right)-Math.max(view.left,before.left)),
+      visibleHeight:Math.max(0,Math.min(view.bottom,before.bottom)-Math.max(view.top,before.top)),
+      activeInside:active.left>=view.left && active.right<=view.right && active.top>=view.top && active.bottom<=view.bottom,
+      connected:!!d.querySelector('path[data-from="A"][data-to="B"]'),
+      prerequisiteLabel:d.querySelector('${hook('map-card-B')} .ap-map-card-prerequisite')?.textContent}`);
+  const checkOpening = async (f: string) => {
+    const measured = await opening(f);
+    check(`${f}-dense-opening`, measured.tasks === 30 && measured.activeInside && measured.activeWidth === 220
+      && measured.connected && measured.prerequisiteVisible >= 44 && measured.visibleHeight >= 44
+      && measured.prerequisiteLabel === '← Prepare release notes', measured);
+  };
+  const checkCardType = async (surface: string, label: string) => {
+    const cards = await guest<boolean>(surface, `return ['A','B','F'].every(id => {
+      const card = d.querySelector('[data-testid="map-card-'+id+'"]');
+      const title = card.querySelector('.ap-map-card-title'), status = card.querySelector('.ap-map-card-status');
+      const word = status.querySelector('.ap-map-card-word'), titleStyle = getComputedStyle(title), wordStyle = getComputedStyle(word);
+      return title.offsetTop + title.offsetHeight <= status.offsetTop && status.offsetTop + status.offsetHeight <= card.clientHeight
+        && parseFloat(titleStyle.fontSize) > parseFloat(wordStyle.fontSize) && Number(titleStyle.fontWeight) > Number(wordStyle.fontWeight)
+        && card.getAttribute('aria-label').includes(title.textContent) && card.getAttribute('aria-label').includes(word.textContent)
+        && status.querySelector('.ap-map-mark').dataset.mark === card.dataset.status
+        && (id !== 'F' || title.offsetHeight === 2 * parseFloat(titleStyle.lineHeight));
+    })`);
+    check(`${label}-title-first-done-working-blocked`, cards);
+  };
+  await checkOpening('page');
+  await checkCardType('page', 'phone-board');
+  const prerequisitePoint = await guest<[number, number]>('page', `const v=d.querySelector('${viewport}').getBoundingClientRect(),
+    r=d.querySelector('${hook('map-card-A')}').getBoundingClientRect(), outer=w.frameElement.getBoundingClientRect();
+    return [outer.left+(Math.max(v.left,r.left)+r.right)/2,outer.top+(Math.max(v.top,r.top)+Math.min(v.bottom,r.bottom))/2]`);
+  await tap(prerequisitePoint);
+  await wait('page', `d.querySelector('${inspector}').dataset.selected==='A'`, 'tap exposed prerequisite');
+  check('opening-prerequisite-title', await guest('page', `return d.querySelector('.ap-map-inspector-title').textContent==='Prepare release notes'`));
+  await tap(await need('page', hook('map-focus-current')));
 
   // Tap selects; the stacked inspector names it; no hover was needed.
   await tap(await need('page', hook('map-card-B')));
@@ -311,6 +379,7 @@ try {
   await wait('page', `d.querySelector('${hook('map-help-trigger')}')?.getAttribute('aria-label')==='Справка и фильтры карты'`, 'Russian map');
   await ready('page');
   check('board-russian-no-overflow', await noOverflow('page') && (await smallTargets('page')).length === 0, await smallTargets('page'));
+  await toolbarWidths('page', 'ru');
   check('board-russian-touch-help', await guest('page', `return (d.querySelector('${hook('map-touch-help')}')?.textContent??'').startsWith('Касание')`));
   await shot('map-ru', 'page');
   await evaluate(`qa.locale='en';qa.ready();true`); await wait('page', `d.querySelector('${hook('map-help-trigger')}')?.getAttribute('aria-label')==='Map help and filters'`, 'English map');
@@ -332,6 +401,9 @@ try {
   await guest('panel', `d.querySelector('${viewport}').scrollIntoView({block:'center'});return true`); await frames2();
   check('rail-root-pointer-hook-host-ready', await guest('panel', `return d.documentElement.getAttribute('${POINTER_HOOK}')==='coarse'&&d.querySelector('${region}').dataset.pointer==='coarse'`));
   check('rail-coarse-and-targets', await guest('panel', `return d.querySelector('${region}').dataset.pointer==='coarse'`) && (await smallTargets('panel')).length === 0 && await noOverflow('panel'), await smallTargets('panel'));
+  await checkOpening('panel');
+  await checkCardType('panel', 'phone-rail');
+  await toolbarWidths('panel', 'en');
   await tap(await need('panel', hook('map-card-B')));
   await wait('panel', `d.querySelector('${inspector}')?.dataset.selected==='B'`, 'rail tap selected');
   await focusCurrent('panel', 'touch');
@@ -355,6 +427,8 @@ try {
   const fitAll = await need('page', hook('map-fit-all'));
   await mouse('mouseMoved', fitAll, 0); await mouse('mousePressed', fitAll); await mouse('mouseReleased', fitAll, 0); await frames2();
   await focusCurrent('page', 'mouse');
+  await checkCardType('page', 'desktop-board');
+  await shot('map-desktop-opening', 'page', viewport);
   // The following mouse/card cases deliberately start from the whole-plan view.
   await guest('page', `d.querySelector('${hook('map-fit-all')}').focus();return true`); await key('Enter');
   const card = await need('page', hook('map-card-C'));
@@ -380,6 +454,17 @@ try {
   await key('ArrowLeft');
   check('desktop-keyboard-navigation', (await selected('page')) !== 'C' && await guest('page', `return d.activeElement?.dataset.task===d.querySelector('${inspector}').dataset.selected`));
   await shot('map-desktop', 'page');
+  await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+  await guest('page', `d.querySelector('${hook('map-follow-working')}').focus();return true`); await key('Enter');
+  check('toolbar-forced-colors-follow', await guest('page', `const btn=d.querySelector('${hook('map-follow-working')}');
+    return w.matchMedia('(forced-colors:active)').matches && btn.getAttribute('aria-pressed')==='true'
+      && getComputedStyle(btn).borderTopWidth==='2px' && btn.matches(':focus-visible')`));
+  const cardSlots = () => guest('page', `return [...d.querySelectorAll('.ap-map-card')].map(card =>
+    [card.dataset.task, card.offsetLeft, card.offsetTop, card.offsetWidth, card.offsetHeight])`);
+  const beforeReport = await cardSlots();
+  fx.reportMap('P-map', { op: 'change', changes: [{ id: 'F', status: 'done' }] });
+  await wait('page', `d.querySelector('${hook('map-card-F')} .ap-map-card-word')?.textContent==='Done'`, 'blocked task completed');
+  check('status-report-preserves-card-slots', beforeReport.length === 30 && JSON.stringify(await cardSlots()) === JSON.stringify(beforeReport));
   check('no-page-errors', c.errors.length === 0, c.errors);
 } catch (error) {
   failure = error instanceof Error ? error.message : String(error);

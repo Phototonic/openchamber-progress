@@ -1,5 +1,6 @@
+import type { HistoryMapLink } from './history-map-reading.ts';
 import { assignmentStates } from './assignment-state.ts';
-import { completionOutcomes } from './completion-preview.ts';
+import { canAssumeCompletion, completionOutcomes } from './completion-preview.ts';
 import type { DigestEvents, ReadingState } from './model.ts';
 import { revisionCounts, scopeChart } from './scope-chart.ts';
 // DOM building blocks shared by the three surfaces. Every string lands through textContent.
@@ -809,7 +810,7 @@ export class ProgressShell {
         const labels = { en: ['Copy update', 'Handoff note'], ru: ['Копировать отчёт', 'Заметка для передачи'], 'zh-CN': ['复制更新', '交接备注'] }[resolveLanguage('auto', vc.env.locale)];
         for (const [i, mode] of (['progress', 'handoff'] as const).entries()) {
           const opener = `summary-open-${mode}`;
-          button(summaries, opener, labels[i]!, () => summary.open(mode, opener), mode === 'progress' ? 'default' : 'outline');
+          button(summaries, opener, labels[i]!, () => summary.open(mode, opener), 'ghost').classList.add('ap-summary-action');
         }
       }
       menu.mount(options.railActions ?? holder);
@@ -2062,11 +2063,41 @@ function tasksHeading(locale: InterfaceLanguage) {
   return h;
 }
 
+const completionWords = {
+  en: ['Preview task completions', 'Assume these tasks finish', 'Would become ready', 'None'],
+  ru: ['Предпросмотр завершения задач', 'Если завершить эти задачи', 'Станут готовы', 'Нет'],
+  'zh-CN': ['预览任务完成后的变化', '假设这些任务已完成', '将就绪的任务', '无'],
+} as const;
+
+export function appendCompletionResults(box: HTMLElement, outcomes: ReturnType<typeof completionOutcomes>, titleOf: (id: string) => string, language: InterfaceLanguage) {
+  const words = completionWords[language];
+  const result = outcomes.ready.map(titleOf);
+  const output = el('p', 'ap-note', `${words[2]} · ${result.join(', ') || words[3]}`);
+  output.setAttribute('role', 'status');
+  const labels = {
+    en: ['Already ready', 'Still waiting', 'Reported blocked', 'Prerequisite unknown'],
+    ru: ['Уже готовы', 'Ещё ожидают', 'Сообщено о блокировке', 'Условие неизвестно'],
+    'zh-CN': ['已就绪', '仍在等待', '已报告受阻', '前置条件未知'],
+  }[language];
+  box.append(output, el('p', 'ap-note', labels[0] + ' · ' + (outcomes.already.map(titleOf).join(', ') || words[3])));
+  if (outcomes.waiting.size) {
+    box.append(el('h4', 'ap-h', labels[1]));
+    const list = el('ul');
+    for (const [id, fact] of outcomes.waiting) {
+      const reasons = fact.prerequisites.map(pr => 'plan' in pr && pr.plan ? pr.plan + '/' + pr.id : titleOf(pr.id));
+      if (fact.blocked) reasons.push(labels[2]);
+      if (fact.incomplete) reasons.push(labels[3]);
+      list.append(el('li', '', titleOf(id) + ' · ' + reasons.join(', ')));
+    }
+    box.append(list);
+  }
+}
+
 function completionPreview(p: Paint) {
   const { reading, dependencyTasks: tasks } = p;
   const relations = p.detail.relations;
   if (!reading || !tasks || !p.env.view.fresh || !relations) return null;
-  const candidates = [...tasks].filter(([, t]) => ['pending', 'working', 'blocked'].includes(t.status));
+  const candidates = [...tasks].filter(([, t]) => canAssumeCompletion(t.status));
   if (candidates.length < 2) return null;
   if (relations.coverage !== 'complete') {
     const unavailable = {
@@ -2076,11 +2107,7 @@ function completionPreview(p: Paint) {
     }[p.env.locale];
     return testid(el('p', 'ap-note', unavailable), 'preview-unavailable');
   }
-  const words = {
-    en: ['Preview task completions', 'Assume these tasks finish', 'Would become ready', 'None'],
-    ru: ['Предпросмотр завершения задач', 'Если завершить эти задачи', 'Станут готовы', 'Нет'],
-    'zh-CN': ['预览任务完成后的变化', '假设这些任务已完成', '将就绪的任务', '无'],
-  }[p.env.locale];
+  const words = completionWords[p.env.locale];
   const state = reading.preview;
   const open = state?.revision === p.plan.revision && state.token === relations.token;
   const box = el('section', 'ap-section ap-completion-preview');
@@ -2099,26 +2126,8 @@ function completionPreview(p: Paint) {
     label.append(input, el('span', '', p.byId.get(id)!.title)); field.append(label);
   }
   const outcomes = completionOutcomes(tasks, selected);
-  const result = outcomes.ready.map(id => p.byId.get(id)!.title);
-  const output = el('p', 'ap-note', `${words[2]} · ${result.join(', ') || words[3]}`);
-  output.setAttribute('role', 'status');
-  const labels = {
-    en: ['Already ready', 'Still waiting', 'Reported blocked', 'Prerequisite unknown'],
-    ru: ['Уже готовы', 'Ещё ожидают', 'Сообщено о блокировке', 'Условие неизвестно'],
-    'zh-CN': ['已就绪', '仍在等待', '已报告受阻', '前置条件未知'],
-  }[p.env.locale];
-  box.append(field, output, el('p', 'ap-note', labels[0] + ' · ' + (outcomes.already.map(id => p.byId.get(id)!.title).join(', ') || words[3])));
-  if (outcomes.waiting.size) {
-    box.append(el('h4', 'ap-h', labels[1]));
-    const list = el('ul');
-    for (const [id, fact] of outcomes.waiting) {
-      const reasons = fact.prerequisites.map(pr => 'plan' in pr && pr.plan ? pr.plan + '/' + pr.id : p.byId.get(pr.id)?.title ?? pr.id);
-      if (fact.blocked) reasons.push(labels[2]);
-      if (fact.incomplete) reasons.push(labels[3]);
-      list.append(el('li', '', p.byId.get(id)!.title + ' · ' + reasons.join(', ')));
-    }
-    box.append(list);
-  }
+  box.append(field);
+  appendCompletionResults(box, outcomes, id => p.byId.get(id)?.title ?? id, p.env.locale);
   return box;
 }
 
@@ -2483,7 +2492,7 @@ export function planActivityBlock(plan: PlanView, view: PlanActivityView, env: E
 }
 
 export function historyBlock(plan: PlanView, value: Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }> | null, env: Env, retry?: () => void,
-  point?: { inspect: (rev: number) => void; describe: (events: DigestEvents) => string; selected?: ReadingState['revisionDetail'] }) {
+  point?: { mapLink?: HistoryMapLink; inspect: (rev: number) => void; describe: (events: DigestEvents) => string; selected?: ReadingState['revisionDetail'] }) {
   const section = testid(el('section', 'ap-section'), `history-${plan.id}`);
   section.append(el('h3', 'ap-h', say('Revisions', env.locale)));
   if (!value || value.state !== 'ready') { section.append(partState('history-loading', say('history', env.locale), value, retry, env.locale)); return section; }
@@ -2517,7 +2526,12 @@ export function historyBlock(plan: PlanView, value: Loadable<{ entries: HistoryE
         else {
           if (!result.complete || result.details.truncated) box.append(labels[4]);
           if (result.complete && !result.tasks.length) box.append(labels[3]);
-          for (const task of result.tasks) box.append(el('p', '', task.title + ' · ' + point.describe(task.occurrences)));
+          for (const task of result.tasks) {
+            const row = el('p', '', task.title + ' · ' + point.describe(task.occurrences));
+            const reference = task.references.find(ref => ref.to === e.revision);
+            if (reference) point.mapLink?.(row, 'revision', task.id, e.revision, reference);
+            box.append(row);
+          }
         }
         li.append(box);
       }

@@ -82,6 +82,9 @@ export const PHONE_CSS = `
 /* Phone layout (phone-layout.ts). Desktop without hints is unchanged: every inset/keyboard term is 0. */
 html${SURFACES}{scroll-padding-bottom:calc(${SAFE_B} + ${KEYBOARD})}
 .ap[data-surface="panel"]{padding-top:max(14px,${SAFE_T});padding-left:max(14px,${SAFE_L});padding-right:max(14px,${SAFE_R});padding-bottom:calc(16px + ${SAFE_B} + ${KEYBOARD})}
+/* The phone workspace mounts its panel below the host tab strip. Its device.insets.top
+   describes the outer shell; only the guest viewport's own top inset could overlap here. */
+html[${H.formFactor}="phone"] .ap[data-surface="panel"]{padding-top:max(14px,env(safe-area-inset-top,0px))}
 .ap[data-surface="page"]{padding-top:max(18px,${SAFE_T});padding-left:max(22px,${SAFE_L});padding-right:max(22px,${SAFE_R});padding-bottom:calc(22px + ${SAFE_B} + ${KEYBOARD})}
 @media(max-width:${PHONE_MAX_WIDTH_PX}px){
 .ap[data-surface="page"]{padding-top:max(12px,${SAFE_T});padding-left:max(12px,${SAFE_L});padding-right:max(12px,${SAFE_R});gap:14px}

@@ -84,7 +84,7 @@ export const MAP_CSS = `
 .ap-map[data-pointer="coarse"] .ap-map-toolbar{gap:6px 8px}
 .ap-map[data-pointer="coarse"] .oc-sdk-btn{min-width:44px;min-height:44px}
 .ap-map[data-pointer="coarse"] .ap-map-select{height:44px;font-size:16px}
-.ap-map[data-pointer="coarse"] :is(.ap-map-help-trigger,.ap-map-groups>summary){box-sizing:border-box;min-height:44px;padding-block:12px}
+.ap-map[data-pointer="coarse"] :is(.ap-map-help-trigger,.ap-map-groups>summary,.ap-map-preview-results>summary){box-sizing:border-box;min-height:44px;padding-block:12px}
 .ap-map[data-pointer="coarse"] .ap-map-rel-item{min-height:44px;align-items:center}
 .ap-map[data-pointer="coarse"] .ap-map-rel-item>.ap-map-mark{margin-top:0}
 :root[${POINTER}="coarse"] .ap-map-switch .oc-sdk-btn{min-width:44px;min-height:44px}
@@ -92,7 +92,7 @@ export const MAP_CSS = `
 .ap-map-viewport[data-dragging]{cursor:grabbing}
 .ap-map-viewport[data-interactive] .ap-map-world{position:absolute;left:0;top:0;transform-origin:0 0}
 .ap-map-viewport[data-interactive]:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-3px}
-.ap-map-toolbar{position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;padding:4px;border:1px solid var(--oc-border);border-bottom:0;border-radius:var(--oc-radius,10px) var(--oc-radius,10px) 0 0;background:var(--oc-muted-surface)}
+.ap-map-toolbar{position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;padding:4px 2px}
 .ap-map-toolbar>[data-testid="plan-view"]{display:flex;flex-wrap:wrap;gap:0;margin-right:auto;min-width:0}
 .ap-map-toolbar>[data-testid="plan-view"] .oc-sdk-btn{padding-inline:6px}
 .ap-map-filter-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:12px;color:var(--oc-muted)}
@@ -112,6 +112,10 @@ export const MAP_CSS = `
 .ap-map-help{min-width:0;font-size:12px;color:var(--oc-muted)}
 .ap-map-help-trigger{position:relative;display:flex;align-items:center;justify-content:center;box-sizing:border-box;cursor:pointer;width:28px;height:28px;border:1px solid var(--oc-border);border-radius:6px;background:var(--oc-bg);color:var(--oc-fg);font-weight:600;list-style:none}
 .ap-map-help-trigger::-webkit-details-marker{display:none}
+.ap-map-toolbar :is(.ap-map-tool,.ap-map-help-trigger){border-color:transparent;background:transparent}
+.ap-map-toolbar :is(.ap-map-tool,.ap-map-help-trigger):hover,.ap-map-help[open]>.ap-map-help-trigger{background:var(--oc-hover,var(--oc-muted-surface))}
+.ap-map-toolbar .ap-map-tool[aria-pressed="true"]{border-color:currentColor;background:var(--oc-muted-surface)}
+.ap-map-stage .ap-map-viewport[data-interactive]{border-radius:var(--oc-radius,10px)}
 .ap-map-help-trigger[data-filtered]::after{content:"";position:absolute;top:2px;right:2px;width:5px;height:5px;border-radius:50%;background:var(--oc-primary)}
 .ap-map-help[open]>.ap-map-help-body{position:absolute;z-index:6;top:calc(100% + 4px);right:0;box-sizing:border-box;width:min(34rem,100%);max-height:min(65vh,32rem);overflow:auto;overscroll-behavior:contain;padding:12px;border:1px solid var(--oc-border);border-radius:6px;background:var(--oc-bg);box-shadow:0 6px 18px color-mix(in srgb,var(--oc-fg) 14%,transparent)}
 .ap-map-help-body .ap-map-controls{padding-top:0;border:0;align-items:flex-start}
@@ -123,9 +127,32 @@ export const MAP_CSS = `
 .ap-map-help-trigger:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
 .ap-map-help-body{display:flex;flex-direction:column;gap:4px;padding:8px 0}
 .ap-map-help:not([open])>.ap-map-help-body{display:none}
-@container ap-map (max-width:399px){
-  .ap-map-toolbar{flex-wrap:wrap}
-  .ap-map-toolbar>[data-testid="plan-view"]{flex:1 1 100%;margin-right:0}
+/* Reserve a column for Help. Follow can use two lines of text within its touch target. */
+@container ap-map (max-width:639px){
+  .ap-map-toolbar{display:grid;grid-template-columns:auto auto auto minmax(44px,max-content) auto;justify-content:start}
+  .ap-map-toolbar>[data-testid="plan-view"]{grid-column:1/-1;margin-right:0}
+  .ap-map-toolbar .ap-map-tool-set{flex-wrap:nowrap;min-width:max-content}
+  .ap-map-toolbar .ap-map-help{min-width:max-content}
+  .ap-map-toolbar .ap-map-tool[data-text]{white-space:normal;overflow-wrap:anywhere;padding:2px 4px;line-height:1.15}
+  .ap-map-toolbar .ap-map-tool[data-text]>.ap-map-icon{display:none}
+}
+@container ap-map (max-width:319px){
+  .ap-map-toolbar .ap-map-tool[data-text]>.ap-map-icon{display:block}
+  .ap-map-toolbar .ap-map-tool[data-text]>span{display:none}
+}
+@container ap-map (max-width:283px){
+  .ap-map[data-pointer="coarse"] :is(.ap-map-toolbar,.ap-map-tool-set){gap:0}
+}
+/* Below the width of six touch targets and toolbar padding, keep Focus, Follow and Help together. */
+@container ap-map (max-width:267px){
+  .ap-map-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .ap-map-toolbar .ap-map-tool-set{grid-column:span 2}
+  .ap-map-toolbar .ap-map-help-trigger{margin-inline:auto}
+}
+@container ap-map (max-width:145px){
+  .ap-map-toolbar{display:flex;flex-wrap:wrap}
+  .ap-map-toolbar>[data-testid="plan-view"]{flex-basis:100%}
+  .ap-map-toolbar .ap-map-tool-set{flex-wrap:wrap;min-width:0}
 }
 .ap-map-help strong{color:var(--oc-fg);font-weight:600}
 .ap-map-keys{line-height:1.5}
@@ -149,7 +176,6 @@ export const MAP_CSS = `
 .ap-map-card:is([data-mark="done"],[data-mark="skipped"]){background:color-mix(in srgb,var(--oc-fg) 3%,var(--oc-bg));box-shadow:none}
 .ap-map-card[data-mark="done"]{--ap-map-accent:color-mix(in srgb,var(--oc-success) 50%,transparent)}
 .ap-map-card[data-mark="skipped"]{border-style:dashed}
-.ap-map-card:is([data-mark="done"],[data-mark="skipped"]) .ap-map-card-title{color:var(--oc-muted)}
 .ap-map-card[aria-current="true"]{border-color:var(--oc-primary);background:color-mix(in srgb,var(--oc-primary) 7%,var(--oc-bg));box-shadow:0 0 0 1.5px var(--oc-primary),0 6px 16px color-mix(in srgb,var(--oc-fg) 14%,transparent)}
 /* Zoom-safe rings: inside the transformed world, one screen pixel is 1px / zoom (capped). */
 .ap-map-viewport[data-interactive] .ap-map-world{--ap-map-px:max(1px,min(calc(1px / var(--ap-map-zoom,1)),14px))}
@@ -166,6 +192,14 @@ export const MAP_CSS = `
 .ap-map-viewport[data-interactive] .ap-map-card[data-related="downstream"]{border-width:calc(3 * var(--ap-map-px))}
 .ap-map-card-rel{position:absolute;z-index:1;transform:translateX(-100%);padding:0 6px;border:1px solid currentColor;border-radius:4px;background:var(--oc-bg);font-size:10px;font-weight:600;letter-spacing:.02em;line-height:14px;white-space:nowrap;pointer-events:none;color:var(--oc-primary-text,var(--oc-primary))}
 .ap-map-card-rel[data-related="downstream"]{border-style:double;border-width:3px;line-height:10px}
+.ap-map-preview-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;flex-wrap:wrap}
+.ap-map-preview-results{padding:4px 8px;overflow-wrap:anywhere}
+.ap-map-preview-results summary{cursor:pointer}
+.ap-map-card-rel[data-preview="assumed"]{border-style:dashed}
+.ap-map-card-rel[data-preview="ready"]{background:var(--oc-primary);color:var(--oc-primary-foreground,var(--oc-bg))}
+.ap-map-card-rel[data-preview="remaining"]{border-width:2px}
+.ap-map-edge[data-preview="assumed"]{stroke:var(--oc-primary);stroke-width:2.5;stroke-dasharray:6 3}
+.ap-map-edge[data-preview="remaining"]{stroke:var(--oc-warning);stroke-width:2.5}
 .ap-map-edge[data-path]{stroke:var(--oc-primary);stroke-width:2.25;opacity:1}
 .ap-map-marker-path .ap-map-arrowhead{fill:var(--oc-primary)}
 .ap-map-chain{font-size:11.5px}
@@ -190,27 +224,21 @@ export const MAP_CSS = `
 [data-motion="on"] .ap-map-flows .ap-map-bead{animation:ap-map-flow 2.4s linear infinite}
 @keyframes ap-map-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:-40}}
 .ap-map-card-status{display:flex;align-items:center;gap:6px;min-width:0;font-size:11px;font-weight:600;line-height:16px}
+.ap-map-card>.ap-map-card-status{flex:none;font-weight:400}
 .ap-map-card-word{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--oc-muted)}
-:is(.ap-map-card,.ap-map-card-status)[data-mark="working"] .ap-map-card-word{color:var(--oc-info-text)}
-:is(.ap-map-card,.ap-map-card-status)[data-mark="ready"] .ap-map-card-word{color:var(--oc-success-text,var(--oc-success))}
-:is(.ap-map-card,.ap-map-card-status)[data-mark="blocked"] .ap-map-card-word{color:var(--oc-warning-text,var(--oc-warning))}
-.ap-map-card-title{flex:0 1 auto;min-height:0;max-height:calc(2em * 1.35);font-size:12.5px;font-weight:500;line-height:1.35;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.ap-map-card-status[data-mark="working"] .ap-map-card-word{color:var(--oc-info-text)}
+.ap-map-card-status[data-mark="ready"] .ap-map-card-word{color:var(--oc-success-text,var(--oc-success))}
+.ap-map-card-status[data-mark="blocked"] .ap-map-card-word{color:var(--oc-warning-text,var(--oc-warning))}
+.ap-map-card-title{flex:0 1 auto;min-height:0;max-height:2lh;font-size:14px;font-weight:600;line-height:18px;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .ap-map-card-foot{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;font-size:11px;line-height:16px;color:var(--oc-muted)}
 .ap-map-card-group{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* Attribution line (S4): one 16px line that takes the title's second line inside the same fixed
-   slot, so no card ever grows, moves or reflows its other rows. Session activity is a small square
-   on the assigned session's name (status marks are round): filled = active, outlined = waiting for
-   input. Words live in the card name, inspector and help; no animation. */
-/* Four rows need 77px; tighter padding/gaps leave room for the thickest selection/chain borders
-   (forced colours, zoomed-out rings) so the one-line title is never squeezed mid-glyph. */
+/* An attributed task keeps a two-line title above its status and session line. */
 .ap-map-card[data-who]{gap:4px;padding-top:7px;padding-bottom:6px}
-.ap-map-card[data-who] .ap-map-card-title{flex:none;-webkit-line-clamp:2;max-height:calc(2em * 1.35)}
-.ap-map-card[data-who] .ap-map-card-status{flex:none}
 .ap-map-card-who{display:flex;align-items:center;min-width:0;font-size:11px;line-height:16px;color:var(--oc-muted)}
 .ap-map-card-who-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ap-map-card-who[data-attribution="assigned"] .ap-map-card-who-text{color:var(--oc-fg)}
-.ap-map-card-child{flex:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--oc-muted);font-size:11px;line-height:15px}
-.ap-map-card[data-who]:has(.ap-map-card-child) .ap-map-card-title{flex:0 1 auto}
+.ap-map-card-child,.ap-map-card-prerequisite{flex:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--oc-muted);font-size:11px;line-height:15px}
+.ap-map-card[data-who]:has(.ap-map-card-child){gap:2px;padding-block:2px}
 .ap-map-live-mark{display:inline-block;width:8px;height:8px;margin:0 4px 0 1px;border-radius:2px;background:var(--oc-info);vertical-align:0;forced-color-adjust:none}
 .ap-map-live-mark[data-live="waiting"]{background:transparent;border:1.5px solid var(--oc-warning)}
 .ap-map-who-live{display:inline-flex;align-items:center;gap:2px;font-weight:600;color:var(--oc-info-text)}
@@ -264,7 +292,8 @@ export const MAP_CSS = `
 .ap-map-group-list li{display:flex;flex-direction:column;gap:1px;min-width:0;padding-left:10px;border-left:2px solid var(--oc-border)}
 .ap-map-group-name{font-weight:500;overflow-wrap:anywhere}
 @media(forced-colors:active){
-.ap-map-tool[aria-pressed="true"]{border:2px solid Highlight;color:Highlight}
+.ap-map-toolbar :is(.ap-map-help-trigger,.ap-map-tool){border-color:ButtonText}
+.ap-map-toolbar .ap-map-tool[aria-pressed="true"]{border:2px solid Highlight;color:Highlight}
 .ap-map-viewport{background:Canvas;border-color:CanvasText}
 .ap-map-card,.ap-map-card[data-mark]{border-color:CanvasText;background:Canvas;color:CanvasText;box-shadow:none}
 .ap-map :is(.ap-map-card,.ap-map-card-status,.ap-map-stats) :is(.ap-map-card-word,.ap-map-card-title,.ap-map-card-foot,strong,.ap-map-card-unlocks){color:CanvasText}
@@ -277,7 +306,6 @@ export const MAP_CSS = `
 .ap-map-viewport[data-interactive] .ap-map-card:focus-visible{outline:calc(3 * var(--ap-map-px)) solid CanvasText;outline-offset:calc(2 * var(--ap-map-px))}
 .ap-map-card[data-related]{border-color:CanvasText}
 .ap-map-card-rel{color:CanvasText;border-color:CanvasText}
-.ap-map-toolbar{border-color:CanvasText}
 .ap-map-inspector[data-placement="over"]{border:2px solid CanvasText;background:Canvas;box-shadow:none}
 .ap-map-close{border:1px solid ButtonText;background:ButtonFace;color:ButtonText}
 .ap-map .ap-map-edge[data-path]{stroke:Highlight;stroke-width:3}

@@ -1,3 +1,4 @@
+import { historyMapReading, restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
 import { taskHistoryReading } from '../shared/task-history-reading.ts';
 import { revisionHistory } from '../shared/revision-history-reading.ts';
 import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
@@ -15,7 +16,7 @@ import { cleanupBlock, cleanupNotice } from '../shared/cleanup-view.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
 import { runClaim, subagentsBlock } from '../shared/census-view.ts';
 import { planProject, sessionLabel } from '../shared/live.ts';
-import { createMapFrame, preserveMapFocus } from '../shared/dependency-map-view.ts';
+import { createMapFrame, missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-view.ts';
 import { warningLine } from '../shared/primitives.ts';
 import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView } from '../shared/default-view.ts';
 import { automaticPlanForChoices, railPlanKey as storeKey } from '../shared/plan-selection.ts';
@@ -144,8 +145,10 @@ startView<Ui>({
   retire: (reason) => { if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); } reporting.retire(); railMap.retire(reason); },
   afterPaint: (root, vc) => {
     shell.afterPaint(root);
+    restoreHistoryMapFocus(root, vc.reading);
     railMap.afterPaint(root, vc, current(vc), listSwitch);
   },
+  missingFocus: missingMapPreviewFocus,
   preserveFocus: preserveMapFocus,
   // The chosen plan is remembered per session, so reopening the panel keeps it.
   onContext: (vc) => {
@@ -235,30 +238,36 @@ startView<Ui>({
       });
       if (returnBlock) root.append(returnBlock);
       if (plan) root.dataset.readingMode = vc.ui.presentation === 'list' ? 'progress' : vc.ui.presentation;
+      const navigation = plan && historyMapReading(vc, plan, item => { railMap.enter(item); chooseView(vc, 'map'); }, () => chooseView(vc, 'history'));
       const change = (mode: DetailView) => {
+        if (mode === 'history' && navigation?.visiting) { navigation.back(); return; }
+        navigation?.cancel();
         if (mode === 'list' && mapShown) { railMap.leave(true); return; }
         if (mode === 'map') railMap.enter(); else railMap.leave();
         chooseView(vc, mode);
       };
-      const retrospective = plan && taskHistoryReading(vc, plan, () => chooseView(vc, 'history'));
+      const retrospective = plan && taskHistoryReading(vc, plan, () => chooseView(vc, 'history'), navigation?.link);
       const viewSwitch = plan && session ? shell.switchView(vc.ui.presentation, change, language) : undefined;
       if (viewSwitch && !mapShown) root.append(viewSwitch);
       if (plan && mapShown && session) {
         // The map keeps its own header and title; the compact picker stays above it.
         const host = testid(el('div', 'ap-map-host'), 'map-host');
         root.append(host);
-        railMap.paint(host, vc, { plan, viewSwitch, scope: `rail:${session}`, runs: runRequest ? { request: runRequest.request, panel: runs } : null, census: censusFor(session, vc.directory, vc.live) });
+        const result = railMap.paint(host, vc, { plan, viewSwitch, scope: `rail:${session}`, runs: runRequest ? { request: runRequest.request, panel: runs } : null, census: censusFor(session, vc.directory, vc.live) });
+        navigation?.map(host, result);
         root.append(cleanupBlock(vc, plan));
       } else if (plan && vc.ui.presentation === 'document') {
         const docHooks = { get: () => vc.document(plan), request: () => vc.requestDocument(plan) };
         root.append(documentView(root, env.locale, shell.documentBack(change), documentBlock(plan, env, 'inline', docHooks)), cleanupBlock(vc, plan));
         return;
       } else if (plan && vc.ui.presentation === 'history') {
+        const notice = navigation?.historyNotice();
+        if (notice) root.append(notice);
         if (!vc.history(plan)) vc.requestHistory(plan);
         const current = vc.detail(plan);
         const task = current?.state === 'ready' && retrospective!.taskPicker(current.value);
         if (task) root.append(task);
-        root.append(revisionHistory(vc, plan), cleanupBlock(vc, plan));
+        root.append(revisionHistory(vc, plan, navigation?.link), cleanupBlock(vc, plan));
       } else if (plan) {
         // D8 wiring (S2-H): pass `pending: true` while this reading's default view is undecided, so
         // only the loading placeholder paints (no complete rows) until List or Map is settled.

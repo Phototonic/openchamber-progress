@@ -57,6 +57,12 @@ const change = (minute: number, changes: Record<string, Status>) => report(minut
 // task without a working report.
 report(-5, { op: 'start', plan: 'P2', title: 'Rotate archive keys', items: [task('u1', 'Archive old logs', 'done'), task('u2', 'Rotate signing keys')] });
 report(-5, { op: 'finish', plan: 'P2', outcome: 'finished', changes: [{ id: 'u2', status: 'skipped' }] });
+// A retained window with measured zero blocked time and no evidence for the full span.
+report(-12, { op: 'start', plan: 'P4', title: 'Verify the archive index and reconcile outstanding records before the maintenance window closes', items: [task('index', 'Check archive index')] });
+report(-11, { op: 'change', plan: 'P4', changes: [{ id: 'index', status: 'working' }] });
+report(-10, { op: 'finish', plan: 'P4', outcome: 'finished', changes: [{ id: 'index', status: 'done' }] });
+f.store.db.prepare('DELETE FROM contributions WHERE source=? AND plan=? AND revision=1').run(f.source.id, 'P4');
+f.store.db.prepare('DELETE FROM revisions WHERE source=? AND plan=? AND revision=1').run(f.source.id, 'P4');
 // The selected plan: the 8-minute example through a wait, a sub-minute task, an unknown and a skipped one.
 report(0, { op: 'start', plan: 'P1', title: 'Release notes', items: [task('waited', 'Draft the release notes', 'working'), task('quick', 'Tag the build'), task('unknown', 'Check the download mirror'), task('skip', 'Optional benchmark run', 'working'), task('live', 'Publish the notes')] });
 change(2, { waited: 'blocked' });
@@ -361,10 +367,41 @@ try {
   await wait('page', `d.querySelector('[data-testid="insights-retry"] button')`, 'failed reads offer retry');
   rejectInsights = false;
   await click('page', '[data-testid="insights-retry"] button');
-  await wait('page', `d.querySelector('[data-testid="insight-plan-P1"]')?.closest('article')?.querySelectorAll('dd')[1]?.textContent==='3 min'`, 'observed blocked time after retry');
-  await wait('page', `d.querySelector('[data-testid="insights-page"]')?.textContent.includes('Rotate archive keys')`, 'second closed plan');
-  check('board:plan-insights', true);
+  await wait('page', `d.querySelector('[data-testid="insight-plan-P1"]')?.closest('tr')?.querySelectorAll('.ap-insight-value')[1]?.textContent==='3 min'`, 'observed blocked time after retry');
+  const comparison = await guest('page', `
+    const table = d.querySelector('.ap-insights-table');
+    const columns = [...table.querySelectorAll('thead th[scope=col]')];
+    const rows = [...table.querySelectorAll('tbody tr')];
+    const left = cell => cell.getBoundingClientRect().left;
+    const aligned = rows.every(row => row.querySelector('th[scope=row] button') &&
+      [...row.cells].every((cell, i) => Math.abs(left(cell) - left(columns[i])) < 1));
+    const values = id => [...table.querySelector('[data-testid="insight-plan-'+id+'"]').closest('tr')
+      .querySelectorAll('.ap-insight-value')].map(cell => cell.innerText);
+    return { columns:columns.map(c => c.textContent), aligned, unknown:values('P2'), partial:values('P4') };
+  `);
+  check('board:aligned-plan-insights', comparison.aligned && comparison.columns.join('|') === 'Plan|Reported span|Blocked task time|Revision coverage', comparison);
+  check('board:insights-unknown-and-zero', comparison.unknown[1] === 'Unknown' && comparison.partial[0] === 'Unknown' && comparison.partial[1].includes('0 min') && comparison.partial[1].includes('Covered revisions only') && comparison.partial[2] === 'r2–r3', comparison);
   await shot('page', 'closed-plan-insights', '[data-testid="insights-page"]', 2);
+  await show(['page'], 320);
+  const phone = await guest('page', `
+    const table = d.querySelector('.ap-insights-table');
+    const name = table.querySelector('[data-testid="insight-plan-P4"] button');
+    const xs = [...table.querySelectorAll('.ap-insight-value')].map(cell => cell.getBoundingClientRect().left);
+    const labels = [...table.querySelectorAll('td')].map(cell => cell.firstElementChild);
+    return {
+      aligned: Math.max(...xs) - Math.min(...xs) < 1,
+      labeled: labels.every(label => label.getBoundingClientRect().width > 0 && label.getAttribute('aria-hidden') === 'true'),
+      fits: table.getBoundingClientRect().right <= w.innerWidth && name.scrollWidth <= name.clientWidth + 1 && name.scrollHeight <= name.clientHeight + 1
+    };
+  `);
+  check('phone:stacked-insights-labels-and-long-title', phone.aligned && phone.labeled && phone.fits, phone);
+  const frames = await c.send('Page.getFrameTree');
+  const frameId = frames.frameTree.childFrames.find((entry: any) => entry.frame.url.endsWith('/ui/page/index.html')).frame.id;
+  const ax = await c.send('Accessibility.getFullAXTree', { frameId });
+  const names = (role: string) => ax.nodes.filter((n: any) => n.role?.value === role).map((n: any) => n.name?.value);
+  check('phone:comparison-accessibility-tree', names('table').includes('Insights') && names('rowheader').includes('Release notes') && ['Plan','Reported span','Blocked task time','Revision coverage'].every(label => names('columnheader').includes(label)) && names('cell').includes('3 min'));
+  await shot('page', 'closed-plan-insights-phone', '[data-testid="insights-page"]', 2);
+  await show(['page'], 1200);
   const requestMark = (await requests()).length;
   await new Promise(resolve => setTimeout(resolve, 6500));
   const hiddenReads = (await requests()).slice(requestMark).filter(q => q.frame === 'page' &&
@@ -422,22 +459,22 @@ try {
   await guest('page', historyButton('Latest reports') + '.click();return true');
   await wait('page', historyButton('Older reports'), 'fresh page recovered');
   await guest('page', historyButton('Older reports') + '.click();return true');
-  await wait('page', `[...d.querySelectorAll('[data-testid="task-report-panel"] .ap-history-rev')].some(n=>n.textContent==='r1')`, 'older page reaches task creation');
+  await wait('page', `[...d.querySelectorAll('[data-testid="task-report-panel"] .ap-history-rev')].some(n=>n.textContent==='Revision 1')`, 'older page reaches task creation');
   check('board:recover-expired-cursor-and-page', true);
-  for (let n = 0; n < 5; n++) {
+  for (let n = 0; n < 4; n++) {
     const plan = 'archive-' + n;
     report(16, { op: 'start', plan, title: 'Archive batch ' + n, items: [task('file', 'File records')] });
     report(17, { op: 'finish', plan, outcome: 'finished', changes: [{ id: 'file', status: 'done' }] });
   }
   await click('page', '[data-testid="board-insights"] button');
-  await wait('page', `d.querySelector('[data-testid="insights-next"] button') && d.querySelectorAll('.ap-insight button').length===6`, 'six plans per page', 20000);
-  const firstTitles = await guest<string[]>('page', `return [...d.querySelectorAll('.ap-insight button')].map(b=>b.textContent)`);
+  await wait('page', `d.querySelector('[data-testid="insights-next"] button') && d.querySelectorAll('.ap-insights-table tbody th button').length===6`, 'six plans per page', 20000);
+  const firstTitles = await guest<string[]>('page', `return [...d.querySelectorAll('.ap-insights-table tbody th button')].map(b=>b.textContent)`);
   await click('page', '[data-testid="insights-next"] button');
-  await wait('page', `d.querySelectorAll('.ap-insight button').length===1`, 'last page of seven');
-  const lastTitle = await guest<string>('page', `return d.querySelector('.ap-insight button').textContent`);
+  await wait('page', `d.querySelectorAll('.ap-insights-table tbody th button').length===1`, 'last page of seven');
+  const lastTitle = await guest<string>('page', `return d.querySelector('.ap-insights-table tbody th button').textContent`);
   check('board:insights-pages-disjoint', !firstTitles.includes(lastTitle));
   await click('page', '[data-testid="insights-previous"] button');
-  await wait('page', `d.querySelectorAll('.ap-insight button').length===6`, 'previous page restored');
+  await wait('page', `d.querySelectorAll('.ap-insights-table tbody th button').length===6`, 'previous page restored');
   const all = await requests();
   check('requests:reads-only-first-page-opt-in-status-never', all.every((q) => q.method === 'GET' || q.path.startsWith('/v1/subagent-runs')) && all.filter((q) => q.durations !== null).every((q) => q.path === '/v1/plan' && !q.cursor && q.frame !== 'status'));
   check('no-console-errors', c.errors.length === 0, c.errors);
