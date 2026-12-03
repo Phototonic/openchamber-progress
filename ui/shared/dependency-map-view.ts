@@ -1216,7 +1216,7 @@ export function createDependencyMapView(): DependencyMapView {
         // A proven running session gets one line without taking the title's second line.
         const who = attributionOf(id);
         card.dataset.attribution = who.kind;
-        card.append(statusRow, title);
+        card.append(title, statusRow);
         const child = childProgress(id);
         const assigned = v.current ? v.assignmentLine?.(id) : null;
         const runMark = assigned ? null : who.live;

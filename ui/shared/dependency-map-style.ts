@@ -176,7 +176,6 @@ export const MAP_CSS = `
 .ap-map-card:is([data-mark="done"],[data-mark="skipped"]){background:color-mix(in srgb,var(--oc-fg) 3%,var(--oc-bg));box-shadow:none}
 .ap-map-card[data-mark="done"]{--ap-map-accent:color-mix(in srgb,var(--oc-success) 50%,transparent)}
 .ap-map-card[data-mark="skipped"]{border-style:dashed}
-.ap-map-card:is([data-mark="done"],[data-mark="skipped"]) .ap-map-card-title{color:var(--oc-muted)}
 .ap-map-card[aria-current="true"]{border-color:var(--oc-primary);background:color-mix(in srgb,var(--oc-primary) 7%,var(--oc-bg));box-shadow:0 0 0 1.5px var(--oc-primary),0 6px 16px color-mix(in srgb,var(--oc-fg) 14%,transparent)}
 /* Zoom-safe rings: inside the transformed world, one screen pixel is 1px / zoom (capped). */
 .ap-map-viewport[data-interactive] .ap-map-world{--ap-map-px:max(1px,min(calc(1px / var(--ap-map-zoom,1)),14px))}
@@ -217,27 +216,21 @@ export const MAP_CSS = `
 [data-motion="on"] .ap-map-flows .ap-map-bead{animation:ap-map-flow 2.4s linear infinite}
 @keyframes ap-map-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:-40}}
 .ap-map-card-status{display:flex;align-items:center;gap:6px;min-width:0;font-size:11px;font-weight:600;line-height:16px}
+.ap-map-card>.ap-map-card-status{flex:none;font-weight:400}
 .ap-map-card-word{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--oc-muted)}
-:is(.ap-map-card,.ap-map-card-status)[data-mark="working"] .ap-map-card-word{color:var(--oc-info-text)}
-:is(.ap-map-card,.ap-map-card-status)[data-mark="ready"] .ap-map-card-word{color:var(--oc-success-text,var(--oc-success))}
-:is(.ap-map-card,.ap-map-card-status)[data-mark="blocked"] .ap-map-card-word{color:var(--oc-warning-text,var(--oc-warning))}
-.ap-map-card-title{flex:0 1 auto;min-height:0;max-height:calc(2em * 1.35);font-size:12.5px;font-weight:500;line-height:1.35;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.ap-map-card-status[data-mark="working"] .ap-map-card-word{color:var(--oc-info-text)}
+.ap-map-card-status[data-mark="ready"] .ap-map-card-word{color:var(--oc-success-text,var(--oc-success))}
+.ap-map-card-status[data-mark="blocked"] .ap-map-card-word{color:var(--oc-warning-text,var(--oc-warning))}
+.ap-map-card-title{flex:0 1 auto;min-height:0;max-height:2lh;font-size:14px;font-weight:600;line-height:18px;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .ap-map-card-foot{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;font-size:11px;line-height:16px;color:var(--oc-muted)}
 .ap-map-card-group{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* Attribution line (S4): one 16px line that takes the title's second line inside the same fixed
-   slot, so no card ever grows, moves or reflows its other rows. Session activity is a small square
-   on the assigned session's name (status marks are round): filled = active, outlined = waiting for
-   input. Words live in the card name, inspector and help; no animation. */
-/* Four rows need 77px; tighter padding/gaps leave room for the thickest selection/chain borders
-   (forced colours, zoomed-out rings) so the one-line title is never squeezed mid-glyph. */
+/* An attributed task keeps a two-line title above its status and session line. */
 .ap-map-card[data-who]{gap:4px;padding-top:7px;padding-bottom:6px}
-.ap-map-card[data-who] .ap-map-card-title{flex:none;-webkit-line-clamp:2;max-height:calc(2em * 1.35)}
-.ap-map-card[data-who] .ap-map-card-status{flex:none}
 .ap-map-card-who{display:flex;align-items:center;min-width:0;font-size:11px;line-height:16px;color:var(--oc-muted)}
 .ap-map-card-who-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ap-map-card-who[data-attribution="assigned"] .ap-map-card-who-text{color:var(--oc-fg)}
 .ap-map-card-child,.ap-map-card-prerequisite{flex:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--oc-muted);font-size:11px;line-height:15px}
-.ap-map-card[data-who]:has(.ap-map-card-child) .ap-map-card-title{flex:0 1 auto}
+.ap-map-card[data-who]:has(.ap-map-card-child){gap:2px;padding-block:2px}
 .ap-map-live-mark{display:inline-block;width:8px;height:8px;margin:0 4px 0 1px;border-radius:2px;background:var(--oc-info);vertical-align:0;forced-color-adjust:none}
 .ap-map-live-mark[data-live="waiting"]{background:transparent;border:1.5px solid var(--oc-warning)}
 .ap-map-who-live{display:inline-flex;align-items:center;gap:2px;font-weight:600;color:var(--oc-info-text)}
