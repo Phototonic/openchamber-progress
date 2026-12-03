@@ -9,7 +9,7 @@ import { parseHealth, parsePlanPage, parsePlansPage, parseSetup, parseTiming, se
 import { elapsedText, relativeAge } from '../../ui/shared/format.ts';
 import { canOpen, coverageFor, EMPTY_LIVE, liveLabel, LiveWorkspace, type LiveSession, type LiveSnapshot } from '../../ui/shared/live.ts';
 import { currentWork, elapsedAt, itemTree, participants, showsLiveness, summarize, summaryText, type PlanDetail } from '../../ui/shared/model.ts';
-import { RecentMemory, RefreshGate } from '../../ui/shared/refresh.ts';
+import { PlanReadingMemory, RecentMemory, RefreshGate } from '../../ui/shared/refresh.ts';
 import { ALL, applyFilters, contextListScope, contextScope, coverageGap, filterOptions, NO_FILTERS, normalizeFilters, pageListScope, pickPlan, placeOf } from '../../ui/shared/scope.ts';
 import { CSS } from '../../ui/shared/style.ts';
 import { MAP_CSS } from '../../ui/shared/dependency-map-style.ts';
@@ -255,6 +255,57 @@ test('document read pins the first capture ID on continuation pages; retained ca
     return { status: 200, body: { ...envelope(cursor ? { diagnostics: ['historical-capture'] } : {}), document: { ...P1.document, captureId: 7 }, text: text.slice(cursor, cursor + 16_384), nextCursor: cursor === 0 ? '16384' : null } };
   }), plan('P1'));
   assert.deepEqual(raced.ok && [raced.body.historical, raced.body.text === text, raced.body.captureId], [true, true, 7]);
+});
+
+test('document and history caches retain one reading per plan and retire superseded or evicted requests', async () => {
+  for (const pin of [(rev: number) => `7:captured:${rev}`, (rev: number) => rev]) {
+    const cache = new PlanReadingMemory<object>();
+    let release!: () => void;
+    const pending = {};
+    cache.remember('active', pin(1), pending);
+    const held = new Promise<void>(resolve => { release = resolve; }).then(() => {
+      if (cache.read('active', pin(1)) === pending) cache.remember('active', pin(1), { obsolete: true });
+    });
+    for (let revision = 2; revision <= 32; revision++) {
+      cache.remember('active', pin(revision), { revision });
+      assert.equal(cache.read('active', pin(revision - 1)), undefined);
+      assert.equal(cache.size, 1);
+    }
+    release();
+    await held;
+    assert.deepEqual(cache.read('active', pin(32)), { revision: 32 });
+    assert.equal(cache.read('active', pin(1)), undefined);
+    cache.remember('other', pin(1), pending);
+    for (let i = 0; i < 9; i++) {
+      cache.read('active', pin(32));
+      cache.remember('plan-' + i, pin(1), {});
+    }
+    assert.equal(cache.size, 8);
+    assert.equal(cache.read('other', pin(1)), undefined);
+    assert.deepEqual(cache.read('active', pin(32)), { revision: 32 });
+  }
+});
+
+test('document reads stay with the listed store, source verification and capture across pages', async () => {
+  const selected = plan('P1'), expected = list().envelope;
+  const page = (text: string | null, nextCursor: string | null, fields: Record<string, unknown> = {}) => ({
+    status: 200, body: { ...envelope(), document: P1.document, text, nextCursor, ...fields },
+  });
+  const replacement = { storeId: 'replacement-store' };
+  for (const change of [replacement, { sourceBinding: { sourceId: OTHER_SRC, verified: true } },
+    { sources: envelope().sources.map(source => ({ ...source, verified: false })) }]) {
+    const first = await readDocument(fakeHost(() => page('another reading', null, change)), selected, expected);
+    assert.ok(!first.ok && first.failure.kind === 'invalid');
+  }
+  for (const change of [replacement, { document: { ...P1.document, captureId: 8 } }]) {
+    const mixed = await readDocument(fakeHost(r => r.query?.cursor
+      ? page('second', null, change) : page('first', '5')), selected, expected);
+    assert.ok(!mixed.ok && mixed.failure.kind === 'invalid');
+  }
+  const empty = await readDocument(fakeHost(() => page(null, null, {
+    document: { state: 'missing', checklistSynchronized: false },
+  })), selected, expected);
+  assert.ok(empty.ok && empty.body.text === null && empty.body.captureId === undefined);
 });
 
 test('history reads the complete short history in wire order for newest-first rendering', async () => {

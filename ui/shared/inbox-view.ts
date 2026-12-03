@@ -394,8 +394,8 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
   toggle.type = 'button'; toggle.id = 'ap-inbox-h';
   toggle.setAttribute('aria-expanded', String(expanded)); toggle.setAttribute('aria-controls', 'ap-inbox-content');
   toggle.append(el('span', '', t.heading));
-  const oldest = m.needsYou.reduce<InboxRowView | null>((old, row) => row.wait && (!old?.wait || elapsedAt(row.wait, env.mono) > elapsedAt(old.wait, env.mono)) ? row : old, null);
   const oldestWait = () => {
+    const oldest = m.needsYou.reduce<InboxRowView | null>((old, row) => row.wait && (!old?.wait || elapsedAt(row.wait, env.mono) > elapsedAt(old.wait, env.mono)) ? row : old, null);
     if (!oldest?.wait) return null;
     const row = !m.complete ? { ...oldest, wait: { ...oldest.wait, kind: 'lower-bound' as const } } : oldest;
     return waitLabel(row, m, env);
@@ -420,6 +420,9 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
     toggle.setAttribute('aria-controls', 'ap-inbox-reading');
     box.id = 'ap-inbox-reading';
     box.hidden = !expanded;
+    // Keep the board trigger and its controlled region mounted. Build cards from the
+    // latest reading when the user opens it. The rail keeps its inline disclosure.
+    if (surface === 'page' && !expanded) return box;
   } else {
     const h = testid(el('h2', 'ap-inbox-title'), 'needs-you-heading'); h.append(toggle); box.append(h);
   }

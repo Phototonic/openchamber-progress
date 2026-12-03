@@ -18,27 +18,51 @@ export function graphItems(value: unknown, wire = false): PlanGraphItem[] {
     graphCheck(Array.isArray(dependencies) && dependencies.length <= GRAPH_LIMITS.dependencies && dependencies.every(identifier));
     return { id: v.id, kind: v.kind, status: v.status as PlanGraphItem['status'], parentId, dependencies: [...dependencies] };
   });
-  const byId = new Map(items.map(i => [i.id, i]));
-  graphCheck(byId.size === items.length);
+  graphCheck(validItemGraph(items));
+  return items;
+}
+
+type GraphNode = Pick<PlanGraphItem, 'id' | 'kind'> & { parentId?: string | null; dependencies?: readonly string[] };
+
+/** Hierarchy and dependency edges form two independent acyclic graphs. */
+export function validItemGraph(items: readonly GraphNode[]): boolean {
+  const byId = new Map(items.map(item => [item.id, item]));
+  if (byId.size !== items.length) return false;
+  let hasParents = false, hasDependencies = false;
   for (const item of items) {
-    graphCheck(item.parentId === null || byId.get(item.parentId)?.kind === 'group');
-    graphCheck(item.dependencies.every(id => id !== item.id && byId.get(id)?.kind === 'task'));
-  }
-  // Iterative walks avoid call-stack dependence at the supported item bound.
-  for (const edges of [(i: PlanGraphItem) => i.parentId === null ? [] : [i.parentId], (i: PlanGraphItem) => i.dependencies]) {
-    const done = new Set<string>();
-    for (const item of items) {
-      const visiting = new Set<string>();
-      const stack: { id: string; exit: boolean }[] = [{ id: item.id, exit: false }];
-      while (stack.length) {
-        const frame = stack.pop()!;
-        if (frame.exit) { visiting.delete(frame.id); done.add(frame.id); continue; }
-        if (done.has(frame.id)) continue;
-        graphCheck(!visiting.has(frame.id)); visiting.add(frame.id);
-        stack.push({ id: frame.id, exit: true });
-        for (const id of edges(byId.get(frame.id)!)) stack.push({ id, exit: false });
-      }
+    if (item.parentId != null) {
+      if (byId.get(item.parentId)?.kind !== 'group') return false;
+      hasParents = true;
+    }
+    if (item.dependencies?.length) {
+      if (item.dependencies.some(id => byId.get(id)?.kind !== 'task')) return false;
+      hasDependencies = true;
     }
   }
-  return items;
+  // A depth-first walk finishes each node once, including shared tails.
+  // Explicit exit frames keep maximum-depth plans off the JS call stack.
+  return (!hasParents || acyclic(item => item.parentId == null ? [] : [item.parentId]))
+    && (!hasDependencies || acyclic(item => item.dependencies ?? []));
+
+  function acyclic(edges: (item: GraphNode) => readonly string[]): boolean {
+    const done = new Set<string>();
+    const visiting = new Set<string>();
+    for (const item of items) {
+      if (done.has(item.id)) continue;
+      const stack = [{ id: item.id, exit: false }];
+      while (stack.length) {
+        const { id, exit } = stack.pop()!;
+        if (exit) {
+          visiting.delete(id);
+          done.add(id);
+        } else if (!done.has(id)) {
+          if (visiting.has(id)) return false;
+          visiting.add(id);
+          stack.push({ id, exit: true });
+          for (const target of edges(byId.get(id)!)) stack.push({ id: target, exit: false });
+        }
+      }
+    }
+    return true;
+  }
 }

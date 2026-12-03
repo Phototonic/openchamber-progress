@@ -1214,7 +1214,7 @@ interface PlanGraphRead {
 
 One read transaction returns every current task and group at the requested progress revision and cleanup generation, in stored order (at most 1,000). Parent absence is null and omitted dependencies are an empty array; repeated recorded dependencies are preserved. `complete:true` and `itemCount === items.length` describe coverage, not completion of work. The reply is not a legacy Envelope/PlanRead: no title, document, path, source root, contribution, assignment link, provenance, blocker, working-ID array, summary count or timing data is returned. Missing recorded prerequisites do not prove real-world independence. Item identity and structural revision retain the rules in “Item identity and structural revisions”; structuralRevision is not a topology fingerprint or item-instance identifier.
 
-The complete graph is validated: unique bounded identifiers, known kinds/statuses, at most 16 dependency entries per item, group parents, task dependency targets, no self edges, hierarchy/dependency cycles or task parents. Group dependencies targeting tasks remain allowed. Unknown/malformed wire fields fail; unreadable items/edges are never omitted to manufacture completeness. Unrelated snapshot annotations are not validated by this read.
+The complete graph is validated: unique bounded identifiers, known kinds/statuses, at most 16 dependency entries per item, group parents, task dependency targets, no self edges, hierarchy/dependency cycles or task parents. Structural writes, history snapshots and graph reads validate the hierarchy and dependencies in linear work over the items and edges. Group dependencies targeting tasks remain allowed. Unknown/malformed wire fields fail; unreadable items/edges are never omitted to manufacture completeness. Unrelated snapshot annotations are not validated by this read.
 
 Store/binding, progress revision or cleanup conflicts return 409/conflict; missing/deleted plans return 404/not-found. Archived plans remain readable and legacy cleanup metadata is visible generation 0. Capture disabled does not prevent reading recorded facts. Input admission is one current snapshot of at most 8 MiB, checked before driver materialization/JavaScript parsing; an invalid or oversized stored snapshot fails with 503/corrupt. Complete encoded replies remain within 1,048,576 bytes; overflow returns 413/response-too-large, never a truncated success. Unknown/duplicate query fields return 404, malformed/missing values or oversized queries 400, request bodies 400, wrong methods 405 and unauthorized requests 401. Other store failures retain their fixed codes. Responses use JSON content type, no-store and nosniff. Reads create no schema objects, receipts or revisions and perform no history/contribution/timing scan, file access or model call, including on read-only legacy stores.
 
@@ -2740,7 +2740,10 @@ Bounds are 1,024 retained rows per immediate parent, 16,384 per store, 256
 constant-size unmatched child intervals, 64 pending/running recovery jobs,
 50 rows/page, 4 KiB/row and cursor, 16 KiB/query or run POST request and
 256 KiB/response. Recovery traverses at most 2,000 discovered records, depth 32,
-64 native calls and 10 seconds cooperative elapsed per attempt; native list
+64 native calls and a 10-second cooperative elapsed budget per attempt. Root and page reads
+are cancelled at the deadline. An unresponsive host read keeps its physical slot
+until it settles. A retry for that root stays pending while other roots can use
+the remaining slot. Each companion permits at most two outstanding reads. Native list
 pages are at most 50. Metadata descriptions/titles are flattened and capped at
 200 JavaScript code units, child agent metadata at 80. Error types are safe
 80-character tokens or `unknown`. No prompts, transcripts, outputs, raw events,
@@ -2943,7 +2946,11 @@ Recovery persists bounded continuation work (at most 16,384 remembered identitie
 and queued parents, within 4 MiB per root; bookkeeping counts in the store row
 budget). Each attempt still admits at most 2,000 records/64 calls/10 seconds.
 A page interrupted by the budget retains its cursor, so continuation deduplicates
-the accepted prefix without dropping the unconsumed tail. Only an offered explicit token
+the accepted prefix without dropping the unconsumed tail. Skipped or out-of-scope
+metadata leaves coverage partial while recovery advances to later pages and parents.
+Once the remaining work is exhausted, an explicit retry can revisit gaps from the
+root. A pending root from another location retains its request while other roots
+take their turns. Only an offered explicit token
 advances partial/failed history. A local producer lease fences abandoned claims;
 its 10-second takeover threshold is queue ownership, not model liveness or a
 Running-state expiry. Unresolved retained runs get one metadata recovery attempt

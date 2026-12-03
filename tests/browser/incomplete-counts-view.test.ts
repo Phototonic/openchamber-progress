@@ -135,6 +135,44 @@ test('a section of idle-only rows still leads with the nothing-running words, on
     }
 });
 
+test('collapsed board inbox retains its count and region and rebuilds cards from the latest reading on reopen', () => {
+  const { inboxSection, CompactInbox } = load('inbox-view');
+  const row = (title: string) => ({ rowKey: title, planKey: 'p', plan: 'p', planTitle: 'Plan',
+    task: { id: title, title }, blocker: { state: 'absent' }, revision: 1 });
+  const state = new CompactInbox();
+  let rows = [row('First request')], busy = false;
+  const paint = () => {
+    const triggerMount = new Node();
+    const panel = { model: { availability: 'ready', needsYou: rows, alsoBlocked: [], counts: { needsYou: rows.length, alsoBlocked: 0 },
+      complete: true, loadingMore: busy } };
+    const box = inboxSection(panel, { locale: 'en' }, { surface: 'page', state, identity: 'reading', stale: null,
+      keys: new Set(), scopeComplete: true, plans: [], triggerMount, changed() {} });
+    const toggle = triggerMount.hook('needs-you-toggle')!;
+    assert.equal(toggle.attrs['aria-controls'], box.id);
+    return { box, toggle, count: triggerMount.hook('needs-you-count')!, click: toggle.handlers.get('click')! };
+  };
+  let view = paint();
+  assert.equal(view.toggle.attrs['aria-expanded'], 'false');
+  assert.ok(view.box.hidden);
+  assert.equal(view.box.childElementCount, 0);
+  assert.equal(view.count.textContent, '1');
+  view.click();
+  view = paint();
+  assert.equal(view.toggle.attrs['aria-expanded'], 'true');
+  assert.ok(view.box.hook('needs-you-open-First request'));
+  view.click();
+  rows = [row('New request'), row('Another request')]; busy = true;
+  view = paint();
+  assert.equal(view.box.childElementCount, 0);
+  assert.equal(view.count.textContent, '2');
+  assert.equal(view.count.attrs['aria-busy'], 'true');
+  view.click();
+  view = paint();
+  assert.ok(view.box.hook('needs-you-open-New request'));
+  assert.ok(view.box.hook('needs-you-open-Another request'));
+  assert.equal(view.box.hook('needs-you-open-First request'), null);
+});
+
 test('retained other-blocked rows with no count-authoritative rows keep access, not a zero count', () => {
   const { inboxSection, CompactInbox } = load('inbox-view');
   for (const locale of ['en', 'ru', 'zh-CN']) {

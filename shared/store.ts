@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { GRAPH_LIMITS, graphCheck, graphInteger, graphItems, graphRecord } from './plan-graph.ts';
+import { GRAPH_LIMITS, graphCheck, graphInteger, graphItems, graphRecord, validItemGraph } from './plan-graph.ts';
 import { identifier, type PlanActivityRow, type PlanActivityWindow, type PlanGraphRequest, type PlanGraphRead } from './progress.ts';
 import * as runs from './subagent-runs.ts';
 import { installReceiptIndex, receiptIndexInstalled } from './receipt-index.ts';
@@ -281,11 +281,11 @@ export class Store {
   requestRunReconciliation(request:runs.ReconcileRequest) { return this.transaction(true,()=>runs.requestReconciliation(this.db,this.readBinding,request)); }
   dismissRunLoss(request:runs.DismissLossRequest,now?:number) { return this.transaction(true,()=>runs.dismissLoss(this.db,this.readBinding,request,now)); }
   pendingRunRecovery(source:string) { return this.transaction(false,()=>runs.pendingRecovery(this.db,source)); }
-  pendingRunRecoveryAt(source:string,directory:string) {return this.transaction(false,()=>runs.pendingRecoveryAt(this.db,source,directory));}
+  pendingRunRecoveryAt(source:string,directory:string,after=0,held:string[]=[]) {return this.transaction(false,()=>runs.pendingRecoveryAt(this.db,source,directory,after,held));}
   maintainRunRecovery(source:string,directory:string,producer:string,now=Date.now()) {return this.transaction(true,()=>runs.recoveryMaintenance(this.db,source,directory,producer,now));}
   runRecoveryWork(job:runs.RecoveryJob) {return this.transaction(false,()=>runs.recoveryWork(this.db,job));}
   saveRunRecoveryWork(job:runs.RecoveryJob,work:runs.RecoveryWork) {return this.transaction(true,()=>runs.saveRecoveryWork(this.db,job,work));}
-  claimRunRecovery(source:string,root:string) { return this.transaction(true,()=>runs.claimRecovery(this.db,source,root)); }
+  claimRunRecovery(source:string,root:string,requestId?:string) { return this.transaction(true,()=>runs.claimRecovery(this.db,source,root,requestId)); }
   runRecoveryAlive(job:runs.RecoveryJob) { return this.transaction(false,()=>runs.recoveryAlive(this.db,job)); }
   publishRunHistory(job:runs.RecoveryJob,session:runs.HistoricalSession) { return this.transaction(true,()=>runs.publishHistory(this.db,job,session)); }
   finishRunRecovery(job:runs.RecoveryJob,state:'complete'|'partial'|'failed') { return this.transaction(true,()=>runs.finishRecovery(this.db,job,state)); }
@@ -974,7 +974,7 @@ export class Store {
             if (retained?.kind === 'task' && item.kind === 'task' && retained.assignmentBinding) item.assignmentBinding = retained.assignmentBinding;
             annotate(item,blocker); return item;
           });
-          validateItems(p.items);
+          need(validItemGraph(p.items));
           const ids = new Set(p.items.filter(i => i.kind === 'task').map(i => i.id));
           p.links = p.links.map(l => ({ ...l,itemIds:l.itemIds.filter(id => ids.has(id)) })).filter(l => l.itemIds.length > 0);
         }
@@ -1058,18 +1058,4 @@ export class Store {
 }
 function assignmentIDs(p: PlanState, ids: string[]) {
   need(new Set(ids).size === ids.length && ids.every(id => p.items.some(i => i.id === id && i.kind === 'task')));
-}
-function validateItems(items: Item[]) {
-  const byId = new Map(items.map(i => [i.id,i])); need(byId.size === items.length);
-  for (const item of items) {
-    if (item.parentId) need(byId.get(item.parentId)?.kind === 'group');
-    need((item.dependencies ?? []).every(id => byId.get(id)?.kind === 'task' && id !== item.id));
-    const seen = new Set<string>([item.id]); let parent = item.parentId;
-    while (parent) { need(!seen.has(parent)); seen.add(parent); parent = byId.get(parent)?.parentId; }
-    if (item.kind === 'task') need(!items.some(i => i.parentId === item.id));
-  }
-  // Dependency cycles are invalid; their completion ordering cannot be meaningful.
-  const visiting = new Set<string>(); const done = new Set<string>();
-  function visit(id: string) { if (done.has(id)) return; need(!visiting.has(id)); visiting.add(id); for (const next of byId.get(id)?.dependencies ?? []) visit(next); visiting.delete(id); done.add(id); }
-  for (const i of items) visit(i.id);
 }

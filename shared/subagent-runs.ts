@@ -1033,11 +1033,11 @@ export function requestReconciliation(db:DatabaseSync,binding:RunBinding,r:Recon
 export function pendingRecovery(db:DatabaseSync,source:string):string|null {
   if(!runControl(db).enabled)return null;return db.prepare("SELECT root FROM runs_jobs WHERE source=? AND state='pending' ORDER BY rowid LIMIT 1").get(source)?.root as string??null;
 }
-export interface RecoveryWork { queue:Array<{id:string;depth:number;cursor?:string}>; seen:string[] }
+export interface RecoveryWork { queue:Array<{id:string;depth:number;cursor?:string}>; seen:string[]; incomplete?:boolean }
 export function recoveryWork(db:DatabaseSync,j:RecoveryJob):RecoveryWork {
   const r=db.prepare('SELECT CASE WHEN length(CAST(payload AS BLOB))<=4194304 THEN payload END AS payload FROM runs_recovery_work WHERE source=? AND root=?').get(j.source,j.root);
   if(!r)return {queue:[{id:j.root,depth:0}],seen:[j.root]};need(typeof r.payload==='string','corrupt');const w=JSON.parse(r.payload) as RecoveryWork;
-  need(Array.isArray(w.queue)&&w.queue.length<=RUN_LIMITS.total&&Array.isArray(w.seen)&&w.seen.length<=RUN_LIMITS.total&&w.seen.every(identifier)&&w.queue.every(n=>identifier(n.id)&&integer(n.depth)&&n.depth<=32&&(n.cursor===undefined||typeof n.cursor==='string'&&Buffer.byteLength(n.cursor)<=4096)),'corrupt');return w;
+  need((w.incomplete===undefined||typeof w.incomplete==='boolean')&&Array.isArray(w.queue)&&w.queue.length<=RUN_LIMITS.total&&Array.isArray(w.seen)&&w.seen.length<=RUN_LIMITS.total&&w.seen.every(identifier)&&w.queue.every(n=>identifier(n.id)&&integer(n.depth)&&n.depth<=32&&(n.cursor===undefined||typeof n.cursor==='string'&&Buffer.byteLength(n.cursor)<=4096)),'corrupt');return w;
 }
 export function saveRecoveryWork(db:DatabaseSync,j:RecoveryJob,w:RecoveryWork) {
   if(!recoveryAlive(db,j))return;const payload=JSON.stringify(w);need(Buffer.byteLength(payload)<=4194304&&w.seen.length<=RUN_LIMITS.total&&w.queue.length<=RUN_LIMITS.total,'busy');
@@ -1085,13 +1085,18 @@ export function recoveryMaintenance(db:DatabaseSync,source:string,directory:stri
   }
   db.prepare('INSERT INTO runs_recovery_lease VALUES(?,?,?,?) ON CONFLICT(source,location) DO UPDATE SET producer=excluded.producer,at=excluded.at').run(source,location,producer,now);
 }
-export function pendingRecoveryAt(db:DatabaseSync,source:string,directory:string):string|null {
+export function pendingRecoveryAt(db:DatabaseSync,source:string,directory:string,after:number,held:string[]) {
   if(!runControl(db).enabled)return null;
-  return db.prepare("SELECT root FROM runs_jobs WHERE source=? AND state='pending' AND root IN(SELECT id FROM sessions WHERE source=? AND json_extract(actor,'$.directory')=?) ORDER BY rowid LIMIT 1").get(source,source,directory)?.root as string??null;
+  const row=db.prepare(`SELECT root,request_id,rowid FROM runs_jobs WHERE source=? AND state='pending'
+    AND root IN(SELECT id FROM sessions WHERE source=? AND json_extract(actor,'$.directory')=?)
+    AND root NOT IN(SELECT value FROM json_each(?))
+    ORDER BY (rowid<=?),rowid LIMIT 1`).get(source,source,directory,JSON.stringify(held),after);
+  return row?{root:String(row.root),requestId:String(row.request_id),position:Number(row.rowid)}:null;
 }
-export function claimRecovery(db:DatabaseSync,source:string,root:string):RecoveryJob|null {
+export function claimRecovery(db:DatabaseSync,source:string,root:string,requestId?:string):RecoveryJob|null {
   const c=runControl(db);if(!c.enabled)return null;
-  const r=db.prepare("SELECT request_id,generation FROM runs_jobs WHERE source=? AND root=? AND state='pending'").get(source,root);if(!r||r.generation!==c.generation)return null;
+  const r=db.prepare("SELECT request_id,generation FROM runs_jobs WHERE source=? AND root=? AND state='pending'").get(source,root);
+  if(!r||r.generation!==c.generation||(requestId!==undefined&&requestId!==r.request_id))return null;
   const claim=randomUUID();db.prepare("UPDATE runs_jobs SET state='running',claim=? WHERE source=? AND root=?").run(claim,source,root);
   db.prepare("UPDATE runs_rows SET payload=json_set(payload,'$._refresh[1]',0) WHERE source=? AND parent=? AND json_extract(payload,'$._refresh[1]')=1").run(source,root);
   bump(db);return {source,root,generation:c.generation,claim,requestId:String(r.request_id)};

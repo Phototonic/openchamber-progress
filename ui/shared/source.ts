@@ -497,14 +497,22 @@ export async function readDetail(host: ServiceHost, plan: Pick<PlanView, 'source
 
 export type DocumentResult = { ok: true; body: DocumentBody } | { ok: false; failure: ReadFailure };
 
+type ReadingIdentity = Pick<StoreRead, 'storeId' | 'binding' | 'sources'>;
+
+function sameReadIdentity(a: ReadingIdentity, b: ReadingIdentity, source: string) {
+  return a.storeId === b.storeId && a.binding.sourceId === b.binding.sourceId && a.binding.verified === b.binding.verified &&
+    a.sources.find(s => s.id === source)?.verified === b.sources.find(s => s.id === source)?.verified;
+}
+
 /**
  * On-demand document text. Continuation pages pin the capture ID returned by the first page, so
  * the text is always one capture; if a newer capture lands mid-read, the service answers those
  * pages as historical and the whole body is reported as an earlier capture.
  */
-export async function readDocument(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id' | 'key'>): Promise<DocumentResult> {
+export async function readDocument(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id' | 'key'>, expected?: ReadingIdentity): Promise<DocumentResult> {
   try {
     const first = parseDocumentPage(await call(host, ROUTES.document, query({ source: plan.sourceId, plan: plan.id })));
+    if (expected && !sameReadIdentity(first.envelope, expected, plan.sourceId)) throw new ContractError('The document source or store changed during the read.');
     const captureId = first.document.captureId;
     let text = first.text;
     let cursor = first.nextCursor;
@@ -512,6 +520,9 @@ export async function readDocument(host: ServiceHost, plan: Pick<PlanView, 'sour
     for (let pages = 1; cursor && pages < MAX_DOCUMENT_PAGES; pages++) {
       if (captureId === undefined) throw new ContractError('The document has more pages but no capture to pin them to.');
       const next = parseDocumentPage(await call(host, ROUTES.document, query({ source: plan.sourceId, plan: plan.id, cursor, capture: captureId })));
+      if (!sameReadIdentity(next.envelope, first.envelope, plan.sourceId) || next.document.captureId !== captureId) {
+        throw new ContractError('The document source, store or capture changed during the read.');
+      }
       text = (text ?? '') + (next.text ?? '');
       historical ||= next.historical;
       cursor = next.nextCursor;
@@ -552,7 +563,7 @@ export async function readPlanActivity(host: ServiceHost, r: PlanActivityRequest
 }
 
 /** Read a suffix through the listed revision; keep wire order for transition labels in historyBlock. */
-export async function readHistory(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id' | 'revision'>, maxPages = 5, scopeCounts = false, expected?: Pick<StoreRead, 'storeId' | 'binding' | 'sources'>): Promise<HistoryResult> {
+export async function readHistory(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id' | 'revision'>, maxPages = 5, scopeCounts = false, expected?: ReadingIdentity): Promise<HistoryResult> {
   try {
     if (!Number.isSafeInteger(plan.revision) || plan.revision < 1 || !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 5) throw new ContractError('Invalid history read boundary.');
     // Committed revisions start at 1 and append atomically, without per-row retention.
@@ -565,9 +576,7 @@ export async function readHistory(host: ServiceHost, plan: Pick<PlanView, 'sourc
       const page = parseHistoryPage(body);
       const current = page.envelope;
       identity ??= current;
-      if (current.storeId !== identity.storeId || current.binding.sourceId !== identity.binding.sourceId ||
-          current.binding.verified !== identity.binding.verified ||
-          current.sources.find(s => s.id === plan.sourceId)?.verified !== identity.sources.find(s => s.id === plan.sourceId)?.verified) {
+      if (!sameReadIdentity(current, identity, plan.sourceId)) {
         throw new ContractError('The history source or store changed during the read.');
       }
       return page;
