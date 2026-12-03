@@ -24680,7 +24680,7 @@ function readManagedBinding(env = process.env) {
 }
 
 // shared/release.ts
-var RELEASE = "1.11.0";
+var RELEASE = "1.11.1";
 
 // shared/store.ts
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";

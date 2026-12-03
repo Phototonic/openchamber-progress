@@ -85,6 +85,12 @@ addEventListener('message',async e=>{
  else if(m.type==='workspace-unsubscribe'){qa.subs=qa.subs.filter(s=>s.id!==m.payload?.subscriptionId);result()}
   else if(m.type==='storage'){const q=m.payload;qa.storage.push({frame:f,op:q.op,key:q.key??null,scope:q.scope??'instance',at:performance.now()});
   const reply={storage:true,op:q.op,found:false,...(q.op==='keys'?{keys:[]}:{})};
+  if(qa.reviewCheckpoints&&q.scope==='device'&&(q.op==='keys'||q.key?.startsWith('rv1.'))){
+    const records=qa.reviewCheckpoints;
+    if(q.op==='set')records.set(q.key,q.value);
+    if(q.op==='delete')records.delete(q.key);
+    result({...reply,...(q.op==='keys'?{keys:[...records.keys()]}:q.op==='get'&&records.has(q.key)?{found:true,value:records.get(q.key)}:{})});return;
+  }
   if(window.__childPlans&&q.scope==='device'&&q.key==='progress-view.v1'){
    if(q.op==='set')qa.childDeviceView=q.value;
    if(q.op==='delete')delete qa.childDeviceView;

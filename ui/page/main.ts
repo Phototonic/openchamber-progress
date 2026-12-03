@@ -1,3 +1,4 @@
+import { historyMapReading, restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
 import { closedPlanInsights } from '../shared/closed-plan-insights.ts';
 import { readPlanInsights } from '../shared/source.ts';
 import { taskHistoryReading } from '../shared/task-history-reading.ts';
@@ -32,7 +33,7 @@ import { captureOffNote, initialSetupUi, reloadNote, retireSetupSteps, setupBloc
 import { cleanupBlock, cleanupNotice, selectionBar } from '../shared/cleanup-view.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
-import { createMapFrame, preserveMapFocus } from '../shared/dependency-map-view.ts';
+import { createMapFrame, missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-view.ts';
 import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView } from '../shared/default-view.ts';
 import { icon, segmentedBar, statusMark, warningLine, type MarkStatus } from '../shared/primitives.ts';
 import { CompactInbox, inboxCopy, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';
@@ -295,9 +296,9 @@ type Insight = Awaited<ReturnType<typeof readPlanInsights>>;
 let insightPage: { key: string; invalidate: () => void; rows?: (Insight | null)[] } | null = null;
 let insightBatchPending = false;
 const insightLabels = {
-  en: { title: 'Insights', span: 'Reported span', blocked: 'Blocked task time', covered: 'Blocked task time in covered revisions', coverage: 'Revision coverage', unknown: 'Unknown', previous: 'Previous', next: 'Next', empty: 'No closed plans in this view.', note: 'Overlapping waits count once per blocked task.', limits: 'Historical session outcomes and reporting reliability are unavailable.', partial: 'Only the loaded plans are shown.', zero: '0 min', failed: 'Couldn’t load measurements.', retry: 'Retry measurements' },
-  ru: { title: 'Аналитика', span: 'Длительность по отчётам', blocked: 'Время блокировки задач', covered: 'Время блокировки за охваченные версии', coverage: 'Охваченные версии', unknown: 'Неизвестно', previous: 'Назад', next: 'Далее', empty: 'В этом списке нет закрытых планов.', note: 'Одновременные ожидания учитываются для каждой задачи.', limits: 'История исходов сессий и надёжности отчётов недоступна.', partial: 'Показаны только загруженные планы.', zero: '0 мин', failed: 'Не удалось загрузить показатели.', retry: 'Повторить загрузку' },
-  'zh-CN': { title: '分析', span: '报告时长', blocked: '任务受阻时间', covered: '已覆盖修订内的任务受阻时间', coverage: '修订覆盖范围', unknown: '未知', previous: '上一页', next: '下一页', empty: '此视图中没有已关闭的计划。', note: '重叠等待按各受阻任务分别计算。', limits: '没有可用的历史会话结果和报告可靠性数据。', partial: '仅显示已加载的计划。', zero: '0 分钟', failed: '无法加载指标。', retry: '重新加载指标' },
+  en: { title: 'Insights', plan: 'Plan', span: 'Reported span', blocked: 'Blocked task time', covered: 'Covered revisions only', coverage: 'Revision coverage', unknown: 'Unknown', previous: 'Previous', next: 'Next', empty: 'No closed plans in this view.', note: 'Overlapping waits count once per blocked task.', limits: 'Historical session outcomes and reporting reliability are unavailable.', partial: 'Only the loaded plans are shown.', zero: '0 min', failed: 'Couldn’t load measurements.', retry: 'Retry measurements' },
+  ru: { title: 'Аналитика', plan: 'План', span: 'Длительность по отчётам', blocked: 'Время блокировки задач', covered: 'Только охваченные версии', coverage: 'Охваченные версии', unknown: 'Неизвестно', previous: 'Назад', next: 'Далее', empty: 'В этом списке нет закрытых планов.', note: 'Одновременные ожидания учитываются для каждой задачи.', limits: 'История исходов сессий и надёжности отчётов недоступна.', partial: 'Показаны только загруженные планы.', zero: '0 мин', failed: 'Не удалось загрузить показатели.', retry: 'Повторить загрузку' },
+  'zh-CN': { title: '分析', plan: '计划', span: '报告时长', blocked: '任务受阻时间', covered: '仅限已覆盖的修订', coverage: '修订覆盖范围', unknown: '未知', previous: '上一页', next: '下一页', empty: '此视图中没有已关闭的计划。', note: '重叠等待按各受阻任务分别计算。', limits: '没有可用的历史会话结果和报告可靠性数据。', partial: '仅显示已加载的计划。', zero: '0 分钟', failed: '无法加载指标。', retry: '重新加载指标' },
 };
 // Fullscreen board: every plan in the connected store, filtered by project/worktree/session.
 startView<Ui>({
@@ -548,6 +549,7 @@ startView<Ui>({
   // An explicit selection reveals its detail once; later paints (polls, task jumps) never scroll back to it.
   afterPaint(root, vc) {
     shell.afterPaint(root);
+    restoreHistoryMapFocus(root, vc.reading);
     captures.endPaint();
     const input = root.querySelector<HTMLInputElement>('#ap-search-q');
     if (caret && input && document.activeElement === input) input.setSelectionRange(caret[0], caret[1]);
@@ -569,6 +571,7 @@ startView<Ui>({
     if (window.matchMedia('(min-width: 820px)').matches) return;
     root.querySelector('[data-testid="plan-detail"]')?.scrollIntoView({ block: 'start' });
   },
+  missingFocus: missingMapPreviewFocus,
   preserveFocus: (previous, next) => { preserveMapFocus(previous, next); preserveLiveSelects(previous, next); focusRegroupedPlan(previous, next); },
   reconcilePaint: retainBoardList,
 });
@@ -862,28 +865,58 @@ function insightsPage(vc: ViewContext<Ui>) {
   const section = testid(el('section', 'ap-section ap-insights'), 'insights-page');
   section.append(el('h2', '', words.title), el('p', 'ap-note', words.note));
   if (read.truncated) section.append(el('p', 'ap-note', words.partial));
-  const grid = el('div', 'ap-insights-grid');
-  section.append(grid);
-  const amount = (ms: number | null) => ms === null ? words.unknown : ms === 0 ? words.zero : elapsedText(ms, vc.env.locale) ?? words.unknown;
   if (!page.length) section.append(el('p', 'ap-note', words.empty));
   else if (!insightPage.rows) section.append(loadingBlock(vc.env.locale));
-  else for (const [i, p] of page.entries()) {
-    const row = insightPage.rows[i], card = el('article', 'ap-insight');
-    button(card, 'insight-plan-' + p.id, p.title, () => {
-      const target = viewReadingKey(vc, readingScope(vc), p);
-      viewChoice.identify(target);
-      viewChoice.choose(target, 'history');
-      vc.setUi({ selected: p.key, tab: 'history', insightsPage: null, reveal: ++reveals });
-    }, 'ghost');
-    if (row) {
-      const facts = el('dl', 'ap-facts');
-      for (const [name, value] of [[words.span, amount(row.spanMs)], [row.oldest !== null && row.oldest > 1 ? words.covered : words.blocked, amount(row.blockedMs)],
-        [words.coverage, row.oldest === null ? words.unknown : 'r' + row.oldest + '–r' + p.revision]]) {
-        facts.append(el('dt', '', name), el('dd', '', value));
+  else {
+    const amount = (ms: number | null) => ms === null ? words.unknown : ms === 0 ? words.zero : elapsedText(ms, vc.env.locale) ?? words.unknown;
+    const table = el('table', 'ap-insights-table');
+    table.setAttribute('aria-label', words.title);
+    // Explicit roles keep the table structure when narrow layouts restyle its boxes.
+    table.setAttribute('role', 'table');
+    const header = table.createTHead().insertRow();
+    header.setAttribute('role', 'row');
+    const metrics = [words.span, words.blocked, words.coverage];
+    for (const label of [words.plan, ...metrics]) {
+      const heading = el('th', '', label);
+      heading.scope = 'col';
+      heading.setAttribute('role', 'columnheader');
+      header.append(heading);
+    }
+    const body = table.createTBody();
+    for (const [i, p] of page.entries()) {
+      const row = body.insertRow();
+      row.setAttribute('role', 'row');
+      const planName = el('th');
+      planName.scope = 'row';
+      planName.setAttribute('role', 'rowheader');
+      row.append(planName);
+      button(planName, 'insight-plan-' + p.id, p.title, () => {
+        const target = viewReadingKey(vc, readingScope(vc), p);
+        viewChoice.identify(target);
+        viewChoice.choose(target, 'history');
+        vc.setUi({ selected: p.key, tab: 'history', insightsPage: null, reveal: ++reveals });
+      }, 'ghost');
+      const result = insightPage.rows[i];
+      if (!result) {
+        const message = row.insertCell();
+        message.colSpan = metrics.length;
+        message.className = 'ap-note';
+        message.setAttribute('role', 'cell');
+        message.textContent = words.failed;
+        continue;
       }
-      card.append(facts);
-    } else card.append(el('p', 'ap-note', words.failed));
-    grid.append(card);
+      const values = [amount(result.spanMs), amount(result.blockedMs), result.oldest === null ? words.unknown : 'r' + result.oldest + '–r' + p.revision];
+      for (const [column, value] of values.entries()) {
+        const cell = row.insertCell();
+        cell.setAttribute('role', 'cell');
+        const label = el('span', 'ap-insight-label', metrics[column]);
+        label.setAttribute('aria-hidden', 'true');
+        const measure = el('span', 'ap-insight-value', value);
+        if (column === 1 && result.oldest !== null && result.oldest > 1) measure.append(el('small', '', words.covered));
+        cell.append(label, measure);
+      }
+    }
+    section.append(table);
   }
   const controls = el('div', 'ap-row');
   if (insightPage.rows?.includes(null)) button(controls, 'insights-retry', words.retry, () => { insightPage = null; vc.invalidate(); }, 'outline');
@@ -903,12 +936,15 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
   const census = trusted(plan, env) ? censusFor(plan.ownerSessionId, plan.directory, vc.live) : null;
   const runs = runRequest && trusted(plan, env) ? vc.runs(runRequest, census ?? undefined) : null;
   if (surface(detail, vc, plan)) { detail.append(cleanupBlock(vc, plan)); return; }
+  const navigation = historyMapReading(vc, plan, item => { boardMap.enter(item); chooseTab(vc, 'map'); }, () => chooseTab(vc, 'history'));
   const change = (mode: DetailView) => {
+    if (mode === 'history' && navigation?.visiting) { navigation.back(); return; }
+    navigation?.cancel();
     if (mode === 'list' && ui.tab === 'map') { boardMap.leave(true); return; }
     if (mode === 'map') boardMap.enter(); else boardMap.leave();
     chooseTab(vc, mode === 'list' ? 'progress' : mode);
   };
-  const retrospective = taskHistoryReading(vc, plan, () => chooseTab(vc, 'history'));
+  const retrospective = taskHistoryReading(vc, plan, () => chooseTab(vc, 'history'), navigation?.link);
   const viewSwitch = shell.switchView(ui.tab === 'progress' ? 'list' : ui.tab, change, env.locale);
   if (ui.tab !== 'map') detail.append(viewSwitch);
   detail.dataset.readingMode = ui.tab;
@@ -921,7 +957,8 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
   if (ui.tab === 'map') {
     const host = testid(el('div', 'ap-map-host'), 'map-host');
     detail.append(host);
-    boardMap.paint(host, vc, { plan, viewSwitch, scope: readingScope(vc), runs: runRequest ? { request: runRequest.request, panel: runs } : null, census: censusFor(plan.ownerSessionId, plan.directory, vc.live) });
+    const result = boardMap.paint(host, vc, { plan, viewSwitch, scope: readingScope(vc), runs: runRequest ? { request: runRequest.request, panel: runs } : null, census: censusFor(plan.ownerSessionId, plan.directory, vc.live) });
+    navigation?.map(host, result);
   } else if (ui.tab === 'document') {
     const document = documentBlock(plan, env, 'inline', docHooks);
     const comparison = vc.read ? captureComparisonBlock(captures.claim({
@@ -934,11 +971,13 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     const article = testid(el('article', 'ap-plan'), `plan-${plan.id}`);
     article.dataset.source = plan.sourceId;
     if (!vc.history(plan)) vc.requestHistory(plan);
+    const notice = navigation.historyNotice();
+    if (notice) article.append(notice);
     // Full-page History only: the digest sits above the existing metadata Revisions.
     const panel = shownDigest = vc.digest(plan);
     if (panel) {
       shell.reviewedThrough(panel.reviewedThrough);
-      article.append(digestBlock(panel, env, (item, title) => { pendingTask = { key: plan.key, item, title, stage: 'detail', origin: 'history' }; panel.announce(said(messages.en.opening(title), messages.ru.opening(title), messages['zh-CN'].opening(title))); }));
+      article.append(digestBlock(panel, env, (item, title) => { pendingTask = { key: plan.key, item, title, stage: 'detail', origin: 'history' }; panel.announce(said(messages.en.opening(title), messages.ru.opening(title), messages['zh-CN'].opening(title))); }, navigation.link));
     }
     const current = vc.detail(plan);
     if (vc.health?.planInsights === 1 && current?.state === 'ready') {
@@ -947,7 +986,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     }
     const task = current?.state === 'ready' && retrospective.taskPicker(current.value);
     if (task) article.append(task);
-    article.append(revisionHistory(vc, plan));
+    article.append(revisionHistory(vc, plan, navigation?.link));
     detail.append(article);
   } else {
     // D8 wiring (S2-H): pass `pending: true` while this reading's default view is undecided, so

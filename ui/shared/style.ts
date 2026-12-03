@@ -447,13 +447,35 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-activity-toggle::before{content:"";flex:none;width:6px;height:6px;border-inline-end:1.5px solid currentColor;border-block-end:1.5px solid currentColor;transform:rotate(-45deg)}
 .ap-activity-toggle[aria-expanded="true"]::before{transform:rotate(45deg)}
 .ap-activity-body:not([hidden]){display:flex;flex-direction:column;gap:6px}
-.ap-insights{display:grid;gap:10px}
+.ap-insights{display:grid;gap:10px;min-width:0;container-type:inline-size}
 .ap-insights h2{margin:0;font-size:16px}
-.ap-insights-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
-.ap-insight{min-width:0;border:1px solid var(--oc-border);border-radius:6px;padding:10px;background:var(--oc-elevated);overflow-wrap:anywhere}
-.ap-insight .ap-facts{margin:6px 0 0}
+.ap-insights-table{width:100%;border-collapse:collapse;table-layout:fixed;text-align:start}
+.ap-insights-table th,.ap-insights-table td{text-align:start;vertical-align:top;overflow-wrap:anywhere;padding:9px 8px;border-bottom:1px solid var(--oc-border)}
+.ap-insights-table thead th{font-size:12px;font-weight:600;color:var(--oc-muted)}
+.ap-insights-table thead th:first-child{width:36%}
+.ap-insights-table .oc-sdk-btn[data-size]{max-width:100%;height:auto;min-height:28px;padding:3px 0;font:inherit;font-weight:600;color:var(--oc-primary-text);white-space:normal;overflow-wrap:anywhere;text-align:start;justify-content:flex-start}
+@media(pointer:coarse){.ap-insights-table .oc-sdk-btn[data-size]{min-height:44px}}
+.ap-insight-value{font-variant-numeric:tabular-nums}
+.ap-insight-value small{display:block;color:var(--oc-muted)}
+.ap-insight-label{display:none}
+@container (max-width:600px){
+  .ap-insights-table,.ap-insights-table tbody,.ap-insights-table tr{display:block}
+  .ap-insights-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .ap-insights-table tbody tr{padding-block:8px;border-bottom:1px solid var(--oc-border)}
+  .ap-insights-table tbody th,.ap-insights-table td{display:block;border:0;padding:3px 0}
+  .ap-insights-table td:not([colspan]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:12px}
+  .ap-insight-label{display:block;color:var(--oc-muted)}
+}
+.ap-history-map-context{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;padding-block:4px}
+.ap-task-report-row>.ap-activity-button{justify-self:start}
+.ap-history-row p>.ap-activity-button,.ap-digest-refs .ap-activity-button{margin-inline-start:6px}
+@media(pointer:coarse){.ap-history-map-context button,.ap-digest-refs .ap-activity-button,.ap-history-row p>.ap-activity-button{min-height:44px}}
 .ap-task-history label{display:grid;gap:4px;min-width:0}
 .ap-task-history select{width:100%;min-width:0;max-width:100%;box-sizing:border-box;font:inherit;color:var(--oc-fg);background:var(--oc-bg);border:1px solid var(--oc-border);border-radius:4px;padding:5px}
+.ap-task-report-row{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;overflow-wrap:anywhere;padding:6px 0;border-bottom:1px solid var(--oc-border)}
+.ap-task-report-row>strong{font-size:13px;font-weight:600}
+.ap-task-report-meta{color:var(--oc-muted);font-size:12px;line-height:1.4}
+.ap-task-report-meta .ap-history-rev{font-weight:inherit}
 .ap-activity-controls{display:flex;flex-wrap:wrap;gap:6px}
 .ap-activity-button{padding:2px 8px;border-color:var(--oc-border);font-size:12px}
 .ap-activity-button[aria-disabled="true"]{color:var(--oc-muted);cursor:default}
@@ -898,8 +920,9 @@ ${PHONE_CSS}
 .ap-rail-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}
 .ap-rail-tools>.ap-quiet-check{min-width:0;overflow-wrap:anywhere}
 .ap-rail-summaries{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;margin-inline-start:auto;min-width:0;max-width:100%}
-.ap-rail-summaries>*{min-width:0;max-width:100%}
-.ap-rail-summaries .oc-sdk-btn[data-size]{max-width:100%;white-space:normal;height:auto;min-height:28px;padding-inline:8px;overflow-wrap:anywhere}
+.ap-summary-action{display:inline-flex;align-items:center;min-width:0;max-width:100%}
+.ap-summary-action .oc-sdk-btn[data-size]{max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto;min-height:24px;padding:3px 6px;color:var(--oc-muted)}
+.ap-summary-action .oc-sdk-btn:is(:hover,:focus-visible,:active){color:var(--oc-fg)}
 .ap-library-actions{margin-inline-start:auto}
 .ap-library-actions .ap-inbox-toggle{width:auto;min-height:32px;padding:0 8px;border-radius:calc(var(--oc-radius,9px) - 2px);white-space:nowrap}
 .ap-library-actions .ap-inbox-toggle:hover{background:var(--oc-hover)}
@@ -909,11 +932,9 @@ ${PHONE_CSS}
 .ap-plan-list-head .ap-region-h{padding-inline:8px;font-size:13px;font-weight:600;color:var(--oc-fg)}
 /* Shell buttons share one text size and the kit's control corner, whatever their kit size */
 :is(.ap-plan-top>[data-testid="surface-more"],.ap-rail-summaries,.ap-plan-list-head,.ap-library-tidy,.ap-document-heading,.ap-list-help,[data-testid="cleanup-modes"]) .oc-sdk-btn[data-size]{font-size:12px;border-radius:calc(var(--oc-radius,9px) - 2px)}
-.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn{padding-inline:12px}
 .ap[data-surface="panel"]{gap:10px}
 .ap-detail>.ap-plan-head,.ap-detail>.ap-progress-line,.ap-detail>.ap-progress-legend{margin-block-end:8px}
 .ap-plan-top>[data-testid="surface-more"]{gap:2px;flex-wrap:wrap;justify-content:flex-end;max-width:100%;margin-inline-start:auto}
-.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn{white-space:normal;height:auto;min-height:32px}
 :is(.ap-plan-top>[data-testid="surface-more"],.ap-rail-summaries) button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-plan-top .ap-plan-title{font-size:16px;line-height:1.3}
 /* One segmented control, drawn like the kit's tracked tabs: a faint track, the chosen view raised */

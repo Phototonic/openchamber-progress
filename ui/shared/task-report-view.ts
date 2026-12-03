@@ -1,3 +1,4 @@
+import type { HistoryMapLink } from './history-map-reading.ts';
 import type { ReadingView } from './app.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { statusLabel, type PlanDetail, type TaskReportWindow } from './model.ts';
@@ -18,11 +19,11 @@ export function openTaskReport(reading: ReadingView, scope: string, item: string
 }
 
 export function taskReportView(detail: PlanDetail, reading: ReadingView, scope: string, locale: InterfaceLanguage,
-  sessionLabel: (id: string) => string, load: TaskLoader) {
+  sessionLabel: (id: string) => string, load: TaskLoader, mapLink?: HistoryMapLink) {
   const words = {
-    en: { title: 'Task report history', choose: 'Choose a task', loading: 'Loading…', failed: 'History unavailable', partial: 'Older history is unavailable', added: 'Added', empty: 'No task reports or changes recorded in this window', unknown: 'Some revisions have no reporter details. Reports naming this task may be missing.', retry: 'Retry', latest: 'Latest reports', older: 'Older reports' },
-    ru: { title: 'История отчётов по задаче', choose: 'Выберите задачу', loading: 'Загрузка…', failed: 'История недоступна', partial: 'Более ранняя история недоступна', added: 'Добавлена', empty: 'В этом интервале нет записанных отчётов или изменений задачи', unknown: 'Для некоторых версий нет сведений об авторе отчёта. Отчёты с упоминанием задачи могут отсутствовать.', retry: 'Повторить', latest: 'Последние отчёты', older: 'Более ранние отчёты' },
-    'zh-CN': { title: '任务报告历史', choose: '选择任务', loading: '加载中…', failed: '历史记录不可用', partial: '更早的历史记录不可用', added: '已添加', empty: '此范围内没有记录任务报告或变更', unknown: '部分修订缺少报告者信息，可能遗漏提及此任务的报告。', retry: '重试', latest: '最新报告', older: '更早的报告' },
+    en: { title: 'Task report history', choose: 'Choose a task', loading: 'Loading…', failed: 'History unavailable', partial: 'Older history is unavailable', added: 'Added', reported: 'Reported', revision: (n: number) => `Revision ${n}`, empty: 'No task reports or changes recorded in this window', unknown: 'Some revisions have no reporter details. Reports naming this task may be missing.', retry: 'Retry', latest: 'Latest reports', older: 'Older reports' },
+    ru: { title: 'История отчётов по задаче', choose: 'Выберите задачу', loading: 'Загрузка…', failed: 'История недоступна', partial: 'Более ранняя история недоступна', added: 'Добавлена', reported: 'Статус по отчёту', revision: (n: number) => `Ревизия ${n}`, empty: 'В этом интервале нет записанных отчётов или изменений задачи', unknown: 'Для некоторых версий нет сведений об авторе отчёта. Отчёты с упоминанием задачи могут отсутствовать.', retry: 'Повторить', latest: 'Последние отчёты', older: 'Более ранние отчёты' },
+    'zh-CN': { title: '任务报告历史', choose: '选择任务', loading: '加载中…', failed: '历史记录不可用', partial: '更早的历史记录不可用', added: '已添加', reported: '报告状态', revision: (n: number) => `修订 ${n}`, empty: '此范围内没有记录任务报告或变更', unknown: '部分修订缺少报告者信息，可能遗漏提及此任务的报告。', retry: '重试', latest: '最新报告', older: '更早的报告' },
   }[locale];
   const section = el('section', 'ap-section ap-activity ap-task-history');
   section.dataset.testid = 'task-report-panel';
@@ -57,14 +58,20 @@ export function taskReportView(detail: PlanDetail, reading: ReadingView, scope: 
   } else {
     const list = el('ul', 'ap-history');
     for (const row of result.rows) {
-      const li = el('li', 'ap-history-row');
+      const li = el('li', 'ap-task-report-row');
       const time = el('time', '', absoluteTime(row.reportedAt, locale));
       time.dateTime = row.reportedAt;
       const status = statusLabel(row.status, locale);
-      const change = row.before && row.before !== row.status ? statusLabel(row.before, locale) + ' → ' + status : status;
-      li.append(el('span', 'ap-history-rev', 'r' + row.revision), time, el('span', '', row.added ? words.added + ' · ' + status : change));
+      let event = words.reported + ' · ' + status;
+      if (row.added) event = words.added + ' · ' + status;
+      else if (row.before && row.before !== row.status) event = statusLabel(row.before, locale) + ' → ' + status;
+      li.append(el('strong', '', event));
       if (row.reason) li.append(el('span', '', row.reason));
-      if (row.report) li.append(el('span', 'ap-muted', reportPhrase(row.report.mode, row.report.reporterSessionId, row.report.attributedSessionId, sessionLabel, locale)));
+      const meta = el('div', 'ap-task-report-meta');
+      meta.append(el('span', 'ap-history-rev', words.revision(row.revision)), ' · ', time);
+      if (row.report) meta.append(' · ', reportPhrase(row.report.mode, row.report.reporterSessionId, row.report.attributedSessionId, sessionLabel, locale));
+      li.append(meta);
+      if (row.status === 'blocked' || row.before === 'blocked') mapLink?.(li, 'report', saved.item, row.revision);
       list.append(li);
     }
     if (result.rows.length) panel.append(list);

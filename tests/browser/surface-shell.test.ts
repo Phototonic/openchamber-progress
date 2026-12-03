@@ -266,6 +266,7 @@ test('View current task in History schedules a paint and reveals only after curr
     shell, pendingTask: null, shownDigest: null, copy: () => copy,
     messages: { en: copy, ru: copy, 'zh-CN': copy }, said: (en: string) => en,
     el: (tag: string) => new Element(tag), testid: (n: Element, id: string) => { n.dataset.testid = id; return n; },
+    historyMapReading: () => ({ historyNotice: () => null, map() {}, cancel() {} }),
     taskHistoryReading: () => ({ taskPicker: () => null, revisions: () => new Element('div') }),
     revisionHistory: () => new Element('div'),
     surface: () => false, trusted: () => false, cleanupBlock: () => new Element('div'),

@@ -437,7 +437,17 @@ try {
     }
     await wait(surface, `!!d.querySelector('.ap-tasks[data-complete]')`);
     await guest(surface, 'w.scrollTo(0,0);return true');
+    const summaryButtons = await guest<{ variant: string; width: number; height: number; fits: boolean }[]>(surface, `
+      return [...d.querySelectorAll('[data-testid^="summary-open-"] button')].map(button => {
+        const r = button.getBoundingClientRect();
+        return { variant: button.dataset.variant, width: r.width, height: r.height,
+          fits: r.left >= 0 && r.right <= w.innerWidth + 0.5 && button.scrollWidth <= button.clientWidth + 1 };
+      });`);
+    check(`${id}-compact-summary-actions`, summaryButtons.length === 2 && summaryButtons.every(b =>
+      b.variant === 'ghost' && b.fits && (size === 390 ? b.height >= 44 && b.width >= 44 : b.height === 24)), summaryButtons);
     await shot(`${id}-view`);
+    if (locale === 'en' && ((surface === 'panel' && size === 390 && theme === 'light') ||
+        (surface === 'page' && size === 1280 && theme === 'dark'))) await shot(`${id}-summary-actions`, 230);
     if (size === 390 && locale === 'en' && theme === 'light') {
       await guest(surface, `w.layoutCopies=0;Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:async()=>{w.layoutCopies++}}});return true`);
       for (const mode of ['progress', 'handoff']) {

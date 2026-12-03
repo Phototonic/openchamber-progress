@@ -5208,7 +5208,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
 }
 
 // shared/release.ts
-var RELEASE = "1.11.0";
+var RELEASE = "1.11.1";
 
 // setup/cli.ts
 try {
