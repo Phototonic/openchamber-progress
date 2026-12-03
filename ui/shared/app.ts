@@ -27,7 +27,7 @@ import { LiveWorkspace, projectFor, type LiveSnapshot } from './live.ts';
 import { progressItem, progressTargetState, progressTargetRead, type ProgressItem, type ProgressContextState } from './session-context.ts';
 import type { DocumentBody, HealthView, HistoryEntry, PlanActivityState, PlanActivityView, PlanDetail, PlanView, ReadingState, SetupTargets, SetupView, StoreRead } from './model.ts';
 import { LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
-import { RecentMemory, RefreshGate } from './refresh.ts';
+import { PlanReadingMemory, RecentMemory, RefreshGate } from './refresh.ts';
 import { DigestController, type DigestPanel } from './change-digest.ts';
 import { ReturnSummaryController } from './return-summary.ts';
 import { returnSummaryOutcome } from './return-summary-view.ts';
@@ -145,7 +145,7 @@ export interface ViewContext<U> {
   detail: (plan: PlanView) => Loadable<PlanDetail> | null;
   document: (plan: PlanView) => Loadable<DocumentBody> | null;
   requestDocument: (plan: PlanView) => void;
-  history: (plan: PlanView) => Loadable<{ entries: HistoryEntry[]; truncated: boolean }> | null;
+  history: (plan: PlanView) => Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }> | null;
   requestHistory: (plan: PlanView) => void;
   /** Claim only when painting the selected plan's List. No claim retires the visit. */
   planActivity: (plan: PlanView) => PlanActivityView | null;
@@ -585,8 +585,8 @@ export function startView<U>(spec: ViewSpec<U>) {
   // Reported durations belong to the selected rail/board reading, never Work Status.
   const asksDurations = spec.surface !== 'status';
   let listReads = 0;
-  const documents = new Map<string, Loadable<DocumentBody>>();
-  const histories = new Map<string, Loadable<{ entries: HistoryEntry[]; truncated: boolean }>>();
+  const documents = new PlanReadingMemory<Loadable<DocumentBody>>();
+  const histories = new PlanReadingMemory<Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }>>();
   let setup: Loadable<SetupView> | null = null;
   let detailQueue: Promise<void> = Promise.resolve();
   let cacheGeneration = 0;
@@ -892,7 +892,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     cacheGeneration++; detailQueue = Promise.resolve();
     if (preview) preview = freshPreview(preview.binding, preview.mode, preview.opener);
     for (const [key, value] of details) if (value.value.state === 'loading') details.delete(key); else if (value.refreshing) details.set(key, { ...value, refreshing: undefined });
-    for (const cache of [documents, histories]) for (const [key, value] of cache) if (value.state === 'loading') cache.delete(key);
+    for (const cache of [documents, histories]) cache.deleteWhere(entry => entry.value.state === 'loading');
   };
   const resetCaches = (sameReturnVisit = false) => {
     cancellation?.retire(); retireParts(); details.clear(); documents.clear(); histories.clear(); memory.clear(); runs?.retire(); inbox?.retire('reset');
@@ -1022,9 +1022,8 @@ export function startView<U>(spec: ViewSpec<U>) {
   }
   /** Bounded part caches (board search): entries of other plans are dropped; in-flight ones cannot return (identity guard). */
   function retainParts(keep: ReadonlySet<string>) {
-    const plan = (k: string) => k.slice(0, k.indexOf('@'));
     for (const k of details.keys()) if (!keep.has(k)) details.delete(k);
-    for (const cache of [documents, histories]) for (const k of cache.keys()) if (!keep.has(plan(k))) cache.delete(k);
+    for (const cache of [documents, histories]) cache.deleteWhere((_, key) => !keep.has(key));
   }
 
   const gate = new RefreshGate(async (generation) => {
@@ -1576,7 +1575,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     });
   }
 
-  const docKey = (p: PlanView) => `${p.key}@${p.document.captureId ?? 'none'}:${p.document.state}:${p.revision}`;
+  const docPin = (p: PlanView) => `${p.document.captureId ?? 'none'}:${p.document.state}:${p.revision}`;
 
   let setupSerial = 0;
   let setupNeedsRefresh = false;
@@ -1690,39 +1689,38 @@ export function startView<U>(spec: ViewSpec<U>) {
       retry, sessionSubscriptions: live.sessionSubscriptionCount,
       handoff: (h) => { const from = focusKey(mount!); handoff = from ? { ...h, from } : null; },
       detail: (p) => { const c = details.get(p.key); return c ? c.value : null; },
-      document: (p) => documents.get(docKey(p)) ?? null,
+      document: (p) => documents.read(p.key, docPin(p)) ?? null,
       requestDocument: (p) => {
-        if (!canReadPart()) return;
-        const k = docKey(p);
-        const existing = documents.get(k);
+        if (!canReadPart() || !read) return;
+        const pin = docPin(p);
+        const existing = documents.read(p.key, pin);
         if (languagePaint && existing) return;
         if (existing && existing.state !== 'error') return;
         const pending: Loadable<DocumentBody> = { state: 'loading' };
-        documents.set(k, pending);
+        documents.remember(p.key, pin, pending);
         const id = identity;
         const generation = cacheGeneration;
-        const own = () => !disposed && id === identity && generation === cacheGeneration && documents.get(k) === pending;
-        void readDocument(guardedHost(own), p).then((r) => {
+        const own = () => !disposed && id === identity && generation === cacheGeneration && documents.read(p.key, pin) === pending;
+        void readDocument(guardedHost(own), p, read).then((r) => {
           if (!own()) return;
-          documents.set(k, r.ok ? { state: 'ready', value: r.body } : { state: 'error', failure: r.failure });
+          documents.remember(p.key, pin, r.ok ? { state: 'ready', value: r.body } : { state: 'error', failure: r.failure });
           bump();
         });
         bump();
       },
-      history: (p) => histories.get(`${p.key}@${p.revision}`) ?? null,
+      history: (p) => histories.read(p.key, p.revision) ?? null,
       requestHistory: (p) => {
-        if (!canReadPart()) return;
-        const k = `${p.key}@${p.revision}`;
-        const existing = histories.get(k);
+        if (!canReadPart() || !read) return;
+        const existing = histories.read(p.key, p.revision);
         if (existing && existing.state !== 'error') return;
-        const pending: Loadable<{ entries: HistoryEntry[]; truncated: boolean }> = { state: 'loading' };
-        histories.set(k, pending);
+        const pending: Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }> = { state: 'loading' };
+        histories.remember(p.key, p.revision, pending);
         const id = identity;
         const generation = cacheGeneration;
-        const own = () => !disposed && id === identity && generation === cacheGeneration && histories.get(k) === pending;
-        void readHistory(guardedHost(own), p).then((r) => {
+        const own = () => !disposed && id === identity && generation === cacheGeneration && histories.read(p.key, p.revision) === pending;
+        void readHistory(guardedHost(own), p, 5, health?.historyCounts === 1, read).then((r) => {
           if (!own()) return;
-          histories.set(k, r.ok ? { state: 'ready', value: { entries: r.entries, truncated: r.truncated } } : { state: 'error', failure: r.failure });
+          histories.remember(p.key, p.revision, r.ok ? { state: 'ready', value: { entries: r.entries, gap: r.gap, truncated: r.truncated } } : { state: 'error', failure: r.failure });
           bump();
         });
         bump();
@@ -2064,6 +2062,9 @@ export function startView<U>(spec: ViewSpec<U>) {
       const candidates = [...root.querySelectorAll<HTMLElement>(`[data-testid="${CSS_ESCAPE(f.id)}"]`)];
       const owner = candidates.find((n) => (f.id === 'plan-selector' || planScope(n) === f.plan) && (n.closest<HTMLElement>('[data-project]')?.dataset.project ?? null) === f.project && (n.dataset.state ?? null) === f.state && (n.closest<HTMLElement>('[data-info]')?.dataset.info ?? null) === f.info && (n.dataset.focusKey ?? null) === f.key);
       const target = f.index < 0 ? owner : owner?.querySelectorAll<HTMLElement>(FOCUSABLE)[f.index];
+      if (!target && sameReading && article && (f.id.startsWith('preview-item-') || f.id === 'preview-toggle')) {
+        backFallback = article.querySelector<HTMLElement>('[data-testid="preview-toggle"] button') ?? article.querySelector<HTMLElement>(TASKS_HEADING);
+      }
       const landing = target ?? backFallback ?? (coverage && back === focus ? coverageLanding(root, coverage) : null);
       if (landing) restoreFocus(landing);
     }

@@ -24,6 +24,19 @@ test('P-digest r1→r6 retains transient blockers, suppresses fresh-oid duplicat
 
 const task = (id: string, status: Item['status'] = 'working', rest: Partial<Item> = {}): Item => ({ id, title: id, kind: 'task', status, ...rest });
 const snapshot = (items: Item[], revision = 1): DigestSnapshot => ({ id: 'P', sourceId: 'source-fixture', revision, structuralRevision: 1, lifecycle: 'active', reportedAt: '2026-01-01T00:00:00.000Z', items });
+test('snapshot validation visits a maximum-depth group hierarchy in linear work', () => {
+  let reads = 0;
+  const groups = Array.from({ length: 1000 }, (_, index): Item => ({
+    id: `g${index}`, title: 'Group', kind: 'group', status: 'pending',
+    get parentId() { reads++; return index ? `g${index - 1}` : undefined; },
+  }));
+  const plan = snapshot(groups);
+  assert.ok(validateDigestSnapshot(plan, plan.sourceId, plan.id, 1));
+  assert.ok(reads <= groups.length * 12, `read parent IDs ${reads} times`);
+  groups[0] = { ...groups[0], parentId: groups.at(-1)!.id };
+  assert.equal(validateDigestSnapshot(plan, plan.sourceId, plan.id, 1), null);
+});
+
 test('classification uses ID and kind; structural sets and scope causes are independent of status', () => {
   const cases: [string, Item[], Item[], string[]][] = [
     ['already done addition', [], [task('A', 'done')], ['added']],

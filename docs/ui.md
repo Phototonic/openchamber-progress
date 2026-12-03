@@ -316,7 +316,8 @@ Entries `ui/{panel,status,page}/index.html` load `main.js`, the generated instal
   - A retained earlier capture stays readable, labelled "last successful capture, not the current file".
   - `checklistSynchronized` adds "task list was confirmed against this capture".
   - `currentFile` is always described as not rechecked; age never implies out-of-sync.
-  - Continuation pages pin the first page's capture ID, so the text is always one capture. If any page answers `historical-capture` (a newer capture landed mid-read), the body says "A newer capture was recorded while this loaded. This is the earlier capture." The next refresh loads the new capture.
+  - Each frame caches the latest opened document and history reading for up to eight plans per view type. Opening a later revision of a plan replaces its older cached reading. Revisiting an evicted plan reads it again.
+  - The document reader checks every page against the listed store, binding and source verification. Continuations also check the first page’s capture ID. A mismatch shows a read failure and discards the partial text. If any page answers `historical-capture` (a newer capture landed mid-read), the body says "A newer capture was recorded while this loaded. This is the earlier capture." The next refresh loads the new capture.
 - **Activity** starts collapsed below tasks in the selected plan's **List**, on the rail and board, even if task detail is unavailable. Open it to read up to 20 updates through the listed revision. **Older updates** and **Newer updates** replace the page without moving its initial pin; if new updates arrive, close and reopen to see them. The visit isn't saved. Leaving List or changing the reading or cleanup generation, hiding the frame or closing the disclosure retires pending replies. An unsupported or failed read shows local unavailability with **Try again**; nothing is polled or retried automatically.
   Each row shows its recorded revision and time. Reports distinguish the coordinator from other reporting sessions by the plan owner ID and use the same direct or relayed wording and verified-source session labels as the task list. IDs are the tasks actually named in the report, even if since removed; an empty list is not missing report details. Only a recorded user cancellation says **Cancelled by user**, without a reporter or task IDs. Activity never marks History reviewed.
 - **History** (`/v1/history`, More panel): the newest 250 updates through the listed plan revision, displayed newest-first within the existing five-page budget; shorter histories show every update. The unchanged oldest-first row-offset route is read from `max(0, revision - 250)`. The reader validates a contiguous suffix ending at the listed revision; missing rows or inconsistent cursors show a read failure, not a falsely complete older prefix. Later reports wait for the normal list refresh; there is no new polling. **Older updates are not shown** qualifies omitted older rows in English, Russian and Simplified Chinese. Rows are labelled plan reported / tasks revised / outcome reported / progress update; the first loaded row of a truncated suffix has no earlier comparison and uses progress update, never plan reported. On the board, History adds one pinned `/v1/change-digest` read above the revisions (Change digests); legacy history pages are never fed into it.
@@ -376,6 +377,7 @@ Entries `ui/{panel,status,page}/index.html` load `main.js`, the generated instal
 - **Plans by project.** Each project's rows are one keyboard listbox: a status mark (named In progress, Active, Finished, Cancelled or Failed), the title, whole-plan done/total and a decorative mini bar. Location, owner session and live state are part of the row's name; Failed, Cancelled, Unverified setup and Other setup stay visible as badges. In Current plans each project's Finished and Cancelled plans fold into one **Finished · N** button (`aria-expanded`, described as "N finished or cancelled plans loaded here. Search finds them too."); failed plans stay among the project's rows and Archived plans shows every row. Folds start closed and belong to the board reading (integration account, store/binding, Current/Archived, filters and submitted search): same-scope repaints and polls keep them, a new scope or a search starts collapsed, an explicit selection of a folded plan opens its fold once, and collapsing never deselects, archives or filters. Opened rows keep their real lifecycle. The loaded count is not a library census. The listbox region sits under the list region's heading **Plans** (`plan-list-heading`, a focus target, never a Tab stop). A focused group listbox rings its active option (or itself, with no active option) in the host focus token; selection keeps its own highlight.
 - The selected plan uses the same four views and shared header as the rail. In Archived plans the header keeps its lifecycle badge and the fraction beside the bar, without a state word. History keeps "Since you last reviewed" above Revisions; Document keeps recorded-capture comparison. Plan reading follows board browsing, search, filters and Current/Archived, never the host session.
 - **Board layout.** From 820 px the plan-list column sits beside the detail column. The list header shows the loaded active count and Select; Failed plans do not count as active. Tidy covers the whole current library scope and appears after the project groups, or at the end of the results or empty list. Below 820 px browse rows collapse into the plan picker. Search results remain explicit selectable results.
+- **Collapsed board inbox.** Its trigger keeps the latest count and controls the inline region. The board builds the request cards from the current reading when opened and removes them when closed.
 - **Board bar** (see Board search): search, the quiet filter, **Filters**, **Needs you**, and **Settings**. Current/Archived and location choices stay inside Filters. While searching, grouped results (never folded) replace the browse list. Settings remains available in empty, setup-needed and failed-read states.
 
 ### Shared shell and reading
@@ -2006,13 +2008,13 @@ Both production frames bind interaction; the shared stylesheet carries no map co
 
 ### Attribution and session activity
 
-Each production frame passes its attribution projection (`mapAttribution`, see Sub-agents) to the view, computed from the surface's existing run visit. The map's wording is deliberately **stricter than the task list's** (Attribution, above): the list keeps "Assigned to …" from the recorded assignee alone, while the map says Assigned only with verified delegation. The separate roster stays as it is on each surface (board rooted in the plan's coordinator, rail in its selected session), with its own counts, coverage and disclosures; the map adds no participant, filter, count or roster row. All words are literal text, and session names use the same source-safe rule as Session labels (`recordedLabel`): host titles only for the verified bound source, plain "Session …" otherwise and when the frame passes no label.
+Each production frame passes its attribution projection (`mapAttribution`, see Sub-agents) to the view, computed from the surface's existing run visit. The map's wording is deliberately **stricter than the task list's** (Attribution, above): the list keeps "Assigned to …" from the recorded assignee alone, while the map requires verified delegation or the current host-backed assignment described below. The separate roster stays as it is on each surface (board rooted in the plan's coordinator, rail in its selected session), with its own counts, coverage and disclosures; the map adds no participant, filter, count or roster row. All words are literal text, and session names use the same source-safe rule as Session labels (`recordedLabel`): host titles only for the verified bound source, plain "Session …" otherwise and when the frame passes no label.
 
-- **Card line.** One 16 px line names only a proven active or waiting assigned session, inside the fixed card slot without taking the title's second line. The delegation binding must be adapter-validated, current for the displayed revision and match both assignee and coordinator in the verified bound source. Links, recorded-but-unverified assignees and report authors are not card rows. Missing proof means no line, never “unassigned”.
+- **Card line.** A verified host-backed assignment takes precedence. Otherwise one 16 px line names a proven active or waiting assigned session, inside the fixed card slot without taking the title's second line. The delegation binding must be adapter-validated, current for the displayed revision and match both assignee and coordinator in the verified bound source. Links, recorded-but-unverified assignees and report authors are not card rows. Missing proof means no line, never “unassigned”.
 - **Status is independent.** Neither assignment nor activity alters status, readiness, Unlocks next, counts, filters or geometry. Needs you wording uses only the shared blocker predicate, never running-session state.
-- **Session activity mark.** Only when the projection proves it (the bound child's loaded, consistently latest, verified run on this frame's existing run visit, with the roster's own activity rules) **and** the picture is current. It is a small square on the assigned session's name, never beside the task's status words: filled for active, outlined for waiting for input. Status marks are round, so shape tells them apart, and colour only reinforces. No animation. The card's accessible name adds "Assigned session active now, session activity only" (or "…waiting for input now…"). An Updating/superseded picture, a failed or foreign run read, another child's run, a terminal run without observed resume, a link, a report or a task status never shows it. The mark sits inside the fixed line, so it appearing or disappearing moves nothing.
+- **Session activity mark.** The host-backed line spells out the session state. The fallback line gets a square only when the projection proves it (the bound child's loaded, consistently latest, verified run on this frame's existing run visit, with the roster's own activity rules) **and** the picture is current. It is a small square on the assigned session's name, never beside the task's status words: filled for active, outlined for waiting for input. Status marks are round, so shape tells them apart, and colour only reinforces. No animation. The card's accessible name adds "Assigned session active now, session activity only" (or "…waiting for input now…"). An Updating/superseded picture, a failed or foreign run read, another child's run, a terminal run without observed resume, a link, a report or a task status never shows it. The mark sits inside the fixed line, so it appearing or disappearing moves nothing.
 - **Selected-task summary.** A proven running assignee keeps its name and session-only activity wording. **Open session** appears only when the existing source-bound host-session open gate also holds; it does not send a message or change task status. Assignment/report authorship and blocker-detail provenance stay in Troubleshooting → Advanced details (`advanced-report-authorship`), not in the compact summary.
-- **Assignment definitions.** These longer definitions live here rather than in `map-help`: Assigned to means a verified delegation for this revision; Unverified assignee is recorded without a verified delegation; Linked to is a session link, not an assignment. The square shows that assigned session's activity (filled: active; outlined: waiting for input), not which task it is working on. Card accessible names and the selected-task summary retain the corresponding facts.
+- **Assignment definitions.** These longer definitions live here rather than in `map-help`: In the run projection, Assigned to means a verified delegation for this revision; Unverified assignee is recorded without a verified delegation; Linked to is a session link, not an assignment. The square shows that assigned session's activity (filled: active; outlined: waiting for input), not which task it is working on. Card accessible names and the selected-task summary retain the corresponding facts.
 - **Rail scope.** Each frame proves activity only from its own run visit. A rail rooted in a contributing child gets no running-name line or mark for a bound child outside that subtree, even while the board shows one; its assignment remains in Advanced details.
 - **Themes.** Host tokens in light and dark. In forced colours the line uses `CanvasText`, the active square is filled `CanvasText` and the waiting square is outlined. Slightly tighter padding preserves the two-line title in cards with a session line.
 - **QA hooks.** Card `data-attribution` (`assigned`/`recorded`/`linked`/`none`/`unavailable`) and `data-live` (`active`/`waiting`, proven only), `map-card-who-<id>` (`data-attribution`) and `map-card-live-<id>` (`data-live`); summary `map-attribution` (`data-assignment`, `data-live`) and `map-open-session`. `map-toolbar` holds the single switch/tools row; `map-filter-clear` is the active-filter action, `map-opening-hint` the Fit/count hint, and `map-help-trigger[data-filtered]` marks a non-default filter.
@@ -2049,3 +2051,57 @@ hiding the original request on this device also removes its reflected label.
 Unavailable observations show **Progress unknown** when none can be read, or
 mark the available subtotal **Partial** rather than counting missing work as
 zero. The existing refresh picks up child-only reports without a parent report.
+
+## Follow reported work
+
+Turn on **Follow work** in the Map toolbar to keep a reported in-progress task in view. When several tasks are in progress, the map stays with the current one until its report changes. Panning, zooming, choosing another task or leaving Map ends the follow. Selection and keyboard focus stay with the reader.
+
+![Map toolbar with Follow work enabled](images/follow-reported-work.png)
+
+## Verified task assignments
+
+Map cards and List rows can show **Assigned to reviewer · Running**. The words after the agent name describe the session’s last reported state. Task status still comes from progress reports.
+
+The plan must have a current recorded assignee and either a verified delegation for this revision or an explicit link between that same session and task. The host must identify the agent as a descendant of the plan owner on the verified source with complete project coverage. A routine refresh retains the line while that coverage remains valid.
+
+![List row showing an assigned reviewer and its running session](images/task-assignment-state.png)
+
+## Joint completion preview
+
+In an active plan, open **List → Preview task completions** on the board or rail and select unfinished tasks. For example, if Deploy requires both Code review and Migration test, selecting both puts Deploy under **Would become ready**. Deploy’s own dependants still wait for Deploy. **Already ready** lists work you could start now. **Still waiting** lists affected tasks with remaining prerequisites or a reported blocker.
+
+Selections change only the preview. A new plan revision or a change to the recorded relations closes it. Incomplete relation coverage makes the preview unavailable.
+
+![Completion preview with Code review and Migration test selected](images/joint-completion-preview.png)
+
+## Task discovery origins
+
+Expand a task in List on the board or rail. **Discovered while working on** shows the original task. On that task, **Work discovered** lists the follow-ups. For example, checking the installer can reveal a separate migration bug. The coordinator records the relationship explicitly. Readiness and progress counts stay independent of it.
+
+Removing either task retires the link, including when an older writer later reuses the same ID.
+
+![Migration task with its recorded installer origin](images/task-discovery-origin.png)
+
+## Scope and completions
+
+Open **History** on the board or rail to compare counted tasks with completed tasks at each recorded revision. The chart uses the plan header’s counting rules. Adding work can raise the counted line while completing a task raises the completed line. Skipping a task removes it from the count, and reopening a completed task lowers the completed line.
+
+Each revision row gives its report time and both counts. Select a chart point or use the row’s **Inspect revision** button to see what changed since the preceding report. The chart shows up to 250 recent revisions. Missing observations interrupt the lines, and a notice identifies incomplete coverage.
+
+![Chart of counted and completed tasks across reported revisions](images/scope-and-completions.png)
+
+## Task report history
+
+Expand a task and choose **Task report history**, or select the task in **History** on the board or rail. Each row shows the revision, report time and recorded status. An arrow marks a verified status change. A report can name the task even when its status stays the same. Direct and relayed reports use the same session labels as Activity.
+
+**Older reports** follows the same task back to its first appearance. A removed task ID starts a new history if it is reused. The view flags gaps in snapshots and reporter details. If a service restart interrupts paging, **Latest reports** opens a fresh page.
+
+![Report history of a task that was blocked, resumed and later reopened](images/task-report-history.png)
+
+## Closed-plan Insights
+
+Choose **Insights** on the board to compare up to six closed plans per page using the current filters. The board reads one page at a time. If you page or change filters while measurements are loading, the latest visible page loads next. Each plan shows its reported span, total observed blocked task time, and the revisions covered. Two tasks blocked for the same minute contribute two task-minutes. When only part of the history is available, the blocked figure applies to those revisions alone.
+
+Select a plan title to open its History and see the median reported span for completed tasks alongside the number of tasks with timing evidence. Historical missed-report rates and reporter rankings require session evidence the store does not retain.
+
+![Closed plans with their reported spans, blocked task time and revision coverage](images/closed-plan-insights.png)

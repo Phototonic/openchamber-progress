@@ -56,6 +56,7 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
     if (path.endsWith('/app.ts')) return { startView: (value: any) => { spec = value; } };
     if (path.endsWith('/i18n.ts')) return { resolveLanguage };
     if (path.endsWith('/model.ts')) return model;
+    if (path.endsWith('/task-history-reading.ts')) return { taskHistoryReading: () => ({ taskPicker: () => null }) };
     if (path.endsWith('/scope.ts')) return scope;
     if (path.endsWith('/plan-selection.ts')) return planSelection;
     if (path.endsWith('/quiet-plans.ts')) return quiet;

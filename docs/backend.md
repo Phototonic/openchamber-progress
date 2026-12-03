@@ -2211,3 +2211,17 @@ history scan, host request, parent mutation or inbox scan is needed.
 The guest joins any positive child attention hint to the existing
 device-filtered inbox at the same source, plan and revision pins.
 No second inbox entry or count is authored.
+
+## Task discovery storage
+
+The first discovery write creates an independent table and cleanup triggers inside the report transaction. Removing either task or changing it to a group retires the link, including when an older writer revises the plan. Detail reads never create tables.
+
+## Task lifetime and report attribution
+
+Task history walks backwards from the current revision. A page returns at most 20 revisions. It uses an adjacent snapshot to prove the oldest transition, and shortens the page when the 8 MiB snapshot budget fills. If two adjacent snapshots only fit in separate requests, the guest follows one signed continuation for the already validated task position. Each request stays within its byte budget. A task’s absence or change in kind ends its lifetime. A missing, invalid or oversized earlier snapshot ends known coverage. Only a validated contribution naming the task supplies reporter attribution. A revision-qualified blocker annotation can supply the reason.
+
+The service signs each continuation for the store, binding, cleanup generation, source, plan, task and head revision. The next page starts at the adjacent revision. After a service restart, reopen from the latest page.
+
+## Closed-plan measurements
+
+Closed-plan Insights scans at most 128 consecutive snapshots and 8 MiB per plan. Each adjacent pair contributes its reported elapsed time for each continuously present task that was blocked at the start while the plan was active. Simultaneous waits count once per task. User cancellation is a lifecycle action and adds no reported elapsed time. Intervals must advance the clock. A missing snapshot, future timestamp or reversed clock ends coverage. The plan span requires coverage back to revision one. A single snapshot cannot establish blocked time.

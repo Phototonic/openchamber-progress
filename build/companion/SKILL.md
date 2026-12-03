@@ -217,3 +217,9 @@ Needs-input keeps actual work pending/blocked. Authored or Ready is not reviewed
 or accepted, and worker completion is not accepted handoff. Do not invent review
 tasks, readiness or progress from file writes. Only a deliberate report receipt
 records progress; an advisory hint does not.
+
+### Recording why new work was discovered
+
+When one task reveals separate work, first record the new task. The coordinator can then attach its origin using the current revision and exact task IDs, for example
+`{"op":"relate","plan":"release","rev":4,"oid":"record-origin","item":"migration","action":"set","relation":{"kind":"discovered-from","plan":"release","item":"installer"}}`.
+Use `action:"remove"` with the same endpoints to remove the link. Report any prerequisite separately. If the installed tool rejects the relation, keep the task and omit the optional origin.

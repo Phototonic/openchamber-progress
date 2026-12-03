@@ -263,3 +263,97 @@ test('two actual companion drains on separate connections publish one claimed re
     }finally{release.resolve();second.dispose();secondStore.close();}
   });
 });
+
+test('recovery deadlines release the drain while a host ignores abort, with two physical reads maximum',async t=>{
+  for(const boundary of ['root','page'] as const)await fixture(async f=>{
+    f.seed('plan-b','B');f.seed('plan-c','C1');f.seed('plan-d','C2');f.seed('plan-e','N1');
+    const request=(root:string)=>({storeId:f.store.list().storeId,binding:{sourceId:f.source.id,verified:true},source:f.source.id,root});
+    const get=(root:string)=>f.store.subagentRuns(request(root));
+    const held=deferred(),entered=[deferred(),deferred()];let active=0,peak=0,hangs=0;
+    const slow=new Set(['A','C2']);
+    const read=async<T>(result:T,hold:boolean)=>{
+      active++;peak=Math.max(peak,active);
+      try{if(hold){entered[hangs++]!.resolve();await held.promise;}return result;}finally{active--;}
+    };
+    f.ctx.session.get=({sessionID}:{sessionID:string})=>read(f.records.get(sessionID),boundary==='root'&&slow.has(sessionID));
+    f.ctx.session.list=({parentID}:{parentID:string})=>read({data:[],cursor:{next:null}},boundary==='page'&&slow.has(parentID));
+    t.mock.timers.enable({apis:['setTimeout']});
+    try{
+      for(const id of ['A','B'])f.store.requestRunReconciliation(request(id));
+      const first=f.binding.drainRuns();await entered[0]!.promise;t.mock.timers.tick(10001);await first;
+      assert.equal(get('A').recovery.state,'partial');assert.equal(active,1);
+      await f.binding.drainRuns();assert.equal(get('B').recovery.state,'complete');
+      // Repeated attempts on the same stuck root cannot consume the other slot.
+      f.store.requestRunReconciliation({...request('A'),token:get('A').recovery.token!});
+      for(let attempt=0;attempt<3;attempt++){
+        await f.binding.drainRuns();
+        assert.equal(f.store.requestRunReconciliation(request('A')).coalesced,true);
+      }
+      f.store.requestRunReconciliation(request('C1'));await f.binding.drainRuns();
+      assert.equal(hangs,1);assert.equal(active,1);
+      assert.equal(get('A').recovery.state,'pending');assert.equal(get('C1').recovery.state,'complete');
+      // Two distinct hung roots do exhaust physical capacity.
+      f.store.requestRunReconciliation(request('C2'));
+      const second=f.binding.drainRuns();await entered[1]!.promise;t.mock.timers.tick(10001);await second;
+      f.store.requestRunReconciliation(request('N1'));await f.binding.drainRuns();
+      assert.equal(active,2);assert.equal(peak,2);assert.equal(get('N1').recovery.state,'pending');
+      slow.clear();held.resolve();await new Promise<void>(resolve=>setImmediate(resolve));
+      await f.binding.drainRuns();await f.binding.drainRuns();
+      assert.equal(get('A').recovery.state,'complete');assert.equal(get('N1').recovery.state,'complete');
+    }finally{held.resolve();t.mock.timers.reset();}
+  });
+});
+
+test('a wrong-location root stays pending while the next eligible root makes progress',async()=>{
+  await fixture(async f=>{
+    f.seed('plan-b','B');
+    const request=(root:string)=>({storeId:f.store.list().storeId,binding:{sourceId:f.source.id,verified:true},source:f.source.id,root});
+    for(const id of ['A','B'])f.store.requestRunReconciliation(request(id));
+    f.records.get('A').location={directory:'/synthetic/elsewhere'};
+    const visited:string[]=[];f.lookup(async id=>{visited.push(id);return f.records.get(id);});
+    f.ctx.session.list=async()=>({data:[],cursor:{next:null}});
+    await f.binding.drainRuns();await f.binding.drainRuns();
+    assert.deepEqual(visited,['A','B']);assert.equal(f.store.subagentRuns(request('A')).recovery.state,'pending');assert.equal(f.store.subagentRuns(request('B')).recovery.state,'complete');
+    f.records.get('A').location=f.ctx.location;await f.binding.drainRuns();assert.equal(f.store.subagentRuns(request('A')).recovery.state,'complete');
+  });
+});
+
+test('an ignored row advances its page and preserves incomplete coverage through a continued attempt',async t=>{
+  await fixture(async f=>{
+    const request={storeId:f.store.list().storeId,binding:{sourceId:f.source.id,verified:true},source:f.source.id,root:'A'};
+    let clock=0,repaired=false;const visited:Array<[string,string|null]>=[];
+    t.mock.method(performance,'now',()=>clock);
+    f.ctx.session.list=async({parentID,cursor}:{parentID:string;cursor?:string})=>{
+      visited.push([parentID,cursor??null]);
+      const good={...f.records.get('C1'),time:{created:1,updated:2}};
+      if(parentID==='A'&&!cursor)return {data:repaired?[]:[{...good,location:{directory:'/synthetic/other'}}],cursor:{next:'next-page'}};
+      if(parentID==='A'){clock+=repaired?0:10001;return {data:[good],cursor:{next:null}};}
+      return {data:[],cursor:{next:null}};
+    };
+    const attempt=async(token?:string)=>{
+      f.store.requestRunReconciliation({...request,token});await f.binding.drainRuns();return f.store.subagentRuns(request);
+    };
+    const first=await attempt();assert.equal(first.counts.children,1);assert.ok(first.recovery.token);
+    const second=await attempt(first.recovery.token);assert.deepEqual(visited,[['A',null],['A','next-page'],['C1',null]]);
+    assert.equal(second.recovery.state,'partial');assert.equal(second.coverage.complete,false);assert.ok(second.recovery.token);
+    repaired=true;const third=await attempt(second.recovery.token);assert.equal(third.coverage.complete,true);assert.equal(third.counts.children,1);
+  });
+});
+
+test('a root lookup from a retired request cannot claim its replacement',async()=>{
+  await fixture(async f=>{
+    const request={storeId:f.store.list().storeId,binding:{sourceId:f.source.id,verified:true},source:f.source.id,root:'A'};
+    const entered=deferred(),held=deferred();
+    f.lookup(async id=>{entered.resolve();await held.promise;return f.records.get(id);});
+    let pages=0;f.ctx.session.list=async()=>{pages++;return {data:[],cursor:{next:null}};};
+    f.store.requestRunReconciliation(request);
+    const old=f.binding.drainRuns();await entered.promise;
+    try{
+      f.store.setEnabled(false);f.store.setEnabled(true);
+      const token=f.store.subagentRuns(request).recovery.token;assert.ok(token);
+      f.store.requestRunReconciliation({...request,token});
+    }finally{held.resolve();await old;}
+    assert.equal(pages,0);assert.equal(f.store.subagentRuns(request).recovery.state,'pending');
+    await f.binding.drainRuns();assert.equal(pages,1);assert.equal(f.store.subagentRuns(request).recovery.state,'complete');
+  });
+});

@@ -1,9 +1,10 @@
 import { DatabaseSync } from 'node:sqlite';
-import { GRAPH_LIMITS, graphCheck, graphInteger, graphItems, graphRecord } from './plan-graph.ts';
+import { GRAPH_LIMITS, graphCheck, graphInteger, graphItems, graphRecord, validItemGraph } from './plan-graph.ts';
 import { identifier, type PlanActivityRow, type PlanActivityWindow, type PlanGraphRequest, type PlanGraphRead } from './progress.ts';
 import * as runs from './subagent-runs.ts';
 import { installReceiptIndex, receiptIndexInstalled } from './receipt-index.ts';
 import { childPlanRollups, editPlanRelation, projectPlanRelations } from './plan-relation-store.ts';
+import { discoveryOrigins } from './task-discovery.ts';
 import type { PlanRelationsRead } from './plan-relations.ts';
 import { parseReportRequest, type Request } from './progress.ts';
 import { currentBinding } from './assignment-binding.ts';
@@ -11,7 +12,7 @@ import { delegationRevision } from './delegation-validation.ts';
 import { parseUserCancel, PLAN_USER_CANCEL_MAX_BYTES, USER_CANCEL_ACTOR, type HistoryAttribution, type UserCancelReceipt } from './user-cancel.ts';
 import { captureIndex, captureComparison } from './document-captures.ts';
 import type { CaptureRequest } from './document-comparison.ts';
-import { randomUUID, createHash } from 'node:crypto';
+import { randomUUID, createHash, createHmac, randomBytes } from 'node:crypto';
 import { lstatSync, openSync, readSync, closeSync, realpathSync, chmodSync, fstatSync, fsyncSync, type BigIntStats } from 'node:fs';
 import path from 'node:path';
 import { cleanupInstalled, cleanupState, mutateCleanup, parseCleanup, type CleanupAction } from './cleanup.ts';
@@ -26,6 +27,7 @@ import { VERSION, LIMITS, ProgressError, requireProgress as need, validRequest, 
 import { canonical } from './canonical.ts';
 export { canonical } from './canonical.ts';
 export function digest(value: string | Uint8Array) { return createHash('sha256').update(value).digest('hex'); }
+const taskCursorKey = randomBytes(32);
 const userCancelActor = JSON.stringify(USER_CANCEL_ACTOR);
 function activityTime(value: unknown): value is string {
   return typeof value === 'string' && value.length === 24 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
@@ -279,11 +281,11 @@ export class Store {
   requestRunReconciliation(request:runs.ReconcileRequest) { return this.transaction(true,()=>runs.requestReconciliation(this.db,this.readBinding,request)); }
   dismissRunLoss(request:runs.DismissLossRequest,now?:number) { return this.transaction(true,()=>runs.dismissLoss(this.db,this.readBinding,request,now)); }
   pendingRunRecovery(source:string) { return this.transaction(false,()=>runs.pendingRecovery(this.db,source)); }
-  pendingRunRecoveryAt(source:string,directory:string) {return this.transaction(false,()=>runs.pendingRecoveryAt(this.db,source,directory));}
+  pendingRunRecoveryAt(source:string,directory:string,after=0,held:string[]=[]) {return this.transaction(false,()=>runs.pendingRecoveryAt(this.db,source,directory,after,held));}
   maintainRunRecovery(source:string,directory:string,producer:string,now=Date.now()) {return this.transaction(true,()=>runs.recoveryMaintenance(this.db,source,directory,producer,now));}
   runRecoveryWork(job:runs.RecoveryJob) {return this.transaction(false,()=>runs.recoveryWork(this.db,job));}
   saveRunRecoveryWork(job:runs.RecoveryJob,work:runs.RecoveryWork) {return this.transaction(true,()=>runs.saveRecoveryWork(this.db,job,work));}
-  claimRunRecovery(source:string,root:string) { return this.transaction(true,()=>runs.claimRecovery(this.db,source,root)); }
+  claimRunRecovery(source:string,root:string,requestId?:string) { return this.transaction(true,()=>runs.claimRecovery(this.db,source,root,requestId)); }
   runRecoveryAlive(job:runs.RecoveryJob) { return this.transaction(false,()=>runs.recoveryAlive(this.db,job)); }
   publishRunHistory(job:runs.RecoveryJob,session:runs.HistoricalSession) { return this.transaction(true,()=>runs.publishHistory(this.db,job,session)); }
   finishRunRecovery(job:runs.RecoveryJob,state:'complete'|'partial'|'failed') { return this.transaction(true,()=>runs.finishRecovery(this.db,job,state)); }
@@ -540,10 +542,14 @@ export class Store {
         else contributions.push(JSON.parse(String(r.payload)) as Contribution);
       }
       const plan = this.summary(p);
+      const pageItems = p.items.slice(start,start+LIMITS.pageSize);
+      const origins = snapshotBytes === undefined ? discoveryOrigins(this.db,source,id,pageItems.map(i => i.id)) : new Map<string,string>();
       return { ...this.metadata(), ...(snapshotBytes===undefined?{}:{assembly:{itemCount:p.items.length,userCancelRevisions}}), plan, links: p.links,
         ...(relations && page === 0 ? { planRelations: this.relationsAt({ source, plan: id, revision: p.revision, cleanupRev: plan.cleanup?.revision ?? 0 }) } : {}),
-        items: { data: p.items.slice(start,start+LIMITS.pageSize).map(i => {
-          const { blocker, ...item } = i;
+        items: { data: pageItems.map(i => {
+          const { blocker, ...base } = i;
+          const origin = origins.get(i.id);
+          const item = origin ? { ...base, discoveredFrom: origin } : base;
           return p.lifecycle === 'active' && i.kind === 'task' && i.status === 'blocked' && validBlockerAnnotation(blocker,p.revision) ? { ...item,blocker } : item;
         }), nextCursor: p.items.length > start+LIMITS.pageSize ? String(page+1) : null },
         contributions: { data: contributions, nextCursor: rows.length > LIMITS.pageSize ? String(page+1) : null },
@@ -564,69 +570,212 @@ export class Store {
       return { ...envelope, document, text: chars ? chars.slice(cursor,cursor+16_384).join('') : null, nextCursor: chars && chars.length > cursor+16_384 ? String(cursor+16_384) : null };
     });
   }
-  history(source: string, id: string, cursor = 0, limit = LIMITS.pageSize as number) {
+  history(source: string, id: string, cursor = 0, limit = LIMITS.pageSize as number, scopeCounts = false, afterRevision?: number) {
     return this.transaction(false, () => {
       need(Number.isSafeInteger(cursor) && cursor >= 0 && Number.isInteger(limit) && limit > 0 && limit <= LIMITS.maxPageSize);
       need(this.raw(source,id),'not-found');
-      const rows = this.db.prepare('SELECT snapshot, actor=? AS user_cancel FROM revisions WHERE source=? AND plan=? ORDER BY revision LIMIT ? OFFSET ?').all(userCancelActor,source,id,limit+1,cursor);
+      if (afterRevision !== undefined) need(scopeCounts && Number.isSafeInteger(afterRevision) && afterRevision >= 0);
+      const rows = afterRevision === undefined
+        ? this.db.prepare('SELECT snapshot, actor=? AS user_cancel FROM revisions WHERE source=? AND plan=? ORDER BY revision LIMIT ? OFFSET ?').all(userCancelActor,source,id,limit+1,cursor)
+        : this.db.prepare('SELECT snapshot, actor=? AS user_cancel FROM revisions WHERE source=? AND plan=? AND revision>? AND revision<=? ORDER BY revision LIMIT ?').all(userCancelActor,source,id,afterRevision,afterRevision+limit,limit);
+
       return { ...this.metadata(), data: rows.slice(0,limit).map(r => {
         const p = JSON.parse(String(r.snapshot)) as PlanState;
         const attribution: HistoryAttribution = r.user_cancel === 1 ? {actor:'user'} : {};
-        return { revision:p.revision,structuralRevision:p.structuralRevision,lifecycle:p.lifecycle,reportedAt:p.reportedAt,...attribution };
+        return { revision:p.revision,structuralRevision:p.structuralRevision,lifecycle:p.lifecycle,reportedAt:p.reportedAt,...(scopeCounts ? { counts: countItems(p.items) } : {}),...attribution };
       }), nextCursor: rows.length > limit ? String(cursor+limit) : null };
     });
   }
   planActivity(source: string, plan: string, through: number): PlanActivityWindow {
     need(identifier(source) && identifier(plan) && Number.isSafeInteger(through) && through > 0);
+    return this.transaction(false, () => this.activityRows(source, plan, through));
+  }
+
+  private activityRows(source: string, plan: string, through: number, first?: number): PlanActivityWindow {
+    const live = this.db.prepare('SELECT revision FROM plans WHERE source=? AND id=?').get(source, plan);
+    const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
+    need(live && cleanup?.state !== 'deleted', 'not-found');
+    const cleanupRev = cleanup?.generation ?? 0;
+    need(graphInteger(live.revision, 1) && graphInteger(cleanupRev), 'corrupt');
+    need(through <= live.revision);
+    const oldest = first ?? Math.max(1, through - LIMITS.pageSize + 1);
+    const revisions = this.db.prepare(`
+      SELECT r.revision, r.actor=? AS user_cancel,
+        CASE WHEN length(json_extract(r.snapshot,'$.reportedAt'))=24 THEN json_extract(r.snapshot,'$.reportedAt') END AS recorded_at,
+        CASE WHEN length(json_extract(r.actor,'$.sessionId'))<=80 THEN json_extract(r.actor,'$.sessionId') END AS reporter,
+        json_extract(r.actor,'$.sourceId')=r.source AS matching_actor_source,
+        json_extract(r.actor,'$.sessionId')=json_extract(r.snapshot,'$.sessionId') AS coordinator,
+        json_extract(r.snapshot,'$.lifecycle')='cancelled' AS cancelled,
+        CASE WHEN json_extract(r.snapshot,'$.id')=r.plan AND json_extract(r.snapshot,'$.sourceId')=r.source
+          AND json_extract(r.snapshot,'$.revision')=r.revision THEN 1 END AS matching_snapshot,
+        c.revision AS contribution_revision,
+        CASE WHEN length(CAST(c.payload AS BLOB))<=? THEN c.payload END AS contribution
+      FROM revisions r LEFT JOIN contributions c ON c.source=r.source AND c.plan=r.plan AND c.revision=r.revision
+      WHERE r.source=? AND r.plan=? AND r.revision BETWEEN ? AND ?
+      ORDER BY r.revision DESC
+    `).all(userCancelActor, LIMITS.requestBytes, source, plan, oldest, through);
+    need(revisions.length === through - oldest + 1, 'corrupt');
+    const rows = revisions.map((r, i): PlanActivityRow => {
+      const revision = through - i;
+      need(r.revision === revision && r.matching_snapshot === 1, 'corrupt');
+      if (r.user_cancel === 1 || r.contribution_revision === null) {
+        need(r.contribution_revision === null && (r.user_cancel !== 1 || r.cancelled === 1) && activityTime(r.recorded_at), 'corrupt');
+        return { revision, reportedAt: r.recorded_at, kind: r.user_cancel === 1 ? 'user' : 'unavailable' };
+      }
+      need(typeof r.contribution === 'string', 'corrupt');
+      const c: unknown = JSON.parse(r.contribution);
+      need(graphRecord(c) && c.revision === revision && activityTime(c.reportedAt) &&
+        identifier(c.reporterSessionId) && c.reporterSessionId === r.reporter && r.matching_actor_source === 1 &&
+        identifier(c.attributedSessionId) &&
+        (c.mode === 'direct' && c.reporterSessionId === c.attributedSessionId ||
+          c.mode === 'parent-relay' && r.coordinator === 1 && c.reporterSessionId !== c.attributedSessionId) &&
+        Array.isArray(c.itemIds) && c.itemIds.length <= 50 && c.itemIds.every(identifier) &&
+        new Set(c.itemIds).size === c.itemIds.length, 'corrupt');
+      return { revision, reportedAt: c.reportedAt, kind: 'report', mode: c.mode,
+        reporterSessionId: c.reporterSessionId, attributedSessionId: c.attributedSessionId, itemIds: c.itemIds };
+    });
+    const storeId = this.db.prepare('SELECT store_id FROM meta WHERE singleton=1').get()?.store_id;
+    need(identifier(storeId), 'corrupt');
+    return { protocolVersion: VERSION, schemaVersion: VERSION, planActivity: 1,
+      storeId, sourceBinding: { ...this.readBinding }, source, plan, cleanupRev, rows, nextThrough: oldest === 1 ? null : oldest - 1 };
+  }
+
+  taskReportHistory(source: string, plan: string, item: string, revision: number, cursor?: string) {
+    need(identifier(source) && identifier(plan) && identifier(item) && Number.isSafeInteger(revision) && revision > 0);
     return this.transaction(false, () => {
       const live = this.db.prepare('SELECT revision FROM plans WHERE source=? AND id=?').get(source, plan);
-      const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
-      need(live && cleanup?.state !== 'deleted', 'not-found');
-      const cleanupRev = cleanup?.generation ?? 0;
-      need(graphInteger(live.revision, 1) && graphInteger(cleanupRev), 'corrupt');
-      need(through <= live.revision);
-      const oldest = Math.max(1, through - LIMITS.pageSize + 1);
-      const revisions = this.db.prepare(`
-        SELECT r.revision, r.actor=? AS user_cancel,
-          CASE WHEN length(json_extract(r.snapshot,'$.reportedAt'))=24 THEN json_extract(r.snapshot,'$.reportedAt') END AS recorded_at,
-          CASE WHEN length(json_extract(r.actor,'$.sessionId'))<=80 THEN json_extract(r.actor,'$.sessionId') END AS reporter,
-          json_extract(r.actor,'$.sourceId')=r.source AS matching_actor_source,
-          json_extract(r.actor,'$.sessionId')=json_extract(r.snapshot,'$.sessionId') AS coordinator,
-          json_extract(r.snapshot,'$.lifecycle')='cancelled' AS cancelled,
-          CASE WHEN json_extract(r.snapshot,'$.id')=r.plan AND json_extract(r.snapshot,'$.sourceId')=r.source
-            AND json_extract(r.snapshot,'$.revision')=r.revision THEN 1 END AS matching_snapshot,
-          c.revision AS contribution_revision,
-          CASE WHEN length(CAST(c.payload AS BLOB))<=? THEN c.payload END AS contribution
-        FROM revisions r LEFT JOIN contributions c ON c.source=r.source AND c.plan=r.plan AND c.revision=r.revision
-        WHERE r.source=? AND r.plan=? AND r.revision BETWEEN ? AND ?
-        ORDER BY r.revision DESC
-      `).all(userCancelActor, LIMITS.requestBytes, source, plan, oldest, through);
-      need(revisions.length === through - oldest + 1, 'corrupt');
-      const rows = revisions.map((r, i): PlanActivityRow => {
-        const revision = through - i;
-        need(r.revision === revision && r.matching_snapshot === 1, 'corrupt');
-        if (r.user_cancel === 1 || r.contribution_revision === null) {
-          need(r.contribution_revision === null && (r.user_cancel !== 1 || r.cancelled === 1) && activityTime(r.recorded_at), 'corrupt');
-          return { revision, reportedAt: r.recorded_at, kind: r.user_cancel === 1 ? 'user' : 'unavailable' };
-        }
-        need(typeof r.contribution === 'string', 'corrupt');
-        const c: unknown = JSON.parse(r.contribution);
-        need(graphRecord(c) && c.revision === revision && activityTime(c.reportedAt) &&
-          identifier(c.reporterSessionId) && c.reporterSessionId === r.reporter && r.matching_actor_source === 1 &&
-          identifier(c.attributedSessionId) &&
-          (c.mode === 'direct' && c.reporterSessionId === c.attributedSessionId ||
-            c.mode === 'parent-relay' && r.coordinator === 1 && c.reporterSessionId !== c.attributedSessionId) &&
-          Array.isArray(c.itemIds) && c.itemIds.length <= 50 && c.itemIds.every(identifier) &&
-          new Set(c.itemIds).size === c.itemIds.length, 'corrupt');
-        return { revision, reportedAt: c.reportedAt, kind: 'report', mode: c.mode,
-          reporterSessionId: c.reporterSessionId, attributedSessionId: c.attributedSessionId, itemIds: c.itemIds };
-      });
+      need(live, 'not-found');
+      need(live.revision === revision, 'conflict');
       const storeId = this.db.prepare('SELECT store_id FROM meta WHERE singleton=1').get()?.store_id;
       need(identifier(storeId), 'corrupt');
-      return { protocolVersion: VERSION, schemaVersion: VERSION, planActivity: 1,
-        storeId, sourceBinding: { ...this.readBinding }, source, plan, cleanupRev, rows, nextThrough: oldest === 1 ? null : oldest - 1 };
+      const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
+      need(cleanup?.state !== 'deleted', 'not-found');
+      const cleanupRev = cleanup?.generation ?? 0;
+      type Sample = { revision: number; status: Item['status']; reason?: string };
+      const cursorFor = (from: number, seed = '') => {
+        const fields = [storeId, this.readBinding, cleanupRev, source, plan, item, revision, from, seed];
+        const signature = createHmac('sha256', taskCursorKey).update(JSON.stringify(fields)).digest('hex');
+        return [from, signature, ...(seed ? [seed] : [])].join('.');
+      };
+      const [position, , seed = ''] = cursor?.split('.') ?? [];
+      const from = cursor === undefined ? revision : Number(position);
+      need(cursor === undefined || (cursor.length <= 8192 && Number.isSafeInteger(from) && from > 0 &&
+        (from < revision || (from === revision && seed)) && cursor === cursorFor(from, seed)), 'conflict');
+      const lookup = this.db.prepare(`SELECT length(CAST(snapshot AS BLOB)) AS bytes,
+        CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot
+        FROM revisions WHERE source=? AND plan=? AND revision=?`);
+      let budget: number = DIGEST_LIMITS.bytes;
+      let complete = false;
+      // A signed, already-validated sample lets two large adjacent snapshots be compared
+      // across requests without raising the per-request byte budget.
+      const samples: Sample[] = [];
+      let itemIndex = -1;
+      if (seed) {
+        // The cursor contains only an array index. Keep task text and blocker reasons out of URLs.
+        const prefix = '$.items[' + seed + ']';
+        const row = this.db.prepare(`SELECT json_extract(snapshot, ?) AS id, json_extract(snapshot, ?) AS kind,
+          json_extract(snapshot, ?) AS status,
+          CASE WHEN json_type(snapshot, ?) = 'object' AND length(CAST(json_extract(snapshot, ?) AS BLOB)) <= 8192
+            THEN json_extract(snapshot, ?) END AS blocker FROM revisions
+          WHERE source=? AND plan=? AND revision=?`).get(prefix + '.id', prefix + '.kind', prefix + '.status',
+            prefix + '.blocker', prefix + '.blocker', prefix + '.blocker', source, plan, from);
+        need(row && row.id === item && row.kind === 'task' && ['pending','working','blocked','done','skipped'].includes(String(row.status)), 'corrupt');
+        const blocker = typeof row.blocker === 'string' ? JSON.parse(row.blocker) : null;
+        const reason = row.status === 'blocked' && validBlockerAnnotation(blocker, from) ? blocker.reason : undefined;
+        samples.push({ revision: from, status: row.status as Item['status'], ...(reason ? { reason } : {}) });
+      }
+      let budgetBoundary = false;
+      for (let rev = from - samples.length; rev >= 1 && samples.length <= LIMITS.pageSize; rev--) {
+        const row = lookup.get(budget, source, plan, rev);
+        if (!row || typeof row.snapshot !== 'string') {
+          budgetBoundary = !!row && Number(row.bytes) > budget && Number(row.bytes) <= DIGEST_LIMITS.bytes;
+          break;
+        }
+        budget -= Number(row.bytes);
+        let snapshot: DigestSnapshot | null;
+        let raw: PlanState;
+        try { raw = JSON.parse(row.snapshot); snapshot = validateDigestSnapshot(raw, source, plan, rev); } catch { break; }
+        if (!snapshot) break;
+        itemIndex = snapshot.items.findIndex(i => i.id === item && i.kind === 'task');
+        const current = snapshot.items[itemIndex];
+        if (!current) { need(rev !== revision, 'not-found'); complete = true; break; }
+        const blocker = raw.items[itemIndex].blocker;
+        const reason = current.status === 'blocked' && validBlockerAnnotation(blocker, rev) ? blocker.reason : undefined;
+        samples.push({ revision: rev, status: current.status, ...(reason ? { reason } : {}) });
+        if (rev === 1) complete = true;
+      }
+      need(samples.length, 'corrupt');
+      const identity = { protocolVersion: VERSION, schemaVersion: VERSION, taskHistory: 1, storeId,
+        sourceBinding: { ...this.readBinding }, cleanupRev, source, plan, item, revision, from };
+      if (budgetBoundary && samples.length === 1) {
+        const resume = cursorFor(from, String(itemIndex));
+        return { ...identity, oldest: from, complete: false, rows: [], missingAttribution: false, nextCursor: null, resume };
+      }
+      const page = budgetBoundary ? samples.slice(0, -1) : samples.slice(0, LIMITS.pageSize);
+      const oldest = page[page.length - 1].revision;
+      const nextCursor = samples.length > page.length ? cursorFor(oldest - 1) : null;
+      if (nextCursor) complete = false;
+      const activity = this.activityRows(source, plan, from, oldest);
+      const rows = page.flatMap((sample, i) => {
+        const event = activity.rows[i];
+        const report = event.kind === 'report' && event.itemIds.includes(item)
+          ? { mode: event.mode, reporterSessionId: event.reporterSessionId, attributedSessionId: event.attributedSessionId } : null;
+        const before = samples[i + 1]?.status ?? null;
+        const added = complete && i === samples.length - 1;
+        if (!report && !added && (before === null || before === sample.status)) return [];
+        return [{ ...sample, before, added, report, reportedAt: event.reportedAt }];
+      });
+      return { ...identity, oldest, nextCursor, complete, rows, missingAttribution: activity.rows.some(row => row.kind === 'unavailable') };
     });
   }
+  closedPlanInsights(source: string, plan: string, revision: number) {
+    need(identifier(source) && identifier(plan) && Number.isSafeInteger(revision) && revision > 0);
+    return this.transaction(false, () => {
+      const live = this.db.prepare("SELECT revision,json_extract(snapshot,'$.lifecycle') AS lifecycle,json_extract(snapshot,'$.id') AS id,json_extract(snapshot,'$.sourceId') AS source,json_extract(snapshot,'$.revision') AS head FROM plans WHERE source=? AND id=?").get(source, plan);
+      need(live, 'not-found');
+      need(live.id === plan && live.source === source && live.head === live.revision, 'corrupt');
+      need(live.revision === revision && live.lifecycle !== 'active', 'conflict');
+      need(['finished', 'failed', 'cancelled'].includes(String(live.lifecycle)), 'corrupt');
+      const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
+      need(cleanup?.state !== 'deleted', 'not-found');
+      const storeId = this.db.prepare('SELECT store_id FROM meta WHERE singleton=1').get()?.store_id;
+      need(identifier(storeId), 'corrupt');
+      const lookup = this.db.prepare(`SELECT actor=? AS user_cancel,
+        CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot
+        FROM revisions WHERE source=? AND plan=? AND revision=?`);
+      let budget: number = DIGEST_LIMITS.bytes;
+      let oldest: number | null = null, firstTime: number | null = null, lastReport: number | null = null;
+      let next: DigestSnapshot | null = null, nextWasReport = false;
+      let blockedMs = 0, measuredInterval = false;
+      const now = Date.now();
+      for (let r = revision; r > 0 && revision - r < DIGEST_LIMITS.snapshots; r--) {
+        const row = lookup.get(userCancelActor, budget, source, plan, r);
+        if (typeof row?.snapshot !== 'string') break;
+        budget -= Buffer.byteLength(row.snapshot);
+        let current: DigestSnapshot | null;
+        try { current = validateDigestSnapshot(JSON.parse(row.snapshot), source, plan, r); } catch { break; }
+        if (!current || (r === revision && current.lifecycle !== live.lifecycle)) break;
+        const report = row.user_cancel !== 1;
+        if (!report && current.lifecycle !== 'cancelled') break;
+        const time = Date.parse(current.reportedAt);
+        if (time > now || (firstTime !== null && time > firstTime)) break;
+        if (report && nextWasReport && next && firstTime !== null && current.lifecycle === 'active' && time < firstTime) {
+          const endTasks = new Set(next.items.filter(i => i.kind === 'task').map(i => i.id));
+          const blocked = current.items.filter(i => i.kind === 'task' && i.status === 'blocked' && endTasks.has(i.id));
+          blockedMs += blocked.length * (firstTime - time);
+          measuredInterval = true;
+        }
+        if (report) lastReport ??= time;
+        oldest = r; firstTime = time; next = current; nextWasReport = report;
+      }
+      const span = oldest === 1 && lastReport !== null && firstTime !== null ? lastReport - firstTime : null;
+      return { protocolVersion: VERSION, schemaVersion: VERSION, planInsights: 1, storeId, sourceBinding: { ...this.readBinding },
+        source, plan, revision, cleanupRev: cleanup?.generation ?? 0, oldest,
+        spanMs: span !== null && span > 0 && Number.isSafeInteger(span) ? span : null,
+        blockedMs: measuredInterval && Number.isSafeInteger(blockedMs) ? blockedMs : null };
+    });
+  }
+
   changeDigest(request: { storeId: string; source: string; plan: string; to: number; after?: number; cleanupRev: number }): ChangeDigest {
     const { source, plan, to, after, cleanupRev } = request;
     need(Number.isSafeInteger(to) && to > 0 && (after === undefined || Number.isSafeInteger(after) && after > 0 && after <= to) && Number.isSafeInteger(cleanupRev) && cleanupRev >= 0);
@@ -825,7 +974,7 @@ export class Store {
             if (retained?.kind === 'task' && item.kind === 'task' && retained.assignmentBinding) item.assignmentBinding = retained.assignmentBinding;
             annotate(item,blocker); return item;
           });
-          validateItems(p.items);
+          need(validItemGraph(p.items));
           const ids = new Set(p.items.filter(i => i.kind === 'task').map(i => i.id));
           p.links = p.links.map(l => ({ ...l,itemIds:l.itemIds.filter(id => ids.has(id)) })).filter(l => l.itemIds.length > 0);
         }
@@ -909,18 +1058,4 @@ export class Store {
 }
 function assignmentIDs(p: PlanState, ids: string[]) {
   need(new Set(ids).size === ids.length && ids.every(id => p.items.some(i => i.id === id && i.kind === 'task')));
-}
-function validateItems(items: Item[]) {
-  const byId = new Map(items.map(i => [i.id,i])); need(byId.size === items.length);
-  for (const item of items) {
-    if (item.parentId) need(byId.get(item.parentId)?.kind === 'group');
-    need((item.dependencies ?? []).every(id => byId.get(id)?.kind === 'task' && id !== item.id));
-    const seen = new Set<string>([item.id]); let parent = item.parentId;
-    while (parent) { need(!seen.has(parent)); seen.add(parent); parent = byId.get(parent)?.parentId; }
-    if (item.kind === 'task') need(!items.some(i => i.parentId === item.id));
-  }
-  // Dependency cycles are invalid; their completion ordering cannot be meaningful.
-  const visiting = new Set<string>(); const done = new Set<string>();
-  function visit(id: string) { if (done.has(id)) return; need(!visiting.has(id)); visiting.add(id); for (const next of byId.get(id)?.dependencies ?? []) visit(next); visiting.delete(id); done.add(id); }
-  for (const i of items) visit(i.id);
 }

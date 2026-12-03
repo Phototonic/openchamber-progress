@@ -40,7 +40,14 @@ try {
   wrap(DatabaseSync.prototype,'close',(original,args)=>{bump('closes');return original(...args);});
   for(const [obj,key] of [[SetupController.prototype,'current'],[SetupController.prototype,'status'],[Store.prototype,'list'],[Store.prototype,'detail'],[Store.prototype,'document'],[Store.prototype,'history']] as const)wrap(obj,key,(original,args)=>{const start=performance.now();try{return original(...args);}finally{bump(`${key}Ms`,performance.now()-start);}});
   syncBuiltinESMExports();
-  const get=async(route:string,status=200)=>{const r=await fetch(`http://127.0.0.1:${port}${route}`,{headers:{authorization:'Bearer synthetic-performance-only'}});await r.arrayBuffer();assert.equal(r.status,status);};
+  const request=(route:string)=>fetch(`http://127.0.0.1:${port}${route}`,{headers:{authorization:'Bearer synthetic-performance-only'}});
+  const get=async(route:string,status=200)=>{const r=await request(route);await r.arrayBuffer();assert.equal(r.status,status);};
+  const checkHealth=async(ready:boolean)=>{
+    const response=await request('/health');
+    assert.equal(response.status,200);
+    const body=await response.json();
+    assert.equal(body.ready,ready);assert.equal(body.sqlite,ready);
+  };
   async function measure(name:string,routes:string[],repeats:number){
     counts={};const before=snapshot();const cpu=process.cpuUsage();const start=performance.now();const times:number[]=[];
     for(let i=0;i<repeats;i++){const t=performance.now();for(const route of routes)await get(route);times.push(performance.now()-t);}
@@ -73,12 +80,13 @@ try {
   const history=await measure('eight-retained-releases:/v1/setup',['/v1/setup'],20);
   // External fixture replacement: existing handle must not hide corruption; recovery must need no restart.
   fs.renameSync(b.database,b.database+'.saved');fs.writeFileSync(b.database,'not a sqlite database',{mode:0o600});
-  counts={};await get('/health',503);await get('/health',503);const failedReadWork={...counts};
-  fs.rmSync(b.database);fs.renameSync(b.database+'.saved',b.database);counts={};await get('/health');const recoveredReadWork={...counts};
+  // Health reports the most recent admission, so exercise a data read before checking readiness.
+  counts={};await get('/v1/plans',503);await checkHealth(false);const failedReadWork={...counts};
+  fs.rmSync(b.database);fs.renameSync(b.database+'.saved',b.database);counts={};await get('/v1/plans');await checkHealth(true);const recoveredReadWork={...counts};
   const idleBefore=snapshot();const idleCpu=process.cpuUsage();const idleStart=performance.now();
   await new Promise(resolve=>setTimeout(resolve,2000));const idleUsage=process.cpuUsage(idleCpu);
   const idle={durationMs:performance.now()-idleStart,cpuMs:(idleUsage.user+idleUsage.system)/1000,before:idleBefore,after:snapshot()};
-  console.log(JSON.stringify({kind:'isolated-source-service',node:process.versions.node,payloadBytes:Buffer.byteLength(payload.plugin),results,queryPlans,recovery:{failedReads:2,failedStatus:503,failedReadWork,recoveredStatus:200,recoveredReadWork},idle,limits:['same process includes fetch client CPU/RSS','warm local filesystem; no renderer/host IPC','frame amplification is controlled replay, not actual UI evidence','query plan shown is a reduced session predicate, not full production query'],cleanup:'finally closes servers/stores and removes only this newly created fixture'},null,2));
+  console.log(JSON.stringify({kind:'isolated-source-service',node:process.versions.node,payloadBytes:Buffer.byteLength(payload.plugin),results,queryPlans,recovery:{unavailable:{healthStatus:200,ready:false,plansStatus:503,work:failedReadWork},restored:{healthStatus:200,ready:true,plansStatus:200,work:recoveredReadWork}},idle,limits:['same process includes fetch client CPU/RSS','warm local filesystem; no renderer/host IPC','frame amplification is controlled replay, not actual UI evidence','query plan shown is a reduced session predicate, not full production query'],cleanup:'finally closes servers/stores and removes only this newly created fixture'},null,2));
   if(process.argv.includes('--assert-reuse'))assert.equal(history.work.opens??0,0,'diagnostic optimization target: settled setup reads should not reopen SQLite (not a pre-existing product contract)');
 }finally {
   if(server?.listening)await new Promise<void>(resolve=>server!.close(()=>resolve()));setup?.close();

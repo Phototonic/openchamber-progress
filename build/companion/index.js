@@ -24361,7 +24361,11 @@ function syncDirectory(dir) {
 var PLAN_RELATIONS = 1;
 var RELATION_LIMITS = { edges: 128, plans: 32, visits: 4096, snapshotBytes: 8 * 1024 * 1024 };
 function validRelation(value3, localPlan, action) {
-  if (!record2(value3) || !identifier2(value3.plan) || value3.plan === localPlan)
+  if (!record2(value3) || !identifier2(value3.plan))
+    return false;
+  if (value3.kind === "discovered-from")
+    return value3.plan === localPlan && identifier2(value3.item) && exact(value3, "kind", "plan", "item");
+  if (value3.plan === localPlan)
     return false;
   const keys4 = action === "set" ? ["kind", "plan", "targetRev"] : ["kind", "plan"];
   if (value3.kind === "child-plan")
@@ -24528,10 +24532,10 @@ var REPORT_SCHEMA = {
     item: { type: "string", description: "Relate only: exact existing task ID in the local plan." },
     action: { enum: ["set", "remove"], description: "Relate only: attach/relink or remove one relation." },
     relation: { type: "object", additionalProperties: false, required: ["kind", "plan"], properties: {
-      kind: { enum: ["requires", "child-plan"] },
+      kind: { enum: ["requires", "child-plan", "discovered-from"] },
       plan: { type: "string" },
-      item: { type: "string", description: "Exact target task ID for requires only. Omit for child-plan." },
-      targetRev: { type: "integer", minimum: 0, description: "Set only: current target plan revision. 0 is allowed only for an absent requires task. Omit for remove." }
+      item: { type: "string", description: "Exact target task for requires or same-plan discovered-from. Omit for child-plan." },
+      targetRev: { type: "integer", minimum: 0, description: "Required when setting requires or child-plan: current target plan revision. Use 0 only for an absent requires task. Omit for discovered-from and all removals." }
     } },
     plan: { type: "string", description: "Plan operations only; omit for handoff. One stable identifier: 1-80 letters, digits, _, ., : or -, starting with a letter or digit. No wildcard/list syntax." },
     oid: { type: "string", description: "Required for every mutation; omit for read. Fresh identifier for each new mutation; reuse only to retry identical input." },
@@ -24676,7 +24680,7 @@ function readManagedBinding(env = process.env) {
 }
 
 // shared/release.ts
-var RELEASE = "1.10.0";
+var RELEASE = "1.11.0";
 
 // shared/store.ts
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
@@ -24702,35 +24706,51 @@ function graphItems(value3, wire = false) {
     graphCheck(Array.isArray(dependencies) && dependencies.length <= GRAPH_LIMITS.dependencies && dependencies.every(identifier2));
     return { id: v.id, kind: v.kind, status: v.status, parentId, dependencies: [...dependencies] };
   });
-  const byId = new Map(items.map((i) => [i.id, i]));
-  graphCheck(byId.size === items.length);
+  graphCheck(validItemGraph(items));
+  return items;
+}
+function validItemGraph(items) {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  if (byId.size !== items.length)
+    return false;
+  let hasParents = false, hasDependencies = false;
   for (const item of items) {
-    graphCheck(item.parentId === null || byId.get(item.parentId)?.kind === "group");
-    graphCheck(item.dependencies.every((id2) => id2 !== item.id && byId.get(id2)?.kind === "task"));
-  }
-  for (const edges of [(i) => i.parentId === null ? [] : [i.parentId], (i) => i.dependencies]) {
-    const done3 = new Set;
-    for (const item of items) {
-      const visiting = new Set;
-      const stack = [{ id: item.id, exit: false }];
-      while (stack.length) {
-        const frame = stack.pop();
-        if (frame.exit) {
-          visiting.delete(frame.id);
-          done3.add(frame.id);
-          continue;
-        }
-        if (done3.has(frame.id))
-          continue;
-        graphCheck(!visiting.has(frame.id));
-        visiting.add(frame.id);
-        stack.push({ id: frame.id, exit: true });
-        for (const id2 of edges(byId.get(frame.id)))
-          stack.push({ id: id2, exit: false });
-      }
+    if (item.parentId != null) {
+      if (byId.get(item.parentId)?.kind !== "group")
+        return false;
+      hasParents = true;
+    }
+    if (item.dependencies?.length) {
+      if (item.dependencies.some((id2) => byId.get(id2)?.kind !== "task"))
+        return false;
+      hasDependencies = true;
     }
   }
-  return items;
+  return (!hasParents || acyclic((item) => item.parentId == null ? [] : [item.parentId])) && (!hasDependencies || acyclic((item) => item.dependencies ?? []));
+  function acyclic(edges) {
+    const done3 = new Set;
+    const visiting = new Set;
+    for (const item of items) {
+      if (done3.has(item.id))
+        continue;
+      const stack = [{ id: item.id, exit: false }];
+      while (stack.length) {
+        const { id: id2, exit: exit3 } = stack.pop();
+        if (exit3) {
+          visiting.delete(id2);
+          done3.add(id2);
+        } else if (!done3.has(id2)) {
+          if (visiting.has(id2))
+            return false;
+          visiting.add(id2);
+          stack.push({ id: id2, exit: true });
+          for (const target of edges(byId.get(id2)))
+            stack.push({ id: target, exit: false });
+        }
+      }
+    }
+    return true;
+  }
 }
 
 // shared/subagent-runs.ts
@@ -26265,7 +26285,7 @@ function recoveryWork(db, j) {
     return { queue: [{ id: j.root, depth: 0 }], seen: [j.root] };
   requireProgress(typeof r.payload === "string", "corrupt");
   const w = JSON.parse(r.payload);
-  requireProgress(Array.isArray(w.queue) && w.queue.length <= RUN_LIMITS.total && Array.isArray(w.seen) && w.seen.length <= RUN_LIMITS.total && w.seen.every(identifier2) && w.queue.every((n) => identifier2(n.id) && integer2(n.depth) && n.depth <= 32 && (n.cursor === undefined || typeof n.cursor === "string" && Buffer.byteLength(n.cursor) <= 4096)), "corrupt");
+  requireProgress((w.incomplete === undefined || typeof w.incomplete === "boolean") && Array.isArray(w.queue) && w.queue.length <= RUN_LIMITS.total && Array.isArray(w.seen) && w.seen.length <= RUN_LIMITS.total && w.seen.every(identifier2) && w.queue.every((n) => identifier2(n.id) && integer2(n.depth) && n.depth <= 32 && (n.cursor === undefined || typeof n.cursor === "string" && Buffer.byteLength(n.cursor) <= 4096)), "corrupt");
   return w;
 }
 function saveRecoveryWork(db, j, w) {
@@ -26323,17 +26343,21 @@ function recoveryMaintenance(db, source, directory, producer, now3) {
   }
   db.prepare("INSERT INTO runs_recovery_lease VALUES(?,?,?,?) ON CONFLICT(source,location) DO UPDATE SET producer=excluded.producer,at=excluded.at").run(source, location, producer, now3);
 }
-function pendingRecoveryAt(db, source, directory) {
+function pendingRecoveryAt(db, source, directory, after, held) {
   if (!runControl(db).enabled)
     return null;
-  return db.prepare("SELECT root FROM runs_jobs WHERE source=? AND state='pending' AND root IN(SELECT id FROM sessions WHERE source=? AND json_extract(actor,'$.directory')=?) ORDER BY rowid LIMIT 1").get(source, source, directory)?.root ?? null;
+  const row2 = db.prepare(`SELECT root,request_id,rowid FROM runs_jobs WHERE source=? AND state='pending'
+    AND root IN(SELECT id FROM sessions WHERE source=? AND json_extract(actor,'$.directory')=?)
+    AND root NOT IN(SELECT value FROM json_each(?))
+    ORDER BY (rowid<=?),rowid LIMIT 1`).get(source, source, directory, JSON.stringify(held), after);
+  return row2 ? { root: String(row2.root), requestId: String(row2.request_id), position: Number(row2.rowid) } : null;
 }
-function claimRecovery(db, source, root) {
+function claimRecovery(db, source, root, requestId) {
   const c = runControl(db);
   if (!c.enabled)
     return null;
   const r = db.prepare("SELECT request_id,generation FROM runs_jobs WHERE source=? AND root=? AND state='pending'").get(source, root);
-  if (!r || r.generation !== c.generation)
+  if (!r || r.generation !== c.generation || requestId !== undefined && requestId !== r.request_id)
     return null;
   const claim = randomUUID2();
   db.prepare("UPDATE runs_jobs SET state='running',claim=? WHERE source=? AND root=?").run(claim, source, root);
@@ -26410,6 +26434,47 @@ function installReceiptIndex(db) {
   receiptIndexInstalled(db);
 }
 
+// shared/task-discovery.ts
+var tasks = "SELECT json_extract(value,'$.id') FROM json_each(NEW.snapshot,'$.items') WHERE json_extract(value,'$.kind')='task'";
+var schema = {
+  task_discovery_origins: `CREATE TABLE task_discovery_origins (source TEXT NOT NULL, plan TEXT NOT NULL, task TEXT NOT NULL, origin TEXT NOT NULL,
+    PRIMARY KEY(source,plan,task), CHECK(task<>origin)) WITHOUT ROWID`,
+  task_discovery_revise: `CREATE TRIGGER task_discovery_revise AFTER UPDATE OF snapshot ON plans
+    WHEN json_extract(OLD.snapshot,'$.structuralRevision') <> json_extract(NEW.snapshot,'$.structuralRevision')
+    BEGIN DELETE FROM task_discovery_origins WHERE source=OLD.source AND plan=OLD.id AND (task NOT IN (${tasks}) OR origin NOT IN (${tasks})); END`,
+  task_discovery_delete: `CREATE TRIGGER task_discovery_delete AFTER DELETE ON plans
+    BEGIN DELETE FROM task_discovery_origins WHERE source=OLD.source AND plan=OLD.id; END`
+};
+function installed(db) {
+  const rows = db.prepare("SELECT name,sql FROM sqlite_master WHERE name GLOB 'task_discovery_*'").all();
+  if (!rows.length)
+    return false;
+  requireProgress(rows.length === Object.keys(schema).length && rows.every((r) => typeof r.name === "string" && Object.hasOwn(schema, r.name) && r.sql === schema[r.name]), "schema");
+  return true;
+}
+function editDiscovery(db, plan, task, origin, remove5) {
+  requireProgress(task !== origin && [task, origin].every((id2) => plan.items.some((item) => item.kind === "task" && item.id === id2)));
+  const exists2 = installed(db);
+  if (remove5) {
+    requireProgress(exists2 && db.prepare("DELETE FROM task_discovery_origins WHERE source=? AND plan=? AND task=? AND origin=?").run(plan.sourceId, plan.id, task, origin).changes === 1, "not-found");
+    return;
+  }
+  if (!exists2)
+    for (const sql of Object.values(schema))
+      db.exec(sql);
+  db.prepare(`INSERT INTO task_discovery_origins (source,plan,task,origin) VALUES(?,?,?,?)
+    ON CONFLICT(source,plan,task) DO UPDATE SET origin=excluded.origin`).run(plan.sourceId, plan.id, task, origin);
+}
+function discoveryOrigins(db, source, plan, ids) {
+  const origins = new Map;
+  if (!ids.length || !installed(db))
+    return origins;
+  const rows = db.prepare("SELECT task,origin FROM task_discovery_origins WHERE source=? AND plan=? AND task IN (SELECT value FROM json_each(?))").all(source, plan, JSON.stringify(ids));
+  for (const row2 of rows)
+    origins.set(String(row2.task), String(row2.origin));
+  return origins;
+}
+
 // shared/plan-relation-store.ts
 import { createHash as createHash3 } from "node:crypto";
 
@@ -26458,12 +26523,12 @@ var definitions4 = {
   END`
 };
 var normalize4 = (sql) => sql.trim().replace(/\s+/g, " ");
-function installed(db) {
+function installed2(db) {
   const rows = db.prepare("SELECT name,sql FROM sqlite_master WHERE name GLOB 'plan_relation_*'").all();
   if (!rows.length)
     return false;
-  const schema = definitions4;
-  requireProgress(rows.length === Object.keys(schema).length && rows.every((r) => typeof r.name === "string" && Object.hasOwn(schema, r.name) && normalize4(String(r.sql)) === normalize4(schema[r.name])), "schema");
+  const schema2 = definitions4;
+  requireProgress(rows.length === Object.keys(schema2).length && rows.every((r) => typeof r.name === "string" && Object.hasOwn(schema2, r.name) && normalize4(String(r.sql)) === normalize4(schema2[r.name])), "schema");
   return true;
 }
 var unknown2 = Symbol("unknown relation snapshot");
@@ -26602,9 +26667,11 @@ class RelationGraph {
 }
 function editPlanRelation(db, local, r, child) {
   const link2 = r.relation;
+  if (link2.kind === "discovered-from")
+    return editDiscovery(db, local, r.item, link2.item, r.action === "remove");
   requireProgress(local.items.some((i) => i.id === r.item && i.kind === "task"));
   const values2 = [local.sourceId, local.id, link2.kind, r.item, link2.plan, link2.kind === "requires" ? link2.item : ""];
-  const hasStorage = installed(db);
+  const hasStorage = installed2(db);
   if (r.action === "remove") {
     requireProgress(hasStorage && db.prepare(`DELETE FROM ${table} WHERE source=? AND plan=? AND kind=? AND item=? AND target_plan=? AND target_item=?`).run(...values2).changes === 1, "not-found");
     return;
@@ -26670,7 +26737,7 @@ function readChildTasks(db, source, plan) {
   return { coverage: edges.length <= RELATION_LIMITS.edges && rows.every((r) => r.observed !== null) ? "complete" : "partial", rows };
 }
 function childPlanRollups(db, source) {
-  if (!installed(db))
+  if (!installed2(db))
     return () => {
       return;
     };
@@ -26690,7 +26757,7 @@ function projectPlanRelations(db, pin) {
   const requires = [], requiredBy = [];
   let coverage = "complete";
   let children;
-  if (installed(db)) {
+  if (installed2(db)) {
     children = readChildTasks(db, source, plan);
     const read = (column, live) => db.prepare(`SELECT ${columns} FROM ${table}
       WHERE source=? AND ${column}=? AND kind='requires' ${live} ORDER BY plan,item,target_plan,target_item LIMIT ?`).all(source, plan, RELATION_LIMITS.edges + 1);
@@ -26743,9 +26810,9 @@ function emptyEvents() {
   return { added: 0, removed: 0, revised: 0, completed: 0, reopened: 0, blocked: 0, unblocked: 0, skipped: 0, unskipped: 0 };
 }
 var facts = (i) => ({ title: i.title, status: i.status, parentId: i.parentId ?? null, dependencies: [...new Set(i.dependencies ?? [])].sort() });
-var tasks = (p) => new Map(p.items.filter((i) => i.kind === "task").map((i) => [i.id, i]));
+var tasks2 = (p) => new Map(p.items.filter((i) => i.kind === "task").map((i) => [i.id, i]));
 function compareTasks(before, after) {
-  const a = tasks(before), b = tasks(after), changes = [];
+  const a = tasks2(before), b = tasks2(after), changes = [];
   for (const id2 of [...new Set([...a.keys(), ...b.keys()])].sort()) {
     const old = a.get(id2), next = b.get(id2), facets = [];
     if (!old) {
@@ -26778,7 +26845,7 @@ function compareTasks(before, after) {
 }
 function endpointCounts(before, after) {
   const scope3 = { addedCounted: 0, removedCounted: 0, skipped: 0, unskipped: 0, addedDone: 0, removedDone: 0, completed: 0, reopened: 0 };
-  const a = tasks(before), b = tasks(after);
+  const a = tasks2(before), b = tasks2(after);
   for (const id2 of new Set([...a.keys(), ...b.keys()])) {
     const old = a.get(id2), next = b.get(id2);
     if (!old) {
@@ -26836,39 +26903,11 @@ function validateDigestSnapshot(value3, source, plan, revision) {
     const p = value3;
     if (!p || p.id !== plan || p.sourceId !== source || p.revision !== revision || !Number.isSafeInteger(revision) || revision < 1 || !Number.isSafeInteger(p.structuralRevision) || p.structuralRevision < 1 || p.structuralRevision > revision || !["active", "finished", "cancelled", "failed"].includes(p.lifecycle) || typeof p.reportedAt !== "string" || !Number.isFinite(Date.parse(p.reportedAt)) || new Date(p.reportedAt).toISOString() !== p.reportedAt || !Array.isArray(p.items) || p.items.length > LIMITS.planItems)
       return null;
-    const byId = new Map;
     for (const i of p.items) {
-      if (!i || !identifier2(i.id) || byId.has(i.id) || typeof i.title !== "string" || !i.title.trim() || i.title.length > 512 || !["task", "group"].includes(i.kind) || !["pending", "working", "blocked", "done", "skipped"].includes(i.status) || i.parentId !== undefined && !identifier2(i.parentId) || i.dependencies !== undefined && (!Array.isArray(i.dependencies) || i.dependencies.length > 16 || !i.dependencies.every(identifier2)))
+      if (!i || !identifier2(i.id) || typeof i.title !== "string" || !i.title.trim() || i.title.length > 512 || !["task", "group"].includes(i.kind) || !["pending", "working", "blocked", "done", "skipped"].includes(i.status) || i.parentId !== undefined && !identifier2(i.parentId) || i.dependencies !== undefined && (!Array.isArray(i.dependencies) || i.dependencies.length > 16 || !i.dependencies.every(identifier2)))
         return null;
-      byId.set(i.id, i);
     }
-    for (const i of p.items) {
-      if (i.parentId !== undefined && byId.get(i.parentId)?.kind !== "group" || (i.dependencies ?? []).some((id2) => id2 === i.id || byId.get(id2)?.kind !== "task"))
-        return null;
-      const seen = new Set([i.id]);
-      let parent = i.parentId;
-      while (parent) {
-        if (seen.has(parent))
-          return null;
-        seen.add(parent);
-        parent = byId.get(parent)?.parentId;
-      }
-    }
-    const visiting = new Set, visited = new Set;
-    const visit = (id2) => {
-      if (visited.has(id2))
-        return true;
-      if (visiting.has(id2))
-        return false;
-      visiting.add(id2);
-      for (const dep of byId.get(id2)?.dependencies ?? [])
-        if (!visit(dep))
-          return false;
-      visiting.delete(id2);
-      visited.add(id2);
-      return true;
-    };
-    if (!p.items.every((i) => visit(i.id)))
+    if (!validItemGraph(p.items))
       return null;
     return { id: p.id, sourceId: p.sourceId, revision, structuralRevision: p.structuralRevision, lifecycle: p.lifecycle, reportedAt: p.reportedAt, items: p.items.map((i) => ({ id: i.id, title: i.title, kind: i.kind, status: i.status, ...i.parentId !== undefined ? { parentId: i.parentId } : {}, ...i.dependencies ? { dependencies: [...i.dependencies] } : {} })) };
   } catch {
@@ -27304,7 +27343,7 @@ function captureComparison(db, binding, r, before, after) {
 }
 
 // shared/store.ts
-import { randomUUID as randomUUID3, createHash as createHash6 } from "node:crypto";
+import { randomUUID as randomUUID3, createHash as createHash6, createHmac, randomBytes } from "node:crypto";
 import { lstatSync as lstatSync5, openSync as openSync4, readSync as readSync2, closeSync as closeSync4, realpathSync as realpathSync5, chmodSync, fstatSync as fstatSync2, fsyncSync as fsyncSync3 } from "node:fs";
 import path5 from "node:path";
 
@@ -27343,8 +27382,8 @@ function parseCursor(text) {
 function searchIdentity(db, binding) {
   return { protocolVersion: 2, schemaVersion: 2, planTaskSearch: 1, storeId: String(db.prepare("SELECT store_id FROM meta WHERE singleton=1").get().store_id), sourceBinding: { ...binding } };
 }
-function cleanup(db, installed2, source, plan2) {
-  const c = installed2 ? cleanupState(db, source, plan2) : undefined;
+function cleanup(db, installed3, source, plan2) {
+  const c = installed3 ? cleanupState(db, source, plan2) : undefined;
   return { state: c?.state ?? "visible", revision: Number(c?.generation ?? 0) };
 }
 function validPlan(value3, source, id2, revision) {
@@ -27377,7 +27416,7 @@ function searchWindow(db, binding, options2 = {}) {
   const c = options2.cursor === undefined ? { v: 1, identity: identityHash, fingerprint, after: null, pending: null, gapped: false } : parseCursor(options2.cursor);
   requireProgress(c.identity === identityHash && c.fingerprint === fingerprint, "conflict");
   requireProgress(!options2.source || (!c.after || c.after.source === options2.source) && (!c.pending || c.pending.source === options2.source));
-  const installed2 = cleanupInstalled(db);
+  const installed3 = cleanupInstalled(db);
   const r = { ...identity4, fingerprint, hits: [], counts: { matchedPlans: 0, matchingTasks: 0 }, nextCursor: null, exhausted: false, coverage: { kind: "recorded-current", asSearched: true, gapped: c.gapped, skippedRecords: 0, reasons: [] }, work: { planSlots: 0, inspectedItems: 0, membershipRows: 0, inputBytes: 0, outputHits: 0, outputBytes: 0 } };
   const gap = (reason) => {
     c.gapped = r.coverage.gapped = true;
@@ -27399,7 +27438,7 @@ function searchWindow(db, binding, options2 = {}) {
       r.exhausted = true;
       break;
     }
-    const source = String(row2.source), id2 = String(row2.id), revision = Number(row2.revision), state = cleanup(db, installed2, source, id2);
+    const source = String(row2.source), id2 = String(row2.id), revision = Number(row2.revision), state = cleanup(db, installed3, source, id2);
     if (pending)
       requireProgress(pending.revision === revision && pending.cleanup === state.revision && state.state !== "deleted", "conflict");
     requireProgress(identifier2(source) && identifier2(id2), "corrupt");
@@ -27487,12 +27526,12 @@ function searchWindow(db, binding, options2 = {}) {
       advance(source, id2);
       continue;
     }
-    const tasks2 = matches.length ? matches : [null];
+    const tasks3 = matches.length ? matches : [null];
     const sourceVerified = Boolean(db.prepare("SELECT verified FROM sources WHERE id=?").get(source)?.verified);
     const plan2 = { id: id2, sourceId: source, title: p.title, sessionId: p.sessionId, revision, structuralRevision: p.structuralRevision, lifecycle: p.lifecycle, reportedAt: p.reportedAt, directory: p.directory, ...p.projectId === undefined ? {} : { projectId: p.projectId }, counts: countItems(p.items), cleanup: state, sourceVerified };
-    requireProgress(pos.offset < tasks2.length);
-    while (pos.offset < tasks2.length && r.hits.length < limit) {
-      const task = tasks2[pos.offset];
+    requireProgress(pos.offset < tasks3.length);
+    while (pos.offset < tasks3.length && r.hits.length < limit) {
+      const task = tasks3[pos.offset];
       const hit = { plan: plan2, planMatched, task: task ? { id: task.id, title: task.title, status: task.status } : null, ...task ? context3(p, task) : { ancestors: [], omittedAncestors: 0 }, continued: pos.counted, classified: pos.counted ? null : { matchedPlans: 1, matchingTasks: matches.length } };
       const size6 = Buffer.byteLength(JSON.stringify(hit)) + 1;
       if (hitBytes + size6 > SEARCH_LIMITS.responseBytes - 16 * 1024)
@@ -27506,7 +27545,7 @@ function searchWindow(db, binding, options2 = {}) {
       r.hits.push(hit);
       pos.offset++;
     }
-    if (pos.offset < tasks2.length) {
+    if (pos.offset < tasks3.length) {
       c.pending = pos;
       break;
     }
@@ -27525,10 +27564,10 @@ function searchState(db, binding, storeId, keys4) {
   requireProgress(new Set(keys4.map((k) => JSON.stringify([k.source, k.plan]))).size === keys4.length);
   const identity4 = searchIdentity(db, binding);
   requireProgress(identity4.storeId === storeId, "conflict");
-  const installed2 = cleanupInstalled(db);
+  const installed3 = cleanupInstalled(db);
   const captureEnabled = Boolean(db.prepare("SELECT enabled FROM meta WHERE singleton=1").get().enabled);
   return { ...identity4, captureEnabled, data: keys4.map((k) => {
-    const row2 = db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(k.source, k.plan), state = cleanup(db, installed2, k.source, k.plan);
+    const row2 = db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(k.source, k.plan), state = cleanup(db, installed3, k.source, k.plan);
     requireProgress(!row2 || safe(row2.revision, 1), "corrupt");
     return { ...k, exists: !!row2 && state.state !== "deleted", revision: row2 ? Number(row2.revision) : null, cleanup: state };
   }) };
@@ -27566,7 +27605,7 @@ function resumeSelection(db, binding, r, now3 = () => performance.now()) {
   if (meta.store_id !== r.storeId || meta.enabled !== 1 || source?.verified !== 1)
     return null;
   requireProgress(Number(db.prepare("PRAGMA busy_timeout").get().timeout) <= 1000, "binding");
-  const installed2 = cleanupInstalled(db);
+  const installed3 = cleanupInstalled(db);
   const result3 = { storeId: r.storeId, sourceId: r.sourceId, sessionId: r.sessionId, candidates: [], omitted: false, incomplete: false, limit: null, work: { planSlots: 0, snapshots: 0, inputBytes: 0 } };
   const start = now3();
   let last = start;
@@ -27604,7 +27643,7 @@ function resumeSelection(db, binding, r, now3 = () => performance.now()) {
       throw new ProgressError("corrupt");
     }
     const p = validPlan2(value3, r.sourceId, row2.id, Number(row2.revision));
-    const cleanup2 = installed2 ? db.prepare("SELECT state,generation FROM cleanup_state WHERE source=? AND plan=?").get(r.sourceId, row2.id) : undefined;
+    const cleanup2 = installed3 ? db.prepare("SELECT state,generation FROM cleanup_state WHERE source=? AND plan=?").get(r.sourceId, row2.id) : undefined;
     if (cleanup2)
       requireProgress(["visible", "archived", "deleted"].includes(String(cleanup2.state)) && Number.isSafeInteger(cleanup2.generation) && Number(cleanup2.generation) > 0 && cleanup2.state !== "deleted", "corrupt");
     if (expired())
@@ -27640,6 +27679,7 @@ function resumeSelection(db, binding, r, now3 = () => performance.now()) {
 function digest(value3) {
   return createHash6("sha256").update(value3).digest("hex");
 }
+var taskCursorKey = randomBytes(32);
 var userCancelActor = JSON.stringify(USER_CANCEL_ACTOR);
 function activityTime(value3) {
   return typeof value3 === "string" && value3.length === 24 && Number.isFinite(Date.parse(value3)) && new Date(value3).toISOString() === value3;
@@ -27979,8 +28019,8 @@ class Store {
   pendingRunRecovery(source) {
     return this.transaction(false, () => pendingRecovery(this.db, source));
   }
-  pendingRunRecoveryAt(source, directory) {
-    return this.transaction(false, () => pendingRecoveryAt(this.db, source, directory));
+  pendingRunRecoveryAt(source, directory, after = 0, held = []) {
+    return this.transaction(false, () => pendingRecoveryAt(this.db, source, directory, after, held));
   }
   maintainRunRecovery(source, directory, producer, now3 = Date.now()) {
     return this.transaction(true, () => recoveryMaintenance(this.db, source, directory, producer, now3));
@@ -27991,8 +28031,8 @@ class Store {
   saveRunRecoveryWork(job, work) {
     return this.transaction(true, () => saveRecoveryWork(this.db, job, work));
   }
-  claimRunRecovery(source, root) {
-    return this.transaction(true, () => claimRecovery(this.db, source, root));
+  claimRunRecovery(source, root, requestId) {
+    return this.transaction(true, () => claimRecovery(this.db, source, root, requestId));
   }
   runRecoveryAlive(job) {
     return this.transaction(false, () => recoveryAlive(this.db, job));
@@ -28071,7 +28111,7 @@ class Store {
       }
       const project = sessionsComplete && !projectUnknown && projects.size === 1 ? [...projects][0] : undefined;
       let source = "", id2 = "";
-      const installed2 = cleanupInstalled(this.db);
+      const installed3 = cleanupInstalled(this.db);
       const next = this.db.prepare("SELECT source,id,revision,length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE (source,id)>(?,?) ORDER BY source,id LIMIT 1");
       const snapshot2 = this.db.prepare("SELECT CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM plans WHERE source=? AND id=?");
       let exhausted = false;
@@ -28085,7 +28125,7 @@ class Store {
         source = String(row2.source);
         id2 = String(row2.id);
         requireProgress(identifier2(source) && identifier2(id2), "corrupt");
-        const state = installed2 ? cleanupState(this.db, source, id2) : undefined;
+        const state = installed3 ? cleanupState(this.db, source, id2) : undefined;
         if (state && state.state !== "visible")
           continue;
         const bytes2 = Number(row2.bytes);
@@ -28331,8 +28371,8 @@ class Store {
       const limit = options2.limit ?? LIMITS.pageSize;
       const cursor = options2.cursor ?? 0;
       requireProgress(options2.archived === undefined || options2.archived === "exclude" || options2.archived === "only");
-      const installed2 = cleanupInstalled(this.db);
-      const cleanupWhere = installed2 ? ` AND ${options2.archived === "only" ? "" : "NOT "}EXISTS(SELECT 1 FROM cleanup_state cs WHERE cs.source=plans.source AND cs.plan=plans.id AND cs.state='archived')` : options2.archived === "only" ? " AND 0" : "";
+      const installed3 = cleanupInstalled(this.db);
+      const cleanupWhere = installed3 ? ` AND ${options2.archived === "only" ? "" : "NOT "}EXISTS(SELECT 1 FROM cleanup_state cs WHERE cs.source=plans.source AND cs.plan=plans.id AND cs.state='archived')` : options2.archived === "only" ? " AND 0" : "";
       requireProgress(Number.isSafeInteger(cursor) && cursor >= 0 && Number.isInteger(limit) && limit > 0 && limit <= LIMITS.maxPageSize);
       const where = ["(? IS NULL OR source=?)", `(? IS NULL OR json_extract(snapshot,'$.sessionId')=? OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=?) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=?))`, `(? IS NULL OR ${directoryExpression("json_extract(snapshot,'$.directory')")}=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.source=plans.source AND ${directoryExpression("json_extract(s.actor,'$.directory')")}=? AND (s.id=json_extract(plans.snapshot,'$.sessionId') OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=s.id) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=s.id))))`].join(" AND ");
       const directory = directoryFilter(options2.directory) ?? null;
@@ -28388,14 +28428,18 @@ class Store {
           contributions.push(JSON.parse(String(r.payload)));
       }
       const plan2 = this.summary(p);
+      const pageItems = p.items.slice(start, start + LIMITS.pageSize);
+      const origins = snapshotBytes === undefined ? discoveryOrigins(this.db, source, id2, pageItems.map((i) => i.id)) : new Map;
       return {
         ...this.metadata(),
         ...snapshotBytes === undefined ? {} : { assembly: { itemCount: p.items.length, userCancelRevisions } },
         plan: plan2,
         links: p.links,
         ...relations && page === 0 ? { planRelations: this.relationsAt({ source, plan: id2, revision: p.revision, cleanupRev: plan2.cleanup?.revision ?? 0 }) } : {},
-        items: { data: p.items.slice(start, start + LIMITS.pageSize).map((i) => {
-          const { blocker, ...item } = i;
+        items: { data: pageItems.map((i) => {
+          const { blocker, ...base } = i;
+          const origin = origins.get(i.id);
+          const item = origin ? { ...base, discoveredFrom: origin } : base;
           return p.lifecycle === "active" && i.kind === "task" && i.status === "blocked" && validBlockerAnnotation(blocker, p.revision) ? { ...item, blocker } : item;
         }), nextCursor: p.items.length > start + LIMITS.pageSize ? String(page + 1) : null },
         contributions: { data: contributions, nextCursor: rows.length > LIMITS.pageSize ? String(page + 1) : null }
@@ -28422,77 +28466,254 @@ class Store {
       return { ...envelope, document, text: chars2 ? chars2.slice(cursor, cursor + 16384).join("") : null, nextCursor: chars2 && chars2.length > cursor + 16384 ? String(cursor + 16384) : null };
     });
   }
-  history(source, id2, cursor = 0, limit = LIMITS.pageSize) {
+  history(source, id2, cursor = 0, limit = LIMITS.pageSize, scopeCounts = false, afterRevision) {
     return this.transaction(false, () => {
       requireProgress(Number.isSafeInteger(cursor) && cursor >= 0 && Number.isInteger(limit) && limit > 0 && limit <= LIMITS.maxPageSize);
       requireProgress(this.raw(source, id2), "not-found");
-      const rows = this.db.prepare("SELECT snapshot, actor=? AS user_cancel FROM revisions WHERE source=? AND plan=? ORDER BY revision LIMIT ? OFFSET ?").all(userCancelActor, source, id2, limit + 1, cursor);
+      if (afterRevision !== undefined)
+        requireProgress(scopeCounts && Number.isSafeInteger(afterRevision) && afterRevision >= 0);
+      const rows = afterRevision === undefined ? this.db.prepare("SELECT snapshot, actor=? AS user_cancel FROM revisions WHERE source=? AND plan=? ORDER BY revision LIMIT ? OFFSET ?").all(userCancelActor, source, id2, limit + 1, cursor) : this.db.prepare("SELECT snapshot, actor=? AS user_cancel FROM revisions WHERE source=? AND plan=? AND revision>? AND revision<=? ORDER BY revision LIMIT ?").all(userCancelActor, source, id2, afterRevision, afterRevision + limit, limit);
       return { ...this.metadata(), data: rows.slice(0, limit).map((r) => {
         const p = JSON.parse(String(r.snapshot));
         const attribution = r.user_cancel === 1 ? { actor: "user" } : {};
-        return { revision: p.revision, structuralRevision: p.structuralRevision, lifecycle: p.lifecycle, reportedAt: p.reportedAt, ...attribution };
+        return { revision: p.revision, structuralRevision: p.structuralRevision, lifecycle: p.lifecycle, reportedAt: p.reportedAt, ...scopeCounts ? { counts: countItems(p.items) } : {}, ...attribution };
       }), nextCursor: rows.length > limit ? String(cursor + limit) : null };
     });
   }
   planActivity(source, plan2, through) {
     requireProgress(identifier2(source) && identifier2(plan2) && Number.isSafeInteger(through) && through > 0);
+    return this.transaction(false, () => this.activityRows(source, plan2, through));
+  }
+  activityRows(source, plan2, through, first) {
+    const live = this.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(source, plan2);
+    const cleanup2 = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan2) : undefined;
+    requireProgress(live && cleanup2?.state !== "deleted", "not-found");
+    const cleanupRev = cleanup2?.generation ?? 0;
+    requireProgress(graphInteger(live.revision, 1) && graphInteger(cleanupRev), "corrupt");
+    requireProgress(through <= live.revision);
+    const oldest = first ?? Math.max(1, through - LIMITS.pageSize + 1);
+    const revisions = this.db.prepare(`
+      SELECT r.revision, r.actor=? AS user_cancel,
+        CASE WHEN length(json_extract(r.snapshot,'$.reportedAt'))=24 THEN json_extract(r.snapshot,'$.reportedAt') END AS recorded_at,
+        CASE WHEN length(json_extract(r.actor,'$.sessionId'))<=80 THEN json_extract(r.actor,'$.sessionId') END AS reporter,
+        json_extract(r.actor,'$.sourceId')=r.source AS matching_actor_source,
+        json_extract(r.actor,'$.sessionId')=json_extract(r.snapshot,'$.sessionId') AS coordinator,
+        json_extract(r.snapshot,'$.lifecycle')='cancelled' AS cancelled,
+        CASE WHEN json_extract(r.snapshot,'$.id')=r.plan AND json_extract(r.snapshot,'$.sourceId')=r.source
+          AND json_extract(r.snapshot,'$.revision')=r.revision THEN 1 END AS matching_snapshot,
+        c.revision AS contribution_revision,
+        CASE WHEN length(CAST(c.payload AS BLOB))<=? THEN c.payload END AS contribution
+      FROM revisions r LEFT JOIN contributions c ON c.source=r.source AND c.plan=r.plan AND c.revision=r.revision
+      WHERE r.source=? AND r.plan=? AND r.revision BETWEEN ? AND ?
+      ORDER BY r.revision DESC
+    `).all(userCancelActor, LIMITS.requestBytes, source, plan2, oldest, through);
+    requireProgress(revisions.length === through - oldest + 1, "corrupt");
+    const rows = revisions.map((r, i) => {
+      const revision = through - i;
+      requireProgress(r.revision === revision && r.matching_snapshot === 1, "corrupt");
+      if (r.user_cancel === 1 || r.contribution_revision === null) {
+        requireProgress(r.contribution_revision === null && (r.user_cancel !== 1 || r.cancelled === 1) && activityTime(r.recorded_at), "corrupt");
+        return { revision, reportedAt: r.recorded_at, kind: r.user_cancel === 1 ? "user" : "unavailable" };
+      }
+      requireProgress(typeof r.contribution === "string", "corrupt");
+      const c = JSON.parse(r.contribution);
+      requireProgress(graphRecord(c) && c.revision === revision && activityTime(c.reportedAt) && identifier2(c.reporterSessionId) && c.reporterSessionId === r.reporter && r.matching_actor_source === 1 && identifier2(c.attributedSessionId) && (c.mode === "direct" && c.reporterSessionId === c.attributedSessionId || c.mode === "parent-relay" && r.coordinator === 1 && c.reporterSessionId !== c.attributedSessionId) && Array.isArray(c.itemIds) && c.itemIds.length <= 50 && c.itemIds.every(identifier2) && new Set(c.itemIds).size === c.itemIds.length, "corrupt");
+      return {
+        revision,
+        reportedAt: c.reportedAt,
+        kind: "report",
+        mode: c.mode,
+        reporterSessionId: c.reporterSessionId,
+        attributedSessionId: c.attributedSessionId,
+        itemIds: c.itemIds
+      };
+    });
+    const storeId = this.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id;
+    requireProgress(identifier2(storeId), "corrupt");
+    return {
+      protocolVersion: VERSION,
+      schemaVersion: VERSION,
+      planActivity: 1,
+      storeId,
+      sourceBinding: { ...this.readBinding },
+      source,
+      plan: plan2,
+      cleanupRev,
+      rows,
+      nextThrough: oldest === 1 ? null : oldest - 1
+    };
+  }
+  taskReportHistory(source, plan2, item, revision, cursor) {
+    requireProgress(identifier2(source) && identifier2(plan2) && identifier2(item) && Number.isSafeInteger(revision) && revision > 0);
     return this.transaction(false, () => {
       const live = this.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(source, plan2);
-      const cleanup2 = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan2) : undefined;
-      requireProgress(live && cleanup2?.state !== "deleted", "not-found");
-      const cleanupRev = cleanup2?.generation ?? 0;
-      requireProgress(graphInteger(live.revision, 1) && graphInteger(cleanupRev), "corrupt");
-      requireProgress(through <= live.revision);
-      const oldest = Math.max(1, through - LIMITS.pageSize + 1);
-      const revisions = this.db.prepare(`
-        SELECT r.revision, r.actor=? AS user_cancel,
-          CASE WHEN length(json_extract(r.snapshot,'$.reportedAt'))=24 THEN json_extract(r.snapshot,'$.reportedAt') END AS recorded_at,
-          CASE WHEN length(json_extract(r.actor,'$.sessionId'))<=80 THEN json_extract(r.actor,'$.sessionId') END AS reporter,
-          json_extract(r.actor,'$.sourceId')=r.source AS matching_actor_source,
-          json_extract(r.actor,'$.sessionId')=json_extract(r.snapshot,'$.sessionId') AS coordinator,
-          json_extract(r.snapshot,'$.lifecycle')='cancelled' AS cancelled,
-          CASE WHEN json_extract(r.snapshot,'$.id')=r.plan AND json_extract(r.snapshot,'$.sourceId')=r.source
-            AND json_extract(r.snapshot,'$.revision')=r.revision THEN 1 END AS matching_snapshot,
-          c.revision AS contribution_revision,
-          CASE WHEN length(CAST(c.payload AS BLOB))<=? THEN c.payload END AS contribution
-        FROM revisions r LEFT JOIN contributions c ON c.source=r.source AND c.plan=r.plan AND c.revision=r.revision
-        WHERE r.source=? AND r.plan=? AND r.revision BETWEEN ? AND ?
-        ORDER BY r.revision DESC
-      `).all(userCancelActor, LIMITS.requestBytes, source, plan2, oldest, through);
-      requireProgress(revisions.length === through - oldest + 1, "corrupt");
-      const rows = revisions.map((r, i) => {
-        const revision = through - i;
-        requireProgress(r.revision === revision && r.matching_snapshot === 1, "corrupt");
-        if (r.user_cancel === 1 || r.contribution_revision === null) {
-          requireProgress(r.contribution_revision === null && (r.user_cancel !== 1 || r.cancelled === 1) && activityTime(r.recorded_at), "corrupt");
-          return { revision, reportedAt: r.recorded_at, kind: r.user_cancel === 1 ? "user" : "unavailable" };
-        }
-        requireProgress(typeof r.contribution === "string", "corrupt");
-        const c = JSON.parse(r.contribution);
-        requireProgress(graphRecord(c) && c.revision === revision && activityTime(c.reportedAt) && identifier2(c.reporterSessionId) && c.reporterSessionId === r.reporter && r.matching_actor_source === 1 && identifier2(c.attributedSessionId) && (c.mode === "direct" && c.reporterSessionId === c.attributedSessionId || c.mode === "parent-relay" && r.coordinator === 1 && c.reporterSessionId !== c.attributedSessionId) && Array.isArray(c.itemIds) && c.itemIds.length <= 50 && c.itemIds.every(identifier2) && new Set(c.itemIds).size === c.itemIds.length, "corrupt");
-        return {
-          revision,
-          reportedAt: c.reportedAt,
-          kind: "report",
-          mode: c.mode,
-          reporterSessionId: c.reporterSessionId,
-          attributedSessionId: c.attributedSessionId,
-          itemIds: c.itemIds
-        };
-      });
+      requireProgress(live, "not-found");
+      requireProgress(live.revision === revision, "conflict");
       const storeId = this.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id;
       requireProgress(identifier2(storeId), "corrupt");
+      const cleanup2 = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan2) : undefined;
+      requireProgress(cleanup2?.state !== "deleted", "not-found");
+      const cleanupRev = cleanup2?.generation ?? 0;
+      const cursorFor = (from2, seed2 = "") => {
+        const fields2 = [storeId, this.readBinding, cleanupRev, source, plan2, item, revision, from2, seed2];
+        const signature = createHmac("sha256", taskCursorKey).update(JSON.stringify(fields2)).digest("hex");
+        return [from2, signature, ...seed2 ? [seed2] : []].join(".");
+      };
+      const [position, , seed = ""] = cursor?.split(".") ?? [];
+      const from = cursor === undefined ? revision : Number(position);
+      requireProgress(cursor === undefined || cursor.length <= 8192 && Number.isSafeInteger(from) && from > 0 && (from < revision || from === revision && seed) && cursor === cursorFor(from, seed), "conflict");
+      const lookup2 = this.db.prepare(`SELECT length(CAST(snapshot AS BLOB)) AS bytes,
+        CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot
+        FROM revisions WHERE source=? AND plan=? AND revision=?`);
+      let budget = DIGEST_LIMITS.bytes;
+      let complete = false;
+      const samples = [];
+      let itemIndex = -1;
+      if (seed) {
+        const prefix = "$.items[" + seed + "]";
+        const row2 = this.db.prepare(`SELECT json_extract(snapshot, ?) AS id, json_extract(snapshot, ?) AS kind,
+          json_extract(snapshot, ?) AS status,
+          CASE WHEN json_type(snapshot, ?) = 'object' AND length(CAST(json_extract(snapshot, ?) AS BLOB)) <= 8192
+            THEN json_extract(snapshot, ?) END AS blocker FROM revisions
+          WHERE source=? AND plan=? AND revision=?`).get(prefix + ".id", prefix + ".kind", prefix + ".status", prefix + ".blocker", prefix + ".blocker", prefix + ".blocker", source, plan2, from);
+        requireProgress(row2 && row2.id === item && row2.kind === "task" && ["pending", "working", "blocked", "done", "skipped"].includes(String(row2.status)), "corrupt");
+        const blocker = typeof row2.blocker === "string" ? JSON.parse(row2.blocker) : null;
+        const reason = row2.status === "blocked" && validBlockerAnnotation(blocker, from) ? blocker.reason : undefined;
+        samples.push({ revision: from, status: row2.status, ...reason ? { reason } : {} });
+      }
+      let budgetBoundary = false;
+      for (let rev = from - samples.length;rev >= 1 && samples.length <= LIMITS.pageSize; rev--) {
+        const row2 = lookup2.get(budget, source, plan2, rev);
+        if (!row2 || typeof row2.snapshot !== "string") {
+          budgetBoundary = !!row2 && Number(row2.bytes) > budget && Number(row2.bytes) <= DIGEST_LIMITS.bytes;
+          break;
+        }
+        budget -= Number(row2.bytes);
+        let snapshot2;
+        let raw;
+        try {
+          raw = JSON.parse(row2.snapshot);
+          snapshot2 = validateDigestSnapshot(raw, source, plan2, rev);
+        } catch {
+          break;
+        }
+        if (!snapshot2)
+          break;
+        itemIndex = snapshot2.items.findIndex((i) => i.id === item && i.kind === "task");
+        const current = snapshot2.items[itemIndex];
+        if (!current) {
+          requireProgress(rev !== revision, "not-found");
+          complete = true;
+          break;
+        }
+        const blocker = raw.items[itemIndex].blocker;
+        const reason = current.status === "blocked" && validBlockerAnnotation(blocker, rev) ? blocker.reason : undefined;
+        samples.push({ revision: rev, status: current.status, ...reason ? { reason } : {} });
+        if (rev === 1)
+          complete = true;
+      }
+      requireProgress(samples.length, "corrupt");
+      const identity4 = {
+        protocolVersion: VERSION,
+        schemaVersion: VERSION,
+        taskHistory: 1,
+        storeId,
+        sourceBinding: { ...this.readBinding },
+        cleanupRev,
+        source,
+        plan: plan2,
+        item,
+        revision,
+        from
+      };
+      if (budgetBoundary && samples.length === 1) {
+        const resume = cursorFor(from, String(itemIndex));
+        return { ...identity4, oldest: from, complete: false, rows: [], missingAttribution: false, nextCursor: null, resume };
+      }
+      const page = budgetBoundary ? samples.slice(0, -1) : samples.slice(0, LIMITS.pageSize);
+      const oldest = page[page.length - 1].revision;
+      const nextCursor = samples.length > page.length ? cursorFor(oldest - 1) : null;
+      if (nextCursor)
+        complete = false;
+      const activity = this.activityRows(source, plan2, from, oldest);
+      const rows = page.flatMap((sample, i) => {
+        const event = activity.rows[i];
+        const report = event.kind === "report" && event.itemIds.includes(item) ? { mode: event.mode, reporterSessionId: event.reporterSessionId, attributedSessionId: event.attributedSessionId } : null;
+        const before = samples[i + 1]?.status ?? null;
+        const added = complete && i === samples.length - 1;
+        if (!report && !added && (before === null || before === sample.status))
+          return [];
+        return [{ ...sample, before, added, report, reportedAt: event.reportedAt }];
+      });
+      return { ...identity4, oldest, nextCursor, complete, rows, missingAttribution: activity.rows.some((row2) => row2.kind === "unavailable") };
+    });
+  }
+  closedPlanInsights(source, plan2, revision) {
+    requireProgress(identifier2(source) && identifier2(plan2) && Number.isSafeInteger(revision) && revision > 0);
+    return this.transaction(false, () => {
+      const live = this.db.prepare("SELECT revision,json_extract(snapshot,'$.lifecycle') AS lifecycle,json_extract(snapshot,'$.id') AS id,json_extract(snapshot,'$.sourceId') AS source,json_extract(snapshot,'$.revision') AS head FROM plans WHERE source=? AND id=?").get(source, plan2);
+      requireProgress(live, "not-found");
+      requireProgress(live.id === plan2 && live.source === source && live.head === live.revision, "corrupt");
+      requireProgress(live.revision === revision && live.lifecycle !== "active", "conflict");
+      requireProgress(["finished", "failed", "cancelled"].includes(String(live.lifecycle)), "corrupt");
+      const cleanup2 = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan2) : undefined;
+      requireProgress(cleanup2?.state !== "deleted", "not-found");
+      const storeId = this.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id;
+      requireProgress(identifier2(storeId), "corrupt");
+      const lookup2 = this.db.prepare(`SELECT actor=? AS user_cancel,
+        CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot
+        FROM revisions WHERE source=? AND plan=? AND revision=?`);
+      let budget = DIGEST_LIMITS.bytes;
+      let oldest = null, firstTime = null, lastReport = null;
+      let next = null, nextWasReport = false;
+      let blockedMs = 0, measuredInterval = false;
+      const now3 = Date.now();
+      for (let r = revision;r > 0 && revision - r < DIGEST_LIMITS.snapshots; r--) {
+        const row2 = lookup2.get(userCancelActor, budget, source, plan2, r);
+        if (typeof row2?.snapshot !== "string")
+          break;
+        budget -= Buffer.byteLength(row2.snapshot);
+        let current;
+        try {
+          current = validateDigestSnapshot(JSON.parse(row2.snapshot), source, plan2, r);
+        } catch {
+          break;
+        }
+        if (!current || r === revision && current.lifecycle !== live.lifecycle)
+          break;
+        const report = row2.user_cancel !== 1;
+        if (!report && current.lifecycle !== "cancelled")
+          break;
+        const time = Date.parse(current.reportedAt);
+        if (time > now3 || firstTime !== null && time > firstTime)
+          break;
+        if (report && nextWasReport && next && firstTime !== null && current.lifecycle === "active" && time < firstTime) {
+          const endTasks = new Set(next.items.filter((i) => i.kind === "task").map((i) => i.id));
+          const blocked = current.items.filter((i) => i.kind === "task" && i.status === "blocked" && endTasks.has(i.id));
+          blockedMs += blocked.length * (firstTime - time);
+          measuredInterval = true;
+        }
+        if (report)
+          lastReport ??= time;
+        oldest = r;
+        firstTime = time;
+        next = current;
+        nextWasReport = report;
+      }
+      const span = oldest === 1 && lastReport !== null && firstTime !== null ? lastReport - firstTime : null;
       return {
         protocolVersion: VERSION,
         schemaVersion: VERSION,
-        planActivity: 1,
+        planInsights: 1,
         storeId,
         sourceBinding: { ...this.readBinding },
         source,
         plan: plan2,
-        cleanupRev,
-        rows,
-        nextThrough: oldest === 1 ? null : oldest - 1
+        revision,
+        cleanupRev: cleanup2?.generation ?? 0,
+        oldest,
+        spanMs: span !== null && span > 0 && Number.isSafeInteger(span) ? span : null,
+        blockedMs: measuredInterval && Number.isSafeInteger(blockedMs) ? blockedMs : null
       };
     });
   }
@@ -28769,7 +28990,7 @@ class Store {
             annotate3(item, blocker);
             return item;
           });
-          validateItems(p.items);
+          requireProgress(validItemGraph(p.items));
           const ids = new Set(p.items.filter((i) => i.kind === "task").map((i) => i.id));
           p.links = p.links.map((l) => ({ ...l, itemIds: l.itemIds.filter((id2) => ids.has(id2)) })).filter((l) => l.itemIds.length > 0);
         }
@@ -28889,38 +29110,6 @@ class Store {
 }
 function assignmentIDs(p, ids) {
   requireProgress(new Set(ids).size === ids.length && ids.every((id2) => p.items.some((i) => i.id === id2 && i.kind === "task")));
-}
-function validateItems(items) {
-  const byId = new Map(items.map((i) => [i.id, i]));
-  requireProgress(byId.size === items.length);
-  for (const item of items) {
-    if (item.parentId)
-      requireProgress(byId.get(item.parentId)?.kind === "group");
-    requireProgress((item.dependencies ?? []).every((id2) => byId.get(id2)?.kind === "task" && id2 !== item.id));
-    const seen = new Set([item.id]);
-    let parent = item.parentId;
-    while (parent) {
-      requireProgress(!seen.has(parent));
-      seen.add(parent);
-      parent = byId.get(parent)?.parentId;
-    }
-    if (item.kind === "task")
-      requireProgress(!items.some((i) => i.parentId === item.id));
-  }
-  const visiting = new Set;
-  const done3 = new Set;
-  function visit(id2) {
-    if (done3.has(id2))
-      return;
-    requireProgress(!visiting.has(id2));
-    visiting.add(id2);
-    for (const next of byId.get(id2)?.dependencies ?? [])
-      visit(next);
-    visiting.delete(id2);
-    done3.add(id2);
-  }
-  for (const i of items)
-    visit(i.id);
 }
 
 // plugin/document.ts
@@ -29082,6 +29271,7 @@ import { createHash as createHash7 } from "node:crypto";
 
 // plugin/subagent-runs.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
+var integerTime = (v) => Number.isSafeInteger(v) && Number(v) >= 0;
 var object = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 function createRunCapture(ctx, options2) {
   const { store, sourceId } = options2;
@@ -29091,7 +29281,9 @@ function createRunCapture(ctx, options2) {
   let epoch = store.beginRunObservation(), generation = store.runControl().generation;
   const lookups = new Set;
   let producer = randomUUID4();
-  let physicalIdentities = 0;
+  const physicalRecoveryRoots = new Set;
+  let physicalReads = 0, lastRecoveryPosition = 0;
+  const deadlineExpired = Error("capture-deadline");
   const active = () => !disposed && !abort.signal.aborted && options2.alive?.() !== false;
   const key = (e) => ({ source: sourceId, parent: e.sessionID, message: e.messageID, call: e.id });
   const valid = (e) => ["subagent", "task"].includes(e.tool) && [e.sessionID, e.messageID, e.id].every(identifier2);
@@ -29114,29 +29306,43 @@ function createRunCapture(ctx, options2) {
       producer = randomUUID4();
     } catch {}
   };
-  async function identity4(id2) {
-    if (physicalIdentities >= 2)
+  async function nativeRead(read, timeoutMs) {
+    if (physicalReads >= 2)
       throw Error("capture-unavailable");
     const controller = new AbortController, signal = AbortSignal.any([controller.signal, abort.signal]);
-    physicalIdentities++;
-    const pending = options2.identity(id2, () => active() && !signal.aborted, signal).finally(() => {
-      physicalIdentities--;
+    physicalReads++;
+    const pending = (async () => read(signal))().finally(() => {
+      physicalReads--;
     });
     let cancel = () => {};
-    const timeout3 = setTimeout(() => controller.abort(), 1000);
+    const cancelled = new Promise((_, reject) => {
+      cancel = () => reject(signal.reason);
+      signal.addEventListener("abort", cancel, { once: true });
+      if (signal.aborted)
+        cancel();
+    });
+    const timeout3 = setTimeout(() => controller.abort(deadlineExpired), Math.ceil(timeoutMs));
     timeout3.unref();
     try {
-      return await Promise.race([pending, new Promise((_, reject) => {
-        cancel = () => reject(Error("capture-unavailable"));
-        signal.addEventListener("abort", cancel, { once: true });
-        if (signal.aborted)
-          cancel();
-      })]);
+      return await Promise.race([pending, cancelled]);
     } finally {
       clearTimeout(timeout3);
       signal.removeEventListener("abort", cancel);
       controller.abort();
     }
+  }
+  function recoveryRead(root, read, timeoutMs) {
+    return nativeRead(async (signal) => {
+      physicalRecoveryRoots.add(root);
+      try {
+        return await read(signal);
+      } finally {
+        physicalRecoveryRoots.delete(root);
+      }
+    }, timeoutMs);
+  }
+  function identity4(id2) {
+    return nativeRead((signal) => options2.identity(id2, () => active() && !signal.aborted, signal), 1000);
   }
   async function before(e) {
     if (!valid(e) || !active())
@@ -29236,112 +29442,108 @@ function createRunCapture(ctx, options2) {
       return;
     draining = true;
     try {
-      const root = store.pendingRunRecoveryAt(sourceId, ctx.location.directory);
-      if (!root)
+      if (physicalReads >= 2)
         return;
-      const started = performance.now();
-      if (physicalIdentities >= 2)
+      const request3 = store.pendingRunRecoveryAt(sourceId, ctx.location.directory, lastRecoveryPosition, [...physicalRecoveryRoots]);
+      if (!request3)
         return;
-      physicalIdentities++;
+      lastRecoveryPosition = request3.position;
+      const { root, requestId } = request3, started = performance.now();
+      const remaining = () => RUN_LIMITS.elapsedMs - (performance.now() - started);
       let nativeRoot;
       if (!active())
         return;
       try {
-        nativeRoot = await ctx.session.get({ sessionID: root }, { signal: abort.signal });
-      } catch {
+        nativeRoot = await recoveryRead(root, (signal) => ctx.session.get({ sessionID: root }, { signal }), remaining());
+      } catch (error) {
         if (!active())
           return;
-        const failed = store.claimRunRecovery(sourceId, root);
-        if (failed)
-          store.finishRunRecovery(failed, "failed");
+        const job2 = store.claimRunRecovery(sourceId, root, requestId);
+        if (job2)
+          store.finishRunRecovery(job2, error === deadlineExpired ? "partial" : "failed");
         return;
-      } finally {
-        physicalIdentities--;
       }
       if (!active() || nativeRoot.id !== root || nativeRoot.location.directory !== ctx.location.directory)
         return;
-      const job = store.claimRunRecovery(sourceId, root);
+      const job = store.claimRunRecovery(sourceId, root, requestId);
       if (!job)
         return;
       const alive = () => active() && store.runRecoveryAlive(job);
-      let calls = 1, discovered = 0, partial = false;
-      const work = store.runRecoveryWork(job), queue = work.queue, seen = new Set(work.seen);
       try {
-        while (queue.length && alive()) {
-          const parent = queue[0];
-          let cursor = parent.cursor;
-          do {
+        const work = store.runRecoveryWork(job), queue = work.queue, seen = new Set(work.seen);
+        let calls = 1, discovered = 0, paused = false, incomplete = work.incomplete ?? false;
+        while (queue.length && !paused && alive()) {
+          const parent = queue[0], visitedCursors = new Set;
+          for (;; ) {
             if (!alive())
               return;
-            if (calls >= RUN_LIMITS.calls || performance.now() - started >= RUN_LIMITS.elapsedMs) {
-              partial = true;
+            const timeLeft = remaining();
+            if (calls >= RUN_LIMITS.calls || timeLeft <= 0 || physicalReads >= 2) {
+              paused = true;
               break;
             }
-            if (physicalIdentities >= 2) {
-              partial = true;
-              break;
-            }
+            const cursor = parent.cursor;
+            visitedCursors.add(cursor);
             calls++;
-            physicalIdentities++;
             let page;
             try {
-              page = await ctx.session.list({ parentID: parent.id, limit: 50, ...cursor ? { cursor } : {}, directory: ctx.location.directory }, { signal: abort.signal });
-            } finally {
-              physicalIdentities--;
+              page = await recoveryRead(root, (signal) => ctx.session.list({ parentID: parent.id, limit: 50, ...cursor ? { cursor } : {}, directory: ctx.location.directory }, { signal }), timeLeft);
+            } catch (error) {
+              if (error !== deadlineExpired)
+                throw error;
+              paused = true;
+              break;
             }
             if (!alive())
               return;
-            if (!Array.isArray(page.data) || page.data.length > 50) {
-              partial = true;
+            if (!Array.isArray(page?.data) || page.data.length > 50) {
+              incomplete = true;
               break;
             }
             for (const s of page.data) {
               if (!alive())
                 return;
-              if (discovered >= RUN_LIMITS.traversal || seen.size >= RUN_LIMITS.total) {
-                partial = true;
+              if (!identifier2(s?.id) || s.parentID !== parent.id || s.location?.directory !== ctx.location.directory || s.projectID !== nativeRoot.projectID) {
+                incomplete = true;
+                continue;
+              }
+              if (seen.has(s.id))
+                continue;
+              const t = s.time;
+              if (parent.depth >= RUN_LIMITS.depth || seen.size >= RUN_LIMITS.total || !integerTime(t?.created) || !integerTime(t.updated)) {
+                incomplete = true;
+                continue;
+              }
+              if (discovered >= RUN_LIMITS.traversal) {
+                paused = true;
                 break;
-              }
-              if (!identifier2(s.id) || s.parentID !== parent.id || s.location.directory !== ctx.location.directory || s.projectID !== nativeRoot.projectID) {
-                partial = true;
-                continue;
-              }
-              if (seen.has(s.id)) {
-                continue;
-              }
-              if (parent.depth >= RUN_LIMITS.depth) {
-                partial = true;
-                continue;
               }
               seen.add(s.id);
               discovered++;
-              const t = s.time;
-              if (!Number.isSafeInteger(t.created) || !Number.isSafeInteger(t.updated)) {
-                partial = true;
-                continue;
-              }
-              const projected = { id: s.id, parent: parent.id, agent: s.agent ?? null, title: s.title ?? null, createdAt: t.created, updatedAt: t.updated, idleAt: Number.isSafeInteger(t.idle) ? t.idle : null, outcome: ["succeeded", "failed", "interrupted"].includes(String(s.outcome)) ? s.outcome : null };
+              const projected = { id: s.id, parent: parent.id, agent: s.agent ?? null, title: s.title ?? null, createdAt: t.created, updatedAt: t.updated, idleAt: integerTime(t.idle) ? t.idle : null, outcome: ["succeeded", "failed", "interrupted"].includes(String(s.outcome)) ? s.outcome : null };
               store.publishRunHistory(job, projected);
               queue.push({ id: s.id, depth: parent.depth + 1 });
             }
-            if (partial)
+            if (paused)
               break;
             const next = page.cursor?.next;
-            if (next !== null && next !== undefined && (typeof next !== "string" || Buffer.byteLength(next) > RUN_LIMITS.cursorBytes || next === cursor)) {
-              partial = true;
+            if (next == null)
+              break;
+            if (typeof next !== "string" || !next.length || Buffer.byteLength(next) > RUN_LIMITS.cursorBytes || visitedCursors.has(next)) {
+              incomplete = true;
               break;
             }
-            cursor = next ?? undefined;
-            parent.cursor = cursor;
-          } while (cursor && !partial && alive());
-          if (!cursor && !partial)
+            parent.cursor = next;
+          }
+          if (!paused)
             queue.shift();
-          if (partial)
-            break;
         }
         if (alive()) {
-          store.saveRunRecoveryWork(job, { queue, seen: [...seen] });
-          store.finishRunRecovery(job, partial ? "partial" : "complete");
+          if (paused || incomplete) {
+            store.saveRunRecoveryWork(job, queue.length ? { queue, seen: [...seen], ...incomplete ? { incomplete: true } : {} } : { queue: [{ id: root, depth: 0 }], seen: [root] });
+            store.finishRunRecovery(job, "partial");
+          } else
+            store.finishRunRecovery(job, "complete");
         }
       } catch {
         if (alive())
@@ -29628,17 +29830,17 @@ function delegationRefusalText(selection) {
   let omitted = !selection.complete;
   for (const refusal of selection.refusals.slice(0, 3)) {
     const d = refusal.declaration;
-    let tasks2 = d.taskIds.slice();
+    let tasks3 = d.taskIds.slice();
     const prefix = `- Plan ${JSON.stringify(refusal.plan)}, declaration ${JSON.stringify(d.oid)}${refusal.label === undefined ? "" : ` (label ${JSON.stringify(refusal.label)})`} at revision ${d.declaredRevision}`;
     let line = "";
     do {
-      line = `${prefix}; tasks ${JSON.stringify(tasks2)}${tasks2.length < d.taskIds.length ? " (additional task IDs omitted)" : ""}: not applied because ${REFUSAL_REASONS[refusal.reason] ?? "binding could not be safely verified"}.`;
+      line = `${prefix}; tasks ${JSON.stringify(tasks3)}${tasks3.length < d.taskIds.length ? " (additional task IDs omitted)" : ""}: not applied because ${REFUSAL_REASONS[refusal.reason] ?? "binding could not be safely verified"}.`;
       if (Buffer.byteLength([header, ...lines, line, recovery, "Additional refusal evidence may be unavailable or omitted."].join(`
 `)) <= 4096)
         break;
-      tasks2 = tasks2.slice(0, -1);
-    } while (tasks2.length);
-    if (!tasks2.length) {
+      tasks3 = tasks3.slice(0, -1);
+    } while (tasks3.length);
+    if (!tasks3.length) {
       omitted = true;
       break;
     }
@@ -30483,7 +30685,7 @@ async function setupCompanion(ctx, read, managed) {
     throw error;
   }
 }
-var RELATE_HELP = `Verified coordinators use relate for prerequisites in another plan in the same source. Read both exact plan IDs and the target task first. Example: {"op":"relate","plan":"delivery","oid":"wire-api","rev":4,"item":"ship","action":"set","relation":{"kind":"requires","plan":"api","item":"verify","targetRev":7}}. Use targetRev:0 only to deliberately record an absent task. Remove with action:"remove" and the same endpoint without targetRev. If refused, read again; stop if unsupported or identity is uncertain. Never drop the relation to get a successful report. It does not change the target or grant permission to start.`;
+var RELATE_HELP = `Verified coordinators: use discovered-from for two tasks in one plan; omit targetRev. For requires, read both exact plans in the same source and the target task. Example: {"op":"relate","plan":"delivery","oid":"wire-api","rev":4,"item":"ship","action":"set","relation":{"kind":"requires","plan":"api","item":"verify","targetRev":7}}. Use targetRev:0 only for a deliberately absent task. Remove the same endpoint without targetRev. On refusal reread; stop if unsupported or identity is uncertain. Never drop a relation to make a report pass. Linking neither changes the target nor authorizes work.`;
 var CHILD_PLAN_EXAMPLE = `{"op":"relate","plan":"release","oid":"show-checks","rev":2,"item":"checks","action":"set","relation":{"kind":"child-plan","plan":"verification","targetRev":3}}`;
 var CHILD_PLAN_HELP = `When a separately reported plan represents one of your tasks, link it as a child plan only if you own it or its owner is a verified descendant session in the same source. Read both plans first. Example: ${CHILD_PLAN_EXAMPLE}. No target item or session ID. Use the exact child plan ID, never a title or a session assignment alone. One level only; unlink before replacing a child. Remove by naming the same task and child plan without targetRev. This is display only: it doesn't assign anyone, report a parent task status, or change explicit finish. If unsupported or ownership is uncertain, stop; don't strip the relation or substitute a session link.`;
 var START_HELP = `Every plan mutation requires a fresh oid and expected rev; reuse an oid only for an identical retry. New start requires plan, title, complete items and rev:0.

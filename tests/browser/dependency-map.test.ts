@@ -161,6 +161,7 @@ test('complete HTTP pairing, bounded retries, independent readings and retired c
     }).outputText, { exports: {}, require: (name: string) => {
       if (name === '@openchamber/sdk/ui') return { mountSelect: (_n: unknown, options: { onChange: typeof choosePlan }) => { choosePlan = options.onChange; } };
       if (name.endsWith('/app.ts')) return { startView: (spec: unknown) => { railSpec = spec; } };
+      if (name.endsWith('/task-history-reading.ts')) return { taskHistoryReading: () => ({ taskPicker: () => null }) };
       if (name.endsWith('/scope.ts')) return scope;
       if (name.endsWith('/plan-selection.ts')) return planSelection;
       if (name.endsWith('/quiet-plans.ts')) return quiet;

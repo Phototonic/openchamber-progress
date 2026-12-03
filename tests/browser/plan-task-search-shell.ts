@@ -115,6 +115,7 @@ addEventListener('message',async e=>{
    // Labelled legacy-detail seam: optional aggregate metadata is absent, so readDetail cannot
    // construct its authoritative snapshot/identity. Other wire identity validation stays intact.
     if(q.path==='/v1/plan'&&reply.status===200&&qa.stripDetailSnapshot===f){const b=JSON.parse(reply.body);delete b.plan.counts;reply.body=JSON.stringify(b)}
+    if(q.path==='/v1/plan'&&reply.status===200&&qa.partialPreviewRelations===f){const b=JSON.parse(reply.body);if(b.planRelations){b.planRelations.coverage='partial';reply.body=JSON.stringify(b)}}
     // QT legacy-read fixture: modern link writes also record an assignee. Older readable snapshots
     // can retain links alone; foreign same-ID assignees must not borrow this host's title/activity.
     if(window.__mapAttribution&&q.path==='/v1/plan'&&reply.status===200){const b=JSON.parse(reply.body);for(const item of b.items.data){if(item.id==='L')delete item.assigneeSessionId;if(q.query.source==='source-beta'&&item.id==='B')item.assigneeSessionId='map-child'}reply.body=JSON.stringify(b)}

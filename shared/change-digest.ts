@@ -1,3 +1,4 @@
+import { validItemGraph } from './plan-graph.ts';
 import { countItems, identifier, LIMITS, type Counts, type Item, type Lifecycle, type Status } from './progress.ts';
 
 export const DIGEST_LIMITS = { snapshots: 128, bytes: 8 * 1024 * 1024, tasks: 50, references: 4, responseBytes: 256 * 1024 } as const;
@@ -87,19 +88,10 @@ export function validateDigestSnapshot(value: unknown, source: string, plan: str
   try {
     const p = value as DigestSnapshot;
     if (!p || p.id !== plan || p.sourceId !== source || p.revision !== revision || !Number.isSafeInteger(revision) || revision < 1 || !Number.isSafeInteger(p.structuralRevision) || p.structuralRevision < 1 || p.structuralRevision > revision || !['active','finished','cancelled','failed'].includes(p.lifecycle) || typeof p.reportedAt !== 'string' || !Number.isFinite(Date.parse(p.reportedAt)) || new Date(p.reportedAt).toISOString() !== p.reportedAt || !Array.isArray(p.items) || p.items.length > LIMITS.planItems) return null;
-    const byId = new Map<string, Item>();
     for (const i of p.items) {
-      if (!i || !identifier(i.id) || byId.has(i.id) || typeof i.title !== 'string' || !i.title.trim() || i.title.length > 512 || !['task','group'].includes(i.kind) || !['pending','working','blocked','done','skipped'].includes(i.status) || i.parentId !== undefined && !identifier(i.parentId) || i.dependencies !== undefined && (!Array.isArray(i.dependencies) || i.dependencies.length > 16 || !i.dependencies.every(identifier))) return null;
-      byId.set(i.id, i);
+      if (!i || !identifier(i.id) || typeof i.title !== 'string' || !i.title.trim() || i.title.length > 512 || !['task','group'].includes(i.kind) || !['pending','working','blocked','done','skipped'].includes(i.status) || i.parentId !== undefined && !identifier(i.parentId) || i.dependencies !== undefined && (!Array.isArray(i.dependencies) || i.dependencies.length > 16 || !i.dependencies.every(identifier))) return null;
     }
-    for (const i of p.items) {
-      if (i.parentId !== undefined && byId.get(i.parentId)?.kind !== 'group' || (i.dependencies ?? []).some(id => id === i.id || byId.get(id)?.kind !== 'task')) return null;
-      const seen = new Set([i.id]); let parent = i.parentId;
-      while (parent) { if (seen.has(parent)) return null; seen.add(parent); parent = byId.get(parent)?.parentId; }
-    }
-    const visiting = new Set<string>(), visited = new Set<string>();
-    const visit = (id: string): boolean => { if (visited.has(id)) return true; if (visiting.has(id)) return false; visiting.add(id); for (const dep of byId.get(id)?.dependencies ?? []) if (!visit(dep)) return false; visiting.delete(id); visited.add(id); return true; };
-    if (!p.items.every(i => visit(i.id))) return null;
+    if (!validItemGraph(p.items)) return null;
     return { id: p.id, sourceId: p.sourceId, revision, structuralRevision: p.structuralRevision, lifecycle: p.lifecycle, reportedAt: p.reportedAt, items: p.items.map(i => ({ id: i.id, title: i.title, kind: i.kind, status: i.status, ...(i.parentId !== undefined ? { parentId: i.parentId } : {}), ...(i.dependencies ? { dependencies: [...i.dependencies] } : {}) })) };
   } catch { return null; }
 }

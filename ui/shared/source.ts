@@ -4,7 +4,7 @@ import { PLAN_USER_CANCEL_PATH, type UserCancelRequest } from '../../shared/user
 import type { CancelResult } from './plan-user-cancel.ts';
 import type { DetailSnapshot as SharedDetailSnapshot, DetailFailureCause } from '../../shared/summary-types.ts';
 export type { DetailFailureCause } from '../../shared/summary-types.ts';
-import { planGraphQuery, parsePlanGraph } from './adapter.ts';
+import { planGraphQuery, parsePlanGraph, parseTaskHistory, parsePlanInsights } from './adapter.ts';
 import type { PlanGraphRequest, PlanGraphRead } from './model.ts';
 import type { CaptureRequest, CaptureIndex, CaptureComparison } from '../../shared/document-comparison.ts';
 import { CAPTURE_ROUTES, captureQuery, parseCaptureIndex, parseCaptureComparison, parseRunRead, reconcileBody, dismissLossBody, parseDismissLossReply, RUN_ROUTES, runQuery } from './adapter.ts';
@@ -497,14 +497,22 @@ export async function readDetail(host: ServiceHost, plan: Pick<PlanView, 'source
 
 export type DocumentResult = { ok: true; body: DocumentBody } | { ok: false; failure: ReadFailure };
 
+type ReadingIdentity = Pick<StoreRead, 'storeId' | 'binding' | 'sources'>;
+
+function sameReadIdentity(a: ReadingIdentity, b: ReadingIdentity, source: string) {
+  return a.storeId === b.storeId && a.binding.sourceId === b.binding.sourceId && a.binding.verified === b.binding.verified &&
+    a.sources.find(s => s.id === source)?.verified === b.sources.find(s => s.id === source)?.verified;
+}
+
 /**
  * On-demand document text. Continuation pages pin the capture ID returned by the first page, so
  * the text is always one capture; if a newer capture lands mid-read, the service answers those
  * pages as historical and the whole body is reported as an earlier capture.
  */
-export async function readDocument(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id' | 'key'>): Promise<DocumentResult> {
+export async function readDocument(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id' | 'key'>, expected?: ReadingIdentity): Promise<DocumentResult> {
   try {
     const first = parseDocumentPage(await call(host, ROUTES.document, query({ source: plan.sourceId, plan: plan.id })));
+    if (expected && !sameReadIdentity(first.envelope, expected, plan.sourceId)) throw new ContractError('The document source or store changed during the read.');
     const captureId = first.document.captureId;
     let text = first.text;
     let cursor = first.nextCursor;
@@ -512,6 +520,9 @@ export async function readDocument(host: ServiceHost, plan: Pick<PlanView, 'sour
     for (let pages = 1; cursor && pages < MAX_DOCUMENT_PAGES; pages++) {
       if (captureId === undefined) throw new ContractError('The document has more pages but no capture to pin them to.');
       const next = parseDocumentPage(await call(host, ROUTES.document, query({ source: plan.sourceId, plan: plan.id, cursor, capture: captureId })));
+      if (!sameReadIdentity(next.envelope, first.envelope, plan.sourceId) || next.document.captureId !== captureId) {
+        throw new ContractError('The document source, store or capture changed during the read.');
+      }
       text = (text ?? '') + (next.text ?? '');
       historical ||= next.historical;
       cursor = next.nextCursor;
@@ -523,7 +534,22 @@ export async function readDocument(host: ServiceHost, plan: Pick<PlanView, 'sour
   }
 }
 
-export type HistoryResult = { ok: true; entries: HistoryEntry[]; truncated: boolean } | { ok: false; failure: ReadFailure };
+export type HistoryResult = { ok: true; entries: HistoryEntry[]; gap?: boolean; truncated: boolean } | { ok: false; failure: ReadFailure };
+
+export async function readTaskHistory(host: ServiceHost, r: PlanActivityRequest, item: string, older?: string) {
+  const from = older ? Number(older.split('.')[0]) : r.through;
+  const page = async (cursor?: string) => parseTaskHistory(await call(host, ROUTES.history,
+    query({ source: r.source, plan: r.plan, through: r.through, item, older: cursor })), r, item, from);
+  const first = await page(older);
+  if (!first.resume) return first;
+  const resumed = await page(first.resume);
+  if (resumed.resume) throw new ContractError('Invalid task history continuation.');
+  return resumed;
+}
+
+export async function readPlanInsights(host: ServiceHost, r: PlanActivityRequest) {
+  return parsePlanInsights(await call(host, ROUTES.history, query({ source: r.source, plan: r.plan, through: r.through, insights: '1' })), r);
+}
 
 export async function readPlanActivity(host: ServiceHost, r: PlanActivityRequest) {
   try {
@@ -537,7 +563,7 @@ export async function readPlanActivity(host: ServiceHost, r: PlanActivityRequest
 }
 
 /** Read a suffix through the listed revision; keep wire order for transition labels in historyBlock. */
-export async function readHistory(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id' | 'revision'>, maxPages = 5): Promise<HistoryResult> {
+export async function readHistory(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id' | 'revision'>, maxPages = 5, scopeCounts = false, expected?: ReadingIdentity): Promise<HistoryResult> {
   try {
     if (!Number.isSafeInteger(plan.revision) || plan.revision < 1 || !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 5) throw new ContractError('Invalid history read boundary.');
     // Committed revisions start at 1 and append atomically, without per-row retention.
@@ -545,10 +571,32 @@ export async function readHistory(host: ServiceHost, plan: Pick<PlanView, 'sourc
     // than trusting that equivalence for a damaged, imported or future sparse store.
     const start = Math.max(0, plan.revision - maxPages * LIST_LIMIT);
     const entries: HistoryEntry[] = [];
+    let identity = expected;
+    const checkedPage = (body: string) => {
+      const page = parseHistoryPage(body);
+      const current = page.envelope;
+      identity ??= current;
+      if (!sameReadIdentity(current, identity, plan.sourceId)) {
+        throw new ContractError('The history source or store changed during the read.');
+      }
+      return page;
+    };
+    if (scopeCounts) {
+      for (let afterRevision = start; afterRevision < plan.revision; afterRevision += LIST_LIMIT) {
+        const limit = Math.min(LIST_LIMIT, plan.revision - afterRevision);
+        const page = checkedPage(await call(host, ROUTES.history, query({ source: plan.sourceId, plan: plan.id, limit, scopeCounts: '1', afterRevision })));
+        let previous = afterRevision;
+        for (const row of page.data) {
+          if (row.revision <= previous || row.revision > afterRevision + limit) throw new ContractError('Invalid revision window.');
+          entries.push(row); previous = row.revision;
+        }
+      }
+      return { ok: true, entries, truncated: start > 0, gap: entries.length !== plan.revision - start || entries.some(entry => !entry.counts) };
+    }
     let cursor: string | null = start ? String(start) : null;
     let pages = 0;
     do {
-      const page = parseHistoryPage(await call(host, ROUTES.history, query({ source: plan.sourceId, plan: plan.id, cursor, limit: LIST_LIMIT })));
+      const page = checkedPage(await call(host, ROUTES.history, query({ source: plan.sourceId, plan: plan.id, cursor, limit: LIST_LIMIT })));
       for (const entry of page.data) {
         if (entries.at(-1)?.revision === plan.revision) break;
         if (entry.revision !== start + entries.length + 1) throw new ContractError('The recorded history is incomplete.');
