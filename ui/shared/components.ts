@@ -809,7 +809,7 @@ export class ProgressShell {
         const labels = { en: ['Copy update', 'Handoff note'], ru: ['Копировать отчёт', 'Заметка для передачи'], 'zh-CN': ['复制更新', '交接备注'] }[resolveLanguage('auto', vc.env.locale)];
         for (const [i, mode] of (['progress', 'handoff'] as const).entries()) {
           const opener = `summary-open-${mode}`;
-          button(summaries, opener, labels[i]!, () => summary.open(mode, opener), mode === 'progress' ? 'default' : 'outline');
+          button(summaries, opener, labels[i]!, () => summary.open(mode, opener), 'ghost').classList.add('ap-summary-action');
         }
       }
       menu.mount(options.railActions ?? holder);
