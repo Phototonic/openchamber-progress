@@ -2096,7 +2096,7 @@ Each revision row gives its report time and both counts. Select a chart point or
 
 ## Task report history
 
-Expand a task and choose **Task report history**, or select the task in **History** on the board or rail. Each row shows the revision, report time and recorded status. An arrow marks a verified status change. A report can name the task even when its status stays the same. Direct and relayed reports use the same session labels as Activity.
+Expand a task and choose **Task report history**, or select the task in **History** on the board or rail. Read the first line of each row to follow what happened. For example, **Blocked → In progress** marks the report where the task resumed. **Added · In progress** marks its first appearance, and **Reported · In progress** records the status when the report names the task without a verified transition. Any recorded blocker reason follows the event. The revision, absolute report time and available reporter appear together underneath and wrap on narrow screens. Direct and relayed reports use the same session labels as Activity.
 
 **Older reports** follows the same task back to its first appearance. A removed task ID starts a new history if it is reused. The view flags gaps in snapshots and reporter details. If a service restart interrupts paging, **Latest reports** opens a fresh page.
 
