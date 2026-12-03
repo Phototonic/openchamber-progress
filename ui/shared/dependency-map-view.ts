@@ -398,6 +398,15 @@ function mapCount(n: number, kind: keyof typeof EN.counts, language: InterfaceLa
 }
 /** World padding around the full-plan layout; slot coordinates (data-x/y) stay unpadded. */
 const PAD = 28;
+
+function singleTouchRow(layout: MapLayout, coarse = false) {
+  return coarse && layout.height === layout.metrics.height;
+}
+
+function mapFitLimit(frame: 'board' | 'rail', layout: MapLayout, coarse = false) {
+  // Magnifying a short row to fill the rail would consume its background pan area.
+  return frame === 'board' || singleTouchRow(layout, coarse) ? MAP_ZOOM.fit : MAP_ZOOM.max;
+}
 const SVG = 'http://www.w3.org/2000/svg';
 let instances = 0;
 
@@ -1054,7 +1063,9 @@ export function createDependencyMapView(): DependencyMapView {
     let world: HTMLElement | null = null;
     let toolbar: HTMLElement | null = null;
     if (layout && b) {
-      const content = layout.order.length ? Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 32) : 180;
+      // Leave a finger-sized strip on either side of a lone row for a background pan.
+      const verticalInset = singleTouchRow(layout, v.coarse) ? 48 : 16;
+      const content = layout.order.length ? Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 2 * verticalInset) : 180;
       // The rail has a host-sized viewport (only Work Status requests height sync).
       // CSS clamp's minimum wins even when 60vh is below 320px on a short rail.
       viewport.style.height = v.frame === 'rail' && !v.coarse
@@ -1588,7 +1599,7 @@ export function createDependencyMapView(): DependencyMapView {
     removeHelpListeners = () => { doc.removeEventListener('pointerdown', onOutsideDown, true); doc.removeEventListener('pointerup', onOutsideUp, true); doc.removeEventListener('pointercancel', onOutsideCancel, true); doc.removeEventListener('click', onOutsideClick, true); help.removeEventListener('keydown', onHelpKey); };
     helpNode = help; helpIdentity = identity;
     if (toolbar) toolbar.append(help); else region.prepend(help);
-    if (layout && b && st && st.transform.zoom > fitProjection(layout, [...visible], { width: viewportNode?.clientWidth || 320, height: viewportNode?.clientHeight || 300 }, 16, v.frame === 'board' ? 1 : MAP_ZOOM.max).zoom + .001)
+    if (layout && b && st && st.transform.zoom > fitProjection(layout, [...visible], { width: viewportNode?.clientWidth || 320, height: viewportNode?.clientHeight || 300 }, 16, mapFitLimit(v.frame, layout, v.coarse)).zoom + .001)
       stage.append(testid(el('p', 'ap-note ap-map-opening-hint', c.openingHint(count(visible.size, 'task'))), 'map-opening-hint'));
     if (b) { const description = el('p', 'ap-sr', c.mapDescription); description.id = helpId; region.append(description); }
 
@@ -1881,8 +1892,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
             needsYou: guidance && snapshot.picture.detail.plan.sourceId === vc.env.boundSource ? items.filter(n => itemNeedsYou(snapshot.picture!.detail.plan, n)).map(n => n.id) : [],
             ready: guidance ? [...snapshot.picture.facts.tasks].filter(([, f]) => f.group === 'ready').map(([id]) => id) : [],
             status: vc.reading?.status ?? 'all', viewport: { width: canvasWidth || CARD_METRICS.width, height: canvasHeight, cover: panel ? panel + MAP_PANEL.margin : 0 },
-            // The board's large canvas never frames past 100%; the rail keeps its framing unchanged.
-            ...(frame === 'board' ? { framingMax: MAP_ZOOM.fit } : {}),
+            framingMax: mapFitLimit(frame, layout, coarse),
             // A coarse pointer frames at full size: 75% card text is too small at arm's length.
             ...(coarse ? { readable: MAP_TOUCH.readable } : {}),
           });

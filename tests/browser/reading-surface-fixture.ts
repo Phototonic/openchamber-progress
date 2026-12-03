@@ -13,9 +13,11 @@ export async function checkReadingSurfaces(
     click: (selector: string) => Promise<void>; hook: (id: string) => string;
     node: (selector: string) => string; label: (id: string, text: string) => string;
     enableTouch: () => Promise<unknown>; tap: (selector: string) => Promise<void>;
+    swipe: (selector: string, fromX: number, toX: number, y: number) => Promise<void>;
     key: (value: 'Enter' | 'Escape') => Promise<void>;
     screenshot: (selector?: string) => Promise<Buffer>;
   }) => Promise<void>,
+  display: { width: number; touch?: boolean } = { width: 650 },
 ) {
   const fx = await startSearchShell(false, false, 'dependency-map-attribution', false, true);
   const browser = await launchChromium(chromiumPath(process.env.CHROMIUM));
@@ -43,14 +45,15 @@ export async function checkReadingSurfaces(
 
     setup(fx);
     await c.send('Page.enable'); await c.send('Runtime.enable');
+    if (display.touch) await c.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await c.send('Emulation.setEmulatedMedia', { features: [{name:'prefers-reduced-motion',value:'reduce'}] });
     await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
     await wait('d.body != null');
-    await run("qa.show(['page','panel'],650);qa.railPreferences={'rail-plan:M':'source-alpha/P-map'};qa.reload('panel');qa.context('M')");
+    await run(`qa.show(['page','panel'],${display.width});qa.railPreferences={'rail-plan:M':'source-alpha/P-map'};qa.reload('panel');qa.context('M')`);
     await click('[data-testid="plan-row-P-map"][data-source="source-alpha"]');
     for (frame of ['page','panel'] as const) {
-      await run(`qa.show(['${frame}'],650)`);
+      await run(`qa.show(['${frame}'],${display.width})`);
       const screenshot = async (selector = hook('map-host')) => {
         const clip = await guest("(()=>{const e=d.querySelector(" + javascriptLiteral(selector) + "),r=e.getBoundingClientRect(),f=w.frameElement.getBoundingClientRect();return {x:Math.max(0,r.x+f.x+w.parent.scrollX),y:Math.max(0,r.y+f.y+w.parent.scrollY),width:Math.min(r.width,f.width),height:Math.min(r.height,650),scale:1}})()");
         const png = await c.send('Page.captureScreenshot', {format:'png',clip,captureBeyondViewport:true});
@@ -71,7 +74,18 @@ export async function checkReadingSurfaces(
         await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
         await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       };
-      await check({ tap, enableTouch, key, frame, fx, run, guest, wait, click, hook, node, label, screenshot });
+      const swipe = async (selector: string, fromX: number, toX: number, y: number) => {
+        const box = await guest(`(()=>{const e=${node(selector)};e.scrollIntoView({block:'center'});
+          const r=e.getBoundingClientRect(),f=w.frameElement.getBoundingClientRect();
+          return {x:f.x+r.x,y:f.y+r.y,width:r.width,height:r.height}})()`);
+        const point = (x: number) => ({ x: box.x + box.width * x, y: box.y + box.height * y });
+        await c.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[point(fromX)]});
+        for (let step = 1; step <= 6; step++) {
+          await c.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[point(fromX + (toX - fromX) * step / 6)]});
+        }
+        await c.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+      };
+      await check({ tap, swipe, enableTouch, key, frame, fx, run, guest, wait, click, hook, node, label, screenshot });
       console.log(frame + ' passed');
     }
   } finally { await browser.stop(); await fx.stop(); }
