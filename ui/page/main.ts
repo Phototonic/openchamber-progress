@@ -929,8 +929,6 @@ function insightsPage(vc: ViewContext<Ui>) {
 /** Progress / Document / History of one selected plan (board browsing and search alike). */
 function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, compareSession: string | null) {
   const { env, ui } = vc;
-  // Layout hook only: the Map tab uses the full detail column, the text tabs a reading width.
-  detail.dataset.tab = ui.tab;
   // Keep count observations current even when a surface panel replaces the ordinary DOM.
   const runRequest = vc.read && (ui.tab === 'progress' || ui.tab === 'map') ? runClaim(vc.read, plan.ownerSessionId, plan) : null;
   const census = trusted(plan, env) ? censusFor(plan.ownerSessionId, plan.directory, vc.live) : null;

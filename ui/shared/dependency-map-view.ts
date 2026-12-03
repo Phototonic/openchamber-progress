@@ -399,13 +399,13 @@ function mapCount(n: number, kind: keyof typeof EN.counts, language: InterfaceLa
 /** World padding around the full-plan layout; slot coordinates (data-x/y) stay unpadded. */
 const PAD = 28;
 
-function singleTouchRow(layout: MapLayout, coarse = false) {
-  return coarse && layout.height === layout.metrics.height;
+function singleRow(layout: MapLayout) {
+  return layout.height === layout.metrics.height;
 }
 
 function mapFitLimit(frame: 'board' | 'rail', layout: MapLayout, coarse = false) {
   // Magnifying a short row to fill the rail would consume its background pan area.
-  return frame === 'board' || singleTouchRow(layout, coarse) ? MAP_ZOOM.fit : MAP_ZOOM.max;
+  return frame === 'board' || (coarse && singleRow(layout)) ? MAP_ZOOM.fit : MAP_ZOOM.max;
 }
 const SVG = 'http://www.w3.org/2000/svg';
 let instances = 0;
@@ -1063,9 +1063,11 @@ export function createDependencyMapView(): DependencyMapView {
     let world: HTMLElement | null = null;
     let toolbar: HTMLElement | null = null;
     if (layout && b) {
-      // Leave a finger-sized strip on either side of a lone row for a background pan.
-      const verticalInset = singleTouchRow(layout, v.coarse) ? 48 : 16;
-      const content = layout.order.length ? Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 2 * verticalInset) : 180;
+      // Reserve space above and below a full-size row so a drag can start on the canvas.
+      const paddedRow = singleRow(layout) && (v.frame === 'board' || v.coarse);
+      const content = !layout.order.length ? 180 : paddedRow
+        ? layout.metrics.height + 2 * 48
+        : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 32);
       // The rail has a host-sized viewport (only Work Status requests height sync).
       // CSS clamp's minimum wins even when 60vh is below 320px on a short rail.
       viewport.style.height = v.frame === 'rail' && !v.coarse
