@@ -1,10 +1,10 @@
 import type { DerivedTask } from '../../shared/dependency-derivation.ts';
 
+export const canAssumeCompletion = (status?: DerivedTask['status']) =>
+  status === 'working' || status === 'pending' || status === 'blocked';
+
 export function completionOutcomes(tasks: ReadonlyMap<string, DerivedTask>, selected: ReadonlySet<string>) {
-  const assumed = new Set([...selected].filter(id => {
-    const status = tasks.get(id)?.status;
-    return status === 'working' || status === 'pending' || status === 'blocked';
-  }));
+  const assumed = new Set([...selected].filter(id => canAssumeCompletion(tasks.get(id)?.status)));
   const ready: string[] = [], already: string[] = [];
   const waiting = new Map<string, { blocked: boolean; incomplete: boolean; prerequisites: DerivedTask['prerequisites'] }>();
   for (const [id, task] of tasks) {

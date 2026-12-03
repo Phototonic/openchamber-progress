@@ -12,6 +12,8 @@ export async function checkReadingSurfaces(
     guest: (code: string) => Promise<any>; wait: (condition: string) => Promise<void>;
     click: (selector: string) => Promise<void>; hook: (id: string) => string;
     node: (selector: string) => string; label: (id: string, text: string) => string;
+    enableTouch: () => Promise<unknown>;
+    key: (value: 'Enter' | 'Escape') => Promise<void>;
     screenshot: (selector?: string) => Promise<Buffer>;
   }) => Promise<void>,
 ) {
@@ -54,7 +56,14 @@ export async function checkReadingSurfaces(
         const png = await c.send('Page.captureScreenshot', {format:'png',clip,captureBeyondViewport:true});
         return Buffer.from(png.data,'base64');
       };
-      await check({ frame, fx, run, guest, wait, click, hook, node, label, screenshot });
+      const key = async (value: 'Enter' | 'Escape') => {
+        for (const type of ['keyDown', 'keyUp']) await c.send('Input.dispatchKeyEvent', {
+          type, key: value, code: value, windowsVirtualKeyCode: value === 'Enter' ? 13 : 27,
+          ...(type === 'keyDown' && value === 'Enter' ? { text: '\r' } : {}),
+        });
+      };
+      const enableTouch = () => c.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      await check({ enableTouch, key, frame, fx, run, guest, wait, click, hook, node, label, screenshot });
       console.log(frame + ' passed');
     }
   } finally { await browser.stop(); await fx.stop(); }

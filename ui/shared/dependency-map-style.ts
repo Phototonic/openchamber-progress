@@ -84,7 +84,7 @@ export const MAP_CSS = `
 .ap-map[data-pointer="coarse"] .ap-map-toolbar{gap:6px 8px}
 .ap-map[data-pointer="coarse"] .oc-sdk-btn{min-width:44px;min-height:44px}
 .ap-map[data-pointer="coarse"] .ap-map-select{height:44px;font-size:16px}
-.ap-map[data-pointer="coarse"] :is(.ap-map-help-trigger,.ap-map-groups>summary){box-sizing:border-box;min-height:44px;padding-block:12px}
+.ap-map[data-pointer="coarse"] :is(.ap-map-help-trigger,.ap-map-groups>summary,.ap-map-preview-results>summary){box-sizing:border-box;min-height:44px;padding-block:12px}
 .ap-map[data-pointer="coarse"] .ap-map-rel-item{min-height:44px;align-items:center}
 .ap-map[data-pointer="coarse"] .ap-map-rel-item>.ap-map-mark{margin-top:0}
 :root[${POINTER}="coarse"] .ap-map-switch .oc-sdk-btn{min-width:44px;min-height:44px}
@@ -192,6 +192,14 @@ export const MAP_CSS = `
 .ap-map-viewport[data-interactive] .ap-map-card[data-related="downstream"]{border-width:calc(3 * var(--ap-map-px))}
 .ap-map-card-rel{position:absolute;z-index:1;transform:translateX(-100%);padding:0 6px;border:1px solid currentColor;border-radius:4px;background:var(--oc-bg);font-size:10px;font-weight:600;letter-spacing:.02em;line-height:14px;white-space:nowrap;pointer-events:none;color:var(--oc-primary-text,var(--oc-primary))}
 .ap-map-card-rel[data-related="downstream"]{border-style:double;border-width:3px;line-height:10px}
+.ap-map-preview-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;flex-wrap:wrap}
+.ap-map-preview-results{padding:4px 8px;overflow-wrap:anywhere}
+.ap-map-preview-results summary{cursor:pointer}
+.ap-map-card-rel[data-preview="assumed"]{border-style:dashed}
+.ap-map-card-rel[data-preview="ready"]{background:var(--oc-primary);color:var(--oc-primary-foreground,var(--oc-bg))}
+.ap-map-card-rel[data-preview="remaining"]{border-width:2px}
+.ap-map-edge[data-preview="assumed"]{stroke:var(--oc-primary);stroke-width:2.5;stroke-dasharray:6 3}
+.ap-map-edge[data-preview="remaining"]{stroke:var(--oc-warning);stroke-width:2.5}
 .ap-map-edge[data-path]{stroke:var(--oc-primary);stroke-width:2.25;opacity:1}
 .ap-map-marker-path .ap-map-arrowhead{fill:var(--oc-primary)}
 .ap-map-chain{font-size:11.5px}
