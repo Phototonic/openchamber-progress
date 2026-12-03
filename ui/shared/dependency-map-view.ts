@@ -1710,14 +1710,14 @@ export interface MapFrame<U> {
   /** Every paint. `shown`: this frame's Map view is the one painted now. */
   sync: (vc: ViewContext<U>, plan: PlanView | null, scope: string, shown: boolean) => void;
   /** The user activated Map (call before the UI change, so focus ownership is the activated control's). */
-  enter: () => void;
+  enter: (task?: string) => void;
   /** The user left Map without a list reveal (tab or switch). */
   leave: (reveal?: boolean) => void;
   /** Explicit list task focus/reveal or pointer selection in this frame's canonical list. */
   listTargets: (article: HTMLElement) => void;
   /** Explicit task reveal from another control in this reading, without moving keyboard focus. */
   revealTask: (id: string) => boolean;
-  paint: (host: HTMLElement, vc: ViewContext<U>, input: MapFramePaint) => void;
+  paint: (host: HTMLElement, vc: ViewContext<U>, input: MapFramePaint) => { snapshot: MapSnapshot; selected: string | null };
   /** `listFocus`: the frame's List control (rail switch / board Progress tab), when nothing else took focus. */
   afterPaint: (root: HTMLElement, vc: ViewContext<U>, plan: PlanView | null, listFocus: (root: HTMLElement) => HTMLElement | null) => void;
   /**
@@ -1838,7 +1838,11 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       if (want && !interaction.value.active) interaction.enter(false);
       if (!want) { view.revokeMotion(); view.clearAnnouncements(); view.clearHelp(); if (interaction.value.active) interaction.leave(); map.pause(); }
     },
-    enter() { cancelListTransition(); reveal = null; interaction.enter(document.hasFocus()); },
+    enter(task) {
+      cancelListTransition(); reveal = null;
+      if (task !== undefined) interaction.listTarget(task);
+      interaction.enter(document.hasFocus());
+    },
     leave(revealTarget = false) { cancelListTransition(); reveal = null; view.revokeMotion(); view.clearAnnouncements(); view.clearHelp(); interaction.leave(revealTarget); },
     revealTask(id) {
       if (!shown || !latest || !map.value.current) return false;
@@ -1905,6 +1909,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
         onGroup: group => interaction.dispatch({ type: 'filters', group }), onRetry: () => { map.pause(); vc.setUi({}); vc.retry(); }, onList: () => { view.clearHelp(); interaction.leave(true); },
         motion: mapMotionPermitted(snapshot, vc.env.view, shown, document.visibilityState !== 'hidden'), coarse,
       });
+      return { snapshot, selected: state.selected };
     },
     afterPaint(root, vc, plan, listFocus) {
       latest = vc;

@@ -1,3 +1,4 @@
+import type { HistoryMapLink } from './history-map-reading.ts';
 import { historyBlock } from './components.ts';
 import { sameBinding } from './change-digest.ts';
 import { occurrenceText } from './change-digest-view.ts';
@@ -5,12 +6,12 @@ import { readChangeDigest } from './source.ts';
 import type { PlanView } from './model.ts';
 import type { ViewContext } from './app.ts';
 
-export function revisionHistory<U>(vc: ViewContext<U>, plan: PlanView) {
+export function revisionHistory<U>(vc: ViewContext<U>, plan: PlanView, mapLink?: HistoryMapLink) {
   const reading = vc.reading, read = vc.read;
   const scope = JSON.stringify([read?.storeId, read?.binding, plan.key, plan.revision, plan.cleanup?.revision]);
   return historyBlock(plan, vc.history(plan), vc.env, () => vc.requestHistory(plan),
     reading && read && vc.health?.planChangeDigests === 1 ? {
-      describe: events => occurrenceText(events, vc.env.locale),
+      mapLink, describe: events => occurrenceText(events, vc.env.locale),
       selected: reading.revisionDetail?.scope === scope ? reading.revisionDetail : undefined,
       inspect: revision => {
         const claim = { scope, revision, result: 'loading' as const };

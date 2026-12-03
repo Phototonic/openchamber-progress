@@ -416,7 +416,13 @@ export interface TaskReportWindow {
   rows: { revision: number; reportedAt: string; status: ItemStatus; before: ItemStatus | null; added: boolean; reason?: string;
     report: { mode: 'direct' | 'parent-relay'; reporterSessionId: string; attributedSessionId: string } | null }[];
 }
+export interface HistoryMapVisit {
+  item: string; revision: number; origin: string; through: number; cleanup: number;
+  phase: 'checking' | 'opening' | 'shown' | 'removed' | 'unavailable' | 'changed' | 'returning';
+  restoreFocus?: boolean;
+}
 export interface ReadingState {
+  historyMap?: HistoryMapVisit | null;
   taskHistory?: { cursor?: string; scope: string; item: string; result: TaskReportWindow | 'loading' | 'unavailable' } | null;
   preview?: { revision: number; token: string; selected: string[] } | null;
   revisionDetail?: { scope: string; revision: number; result: DigestView | 'loading' | 'unavailable' };
