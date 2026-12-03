@@ -2070,7 +2070,11 @@ The plan must have a current recorded assignee and either a verified delegation 
 
 In an active plan, open **List → Preview task completions** on the board or rail and select unfinished tasks. For example, if Deploy requires both Code review and Migration test, selecting both puts Deploy under **Would become ready**. Deploy’s own dependants still wait for Deploy. **Already ready** lists work you could start now. **Still waiting** lists affected tasks with remaining prerequisites or a reported blocker.
 
-Selections change only the preview. A new plan revision or a change to the recorded relations closes it. Incomplete relation coverage makes the preview unavailable.
+On **Map**, select an unfinished task and choose **Preview completion** in its details. The selected card becomes the first assumption. Tap or activate other unfinished cards to add or remove them. Card labels distinguish assumed completions, tasks that would become ready and outstanding prerequisites. Dashed arrows show assumed prerequisites and solid emphasized arrows show remaining ones. **Preview details** lists the same outcomes and blockers as List. Pan, zoom and arrow-key navigation remain available. **Exit preview**, or Escape on the canvas, returns to the reported map in place.
+
+![Read-only map preview with two assumed prerequisites and a newly ready task](images/map-completion-preview.png)
+
+Map and List share assumptions within the same reading. Selections change only the preview. A new plan revision or a change to the recorded relations closes it. Incomplete relation coverage makes the preview unavailable.
 
 ![Completion preview with Code review and Migration test selected](images/joint-completion-preview.png)
 

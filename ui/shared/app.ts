@@ -2065,6 +2065,10 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (!target && sameReading && article && (f.id.startsWith('preview-item-') || f.id === 'preview-toggle')) {
         backFallback = article.querySelector<HTMLElement>('[data-testid="preview-toggle"] button') ?? article.querySelector<HTMLElement>(TASKS_HEADING);
       }
+      if (!target && sameReading && f.id.startsWith('map-preview-')) {
+        backFallback = root.querySelector<HTMLElement>('.ap-map-card[tabindex="0"]')
+          ?? root.querySelector<HTMLElement>('[data-testid="plan-view-map"] button');
+      }
       const landing = target ?? backFallback ?? (coverage && back === focus ? coverageLanding(root, coverage) : null);
       if (landing) restoreFocus(landing);
     }
