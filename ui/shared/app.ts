@@ -247,6 +247,8 @@ export interface ViewSpec<U> {
   /** Synchronous presentation decision before paint; must not start reads or change list scope. */
   prepareUi?: (vc: ViewContext<U>) => Partial<U> | null;
   afterPaint?: (root: HTMLElement, vc: ViewContext<U>) => void;
+  /** Same-reading landing when a previously focused surface control disappears. */
+  missingFocus?: (root: HTMLElement, id: string) => HTMLElement | null;
   /** Optional native focus continuity seam, with both old and new roots connected. */
   preserveFocus?: (previous: HTMLElement, next: HTMLElement) => void;
   /** Keep a connected region's ancestor chain without requiring state-preserving DOM moves. */
@@ -2065,10 +2067,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (!target && sameReading && article && (f.id.startsWith('preview-item-') || f.id === 'preview-toggle')) {
         backFallback = article.querySelector<HTMLElement>('[data-testid="preview-toggle"] button') ?? article.querySelector<HTMLElement>(TASKS_HEADING);
       }
-      if (!target && sameReading && f.id.startsWith('map-preview-')) {
-        backFallback = root.querySelector<HTMLElement>('.ap-map-card[tabindex="0"]')
-          ?? root.querySelector<HTMLElement>('[data-testid="plan-view-map"] button');
-      }
+      if (!target && !backFallback && sameReading) backFallback = spec.missingFocus?.(root, f.id) ?? null;
       const landing = target ?? backFallback ?? (coverage && back === focus ? coverageLanding(root, coverage) : null);
       if (landing) restoreFocus(landing);
     }

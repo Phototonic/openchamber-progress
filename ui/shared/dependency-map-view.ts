@@ -561,6 +561,12 @@ function mark(kind: Mark) {
   return m;
 }
 
+export function missingMapPreviewFocus(root: HTMLElement, id: string): HTMLElement | null {
+  if (!id.startsWith('map-preview-')) return null;
+  return root.querySelector<HTMLElement>('.ap-map-card[tabindex="0"]')
+    ?? root.querySelector<HTMLElement>('[data-testid="plan-view-map"] button');
+}
+
 /** Preserve the focused card across the owner's root commit, not merely its focus key.
  * Other nodes use the ordinary paint. The card gets this paint's attributes, contents
  * and click closure, while its native focus/accessibility identity survives the move.

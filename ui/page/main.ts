@@ -32,7 +32,7 @@ import { captureOffNote, initialSetupUi, reloadNote, retireSetupSteps, setupBloc
 import { cleanupBlock, cleanupNotice, selectionBar } from '../shared/cleanup-view.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
-import { createMapFrame, preserveMapFocus } from '../shared/dependency-map-view.ts';
+import { createMapFrame, missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-view.ts';
 import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView } from '../shared/default-view.ts';
 import { icon, segmentedBar, statusMark, warningLine, type MarkStatus } from '../shared/primitives.ts';
 import { CompactInbox, inboxCopy, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';
@@ -569,6 +569,7 @@ startView<Ui>({
     if (window.matchMedia('(min-width: 820px)').matches) return;
     root.querySelector('[data-testid="plan-detail"]')?.scrollIntoView({ block: 'start' });
   },
+  missingFocus: missingMapPreviewFocus,
   preserveFocus: (previous, next) => { preserveMapFocus(previous, next); preserveLiveSelects(previous, next); focusRegroupedPlan(previous, next); },
   reconcilePaint: retainBoardList,
 });

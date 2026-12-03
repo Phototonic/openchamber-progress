@@ -15,7 +15,7 @@ import { cleanupBlock, cleanupNotice } from '../shared/cleanup-view.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
 import { runClaim, subagentsBlock } from '../shared/census-view.ts';
 import { planProject, sessionLabel } from '../shared/live.ts';
-import { createMapFrame, preserveMapFocus } from '../shared/dependency-map-view.ts';
+import { createMapFrame, missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-view.ts';
 import { warningLine } from '../shared/primitives.ts';
 import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView } from '../shared/default-view.ts';
 import { automaticPlanForChoices, railPlanKey as storeKey } from '../shared/plan-selection.ts';
@@ -146,6 +146,7 @@ startView<Ui>({
     shell.afterPaint(root);
     railMap.afterPaint(root, vc, current(vc), listSwitch);
   },
+  missingFocus: missingMapPreviewFocus,
   preserveFocus: preserveMapFocus,
   // The chosen plan is remembered per session, so reopening the panel keeps it.
   onContext: (vc) => {
