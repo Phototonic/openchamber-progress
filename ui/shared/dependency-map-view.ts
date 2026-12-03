@@ -832,7 +832,8 @@ export function createDependencyMapView(): DependencyMapView {
     region.removeAttribute('aria-labelledby');
     region.setAttribute('aria-label', `${plan.title}. ${count(tasks.length, 'task')}. ${c.stateCounts(stateCount('pending'), stateCount('working'), stateCount('blocked'), stateCount('done'), stateCount('skipped'))}`);
     const bound = p.detail.snapshot?.identity.binding;
-    const stateWord = (item: ItemView, kind: Mark) => plan.lifecycle === 'active' && v.current && bound?.verified && bound.sourceId === plan.sourceId && itemNeedsYou(plan, item) ? c.needsYou : marks[kind];
+    const needsYou = (item: ItemView) => plan.lifecycle === 'active' && v.current && bound?.verified && bound.sourceId === plan.sourceId && itemNeedsYou(plan, item);
+    const stateWord = (item: ItemView, kind: Mark) => needsYou(item) ? c.needsYou : marks[kind];
     const facts = v.facts?.tasks;
     const childRows = new Map(p.detail.detail.relations?.children?.rows.map(r => [r.item, r]));
     const childProgress = (id: string) => {
@@ -1235,12 +1236,20 @@ export function createDependencyMapView(): DependencyMapView {
           card.append(line);
         }
         if (child) card.append(testid(el('span', 'ap-map-card-child', `${child.label}: ${child.value}`), `map-child-plan-${id}`));
+        // Use the spare metadata line for an unambiguous local prerequisite on a phone.
+        // Assigned work, live sessions and child-plan progress retain their existing space.
+        const dependency = i.dependencies?.[0];
+        const namedPrerequisite = v.coarse && guidance && (i.status === 'working' || needsYou(i))
+          && !assigned && !runMark && !child && prereqs === 1 && dependency && visible.has(dependency)
+          ? titleOf(dependency) : null;
+        if (namedPrerequisite) card.append(el('span', 'ap-map-card-prerequisite', `← ${namedPrerequisite}`));
         // The card's name is what a screen reader speaks when a selection focuses it (the map
         // announcer then stays quiet), so it carries title, state and direct counts in full.
         const name = [
           i.title, stateWord(i, kind), child && `${child.label}: ${child.value}`, assigned ?? (runMark ? who.session ?? '' : ''), runMark ? c.sessionOnly(runMark.text) : '',
           path.length ? c.groupPath(path.join(' › ')) : '',
           c.direct(count(prereqs, 'prerequisite'), count(dependents, 'dependent')),
+          namedPrerequisite && `${c.prerequisites}: ${namedPrerequisite}`,
           hiddenRel ? c.hiddenRelated(count(hiddenRel, 'related')) : '',
           unlocks.length ? c.unlocksFor(count(unlocks.length, 'task')) : '',
         ].filter(Boolean).join(language === 'zh-CN' ? '。' : '. ');

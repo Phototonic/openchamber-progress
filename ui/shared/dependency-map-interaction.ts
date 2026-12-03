@@ -402,6 +402,21 @@ export class DependencyMapInteraction {
       // A narrow viewport may require less than the usual readable zoom for a whole card.
       const zoom = Math.min(readable, Math.max(MAP_ZOOM.min, (room.width - 16) / i.layout.metrics.width));
       t = { zoom, x: room.width / 2 - (p.x + i.layout.metrics.width / 2) * zoom, y: room.height / 2 - (p.y + i.layout.metrics.height / 2) * zoom };
+      if (readable === MAP_TOUCH.readable) {
+        // Move toward the nearest visible direct prerequisite while keeping the target whole.
+        let distance = Infinity;
+        for (const [from, to] of i.layout.edges) {
+          if (to !== first || !visible.has(from)) continue;
+          const upstream = i.layout.positions.get(from)!;
+          const dx = p.x - upstream.x, dy = p.y - upstream.y;
+          const squared = dx * dx + dy * dy;
+          if (squared >= distance) continue;
+          distance = squared;
+          const x = (room.width - (upstream.x + p.x + i.layout.metrics.width) * zoom) / 2;
+          const y = (room.height - (upstream.y + p.y + i.layout.metrics.height) * zoom) / 2;
+          t = anchorSelection(undefined, p, { x, y, zoom }, i.layout.metrics, room, 4);
+        }
+      }
     }
     this.viewport(t);
     return true;
