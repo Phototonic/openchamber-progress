@@ -205,6 +205,29 @@ try {
   check('env:coarse-pointer-emulated', await guest<boolean>('panel', `return w.matchMedia('(pointer: coarse)').matches&&w.matchMedia('(prefers-reduced-motion: reduce)').matches`));
   check('device:absent-no-fabricated-hooks', Object.values(await hooks('panel')).every((v) => v === null), await hooks('panel'));
 
+  // Model the workspace tab strip outside the panel iframe. Measure guest coordinates
+  // from its own viewport so that moving the host below a notch cannot hide a double inset.
+  await evaluate(`const tab = document.createElement('header');
+    tab.textContent = 'Agent progress';
+    tab.style.cssText = 'height:44px;box-sizing:border-box;padding:12px 14px;border-bottom:1px solid #ccc;font:14px system-ui';
+    document.body.prepend(tab); true`);
+  const panelOpening = async (top: number) => {
+    await evaluate(`document.body.style.paddingTop = ${top} + 'px'; true`);
+    await device({ ...PHONE, insets: { ...PHONE.insets, top } });
+    await wait('panel', `d.querySelector('[data-testid="map-region"][data-state="ready"]')`, 'initial dependency map');
+    await shot('workspace-panel-inset-' + top);
+    return guest<{ actions: number; title: number; map: number }>('panel', `
+      const topOf = selector => d.querySelector(selector).getBoundingClientRect().top;
+      return { actions: topOf('.ap-rail-chooser'), title: topOf('[data-testid="surface-header"]'), map: topOf('[data-testid="map-region"]') };`);
+  };
+  const ordinaryOpening = await panelOpening(0);
+  const insetOpening = await panelOpening(PHONE.insets.top);
+  check('panel-390:workspace-top-spacing', ordinaryOpening.actions === 14 &&
+    insetOpening.actions === ordinaryOpening.actions && insetOpening.title === ordinaryOpening.title &&
+    insetOpening.map === ordinaryOpening.map, { ordinaryOpening, insetOpening });
+  await evaluate("document.querySelector('header').remove(); document.body.style.removeProperty('padding-top'); true");
+  await device(undefined);
+
   await listPanel();
   await layout('panel', 'panel-390');
   check('panel-390:rows-tall-enough', await guest<boolean>('panel', `return [...d.querySelectorAll('article[data-testid="plan-P-phone"] summary.ap-trow-line')].every(n=>n.getBoundingClientRect().height>=44)`));
@@ -294,8 +317,8 @@ try {
     if (f === 'panel') await listPanel(); else await boardDetail();
     const pad = await guest<any>(f, `w.scrollTo(0,0);const root=d.querySelector('[data-testid="progress-root"]'),s=w.getComputedStyle(root),hs=w.getComputedStyle(d.documentElement);return {top:parseFloat(s.paddingTop),first:root.firstElementChild.getBoundingClientRect().top,bottom:parseFloat(s.paddingBottom),scroll:parseFloat(hs.scrollPaddingBottom)}`);
     check(`${f}-keyboard:padding-clears-keyboard`, pad.bottom >= 300 + 34 && pad.scroll === 334, pad);
-    // The host's 47 px top inset replaces the normal 14/12 px top padding; first content starts below it.
-    check(`${f}-insets:top-inset-respected`, pad.top === 47 && pad.first >= 47, pad);
+    const expectedTop = f === 'panel' ? 14 : PHONE.insets.top;
+    check(`${f}-insets:top-spacing`, pad.top === expectedTop && pad.first >= expectedTop, pad);
     // The last essential control can be scrolled above the occluded band.
     const last = await guest<any>(f, `const n=[...d.querySelectorAll('button:not(:disabled),summary,input:not(:disabled)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-sr,[hidden]')).at(-1);n?.scrollIntoView({block:'end',behavior:'instant'});return new Promise(resolve=>w.requestAnimationFrame(()=>{const r=n?.getBoundingClientRect();resolve({top:r?.top,bottom:r?.bottom,limit:w.innerHeight-334,hook:n?.closest('[data-testid]')?.dataset.testid})}))`);
     check(`${f}-keyboard:last-control-above-keyboard`, last.top >= -1 && last.bottom <= last.limit + 1, last);
