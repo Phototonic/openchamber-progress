@@ -6,6 +6,7 @@ const review = { id: 'review', kind: 'task', title: 'Review release notes', stat
 const publish = { ...review, id: 'publish', title: 'Publish release notes' };
 const gone = { ...review, id: 'gone', title: 'Retired check' };
 const reused = { ...review, id: 'reused', title: 'Earlier check' };
+let latestBoardRevision: number;
 await checkReadingSurfaces(fx => {
   const write = (op: string, data: Record<string, unknown>) => fx.reportMap('P-map', { op, ...data });
   write('revise', { items: [review, publish, gone, reused] });
@@ -19,6 +20,8 @@ await checkReadingSurfaces(fx => {
   await run(`qa.show(['${frame}'],${frame === 'panel' ? 360 : 1200})`);
   const history = hook('plan-view-history') + ' button';
   await click(history);
+  // The board updates the shared plan before the rail becomes visible again.
+  if (frame === 'panel') await wait(node(hook('revision-' + latestBoardRevision)));
   const picker = node(hook('task-history-select'));
   await wait(picker);
   await guest(`(()=>{const s=${picker};s.value='review';s.dispatchEvent(new w.Event('change'));return true})()`);
@@ -97,6 +100,7 @@ await checkReadingSurfaces(fx => {
     await wait(selected('publish'));
     await wait(node(hook('history-map-context')) + "?.textContent.includes('current dependencies at revision " + (latest + 1) + "')");
     fx.reportMap('P-map', { op: 'change', changes: [{ id: 'publish', status: 'working' }] });
+    latestBoardRevision = latest + 2;
     await wait(node(hook('history-map-changed')) + "?.textContent.includes('recorded at revision " + (latest + 1) + "')");
     assert.equal(await guest(node(history) + ".getAttribute('aria-pressed')"), 'true');
   }
