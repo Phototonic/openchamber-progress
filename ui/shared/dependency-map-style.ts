@@ -92,7 +92,7 @@ export const MAP_CSS = `
 .ap-map-viewport[data-dragging]{cursor:grabbing}
 .ap-map-viewport[data-interactive] .ap-map-world{position:absolute;left:0;top:0;transform-origin:0 0}
 .ap-map-viewport[data-interactive]:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-3px}
-.ap-map-toolbar{position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;padding:4px;border:1px solid var(--oc-border);border-bottom:0;border-radius:var(--oc-radius,10px) var(--oc-radius,10px) 0 0;background:var(--oc-muted-surface)}
+.ap-map-toolbar{position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;padding:4px 2px}
 .ap-map-toolbar>[data-testid="plan-view"]{display:flex;flex-wrap:wrap;gap:0;margin-right:auto;min-width:0}
 .ap-map-toolbar>[data-testid="plan-view"] .oc-sdk-btn{padding-inline:6px}
 .ap-map-filter-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:12px;color:var(--oc-muted)}
@@ -112,6 +112,10 @@ export const MAP_CSS = `
 .ap-map-help{min-width:0;font-size:12px;color:var(--oc-muted)}
 .ap-map-help-trigger{position:relative;display:flex;align-items:center;justify-content:center;box-sizing:border-box;cursor:pointer;width:28px;height:28px;border:1px solid var(--oc-border);border-radius:6px;background:var(--oc-bg);color:var(--oc-fg);font-weight:600;list-style:none}
 .ap-map-help-trigger::-webkit-details-marker{display:none}
+.ap-map-toolbar :is(.ap-map-tool,.ap-map-help-trigger){border-color:transparent;background:transparent}
+.ap-map-toolbar :is(.ap-map-tool,.ap-map-help-trigger):hover,.ap-map-help[open]>.ap-map-help-trigger{background:var(--oc-hover,var(--oc-muted-surface))}
+.ap-map-toolbar .ap-map-tool[aria-pressed="true"]{border-color:currentColor;background:var(--oc-muted-surface)}
+.ap-map-stage .ap-map-viewport[data-interactive]{border-radius:var(--oc-radius,10px)}
 .ap-map-help-trigger[data-filtered]::after{content:"";position:absolute;top:2px;right:2px;width:5px;height:5px;border-radius:50%;background:var(--oc-primary)}
 .ap-map-help[open]>.ap-map-help-body{position:absolute;z-index:6;top:calc(100% + 4px);right:0;box-sizing:border-box;width:min(34rem,100%);max-height:min(65vh,32rem);overflow:auto;overscroll-behavior:contain;padding:12px;border:1px solid var(--oc-border);border-radius:6px;background:var(--oc-bg);box-shadow:0 6px 18px color-mix(in srgb,var(--oc-fg) 14%,transparent)}
 .ap-map-help-body .ap-map-controls{padding-top:0;border:0;align-items:flex-start}
@@ -123,9 +127,32 @@ export const MAP_CSS = `
 .ap-map-help-trigger:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
 .ap-map-help-body{display:flex;flex-direction:column;gap:4px;padding:8px 0}
 .ap-map-help:not([open])>.ap-map-help-body{display:none}
-@container ap-map (max-width:399px){
-  .ap-map-toolbar{flex-wrap:wrap}
-  .ap-map-toolbar>[data-testid="plan-view"]{flex:1 1 100%;margin-right:0}
+/* Reserve a column for Help. Follow can use two lines of text within its touch target. */
+@container ap-map (max-width:639px){
+  .ap-map-toolbar{display:grid;grid-template-columns:auto auto auto minmax(44px,max-content) auto;justify-content:start}
+  .ap-map-toolbar>[data-testid="plan-view"]{grid-column:1/-1;margin-right:0}
+  .ap-map-toolbar .ap-map-tool-set{flex-wrap:nowrap;min-width:max-content}
+  .ap-map-toolbar .ap-map-help{min-width:max-content}
+  .ap-map-toolbar .ap-map-tool[data-text]{white-space:normal;overflow-wrap:anywhere;padding:2px 4px;line-height:1.15}
+  .ap-map-toolbar .ap-map-tool[data-text]>.ap-map-icon{display:none}
+}
+@container ap-map (max-width:319px){
+  .ap-map-toolbar .ap-map-tool[data-text]>.ap-map-icon{display:block}
+  .ap-map-toolbar .ap-map-tool[data-text]>span{display:none}
+}
+@container ap-map (max-width:283px){
+  .ap-map[data-pointer="coarse"] :is(.ap-map-toolbar,.ap-map-tool-set){gap:0}
+}
+/* Below the width of six touch targets and toolbar padding, keep Focus, Follow and Help together. */
+@container ap-map (max-width:267px){
+  .ap-map-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .ap-map-toolbar .ap-map-tool-set{grid-column:span 2}
+  .ap-map-toolbar .ap-map-help-trigger{margin-inline:auto}
+}
+@container ap-map (max-width:145px){
+  .ap-map-toolbar{display:flex;flex-wrap:wrap}
+  .ap-map-toolbar>[data-testid="plan-view"]{flex-basis:100%}
+  .ap-map-toolbar .ap-map-tool-set{flex-wrap:wrap;min-width:0}
 }
 .ap-map-help strong{color:var(--oc-fg);font-weight:600}
 .ap-map-keys{line-height:1.5}
@@ -264,7 +291,8 @@ export const MAP_CSS = `
 .ap-map-group-list li{display:flex;flex-direction:column;gap:1px;min-width:0;padding-left:10px;border-left:2px solid var(--oc-border)}
 .ap-map-group-name{font-weight:500;overflow-wrap:anywhere}
 @media(forced-colors:active){
-.ap-map-tool[aria-pressed="true"]{border:2px solid Highlight;color:Highlight}
+.ap-map-toolbar :is(.ap-map-help-trigger,.ap-map-tool){border-color:ButtonText}
+.ap-map-toolbar .ap-map-tool[aria-pressed="true"]{border:2px solid Highlight;color:Highlight}
 .ap-map-viewport{background:Canvas;border-color:CanvasText}
 .ap-map-card,.ap-map-card[data-mark]{border-color:CanvasText;background:Canvas;color:CanvasText;box-shadow:none}
 .ap-map :is(.ap-map-card,.ap-map-card-status,.ap-map-stats) :is(.ap-map-card-word,.ap-map-card-title,.ap-map-card-foot,strong,.ap-map-card-unlocks){color:CanvasText}
@@ -277,7 +305,6 @@ export const MAP_CSS = `
 .ap-map-viewport[data-interactive] .ap-map-card:focus-visible{outline:calc(3 * var(--ap-map-px)) solid CanvasText;outline-offset:calc(2 * var(--ap-map-px))}
 .ap-map-card[data-related]{border-color:CanvasText}
 .ap-map-card-rel{color:CanvasText;border-color:CanvasText}
-.ap-map-toolbar{border-color:CanvasText}
 .ap-map-inspector[data-placement="over"]{border:2px solid CanvasText;background:Canvas;box-shadow:none}
 .ap-map-close{border:1px solid ButtonText;background:ButtonFace;color:ButtonText}
 .ap-map .ap-map-edge[data-path]{stroke:Highlight;stroke-width:3}

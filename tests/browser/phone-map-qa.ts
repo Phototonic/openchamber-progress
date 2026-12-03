@@ -153,6 +153,21 @@ try {
     await wait(f, 'w.innerWidth===1200', `${f} at 1200`);
   };
   const ready = (f: string) => wait(f, `d.querySelector('${region}')?.dataset.current==='true'&&d.querySelector('${viewport}')&&d.querySelector('${hook('map-world')}')`, 'current map');
+  const toolbarWidths = async (f: string, locale: string) => {
+    for (const width of [320, 360, 430, 390]) {
+      await evaluate(`qa.show([${literal(f)}],${width});true`);
+      await wait(f, `w.innerWidth===${width}`, `${f} at ${width}`);
+      await frames2();
+      const geometry = await guest(f, `const bar=d.querySelector('${hook('map-toolbar')}').getBoundingClientRect(),
+        controls=[...d.querySelectorAll('.ap-map-toolbar .ap-map-tool,.ap-map-toolbar .ap-map-help-trigger')],
+        rects=controls.map(n=>n.getBoundingClientRect());
+        return {width:bar.width, tops:rects.map(r=>r.top), fits:rects.every((r,i)=>r.width>=44&&r.height>=44
+          &&r.left>=bar.left&&r.right<=bar.right&&(!i||r.left>=rects[i-1].right)), count:rects.length,
+          followFits:controls[4].scrollWidth<=controls[4].clientWidth && controls[4].getAttribute('aria-label')===controls[4].textContent};`);
+      check(`${f}-${locale}-toolbar-${width}`, geometry.count===6 && Math.max(...geometry.tops)-Math.min(...geometry.tops)<1
+        && geometry.fits && geometry.followFits, geometry);
+    }
+  };
   const smallTargets = (f: string) => guest<string[]>(f, `return [...d.querySelectorAll('${region} :is(.ap-map-tool,.ap-map-select,.oc-sdk-btn,.ap-map-help-trigger,.ap-map-rel-item),.ap-map-switch .oc-sdk-btn')].filter(n=>n.getClientRects().length).map(n=>{const r=n.getBoundingClientRect();return [n.dataset.testid??n.closest('[data-testid]')?.dataset.testid??n.className,Math.round(r.width),Math.round(r.height)]}).filter(([,w,h])=>w<44||h<44).map(x=>x.join(':'))`);
   const focusCurrent = async (f: string, input: 'touch' | 'mouse') => {
     await guest(f, `d.querySelector('${hook('map-toolbar')}').scrollIntoView({block:'center'});return true`); await settle(f);
@@ -213,6 +228,7 @@ try {
   check('board-no-horizontal-overflow', await noOverflow('page'));
   check('board-touch-action', await guest('page', `return getComputedStyle(d.querySelector('${viewport}')).touchAction==='none'`));
   check('board-44px-targets', (await smallTargets('page')).length === 0, await smallTargets('page'));
+  await toolbarWidths('page', 'en');
   // Readable framing: the current-work card is drawn at full size inside the canvas.
   const first = await guest<{ id: string; width: number; inside: boolean; zoom: string }>('page', `const v=d.querySelector('${viewport}').getBoundingClientRect(),n=d.querySelector('[data-testid="map-card-B"]'),r=n.getBoundingClientRect();return {id:n.dataset.task,width:Math.round(r.width),inside:r.left>=v.left-1&&r.right<=v.right+1&&r.top>=v.top-1&&r.bottom<=v.bottom+1,zoom:d.querySelector('${hook('map-zoom-level')}').textContent}`);
   check('board-readable-initial-framing', first.width >= 219 && first.inside, first);
@@ -348,6 +364,7 @@ try {
   await wait('page', `d.querySelector('${hook('map-help-trigger')}')?.getAttribute('aria-label')==='Справка и фильтры карты'`, 'Russian map');
   await ready('page');
   check('board-russian-no-overflow', await noOverflow('page') && (await smallTargets('page')).length === 0, await smallTargets('page'));
+  await toolbarWidths('page', 'ru');
   check('board-russian-touch-help', await guest('page', `return (d.querySelector('${hook('map-touch-help')}')?.textContent??'').startsWith('Касание')`));
   await shot('map-ru', 'page');
   await evaluate(`qa.locale='en';qa.ready();true`); await wait('page', `d.querySelector('${hook('map-help-trigger')}')?.getAttribute('aria-label')==='Map help and filters'`, 'English map');
@@ -370,6 +387,7 @@ try {
   check('rail-root-pointer-hook-host-ready', await guest('panel', `return d.documentElement.getAttribute('${POINTER_HOOK}')==='coarse'&&d.querySelector('${region}').dataset.pointer==='coarse'`));
   check('rail-coarse-and-targets', await guest('panel', `return d.querySelector('${region}').dataset.pointer==='coarse'`) && (await smallTargets('panel')).length === 0 && await noOverflow('panel'), await smallTargets('panel'));
   await checkOpening('panel');
+  await toolbarWidths('panel', 'en');
   await tap(await need('panel', hook('map-card-B')));
   await wait('panel', `d.querySelector('${inspector}')?.dataset.selected==='B'`, 'rail tap selected');
   await focusCurrent('panel', 'touch');
@@ -418,6 +436,11 @@ try {
   await key('ArrowLeft');
   check('desktop-keyboard-navigation', (await selected('page')) !== 'C' && await guest('page', `return d.activeElement?.dataset.task===d.querySelector('${inspector}').dataset.selected`));
   await shot('map-desktop', 'page');
+  await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+  await guest('page', `d.querySelector('${hook('map-follow-working')}').focus();return true`); await key('Enter');
+  check('toolbar-forced-colors-follow', await guest('page', `const btn=d.querySelector('${hook('map-follow-working')}');
+    return w.matchMedia('(forced-colors:active)').matches && btn.getAttribute('aria-pressed')==='true'
+      && getComputedStyle(btn).borderTopWidth==='2px' && btn.matches(':focus-visible')`));
   check('no-page-errors', c.errors.length === 0, c.errors);
 } catch (error) {
   failure = error instanceof Error ? error.message : String(error);
