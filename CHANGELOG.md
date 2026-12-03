@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-03
+
+OpenChamber 2.8.2 remains the minimum supported version. This release uses the existing permissions and keeps protocol and schema at version 2.
+
+### Added
+
+- Map’s **Follow work** keeps one reported in-progress task in view during parallel updates. Map and List can also show the assigned agent and session state when the assignment is verified (#264, #265).
+- List can preview which tasks would become ready if several prerequisites finished together. Task details can show which task led to a discovery and link back to the work it uncovered (#266, #267).
+- History shows counted scope and completions at each retained revision. A task’s own report history distinguishes reported status from verified transitions and respects task ID reuse (#268, #269).
+- Board Insights compares reported plan spans and observed blocked task time across closed plans. History shows the median reported span of completed tasks with timing evidence (#270).
+
+### Fixed
+
+- A stalled native session read or unusable metadata could hold up recovery for other sessions. Recovery now bounds reads, advances past gaps and reports partial coverage (#271).
+- Document reads reject a store or capture change during pagination. Document and History limit retained readings, and rapid Insights paging loads the latest visible page (#271).
+- Deeply nested plans take linear work to validate. The board builds Inbox cards when opened, reducing refresh work while the Inbox is closed (#271).
+
 ## [1.10.0] - 2026-12-02
 
 Tasks can wait on work in other plans, show linked child-plan progress, and be handed off through several pending delegations. The OpenChamber minimum stays at 2.8.2, no new host permissions are required, and protocol and schema stay at 2.
@@ -493,7 +510,8 @@ The first major release: a calmer, at-a-glance progress experience with an inter
 
 Baseline before automated releases; see the repository history.
 
-[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.11.0...HEAD
+[1.11.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.7.1...v1.8.0
