@@ -422,7 +422,7 @@ try {
   await guest('page', historyButton('Latest reports') + '.click();return true');
   await wait('page', historyButton('Older reports'), 'fresh page recovered');
   await guest('page', historyButton('Older reports') + '.click();return true');
-  await wait('page', `[...d.querySelectorAll('[data-testid="task-report-panel"] .ap-history-rev')].some(n=>n.textContent==='r1')`, 'older page reaches task creation');
+  await wait('page', `[...d.querySelectorAll('[data-testid="task-report-panel"] .ap-history-rev')].some(n=>n.textContent==='Revision 1')`, 'older page reaches task creation');
   check('board:recover-expired-cursor-and-page', true);
   for (let n = 0; n < 5; n++) {
     const plan = 'archive-' + n;

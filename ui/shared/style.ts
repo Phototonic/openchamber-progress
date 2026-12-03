@@ -454,6 +454,10 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-insight .ap-facts{margin:6px 0 0}
 .ap-task-history label{display:grid;gap:4px;min-width:0}
 .ap-task-history select{width:100%;min-width:0;max-width:100%;box-sizing:border-box;font:inherit;color:var(--oc-fg);background:var(--oc-bg);border:1px solid var(--oc-border);border-radius:4px;padding:5px}
+.ap-task-report-row{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;overflow-wrap:anywhere;padding:6px 0;border-bottom:1px solid var(--oc-border)}
+.ap-task-report-row>strong{font-size:13px;font-weight:600}
+.ap-task-report-meta{color:var(--oc-muted);font-size:12px;line-height:1.4}
+.ap-task-report-meta .ap-history-rev{font-weight:inherit}
 .ap-activity-controls{display:flex;flex-wrap:wrap;gap:6px}
 .ap-activity-button{padding:2px 8px;border-color:var(--oc-border);font-size:12px}
 .ap-activity-button[aria-disabled="true"]{color:var(--oc-muted);cursor:default}
