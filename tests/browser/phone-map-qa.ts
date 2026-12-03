@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { javascriptLiteral as literal } from '../../shared/javascript-literal.ts';
 import { createGuestAssets, type GuestSurface } from './source-guests.ts';
 import { startSearchShell } from './plan-task-search-shell.ts';
+import { mapItems } from '../fixtures/dependency-map.ts';
 import { PHONE_LAYOUT_HOOKS } from '../../ui/shared/components.ts';
 
 const POINTER_HOOK = PHONE_LAYOUT_HOOKS.pointer;
@@ -61,6 +62,19 @@ let failure: string | null = null, browserVersion = '';
 const facts: Record<string, unknown> = { source: assets.source, evidenceClass: 'synthetic SDK shell, real Chromium touch emulation; not physical-phone proof' };
 try {
   fx = await startSearchShell(false, false, 'dependency-map-final', false, true, { guestRoot: scratch });
+  // Thirty tasks with parallel work and a shared prerequisite, rendered through the production guests.
+  fx.reportMap('P-map', { op: 'revise', title: 'Dependency map fixture', items: [
+    ...mapItems.map(item => {
+      if (item.id === 'A') return { ...item, title: 'Prepare release notes' };
+      if (item.id === 'B') return { ...item, title: 'Review the release notes' };
+      if (item.id === 'C') return { ...item, status: 'working' };
+      return item;
+    }),
+    ...Array.from({ length: 21 }, (_, n) => ({
+      id: `check-${n}`, title: `Verify package ${n + 1}`, kind: 'task',
+      dependencies: [n < 7 ? 'D' : `check-${n - 7}`],
+    })),
+  ] });
   const profile = join(scratch, 'profile');
   chrome = spawn(chromium, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-sync', '--hide-scrollbars', '--window-size=1280,1000', 'about:blank'], { stdio: 'ignore', detached: true, env });
   let devtools = '';
@@ -205,6 +219,29 @@ try {
   const canvasHeight = await guest<number>('page', `return d.querySelector('${viewport}').getBoundingClientRect().height`);
   check('board-canvas-leaves-page-scroll-room', canvasHeight <= 300, { canvasHeight });
   await shot('map', 'page');
+  const opening = (f: string) => guest(f, `const view=d.querySelector('${viewport}').getBoundingClientRect(),
+    before=d.querySelector('${hook('map-card-A')}').getBoundingClientRect(),
+    active=d.querySelector('${hook('map-card-B')}').getBoundingClientRect();
+    return {tasks:d.querySelectorAll('.ap-map-card').length, activeWidth:active.width,
+      prerequisiteVisible:Math.max(0,Math.min(view.right,before.right)-Math.max(view.left,before.left)),
+      visibleHeight:Math.max(0,Math.min(view.bottom,before.bottom)-Math.max(view.top,before.top)),
+      activeInside:active.left>=view.left && active.right<=view.right && active.top>=view.top && active.bottom<=view.bottom,
+      connected:!!d.querySelector('path[data-from="A"][data-to="B"]'),
+      prerequisiteLabel:d.querySelector('${hook('map-card-B')} .ap-map-card-prerequisite')?.textContent}`);
+  const checkOpening = async (f: string) => {
+    const measured = await opening(f);
+    check(`${f}-dense-opening`, measured.tasks === 30 && measured.activeInside && measured.activeWidth === 220
+      && measured.connected && measured.prerequisiteVisible >= 44 && measured.visibleHeight >= 44
+      && measured.prerequisiteLabel === '← Prepare release notes', measured);
+  };
+  await checkOpening('page');
+  const prerequisitePoint = await guest<[number, number]>('page', `const v=d.querySelector('${viewport}').getBoundingClientRect(),
+    r=d.querySelector('${hook('map-card-A')}').getBoundingClientRect(), outer=w.frameElement.getBoundingClientRect();
+    return [outer.left+(Math.max(v.left,r.left)+r.right)/2,outer.top+(Math.max(v.top,r.top)+Math.min(v.bottom,r.bottom))/2]`);
+  await tap(prerequisitePoint);
+  await wait('page', `d.querySelector('${inspector}').dataset.selected==='A'`, 'tap exposed prerequisite');
+  check('opening-prerequisite-title', await guest('page', `return d.querySelector('.ap-map-inspector-title').textContent==='Prepare release notes'`));
+  await tap(await need('page', hook('map-focus-current')));
 
   // Tap selects; the stacked inspector names it; no hover was needed.
   await tap(await need('page', hook('map-card-B')));
@@ -332,6 +369,7 @@ try {
   await guest('panel', `d.querySelector('${viewport}').scrollIntoView({block:'center'});return true`); await frames2();
   check('rail-root-pointer-hook-host-ready', await guest('panel', `return d.documentElement.getAttribute('${POINTER_HOOK}')==='coarse'&&d.querySelector('${region}').dataset.pointer==='coarse'`));
   check('rail-coarse-and-targets', await guest('panel', `return d.querySelector('${region}').dataset.pointer==='coarse'`) && (await smallTargets('panel')).length === 0 && await noOverflow('panel'), await smallTargets('panel'));
+  await checkOpening('panel');
   await tap(await need('panel', hook('map-card-B')));
   await wait('panel', `d.querySelector('${inspector}')?.dataset.selected==='B'`, 'rail tap selected');
   await focusCurrent('panel', 'touch');

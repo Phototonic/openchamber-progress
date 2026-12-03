@@ -209,7 +209,7 @@ export const MAP_CSS = `
 .ap-map-card-who{display:flex;align-items:center;min-width:0;font-size:11px;line-height:16px;color:var(--oc-muted)}
 .ap-map-card-who-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ap-map-card-who[data-attribution="assigned"] .ap-map-card-who-text{color:var(--oc-fg)}
-.ap-map-card-child{flex:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--oc-muted);font-size:11px;line-height:15px}
+.ap-map-card-child,.ap-map-card-prerequisite{flex:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--oc-muted);font-size:11px;line-height:15px}
 .ap-map-card[data-who]:has(.ap-map-card-child) .ap-map-card-title{flex:0 1 auto}
 .ap-map-live-mark{display:inline-block;width:8px;height:8px;margin:0 4px 0 1px;border-radius:2px;background:var(--oc-info);vertical-align:0;forced-color-adjust:none}
 .ap-map-live-mark[data-live="waiting"]{background:transparent;border:1.5px solid var(--oc-warning)}
