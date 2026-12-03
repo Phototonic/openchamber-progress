@@ -421,6 +421,7 @@ const ICONS = {
   'zoom-in': 'M3.5 8h9M8 3.5v9',
   fit: 'M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10',
   current: 'M8 1.5v2.5M8 12v2.5M1.5 8H4M12 8h2.5M11 8a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
+  follow: 'M2 7.5 14 2l-5.5 12-1.3-5.2L2 7.5z',
   left: 'M9.5 3.5 5 8l4.5 4.5',
   right: 'M6.5 3.5 11 8l-4.5 4.5',
   up: 'M3.5 9.5 8 5l4.5 4.5',
@@ -1018,7 +1019,9 @@ export function createDependencyMapView(): DependencyMapView {
       const current = tool('map-focus-current', 'current', c.current, () => binding()?.dispatch({ type: 'current' }));
       if (v.viewSwitch) toolbar.append(v.viewSwitch);
       const followLabel = { en: 'Follow work', ru: 'Следить за работой', 'zh-CN': '跟随工作' }[language];
-      const follow = tool('map-follow-working', 'current', followLabel, () => binding()?.dispatch({ type: 'follow' }), true);
+      const follow = tool('map-follow-working', 'follow', followLabel, () => binding()?.dispatch({ type: 'follow' }), true);
+      follow.setAttribute('aria-label', followLabel);
+      follow.title = followLabel;
       follow.setAttribute('aria-pressed', String(!!st!.following));
       follow.disabled = !guidance;
       toolbar.append(zoomSet, fit, current, follow, zoomNode);

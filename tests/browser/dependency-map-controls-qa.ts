@@ -67,7 +67,7 @@ try {
       await guest(`d.querySelector('[data-testid="map-toolbar"]').scrollIntoView({block:'start'});return true`); await settle();
       await shot(`${name}-rail`);
       const tools = await guest(`return [...d.querySelectorAll('[data-testid="map-toolbar"] :is(.ap-map-tool,.ap-map-help-trigger)')].filter(n=>n.getClientRects().length).map(n=>{const r=n.getBoundingClientRect();return {id:n.dataset.testid,y:r.y,width:r.width,height:r.height}})`);
-      check(`${name}:one-row-targets`, tools.length===5&&tools.every((n:any)=>Math.abs(n.y-tools[0].y)<6&&(!coarse||n.width>=44&&n.height>=44)), tools);
+      check(`${name}:one-row-targets`, tools.length===6&&tools.every((n:any)=>Math.abs(n.y-tools[0].y)<6&&(!coarse||n.width>=44&&n.height>=44)), tools);
       const current = await guest(`return d.querySelector('[data-testid="map-focus-current"]')?.getAttribute('aria-label')`);
       check(`${name}:translated-current`, current==={en:'Focus current work',ru:'Показать текущую работу','zh-CN':'聚焦当前工作'}[locale as 'en'], current);
       if (current) {
