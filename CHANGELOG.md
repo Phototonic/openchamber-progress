@@ -11,7 +11,7 @@ OpenChamber 2.8.2 remains the minimum supported version. This release uses the e
 ### Added
 
 - Map’s **Follow work** keeps one reported in-progress task in view during parallel updates. Map and List can also show the assigned agent and session state when the assignment is verified (#264, #265).
-- List can preview which tasks would become ready if several prerequisites finished together. Task details can show which task led to a discovery and link back to the work it uncovered (#266, #267).
+- List can preview which tasks would become ready if several prerequisites finished together. Task details can show which task led to a discovery and which follow-ups it uncovered (#266, #267).
 - History shows counted scope and completions at each retained revision. A task’s own report history distinguishes reported status from verified transitions and respects task ID reuse (#268, #269).
 - Board Insights compares reported plan spans and observed blocked task time across closed plans. History shows the median reported span of completed tasks with timing evidence (#270).
 
