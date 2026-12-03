@@ -66,7 +66,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
     let stepRoute=false,stepVersion:1|2=1,stepStage:ManagedStepDiagnostic['stage']|ManagedFreshStepDiagnostic['stage']='journal';
     const stepRefusal=(code:string,accounting={securitySpawns:0,elapsedMs:Number(process.hrtime.bigint()-admittedAt)/1_000_000})=>
       answer(managedStepHttpStatus(code),{version:stepVersion,disposition:'refused',inspection:null,progress:null,error:{stage:stepStage,code},accounting} as ManagedSetupStepResponse);
-    let cleanupRoute=false, digestRoute=false, searchRoute=false, comparisonRoute=false, runsRoute=false, graphRoute=false, mentionRoute=false, inboxRoute=false, delegationRoute=false;
+    let historyProjection=false, cleanupRoute=false, digestRoute=false, searchRoute=false, comparisonRoute=false, runsRoute=false, graphRoute=false, mentionRoute=false, inboxRoute=false, delegationRoute=false;
     try {
       const url = new URL(req.url ?? '/','http://127.0.0.1');
       if (url.pathname === SESSION_EVENTS_PATH) {
@@ -242,7 +242,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(!setup&&(!store||standaloneError))return answer(503,{error:standaloneError??'storage'});
         const snapshot=setup?setup.health():{state:'ready',ready:true,sqlite:true,diagnostics:[],subagentRuns:standaloneRuns};
         const {subagentRuns,...health}=snapshot;
-        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(health.ready?{planComposerHandoff:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,...(subagentRuns?{subagentRuns:1}:{})}:{}),
+        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(health.ready?{planComposerHandoff:1,planInsights:1,taskHistory:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,...(subagentRuns?{subagentRuns:1}:{})}:{}),
           protocolVersion:VERSION,schemaVersion:VERSION,runtime:{node:process.versions.node,bun:process.versions.bun??null}});
       }
       if (url.pathname === '/v1/capture/disable' || url.pathname === '/v1/capture/enable') {
@@ -262,7 +262,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
       }
       const active=setup?await setup.currentForRequest():{store,error:unavailableCode};const currentStore=active.store;
       if (req.method !== 'GET') return answer(405,{error:'method-not-allowed'});
-      const routes: Record<string,string[]> = { '/v1/search':['q','source','session','lifecycle','status','archived','limit','cursor'], '/v1/search-state':['storeId','keys'], '/v1/change-digest':['storeId','source','plan','to','after','cleanupRev'], '/v1/plans':['cursor','limit','source','session','directory','archived'], '/v1/plan':['source','plan','cursor'], '/v1/document':['source','plan','cursor','capture'], '/v1/history':['source','plan','cursor','limit'] };
+      const routes: Record<string,string[]> = { '/v1/search':['q','source','session','lifecycle','status','archived','limit','cursor'], '/v1/search-state':['storeId','keys'], '/v1/change-digest':['storeId','source','plan','to','after','cleanupRev'], '/v1/plans':['cursor','limit','source','session','directory','archived'], '/v1/plan':['source','plan','cursor'], '/v1/document':['source','plan','cursor','capture'], '/v1/history':['source','plan','cursor','limit','scopeCounts','afterRevision'] };
       routes['/v1/document-captures']=['storeId','binding','source','plan','cleanupRev','cursor'];
       routes['/v1/needs-you']=['storeId','binding','source','cursor','limit','timing'];
       routes['/v1/plans'].push('needsYou','needsYouTiming','delegationIntent','childPlanProgress');
@@ -271,7 +271,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
       routes['/v1/plan-graph']=['storeId','binding','source','plan','revision','cleanupRev'];
       routes['/v1/document-comparison']=['storeId','binding','source','plan','cleanupRev','before','after'];
       const activity = url.pathname === '/v1/history' && url.searchParams.has('through');
-      if (activity) routes['/v1/history'] = ['source', 'plan', 'through'];
+      if (activity) routes['/v1/history'] = ['source', 'plan', 'through', 'item', 'older', 'insights'];
       const allowed = routes[url.pathname];
       if (!allowed || [...url.searchParams.keys()].some(k => !allowed.includes(k) || url.searchParams.getAll(k).length !== 1)) return answer(404,{error:'not-found'});
       if(searchRoute && Buffer.byteLength(url.search)>SEARCH_LIMITS.queryBytes)throw new ProgressError('invalid');
@@ -361,9 +361,22 @@ export function createProgressServer(store: Store | undefined, token: string, un
         const value = url.searchParams.get('through')!;
         const through = Number(value);
         if (!/^\d{1,16}$/.test(value) || !Number.isSafeInteger(through) || through <= 0) throw new ProgressError('invalid');
+        if (url.searchParams.has('insights')) {
+          historyProjection = true;
+          if (url.searchParams.get('insights') !== '1' || url.searchParams.has('item') || url.searchParams.has('older')) throw new ProgressError('invalid');
+          return answer(200, currentStore.closedPlanInsights(source, plan, through));
+        }
+        if (url.searchParams.has('item')) {
+          historyProjection = true;
+          return answer(200, currentStore.taskReportHistory(source, plan, text('item', true)!, through, url.searchParams.get('older') ?? undefined));
+        }
+        if (url.searchParams.has('older')) throw new ProgressError('invalid');
         return answer(200, currentStore.planActivity(source, plan, through));
       }
-      return answer(200,currentStore.history(source,plan,number('cursor',0),number('limit',20)));
+      const scopeCounts = url.searchParams.get('scopeCounts');
+      if (url.searchParams.has('afterRevision') && (url.searchParams.has('cursor') || scopeCounts !== '1')) throw new ProgressError('invalid');
+      if (scopeCounts !== null && scopeCounts !== '1') throw new ProgressError('invalid');
+      return answer(200,currentStore.history(source,plan,number('cursor',0),number('limit',20),scopeCounts === '1', url.searchParams.has('afterRevision') ? number('afterRevision',0) : undefined));
     } catch (e) {
       if(stepRoute)return stepRefusal(managedDiagnostic(e));
       const workerCode=managedDiagnostic(e);
@@ -372,7 +385,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
       if(platformCode)return answer(503,{error:platformCode});
       if(e instanceof ManagedBindingError||e instanceof SetupError)return answer(SETUP_HTTP_STATUS.get(e.code)??409,{error:e.code});
       const error = e instanceof ProgressError ? e : storageError(e);
-      if((cleanupRoute||digestRoute||searchRoute||comparisonRoute||runsRoute||graphRoute||mentionRoute||inboxRoute||delegationRoute)&&['conflict','operation-reused','closed'].includes(error.code))return answer(409,{error:error.code});
+      if((historyProjection||cleanupRoute||digestRoute||searchRoute||comparisonRoute||runsRoute||graphRoute||mentionRoute||inboxRoute||delegationRoute)&&['conflict','operation-reused','closed'].includes(error.code))return answer(409,{error:error.code});
       return answer(error.code === 'invalid' ? 400 : error.code === 'not-found' ? 404 : 503,{error:error.code});
     }
   });

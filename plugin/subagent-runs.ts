@@ -4,6 +4,7 @@ import { Store } from '../shared/store.ts';
 import { identifier, type Actor } from '../shared/progress.ts';
 import { RUN_LIMITS, safeErrorType, type DispatchKey, type ExecutionObservation, type HistoricalSession } from '../shared/subagent-runs.ts';
 
+const integerTime=(v:unknown):v is number=>Number.isSafeInteger(v)&&Number(v)>=0;
 const object=(v:unknown):v is Record<string,any>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 /** Passive projection on the existing delegation hook/event owner. No result text is parsed. */
 export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceId:string;identity(id:string,alive:()=>boolean,signal:AbortSignal):Promise<Actor>;now?:()=>number;alive?:()=>boolean}) {
@@ -12,7 +13,9 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
   let epoch=store.beginRunObservation(),generation=store.runControl().generation;
   const lookups=new Set<Promise<void>>();
   let producer=randomUUID();
-  let physicalIdentities=0;
+  const physicalRecoveryRoots=new Set<string>();
+  let physicalReads=0,lastRecoveryPosition=0;
+  const deadlineExpired=Error('capture-deadline');
   const active=()=>!disposed&&!abort.signal.aborted&&options.alive?.()!==false;
   const key=(e:any):DispatchKey=>({source:sourceId,parent:e.sessionID,message:e.messageID,call:e.id});
   const valid=(e:any)=>['subagent','task'].includes(e.tool)&&[e.sessionID,e.messageID,e.id].every(identifier);
@@ -20,15 +23,36 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
   const observationStarted=()=>{epoch=store.beginRunObservation();generation=store.runControl().generation;producer=randomUUID();};
   const currentEpoch=()=>{if(store.runControl().generation!==generation||store.runObservationInterrupted(epoch))observationStarted();return epoch;};
   const unavailable=()=>{if(!active())return;try{store.runCaptureUnavailable();epoch=store.runObservationEpoch();producer=randomUUID();}catch{}};
-  async function identity(id:string) {
-    if(physicalIdentities>=2)throw Error('capture-unavailable');
+  async function nativeRead<T>(read:(signal:AbortSignal)=>Promise<T>,timeoutMs:number) {
+    if(physicalReads>=2)throw Error('capture-unavailable');
     const controller=new AbortController(),signal=AbortSignal.any([controller.signal,abort.signal]);
-    physicalIdentities++;
-    const pending=options.identity(id,()=>active()&&!signal.aborted,signal).finally(()=>{physicalIdentities--;});
+    physicalReads++;
+    // A host may ignore cancellation. Keep the physical slot until its promise settles.
+    const pending=(async()=>read(signal))().finally(()=>{physicalReads--;});
     let cancel:()=>void=()=>{};
-    const timeout=setTimeout(()=>controller.abort(),1000);timeout.unref();
-    try{return await Promise.race([pending,new Promise<never>((_,reject)=>{cancel=()=>reject(Error('capture-unavailable'));signal.addEventListener('abort',cancel,{once:true});if(signal.aborted)cancel();})]);}
-    finally{clearTimeout(timeout);signal.removeEventListener('abort',cancel);controller.abort();}
+    const cancelled=new Promise<never>((_,reject)=>{
+      cancel=()=>reject(signal.reason);
+      signal.addEventListener('abort',cancel,{once:true});
+      if(signal.aborted)cancel();
+    });
+    const timeout=setTimeout(()=>controller.abort(deadlineExpired),Math.ceil(timeoutMs));
+    timeout.unref();
+    try{return await Promise.race([pending,cancelled]);}
+    finally{
+      clearTimeout(timeout);
+      signal.removeEventListener('abort',cancel);
+      controller.abort();
+    }
+  }
+  function recoveryRead<T>(root:string,read:(signal:AbortSignal)=>Promise<T>,timeoutMs:number) {
+    return nativeRead(async signal=>{
+      physicalRecoveryRoots.add(root);
+      try{return await read(signal);}
+      finally{physicalRecoveryRoots.delete(root);}
+    },timeoutMs);
+  }
+  function identity(id:string) {
+    return nativeRead(signal=>options.identity(id,()=>active()&&!signal.aborted,signal),1000);
   }
   async function before(e:any) {
     if(!valid(e)||!active())return;
@@ -81,53 +105,71 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
     try{store.maintainRunRecovery(sourceId,ctx.location.directory,producer);}catch{unavailable();return;}
     if(draining)return;draining=true;
     try{
-      const root=store.pendingRunRecoveryAt(sourceId,ctx.location.directory);if(!root)return;
-      const started=performance.now();
+      if(physicalReads>=2)return;
+      const request=store.pendingRunRecoveryAt(sourceId,ctx.location.directory,lastRecoveryPosition,[...physicalRecoveryRoots]);if(!request)return;
+      lastRecoveryPosition=request.position;
+      const {root,requestId}=request,started=performance.now();
+      const remaining=()=>RUN_LIMITS.elapsedMs-(performance.now()-started);
       // A wrong-location companion must leave the request alone.
-      if(physicalIdentities>=2)return;physicalIdentities++;
       let nativeRoot:Awaited<ReturnType<typeof ctx.session.get>>;
       if(!active())return;
-      try{nativeRoot=await ctx.session.get({sessionID:root as any},{signal:abort.signal});}catch{if(!active())return;const failed=store.claimRunRecovery(sourceId,root);if(failed)store.finishRunRecovery(failed,'failed');return;}finally{physicalIdentities--;}
+      try{nativeRoot=await recoveryRead(root,signal=>ctx.session.get({sessionID:root as any},{signal}),remaining());}
+      catch(error){
+        if(!active())return;
+        const job=store.claimRunRecovery(sourceId,root,requestId);
+        if(job)store.finishRunRecovery(job,error===deadlineExpired?'partial':'failed');
+        return;
+      }
       if(!active()||nativeRoot.id!==root||nativeRoot.location.directory!==ctx.location.directory)return;
-      const job=store.claimRunRecovery(sourceId,root);if(!job)return;
+      const job=store.claimRunRecovery(sourceId,root,requestId);if(!job)return;
       const alive=()=>active()&&store.runRecoveryAlive(job);
-      let calls=1,discovered=0,partial=false;
-      const work=store.runRecoveryWork(job),queue=work.queue,seen=new Set(work.seen);
       try{
-        while(queue.length&&alive()){
-          const parent=queue[0]!;let cursor=parent.cursor;
-          do{
+        const work=store.runRecoveryWork(job),queue=work.queue,seen=new Set(work.seen);
+        let calls=1,discovered=0,paused=false,incomplete=work.incomplete??false;
+        while(queue.length&&!paused&&alive()){
+          const parent=queue[0]!,visitedCursors=new Set<string|undefined>();
+          for(;;){
             if(!alive())return;
-            if(calls>=RUN_LIMITS.calls||performance.now()-started>=RUN_LIMITS.elapsedMs){partial=true;break;}
-            if(physicalIdentities>=2){partial=true;break;}calls++;physicalIdentities++;
+            const timeLeft=remaining();
+            if(calls>=RUN_LIMITS.calls||timeLeft<=0||physicalReads>=2){paused=true;break;}
+            const cursor=parent.cursor;
+            visitedCursors.add(cursor);calls++;
             let page:Awaited<ReturnType<typeof ctx.session.list>>;
-            try{page=await ctx.session.list({parentID:parent.id,limit:50,...(cursor?{cursor}:{}),directory:ctx.location.directory},{signal:abort.signal});}finally{physicalIdentities--;}
+            try{page=await recoveryRead(root,signal=>ctx.session.list({parentID:parent.id,limit:50,...(cursor?{cursor}:{}),directory:ctx.location.directory},{signal}),timeLeft);}
+            catch(error){if(error!==deadlineExpired)throw error;paused=true;break;}
             if(!alive())return;
-            if(!Array.isArray(page.data)||page.data.length>50){partial=true;break;}
+            if(!Array.isArray(page?.data)||page.data.length>50){incomplete=true;break;}
             for(const s of page.data){
               if(!alive())return;
-              if(discovered>=RUN_LIMITS.traversal||seen.size>=RUN_LIMITS.total){partial=true;break;}
-              if(!identifier(s.id)||s.parentID!==parent.id||s.location.directory!==ctx.location.directory||s.projectID!==nativeRoot.projectID){partial=true;continue;}
-              if(seen.has(s.id)){continue;}
-              if(parent.depth>=RUN_LIMITS.depth){partial=true;continue;}
-              seen.add(s.id);discovered++;
+              if(!identifier(s?.id)||s.parentID!==parent.id||s.location?.directory!==ctx.location.directory||s.projectID!==nativeRoot.projectID){incomplete=true;continue;}
+              if(seen.has(s.id))continue;
               const t=s.time;
-              if(!Number.isSafeInteger(t.created)||!Number.isSafeInteger(t.updated)){partial=true;continue;}
-              const projected:HistoricalSession={id:s.id,parent:parent.id,agent:s.agent??null,title:s.title??null,createdAt:t.created,updatedAt:t.updated,idleAt:Number.isSafeInteger(t.idle)?t.idle!:null,outcome:['succeeded','failed','interrupted'].includes(String(s.outcome))?s.outcome as HistoricalSession['outcome']:null};
+              if(parent.depth>=RUN_LIMITS.depth||seen.size>=RUN_LIMITS.total||!integerTime(t?.created)||!integerTime(t.updated)){incomplete=true;continue;}
+              // An attempt budget can interrupt the page. Its next visit skips
+              // published identities before counting the newly admitted tail.
+              if(discovered>=RUN_LIMITS.traversal){paused=true;break;}
+              seen.add(s.id);discovered++;
+              const projected:HistoricalSession={id:s.id,parent:parent.id,agent:s.agent??null,title:s.title??null,createdAt:t.created,updatedAt:t.updated,idleAt:integerTime(t.idle)?t.idle:null,outcome:['succeeded','failed','interrupted'].includes(String(s.outcome))?s.outcome as HistoricalSession['outcome']:null};
               store.publishRunHistory(job,projected);queue.push({id:s.id,depth:parent.depth+1});
             }
-            // A budget can stop inside a page. Keep that page's cursor so the
-            // explicit continuation deduplicates its prefix without losing tail rows.
-            if(partial)break;
+            if(paused)break;
             const next=page.cursor?.next;
-            if(next!==null&&next!==undefined&&(typeof next!=='string'||Buffer.byteLength(next)>RUN_LIMITS.cursorBytes||next===cursor)){partial=true;break;}
-            cursor=next??undefined;
-            parent.cursor=cursor;
-          }while(cursor&&!partial&&alive());
-          if(!cursor&&!partial)queue.shift();
-          if(partial)break;
+            if(next==null)break;
+            if(typeof next!=='string'||!next.length||Buffer.byteLength(next)>RUN_LIMITS.cursorBytes||visitedCursors.has(next)){incomplete=true;break;}
+            parent.cursor=next;
+          }
+          if(!paused)queue.shift();
         }
-        if(alive()){store.saveRunRecoveryWork(job,{queue,seen:[...seen]});store.finishRunRecovery(job,partial?'partial':'complete');}
+        if(alive()){
+          // A permanent gap cannot pin a page. Once all reachable work is
+          // consumed, an explicit retry starts fresh in case the host repaired it.
+          if(paused||incomplete){
+            store.saveRunRecoveryWork(job,queue.length
+              ?{queue,seen:[...seen],...(incomplete?{incomplete:true}:{})}
+              :{queue:[{id:root,depth:0}],seen:[root]});
+            store.finishRunRecovery(job,'partial');
+          }else store.finishRunRecovery(job,'complete');
+        }
       }catch{if(alive())store.finishRunRecovery(job,'failed');}
     }catch{unavailable();}finally{draining=false;}
   }

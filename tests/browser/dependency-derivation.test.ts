@@ -1,3 +1,4 @@
+import { completionOutcomes } from '../../ui/shared/completion-preview.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PlanGraphItem } from '../../shared/progress.ts';
@@ -222,4 +223,29 @@ test('U10 — same IDs across independent snapshots do not retain status, topolo
   members(reused.downstream('A'), []);
   assert.equal(first.tasks.get('B')!.depth, 1);
   members(first.tasks.get('A')!.unlocksNext, ['B']);
+});
+
+test('joint preview admits only direct pending dependants with all prerequisites satisfied', () => {
+  const items = [task('review'), task('test'), task('deploy', ['review', 'test']), task('next', ['deploy']),
+    task('explicit', ['test'], 'blocked'), task('omitted', [], 'skipped'), task('skipWait', ['omitted', 'test']),
+    task('missingWait', ['test', 'missing']), task('external', ['test']), task('already')];
+  const read: PlanRelationsRead = { version: 1, source: 'source-alpha', plan: 'delivery', revision: 2, cleanupRev: 0,
+    token: 'a'.repeat(64), coverage: 'complete', requiredBy: [], requires: [{ item: 'external',
+      target: { plan: 'other', item: 'review' }, observed: { revision: 1, cleanupRev: 0, status: 'pending' } }] };
+  const facts = deriveDependencies(items, read);
+  assert.equal(facts.state, 'valid');
+  assert.deepEqual(completionOutcomes(facts.tasks, new Set(['review'])).ready, []);
+  const result = completionOutcomes(facts.tasks, new Set(['review', 'test', 'omitted']));
+  assert.deepEqual(result.ready, ['deploy']);
+  assert.deepEqual(result.already, ['already']);
+  assert.equal(result.waiting.get('explicit')?.blocked, true);
+  assert.equal(result.waiting.get('missingWait')?.incomplete, true);
+  assert.deepEqual(result.waiting.get('skipWait')?.prerequisites.map(p => p.id), ['omitted']);
+  assert.deepEqual(result.waiting.get('external')?.prerequisites, [{ kind: 'task', plan: 'other', id: 'review', status: 'pending' }]);
+  const unknown = deriveDependencies(items, { ...read, requires: [{ ...read.requires[0], observed: null }] });
+  assert.equal(unknown.state, 'valid');
+  assert.equal(completionOutcomes(unknown.tasks, new Set(['review', 'test'])).waiting.get('external')?.incomplete, true);
+  const partial = deriveDependencies(items, { ...read, coverage: 'partial' });
+  assert.equal(partial.state, 'valid');
+  assert.deepEqual(completionOutcomes(partial.tasks, new Set(['review', 'test'])).ready, []);
 });

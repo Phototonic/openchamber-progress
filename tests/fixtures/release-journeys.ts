@@ -168,5 +168,14 @@ export async function releaseJourneys(o:Parameters<typeof reportingSessionsJourn
   await browser.selectSession('Release inbox reviewer');await openRail();
   await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=plan-release-decisions]")&&!document.querySelector("[data-testid=plan-plan-alpha]")'),Boolean,'fresh host reconnect reading');
   check('browser-reconnect-current-session',true);await browser.shot('release-reconnect');
+  stage('release-discovery');
+  const discovery = 'release-discovery';
+  const started = await report({ op: 'start', plan: discovery, oid: 'start-discovery', rev: 0, title: 'Installer follow-up',
+    items: [{ id: 'setup', title: 'Check installer', kind: 'task' }, { id: 'migration', title: 'Repair migration', kind: 'task' }] }, b.id);
+  assert.equal(started.rev, 1);
+  const linked = await report({ op: 'relate', plan: discovery, oid: 'link-origin', rev: 1, item: 'migration', action: 'set',
+    relation: { kind: 'discovered-from', plan: discovery, item: 'setup' } }, b.id);
+  check('installed-companion-discovery', linked.rev === 2 &&
+    (await readJourneyStore(() => store.detail(binding.source.id, discovery))).items.data.some(i => i.id === 'migration' && i.discoveredFrom === 'setup'));
   return {checks,realDispatches:3,parallelChildren:2,atomicFinish:{conflict:true,replay:true,oneRevision:true},intentStates:['pending','reserved','cancelled','refused'],limits:['Host/source switching with a held reply remain unexecuted; not certified by this journey.','Reconnect covers browser transport plus reload, not host-process restart or mobile relay.','Linux web only; physical phone acceptance is owner-only.']};
 }

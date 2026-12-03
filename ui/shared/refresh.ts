@@ -59,3 +59,14 @@ export class RecentMemory<T> {
     for (const [key, value] of this.entries) if (matches(value, key)) this.entries.delete(key);
   }
 }
+
+/** Recently opened documents or histories. A new reading supersedes this plan's older payload and pending claim. */
+export class PlanReadingMemory<T> extends RecentMemory<{ pin: string | number; value: T }> {
+  read(planKey: string, pin: string | number): T | undefined {
+    const entry = this.get(planKey);
+    return entry?.pin === pin ? entry.value : undefined;
+  }
+  remember(planKey: string, pin: string | number, value: T) {
+    this.set(planKey, { pin, value });
+  }
+}

@@ -124,7 +124,7 @@ interface Visit {
 }
 
 const cleanupOf = (p: PlanView) => `${p.cleanup?.state ?? 'visible'}:${p.cleanup?.revision ?? 0}`;
-const sameBinding = (a: CheckpointIdentity['binding'], b: { sourceId: string | null; verified: boolean }) => a.sourceId === b.sourceId && a.verified === b.verified;
+export const sameBinding = (a: CheckpointIdentity['binding'], b: { sourceId: string | null; verified: boolean }) => a.sourceId === b.sourceId && a.verified === b.verified;
 
 export const REVIEW_COPY: Record<CheckpointFailure, string> = {
   unsupported: 'This OpenChamber version can’t save a review point on this device.',

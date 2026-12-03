@@ -45,6 +45,7 @@ export type DocumentState = 'unbound' | 'captured' | 'denied' | 'missing' | 'mov
 export interface Counts { done: number; total: number; remaining: number; skipped: number }
 
 export interface ItemView {
+  discoveredFrom?: string;
   id: string;
   title: string;
   kind: 'group' | 'task';
@@ -202,7 +203,7 @@ export interface ElapsedAnchor { kind: 'exact' | 'lower-bound'; since: string; e
 export const elapsedAt = (a: ElapsedAnchor, mono: number) => a.elapsedAtRead + Math.max(0, mono - a.receivedAt);
 
 export interface DocumentBody { key: string; captureId?: number; text: string | null; historical: boolean; ref: DocumentRefView }
-export interface HistoryEntry { revision: number; structuralRevision: number; lifecycle: Lifecycle; reportedAt: string; actor?: 'user' }
+export interface HistoryEntry { counts?: Counts; revision: number; structuralRevision: number; lifecycle: Lifecycle; reportedAt: string; actor?: 'user' }
 
 export type PlanActivityAction = 'open' | 'close' | 'older' | 'newer' | 'retry';
 export type PlanActivityState = { state: 'closed' } | {
@@ -235,7 +236,7 @@ export interface StoreRead {
   multiPage?: boolean;
 }
 
-export interface HealthView { ready: boolean; sqlite: boolean; node?: string; diagnostics: string[]; planCleanup?: 1; planCleanupActive?: 1; planUserCancel?: 1; planChangeDigests?: 1; planTaskSearch?: 1; documentCaptureComparison?: 1; subagentRuns?: 1; planGraph?: 1; planRelations?: 1; childPlanProgress?: 1; needsYouInbox?: 1; delegationIntent?: 1; labelledDelegations?: 1; reportedDurations?: 1 }
+export interface HealthView { planInsights?: 1; taskHistory?: 1; historyCounts?: 1; ready: boolean; sqlite: boolean; node?: string; diagnostics: string[]; planCleanup?: 1; planCleanupActive?: 1; planUserCancel?: 1; planChangeDigests?: 1; planTaskSearch?: 1; documentCaptureComparison?: 1; subagentRuns?: 1; planGraph?: 1; planRelations?: 1; childPlanProgress?: 1; needsYouInbox?: 1; delegationIntent?: 1; labelledDelegations?: 1; reportedDurations?: 1 }
 /** Canonical revision-1 graph DTO, with no presentation or detail semantics. */
 export type { PlanGraphRead, PlanGraphRequest, PlanGraphItem } from '../../shared/progress.ts';
 
@@ -410,7 +411,15 @@ export const ALL_PARTICIPANTS: ParticipantFilter = { kind: 'all' };
 /** Frame-local reading state of one plan detail (app.ts owns its lifetime). */
 export type ProgressState = ItemStatus | 'ready' | 'waiting';
 export type ProgressOrder = 'attention' | 'plan';
+export interface TaskReportWindow {
+  oldest: number; complete: boolean; missingAttribution: boolean; nextCursor: string | null;
+  rows: { revision: number; reportedAt: string; status: ItemStatus; before: ItemStatus | null; added: boolean; reason?: string;
+    report: { mode: 'direct' | 'parent-relay'; reporterSessionId: string; attributedSessionId: string } | null }[];
+}
 export interface ReadingState {
+  taskHistory?: { cursor?: string; scope: string; item: string; result: TaskReportWindow | 'loading' | 'unavailable' } | null;
+  preview?: { revision: number; token: string; selected: string[] } | null;
+  revisionDetail?: { scope: string; revision: number; result: DigestView | 'loading' | 'unavailable' };
   status: StatusFilter; participant: ParticipantFilter; cursor: Record<JumpKind, string | null>;
   /** List-only fields; never broaden the Map's existing status predicate. */
   state?: ProgressState | null;
