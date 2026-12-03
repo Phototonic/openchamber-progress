@@ -4,6 +4,21 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [1.11.1] - 2026-12-03
+
+### Changed
+
+- Phone maps open with the current task and its direct prerequisites easier to find. Task titles lead each card, and the map tools keep Help on the same row at supported phone widths (#276, #277, #278).
+- Map now shares List’s joint completion preview, showing which tasks would become ready and which prerequisites would still be outstanding (#279).
+- Task report history leads with the recorded status change. Relevant History entries can select the affected task on the current map and return readers to the original entry (#280, #281).
+- Closed-plan Insights aligns reported span, blocked task time and revision coverage across plans, with labeled values on phones (#282).
+- Copy update and Handoff note use compact secondary controls on the board and rail (#275).
+
+### Fixed
+
+- The phone workspace panel no longer counts the host tab strip’s top inset twice (#274).
+- A single row of map cards leaves room to start a touch pan above or below the row, including after Fit all (#283).
+
 ## [1.11.0] - 2026-12-03
 
 OpenChamber 2.8.2 remains the minimum supported version. This release uses the existing permissions and keeps protocol and schema at version 2.
@@ -510,7 +525,8 @@ The first major release: a calmer, at-a-glance progress experience with an inter
 
 Baseline before automated releases; see the repository history.
 
-[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.11.0...HEAD
+[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.11.1...HEAD
+[1.11.1]: https://github.com/Phototonic/openchamber-progress/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.8.0...v1.9.0

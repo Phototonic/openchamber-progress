@@ -23,13 +23,13 @@ The rail and board SHALL show one selected-plan header, whole-plan done/total, a
 
 #### Scenario: Wide board
 - **WHEN** a plan with available summaries is selected
-- **THEN** the header shows its title, one compact metadata line, Copy update as the single primary header action, Handoff note as a secondary action, and plan More
+- **THEN** the header shows its title, one compact metadata line, Copy update and Handoff note as compact secondary actions, and plan More
 - **AND** both summary actions open the existing respective previews; only explicit Copy copies their displayed text
 - **AND** at 820 CSS pixels or wider the board's list is a left column with per-plan attention counts and this header belongs to the detail column
 
 #### Scenario: Plan actions on the rail
 - **WHEN** the rail shows a selectable plan with available summaries
-- **THEN** its plan switcher shares the first line with Settings and plan More; the next line starts with the quiet-plan switch and ends with Copy update and Handoff note as small buttons, which wrap below the switch when the rail is too narrow, and the four segments form one full-width group
+- **THEN** its plan switcher shares the first line with Settings and plan More; the next line starts with the quiet-plan switch and ends with Copy update and Handoff note as labelled secondary actions. The buttons wrap below the switch when the row is too narrow and provide at least 44 × 44 CSS px touch targets on coarse pointers. The four view segments form one full-width group.
 - **AND** the quiet-plan switch is accessible with plan choice, including with a single choice, without adding an entry to either menu
 
 #### Scenario: Explicit choice
