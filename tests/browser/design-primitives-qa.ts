@@ -216,7 +216,7 @@ async function overlayQa(q: Q, ax: () => Promise<any[]>, listeners: () => Promis
     check(id('menu-row-without-description'), await g(`const r=d.querySelector('${T('quiet-plan-filter')}');return !r.hasAttribute('title')&&!r.hasAttribute('aria-describedby')&&!d.querySelector('${T('quiet-plan-filter-description')}')`));
     await g(`${fx}.describe('Hides plans with no report for 7 days');return true`);
     check(id('menu-row-description'), await g(`const r=d.querySelector('${T('quiet-plan-filter')}'),n=d.querySelector('${T('quiet-plan-filter-description')}');return !!n&&n.hidden&&n.textContent==='Hides plans with no report for 7 days'&&r.getAttribute('aria-describedby')===n.id&&r.title===n.textContent&&r.getAttribute('aria-checked')==='true'`));
-    check(id('menu-row-description-not-in-name'), (await ax()).some((n: any) => !n.ignored && n.role?.value === 'menuitemcheckbox' && n.name?.value === 'Hide quiet plans On' && n.description?.value === 'Hides plans with no report for 7 days'));
+    check(id('menu-row-description-not-in-name'), (await ax()).some((n: any) => !n.ignored && n.role?.value === 'menuitemcheckbox' && /^(\u2713\s+)?Hide quiet plans On$/.test(n.name?.value ?? '') && n.description?.value === 'Hides plans with no report for 7 days'));
     await g(`${fx}.describe('Changed text');return true`);
     check(id('menu-row-description-reuses-node'), await g(`const n=d.querySelectorAll('${T('quiet-plan-filter-description')}');return n.length===1&&n[0].textContent==='Changed text'`));
     await g(`${fx}.describe(undefined);return true`);
