@@ -40,7 +40,8 @@ export async function verifyIncompleteCounts(h: Harness) {
 
   await changed(`qa.partialPlans=true;qa.runs.A.recovery={state:'partial',reason:null,token:'example-next'};qa.lose()`);
   await reasons('panel', 'recording-gap');
-  check('several reasons produce one neutral last indicator', await guest('panel', `const n=d.querySelector('${note}');return d.querySelectorAll('${note}').length===1&&n===d.querySelector('main').lastElementChild&&!n.querySelector('[data-tone="warning"],[data-icon="warning"]')&&!d.querySelector('[data-testid="subagent-coverage-cue"]')&&n.textContent.includes('Counts may be incomplete.')`));
+  // Last in the reading content: on the rail only the footer bar follows it.
+  check('several reasons produce one neutral last indicator', await guest('panel', `const n=d.querySelector('${note}'),l=d.querySelector('main').lastElementChild,last=l?.dataset.testid==='rail-footer'?l.previousElementSibling:l;return d.querySelectorAll('${note}').length===1&&n===last&&!n.querySelector('[data-tone="warning"],[data-icon="warning"]')&&!d.querySelector('[data-testid="subagent-coverage-cue"]')&&n.textContent.includes('Counts may be incomplete.')`));
   check('history gap qualifies completed counts', await guest('panel', `return d.querySelector('[data-kind="finished"]').textContent==='4+ finished'`));
   // The new run revision retires loaded history rows. Reload those children before
   // testing history-only qualification; otherwise current activity is genuinely incomplete.

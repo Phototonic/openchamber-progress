@@ -313,8 +313,9 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-rail-footer .ap-footer-sheet{position:absolute;left:max(8px,var(--ap-safe-left,env(safe-area-inset-left,0px)));right:max(8px,var(--ap-safe-right,env(safe-area-inset-right,0px)));bottom:calc(100% + 6px);max-height:min(28rem,calc((100dvh - var(--ap-keyboard-height,0px) - var(--ap-safe-bottom,env(safe-area-inset-bottom,0px))) * .6))}
 .ap-footer-sheet.ap-census{display:flex;gap:0}
 .ap-footer-sheet .ap-overlay-body{display:flex;flex-direction:column;gap:8px}
-.ap-footer-sheet .ap-census-head{align-items:flex-start}
+.ap-footer-sheet .ap-census-head{flex-wrap:wrap;align-items:flex-start}
 .ap-footer-sheet .ap-census-head>.ap-sub-summary{flex:1 1 auto}
+.ap-footer-sheet .ap-census-head>.ap-info{margin-left:auto}
 /* Announcers the frame keeps in the body must not add a pixel of scroll under a full-height rail */
 body:has(.ap-rail-footer)>.ap-sr{top:0}
 @media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-footer-entry{min-height:44px}}

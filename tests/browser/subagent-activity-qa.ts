@@ -85,8 +85,13 @@ try {
   await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
   await send('Page.navigate', { url: `http://127.0.0.1:${fixturePort}/` });
   const guest = <T = any>(s: string, code: string) => evaluate<T>(`(()=>{const d=frame('${s}').contentDocument,w=d.defaultView;${code}})()`);
+  // The rail keeps its roster in the footer bar's sheet: while `railSheet` is on, a rail wait opens
+  // the sheet whenever its entry is painted closed (a change of reading closes it), so the checks
+  // below read the same rows, records and pager the sheet holds.
+  let railSheet = true;
   const wait = async (s: string, condition: string, label = condition, ms = 15000) => {
-    const ok = await evaluate(`(async()=>{const end=performance.now()+${ms};while(performance.now()<end){try{const d=frame('${s}').contentDocument;if(${condition})return true}catch{}await new Promise(r=>setTimeout(r,40))}return false})()`);
+    const opener = s === 'panel' && railSheet ? `d.querySelector('[data-testid="subagent-entry"][aria-expanded="false"]')?.click();` : '';
+    const ok = await evaluate(`(async()=>{const end=performance.now()+${ms};while(performance.now()<end){try{const d=frame('${s}').contentDocument;${opener}if(${condition})return true}catch{}await new Promise(r=>setTimeout(r,40))}return false})()`);
     if (!ok) {
       const seen = await evaluate(`(()=>{const d=frame('${s}').contentDocument,c=d.querySelector('[data-testid="subagent-activity"]');return {state:c?.dataset.state,text:c?.textContent.slice(0,400),indicator:d.querySelector('[data-testid="incomplete-counts"]')?.dataset.reasons,more:d.querySelector('[data-testid="incomplete-counts-more"]')?.textContent,error:d.querySelector('[data-testid="incomplete-counts-load-error"]')?.textContent,reads:qa.requests.filter(q=>q.surface==='${s}'&&q.path==='/v1/subagent-runs').slice(-4).map(q=>q.query)}})()`).catch(() => null);
       throw new Error(`Timed out (${s}): ${label} · section ${JSON.stringify(seen)}`);
@@ -116,8 +121,9 @@ try {
     // Room for the whole fitted frame, then measure with the outer page unscrolled.
     await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: Math.min(4400, fit.height + 200), deviceScaleFactor: 1, mobile: false });
     await evaluate('scrollTo(0,0);new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    // On the rail the section is the footer entry with its sheet open above it: clip to both.
     const rect = await evaluate<number[]>(section
-      ? `(()=>{const f=frame('${s}'),o=f.getBoundingClientRect(),r=f.contentDocument.querySelector('[data-testid="subagent-activity"]').getBoundingClientRect();return [o.x+r.x-12,o.y+r.y-12,r.width+24,r.height+24]})()`
+      ? `(()=>{const f=frame('${s}'),o=f.getBoundingClientRect(),d=f.contentDocument,a=d.querySelector('[data-testid="subagent-activity"]').getBoundingClientRect(),b=(d.querySelector('[data-testid="subagent-sheet"]')??d.querySelector('[data-testid="subagent-activity"]')).getBoundingClientRect(),x=Math.min(a.left,b.left),y=Math.min(a.top,b.top),r={x,y,width:Math.max(a.right,b.right)-x,height:Math.max(a.bottom,b.bottom)-y};return [o.x+r.x-12,o.y+r.y-12,r.width+24,r.height+24]})()`
       : `(()=>{const r=document.querySelector('section[data-surface="${s}"]').getBoundingClientRect();return [r.x-8,r.y-8,r.width+16,r.height+16]})()`);
     await send('Emulation.setDeviceMetricsOverride', { width: Math.max(1200, Math.ceil(rect[0] + rect[2]) + 20), height: Math.ceil(rect[1] + rect[3]) + 20, deviceScaleFactor: 1, mobile: false });
     const img = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: rect[0], y: rect[1], width: rect[2], height: rect[3], scale: 1 } });
@@ -126,6 +132,8 @@ try {
   };
   const text = (s: string, sel: string) => guest<string | null>(s, `return d.querySelector(${javascriptLiteral(sel)})?.textContent??null`);
   const sec = '[data-testid="subagent-activity"]';
+  /** The running-now list: in the rail sheet's body or the board line's body, never the records list. */
+  const nowList = `${sec} :not(.ap-obs-more) > .ap-obs-list`;
   const progressUi = progressInput({ guest, wait, click });
   const row = (session: string) => `${sec} [data-session="${session}"]`;
   const fact = (session: string, f: string) => `${row(session)} [data-fact="${f}"]`;
@@ -158,7 +166,7 @@ try {
   await show('panel');
   // Run facts and host activity arrive separately; wait for both (N1's host-reported wait).
   await wait('panel', `d.querySelector('${fact('C2', 'accepted')}') && d.querySelector('${row('N1')}')?.dataset.ran==='waiting' && d.querySelector('[data-testid="subagent-count"]')`, 'rail roster');
-  const featured = await guest<string[]>('panel', `return [...d.querySelectorAll('${sec} > .ap-obs-list > li')].map(n=>n.dataset.session+':'+n.dataset.ran)`);
+  const featured = await guest<string[]>('panel', `return [...d.querySelectorAll('${nowList} > li')].map(n=>n.dataset.session+':'+n.dataset.ran)`);
   check('rail features only running children; waiting and task-linked records remain reachable', JSON.stringify(featured) === JSON.stringify(['C1:active']) && await guest('panel', `return !!d.querySelector('[data-testid="observed-more"] ${row('N1')},[data-testid="observed-more"] [data-session="N1"]')&&!!d.querySelector('[data-testid="observed-more"] [data-session="C2"]')`), featured);
   await progressUi.records('panel');
   // The line leads with what matters now; finished and unknown open Show more, with the same words and marks.
@@ -272,7 +280,7 @@ try {
   const many = await lineParts('panel');
   check('213 children: compact truthful summary, running and interrupted first', JSON.stringify(many) === JSON.stringify({ lead: ['1+ running', '4 failed', '2 interrupted'], later: ['205 finished', '1 unknown'] }), many);
   check('213 children: finished and unknown wait behind the closed Show more', await guest('panel', `const m=d.querySelector('[data-testid="observed-more"]');return !m.open&&!m.querySelector('[data-testid="subagent-count-more"]').checkVisibility()`));
-  check('213 children: one featured row, the rest folded', (await guest<number>('panel', `return d.querySelectorAll('${sec} > .ap-obs-list > li').length`)) === 1 && (await text('panel', '[data-testid="observed-more"] summary')) === 'Show more · 212');
+  check('213 children: one featured row, the rest folded', (await guest<number>('panel', `return d.querySelectorAll('${nowList} > li').length`)) === 1 && (await text('panel', '[data-testid="observed-more"] summary')) === 'Show more · 212');
   check('213 children: no repeated coverage line in the roster', !(await has('panel', '[data-testid="subagent-coverage"]')));
   await noClutter('panel', 'rail 213');
   await click('panel', `${row('M-live')} details > summary`);
@@ -283,7 +291,8 @@ try {
   // The lead line at 320 px: one short row of current counts, the rest one disclosure away.
   await show('panel', 320);
   await wait('panel', `d.querySelector('${row('M-live')}') && d.querySelector('[data-testid="subagent-count"]')`, 'rail 213 at 320');
-  check('213 children at 320 px: the lead fits one line', await guest('panel', `const p=[...d.querySelectorAll('[data-testid="subagent-count"] .ap-sub-part')].map(n=>n.getBoundingClientRect());return p.every(r=>Math.abs(r.top-p[0].top)<2)`));
+  const lead320 = await guest<{ parts: number[][]; line: number }>('panel', `const p=[...d.querySelectorAll('[data-testid="subagent-count"] .ap-sub-part')].map(n=>n.getBoundingClientRect());return {parts:p.map(r=>[Math.round(r.left),Math.round(r.top),Math.round(r.width)]),line:Math.round(d.querySelector('[data-testid="subagent-count"]').getBoundingClientRect().width)}`);
+  check('213 children at 320 px: the lead fits one line', lead320.parts.every(r => Math.abs(r[1] - lead320.parts[0][1]) < 2), lead320);
   await shot('panel', 'subagents-line-rail-320', 4000, true);
   await click('panel', '[data-testid="observed-more"] > summary');
   await wait('panel', `d.querySelector('[data-testid="observed-more"]').open && d.querySelector('[data-testid="subagent-count-more"]')?.checkVisibility()`, 'tucked counts shown');
@@ -303,7 +312,7 @@ try {
   // running again: its Running row may be a recorded child, so it adds no count, yet the line must
   // not say nothing is running above it (rail and board).
   await evaluate(`qa.set('M-live',{activity:'idle'});qa.runs.M.saved=qa.runs.M.useful;n=1100;qa.runs.M.useful=Array.from({length:51},(_,i)=>run('M','Q'+i,'succeeded',{ago:30+i,took:2,plan:'plan-many',description:'Resumable batch '+i,agent:'migrator'}));qa.ws.sessions['proj-alpha'].push({id:'Q50',title:'Resumable batch 50',projectId:'proj-alpha',directory:'/fixture/Alpha',parentId:'M',createdAt:400,updatedAt:0,archivedAt:null,worktree:null,activity:'running',outcome:null,items:[]});qa.bump();qa.push('sessions');true`);
-  const resumedRow = `${sec} > .ap-obs-list > li[data-session="Q50"]:not([data-run])[data-ran="active"]`;
+  const resumedRow = `${nowList} > li[data-session="Q50"]:not([data-run])[data-ran="active"]`;
   await wait('panel', `d.querySelector('${resumedRow}') && d.querySelector('[data-testid="subagent-count-more"]')?.textContent==='51 finished'`, 'rail resumed unloaded child');
   const resumedRail = await lineParts('panel');
   check('resumed child on an unloaded page (rail): the lead counts its Running row, qualified', JSON.stringify(resumedRail) === JSON.stringify({ lead: ['1+ running'], later: ['51 finished'] }), resumedRail);
@@ -415,17 +424,19 @@ try {
     const inbox = () => guest<{ availability: string | null; hidden: boolean | null; count: string | null; exact: string | null; rows: number; mentions: boolean }>(s, `const b=d.querySelector('[data-testid="needs-you-inbox"]'),c=d.querySelector('[data-testid="needs-you-count"]');return {availability:b?.dataset.availability??null,hidden:b?b.hidden:null,count:c?.dataset.count??null,exact:c?.dataset.exact??null,rows:d.querySelectorAll('[data-testid="needs-you-row"]').length,mentions:/Parallel batch/.test(d.querySelector('[data-testid="needs-you-inbox"]')?.textContent??'')}`);
     const noNeedsYou = async (when: string) => {
       const n = await inbox();
-      // Rail: a complete, empty read hides the line. Board: the trigger stays but carries no number or badge.
-      const ok = n.availability === 'ready' && n.rows === 0 && !n.mentions && (s === 'panel' ? n.hidden === true && n.count === null : n.count === null && n.exact === null);
+      // Rail: a complete, empty read paints no Needs you entry in the footer bar. Board: the trigger stays but carries no number or badge.
+      const ok = n.rows === 0 && !n.mentions && (s === 'panel' ? n.availability === null && n.count === null : n.availability === 'ready' && n.count === null && n.exact === null);
       check(`waiting child ${when} (${label}): the waiting sub-agent adds nothing to Needs you`, ok, n);
     };
     // Neutral readiness (W0's record loaded, W50 still host-only and waiting), so a wrong count fails
     // the check below with the actual parts instead of timing out.
-    await wait(s, `${inScope(`${sec} [data-session="W0"][data-run]`)} && ${inScope(`${sec} [data-session="W50"]:not([data-run])[data-ran="waiting"]`)} && ${inScope('[data-testid="subagent-count"]')} && d.querySelector('[data-testid="needs-you-inbox"][data-availability="ready"]')`, `${label}: waiting child before paging`);
+    await wait(s, `${inScope(`${sec} [data-session="W0"][data-run]`)} && ${inScope(`${sec} [data-session="W50"]:not([data-run])[data-ran="waiting"]`)} && ${inScope('[data-testid="subagent-count"]')} && ${s === 'panel' ? `!d.querySelector('[data-testid="needs-you-inbox"]') && qa.requests.some(q=>q.surface==='panel'&&q.query?.needsYou==='1')` : `d.querySelector('[data-testid="needs-you-inbox"][data-availability="ready"]')`}`, `${label}: waiting child before paging`);
     const before = await counts();
     check(`waiting child before paging (${label}): 1+ waiting for you, 50+ running`, JSON.stringify(before) === JSON.stringify(['1+ waiting for you', '50+ running']), before);
     await noNeedsYou('before paging');
     await shot(s, `waiting-child-${label}-before`, 4000, true);
+    // The board's sub-agent line expands in place before its records can open.
+    if (await has(s, `${scope} [data-testid="subagent-line"]:not([open])`)) await click(s, `${scope} [data-testid="subagent-line"] > summary`);
     if (!(await guest<boolean>(s, `return !!d.querySelector(${javascriptLiteral(`${scope} [data-testid="observed-more"]`)})?.open`))) await click(s, `${scope} [data-testid="observed-more"] > summary`);
     for (let i = 0; i < 12 && !(await has(s, `${scope} ${sec} [data-session="W50"][data-run]`)); i++) {
       if (!(await has(s, `${scope} [data-testid="subagent-more"]`))) break;
@@ -493,13 +504,13 @@ try {
     await show('panel');
     await wait('panel', `(()=>{${idleOnly}})()===${javascriptLiteral(rows)} && d.querySelector('[data-testid="subagent-count"]')?.textContent===${javascriptLiteral(words)}`, `rail idle-only roster, ${coverage} coverage`);
     const rail = await lineParts('panel');
-    check(`idle-only roster, ${coverage} coverage (rail): the lead says "${words}"; no count, no running list`, JSON.stringify(rail) === JSON.stringify({ lead: [words], later: [] }) && await guest('panel', `return !d.querySelector('${sec} > .ap-obs-list')&&d.querySelector('${sec} [data-testid="subagent-count"] [data-kind="none"]')?.closest('.ap-census-head')!==null&&d.querySelector('[data-testid="observed-more"] > summary').textContent==='Sub-agents · 3'`), rail);
+    check(`idle-only roster, ${coverage} coverage (rail): the lead says "${words}"; no count, no running list`, JSON.stringify(rail) === JSON.stringify({ lead: [words], later: [] }) && await guest('panel', `return !d.querySelector('${nowList}')&&d.querySelector('${sec} [data-testid="subagent-count"] [data-kind="none"]')?.closest('.ap-census-head')!==null&&d.querySelector('[data-testid="observed-more"] > summary').textContent==='Sub-agents · 3'`), rail);
     await shot('panel', `subagents-line-idle-only-${coverage}-rail`, 4000, true);
     await show('page', 1100);
     await selectPlan('src-local');
     await wait('page', `d.querySelector('[data-testid="plan-detail"] [data-testid="subagent-count"]')?.textContent===${javascriptLiteral(words)}`, `board idle-only roster, ${coverage} coverage`);
     const boardIdle = await lineParts('page', '[data-testid="plan-detail"]');
-    check(`idle-only roster, ${coverage} coverage (board): the lead says "${words}"`, JSON.stringify(boardIdle) === JSON.stringify({ lead: [words], later: [] }) && await guest('page', `const s=d.querySelector('[data-testid="plan-detail"] ${sec}');return !s.querySelector(':scope > .ap-obs-list')&&s.querySelectorAll('[data-testid="observed-more"] [data-session]').length===3`), boardIdle);
+    check(`idle-only roster, ${coverage} coverage (board): the lead says "${words}"`, JSON.stringify(boardIdle) === JSON.stringify({ lead: [words], later: [] }) && await guest('page', `const s=d.querySelector('[data-testid="plan-detail"] ${sec}');return !s.querySelector(':not(.ap-obs-more) > .ap-obs-list')&&s.querySelectorAll('[data-testid="observed-more"] [data-session]').length===3`), boardIdle);
     await shot('page', `subagents-line-idle-only-${coverage}-board`, 4000, true);
   }
   await evaluate(`qa.ws.coverage['proj-alpha']=[{directory:'/fixture/Alpha',state:'ready'}];qa.runs.A=qa.saved.runs;for(const [id,activity,outcome] of qa.saved.activity)Object.assign(qa.ws.sessions['proj-alpha'].find(s=>s.id===id),{activity,outcome});qa.bump();qa.push('sessions');qa.context('B');true`);
