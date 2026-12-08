@@ -1025,13 +1025,13 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 .ap-history-dot{display:block;width:6px;height:6px;border-radius:50%;background:var(--oc-primary);position:absolute;right:3px;top:3px}
 /* List's one filter sits after the last view segment; it is a toggle, not a view */
 .ap-view-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;max-width:100%}
-.ap-view-row>.ap-surface-view-switch{flex:1 1 17rem;min-width:0}
+.ap-view-row>.ap-surface-view-switch{flex:1 1 12rem;min-width:0}
 .ap[data-surface="page"] .ap-view-row>.ap-surface-view-switch{flex:0 1 auto}
 .ap-detail>.ap-view-row{margin-block-end:6px}
 .ap-view-filter{flex:none;margin-inline-start:auto;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:1px solid transparent;border-radius:calc(var(--oc-radius,9px) - 2px);background:transparent;color:var(--oc-muted);cursor:pointer}
 .ap-view-filter .ap-icon{width:16px;height:16px}
 .ap-view-filter:hover{background:var(--oc-hover);color:var(--oc-fg)}
-.ap-view-filter[aria-pressed="true"]{border-color:color-mix(in srgb,var(--oc-primary) 55%,transparent);background:color-mix(in srgb,var(--oc-primary) 14%,transparent);color:var(--oc-primary-text,var(--oc-fg))}
+.ap-view-filter[aria-pressed="true"],.ap-activity-button[aria-pressed="true"]{border-color:color-mix(in srgb,var(--oc-primary) 55%,transparent);background:color-mix(in srgb,var(--oc-primary) 14%,transparent);color:var(--oc-primary-text,var(--oc-fg))}
 .ap-view-filter:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
 .ap-board-picker{display:none}
 /* The shell supplies the plan header, counts and single view switch. The map owner retains
@@ -1048,7 +1048,7 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 [data-device-pointer="coarse"] :is(.ap-more-row,.ap-more .ap-actions-btn,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-view-filter,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn){min-height:44px;min-width:44px}
 @media(forced-colors:active){
 .ap-more-popup,.ap-more .ap-actions-btn,.ap-surface-view-switch .oc-sdk-btn,.ap-view-filter{border:1px solid ButtonText}
-.ap-view-filter[aria-pressed="true"]{border-color:Highlight;outline:1px solid Highlight;outline-offset:-2px;forced-color-adjust:none;background:Canvas;color:Highlight}
+.ap-view-filter[aria-pressed="true"],.ap-activity-button[aria-pressed="true"]{border-color:Highlight;outline:1px solid Highlight;outline-offset:-2px;forced-color-adjust:none;background:Canvas;color:Highlight}
 .ap-view-filter:focus-visible{outline:2px solid Highlight;outline-offset:2px}
 .ap-surface-view-switch .oc-sdk-btn[aria-pressed="true"],.ap-more-row[aria-checked="true"]{border-color:Highlight;outline:1px solid Highlight;outline-offset:-2px}
 .ap-more-row:focus,.ap-more .ap-actions-btn:focus-visible,.ap-surface-view-switch button:focus-visible,.ap-doc-table:focus-visible,.ap-plan-top>[data-testid="surface-more"] button:focus-visible{outline:2px solid Highlight;outline-offset:2px}

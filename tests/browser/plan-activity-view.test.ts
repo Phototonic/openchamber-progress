@@ -94,6 +94,10 @@ test('rendered rows use History cancellation, literal stored task IDs and locali
     const relay = a.find('activity-revision-4')!, direct = a.find('activity-revision-3')!, missing = a.find('activity-revision-2')!, user = a.find('activity-revision-1')!;
     assert.ok(relay.text.includes(role) && relay.text.includes('removed-task, another-task'));
     assert.ok(direct.text.includes(child) && direct.text.includes(noIds));
+    // The same short wording the task rail uses: a reporting session, or reporter and credited session for a relay.
+    const [by, relayed] = { en: ['Reported by: ', ', relayed for '], ru: ['Автор отчёта: ', ', передано за '], 'zh-CN': ['报告者：', '，为 '] }[locale];
+    assert.ok(direct.text.includes(by) && !direct.text.includes(relayed) && !/directly|напрямую|直接/.test(direct.text), direct.text);
+    assert.ok(relay.text.includes(by) && relay.text.includes(relayed), relay.text);
     assert.equal(missing.children.at(-1)?.text, unavailable);
     assert.equal(user.children.at(-1)?.text, cancellation);
     assert.equal(user.children.find(n => n.tagName === 'time')?.dateTime, time);

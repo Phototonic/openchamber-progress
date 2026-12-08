@@ -162,12 +162,12 @@ try {
     assert.ok(ax.nodes.some((n: any) => n.role?.value === 'button' && n.name?.value === 'Activity' &&
       n.properties?.some((p: any) => p.name === 'expanded' && p.value?.value === true)));
     assert.equal(await guest(`return ${by(row(254))}.querySelector('time').dateTime`), recordedTime(254));
-    assert.match(await text(row(254)), /Sub-agent · reported directly by .*child-A/);
-    assert.match(await text(row(255)), /Coordinator · reported by .* for .*child-B/);
+    assert.match(await text(row(254)), /Sub-agent · Reported by: .*child-A/);
+    assert.match(await text(row(255)), /Coordinator · Reported by: .*, relayed for .*child-B/);
     assert.ok((await text(row(254))).includes(`${long}, review`));
     assert.ok((await text(row(257))).includes('Cancelled by user'));
     assert.equal(await guest(`return ${by(row(257))}.querySelector('time').dateTime`), cancelled.reportedAt);
-    assert.match(await text(row(259)), /Coordinator · reported directly by .*Task IDs: publish/);
+    assert.match(await text(row(259)), /Coordinator · Reported by: .*Task IDs: publish/);
     assert.match(await text(row(258)), /No task IDs reported/);
     assert.match(await text(row(261)), /Report details unavailable/);
     assert.equal(await guest(`return ${by(row(261))}.querySelector('.ap-activity-report')`), null);
@@ -205,6 +205,8 @@ try {
       await wait(`qa.responses.filter(r=>r.path==='/v1/plans'&&r.surface==='page').length>${prior}`);
       assert.deepEqual(await activityRequests(), [263, 243, 263, 243, 263]);
       // Leaving History for List retires the section; History again shows it closed and reads nothing for it.
+      // The History and digest checks below only count requests made after this round trip.
+      const beforeRoundTrip = await evaluate<number>(`qa.requests.length`);
       await click(`${hook('plan-view-list')} button`);
       await exists(hook('item-review'));
       assert.equal(await guest(`return ${by(toggle)}`), null, 'List has no Activity');
@@ -213,13 +215,13 @@ try {
       await exists(history);
       assert.match(await text(history), /Cancelled by user/);
       assert.equal(await guest(`return ${by(toggle)}.getAttribute('aria-expanded')`), 'false');
-      assert.ok(await evaluate(`qa.requests.some(q=>q.surface==='page'&&q.path==='/v1/change-digest')`));
-      assert.ok(await evaluate(`qa.requests.some(q=>q.surface==='page'&&q.path==='/v1/history'&&q.query?.afterRevision==='13')`));
+      assert.ok(await evaluate(`qa.requests.slice(${beforeRoundTrip}).some(q=>q.surface==='page'&&q.path==='/v1/change-digest')`));
+      assert.ok(await evaluate(`qa.requests.slice(${beforeRoundTrip}).some(q=>q.surface==='page'&&q.path==='/v1/history'&&q.query?.afterRevision==='13')`));
       assert.deepEqual(await activityRequests(), [263, 243, 263, 243, 263]);
       checks.push('board: older/newer, no duplicate keys, retained focus, cancel/reopen during a held reply, no refresh work, independent History and digest');
     }
     if (name === 'panel' && width === 390) {
-      const sessions: Record<string, string[][]> = {};
+      const phrases: Record<string, string[]> = {};
       await click(`${hook('plan-view-list')} button`);
       for (const [task, mode] of [['review', 'direct'], ['publish', 'parent-relay']] as const) {
         const taskToggle = hook(`item-toggle-${task}`);
@@ -227,19 +229,20 @@ try {
         const taskReport = `${taskToggle} [data-report="${mode}"]`;
         await exists(taskReport);
         // The task facts can list multiple distinct reporters for one mode; a relay names reporter and credited session.
-        sessions[task] = await guest<string[][]>(`return [...d.querySelectorAll(${js(taskReport)})].map(n=>n.textContent.split(', relayed for '))`);
-        assert.ok(sessions[task].every(names => names.length === (mode === 'parent-relay' ? 2 : 1)), `${task}: ${JSON.stringify(sessions[task])}`);
+        // Activity is built from the same keys, so each of these exact phrases must appear in the Activity row.
+        phrases[task] = await guest<string[]>(`return [...d.querySelectorAll(${js(taskReport)})].map(n=>n.textContent)`);
+        assert.ok(phrases[task].length && phrases[task].every(phrase => phrase.includes(', relayed for ') === (mode === 'parent-relay')), `${task}: ${JSON.stringify(phrases[task])}`);
       }
       await click(`${hook('plan-view-history')} button`);
       await open();
       await pageIs(263, 244);
-      // Activity and the task rail name the same sessions, whatever the wording around them.
+      // Activity and the task rail share one localized phrase and the same session labels.
       for (const [task, revision] of [['review', 254], ['publish', 255]] as const) {
         const activity = await text(row(revision));
-        assert.ok(sessions[task].some(names => names.every(label => activity.includes(label))), `${task} task facts do not name the sessions displayed in activity`);
+        assert.ok(phrases[task].some(phrase => activity.includes(`Reported by: ${phrase}`)), `${task} task facts do not include the report displayed in activity: ${JSON.stringify(phrases[task])} vs ${activity}`);
       }
       for (const [locale, title, cancel, relay] of [
-        ['ru', 'Активность', 'Отменён пользователем', 'передан сессией'],
+        ['ru', 'Активность', 'Отменён пользователем', 'передано за'],
         ['zh-CN', '活动', '由用户取消', '为'],
       ]) {
         await evaluate(`qa.ready('panel',{locale:${js(locale)}});true`);

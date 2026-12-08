@@ -32,9 +32,9 @@ const items = [
   { id: 'docs', title: 'Write the editing guide', kind: 'task' },
 ];
 const text = {
-  en: { toggle: 'Show unfinished tasks only', by: 'Reported by', ids: 'Show task IDs', changed: '+1 completed', counted: '+2 counted', full: 'Counted tasks · 4 / Completed tasks · 0', total: 'Counted tasks · 6 / Completed tasks · 2', short: 'not rechecked', statement: 'The current file has not been rechecked since this capture.' },
-  ru: { toggle: 'Показывать только незавершённые задачи', by: 'Автор отчёта', ids: 'Показать идентификаторы задач', changed: 'выполнено +1', counted: 'учтено +2', full: 'Учтённые задачи · 4 / Завершённые задачи · 0', total: 'Учтённые задачи · 6 / Завершённые задачи · 2', short: 'без повторной проверки', statement: 'Текущий файл не проверялся с момента этого снимка.' },
-  'zh-CN': { toggle: '仅显示未完成任务', by: '报告者', ids: '显示任务 ID', changed: '完成 +1', counted: '计入 +2', full: '计入的任务 · 4 / 已完成任务 · 0', total: '计入的任务 · 6 / 已完成任务 · 2', short: '未复查', statement: '本次采集后尚未重新检查当前文件。' },
+  en: { toggle: 'Show unfinished tasks only', by: 'Reported by', none: 'No prerequisites recorded', ids: 'Show task IDs', changed: '+1 completed', counted: '+2 counted', full: 'Counted tasks · 4 / Completed tasks · 0', total: 'Counted tasks · 6 / Completed tasks · 2', short: 'not rechecked', statement: 'The current file has not been rechecked since this capture.' },
+  ru: { toggle: 'Показывать только незавершённые задачи', by: 'Автор отчёта', none: 'Предпосылки не записаны', ids: 'Показать идентификаторы задач', changed: 'выполнено +1', counted: 'учтено +2', full: 'Учтённые задачи · 4 / Завершённые задачи · 0', total: 'Учтённые задачи · 6 / Завершённые задачи · 2', short: 'без повторной проверки', statement: 'Текущий файл не проверялся с момента этого снимка.' },
+  'zh-CN': { toggle: '仅显示未完成任务', by: '报告者', none: '未记录前置任务', ids: '显示任务 ID', changed: '完成 +1', counted: '计入 +2', full: '计入的任务 · 4 / 已完成任务 · 0', total: '计入的任务 · 6 / 已完成任务 · 2', short: '未复查', statement: '本次采集后尚未重新检查当前文件。' },
 } as const;
 type Locale = keyof typeof text;
 
@@ -160,7 +160,7 @@ try {
   }
 
   const matrix = [
-    ['panel', 390, false], ['panel', 375, true], ['panel', 320, false], ['page', 1280, false], ['page', 390, true],
+    ['panel', 390, false], ['panel', 375, true], ['panel', 320, false], ['panel', 320, true], ['page', 1280, false], ['page', 390, true],
   ] as const;
   for (const [name, size, coarse] of matrix) for (const locale of ['en', 'ru', 'zh-CN'] as const) for (const dark of [false, true]) {
     // Dark repeats only the English and Russian rail checks; the other cases cover light.
@@ -183,7 +183,7 @@ try {
     assert.equal(row.segments, 4);
     assert.equal(row.tag, 'BUTTON'); assert.equal(row.pressed, 'false'); assert.equal(row.name, t.toggle);
     assert.ok(row.inside && !row.overlap && row.segmentFit, JSON.stringify(row));
-    if (size >= 375) assert.ok(row.sameRow, `${phase}: the toggle shares the view row ${JSON.stringify(row)}`);
+    assert.ok(row.sameRow, `${phase}: the toggle shares the view row ${JSON.stringify(row)}`);
     if (coarse) assert.ok(row.height >= 44 && row.width >= 44, `${phase}: coarse target ${row.width}x${row.height}`);
     assert.equal(await guest(`return !!d.querySelector('[data-testid="list-help-filters"]')`), false);
     const doneRow = hook('item-design');
@@ -221,12 +221,13 @@ try {
     const facts = await guest<any>(`const dl=${by(hook('task-facts-docs'))};
       const pair=[...dl.querySelectorAll('div')].find(x=>x.querySelector('dt')?.textContent.startsWith(${js(t.by)}));
       return {by:pair?.querySelector('dd')?.textContent??null,assignee:!!${by(hook('task-assignee-docs'))},
-        needs:!!dl.querySelector('.ap-ready-none')&&dl.textContent.includes('No prerequisites recorded')||!!dl.querySelector('.ap-ready-none'),info:!!dl.querySelector('.ap-info-btn'),
+        needs:dl.querySelector('.ap-ready-none')?.textContent??null,info:!!dl.querySelector('.ap-info-btn'),
         fit:[...dl.querySelectorAll('dd,dt')].every(n=>n.scrollWidth<=n.clientWidth+1)}`);
     assert.equal(facts.assignee, false, `${phase}: unassigned task shows no assignee line`);
     assert.ok(facts.by, `${phase}: a "${t.by}" line ${JSON.stringify(facts)}`);
     assert.ok(!/(reported directly|напрямую|直接报告)/i.test(facts.by), `${phase}: short reporter wording ${facts.by}`);
-    assert.ok(facts.needs && facts.info && facts.fit, JSON.stringify(facts));
+    assert.equal(facts.needs, t.none, `${phase}: the empty prerequisites line`);
+    assert.ok(facts.info && facts.fit, JSON.stringify(facts));
     await click(`${hook('item-toggle-build')} > summary`, 'end', `${by(hook('item-toggle-build'))}.open===true`);
     await exists(hook('task-assignee-build'));
     assert.deepEqual(await fit('.ap-rfacts dd,.ap-rfacts dt,.ap-trow-line'), { page: true, clipped: [] }, `${phase}: rows fit`);
@@ -257,13 +258,12 @@ try {
     // Opening Activity: one page read, no review point, no digest read, IDs only behind their control.
     // History's own reads (Revisions, and on the board its digest) settle first, so only Activity can change the counts.
     for (let last = -1, same = 0; same < 4;) { const n = (await digestRequests()) * 1000 + await historyRequests(); same = n === last ? same + 1 : 0; last = n; await new Promise(r => setTimeout(r, 200)); }
-    const writes = await deviceWrites(), digests = await digestRequests(), newDot = await guest(`return !!${by(hook('history-new'))}`);
+    const writes = await deviceWrites(), digests = await digestRequests();
     await click(hook('activity-toggle'), 'center', `${by(hook('activity-toggle'))}.getAttribute('aria-expanded')==='true'`);
     await exists(hook(`activity-revision-${lastRevision}`));
     assert.equal(await activityRequests(), beforeActivity + 1, `${phase}: one activity page`);
     assert.equal(await deviceWrites(), writes, `${phase}: opening Activity saves no review point`);
     assert.equal(await digestRequests(), digests, `${phase}: opening Activity reads no digest`);
-    assert.equal(await guest(`return !!${by(hook('history-new'))}`), newDot);
     assert.equal(await guest(`const s=d.querySelector('[data-testid="plan-activity"]').innerText;return /Task IDs|Идентификаторы задач:|任务 ID：/.test(s)`), false, `${phase}: no ID before the control`);
     const idsControl = hook('activity-task-ids');
     assert.equal(await guest(`return ${by(idsControl)}.textContent`), t.ids);

@@ -2010,7 +2010,7 @@ function rowFacts(p: Paint, row: ProgressRow) {
   // keep their "Details" and "Task" prefixes, which then say which report each one is.
   const plain = !b;
   if (!joined) for (const r of reports) lines.push({ text: plain
-    ? r.mode === 'parent-relay' ? say('{reporter}, relayed for {attributed}', locale, { reporter: p.label(r.reporterSessionId), attributed: p.label(r.attributedSessionId) }) : p.label(r.reporterSessionId)
+    ? railReport(r.mode, r.reporterSessionId, r.attributedSessionId, p.label, locale)
     : say('Task {report}', locale, { report: describe(r.mode, r.reporterSessionId, r.attributedSessionId) }), report: r.mode });
   const unknownMode = !reports.length && item.reporterSessionId;
   if (unknownMode) lines.push({ text: plain ? say('{name} · report mode unavailable', locale, { name: p.label(item.reporterSessionId!) }) : say('Last reported by {name} · report mode unavailable', locale, { name: p.label(item.reporterSessionId!) }), report: 'reporter' });
@@ -2586,6 +2586,10 @@ function revisionTime(iso: string, env: Env, absolute = false) {
   return time;
 }
 function userCancellation(locale: InterfaceLanguage) { return el('span', 'ap-muted', cancelCopy(locale).history); }
+/** The task rail's short report value: the reporting session, or "<reporter>, relayed for <credited session>" for a parent relay. Activity builds its rows from the same keys. */
+export function railReport(mode: string, reporter: string, attributed: string, label: (id: string) => string, locale: InterfaceLanguage) {
+  return mode === 'parent-relay' ? say('{reporter}, relayed for {attributed}', locale, { reporter: label(reporter), attributed: label(attributed) }) : label(reporter);
+}
 export function reportPhrase(mode: string, reporter: string, attributed: string, label: (id: string) => string, locale: InterfaceLanguage) {
   return say(mode === 'parent-relay' ? 'reported by {reporter} for {attributed}' : 'reported directly by {reporter}', locale, {
     reporter: label(reporter), attributed: label(attributed),
@@ -2677,7 +2681,7 @@ export function planActivityBlock(plan: PlanView, view: PlanActivityView, env: E
         else if (row.kind === 'unavailable') li.append(el('span', 'ap-muted', t.unavailable));
         else {
           const who = row.reporterSessionId === plan.ownerSessionId ? t.coordinator : t.child;
-          li.append(el('span', 'ap-activity-report', `${who} · ${reportPhrase(row.mode, row.reporterSessionId, row.attributedSessionId, label, locale)}`));
+          li.append(el('span', 'ap-activity-report', `${who} · ${say('Reported by', locale)}${locale === 'zh-CN' ? '：' : ': '}${railReport(row.mode, row.reporterSessionId, row.attributedSessionId, label, locale)}`));
           // Identifiers stay out of the row (and out of the page) until the section's one control shows them.
           if (ids) li.append(el('span', 'ap-activity-report ap-muted', row.itemIds.length ? t.taskIds(row.itemIds.join(', ')) : t.noIds));
         }
