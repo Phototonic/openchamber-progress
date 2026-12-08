@@ -108,11 +108,12 @@ const row = (id: string) => `[data-testid="needs-you-row"][data-task="${id}"]`;
 const open = (id: string) => `${row(id)} .ap-inbox-open`;
 // Plan state word in the rail, board and Work Status: the selected plan's own report leads its
 // header with one word and the whole-plan count, apart from the session or board inbox count.
-const headerFacts = (f: string) => guest(f, `const h=d.querySelector('[data-testid="surface-header"]'),n=h.querySelector('[data-testid="state-word"]'),c=h.querySelector('[data-testid="counts"]'),t=h.querySelector('[data-testid="plan-title"]'),hb=h.getBoundingClientRect(),tb=t.getBoundingClientRect(),cb=c?.getBoundingClientRect(),r=d.createRange();if(n)r.selectNodeContents(n);const ink=n?r.getBoundingClientRect():null;
+const headerFacts = (f: string) => guest(f, `const h=d.querySelector('[data-testid="surface-header"]'),n=h.querySelector('[data-testid="state-word"]'),c=h.querySelector('[data-testid="counts"]'),t=d.querySelector('[data-testid="plan-title"]'),hb=h.getBoundingClientRect(),tb=t.getBoundingClientRect(),cb=c?.getBoundingClientRect(),r=d.createRange();if(n)r.selectNodeContents(n);const ink=n?r.getBoundingClientRect():null;
   return {status:n?.dataset.status??null,word:n?.textContent??null,done:c?.dataset.done??null,total:c?.dataset.total??null,title:t.textContent,
     fractions:h.querySelectorAll('[data-testid="counts"]').length+h.parentElement.querySelectorAll(':scope>.ap-progress [data-testid="counts"]').length,
     bar:!!h.parentElement.querySelector(':scope>.ap-progress [data-testid="progress-bar"]'),
-    readsFirst:!!n&&h.textContent.trim().startsWith(n.textContent)&&!!(n.compareDocumentPosition(t)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&ink.bottom<=tb.top+1,
+    // The title is read once (in the rail chooser or the board line) before the state word, and the word is read straight before the count on the same line.
+    wordThenCount:!!n&&!!c&&!!(t.compareDocumentPosition(n)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&!!(n.compareDocumentPosition(c)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&Math.abs((ink.top+ink.bottom)/2-(cb.top+cb.bottom)/2)<8,
     inside:!n||(ink.left>=hb.left-0.5&&ink.right<=hb.right+0.5&&cb.right<=hb.right+0.5),fractionWhole:!cb||cb.height<=32,
     text:h.textContent,needs:d.querySelector('[data-testid="needs-you-count"]')?.dataset.count??null,overflow:d.documentElement.scrollWidth>d.documentElement.clientWidth}`);
 const statusFacts = () => guest('status', `const n=d.querySelector('[data-testid="state-word"]'),c=d.querySelector('[data-testid="counts"]');return {status:n?.dataset.status??null,word:n?.textContent??null,done:c?.dataset.done??null,total:c?.dataset.total??null,beside:!!n&&n.parentElement===c?.parentElement,needs:d.querySelector('[data-testid="needs-you-count"]')?.dataset.count??null}`);
@@ -127,7 +128,8 @@ const axOrder = async (f: string, name: string, label: string) => {
   const ax = await c.send('Accessibility.getFullAXTree', { frameId });
   const nodes = ax.nodes.filter((n: any) => !n.ignored && ['StaticText', 'heading'].includes(n.role?.value) && n.name?.value).map((n: any) => ({ role: n.role.value, name: String(n.name.value) }));
   const at = nodes.findIndex((n: any) => n.name === label), title = nodes.findIndex((n: any) => n.role === 'heading' && n.name === 'Ship the export');
-  check(`word-${f}-${name}-accessible-order`, at >= 0 && title > at && nodes.slice(at + 1, title).map((n: any) => n.name).join('').includes('/'), nodes.slice(Math.max(0, at - 1), title + 1));
+  // The title heading is read once before the header; the word is followed straight by the count.
+  check(`word-${f}-${name}-accessible-order`, title >= 0 && at > title && nodes.slice(at + 1, at + 4).map((n: any) => n.name).join('').includes('/'), nodes.slice(Math.max(0, title), at + 4));
 };
 async function stateWords() {
   rulePhase = false; wordPhase = true;
@@ -142,7 +144,7 @@ async function stateWords() {
     await click('page', `[data-testid="plan-row-${id}"]`);
     await evaluate(`qa.show('status',390);true`);
     await pick('status', '[data-testid="status-plan-selector"] button', id);
-    for (const f of ['panel', 'page']) await wait(f, `d.querySelector('[data-testid="surface-header"] [data-testid="plan-title"]')?.textContent===${js(title)}`);
+    for (const f of ['panel', 'page']) await wait(f, `d.querySelector('[data-testid="plan-title"]')?.textContent===${js(title)}`);
     await wait('status', `!d.querySelector('[role="listbox"]') && !!d.querySelector('[data-testid="plan-${id}"] [data-testid="state-word"]')`);
   };
   const expectAll = async (name: string, status: string, needs: string | null) => {
@@ -150,7 +152,7 @@ async function stateWords() {
       await wait(f, `d.querySelector('[data-testid="surface-header"] [data-testid="state-word"]')?.dataset.status===${js(status)}`);
       const m = await headerFacts(f);
       // The board's own count can show zero; the rail shows none.
-      check(`word-${name}-${f}`, m.done === '1' && m.total === '2' && m.fractions === 1 && m.bar && m.readsFirst && (m.needs ?? '0') === (needs ?? '0'), m);
+      check(`word-${name}-${f}`, m.done === '1' && m.total === '2' && m.fractions === 1 && m.bar && m.wordThenCount && (m.needs ?? '0') === (needs ?? '0'), m);
     }
     await wait('status', `d.querySelector('[data-testid="state-word"]')?.dataset.status===${js(status)}`);
     const m = await statusFacts();
@@ -171,14 +173,14 @@ async function stateWords() {
     await evaluate(`qa.locale=${js(locale)};qa.dark=${darkMode};qa.phone=true;qa.ready();qa.show('panel',390);true`);
     await wait('panel', `d.documentElement.lang===${js(locale)} && d.querySelector('[data-testid="state-word"]')?.textContent===${js(label)}`);
     const rail = await headerFacts('panel');
-    check(`word-rail-phone-${locale}-${mode}`, rail.readsFirst && rail.inside && rail.fractionWhole && rail.fractions === 1 && !rail.overflow, rail);
+    check(`word-rail-phone-${locale}-${mode}`, rail.wordThenCount && rail.inside && rail.fractionWhole && rail.fractions === 1 && !rail.overflow, rail);
     await shot(`word-rail-phone-${locale}-${mode}`);
     await axOrder('panel', `${locale}-${mode}`, label);
     await c.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 1000, deviceScaleFactor: 1, mobile: false });
     await evaluate(`qa.phone=false;qa.ready();qa.show('page',1200);true`);
     await wait('page', `d.documentElement.lang===${js(locale)} && d.querySelector('[data-testid="surface-header"] [data-testid="state-word"]')?.textContent===${js(label)}`);
     const board = await headerFacts('page');
-    check(`word-board-${locale}-${mode}`, board.readsFirst && board.inside && board.fractionWhole && board.fractions === 1 && !board.overflow, board);
+    check(`word-board-${locale}-${mode}`, board.wordThenCount && board.inside && board.fractionWhole && board.fractions === 1 && !board.overflow, board);
     await shot(`word-board-${locale}-${mode}`);
     await axOrder('page', `${locale}-${mode}`, label);
     await wait('status', `d.documentElement.lang===${js(locale)} && d.querySelector('[data-testid="state-word"]')?.textContent===${js(label)}`);
@@ -207,7 +209,7 @@ async function stateWords() {
   await board.closeFilters();
   await wait('page', `!!d.querySelector('[data-testid="plan-row-word-archived"]')`);
   await click('page', '[data-testid="plan-row-word-archived"]');
-  await wait('page', `d.querySelector('[data-testid="surface-header"] [data-testid="plan-title"]')?.textContent==='Archived export notes'`);
+  await wait('page', `d.querySelector('[data-testid="plan-title"]')?.textContent==='Archived export notes'`);
   const archived = await guest('page', `const h=d.querySelector('[data-testid="surface-header"]');return {word:!!d.querySelector('[data-testid="state-word"]'),badge:h.textContent.includes('Finished'),bar:!!h.parentElement.querySelector(':scope>.ap-progress-line [data-testid="counts"]')}`);
   check('word-archived-header-unchanged', !archived.word && archived.badge && archived.bar, archived);
   await shot('word-board-archived');

@@ -197,7 +197,7 @@ try {
 
   // 3. Open the rail after the restart: the matching count, no extra line in Work Status.
   // Before mode: the same scene with the earlier guests, settled once their detail has painted.
-  const settled = (f: string) => wait(f, `${title('Export pipeline')} && !!d.querySelector('[data-testid="progress-legend"]')?.textContent`, `${f} before scene`).then(() => new Promise(r => setTimeout(r, 3500)));
+  const settled = (f: string) => wait(f, `${title('Export pipeline')} && !!d.querySelector('[data-testid="plan-progress"] [data-testid="progress-bar"]')?.getAttribute('aria-label')`, `${f} before scene`).then(() => new Promise(r => setTimeout(r, 3500)));
   if (before) await settled('panel');
   else {
     await wait('panel', `${title('Export pipeline')} && ${hasNote(EN3)}`, 'rail note after restart');

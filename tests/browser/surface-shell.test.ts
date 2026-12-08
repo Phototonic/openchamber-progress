@@ -20,11 +20,12 @@ import { pageFunction, pageHook } from './page-hooks.ts';
 class Element {
   dataset: Record<string, string> = {}; attributes: Record<string, string> = {};
   children: Element[] = []; textContent = ''; className = ''; tabIndex = 0;
-  classList = { add() {} }; listeners: Record<string, (...args: any[]) => void> = {};
+  classList = { add: (...names: string[]) => { this.className = [...this.className.split(' ').filter(Boolean), ...names].join(' '); } }; listeners: Record<string, (...args: any[]) => void> = {};
   focused = false;
   tagName: string;
   constructor(tagName: string) { this.tagName = tagName; }
   append(...children: Element[]) { this.children.push(...children); }
+  get childElementCount() { return this.children.length; }
   prepend(...children: Element[]) { this.children.unshift(...children); }
   replaceChildren(...children: Element[]) { this.children = children; }
   setAttribute(key: string, value: string) { this.attributes[key] = value; }
@@ -59,7 +60,7 @@ function fixture(locale = 'en', saved: number | null = null) {
             mount(holder: Element) { holder.append(root); }, refresh() {}, dispose() { options.open = false; },
           };
         },
-        segmentedBar: () => new Element('div'), warningBadge: () => new Element('span'), icon: () => new Element('span'),
+        segmentedBar: (_counts: unknown, label: string) => { const bar = new Element('div'); bar.dataset.testid = 'progress-bar'; bar.setAttribute('aria-label', label); return bar; }, warningBadge: () => new Element('span'), icon: () => new Element('span'),
       },
       '@openchamber/sdk/ui': { mountButton(root: Element, o: any) { const b = new Element('button'); b.textContent = o.label; b.listeners.click = o.onClick; root.append(b); buttons.push(b); } },
     } as Record<string, unknown>)[path] ?? {},
@@ -341,10 +342,53 @@ test('narrow default uses an allocated viewport, not a hidden frame provisional 
   f.window.innerWidth = 390;
   assert.equal(f.exports.narrowSurface(), false);
 });
-test('text legend does not subtract skipped tasks twice from the not-started count', () => {
-  const f = fixture();
+const barOf = (root: Element) => walk(root).find(n => n.dataset.testid === 'progress-bar')!;
+for (const locale of ['en', 'ru', 'zh-CN'] as const) test(`no counts line: the bar's name states every per-state count once detail is known (${locale})`, () => {
+  const f = fixture(locale);
+  const words = { en: ['1 not started', '1 skipped', '1 in progress'], ru: ['1 не начато', 'Пропущено: 1', '1 в работе'], 'zh-CN': ['1 项未开始', '已跳过 1', '1 项进行中'] }[locale];
+  const pending = f.paint(f.plan).root;
+  assert.equal(walk(pending).some(n => n.dataset.testid === 'progress-legend' || n.className === 'ap-progress-legend'), false, 'no legend line');
+  assert.doesNotMatch(barOf(pending).attributes['aria-label']!, new RegExp(words[0]!), 'no placeholder not-started count before detail');
   f.vc.detail = () => ({ state: 'ready', value: { key: f.plan.key, revision: f.plan.revision, items: P1_ITEMS, contributions: [], links: [] } });
   const { root } = f.paint(f.plan);
-  assert.match(root.querySelector('.ap-progress-legend')!.textContent, /1 not started/);
-  assert.match(root.querySelector('.ap-progress-legend')!.textContent, /1 skipped/);
+  const label = barOf(root).attributes['aria-label']!;
+  // Skipped tasks are subtracted once: P1 has one pending, one skipped and one working task.
+  for (const word of words) assert.ok(label.includes(word), `${locale}: ${word} in "${label}"`);
+  assert.equal(walk(root).filter(n => n.dataset.testid === 'counts').length, 1, 'one fraction: the header count');
+  assert.equal(walk(root).some(n => n.dataset.testid === 'progress-legend'), false);
+});
+test('rail header: the title moves to the chooser line, hidden beside a chooser and visible alone; label, count, chips in reading order', () => {
+  for (const picker of [true, false]) {
+    const f = fixture();
+    f.options.board = false;
+    f.vc.env.openLinkedWorkUrl = () => {};
+    f.vc.env.live = linkedSnapshot([{ title: 'PR #95', kind: 'change', url: 'https://example.invalid/change/95' }]);
+    const chooser = new Element('div');
+    if (picker) { const holder = new Element('div'); holder.className = 'ap-picker ap-title-picker'; chooser.append(holder); }
+    const root = new Element('div');
+    f.shell.paint(root, f.vc, f.plan, { ...f.options, railActions: chooser });
+    const title = chooser.children[0]!;
+    assert.equal(title.dataset.testid, 'plan-title', 'the heading leads the chooser line');
+    assert.equal(title.tabIndex, -1, 'a focus target, never a Tab stop');
+    assert.equal(title.textContent, f.plan.title);
+    assert.ok(title.className.split(' ').includes(picker ? 'ap-sr' : 'ap-plan-title-line'), `${picker ? 'visually hidden beside the chooser' : 'the visible title'}: ${title.className}`);
+    const head = walk(root).find(n => n.dataset.testid === 'surface-header')!;
+    assert.equal(walk(head).some(n => n.dataset.testid === 'plan-title'), false, 'no separate title line in the header');
+    const line = walk(head).find(n => n.dataset.testid === 'plan-status-line')!;
+    assert.equal(line.tagName, 'div');
+    assert.deepEqual(line.children.map(n => n.dataset.testid ?? n.className), ['state-word', 'ap-sr', 'counts', 'linked-work'], 'label, spoken separator, count, chips');
+    const meta = head.querySelector('.ap-meta')!;
+    assert.equal(walk(meta).some(n => n.dataset.testid === 'linked-work'), false, 'the rail meta line keeps facts, not chips');
+  }
+});
+test('board header: title, state pill and count, then More on one line; chips stay on the meta line', () => {
+  const f = fixture();
+  f.vc.env.openLinkedWorkUrl = () => {};
+  f.vc.env.live = linkedSnapshot([{ title: 'PR #95', kind: 'change', url: 'https://example.invalid/change/95' }]);
+  const { root } = f.paint(f.plan);
+  const head = walk(root).find(n => n.dataset.testid === 'surface-header')!;
+  const top = head.querySelector('.ap-plan-top')!;
+  assert.deepEqual(top.children.map(n => n.dataset.testid ?? n.className), ['ap-plan-lead', 'plan-status-line', 'surface-more']);
+  assert.equal(top.children[0]!.children[0]!.dataset.testid, 'plan-title');
+  assert.ok(walk(head.querySelector('.ap-meta')!).some(n => n.dataset.testid === 'linked-work'));
 });

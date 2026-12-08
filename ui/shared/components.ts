@@ -52,13 +52,13 @@ const RUSSIAN = {
   'The progress service could not tell when this task was reported in progress.': 'Сервис прогресса не смог определить, когда задача была отмечена как выполняемая.',
   'Reported in progress at {at}': 'Отмечена как выполняемая: {at}',
   'Observed in progress by {at}; start unknown': 'Наблюдалась в работе к {at}; начало неизвестно',
-  '{n} in progress': '{n} в работе', '{n} blocked': '{n} заблокировано',
+  '{n} in progress': '{n} в работе', '{n} blocked': '{n} заблокировано', '{n} not started': '{n} не начато',
   ' done, {n} remaining': ' выполнено, осталось: {n}',
   'from another OpenCode setup': 'из другой установки OpenCode', 'Open session': 'Открыть сессию',
   'OpenCode install not connected': 'Установка OpenCode не подключена',
   'Updated ': 'Обновлено ', 'From another OpenCode setup': 'Из другой установки OpenCode', 'Unverified OpenCode setup': 'Непроверенная установка OpenCode',
   '{n} plans': 'Планов: {n}', 'Plan {index} of {count}: {title}. Choose another plan': 'План {index} из {count}: {title}. Выбрать другой план',
-  '{index} of {count}': '{index} из {count}', 'Plan ': 'План ',
+  '{index} of {count}': '{index} из {count}',
   'Assigned to this session': 'Назначена этой сессии', 'Reported directly by this session': 'Отчёт напрямую от этой сессии',
   'Direct report attributed to this session': 'Прямой отчёт отнесён к этой сессии', 'Reported for this session': 'Отчёт за эту сессию',
   'Relayed by this session': 'Передан этой сессией', 'Recorded reporter · report mode unavailable': 'Записанный автор отчёта · режим отчёта недоступен',
@@ -169,13 +169,13 @@ const CHINESE: Record<CopyKey, string> = {
   'The progress service could not tell when this task was reported in progress.': '进度服务无法确定此任务何时被报告为进行中。',
   'Reported in progress at {at}': '报告为进行中：{at}',
   'Observed in progress by {at}; start unknown': '截至 {at} 观察到进行中；开始时间未知',
-  '{n} in progress': '{n} 项进行中', '{n} blocked': '{n} 项受阻',
+  '{n} in progress': '{n} 项进行中', '{n} blocked': '{n} 项受阻', '{n} not started': '{n} 项未开始',
   ' done, {n} remaining': ' 已完成，剩余 {n}',
   'from another OpenCode setup': '来自其他 OpenCode 安装', 'Open session': '打开会话',
   'OpenCode install not connected': 'OpenCode 安装未连接',
   'Updated ': '更新于 ', 'From another OpenCode setup': '来自其他 OpenCode 配置', 'Unverified OpenCode setup': '未经验证的 OpenCode 配置',
   '{n} plans': '{n} 个计划', 'Plan {index} of {count}: {title}. Choose another plan': '第 {index} 个计划，共 {count} 个：{title}。选择其他计划',
-  '{index} of {count}': '{index} / {count}', 'Plan ': '计划 ',
+  '{index} of {count}': '{index} / {count}',
   'Assigned to this session': '已分配给此会话', 'Reported directly by this session': '由此会话直接报告',
   'Direct report attributed to this session': '归属于此会话的直接报告', 'Reported for this session': '为此会话报告',
   'Relayed by this session': '由此会话转述', 'Recorded reporter · report mode unavailable': '已记录报告者 · 报告模式不可用',
@@ -536,10 +536,14 @@ export function lifecycleBadge(plan: PlanView, locale: InterfaceLanguage = 'en')
   return b;
 }
 
-/** The bar's spoken summary: done of total, remaining, skipped (never counted as done), then working and blocked. */
-const barLabel = (s: PlanSummary, locale: InterfaceLanguage) => {
+/**
+ * The bar's spoken summary: done of total, remaining, skipped (never counted as done), then working,
+ * blocked and, once task detail is known (`pending` is not null), not started. With no counts line,
+ * this is the per-state summary for assistive technology; it never announces a placeholder count.
+ */
+const barLabel = (s: PlanSummary, locale: InterfaceLanguage, pending: number | null = null) => {
   const sep = locale === 'zh-CN' ? ' · ' : ', ';
-  return `${summaryText(s, locale)}${s.working ? `${sep}${say('{n} in progress', locale, { n: s.working })}` : ''}${s.blocked ? `${sep}${say('{n} blocked', locale, { n: s.blocked })}` : ''}`;
+  return `${summaryText(s, locale)}${s.working ? `${sep}${say('{n} in progress', locale, { n: s.working })}` : ''}${s.blocked ? `${sep}${say('{n} blocked', locale, { n: s.blocked })}` : ''}${pending ? `${sep}${say('{n} not started', locale, { n: pending })}` : ''}`;
 };
 
 /**
@@ -557,10 +561,10 @@ export function allDone(counts: HTMLElement, s: Pick<PlanSummary, 'total' | 'rem
  * The at-a-glance progress line: done/total and the segmented bar. The state chips (stateChipRow)
  * are its legend. `compact` keeps Work Status's one-line counts.
  */
-export function progressBlock(s: PlanSummary, compact = false, locale: InterfaceLanguage = 'en', withCounts = true) {
+export function progressBlock(s: PlanSummary, compact = false, locale: InterfaceLanguage = 'en', withCounts = true, pending: number | null = null) {
   const wrap = el('div', compact ? 'ap-progress' : 'ap-progress ap-progress-line');
   if (withCounts) wrap.append(progressCounts(s, compact, locale));
-  const bar = segmentedBar(s, barLabel(s, locale));
+  const bar = segmentedBar(s, barLabel(s, locale, pending));
   if (bar) wrap.append(bar);
   return wrap;
 }
@@ -596,12 +600,15 @@ export function planStatusWord(status: PlanStatus, locale: InterfaceLanguage, cl
 export const statusSeparator = (locale: InterfaceLanguage) => el('span', 'ap-sr', locale === 'zh-CN' ? '，' : ', ');
 
 /**
- * A non-archived selected plan's headline: its state word, then the whole-plan count that would
- * otherwise sit beside the bar. One fraction per header; it wraps between, never inside, the two.
+ * A non-archived selected plan's headline: its state word as a text pill, then the whole-plan count
+ * that would otherwise sit beside the bar, then (rail) the linked-work chips. The reading order is
+ * label, count, chips; CSS places the count at the end of the line. One fraction per header; it
+ * never shortens or splits. A `div`, because the chip group holds its own menu.
  */
-function planStatusLine(status: PlanStatus, s: PlanSummary, locale: InterfaceLanguage) {
-  const line = testid(el('p', 'ap-plan-status-line'), 'plan-status-line');
+function planStatusLine(status: PlanStatus, s: PlanSummary, locale: InterfaceLanguage, chips: HTMLElement | null = null) {
+  const line = testid(el('div', 'ap-plan-status-line'), 'plan-status-line');
   line.append(planStatusWord(status, locale), statusSeparator(locale), progressCounts(s, false, locale));
+  if (chips) line.append(chips);
   return line;
 }
 
@@ -636,36 +643,71 @@ function navButton(plan: PlanView, sessionId: string, cov: Coverage, env: Env) {
 export interface PlanAction { id: string; label: string; run: () => void; disabled?: boolean; destructive?: boolean }
 
 /**
- * The plan header: an optional state headline, one title (the rail's title-picker trigger sits
- * beside it), lifecycle when no headline names it, the ⋯ plan actions and an optional ⓘ; then one
- * compact meta line. Source warnings stay visible.
+ * The plan header. Board (and any caller without `titleSlot`): one line with the title (or, where
+ * a chooser shows it, the chooser), the state headline (`lead`: state pill and whole-plan count),
+ * the lifecycle when no headline names it, an optional ⓘ and the ⋯ plan actions; then one compact
+ * meta line. Rail (`titleSlot`, the chooser line): the title moves to that line, visually hidden
+ * beside a chooser (which shows the title) and the visible title text with a single plan; the
+ * header holds the headline line and the meta line. Either way the plan's literal title stays the
+ * `plan-title` heading, the focus target of a recovered read. Source warnings stay visible.
  */
-export function planHeader(plan: PlanView, env: Env, headingLevel: 'h2' | 'h3' = 'h2', o: { picker?: HTMLElement | null; actions?: HTMLElement | null; info?: HTMLElement | null; lead?: HTMLElement | null } = {}) {
+export function planHeader(plan: PlanView, env: Env, headingLevel: 'h2' | 'h3' = 'h2', o: { picker?: HTMLElement | null; actions?: HTMLElement | null; info?: HTMLElement | null; lead?: HTMLElement | null; titleSlot?: HTMLElement | null } = {}) {
   const head = el('header', 'ap-plan-head');
-  // A state headline leads the header and already names a closed outcome: no lifecycle badge then.
-  if (o.lead) head.append(o.lead);
-  const top = el('div', 'ap-plan-top');
-  const lead = el('div', 'ap-plan-lead');
   // Owning heading of a recovered read (docs/ui.md Restoration): a focus target, never a Tab stop.
   const title = testid(el(headingLevel, 'ap-plan-title', plan.title), 'plan-title');
   title.tabIndex = -1;
-  lead.append(title);
-  if (o.picker) {
-    // The title reads as the picker: a pointer press on it opens the same native trigger.
-    title.classList.add('ap-plan-title-pick');
-    title.addEventListener('click', () => o.picker!.querySelector<HTMLButtonElement>('.oc-sdk-trigger')?.click());
-    lead.append(o.picker);
+  // A long title shortens on its line; the full text stays the heading's name and its tooltip.
+  title.title = plan.title;
+  if (o.titleSlot) {
+    // Clipped, never removed or `display:none`: it must still take focus.
+    title.classList.add(o.titleSlot.querySelector('.ap-title-picker') ? 'ap-sr' : 'ap-plan-title-line');
+    o.titleSlot.prepend(title);
+    // A state headline already names a closed outcome: no lifecycle badge then.
+    if (o.lead) head.append(o.lead);
+  } else {
+    const top = el('div', 'ap-plan-top');
+    const lead = el('div', 'ap-plan-lead');
+    lead.append(title);
+    // The board's narrow chooser shows the title itself; the heading is then visually hidden (CSS).
+    if (o.picker) lead.append(o.picker);
+    top.append(lead);
+    if (o.lead) top.append(o.lead);
+    else if (plan.lifecycle !== 'active') top.append(lifecycleBadge(plan, env.locale));
+    if (o.info) top.append(o.info);
+    if (o.actions) top.append(o.actions);
+    head.append(top);
   }
-  top.append(lead);
-  if (plan.lifecycle !== 'active' && !o.lead) top.append(lifecycleBadge(plan, env.locale));
-  if (o.info) top.append(o.info);
-  if (o.actions) top.append(o.actions);
   const meta = el('div', 'ap-meta');
   meta.append(el('span', '', planLocation(plan, env.live, env.boundSource, env.locale)), age(plan.reportedAt, env, say('Updated ', env.locale)));
   if (env.boundSource !== null && plan.sourceId !== env.boundSource) meta.append(testid(warningBadge(say('From another OpenCode setup', env.locale), 'info'), 'other-source'));
   if (env.unverifiedSources.has(plan.sourceId)) meta.append(testid(warningBadge(say('Unverified OpenCode setup', env.locale)), 'unverified-source'));
-  head.append(top, meta);
+  head.append(meta);
   return head;
+}
+
+/**
+ * Wrapped meta lines never start with a separator: each item that begins a line (after layout,
+ * before paint) carries `data-line-start`, which drops its "·". The mark is drawn in the gap, out of
+ * flow, so marking never changes where a line wraps. Without ResizeObserver every mark stays.
+ */
+function markLineStarts(meta: HTMLElement) {
+  if (typeof ResizeObserver !== 'function') return;
+  const mark = () => {
+    let bottom = -Infinity;
+    for (const item of Array.from(meta.children) as HTMLElement[]) {
+      const r = item.getBoundingClientRect();
+      if (!r.width && !r.height) continue;
+      // Items of one line overlap vertically (centred); the next line starts below the last bottom.
+      const start = r.top >= bottom - 1;
+      bottom = start ? r.bottom : Math.max(bottom, r.bottom);
+      item.toggleAttribute('data-line-start', start);
+    }
+  };
+  // A repaint replaces the header; the replaced line's observer stops once it has left the page.
+  let attached = false;
+  const observer = new ResizeObserver(() => { if (meta.isConnected) { attached = true; mark(); } else if (attached) observer.disconnect(); });
+  observer.observe(meta);
+  for (const item of Array.from(meta.children)) observer.observe(item);
 }
 
 const SHELL_COPY = {
@@ -828,8 +870,10 @@ export class ProgressShell {
         now: vc.env.now, inbox: vc.inbox,
         detail: detail?.state === 'ready' && owner ? { value: detail.value, cleanupRev: owner.cleanup?.revision ?? 0 } : null,
       });
-      const lead = status ? planStatusLine(status, s, language) : null;
-      const head = planHeader(plan, vc.env, 'h2', { picker: options.picker, actions: options.railActions ? null : holder, lead });
+      // Rail: the linked chips share the headline line (label, count, chips); board: the meta line.
+      const linked = linkedWorkChips(plan, vc.env);
+      const lead = status ? planStatusLine(status, s, language, options.railActions ? linked : null) : null;
+      const head = planHeader(plan, vc.env, 'h2', { picker: options.picker, actions: options.railActions ? null : holder, lead, titleSlot: options.railActions ?? null });
       head.dataset.testid = 'surface-header';
       // Rail has no location row. Board keeps location and the gated main-session action.
       const meta = head.querySelector<HTMLElement>('.ap-meta')!;
@@ -843,23 +887,24 @@ export class ProgressShell {
       else if (plan.lifecycle === 'active' && vc.env.now - Date.parse(plan.reportedAt) > 3_600_000) meta.append(age(plan.reportedAt, vc.env, say('Updated ', vc.env.locale)));
       const span = planSpanLabel(plan, ready, vc.env.locale);
       if (span) meta.append(span);
+      // A closed plan's span arrives with its task detail: its line is held meanwhile, so the
+      // header keeps its height while detail loads.
+      else if (plan.lifecycle !== 'active' && !ready) meta.dataset.reserve = '';
       if (plan.sourceId !== vc.env.boundSource) meta.append(warningBadge(say('From another OpenCode setup', vc.env.locale), 'info'));
       if (vc.env.unverifiedSources.has(plan.sourceId)) meta.append(warningBadge(say('OpenCode install not connected', vc.env.locale)));
-      const linked = linkedWorkChips(plan, vc.env);
-      if (linked) meta.append(linked);
+      if (linked && !(lead && options.railActions)) meta.append(linked);
+      markLineStarts(meta);
       // Turn observation (docs/ui.md): only for a current successful reading with recording on.
       const turn = !vc.failure && vc.read?.captureEnabled !== false ? turnObservationFor(plan, options.turn === undefined ? plan.turnObservation : options.turn) : null;
       if (turn) head.append(testid(el('p', 'ap-note ap-turn-note', turnObservationText(turn, vc.env.locale)), 'turn-observation'));
       root.append(head);
       if (summary && options.railActions) (options.railSummaries ?? root).append(summaries);
-      // With a headline, the bar stands alone: the header's count is its only fraction.
-      const progress = progressBlock(s, false, language, !lead);
+      // With a headline, the bar stands alone: the header's count is its only fraction. No counts
+      // line follows it; the bar's name states every per-state count (not started once detail is
+      // known; the progress denominator already excludes skipped tasks).
+      const pending = ready ? Math.max(0, s.total - s.done - s.working - s.blocked) : null;
+      const progress = testid(progressBlock(s, false, language, !lead, pending), 'plan-progress');
       if (progress.childElementCount) root.append(progress);
-      const legend = testid(el('p', 'ap-progress-legend'), 'progress-legend');
-      // The progress denominator already excludes skipped tasks.
-      const pending = ready ? Math.max(0, s.total - s.done - s.working - s.blocked) : 0;
-      legend.textContent = s.total > 0 && s.remaining === 0 && !s.skipped ? t.done : [[s.working, t.working], [s.blocked, t.blocked], [pending, t.pending], [s.skipped, t.skipped]].filter(([n]) => Number(n) > 0).map(([n, word]) => `${displayCount(Number(n), vc.env.locale)} ${word}`).join(' · ');
-      root.append(legend);
       if (summary) { const preview = summaryBlock(summary, vc.env.locale); if (preview) root.append(preview); }
     }
     const confirmation = cancellation?.confirmation;
@@ -946,18 +991,20 @@ export function documentView(owner: HTMLElement, locale: string, back: () => voi
 }
 
 /**
- * The rail's title-picker: the SDK select, shown as "⌄ 1 of 3" beside the plan title. Its name
- * says which plan of how many is shown; every option keeps its full title in the popup.
+ * The plan chooser: the SDK select, its trigger showing the shown plan's title (the selected
+ * option's label), shortened on one line with the full title as its tooltip. Its name also states
+ * which plan of how many is shown; every option keeps its full title in the popup. `standalone` is
+ * accepted from existing callers and no longer changes the trigger.
  */
 export function planPicker(o: { title: string; index: number; count: number; incomplete?: boolean; value: string; options: SelectOption[]; onChange: (key: string) => void; standalone?: boolean; locale?: string }) {
   const count = o.incomplete ? `${displayCount(o.count, resolveLanguage('auto', o.locale ?? 'en'))}+` : o.count;
-  const holder = testid(el('div', 'ap-picker ap-title-picker'), 'plan-selector');
+  const holder = testid(el('div', 'ap-picker ap-title-picker ap-plan-picker'), 'plan-selector');
   mountSelect(holder, { label: say('{n} plans', o.locale, { n: count }), value: o.value, options: o.options, onChange: o.onChange });
   const trigger = holder.querySelector<HTMLButtonElement>('.oc-sdk-trigger');
   if (trigger) {
     trigger.removeAttribute('aria-labelledby');
     trigger.setAttribute('aria-label', say('Plan {index} of {count}: {title}. Choose another plan', o.locale, { index: o.index, count, title: o.title }));
-    trigger.prepend(el('span', 'ap-title-picker-hint', `${o.standalone ? say('Plan ', o.locale) : ''}${say('{index} of {count}', o.locale, { index: o.index, count })}`));
+    trigger.title = o.title;
   }
   return holder;
 }
@@ -1063,7 +1110,7 @@ const HOST_LINK_LABELS: Record<InterfaceLanguage, { agent: string; issue: string
   'zh-CN': { agent: '宿主报告的智能体', issue: '宿主关联的问题', change: '宿主关联的变更', more: '宿主中还有更多关联。' },
 };
 
-/** `hidden`: chips that did not fit the row; `all`: every link, when no chip fits beside the label. */
+/** `hidden`: chips that did not fit the row; `all`: every link, when no chip fits; `label` names the group (never visible). */
 const LINKED_WORK_COPY: Record<InterfaceLanguage, { label: string; more: string; hidden: (n: string) => string; all: (n: string) => string }> = {
   en: { label: 'Linked in OpenChamber', more: 'and more', hidden: n => `${n} more`, all: n => `${n} linked` },
   ru: { label: 'Связано в OpenChamber', more: 'и другие', hidden: n => `ещё ${n}`, all: n => `Связи: ${n}` },
@@ -1162,7 +1209,7 @@ function linkedWorkMenu(links: AddressedLink[], name: string, kinds: (typeof HOS
  * host session (never the visible chat or a participant), and only links with an admitted address.
  * Titles stay literal text; activation hands the address to the host opener, nothing else.
  * The group keeps to one row: the chips that fit, then one menu button for the rest ("2 more"),
- * or only that button ("5 linked") when no chip fits beside the label. Its menu lists every link.
+ * or only that button ("5 linked") when no chip fits. Its menu lists every link.
  */
 export function linkedWorkChips(plan: PlanView, env: Env): HTMLElement | null {
   const open = env.openLinkedWorkUrl;
@@ -1173,7 +1220,8 @@ export function linkedWorkChips(plan: PlanView, env: Env): HTMLElement | null {
   if (!links.length) return null;
   const copy = LINKED_WORK_COPY[env.locale], kinds = HOST_LINK_LABELS[env.locale];
   const group = testid(el('span', 'ap-work-links'), 'linked-work');
-  const label = el('span', 'ap-work-links-label', copy.label);
+  // No visible label: it names the group (and its menu) for assistive technology only.
+  const label = el('span', 'ap-work-links-label ap-sr', copy.label);
   label.id = `ap-linked-work-${++linkedWorkIds}`;
   group.setAttribute('role', 'group');
   group.setAttribute('aria-labelledby', label.id);
@@ -1215,13 +1263,12 @@ export function linkedWorkChips(plan: PlanView, env: Env): HTMLElement | null {
     const room = group.clientWidth;
     if (!group.isConnected || !room) return;
     const focused = document.activeElement;
-    label.classList.remove('ap-sr');
     for (const chip of chips) chip.hidden = false;
     let hidden = 0;
     setControl(0, false);
     while (group.scrollWidth > room + 1 && hidden < chips.length) { hidden++; chips[chips.length - hidden]!.hidden = true; setControl(hidden, false); }
-    // No chip fits beside the label: one control names the count; the label stays the group's name.
-    if (hidden === chips.length) { label.classList.add('ap-sr'); setControl(hidden, true); }
+    // No chip fits: one control names the count of every link.
+    if (hidden === chips.length) setControl(hidden, true);
     // A focused chip that no longer fits hands focus to the control that lists it, never to a sibling.
     if (focused instanceof HTMLElement && focused.hidden && chips.includes(focused as HTMLButtonElement)) menu.trigger.focus({ preventScroll: true });
     const inControl = focused instanceof HTMLElement && menu.root.contains(focused);

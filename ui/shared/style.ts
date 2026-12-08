@@ -60,8 +60,14 @@ button{font:inherit}
 .ap-plan{display:flex;flex-direction:column;gap:14px;min-width:0}
 .ap-plan-head{display:flex;flex-direction:column;gap:4px}
 .ap-plan-title{font-size:15px;font-weight:600;letter-spacing:-.01em;line-height:1.3}
-.ap-meta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;color:var(--oc-muted);font-size:11.5px}
-.ap-meta>*+*::before{content:"·";margin-right:8px;color:var(--oc-muted)}
+/* Meta facts wrap as whole items. The "·" between two items sits in the gap, out of flow, so the
+   item that starts a wrapped line (data-line-start, components.ts) drops it without moving the wrap. */
+.ap-meta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 16px;color:var(--oc-muted);font-size:11.5px}
+.ap-meta>*{position:relative;max-width:100%}
+.ap-meta>*+*::before{content:"·";position:absolute;inset-inline-start:-10px;top:50%;translate:0 -50%;line-height:1;color:var(--oc-muted);pointer-events:none}
+.ap-meta>[data-line-start]::before{content:none}
+.ap-meta:empty:not([data-reserve]){display:none}
+.ap-meta[data-reserve]{min-block-size:18px}
 .ap-progress{display:flex;flex-direction:column;gap:8px}
 .ap-fraction{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
 .ap-fraction strong{font-size:24px;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums;line-height:1}
@@ -524,13 +530,19 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
    primary and focus. No motion beyond the existing reported-progress gate. */
 .ap-plan{gap:12px}
 .ap-plan-head{gap:3px}
-/* The title keeps a readable measure: on a narrow board the actions wrap below it instead of
-   squeezing it to a few letters per line. */
-.ap-plan-top{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;min-width:0}
-.ap-plan-lead{flex:1 1 14rem;display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;min-width:0}
-.ap-plan-lead .ap-plan-title{min-width:0;overflow-wrap:anywhere}
-.ap-plan-title-pick{cursor:pointer}
+/* Board header line: title (or the narrow board's chooser), state pill and count, then More at the
+   end. A long title shortens with an ellipsis (full text in the heading's name and tooltip); only a
+   frame too narrow for a few letters of it beside the rest wraps the line, never mid-word. */
+.ap-plan-top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}
+.ap-plan-lead{flex:0 1 auto;display:flex;align-items:center;gap:0 6px;min-width:min(6rem,100%);max-width:100%}
+.ap-plan-lead .ap-plan-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-plan-top>.ap-plan-status-line{flex:none;max-width:100%}
 .ap-plan-top>.ap-info,.ap-plan-top>.ap-actions,.ap-actions-hold{flex:none}
+/* Rail: the title shares the chooser line with Settings and More when there is a single plan. */
+.ap-plan-title-line{flex:1 1 0;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+/* Narrow board: the chooser shows the title, so the heading beside it is visually hidden (it keeps
+   focus for a recovered read). Wider, the chooser is hidden and the heading is the title. */
+@media(max-width:819px){.ap-plan-lead:has(>.ap-board-picker)>.ap-plan-title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}}
 .ap-actions-hold{display:inline-flex}
 .ap-actions-hold:empty{display:none}
 .ap-meta>.ap-warn-badge::before{content:none}
@@ -561,7 +573,8 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-work-links-row{display:flex;align-items:flex-start;gap:6px;color:var(--oc-fg)}
 .ap-work-links-row>.ap-icon{flex:none;width:13px;height:13px;margin-top:3px;color:var(--oc-muted)}
 .ap-work-links-row>.ap-work-link-title{white-space:normal;overflow-wrap:anywhere}
-/* Title-picker: the SDK select, drawn as a quiet "⌄ 1 of 3" beside the title (its name says which plan) */
+/* Title-picker: the SDK select, drawn as a quiet "⌄ 1 of 3" beside the title (its name says which
+   plan). Work Status keeps this look; the rail and board plan chooser overrides it below. */
 .ap-title-picker{display:inline-flex;min-width:0}
 .ap-title-picker .oc-sdk-select{display:inline-flex;width:auto}
 .ap-title-picker .oc-sdk-field-label,.ap-title-picker .oc-sdk-trigger-value{display:none}
@@ -569,6 +582,13 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-title-picker .oc-sdk-trigger:hover{background:var(--oc-hover);color:var(--oc-fg)}
 .ap-title-picker .oc-sdk-trigger:focus-visible{outline:2px solid var(--oc-focus);outline-offset:0}
 .ap-title-picker .oc-sdk-trigger-chevron{order:-1}
+/* Rail and board plan chooser: the plan's title with a trailing chevron. The title shortens on one
+   line; the trigger's tooltip and name keep it in full (the name also states the position). */
+.ap-plan-picker{display:flex;max-width:calc(100% + 6px);margin-inline-start:-6px}
+.ap-plan-picker .oc-sdk-select{display:flex;min-width:0;max-width:100%}
+.ap-plan-picker .oc-sdk-trigger{gap:4px;max-width:100%;height:auto;min-height:28px;padding:2px 6px;color:var(--oc-fg);font-size:15px;font-weight:600;font-variant-numeric:normal;letter-spacing:-.01em;line-height:1.3;text-align:start;white-space:nowrap}
+.ap-plan-picker .oc-sdk-trigger-value{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-plan-picker .oc-sdk-trigger-chevron{order:0;flex:none;color:var(--oc-muted)}
 .ap-title-picker .oc-sdk-popup{width:min(22rem,calc(100vw - 16px));max-height:min(320px,calc(100vh - 40px))}
 .ap-title-picker .oc-sdk-option-label{white-space:normal;overflow-wrap:anywhere}
 .ap-title-picker .oc-sdk-option-hint{flex:0 1 auto;max-width:45%;white-space:normal}
@@ -579,14 +599,23 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-progress-line .ap-fraction strong{font-size:20px}
 .ap-fraction-total{color:var(--oc-muted);font-size:13px;font-variant-numeric:tabular-nums}
 .ap-progress-line .ap-seg{flex:1 1 48px;min-width:0}
-/* The selected plan's state line above its title: the word, then the whole-plan count, all at the
-   fraction's 13px step so the line sits below the 16px title. Plain foreground text; the word
-   wraps before the fraction does, and the fraction never splits. */
-.ap-plan-status-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;margin:0;min-width:0;font-size:13px;line-height:1.35}
-.ap-plan-status{font-weight:500;color:var(--oc-fg);min-width:0;overflow-wrap:anywhere}
-.ap-plan-status-line .ap-fraction{flex:none;gap:0}
+/* The selected plan's headline: the state as a text pill (a quiet tint behind words that read
+   without it), then the whole-plan count at the fraction's 13px step. On the rail the linked chips
+   follow in reading order and the count is drawn at the line's end; the chips give way to their
+   "more" control before anything else is clipped, and drop to a line of their own only when even
+   that control has no room. The fraction never shortens or splits. Work Status keeps its own word. */
+.ap-plan-status-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:0;min-width:0;font-size:13px;line-height:1.35}
+.ap-plan-status{flex:0 1 auto;min-width:0;padding:1px 8px;border-radius:9999px;background:color-mix(in srgb,var(--oc-fg) 8%,transparent);color:var(--oc-fg);font-size:11.5px;font-weight:500;line-height:18px;overflow-wrap:anywhere}
+.ap-plan-status[data-status="waiting-for-you"],.ap-plan-status[data-status="blocked"]{background:color-mix(in srgb,var(--oc-warning) 16%,transparent);color:var(--oc-warning-text,var(--oc-fg))}
+.ap-plan-status[data-status="in-progress"]{background:color-mix(in srgb,var(--oc-info) 14%,transparent);color:var(--oc-info-text,var(--oc-fg))}
+.ap-plan-status[data-status="done"]{background:color-mix(in srgb,var(--oc-success) 14%,transparent);color:var(--oc-success-text,var(--oc-fg))}
+.ap-plan-status[data-status="failed"]{background:color-mix(in srgb,var(--oc-error) 14%,transparent);color:var(--oc-error-text,var(--oc-fg))}
+.ap-plan-status-line .ap-fraction{flex:none;gap:0;white-space:nowrap}
 .ap-plan-status-line .ap-fraction strong{font-size:13px;line-height:inherit}
 .ap-plan-status-line .ap-done-mark{width:12px;height:12px;margin-right:4px}
+.ap-plan-head>.ap-plan-status-line>.ap-fraction{order:2;margin-inline-start:auto}
+.ap-plan-status-line>.ap-work-links[data-fit]{order:1;flex:1 1 0;min-width:min(6rem,100%)}
+@media(forced-colors:active){.ap-plan-status{border:1px solid CanvasText;background:none;color:CanvasText}}
 /* Every task done (skipped tasks are not done): the kit's finished caption, a done mark and the
    count in the readable success colour. Decorative; the count's words already say it. */
 .ap-done-mark{width:14px;height:14px;align-self:center;margin-right:5px}
@@ -911,9 +940,9 @@ ${PHONE_CSS}
 .ap-library-filters{flex-wrap:wrap;min-width:0}
 .ap-rail-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:2px}
 .ap-rail-chooser{flex-wrap:wrap;justify-content:flex-end}
-.ap-rail-chooser>.ap-picker{flex:1 1 auto;min-width:0}
+.ap-rail-chooser>.ap-picker{flex:1 1 0;min-width:0}
 .ap-rail-chooser :is(.oc-sdk-select,.oc-sdk-trigger){max-width:100%}
-.ap-rail-chooser .oc-sdk-trigger{height:auto;min-height:24px;white-space:normal;overflow-wrap:anywhere;text-align:start}
+.ap-rail-chooser .oc-sdk-trigger{height:auto;min-height:28px;text-align:start}
 /* Hide quiet at the start; the plan's two summary buttons stay small at the end and wrap below it when narrow */
 .ap-rail-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}
 .ap-rail-tools>.ap-quiet-check{min-width:0;overflow-wrap:anywhere}
@@ -931,7 +960,7 @@ ${PHONE_CSS}
 /* Shell buttons share one text size and the kit's control corner, whatever their kit size */
 :is(.ap-plan-top>[data-testid="surface-more"],.ap-rail-summaries,.ap-plan-list-head,.ap-library-tidy,.ap-document-heading,.ap-list-help,[data-testid="cleanup-modes"]) .oc-sdk-btn[data-size]{font-size:12px;border-radius:calc(var(--oc-radius,9px) - 2px)}
 .ap[data-surface="panel"]{gap:10px}
-.ap-detail>.ap-plan-head,.ap-detail>.ap-progress-line,.ap-detail>.ap-progress-legend{margin-block-end:8px}
+.ap-detail>.ap-plan-head,.ap-detail>.ap-progress-line{margin-block-end:8px}
 .ap-plan-top>[data-testid="surface-more"]{gap:2px;flex-wrap:wrap;justify-content:flex-end;max-width:100%;margin-inline-start:auto}
 :is(.ap-plan-top>[data-testid="surface-more"],.ap-rail-summaries) button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-plan-top .ap-plan-title{font-size:16px;line-height:1.3}
@@ -996,7 +1025,6 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 .ap-surface-view-switch{display:flex;flex-wrap:wrap;gap:2px;align-items:center;width:fit-content;max-width:100%;padding:2px;border-radius:var(--oc-radius,9px);background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
 .ap-detail>.ap-surface-view-switch{margin-block-end:6px}
 .ap-surface-view-switch button:focus-visible,.ap-more .ap-actions-btn:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
-.ap-progress-legend{font-size:12px;color:var(--oc-muted);line-height:1.5;min-block-size:1lh}
 .ap-progress-line .ap-seg{order:0}
 .ap-progress-line .ap-fraction{order:1}
 .ap-progress-line .ap-fraction strong{font-size:15px;letter-spacing:0}
