@@ -102,11 +102,6 @@ function setupNeeded(vc: ViewContext<Ui>, t: (typeof messages)[InterfaceLanguage
   return emptyBlock('setup-needed', t.setup, t.connect, true, shell.activePanel === 'setup' ? undefined : { label: t.setUp, onClick: open });
 }
 /**
- * The rail footer bar, or null when neither entry has anything to show or reach. Failed and stale
- * lines with their retries sit above the entries, outside any sheet. A sheet whose entry is not
- * painted (a surface panel is open, or its entry went away) closes; nothing about it is stored.
- */
-/**
  * The painted bar's height as `--ap-rail-footer-height` on the document, so an open sheet above it
  * never reaches past the top of the rail (a tall bar: alerts, wrapped entries, the keyboard up).
  */
@@ -127,6 +122,11 @@ function watchFooter() {
     if (bar) footerHeight.observe(bar, { box: 'border-box' }); else document.documentElement.style.removeProperty('--ap-rail-footer-height');
   });
 }
+/**
+ * The rail footer bar, or null when neither entry has anything to show or reach. Failed and stale
+ * lines with their retries sit above the entries, outside any sheet. A sheet whose entry is not
+ * painted (a surface panel is open, or its entry went away) closes; nothing about it is stored.
+ */
 function railFooter(vc: ViewContext<Ui>, parts: FooterPart[]) {
   watchFooter();
   const open = vc.overlay.current();

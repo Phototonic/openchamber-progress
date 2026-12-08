@@ -47,11 +47,11 @@
 
 ## 7. Rail footer and board sub-agent line
 
-- [ ] 7.1 Build the rail footer bar with the sub-agent and Needs you entries under their existing presence rules, in all four plan views and not on the surface panels; keep the incomplete-count indicator last in the reading content, directly above the bar; open each list in its sheet; keep failed and stale lines with retries visible at the bar; word an empty-but-recorded sub-agent entry "Nothing running now" or "None seen running".
-- [ ] 7.2 Stop restoring rail expansion from storage without rewriting the stored value; keep board expansion as it is.
-- [ ] 7.3 Turn the board's sub-agent section into one line under the plan that expands in place.
-- [ ] 7.4 Verify phone insets and on-screen keyboard, repaint and change of reading while a sheet is open, and plural forms in three languages; capture the rail in Map view before and after with the map frame unchanged.
-- [ ] 7.5 Update inbox, sub-agent activity, incomplete-count and release-journey tests and drivers.
+- [x] 7.1 Build the rail footer bar with the sub-agent and Needs you entries under their existing presence rules, in all four plan views and not on the surface panels; keep the incomplete-count indicator last in the reading content, directly above the bar; open each list in its sheet; keep failed and stale lines with retries visible at the bar; word an empty-but-recorded sub-agent entry "Nothing running now" or "None seen running".
+- [x] 7.2 Stop restoring rail expansion from storage without rewriting the stored value; keep board expansion as it is.
+- [x] 7.3 Turn the board's sub-agent section into one line under the plan that expands in place.
+- [x] 7.4 Verify phone insets and on-screen keyboard, repaint and change of reading while a sheet is open, and plural forms in three languages; capture the rail in Map view before and after with the map frame unchanged.
+- [x] 7.5 Update inbox, sub-agent activity, incomplete-count and release-journey tests and drivers.
 
 ## 8. Panel text
 

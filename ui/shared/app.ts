@@ -1996,7 +1996,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (!activityClaimed) activity = null;
     if (spec.surface !== 'status' && !root.querySelector('.ap-surface-panel')) {
       // The rail's footer bar is surface chrome, not reading content: the indicator stays last in
-      // the content, directly above the bar (docs/ui.md, Rail footer).
+      // the content, directly above the bar (docs/ui.md, Surfaces › Rail footer bar).
       const footer = root.querySelector<HTMLElement>(':scope > [data-testid="rail-footer"]');
       footer?.remove();
       incomplete.paint(root, {
