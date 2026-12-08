@@ -118,7 +118,7 @@ let browserVersion = '';
 const facts: Record<string, unknown> = {};
 const perf: Record<string, unknown> = {};
 const gates: { id: string; pass: boolean; observed: unknown; limit: string }[] = [];
-const actions: { action: string; windows: number }[] = [];
+const actions: { action: string; windows: number; detail?: { cursor: boolean; at: number }[] }[] = [];
 let replies: any[] = [];
 try {
   let devtools = '';
@@ -214,7 +214,9 @@ try {
     await wait('page', `qa.requests.filter(r=>r.frame==='page'&&r.path==='/v1/search').length>${before}`, `${label}: first search request`);
     await idle();
     const windows = (await count('/v1/search')) - before;
-    actions.push({ action: label, windows });
+    // Name the windows when an action goes over the limit, so a failure shows which request was extra.
+    const detail = windows > 10 ? (await reqs(`r.frame==='page'&&r.path==='/v1/search'`)).slice(before).map((r: any) => ({ cursor: !!r.query?.cursor, at: Math.round(r.at) })) : undefined;
+    actions.push({ action: label, windows, ...(detail ? { detail } : {}) });
     return windows;
   };
   const more = (label = 'continue/load more') => act(label, () => click('page', '[data-testid="search-more"] button'));
