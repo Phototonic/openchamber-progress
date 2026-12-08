@@ -384,7 +384,8 @@ try {
       await layout(f, `${f}-${label}`, false);
       await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
       const settings = '[data-testid="settings-trigger"]', more = '[data-testid="more-trigger"]';
-      for (const [trigger, popup] of [[settings, 'settings-popup'], [more, 'more-popup']]) {
+      // The rail has no Settings gear: its Settings is a row of More.
+      for (const [trigger, popup] of f === 'panel' ? [[more, 'more-popup']] : [[settings, 'settings-popup'], [more, 'more-popup']]) {
         await click(f, trigger);
         await wait(f, `!d.querySelector('[data-testid="${popup}"]').hidden`, 'open menu in forced colours');
         check(`${f}-${label}-${popup}-focus-visible`, await guest(f, `const n=d.activeElement;return n?.matches('[role="menuitem"]')&&w.getComputedStyle(n).outlineStyle==='solid'`));

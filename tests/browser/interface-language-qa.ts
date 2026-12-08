@@ -54,9 +54,15 @@ try {
     for (const type of ['keyDown', 'keyUp']) await c.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: codes[key], ...(type === 'keyDown' && key === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : {}) });
     await settle();
   };
+  // The rail has no Settings gear: Settings is a row of More. The board keeps its gear.
+  const settingsEntry = (s: string) => s === 'panel' ? 'more-trigger' : 'settings-trigger';
   const openSettings = async (s: string) => {
-    await click(s, '[data-testid="settings-trigger"]');
-    await wait(inFrame(s, `d.querySelector('[data-testid="settings-trigger"]')?.getAttribute('aria-expanded')==='true'`), `${s}:Settings opens`);
+    await click(s, `[data-testid="${settingsEntry(s)}"]`);
+    await wait(inFrame(s, `d.querySelector('[data-testid="${settingsEntry(s)}"]')?.getAttribute('aria-expanded')==='true'`), `${s}:Settings opens`);
+    if (s === 'panel') {
+      await click(s, '[data-testid="more-settings"]');
+      await wait(inFrame(s, `!!d.querySelector('[data-testid="more-settings-back"]')`), `${s}:Settings level opens`);
+    }
   };
   const select = async (s: string, language: string) => {
     await show(s, 390); await openSettings(s);
@@ -149,14 +155,15 @@ try {
       check(`${s}:${language}:Advanced values use UI font at 390px`, fonts.length > 0 && fonts.every(font => font === bodyFont), { fonts, bodyFont });
       await shot(s, `${s}-advanced-${language}-390`);
       await click(s, '[data-testid="surface-panel-back"] button');
-      check(`${s}:Back returns focus to Settings`, await guest(s, `return d.activeElement===d.querySelector('[data-testid="settings-trigger"]')`));
+      check(`${s}:Back returns focus to Settings`, await guest(s, `return d.activeElement===d.querySelector('[data-testid="${settingsEntry(s)}"]')`));
     }
   }
   // Retain language-storage failure/race evidence from the former footer driver,
   // now through the Settings submenu. A pending save is never a false choice.
   await choose('page', 'en');
   await show('panel', 390);
-  await click('panel', '[data-testid="summary-open-progress"] button');
+  await click('panel', '[data-testid="more-trigger"]');
+  await click('panel', '[data-testid="more-summary-progress"]');
   await wait(inFrame('panel', `!!d.querySelector('[data-testid="summary-text"]')`), 'progress preview opened');
   const englishPreview = await guest<string>('panel', `return d.querySelector('[data-testid="summary-text"]').value`);
   await choose('page', 'ru');
@@ -164,6 +171,19 @@ try {
   // The Markdown serializer escapes markup in task titles; its representation has separate
   // tests. Here the retained plan title must remain literal while surrounding labels change.
   check('retained preview translates without changing plan title', englishPreview !== russianPreview && englishPreview.includes('Alpha implementation') && russianPreview.includes('Alpha implementation'));
+  // The dialog fits by measurement in the longest languages at 390, 375 and 320: heading, Close, text and
+  // Copy stay inside it and it stays inside the frame.
+  const dialogFits = (s: string) => guest<any>(s, `const cw=d.documentElement.clientWidth,dlg=d.querySelector('[data-testid="summary-preview"]'),r=dlg.getBoundingClientRect();
+    const parts=[...dlg.querySelectorAll('[data-testid="summary-heading"],[data-testid="summary-close"],[data-testid="summary-copy"],[data-testid="summary-text"]')].map(n=>{const b=n.getBoundingClientRect();return {id:n.dataset.testid,whole:b.left>=r.left-0.5&&b.right<=r.right+0.5&&n.scrollWidth<=n.clientWidth+1}});
+    return {docFits:d.documentElement.scrollWidth<=cw,dialogInside:r.left>=-0.5&&r.right<=cw+0.5,parts}`);
+  for (const language of ['ru', 'zh-CN']) {
+    await choose('page', language);
+    for (const width of [390, 375, 320]) {
+      await show('panel', width);
+      const facts = await dialogFits('panel');
+      check(`dialog fits in ${language} at ${width}`, facts.docFits && facts.dialogInside && facts.parts.length === 4 && facts.parts.every((p: any) => p.whole), facts);
+    }
+  }
   await show('panel', 390); await click('panel', '[data-testid="summary-close"]');
   await choose('page', 'en');
   await evaluate(`qa.holds=[{tag:'language-save',kind:'storage',surface:'page',op:'set',key:${js(LANGUAGE_KEY)}}]`);

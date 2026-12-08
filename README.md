@@ -22,8 +22,8 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
 - **Watch your sub-agents.** Running sub-agents get one line each. When your coordinator prepares several handoffs, each waiting note shows which handoff its tasks belong to.
 - **Open the right session's progress.** Choose **Open Agent Progress** in a session's menu, even while another chat is visible. The panel stays on the clicked session. Choose **Show current session** to follow the visible chat again without closing the rail; see [what happens when you reopen it](docs/ui.md#native-session-entry-and-optional-host-context).
 - **Read the saved plan.** Choose **Document** beside **Map** and **List**.
-- **Plan views and actions.** Switch between Map, List, Document and History. **Copy update** and **Handoff note** open previews; use the **Settings** gear for language, Setup and Troubleshooting.
-- **Make room for current plans.** The rail and board hide active plans that haven’t reported in seven days by default. Use **Hide quiet** by the rail plan chooser or board Filters to change that. No reports does not mean the work has stopped or finished.
+- **Plan views and actions.** Switch between Map, List, Document and History. In the rail, **More** holds **Copy update**, **Handoff note**, **Preview completions**, **Hide quiet plans** and **Settings** (language, Setup and Troubleshooting); the board has the same plan actions in its plan **More** and keeps a **Settings** gear.
+- **Make room for current plans.** The rail and board hide active plans that haven’t reported in seven days by default. Use **Hide quiet plans** in the rail's **More**, or the board's quiet-plan control, to change that. No reports does not mean the work has stopped or finished.
 - **Close a plan you no longer need.** Choose **More → Finish as cancelled** and confirm. History and unfinished tasks stay available; the action does not stop running agents.
 - **Honest and private.** Progress comes from what agents deliberately report, never from guesses. Everything stays in a local store on your machine.
 - **Built for everyone.** Full keyboard support, tested with the Orca screen reader, and friendly to forced colours and zoom.
@@ -63,7 +63,7 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
    ```
 
 2. Review the **Add a plugin to OpenCode** disclosure and choose **Allow and enable**. The plugin runs with your account's full access inside OpenCode.
-3. In **Agent progress**, open the **Settings** gear and choose **Setup**. Review what changes on your computer, then confirm. Setup creates a private progress folder, connects it to OpenCode, turns on recording and checks that it works. No global plugin installation is needed. Agents with `agent_progress_report` receive guidance without special prompts or agent names; reporting still depends on the agent following that guidance.
+3. In **Agent progress**, open **More → Settings → Setup** (on the board, the **Settings** gear → **Setup**). Review what changes on your computer, then confirm. Setup creates a private progress folder, connects it to OpenCode, turns on recording and checks that it works. No global plugin installation is needed. Agents with `agent_progress_report` receive guidance without special prompts or agent names; reporting still depends on the agent following that guidance.
 
 No build step or dependency install is needed. Prefer a download? Each version is also published as a ZIP on [GitHub Releases](https://github.com/Phototonic/openchamber-progress/releases).
 

@@ -3,7 +3,7 @@ import { taskHistoryReading } from '../shared/task-history-reading.ts';
 import { revisionHistory } from '../shared/revision-history-reading.ts';
 import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
 import { RecentMemory } from '../shared/refresh.ts';
-import { advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, peopleBlock, planDetail, planPicker, ProgressShell, quietCheck, quietNotice, recoveredHeading, retryRead, staleBlock, testid } from '../shared/components.ts';
+import { advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, peopleBlock, planDetail, planPicker, ProgressShell, quietNotice, recoveredHeading, retryRead, staleBlock, testid } from '../shared/components.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
 import { CompactInbox, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';
@@ -68,21 +68,20 @@ let frame: ViewContext<Ui> | null = null;
 const reporting = new ReportingHealth({ service: current => frame!.service(current), visible: () => document.visibilityState !== 'hidden', changed: () => frame?.invalidate(), copy: async text => { await navigator.clipboard.writeText(text); } });
 function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, pick?: HTMLElement | null) {
   const claim = () => reporting.claim({ key: JSON.stringify([vc.identity, vc.session?.id, plan?.key, plan?.revision, vc.read?.captureEnabled, !!vc.failure]), read: vc.read, plan, stale: !!vc.failure, counts: vc.countFacts });
+  // The chooser line: the plan chooser and the shell's one More menu, which holds the plan's
+  // actions, Hide quiet plans and Settings and stays with or without a plan.
   const bar = el('div', 'ap-rail-bar');
   const chooser = el('div', 'ap-rail-chooser');
   if (pick) chooser.append(pick);
-  chooser.append(shell.settingsButton(vc, kind => {
-    if (kind === 'setup') vc.requestSetup();
-    if (kind === 'troubleshooting') { const p = claim(); if (!p.open) p.toggle(); else p.refresh(); }
-  }));
-  // Hide quiet on the start side; the plan's Copy update and Handoff note join it at the end.
-  const tools = el('div', 'ap-rail-tools');
-  tools.append(quietCheck(vc));
-  bar.append(chooser, tools);
+  bar.append(chooser);
   root.prepend(bar);
   const notice = quietNotice(vc); if (notice) bar.after(notice);
   return shell.paint(root, vc, plan, {
-    railActions: chooser, railSummaries: tools,
+    railActions: chooser,
+    openPanel: kind => {
+      if (kind === 'setup') vc.requestSetup();
+      if (kind === 'troubleshooting') { const p = claim(); if (!p.open) p.toggle(); else p.refresh(); }
+    },
     closePanel: kind => { if (kind === 'setup') retireSetupSteps(); },
     renderPanel: kind => {
       if (kind === 'setup') return setupBlock(vc);
@@ -195,7 +194,7 @@ startView<Ui>({
       const state = testid(el('p', 'ap-note', text[vc.progressContext]), 'session-action-context');
       state.setAttribute('role', 'status');
       root.append(state);
-      if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale));
+      if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale, true));
       surface(root, vc, null);
       return;
     }
@@ -203,7 +202,7 @@ startView<Ui>({
     if (!read) {
       if (vc.progressAction && failure?.code === 'ACTION_CONTEXT') root.append(testid(el('p', 'ap-note', ACTION_READ_REFUSED[language]), 'session-action-read-refused'));
       if (!vc.session?.id) root.append(emptyBlock('unscoped-state', t.noSession, t.openProgress));
-      if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale));
+      if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale, true));
       else if (vc.health && !vc.health.ready) {
         root.append(setupNeeded(vc, t));
       } else if (vc.session?.id) root.append(loadingBlock(env.locale));
@@ -343,7 +342,6 @@ function current(vc: ViewContext<Ui>) {
 function hooks(vc: ViewContext<Ui>, plan: PlanView) {
   return {
     detail: vc.detail(plan),
-    summary: vc.summary(plan),
     retryDetail: vc.retry,
     document: { get: () => vc.document(plan), request: () => vc.requestDocument(plan) },
   };

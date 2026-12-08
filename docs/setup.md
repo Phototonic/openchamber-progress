@@ -108,8 +108,9 @@ Nothing is requested before the link is activated. Activating it asks the host
 once to open that address, through the same host opener as other external links;
 the UI never opens it itself, and the link is withheld when the host offers no
 opener. A refusal shows a short failure notice.
-The **Settings** gear opens **Setup** without leaving the current session,
-even when there is no readable plan. **Back** returns focus to the gear.
+On the rail, **More → Settings → Setup** opens **Setup** without leaving the current
+session, even when there is no readable plan; the board's **Settings** gear does the
+same. **Back** returns focus to the control that opened it.
 Language follows **Settings → Language**, including before setup is complete; changing it never confirms a
 Setup action. Troubleshooting's Advanced details and copied support summary
 retain the diagnostic vocabulary needed for support.

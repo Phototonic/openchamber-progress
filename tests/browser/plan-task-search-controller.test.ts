@@ -15,6 +15,7 @@ import * as summaries from '../../ui/shared/summary.ts';
 import * as cleanup from '../../ui/shared/cleanup.ts';
 import * as refresh from '../../ui/shared/refresh.ts';
 import * as path from '../../ui/shared/path.ts';
+import * as overlay from '../../ui/shared/overlay.ts';
 import * as language from '../../ui/shared/language.ts';
 import * as sessionContext from '../../ui/shared/session-context.ts';
 import * as digestModule from '../../ui/shared/change-digest.ts';
@@ -73,6 +74,7 @@ function frame(svc: SearchProxy, surface: 'page' | 'panel' | 'status' = 'page', 
       if (name === './cleanup.ts') return cleanup;
       if (name === './refresh.ts') return refresh;
       if (name === './path.ts') return path;
+      if (name === './overlay.ts') return overlay;
       if (name === './language.ts') return language;
       if (name === './session-context.ts') return sessionContext;
       if (name === './change-digest.ts') return digestModule;
