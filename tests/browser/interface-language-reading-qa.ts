@@ -285,8 +285,10 @@ try {
   const detailReads = await evaluate<number>(`qa.requests.filter(q=>q.surface==='page'&&q.path==='/v1/plan').length`);
   await click('[data-testid="detail-loading"] button');
   await wait(`qa.requests.filter(q=>q.surface==='page'&&q.path==='/v1/plan').length>${detailReads}&&${condition(`!!d.querySelector('[data-testid="detail-loading"] button')`)}`, 'current-visit historical snapshot');
-  await wait(condition(`!!d.querySelector('[data-testid="summary-open-progress"] button')`), 'historical actions');
-  await click('[data-testid="summary-open-progress"] button');
+  await wait(condition(`!!d.querySelector('[data-testid="more-trigger"]')`), 'historical actions');
+  await click('[data-testid="more-trigger"]');
+  await wait(condition(`!!d.querySelector('[data-testid="more-summary-progress"]')`), 'Copy update in More');
+  await click('[data-testid="more-summary-progress"]');
   await wait(condition(`!!d.querySelector('button[data-testid="summary-only"]')`), 'summary-only choice');
   await click('button[data-testid="summary-only"]');
   const historical = await guest(`return d.querySelector('[data-testid="summary-text"]')?.value`);

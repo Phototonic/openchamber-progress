@@ -105,7 +105,7 @@ try {
     const id = `${surface}-${size}-${theme}-${locale}`, words = WORDS[locale];
     await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture.port}/` });
     await viewport(size);
-    await wait(surface, `!!d.querySelector('[data-testid="settings-trigger"]')`);
+    await wait(surface, `!!d.querySelector('[data-testid="${surface === 'panel' ? 'more-trigger' : 'settings-trigger'}"]')`);
     if (theme === 'dark') await evaluate(`qa.dark();document.body.style.background='#191b20';true`);
     const phone = size <= 390;
     const url = await evaluate<string>(`qa.seed(undefined);Object.assign(qa.ctx,{locale:${js(locale)},device:{formFactor:${js(phone ? 'phone' : 'desktop')},pointer:${js(phone ? 'coarse' : 'fine')},insets:{top:0,right:0,bottom:0,left:0},keyboard:0}});qa.show(${js(surface)},${size});qa.reload(${js(surface)});frame(${js(surface)}).src`);

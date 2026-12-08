@@ -68,7 +68,7 @@ try {
     const png = await c.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width, height, scale: 1 } });
     writeFileSync(join(artifacts, `${name}.png`), Buffer.from(png.data, 'base64')); screenshots.push(`${name}.png`);
   };
-  const back = async (surface: string, opener = 'settings-trigger') => {
+  const back = async (surface: string, opener = surface === 'panel' ? 'more-trigger' : 'settings-trigger') => {
     await click(surface, '[data-testid="surface-panel-back"] button');
     await wait(surface, `!d.querySelector('[data-testid="surface-panel-heading"]') && d.activeElement?.dataset.testid===${js(opener)}`);
   };
@@ -107,7 +107,7 @@ try {
     const noOverflow = (surface: string) => guest<boolean>(surface, 'return d.documentElement.scrollWidth<=d.documentElement.clientWidth');
 
     await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture!.port}/` });
-    await wait('panel', `!!d.querySelector('[data-testid="settings-trigger"]')`);
+    await wait('panel', `!!d.querySelector('[data-testid="more-trigger"]')`);
     await setLinks(owner);
     const projects = { kind: 'projects', state: 'ready', projects: [{ id: 'alpha', name: 'Alpha', directory: '/fixture/Alpha' }] };
     await evaluate(`document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');
@@ -376,11 +376,18 @@ try {
   // Focused iteration mode; the ordinary invocation still runs the full shell matrix.
   if (!process.argv.includes('--review-only') && !linkedOnly) {
   await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture.port}/` });
-  await wait('panel', `!!d.querySelector('[data-testid="settings-trigger"]')`);
+  await wait('panel', `!!d.querySelector('[data-testid="more-trigger"]')`);
   // Only fixture chrome changes here, never guest styles or control state.
   await evaluate(`document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');qa.context(${js(fixture.session)});true`);
   const settings = '[data-testid="settings-trigger"]';
-  const popup = '[data-testid="settings-popup"]:not([hidden])';
+  // The rail has no Settings gear: its entry is More and Settings is a row of it.
+  const entryId = (surface: string) => surface === 'panel' ? 'more-trigger' : 'settings-trigger';
+  const entry = (surface: string) => `[data-testid="${entryId(surface)}"]`;
+  const popupOf = (surface: string) => `[data-testid="${surface === 'panel' ? 'more' : 'settings'}-popup"]:not([hidden])`;
+  const openSettings = async (surface: string) => {
+    await click(surface, entry(surface));
+    if (surface === 'panel') await click(surface, '[data-menu-id="settings"]');
+  };
   const active = (id: string) => `d.activeElement?.dataset.menuId===${js(id)} && d.activeElement.tabIndex===0`;
   const appearing = (selector: string) => `!!d.querySelector(${js(selector)})`;
   const warning = appearing('[data-testid="capture-off"]');
@@ -389,13 +396,13 @@ try {
     await viewport(size);
     await evaluate(`qa.show(${js(surface)},${size});true`);
     await wait(surface, `${appearing('[data-testid="surface-header"]')} && !${warning} && w.__qaClock.pending.size>0`);
-    await click(surface, settings);
+    await openSettings(surface);
     await key('End');
     await wait(surface, active('troubleshooting'));
     await guest(surface, `w.qaMoreRow=d.activeElement;return true`);
     await evaluate(`qa.mode='recording-off';qa.tick(${js(surface)});true`);
     await wait(surface, warning); // Prove the warning painted without waiting for More to close.
-    check(`${surface}-more-keeps-focus-through-warning`, await guest(surface, `return ${appearing(popup)} && ${active('troubleshooting')} && d.activeElement===w.qaMoreRow`));
+    check(`${surface}-more-keeps-focus-through-warning`, await guest(surface, `return ${appearing(popupOf(surface))} && ${active('troubleshooting')} && d.activeElement===w.qaMoreRow`));
     await shot(`${surface}-more-after-warning`);
     await click(surface, '[data-menu-id="language"]');
     await key('End');
@@ -404,23 +411,23 @@ try {
     await wait(surface, `w.__qaClock.pending.size>0`);
     await evaluate(`qa.mode='plan';qa.tick(${js(surface)});true`);
     await wait(surface, `!${warning}`);
-    check(`${surface}-language-keeps-focus-through-repaint`, await guest(surface, `return ${appearing(popup)} && ${active('language-zh-CN')} && d.activeElement===w.qaMoreRow`));
+    check(`${surface}-language-keeps-focus-through-repaint`, await guest(surface, `return ${appearing(popupOf(surface))} && ${active('language-zh-CN')} && d.activeElement===w.qaMoreRow`));
     await evaluate(`qa.ready(${js(surface)},{features:{deviceStorage:false}});true`);
     await wait(surface, `d.querySelector('[data-menu-id="language-zh-CN"]')?.disabled===true`);
-    const availability = await guest(surface, `return {open:${appearing(popup)},active:d.activeElement?.dataset.menuId,hasFocus:d.hasFocus(),radioDisabled:[...d.querySelectorAll('[role="menuitemradio"]')].every(n=>n.disabled && n.tabIndex===-1)}`);
+    const availability = await guest(surface, `return {open:${appearing(popupOf(surface))},active:d.activeElement?.dataset.menuId,hasFocus:d.hasFocus(),radioDisabled:[...d.querySelectorAll('[role="menuitemradio"]')].every(n=>n.disabled && n.tabIndex===-1)}`);
     check(`${surface}-language-updates-availability`, availability.open && availability.active === 'language-back' && availability.radioDisabled, availability);
     await key('Escape');
-    check(`${surface}-repainted-menu-escape`, await guest(surface, `return !${appearing(popup)} && d.activeElement===d.querySelector(${js(settings)})`));
+    check(`${surface}-repainted-menu-escape`, await guest(surface, `return !${appearing(popupOf(surface))} && d.activeElement===d.querySelector(${js(entry(surface))})`));
     await evaluate(`qa.ready(${js(surface)},{features:{deviceStorage:true}});true`);
-    await click(surface, settings);
+    await click(surface, entry(surface));
     await click(surface, '[data-testid="state-word"]');
-    check(`${surface}-repainted-menu-outside-press`, await guest(surface, `return !${appearing(popup)}`));
-    await click(surface, settings);
+    check(`${surface}-repainted-menu-outside-press`, await guest(surface, `return !${appearing(popupOf(surface))}`));
+    await click(surface, entry(surface));
     await key('Tab');
-    check(`${surface}-repainted-menu-focus-departure`, await guest(surface, `return !${appearing(popup)}`));
-    await click(surface, settings);
+    check(`${surface}-repainted-menu-focus-departure`, await guest(surface, `return !${appearing(popupOf(surface))}`));
+    await openSettings(surface);
     await click(surface, '[data-menu-id="setup"]');
-    await wait(surface, `${appearing('[data-testid="surface-panel-setup"]')} && !${appearing(popup)}`);
+    await wait(surface, `${appearing('[data-testid="surface-panel-setup"]')} && !${appearing(popupOf(surface))}`);
     await back(surface);
   }
   for (const size of [390, 1280]) for (const locale of ['en', 'ru', 'zh-CN'] as const) for (const theme of ['light', 'dark']) for (const surface of ['panel', 'page']) {
@@ -438,25 +445,25 @@ try {
     }
     await wait(surface, `!!d.querySelector('.ap-tasks[data-complete]')`);
     await guest(surface, 'w.scrollTo(0,0);return true');
-    const summaryButtons = await guest<{ variant: string; width: number; height: number; fits: boolean }[]>(surface, `
-      return [...d.querySelectorAll('[data-testid^="summary-open-"] button')].map(button => {
-        const r = button.getBoundingClientRect();
-        return { variant: button.dataset.variant, width: r.width, height: r.height,
-          fits: r.left >= 0 && r.right <= w.innerWidth + 0.5 && button.scrollWidth <= button.clientWidth + 1 };
-      });`);
-    check(`${id}-compact-summary-actions`, summaryButtons.length === 2 && summaryButtons.every(b =>
-      b.variant === 'ghost' && b.fits && (size === 390 ? b.height >= 44 && b.width >= 44 : b.height === 24)), summaryButtons);
+    // Copy update, Handoff note, Preview completions, Hide quiet plans and Settings are rows of More:
+    // no header button, rail tool strip or Settings gear remains on the rail.
+    const header = await guest<{ summaryButtons: number; tools: number; gear: number; more: { width: number; height: number; fits: boolean } }>(surface, `
+      const more = d.querySelector('[data-testid="more-trigger"]'), r = more.getBoundingClientRect();
+      return { summaryButtons: d.querySelectorAll('[data-testid^="summary-open-"]').length, tools: d.querySelectorAll('.ap-rail-tools').length,
+        gear: ${surface === 'panel' ? "d.querySelectorAll('[data-testid=\"settings-trigger\"]').length" : '0'},
+        more: { width: r.width, height: r.height, fits: r.left >= 0 && r.right <= w.innerWidth + 0.5 } };`);
+    check(`${id}-header-has-only-more`, header.summaryButtons === 0 && header.tools === 0 && header.gear === 0 && header.more.fits && (size === 390 ? header.more.height >= 44 && header.more.width >= 44 : true), header);
     await shot(`${id}-view`);
     if (locale === 'en' && ((surface === 'panel' && size === 390 && theme === 'light') ||
-        (surface === 'page' && size === 1280 && theme === 'dark'))) await shot(`${id}-summary-actions`, 230);
+        (surface === 'page' && size === 1280 && theme === 'dark'))) await shot(`${id}-header`, 230);
     if (size === 390 && locale === 'en' && theme === 'light') {
       await guest(surface, `w.layoutCopies=0;Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:async()=>{w.layoutCopies++}}});return true`);
       for (const mode of ['progress', 'handoff']) {
-        const opener = `[data-testid="summary-open-${mode}"] button`;
-        await click(surface, opener);
-        await wait(surface, `!!d.querySelector('[data-testid="summary-text"]')?.value`);
+        await click(surface, '[data-testid="more-trigger"]');
+        await click(surface, `[data-testid="more-summary-${mode}"]`);
+        await wait(surface, `!!d.querySelector('[data-testid="summary-text"]')?.value&&d.querySelector('[data-testid="summary-preview"]')?.getAttribute('role')==='dialog'`);
         await click(surface, '[data-testid="summary-close"]');
-        await wait(surface, `!d.querySelector('[data-testid="summary-preview"]')&&d.activeElement===d.querySelector(${js(opener)})`);
+        await wait(surface, `!d.querySelector('[data-testid="summary-preview"]')&&d.activeElement===d.querySelector('[data-testid="more-trigger"]')`);
         check(`${surface}-summary-${mode}-opens-and-closes-without-copy`, await guest(surface, 'return w.layoutCopies===0'));
       }
     }
@@ -464,7 +471,8 @@ try {
     await wait(surface, `d.querySelector('[data-testid="more-trigger"]').getAttribute('aria-expanded')==='true'`);
     check(`${id}-one-menu`, await guest(surface, `return d.querySelectorAll('[data-testid="more-trigger"]').length===1 && d.querySelectorAll('[role="menu"]:not([hidden])').length===1`));
     await key('End');
-    check(`${id}-end`, await guest(surface, `return d.activeElement?.dataset.menuId==='sessions'`));
+    // The rail's last row is Settings (the board's is Sessions).
+    check(`${id}-end`, await guest(surface, `return d.activeElement?.dataset.menuId===${js(surface === 'panel' ? 'settings' : 'sessions')}`));
     await key('Home');
     for (const letter of t.sessions) await key(letter);
     check(`${id}-typeahead`, await guest(surface, `return d.activeElement?.dataset.menuId==='sessions'`));
@@ -472,14 +480,16 @@ try {
     const frameId = tree.frameTree.childFrames.find((f: any) => f.frame.url.includes(`/ui/${surface}/`)).frame.id;
     const ax = await c.send('Accessibility.getFullAXTree', { frameId });
     const names = ax.nodes.filter((n: any) => ['menu', 'menuitem', 'button'].includes(n.role?.value)).map((n: any) => [n.role.value, n.name?.value]);
-    check(`${id}-accessible-menu`, names.some(([r, n]: string[]) => r === 'menu' && n === t.more) && names.some(([r, n]: string[]) => r === 'menuitem' && n?.startsWith(t.sessions)) && names.some(([r, n]: string[]) => r === 'button' && n === t.settings), names);
+    check(`${id}-accessible-menu`, names.some(([r, n]: string[]) => r === 'menu' && n === t.more) && names.some(([r, n]: string[]) => r === 'menuitem' && n?.startsWith(t.sessions)) && (surface === 'panel' ? names.some(([r, n]: string[]) => r === 'menuitem' && n?.startsWith(t.settings)) : names.some(([r, n]: string[]) => r === 'button' && n === t.settings)), names);
     if (size === 390) check(`${id}-targets`, await guest(surface, `return [...d.querySelectorAll('[role="menu"]:not([hidden]) [role="menuitem"]')].every(n=>n.getBoundingClientRect().height>=44)`));
     await shot(`${id}-more`);
     await key('Escape');
     check(`${id}-escape-focus`, await guest(surface, `return d.activeElement?.dataset.testid==='more-trigger'`));
-    await click(surface, settings); await key('Escape');
+    await click(surface, entry(surface)); await key('Escape');
     await key('ArrowDown');
     await key('End'); await key('Enter');
+    // The rail's last row drills into Settings, whose last row is Troubleshooting.
+    if (surface === 'panel') { await key('End'); await key('Enter'); }
     await wait(surface, `!!d.querySelector('[data-testid="surface-panel-troubleshooting"]')`);
     check(`${id}-panel-focus`, await guest(surface, `return d.activeElement?.dataset.testid==='surface-panel-heading'`));
     check(`${id}-advanced-folded`, await guest(surface, `return !d.querySelector('[data-testid="advanced-details"]').open`));
@@ -505,58 +515,59 @@ try {
     await wait(surface, `!!d.querySelector('[data-testid="history-P-alpha"]') || (!!d.querySelector('[data-testid^="history-"] h3') && d.querySelector('[data-testid="plan-view-history"] button').getAttribute('aria-pressed')==='true')`);
     check(`${id}-history-revisions`, await guest(surface, `return d.querySelectorAll('[data-testid="surface-header"]').length===1 && !d.querySelector('[data-testid="surface-panel-heading"]')`));
     for (const kind of ['sessions', 'setup']) {
-      await click(surface, kind === 'sessions' ? '[data-testid="more-trigger"]' : settings);
+      if (kind === 'sessions') await click(surface, '[data-testid="more-trigger"]'); else await openSettings(surface);
       await click(surface, `[data-menu-id="${kind}"]`);
       await wait(surface, `!!d.querySelector('[data-testid="surface-panel-${kind}"]')`);
-      await back(surface, kind === 'sessions' ? 'more-trigger' : 'settings-trigger');
+      await back(surface, kind === 'sessions' ? 'more-trigger' : entryId(surface));
     }
     // Language is a radio submenu, not a second selector on the default surface.
-    await click(surface, settings);
+    await openSettings(surface);
     await click(surface, '[data-menu-id="language"]');
     await wait(surface, `d.querySelectorAll('[role="menuitemradio"]').length===4`);
     await click(surface, '[data-menu-id="language-ru"]');
     await wait(surface, `d.documentElement.lang==='ru'`);
-    await click(surface, settings); await click(surface, '[data-menu-id="language"]');
+    await openSettings(surface); await click(surface, '[data-menu-id="language"]');
     await click(surface, '[data-menu-id="language-auto"]');
     await wait(surface, `d.documentElement.lang===${js(locale)}`);
     check(`${id}-no-overflow`, await guest(surface, 'return d.documentElement.scrollWidth<=d.documentElement.clientWidth'));
   }
-  // Rail Copy update and Handoff note share the Hide quiet row: small beside it at 390 CSS px,
-  // wrapping inside 320 with Russian labels, and 44 px targets under a coarse pointer.
-  const quietRow = `const q=d.querySelector('.ap-quiet-check'),row=q?.parentElement`;
-  const railActions = (expected: string[]) => guest<any>('panel', `${quietRow},cw=d.documentElement.clientWidth;
-    const box=n=>{const r=n.getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width,height:r.height}};
-    const text=q.querySelector('span:not(.ap-quiet-track):not([hidden])'),t=box(text),l=box(q),rb=box(row);
-    const buttons=['progress','handoff'].map(m=>d.querySelector('[data-testid="summary-open-'+m+'"] button'));
-    const hits=(n,r)=>[[r.left+2,(r.top+r.bottom)/2],[r.right-2,(r.top+r.bottom)/2],[(r.left+r.right)/2,(r.top+r.bottom)/2]].every(([x,y])=>n.contains(d.elementFromPoint(x,y)));
-    const apart=(a,b)=>a.right<=b.left+0.5||b.right<=a.left+0.5||a.bottom<=b.top+0.5||b.bottom<=a.top+0.5;
-    return {cw,docFits:d.documentElement.scrollWidth<=cw,rowFits:row.scrollWidth<=row.clientWidth&&rb.left>=-0.5&&rb.right<=cw+0.5,row:rb,
-      quiet:{text:text.textContent,whole:t.left>=l.left-0.5&&t.right<=l.right+0.5&&l.left>=rb.left-0.5&&l.right<=rb.right+0.5&&q.scrollWidth<=q.clientWidth+1&&hits(q,t),box:l},
-      buttons:buttons.map((b,i)=>{if(!b)return null;const r=box(b);
-        return {label:b.textContent,expected:${js(expected)}[i],inRow:row.contains(b),...r,
-          visible:r.left>=rb.left-0.5&&r.right<=rb.right+0.5&&apart(r,l)&&b.scrollWidth<=b.clientWidth+1&&b.scrollHeight<=b.clientHeight+1&&hits(b,r)&&b.checkVisibility()}})}`);
-  const railCase = async (size: number, locale: 'en' | 'ru', pointer: 'fine' | 'coarse') => {
+  // The rail's one More menu fits by measurement: the header stays on its line, the popup stays inside
+  // the viewport and no row clips its text, at 390, 375 and 320 CSS px with the longest labels, and
+  // rows and trigger are 44 px targets under a coarse pointer.
+  const railCase = async (size: number, locale: 'en' | 'ru' | 'zh-CN', pointer: 'fine' | 'coarse') => {
     await viewport(size, 844, pointer === 'coarse');
     await evaluate(`qa.show('panel',${size});qa.ready('panel',{locale:${js(locale)},device:{formFactor:${js(pointer === 'coarse' ? 'phone' : 'desktop')},pointer:${js(pointer)},insets:{top:0,right:0,bottom:0,left:0},keyboard:0}});true`);
-    await wait('panel', `w.innerWidth===${size} && d.documentElement.lang===${js(locale)} && d.documentElement.dataset.devicePointer===${js(pointer)} && !!d.querySelector('[data-testid="summary-open-handoff"] button')`);
+    await wait('panel', `w.innerWidth===${size} && d.documentElement.lang===${js(locale)} && d.documentElement.dataset.devicePointer===${js(pointer)} && !!d.querySelector('[data-testid="more-trigger"]')`);
     await guest('panel', 'w.scrollTo(0,0);return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r)))');
-    const labels = { en: ['Copy update', 'Handoff note'], ru: ['Копировать отчёт', 'Заметка для передачи'] }[locale];
-    const facts = await railActions(labels);
-    const id = `rail-plan-actions-${size}-${locale}-${pointer}`;
-    check(`${id}-buttons-in-quiet-row`, facts.buttons.every((b: any) => b?.inRow && b.label === b.expected), facts.buttons);
-    check(`${id}-fits`, facts.docFits && facts.rowFits && facts.quiet.whole && facts.quiet.text === { en: 'Hide quiet', ru: 'Скрыть без отчётов' }[locale] && facts.buttons.every((b: any) => b.visible), facts);
-    if (pointer === 'coarse') check(`${id}-44px-targets`, facts.buttons.every((b: any) => b.height >= 44 && b.width >= 44), facts.buttons);
-    return { id, facts };
+    const id = `rail-more-${size}-${locale}-${pointer}`;
+    await click('panel', '[data-testid="more-trigger"]');
+    await wait('panel', `!!d.querySelector('[data-testid="more-popup"]:not([hidden]) [data-menu-id="settings"]')`);
+    const measure = (level: string) => guest<any>('panel', `const cw=d.documentElement.clientWidth,popup=d.querySelector('[data-testid="more-popup"]'),pr=popup.getBoundingClientRect();
+      const rows=[...popup.querySelectorAll('[role^="menuitem"]')].filter(n=>n.checkVisibility());
+      const trigger=d.querySelector('[data-testid="more-trigger"]').getBoundingClientRect(),notes=[...popup.querySelectorAll('p.ap-note')].filter(n=>n.checkVisibility());
+      return {level:${js(level)},cw,docFits:d.documentElement.scrollWidth<=cw,popup:{left:pr.left,right:pr.right,inside:pr.left>=-0.5&&pr.right<=cw+0.5},
+        trigger:{width:trigger.width,height:trigger.height,inside:trigger.left>=-0.5&&trigger.right<=cw+0.5},
+        rows:rows.map(n=>{const r=n.getBoundingClientRect();return {id:n.dataset.menuId,text:n.textContent,height:r.height,whole:n.scrollWidth<=n.clientWidth+1&&r.left>=pr.left-0.5&&r.right<=pr.right+0.5}}),
+        notes:notes.map(n=>({text:n.textContent,whole:n.scrollWidth<=n.clientWidth+1}))}`);
+    const top = await measure('top');
+    check(`${id}-top-fits`, top.docFits && top.popup.inside && top.trigger.inside && top.rows.length >= 2 && top.rows.every((r: any) => r.whole), top);
+    if (pointer === 'coarse') check(`${id}-44px-targets`, top.trigger.height >= 44 && top.trigger.width >= 44 && top.rows.every((r: any) => r.height >= 44), top);
+    await click('panel', '[data-menu-id="settings"]');
+    await wait('panel', `!!d.querySelector('[data-testid="more-popup"] [data-menu-id="settings-back"]')`);
+    const settingsLevel = await measure('settings');
+    check(`${id}-settings-fits`, settingsLevel.docFits && settingsLevel.popup.inside && settingsLevel.rows.every((r: any) => r.whole), settingsLevel);
+    await click('panel', '[data-menu-id="language"]');
+    await wait('panel', `!!d.querySelector('[data-testid="more-popup"] [data-menu-id="language-back"]')`);
+    const languageLevel = await measure('language');
+    check(`${id}-language-fits`, languageLevel.docFits && languageLevel.popup.inside && languageLevel.rows.every((r: any) => r.whole) && languageLevel.notes.every((n: any) => n.whole), languageLevel);
+    await key('Escape');
+    return { id };
   };
   {
-    const { id, facts } = await railCase(390, 'en', 'fine');
-    const q = facts.quiet.box;
-    check(`${id}-share-the-switch-line`, facts.buttons.every((b: any) => b.top < q.bottom && b.bottom > q.top && b.left >= q.right), { quiet: q, buttons: facts.buttons });
-    check(`${id}-small-not-full-width`, facts.buttons.every((b: any) => b.width < facts.row.width / 2), { row: facts.row, buttons: facts.buttons });
-    await shot('rail-390-plan-actions-row', 240);
+    await railCase(390, 'en', 'fine');
     await railCase(390, 'en', 'coarse');
-    for (const locale of ['en', 'ru'] as const) for (const pointer of ['fine', 'coarse'] as const) await railCase(320, locale, pointer);
-    await shot('rail-320-ru-coarse-plan-actions-row', 260);
+    for (const size of [390, 375, 320]) for (const locale of ['ru', 'zh-CN'] as const) await railCase(size, locale, 'coarse');
+    await shot('rail-320-ru-coarse-more', 360);
     await evaluate(`qa.ready('panel',{locale:'en'});true`);
   }
   for (const mode of ['empty', 'setup', 'failure', 'port-busy']) for (const locale of ['en', 'ru', 'zh-CN'] as const) for (const surface of ['panel', 'page']) {
@@ -566,7 +577,7 @@ try {
     if (captureBusy) await evaluate(`qa.dark();document.body.style.background='#191b20';true`);
     const url = await evaluate<string>(`qa.mode=${js(mode)};qa.seed(undefined);qa.ctx.locale=${js(locale)};qa.show(${js(surface)},${size});qa.reload(${js(surface)});frame(${js(surface)}).src`);
     const state = mode === 'empty' ? 'empty-state' : mode === 'setup' ? 'setup-needed' : 'state-busy';
-    await wait(surface, `w.location.href===${js(url)} && d.documentElement.lang===${js(locale)} && !!d.querySelector('[data-testid="${state}"]') && !!d.querySelector(${js(settings)})`);
+    await wait(surface, `w.location.href===${js(url)} && d.documentElement.lang===${js(locale)} && !!d.querySelector('[data-testid="${state}"]') && !!d.querySelector(${js(entry(surface))})`);
     if (mode === 'port-busy') {
       const { title, body } = failureCopy('busy', locale);
       check(`${surface}-${mode}-${locale}-busy-copy`, await guest(surface, `const t=d.querySelector('[data-testid="state-busy"]').textContent;return t.includes(${js(title)})&&t.includes(${js(body)})&&!d.querySelector('[data-testid="state-unavailable"]')`));
@@ -574,10 +585,18 @@ try {
     }
     check(`${surface}-${mode}-${locale}-no-document-button`, await guest(surface, `return !d.querySelector('[data-testid="plan-view-document"]')`));
     if (surface === 'panel' && mode === 'empty') {
-      const row = await guest<any>('panel', `${quietRow};return {quiet:!!q,alone:!!row&&row.children.length===1&&row.firstElementChild===q,summaries:!!d.querySelector('[data-testid^="summary-open-"]'),buttons:row?[...row.querySelectorAll('button')].length:-1}`);
-      check(`panel-empty-${locale}-quiet-row-holds-only-hide-quiet`, row.quiet && row.alone && !row.summaries && row.buttons === 0, row);
+      // Without a plan, More holds exactly the quiet choice and Settings.
+      await click('panel', entry('panel'));
+      const rows = await guest<string[]>('panel', `return [...d.querySelectorAll('[data-testid="more-popup"] [data-menu-id]')].map(n=>n.dataset.menuId)`);
+      check(`panel-empty-${locale}-more-holds-only-quiet-and-settings`, JSON.stringify(rows) === JSON.stringify(['quiet-plan-filter', 'settings']), rows);
+      // Both rows are reachable by keyboard without a plan.
+      await key('Home');
+      check(`panel-empty-${locale}-keyboard-reaches-quiet`, await guest('panel', `return d.activeElement?.dataset.menuId==='quiet-plan-filter'`));
+      await key('End');
+      check(`panel-empty-${locale}-keyboard-reaches-settings`, await guest('panel', `return d.activeElement?.dataset.menuId==='settings'`));
+      await key('Escape');
     }
-    await click(surface, settings);
+    await openSettings(surface);
     for (const id of ['language', 'setup', 'troubleshooting']) check(`${surface}-${mode}-${id}`, await guest(surface, `return !!d.querySelector('[data-menu-id="${id}"]')`));
     await shot(`${surface}-${mode}-${locale}-more`);
     await key('Escape');
@@ -596,11 +615,11 @@ try {
     const url = await evaluate<string>(`(()=>{const s=${js(surface)};qa.mode='setup-refused';qa.seed(undefined);Object.assign(qa.ctx,{locale:${js(locale)},device:{formFactor:${js(size === 390 ? 'phone' : 'desktop')},pointer:${js(size === 390 ? 'coarse' : 'fine')},insets:{top:0,right:0,bottom:0,left:0},keyboard:0}});qa.show(s,${size});qa.reload(s);return frame(s).src})()`);
     await wait(surface, `w.location.href===${js(url)} && d.documentElement.lang===${js(locale)} && !!d.querySelector('[data-testid="state-setup-refused"]')`);
     const refusal = await guest<string>(surface, `return d.querySelector('[data-testid="state-setup-refused"]').textContent`);
-    check(`${id}-guidance`, refusal.includes(t.setup) && (locale === 'zh-CN' ? refusal.includes('齿轮') : refusal.includes(t.settings)), refusal);
+    check(`${id}-guidance`, refusal.includes(t.setup) && refusal.includes(t.settings) && (surface === 'panel' ? refusal.includes(t.more) : !refusal.includes(t.more)), refusal);
     check(`${id}-not-outage-or-empty`, await guest(surface, `return !d.querySelector('[data-testid="state-unavailable"],[data-testid="setup-needed"],[data-testid="empty-state"]')`));
     check(`${id}-admission-only`, await evaluate(`qa.requests.slice(${mark}).filter(q=>q.surface===${js(surface)}).map(q=>q.path).join(',')==='/health,/v1/setup,/health'`));
     const opening = await evaluate<number>('qa.requests.length');
-    await click(surface, settings);
+    await openSettings(surface);
     await click(surface, '[data-menu-id="setup"]');
     await wait(surface, `!!d.querySelector('[data-testid="surface-panel-setup"] [data-testid="setup-details"]') &&
       parent.qa.responses.some(r=>r.request>=${opening} && r.surface===${js(surface)} && r.path==='/v1/setup' && r.status===200)`);
@@ -646,9 +665,9 @@ try {
   check('setup-refusal-server-observed-no-mutations', fixture.requests.length > 0 && fixture.requests.every(q => q.method === 'GET' && ['/health', '/v1/setup'].includes(q.path)), fixture.requests);
   // Older host: explicit disabled language choices, no storage fallback.
   const unsupportedUrl = await evaluate<string>(`qa.mode='empty';qa.ready('panel',{features:{deviceStorage:false}});qa.reload('panel');frame('panel').src`);
-  await wait('panel', `w.location.href===${js(unsupportedUrl)} && !!d.querySelector('[data-testid="empty-state"]') && !!d.querySelector(${js(settings)})`);
+  await wait('panel', `w.location.href===${js(unsupportedUrl)} && !!d.querySelector('[data-testid="empty-state"]') && !!d.querySelector(${js(entry('panel'))})`);
   await evaluate(`qa.show('panel',390);true`);
-  await click('panel', settings); await click('panel', '[data-menu-id="language"]');
+  await openSettings('panel'); await click('panel', '[data-menu-id="language"]');
   check('unsupported-language', await guest('panel', `return [...d.querySelectorAll('[role="menuitemradio"]')].every(n=>n.disabled)`));
   check('no-guest-errors', browser.page.errors.length === 0, browser.page.errors);
   }

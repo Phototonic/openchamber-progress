@@ -17,6 +17,7 @@ import {
 import { readiness } from '../../ui/shared/readiness.ts';
 import * as refresh from '../../ui/shared/refresh.ts';
 import * as path from '../../ui/shared/path.ts';
+import * as overlay from '../../ui/shared/overlay.ts';
 import * as cleanup from '../../ui/shared/cleanup.ts';
 import * as source from '../../ui/shared/source.ts';
 import * as language from '../../ui/shared/language.ts';
@@ -362,6 +363,7 @@ function controller(options: { surface?: 'panel' | 'status'; heads?: boolean } =
       if (name === './session-context.ts') return sessionContext;
       if (name === './refresh.ts') return refresh;
       if (name === './path.ts') return path;
+      if (name === './overlay.ts') return overlay;
       if (name === './components.ts') return { el: node, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };
       if (name === './live.ts') return { LiveWorkspace: class { snapshot: unknown = EMPTY_LIVE; sessionSubscriptionCount = 0; constructor(_h: unknown, _n: number, changed: () => void) { liveChanged = changed; liveInstance = this; } start() {} restart() {} want() {} dispose() {} } };
       if (name === './official.ts') return { OfficialMainState: class { check = async () => ({ next: null, apply: () => false }); } };

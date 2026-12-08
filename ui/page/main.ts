@@ -1065,7 +1065,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     // D8 wiring (S2-H): pass `pending: true` while this reading's default view is undecided, so
     // only the loading placeholder paints (no complete rows) until Progress or Map is settled.
     const article = planDetail(plan, env, {
-      detail: vc.detail(plan), summary: vc.summary(plan), retryDetail: vc.retry, document: docHooks,
+      detail: vc.detail(plan), retryDetail: vc.retry, document: docHooks,
       activity: vc.planActivity(plan),
       taskHistory: retrospective.open,
     }, { document: 'omit', compareSession, reading: vc.reading, pending: viewChoice.current.pending, shell: true });

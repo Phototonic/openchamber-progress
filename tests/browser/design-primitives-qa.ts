@@ -212,6 +212,15 @@ async function overlayQa(q: Q, ax: () => Promise<any[]>, listeners: () => Promis
     // A checked row that also has a value is a flex row now: its "✓ " must sit as close to the label as in a plain checked row.
     check(id('menu-checked-value-row-keeps-check-gap'), await g(`const off=id=>{const r=d.querySelector('[data-testid="'+id+'"]'),el=r.querySelector('.ap-more-label');let left;if(el)left=el.getBoundingClientRect().left;else{const tn=[...r.childNodes].find(n=>n.nodeType===3),range=d.createRange();range.selectNodeContents(tn);left=range.getBoundingClientRect().left}return left-r.getBoundingClientRect().left};return Math.abs(off('quiet-plan-filter')-off('show-closed'))<=1.5`));
     check(id('menu-value-in-accessible-name'), (await ax()).some((n: any) => !n.ignored && n.role?.value === 'menuitem' && /^Sessions\s+3$/.test(n.name?.value ?? '')));
+    // A row's description is its tooltip and accessible description through one hidden node; it never changes the name.
+    check(id('menu-row-without-description'), await g(`const r=d.querySelector('${T('quiet-plan-filter')}');return !r.hasAttribute('title')&&!r.hasAttribute('aria-describedby')&&!d.querySelector('${T('quiet-plan-filter-description')}')`));
+    await g(`${fx}.describe('Hides plans with no report for 7 days');return true`);
+    check(id('menu-row-description'), await g(`const r=d.querySelector('${T('quiet-plan-filter')}'),n=d.querySelector('${T('quiet-plan-filter-description')}');return !!n&&n.hidden&&n.textContent==='Hides plans with no report for 7 days'&&r.getAttribute('aria-describedby')===n.id&&r.title===n.textContent&&r.getAttribute('aria-checked')==='true'`));
+    check(id('menu-row-description-not-in-name'), (await ax()).some((n: any) => !n.ignored && n.role?.value === 'menuitemcheckbox' && n.name?.value === 'Hide quiet plans On' && n.description?.value === 'Hides plans with no report for 7 days'));
+    await g(`${fx}.describe('Changed text');return true`);
+    check(id('menu-row-description-reuses-node'), await g(`const n=d.querySelectorAll('${T('quiet-plan-filter-description')}');return n.length===1&&n[0].textContent==='Changed text'`));
+    await g(`${fx}.describe(undefined);return true`);
+    check(id('menu-row-description-removed'), await g(`const r=d.querySelector('${T('quiet-plan-filter')}');return !r.hasAttribute('title')&&!r.hasAttribute('aria-describedby')&&!d.querySelector('${T('quiet-plan-filter-description')}')`));
     await q.shot(`overlay-${mode}-menu`, '#overlay-host', 8, 400, 'page');
     for (const k of ['s', 'e', 't']) await key(k);
     check(id('menu-typeahead-label'), (await active()) === 'more-settings');

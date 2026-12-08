@@ -5,18 +5,19 @@ import type { DigestEvents, ReadingState } from './model.ts';
 import { revisionCounts, scopeChart } from './scope-chart.ts';
 // DOM building blocks shared by the three surfaces. Every string lands through textContent.
 import { mountBadge, mountBanner, mountButton, mountEmpty, mountSelect, mountSpinner, type MenuItem, type SelectOption, type Tone } from '@openchamber/sdk/ui';
-import type { Loadable, ReadingView, SummaryView, ViewContext } from './app.ts';
+import type { Loadable, ReadingView, SummaryMode, SummaryView, ViewContext } from './app.ts';
 import { languageMessages, resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { deriveDependencies, prerequisiteKey, type DerivedTask } from './dependency-derivation.ts';
 import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown } from './document-markdown.ts';
 import { documentFind } from './document-find.ts';
 import { absoluteTime, baseName, clockTime, elapsedText, formatCount, relativeAge } from './format.ts';
 import { canOpen, coverageFor, EMPTY_LIVE, liveLabel, sessionLabel, type Coverage, type LiveSnapshot } from './live.ts';
-import { assignment, attention, blockedWait, reportsFor, type Attention, type InvalidReason, type Prerequisite, type ReadinessEntry } from './readiness.ts';
+import { assignment, attention, blockedWait, readiness, reportsFor, type Attention, type InvalidReason, type Prerequisite, type ReadinessEntry } from './readiness.ts';
 import {
   ALL_PARTICIPANTS, documentStateText, elapsedAt, jumpTargets, lifecycleLabel, nextJump, participantIndex, participants, relationsOf, showsLiveness, statusLabel, summarize, summaryText, taskProjection,
   type BlockerCategory, type DocumentBody, type HistoryEntry, type ItemNode, type ItemView, type JumpKind, type ParticipantFilter, type ParticipantIndex, type PlanActivityView, type PlanDetail, type PlanSummary, type PlanView, type ProgressState, type Relation, type StoreRead, type TaskProjection,
 } from './model.ts';
+import { dialogPanel, type OverlayOwner } from './overlay.ts';
 import { icon, infoDisclosure, moreMenu, planActions, segmentedBar, stateChip, stateChips, statusMark, warningBadge, warningLine, type InfoHandle } from './primitives.ts';
 import { CheckpointStore } from './change-digest-checkpoint.ts';
 import { progressProjection, type ProgressProjection, type ProgressRow, type ProgressSection } from './progress-projection.ts';
@@ -25,7 +26,7 @@ import type { ReadFailure } from './source.ts';
 import type { DeviceView, IntentRefusal } from './model.ts';
 import { currentIntent, type CurrentIntent } from './intent.ts';
 import { quietCopy, quietDays, quietLabel } from './quiet-plans.ts';
-import type { MoreMenuItem } from './primitives.ts';
+import type { MoreMenuItem, MoreRow } from './primitives.ts';
 import { cancelCopy } from './plan-user-cancel.ts';
 import type { DetailView } from './default-view.ts';
 import { planStatus, planStatusLabel, type PlanStatus } from './plan-status.ts';
@@ -136,10 +137,10 @@ const RUSSIAN = {
   'Tasks': 'Задачи', 'This plan has no tasks yet.': 'В этом плане пока нет задач.', 'No task rows are recorded in this plan, only groups.': 'В плане записаны только группы, без задач.',
   'Tasks in {title}, in plan order': 'Задачи плана {title} в порядке плана',
   'Task view': 'Вид задач', 'Show tasks': 'Показать задачи', 'Show all': 'Показать все', 'Order': 'Порядок', 'By attention': 'По вниманию', 'Plan order': 'Порядок плана',
-  'Expand all': 'Развернуть все', 'Collapse all': 'Свернуть все', 'Copy progress update…': 'Копировать сводку прогресса…', 'Copy handoff…': 'Копировать передачу работы…',
+  'Expand all': 'Развернуть все', 'Collapse all': 'Свернуть все',
   'Task view options…': 'Параметры вида задач…', 'Show by attention': 'Показать по вниманию', 'Show in plan order': 'Показать в порядке плана', 'Expand all tasks': 'Развернуть все задачи', 'Collapse all tasks': 'Свернуть все задачи',
-  'tasks': 'задачи', 'history': 'история', 'Plan summaries': 'Сводки плана', 'Progress update preview': 'Предпросмотр сводки прогресса', 'Handoff preview': 'Предпросмотр передачи работы',
-  'Review the Markdown, then copy it.': 'Проверьте Markdown, затем скопируйте.', 'Markdown preview (read-only)': 'Предпросмотр Markdown (только чтение)',
+  'tasks': 'задачи', 'history': 'история',
+  'Markdown preview (read-only)': 'Предпросмотр Markdown (только чтение)',
   'Copy Markdown': 'Копировать Markdown', 'Retry': 'Повторить', 'Preview summary only': 'Только краткая сводка',
   'Revisions': 'Ревизии', 'plan reported': 'план записан', 'tasks revised': 'задачи изменены', 'outcome reported': 'результат записан', 'progress update': 'обновление прогресса',
   'Revision {n}': 'Ревизия {n}', 'Only the first {n} revisions are shown.': 'Показаны только первые {n} ревизий.',
@@ -253,10 +254,10 @@ const CHINESE: Record<CopyKey, string> = {
   'Tasks': '任务', 'This plan has no tasks yet.': '此计划尚无任务。', 'No task rows are recorded in this plan, only groups.': '此计划没有记录任务行，只有分组。',
   'Tasks in {title}, in plan order': '{title} 中按计划顺序排列的任务',
   'Task view': '任务视图', 'Show tasks': '显示任务', 'Show all': '显示全部', 'Order': '顺序', 'By attention': '按关注程度', 'Plan order': '计划顺序',
-  'Expand all': '全部展开', 'Collapse all': '全部折叠', 'Copy progress update…': '复制进度更新…', 'Copy handoff…': '复制交接内容…',
+  'Expand all': '全部展开', 'Collapse all': '全部折叠',
   'Task view options…': '任务视图选项…', 'Show by attention': '按关注程度显示', 'Show in plan order': '按计划顺序显示', 'Expand all tasks': '展开所有任务', 'Collapse all tasks': '折叠所有任务',
-  'tasks': '任务', 'history': '历史记录', 'Plan summaries': '计划摘要', 'Progress update preview': '进度更新预览', 'Handoff preview': '交接内容预览',
-  'Review the Markdown, then copy it.': '请检查 Markdown 后再复制。', 'Markdown preview (read-only)': 'Markdown 预览（只读）',
+  'tasks': '任务', 'history': '历史记录',
+  'Markdown preview (read-only)': 'Markdown 预览（只读）',
   'Copy Markdown': '复制 Markdown', 'Retry': '重试', 'Preview summary only': '仅预览摘要',
   'Revisions': '修订记录', 'plan reported': '已报告计划', 'tasks revised': '任务已修订', 'outcome reported': '已报告结果', 'progress update': '进度更新',
   'Revision {n}': '修订 {n}', 'Only the first {n} revisions are shown.': '仅显示前 {n} 个修订。',
@@ -422,17 +423,22 @@ export function quietEmpty<U>(vc: ViewContext<U>) {
   return box;
 }
 
+/**
+ * The seven-day rule, plus the frame-local caveat when the host has no device storage. The tooltip
+ * shows it to pointer users; a hidden description (not the name) carries it to assistive technology.
+ */
+function quietAbout<U>(vc: ViewContext<U>) {
+  const t = quietCopy(vc.env.locale);
+  const stop = resolveLanguage('auto', vc.env.locale) === 'zh-CN' ? '。' : '. ';
+  return vc.quiet.supported ? t.filter : `${t.filter}${stop}${t.unsupported}`;
+}
+
 export function quietCheck<U>(vc: ViewContext<U>) {
   const label = el('label', 'ap-quiet-check');
   const control = testid(el('input', 'ap-sr'), 'quiet-plan-filter');
   control.type = 'checkbox'; control.checked = vc.quiet.hide; control.disabled = vc.quiet.saving;
   control.setAttribute('role', 'switch');
-  const t = quietCopy(vc.env.locale);
-  // The seven-day rule, plus the frame-local caveat when the host has no device storage. The
-  // tooltip shows it to pointer users; a hidden description (not the name) carries it to
-  // assistive technology.
-  const stop = resolveLanguage('auto', vc.env.locale) === 'zh-CN' ? '。' : '. ';
-  const about = vc.quiet.supported ? t.filter : `${t.filter}${stop}${t.unsupported}`;
+  const about = quietAbout(vc);
   label.title = about;
   const description = testid(el('span', '', about), 'quiet-plan-filter-description');
   description.id = 'ap-quiet-description'; description.hidden = true;
@@ -711,20 +717,28 @@ function markLineStarts(meta: HTMLElement) {
 }
 
 const SHELL_COPY = {
-  en: { more: 'More', back: 'Back', document: 'Plan document', history: 'History', sessions: 'Sessions', setup: 'Setup', troubleshooting: 'Troubleshooting', language: 'Language', automatic: 'Automatic (OpenChamber)', unsupported: "Follows OpenChamber’s language on this version.", progress: 'Copy progress update…', handoff: 'Copy handoff note…', advanced: 'Advanced details', newHistory: 'More, new history', help: 'Help & filters', all: 'Show all', unfinished: 'Unfinished', pending: 'not started', working: 'in progress', blocked: 'blocked', skipped: 'skipped', done: 'All done' },
-  ru: { more: 'Ещё', back: 'Назад', document: 'Документ плана', history: 'История', sessions: 'Сессии', setup: 'Настройка', troubleshooting: 'Устранение неполадок', language: 'Язык', automatic: 'Автоматически (OpenChamber)', unsupported: 'В этой версии используется язык OpenChamber.', progress: 'Скопировать прогресс…', handoff: 'Скопировать заметку для передачи…', advanced: 'Дополнительные сведения', newHistory: 'Ещё, есть новая история', help: 'Справка и фильтры', all: 'Показать всё', unfinished: 'Незавершённые', pending: 'не начато', working: 'в работе', blocked: 'заблокировано', skipped: 'пропущено', done: 'Всё выполнено' },
-  'zh-CN': { more: '更多', back: '返回', document: '计划文档', history: '历史', sessions: '会话', setup: '设置', troubleshooting: '故障排查', language: '语言', automatic: '自动（OpenChamber）', unsupported: '此版本跟随 OpenChamber 的语言。', progress: '复制进度更新…', handoff: '复制交接备注…', advanced: '高级详情', newHistory: '更多，有新历史', help: '帮助与筛选', all: '显示全部', unfinished: '未完成', pending: '未开始', working: '进行中', blocked: '受阻', skipped: '已跳过', done: '全部完成' },
+  en: { copyUpdate: 'Copy update', handoffNote: 'Handoff note', previewCompletions: 'Preview completions', hideQuiet: 'Hide quiet plans', progressTitle: 'Progress update', more: 'More', back: 'Back', document: 'Plan document', history: 'History', sessions: 'Sessions', setup: 'Setup', troubleshooting: 'Troubleshooting', language: 'Language', automatic: 'Automatic (OpenChamber)', unsupported: "Follows OpenChamber’s language on this version.", advanced: 'Advanced details', newHistory: 'More, new history', help: 'Help & filters', all: 'Show all', unfinished: 'Unfinished', pending: 'not started', working: 'in progress', blocked: 'blocked', skipped: 'skipped', done: 'All done' },
+  ru: { copyUpdate: 'Копировать отчёт', handoffNote: 'Заметка для передачи', previewCompletions: 'Предпросмотр завершений', hideQuiet: 'Скрыть планы без отчётов', progressTitle: 'Обновление прогресса', more: 'Ещё', back: 'Назад', document: 'Документ плана', history: 'История', sessions: 'Сессии', setup: 'Настройка', troubleshooting: 'Устранение неполадок', language: 'Язык', automatic: 'Автоматически (OpenChamber)', unsupported: 'В этой версии используется язык OpenChamber.', advanced: 'Дополнительные сведения', newHistory: 'Ещё, есть новая история', help: 'Справка и фильтры', all: 'Показать всё', unfinished: 'Незавершённые', pending: 'не начато', working: 'в работе', blocked: 'заблокировано', skipped: 'пропущено', done: 'Всё выполнено' },
+  'zh-CN': { copyUpdate: '复制更新', handoffNote: '交接备注', previewCompletions: '预览任务完成', hideQuiet: '隐藏久未更新的计划', progressTitle: '进度更新', more: '更多', back: '返回', document: '计划文档', history: '历史', sessions: '会话', setup: '初始设置', troubleshooting: '故障排查', language: '语言', automatic: '自动（OpenChamber）', unsupported: '此版本跟随 OpenChamber 的语言。', advanced: '高级详情', newHistory: '更多，有新历史', help: '帮助与筛选', all: '显示全部', unfinished: '未完成', pending: '未开始', working: '进行中', blocked: '受阻', skipped: '已跳过', done: '全部完成' },
 } satisfies Record<InterfaceLanguage, Record<string, string>>;
 export const shellCopy = (locale: string) => {
   const language = resolveLanguage('auto', locale);
   return { ...SHELL_COPY[language], settings: { en: 'Settings', ru: 'Настройки', 'zh-CN': '设置' }[language] };
 };
 export type SurfacePanel = 'sessions' | 'setup' | 'troubleshooting';
+const MORE_TRIGGER = 'more-trigger';
+const SUMMARY_DIALOG = 'summary';
 /** Hidden same-origin fixture/host frames can report a provisional 300 px viewport.
  * Do not turn that unallocated size into a latched choice. Cross-origin guests have no
  * frameElement and use their ordinary allocated viewport. */
 export function narrowSurface() {
   return window.innerWidth > 0 && window.innerWidth < 320 && window.frameElement?.getBoundingClientRect().width !== 0;
+}
+
+/** The language list's one status line: saving, a failed read or write, or a saved choice. */
+function languageStatusOf<U>(vc: ViewContext<U>) {
+  const lm = languageMessages(resolveLanguage('auto', vc.env.locale));
+  return vc.language.pending ? lm.saving : vc.language.writeError ? lm.saveFailed : vc.language.readError ? lm.readFailed : vc.language.saveStatus === 'saved' ? lm.saved : '';
 }
 
 /** One frame's plan header, Settings and More menus, and temporary panels. */
@@ -740,7 +754,15 @@ export class ProgressShell {
   private menu: ReturnType<typeof moreMenu> | null = null;
   private settings: ReturnType<typeof moreMenu> | null = null;
   private focus: 'heading' | 'more' | 'settings' | 'document' | 'document-heading' | null = null;
+  /** Preview completions was chosen: the unavailable note, if that is what List shows, takes focus once. */
+  private noteFocus = false;
   private previousView: Exclude<DetailView, 'document'> = 'list';
+  /** The board paints a Settings gear of its own; the rail's Settings is an entry of More. */
+  private board = false;
+  /** The control that opened the panel shown, which Back and Escape return focus to. */
+  private opener: 'more' | 'settings' = 'settings';
+  /** This paint's view change, as the segments use it: More switches to List through it. */
+  private go: ((view: DetailView) => void) | null = null;
   private review: { key: string; revision: number | null } | null = null;
   private newHistory = false;
   reset(keepSetup = false) {
@@ -749,18 +771,21 @@ export class ProgressShell {
     if (keepSetup && this.panel === 'setup') this.closePanel?.('setup');
     else { this.setPanel(null); this.closePanel = undefined; }
     if (!keepSetup) { this.key = ''; this.menu?.dispose(); this.menu = null; this.settings?.dispose(); this.settings = null; }
-    this.review = null; this.newHistory = false; this.focus = null; this.previousView = 'list';
+    this.review = null; this.newHistory = false; this.focus = null; this.previousView = 'list'; this.go = null;
   }
   get activePanel() { return this.panel; }
   /** An action that opens a surface panel for this reading, as the Settings menu does; it does nothing once the reading changes. */
   panelOpener<U>(vc: ViewContext<U>, kind: SurfacePanel, openPanel?: (kind: SurfacePanel) => void) {
-    const key = this.key;
-    return () => this.open(vc, kind, key, openPanel);
+    const key = this.key, from = this.board ? 'settings' : 'more';
+    return () => this.open(vc, kind, key, openPanel, from);
   }
   /** Reconcile selection before callers decide which view is active, not only during paint. */
   reconcile<U>(vc: ViewContext<U>, plan: PlanView | null, options: { board?: boolean; scope?: string } = {}) {
     const key = JSON.stringify([vc.ctx.connection?.account, vc.identity, options.board ? null : vc.session?.id, options.scope, plan?.key]);
     if (key !== this.key) { this.reset(); this.key = key; }
+    this.board = !!options.board;
+    // The reading the overlays belong to: a change of it closes whatever is open (docs/ui.md Overlays).
+    vc.overlay.setReading(this.key);
   }
   showView<U>(vc: ViewContext<U>) { this.setPanel(null); vc.setUi({}); }
   visit(view: DetailView, next: DetailView) {
@@ -774,7 +799,9 @@ export class ProgressShell {
   }
   switchView(view: DetailView, change: (view: DetailView) => void, locale: string) {
     const key = this.key;
-    return surfaceViewSwitch(view, next => { if (this.key === key) { this.visit(view, next); change(next); } }, locale, this.newHistory);
+    const go = (next: DetailView) => { if (this.key === key) { this.visit(view, next); change(next); } };
+    this.go = go;
+    return surfaceViewSwitch(view, go, locale, this.newHistory);
   }
   reviewedThrough(revision: number | null) { if (this.review && revision !== null) this.review.revision = revision; }
   /** Called after root replacement, not before (focus must land on a connected control). */
@@ -783,6 +810,10 @@ export class ProgressShell {
     if (this.settings && !root.contains(this.settings.root)) { this.settings.dispose(); this.settings = null; }
     this.menu?.refresh();
     this.settings?.refresh();
+    if (this.noteFocus) {
+      this.noteFocus = false;
+      root.querySelector<HTMLElement>('[data-testid="preview-unavailable"]')?.focus({ preventScroll: true });
+    }
     const target = this.focus && {
       heading: '[data-testid="surface-panel-heading"]', more: '[data-testid="more-trigger"]', settings: '[data-testid="settings-trigger"]',
       document: '[data-testid="plan-view-document"] button', 'document-heading': '[data-testid="document-heading"]',
@@ -790,18 +821,66 @@ export class ProgressShell {
     this.focus = null;
     if (target) root.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
   }
-  private open<U>(vc: ViewContext<U>, kind: SurfacePanel, key: string, openPanel?: (kind: SurfacePanel) => void) {
+  private open<U>(vc: ViewContext<U>, kind: SurfacePanel, key: string, openPanel: ((kind: SurfacePanel) => void) | undefined, from: 'more' | 'settings') {
     if (this.key !== key) return;
+    // One overlay at a time: a temporary panel replaces the summary dialog. The panel takes focus.
+    vc.overlay.close(SUMMARY_DIALOG, false);
+    this.opener = kind === 'sessions' ? 'more' : from;
     this.setPanel(kind); this.focus = 'heading'; openPanel?.(kind); vc.setUi({});
+  }
+  /** Copy update or Handoff note: the controller loads it; the dialog draws it for this reading. */
+  private openSummary<U>(vc: ViewContext<U>, plan: PlanView, summary: SummaryView, mode: SummaryMode, key: string) {
+    if (this.key !== key) return;
+    // The view of this paint may be stale (a background poll moved the reading on): try the fresh one
+    // once. If that refuses too, nothing opens and focus stays on More; never a blank dialog.
+    if (!summary.open(mode, MORE_TRIGGER) && !vc.summary(plan)?.open(mode, MORE_TRIGGER)) return;
+    // One overlay at a time: the dialog replaces an open temporary panel, whose teardown runs. The
+    // dialog heading takes focus as on any summary open, so no panel focus is left pending.
+    this.setPanel(null); this.focus = null;
+    vc.overlay.open({ id: SUMMARY_DIALOG, kind: 'dialog', opener: MORE_TRIGGER });
+  }
+  /**
+   * The summary dialog of this paint, or null. The controller holds the preview and the owner holds
+   * the dialog's open state; they agree here. A dialog the owner has closed (Close, Escape, a change
+   * of reading) retires the controller's preview, and a preview the controller no longer holds closes
+   * the dialog without moving focus.
+   */
+  private summaryDialog<U>(vc: ViewContext<U>, summary: SummaryView | null, t: ReturnType<typeof shellCopy>) {
+    const overlay = vc.overlay, state = summary?.preview ?? null;
+    // The controller no longer holds a preview: the dialog goes, and the owner's own rules decide about focus.
+    if (!summary || !state) { if (overlay.isOpen(SUMMARY_DIALOG)) overlay.close(SUMMARY_DIALOG, true); return null; }
+    // The owner has no dialog open: retire the preview silently (no focus move, no extra paint).
+    if (!overlay.isOpen(SUMMARY_DIALOG)) { summary.retire(); return null; }
+    // The dialog's Close and Escape close the owner's state only; the controller's preview goes with it,
+    // silently, because the owner returns focus under its own rules.
+    const owner: OverlayOwner = { ...overlay, close: (id, returnFocus) => { summary.retire(); return overlay.close(id, returnFocus); } };
+    return dialogPanel(owner, {
+      id: SUMMARY_DIALOG, title: state.mode === 'progress' ? t.progressTitle : t.handoffNote, closeLabel: say('Close', vc.env.locale),
+      body: summaryBody(summary, state, vc.env.locale),
+      testIds: { root: 'summary-preview', heading: 'summary-heading', close: 'summary-close', body: 'summary-body' },
+      className: 'ap-summary',
+    });
+  }
+  /** Shows List, as choosing its segment does, with the completion preview open when it can be. */
+  private previewCompletions<U>(vc: ViewContext<U>, plan: PlanView, offer: CompletionOffer, key: string) {
+    if (this.key !== key) return;
+    // Already on List, or the offer changed between click and paint: the unavailable note, when it is
+    // the result, takes focus so the choice is never a silent no-op. A preview that opens keeps More.
+    this.noteFocus = true;
+    if (offer.state === 'available' && vc.reading) {
+      const saved = vc.reading.current()?.preview;
+      if (saved?.revision !== plan.revision || saved.token !== offer.token) vc.reading.set({ preview: { revision: plan.revision, token: offer.token, selected: [] } });
+    }
+    this.setPanel(null);
+    if (this.go) this.go('list'); else vc.setUi({});
   }
   settingsButton<U>(vc: ViewContext<U>, openPanel?: (kind: SurfacePanel) => void) {
     const t = shellCopy(vc.env.locale), key = this.key;
-    const lm = languageMessages(resolveLanguage('auto', vc.env.locale));
-    const languageStatus = vc.language.pending ? lm.saving : vc.language.writeError ? lm.saveFailed : vc.language.readError ? lm.readFailed : vc.language.saveStatus === 'saved' ? lm.saved : '';
+    const languageStatus = languageStatusOf(vc);
     const options = {
       label: t.settings, settings: true, onOpen: () => this.menu?.close(),
       items: [{ id: 'language', label: t.language + ' ›' }, { id: 'setup', label: t.setup }, { id: 'troubleshooting', label: t.troubleshooting }],
-      onSelect: (id: string) => { if (id === 'setup' || id === 'troubleshooting') this.open(vc, id, key, openPanel); },
+      onSelect: (id: string) => { if (id === 'setup' || id === 'troubleshooting') this.open(vc, id, key, openPanel, 'settings'); },
       languageLabel: t.language, automatic: t.automatic, unsupported: t.unsupported, languageStatus, language: vc.language,
     };
     const settings = this.settings ??= moreMenu(options);
@@ -814,8 +893,10 @@ export class ProgressShell {
     board?: boolean; scope?: string; picker?: HTMLElement | null;
     /** Board Archived plans: a historical reading keeps its lifecycle badge and no state word. */
     archived?: boolean;
-    /** Rail only: More goes into `railActions`; Copy update and Handoff note into `railSummaries` (the Hide quiet row). */
-    railActions?: HTMLElement; railSummaries?: HTMLElement;
+    /** Rail only: its More (with Hide quiet plans and Settings, also without a plan) goes into `railActions`. */
+    railActions?: HTMLElement;
+    /** Rail only: runs when Setup or Troubleshooting is chosen from Settings, after the panel opens. */
+    openPanel?: (kind: SurfacePanel) => void;
     /** Board search: the selection's own freshness observation. Otherwise the current list row's. */
     turn?: TurnObservationView | null;
     renderPanel: (kind: SurfacePanel) => HTMLElement;
@@ -828,14 +909,30 @@ export class ProgressShell {
     const detail = plan ? vc.detail(plan) : null;
     const cancellation = plan ? vc.cancelPlan(plan) : null;
     const ready = detail?.state === 'ready' && detail.value.revision === plan?.revision ? detail.value : null;
+    const rail = !!options.railActions;
     const items: MoreMenuItem[] = [], runs = new Map<string, () => void>();
-    const add = (id: string, label: string, run: () => void) => { items.push({ id, label }); runs.set(id, run); };
+    const add = (id: string, label: string, run: () => void, extra: Partial<MoreRow> = {}) => { items.push({ id, label, ...extra }); runs.set(id, run); };
+    const separate = () => { if (items.length && !('separator' in items[items.length - 1]!)) items.push({ separator: true }); };
     const summary = plan ? vc.summary(plan) : null;
     if (plan) {
+      if (summary) {
+        add('summary-progress', t.copyUpdate, () => this.openSummary(vc, plan, summary, 'progress', key));
+        add('summary-handoff', t.handoffNote, () => this.openSummary(vc, plan, summary, 'handoff', key));
+      }
+      const offer = ready ? completionOffer(vc.env, vc.reading, ready, dependencyTasksOf(plan, ready)) : NO_OFFER;
+      if (offer.state !== 'none') add('preview-completions', t.previewCompletions, () => this.previewCompletions(vc, plan, offer, key));
       const count = participants(plan, ready).length;
-      add('sessions', count > 1 ? `${t.sessions} (${displayCount(count, vc.env.locale)})` : t.sessions, () => this.open(vc, 'sessions', key));
+      add('sessions', t.sessions, () => this.open(vc, 'sessions', key, undefined, 'more'), count > 1 ? { value: displayCount(count, vc.env.locale) } : {});
     }
-    if (cancellation?.eligible && !cancellation.confirmation) add('finish-cancelled', cancelCopy(vc.env.locale).action, cancellation.open);
+    if (rail) {
+      // The quiet choice and Settings belong to the rail's More, with or without a plan.
+      separate();
+      add('quiet-plan-filter', t.hideQuiet, () => { void vc.quiet.choose(!vc.quiet.hide); }, { checked: vc.quiet.hide, disabled: vc.quiet.saving, description: quietAbout(vc) });
+      const panel = (kind: 'setup' | 'troubleshooting') => runs.set(kind, () => this.open(vc, kind, key, options.openPanel, 'more'));
+      panel('setup'); panel('troubleshooting');
+      items.push({ id: 'settings', label: t.settings, items: [{ id: 'language', label: t.language + ' ›' }, { id: 'setup', label: t.setup }, { id: 'troubleshooting', label: t.troubleshooting }] });
+    }
+    if (cancellation?.eligible && !cancellation.confirmation) { if (rail) separate(); add('finish-cancelled', cancelCopy(vc.env.locale).action, cancellation.open); }
     const reviewKey = options.board && plan && vc.read && vc.ctx.features?.deviceStorage === true ? JSON.stringify([key, vc.read.storeId, vc.read.binding, vc.refreshSerial]) : null;
     if (reviewKey && this.review?.key !== reviewKey) {
       this.review = { key: reviewKey, revision: this.review?.revision ?? null };
@@ -847,20 +944,15 @@ export class ProgressShell {
       });
     }
     this.newHistory = !!(plan && reviewKey && this.review?.revision != null && this.review.revision < plan.revision);
-    if (plan) {
-      const menuOptions: Parameters<typeof moreMenu>[0] = { label: t.more, items, onOpen: () => this.settings?.close(), onSelect: id => runs.get(id)?.(), languageLabel: t.language, automatic: t.automatic, unsupported: t.unsupported, language: vc.language };
+    const holder = testid(el('div', 'ap-actions-hold'), 'surface-more');
+    if (plan || rail) {
+      const languageStatus = rail ? languageStatusOf(vc) : '';
+      const menuOptions: Parameters<typeof moreMenu>[0] = { label: t.more, items, onOpen: () => this.settings?.close(), onSelect: id => runs.get(id)?.(), languageLabel: t.language, automatic: t.automatic, unsupported: t.unsupported, languageStatus, language: vc.language };
       const menu = this.menu ??= moreMenu(menuOptions);
       menu.setOptions(menuOptions);
-      const holder = testid(el('div', 'ap-actions-hold'), 'surface-more');
-      const summaries = options.railActions ? el('div', 'ap-rail-summaries') : holder;
-      if (summary) {
-        const labels = { en: ['Copy update', 'Handoff note'], ru: ['Копировать отчёт', 'Заметка для передачи'], 'zh-CN': ['复制更新', '交接备注'] }[resolveLanguage('auto', vc.env.locale)];
-        for (const [i, mode] of (['progress', 'handoff'] as const).entries()) {
-          const opener = `summary-open-${mode}`;
-          button(summaries, opener, labels[i]!, () => summary.open(mode, opener), 'ghost').classList.add('ap-summary-action');
-        }
-      }
       menu.mount(options.railActions ?? holder);
+    }
+    if (plan) {
       const language = resolveLanguage('auto', vc.env.locale);
       const s = summarize(plan, ready);
       // The report's state for this plan only (docs/ui.md Plan status word): never the session or
@@ -898,14 +990,14 @@ export class ProgressShell {
       const turn = !vc.failure && vc.read?.captureEnabled !== false ? turnObservationFor(plan, options.turn === undefined ? plan.turnObservation : options.turn) : null;
       if (turn) head.append(testid(el('p', 'ap-note ap-turn-note', turnObservationText(turn, vc.env.locale)), 'turn-observation'));
       root.append(head);
-      if (summary && options.railActions) (options.railSummaries ?? root).append(summaries);
       // With a headline, the bar stands alone: the header's count is its only fraction. No counts
       // line follows it; the bar's name states every per-state count (not started once detail is
       // known; the progress denominator already excludes skipped tasks).
       const pending = ready ? Math.max(0, s.total - s.done - s.working - s.blocked) : null;
       const progress = testid(progressBlock(s, false, language, !lead, pending), 'plan-progress');
       if (progress.childElementCount) root.append(progress);
-      if (summary) { const preview = summaryBlock(summary, vc.env.locale); if (preview) root.append(preview); }
+      const dialog = this.summaryDialog(vc, summary, t);
+      if (dialog) root.append(dialog);
     }
     const confirmation = cancellation?.confirmation;
     if (confirmation) {
@@ -932,7 +1024,7 @@ export class ProgressShell {
     const kind = this.panel;
     const box = testid(el('section', 'ap-panel ap-surface-panel'), `surface-panel-${kind}`);
     box.setAttribute('aria-label', t[kind]);
-    const back = () => { if (this.key !== key) return; this.setPanel(null); this.focus = kind === 'sessions' ? 'more' : 'settings'; vc.setUi({}); };
+    const back = () => { if (this.key !== key) return; this.setPanel(null); this.focus = this.opener; vc.setUi({}); };
     button(box, 'surface-panel-back', t.back, back, 'ghost');
     const h = testid(el('h2', 'ap-h', t[kind]), 'surface-panel-heading'); h.tabIndex = -1;
     box.append(h, options.renderPanel(kind));
@@ -1542,7 +1634,6 @@ export interface DetailHooks {
   taskHistory?: (id: string) => void;
   detail: Loadable<PlanDetail> | null;
   activity?: PlanActivityView | null;
-  summary?: SummaryView | null;
   retryDetail?: () => void;
   document: { get: () => Loadable<DocumentBody> | null; request: () => void };
 }
@@ -2145,28 +2236,55 @@ export function appendCompletionResults(box: HTMLElement, outcomes: ReturnType<t
   }
 }
 
+/**
+ * What List offers for the completion preview of a reading, the one gate that List and the More
+ * menu share: nothing (the plan cannot be previewed), the preview-unavailable note (the recorded
+ * prerequisites do not cover the plan) or the preview itself, keyed by the relations token.
+ */
+export type CompletionOffer = { state: 'none' } | { state: 'unavailable' } | { state: 'available'; token: string };
+const NO_OFFER: CompletionOffer = { state: 'none' };
+const derivedTasks = new WeakMap<PlanDetail, { key: string; tasks: ReadonlyMap<string, DerivedTask> | null }>();
+/** The derived prerequisite facts of a complete detail, or null when it gives no valid guidance. */
+function dependencyTasksOf(plan: PlanView, detail: PlanDetail) {
+  const key = `${plan.cleanup?.state === 'archived'}|${plan.lifecycle}`;
+  const known = derivedTasks.get(detail);
+  if (known?.key === key) return known.tasks;
+  const guidance = readiness(plan, { state: 'ready', value: detail }).state === 'ready';
+  const derived = guidance && plan.cleanup?.state !== 'archived' ? deriveDependencies(detail.items, detail.relations) : null;
+  const tasks = derived?.state === 'valid' ? derived.tasks : null;
+  derivedTasks.set(detail, { key, tasks });
+  return tasks;
+}
+function completionOffer(env: Env, reading: unknown, detail: PlanDetail, tasks: ReadonlyMap<string, DerivedTask> | null): CompletionOffer {
+  const relations = detail.relations;
+  if (!reading || !tasks || !env.view.fresh || !relations) return NO_OFFER;
+  if ([...tasks].filter(([, t]) => canAssumeCompletion(t.status)).length < 2) return NO_OFFER;
+  return relations.coverage === 'complete' ? { state: 'available', token: relations.token } : { state: 'unavailable' };
+}
+
 function completionPreview(p: Paint) {
   const { reading, dependencyTasks: tasks } = p;
-  const relations = p.detail.relations;
-  if (!reading || !tasks || !p.env.view.fresh || !relations) return null;
-  const candidates = [...tasks].filter(([, t]) => canAssumeCompletion(t.status));
-  if (candidates.length < 2) return null;
-  if (relations.coverage !== 'complete') {
+  const offer = completionOffer(p.env, reading, p.detail, tasks);
+  if (offer.state === 'none') return null;
+  if (offer.state === 'unavailable') {
     const unavailable = {
       en: 'Completion preview unavailable because prerequisite coverage is incomplete.',
       ru: 'Предпросмотр завершения недоступен: данные о зависимостях неполны.',
       'zh-CN': '前置条件信息不完整，暂时无法预览任务完成后的变化。',
     }[p.env.locale];
-    return testid(el('p', 'ap-note', unavailable), 'preview-unavailable');
+    const note = testid(el('p', 'ap-note', unavailable), 'preview-unavailable');
+    note.tabIndex = -1;
+    return note;
   }
+  const candidates = [...tasks!].filter(([, t]) => canAssumeCompletion(t.status));
   const words = completionWords[p.env.locale];
-  const state = reading.preview;
-  const open = state?.revision === p.plan.revision && state.token === relations.token;
+  const state = reading!.preview;
+  // The More menu opens it; while it is open this toggle is the control that closes it.
+  if (!state || state.revision !== p.plan.revision || state.token !== offer.token) return null;
   const box = el('section', 'ap-section ap-completion-preview');
-  const set = (selected: string[]) => reading.set({ preview: { revision: p.plan.revision, token: relations.token, selected } });
-  const toggle = button(box, 'preview-toggle', words[0], () => open ? reading.set({ preview: null }) : set([]), 'ghost');
-  toggle.querySelector('button')?.setAttribute('aria-expanded', String(open));
-  if (!open) return box;
+  const set = (selected: string[]) => reading!.set({ preview: { revision: p.plan.revision, token: offer.token, selected } });
+  const toggle = button(box, 'preview-toggle', words[0], () => reading!.set({ preview: null }), 'ghost');
+  toggle.querySelector('button')?.setAttribute('aria-expanded', 'true');
   const selected = new Set(state.selected);
   const field = el('fieldset', 'ap-preview-options');
   field.append(el('legend', '', words[1]));
@@ -2177,7 +2295,7 @@ function completionPreview(p: Paint) {
     input.onchange = () => { if (input.checked) selected.add(id); else selected.delete(id); set([...selected]); };
     label.append(input, el('span', '', p.byId.get(id)!.title)); field.append(label);
   }
-  const outcomes = completionOutcomes(tasks, selected);
+  const outcomes = completionOutcomes(tasks!, selected);
   box.append(field);
   appendCompletionResults(box, outcomes, id => p.byId.get(id)?.title ?? id, p.env.locale);
   return box;
@@ -2302,11 +2420,6 @@ function planMenu(p: Paint | null, plan: PlanView, hooks: DetailHooks, docMode: 
   const items: MenuItem[] = [];
   const runs = new Map<string, () => void>();
   const add = (id: string, label: CopyKey, run: () => void, disabled = false) => { items.push({ id, label: say(label, locale), disabled }); runs.set(id, run); };
-  const summary = hooks.summary;
-  if (summary) {
-    add('summary-progress', 'Copy progress update…', () => summary.open('progress'));
-    add('summary-handoff', 'Copy handoff…', () => summary.open('handoff'));
-  }
   if (p?.reading) {
     if (items.length) items.push({ separator: true });
     const r = p.reading;
@@ -2353,7 +2466,6 @@ export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options
     const r = proj.readiness;
     const entries = new Map<string, ReadinessEntry>();
     if (r.state === 'ready') for (const list of Object.values(r.groups)) for (const e of list) entries.set(e.item.id, e);
-    const derived = proj.guidance && plan.cleanup?.state !== 'archived' ? deriveDependencies(ready.items, ready.relations) : null;
     const index = reading ? participantIndex(plan, ready) : null;
     const discoveries = new Map<string, string[]>();
     for (const item of ready.items) {
@@ -2365,7 +2477,7 @@ export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options
     paint = {
       taskHistory: hooks.taskHistory, discoveries, plan, detail: ready, env, proj, reading, compareSession: options.compareSession ?? null,
       byId: new Map(ready.items.map((i) => [i.id, i])), entries,
-      dependencyTasks: derived?.state === 'valid' ? derived.tasks : null,
+      dependencyTasks: proj.guidance && plan.cleanup?.state !== 'archived' ? dependencyTasksOf(plan, ready) : null,
       assignmentLines: assignmentStates(plan, ready, env),
       who: reading && index ? { filter: reading.participant, index } : null,
       label: recordedLabel(plan, env), trusted: trustedSource(plan, env),
@@ -2377,7 +2489,6 @@ export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options
     const menu = planMenu(paint, plan, hooks, options.document, options.actions ?? [], { reading }, env.locale);
     root.append(planHeader(plan, env, options.heading, { picker: options.picker, actions: menu, info: options.info }));
     root.append(progressBlock(summary, false, env.locale));
-    if (hooks.summary) { const s = summaryBlock(hooks.summary, env.locale); if (s) root.append(s); }
   }
   if (paint && panel?.plan === plan.key) {
     if (panel.kind === 'task-view' && reading) root.append(taskViewPanel(paint));
@@ -2399,14 +2510,12 @@ export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options
 }
 
 /**
- * The summary preview, opened from ⋯ (Copy progress update / Copy handoff). Plain selectable
- * Markdown; async state and all action authority stay in the controller. Null while closed.
+ * The body of the summary dialog, opened from More (Copy update, Handoff note). Plain selectable
+ * Markdown; async state and all action authority stay in the controller. The dialog's own Close
+ * button is in its heading row. No sentence restates a control: the status line speaks only of
+ * loading, failure and copying.
  */
-function summaryBlock(view: SummaryView, locale: InterfaceLanguage) {
-  const state = view.preview;
-  if (!state) return null;
-  const section = el('section', 'ap-summary');
-  section.setAttribute('aria-label', say('Plan summaries', locale));
+function summaryBody(view: SummaryView, state: NonNullable<SummaryView['preview']>, locale: InterfaceLanguage) {
   const action = (parent: HTMLElement, id: string, label: string, run: () => void, disabled = false) => {
     const holder = button(parent, id, label, run, 'outline', disabled);
     // Hooks and focus belong to the native control, not the kit's wrapper.
@@ -2415,32 +2524,26 @@ function summaryBlock(view: SummaryView, locale: InterfaceLanguage) {
     if (control) control.dataset.testid = id;
     return control;
   };
-  const box = testid(el('div', 'ap-summary-preview'), 'summary-preview');
-  box.append(el('h3', 'ap-h', say(state.mode === 'progress' ? 'Progress update preview' : 'Handoff preview', locale)));
-  const status = testid(el('p', 'ap-note', state.status || state.message || say('Review the Markdown, then copy it.', locale)), 'summary-status');
+  const out: HTMLElement[] = [];
+  const status = testid(el('p', 'ap-note ap-summary-status', state.status || state.message), 'summary-status');
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
   status.setAttribute('aria-atomic', 'true');
-  box.append(status);
-  if (state.status && state.message) box.append(el('p', 'ap-note', state.message));
+  out.push(status);
+  if (state.status && state.message) out.push(el('p', 'ap-note', state.message));
   if (state.text !== null) {
-    const label = el('label', 'ap-summary-label', say('Markdown preview (read-only)', locale));
     const text = testid(el('textarea', 'ap-summary-text'), 'summary-text');
+    text.setAttribute('aria-label', say('Markdown preview (read-only)', locale));
     text.readOnly = true; text.value = state.text; text.rows = 12; text.spellcheck = false;
     text.dataset.generation = String(state.generation);
-    label.append(text); box.append(label);
+    out.push(text);
   }
   const controls = el('div', 'ap-row');
   action(controls, 'summary-copy', say('Copy Markdown', locale), view.copy, state.text === null || state.copying);
   if (state.canRetry) action(controls, 'summary-retry', say('Retry', locale), view.retry);
   if (state.canSummaryOnly) action(controls, 'summary-only', say('Preview summary only', locale), view.summaryOnly);
-  // The summary owner returns focus to the original opener.
-  const close = action(controls, 'summary-close', say('Close', locale), () => {
-    close?.closest('article.ap-plan')?.querySelector<HTMLElement>('[data-testid="plan-actions"] button')?.focus({ preventScroll: true });
-    view.close();
-  });
-  box.append(controls); section.append(box);
-  return section;
+  out.push(controls);
+  return out;
 }
 
 function revisionNumber(n: number, locale: InterfaceLanguage) {
@@ -2706,7 +2809,7 @@ const FAILURES: Record<InterfaceLanguage, typeof FAILURE_COPY> = {
     invalid: { title: '无法读取进度', body: '进度服务返回了此视图无法使用的响应。' },
     'not-found': { title: '该计划已不再可用', body: '请选择其他计划。' },
     'setup-lost': { title: '暂时无法读取进度设置', body: '请检查设置，未更改或删除任何内容。' },
-    'setup-refused': { title: '无法验证进度设置', body: '请从齿轮菜单打开「设置」查看原因。' },
+    'setup-refused': { title: '无法验证进度设置', body: '请打开「设置」→「初始设置」查看原因。' },
   },
 };
 export const failureCopy = (kind: ReadFailure['kind'], locale: InterfaceLanguage = 'en') => FAILURES[locale][kind];
@@ -2730,11 +2833,18 @@ export const retryRead = (vc: { handoff: (h: { heading: (root: HTMLElement) => H
   vc.retry();
 };
 
-export function failureBlock(failure: ReadFailure, onRetry?: () => void, locale: InterfaceLanguage = 'en') {
+/** The rail has no Settings gear: it reaches Setup through More → Settings. */
+const RAIL_SETUP_REFUSED: Record<InterfaceLanguage, string> = {
+  en: 'Open More → Settings → Setup to see what needs attention.',
+  ru: 'Откройте «Ещё» → «Настройки» → «Настройка», чтобы узнать причину.',
+  'zh-CN': '请打开「更多」→「设置」→「初始设置」查看原因。',
+};
+export function failureBlock(failure: ReadFailure, onRetry?: () => void, locale: InterfaceLanguage = 'en', rail = false) {
   const slot = testid(el('div'), `state-${failure.kind}`);
   slot.setAttribute('role', 'alert');
   const copy = failureCopy(failure.kind, locale);
-  mountBanner(slot, { tone: failure.kind === 'disconnected' || failure.kind === 'paused' || failure.kind === 'busy' ? 'warning' : 'error', title: copy.title, body: copy.body, action: onRetry ? { label: say('Try again', locale), onClick: onRetry } : undefined });
+  const body = rail && failure.kind === 'setup-refused' ? RAIL_SETUP_REFUSED[locale] : copy.body;
+  mountBanner(slot, { tone: failure.kind === 'disconnected' || failure.kind === 'paused' || failure.kind === 'busy' ? 'warning' : 'error', title: copy.title, body, action: onRetry ? { label: say('Try again', locale), onClick: onRetry } : undefined });
   return slot;
 }
 

@@ -15,6 +15,7 @@ import * as checkpoint from '../../ui/shared/change-digest-checkpoint.ts';
 import * as cleanup from '../../ui/shared/cleanup.ts';
 import * as refresh from '../../ui/shared/refresh.ts';
 import * as path from '../../ui/shared/path.ts';
+import * as overlay from '../../ui/shared/overlay.ts';
 import * as language from '../../ui/shared/language.ts';
 import * as sessionContext from '../../ui/shared/session-context.ts';
 import * as i18n from '../../ui/shared/i18n.ts';
@@ -358,6 +359,7 @@ function controller() {
       if (name === './cleanup.ts') return cleanup;
       if (name === './refresh.ts') return refresh;
       if (name === './path.ts') return path;
+      if (name === './overlay.ts') return overlay;
       if (name === './language.ts') return language;
       if (name === './session-context.ts') return sessionContext;
       if (name === './components.ts') return { el: node, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };

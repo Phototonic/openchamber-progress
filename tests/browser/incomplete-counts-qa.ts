@@ -143,7 +143,9 @@ export async function verifyIncompleteCounts(h: Harness) {
   for (const surface of ['panel', 'page']) {
     await show(surface, 1100);
     await wait(surface, `d.querySelector('[data-testid="subagent-activity"]')`);
-    await click(surface, '[data-testid="settings-trigger"]');
+    // The rail's Settings is a row of More; the board keeps its gear.
+    if (surface === 'panel') { await click(surface, '[data-testid="more-trigger"]'); await click(surface, '[data-testid="more-settings"]'); }
+    else await click(surface, '[data-testid="settings-trigger"]');
     await click(surface, '[data-testid="more-troubleshooting"]');
     await wait(surface, `d.querySelector('[data-testid="reporting-support-preview"]')`);
     await click(surface, '[data-testid="advanced-details"] summary');

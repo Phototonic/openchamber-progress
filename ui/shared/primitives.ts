@@ -396,6 +396,7 @@ export function planActions(options: PlanActionsOptions): PlanActionsHandle {
  * - `checked` makes it a checkbox row (`menuitemcheckbox`).
  * - `value` is trailing text after the label (a count, or a state such as On); it is part of the
  *   row's accessible name and never of its type-ahead text.
+ * - `description` is the row's tooltip and accessible description (see `MoreRow.description`).
  * - `items` makes it a drill-in: choosing it (or ArrowRight) replaces the list with `items`, behind
  *   a back row (`<id>-back`, also ArrowLeft) that returns to the parent with focus on this row.
  *   Drill-ins nest. The legacy `language` row with no `items` opens the built-in language list.
@@ -413,6 +414,11 @@ export interface MoreRow {
   items?: MoreMenuItem[];
   /** Accessible name of a drill-in's list; defaults to the row's label. */
   title?: string;
+  /**
+   * A sentence that qualifies the row: its tooltip, and its accessible description through a hidden
+   * node after the row (`<test ID>-description`). The name stays the label.
+   */
+  description?: string;
 }
 export type MoreMenuItem = MenuItem | MoreRow;
 
@@ -526,7 +532,7 @@ export function moreMenu(options: MoreMenuOptions) {
   const outside = (e: Event) => { if (!(e.target instanceof Node) || !root.contains(e.target)) close(); };
   const back = () => { const from = path.pop(); paint(); if (from) focusId(from); };
   const enter = (id: string) => { path.push(id); paint(); focus(0); };
-  type RowOptions = { disabled?: boolean; checked?: boolean; role?: string; destructive?: boolean; value?: string; testId?: string; drill?: boolean; generic?: boolean };
+  type RowOptions = { disabled?: boolean; checked?: boolean; role?: string; destructive?: boolean; value?: string; testId?: string; drill?: boolean; generic?: boolean; description?: string };
   const paint = () => {
     // Removing or disabling a row can fire focusout synchronously. Neither
     // internal list navigation nor a paint counts as leaving the menu, and a paint that throws
@@ -568,6 +574,16 @@ export function moreMenu(options: MoreMenuOptions) {
       b.toggleAttribute('data-destructive', !!o.destructive);
       b.onclick = () => { if (!popup.hidden && rendered.get(key) === b) run(); };
       next.set(key, b);
+      // The qualifying sentence is a hidden node after its row, so the row's name stays its label.
+      const about = rendered.get(`desc:${id}`) ?? node('span');
+      if (o.description) {
+        b.title = o.description;
+        about.hidden = true; about.id = `ap-menu-${identity()}-desc-${id}`;
+        about.dataset.testid = `${b.dataset.testid}-description`;
+        if (about.textContent !== o.description) about.textContent = o.description;
+        b.setAttribute('aria-describedby', about.id);
+        next.set(`desc:${id}`, about);
+      } else { b.removeAttribute('title'); b.removeAttribute('aria-describedby'); }
     };
     const note = (key: string, text: string) => {
       const p = rendered.get(key) ?? node('p', 'ap-note');
@@ -597,7 +613,7 @@ export function moreMenu(options: MoreMenuOptions) {
         row(item.id, item.label, () => {
           if (drill) enter(item.id);
           else { close(true); options.onSelect(item.id); }
-        }, { disabled: item.disabled, checked: more.checked, role: more.checked === undefined ? 'menuitem' : 'menuitemcheckbox', destructive: item.destructive, value: more.value, testId: more.testId, drill, generic: !!more.items });
+        }, { disabled: item.disabled, checked: more.checked, role: more.checked === undefined ? 'menuitem' : 'menuitemcheckbox', destructive: item.destructive, value: more.value, testId: more.testId, drill, generic: !!more.items, description: more.description });
       }
     }
     for (const [key, stale] of rendered) if (!next.has(key)) stale.remove();

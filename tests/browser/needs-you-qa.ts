@@ -128,8 +128,11 @@ try {
   const progressUi = progressInput({ guest, wait, click, key });
   const boardUi = boardInput({ guest, wait, click });
   const openAdvanced = async (surface: string, qualifier: 'stale' | 'capture-off') => {
-    await click(surface, '[data-testid="settings-trigger"]');
-    await wait(surface, `d.querySelector('[data-testid="settings-popup"]:not([hidden]) [data-testid="more-troubleshooting"]')`, 'Troubleshooting in Settings');
+    // The rail's Settings is a row of More; the board keeps its gear.
+    const rail = surface === 'panel';
+    await click(surface, `[data-testid="${rail ? 'more-trigger' : 'settings-trigger'}"]`);
+    if (rail) await click(surface, '[data-testid="more-settings"]');
+    await wait(surface, `d.querySelector('[data-testid="${rail ? 'more' : 'settings'}-popup"]:not([hidden]) [data-testid="more-troubleshooting"]')`, 'Troubleshooting in Settings');
     await click(surface, '[data-testid="more-troubleshooting"]');
     const details = '[data-testid="reporting-health"][aria-busy="false"] [data-testid="advanced-details"]';
     await wait(surface, `d.querySelector('${details} [data-testid="progress-qualifiers"][data-qualifier="${qualifier}"]')`, `${qualifier} qualifier in settled Troubleshooting`);
