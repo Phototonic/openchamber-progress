@@ -521,6 +521,8 @@ try {
     check('S1:initial-not-zero', s1?.state === 'initial' && s1.after === undefined && cov1.includes('Mark reviewed to compare future changes with this plan.') && !/No summarized|0 changes|nothing changed/i.test(await text('page', D('P-digest'))), ['Initial view explains how to start comparing; no invented interval or zero-change claim'], { s1, cov1 });
     check('S1:no-write-before-activation', (await counts()).deviceSet === 0 && (await deviceKeys()).length === 0, ['Mounting the digest wrote nothing']);
     await shot('page', 'initial-view', history);
+    const scope1 = await guest<{ title: string | null; described: string; hidden: boolean; note: boolean }>('page', `const b=d.querySelector('${H('P-digest', 'digest-mark-reviewed')}'),ids=(b.getAttribute('aria-describedby')||'').split(' ').filter(Boolean),t=d.getElementById('ap-digest-review-scope');return {title:b.getAttribute('title'),described:ids.map(i=>d.getElementById(i)?.textContent??'').join(' '),hidden:!!t&&t.hidden,note:!!d.querySelector('${H('P-digest', 'digest-review-note')}')}`);
+    check('S1:mark-reviewed-scope-on-control', /^Marks revision \d+ reviewed in this browser profile and account only\. Nothing in the plan changes\.$/.test(scope1.title ?? '') && scope1.described === scope1.title && scope1.hidden && !scope1.note, ['Scope statement is the control tooltip and accessible description (hidden span, aria-describedby kept); no separate visible note in the initial state'], scope1);
     // Keyboard: Tab from the History heading to Mark reviewed, then Enter.
     await guest('page', `d.querySelector('${historyHeading}').focus();return true`);
     let tabs = 0;

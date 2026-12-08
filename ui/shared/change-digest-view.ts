@@ -321,17 +321,39 @@ export function digestBlock(panel: DigestPanel, env: Env, onViewTask: (itemId: s
   const actions = testid(el('div', 'ap-row ap-digest-actions'), 'digest-actions');
   const reviewed = panel.review === 'saved' || (panel.reviewedThrough !== null && panel.reviewedThrough >= digest.interval.to);
   const mark = action(actions, 'digest-mark-reviewed', reviewed ? copy.reviewed : panel.review === 'pending' ? copy.saving : copy.mark, (event) => panel.markReviewed({ isTrusted: event.isTrusted }), panel.canReview, 'default');
-  mark.setAttribute('aria-describedby', 'ap-digest-review-note');
   action(actions, 'digest-refresh', copy.refresh, () => panel.refresh(), panel.canRefresh);
   section.append(actions);
-  const note = testid(el('p', 'ap-note'), 'digest-review-note');
-  note.id = 'ap-digest-review-note';
-  note.textContent = ru ? (!digest.validTarget ? copy.invalid : reviewed ? `В этом профиле просмотрено до ревизии ${Math.max(panel.reviewedThrough ?? 0, digest.interval.to)}.` : digest.availability === 'initial' ? `Отмечает ревизию ${digest.interval.to} просмотренной только в этом профиле браузера и аккаунте. План не меняется.` : !digest.complete ? `Следующее сравнение начнётся с ревизии ${digest.interval.to}; более ранние изменения, которые не удалось сравнить, не будут восстановлены.` : `Отмечает ревизию ${digest.interval.to} просмотренной только в этом профиле браузера и аккаунте, не на других устройствах.`) : zh ? (!digest.validTarget ? copy.invalid : reviewed ? `此配置文件已审阅至修订 ${Math.max(panel.reviewedThrough ?? 0, digest.interval.to)}。` : digest.availability === 'initial' ? `仅在此浏览器配置文件和账户中将修订 ${digest.interval.to} 标记为已审阅。计划不会改变。` : !digest.complete ? `标记审阅后下次从修订 ${digest.interval.to} 开始比较；此前无法比较的变更不会恢复。` : `仅在此浏览器配置文件和账户中将修订 ${digest.interval.to} 标记为已审阅，其他设备不受影响。`) : !digest.validTarget ? copy.invalid
-    : reviewed ? `Reviewed through revision ${Math.max(panel.reviewedThrough ?? 0, digest.interval.to)} in this profile.`
-      : digest.availability === 'initial' ? `Marks revision ${digest.interval.to} reviewed in this browser profile and account only. Nothing in the plan changes.`
-        : !digest.complete ? `Marking reviewed starts the next comparison at revision ${digest.interval.to}; earlier changes that couldn’t be compared won’t be recovered.`
-          : `Marks revision ${digest.interval.to} reviewed in this browser profile and account only, not on other devices.`;
-  section.append(note, status);
+  const to = digest.interval.to;
+  // The scope statement is the control's own tooltip and accessible description, not a separate line.
+  // The reviewed-through line, the invalid-target message and the warning about earlier changes that
+  // could not be compared are not scope: they stay visible, and describe the control too.
+  const scopeText = !digest.validTarget || reviewed ? null
+    : ru ? (digest.availability === 'initial' ? `Отмечает ревизию ${to} просмотренной только в этом профиле браузера и аккаунте. План не меняется.` : `Отмечает ревизию ${to} просмотренной только в этом профиле браузера и аккаунте, не на других устройствах. План не меняется.`)
+    : zh ? (digest.availability === 'initial' ? `仅在此浏览器配置文件和账户中将修订 ${to} 标记为已审阅。计划不会改变。` : `仅在此浏览器配置文件和账户中将修订 ${to} 标记为已审阅，其他设备不受影响。计划不会改变。`)
+    : digest.availability === 'initial' ? `Marks revision ${to} reviewed in this browser profile and account only. Nothing in the plan changes.`
+      : `Marks revision ${to} reviewed in this browser profile and account only, not on other devices. Nothing in the plan changes.`;
+  const visible = !digest.validTarget ? copy.invalid
+    : reviewed ? (ru ? `В этом профиле просмотрено до ревизии ${Math.max(panel.reviewedThrough ?? 0, to)}.` : zh ? `此配置文件已审阅至修订 ${Math.max(panel.reviewedThrough ?? 0, to)}。` : `Reviewed through revision ${Math.max(panel.reviewedThrough ?? 0, to)} in this profile.`)
+    : digest.availability !== 'initial' && !digest.complete ? (ru ? `Следующее сравнение начнётся с ревизии ${to}; более ранние изменения, которые не удалось сравнить, не будут восстановлены.` : zh ? `标记审阅后下次从修订 ${to} 开始比较；此前无法比较的变更不会恢复。` : `Marking reviewed starts the next comparison at revision ${to}; earlier changes that couldn’t be compared won’t be recovered.`)
+    : null;
+  const describedBy: string[] = [];
+  if (scopeText) {
+    // Same pattern as the quiet-plans switch: tooltip for pointers, hidden description for assistive technology.
+    const description = testid(el('span', '', scopeText), 'digest-review-scope');
+    description.id = 'ap-digest-review-scope'; description.hidden = true;
+    mark.title = scopeText;
+    section.append(description);
+    describedBy.push(description.id);
+  }
+  if (visible) {
+    const note = testid(el('p', 'ap-note'), 'digest-review-note');
+    note.id = 'ap-digest-review-note';
+    note.textContent = visible;
+    section.append(note);
+    describedBy.push(note.id);
+  }
+  if (describedBy.length) mark.setAttribute('aria-describedby', describedBy.join(' '));
+  section.append(status);
   return section;
 }
 

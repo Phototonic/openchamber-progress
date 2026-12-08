@@ -165,14 +165,16 @@ announce again; a delayed callback cannot restore the earlier language.
 
 ## Reporting health
 
-Reporting health lives in **Settings → Troubleshooting**, including when the normal read fails or Setup is incomplete. The panel shows one introductory sentence, **Copy support summary**, **Check again**, and collapsed **Advanced details**. The seven labelled observation rows, their explanations and the previous Details facts are inside Advanced details; meaning never relies on color alone. Opening Troubleshooting or selecting Check again performs the same bounded read-only check. Configured delivery, matching loaded-companion observation, capture, selected recorded revision and viewer freshness remain separate. Unknown/not observed and differing loaded bytes are distinct; differences warn, not block otherwise authorized reporting. A matching load is not a heartbeat or proof that every running instance or restricted child session has the tool.
+Reporting health lives in **Settings → Troubleshooting**, including when the normal read fails or Setup is incomplete. The panel shows one short introductory sentence (the summary contains no plan text or file paths), **Copy support summary**, **Check again**, and collapsed **Advanced details**. The seven labelled observation rows, their explanations and the previous Details facts are inside Advanced details; meaning never relies on color alone. Opening Troubleshooting or selecting Check again performs the same bounded read-only check. Configured delivery, matching loaded-companion observation, capture, selected recorded revision and viewer freshness remain separate. Unknown/not observed and differing loaded bytes are distinct; differences warn, not block otherwise authorized reporting. A matching load is not a heartbeat or proof that every running instance or restricted child session has the tool.
 
 The support summary's existing lines, order and values are unchanged. Its labelled selectable preview is inside Advanced details; a failed clipboard write also exposes a selectable fallback outside the fold. Copy is explicit and reports success only after clipboard acceptance. The summary contains fixed observation enums and a numeric version, with private context excluded. No upload, persistent cache, synthetic plan, repair or automatic restart occurs. Account/store/source, selection/filter/archive/search, capture and failed-viewer changes retire the observation; otherwise it remains labelled as the last explicit check. Incomplete-count reasons and build limits have an additive summary slot; they do not replace any existing line.
 
 ## Compare recorded document captures
 
-The board's **Plan document** panel offers **Compare recorded captures** after the existing
-document. Opening it explicitly discovers recorded versions and defaults to the
+The board's **Plan document** panel offers one **Compare versions** control after the existing
+document, with no separate heading, sentence or Close button. The control's tooltip and accessible
+description say that it compares two recorded captures, and it keeps the same label while open
+(`aria-expanded` reports the state). Opening it explicitly discovers recorded versions and defaults to the
 newest two available capture IDs. Two labelled SDK selectors choose the older
 and newer capture; **Compare** reads the selected pair. Choosing the same ID
 shows equal text; a reversed pair is refused with a plain explanation. Existing
@@ -773,7 +775,7 @@ the Settings language submenu with the keyboard and checks phone-width wrapping.
 ## Change digests (full-page History only)
 
 A concise account of completed tasks, reported blockers and scope changes between the revision a person last **marked reviewed** and a pinned target, from the frozen `/v1/change-digest` read (`docs/contracts.md`). Only the board's **History** view shows this review digest, above Revisions. The rail and Work Status use the same route for a separate return summary, not for reviewing a plan. Nothing here changes tasks, revisions, documents or service rows.
-- **Explicit review (owner decision).** Only a real keyboard/pointer activation (trusted click/Enter/Space) of **Mark reviewed** on a loaded, visible digest acknowledges, and only its **displayed** target. Mounting, polls, repaints, hidden frames, focus return, dwell, list/detail/history reads and script clicks never do. Before writing, one bounded live read (the first `/v1/plan` page only, no cursors) rechecks store/binding/plan, cleanup state/generation and lifecycle; a moved plan asks for Refresh, a deleted one (404) retires the digest. A newer progress revision does not move the target: the older displayed revision is saved and the rest stays for the next digest. A higher acknowledgement from another window is never rewound ("Already reviewed through revision N"). Pending disables repeats; no automatic retry; repeating the same acknowledgement is safe. Initial and partial digests can be marked; partial ones say that earlier uncompared changes won't be recovered.
+- **Explicit review (owner decision).** Only a real keyboard/pointer activation (trusted click/Enter/Space) of **Mark reviewed** on a loaded, visible digest acknowledges, and only its **displayed** target. Mounting, polls, repaints, hidden frames, focus return, dwell, list/detail/history reads and script clicks never do. Before writing, one bounded live read (the first `/v1/plan` page only, no cursors) rechecks store/binding/plan, cleanup state/generation and lifecycle; a moved plan asks for Refresh, a deleted one (404) retires the digest. A newer progress revision does not move the target: the older displayed revision is saved and the rest stays for the next digest. A higher acknowledgement from another window is never rewound ("Already reviewed through revision N"). Pending disables repeats; no automatic retry; repeating the same acknowledgement is safe. Initial and partial digests can be marked; partial ones say that earlier uncompared changes won't be recovered. The scope statement (this browser profile and account only, or additionally not on other devices; both say nothing in the plan changes) is the control's tooltip and its accessible description (a hidden `digest-review-scope` element named by `aria-describedby`, which keeps the control's description when focus moves); it is no longer visible text. The warnings stay visible in `digest-review-note`: the partial-digest warning, the reviewed-through line and an invalid-target message. `digest-review-note` is absent when there is nothing to warn about.
 - **Shared review point (device-storage exception).** The checkpoint is a preference in SDK **device** storage (`{scope:'device'}`), used only after the host advertises `features.deviceStorage`; never instance storage or any fallback. The host partitions device storage by browser profile, runtime, extension and installation. It provides no authenticated-user isolation: people sharing that namespace and integration account value share review points across sessions, board filters, frames and windows. Review points, interface language, the quiet-plan filter and the three bounded view-state fields described under Needs you are persisted exceptions; task filters and focus remain unstored. Review points are not synchronized across devices; URL aliases are not guaranteed to share them.
 - **Integration account and existing points.** SDK `connection.account` describes integration-link state, not a signed-in host user. Its value is retained in the review-point identity as a preference partition, not a security boundary. A changed value selects a different set of markers; an empty or missing value uses the same explicit `null` sentinel. Returning to a previous value makes its saved points available again. The version-1 format is unchanged, so existing points remain readable without migration. Keys are `rv1.<sha256 of the versioned tuple (integration account or absent sentinel, store, binding source + verified, source, plan)>.<revision>` (≤ 86 characters); values are `{v, id, revision}` only, never titles or digest text. Readers enumerate keys once (bounded by the SDK's 2,000) and validate only the highest of their context; an older writer's key cannot overwrite a newer one; after a successful write only lower revisions of the same context are compacted.
 - **Storage failures.** Unsupported feature, denied access, quota, unreadable/malformed highest record or persistent disagreement (one bounded reread) is **checkpoint unavailable**, never an initial view, and disables Mark reviewed; a failed write keeps the previous point and stays retryable.
@@ -1377,12 +1379,23 @@ Verified capture-off remains available here too; retry only rereads status.
 
 The managed status view leads with the current state and the applicable next
 action or recovery guidance. For unverified folders, it does not present a
-configured private store as verified setup. Standing account-access, approval,
-delivery, restart and coverage explanations, normal load observations and
-internal step facts stay in one initially closed native **Details** disclosure
-(`setup-details`, `setup-details-summary`) after the controls. Recording and
-recovery stay outside it, as do loaded-byte mismatch warnings and the failure
-information needed for Retry inspection. Confirmation reviews are unchanged.
+configured private store as verified setup. For a configured Setup, one initially closed native **Details** disclosure
+(`setup-details`, `setup-details-summary`) after the controls holds the status
+lines, one account-access sentence, up to two conditional lines and a guide link:
+the restart line (unless delivery is known to be a watched managed file) and the
+reload line (unless the loaded observation matches). The service reports delivery
+as unknown today, so the restart line always shows. The guide link
+(`setup-guide-link`, **How setup works**) is a button that asks the host opener
+once, on activation, to open the fixed address
+`https://github.com/Phototonic/openchamber-progress/blob/main/docs/setup.md`
+(`docs/setup.md` holds the lifecycle, coverage and observation explanations).
+It makes no request on render or repaint, never uses `window.open`, and is
+withheld when the host has no opener; a refusal shows the localized link-failure
+notice. An unconfigured or invalid Setup keeps the full account-access,
+delivery, restart, coverage and observation explanations in Details. Recording
+and recovery stay outside it, as do loaded-byte mismatch warnings and the
+failure information needed for Retry inspection. Confirmation reviews, including
+their account-access, lifecycle and coverage wording, are unchanged.
 
 Cancel initially owns confirmation focus if the opener still owns focus. Space
 toggles acknowledgement; Enter confirms; Escape/Cancel returns to the opener.
@@ -1390,7 +1403,9 @@ After a confirmed result, return to that opener or Setup heading if it disappear
 never reclaim focus the user moved. Localized labels, errors, disclosures
 and accessible names share the existing localization owners and narrow layouts.
 
-Unknown mode copy distinguishes watched-file disposal from caller-owned
+The following describes the unchanged confirmation reviews and Troubleshooting
+details (and, in `docs/setup.md`, the guide behind the Setup link). Unknown mode
+copy distinguishes watched-file disposal from caller-owned
 `OPENCODE_CONFIG` fallback requiring explicit restart for contribution add/remove
 or toggle changes, not necessarily every same-path Git replacement. Binding/history survive
 disable/removal. Terminal, external/remote, isolated-space and VS Code runtimes
@@ -1799,7 +1814,7 @@ disposable; failures exit nonzero and retain measured evidence.
   - `document-<planId>` (`data-state`), `document-state`, `document-text`, `document-loading`, `document-historical`
   - `history-<planId>`, `revision-<n>`, `history-loading`
   - `detail-loading`
-- **Change digest** (page History only, inside `plan-<id>`): `change-digest` (`data-state` = `loading` | `initial` | `comparison` | `baseline-unavailable` | `target-unavailable` | `unavailable`; `data-reason` = `service` | `checkpoint-<unsupported|denied|quota|malformed|failed|disagreement>` | `ahead` | `missing` | `conflict` | `read`; `data-review` = `idle` | `pending` | `saved` | `already` | `failed` | `stale`; `data-after`, `data-to`), `digest-loading`, `digest-unavailable`, `digest-coverage` (`data-complete`, `data-reasons`), `digest-stale`, `digest-elsewhere`, `digest-newer`, `digest-counts`, `digest-scope`, `digest-summary` (rows `[data-facet]`), `digest-empty`, `digest-group-<removed|blockers|completion|added|scope|revised>`, `digest-task-<itemId>` (`data-present`, `data-status`), `digest-entry-<itemId>`, `digest-history-<itemId>-<revision>`, `digest-view-<itemId>`, `digest-omitted`, `digest-actions`, `digest-mark-reviewed`, `digest-refresh`, `digest-review-note`, `digest-status`; the persistent live region `digest-announcer` (outside `#root`).
+- **Change digest** (page History only, inside `plan-<id>`): `change-digest` (`data-state` = `loading` | `initial` | `comparison` | `baseline-unavailable` | `target-unavailable` | `unavailable`; `data-reason` = `service` | `checkpoint-<unsupported|denied|quota|malformed|failed|disagreement>` | `ahead` | `missing` | `conflict` | `read`; `data-review` = `idle` | `pending` | `saved` | `already` | `failed` | `stale`; `data-after`, `data-to`), `digest-loading`, `digest-unavailable`, `digest-coverage` (`data-complete`, `data-reasons`), `digest-stale`, `digest-elsewhere`, `digest-newer`, `digest-counts`, `digest-scope`, `digest-summary` (rows `[data-facet]`), `digest-empty`, `digest-group-<removed|blockers|completion|added|scope|revised>`, `digest-task-<itemId>` (`data-present`, `data-status`), `digest-entry-<itemId>`, `digest-history-<itemId>-<revision>`, `digest-view-<itemId>`, `digest-omitted`, `digest-actions`, `digest-mark-reviewed`, `digest-refresh`, `digest-review-scope` (hidden description, present unless the target is invalid or already reviewed), `digest-review-note` (only when there is a warning or status line), `digest-status`; the persistent live region `digest-announcer` (outside `#root`).
 - **Return summary** (rail and Work Status): `return-summary` (`data-state`, `data-partial` and, in details, `data-save`), `return-summary-line`, `return-summary-details`, `return-summary-plan`, `return-summary-save`, `return-summary-retry`, `return-summary-close`.
 - **Board search** (page only): `search` (area), `search-form`, `search-query` (holds the field `#ap-search-q`), `search-help`, `search-lifecycle`, `search-task-status`, `search-source`, `search-submit`, `search-problem`, `search-pending-edit`, `search-scope`, `search-chips` with `search-chip-<q|source|lifecycle|status|project|worktree|session>` (`data-available="false"` when unknown here) and `search-clear`, `search-status` (`data-stop` = `none` | `paused` | `failed` | `hidden` | `conflict` | `identity` | `changed` | `membership` | `retired`), persistent `search-announcer` (outside `#root`), `search-unavailable`; results `search-results` (`data-run`, `data-page`; heading `search-results-heading`), `search-loading`, `search-counts` (`data-matched-plans`, `data-matching-tasks`, `data-shown`, `data-context`, `data-final`, `data-current`), `search-coverage` (`data-state` = `partial` | `exhausted` | `gapped`), `search-empty`, `search-none-yet`, `search-failed`, `search-blocked` (`data-reason` = `missing` | `loading` | `unknown`, `data-parts` = the unavailable `project` / `worktree`), `search-group-<source>/<plan>` (`data-changed`), plan hits `search-plan-<source>/<plan>` and task hits `search-task-<source>/<plan>/<item>` (both `.ap-hit` with `data-kind`, `data-source`, `data-plan`, task `data-item`, `data-status`; `aria-current` on the opened one; never canonical `item-*` IDs), `search-context` (`data-omitted`), actions `search-actions`, `search-more` (`data-action` = `more` | `continue`), `search-retry`, `search-refresh`, `search-prev`, `search-next`, `search-remove-location` (`data-part` = `project` | `worktree`), `search-clear-blocked`; detail placeholder `search-pick`.
 - **Plan view** (board and rail; never Work Status): `plan-view` groups the Map, List, Document and History buttons. Their holders are `plan-view-map`, `plan-view-list`, `plan-view-document` and `plan-view-history`; the nested buttons expose `aria-pressed`. The History button can contain the `history-new` indicator.
@@ -1816,7 +1831,7 @@ disposable; failures exit nonzero and retain measured evidence.
 - **Setup:**
   - `setup-panel` (`data-phase`), `setup-form`, `setup-configRoot`, `setup-dataRoot`, `setup-storeRoot` (each with `data-hint` = `resolved` | `candidate` | `derived` | `none`)
   - `setup-hints-loading`, `setup-hints-unknown`
-  - `setup-inspect`, `setup-review`, `setup-ack`, `setup-confirm`, `setup-cancel`, `setup-disclosure`
+  - `setup-inspect`, `setup-review`, `setup-ack`, `setup-confirm`, `setup-cancel`, `setup-disclosure`, `setup-guide-link` (configured Details only)
   - `setup-status` (heading `setup-status-heading`, also the unconfigured form's title), `setup-disable`, `setup-enable`, `setup-update`, `setup-remove`, `setup-reinstall`
   - `setup-confirm-disable`, `setup-confirm-enable`, `setup-confirm-remove-capture`
   - `setup-error` (`data-code`), `setup-notice`, `setup-reload`, `setup-recovery`, `setup-loading`

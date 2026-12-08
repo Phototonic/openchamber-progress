@@ -55,11 +55,11 @@
 
 ## 8. Panel text
 
-- [ ] 8.1 Reduce the configured Setup status details to the status lines, the full-access sentence, the two conditional lines and the guide link; leave review and confirmation steps unchanged; confirm the setup guide states everything removed. Change Setup's own presentation only: shared copy that Troubleshooting's Advanced details and Reporting health reuse stays byte-for-byte unchanged.
-- [ ] 8.2 Reduce Troubleshooting's introduction to the one sentence; leave the support summary and Advanced details unchanged.
-- [ ] 8.3 Move the Mark reviewed scope statement onto the control as tooltip and accessible description; keep the warnings visible.
-- [ ] 8.4 Replace the comparison heading, sentence and button with one Compare versions control.
-- [ ] 8.5 Update managed-setup, managed-companion, capture-comparison, change-digest and reporting-health tests and drivers.
+- [x] 8.1 Reduce the configured Setup status details to the status lines, the full-access sentence, the two conditional lines and the guide link; leave review and confirmation steps unchanged; confirm the setup guide states everything removed. Change Setup's own presentation only: shared copy that Troubleshooting's Advanced details and Reporting health reuse stays byte-for-byte unchanged.
+- [x] 8.2 Reduce Troubleshooting's introduction to the one sentence; leave the support summary and Advanced details unchanged.
+- [x] 8.3 Move the Mark reviewed scope statement onto the control as tooltip and accessible description; keep the warnings visible.
+- [x] 8.4 Replace the comparison heading, sentence and button with one Compare versions control.
+- [x] 8.5 Update managed-setup, managed-companion, capture-comparison, change-digest and reporting-health tests and drivers.
 
 ## 9. Dependency map
 

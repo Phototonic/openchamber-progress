@@ -13,7 +13,8 @@ the existing report tool, inline skill and native guidance.
 Approval includes **Add a plugin to OpenCode** and **Allow and enable**. Plugin
 code runs inside OpenCode with the account's full access, like the extension's
 service. Declining approval or a host policy refusal is not bypassed. Installation
-approval alone does not authorize selecting existing progress data.
+approval alone does not authorize selecting existing progress data. Reports are
+explicit, and tool access still depends on host policy.
 
 Open **Agent progress → Setup**. Leave **Progress folder** empty to use the
 recommended private folder shown below the field (`openchamber-progress` inside
@@ -86,12 +87,27 @@ unchanged. This is presentation only: step requests, journal, deadlines, budgets
 and platform checks are unchanged.
 
 Setup leads with the current status and what to do next. Recording status and
-recovery actions stay visible. A collapsed, keyboard-operable **Details** contains
-installation and load observations, internal steps, and explanations of account
-access, delivery, lifecycle and managed coverage. A differing loaded version or
-fingerprint still gives a visible warning. Fresh review retains **What Setup
-changes on this computer** and its visible consent line, whether or not that
-disclosure was opened.
+recovery actions stay visible. A collapsed, keyboard-operable **Details** of a
+configured Setup contains the installation and load status lines, one sentence on
+full account access, and two conditional lines: that stopping or changing
+recording may need an OpenCode restart (shown unless delivery is known to be a
+watched managed file), and that the current version may need a reload or an
+OpenCode restart to load (shown unless the loaded observation matches). It ends
+with a **How setup works** link to this guide. The longer explanations of load
+observation, delivery, lifecycle and managed coverage live here, in the sections
+below, and not in the panel. A differing loaded version or fingerprint still
+gives a visible warning. Fresh review and the confirmation steps retain **What
+Setup changes on this computer**, the full account-access, lifecycle and coverage
+wording and the visible consent line, whether or not Details was opened. A Setup
+that is not yet configured, or whose store is invalid, keeps the full
+explanations in its Details.
+
+The guide link is the only fixed outbound address in the UI:
+`https://github.com/Phototonic/openchamber-progress/blob/main/docs/setup.md`.
+Nothing is requested before the link is activated. Activating it asks the host
+once to open that address, through the same host opener as other external links;
+the UI never opens it itself, and the link is withheld when the host offers no
+opener. A refusal shows a short failure notice.
 The **Settings** gear opens **Setup** without leaving the current session,
 even when there is no readable plan. **Back** returns focus to the gear.
 Language follows **Settings → Language**, including before setup is complete; changing it never confirms a
@@ -119,8 +135,9 @@ becomes evidence of absent state or permission to write.
 | External local/remote server, terminal OpenCode, isolated spaces, VS Code | Not delivered or captured by this extension-managed path. Shared directories do not extend its reach. |
 | Legacy plugin or explicit host **Add to global config** entry | Independent of the extension and can outlive its disable/removal. Deliberately remove that separate entry; the extension never silently edits user configuration. Do not add one for normal setup. |
 
-The service currently reports delivery mode as unknown, so Setup and reporting
-health explain these alternatives rather than claiming to know the live mode.
+The service currently reports delivery mode as unknown, so Setup shows its
+restart line and reporting health explains these alternatives rather than
+claiming to know the live mode.
 Closing a progress view does not disable capture. Disable/removal retains the
 store, binding, expected metadata and history. Reinstallation validates retained
 state; it does not reset it. An in-flight report held at read permission cannot
