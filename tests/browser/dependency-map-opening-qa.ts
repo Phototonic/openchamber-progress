@@ -104,7 +104,7 @@ try {
         await wait(surface, `d.querySelector('[data-testid="plan-row-P-opening-scroll"]')`);
         await guest(surface, `d.querySelector('[data-testid="plan-row-P-opening-scroll"]').click();return true`);
       }
-      await wait(surface, `d.querySelector('[data-testid="surface-header"]')?.textContent.includes('Opening scroll')&&d.querySelector('[data-testid="plan-view-map"] button')`);
+      await wait(surface, `d.querySelector('[data-testid="plan-title"]')?.textContent.includes('Opening scroll')&&d.querySelector('[data-testid="plan-view-map"] button')`);
       await guest(surface, `d.querySelector('[data-testid="plan-view-map"] button').click();return true`);
       await wait(surface, `d.querySelector('[data-testid="map-title"]')?.textContent==='Opening scroll'&&d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'`);
       await guest(surface, `d.querySelector('[data-testid="map-card-F"]').click();return true`);
@@ -287,7 +287,7 @@ try {
         await wait(surface, `d.querySelector('[data-testid="plan-row-${plan}"]')`);
         await guest(surface, `d.querySelector('[data-testid="plan-row-${plan}"]').click();return true`);
       }
-      await wait(surface, `d.querySelector('[data-testid="surface-header"]')?.textContent.includes(${js(title)})&&d.querySelector('[data-testid="plan-view-map"] button')`);
+      await wait(surface, `d.querySelector('[data-testid="plan-title"]')?.textContent.includes(${js(title)})&&d.querySelector('[data-testid="plan-view-map"] button')`);
       await guest(surface, `d.querySelector('[data-testid="plan-view-map"] button').click();return true`);
       await wait(surface, `d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'&&d.querySelector('.ap-map-card')&&d.querySelector('.ap-map-viewport')?.clientWidth>0`);
       await settle();
