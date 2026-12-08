@@ -23,7 +23,7 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
 - **Open the right session's progress.** Choose **Open Agent Progress** in a session's menu, even while another chat is visible. The panel stays on the clicked session. Choose **Show current session** to follow the visible chat again without closing the rail; see [what happens when you reopen it](docs/ui.md#native-session-entry-and-optional-host-context).
 - **Read the saved plan.** Choose **Document** beside **Map** and **List**.
 - **Plan views and actions.** Switch between Map, List, Document and History. In the rail, **More** holds **Copy update**, **Handoff note**, **Preview completions**, **Hide quiet plans** and **Settings** (language, Setup and Troubleshooting); the board has the same plan actions in its plan **More** and keeps a **Settings** gear.
-- **Make room for current plans.** The rail and board hide active plans that haven’t reported in seven days by default. Use **Hide quiet plans** in the rail's **More**, or the board's quiet-plan control, to change that. No reports does not mean the work has stopped or finished.
+- **Make room for current plans.** The rail and board hide active plans that haven’t reported in seven days by default. Use **Hide quiet plans** in the rail's **More**, or the board's **Filters**, to change that. No reports does not mean the work has stopped or finished.
 - **Close a plan you no longer need.** Choose **More → Finish as cancelled** and confirm. History and unfinished tasks stay available; the action does not stop running agents.
 - **Honest and private.** Progress comes from what agents deliberately report, never from guesses. Everything stays in a local store on your machine.
 - **Built for everyone.** Full keyboard support, tested with the Orca screen reader, and friendly to forced colours and zoom.
@@ -47,7 +47,7 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
     <th colspan="2">Fullscreen board</th>
   </tr>
   <tr>
-    <td colspan="2" align="center"><img src="docs/images/readme/board-search.png" alt="Fullscreen board: a search for pages in the top bar beside Hide quiet, Filters, Needs you and Settings; the matching task is highlighted in the plan's List, under a header with linked work chips, Copy update, Handoff note and More" width="820"></td>
+    <td colspan="2" align="center"><img src="docs/images/readme/board-search.png" alt="Fullscreen board: a search for pages in the top bar beside Filters, Needs you and Settings; the matching task is highlighted in the plan's List, under a header with linked work chips, Copy update, Handoff note and More" width="820"></td>
   </tr>
   <tr>
     <td colspan="2">Every plan across projects, worktrees and sessions, with search, filters, history and the dependency map.</td>

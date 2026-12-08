@@ -1634,7 +1634,6 @@ export interface DetailHooks {
   taskHistory?: (id: string) => void;
   detail: Loadable<PlanDetail> | null;
   activity?: PlanActivityView | null;
-  summary?: SummaryView | null;
   retryDetail?: () => void;
   document: { get: () => Loadable<DocumentBody> | null; request: () => void };
 }

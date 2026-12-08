@@ -53,8 +53,8 @@ export async function designBoardQa(q: Driver) {
     for (const width of [1100, 360, 275]) {
       await show(['page'], width);
       check(`board:filters:${width}:no-overflow`, await guest('page', `return d.documentElement.scrollWidth<=w.innerWidth+1`));
-      check(`board:filters:${width}:help-and-scope-reachable`, await guest('page', `return [...d.querySelectorAll('[data-testid="search-help"],[data-testid="search-scope"],[data-testid="search-submit"]')].length===3&&[...d.querySelectorAll('[data-testid="search-help"],[data-testid="search-scope"],[data-testid="search-submit"]')].every(n=>!n.closest('[hidden]')&&n.getClientRects().length)`));
-      await capture(`F12-page-${width}-filters-open`, '[data-testid="progress-root"]', 'Filters open with help, scope and explicit Search', width);
+      check(`board:filters:${width}:submit-and-quiet-reachable-matching-rule-described`, await guest('page', `const shown=n=>!!n&&!n.closest('[hidden]')&&n.getClientRects().length>0,field=d.querySelector('#ap-search-q'),help=d.querySelector('[data-testid="search-help"]');return shown(d.querySelector('[data-testid="search-submit"]'))&&shown(d.querySelector('[data-testid="quiet-plan-filter"]'))&&!d.querySelector('[data-testid="search-scope"]')&&!!help&&help.hidden&&help.textContent.length>0&&(field.getAttribute('aria-describedby')||'').split(' ').includes(help.id)`));
+      await capture(`F12-page-${width}-filters-open`, '[data-testid="progress-root"]', 'Filters open with Hide quiet and explicit Search', width);
     }
     await input.closeFilters();
   }
