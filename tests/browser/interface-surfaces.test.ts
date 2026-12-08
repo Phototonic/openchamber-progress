@@ -95,7 +95,7 @@ function shellContext() {
     ctx: { connection: { account: 'fixture' } }, identity: 'fixture', session: { id: plan.ownerSessionId },
     ui: { filters: scope.NO_FILTERS, selected: plan.key, tab: 'progress', presentation: 'list', archived: false, search: null },
     read: { plans: [plan], binding: { verified: true }, captureEnabled: true }, health: { ready: true, planGraph: 1 },
-    quiet: { hide: true }, live: live.EMPTY_LIVE, env: { locale: 'en', now: 0, live: live.EMPTY_LIVE, boundSource: plan.sourceId, unverifiedSources: new Set() },
+    cleanup: { pending: false }, quiet: { hide: true }, live: live.EMPTY_LIVE, env: { locale: 'en', now: 0, live: live.EMPTY_LIVE, boundSource: plan.sourceId, unverifiedSources: new Set() },
     detailResult: () => ({ current: () => true, result: { ok: true, plan, detail: { items } } }),
     detail: () => null, detailPlan: () => null, summary: () => null, returnSummary: () => null, document: () => null,
   };

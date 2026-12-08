@@ -40,9 +40,10 @@ test('search counts, coverage and whole-plan quantities localize only presentati
     assert.equal(box.dataset.matchedPlans, '1000');
     assert.equal(box.dataset.matchingTasks, '2030');
     assert.equal(box.dataset.context, '1000');
-    const meta = h.exports.hitMeta({ id: 'P1000', sourceId: 'S1000', sourceVerified: true, lifecycle: 'active', counts: { done: 1000, total: 2030 } }, { locale: language, boundSource: null });
+    const meta = h.exports.hitMeta({ id: 'P1000', sourceId: 'S1000', sourceVerified: true, lifecycle: 'active', counts: { done: 1000, total: 2030 } }, { locale: language, boundSource: null }, true);
     assert.ok(meta.includes(language === 'ru' ? `${n}/2\u00a0030` : '1000/2030'));
-    assert.ok(meta.includes('P1000'));
+    assert.ok(meta.includes('P1000'), 'an identifier match shows the identifier');
+    assert.ok(!h.exports.hitMeta({ id: 'P1000', sourceId: 'S1000', sourceVerified: true, lifecycle: 'active', counts: { done: 1000, total: 2030 } }, { locale: language, boundSource: null }, false).includes('P1000'), 'a title match shows no identifier');
     assert.ok(meta.includes('S1000'));
   }
   assert.equal(JSON.stringify(v), before);

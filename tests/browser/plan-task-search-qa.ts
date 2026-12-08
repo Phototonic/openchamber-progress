@@ -2645,7 +2645,7 @@ try {
   await guest('page', `d.activeElement?.blur?.();const s=w.getSelection(),r=d.createRange();r.setStart(d.body,0);r.collapse(true);s.removeAllRanges();s.addRange(r);w.focus();return true`);
   let tabs = 0;
   for (; tabs < 12 && !(await guest<boolean>('page', `return d.activeElement?.id==='ap-search-q'`)); tabs++) await key('Tab');
-  check('A11:tab-reaches-labelled-search', tabs < 12 && await guest<string>('page', `return d.querySelector('label[for="ap-search-q"]')?.textContent??''`) === 'Search titles and IDs', [`Tab reached the labelled field in ${tabs} presses`]);
+  check('A11:tab-reaches-labelled-search', tabs < 12 && await guest<string>('page', `return d.querySelector('label[for="ap-search-q"]')?.textContent??''`) === 'Search plans and tasks', [`Tab reached the labelled field in ${tabs} presses`]);
   const typed = await count('/v1/search');
   await type('export csv'); await frames2();
   check('A10:typing-sends-nothing', await count('/v1/search') === typed, ['Typing changes only the draft; no request before Enter']);
@@ -2656,7 +2656,8 @@ try {
   check('A3:mixed-results-and-counts', n?.matchedPlans === '3' && n?.matchingTasks === '3' && n?.shown === '4' && n?.final === 'true', ['3 plans, 3 matching tasks, 4 shown hits (one plan-only), final as searched'], n);
   check('A4:no-duplicate-canonical-ids', await guest<boolean>('page', `return !d.querySelector('[data-testid="search-results"] [data-testid^="item-"]')`));
   check('A4:breadcrumb', await guest<string>('page', `return d.querySelector('${T('P-export', 'T-csv')} [data-testid="search-context"]')?.textContent??''`) === 'In: Context only › Export CSV group');
-  check('A7:full-plan-totals', /1\/4 done \(whole plan\)/.test(await guest<string>('page', `return d.querySelector('${H('P-export')} .ap-hit-meta').textContent`)));
+  check('A7:title-match-shows-no-identifier-or-whole-plan-note', await guest<boolean>('page', `const m=d.querySelector('${H('P-export')} .ap-hit-meta').textContent;return !m.includes('P-export')&&!/whole plan|весь план|整个计划/.test(m)`));
+  check('A7:full-plan-totals-in-browse-row-form', /(^| · )1\/4$/.test(await guest<string>('page', `return d.querySelector('${H('P-export')} .ap-hit-meta').textContent`)));
   const detailMark = await count('/v1/plan');
   // The reveal announces once ("Search result: …"). A later unchanged repaint rebuilds the article
   // and drops the live-region text, so record what the notice held instead of sampling it afterwards.
@@ -2762,7 +2763,7 @@ try {
   await searchMode('archived');
   await wait('page', `d.querySelector('[data-testid="cleanup-archived"] button')?.getAttribute('aria-pressed')==='true'`, 'archived mode');
   await boardUi.openFilters();
-  await wait('page', `d.querySelector('[data-testid="search-scope"]')`, 'archived scope reachable in Filters');
+  await wait('page', `d.querySelector('[data-testid="search-submit"]')`, 'Search reachable in Filters before any scope line');
   await searchFor('archive export', true);
   await boardUi.openFilters();
   check('A5:archived-explicit', /archived plans only/.test(await guest<string>('page', `return d.querySelector('[data-testid="search-scope"]').textContent`)) && (await counts())?.matchedPlans === '1');
@@ -2897,11 +2898,8 @@ try {
   const shortcuts = await guest<boolean[]>('page', `return ['f','k'].flatMap(k=>[true,false].map(ctrl=>{const e=new KeyboardEvent('keydown',{key:k,ctrlKey:ctrl,metaKey:!ctrl,bubbles:true,cancelable:true});d.getElementById('ap-search-q').dispatchEvent(e);return e.defaultPrevented}))`);
   check('A11:host-shortcuts-not-intercepted', shortcuts.every((x) => !x), ['Ctrl/Cmd+F and Ctrl/Cmd+K are not prevented by the guest (synthetic events, labelled)'], shortcuts);
   await searchFor('café export', true);
-  // Reach Hide quiet and Filters from the top-bar search field.
-  // Reach them with native keys and verify reverse traversal within the pair.
+  // Reach Filters from the top-bar search field with native keys, then Hide quiet inside it.
   await guest('page', `d.getElementById('ap-search-q').focus();return true`);
-  for (let n = 0; n < 3 && !await guest<boolean>('page', `return d.activeElement?.dataset.testid==='quiet-plan-filter'`); n++) await key('Tab');
-  check('A11:field-tabs-to-hide-quiet', await guest<boolean>('page', `return d.activeElement?.dataset.testid==='quiet-plan-filter'`));
   await key('Tab');
   check('A11:field-tabs-to-filters', await guest<boolean>('page', `return d.activeElement?.dataset.testid==='board-filters-trigger'`));
   await key('Enter');
@@ -2911,6 +2909,11 @@ try {
   check('A11:keyboard-reaches-archived-mode', modeTabs < 16);
   await key('Tab', 1, 8);
   check('A11:shift-tab-reverse-order', await guest<boolean>('page', `return !!d.activeElement?.closest('[data-testid="cleanup-visible"]')`));
+  // Hide quiet plans lives inside Filters and the keyboard reaches it there. Toggling it saves a device
+  // preference, so that part is exercised in quiet-plans-qa, not in this storage-silent journey.
+  let quietTabs = 0;
+  for (; quietTabs < 20 && !await guest<boolean>('page', `return d.activeElement?.dataset.testid==='quiet-plan-filter'`); quietTabs++) await key('Tab');
+  check('A11:hide-quiet-inside-filters-by-keyboard', quietTabs < 20 && await guest<boolean>('page', `const s=d.querySelector('[data-testid="quiet-plan-filter"]');return !!s.closest('[data-testid="board-filters"]')&&!s.closest('[hidden]')`));
   await key('Escape');
   await shot('search-narrow-keyboard', '[data-testid="progress-root"]', 12, 2200);
   await c.send('Emulation.setDeviceMetricsOverride', { width: 640, height: 1100, deviceScaleFactor: 2, mobile: false });

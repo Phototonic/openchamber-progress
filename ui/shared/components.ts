@@ -1662,7 +1662,6 @@ const INVALID_COPY: Record<InvalidReason, CopyKey> = {
 export interface DetailHooks {
   taskHistory?: (id: string) => void;
   detail: Loadable<PlanDetail> | null;
-  summary?: SummaryView | null;
   retryDetail?: () => void;
   document: { get: () => Loadable<DocumentBody> | null; request: () => void };
 }
