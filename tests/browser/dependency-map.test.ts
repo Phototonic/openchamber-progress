@@ -191,7 +191,8 @@ test('complete HTTP pairing, bounded retries, independent readings and retired c
       env: { boundSource: null, now: Date.now() }, quiet: { hide: true },
       planActivity: () => null, returnSummary: () => null,
       storage: { get: () => { preferenceReads++; return new Promise<string>(resolve => preferences.push(resolve)); }, set: async () => {} },
-      setUi: (patch: unknown) => { vc.ui = { ...vc.ui, ...patch as object }; }, detail: () => null, summary: () => null, document: () => null };
+      setUi: (patch: unknown) => { vc.ui = { ...vc.ui, ...patch as object }; }, detail: () => null, summary: () => null, document: () => null,
+      overlay: { reading: null, current: () => null, close: () => false } };
     railSpec.onContext(vc); railSpec.paint(node(), vc); choosePlan(otherPlan.key);
     preferences.shift()!(c.plan.key); await tick(); assert.equal(vc.ui.selected, otherPlan.key, 'late preference cannot override manual choice');
     vc.directory = '/fixture/enriched'; railSpec.onContext(vc); assert.equal(preferenceReads, 1); assert.equal(vc.ui.selected, otherPlan.key);

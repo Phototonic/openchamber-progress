@@ -6,7 +6,7 @@ import { RecentMemory } from '../shared/refresh.ts';
 import { advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, peopleBlock, planDetail, planPicker, ProgressShell, quietNotice, recoveredHeading, retryRead, staleBlock, testid } from '../shared/components.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
-import { CompactInbox, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';
+import { CompactInbox, railInbox, revealInboxTask, type FooterPart } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
 import { lifecycleLabel, summarize, type PlanView } from '../shared/model.ts';
 import { resolveLanguage, type InterfaceLanguage } from '../shared/i18n.ts';
@@ -14,7 +14,7 @@ import { contextListScope, contextScope, projectsFor } from '../shared/scope.ts'
 import { initialSetupUi, reloadNote, retireSetupSteps, setupBlock, type SetupUi } from '../shared/setup.ts';
 import { cleanupBlock, cleanupNotice } from '../shared/cleanup-view.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
-import { runClaim, subagentsBlock } from '../shared/census-view.ts';
+import { railSubagents, runClaim } from '../shared/census-view.ts';
 import { planProject, sessionLabel } from '../shared/live.ts';
 import { createMapFrame, missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-view.ts';
 import { warningLine } from '../shared/primitives.ts';
@@ -100,6 +100,31 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
 function setupNeeded(vc: ViewContext<Ui>, t: (typeof messages)[InterfaceLanguage]) {
   const open = shell.panelOpener(vc, 'setup', () => vc.requestSetup());
   return emptyBlock('setup-needed', t.setup, t.connect, true, shell.activePanel === 'setup' ? undefined : { label: t.setUp, onClick: open });
+}
+/**
+ * The rail footer bar, or null when neither entry has anything to show or reach. Failed and stale
+ * lines with their retries sit above the entries, outside any sheet. A sheet whose entry is not
+ * painted (a surface panel is open, or its entry went away) closes; nothing about it is stored.
+ */
+function railFooter(vc: ViewContext<Ui>, parts: FooterPart[]) {
+  const open = vc.overlay.current();
+  if (open?.kind === 'sheet' && !parts.some(p => p.id === open.id)) {
+    const id = open.id;
+    // After this paint: the owner repaints, and focus that was inside goes back to the entry or its fallback.
+    queueMicrotask(() => { if (vc.overlay.current()?.id === id) vc.overlay.close(id, true); });
+  }
+  if (!parts.length) return null;
+  const bar = testid(el('footer', 'ap-rail-footer'), 'rail-footer');
+  const alerts = parts.flatMap(p => p.alerts);
+  if (alerts.length) {
+    const box = testid(el('div', 'ap-footer-alerts'), 'rail-footer-alerts');
+    box.append(...alerts);
+    bar.append(box);
+  }
+  const entries = el('div', 'ap-footer-entries');
+  entries.append(...parts.map(p => p.group));
+  bar.append(entries);
+  return bar;
 }
 const listSwitch = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="plan-view-list"] button');
 const openInbox = (vc: ViewContext<Ui>, row: InboxRowView) => {
@@ -218,10 +243,10 @@ startView<Ui>({
     const runRequest = shown && session ? runClaim(read, session, shown) : null;
     const runs = runRequest && verified ? vc.runs(runRequest) : null;
     if (scope.kind === 'none') {
-      if (surface(root, vc, null)) return;
+      if (surface(root, vc, null)) { railFooter(vc, []); return; }
       root.append(emptyBlock('unscoped-state', t.noSession, t.openPlan));
     } else if (!choices.length) {
-      if (surface(root, vc, null)) return;
+      if (surface(root, vc, null)) { railFooter(vc, []); return; }
       root.append(scope.plans.length ? quietEmpty(vc) : emptyBlock('empty-state', t.noPlan, t.appears));
     } else {
       const generation = selectionGeneration;
@@ -236,7 +261,7 @@ startView<Ui>({
       // Plan view: List / Map, first (also with one plan), like the board's tabs above its detail.
       // D8 wiring (S2-H): the pressed view comes from the frame's default-view decision, and this
       // activation records the explicit choice (including re-pressing the provisional List).
-      if (surface(root, vc, plan, choose?.(true) ?? null)) { if (plan) root.append(cleanupBlock(vc, plan)); return; }
+      if (surface(root, vc, plan, choose?.(true) ?? null)) { if (plan) root.append(cleanupBlock(vc, plan)); railFooter(vc, []); return; }
       const summary = vc.returnSummary(choices);
       const returnBlock = summary && returnSummaryBlock(summary, {
         language, handoff: vc.handoff, fallback: root => root.querySelector('[data-testid="plan-title"]'),
@@ -264,7 +289,6 @@ startView<Ui>({
       } else if (plan && vc.ui.presentation === 'document') {
         const docHooks = { get: () => vc.document(plan), request: () => vc.requestDocument(plan) };
         root.append(documentView(root, env.locale, shell.documentBack(change), documentBlock(plan, env, 'inline', docHooks)), cleanupBlock(vc, plan));
-        return;
       } else if (plan && vc.ui.presentation === 'history') {
         const notice = navigation?.historyNotice();
         if (notice) root.append(notice);
@@ -285,22 +309,28 @@ startView<Ui>({
         root.append(article, cleanupBlock(vc, plan));
       }
     }
-    // Needs-you owner replaces this mount with scoped, compact rows; no placement ownership.
-    if (vc.inbox) root.append(inboxSection(vc.inbox, env, {
-      open: row => openInbox(vc, row), stale: failure && vc.lastGoodAt ? vc.lastGoodAt : null,
-      state: compactInbox, surface: 'panel', keys: new Set(session ? read.plans.map(p => p.key) : []), scopeComplete: !read.truncated,
-      identity: JSON.stringify([vc.identity, session]), plans: read.plans, shownPlan: shown?.key, changed: () => vc.setUi({}), retry: vc.retry,
-      focus: hook => vc.handoff({ to: hook }),
-    }));
-    // Sub-agents of the selected session, only with a plan in scope, kept apart from the plan above.
+    // The footer bar: sub-agents of the selected session (only with a plan in scope) and the
+    // session-scoped Needs you, each opening its list in a sheet. Surface chrome, not reading content:
+    // the frame mounts the incomplete-count indicator before it (app.ts).
+    const parts: FooterPart[] = [];
     if (shown && session && verified) {
-      const census = subagentsBlock({
+      const sub = railSubagents({
         surface: 'panel', plan: shown, census: censusFor(session, vc.directory, vc.live), facts: planFacts(shown, vc.detail(shown), env.boundSource),
         runs, verified: true, currentSession: session, liveSeq: vc.live.seq, env,
-      });
-      if (census) root.append(census);
+      }, vc.overlay);
+      if (sub) parts.push(sub);
     }
-    // Incomplete-count indicator owner mounts after the sub-agents line.
+    // Needs-you owner: scoped, compact rows. Its state belongs to this reading: a change of plan,
+    // session or account starts it again and retires replies still in flight.
+    const inbox = vc.inbox && railInbox(vc.inbox, env, {
+      open: row => openInbox(vc, row), stale: failure && vc.lastGoodAt ? vc.lastGoodAt : null,
+      state: compactInbox, keys: new Set(session ? read.plans.map(p => p.key) : []), scopeComplete: !read.truncated,
+      identity: vc.overlay.reading ?? JSON.stringify([vc.identity, session]), plans: read.plans, shownPlan: shown?.key, changed: () => vc.setUi({}), retry: vc.retry,
+      focus: hook => vc.handoff({ to: hook }), overlay: vc.overlay,
+    });
+    if (inbox) parts.push(inbox);
+    const bar = railFooter(vc, parts);
+    if (bar) root.append(bar);
   },
 });
 

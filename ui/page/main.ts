@@ -17,7 +17,7 @@ import { elapsedText, formatCount, plural } from '../shared/format.ts';
 import { childRollupText } from '../shared/child-plan-progress.ts';
 import { coverageFor, liveLabel, planProject } from '../shared/live.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
-import { runClaim, subagentsBlock } from '../shared/census-view.ts';
+import { runClaim, subagentLine } from '../shared/census-view.ts';
 import { lifecycleLabel, summarize, type PlanView, type SearchHitView } from '../shared/model.ts';
 import { resolveLanguage, type InterfaceLanguage } from '../shared/i18n.ts';
 import {
@@ -1031,7 +1031,8 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
   detail.dataset.readingMode = ui.tab;
   const docHooks = { get: () => vc.document(plan), request: () => vc.requestDocument(plan) };
   // One run visit for this plan's verified coordinator, shared by the separate roster and map cards.
-  const roster = () => (census && vc.read ? subagentsBlock({
+  // One line under the plan that expands in place; a failed run read stays visible beside it.
+  const roster = () => (census && vc.read ? subagentLine({
     surface: 'page', plan, census, facts: planFacts(plan, vc.detail(plan), env.boundSource),
     runs, verified: true, currentSession: null, liveSeq: vc.live.seq, env,
   }) : null);

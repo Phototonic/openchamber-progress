@@ -293,6 +293,46 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-sub-page[aria-disabled="true"]{color:var(--oc-muted);cursor:default;text-decoration:none}
 .ap-sub-notes{display:flex;flex-direction:column;gap:3px;margin:0;padding:0 0 0 14px;font-size:11.5px;color:var(--oc-muted)}
 .ap-sub-notes .ap-link{font-size:11.5px}
+/* Rail footer bar (sub-agents and Needs you): last in the rail root, sticky to the frame's bottom
+   edge above the inset and keyboard, taking its own height so the content above can scroll clear of
+   it. A rail with the bar fills the frame, so the bar (and a sheet anchored above it) starts at the
+   bottom edge even under a short plan. The map's own frame-height rule is untouched. */
+.ap[data-surface="panel"]:has(>.ap-rail-footer){min-block-size:100dvh}
+.ap-rail-footer{position:sticky;bottom:var(--ap-keyboard-height,0px);z-index:10;display:flex;flex-direction:column;gap:6px;min-width:0;margin-top:auto;margin-inline:calc(-1 * max(14px,var(--ap-safe-left,env(safe-area-inset-left,0px)))) calc(-1 * max(14px,var(--ap-safe-right,env(safe-area-inset-right,0px))));margin-bottom:calc(-16px - var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) - var(--ap-keyboard-height,0px));padding:8px max(14px,var(--ap-safe-right,env(safe-area-inset-right,0px))) calc(8px + var(--ap-safe-bottom,env(safe-area-inset-bottom,0px))) max(14px,var(--ap-safe-left,env(safe-area-inset-left,0px)));background:var(--oc-bg);border-top:1px solid var(--oc-border)}
+.ap-footer-alerts{display:flex;flex-direction:column;gap:4px;min-width:0}
+.ap-footer-alert{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;min-width:0;font-size:12px}
+.ap-footer-alert>.ap-sub-notes{padding:0}
+.ap-footer-entries{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px 8px;min-width:0}
+.ap-footer-part{display:flex;min-width:0;max-width:100%}
+.ap-footer-entry{display:inline-flex;align-items:center;flex-wrap:wrap;gap:2px 10px;max-width:100%;min-height:32px;padding:4px 10px;border:1px solid var(--oc-border);border-radius:8px;background:transparent;color:var(--oc-fg);font:inherit;font-size:12px;line-height:1.35;text-align:start;cursor:pointer}
+.ap-footer-entry:hover{background:var(--oc-hover)}
+.ap-footer-entry[aria-expanded="true"]{background:var(--oc-hover);border-color:color-mix(in srgb,var(--oc-fg) 30%,var(--oc-border))}
+.ap-footer-entry:focus-visible{outline:2px solid var(--oc-focus,var(--oc-info));outline-offset:2px}
+.ap-footer-label{font-weight:600}
+.ap-sub-entry .ap-sub-part{white-space:normal;overflow-wrap:anywhere}
+.ap-rail-footer .ap-footer-sheet{position:absolute;left:max(8px,var(--ap-safe-left,env(safe-area-inset-left,0px)));right:max(8px,var(--ap-safe-right,env(safe-area-inset-right,0px)));bottom:calc(100% + 6px);max-height:min(28rem,calc((100dvh - var(--ap-keyboard-height,0px) - var(--ap-safe-bottom,env(safe-area-inset-bottom,0px))) * .6))}
+.ap-footer-sheet.ap-census{display:flex;gap:0}
+.ap-footer-sheet .ap-overlay-body{display:flex;flex-direction:column;gap:8px}
+.ap-footer-sheet .ap-census-head{align-items:flex-start}
+.ap-footer-sheet .ap-census-head>.ap-sub-summary{flex:1 1 auto}
+/* Announcers the frame keeps in the body must not add a pixel of scroll under a full-height rail */
+body:has(.ap-rail-footer)>.ap-sr{top:0}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-footer-entry{min-height:44px}}
+html[data-device-pointer="coarse"] .ap-footer-entry{min-height:44px}
+/* Keyboard focus is scrolled clear of the bar, not behind it */
+html:not([data-oc-surface="status"]):has(.ap-rail-footer){scroll-padding-bottom:calc(var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) + var(--ap-keyboard-height,0px) + 4.5rem)}
+@media(forced-colors:active){.ap-rail-footer{border-top-color:CanvasText}.ap-footer-entry{border-color:CanvasText}.ap-footer-entry[aria-expanded="true"]{border-color:Highlight}.ap-footer-entry:focus-visible{outline-color:Highlight}}
+/* Board: one sub-agent line under the plan that expands in place */
+.ap-sub-line>summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;min-height:28px;padding:2px 0;cursor:pointer;list-style:none}
+.ap-sub-line>summary::-webkit-details-marker{display:none}
+.ap-sub-line>summary::before{content:'›';flex:none;width:10px;color:var(--oc-muted);font-size:15px;line-height:1}
+.ap-sub-line[open]>summary::before{transform:rotate(90deg)}
+.ap-sub-line>summary:focus-visible{outline:2px solid var(--oc-focus,var(--oc-info));outline-offset:2px;border-radius:4px}
+.ap-sub-line-title{flex:none}
+.ap-sub-line-body{display:flex;flex-direction:column;gap:6px;padding:6px 0 0 18px;min-width:0}
+.ap-sub-line-about{display:flex;justify-content:flex-end}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-sub-line>summary{min-height:44px;align-items:center}}
+html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-items:center}
 .ap-obs-head{display:flex;align-items:baseline;gap:4px 8px;min-width:0}
 .ap-obs-title{flex:1 1 auto;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ap-obs-row[data-role="root"] .ap-obs-title{font-weight:600}

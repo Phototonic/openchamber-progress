@@ -34,12 +34,13 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
       reconcile(_vc: any, plan: any) { const selected = plan?.key ?? null; if (selected !== this.selected) { this.selected = selected; this.activePanel = null; } }
       settingsButton() { return el('button'); }
       switchView() { return el('div'); }
+      documentBack() { return () => {}; }
       paint(_root: any, vc: any, plan: any) { this.reconcile(vc, plan); return !!this.activePanel; }
       reset() { this.selected = null; this.activePanel = null; }
     },
     narrowSurface: () => frameWindow.innerWidth < 320,
     planPicker: (options: any) => { const node = el('div'); node.dataset.testid = 'plan-selector'; node.options = options; nodes.push(node); return node; },
-    planDetail: (...args: any[]) => { lists.push(args); return el('article'); }, surfaceViewSwitch: () => el('div'), listFilterFor: () => undefined,
+    planDetail: (...args: any[]) => { lists.push(args); return el('article'); }, documentView: () => el('div'), documentBlock: () => el('div'), surfaceViewSwitch: () => el('div'), listFilterFor: () => undefined,
     quietAge: () => null, quietCheck: () => el('label'), quietNotice: () => null,
     planStatusWord: (status: string) => ({ text: `<${status}>`, dataset: { testid: 'state-word', status } }), statusSeparator: () => ({ text: ', ' }),
     testid: (node: any, id: string) => { node.dataset ??= {}; node.dataset.testid = id; return node; },
@@ -51,7 +52,7 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
   const exports: any = {};
   const exposed = surface === 'status' ? 'statusProgress, messages' : surface === 'page' ? 'planList, labelsFor, boardTop, currentTask, surface, footer' : 'picker';
   const historyIntent = surface === 'page' ? `exports.historyIntent = (key,stage='detail') => { pendingTask = { key, item:'I1', title:'Fixture task', stage, origin:stage==='detail'?'history':'search' }; }; exports.surfacePanel = kind => { shell.activePanel = kind; }; exports.pendingIntent = () => pendingTask; exports.boardContext = vc => { frame = vc; };` : '';
-  runInNewContext(`${js}\nObject.assign(exports, { ${exposed} });\n${historyIntent}`, { exports, document: { addEventListener() {}, getElementById: () => null }, window: frameWindow, require: (path: string) => {
+  runInNewContext(`${js}\nObject.assign(exports, { ${exposed} });\n${historyIntent}`, { exports, queueMicrotask, document: { addEventListener() {}, getElementById: () => null }, window: frameWindow, require: (path: string) => {
     if (overrides[path]) return overrides[path];
     if (childPlanProgressModules[path]) return childPlanProgressModules[path];
     if (path.endsWith('/app.ts')) return { startView: (value: any) => { spec = value; } };
@@ -79,10 +80,10 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
     if (path.endsWith('/reporting-health-view.ts')) return { reportingHealthBlock: () => ({ text: '' }) };
     if (path.endsWith('/cleanup-view.ts')) return { cleanupNotice: () => null, cleanupBlock: () => el('div') };
     if (path.endsWith('/setup.ts')) return { setupBlock: () => ({ text: '' }), reloadNote: () => null };
-    if (path.endsWith('/census-view.ts')) return { runClaim: () => null, subagentsBlock: () => null };
+    if (path.endsWith('/census-view.ts')) return { runClaim: () => null, subagentsBlock: () => null, subagentLine: () => null, railSubagents: () => null };
     if (path.endsWith('/subagents.ts')) return { rosterFor: () => null };
     if (path.endsWith('/census.ts')) return { censusFor: () => null, planFacts: () => null };
-    if (path.endsWith('/inbox-view.ts')) return { CompactInbox, hiddenInboxAction: () => [], inboxSection: (inbox: unknown, _env: unknown, options: unknown) => ({ dataset: { testid: 'needs-you-inbox' }, inbox, options }) };
+    if (path.endsWith('/inbox-view.ts')) return { CompactInbox, hiddenInboxAction: () => [], railInbox: () => null, inboxSection: (inbox: unknown, _env: unknown, options: unknown) => ({ dataset: { testid: 'needs-you-inbox' }, inbox, options }) };
     return {};
   } });
   return { spec, nodes, exports, shells, maps, lists, window: frameWindow, rendered: () => nodes.map(n => n?.text ?? '').join(' ') };
@@ -98,6 +99,7 @@ function shellContext() {
     cleanup: { pending: false }, quiet: { hide: true }, live: live.EMPTY_LIVE, env: { locale: 'en', now: 0, live: live.EMPTY_LIVE, boundSource: plan.sourceId, unverifiedSources: new Set() },
     detailResult: () => ({ current: () => true, result: { ok: true, plan, detail: { items } } }),
     detail: () => null, detailPlan: () => null, summary: () => null, returnSummary: () => null, document: () => null,
+    overlay: { reading: null, current: () => null, close: () => false },
   };
   return { vc, plan };
 }
@@ -146,6 +148,40 @@ test('rail reconciles a previous plan panel before choosing the cached plan Map 
   assert.equal(h.maps.at(-1)[3], true, 'selected Map is active for the new plan on its first paint');
   assert.equal(h.nodes.some(n => n?.dataset?.testid === 'painted-map'), true);
   assert.equal(h.lists.length, 0, 'must not render List under a pressed Map switch');
+});
+
+test('rail: the footer bar ends every plan view after the reading, and a surface panel paints none', async () => {
+  const part = (id: string) => ({ id, group: { text: id, dataset: { testid: `${id}-group` } }, alerts: [] as unknown[] });
+  const overrides = {
+    '../shared/census-view.ts': { runClaim: () => null, railSubagents: () => part('subagents') },
+    '../shared/inbox-view.ts': { CompactInbox, revealInboxTask() {}, railInbox: () => part('needs-you') },
+    '../shared/revision-history-reading.ts': { revisionHistory: () => ({ text: 'History', dataset: {} }) },
+  };
+  const paint = (presentation: string, panel: string | null = null, close = () => false) => {
+    const h = surfaceHarness('panel', overrides), { vc, plan } = shellContext();
+    vc.ui.presentation = presentation; vc.inbox = { model: {} };
+    vc.history = () => null; vc.requestHistory = () => {}; vc.runs = () => null; vc.live = live.EMPTY_LIVE;
+    vc.overlay = { reading: 'reading', current: () => (panel ? { id: 'subagents', kind: 'sheet' } : null), close };
+    if (panel) { h.shells[0].selected = plan.key; h.shells[0].activePanel = panel; }
+    const appended: any[] = [];
+    h.spec.paint({ dataset: {}, prepend() {}, append: (...nodes: any[]) => { appended.push(...nodes); h.nodes.push(...nodes); }, querySelector: () => null }, vc);
+    return appended;
+  };
+  for (const presentation of ['list', 'map', 'document', 'history']) {
+    const appended = paint(presentation);
+    const bar = appended.at(-1);
+    assert.equal(bar?.dataset?.testid, 'rail-footer', `${presentation}: the bar is the last node the rail paints`);
+    assert.equal(appended.filter(n => n?.dataset?.testid === 'rail-footer').length, 1);
+    const groups = bar.childNodes.at(-1).childNodes.map((n: any) => n.dataset.testid);
+    assert.deepEqual(groups, ['subagents-group', 'needs-you-group'], 'sub-agents first, then Needs you');
+  }
+  for (const panel of ['sessions', 'setup', 'troubleshooting']) {
+    let closed = 0;
+    const appended = paint('list', panel, () => { closed++; return true; });
+    assert.equal(appended.some(n => n?.dataset?.testid === 'rail-footer'), false, `${panel}: no bar under a surface panel`);
+    await Promise.resolve();
+    assert.equal(closed, 1, `${panel}: an open sheet whose entry is gone closes`);
+  }
 });
 
 test('leaving History cancels a delayed current-task reveal before it can read or navigate', () => {

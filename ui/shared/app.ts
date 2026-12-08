@@ -1995,12 +1995,17 @@ export function startView<U>(spec: ViewSpec<U>) {
     spec.paint(root, vc);
     if (!activityClaimed) activity = null;
     if (spec.surface !== 'status' && !root.querySelector('.ap-surface-panel')) {
+      // The rail's footer bar is surface chrome, not reading content: the indicator stays last in
+      // the content, directly above the bar (docs/ui.md, Rail footer).
+      const footer = root.querySelector<HTMLElement>(':scope > [data-testid="rail-footer"]');
+      footer?.remove();
       incomplete.paint(root, {
         facts: vc.countFacts, store: vc.read?.storeId ?? '',
         surface: spec.surface, device: deviceView, runs: paintedRuns, inbox: vc.inbox, locale: vc.env.locale,
         lastGoodAt: vc.lastGoodAt,
         refresh: vc.refreshSerial,
       });
+      if (footer) root.append(footer);
       root.dataset.countScope = JSON.stringify([identity, vc.session?.id, scopeKey(currentScope()), paintedRunScope]);
     }
     document.documentElement.lang = vc.env.locale;

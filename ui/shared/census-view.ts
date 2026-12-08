@@ -9,6 +9,7 @@ import { absoluteTime, elapsedText, formatCount, plural } from './format.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { EARLIER_STEP, rosterFor, type Ran, type Roster, type RosterInput, type RosterNote, type SubagentEntry, type SummaryPart } from './subagents.ts';
 import type { RunsPanel } from './runs.ts';
+import { bindOverlayEntry, sheetPanel, type OverlayOwner } from './overlay.ts';
 
 export interface SubagentsView extends RosterInput { env: Env }
 
@@ -306,9 +307,9 @@ const LATER: ReadonlySet<SummaryPart['kind']> = new Set(['finished', 'unknown'])
  * failed, interrupted); `subagent-count-more` opens the Show more disclosure with the rest. With
  * nothing current to lead with, the lead says so plainly, never "0+".
  */
-function summaryNode(r: Roster, parts: SummaryPart[], language: InterfaceLanguage, later = false) {
+function summaryNode(r: Roster, parts: SummaryPart[], language: InterfaceLanguage, later = false, tag: 'p' | 'span' = 'p') {
   const c = COPY[language];
-  const p = testid(el('p', later ? 'ap-sub-summary ap-sub-later' : 'ap-sub-summary'), later ? 'subagent-count-more' : 'subagent-count');
+  const p = testid(el(tag, later ? 'ap-sub-summary ap-sub-later' : 'ap-sub-summary'), later ? 'subagent-count-more' : 'subagent-count');
   p.title = r.recorded ? c.recordedTip : c.hostTip;
   const add = (kind: string, text: string) => {
     const part = el('span', 'ap-sub-part');
@@ -393,50 +394,180 @@ function coverageNode(notes: RosterNote[], runs: RunsPanel | null, language: Int
 }
 
 const visibleTone = (n: RosterNote): WarningTone => n.kind === 'capture-off' ? 'info' : 'warning';
-/** The section, or null: no plan in scope, an unverified setup, or nothing useful to show. */
-export function subagentsBlock(v: SubagentsView): HTMLElement | null {
-  const language = resolveLanguage('auto', v.env.locale), c = COPY[language];
+/** What every sub-agent presentation draws from one roster: the lead and tucked counts, the rows and the separate failed-read lines. */
+function rosterParts(v: SubagentsView) {
+  const language = resolveLanguage('auto', v.env.locale);
   const r = rosterFor(v, language);
   if (!r) return null;
   const compact = v.surface === 'status';
-  // Running rows on one line each, every other record folded. Work Status has no indicator.
-  const section = testid(el('section', 'ap-section ap-census ap-census-calm'), 'subagent-activity');
-  section.dataset.state = r.recorded ? 'ready' : 'host-only';
-  if (v.runs?.read) section.dataset.revision = String(v.runs.read.revision);
-  section.dataset.complete = String(r.recorded && !r.soFar && !r.summary.some(s => s.partial) && !r.notes.some((n) => n.kind !== 'capture-off' && n.kind !== 'history-off'));
-  section.setAttribute('aria-label', c.subagents);
-  const head = el('div', 'ap-census-head');
-  const title = el('div', 'ap-census-title');
-  const heading = el(v.surface === 'page' ? 'h3' : 'h2', 'ap-h', c.subagents);
-  title.append(heading);
-  // Rail and board: plan and selected session. A focused coverage control that a repaint removes
-  // hands focus on only within the same scope (app.ts, coverage fallback).
-  const scope = JSON.stringify([v.plan!.sourceId, v.plan!.id, v.currentSession]);
-  if (!compact) {
-    section.dataset.scope = scope;
-    // Where focus lands when a repaint removes a focused coverage control (never a Tab stop).
-    testid(heading, 'subagent-heading').tabIndex = -1;
-    title.append(info('subagent-records', c.aboutLabel, c.aboutLines));
-  }
-  head.append(title);
   // Lead with what matters now; finished and unknown counts open Show more (kept in the lead only
   // when there is no disclosure to hold them, so no count is ever dropped). The lead line is always
   // there: with no current part, even with no count at all (idle task-linked rows only), it says so.
   let lead = r.summary.filter((s) => !LATER.has(s.kind)), later = r.summary.filter((s) => LATER.has(s.kind));
   const records = recordsNode(r, v, r.featured.filter((e) => !running(e)), !compact, later);
   if (!records) { lead = r.summary; later = []; }
-  head.append(summaryNode(r, lead, language));
-  section.append(head);
   const now = r.featured.filter(running);
+  let list: HTMLElement | null = null;
   if (now.length) {
-    const list = el('ul', 'ap-obs-list');
-    list.setAttribute('aria-label', c.running);
+    list = el('ul', 'ap-obs-list');
+    list.setAttribute('aria-label', COPY[language].running);
     for (const e of now) list.append(expandRow(e, v.env, !compact));
-    section.append(list);
   }
-  if (records) section.append(records);
   // The shell already shows recording-off once for the whole surface.
   const notes = coverageNode(r.notes.filter(n => separateNote(n) && n.kind !== 'capture-off'), v.runs, language);
+  return { r, language, lead, records, list, notes };
+}
+
+/** The section's machine-readable facts, on whichever node carries `subagent-activity`. */
+function markSection(node: HTMLElement, r: Roster, v: SubagentsView) {
+  node.dataset.state = r.recorded ? 'ready' : 'host-only';
+  if (v.runs?.read) node.dataset.revision = String(v.runs.read.revision);
+  node.dataset.complete = String(r.recorded && !r.soFar && !r.summary.some(s => s.partial) && !r.notes.some((n) => n.kind !== 'capture-off' && n.kind !== 'history-off'));
+  // Rail and board: plan and selected session. A focused coverage control that a repaint removes
+  // hands focus on only within the same scope (app.ts, coverage fallback).
+  if (v.surface !== 'status') node.dataset.scope = JSON.stringify([v.plan!.sourceId, v.plan!.id, v.currentSession]);
+}
+
+/** The section, or null: no plan in scope, an unverified setup, or nothing useful to show. */
+export function subagentsBlock(v: SubagentsView): HTMLElement | null {
+  const parts = rosterParts(v);
+  if (!parts) return null;
+  const { r, language, lead, records, list, notes } = parts, c = COPY[language];
+  const compact = v.surface === 'status';
+  // Running rows on one line each, every other record folded. Work Status has no indicator.
+  const section = testid(el('section', 'ap-section ap-census ap-census-calm'), 'subagent-activity');
+  markSection(section, r, v);
+  section.setAttribute('aria-label', c.subagents);
+  const head = el('div', 'ap-census-head');
+  const title = el('div', 'ap-census-title');
+  const heading = el(v.surface === 'page' ? 'h3' : 'h2', 'ap-h', c.subagents);
+  title.append(heading);
+  if (!compact) {
+    // Where focus lands when a repaint removes a focused coverage control (never a Tab stop).
+    testid(heading, 'subagent-heading').tabIndex = -1;
+    title.append(info('subagent-records', c.aboutLabel, c.aboutLines));
+  }
+  head.append(title, summaryNode(r, lead, language));
+  section.append(head);
+  if (list) section.append(list);
+  if (records) section.append(records);
+  if (notes) section.append(notes);
+  return section;
+}
+
+/** The parts the rail footer entry states, each with its noun on the first: waiting, running, failed, interrupted. */
+const ENTRY_KINDS: SummaryPart['kind'][] = ['waiting', 'running', 'failed', 'interrupted'];
+type EntryWords = Record<'waiting' | 'running' | 'failed' | 'interrupted', (n: string, form: Intl.LDMLPluralRule) => string>;
+const ru = (form: Intl.LDMLPluralRule) => form === 'one' ? 'субагент' : form === 'few' ? 'субагента' : 'субагентов';
+const ENTRY: Record<InterfaceLanguage, EntryWords> = {
+  en: {
+    waiting: (n, f) => `${n} ${f === 'one' ? 'sub-agent' : 'sub-agents'} waiting for you`,
+    running: (n, f) => `${n} ${f === 'one' ? 'sub-agent' : 'sub-agents'} running`,
+    failed: (n, f) => `${n} ${f === 'one' ? 'sub-agent' : 'sub-agents'} failed`,
+    interrupted: (n, f) => `${n} ${f === 'one' ? 'sub-agent' : 'sub-agents'} interrupted`,
+  },
+  ru: {
+    waiting: (n, f) => `${n} ${ru(f)} ${f === 'one' ? 'ждёт вас' : 'ждут вас'}`,
+    running: (n, f) => `${n} ${ru(f)} ${f === 'one' ? 'выполняется' : 'выполняются'}`,
+    failed: (n, f) => `${n} ${ru(f)} с ошибкой`,
+    interrupted: (n, f) => `${n} ${ru(f)} ${f === 'one' ? 'прерван' : 'прерваны'}`,
+  },
+  'zh-CN': {
+    waiting: n => `${n} 个子智能体等待你处理`,
+    running: n => `${n} 个子智能体运行中`,
+    failed: n => `${n} 个子智能体失败`,
+    interrupted: n => `${n} 个子智能体已中断`,
+  },
+};
+const ENTRY_NAME: Record<InterfaceLanguage, string> = { en: 'Sub-agents: ', ru: 'Субагенты: ', 'zh-CN': '子智能体：' };
+/**
+ * The rail footer entry's words: the lead line made self-describing with the noun on its first part
+ * ("1 sub-agent running · 2 failed"), with plural forms and plus marks; with no current part but
+ * records to open, "Nothing running now", or "None seen running" when the running count could be low.
+ * A lower bound ("2+") takes the plural that counts many, never the singular.
+ */
+export function subagentEntryText(summary: SummaryPart[], livePartial: boolean, language: InterfaceLanguage): { kind: string; text: string }[] {
+  const c = COPY[language];
+  const parts = summary.filter(s => ENTRY_KINDS.includes(s.kind));
+  if (!parts.length) return [{ kind: 'none', text: livePartial ? c.noneSeen : c.none }];
+  return parts.map((s, i) => {
+    if (i) return { kind: s.kind, text: s.text };
+    const number = `${language === 'en' ? String(s.count) : formatCount(s.count, language)}${s.partial ? '+' : ''}`;
+    const form: Intl.LDMLPluralRule = s.partial ? 'many' : new Intl.PluralRules(language).select(s.count);
+    return { kind: s.kind, text: ENTRY[language][s.kind as keyof EntryWords](number, form) };
+  });
+}
+
+export const SUBAGENT_SHEET = 'subagents';
+const SHEET_CLOSE: Record<InterfaceLanguage, string> = { en: 'Close', ru: 'Закрыть', 'zh-CN': '关闭' };
+/**
+ * The rail footer's sub-agent part, or null exactly when the section would be absent. The entry
+ * states the current counts; it opens the same rows, records and pager in a painted sheet. A failed
+ * run read and its Retry stay at the bar, outside the sheet.
+ */
+export function railSubagents(v: SubagentsView, overlay: OverlayOwner): { id: string; group: HTMLElement; alerts: HTMLElement[] } | null {
+  const parts = rosterParts(v);
+  if (!parts) return null;
+  const { r, language, lead, records, list, notes } = parts, c = COPY[language];
+  const group = testid(el('div', 'ap-footer-part ap-census-part'), 'subagent-activity');
+  markSection(group, r, v);
+  const entry = testid(el('button', 'ap-footer-entry ap-sub-entry'), 'subagent-entry');
+  entry.type = 'button';
+  entry.title = c.subagents;
+  const words = subagentEntryText(r.summary, r.livePartial, language);
+  if (words[0].kind === 'none') entry.append(el('span', 'ap-sr', ENTRY_NAME[language]));
+  for (const w of words) {
+    const part = el('span', 'ap-sub-part');
+    part.dataset.kind = w.kind;
+    const mark = el('span', 'ap-obs-mark');
+    mark.setAttribute('aria-hidden', 'true');
+    part.append(mark, w.text);
+    entry.append(part);
+  }
+  bindOverlayEntry(overlay, entry, { id: SUBAGENT_SHEET, kind: 'sheet' });
+  group.append(entry);
+  const alerts: HTMLElement[] = [];
+  if (notes) { const box = el('div', 'ap-footer-alert'); box.append(notes); alerts.push(box); }
+  if (overlay.isOpen(SUBAGENT_SHEET)) {
+    const head = el('div', 'ap-census-head');
+    head.append(summaryNode(r, lead, language), info('subagent-records', c.aboutLabel, c.aboutLines));
+    const body: Node[] = [head];
+    if (list) body.push(list);
+    if (records) body.push(records);
+    const sheet = sheetPanel(overlay, {
+      id: SUBAGENT_SHEET, title: c.subagents, closeLabel: SHEET_CLOSE[language], body, level: 2,
+      testIds: { root: 'subagent-sheet', heading: 'subagent-heading', close: 'subagent-sheet-close', body: 'subagent-sheet-body' },
+      className: 'ap-footer-sheet ap-census',
+    });
+    if (sheet) group.append(sheet);
+  }
+  return { id: SUBAGENT_SHEET, group, alerts };
+}
+
+/**
+ * The board's one sub-agent line under the plan: the heading word and the lead counts on one line
+ * that expands in place to the same rows, records and pager. Its open state is the frame's
+ * ordinary disclosure memory (never stored). A failed run read and its Retry stay outside it.
+ */
+export function subagentLine(v: SubagentsView): HTMLElement | null {
+  const parts = rosterParts(v);
+  if (!parts) return null;
+  const { r, language, lead, records, list, notes } = parts, c = COPY[language];
+  const section = testid(el('section', 'ap-section ap-census ap-census-calm ap-sub-line-section'), 'subagent-activity');
+  markSection(section, r, v);
+  section.setAttribute('aria-label', c.subagents);
+  const line = testid(el('details', 'ap-sub-line'), 'subagent-line');
+  const summary = el('summary', 'ap-sub-line-summary');
+  summary.append(el('span', 'ap-h ap-sub-line-title', c.subagents), summaryNode(r, lead, language, false, 'span'));
+  line.append(summary);
+  const body = el('div', 'ap-sub-line-body');
+  const about = el('div', 'ap-sub-line-about');
+  about.append(info('subagent-records', c.aboutLabel, c.aboutLines));
+  body.append(about);
+  if (list) body.append(list);
+  if (records) body.append(records);
+  line.append(body);
+  section.append(line);
   if (notes) section.append(notes);
   return section;
 }
