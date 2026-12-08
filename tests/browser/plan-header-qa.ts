@@ -103,7 +103,7 @@ async function startShell(source: boolean) {
   const f = seed();
   const assets = createGuestAssets({ source, surfaces: FRAMES });
   let service: Server | undefined, server: Server | undefined;
-  const state = { failPlans: false, holdDetail: false, held: [] as (() => void)[] };
+  const state = { failPlans: false, holdDetail: false, failDetail: false, failedDetail: 0, held: [] as (() => void)[] };
   const stop = async () => {
     for (const s of [server, service]) if (s) { s.close(); s.closeAllConnections(); }
     assets.dispose(); f.cleanup();
@@ -115,6 +115,7 @@ async function startShell(source: boolean) {
     const relay = async (q: GuestRequest): Promise<GuestRequestResult> => {
       if (q.path === '/v1/extension-update' || q.path === '/v1/setup') return { status: 404, body: '{"error":"not-found"}' };
       if (state.failPlans && q.path === '/v1/plans') return { status: 503, body: '{"error":"busy"}' };
+      if (state.failDetail && q.path === '/v1/plan') { state.failedDetail++; return { status: 503, body: '{"error":"busy"}' }; }
       if (state.holdDetail && q.path === '/v1/plan') await new Promise<void>((r) => state.held.push(r));
       const qs = new URLSearchParams(q.query ?? {}).toString();
       const r = await fetch(`${url}${q.path}${qs ? `?${qs}` : ''}`, { method: q.body ? 'POST' : 'GET', headers: { authorization: 'Bearer fixture-only', 'content-type': 'application/json' }, ...(q.body ? { body: q.body } : {}), signal: AbortSignal.timeout(8000) });
@@ -251,6 +252,8 @@ try {
       countLines:counts?Math.round(box(counts).h/parseFloat(w.getComputedStyle(counts).lineHeight||'16')):null,countText:counts?.textContent??null,
       countEllipsis:counts?counts.scrollWidth>counts.clientWidth+1:null,
       oneLine:word&&counts?Math.abs((box(word).t+box(word).b)/2-(box(counts).t+box(counts).b)/2)<12:null,
+      // A wrapped pill keeps its centre aligned, so its height is measured against one line of its text.
+      pill:word?(()=>{const s=w.getComputedStyle(word),lh=parseFloat(s.lineHeight)||parseFloat(s.fontSize)*1.35,inner=box(word).h-parseFloat(s.paddingTop)-parseFloat(s.paddingBottom)-parseFloat(s.borderTopWidth)-parseFloat(s.borderBottomWidth);return {height:box(word).h,lineHeight:lh,oneLine:inner<=lh*1.5,clipped:word.scrollWidth>word.clientWidth+1}})():null,
       chipsOnLine:group&&word?[...group.querySelectorAll('.ap-work-link,.ap-work-links-more')].filter(vis).every(n=>Math.abs((box(n).t+box(n).b)/2-(box(word).t+box(word).b)/2)<14):null,
       chips:group?[...group.querySelectorAll('.ap-work-link')].filter(vis).length:0,control:group?.querySelector('.ap-work-links-more')?.checkVisibility()?group.querySelector('.ap-work-links-more').textContent:null,
       groupName:group?(group.getAttribute('aria-label')||d.getElementById(group.getAttribute('aria-labelledby'))?.textContent):null,
@@ -262,6 +265,8 @@ try {
       legend:!!d.querySelector('[data-testid="progress-legend"]'),countsLine:!!d.querySelector('.ap-progress-line [data-testid="counts"]'),
       bar:d.querySelector('[data-testid="progress-bar"]')?.getAttribute('aria-label')??null,
       headHeight:hr.h,switchTop:(d.querySelector('[data-testid="plan-view"]')?.getBoundingClientRect().top??0)+w.scrollY,
+      progressTop:(d.querySelector('[data-testid="plan-progress"]')?.getBoundingClientRect().top??0)+w.scrollY,
+      reserved:!!head.querySelector('.ap-meta[data-reserve]'),span:!!head.querySelector('[data-testid="plan-reported-span"]'),
     }`);
   /** Work Status: text, structure and styles that must not change. */
   const statusSignature = () => guest<any>('status', `
@@ -343,6 +348,7 @@ try {
         check(`${id}:no-overlap`, facts.overlaps.length === 0, facts.overlaps);
         check(`${id}:fraction-whole`, facts.countLines === 1 && !facts.countEllipsis && /\d+\/\d+/.test(facts.countText ?? ''), facts);
         check(`${id}:pill-and-count-one-line`, facts.oneLine === true, facts);
+        check(`${id}:pill-text-one-line`, facts.pill?.oneLine === true && !facts.pill.clipped, { word: facts.word, pill: facts.pill });
         check(`${id}:no-legend-or-counts-line`, !facts.legend && !facts.countsLine, facts);
         check(`${id}:title-once-in-chooser`, !!facts.picker && facts.picker.label.includes(title) && /\d/.test(facts.picker.label) && facts.picker.text.includes(title.slice(0, 12)) && facts.picker.tooltip === title && facts.title && !facts.title.visible && facts.title.tab === -1 && facts.title.text === title, { picker: facts.picker, title: facts.title });
         if (plan === 'P-long') {
@@ -372,6 +378,7 @@ try {
       check(`${id}:header-no-overflow`, !facts.headOverflow, facts);
       check(`${id}:no-overlap`, facts.overlaps.length === 0, facts.overlaps);
       check(`${id}:pill-and-count-one-line`, facts.oneLine === true && facts.countLines === 1 && !facts.countEllipsis, facts);
+      check(`${id}:pill-text-one-line`, facts.pill?.oneLine === true && !facts.pill.clipped, { word: facts.word, pill: facts.pill });
     }
   }
   await evaluate(`qa.setLocale('en');true`);
@@ -402,19 +409,58 @@ try {
     check('rail:chooser-states-position', ax.some((s) => /^combobox:Plan \d+ of \d+: Refresh the studio website/.test(s) || /^button:Plan \d+ of \d+: Refresh the studio website/.test(s)), ax.filter((s) => /Plan \d/.test(s)));
     measures.axRail = ax.slice(0, 60);
 
-    // 4. The header height stays put while task detail loads (active plan, then the closed plan).
-    for (const [plan, title] of [['P-long', LONG_TITLE], ['P-done', 'Finished warm-up plan']] as const) {
-      await pickRail('Refresh the studio website'); await railView('list');
-      shell.state.holdDetail = true;
-      await pickRail(title);
-      await settle('panel');
-      const pending = await headerFacts('panel');
-      shell.state.holdDetail = false; shell.release();
-      await wait('panel', `d.querySelector('.ap-tasks[data-complete]')`, 'detail after release');
-      await settle('panel');
-      const loaded = await headerFacts('panel');
-      check(`rail:${plan}:header-height-stable-while-detail-loads`, Math.abs(pending.headHeight - loaded.headHeight) < 1 && Math.abs(pending.switchTop - loaded.switchTop) < 1, { pending: [pending.headHeight, pending.switchTop], loaded: [loaded.headHeight, loaded.switchTop] });
+    // 4. The header height stays put while task detail loads (active plan, then the closed plan),
+    //    on the rail and the board. A fresh guest has no detail cache, so the held read is real.
+    const fresh = async (f: string, plan: string, title: string) => {
+      await guest(f, 'w.__retired=true;return true');
+      await evaluate(`qa.reload(${js(f)});true`);
+      await wait(f, `!w.__retired&&!!d.querySelector('[data-testid="surface-header"]')`, `${f} reloaded`);
+      // The rail reopens on its saved pick; the board is pointed at the plan through its list.
+      if (!(await guest<boolean>(f, `return d.querySelector('[data-testid="plan-title"]')?.textContent===${js(title)}`)) && f === 'page') {
+        // A closed plan's row sits in the collapsed Finished group of a fresh board: open the group first.
+        await wait(f, `!!d.querySelector('[data-testid="plan-row-${plan}"]')||!!d.querySelector('[data-testid="board-finished-toggle"][aria-expanded="false"]')`, `board row ${plan} or Finished`);
+        if (!(await guest<boolean>(f, `return !!d.querySelector('[data-testid="plan-row-${plan}"]')?.checkVisibility()`))) await click(f, '[data-testid="board-finished-toggle"][aria-expanded="false"]');
+        await wait(f, `d.querySelector('[data-testid="plan-row-${plan}"]')?.checkVisibility()`, `board row ${plan} shown`);
+        await click(f, `[data-testid="plan-row-${plan}"]`);
+      }
+      await wait(f, `d.querySelector('[data-testid="plan-title"]')?.textContent===${js(title)}`, `${f} shows ${plan}`);
+    };
+    const detailReady = `!!d.querySelector('.ap-tasks[data-complete]')||d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'`;
+    const heldRead = async () => { const end = Date.now() + 10000; while (Date.now() < end && !shell!.state.held.length) await new Promise((r) => setTimeout(r, 50)); return shell!.state.held.length; };
+    for (const f of ['panel', 'page'] as const) {
+      if (f === 'page') await viewport(1280, 900, false); else await viewport(390, 844, false);
+      await show(f);
+      for (const [plan, title] of [['P-long', LONG_TITLE], ['P-done', 'Finished warm-up plan']] as const) {
+        if (f === 'panel') { await pickRail(title); await settle(f); } else await boardPick(plan);
+        shell.state.holdDetail = true;
+        await fresh(f, plan, title);
+        const held = await heldRead();
+        await settle(f);
+        const pending = await headerFacts(f);
+        shell.state.holdDetail = false;
+        const released = shell.release();
+        await wait(f, `(${detailReady})${plan === 'P-done' ? `&&!!d.querySelector('[data-testid="plan-reported-span"]')` : ''}`, `${f} ${plan} detail after release`);
+        await settle(f);
+        const loaded = await headerFacts(f);
+        const id = `${f === 'panel' ? 'rail' : 'board'}:${plan}`;
+        check(`${id}:detail-read-was-held`, held > 0 && released > 0 && !pending.span, { held, released, pendingSpan: pending.span });
+        if (plan === 'P-done') check(`${id}:closed-plan-reserves-meta-while-loading`, pending.reserved === true && loaded.reserved === false && loaded.span === true, { pending: pending.reserved, loaded: [loaded.reserved, loaded.span] });
+        check(`${id}:header-height-stable-while-detail-loads`, Math.abs(pending.headHeight - loaded.headHeight) < 1 && Math.abs(pending.progressTop - loaded.progressTop) < 1 && Math.abs(pending.switchTop - loaded.switchTop) < 1,
+          { pending: [pending.headHeight, pending.progressTop, pending.switchTop], loaded: [loaded.headHeight, loaded.progressTop, loaded.switchTop] });
+      }
     }
+    // 4b. A closed plan whose detail read fails does not keep a blank reserved line.
+    await viewport(390, 844, false); await show('panel');
+    shell.state.failDetail = true; shell.state.failedDetail = 0;
+    await fresh('panel', 'P-done', 'Finished warm-up plan');
+    const failedRead = await (async () => { const end = Date.now() + 10000; while (Date.now() < end && !shell!.state.failedDetail) await new Promise((r) => setTimeout(r, 50)); return shell!.state.failedDetail; })();
+    await wait('panel', `!d.querySelector('[data-testid="surface-header"] .ap-meta[data-reserve]')`, 'reservation released after a failed read', 10000).catch(() => {});
+    await settle('panel');
+    const failedFacts = await headerFacts('panel');
+    shell.state.failDetail = false;
+    check('rail:P-done:failed-detail-read-releases-reserved-line', failedRead > 0 && failedFacts.reserved === false && !failedFacts.span, { failedRead, reserved: failedFacts.reserved, span: failedFacts.span, headHeight: failedFacts.headHeight });
+    await guest('panel', 'w.__retired=true;return true'); await evaluate(`qa.reload('panel');true`);
+    await wait('panel', `!w.__retired&&!!d.querySelector('[data-testid="surface-header"]')`, 'panel reloaded after the failed read');
 
     // 5. A single plan shows its title as text on the chooser line; the heading is that title.
     await evaluate(`qa.setSession('S1');true`);
