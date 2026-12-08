@@ -120,10 +120,13 @@ await checkReadingSurfaces(fx => {
   // List's toggle is the close control: it closes the preview and focus stays on a real control.
   await previewFromMore();
   await wait(node(hook('preview-item-C')));
-  await click(toggle);
+  // Close it the way a keyboard user does: the toggle holds focus, so when it leaves, the frame's
+  // fallback moves focus to the Tasks heading (a scripted click would leave focus on More).
+  await guest(node(toggle) + '.focus()');
+  await wait('d.activeElement === ' + node(toggle));
+  await key('Enter');
   await wait('!' + node(toggle) + ' && !' + node(hook('preview-item-C')));
-  // The explicit close returns focus to the More button that opened the preview.
-  await wait("d.activeElement.matches('[data-testid=more-trigger]')");
+  await wait("d.activeElement.matches('.ap-tasks-h')");
   {
     await previewFromMore();
     await guest(option + '.focus()');
