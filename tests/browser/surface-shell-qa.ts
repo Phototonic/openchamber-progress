@@ -830,9 +830,13 @@ try {
   await click('panel', '[role="option"][id$="/P-digest"]');
   await click('panel', '[data-testid="plan-view-document"] button');
   await wait('panel', `d.activeElement?.dataset.testid==='document-heading'`);
+  // The rail's separate return summary legitimately lists device seen points on its own cadence (docs/ui.md, Since you last looked);
+  // only what the History visit itself reads is judged, so mark the logs before leaving Document.
+  const railMark = await evaluate<{ requests: number; storage: number }>(`({requests:qa.requests.length,storage:qa.storageLog.length})`);
   await key('Escape'); await key('Tab'); await key('Enter');
   await wait('panel', `!!d.querySelector('[data-testid="history-P-digest"] [data-testid^="revision-"]')`);
-  check('rail-history-selected-revisions-no-digest-or-checkpoint', await evaluate(`qa.requests.some(q=>q.frame==='panel'&&q.path==='/v1/history'&&q.query.plan==='P-digest')&&!qa.requests.some(q=>q.frame==='panel'&&q.path==='/v1/change-digest')&&!qa.storageLog.some(q=>q.frame==='panel'&&(q.op==='keys'||q.key?.startsWith('rv1.'))) && !qa.storageLog.some(q=>q.op==='set'&&q.key?.startsWith('rv1.'))`));
+  const railHistory = await evaluate<{ requestedHistory: boolean; digestRequests: unknown[]; panelStorage: unknown[]; checkpointWrites: unknown[] }>(`(()=>{const rq=qa.requests.slice(${railMark.requests}),st=qa.storageLog.slice(${railMark.storage});return {requestedHistory:rq.some(q=>q.frame==='panel'&&q.path==='/v1/history'&&q.query.plan==='P-digest'),digestRequests:rq.filter(q=>q.frame==='panel'&&q.path==='/v1/change-digest').map(q=>({path:q.path,query:q.query})),panelStorage:st.filter(q=>q.frame==='panel'&&(q.op==='keys'||q.key?.startsWith('rv1.'))).map(q=>({op:q.op,key:q.key,scope:q.scope})),checkpointWrites:qa.storageLog.filter(q=>q.op==='set'&&q.key?.startsWith('rv1.')).map(q=>({frame:q.frame,key:q.key,scope:q.scope}))}})()`);
+  check('rail-history-selected-revisions-no-digest-or-checkpoint', railHistory.requestedHistory && railHistory.digestRequests.length === 0 && railHistory.panelStorage.length === 0 && railHistory.checkpointWrites.length === 0, railHistory);
   await shot('panel-390-history-revisions');
   }
   check('no-final-guest-errors', browser.page.errors.length === 0, browser.page.errors);

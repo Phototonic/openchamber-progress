@@ -1060,5 +1060,4 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 .ap .oc-sdk-input{outline:1px solid CanvasText;outline-offset:-1px}
 .ap .oc-sdk-input:focus{outline:2px solid Highlight;outline-offset:-2px}
 .ap-plan-list .oc-sdk-row[aria-selected="true"],.ap-selection-row[aria-pressed="true"],.ap-hit-plan[aria-pressed="true"]{outline:2px solid Highlight;outline-offset:-2px}
-}
 }`;
