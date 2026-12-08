@@ -12,11 +12,11 @@
 
 ## 3. Plan header line
 
-- [ ] 3.1 Show the selected plan's title in the chooser and keep the position in its accessible name and options; with a single plan show the title as text on the same line; remove the separate title line on the rail.
-- [ ] 3.2 Keep the rail's `plan-title` heading as the recovered-read focus target (visually hidden beside a chooser, visible with a single plan); keep the age, span, source-warning and turn-observation facts visible on the metadata line, wrapping as whole items. Put the state pill, linked chips and whole-plan count on one line (label then count in reading order) on the rail, and title, pill, count and More on one line on the board; remove the visible linked-chips label, keeping it as the group's accessible name.
-- [ ] 3.3 Remove the counts line under the bar; keep every per-state count in the bar's accessible summary; keep the header height stable while detail loads.
-- [ ] 3.4 Fix the separator that starts a wrapped metadata line, with a rendered check that fails first at phone width.
-- [ ] 3.5 Assert fit by measurement at 390, 375 and 320 CSS pixels in English, Russian and Simplified Chinese with the longest state label, a long title, several chips, a source warning and a stale update age; capture dark, light and phone before and after, including Map view with the map frame's height unchanged.
+- [x] 3.1 Show the selected plan's title in the chooser and keep the position in its accessible name and options; with a single plan show the title as text on the same line; remove the separate title line on the rail.
+- [x] 3.2 Keep the rail's `plan-title` heading as the recovered-read focus target (visually hidden beside a chooser, visible with a single plan); keep the age, span, source-warning and turn-observation facts visible on the metadata line, wrapping as whole items. Put the state pill, linked chips and whole-plan count on one line (label then count in reading order) on the rail, and title, pill, count and More on one line on the board; remove the visible linked-chips label, keeping it as the group's accessible name.
+- [x] 3.3 Remove the counts line under the bar; keep every per-state count in the bar's accessible summary; keep the header height stable while detail loads.
+- [x] 3.4 Fix the separator that starts a wrapped metadata line, with a rendered check that fails first at phone width.
+- [x] 3.5 Assert fit by measurement at 390, 375 and 320 CSS pixels in English, Russian and Simplified Chinese with the longest state label, a long title, several chips, a source warning and a stale update age; capture dark, light and phone before and after, including Map view with the map frame's height unchanged.
 
 ## 4. One menu and the summary dialog
 
