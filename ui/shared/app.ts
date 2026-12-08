@@ -44,8 +44,10 @@ import { cancelCopy, cancelPin, PlanUserCancel } from './plan-user-cancel.ts';
 import { countFacts, type CountFacts } from './incomplete-counts.ts';
 import { COUNT_CSS, IncompleteCounts } from './incomplete-counts-view.ts';
 import { censusFor, type Census } from './census.ts';
+import { BOARD_CSS } from './board-style.ts';
 import { INBOX_CSS } from './inbox-style.ts';
 import { INTENT_CSS } from './intent.ts';
+import { OVERLAY_CSS } from './overlay-style.ts';
 import { applyDeviceHooks } from './phone-layout.ts';
 import { describeDetailFailure, formatHandoff, formatProgressUpdate, formatSummaryOnly } from './summary.ts';
 import { CSS } from './style.ts';
@@ -2263,7 +2265,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     applyHostReady(next, document.documentElement);
     applyDeviceHooks(document.documentElement, next.device);
     if (!document.getElementById('ap-style')) {
-      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS);
+      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS);
       style.id = 'ap-style';
       document.head.append(style);
     }
