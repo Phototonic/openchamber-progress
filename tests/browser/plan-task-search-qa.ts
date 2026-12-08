@@ -1537,8 +1537,8 @@ try {
         await railOn('Focus controls example', 'K-focus');
         await guest('panel', `w.__clip=[];Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:t=>new Promise(r=>w.__clip.push({len:t.length,go:()=>r()}))}});return true`);
         setups.push('K4-rail-summary: synthetic clipboard seam (held writeText; text never stored)');
-        await tabTo('panel', '[data-testid="plan-actions"] button');
-        await progressUi.action('panel', 'summary-progress', true);
+        await tabTo('panel', '[data-testid="more-trigger"]');
+        await key('Enter'); await key('Enter');
         await wait('panel', `d.querySelector('[data-testid="summary-text"]')`, 'progress preview');
         await tabTo('panel', '[data-testid="summary-text"]');
         await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65, commands: ['selectAll'] });
@@ -1561,9 +1561,9 @@ try {
         await focusShot('rail-focus-light-summary-close', 'panel', 260, 60);
         await key('Enter');
         await wait('panel', `!d.querySelector('[data-testid="summary-preview"]')`, 'closed');
-        kcheck('K4', 'panel', 'close:returns-to-opener', await focusedOn('panel', '[data-testid="plan-actions"] button'), undefined, await focusState());
-        await tabTo('panel', '[data-testid="plan-actions"] button');
-        await progressUi.action('panel', 'summary-handoff', true);
+        kcheck('K4', 'panel', 'close:returns-to-opener', await focusedOn('panel', '[data-testid="more-trigger"]'), undefined, await focusState());
+        await tabTo('panel', '[data-testid="more-trigger"]');
+        await key('Enter'); await key('ArrowDown'); await key('Enter');
         await wait('panel', `d.querySelector('[data-testid="summary-preview"]')`, 'handoff preview');
         await tabTo('panel', '[data-testid="summary-close"]'); await key('Enter');
         await wait('panel', `!d.querySelector('[data-testid="summary-preview"]')`, 'handoff closed');
@@ -2496,9 +2496,10 @@ try {
     await searchFor('Ship export bundle', true);
     await click('page', H('P-0005-ship'));
     await progressUi.list('page');
-    await wait('page', `d.querySelector('[data-testid="plan-actions"] button')`, 'capture fixture detail');
+    await wait('page', `d.querySelector('[data-testid="more-trigger"]')`, 'capture fixture detail');
     for (const mode of ['handoff', 'progress']) {
-      await progressUi.action('page', `summary-${mode}`);
+      await click('page', '[data-testid="more-trigger"]');
+      await click('page', `[data-testid="more-summary-${mode}"]`);
       await wait('page', `d.querySelector('[data-testid="summary-text"]')`, `${mode} preview`);
       for (const enabled of [false, true]) {
         const mark = await now(), details = await count('/v1/plan');

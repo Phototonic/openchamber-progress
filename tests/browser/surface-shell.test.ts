@@ -13,6 +13,10 @@ import { parsePlansPage } from '../../ui/shared/adapter.ts';
 import { P1, P1_ITEMS, plansPage } from './fixtures.ts';
 import * as quiet from '../../ui/shared/quiet-plans.ts';
 import * as planStatus from '../../ui/shared/plan-status.ts';
+import * as readinessModule from '../../ui/shared/readiness.ts';
+import * as derivation from '../../ui/shared/dependency-derivation.ts';
+import * as completion from '../../ui/shared/completion-preview.ts';
+import * as overlayModule from '../../ui/shared/overlay.ts';
 import * as cancellation from '../../ui/shared/plan-user-cancel.ts';
 import * as turnObservation from '../../ui/shared/turn-observation.ts';
 import { pageFunction, pageHook } from './page-hooks.ts';
@@ -41,7 +45,7 @@ class Element {
 }
 function fixture(locale = 'en', saved: number | null = null) {
   const window = { innerWidth: 390, frameElement: null as { getBoundingClientRect(): { width: number } } | null };
-  const menus: any[] = [], buttons: any[] = [], checkpointReads: unknown[] = [];
+  const menus: any[] = [], buttons: any[] = [], checkpointReads: unknown[] = [], dialogs: any[] = [];
   const exports: any = {};
   const code = ts.transpileModule(readFileSync(new URL('../../ui/shared/components.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   runInNewContext(code, {
@@ -49,7 +53,7 @@ function fixture(locale = 'en', saved: number | null = null) {
     require: (path: string) => ({
       ...childPlanProgressModules,
       './i18n.ts': i18n, './format.ts': format, './model.ts': model, './live.ts': live, './scope.ts': scope,
-      './quiet-plans.ts': quiet, './plan-user-cancel.ts': cancellation, './plan-status.ts': planStatus, './turn-observation.ts': turnObservation, './reported-durations-view.ts': { planSpanLabel: () => null, doneSpanLabel: () => null },
+      './quiet-plans.ts': quiet, './overlay.ts': { ...overlayModule, dialogPanel: (owner: unknown, options: any) => { dialogs.push({ owner, options }); const node = new Element('section'); node.dataset.testid = options.testIds.root; return node; } }, './readiness.ts': readinessModule, './dependency-derivation.ts': derivation, './completion-preview.ts': completion, './plan-user-cancel.ts': cancellation, './plan-status.ts': planStatus, './turn-observation.ts': turnObservation, './reported-durations-view.ts': { planSpanLabel: () => null, doneSpanLabel: () => null },
       './change-digest-checkpoint.ts': { CheckpointStore: class { async read(identity: unknown) { checkpointReads.push(identity); return saved === null ? { state: 'absent' } : { state: 'saved', revision: saved }; } } },
       './primitives.ts': {
         moreMenu(options: any) {
@@ -71,10 +75,11 @@ function fixture(locale = 'en', saved: number | null = null) {
     read: { storeId: 'store', binding: { sourceId: plan.sourceId, verified: true } },
     detail: () => null, detailPlan: () => null, summary: () => null, storage: {}, language: { preference: 'auto', supported: true }, reading: {}, setUi() {},
     quiet: { hide: true, supported: true, error: null, saving: false }, cancelPlan: () => null,
+    overlay: overlayModule.createOverlayOwner({ repaint() {} }),
   };
   const shell = new exports.ProgressShell();
   const panel = new Element('div');
-  const closed: string[] = [];
+  const closed: string[] = [], opened: string[] = [];
   const options = {
     board: true, renderPanel: () => panel, closePanel: (kind: string) => closed.push(kind),
   };
@@ -85,7 +90,7 @@ function fixture(locale = 'en', saved: number | null = null) {
     const opened = shell.paint(root, vc, p, options);
     return { root, opened };
   };
-  return { shell, vc, plan, menus, buttons, paint, options, panel, closed, checkpointReads, exports, window };
+  return { shell, vc, plan, menus, buttons, paint, options, panel, closed, checkpointReads, exports, window, dialogs, opened };
 }
 test('a panel opener opens its panel for its reading and does nothing after the reading changes', () => {
   const f = fixture();
@@ -416,4 +421,169 @@ test('board header: title, state pill and count, then More on one line; chips st
   assert.deepEqual(top.children.map(n => n.dataset.testid ?? n.className), ['ap-plan-lead', 'plan-status-line', 'surface-more']);
   assert.equal(top.children[0]!.children[0]!.dataset.testid, 'plan-title');
   assert.ok(walk(head.querySelector('.ap-meta')!).some(n => n.dataset.testid === 'linked-work'));
+});
+
+// One More menu: plan actions, the quiet choice and Settings on the rail; plan actions only on the board.
+const ids = (menu: any) => Array.from(menu.items, (i: any) => 'separator' in i ? '|' : i.id);
+const moreOf = (f: ReturnType<typeof fixture>) => f.menus.filter(m => !m.settings).at(-1);
+const railPaint = (f: ReturnType<typeof fixture>, plan: any = null) => {
+  f.options.board = false;
+  const root = new Element('div'), chooser = new Element('div');
+  const opened = f.shell.paint(root, f.vc, plan, { ...f.options, railActions: chooser, openPanel: (kind: string) => f.opened.push(kind) } as any);
+  return { root, chooser, opened };
+};
+const boardPaint = (f: ReturnType<typeof fixture>, plan: any = null) => { f.options.board = true; return f.paint(plan); };
+const summaryOf = (log: string[]) => ({
+  preview: null as any, open: (mode: string, opener?: string) => log.push(`open:${mode}:${opener}`), close: () => log.push('close'),
+  copy() {}, retry() {}, summaryOnly() {},
+});
+const focusRoot = (log: { focused: string }): any => ({ contains: () => true, querySelector: (selector: string) => ({ focus: () => { log.focused = selector; } }) });
+const backButton = (f: ReturnType<typeof fixture>) => f.buttons.filter(b => b.textContent === 'Back').at(-1);
+for (const locale of ['en', 'ru', 'zh-CN']) test(`rail More holds the quiet choice and Settings without a plan (${locale})`, () => {
+  const f = fixture(locale);
+  f.vc.read = null;
+  const { chooser } = railPaint(f);
+  assert.equal(chooser.children.length, 1, 'More is mounted with no plan');
+  const menu = moreOf(f);
+  assert.deepEqual(ids(menu), ['quiet-plan-filter', 'settings']);
+  const [quiet, settings] = menu.items;
+  assert.equal(quiet.checked, true);
+  assert.equal(quiet.disabled, false);
+  assert.deepEqual(Array.from(settings.items, (i: any) => i.id), ['language', 'setup', 'troubleshooting']);
+  assert.notEqual(menu.label, '');
+  assert.equal(f.menus.length, 1, 'no separate Settings menu on the rail');
+});
+test('rail More lists plan actions, then the quiet choice and Settings, then Finish as cancelled', () => {
+  const f = fixture();
+  f.vc.summary = () => summaryOf([]);
+  f.vc.cancelPlan = () => ({ eligible: true, open() {} });
+  railPaint(f, f.plan);
+  const menu = moreOf(f);
+  assert.deepEqual(ids(menu), ['summary-progress', 'summary-handoff', 'sessions', '|', 'quiet-plan-filter', 'settings', '|', 'finish-cancelled']);
+  assert.deepEqual(Array.from(menu.items.slice(0, 2), (i: any) => i.label), ['Copy update', 'Handoff note']);
+});
+test('board More holds plan actions only, and the Settings gear stays separate', () => {
+  const f = fixture();
+  f.vc.summary = () => summaryOf([]);
+  f.vc.cancelPlan = () => ({ eligible: true, open() {} });
+  boardPaint(f, f.plan);
+  assert.deepEqual(ids(moreOf(f)), ['summary-progress', 'summary-handoff', 'sessions', 'finish-cancelled']);
+  assert.equal(f.menus.filter(m => m.settings).length, 1, 'the gear is a menu of its own');
+});
+test('Sessions carries its participant count as a trailing value, not in its label', () => {
+  const f = fixture();
+  const value = { key: f.plan.key, revision: f.plan.revision, items: P1_ITEMS, contributions: [], links: [{ sessionId: 'ses_other_a', itemIds: ['x'] }, { sessionId: 'ses_other_b', itemIds: ['y'] }] };
+  f.vc.detail = () => ({ state: 'ready', value });
+  railPaint(f, f.plan);
+  const row = moreOf(f).items.find((i: any) => i.id === 'sessions');
+  const count = model.participants(f.plan, value as any).length;
+  assert.ok(count > 1);
+  assert.equal(row.label, 'Sessions');
+  assert.equal(row.value, String(count));
+});
+test('the quiet entry is the quiet switch: checked state, caveat as description, choice on selection', () => {
+  const f = fixture();
+  const chosen: boolean[] = [];
+  f.vc.quiet.choose = (hide: boolean) => { chosen.push(hide); return Promise.resolve(true); };
+  railPaint(f, f.plan);
+  let row = moreOf(f).items.find((i: any) => i.id === 'quiet-plan-filter');
+  assert.equal(row.checked, true);
+  assert.equal(row.description, 'Hide plans with no reports for 7 days');
+  moreOf(f).onSelect('quiet-plan-filter');
+  assert.deepEqual(chosen, [false], 'selecting flips the current choice');
+  f.vc.quiet = { ...f.vc.quiet, hide: false, supported: false };
+  railPaint(f, f.plan);
+  row = moreOf(f).items.find((i: any) => i.id === 'quiet-plan-filter');
+  assert.equal(row.checked, false);
+  assert.equal(row.description, 'Hide plans with no reports for 7 days. This choice lasts only while this view is open.', 'without device storage the caveat is the one explanation');
+  f.vc.quiet = { ...f.vc.quiet, saving: true };
+  railPaint(f, f.plan);
+  assert.equal(moreOf(f).items.find((i: any) => i.id === 'quiet-plan-filter').disabled, true, 'a pending save cannot be started twice');
+});
+test('Setup and Troubleshooting return to their actual opener: More on the rail, the gear on the board', () => {
+  for (const kind of ['setup', 'troubleshooting'] as const) for (const rail of [true, false]) {
+    const f = fixture();
+    const log = { focused: '' };
+    const paint = () => rail ? railPaint(f, f.plan) : boardPaint(f, f.plan);
+    paint();
+    (rail ? moreOf(f) : f.menus.find(m => m.settings)).onSelect(kind);
+    if (rail) assert.deepEqual(f.opened, [kind], 'the rail is told which panel opened');
+    assert.equal(paint().opened, true);
+    backButton(f).listeners.click();
+    f.shell.afterPaint(focusRoot(log));
+    assert.equal(log.focused, rail ? '[data-testid="more-trigger"]' : '[data-testid="settings-trigger"]', `${kind} on the ${rail ? 'rail' : 'board'}`);
+  }
+});
+test('Sessions returns to More on both surfaces', () => {
+  for (const rail of [true, false]) {
+    const f = fixture();
+    const log = { focused: '' };
+    const paint = () => rail ? railPaint(f, f.plan) : boardPaint(f, f.plan);
+    paint();
+    moreOf(f).onSelect('sessions');
+    paint();
+    backButton(f).listeners.click();
+    f.shell.afterPaint(focusRoot(log));
+    assert.equal(log.focused, '[data-testid="more-trigger"]');
+  }
+});
+test('the Set up action on the rail returns to More, not to a Settings gear the rail no longer has', () => {
+  const f = fixture();
+  const log = { focused: '' };
+  railPaint(f);
+  f.shell.panelOpener(f.vc, 'setup')();
+  assert.equal(railPaint(f).opened, true);
+  backButton(f).listeners.click();
+  f.shell.afterPaint(focusRoot(log));
+  assert.equal(log.focused, '[data-testid="more-trigger"]');
+});
+test('Copy update opens the controller preview and the dialog together, from More', () => {
+  const f = fixture();
+  const log: string[] = [];
+  f.vc.summary = () => summaryOf(log);
+  railPaint(f, f.plan);
+  moreOf(f).onSelect('summary-handoff');
+  assert.deepEqual(log, ['open:handoff:more-trigger']);
+  const open = f.vc.overlay.current();
+  assert.deepEqual({ id: open.id, kind: open.kind, opener: open.opener }, { id: 'summary', kind: 'dialog', opener: 'more-trigger' });
+});
+test('the summary dialog is drawn only while controller and owner agree, titled by its mode, and closes both together', () => {
+  const f = fixture('ru');
+  const log: string[] = [];
+  const view = summaryOf(log);
+  view.preview = { generation: 1, mode: 'progress', text: 'x', message: '', canRetry: false, canSummaryOnly: false, copying: false, status: '' };
+  f.vc.summary = () => view;
+  // The controller holds a preview but the owner has no dialog open: the preview is retired.
+  railPaint(f, f.plan);
+  assert.deepEqual(log, ['close']);
+  assert.equal(f.dialogs.length, 0);
+  // Both open: the dialog is drawn, named for its mode.
+  log.length = 0;
+  f.vc.overlay.open({ id: 'summary', kind: 'dialog', opener: 'more-trigger' });
+  railPaint(f, f.plan);
+  assert.equal(f.dialogs.length, 1);
+  assert.equal(f.dialogs[0].options.title, 'Обновление прогресса');
+  assert.deepEqual({ ...f.dialogs[0].options.testIds }, { root: 'summary-preview', heading: 'summary-heading', close: 'summary-close', body: 'summary-body' });
+  view.preview.mode = 'handoff';
+  railPaint(f, f.plan);
+  assert.equal(f.dialogs[1].options.title, 'Заметка для передачи');
+  // Close and Escape reach the owner through the dialog: the controller's preview closes with it.
+  f.dialogs[1].owner.close('summary', true);
+  assert.deepEqual(log, ['close']);
+  assert.equal(f.vc.overlay.isOpen('summary'), false);
+  // A preview the controller no longer holds closes the dialog.
+  f.vc.overlay.open({ id: 'summary', kind: 'dialog', opener: 'more-trigger' });
+  view.preview = null;
+  railPaint(f, f.plan);
+  assert.equal(f.vc.overlay.isOpen('summary'), false);
+});
+test('a change of reading closes the summary dialog and retires the late reply', () => {
+  const f = fixture();
+  f.vc.summary = () => summaryOf([]);
+  railPaint(f, f.plan);
+  const token = f.vc.overlay.open({ id: 'summary', kind: 'dialog', opener: 'more-trigger' });
+  f.vc.identity = 'another-store';
+  railPaint(f, f.plan);
+  assert.equal(f.vc.overlay.isOpen('summary'), false);
+  assert.equal(f.vc.overlay.live(token), false);
 });

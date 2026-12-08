@@ -47,6 +47,7 @@ import { censusFor, type Census } from './census.ts';
 import { BOARD_CSS } from './board-style.ts';
 import { INBOX_CSS } from './inbox-style.ts';
 import { INTENT_CSS } from './intent.ts';
+import { createOverlayOwner, type OverlayOwner } from './overlay.ts';
 import { OVERLAY_CSS } from './overlay-style.ts';
 import { applyDeviceHooks } from './phone-layout.ts';
 import { describeDetailFailure, formatHandoff, formatProgressUpdate, formatSummaryOnly } from './summary.ts';
@@ -138,6 +139,11 @@ export interface ViewContext<U> {
   cancelPlan: (plan: PlanView) => ReturnType<PlanUserCancel['view']> | null;
   ui: U;
   setUi: (patch: Partial<U>) => void;
+  /**
+   * The frame's one overlay owner: which painted dialog or sheet is open, keyed by the reading the
+   * shell reconciles in each paint. Open state lives here, not in the nodes the frame replaces.
+   */
+  overlay: OverlayOwner;
   /** Background data/presentation changed; preserves open pickers and active presses. */
   invalidate: () => void;
   /** Functional update against the latest UI state (safe after an await). */
@@ -545,6 +551,8 @@ export function startView<U>(spec: ViewSpec<U>) {
   let lastGoodAt: number | null = null;
   let ui = spec.initialUi();
   const versions = { data: 0, live: 0, ui: 0, ctx: 0 };
+  // Falls back to the plan heading when a dialog's opener is not painted; `commit` runs each paint.
+  const overlay = createOverlayOwner({ repaint: () => { versions.ui++; schedule(); }, root: () => mount, fallback: 'plan-title' });
   let paintedKey = '';
   let paintedFocusIdentity = '';
   let paintedUi = -1;
@@ -1688,6 +1696,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         localLanguageAction = false;
       } },
       setUi: (patch) => applyUi(patch),
+      overlay,
       invalidate: bump,
       updateUi: (fn) => applyUi(fn(ui)),
       retry, sessionSubscriptions: live.sessionSubscriptionCount,
@@ -2133,6 +2142,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     const keep = spec.retainParts?.(vc);
     if (keep) retainParts(keep);
     spec.afterPaint?.(root, vc);
+    // Last: it only fills in what the frame's own focus restoration above did not carry across.
+    overlay.commit(root);
     paintedReading = reading;
     for (const then of readingFollowUps) then(root);
     planLabels();
@@ -2382,6 +2393,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     memory.clear();
     clearReading();
     preview = null; previewFocus = null; previewGeneration++;
+    overlay.dispose();
   });
 }
 

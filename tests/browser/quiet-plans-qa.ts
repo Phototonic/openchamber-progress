@@ -119,8 +119,9 @@ try{
     await wait(`${by('[data-testid="status-plan-title"]')}?.textContent===${js(title)}`);
     mark(`${prefix}: one filter empty message on rail and board; Work Status unchanged`);
     await select('panel',lang);
-    await wait(`${by(quietFilter)}?.checked===true`);
-    await escape();await click(show);await exists('[data-testid="quiet-plan-age"]');
+    // The rail's quiet choice is a checked row of More.
+    await menu();await wait(`${by(quietFilter)}?.getAttribute('aria-checked')==='true'`);
+    await escape();await wait(`!${by('[data-testid="more-popup"]:not([hidden])')}`);await click(show);await exists('[data-testid="quiet-plan-age"]');
     await evaluate(`qa.reload('panel');true`);
     await wait(`w.location.search.startsWith('?reload=') && !!${by(heading)} && !${by(filtered)}`);
     await select('page',lang);await evaluate(`qa.focus('page');qa.tick('page');true`);await exists(heading);
@@ -147,7 +148,7 @@ try{
 
     phase=`${lang}: resumed report`;
     await select('panel',lang);
-    await click('.ap-quiet-check');await exists(filtered);
+    await menu();await click(quietFilter);await exists(filtered);
     f.store.apply({op:'change',plan,oid:`resume-${lang}`,rev,changes:[{id:'check',status:'working'}]},f.actor);
     await evaluate(`qa.focus('panel');qa.tick('panel');true`);await exists(heading);
     assert.equal(await guest(`return !!${by('[data-testid="quiet-plan-age"]')}`),false);
@@ -155,7 +156,9 @@ try{
     if(lang==='ru'){
       await evaluate(`qa.ready('panel',{features:{deviceStorage:false}});true`);
       // Explained on the switch (tooltip and description), not as a separate line.
-      await wait(`${by(quietFilter)}?.getAttribute('aria-describedby')==='ap-quiet-description' && d.getElementById('ap-quiet-description')?.textContent.includes('Этот выбор действует только пока открыт этот экран.') && ${by('.ap-quiet-check')}.title.includes('Этот выбор') && !${by('[data-testid="quiet-filter-note"]')}`);
+      await menu();
+      await wait(`(()=>{const r=${by(quietFilter)};return !!r && r.title.includes('Этот выбор') && d.getElementById(r.getAttribute('aria-describedby'))?.textContent.includes('Этот выбор действует только пока открыт этот экран.')})() && !${by('[data-testid="quiet-filter-note"]')}`);
+      await escape();await wait(`!${by('[data-testid="more-popup"]:not([hidden])')}`);
       mark(`${prefix}: unavailable storage explained`);
     }
     phase=`${lang}: commit and read history`;

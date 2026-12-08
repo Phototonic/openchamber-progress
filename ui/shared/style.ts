@@ -48,10 +48,13 @@ button{font:inherit}
 .ap-health-explanations dd{font-size:12px;color:var(--oc-muted);margin-top:3px}
 .ap-health :is(summary,textarea,button):focus-visible{outline:2px solid var(--oc-focus,var(--oc-info));outline-offset:3px}
 
-/* Inline, selectable summaries: no modal or automatic clipboard write. */
-.ap-summary{display:flex;flex-direction:column;gap:10px;min-width:0}
+/* The summary dialog (a painted, non-modal overlay): selectable text, no automatic clipboard write. */
+.ap-summary{min-width:0}
+.ap-summary .ap-overlay-body{display:flex;flex-direction:column;gap:10px}
 .ap-summary-preview{display:flex;flex-direction:column;gap:10px;padding:12px;min-width:0;border-radius:var(--oc-radius,10px);background:var(--oc-muted-surface)}
 .ap-summary-label{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:12px}
+.ap-summary-status{margin:0}
+.ap-summary-status:empty{display:block;min-height:0}
 .ap-summary-text{display:block;width:100%;min-width:0;max-width:100%;resize:vertical;padding:9px;border:1px solid var(--oc-border);border-radius:6px;background:var(--oc-bg);color:var(--oc-fg);font-family:var(--oc-font-mono,monospace);font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .ap-summary button{max-width:100%;white-space:normal;min-height:28px}
 .ap-summary :is(button,textarea):focus-visible{outline:2px solid var(--oc-info);outline-offset:2px}
@@ -945,13 +948,6 @@ ${PHONE_CSS}
 .ap-rail-chooser>.ap-picker{flex:1 1 0;min-width:0}
 .ap-rail-chooser :is(.oc-sdk-select,.oc-sdk-trigger){max-width:100%}
 .ap-rail-chooser .oc-sdk-trigger{height:auto;min-height:28px;text-align:start}
-/* Hide quiet at the start; the plan's two summary buttons stay small at the end and wrap below it when narrow */
-.ap-rail-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}
-.ap-rail-tools>.ap-quiet-check{min-width:0;overflow-wrap:anywhere}
-.ap-rail-summaries{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;margin-inline-start:auto;min-width:0;max-width:100%}
-.ap-summary-action{display:inline-flex;align-items:center;min-width:0;max-width:100%}
-.ap-summary-action .oc-sdk-btn[data-size]{max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto;min-height:24px;padding:3px 6px;color:var(--oc-muted)}
-.ap-summary-action .oc-sdk-btn:is(:hover,:focus-visible,:active){color:var(--oc-fg)}
 .ap-library-actions{margin-inline-start:auto}
 .ap-library-actions .ap-inbox-toggle{width:auto;min-height:32px;padding:0 8px;border-radius:calc(var(--oc-radius,9px) - 2px);white-space:nowrap}
 .ap-library-actions .ap-inbox-toggle:hover{background:var(--oc-hover)}
@@ -960,11 +956,11 @@ ${PHONE_CSS}
 /* Text starts on the project labels' and plan marks' edge */
 .ap-plan-list-head .ap-region-h{padding-inline:8px;font-size:13px;font-weight:600;color:var(--oc-fg)}
 /* Shell buttons share one text size and the kit's control corner, whatever their kit size */
-:is(.ap-plan-top>[data-testid="surface-more"],.ap-rail-summaries,.ap-plan-list-head,.ap-library-tidy,.ap-document-heading,.ap-list-help,[data-testid="cleanup-modes"]) .oc-sdk-btn[data-size]{font-size:12px;border-radius:calc(var(--oc-radius,9px) - 2px)}
+:is(.ap-plan-top>[data-testid="surface-more"],.ap-plan-list-head,.ap-library-tidy,.ap-document-heading,.ap-list-help,[data-testid="cleanup-modes"]) .oc-sdk-btn[data-size]{font-size:12px;border-radius:calc(var(--oc-radius,9px) - 2px)}
 .ap[data-surface="panel"]{gap:10px}
 .ap-detail>.ap-plan-head,.ap-detail>.ap-progress-line{margin-block-end:8px}
 .ap-plan-top>[data-testid="surface-more"]{gap:2px;flex-wrap:wrap;justify-content:flex-end;max-width:100%;margin-inline-start:auto}
-:is(.ap-plan-top>[data-testid="surface-more"],.ap-rail-summaries) button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
+.ap-plan-top>[data-testid="surface-more"] button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-plan-top .ap-plan-title{font-size:16px;line-height:1.3}
 /* One segmented control, drawn like the kit's tracked tabs: a faint track, the chosen view raised */
 .ap-surface-view-switch .oc-sdk-btn[data-size]{position:relative;white-space:normal;min-height:28px;height:auto;max-width:100%;overflow-wrap:anywhere;border-radius:calc(var(--oc-radius,9px) - 2px);color:var(--oc-muted);font-size:12px}
@@ -1049,12 +1045,12 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 @media(max-width:320px){.ap-library-actions{justify-content:flex-end;flex:1 1 auto}.ap-board-bar .ap-search-row{gap:4px}.ap-filters-trigger{padding-inline:6px}}
 /* Two segments per row when there is room for both 44px targets and the 2px gap. */
 @media(max-width:240px){.ap[data-surface="panel"] .ap-surface-view-switch{grid-template-columns:repeat(auto-fit,minmax(min(100%,max(44px,calc((100% - 2px) / 2))),1fr))}}
-@media(pointer:coarse){.ap-more-row,.ap-more .ap-actions-btn,.ap-list-help>summary,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn,.ap-rail-summaries .oc-sdk-btn[data-size]{min-height:44px;min-width:44px}}
-[data-device-pointer="coarse"] :is(.ap-more-row,.ap-more .ap-actions-btn,.ap-list-help>summary,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn,.ap-rail-summaries .oc-sdk-btn[data-size]){min-height:44px;min-width:44px}
+@media(pointer:coarse){.ap-more-row,.ap-more .ap-actions-btn,.ap-list-help>summary,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn{min-height:44px;min-width:44px}}
+[data-device-pointer="coarse"] :is(.ap-more-row,.ap-more .ap-actions-btn,.ap-list-help>summary,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn){min-height:44px;min-width:44px}
 @media(forced-colors:active){
 .ap-more-popup,.ap-more .ap-actions-btn,.ap-surface-view-switch .oc-sdk-btn{border:1px solid ButtonText}
 .ap-surface-view-switch .oc-sdk-btn[aria-pressed="true"],.ap-more-row[aria-checked="true"]{border-color:Highlight;outline:1px solid Highlight;outline-offset:-2px}
-.ap-more-row:focus,.ap-more .ap-actions-btn:focus-visible,.ap-surface-view-switch button:focus-visible,.ap-doc-table:focus-visible,:is(.ap-plan-top>[data-testid="surface-more"],.ap-rail-summaries) button:focus-visible{outline:2px solid Highlight;outline-offset:2px}
+.ap-more-row:focus,.ap-more .ap-actions-btn:focus-visible,.ap-surface-view-switch button:focus-visible,.ap-doc-table:focus-visible,.ap-plan-top>[data-testid="surface-more"] button:focus-visible{outline:2px solid Highlight;outline-offset:2px}
 .ap-history-dot{forced-color-adjust:none;background:Highlight}
 .ap-quiet-track{border-color:ButtonText}
 .ap-quiet-check input:checked+.ap-quiet-track{border-color:Highlight;color:Highlight}

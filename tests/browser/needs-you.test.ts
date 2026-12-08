@@ -13,6 +13,7 @@ import { attention, blockedWait, readiness, type Readiness } from '../../ui/shar
 import { formatHandoff, formatProgressUpdate } from '../../ui/shared/summary.ts';
 import * as refresh from '../../ui/shared/refresh.ts';
 import * as path from '../../ui/shared/path.ts';
+import * as overlay from '../../ui/shared/overlay.ts';
 import * as cleanup from '../../ui/shared/cleanup.ts';
 import * as source from '../../ui/shared/source.ts';
 import * as language from '../../ui/shared/language.ts';
@@ -373,6 +374,7 @@ function controller(f: Fixture, hold: { when: (q: GuestRequest) => boolean; gate
       if (name === './cleanup.ts') return cleanup;
       if (name === './refresh.ts') return refresh;
       if (name === './path.ts') return path;
+      if (name === './overlay.ts') return overlay;
       if (name === './components.ts') return { el: node, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };
       if (name === './live.ts') return { LiveWorkspace: class { snapshot = EMPTY_LIVE; sessionSubscriptionCount = 0; start() {} restart() {} want() {} dispose() {} } };
       if (name === './official.ts') return { OfficialMainState: class { check = async () => ({ next: null, apply: () => false }); } };

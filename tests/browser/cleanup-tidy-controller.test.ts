@@ -11,6 +11,7 @@ import * as cleanup from '../../ui/shared/cleanup.ts';
 import * as refresh from '../../ui/shared/refresh.ts';
 import * as language from '../../ui/shared/language.ts';
 import * as path from '../../ui/shared/path.ts';
+import * as overlay from '../../ui/shared/overlay.ts';
 import * as sessionContext from '../../ui/shared/session-context.ts';
 import * as checkpoints from '../../ui/shared/change-digest-checkpoint.ts';
 import * as liveModule from '../../ui/shared/live.ts';
@@ -126,7 +127,7 @@ function frame(surface: 'page' | 'panel', scan = false, active = false, activeCa
     require: (name: string) => ({
       ...appCountsModules,
       '@openchamber/sdk': { connectHost: () => host }, '@openchamber/sdk/ui': { applyHostReady() {} },
-       './source.ts': source, './cleanup.ts': cleanup, './refresh.ts': refresh, './language.ts': language, './session-context.ts': sessionContext, './path.ts': path,
+       './source.ts': source, './cleanup.ts': cleanup, './refresh.ts': refresh, './language.ts': language, './session-context.ts': sessionContext, './path.ts': path, './overlay.ts': overlay,
        './change-digest-checkpoint.ts': checkpoints,
       './phone-layout.ts': { applyDeviceHooks() {} }, './setup.ts': { retireSetupSteps() {} },
       './components.ts': { el: () => new Node(), refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} },
