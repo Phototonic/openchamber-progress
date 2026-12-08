@@ -6,10 +6,10 @@ import type { SetupAction } from './adapter.ts';
 import type { ViewContext } from './app.ts';
 import { button, el, partState, testid } from './components.ts';
 import type { CompanionUpdateView, SetupSuggestions, SetupTargets, SetupView } from './model.ts';
-import { resolveLanguage } from './i18n.ts';
+import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { freshFolderCopy, freshFolderRefusalText, managedCopy, managedErrorText, managedFamilyStepCopy, managedFreshCopy } from './managed-copy.ts';
 import { MANAGED_MIGRATION_STEPS, type ManagedFreshStepProgress, type ManagedFreshStepRef, type ManagedSetupStepProgress, type ManagedSetupStepRequest } from '../../shared/managed-steps.ts';
-import type { ManagedFreshReview } from '../../shared/progress.ts';
+import type { ManagedDelivery, ManagedFreshReview } from '../../shared/progress.ts';
 import { StepDriver, canAbandon, type SetupStepDriver, currentProgress, freshStepGroups, isFreshProgress, isFreshReview, managedStepCall, nextAction, progressFamily, type StepAction, type StepFamily, type StepStop } from './setup-steps.ts';
 import { ensureSetupStyle } from './setup-style.ts';
 
@@ -845,7 +845,7 @@ const STATUS_TAIL = {
     reload: '加载当前版本可能需要重新加载或重启 OpenCode，并非每个会话都需要。',
     guide: '设置的工作方式',
   },
-} as const;
+} as const satisfies Record<InterfaceLanguage, { fullAccess: string; restart: string; reload: string; guide: string }>;
 
 /**
  * The lines that follow a configured store's status lines. Pure, so each delivery mode and observation
@@ -853,7 +853,7 @@ const STATUS_TAIL = {
  * positively known to be a watched managed file omits it (the service reports every mode as unknown
  * today, so it is always shown); the reload line shows for any observation other than a match.
  */
-export function setupStatusTail(input: { mode: string; observation: string }, locale = 'en') {
+export function setupStatusTail(input: { mode: ManagedDelivery['mode'] | 'watched'; observation: ManagedDelivery['observation'] }, locale = 'en') {
   const words = STATUS_TAIL[resolveLanguage('auto', locale)];
   return {
     fullAccess: words.fullAccess,
