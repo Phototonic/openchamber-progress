@@ -536,6 +536,8 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-plan-top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}
 .ap-plan-lead{flex:0 1 auto;display:flex;align-items:center;gap:0 6px;min-width:min(6rem,100%);max-width:100%}
 .ap-plan-lead .ap-plan-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Work Status's clickable title (ui/status/main.ts) keeps its pointer. */
+.ap-plan-title-pick{cursor:pointer}
 .ap-plan-top>.ap-plan-status-line{flex:none;max-width:100%}
 .ap-plan-top>.ap-info,.ap-plan-top>.ap-actions,.ap-actions-hold{flex:none}
 /* Rail: the title shares the chooser line with Settings and More when there is a single plan. */

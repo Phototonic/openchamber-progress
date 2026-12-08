@@ -112,7 +112,7 @@ const headerFacts = (f: string) => guest(f, `const h=d.querySelector('[data-test
   return {status:n?.dataset.status??null,word:n?.textContent??null,done:c?.dataset.done??null,total:c?.dataset.total??null,title:t.textContent,
     fractions:h.querySelectorAll('[data-testid="counts"]').length+h.parentElement.querySelectorAll(':scope>.ap-progress [data-testid="counts"]').length,
     bar:!!h.parentElement.querySelector(':scope>.ap-progress [data-testid="progress-bar"]'),
-    // The title is read once (in the rail chooser or the board line) before the state word, and the word is read straight before the count on the same line.
+    // The title (in the rail chooser, after its visually hidden heading, or on the board line) comes before the state word, and the word is read straight before the count on the same line.
     wordThenCount:!!n&&!!c&&!!(t.compareDocumentPosition(n)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&!!(n.compareDocumentPosition(c)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&Math.abs((ink.top+ink.bottom)/2-(cb.top+cb.bottom)/2)<8,
     inside:!n||(ink.left>=hb.left-0.5&&ink.right<=hb.right+0.5&&cb.right<=hb.right+0.5),fractionWhole:!cb||cb.height<=32,
     text:h.textContent,needs:d.querySelector('[data-testid="needs-you-count"]')?.dataset.count??null,overflow:d.documentElement.scrollWidth>d.documentElement.clientWidth}`);
@@ -128,7 +128,7 @@ const axOrder = async (f: string, name: string, label: string) => {
   const ax = await c.send('Accessibility.getFullAXTree', { frameId });
   const nodes = ax.nodes.filter((n: any) => !n.ignored && ['StaticText', 'heading'].includes(n.role?.value) && n.name?.value).map((n: any) => ({ role: n.role.value, name: String(n.name.value) }));
   const at = nodes.findIndex((n: any) => n.name === label), title = nodes.findIndex((n: any) => n.role === 'heading' && n.name === 'Ship the export');
-  // The title heading is read once before the header; the word is followed straight by the count.
+  // The title heading comes before the header; the word is followed straight by the count.
   check(`word-${f}-${name}-accessible-order`, title >= 0 && at > title && nodes.slice(at + 1, at + 4).map((n: any) => n.name).join('').includes('/'), nodes.slice(Math.max(0, title), at + 4));
 };
 async function stateWords() {
