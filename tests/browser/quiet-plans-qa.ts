@@ -168,6 +168,12 @@ try{
     await wait(`${by(quietFilter)}?.checked===${!was} && d.activeElement===${by(quietFilter)} && ${by('[data-testid="board-filters-trigger"]')}.getAttribute('aria-expanded')==='true'`);
     await space();
     await wait(`${by(quietFilter)}?.checked===${was} && d.activeElement===${by(quietFilter)} && ${by('[data-testid="board-filters-trigger"]')}.getAttribute('aria-expanded')==='true'`);
+    // After the toggles (a poll's clock tick would age their saves): a poll repaints the board while the enabled switch has focus: the switch is replaced (the old one detaches),
+    // yet Filters stays open and focus lands on the replacement.
+    await guest(`${by(quietFilter)}.focus();w.__quietSwitch=${by(quietFilter)};return true`);
+    await evaluate(`qa.tick('page');true`);
+    await wait(`w.__quietSwitch && !w.__quietSwitch.isConnected && d.activeElement===${by(quietFilter)} && ${by('[data-testid="board-filters-trigger"]')}.getAttribute('aria-expanded')==='true'`);
+    mark(`${prefix}: a repaint while the switch has focus keeps Filters open and focus on the replacement switch`);
     await escape();
     mark(`${prefix}: board Hide quiet toggles inside Filters, keeping Filters open and focus on the switch`);
     await select('panel',lang);

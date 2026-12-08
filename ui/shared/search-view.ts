@@ -187,10 +187,14 @@ export function boardBar(h: BoardBarHooks, locale = 'en') {
   // Escape closes and returns to the trigger, unless a select inside used the key for its own popup.
   panel.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); h.setOpen(false, 'trigger'); } });
   // Focus moving to a control outside dismisses without taking focus back (an outside press is
-  // handled by the owner of the frame's single document listener).
+  // handled by the owner of the frame's single document listener). A repaint hands focus from this
+  // owner to its replacement (same Filters identity, data-live-popup) while both are connected: not outside.
   owner.addEventListener('focusout', (event) => {
     const next = (event as FocusEvent).relatedTarget;
-    if (h.open && next instanceof Node && !owner.contains(next)) h.setOpen(false, null);
+    if (!h.open || !(next instanceof Node) || owner.contains(next)) return;
+    const twin = next instanceof Element ? next.closest<HTMLElement>('[data-live-popup]') : null;
+    if (twin && twin !== owner && twin.dataset.livePopup !== '' && twin.dataset.livePopup === owner.dataset.livePopup) return;
+    h.setOpen(false, null);
   });
   owner.append(trigger, panel);
   const filterGroup = el('div', 'ap-library-filters');
