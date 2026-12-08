@@ -192,12 +192,12 @@ let selectionLive: HTMLElement | null = null;
  * text just once.
  */
 export function selectionBar(selection: PlanSelection, locale: string, archived: boolean, changed: () => void,
-  action: (action: 'archive' | 'restore' | 'delete') => void, disabled = false) {
+  action: (action: 'archive' | 'restore' | 'delete') => void, disabled = false, done?: () => void) {
   if (!selection.mode) return null;
   const text = selectionCopy(locale), tidy = tidyCopy(locale);
   const bar = testid(el('div', 'ap-row ap-selection-bar'), 'selection-bar');
   button(bar, 'selection-mode', text.done, () => {
-    selection.clear(); selection.mode = false; changed();
+    selection.clear(); selection.mode = false; done?.(); changed();
   }, 'outline', disabled);
   button(bar, 'selection-all', text.all, () => { selection.selectAll(); changed(); }, 'outline', disabled);
   selectionLive ??= testid(el('span', 'ap-note'), 'selection-count');

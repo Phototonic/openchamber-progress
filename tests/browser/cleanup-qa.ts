@@ -313,6 +313,13 @@ wait('page', `d.querySelector('[data-testid="search-more"] button')`);
 click('page', '[data-testid="plans-trigger"]'); wait('page', `!d.querySelector('[data-testid="plans-popup"]').hidden`);
 click('page', '[data-testid="plans-select"]');
 wait('page', `!!d.querySelector('[data-testid="selection-mode"]')`);
+// Done over search results with no plan opened: focus must land on the Plans menu trigger, not the page.
+assert.equal(guest('page', `return !d.querySelector('[data-testid="plan-title"]')`), true, 'no plan is opened');
+click('page', '[data-testid="selection-mode"] button');
+wait('page', `!d.querySelector('[data-testid="selection-bar"]') && d.activeElement===d.querySelector('[data-testid="plans-trigger"]')`);
+click('page', '[data-testid="plans-trigger"]'); wait('page', `!d.querySelector('[data-testid="plans-popup"]').hidden`);
+click('page', '[data-testid="plans-select"]');
+wait('page', `!!d.querySelector('[data-testid="selection-mode"]')`);
 const hit = (plan: string) => `[data-testid="search-plan-source-fixture/${plan}"]`;
 const searchPage = (n: number) => `d.querySelector('[data-testid="search-results"][data-page="${n}"]') && !d.querySelector('[data-testid="search-loading"]')`;
 const displayedPicks = (): string[] => guest('page', `return [...d.querySelectorAll('button[data-testid^="search-plan-source-fixture/P-page-"][aria-pressed="false"]')].map(n=>n.dataset.plan)`);

@@ -202,18 +202,15 @@ try {
   await c.send('Emulation.setTouchEmulationEnabled', { enabled: false });
   await wait('page', `!!d.querySelector('[data-testid="board-filters-trigger"]')`);
   // Insights paints neither the list nor the Tidy panel: choosing Tidy there leaves Insights and opens the panel.
-  if (await guest('page', `return !!d.querySelector('[data-testid="plans-trigger"]')`)) {
-    await click('page', trigger);
-    await wait('page', `!d.querySelector('[data-testid="plans-popup"]').hidden`);
-    if (await guest('page', `return !!d.querySelector('[data-testid="board-insights"]')`)) {
-      await click('page', '[data-testid="board-insights"]');
-      await wait('page', `!!d.querySelector('[data-testid="insights-page"]')`);
-      await open('page');
-      check('insights-tidy-leaves-insights-and-opens-panel', await guest('page', `return !d.querySelector('[data-testid="insights-page"]') && !!d.querySelector('[data-testid="tidy-confirm"]')`));
-      await key('Escape');
-      await wait('page', `!d.querySelector('[data-testid="tidy-confirm"]') && d.activeElement===d.querySelector(${js(trigger)})`);
-    } else await key('Escape');
-  }
+  await click('page', trigger);
+  await wait('page', `!d.querySelector('[data-testid="plans-popup"]').hidden`);
+  check('fixture-offers-insights-entry', await guest('page', `return !!d.querySelector('[data-testid="board-insights"]')`));
+  await click('page', '[data-testid="board-insights"]');
+  await wait('page', `!!d.querySelector('[data-testid="insights-page"]')`);
+  await open('page');
+  check('insights-tidy-leaves-insights-and-opens-panel', await guest('page', `return !d.querySelector('[data-testid="insights-page"]') && !!d.querySelector('[data-testid="tidy-confirm"]')`));
+  await key('Escape');
+  await wait('page', `!d.querySelector('[data-testid="tidy-confirm"]') && d.activeElement===d.querySelector(${js(trigger)})`);
   await click('page', '[data-testid="board-filters-trigger"]');
   await click('page', '[data-testid="filter-session"] button');
   await wait('page', `!!d.querySelector('[role="listbox"]')`);

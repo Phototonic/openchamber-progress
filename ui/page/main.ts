@@ -192,11 +192,13 @@ function scopeAdmits(scope: Pick<SearchCriteria, 'project' | 'worktree'>, search
     && inPlace(scope, { ownerSessionId: plan.ownerSessionId ?? '', directory: plan.directory ?? '', sourceId: plan.sourceId }, live, bound);
 }
 /**
- * Without cleanup support, a read, or a usable scope (a retained search must be refreshed first) the selection bar is gone:
- * leave Select mode, so no mode lingers without its Done control. The controller retires pending counts; a finished result keeps its scope.
+ * Without cleanup support or a usable scope (a retained search must be refreshed first) the selection bar is gone:
+ * leave Select mode, so no mode lingers without its Done control. A null read does not end it: the read is
+ * empty after every bulk run and uncached scope move, and the mode survives both. The controller retires pending
+ * counts; a finished result keeps its scope.
  */
 function endSelectionWithoutCleanup(vc: ViewContext<Ui>) {
-  if (!selection.mode || (vc.health?.planCleanup === 1 && vc.read && bulkCleanupAvailable(vc))) return;
+  if (!selection.mode || (vc.health?.planCleanup === 1 && bulkCleanupAvailable(vc))) return;
   selection.clear(); selection.mode = false;
 }
 /** The submitted search of this frame identity, when the controller still runs it. */
@@ -577,8 +579,7 @@ startView<Ui>({
     if (window.matchMedia('(min-width: 820px)').matches) return;
     root.querySelector('[data-testid="plan-detail"]')?.scrollIntoView({ block: 'start' });
   },
-  // Done leaves Select mode and its bar with it; focus goes to the Plans menu trigger that started the mode.
-  missingFocus: (root, id) => id === 'selection-mode' ? root.querySelector<HTMLElement>('[data-testid="plans-trigger"]') : missingMapPreviewFocus(root, id),
+  missingFocus: missingMapPreviewFocus,
   preserveFocus: (previous, next) => { preserveMapFocus(previous, next); preserveLiveSelects(previous, next); focusRegroupedPlan(previous, next); preserveQuietSwitch(previous, next); },
   reconcilePaint: retainBoardList,
 });
@@ -783,7 +784,9 @@ function selectionControl(vc: ViewContext<Ui>) {
   return selectionBar(selection, vc.env.locale, vc.ui.archived,
     () => { if (boardEpoch === epoch) selectionChanged(); },
     action => { if (boardEpoch === epoch) vc.requestSelection(action, { ...selection.snapshot(), scope }); },
-    vc.cleanup.pending || !!vc.failure);
+    vc.cleanup.pending || !!vc.failure,
+    // Done removes the bar it sits in: hand focus to the Plans menu trigger, with or without an opened plan.
+    () => vc.handoff({ to: 'plans-trigger' }));
 }
 
 /**

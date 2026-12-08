@@ -74,7 +74,7 @@ for (const locale of LOCALES) test(`the selection bar is absent outside the mode
   assert.equal(mode, false); assert.equal(cleared, 1); assert.equal(changed, 1);
 });
 
-test('Select mode ends when its bar can no longer show: no read, no support, or a search that must be refreshed', () => {
+test('Select mode ends when its bar can no longer show: no support, or a search that must be refreshed', () => {
   let available = true;
   const selection = { mode: true, cleared: 0, clear() { this.cleared++; } };
   const globals: Record<string, unknown> = { selection, bulkCleanupAvailable: () => available };
@@ -86,7 +86,7 @@ test('Select mode ends when its bar can no longer show: no read, no support, or 
   available = false; end(vc);
   assert.equal(selection.mode, false, 'a retained search needing refresh ends it');
   selection.mode = true; available = true; end({ ...vc, read: null });
-  assert.equal(selection.mode, false, 'no read ends it');
-  selection.mode = true; end({ ...vc, health: {} });
+  assert.equal(selection.mode, true, 'a null read (after a bulk run or an uncached scope move) does not end it');
+  end({ ...vc, health: {} });
   assert.equal(selection.mode, false, 'no cleanup support ends it');
 });
