@@ -187,6 +187,32 @@ test('retained other-blocked rows with no count-authoritative rows keep access, 
   }
 });
 
+test('board Needs you entry shows no number or badge for a zero, complete or incomplete, and keeps positive states', () => {
+  const { inboxSection, CompactInbox } = load('inbox-view');
+  const row = (title: string) => ({ rowKey: title, planKey: 'p', plan: 'p', planTitle: 'Plan',
+    task: { id: title, title }, blocker: { state: 'absent' }, revision: 1 });
+  const paint = (surface: 'page' | 'panel', rows: any[], complete: boolean, locale = 'en') => {
+    const triggerMount = new Node();
+    const panel = { model: { availability: 'ready', needsYou: rows, alsoBlocked: [], counts: { needsYou: rows.length, alsoBlocked: 0 }, complete }, storeId: 'example' };
+    const box = inboxSection(panel, { locale }, { surface, state: new CompactInbox(), identity: 'reading', stale: null,
+      keys: new Set(['p']), scopeComplete: true, plans: [], triggerMount, changed() {} });
+    return { box, mount: triggerMount, count: triggerMount.hook('needs-you-count') };
+  };
+  for (const locale of ['en', 'ru', 'zh-CN']) {
+    for (const complete of [true, false]) {
+      const view = paint('page', [], complete, locale);
+      assert.equal(view.count, null, `board ${locale} ${complete ? 'complete' : 'incomplete'} zero has no badge`);
+      assert.doesNotMatch(view.mount.textContent, /\b0\+?/);
+      assert.ok(view.mount.hook('needs-you-toggle'), 'the entry itself stays reachable');
+    }
+  }
+  assert.equal(paint('panel', [], true).count, null, 'rail complete zero has no badge');
+  const exact = paint('page', [row('First request')], true).count!;
+  assert.equal(exact.textContent, '1'); assert.equal(exact.dataset.exact, 'true');
+  const plus = paint('page', [row('First request')], false).count!;
+  assert.equal(plus.textContent, '1+'); assert.equal(plus.dataset.exact, 'false');
+});
+
 test('removed count controls capture scope from the painted main, not its mount', () => {
   const { coverageFocus, coverageLanding } = load('app', '\nexports.coverageFocus = coverageFocus; exports.coverageLanding = coverageLanding;');
   const mount = new Node(), main = new Node('main'), dismiss = new Node('button');

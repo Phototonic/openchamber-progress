@@ -400,11 +400,11 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
     const row = !m.complete ? { ...oldest, wait: { ...oldest.wait, kind: 'lower-bound' as const } } : oldest;
     return waitLabel(row, m, env);
   };
-  if (countModel.availability === 'ready' && (countModel.counts.needsYou > 0 || surface === 'page' && countModel.complete)) {
+  if (countModel.availability === 'ready' && countModel.counts.needsYou > 0) {
     const n = countModel.counts.needsYou;
     const count = testid(el('span', 'ap-inbox-count', `${n}${countModel.complete ? '' : '+'}`), ATTENTION_HOOKS.count);
     Object.assign(count.dataset, { count: String(n), exact: String(countModel.complete) });
-    if (n) count.dataset.tone = 'attention';
+    count.dataset.tone = 'attention';
     if (countModel.loadingMore || countModel.rechecking) count.setAttribute('aria-busy', 'true');
     toggle.append(count);
     const wait = surface === 'panel' ? oldestWait() : null;

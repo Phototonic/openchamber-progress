@@ -415,8 +415,8 @@ try {
     const inbox = () => guest<{ availability: string | null; hidden: boolean | null; count: string | null; exact: string | null; rows: number; mentions: boolean }>(s, `const b=d.querySelector('[data-testid="needs-you-inbox"]'),c=d.querySelector('[data-testid="needs-you-count"]');return {availability:b?.dataset.availability??null,hidden:b?b.hidden:null,count:c?.dataset.count??null,exact:c?.dataset.exact??null,rows:d.querySelectorAll('[data-testid="needs-you-row"]').length,mentions:/Parallel batch/.test(d.querySelector('[data-testid="needs-you-inbox"]')?.textContent??'')}`);
     const noNeedsYou = async (when: string) => {
       const n = await inbox();
-      // Rail: a complete, empty read hides the line. Board: the trigger states an exact 0.
-      const ok = n.availability === 'ready' && n.rows === 0 && !n.mentions && (s === 'panel' ? n.hidden === true && n.count === null : n.count === '0' && n.exact === 'true');
+      // Rail: a complete, empty read hides the line. Board: the trigger stays but carries no number or badge.
+      const ok = n.availability === 'ready' && n.rows === 0 && !n.mentions && (s === 'panel' ? n.hidden === true && n.count === null : n.count === null && n.exact === null);
       check(`waiting child ${when} (${label}): the waiting sub-agent adds nothing to Needs you`, ok, n);
     };
     // Neutral readiness (W0's record loaded, W50 still host-only and waiting), so a wrong count fails

@@ -1001,7 +1001,8 @@ of the selected plan, location filters, search, and the quiet-plan filter. It
 counts eligible items visible on this device, not plans. The inbox starts
 collapsed unless previously saved open. Open it for **All plans**, or choose
 **This plan** to filter only the list without changing the count. Incomplete
-positive counts show `+`; an incomplete zero is not shown.
+positive counts show `+`; zero, complete or incomplete, shows no number or badge, and the
+opened list states that nothing needs you (or that nothing was found yet).
 
 The rail and Work Status still count the current session's plans, including
 plans it helps with. The rail's disclosure follows the plan and can be widened
@@ -1139,7 +1140,7 @@ The switch says so itself, with no separate line: its tooltip and its descriptio
 this view is open.** Saving, read and save failures keep their one-line note.
 
 QA hooks: `needs-you-inbox` (`data-availability`), `needs-you-heading`,
-`needs-you-count` (`data-count`, `data-exact`), `needs-you-row` (`data-task`,
+`needs-you-count` (`data-count`, `data-exact`; drawn only for a positive count), `needs-you-row` (`data-task`,
 `data-row`), `needs-you-category`, `needs-you-reason`, `needs-you-next`,
 `needs-you-wait` (`data-timing`), `also-blocked` (`data-count`),
 `needs-you-toggle`, `needs-you-content`, `needs-you-scope`,
