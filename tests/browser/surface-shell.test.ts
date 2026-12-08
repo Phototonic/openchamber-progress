@@ -381,6 +381,31 @@ test('rail header: the title moves to the chooser line, hidden beside a chooser 
     assert.equal(walk(meta).some(n => n.dataset.testid === 'linked-work'), false, 'the rail meta line keeps facts, not chips');
   }
 });
+test('a closed plan holds its meta line while detail loads and releases it when the read fails or completes', () => {
+  for (const board of [true, false]) {
+    const f = fixture();
+    f.options.board = board;
+    const closed = { ...f.plan, lifecycle: 'finished' };
+    const reserved = () => {
+      const root = new Element('div');
+      f.shell.paint(root, f.vc, closed, board ? f.options : { ...f.options, railActions: new Element('div') });
+      const meta = walk(root).find(n => n.dataset.testid === 'surface-header')!.querySelector('.ap-meta')!;
+      return 'reserve' in meta.dataset;
+    };
+    assert.equal(reserved(), true, 'no detail yet: the line is held');
+    f.vc.detail = () => ({ state: 'loading' });
+    assert.equal(reserved(), true, 'loading: the line is held');
+    f.vc.detail = () => ({ state: 'error', failure: { kind: 'unavailable', message: 'Fixture read failed' } });
+    assert.equal(reserved(), false, 'a failed read releases the line');
+    f.vc.detail = () => ({ state: 'ready', value: { key: closed.key, revision: closed.revision, items: P1_ITEMS, contributions: [], links: [] } });
+    assert.equal(reserved(), false, 'ready detail: the span (or nothing) takes the line');
+    const active = { ...f.plan, lifecycle: 'active' };
+    f.vc.detail = () => null;
+    const root = new Element('div');
+    f.shell.paint(root, f.vc, active, board ? f.options : { ...f.options, railActions: new Element('div') });
+    assert.equal('reserve' in walk(root).find(n => n.dataset.testid === 'surface-header')!.querySelector('.ap-meta')!.dataset, false, 'an active plan never reserves');
+  }
+});
 test('board header: title, state pill and count, then More on one line; chips stay on the meta line', () => {
   const f = fixture();
   f.vc.env.openLinkedWorkUrl = () => {};

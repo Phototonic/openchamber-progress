@@ -887,9 +887,9 @@ export class ProgressShell {
       else if (plan.lifecycle === 'active' && vc.env.now - Date.parse(plan.reportedAt) > 3_600_000) meta.append(age(plan.reportedAt, vc.env, say('Updated ', vc.env.locale)));
       const span = planSpanLabel(plan, ready, vc.env.locale);
       if (span) meta.append(span);
-      // A closed plan's span arrives with its task detail: its line is held meanwhile, so the
-      // header keeps its height while detail loads.
-      else if (plan.lifecycle !== 'active' && !ready) meta.dataset.reserve = '';
+      // A closed plan's span arrives with its task detail: its line is held while detail loads, so
+      // the header keeps its height. A failed read releases it (no blank line is left behind).
+      else if (plan.lifecycle !== 'active' && !ready && detail?.state !== 'error') meta.dataset.reserve = '';
       if (plan.sourceId !== vc.env.boundSource) meta.append(warningBadge(say('From another OpenCode setup', vc.env.locale), 'info'));
       if (vc.env.unverifiedSources.has(plan.sourceId)) meta.append(warningBadge(say('OpenCode install not connected', vc.env.locale)));
       if (linked && !(lead && options.railActions)) meta.append(linked);

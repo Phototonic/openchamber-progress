@@ -67,7 +67,7 @@ button{font:inherit}
 .ap-meta>*+*::before{content:"·";position:absolute;inset-inline-start:-10px;top:50%;translate:0 -50%;line-height:1;color:var(--oc-muted);pointer-events:none}
 .ap-meta>[data-line-start]::before{content:none}
 .ap-meta:empty:not([data-reserve]){display:none}
-.ap-meta[data-reserve]{min-block-size:18px}
+.ap-meta[data-reserve]{min-block-size:1lh}
 .ap-progress{display:flex;flex-direction:column;gap:8px}
 .ap-fraction{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
 .ap-fraction strong{font-size:24px;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums;line-height:1}
