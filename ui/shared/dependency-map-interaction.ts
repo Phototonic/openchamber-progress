@@ -215,18 +215,24 @@ export function clampedFrame(layout: MapLayout, shown: readonly string[], target
 }
 /** CSS px over which cut-off content fades at a side edge (matches the stylesheet). */
 export const MAP_FADE = 36;
+/** CSS px a focus ring or selection outline extends past a card: 2 px outline plus 2 px offset, scaled by zoom. */
+export const MAP_FADE_RING = 4;
 /**
- * Which side edges of a `width`-wide frame fade. A side fades only while content continues past it
+ * Which side edges of a `frame`-sized view fade. A side fades only while content continues past it
  * (`content` is the shown cards' left and right slot extents). The right side never fades while the board's
- * selection panel covers it (`covered`). A side clears while any card in `keep` (the focused and the selected
- * card) lies within its strip, so a focus ring or selection outline is never dimmed. Pure: no DOM.
+ * selection panel covers it (`covered`). A side clears while a card in `keep` (the focused and the selected
+ * card) is visible in the frame (vertical overlap) and its box, padded by the ring it draws, reaches that side's
+ * strip, so a focus ring or selection outline is never dimmed. Pure: no DOM.
  */
-export function mapFade(t: Readonly<Transform>, content: { left: number; right: number }, width: number, covered: boolean, keep: readonly { x: number }[], cardWidth: number): { left: boolean; right: boolean } {
+export function mapFade(t: Readonly<Transform>, content: { left: number; right: number }, frame: { width: number; height: number }, covered: boolean, keep: readonly { x: number; y: number }[], card: { width: number; height: number }): { left: boolean; right: boolean } {
+  const { width, height } = frame, pad = MAP_FADE_RING * Math.max(1, t.zoom);
   let left = t.x + content.left * t.zoom < -.5, right = !covered && t.x + content.right * t.zoom > width + .5;
   for (const slot of keep) {
-    const cl = t.x + slot.x * t.zoom, cr = cl + cardWidth * t.zoom;
-    if (cr > 0 && cl < MAP_FADE) left = false;
-    if (cl < width && cr > width - MAP_FADE) right = false;
+    const top = t.y + slot.y * t.zoom, bottom = top + card.height * t.zoom;
+    if (bottom + pad <= 0 || top - pad >= height) continue;
+    const cl = t.x + slot.x * t.zoom, cr = cl + card.width * t.zoom;
+    if (cr + pad > 0 && cl - pad < MAP_FADE) left = false;
+    if (cl - pad < width && cr + pad > width - MAP_FADE) right = false;
   }
   return { left, right };
 }

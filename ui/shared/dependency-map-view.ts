@@ -8,7 +8,7 @@ import { assignmentStates } from './assignment-state.ts';
 import { DependencyMap, mapReadingKey, type MapClaim, type MapSnapshot, type MapPicture } from './dependency-map.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
 import { prerequisiteKey, type DerivedTask } from './dependency-derivation.ts';
-import { DependencyMapInteraction, MAP_PANEL, MAP_TOUCH, MAP_ZOOM, fitProjection, mapFade, mapPanelWidth, mapAnnouncementText, type MapAnnouncement, type MapInteractionCommand, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
+import { DependencyMapInteraction, MAP_PANEL, MAP_TOUCH, MAP_ZOOM, mapFade, mapPanelWidth, mapAnnouncementText, type MapAnnouncement, type MapInteractionCommand, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
 import { mapAttribution } from './dependency-map-attribution.ts';
 import { appendCompletionResults, button, el, recordedLabel, revealCurrentTask, testid } from './components.ts';
 import { canAssumeCompletion, completionOutcomes } from './completion-preview.ts';
@@ -218,7 +218,7 @@ const EN = {
   filters: 'Map filters', showTasks: 'Show tasks', all: 'Show all', unfinished: 'Unfinished', allGroups: 'All groups', noGroup: 'No group recorded', groupGone: 'Chosen group is no longer recorded', group: 'Group',
   filtered: (visible: string, tasks: string, _hidden: string, _arrows: string) => `Showing ${visible} of ${tasks}.`,
   allShown: (tasks: string, _arrows: string) => `Showing all ${tasks}.`,
-  taskMap: 'Task map', mapView: 'Map view', zoom: (z: string) => `Zoom ${z}`, zoomOut: 'Zoom out', zoomIn: 'Zoom in', fit: (tasks: string) => `Fit all ${tasks}`, current: 'Focus current work',
+  taskMap: 'Task map', mapView: 'Map view', zoom: (z: string) => `Zoom ${z}`, zoomOut: 'Zoom out', zoomIn: 'Zoom in', fit: (tasks: string, single: boolean) => single ? `Fit ${tasks}` : `Fit all ${tasks}`, current: 'Focus current work',
   moved: (where: string) => `View moved ${where}.`, left: 'left', up: 'up', down: 'down', right: 'right', panLeft: 'Pan left', panUp: 'Pan up', panDown: 'Pan down', panRight: 'Pan right',
   sessionOnly: (text: string) => `${text}, session activity only`, groupPath: (path: string) => `Group: ${path}`,
   direct: (up: string, down: string) => `${up}, ${down}`, hiddenRelated: (n: string) => `${n} hidden by filters`, unlocksFor: (n: string) => `Unlocks ${n}`,
@@ -297,7 +297,7 @@ const RU: typeof EN = {
   unlockHelp: titles => `Если сообщить о выполнении, это закроет последнюю незавершённую записанную зависимость для: ${titles}. Это не разрешение начинать их.`,
   groupContext: 'Контекст групп', groupHelp: (title, deps) => `Группа «${title}» записывает собственные зависимости: ${deps}. Они относятся к группе, а не к этой задаче.`,
   hiddenHelp: n => `Текущими фильтрами скрыто: ${n}. Выбор задачи снова покажет её.`,
-  keys: 'Стрелки · [ ] связи · Esc сброс · F всё · +/− масштаб',
+  keys: '←↑↓→ ход ·[ ] связи · Esc сброс · F всё · +/− масштаб',
   selectionHelp: 'При выборе карточки задачи, которых она ожидает, помечаются как предшествующие (сплошной контур), а ожидающие её — как последующие (двойной контур).',
   readinessHelp: 'Готова: о выполнении каждой записанной зависимости сообщено. Открывает далее: отчёт о выполнении карточки закроет последнюю незавершённую записанную зависимость другой задачи.',
   attributionHelp: 'Назначено: подтверждённое делегирование для этой редакции. Непроверенный исполнитель: записан, но без подтверждённого делегирования. Связь с сессией: не назначение. Квадрат перед именем назначенной сессии: по записям запусков этого представления сессия сейчас активна (закрашен) или ожидает ввода (контур). Это не показывает, над какой задачей работает сессия.',
@@ -695,22 +695,31 @@ export function createDependencyMapView(): DependencyMapView {
       if (token === spoken && announcer === node && now?.active && now.identity === identity && now.generation === generation) node.textContent = text;
     });
   }
-  /** Slot extents of the shown cards, the layout they come from and whether the board's selection panel covers the right edge. */
-  let fade: { left: number; right: number; layout: MapLayout; covered: boolean } | null = null;
+  /**
+   * Slot extents of the shown cards, the layout they come from, whether the board's selection panel covers the
+   * right edge, and the viewport size measured at paint (a resize repaints through the controller's canvas
+   * measurement, which measures again).
+   */
+  let fade: { left: number; right: number; layout: MapLayout; covered: boolean; width: number; height: number } | null = null;
+  /** One layout read per paint (never per frame): the viewport size the fade is computed against. */
+  function measureFade() {
+    const v = viewportNode;
+    if (fade && v?.isConnected) { fade.width = v.clientWidth; fade.height = v.clientHeight; }
+  }
   /**
    * Edge fade: per side, only while content continues past that edge of the frame. A side stays clear while
-   * the focused or selected card is within its strip, so a focus ring or selection outline is never dimmed,
-   * and the right side stays clear while the board's selection panel covers that edge. Forced colours are
-   * handled in CSS. Computed from the transform and cached extents; no layout reads per frame.
+   * the focused or selected card is visible and reaches that side's strip, so a focus ring or selection outline
+   * is never dimmed, and the right side stays clear while the board's selection panel covers that edge. Forced
+   * colours are handled in CSS. Per frame (pan, zoom, Fit) this reads only the transform, the state and the
+   * focused element; the size and the content extents are cached at paint, so it forces no style or layout.
    */
   function updateFade() {
     const v = viewportNode, f = fade, b = binding();
-    if (!v?.isConnected || !f || !b) return;
-    const width = v.clientWidth; if (width <= 0) return;
+    if (!v?.isConnected || !f || !b || f.width <= 0) return;
     const st = b.state();
     const active = v.ownerDocument.activeElement, focused = active && v.contains(active) ? active.closest('.ap-map-card')?.getAttribute('data-task') : null;
     const keep = [focused, st.selected].flatMap(id => { const slot = id ? f.layout.positions.get(id) : undefined; return slot ? [slot] : []; });
-    const { left, right } = mapFade(st.transform, f, width, f.covered, keep, f.layout.metrics.width);
+    const { left, right } = mapFade(st.transform, f, f, f.covered, keep, f.layout.metrics);
     v.toggleAttribute('data-fade-left', left); v.toggleAttribute('data-fade-right', right);
   }
   function applyViewport() {
@@ -1112,7 +1121,7 @@ export function createDependencyMapView(): DependencyMapView {
       zoomNode.hidden = true;
       zoomNode.setAttribute('aria-label', c.zoom(zoomText(t0.zoom, language)));
       zoomSet.append(tool('map-zoom-out', 'zoom-out', c.zoomOut, () => zoomBy(1 / MAP_ZOOM.step)), tool('map-zoom-in', 'zoom-in', c.zoomIn, () => zoomBy(MAP_ZOOM.step)));
-      const fit = tool('map-fit-all', 'fit', c.fit(count(visible.size, 'task')), () => binding()?.dispatch({ type: 'fit' }));
+      const fit = tool('map-fit-all', 'fit', c.fit(count(visible.size, 'task'), visible.size === 1), () => binding()?.dispatch({ type: 'fit' }));
       const current = tool('map-focus-current', 'current', c.current, () => binding()?.dispatch({ type: 'current' }));
       if (v.viewSwitch) toolbar.append(v.viewSwitch);
       const followLabel = { en: 'Follow work', ru: 'Следить за работой', 'zh-CN': '跟随工作' }[language];
@@ -1649,9 +1658,9 @@ export function createDependencyMapView(): DependencyMapView {
     if (layout && b) {
       let left = Infinity, right = -Infinity;
       for (const id of visible) { const p = layout.positions.get(id); if (p) { left = Math.min(left, p.x); right = Math.max(right, p.x + layout.metrics.width); } }
-      fade = Number.isFinite(left) ? { left, right, layout, covered: !!panel && !!st?.selected } : null;
+      fade = Number.isFinite(left) ? { left, right, layout, covered: !!panel && !!st?.selected, width: 0, height: 0 } : null;
     } else fade = null;
-    updateFade();
+    measureFade(); updateFade();
     const restore = () => {
       if (!viewport.isConnected) return false;
       if (b) {
@@ -1665,7 +1674,7 @@ export function createDependencyMapView(): DependencyMapView {
           }
         }
         tryFocus(true);
-        updateFade(); // measured only once the owner has attached this root
+        measureFade(); updateFade(); // measured only once the owner has attached this root
         return true;
       }
       if (scroll.left || scroll.top) { viewport.scrollLeft = scroll.left; viewport.scrollTop = scroll.top; }

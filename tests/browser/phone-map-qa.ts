@@ -272,6 +272,9 @@ try {
   await tap(await need('page', hook('map-card-B')));
   await wait('page', `d.querySelector('${inspector}')?.dataset.selected==='B'`, 'tap selected B');
   check('board-tap-selects', await guest('page', `return d.querySelector('${hook('map-card-B')}').getAttribute('aria-current')==='true'`));
+  // The phone opening no longer offsets the card toward its prerequisite, so reachability is checked here: the
+  // selected card's stacked inspector lists its one prerequisite by title, and choosing it selects that task.
+  check('opening-prerequisite-reachable-in-inspector', await guest('page', `const l=[...d.querySelectorAll('${inspector} [data-testid="map-prerequisites"] .ap-map-rel-title')].map(n=>n.textContent);return l.length===1&&l[0]==='Prepare release notes'`));
   await focusCurrent('page', 'touch');
   // One finger on a card pans the map, keeps the selection and does not scroll the page.
   const t0 = await transform('page'), s0 = await scrollTop('page');

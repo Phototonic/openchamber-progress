@@ -65,7 +65,12 @@ try {
     // Viewport changes deliver resize before the next rendering opportunity. The SDK
     // intentionally closes on resize, so acknowledge that delivery before opening.
     await guest('panel', `return new Promise(resolve=>w.requestAnimationFrame(()=>resolve(true)))`);
-    await guest('panel', `d.querySelector('[data-testid="plan-selector"] .oc-sdk-trigger').click();return true`);
+    // The popup can be closed again by a late resize delivery; open it again (bounded) until the option is listed.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await guest('panel', `const t=d.querySelector('[data-testid="plan-selector"] .oc-sdk-trigger');if(t.getAttribute('aria-expanded')!=='true')t.click();return true`);
+      const listed = await guest<boolean>('panel', `return new Promise(r=>{const end=performance.now()+2500;const t=setInterval(()=>{const ok=[...d.querySelectorAll('.oc-sdk-option-label')].some(n=>n.textContent===${js(title)});if(ok||performance.now()>end){clearInterval(t);r(ok)}},50)})`);
+      if (listed) break;
+    }
     await wait('panel', `[...d.querySelectorAll('.oc-sdk-option-label')].some(n=>n.textContent===${js(title)})`);
     await guest('panel', `[...d.querySelectorAll('.oc-sdk-option-label')].find(n=>n.textContent===${js(title)}).closest('[role="option"]').click();return true`);
   };
@@ -241,7 +246,7 @@ try {
     check('last-focused-card-removed:empty-target-reachable', await guest('page', `return d.activeElement?.tabIndex===0&&d.activeElement.hasAttribute('data-map-empty-target')&&d.querySelector('[data-testid="map-viewport"]').clientHeight>=100`));
     await reviewRegressions();
   }
-  // ── Current-work frame matrix (slim-progress-surfaces U10): rail 390 fine, phone 375 coarse, dark,
+  // ── Current-work frame matrix: rail 390 fine, phone 375 coarse, dark,
   // light and Russian, on a synthetic plan whose long titles are the worst case for card fit.
   const frameResults: { id: string; pass: boolean; facts?: unknown }[] = [];
   const fcheck = (id: string, pass: boolean, facts?: unknown) => {
@@ -324,7 +329,8 @@ try {
       fcheck(`${tag}:current-card-whole`, card.left >= -.5 && card.right <= m.cw + .5 && card.top >= -.5 && card.bottom <= m.ch + .5, card);
       fcheck(`${tag}:current-card-centred-in-clamp`, Math.abs(cx - m.cw / 2) < 1.5 || (cx < m.cw / 2 && minLeft >= MARGIN - .5) || (cx > m.cw / 2 && maxRight <= m.cw - MARGIN + .5), { cx, cw: m.cw, minLeft, maxRight });
       fcheck(`${tag}:current-row-at-top`, yFits || Math.abs(card.top - MARGIN) < 1 || Math.abs(maxBottom - (m.ch - MARGIN)) < 1, { top: card.top, maxBottom, ch: m.ch });
-      fcheck(`${tag}:card-text-kept`, m.cards.every((n: any) => n.id !== 'T' || typeof n.prerequisite === 'string' || n.prerequisite === null), card.prerequisite);
+      // The card's prerequisite line is unchanged: on a coarse pointer W names its single prerequisite; with a fine pointer there is none.
+      fcheck(`${tag}:card-text-kept`, k.coarse ? card.prerequisite === '← Audit the current site' : card.prerequisite === null, card.prerequisite);
       fcheck(`${tag}:no-card-text-overflow`, m.cards.every((n: any) => !n.overflow), m.cards.filter((n: any) => n.overflow).map((n: any) => n.id));
       fcheck(`${tag}:no-caption`, !m.caption, m.caption);
       fcheck(`${tag}:fit-name-and-tooltip`, m.fitName === FIT_NAME[k.locale] && m.fitTitle === FIT_NAME[k.locale], { name: m.fitName, title: m.fitTitle });
@@ -351,6 +357,22 @@ try {
     fcheck('rail-390-forced-colours:no-fade', !forced.fade.layer || !!forced.fade.layerMask?.split('|').every((x: string) => x === 'none'), forced.fade);
     await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'none' }] });
     await settle();
+    // The Fit name's count follows the active filter: Unfinished leaves five of the nine tasks (W, N, Y, T, P), Show all restores nine.
+    const fitName = () => guest<string>('panel', `return d.querySelector('[data-testid="map-fit-all"]').getAttribute('aria-label')`);
+    await guest('panel', `const t=d.querySelector('[data-testid="map-status-unfinished"]');(t.matches('button')?t:t.querySelector('button')).click();return true`); await settle();
+    const unfinishedName = await fitName(), unfinishedTitle = await guest<string>('panel', `return d.querySelector('[data-testid="map-fit-all"]').title`);
+    fcheck('rail-390-fit-name-follows-unfinished-filter', unfinishedName === 'Fit all 5 tasks' && unfinishedTitle === 'Fit all 5 tasks', { unfinishedName, unfinishedTitle });
+    await guest('panel', `const t=d.querySelector('[data-testid="map-status-all"]');(t.matches('button')?t:t.querySelector('button')).click();return true`); await settle();
+    const restoredName = await fitName();
+    fcheck('rail-390-fit-name-follows-show-all', restoredName === FIT_NAME.en, restoredName);
+    // A pan or zoom frame forces no layout through the fade: with the viewport's size getters counted, zooming in
+    // and out, Fit and Focus current work leave the viewport size unread.
+    const reads = await guest<{ reads: number }>('panel', `const v=d.querySelector('[data-testid="map-viewport"]');let n=0;
+      const hook=(proto,name)=>{const g=Object.getOwnPropertyDescriptor(proto,name);Object.defineProperty(v,name,{configurable:true,get(){n++;return g.get.call(this)}})};
+      hook(Element.prototype,'clientWidth');hook(Element.prototype,'clientHeight');
+      for(const id of ['map-zoom-in','map-zoom-out','map-fit-all','map-focus-current'])d.querySelector('[data-testid="'+id+'"]')?.click();
+      return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>{delete v.clientWidth;delete v.clientHeight;r({reads:n})})))`);
+    fcheck('rail-390-pan-zoom-reads-no-viewport-size', reads.reads === 0, reads);
     await key('Shift');
     const ring = await guest('panel', `const v=d.querySelector('[data-testid="map-viewport"]'),vr=v.getBoundingClientRect();let best=null;for(const n of d.querySelectorAll('.ap-map-card')){const r=n.getBoundingClientRect();if(r.right>vr.right-36&&r.left<vr.right-8){best=n;break}}if(!best)return null;
       best.focus();return {id:best.dataset.task,active:d.activeElement===best,focusVisible:best.matches(':focus-visible'),outline:w.getComputedStyle(best).outlineStyle+' '+w.getComputedStyle(best).outlineWidth,fadeRight:v.hasAttribute('data-fade-right'),mask:w.getComputedStyle(v.querySelector('.ap-map-layer')||v).maskImage}`);
@@ -396,7 +418,7 @@ try {
         const tag = `help:${locale}:${width}${coarse ? '-coarse' : ''}:${plan === 'P-frame' ? 'studio' : '980'}`;
         rows.push({ tag, ...h });
         const xs = h.toolbar.controls as { left: number; right: number; top: number; width: number; height: number }[];
-        fcheck(`${tag}:toolbar-one-row-no-overlap`, (xs.length === 5 || xs.length === 6) && xs.every((x, n) => Math.abs(x.top - xs[0].top) < 6 && x.left >= h.toolbar.left - .5 && x.right <= h.toolbar.right + .5 && (!n || x.left >= xs[n - 1].right - .5) && (!coarse || x.width >= 44 && x.height >= 44)) && !h.toolbar.overflow, h.toolbar);
+        fcheck(`${tag}:toolbar-one-row-no-overlap`, xs.length === 6 && xs.every((x, n) => Math.abs(x.top - xs[0].top) < 6 && x.left >= h.toolbar.left - .5 && x.right <= h.toolbar.right + .5 && (!n || x.left >= xs[n - 1].right - .5) && (!coarse || x.width >= 44 && x.height >= 44)) && !h.toolbar.overflow, h.toolbar);
         fcheck(`${tag}:fit-name-full`, !!h.fit && (plan !== 'P-frame' ? /980/.test(h.fit) : h.fit === FIT_NAME[locale]), h.fit);
         // The 320 px rail is narrower than the 390 px requirement: line limits are asserted from 375 px, and every width
         // keeps the panel inside the window without its own scrollbar.
