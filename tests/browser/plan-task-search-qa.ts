@@ -864,7 +864,7 @@ try {
       for (let sample = 0; sample < 4; sample++) {
         const start = await now(), mark = await evaluate<number>('qa.replies.length'); await evaluate(`qa.reload('${surface}')`); await ready(surface); await frames2();
         const elapsed = await now() - start, reads = await evaluate<any[]>(`qa.replies.slice(${mark}).filter(r=>r.frame==='${surface}')`);
-        if (sample) { sampleLoads.push(elapsed); streams.push({ requests: reads.length, bytes: reads.reduce((n,r)=>n+r.bytes,0), detail: reads.filter(r=>r.path==='/v1/plan').length, graph: reads.filter(r=>r.path==='/v1/plan-graph').length }); }
+        if (sample) { sampleLoads.push(elapsed); streams.push({ requests: reads.length, bytes: reads.reduce((n,r)=>n+r.bytes,0), detail: reads.filter(r=>r.path==='/v1/plan'&&!r.head).length, graph: reads.filter(r=>r.path==='/v1/plan-graph').length }); }
       }
       const load = stats(sampleLoads), actions: Record<string, unknown> = {}, replayResults: unknown[] = [];
       const budget = (id: string, observation: ReturnType<typeof stats>, limit: number) => { gates.push({ id: `${name}:${id}`, pass: observation.median <= limit, observed: observation, limit: `median ≤${limit} ms` }); };
@@ -913,7 +913,7 @@ try {
       const mark = await evaluate<number>('qa.replies.length'), layouts = await guest<number>(surface, 'return w.mapPreview.cpu.layouts');
       await wait(surface, `qa.replies.slice(${mark}).filter(r=>r.frame==='${surface}'&&r.path==='/v1/plans'&&r.status===200).length>=2`, 'two completed unchanged polls');
       const idle = await evaluate<any[]>(`qa.replies.slice(${mark}).filter(r=>r.frame==='${surface}')`);
-      check(`map-large:${name}:unchanged-polls-no-graph-detail-layout`, !idle.some(r=>r.path==='/v1/plan'||r.path==='/v1/plan-graph') && await guest<number>(surface, 'return w.mapPreview.cpu.layouts') === layouts);
+      check(`map-large:${name}:unchanged-polls-no-graph-detail-layout`, !idle.some(r=>r.path==='/v1/plan'&&!r.head||r.path==='/v1/plan-graph') && await guest<number>(surface, 'return w.mapPreview.cpu.layouts') === layouts);
       // A real paged read is held across visibility retirement, then released. A visible peer's
       // two ordinary polls bound the observation without assuming/subtracting a poll interval.
       const peer = surface === 'page' ? 'panel' : 'page';
@@ -965,11 +965,14 @@ try {
     // Semantic claims use rendered text / accessible card names, not readiness data attributes.
     const cardText = (id: string) => guest<string>('page', `const n=d.querySelector('[data-testid="map-card-${id}"]');return (n?.innerText??'')+' '+(n?.getAttribute('aria-label')??'')`);
     // Read claims on cards and the named current-work summary, not explanatory notices saying
-    // that Ready/Unlocks next guidance is intentionally absent on stale or closed pictures.
+    // that Ready/Unlocks guidance is intentionally absent on stale or closed pictures. Cards carry the unlock count ("Unlocks 1 task") in their
+    // accessible name; the "Unlocks next" chip is no longer a card row (docs/ui.md, Dependency map › Cards).
     const guidanceText = () => guest<string>('page', `return [...d.querySelectorAll('[data-testid="map-summary"] [aria-label="Current work"],[data-task]')].map(n=>(n.innerText??'')+' '+(n.getAttribute('aria-label')??'')).join(' ')`);
-    check('render:current-active-guidance-text', /\bReady\b/.test(await cardText('C')) && /Unlocks next/i.test(await guidanceText()));
-    const fullCounts = () => guest<string>('page', `return d.querySelector('[data-testid="map-counts"]')?.innerText??''`);
-    const countsMatch = (text: string) => /1 of 8 done/.test(text) && /7 remaining/.test(text) && /1 skipped/.test(text);
+    check('render:current-active-guidance-text', /\bReady\b/.test(await cardText('C')) && /Unlocks \d+ tasks?/i.test(await guidanceText()));
+    // The map has no count row of its own; its accessible region name carries the whole plan's total and counts by state
+    // (docs/ui.md, Dependency map › Header and help). 9 tasks: 1 done, 1 skipped, 7 remaining (5 not started, 1 in progress, 1 blocked).
+    const fullCounts = () => guest<string>('page', `return d.querySelector('${region}')?.getAttribute('aria-label')??''`);
+    const countsMatch = (text: string) => /\b9 tasks\b/.test(text) && /\b1 done\b/.test(text) && /\b1 skipped\b/.test(text) && /\b5 not started\b/.test(text) && /\b1 in progress\b/.test(text) && /\b1 blocked\b/.test(text);
     check('render:full-plan-count-text', countsMatch(await fullCounts()));
     await shot('active-overview');
     await click('page', '[data-testid="map-card-B"]'); await wait('page', `d.querySelector('[data-testid="map-inspector"]')?.textContent.includes('Build a deliberately')`); await shot('selected-inspector');
@@ -984,9 +987,9 @@ try {
     fx.reportMap('P-map', { op: 'change', changes: [{ id: 'I', status: 'working' }] });
     await wait('page', `parent.qa.held.some(h=>h.tag==='map-newer-graph')&&d.querySelector('${region}')?.dataset.state==='updating'`, 'retained picture while newer graph is held');
     check('render:updating-retains-accepted-picture', await guest('page', `return d.querySelector('${region}').dataset.revision===${javascriptLiteral(retainedRevision)}&&d.querySelectorAll('[data-task]').length===9&&d.querySelector('[data-testid="map-state"]').innerText.includes('Updating')`));
-    check('render:updating-suppresses-guidance-text', !/\bReady\b|Unlocks next/i.test(await guidanceText()) && /Reported pending/i.test(await cardText('C')));
+    check('render:updating-suppresses-guidance-text', !/\bReady\b|Unlocks (?:next|\d)/i.test(await guidanceText()) && /Not started/i.test(await cardText('C')));
     await shot('retained-updating'); await evaluate(`qa.release('map-newer-graph')`); await ready();
-    check('render:matched-picture-restores-guidance-text', /\bReady\b/.test(await cardText('C')) && /Unlocks next/i.test(await guidanceText()));
+    check('render:matched-picture-restores-guidance-text', /\bReady\b/.test(await cardText('C')) && /Unlocks \d+ tasks?/i.test(await guidanceText()));
     // Legacy complete detail with no usable snapshot, after an accepted picture of this same reading.
     await evaluate(`qa.stripDetailSnapshot='page';true`);
     fx.reportMap('P-map', { op: 'change', changes: [{ id: 'I', status: 'pending' }] });
@@ -999,10 +1002,10 @@ try {
     fx.reportMap('P-map', { op: 'change', changes: [{ id: 'I', status: 'pending' }] });
     await wait('page', `d.querySelector('${region}')?.dataset.state==='not-found'`, 'not-found after accepted picture');
     check('render:not-found-discards-previous-diagram', await noDiagram()); await shot('retained-not-found');
-    for (const [id, filename, text, tasks] of [['P-map-none','no-prerequisites','No prerequisites recorded for this plan',2],['P-map-groups','group-context','No task-to-task prerequisites recorded',1],['P-map-group-only','group-only','No task cards',0],['P-map-empty','empty','No task cards',0],['P-map-finished','finished','Done',2],['P-map-cancelled','cancelled','Reported pending',1]] as const) {
+    for (const [id, filename, text, tasks] of [['P-map-none','no-prerequisites','No prerequisites recorded for this plan',2],['P-map-groups','group-context','No task-to-task prerequisites recorded',1],['P-map-group-only','group-only','No task cards',0],['P-map-empty','empty','No task cards',0],['P-map-finished','finished','Done',2],['P-map-cancelled','cancelled','Not started',1]] as const) {
       await plan(id); check(`render:${id}`, await guest('page', `return d.querySelector('${region}').textContent.includes(${javascriptLiteral(text)})`) && Number((await snapshot('page')).tasks) === tasks && (await snapshot('page')).pairs.length === 0); await shot(filename);
       if (id === 'P-map-empty' || id === 'P-map-group-only') check(`render:${id}-D5-sentence`, await guest('page', `return d.querySelector('${region}').innerText.includes('No prerequisites recorded for this plan')`));
-      if (id === 'P-map-finished' || id === 'P-map-cancelled') check(`render:${id}-no-guidance-text`, !/\bReady\b|Unlocks next/i.test(await guidanceText()) && (id === 'P-map-finished' ? /Skipped/.test(await cardText('S')) : /Reported pending/.test(await cardText('P'))));
+      if (id === 'P-map-finished' || id === 'P-map-cancelled') check(`render:${id}-no-guidance-text`, !/\bReady\b|Unlocks (?:next|\d)/i.test(await guidanceText()) && (id === 'P-map-finished' ? /Skipped/.test(await cardText('S')) : /Not started/.test(await cardText('P'))));
     }
     await plan('P-map');
     for (const width of [600,360]) { await show(['panel'], width); try { await ready('panel'); } catch (e) { throw Error(String(e) + JSON.stringify(pageErrors())); } const rail = await snapshot('panel'); check(`render:rail-${width}-full-coverage`, rail.tasks === initial.tasks && rail.edges === initial.edges && pairs(rail.pairs) === pairs(initial.pairs)); await shot(width === 600 ? 'rail-map-wide' : 'rail-map-narrow', '[data-testid="progress-root"]', 12, 1700, 'panel'); }
@@ -2362,7 +2365,8 @@ try {
         await ready(surface, 1);
         const elapsed = await now() - mark;
         await instrument(surface);
-        const reads = (await evaluate<any[]>(`qa.replies.slice(${replyMark})`)).filter(r => r.frame === surface && r.path === '/v1/plan');
+        // The selected plan's own head poll (`head`) is not part of the detail load: 1 first page + 49 continuations.
+        const reads = (await evaluate<any[]>(`qa.replies.slice(${replyMark})`)).filter(r => r.frame === surface && r.path === '/v1/plan' && !r.head);
         check(`large:${surface}:load-${sample}:complete-50-pages`, reads.length === 50 && reads.every(r => r.status === 200 && r.revision === 1), undefined, { count: reads.length });
         if (sample) { loads.push(elapsed); streams.push({ requests: reads.length, bytes: reads.reduce((n, r) => n + r.bytes, 0), httpMs: reads.reduce((n, r) => n + r.ms, 0) }); }
       }
@@ -2451,8 +2455,8 @@ try {
     await wait('page', `['panel','page'].every(f=>qa.replies.slice(${idleMark}).filter(r=>r.frame===f&&r.path==='/v1/plans'&&r.status===200).length>=2)`, 'two completed ordinary polls');
     const idleReplies = await evaluate<any[]>(`qa.replies.slice(${idleMark})`);
     const idlePaints = await Promise.all(['panel', 'page'].map(f => paints(f)));
-    check('large:unchanged-polls-no-detail-or-repaint', !idleReplies.some(r => r.path === '/v1/plan') && idlePaints.every(p => p.length === 0), undefined, { detail: idleReplies.filter(r => r.path === '/v1/plan').length, paints: idlePaints });
-    perf.idle = { completedPollsPerSurface: 2, detailRequests: idleReplies.filter(r => r.path === '/v1/plan').length, dataRepaints: idlePaints.map(p => p.length) };
+    check('large:unchanged-polls-no-detail-or-repaint', !idleReplies.some(r => r.path === '/v1/plan' && !r.head) && idlePaints.every(p => p.length === 0), undefined, { detail: idleReplies.filter(r => r.path === '/v1/plan' && !r.head).length, heads: idleReplies.filter(r => r.head).length, paints: idlePaints });
+    perf.idle = { completedPollsPerSurface: 2, detailRequests: idleReplies.filter(r => r.path === '/v1/plan' && !r.head).length, dataRepaints: idlePaints.map(p => p.length) };
 
     await evaluate(`qa.holds.push({tag:'large-hidden',path:'/v1/plan',frame:'page',cursor:true});true`);
     await reloadGuest('page');
@@ -2496,9 +2500,10 @@ try {
     await searchFor('Ship export bundle', true);
     await click('page', H('P-0005-ship'));
     await progressUi.list('page');
-    await wait('page', `d.querySelector('[data-testid="plan-actions"] button')`, 'capture fixture detail');
+    // Whole-plan previews open from the header's Copy update / Handoff note buttons (docs/ui.md, Progress list › Secondary controls).
+    await wait('page', `d.querySelector('[data-testid="summary-open-progress"] button')`, 'capture fixture detail');
     for (const mode of ['handoff', 'progress']) {
-      await progressUi.action('page', `summary-${mode}`);
+      await click('page', `[data-testid="summary-open-${mode}"] button`);
       await wait('page', `d.querySelector('[data-testid="summary-text"]')`, `${mode} preview`);
       for (const enabled of [false, true]) {
         const mark = await now(), details = await count('/v1/plan');
@@ -2508,7 +2513,7 @@ try {
         check(`capture:${mode}:${enabled}:preview-waits`, await guest<boolean>('page', `return !d.querySelector('[data-testid="summary-text"]')&&d.querySelector('[data-testid="summary-copy"]')?.disabled===true`), ['Completed old summary is withheld and Copy is disabled until fresh detail arrives']);
         await evaluate(`qa.release('capture-detail')`);
         await wait('page', `!!d.querySelector('[data-testid="summary-text"]')&&d.querySelector('[data-testid="summary-text"]').value.includes('Progress capture is disabled.')===${!enabled}`, `${mode} capture ${enabled}`);
-        check(`capture:${mode}:${enabled}:warning`, await guest<boolean>('page', `return d.body.textContent.includes('Capture is turned off; no new reports are recorded.')===${!enabled}`));
+        check(`capture:${mode}:${enabled}:warning`, await guest<boolean>('page', `return d.body.textContent.includes('Capture is off, so no new progress is being recorded.')===${!enabled}`));
         const requests = await reqs(`r.frame==='page'&&r.at>=${mark}`);
         check(`capture:${mode}:${enabled}:bounded-reads`, await count('/v1/plan') === details + 1 && requests.some(r => r.path === '/v1/search-state') && requests.every(r => ['/v1/search-state', '/v1/plan'].includes(r.path)), ['Existing freshness poll and one detail refresh; no list read'], requests.map(r => r.path));
         if (!enabled && mode === 'handoff') await shot('capture-off-handoff', '[data-testid="progress-root"]');
@@ -2519,14 +2524,24 @@ try {
     const mark = await now();
     await sleep(6600);
     const unchanged = await reqs(`r.frame==='page'&&r.at>=${mark}`);
-    check('capture:unchanged-polls', unchanged.length >= 2 && unchanged.every(r => r.path === '/v1/search-state') && (await paints()).length === 0, ['No list/detail requests or repaint on unchanged polls']);
+    // Unchanged polls are one `/v1/search-state` each, plus the documented background reads: the selected plan's first-page head
+    // (delegation overlay; docs/ui.md, Waiting delegation notes) and one Needs you recheck page while loaded inbox pages exist (docs/ui.md, Needs you inbox:
+    // re-traversed one continuation page per refresh in the background data lane, which also repaints). Never a list read, a detail
+    // continuation page, a durations/detail first page or a second head or recheck within one poll.
+    const pollCount = unchanged.filter(r => r.path === '/v1/search-state').length;
+    const heads = unchanged.filter(r => r.path === '/v1/plan'), rechecks = unchanged.filter(r => r.path === '/v1/needs-you');
+    const repaints = (await paints()).length;
+    check('capture:unchanged-polls', pollCount >= 2 && unchanged.every(r => ['/v1/search-state', '/v1/plan', '/v1/needs-you'].includes(r.path))
+      && heads.length <= pollCount && heads.every((r: any) => !r.query?.cursor && r.query?.reportedDurations === undefined)
+      && rechecks.length <= pollCount && rechecks.every((r: any) => !!r.query?.cursor) && repaints <= 3 * pollCount,
+      ['Only search-state polls, one head and one inbox recheck page per poll; no list or detail reads; repaints bounded to the background lane'], { pollCount, heads: heads.length, rechecks: rechecks.length, repaints });
     // Hold the off reply after the service captured it, then hide and re-enable capture.
     await evaluate(`qa.holds.push({tag:'capture-held',path:'/v1/search-state',frame:'page'});true`);
     fx.setCapture(false);
     await wait('page', `qa.held.some(h=>h.tag==='capture-held')`, 'held capture reply');
     await setHidden(true); fx.setCapture(true);
     await evaluate(`qa.release('capture-held')`); await sleep(300);
-    race('capture:hidden-reply-ignored', await guest<boolean>('page', `return !d.body.textContent.includes('Capture is turned off; no new reports are recorded.')&&!d.querySelector('[data-testid="summary-text"]').value.includes('Progress capture is disabled.')`));
+    race('capture:hidden-reply-ignored', await guest<boolean>('page', `return !d.body.textContent.includes('Capture is off, so no new progress is being recorded.')&&!d.querySelector('[data-testid="summary-text"]').value.includes('Progress capture is disabled.')`));
     await setHidden(false); await sleep(300);
     check('capture:no-browser-errors', pageErrors().length === 0 && JSON.stringify(await evaluate('qa.errors')) === '[]');
     replies = await evaluate<any[]>(`qa.replies`);
@@ -2539,6 +2554,11 @@ try {
   // ======================================================= J1 review: detail reads of search-opened plans
   if (!onlySearch) {
     const planReads = (plan: string) => reqs(`r.frame==='page'&&r.path==='/v1/plan'&&r.query?.plan==='${plan}'`);
+    // The selected plan's first page is also re-read by the frame's own head poll (`refreshDetails`, with the delegation overlay
+    // but never `reportedDurations`, a cursor or an item download). Only a detail read asks for `reportedDurations=1` on its first
+    // page (docs/ui.md, Reported durations › Request), so retention is judged on those reads and the polls are bounded apart.
+    const detailReads = async (plan: string) => (await planReads(plan)).filter((r: any) => r.query?.reportedDurations === '1');
+    const headPolls = async (plan: string) => (await planReads(plan)).filter((r: any) => r.query?.reportedDurations !== '1');
     // B1: in one search run, a held multi-page detail read of a plan outside the loaded list, then
     // another result: the new selection must load without waiting behind the old read, and the
     // released old read must send no continuation pages.
@@ -2563,15 +2583,18 @@ try {
       await click('page', H(`P-090${n}-recent`));
       await wait('page', `d.querySelector('article[data-testid="plan-P-090${n}-recent"] .ap-tasks[data-complete]')`, `R${n} detail`);
     }
-    const recentBefore = (await planReads('P-0905-recent')).length;
+    const recentBefore = (await detailReads('P-0905-recent')).length;
+    const recentPollsBefore = (await headPolls('P-0905-recent')).length;
+    check('J1-B4:recent-opened-by-a-detail-read', recentBefore === 1, [String(recentBefore)]);
     await click('page', H('P-0905-recent'));
     await wait('page', `d.querySelector('article[data-testid="plan-P-0905-recent"] .ap-tasks[data-complete]')`, 'R5 again');
     await sleep(300);
-    race('J1-B4:recent-selection-reused', (await planReads('P-0905-recent')).length === recentBefore, ['A recently opened result is reused without a new read']);
-    const oldBefore = (await planReads('P-0901-recent')).length;
+    race('J1-B4:recent-selection-reused', (await detailReads('P-0905-recent')).length === recentBefore, ['A recently opened result is reused without a new detail read'], { before: recentBefore, after: (await detailReads('P-0905-recent')).length });
+    race('J1-B4:recent-selection-only-head-polls', (await headPolls('P-0905-recent')).length - recentPollsBefore <= 2 && (await headPolls('P-0905-recent')).every((r: any) => !r.query?.cursor), ['The reused plan costs at most the frame’s own first-page polls: no continuation page'], (await headPolls('P-0905-recent')).map((r: any) => r.query));
+    const oldBefore = (await detailReads('P-0901-recent')).length;
     await click('page', H('P-0901-recent'));
     await wait('page', `d.querySelector('article[data-testid="plan-P-0901-recent"] .ap-tasks[data-complete]')`, 'R1 again');
-    race('J1-B4:old-selection-evicted', (await planReads('P-0901-recent')).length === oldBefore + 1, ['An older opened result was evicted: revisiting reads it again (bounded retention)'], { before: oldBefore, after: (await planReads('P-0901-recent')).length });
+    race('J1-B4:old-selection-evicted', (await detailReads('P-0901-recent')).length === oldBefore + 1, ['An older opened result was evicted: revisiting reads it again (bounded retention)'], { before: oldBefore, after: (await detailReads('P-0901-recent')).length });
     await click('page', '[data-testid="search-clear"] button');
     await wait('page', `!d.querySelector('[data-testid="search-results"]')`, 'cleared');
     fx.prepareRetirementPlans();
@@ -2596,8 +2619,10 @@ try {
     await boardUi.closeFilters();
   };
   // Labelled setup: a neutral entry at the top of the frame. Blurring alone keeps Chromium's sequential
-  // focus starting point where focus last was (Clear all now hands focus to the list heading).
-  await guest('page', `const top=d.querySelector('h1');top.tabIndex=-1;top.focus();top.blur();top.removeAttribute('tabindex');w.focus();return true`);
+  // focus starting point where focus last was (Clear all now hands focus to the list heading). The board also
+  // repaints in the background (inbox rechecks once J1 and capture have loaded several inbox pages), which drops an
+  // element used as the starting point, so anchor it with a collapsed selection at the start of the body instead.
+  await guest('page', `d.activeElement?.blur?.();const s=w.getSelection(),r=d.createRange();r.setStart(d.body,0);r.collapse(true);s.removeAllRanges();s.addRange(r);w.focus();return true`);
   let tabs = 0;
   for (; tabs < 12 && !(await guest<boolean>('page', `return d.activeElement?.id==='ap-search-q'`)); tabs++) await key('Tab');
   check('A11:tab-reaches-labelled-search', tabs < 12 && await guest<string>('page', `return d.querySelector('label[for="ap-search-q"]')?.textContent??''`) === 'Search titles and IDs', [`Tab reached the labelled field in ${tabs} presses`]);

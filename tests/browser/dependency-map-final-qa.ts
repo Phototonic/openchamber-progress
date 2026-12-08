@@ -251,7 +251,7 @@ export async function productionMapQa(d: Driver) {
       }
       const mark=await evaluate<number>('qa.replies.length'),stable=await positions(s);await polls(s);
       const idle=await evaluate<any[]>(`qa.replies.slice(${mark}).filter(r=>r.frame==='${s}')`);
-      check(`${name}:unchanged-polls-no-detail-graph`,!idle.some(r=>['/v1/plan','/v1/plan-graph'].includes(r.path))&&JSON.stringify(stable)===JSON.stringify(await positions(s)));
+      check(`${name}:unchanged-polls-no-detail-graph`,!idle.some(r=>r.path==='/v1/plan'&&!r.head||r.path==='/v1/plan-graph')&&JSON.stringify(stable)===JSON.stringify(await positions(s)));
       const peer=s==='page'?'panel':'page';
       await evaluate(`qa.holds.push({tag:'hidden-large',path:'/v1/plan',frame:'${s}',cursor:true});true`);await reload(s);
       await wait(s,`qa.held.some(h=>h.tag==='hidden-large')`,'held paged detail');

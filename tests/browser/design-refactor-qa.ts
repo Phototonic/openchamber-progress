@@ -53,8 +53,11 @@ export async function designRefactorQa(q: {
       await wait(surface, `d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'`, 'automatic edge-bearing Map');
       check(`d8:${surface}:initial-map`, await guest(surface, `return Number(d.querySelector('[data-testid="map-region"]').dataset.edges)>0`));
       await shot(`F8-${surface}-${width}-initial-map`, '[data-testid="progress-root"]', 0, 2500, surface);
-      await click(surface, surface === 'page' ? '[data-testid="detail-tabs"] [data-id="progress"]' : '[data-testid="plan-view-list"] button');
+      await click(surface, '[data-testid="plan-view-list"] button');
     }
+    // A plan with task edges opens on Map in every slice (docs/ui.md, Default view); the rest of the flow measures List first.
+    await wait(surface, `d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'||d.querySelector('.ap-tasks[data-complete]')`, 'initial F8 view');
+    if (await guest(surface, `return !!d.querySelector('[data-testid="map-region"]')`)) await click(surface, '[data-testid="plan-view-list"] button');
     await wait(surface, `d.querySelector('[data-testid="plan-P-calm"][data-source="source-design"]') && d.querySelector('.ap-tasks[data-complete]')`, 'complete F8 progress');
     await wait(surface, `d.querySelector('[data-testid="subagent-activity"]')&&!/Loading older history/.test(d.querySelector('[data-testid="subagent-activity"]').textContent)`, 'settled F8 roster history');
     check(`design:${surface}:eight-canonical-tasks`, await guest(surface, `return d.querySelectorAll('[data-testid="plan-P-calm"] li[data-testid^="item-"]').length===8`));
@@ -72,10 +75,10 @@ export async function designRefactorQa(q: {
       await theme(mode);
       for (const view of ['list', 'map']) {
         if (view === 'map') {
-          await click(surface, surface === 'page' ? '[data-testid="detail-tabs"] [data-id="map"]' : '[data-testid="plan-view-map"] button');
+          await click(surface, '[data-testid="plan-view-map"] button');
           await wait(surface, `d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'`, 'current F8 Map');
         } else if (mode === 'dark') {
-          await click(surface, surface === 'page' ? '[data-testid="detail-tabs"] [data-id="progress"]' : '[data-testid="plan-view-list"] button');
+          await click(surface, '[data-testid="plan-view-list"] button');
           await wait(surface, `d.querySelector('.ap-tasks[data-complete]')`);
         }
         const selector = surface === 'page' ? '[data-testid="plan-detail"]' : '[data-testid="progress-root"]';
