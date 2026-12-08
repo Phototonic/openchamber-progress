@@ -13,33 +13,33 @@
 ## 3. Plan header line
 
 - [ ] 3.1 Show the selected plan's title in the chooser and keep the position in its accessible name and options; with a single plan show the title as text on the same line; remove the separate title line on the rail.
-- [ ] 3.2 Put the state pill, linked chips and whole-plan count on one line (label then count in reading order) on the rail, and title, pill, count and More on one line on the board; remove the visible linked-chips label, keeping it as the group's accessible name.
+- [ ] 3.2 Keep the rail's `plan-title` heading as the recovered-read focus target (visually hidden beside a chooser, visible with a single plan); keep the age, span, source-warning and turn-observation facts visible on the metadata line, wrapping as whole items. Put the state pill, linked chips and whole-plan count on one line (label then count in reading order) on the rail, and title, pill, count and More on one line on the board; remove the visible linked-chips label, keeping it as the group's accessible name.
 - [ ] 3.3 Remove the counts line under the bar; keep every per-state count in the bar's accessible summary; keep the header height stable while detail loads.
 - [ ] 3.4 Fix the separator that starts a wrapped metadata line, with a rendered check that fails first at phone width.
-- [ ] 3.5 Assert fit by measurement at 390, 375 and 320 CSS pixels in English, Russian and Simplified Chinese with the longest state label, a long title and several chips; capture dark, light and phone before and after, including Map view with the map frame's height unchanged.
+- [ ] 3.5 Assert fit by measurement at 390, 375 and 320 CSS pixels in English, Russian and Simplified Chinese with the longest state label, a long title, several chips, a source warning and a stale update age; capture dark, light and phone before and after, including Map view with the map frame's height unchanged.
 
 ## 4. One menu and the summary dialog
 
 - [ ] 4.1 Move Copy update, Handoff note, Preview completions, Hide quiet plans and Settings (Language, Setup, Troubleshooting) into rail More; keep More present without a plan with the quiet choice and Settings; remove the rail's gear, switch and text buttons.
-- [ ] 4.2 Give board plan More the plan actions (Copy update, Handoff note, Preview completions, Sessions, Finish as cancelled); keep the board's Settings gear.
+- [ ] 4.2 Give board plan More the plan actions (Copy update, Handoff note, Preview completions, Sessions, Finish as cancelled); keep the board's Settings gear. Preview completions switches to List and opens the preview through the shell's view change, List loses its own preview toggle, and incomplete coverage keeps the preview-unavailable note.
 - [ ] 4.3 Open summaries as the labelled dialog, keeping loading, retry and summary-only states and exact-copy behaviour; return focus to More.
 - [ ] 4.4 Return Setup and Troubleshooting to their actual opener on each surface; keep the language note for hosts without device storage as the one accessible explanation.
 - [ ] 4.5 Update the affected unit tests and rendered drivers (shell, preview summaries, interface language, quiet plans, plan relations, joint completion preview) and run the preview-summaries, language-reading and quiet-plans drivers locally.
 
 ## 5. Board library controls
 
-- [ ] 5.1 Add the Plans menu with Select plans, the Tidy entry and Insights under their existing eligibility; name the Tidy entry for the current view; make the Plans trigger the cleanup focus target with the existing deferral rules.
+- [ ] 5.1 Add the Plans menu with Select plans, the Tidy entry and Insights, the first and last under their existing eligibility and the Tidy entry under the cleanup capability only; name the Tidy entry for the current view ("Archive closed plans…" in Current); keep the selection bar's Done control visible while selecting; make the Plans trigger the cleanup focus target with the existing deferral rules.
 - [ ] 5.2 Move Hide quiet plans into Filters with its tooltip and description; remove the idle help paragraphs, keeping the matching rule as the search field's accessible description and the submitted-search scope line.
 - [ ] 5.3 Show search results by title, with an identifier only when it is what matched, and the whole-plan count in browse-row form.
-- [ ] 5.4 Put the narrow board's chooser and Plans menu on one header row; make any count beside the chooser the list's own active count.
-- [ ] 5.5 Remove the sentence under the board heading that restates what opening a plan does, and move the overlapping-waits explanation onto its Insights column.
+- [ ] 5.4 Put the narrow board's chooser and Plans menu on one header row; make any count beside the chooser, and the count in its accessible name, the list's own active count.
+- [ ] 5.5 Remove the sentence under the board heading that restates what opening a plan does, and the two Insights lines that explain overlapping waits and list figures that do not exist; keep the coverage column.
 - [ ] 5.6 Update cleanup, selection, search, quiet-plan and phone-layout tests and drivers, including the cleanup focus scenarios; run the cleanup driver locally.
 
 ## 6. Reading views
 
 - [ ] 6.1 Replace List's help-and-filters disclosure with one unfinished-only toggle at the end of the view row; leave the map's own control untouched.
 - [ ] 6.2 Remove row chevrons, keeping whole-row expansion, keyboard behaviour and the expanded state.
-- [ ] 6.3 Shorten the opened task's reporter line and omit nothing-recorded fields under the stated limits.
+- [ ] 6.3 Shorten the opened task's reporter line and omit the assignee line only when there is neither a recorded assignee nor a linked session; keep "No prerequisites recorded" and its ⓘ.
 - [ ] 6.4 Mount Activity collapsed under Revisions on both surfaces, with task IDs behind one control; keep its paged read contract, make no request while closed and save no review point.
 - [ ] 6.5 Show History row counts only where they change, with full totals as each row's accessible text and in full on the oldest row and after a gap.
 - [ ] 6.6 Shorten the captured document's age line to "not rechecked" with the full statement as accessible text.
@@ -47,7 +47,7 @@
 
 ## 7. Rail footer and board sub-agent line
 
-- [ ] 7.1 Build the rail footer bar with the sub-agent and Needs you entries under their existing presence rules; open each list in its sheet; keep failed and stale lines with retries visible at the bar.
+- [ ] 7.1 Build the rail footer bar with the sub-agent and Needs you entries under their existing presence rules, in all four plan views and not on the surface panels; keep the incomplete-count indicator last in the reading content, directly above the bar; open each list in its sheet; keep failed and stale lines with retries visible at the bar; word an empty-but-recorded sub-agent entry "Nothing running now" or "None seen running".
 - [ ] 7.2 Stop restoring rail expansion from storage without rewriting the stored value; keep board expansion as it is.
 - [ ] 7.3 Turn the board's sub-agent section into one line under the plan that expands in place.
 - [ ] 7.4 Verify phone insets and on-screen keyboard, repaint and change of reading while a sheet is open, and plural forms in three languages; capture the rail in Map view before and after with the map frame unchanged.
@@ -55,7 +55,7 @@
 
 ## 8. Panel text
 
-- [ ] 8.1 Reduce the configured Setup status details to the status lines, the full-access sentence, the two conditional lines and the guide link; leave review and confirmation steps unchanged; confirm the setup guide states everything removed.
+- [ ] 8.1 Reduce the configured Setup status details to the status lines, the full-access sentence, the two conditional lines and the guide link; leave review and confirmation steps unchanged; confirm the setup guide states everything removed. Change Setup's own presentation only: shared copy that Troubleshooting's Advanced details and Reporting health reuse stays byte-for-byte unchanged.
 - [ ] 8.2 Reduce Troubleshooting's introduction to the one sentence; leave the support summary and Advanced details unchanged.
 - [ ] 8.3 Move the Mark reviewed scope statement onto the control as tooltip and accessible description; keep the warnings visible.
 - [ ] 8.4 Replace the comparison heading, sentence and button with one Compare versions control.
@@ -66,7 +66,7 @@
 - [ ] 9.1 Confirm in code why the opening view and Focus current work leave empty grid on the rail and hold the card to one side on a phone, with a failing check for each, before changing anything.
 - [ ] 9.2 Clamp the current-work frame to the plan's content, show all rows when they fit, start the current row at the top otherwise and centre the card horizontally; keep opening and Focus current work identical and every existing opening guarantee.
 - [ ] 9.3 Remove the Fit caption with its strings and hook; state the task count in the Fit control's name and tooltip in three languages.
-- [ ] 9.4 Fade cut-off content over 36 CSS pixels at the left and right edges of the content layer, per side, with no fade in forced colours and undimmed focus and selection.
+- [ ] 9.4 Fade cut-off content over 36 CSS pixels at the left and right edges of the content layer, per side, with no fade in forced colours, undimmed focus and selection, and no fade on an edge the board's open selection panel covers.
 - [ ] 9.5 Shorten the help's key hints and arrow legend in three languages within the existing one-line, two-line and touch-line limits, keeping the reported-work wording and the bar, dash and quiet-arrow meanings; update the checks that pin the old strings.
 - [ ] 9.6 Leave card size, card content, the card's prerequisite line and the toolbar unchanged; extend the opening unit tests and rendered driver; replace the phone driver's prerequisite-visibility assertion with the centring check; update the guide text and illustrations that describe the old phone framing; verify rail 390 fine pointer, phone 375 coarse pointer, dark, light and Russian with long task titles.
 

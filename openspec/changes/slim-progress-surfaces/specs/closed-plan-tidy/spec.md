@@ -30,7 +30,8 @@ The board SHALL offer one Tidy entry in its Plans menu, outside any project's fo
 
 #### Scenario: Entry name matches the view
 - **WHEN** the reader opens the Plans menu in the Current view and then in the Archived view
-- **THEN** the entry reads as archiving finished plans in the first and as permanent deletion in the second, where the panel offers nothing else, in English, Russian and Simplified Chinese
+- **THEN** the entry reads as archiving closed plans in the first, because Tidy acts on finished, cancelled and failed plans, and as permanent deletion in the second, where the panel offers nothing else, in English, Russian and Simplified Chinese
+- **AND** in both views the entry's presence depends on the cleanup capability only, never on whether any plan is eligible
 - **AND** the panel it opens still states the exact count of closed plans in scope and asks for explicit confirmation before any request
 
 #### Scenario: Focus returns to the menu trigger

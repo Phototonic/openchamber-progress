@@ -18,13 +18,15 @@ The rail and board SHALL show one selected-plan header, with state and whole-pla
 
 #### Scenario: Wide board
 - **WHEN** a plan is selected
-- **THEN** the header shows its title, the state label, the whole-plan count and plan More on one line, with one compact metadata line beneath for location, session link and linked chips
+- **THEN** the header shows its title, the state label, the whole-plan count and plan More on one line, with one compact metadata line beneath for location, session link, linked chips and the plan's source, age and span facts, which wrap as whole items
 - **AND** when summaries are available, Copy update and Handoff note are entries of plan More; each opens its preview and only explicit Copy copies the displayed text
 - **AND** at 820 CSS pixels or wider the board's list is a left column with per-plan attention counts and this header belongs to the detail column
 
 #### Scenario: Plan actions on the rail
 - **WHEN** the rail shows a selectable plan
 - **THEN** its first line holds the plan chooser, which shows the selected plan's title, and one More trigger; no Settings gear, quiet switch or labelled summary button shares the header. The next line holds the state label, linked chips when present and the whole-plan count. The four view segments form one full-width group.
+- **AND** the metadata facts a plan carries stay visible on the rail beside or beneath that line, wrapping as whole items: the quiet or stale update age, a closed plan's reported span, "From another OpenCode setup", "OpenCode install not connected" and the turn-observation note
+- **AND** the plan's literal title stays the surface's title heading and the focus target for a recovered read and the return-summary fallback; it is visually hidden when a chooser shows the title and is the visible title when there is a single plan
 - **AND** with a single plan the same line shows its title as text without a chooser; a long title shortens visibly while its full text stays in the accessible name, tooltip and options, and More provides at least a 44 × 44 CSS px touch target on coarse pointers
 - **AND** the quiet-plan choice is a checked entry of More, reachable with any number of plans and without a plan
 
@@ -98,7 +100,8 @@ Plan More SHALL be the one menu for a plan's secondary actions: Copy update, Han
 
 #### Scenario: Preview completions from More
 - **WHEN** the reader chooses Preview completions
-- **THEN** List is shown and its existing completion preview opens with its existing meaning; the map's own preview action is unchanged
+- **THEN** List is shown, on the board through the same view change as choosing its segment, and its existing completion preview opens with its existing meaning; List shows no preview toggle of its own and the preview closes with its existing exit control
+- **AND** with incomplete coverage the entry still shows List, with the existing preview-unavailable note in place of the preview; the map's own preview action is unchanged
 
 ### Requirement: Advanced controls leave the default UI without losing facts
 
@@ -235,18 +238,19 @@ The board SHALL put the title, a wide plan/task search field when supported and 
 
 #### Scenario: Narrow or searching
 - **WHEN** the board uses the narrow picker or displays search results
-- **THEN** the top controls reflow without obscuring input, scope, results or Settings; the Plans menu stays reachable with Select plans and the Tidy entry under their existing eligibility
+- **THEN** the top controls reflow without obscuring input, scope, results or Settings; the Plans menu stays reachable with Select plans under its existing eligibility and the Tidy entry under the cleanup capability
 - **AND** Enter submits search but committing text with an input method does not; changing Hide quiet plans does not run a new search for the user
 
 #### Scenario: Plans menu
 - **WHEN** the reader opens the Plans menu
-- **THEN** Select plans enters the existing Select mode, the Tidy entry opens the existing Tidy panel and Insights opens the existing closed-plan Insights page, each with the eligibility, scope and effect its former button had
-- **AND** an entry whose capability or eligibility is absent is not listed, the menu is absent when it would be empty, and Escape returns focus to its trigger
+- **THEN** Select plans enters the existing Select mode, the Tidy entry opens the existing Tidy panel and Insights opens the existing closed-plan Insights page, each with the scope and effect its former button had
+- **AND** Select plans and Insights are listed under their existing eligibility, the Tidy entry is gated on the cleanup capability only and is never hidden for lack of eligible plans, the menu is absent when it would be empty, and Escape returns focus to its trigger
+- **AND** while the reader is selecting, the selection bar's Done control stays visible and leaves Select mode
 
 #### Scenario: Narrow board header
 - **WHEN** the board is below the 820 CSS pixel browse breakpoint
 - **THEN** the plan chooser, showing the selected plan's title, and the Plans menu share one header row
-- **AND** any count stated beside the chooser is the browse list's scoped active count with the same plus mark, never a different total
+- **AND** any count stated beside the chooser, and the count in the chooser's accessible name, is the browse list's scoped active count with the same plus mark, so every reader gets the same total, never a different one
 
 #### Scenario: Search results read like browse rows
 - **WHEN** a submitted search lists plans and tasks
@@ -333,13 +337,22 @@ The rail SHALL end with one footer bar that stays at the bottom edge while the p
 - **THEN** the sub-agent entry is present whenever there is sub-agent activity, a record or a sub-agent notice to show, and the Needs you entry follows the inbox's rail rule
 - **AND** the bar takes its own height at the end of the rail, so the last reading content, including the incomplete-count indicator above it, can always be scrolled clear of it
 
+#### Scenario: Indicator and bar
+- **WHEN** the rail shows the incomplete-count indicator and the footer bar
+- **THEN** the bar is surface chrome outside the plan's reading content, and the indicator stays last in that content, directly above the bar
+
+#### Scenario: Where the bar shows
+- **WHEN** the rail shows Map, List, Document or History for a plan
+- **THEN** the bar is present under the same presence rules in each view
+- **AND** it is not shown on Setup, Troubleshooting or Sessions, and is not skipped by an early return of a plan view
+
 #### Scenario: Both entries
 - **WHEN** one sub-agent is running and one item needs the reader
 - **THEN** the bar states the running sub-agent count with its noun and Needs you with its count, each with a plus mark when its count may be low, and each entry exposes its expanded state and offers at least a 44 CSS pixel touch target on a coarse pointer
 
 #### Scenario: Sub-agent summary wording
 - **WHEN** sub-agents are waiting for the user, running, failed or interrupted
-- **THEN** the entry states each nonzero part in that order in English, Russian or Simplified Chinese with correct plural forms; when none of those parts applies but records remain, it says that nothing is running now and still opens the records
+- **THEN** the entry states each nonzero part in that order in English, Russian or Simplified Chinese with correct plural forms; when none of those parts applies but records remain, it says that nothing is running now, or that none are seen running when the running count may be low and never "0+", and still opens the records
 
 #### Scenario: Nothing to show
 - **WHEN** a complete successful read finds nothing in the rail scope or other plans, nothing is hidden, and there is no sub-agent activity, record or notice
@@ -373,7 +386,7 @@ The rail SHALL end with one footer bar that stays at the bottom edge while the p
 
 ### Requirement: Task rows and history rows show facts, not placeholders
 
-A List row SHALL expand from anywhere on the row with its existing keyboard behaviour and expanded state, without a separate chevron. An opened task SHALL say who reported it in one short line and omit a field that only says nothing was recorded. A History revision row SHALL show its counted and completed totals in full where no comparable earlier row precedes it, otherwise only what changed, and SHALL keep both totals as accessible text.
+A List row SHALL expand from anywhere on the row with its existing keyboard behaviour and expanded state, without a separate chevron. An opened task SHALL say who reported it in one short line and omit the assignee line when there is neither a recorded assignee nor a linked session. A History revision row SHALL show its counted and completed totals in full where no comparable earlier row precedes it, otherwise only what changed, and SHALL keep both totals as accessible text.
 
 #### Scenario: Row without a chevron
 - **WHEN** a keyboard or pointer reader activates a task row
@@ -387,6 +400,7 @@ A List row SHALL expand from anywhere on the row with its existing keyboard beha
 #### Scenario: Nothing recorded
 - **WHEN** an opened task has no recorded assignee and no linked session
 - **THEN** no assignee line is shown
+- **AND** Needs first still says "No prerequisites recorded" with its ⓘ for every task that records none, and every other field keeps its existing wording
 - **AND** a linked session without a recorded assignment still says so, and unknown values on a blocked task or a waiting task's prerequisites keep their existing wording
 
 #### Scenario: Revision rows

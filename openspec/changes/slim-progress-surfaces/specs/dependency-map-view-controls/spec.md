@@ -89,6 +89,10 @@ Where map content continues beyond the left or right edge of the map frame, the 
 - **WHEN** Fit shows every card inside the frame
 - **THEN** neither side fades
 
+#### Scenario: Selection panel open on the board
+- **WHEN** the board's map has its selection panel open and content continues past the frame's edges
+- **THEN** only an edge where content continues and that the panel does not cover fades, and the panel is not faded
+
 #### Scenario: Focused or selected card at a fading edge
 - **WHEN** keyboard focus or the selection is on a card that lies within the fading strip
 - **THEN** its focus ring and selection outline are fully visible, not dimmed

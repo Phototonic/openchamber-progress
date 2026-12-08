@@ -12,6 +12,8 @@ Keep `ProgressShell` as the owner of the plan header on both surfaces and of the
 
 **Rail More.** With a plan: Copy update and Handoff note (when summaries are available), Preview completions (when List offers it), Sessions with its count; then Hide quiet plans as a checked entry and Settings; then Finish as cancelled when eligible. Without a plan (no session, setup not done, loading, failed read, everything filtered) the menu keeps Hide quiet plans and Settings only. The quiet entry keeps the existing tooltip and accessible description, including the temporary-choice caveat on hosts without device storage. Setup and Troubleshooting opened from the rail return focus to More.
 
+**Preview completions.** List no longer shows its own preview toggle. The More entry switches to List and opens the preview, which closes with its existing exit control. The switch goes through `ProgressShell`, which keeps the view-change callback it was given in `switchView`, so neither surface's page code needs a new route; the board's switch behaves exactly as if the reader had chosen the List segment. With incomplete coverage the entry still opens List and the existing preview-unavailable note appears in place of the preview.
+
 Settings on the rail is one level deeper than the former gear. Two things keep first-run setup short: the setup-not-done state gets a direct Set up action, and the recording-off line keeps its existing link to Setup.
 
 **Board.** The Settings gear stays in the top bar and plan More holds plan actions only; Hide quiet plans lives in Filters. The language note shown when the host has no device storage stays as the one accessible explanation the localization requirement asks for; it does not appear on hosts that support the choice.
@@ -24,7 +26,11 @@ Settings on the rail is one level deeper than the former gear. Two things keep f
 
 On the rail the chooser occupies the first line with More. The second line carries the state pill, the linked chips and the whole-plan count. The DOM order is label, count, chips; the count is placed at the end of the line visually. Assistive technology therefore still reads the label immediately followed by the count, as the state requirement asks. The pill is text on a quiet tinted background and reads without colour; in forced colours it is plain bordered text.
 
-The chooser shows the title and keeps "plan N of M" in its accessible name and option list. With a single plan the same line shows the title as text, so the title has one home either way. On the narrow board the chooser carries the title in the same way and the header line keeps the pill, count and More. Long titles shorten with an ellipsis on one line; the full title is in the accessible name, the tooltip and the options.
+The chooser shows the title and keeps "plan N of M" in its accessible name and option list on the rail. With a single plan the same line shows the title as text, so the title has one home either way.
+
+**Title heading.** The rail keeps its `plan-title` heading (focusable, tabindex -1) holding the plan's literal title. It remains the focus target after a recovered read and the fallback for the return summary. With a plan chooser it is visually hidden, because the chooser shows the title; with a single plan it is the visible title on the header line. On the narrow board the chooser carries the title in the same way and the header line keeps the pill, count and More. Long titles shorten with an ellipsis on one line; the full title is in the accessible name, the tooltip and the options.
+
+**Metadata facts.** The rail's metadata line keeps the facts that qualify the reading: the quiet or stale "Updated …" age, a closed plan's reported span, "From another OpenCode setup" and "OpenCode install not connected", and the turn-observation note. They wrap as whole items or onto a line beneath, and the board's metadata line carries the same items beside its location and session link, so source and trust warnings never disappear for the sake of a single line.
 
 The visible "Linked in OpenChamber" label goes. The chip group keeps it as its accessible name and each chip keeps its host-given kind in its name and tooltip, so the host attribution survives without a visible line.
 
@@ -39,8 +45,12 @@ The bar is the last element of the rail root, sticky to the bottom of the rail's
 Presence rules are today's rules, moved:
 
 - The Needs you entry follows the inbox's existing rail rule. It is absent only after a complete successful read with nothing in scope, nothing in other plans, nothing hidden, no stale or failed read and no device error. A zero that keeps the entry shows no number.
-- The sub-agent entry is present whenever today's section would be: any activity, record or notice. Its text is the existing lead line made self-describing with the noun ("1 sub-agent running"), with plural forms per language and plus marks kept.
+- The sub-agent entry is present whenever today's section would be: any activity, record or notice. Its text is the existing lead line made self-describing with the noun ("1 sub-agent running"), with plural forms per language and plus marks kept. When records remain but nothing is running, it says "Nothing running now", or "None seen running" when the running count could be low, never "0+".
 - Failed and stale read lines with their retries, which must never be hidden or dismissible, render at the bar, above the entries, not inside a closed sheet.
+
+The bar shows in all four plan views (Map, List, Document, History) and not on the surface panels (Setup, Troubleshooting, Sessions); it is mounted outside the plan views' early-return paths so no view skips it.
+
+The bar is surface chrome, outside the plan's reading content. The incomplete-count indicator stays last in the reading content, directly above the bar, so the indicator requirement (last in its content) holds unchanged and the bar never sits between the content and its indicator.
 
 The oldest known wait leaves the collapsed line. It stays at the top of the sheet and in the entry's accessible name.
 
@@ -56,13 +66,13 @@ Task IDs leave the default row. They cannot move to the support summary, which b
 
 ## Board library
 
-**Plans menu.** One menu in the list header holds Select plans, the Tidy entry and Insights, each under its existing capability and eligibility; the menu is absent when it would be empty. Below 820 CSS pixels it shares the header row with the plan chooser.
+**Plans menu.** One menu in the list header holds Select plans, the Tidy entry and Insights. Select plans and Insights keep their existing eligibility; the Tidy entry is gated on the cleanup capability only and is never hidden for lack of eligible plans, so its panel can state the qualified nothing-to-tidy result. The menu is absent when it would be empty. While the reader is selecting, the selection bar's Done control stays visible and leaves Select mode. Below 820 CSS pixels it shares the header row with the plan chooser.
 
-**Tidy entry name.** In the Current view the entry reads "Archive finished…". In the Archived view the panel offers only permanent deletion, so the entry says that instead; a label promising an archive there would mislead. The panel, its exact counts and its confirmation are unchanged.
+**Tidy entry name.** In the Current view the entry reads "Archive closed plans…", because Tidy acts on finished, cancelled and failed plans. In the Archived view the panel offers only permanent deletion, so the entry says that instead; a label promising an archive there would mislead. The panel, its exact counts and its confirmation are unchanged.
 
 **Tidy focus.** Cleanup requirements name "the Tidy button" as a focus target in several deferral scenarios. Rather than restate each, the Tidy requirement now defines that target as the Plans menu trigger with the menu closed, and "absent" and "reappears" as the entry's availability. The deferral and drop logic is unchanged.
 
-**Chooser total.** The narrow board's chooser showed a position among all visible plans while the list header counted active plans. With the title in the chooser the position is no longer visible; if a count is shown beside it, it is the list header's own active count from the same function.
+**Chooser total.** The narrow board's chooser showed a position among all visible plans while the list header counted active plans. With the title in the chooser the position is no longer visible; if a count is shown beside it, or stated in the chooser's accessible name, it is the list header's own active count from the same function, so screen-reader and sighted readers get the same total.
 
 **Search.** A result shows the identifier only when the query matched the identifier and not the title, using the shared matcher that already decides both. The plan count in a result is the whole-plan done/total in the same form as a browse row, which makes a separate whole-plan qualifier unnecessary. The three idle help paragraphs in Filters go; the matching rule stays as the field's accessible description, and a submitted search keeps its one scope line because that line qualifies the results.
 
@@ -70,17 +80,17 @@ Task IDs leave the default row. They cannot move to the support summary, which b
 
 A sentence is removed only when it restates the control it sits beside. A sentence that qualifies what the reader sees is kept, shortened or moved onto the control as tooltip plus accessible description.
 
-- **Opened task.** A direct report reads "Reported by X". A relay keeps reporter and credited session. An unknown report mode keeps a short qualifier so it cannot be read as direct. The assignee line is omitted only when there is neither a recorded assignee nor a linked session; unknown values on blocked or waiting tasks keep their wording.
+- **Opened task.** A direct report reads "Reported by X". A relay keeps reporter and credited session. An unknown report mode keeps a short qualifier so it cannot be read as direct. The assignee line is omitted only when there is neither a recorded assignee nor a linked session; every other field keeps its wording, in particular Needs first keeps "No prerequisites recorded" and its explanatory ⓘ for every task, as the recorded-information rule requires, and unknown values on blocked or waiting tasks keep theirs.
 - **History rows.** A row shows counts in full when it is the oldest shown or follows a missing revision, otherwise only the change. The chart is hidden from assistive technology and the rows are its text equivalent, so every row keeps both totals as accessible text.
 - **Captured document.** "Not rechecked" stays visible beside the saved age; the full statement is its accessible text. Failed-check and earlier-capture warnings are unchanged.
 - **Mark reviewed.** The scope statement becomes the control's tooltip and accessible description. The warning about earlier changes that cannot be recovered and the reviewed-through line stay visible. Tooltips do not open on touch, which is why a warning never moves into one.
-- **Insights.** The line explaining how overlapping waits are counted becomes the description of the column it explains. The line listing figures that do not exist is dropped; the coverage column stays.
+- **Insights.** Both lines go: the one explaining how overlapping waits are counted and the one listing figures that do not exist. The coverage column and the figures themselves stay.
 - **Troubleshooting.** One sentence: the summary contains no plan text or file paths. The summary itself and Advanced details are unchanged.
 - **Compare versions.** One control. The opened comparison keeps its qualifications, including that the live file is not read.
 
 ## Setup status details
 
-Only the configured status details change. The review and confirmation steps keep their consent line and reviewed facts. The four long paragraphs become: the store status line, the observation line, the full-access sentence, a restart line only in fallback or unknown delivery mode, a reload caveat only without a matching observation, and one link to the setup guide. The guide already carries the lifecycle table, coverage limits and the observation caveats; the unit that makes this cut checks each removed sentence against it and adds whatever is missing. The link is a fixed HTTPS address opened through the host's supported opener on explicit activation, the same path linked chips use.
+Only the configured status details change. The review and confirmation steps keep their consent line and reviewed facts. The four long paragraphs become: the store status line, the observation line, the full-access sentence, a restart line only in fallback or unknown delivery mode, a reload caveat only without a matching observation, and one link to the setup guide. The guide already carries the lifecycle table, coverage limits and the observation caveats; the unit that makes this cut checks each removed sentence against it and adds whatever is missing. The link is the fixed address https://github.com/Phototonic/openchamber-progress/blob/main/docs/setup.md, opened through the host's supported opener on explicit activation, the same path linked chips use. It is the interface's first fixed outbound address, so its pull request gets a security review. Nothing is requested before activation.
 
 ## Dependency map
 
@@ -96,7 +106,7 @@ Centring on a phone replaces the earlier framing that left room on the incoming 
 
 **Help wording.** The key hints and the arrow legend are shortened in three languages inside the limits the map requirements already set: keys on one line, arrow meanings on at most two, one touch line on a coarse pointer, and no internal scrollbar at 390 CSS pixels. The legend still says that beads mean work in progress as reported, not progress made, and still explains the blocked bar, the skipped dash and the quiet done arrow. Show all / Unfinished, the group filter and the shown-task count stay where they are. No requirement text changes for this; the completion preview's own help lines are not part of the cut.
 
-**Edge fade.** The fade is a mask on the content layer inside the viewport, never on the viewport element, so the frame's border and corner radius stay crisp. It is applied per side, only while content extends beyond that side; a whole-plan view therefore shows no fade and gives no false "more this way" cue. A focused or selected card in the fading strip must show its ring and outline at full strength; the implementer may drop the fade on that side while such a card is in the strip or keep focus targets clear of it. Forced colours disable the fade.
+**Edge fade.** The fade is a mask on the content layer inside the viewport, never on the viewport element, so the frame's border and corner radius stay crisp. It is applied per side, only while content extends beyond that side; a whole-plan view therefore shows no fade and gives no false "more this way" cue. A focused or selected card in the fading strip must show its ring and outline at full strength; the implementer may drop the fade on that side while such a card is in the strip or keep focus targets clear of it. Forced colours disable the fade. On the board the selection panel is never faded, and an edge the panel covers does not fade; only an edge where content continues and that stays visible does.
 
 The fade is specified as a requirement, not left as a visual note in the guide, because it carries three accessibility guarantees (no fade in forced colours, undimmed focus and selection, crisp frame) that a rendered check has to keep true.
 
