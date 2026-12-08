@@ -184,7 +184,7 @@ try {
   const guest = <T = any>(code: string) => evaluate<T>(`(()=>{const f=window.frame?.(${js(surface)}),w=f?.contentWindow,d=f?.contentDocument,n=d?.querySelector(${js(body)});${code}})()`);
   const wait = (condition: string, label: string) => until(() => guest(`return !!d && (${condition})`), `${surface}: ${label}`);
   const has = (selector: string) => `d.querySelector(${js(selector)})`;
-  diagnose = () => guest(`return {buttons:[...d.querySelectorAll('button')].slice(0,24).map(el=>({id:el.dataset.testid,text:el.textContent.trim().slice(0,80)})),calls:qa.requests.slice(-12).map(q=>[q.frame,q.path])}`);
+  diagnose = () => guest(`return {buttons:[...d.querySelectorAll('button')].slice(0,24).map(el=>({id:el.dataset.testid,text:el.textContent.trim().slice(0,80)})),calls:qa.requests.slice(-12).map(q=>[q.frame,q.path]),reading:n?{top:n.scrollTop,height:n.scrollHeight,client:n.clientHeight,windowY:w.scrollY,focused:d.activeElement===n,active:d.activeElement?.tagName+':'+(d.activeElement?.dataset?.testid??''),text:n.textContent.slice(0,40)}:null}`);
   const click = async (selector: string, index = 0) => {
     const xy = await until(() => guest<[number, number] | null>(`const el=d?.querySelectorAll(${js(selector)})[${index}];if(!el?.getClientRects().length)return null;
       f.scrollIntoView({block:'start',behavior:'instant'});el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
