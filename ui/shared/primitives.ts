@@ -464,18 +464,25 @@ export function moreMenu(options: MoreMenuOptions) {
   const popup = node('div', 'ap-more-popup');
   popup.setAttribute('role', 'menu');
   popup.hidden = true;
+  let triggerKey = '';
+  /** Applies the options that name and dress the menu; runs at construction and on every setOptions. */
   const identify = () => {
     root.dataset.testid = `${identity()}-menu`;
     trigger.dataset.testid = `${identity()}-trigger`;
     popup.dataset.testid = `${identity()}-popup`;
     trigger.setAttribute('aria-label', options.label);
+    // The trigger's visible text or glyph can change with the interface language; rebuild it only
+    // when it did, so a focused trigger is not churned on every paint.
+    const key = JSON.stringify([options.triggerText ?? null, options.icon ?? null, !!options.settings]);
+    if (key !== triggerKey) {
+      triggerKey = key;
+      trigger.classList.toggle('ap-more-text', !!options.triggerText);
+      if (options.triggerText) trigger.replaceChildren(node('span', 'ap-more-trigger-text', options.triggerText), icon('chevron-down'));
+      else trigger.replaceChildren(icon(options.icon ?? (options.settings ? 'settings' : 'more')));
+    }
+    if (options.align === 'start') popup.dataset.align = 'start'; else delete popup.dataset.align;
   };
   identify();
-  if (options.triggerText) {
-    trigger.classList.add('ap-more-text');
-    trigger.append(node('span', 'ap-more-trigger-text', options.triggerText), icon('chevron-down'));
-  } else trigger.append(icon(options.icon ?? (options.settings ? 'settings' : 'more')));
-  if (options.align === 'start') popup.dataset.align = 'start';
   holder.append(trigger, popup); root.append(holder);
   /** Row ids from the root list down to the open drill-in; empty at the root. */
   let path: string[] = [];
@@ -522,8 +529,12 @@ export function moreMenu(options: MoreMenuOptions) {
   type RowOptions = { disabled?: boolean; checked?: boolean; role?: string; destructive?: boolean; value?: string; testId?: string; drill?: boolean; generic?: boolean };
   const paint = () => {
     // Removing or disabling a row can fire focusout synchronously. Neither
-    // internal list navigation nor a paint counts as leaving the menu.
+    // internal list navigation nor a paint counts as leaving the menu, and a paint that throws
+    // must not leave the guard on.
     painting = true;
+    try { paintRows(); } finally { painting = false; }
+  };
+  const paintRows = () => {
     const levels = resolve(), level = levels[levels.length - 1]!;
     popup.setAttribute('aria-label', level.title);
     const next = new Map<string, HTMLElement>();
@@ -551,7 +562,9 @@ export function moreMenu(options: MoreMenuOptions) {
       if (o.checked === undefined) b.removeAttribute('aria-checked');
       else b.setAttribute('aria-checked', String(o.checked));
       if (o.drill) b.setAttribute('aria-haspopup', 'menu'); else b.removeAttribute('aria-haspopup');
-      b.toggleAttribute('data-drill', !!o.generic);
+      // Every drill-in row is marked; the built-in language row says so, because its label already
+      // carries its own › and must not get a second cue.
+      if (o.drill) b.setAttribute('data-drill', o.generic ? '' : 'language'); else b.removeAttribute('data-drill');
       b.toggleAttribute('data-destructive', !!o.destructive);
       b.onclick = () => { if (!popup.hidden && rendered.get(key) === b) run(); };
       next.set(key, b);
@@ -594,7 +607,6 @@ export function moreMenu(options: MoreMenuOptions) {
       else popup.insertBefore(kept, cursor);
     }
     rendered = next;
-    painting = false;
   };
   const open = (last = false) => {
     if (disposed) return;
@@ -632,8 +644,7 @@ export function moreMenu(options: MoreMenuOptions) {
       const active = document.activeElement;
       movedFocus = root.contains(active) ? active : null;
       painting = true;
-      parent.append(root);
-      painting = false;
+      try { parent.append(root); } finally { painting = false; }
     },
     refresh() {
       const active = document.activeElement;
@@ -642,9 +653,14 @@ export function moreMenu(options: MoreMenuOptions) {
       movedFocus = null;
       if (popup.hidden) return;
       const previous = focused ?? popup.querySelector('[tabindex="0"]');
+      const before = [...path];
       paint();
       const enabled = rows();
-      const target = enabled.find(row => row === previous) ?? enabled[0];
+      // A list that vanished while its parent survives hands focus back to the row that opened it,
+      // as the back row would have.
+      const openerId = path.length < before.length ? before[path.length] : undefined;
+      const opener = openerId === undefined ? undefined : enabled.find(row => row.dataset.menuId === openerId);
+      const target = enabled.find(row => row === previous) ?? opener ?? enabled[0];
       rove(target);
       const landing = focused === trigger ? trigger : target;
       if (focused && landing && ownsFocus && document.activeElement !== landing) landing.focus({ preventScroll: true });

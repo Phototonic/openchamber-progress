@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOverlayOwner, overlayDomId, type OverlayRequest } from '../../ui/shared/overlay.ts';
 
@@ -143,10 +143,16 @@ test('overlay DOM ids are stable and safe for aria-controls', () => {
 
 // commit() reads the document's focus and the painted overlay; a few fakes cover its decisions.
 type Fake = { scrollTop: number; focused: number; focus: () => void };
-function paintedOverlay(id: string, names: string[] = []) {
+const realDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+afterEach(() => {
+  if (realDocument) Object.defineProperty(globalThis, 'document', realDocument); else delete (globalThis as { document?: unknown }).document;
+});
+function paintedOverlay(id: string, names: string[] = [], clamp = Infinity) {
   let active: unknown = null;
   const fake = (): Fake => { const f: Fake = { scrollTop: 0, focused: 0, focus() { f.focused += 1; active = f; } }; return f; };
   const heading = fake(), body = fake(), controls = Object.fromEntries(names.map(name => [name, fake()]));
+  let top = 0;
+  Object.defineProperty(body, 'scrollTop', { get: () => top, set: (v: number) => { top = Math.min(v, clamp); } });
   const node = {
     matches: () => false,
     contains: (n: unknown) => n === heading || n === body || Object.values(controls).includes(n as Fake),
@@ -160,9 +166,10 @@ function paintedOverlay(id: string, names: string[] = []) {
   };
   const root = { querySelector: (sel: string) => (sel.includes(`data-overlay-id="${id}"`) ? node : null) } as unknown as ParentNode;
   const page = { body: { isConnected: true }, get activeElement() { return active; }, hasFocus: () => true };
-  Object.assign(globalThis, { document: page });
+  Object.defineProperty(globalThis, 'document', { value: page, configurable: true, writable: true });
   return { root, heading, body, controls, away: () => { active = page.body; }, to: (v: unknown) => { active = v; } };
 }
+const nothing = { querySelector: () => null } as unknown as ParentNode;
 
 test('commit: explicit open focuses the heading once; a later repaint does not', () => {
   const { o } = owner();
@@ -203,7 +210,6 @@ test('commit: Close returns focus to an opener that was not painted when the ove
   const focusLog: string[] = [];
   const o = createOverlayOwner({ focus: id => { focusLog.push(id); return painted.has(id); } });
   const view = paintedOverlay('summary');
-  const nothing = { querySelector: () => null } as unknown as ParentNode;
   o.setReading('plan-a');
   o.open(dialog);
   o.close('summary');
@@ -226,6 +232,121 @@ test('commit: a pending return does not take focus the reader already moved', ()
   o.close('summary');
   painted.add('more-trigger');
   view.to({ isConnected: true });
-  o.commit({ querySelector: () => null } as unknown as ParentNode);
+  o.commit(nothing);
   assert.deepEqual(focusLog, ['more-trigger']);
+});
+
+test('commit: a pending return waits until the frame has removed the overlay', () => {
+  const painted = new Set<string>();
+  const focusLog: string[] = [];
+  const o = createOverlayOwner({ focus: id => { focusLog.push(id); return painted.has(id); } });
+  const view = paintedOverlay('summary');
+  o.setReading('plan-a');
+  o.open(dialog);
+  view.away();
+  o.close('summary');
+  painted.add('more-trigger');
+  o.commit(view.root);
+  assert.deepEqual(focusLog, ['more-trigger'], 'a commit for a paint that still holds the overlay leaves the return waiting');
+  o.commit(nothing);
+  assert.deepEqual(focusLog, ['more-trigger', 'more-trigger'], 'the paint that removed it takes it');
+});
+
+test('close: a late close never takes focus from a field the reader clicked into', () => {
+  const { o, log } = owner();
+  const view = paintedOverlay('summary');
+  o.setReading('plan-a');
+  o.open(dialog);
+  view.to({ isConnected: true });
+  log.length = 0;
+  assert.equal(o.close('summary'), true);
+  assert.deepEqual(log, ['repaint'], 'focus is elsewhere and was never in the overlay: no focus call');
+  o.commit(nothing);
+  assert.deepEqual(log, ['repaint'], 'and no retry');
+});
+
+test('close: focus held by the overlay, or lost to the body, does return', () => {
+  const held = owner(), lost = owner();
+  const view = paintedOverlay('summary');
+  held.o.setReading('plan-a'); lost.o.setReading('plan-a');
+  held.o.open(dialog); lost.o.open(dialog);
+  view.to({ isConnected: true });
+  held.o.note('summary', { inside: true });
+  held.log.length = 0;
+  held.o.close('summary');
+  assert.deepEqual(held.log, ['focus:more-trigger', 'repaint']);
+  view.away();
+  lost.log.length = 0;
+  lost.o.close('summary');
+  assert.deepEqual(lost.log, ['focus:more-trigger', 'repaint']);
+});
+
+test('close: an opener that is not painted falls back to the caller-supplied test ID', () => {
+  const log: string[] = [];
+  const o = createOverlayOwner({ fallback: 'plan-title', focus: id => { log.push(id); return id === 'plan-title'; } });
+  paintedOverlay('summary').away();
+  o.setReading('plan-a');
+  o.open(dialog);
+  o.close('summary');
+  assert.deepEqual(log, ['more-trigger', 'plan-title']);
+  o.commit(nothing);
+  assert.deepEqual(log, ['more-trigger', 'plan-title', 'more-trigger', 'plan-title'], 'the retry uses the same fallback');
+});
+
+test('close: with no opener and no fallback nothing throws and nothing is claimed', () => {
+  const log: string[] = [];
+  const o = createOverlayOwner({ focus: id => { log.push(id); return false; } });
+  paintedOverlay('summary').away();
+  o.setReading('plan-a');
+  o.open(dialog);
+  assert.doesNotThrow(() => o.close('summary'));
+  o.commit(nothing);
+  o.commit(nothing);
+  assert.deepEqual(log, ['more-trigger', 'more-trigger'], 'one retry, then the return is dropped');
+});
+
+test('close: a throwing focus does not stop the repaint', () => {
+  const log: string[] = [];
+  const o = createOverlayOwner({ repaint: () => log.push('repaint'), focus: () => { throw new Error('focus failed'); } });
+  paintedOverlay('summary').away();
+  o.setReading('plan-a');
+  o.open(dialog);
+  log.length = 0;
+  assert.throws(() => o.close('summary'), /focus failed/);
+  assert.deepEqual(log, ['repaint']);
+  assert.equal(o.isOpen('summary'), false);
+});
+
+test('open: a throwing repaint leaves nothing half open', () => {
+  const o = createOverlayOwner({ repaint: () => { throw new Error('paint failed'); } });
+  o.setReading('plan-a');
+  assert.throws(() => o.open(dialog), /paint failed/);
+  assert.equal(o.isOpen('summary'), false);
+  assert.equal(o.current(), null);
+});
+
+test('commit: an explicit-open heading focus does not outlive a paint that never drew the overlay', () => {
+  const { o } = owner();
+  o.setReading('plan-a');
+  const view = paintedOverlay('summary');
+  view.away();
+  o.open(dialog);
+  o.commit(nothing);
+  assert.equal(o.current()?.pendingHeading, false);
+  o.commit(view.root);
+  assert.equal(view.heading.focused, 0, 'a later paint is an ordinary repaint');
+});
+
+test('commit: a clamped scroll restore does not overwrite the saved offset', () => {
+  const { o } = owner();
+  o.setReading('plan-a');
+  const view = paintedOverlay('summary', [], 40);
+  o.open(dialog);
+  o.note('summary', { scroll: 80 });
+  o.commit(view.root);
+  assert.equal(view.body.scrollTop, 40, 'the fresh body can only reach 40');
+  o.note('summary', { scroll: 40 });
+  assert.equal(o.current()?.scroll, 80, 'the echo of our own restore is not the reader scrolling');
+  o.note('summary', { scroll: 10 });
+  assert.equal(o.current()?.scroll, 10, 'a later scroll is the reader');
 });

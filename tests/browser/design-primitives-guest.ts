@@ -91,26 +91,28 @@ const overlays = (() => {
   let held: OverlayToken | null = null;
   const picked: string[] = [], late: string[] = [];
   const language = { preference: 'auto', supported: true, pending: false, choose: (v: string) => { picked.push(`language:${v}`); } };
-  const owner = createOverlayOwner({ repaint: () => paint(), root: () => host });
-  const settingsItems = (withTools: boolean) => [
+  const owner = createOverlayOwner({ repaint: () => paint(), root: () => host, fallback: 'fx-unrelated' });
+  type ToolsMode = 'rows' | 'leaf' | 'gone';
+  const settingsItems = (tools: ToolsMode) => [
     { id: 'language', label: 'Language ›' }, { id: 'setup', label: 'Setup' },
-    ...(withTools ? [{ id: 'tools', label: 'Tools', value: '1', items: [{ id: 'tools-a', label: 'Tool A' }, { id: 'tools-b', label: 'Tool B' }] }] : []),
+    ...(tools === 'rows' ? [{ id: 'tools', label: 'Tools', value: '1', items: [{ id: 'tools-a', label: 'Tool A' }, { id: 'tools-b', label: 'Tool B' }] }] : tools === 'leaf' ? [{ id: 'tools', label: 'Tools' }] : []),
   ];
-  const moreItems = (withTools: boolean) => [
+  const moreItems = (tools: ToolsMode) => [
     { id: 'copy', label: 'Copy update' },
     { id: 'sessions', label: 'Sessions', value: '3' },
     { separator: true as const },
     { id: 'quiet-plan-filter', label: 'Hide quiet plans', checked: true, value: 'On' },
-    { id: 'settings', label: 'Settings', items: settingsItems(withTools) },
+    { id: 'show-closed', label: 'Show closed plans', checked: true },
+    { id: 'settings', label: 'Settings', items: settingsItems(tools) },
     { separator: true as const },
     { id: 'finish-cancelled', label: 'Finish as cancelled', destructive: true },
   ];
-  const moreOptions = (withTools: boolean) => ({
-    label: 'More', items: moreItems(withTools), languageLabel: 'Language', automatic: 'Automatic', unsupported: 'Unsupported', language,
+  const moreOptions = (tools: ToolsMode) => ({
+    label: 'More', items: moreItems(tools), languageLabel: 'Language', automatic: 'Automatic', unsupported: 'Unsupported', language,
     onSelect: (id: string) => { picked.push(id); if (id === 'copy') owner.open({ id: 'summary', kind: 'dialog', opener: 'more-trigger' }); },
   });
-  const makePlans = () => moreMenu({ identity: 'plans', label: 'Plans menu', triggerText: 'Plans', align: 'start', items: [{ id: 'select', label: 'Select plans' }, { id: 'insights', label: 'Insights', value: '2' }], onSelect: id => { picked.push(`plans:${id}`); } });
-  let more = moreMenu(moreOptions(true)), plans = makePlans();
+  const plansOptions = (text: string, align?: 'start') => ({ identity: 'plans', label: `${text} menu`, triggerText: text, align, items: [{ id: 'select', label: 'Select plans' }, { id: 'insights', label: 'Insights', value: '2' }], onSelect: (id: string) => { picked.push(`plans:${id}`); } });
+  let more = moreMenu(moreOptions('rows')), plans = moreMenu(plansOptions('Plans', 'start'));
   const line = (n: number) => { const p = document.createElement('p'); p.textContent = `Synthetic line ${n}: a progress update line long enough to wrap on a narrow frame.`; return p; };
   const button = (testid: string, text: string) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.testid = testid; b.textContent = text; return b; };
   const paint = () => {
@@ -120,7 +122,7 @@ const overlays = (() => {
     const next = document.createElement('div'); next.id = 'overlay-frame';
     const bar = document.createElement('div'); bar.style.cssText = 'display:flex;gap:8px;align-items:flex-start;justify-content:space-between';
     plans.mount(bar); more.mount(bar);
-    const entry = button('fx-sheet-entry', 'Needs you'); bindOverlayEntry(owner, entry, { id: 'sheet' });
+    const entry = button('fx-sheet-entry', 'Needs you'); bindOverlayEntry(owner, entry, { id: 'sheet', kind: 'sheet' });
     const marker = document.createElement('p'); marker.dataset.testid = 'fx-reading'; marker.textContent = reading;
     next.append(bar, entry, button('fx-unrelated', 'Unrelated control'), marker);
     const field = document.createElement('input'); field.dataset.testid = 'summary-field'; field.setAttribute('aria-label', 'Escape-handling field');
@@ -135,12 +137,32 @@ const overlays = (() => {
     owner.commit(host);
   };
   return {
-    mount() { more.dispose(); plans.dispose(); more = moreMenu(moreOptions(true)); plans = makePlans(); reading = 'plan-a'; root.replaceChildren(host); paint(); },
+    mount() { more.dispose(); plans.dispose(); more = moreMenu(moreOptions('rows')); plans = moreMenu(plansOptions('Plans', 'start')); reading = 'plan-a'; root.replaceChildren(host); paint(); },
     unmount() { more.dispose(); plans.dispose(); owner.close(); host.remove(); root.replaceChildren(outside); },
     repaint: paint,
     setReading(key: string) { reading = key; paint(); },
     setFrameRestore(v: boolean) { frameRestore = v; },
-    dropTools() { more.setOptions(moreOptions(false)); more.refresh(); },
+    dropTools(mode: ToolsMode) { more.setOptions(moreOptions(mode)); more.refresh(); },
+    /** A language change: the same menu repainted with new visible text and no popup alignment. */
+    retextPlans(text: string, align?: 'start') { plans.setOptions(plansOptions(text, align)); },
+    /** A paint that throws part-way, then a good one: the menu must still treat focus leaving as leaving. */
+    breakRefresh() {
+      const bad = moreOptions('rows');
+      bad.items = [{ id: 'copy', get label(): string { throw new Error('synthetic paint failure'); } } as never];
+      more.setOptions(bad);
+      try { more.refresh(); } catch { /* expected */ }
+      more.setOptions(moreOptions('rows'));
+    },
+    /** The overlay is open as a dialog but a paint asks for it as a sheet: report what the console saw. */
+    kindMismatch() {
+      const seen: string[] = []; const was = console.error;
+      console.error = (...args: unknown[]) => { seen.push(args.join(' ')); };
+      let drawn: boolean;
+      try { drawn = sheetPanel(owner, { id: 'summary', title: 'x', closeLabel: 'Close', body: [] }) !== null; } finally { console.error = was; }
+      return { seen, drawn };
+    },
+    openOrphan() { owner.open({ id: 'summary', kind: 'dialog', opener: 'fx-not-painted' }); },
+    closeLate() { owner.close('summary'); },
     holdReply() { held = owner.open({ id: 'summary', kind: 'dialog', opener: 'more-trigger' }); },
     releaseReply() { late.push(owner.live(held) ? 'live' : 'dead'); },
     get paints() { return paints; }, get picked() { return picked; }, get late() { return late; },

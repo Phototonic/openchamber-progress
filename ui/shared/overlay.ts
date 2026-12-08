@@ -15,15 +15,19 @@
 //   owner.live(token)         // a late reply checks this before painting; false once closed or retired
 //   dialogPanel(owner, { id, title, closeLabel, body })    // paint: the dialog node, or null when closed
 //   sheetPanel(owner, { id, title, closeLabel, body })     // paint: the sheet node, or null when closed
-//   bindOverlayEntry(owner, button, { id, kind })          // an entry that opens and closes a sheet
-//   owner.commit(root)        // after each paint is attached: scroll, explicit-open focus, focus kept
+//   bindOverlayEntry(owner, button, { id, kind })          // an entry that opens and closes an overlay
+//   owner.commit(root)        // after each paint is attached AND the frame has restored its own focus
+//                             // (it runs last: it only fills in what the frame did not carry across)
 //
 // Rules the helpers keep
 //   - One overlay is open at a time. Opening another replaces it without returning focus.
 //   - Opening is explicit: focus moves to the overlay's heading once, on the paint after `open`.
 //     A repaint of the same reading never moves focus into an overlay that did not hold it.
 //   - Close and an Escape no descendant handled (`defaultPrevented`) return focus to the opener,
-//     found again by test ID because the opener's node is replaced on every paint.
+//     found again by test ID because the opener's node is replaced on every paint. It returns only
+//     when the overlay held focus or focus was lost; a late close never takes focus from a field
+//     the reader clicked into. If the opener is not painted, focus goes to the owner's `fallback`
+//     test ID, else to the root when it is focusable.
 //   - A repaint keeps the overlay, its body scroll position and the focused control (by test ID).
 //   - Non-modal: no backdrop, no focus trap, no `aria-modal`; the page behind stays operable.
 //   - Entries carry `aria-expanded` and `aria-controls` only, never `aria-haspopup`, so the
@@ -53,6 +57,8 @@ export interface OpenOverlay extends OverlayRequest {
   focus: FocusMark | null;
   /** An explicit open is waiting for its first paint to move focus to the heading. */
   pendingHeading: boolean;
+  /** Offset our own scroll restore will report in its scroll event; that echo is not recorded. */
+  expectScroll: number | null;
 }
 
 export interface OverlayOwnerOptions {
@@ -62,6 +68,11 @@ export interface OverlayOwnerOptions {
   root?: () => ParentNode | null;
   /** Moves focus to the control with this test ID; false when it is not painted. */
   focus?: (testid: string) => boolean;
+  /**
+   * Test ID that takes focus when the opener is not painted. Without it, focus falls back to the
+   * root when that is focusable; otherwise it stays where it is.
+   */
+  fallback?: string;
 }
 
 export interface OverlayOwner {
@@ -94,8 +105,8 @@ export function createOverlayOwner(options: OverlayOwnerOptions = {}): OverlayOw
   let state: OpenOverlay | null = null;
   let generation = 0;
   let disposed = false;
-  /** Focus return waiting for the paint that removes the overlay, when the opener was not painted yet. */
-  let returnTo: string | null = null;
+  /** Focus return waiting for the paint that removes the closed overlay (`id` is its node's name). */
+  let returnTo: { opener: string; id: string } | null = null;
   const lookup = () => options.root?.() ?? (typeof document === 'undefined' ? null : document);
   const focusTestid = options.focus ?? ((testid: string) => {
     const target = lookup()?.querySelector<HTMLElement>(testidSelector(testid));
@@ -103,6 +114,14 @@ export function createOverlayOwner(options: OverlayOwnerOptions = {}): OverlayOw
     target.focus({ preventScroll: true });
     return true;
   });
+  /** The opener, else the caller's fallback, else the root when it can take focus. False if none could. */
+  const restoreTo = (opener: string) => {
+    if (focusTestid(opener)) return true;
+    if (options.fallback && focusTestid(options.fallback)) return true;
+    const base = lookup();
+    if (typeof HTMLElement !== 'undefined' && base instanceof HTMLElement && base.hasAttribute('tabindex')) { base.focus({ preventScroll: true }); return true; }
+    return false;
+  };
   const repaint = () => { if (!disposed) options.repaint?.(); };
   const token = (s: OpenOverlay): OverlayToken => ({ id: s.id, generation: s.generation });
 
@@ -121,19 +140,32 @@ export function createOverlayOwner(options: OverlayOwnerOptions = {}): OverlayOw
       if (disposed) return { id: request.id, generation: -1 };
       generation += 1;
       returnTo = null;
-      state = { ...request, generation, scroll: 0, inside: false, focus: null, pendingHeading: true };
-      repaint();
-      return token(state);
+      const next: OpenOverlay = { ...request, generation, scroll: 0, inside: false, focus: null, pendingHeading: true, expectScroll: null };
+      state = next;
+      try { repaint(); } catch (error) {
+        // The caller gets the error and no token, so nothing may stay half open.
+        if (state === next) { state = null; generation += 1; }
+        throw error;
+      }
+      return token(next);
     },
     close(id, returnFocus = true) {
       if (!state || (id !== undefined && state.id !== id)) return false;
-      const { opener } = state;
+      const { opener, id: closing, inside } = state;
+      // The overlay is non-modal: a late close (a failed save, say) must not take focus from a field
+      // the reader has since clicked into. Focus returns only when it was inside the overlay or has
+      // been lost altogether.
+      const give = returnFocus && (inside || focusLost());
       state = null; generation += 1;
-      // Focus first, while the opener of the painted frame still exists: the frame's own focus
-      // restoration then carries it across the repaint. `commit` repeats it when the repaint
-      // dropped focus (or the opener was not painted yet) and does nothing when it landed.
-      if (returnFocus) { focusTestid(opener); returnTo = opener; } else returnTo = null;
-      repaint();
+      returnTo = null;
+      try {
+        // Focus first, while the opener of the painted frame still exists: the frame's own focus
+        // restoration then carries it across the repaint. `commit` repeats it when the repaint
+        // dropped focus (or the opener was not painted yet) and does nothing when it landed.
+        if (give) { returnTo = { opener, id: closing }; restoreTo(opener); }
+      } finally {
+        repaint();
+      }
       return true;
     },
     toggle(request) {
@@ -146,21 +178,36 @@ export function createOverlayOwner(options: OverlayOwnerOptions = {}): OverlayOw
     live: t => !!t && !!state && state.id === t.id && state.generation === t.generation,
     note(id, patch) {
       if (!state || state.id !== id) return;
+      // The scroll event our own restore caused is an echo, not the reader scrolling: a clamped
+      // restore must not overwrite the offset we are still trying to reach.
+      if (patch.scroll !== undefined && state.expectScroll !== null) {
+        const echo = patch.scroll === state.expectScroll;
+        state.expectScroll = null;
+        if (echo) { const { scroll: _echo, ...rest } = patch; patch = rest; }
+      }
       Object.assign(state, patch);
     },
     commit(root) {
-      const pending = returnTo;
-      returnTo = null;
-      const lost = focusLost();
       if (!state) {
-        // Closed: return focus only when it went away with the removed overlay.
-        if (pending && lost) focusTestid(pending);
+        // Closed: return focus once the frame has removed the overlay, and only if it went away
+        // with it. Until then a commit for some other paint leaves the return waiting.
+        if (!returnTo) return;
+        if (root.querySelector(`[data-overlay-id="${escapeId(returnTo.id)}"]`)) return;
+        const { opener } = returnTo;
+        returnTo = null;
+        if (focusLost()) restoreTo(opener);
         return;
       }
       const node = root.querySelector<HTMLElement>(`[data-overlay-id="${escapeId(state.id)}"]`);
-      if (!node) return;
+      if (!node) { state.pendingHeading = false; return; }
       const body = node.querySelector<HTMLElement>('[data-overlay-body]');
-      if (body && body.scrollTop !== state.scroll) body.scrollTop = state.scroll;
+      if (body && body.scrollTop !== state.scroll) {
+        const before = body.scrollTop;
+        body.scrollTop = state.scroll;
+        // Only a changed offset raises a scroll event; remember what it will report.
+        state.expectScroll = body.scrollTop !== before ? body.scrollTop : null;
+      }
+      const lost = focusLost();
       const heading = node.querySelector<HTMLElement>('[data-overlay-heading]');
       if (state.pendingHeading) {
         state.pendingHeading = false;
@@ -184,6 +231,7 @@ const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:n
 const focusables = (within: HTMLElement) => [...within.querySelectorAll<HTMLElement>(FOCUSABLE)];
 /** Focus is nowhere useful: on the body, or on a node a repaint removed. */
 const focusLost = () => {
+  if (typeof document === 'undefined') return true;
   const active = document.activeElement;
   return !active || active === document.body || !active.isConnected;
 };
@@ -213,6 +261,9 @@ export interface OverlayPanelOptions {
 
 function panel(kind: OverlayKind, owner: OverlayOwner, o: OverlayPanelOptions): HTMLElement | null {
   const state = owner.current();
+  if (state && state.id === o.id && state.kind !== kind) {
+    console.error(`overlay "${o.id}" is open as a ${state.kind} but was painted as a ${kind}; nothing is drawn`);
+  }
   if (!state || state.id !== o.id || state.kind !== kind) return null;
   const mine = state.generation;
   const ids = { root: o.testIds?.root ?? o.id, heading: o.testIds?.heading ?? `${o.id}-heading`, close: o.testIds?.close ?? `${o.id}-close`, body: o.testIds?.body ?? `${o.id}-body` };
@@ -254,6 +305,8 @@ function panel(kind: OverlayKind, owner: OverlayOwner, o: OverlayPanelOptions): 
     if (!current()) return;
     const next = (event as FocusEvent).relatedTarget;
     if (next instanceof Node && root.contains(next)) return;
+    // Focus moved straight to another element: it has left, now (a close in the same task must see it).
+    if (next instanceof Node) { owner.note(o.id, { inside: false }); return; }
     // Decide after the move settles. A node a repaint removed is detached by then and says nothing;
     // a window blur leaves the element focused. Only focus that really left this overlay counts.
     queueMicrotask(() => { if (current() && root.isConnected && !root.contains(document.activeElement)) owner.note(o.id, { inside: false }); });
@@ -278,13 +331,13 @@ export const sheetPanel = (owner: OverlayOwner, options: OverlayPanelOptions) =>
  * click opens the sheet or, when it is open, closes it with focus on the entry. The button needs a
  * `data-testid`, which is how focus finds it again after a repaint.
  */
-export function bindOverlayEntry(owner: OverlayOwner, button: HTMLButtonElement, entry: { id: string; kind?: OverlayKind }) {
+export function bindOverlayEntry(owner: OverlayOwner, button: HTMLButtonElement, entry: { id: string; kind: OverlayKind }) {
   const open = owner.isOpen(entry.id);
   button.setAttribute('aria-expanded', String(open));
   button.setAttribute('aria-controls', overlayDomId(entry.id));
   button.addEventListener('click', () => {
     const opener = button.dataset.testid;
-    if (opener) owner.toggle({ id: entry.id, kind: entry.kind ?? 'sheet', opener });
+    if (opener) owner.toggle({ id: entry.id, kind: entry.kind, opener });
   });
   return button;
 }

@@ -4,11 +4,13 @@
 // or the pointer media query. The menu rows keep the `.ap-more-row` class, so the shared 44px and
 // forced-colour rules in style.ts still apply to them.
 export const OVERLAY_CSS = `
-.ap-more-row[data-value],.ap-more-row[data-drill]{display:flex;align-items:baseline;gap:12px}
+.ap-more-row[data-value],.ap-more-row[data-drill=""]{display:flex;align-items:baseline}
+/* A flex row would drop the checkmark's trailing space; keep it so a checked row with a value matches a plain one */
+.ap-more-row[data-value]::before{white-space:pre}
 .ap-more-row[data-value] .ap-more-label{min-width:0;overflow-wrap:anywhere}
-.ap-more-value{margin-inline-start:auto;flex:none;color:var(--oc-muted);font-variant-numeric:tabular-nums}
-.ap-more-row[data-drill]::after{content:'›';flex:none;color:var(--oc-muted)}
-.ap-more-row[data-drill]:not([data-value])::after{margin-inline-start:auto}
+.ap-more-value{margin-inline-start:auto;padding-inline-start:12px;flex:none;color:var(--oc-muted);font-variant-numeric:tabular-nums}
+.ap-more-row[data-drill=""]::after{content:'›';flex:none;padding-inline-start:12px;color:var(--oc-muted)}
+.ap-more-row[data-drill=""]:not([data-value])::after{margin-inline-start:auto}
 .ap-more-popup[data-align="start"]{right:auto;left:0}
 .ap-more .ap-actions-btn.ap-more-text{gap:6px;padding-inline:10px;font:inherit}
 .ap-more-trigger-text{white-space:nowrap}

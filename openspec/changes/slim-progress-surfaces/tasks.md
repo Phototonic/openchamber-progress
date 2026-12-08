@@ -1,7 +1,7 @@
 ## 1. Shared menu and overlay primitives
 
-- [ ] 1.1 Extend the surface menu with nested drill-in lists that return to their parent, a trailing value on a row and a caller-supplied identity for a further instance; keep existing row IDs, keyboard behaviour, one-popup rule and 44 CSS pixel coarse rows.
-- [ ] 1.2 Add painted non-modal dialog and sheet helpers whose open state belongs to a frame-level owner keyed by the reading, with explicit-open focus, Escape and Close returning to the trigger, and scroll and focus kept across a same-reading repaint.
+- [x] 1.1 Extend the surface menu with nested drill-in lists that return to their parent, a trailing value on a row and a caller-supplied identity for a further instance; keep existing row IDs, keyboard behaviour, one-popup rule and 44 CSS pixel coarse rows.
+- [x] 1.2 Add painted non-modal dialog and sheet helpers whose open state belongs to a frame-level owner keyed by the reading, with explicit-open focus, Escape and Close returning to the trigger, and scroll and focus kept across a same-reading repaint.
 - [ ] 1.3 Cover both with unit tests and one rendered check: keyboard paths, focus return, repaint while open, change of reading while open, forced colours.
 
 ## 2. Defects that need no redesign

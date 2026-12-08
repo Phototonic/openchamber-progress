@@ -209,7 +209,9 @@ async function overlayQa(q: Q, ax: () => Promise<any[]>, listeners: () => Promis
     check(id('menu-legacy-ids'), await g(`return ['more-menu','more-trigger','more-popup','more-copy','more-sessions','quiet-plan-filter','more-settings','more-finish-cancelled'].every(i=>!!d.querySelector('[data-testid="'+i+'"]'))`));
     check(id('menu-trailing-value'), await g(`const r=d.querySelector('${T('more-sessions')}');return r.querySelector('.ap-more-label').textContent==='Sessions'&&r.querySelector('.ap-more-value').textContent==='3'&&getComputedStyle(r.querySelector('.ap-more-value')).display!=='none'`));
     check(id('menu-checked-with-value'), await g(`const r=d.querySelector('${T('quiet-plan-filter')}');return r.getAttribute('role')==='menuitemcheckbox'&&r.getAttribute('aria-checked')==='true'&&r.querySelector('.ap-more-value').textContent==='On'`));
-    check(id('menu-value-in-accessible-name'), (await ax()).some((n: any) => !n.ignored && n.role?.value === 'menuitem' && /^Sessions\s*3$/.test(n.name?.value ?? '')));
+    // A checked row that also has a value is a flex row now: its "✓ " must sit as close to the label as in a plain checked row.
+    check(id('menu-checked-value-row-keeps-check-gap'), await g(`const off=id=>{const r=d.querySelector('[data-testid="'+id+'"]'),el=r.querySelector('.ap-more-label');let left;if(el)left=el.getBoundingClientRect().left;else{const tn=[...r.childNodes].find(n=>n.nodeType===3),range=d.createRange();range.selectNodeContents(tn);left=range.getBoundingClientRect().left}return left-r.getBoundingClientRect().left};return Math.abs(off('quiet-plan-filter')-off('show-closed'))<=1.5`));
+    check(id('menu-value-in-accessible-name'), (await ax()).some((n: any) => !n.ignored && n.role?.value === 'menuitem' && /^Sessions\s+3$/.test(n.name?.value ?? '')));
     await q.shot(`overlay-${mode}-menu`, '#overlay-host', 8, 400, 'page');
     for (const k of ['s', 'e', 't']) await key(k);
     check(id('menu-typeahead-label'), (await active()) === 'more-settings');
@@ -217,6 +219,7 @@ async function overlayQa(q: Q, ax: () => Promise<any[]>, listeners: () => Promis
     check(id('menu-drill-in-label-and-back'), (await label('more')) === 'Settings' && (await active()) === 'more-settings-back' && (await text('more-settings-back')) === '‹ More');
     check(id('menu-drill-in-rows'), JSON.stringify(await rowsOf('more')) === JSON.stringify(['settings-back', 'language', 'setup', 'tools']));
     check(id('menu-drill-row-affordance'), await g(`const l=d.querySelector('${T('more-language')}'),t=d.querySelector('${T('more-tools')}');return l.getAttribute('aria-haspopup')==='menu'&&t.getAttribute('aria-haspopup')==='menu'&&t.hasAttribute('data-drill')&&getComputedStyle(t,'::after').content.includes('›')`));
+    check(id('menu-every-drill-row-is-marked-with-one-cue'), await g(`const l=d.querySelector('${T('more-language')}'),t=d.querySelector('${T('more-tools')}');return l.getAttribute('data-drill')==='language'&&t.getAttribute('data-drill')===''&&getComputedStyle(l,'::after').content==='none'&&getComputedStyle(t,'::after').content.includes('›')&&l.textContent.endsWith('›')`));
     await key('ArrowDown'); await key('ArrowRight');
     check(id('menu-language-inside-settings'), (await label('more')) === 'Language' && (await active()) === 'more-language-back' && (await text('more-language-back')) === '‹ Settings' && await open('more-language-auto'));
     await key('ArrowLeft');
@@ -229,8 +232,13 @@ async function overlayQa(q: Q, ax: () => Promise<any[]>, listeners: () => Promis
     await key('ArrowDown'); await key('Enter');
     check(id('menu-leaf-selects-and-returns-focus'), (await g<string[]>(`return ${fx}.picked`)).includes('tools-a') && (await active()) === 'more-trigger' && await g(`return ${menuOpen('more')}`) === false);
     await toTools();
-    await g(`${fx}.dropTools();return true`);
-    check(id('menu-refresh-falls-back-to-surviving-list'), (await label('more')) === 'Settings' && !(await open('more-tools-a')));
+    await g(`${fx}.dropTools('leaf');return true`);
+    check(id('menu-refresh-focuses-the-row-that-opened-the-lost-list'), (await label('more')) === 'Settings' && !(await open('more-tools-a')) && (await active()) === 'more-tools');
+    await key('Escape');
+    await g(`${fx}.unmount();${fx}.mount();return true`);
+    await toTools();
+    await g(`${fx}.dropTools('gone');return true`);
+    check(id('menu-refresh-falls-back-to-surviving-list'), (await label('more')) === 'Settings' && !(await open('more-tools')) && !(await open('more-tools-a')));
     await key('Escape');
     check(id('menu-escape-from-nested-closes-and-returns'), (await active()) === 'more-trigger' && await g(`return ${menuOpen('more')}`) === false);
 
@@ -242,6 +250,15 @@ async function overlayQa(q: Q, ax: () => Promise<any[]>, listeners: () => Promis
     check(id('menu-second-instance-ids'), await g(`return ['plans-menu','plans-trigger','plans-popup','plans-select','plans-insights'].every(i=>!!d.querySelector('[data-testid="'+i+'"]'))&&d.querySelector('${T('plans-trigger')}').getAttribute('aria-label')==='Plans menu'&&d.querySelector('${T('plans-trigger')}').textContent==='Plans'`));
     await key('Escape');
     check(id('menu-second-instance-escape-returns'), (await active()) === 'plans-trigger');
+    // Options re-applied on a repaint (a language change): visible text, name and alignment follow.
+    await g(`${fx}.retextPlans('Планы');return true`);
+    check(id('menu-setoptions-updates-trigger-text-and-alignment'), await g(`const t=d.querySelector('${T('plans-trigger')}');return t.textContent==='Планы'&&t.getAttribute('aria-label')==='Планы menu'&&!d.querySelector('${T('plans-popup')}').hasAttribute('data-align')&&!!t.querySelector('svg')`));
+    await g(`${fx}.retextPlans('Plans','start');return true`);
+    check(id('menu-setoptions-restores-text-and-alignment'), await g(`const t=d.querySelector('${T('plans-trigger')}');return t.textContent==='Plans'&&d.querySelector('${T('plans-popup')}').dataset.align==='start'`));
+    // A paint that throws part-way must not leave the menu thinking every focus move is its own.
+    await click('page', T('more-trigger')); await wait('page', menuOpen('more'));
+    await g(`${fx}.breakRefresh();d.querySelector('${T('fx-unrelated')}').focus();return true`);
+    check(id('menu-failed-paint-does-not-pin-it-open'), await g(`return !(${menuOpen('more')})`));
 
     // Dialog: explicit-open focus, non-modal, repaint keeps scroll and focus, Escape and Close return.
     await g(`${fx}.unmount();${fx}.mount();return true`);
@@ -277,6 +294,23 @@ async function overlayQa(q: Q, ax: () => Promise<any[]>, listeners: () => Promis
     check(id('dialog-handled-escape-keeps-it-open'), await open('summary') && (await active()) === 'summary-field');
     await g(`d.querySelector('${T('summary-close')}').focus();return true`); await key('Enter');
     check(id('dialog-close-returns-to-trigger'), !(await open('summary')) && (await active()) === 'more-trigger');
+    // A late close of a non-modal dialog never takes focus from a field the reader clicked into.
+    await click('page', T('more-trigger')); await wait('page', menuOpen('more')); await key('Enter');
+    await wait('page', `!!d.querySelector('${T('summary')}')`);
+    await g(`${fx}.setFrameRestore(true);d.querySelector('${T('fx-unrelated')}').focus();${fx}.closeLate();${fx}.setFrameRestore(false);return true`);
+    check(id('dialog-late-close-keeps-focus-in-background-field'), !(await open('summary')) && (await active()) === 'fx-unrelated');
+    // An opener that is not painted: focus goes to the owner's fallback, not to the start of the document.
+    await g(`${fx}.openOrphan();return true`);
+    await wait('page', `!!d.querySelector('${T('summary')}')`);
+    check(id('dialog-opener-missing-heading-focus'), (await active()) === 'summary-heading');
+    await key('Escape');
+    check(id('dialog-opener-missing-falls-back'), !(await open('summary')) && (await active()) === 'fx-unrelated');
+    // Painting an open overlay as the wrong kind says so in the console instead of vanishing.
+    await click('page', T('more-trigger')); await wait('page', menuOpen('more')); await key('Enter');
+    await wait('page', `!!d.querySelector('${T('summary')}')`);
+    const mismatch = await g<{ seen: string[]; drawn: boolean }>(`return ${fx}.kindMismatch()`);
+    check(id('overlay-kind-mismatch-is-reported'), !mismatch.drawn && mismatch.seen.length === 1 && /summary/.test(mismatch.seen[0]!));
+    await key('Escape');
 
     // Change of reading while open: closes, moves no focus, and a late reply cannot reopen it.
     await g(`${fx}.holdReply();return true`);
@@ -303,7 +337,9 @@ async function overlayQa(q: Q, ax: () => Promise<any[]>, listeners: () => Promis
     await key('Escape');
     check(id('sheet-escape-returns-to-entry'), !(await open('sheet')) && (await active()) === 'fx-sheet-entry' && await g(`return d.querySelector('${T('fx-sheet-entry')}').getAttribute('aria-expanded')==='false'`));
     await key('Enter'); await wait('page', `!!d.querySelector('${T('sheet')}')`);
-    await g(`d.querySelector('${T('fx-sheet-entry')}').focus();return true`); await key('Enter');
+    // Focus is already on the entry, outside the sheet: the owner leaves it, and the frame's restoration carries it across the repaint.
+    await g(`${fx}.setFrameRestore(true);d.querySelector('${T('fx-sheet-entry')}').focus();return true`); await key('Enter');
+    await g(`${fx}.setFrameRestore(false);return true`);
     check(id('sheet-entry-again-closes-with-focus-on-entry'), !(await open('sheet')) && (await active()) === 'fx-sheet-entry');
     await click('page', T('fx-sheet-entry')); await wait('page', `!!d.querySelector('${T('sheet')}')`);
     await g(`${fx}.setReading('plan-c');return true`);
