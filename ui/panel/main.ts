@@ -25,9 +25,9 @@ import { quietEmpty } from '../shared/components.ts';
 import { returnSummaryBlock } from '../shared/return-summary-view.ts';
 
 const messages = {
-  en: { heading: 'Agent progress', noSession: 'No session selected', openProgress: 'Open a session to see its progress.', setup: 'Agent Progress is not set up yet', connect: 'Connect it to OpenCode to start showing plans.', capture: 'Recording is off; new progress isn’t saved.', openPlan: 'Open a session to see its plan.', noPlan: 'No plan yet', appears: 'When an agent in this session shares its plan, it shows up here.', about: 'About this plan', contribution: (name: string) => `Helps with ${name}’s plan`, details: 'Details', truncated: 'Some counts may be incomplete.', watched: 'Live sessions watched', helping: 'helping · ' },
-  ru: { heading: 'Прогресс агента', noSession: 'Сессия не выбрана', openProgress: 'Откройте сессию, чтобы увидеть её прогресс.', setup: 'Agent Progress ещё не настроен', connect: 'Подключите его к OpenCode, чтобы видеть планы.', capture: 'Запись выключена; новый прогресс не сохраняется.', openPlan: 'Откройте сессию, чтобы увидеть её план.', noPlan: 'Плана пока нет', appears: 'Когда агент этой сессии поделится планом, он появится здесь.', about: 'Об этом плане', contribution: (name: string) => `Помогает с планом сессии ${name}`, details: 'Подробности', truncated: 'Некоторые числа могут быть неполными.', watched: 'Отслеживаемые живые сессии', helping: 'участие · ' },
-  'zh-CN': { heading: '智能体进度', noSession: '未选择会话', openProgress: '打开会话以查看进度。', setup: '尚未设置 Agent Progress', connect: '连接 OpenCode 即可显示计划。', capture: '记录已关闭，新进度不会保存。', openPlan: '打开会话以查看计划。', noPlan: '还没有计划', appears: '此会话中的智能体分享计划后，就会显示在这里。', about: '关于此计划', contribution: (name: string) => `协助 ${name} 的计划`, details: '详情', truncated: '部分数量可能不完整。', watched: '正在查看的实时会话', helping: '协助 · ' },
+  en: { heading: 'Agent progress', noSession: 'No session selected', openProgress: 'Open a session to see its progress.', setup: 'Agent Progress is not set up yet', connect: 'Connect it to OpenCode to start showing plans.', setUp: 'Set up', capture: 'Recording is off; new progress isn’t saved.', openPlan: 'Open a session to see its plan.', noPlan: 'No plan yet', appears: 'When an agent in this session shares its plan, it shows up here.', about: 'About this plan', contribution: (name: string) => `Helps with ${name}’s plan`, details: 'Details', truncated: 'Some counts may be incomplete.', watched: 'Live sessions watched', helping: 'helping · ' },
+  ru: { heading: 'Прогресс агента', noSession: 'Сессия не выбрана', openProgress: 'Откройте сессию, чтобы увидеть её прогресс.', setup: 'Agent Progress ещё не настроен', connect: 'Подключите его к OpenCode, чтобы видеть планы.', setUp: 'Настроить', capture: 'Запись выключена; новый прогресс не сохраняется.', openPlan: 'Откройте сессию, чтобы увидеть её план.', noPlan: 'Плана пока нет', appears: 'Когда агент этой сессии поделится планом, он появится здесь.', about: 'Об этом плане', contribution: (name: string) => `Помогает с планом сессии ${name}`, details: 'Подробности', truncated: 'Некоторые числа могут быть неполными.', watched: 'Отслеживаемые живые сессии', helping: 'участие · ' },
+  'zh-CN': { heading: '智能体进度', noSession: '未选择会话', openProgress: '打开会话以查看进度。', setup: '尚未设置 Agent Progress', connect: '连接 OpenCode 即可显示计划。', setUp: '开始设置', capture: '记录已关闭，新进度不会保存。', openPlan: '打开会话以查看计划。', noPlan: '还没有计划', appears: '此会话中的智能体分享计划后，就会显示在这里。', about: '关于此计划', contribution: (name: string) => `协助 ${name} 的计划`, details: '详情', truncated: '部分数量可能不完整。', watched: '正在查看的实时会话', helping: '协助 · ' },
 } satisfies Record<InterfaceLanguage, Record<string, string | ((name: string) => string)>>;
 
 /** One-off text of a session action whose context is being checked. */
@@ -96,7 +96,15 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
     },
   });
 }
-const listSwitch = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="plan-view-list"] button');
+/** Setup not done: say so and offer one Set up action that opens Setup, a status read only (no setup mutation).
+ * Hidden while Setup is already open, so the rail never shows a button that does nothing. */
+function setupNeeded(vc: ViewContext<Ui>, t: (typeof messages)[InterfaceLanguage]) {
+  // ProgressShell has no public opener; this is the same call its Settings menu makes (docs/ui.md Setup-needed state).
+  const key = shell['key'];
+  const open = () => shell['open'](vc, 'setup', key, () => vc.requestSetup());
+  return emptyBlock('setup-needed', t.setup, t.connect, true, shell.activePanel === 'setup' ? undefined : { label: t.setUp, onClick: open });
+}
+const listSwitch =(root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="plan-view-list"] button');
 const openInbox = (vc: ViewContext<Ui>, row: InboxRowView) => {
   revealInboxTask(vc.reading, current(vc), row, id => railMap.revealTask(id));
 };
@@ -199,7 +207,7 @@ startView<Ui>({
       if (!vc.session?.id) root.append(emptyBlock('unscoped-state', t.noSession, t.openProgress));
       if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale));
       else if (vc.health && !vc.health.ready) {
-        root.append(emptyBlock('setup-needed', t.setup, t.connect, true));
+        root.append(setupNeeded(vc, t));
       } else if (vc.session?.id) root.append(loadingBlock(env.locale));
       surface(root, vc, null);
       return;
