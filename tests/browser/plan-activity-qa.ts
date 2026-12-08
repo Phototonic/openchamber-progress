@@ -216,7 +216,10 @@ try {
       assert.match(await text(history), /Cancelled by user/);
       assert.equal(await guest(`return ${by(toggle)}.getAttribute('aria-expanded')`), 'false');
       assert.ok(await evaluate(`qa.requests.slice(${beforeRoundTrip}).some(q=>q.surface==='page'&&q.path==='/v1/change-digest')`));
-      assert.ok(await evaluate(`qa.requests.slice(${beforeRoundTrip}).some(q=>q.surface==='page'&&q.path==='/v1/history'&&q.query?.afterRevision==='13')`));
+      // History's Revisions were read when History first opened (before the round trip) and are kept for this reading, so
+      // coming back reads only the digest again; no request for Activity pages is made by showing History.
+      assert.ok(await evaluate(`qa.requests.slice(0, ${beforeRoundTrip}).some(q=>q.surface==='page'&&q.path==='/v1/history'&&q.query?.afterRevision==='13')`), 'the first History visit read the Revisions');
+      assert.equal(await evaluate(`qa.requests.slice(${beforeRoundTrip}).filter(q=>q.surface==='page'&&q.path==='/v1/history'&&q.query?.through).length`), 0, 'returning to History reads no Activity page');
       assert.deepEqual(await activityRequests(), [263, 243, 263, 243, 263]);
       checks.push('board: older/newer, no duplicate keys, retained focus, cancel/reopen during a held reply, no refresh work, independent History and digest');
     }
