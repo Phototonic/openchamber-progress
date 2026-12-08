@@ -176,14 +176,21 @@ try {
       const segments=[...${by(hook('plan-view'))}.querySelectorAll('button')];
       return {order:[...r.children].map(n=>n.dataset.testid),segments:segments.length,
         pressed:${by(filter)}.getAttribute('aria-pressed'),name:${by(filter)}.getAttribute('aria-label'),tag:${by(filter)}.tagName,
-        sameRow:t.top<g.bottom-1,overlap:!(t.left>=g.right-1||t.right<=g.left+1||t.top>=g.bottom-1||t.bottom<=g.top+1),inside:t.right<=w.innerWidth+1&&t.left>=-1,
+        sameRow:t.top<g.bottom-1,below:t.top>=g.bottom-1&&t.left>=-1,overlap:!(t.left>=g.right-1||t.right<=g.left+1||t.top>=g.bottom-1||t.bottom<=g.top+1),inside:t.right<=w.innerWidth+1&&t.left>=-1,
         height:t.height,width:t.width,segmentFit:segments.every(n=>n.scrollWidth<=n.clientWidth+1),
-        segmentLines:segments.map(n=>Math.round(n.getBoundingClientRect().height))}`);
+        segmentLines:segments.map(n=>Math.round(n.getBoundingClientRect().height)),
+        segmentText:segments.map(n=>{const tops=new Set(),walk=d.createTreeWalker(n,4);for(let t=walk.nextNode();t;t=walk.nextNode()){const r=d.createRange();r.selectNodeContents(t);for(const q of r.getClientRects())if(q.width>0)tops.add(Math.round(q.top))}return tops.size}),
+        rowWidth:Math.round(r.getBoundingClientRect().width),switchWidth:Math.round(g.width),toggleLeft:Math.round(t.left),
+        segmentWidths:segments.map(n=>Math.round(n.getBoundingClientRect().width)),segmentLabels:segments.map(n=>n.textContent)}`);
     assert.deepEqual(row.order, ['plan-view', 'list-filter-unfinished']);
     assert.equal(row.segments, 4);
     assert.equal(row.tag, 'BUTTON'); assert.equal(row.pressed, 'false'); assert.equal(row.name, t.toggle);
     assert.ok(row.inside && !row.overlap && row.segmentFit, JSON.stringify(row));
-    assert.ok(row.sameRow, `${phase}: the toggle shares the view row ${JSON.stringify(row)}`);
+    // overflow-wrap:anywhere keeps segmentFit true even for a broken word, so each view label must be one line.
+    assert.deepEqual(row.segmentText, [1, 1, 1, 1], `${phase}: every view label on one line ${JSON.stringify(row)}`);
+    // Where the row is too narrow for every label on one line, the toggle takes its own line below the views instead.
+    if (size === 320) assert.ok(!row.sameRow && row.below, `${phase}: the toggle drops below the views ${JSON.stringify(row)}`);
+    else assert.ok(row.sameRow, `${phase}: the toggle shares the view row ${JSON.stringify(row)}`);
     if (coarse) assert.ok(row.height >= 44 && row.width >= 44, `${phase}: coarse target ${row.width}x${row.height}`);
     assert.equal(await guest(`return !!d.querySelector('[data-testid="list-help-filters"]')`), false);
     const doneRow = hook('item-design');
@@ -287,7 +294,7 @@ try {
     assert.equal(doc.visible, t.short); assert.equal(doc.sr, t.statement); assert.equal(doc.title, t.statement);
     assert.ok(doc.srBox <= 1 && doc.shownBox > 8, `${phase}: only the short form is on screen ${JSON.stringify(doc)}`);
     assert.deepEqual(await fit('.ap-doc-facts,.ap-doc-facts>*'), { page: true, clipped: [] }, `${phase}: document facts fit`);
-    measurements.push({ phase, toggle: { width: row.width, height: row.height, sameRow: row.sameRow }, segmentHeights: row.segmentLines });
+    measurements.push({ phase, toggle: { width: row.width, height: row.height, sameRow: row.sameRow }, segmentHeights: row.segmentLines, segmentWidths: row.segmentWidths, segmentLabels: row.segmentLabels });
     checks.push(phase);
   }
   assert.deepEqual(c.errors, []);

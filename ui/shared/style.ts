@@ -1023,9 +1023,9 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 .ap-progress-line .ap-fraction{order:1}
 .ap-progress-line .ap-fraction strong{font-size:15px;letter-spacing:0}
 .ap-history-dot{display:block;width:6px;height:6px;border-radius:50%;background:var(--oc-primary);position:absolute;right:3px;top:3px}
-/* List's one filter sits after the last view segment; it is a toggle, not a view */
+/* List's one filter sits after the last view segment; it is a toggle, not a view. The switch asks for 270px so the toggle shares its row only where every view label stays on one line, and drops to its own line below that. */
 .ap-view-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;max-width:100%}
-.ap-view-row>.ap-surface-view-switch{flex:1 1 12rem;min-width:0}
+.ap-view-row>.ap-surface-view-switch{flex:1 1 270px;min-width:0}
 .ap[data-surface="page"] .ap-view-row>.ap-surface-view-switch{flex:0 1 auto}
 .ap-detail>.ap-view-row{margin-block-end:6px}
 .ap-view-filter{flex:none;margin-inline-start:auto;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:1px solid transparent;border-radius:calc(var(--oc-radius,9px) - 2px);background:transparent;color:var(--oc-muted);cursor:pointer}

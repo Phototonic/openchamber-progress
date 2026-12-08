@@ -2600,7 +2600,7 @@ const ACTIVITY_EN = {
   title: 'Activity', older: 'Older updates', newer: 'Newer updates', coordinator: 'Coordinator', child: 'Sub-agent',
   loading: 'Loading activity…', failed: 'Activity is unavailable.', noIds: 'No task IDs reported',
   unavailable: 'Report details unavailable', newReports: 'New updates are available. Close and reopen Activity to see them.',
-  showIds: 'Show task IDs', taskIds: (ids: string) => `Task IDs: ${ids}`, range: (newest: number, oldest: number) => `Showing updates ${oldest}–${newest}`,
+  showIds: 'Show task IDs', taskIds: (ids: string) => `Task IDs: ${ids}`, reportedBy: (label: string, value: string) => `${label}: ${value}`, range: (newest: number, oldest: number) => `Showing updates ${oldest}–${newest}`,
 };
 const ACTIVITY_COPY: Record<InterfaceLanguage, typeof ACTIVITY_EN> = {
   en: ACTIVITY_EN,
@@ -2608,13 +2608,13 @@ const ACTIVITY_COPY: Record<InterfaceLanguage, typeof ACTIVITY_EN> = {
     title: 'Активность', older: 'Более ранние обновления', newer: 'Более поздние обновления', coordinator: 'Координатор', child: 'Субагент',
     loading: 'Загрузка обновлений…', failed: 'Не удалось загрузить обновления.', noIds: 'Идентификаторы задач не указаны',
     unavailable: 'Сведения об отчёте недоступны', newReports: 'Есть новые обновления. Закройте и снова откройте раздел «Активность», чтобы увидеть их.',
-    showIds: 'Показать идентификаторы задач', taskIds: ids => `Идентификаторы задач: ${ids}`, range: (newest, oldest) => `Показаны обновления ${oldest}–${newest}`,
+    showIds: 'Показать идентификаторы задач', taskIds: ids => `Идентификаторы задач: ${ids}`, reportedBy: (label, value) => `${label}: ${value}`, range: (newest, oldest) => `Показаны обновления ${oldest}–${newest}`,
   },
   'zh-CN': {
     title: '活动', older: '较早的更新', newer: '较新的更新', coordinator: '协调者', child: '子代理',
     loading: '正在加载活动…', failed: '无法加载活动。', noIds: '未报告任务 ID',
     unavailable: '报告详情不可用', newReports: '有新的更新。请关闭并重新打开“活动”查看。',
-    showIds: '显示任务 ID', taskIds: ids => `任务 ID：${ids}`, range: (newest, oldest) => `显示第 ${oldest}–${newest} 次更新`,
+    showIds: '显示任务 ID', taskIds: ids => `任务 ID：${ids}`, reportedBy: (label, value) => `${label}：${value}`, range: (newest, oldest) => `显示第 ${oldest}–${newest} 次更新`,
   },
 };
 
@@ -2681,7 +2681,7 @@ export function planActivityBlock(plan: PlanView, view: PlanActivityView, env: E
         else if (row.kind === 'unavailable') li.append(el('span', 'ap-muted', t.unavailable));
         else {
           const who = row.reporterSessionId === plan.ownerSessionId ? t.coordinator : t.child;
-          li.append(el('span', 'ap-activity-report', `${who} · ${say('Reported by', locale)}${locale === 'zh-CN' ? '：' : ': '}${railReport(row.mode, row.reporterSessionId, row.attributedSessionId, label, locale)}`));
+          li.append(el('span', 'ap-activity-report', `${who} · ${t.reportedBy(say('Reported by', locale), railReport(row.mode, row.reporterSessionId, row.attributedSessionId, label, locale))}`));
           // Identifiers stay out of the row (and out of the page) until the section's one control shows them.
           if (ids) li.append(el('span', 'ap-activity-report ap-muted', row.itemIds.length ? t.taskIds(row.itemIds.join(', ')) : t.noIds));
         }
