@@ -511,7 +511,7 @@ try {
     const old = f.store.get(fx.source, 'find')!;
     const same = await captureDocument(file('find.md'), f.root, async () => {}, old.document);
     f.store.apply({ op: 'change', plan: 'find', oid: oid('find'), rev: old.revision, changes: [{ id: 'T', status: 'working' }] }, { ...f.actor, sessionId: 'find' }, same);
-    await wait(`!!${has('[data-testid="progress-legend"]')}?.textContent.includes('1 in progress')&&!!n&&!!${has(field)}&&!${has('[data-qa-old]')}`, 'reader repainted after an unrelated revision');
+    await wait(`!!${has('[data-testid="plan-progress"] [data-testid="progress-bar"]')}?.getAttribute('aria-label').includes('1 in progress')&&!!n&&!!${has(field)}&&!${has('[data-qa-old]')}`, 'reader repainted after an unrelated revision');
     await settle();
     s = await findState();
     check('board: repaint keeps query, caret, current match and reading position', s.value === 'review the draft' && s.count === '2/2' && s.focus === 'doc-find-field' && Math.abs(s.top - topBefore) <= 2 && await guest(`const fl=${has(field)};return fl.selectionStart===3&&fl.selectionEnd===7`), { ...s, topBefore });
@@ -705,7 +705,7 @@ try {
       const unchanged = await captureDocument(file(captureName), f.root, async () => {}, old.document);
       f.store.apply({ op: 'change', plan: id, oid: oid(id), rev: old.revision, changes: [{ id: 'T0', status: 'working' }] }, actor, unchanged);
       assert.equal(f.store.get(fx.source, id)!.document.captureId, old.document.captureId, 'fixture revision keeps the same capture');
-      await wait(`!!${has('[data-testid="progress-legend"]')}?.textContent.includes('1 in progress')&&n?.scrollTop>=${savedDocument - 2}`, 'unrelated revision with retained Document position');
+      await wait(`!!${has('[data-testid="plan-progress"] [data-testid="progress-bar"]')}?.getAttribute('aria-label').includes('1 in progress')&&n?.scrollTop>=${savedDocument - 2}`, 'unrelated revision with retained Document position');
       check(`${s}: same capture retains offset on progress-only revision`, true, { savedDocument });
       await report(id, captureName, '# Replacement capture\n\n' + longText);
       await wait(`n?.textContent.startsWith('Replacement capture')&&n.scrollTop===0`, 'new capture resets position');

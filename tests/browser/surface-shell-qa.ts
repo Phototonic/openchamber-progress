@@ -128,8 +128,8 @@ try {
       await wait(surface, `${chipCount(2)} && getComputedStyle(d.body).backgroundColor==='rgb(25, 27, 32)' && !!d.querySelector('.ap-tasks[data-complete]')`);
       const header = await guest<{ titles: string[]; kinds: string[]; text: string; label: boolean; total: number }>(surface, `const h=d.querySelector('[data-testid="surface-header"]'),b=[...h.querySelectorAll('[data-testid="linked-work-link"]')];return {
         titles:b.map(n=>n.querySelector('.ap-work-link-title').textContent),kinds:b.map(n=>n.dataset.kind),text:h.textContent,
-        label:h.querySelector('.ap-work-links-label').checkVisibility(),total:d.querySelectorAll('[data-testid="linked-work-link"]').length}`);
-      check(`${name}-owner-links-only`, header.titles.join('|') === 'PR #95|Issue #12' && header.kinds.join('|') === 'change|issue' && !header.text.includes('Child-only') && header.total === 2 && header.label, header);
+        label:getComputedStyle(h.querySelector('.ap-work-links-label')).position==='absolute',total:d.querySelectorAll('[data-testid="linked-work-link"]').length}`);
+      check(`${name}-owner-links-only`, header.titles.join('|') === 'PR #95|Issue #12' && header.kinds.join('|') === 'change|issue' && !header.text.includes('Child-only') && header.total === 2 && header.label, header); // label: the group's name, visually hidden
       check(`${name}-no-open-on-render`, (await opens()).length === 0, await opens());
       const names = await axNames(surface);
       check(`${name}-accessible-names`, ['group:Linked in OpenChamber', 'button:Host-linked change: PR #95', 'button:Host-linked issue: Issue #12'].every(n => names.includes(n)), names.filter(n => /Linked|Host-linked/.test(n)));
@@ -195,7 +195,7 @@ try {
       check(`${name}-pushed-without-reload`, await push(surface) > 0);
       await wait(surface, chipCount(0));
       const after = await guest<any>(surface, `return {group:!!d.querySelector('[data-testid="linked-work"]'),title:d.querySelector('[data-testid="plan-title"]')?.textContent,
-        progress:!!d.querySelector('[data-testid="progress-legend"]'),more:!!d.querySelector('[data-testid="more-trigger"]'),requests:parent.qa.requests.length,subscribes:parent.qa.messages.filter(m=>m.type==='workspace-subscribe').length}`);
+        progress:!!d.querySelector('[data-testid="plan-progress"] [data-testid="progress-bar"]'),more:!!d.querySelector('[data-testid="more-trigger"]'),requests:parent.qa.requests.length,subscribes:parent.qa.messages.filter(m=>m.type==='workspace-subscribe').length}`);
       check(`${name}-link-removal-keeps-header`, !after.group && after.title === 'Alpha implementation' && after.progress && after.more && after.requests === before.requests && after.subscribes === before.subscribes, { before, after });
       check(`${name}-without-links-no-overflow`, await noOverflow(surface));
       await settle(surface);
@@ -233,17 +233,17 @@ try {
         note:p.querySelector('.ap-note')?.textContent??null,active:items.indexOf(d.activeElement),expanded:d.querySelector(${js(more)}).getAttribute('aria-expanded')}`);
     const titles = many.slice(0, 5).map(l => l.title);
     const hostNote = 'More links are available in the host.';
-    // Board at 1280: some chips beside the label, the rest behind "N+ more"; the long title shortens.
-    await viewport(1280, 844, false);
-    await evaluate(`qa.show('page',1280);true`);
+    // Board at 1000 (the label is visually hidden, so 1280 fits every chip): some chips, the rest behind "N+ more"; the long title shortens.
+    await viewport(1000, 844, false);
+    await evaluate(`qa.show('page',1000);true`);
     await wait('page', `${chipCount(5)} && !!d.querySelector(${js(more)})?.checkVisibility()`);
     await settle('page');
     const wide = await row('page');
     const wideHidden = wide.total - wide.visible;
-    check('board-many-links-one-row', wide.oneRow && wide.inside && wide.docFits && wide.label && wide.visible > 0 && wideHidden > 0 && wide.first?.ellipsis && wide.first.title === long, wide);
+    check('board-many-links-one-row', wide.oneRow && wide.inside && wide.docFits && !wide.label && wide.visible > 0 && wideHidden > 0 && wide.first?.ellipsis && wide.first.title === long, wide);
     check('board-overflow-count', wide.more === `${wideHidden}+ more`, wide);
     check('board-overflow-same-size-as-chips', chipSized(wide, false), wide);
-    await capture('board-many-links-one-row', 1280, 420);
+    await capture('board-many-links-one-row', 1000, 420);
     const beforeMenu = (await opens()).length;
     await click('page', more);
     await wait('page', menuOpen);
@@ -412,7 +412,7 @@ try {
     check(`${surface}-repainted-menu-escape`, await guest(surface, `return !${appearing(popup)} && d.activeElement===d.querySelector(${js(settings)})`));
     await evaluate(`qa.ready(${js(surface)},{features:{deviceStorage:true}});true`);
     await click(surface, settings);
-    await click(surface, '[data-testid="plan-title"]');
+    await click(surface, '[data-testid="state-word"]');
     check(`${surface}-repainted-menu-outside-press`, await guest(surface, `return !${appearing(popup)}`));
     await click(surface, settings);
     await key('Tab');
@@ -802,7 +802,7 @@ try {
   const before = await point();
   await shot('page-history-held-detail');
   await evaluate(`qa.release('layout-detail')`);
-  await wait('page', `d.querySelector('[data-testid="progress-legend"]')?.textContent.includes('not started')`);
+  await wait('page', `d.querySelector('[data-testid="plan-progress"] [data-testid="progress-bar"]')?.getAttribute('aria-label').includes('not started')`);
   const after = await point();
   check('refresh-stays-put-on-held-detail-release', Math.abs(before.top - after.top) <= 1 && await guest('page', `return d.querySelector(${js(refresh)}).contains(d.elementFromPoint(${before.x},${before.y}))`), { before, after });
   await shot('page-history-released-detail');

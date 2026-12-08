@@ -59,12 +59,12 @@ export async function designRefactorQa(q: {
     await wait(surface, `d.querySelector('[data-testid="subagent-activity"]')&&!/Loading older history/.test(d.querySelector('[data-testid="subagent-activity"]').textContent)`, 'settled F8 roster history');
     check(`design:${surface}:eight-canonical-tasks`, await guest(surface, `return d.querySelectorAll('[data-testid="plan-P-calm"] li[data-testid^="item-"]').length===8`));
     if (surface === 'panel' && q.slice === 'rail') {
-      // Exercise the real rail header with a synthetic long title; the wrapping flex lead must
-      // offer the title its available width before putting the picker on the following line.
+      // Exercise the real rail chooser with a synthetic long title: the title stays on the chooser's
+      // one line, shortened with an ellipsis, and the chooser takes the room its actions leave.
       for (const railWidth of [280, 360, 480]) {
         await show(['panel'], railWidth);
-        const geometry = await guest('panel', `const h=d.querySelector('[data-testid="plan-title"]'),p=d.querySelector('[data-testid="plan-selector"]'),lead=h.parentElement,original=h.textContent;h.textContent='A deliberately long synthetic plan title that should use the available rail width before the picker wraps onto another line';const a=h.getBoundingClientRect(),b=p.getBoundingClientRect(),c=lead.getBoundingClientRect(),result={title:a.width,lead:c.width,titleBottom:a.bottom,pickerTop:b.top,clipped:h.scrollHeight>h.clientHeight,overflow:d.documentElement.scrollWidth>w.innerWidth};h.textContent=original;return result`);
-        check(`rail:${railWidth}:long-title-uses-lead-width`, geometry.title >= geometry.lead - 1 && geometry.pickerTop >= geometry.titleBottom - 1 && !geometry.clipped && !geometry.overflow);
+        const geometry = await guest('panel', `const p=d.querySelector('[data-testid="plan-selector"]'),v=p.querySelector('.oc-sdk-trigger-value'),bar=p.parentElement,original=v.textContent;v.textContent='A deliberately long synthetic plan title that should use the available rail width before it is shortened';const a=v.getBoundingClientRect(),b=p.getBoundingClientRect(),others=[...bar.children].filter(n=>n!==p&&!n.classList.contains('ap-sr')&&n.checkVisibility()).map(n=>n.getBoundingClientRect()),result={oneLine:a.height<=parseFloat(w.getComputedStyle(v).lineHeight)*1.5,shortened:v.scrollWidth>v.clientWidth+1,gap:others.length?Math.min(...others.map(r=>r.left))-b.right:0,sameLine:others.every(r=>r.top<b.bottom&&r.bottom>b.top),overflow:d.documentElement.scrollWidth>w.innerWidth};v.textContent=original;return result`);
+        check(`rail:${railWidth}:long-title-uses-chooser-width`, geometry.oneLine && geometry.shortened && geometry.gap < 24 && geometry.sameLine && !geometry.overflow, [JSON.stringify(geometry)]);
       }
       await show(['panel'], 360);
     }

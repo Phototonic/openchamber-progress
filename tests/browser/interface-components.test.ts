@@ -122,7 +122,8 @@ test('header links come only from the verified main session, as literal localize
     const [label, kind, more] = expected[locale];
     assert.equal(group.getAttribute('role'), 'group');
     const named = nodes.find(n => (n as any).id === group.getAttribute('aria-labelledby'));
-    assert.equal(named?.textContent, label, `${locale}: visible host label names the group`);
+    assert.equal(named?.textContent, label, `${locale}: the host label names the group`);
+    assert.ok(named?.className.split(' ').includes('ap-sr'), `${locale}: the label is never visible`);
     const buttons = nodes.filter(n => n.dataset.testid === 'linked-work-link');
     assert.equal(buttons.length, 5, `${locale}: the retained five, never the child's link`);
     assert.equal(buttons[0].textContent, `${kind}${metadata.links![0].title}`, `${locale}: spoken kind and literal full title`);
@@ -187,8 +188,9 @@ test('actual progress and picker preserve counts and literal titles while transl
   assert.match(ru.children[1].getAttribute('aria-label'), /Выполнено: 1 из 5/);
   const options = { title: '<b>Original plan</b>', index: 2, count: 5, value: 'plan', options: [], onChange() {} };
   const picker = c.planPicker({ ...options, locale: 'ru' }).querySelector('button');
-  assert.equal(picker.getAttribute('aria-label'), 'План 2 из 5: <b>Original plan</b>. Выбрать другой план');
-  assert.equal(picker.textContent, '2 из 5');
+  assert.equal(picker.getAttribute('aria-label'), 'План 2 из 5: <b>Original plan</b>. Выбрать другой план', 'the name keeps the position and the literal title');
+  assert.equal(picker.title, '<b>Original plan</b>', 'the shortened title keeps its full text as the tooltip');
+  assert.equal(picker.textContent, '', 'no visible position text: the trigger shows the selected title');
   assert.equal(c.planLocation({ directory: '', ownerSessionId: 'a' }, live.EMPTY_LIVE, undefined, 'ru'), 'Неизвестное расположение');
   assert.equal(p.statusMark('working').getAttribute('aria-label'), 'In progress');
   assert.equal(p.stateChip({ state: 'blocked', count: 0, label: 'Заблокировано', locale: 'ru' }), null);
