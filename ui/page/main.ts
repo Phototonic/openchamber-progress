@@ -191,9 +191,12 @@ function scopeAdmits(scope: Pick<SearchCriteria, 'project' | 'worktree'>, search
   return (!searching || scopeAvailability(scope, live) === 'ok')
     && inPlace(scope, { ownerSessionId: plan.ownerSessionId ?? '', directory: plan.directory ?? '', sourceId: plan.sourceId }, live, bound);
 }
-/** Without cleanup support the selection bar is gone: leave Select mode, also with no read. The controller retires pending counts; a finished result keeps its scope. */
+/**
+ * Without cleanup support, a read, or a usable scope (a retained search must be refreshed first) the selection bar is gone:
+ * leave Select mode, so no mode lingers without its Done control. The controller retires pending counts; a finished result keeps its scope.
+ */
 function endSelectionWithoutCleanup(vc: ViewContext<Ui>) {
-  if (vc.health?.planCleanup === 1 || !selection.mode) return;
+  if (!selection.mode || (vc.health?.planCleanup === 1 && vc.read && bulkCleanupAvailable(vc))) return;
   selection.clear(); selection.mode = false;
 }
 /** The submitted search of this frame identity, when the controller still runs it. */
@@ -433,7 +436,7 @@ startView<Ui>({
   freshness: (vc) => (isSearching(vc) && search.freshKeys().length ? (service) => search.revalidate(service, vc.health?.needsYouInbox === 1 ? { demand: 'rows', mono: () => performance.now() } : undefined, vc.health?.planRelations === 1) : null),
   // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller); no hook without a shown map.
   get refreshed() { return boardMap.refreshed; },
-  retire: (reason) => { plansMenu?.close(); if (reason === 'dispose') { plansMenu?.dispose(); plansMenu = null; } insightPage = null; if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); resetBoard(); } captures.retire(); reporting.retire(); boardMap.retire(reason); if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
+  retire: (reason) => { quietFocus = false; plansMenu?.close(); if (reason === 'dispose') { plansMenu?.dispose(); plansMenu = null; } insightPage = null; if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); resetBoard(); } captures.retire(); reporting.retire(); boardMap.retire(reason); if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
   // Search run + selection, also for plans outside the loaded list: a change retires their part reads.
   partsKey: (vc) => (isSearching(vc) ? JSON.stringify([vc.ui.search!.key, vc.ui.selected]) : null),
   // While searching, part caches hold the selection and the few results opened just before it.
@@ -574,7 +577,8 @@ startView<Ui>({
     if (window.matchMedia('(min-width: 820px)').matches) return;
     root.querySelector('[data-testid="plan-detail"]')?.scrollIntoView({ block: 'start' });
   },
-  missingFocus: missingMapPreviewFocus,
+  // Done leaves Select mode and its bar with it; focus goes to the Plans menu trigger that started the mode.
+  missingFocus: (root, id) => id === 'selection-mode' ? root.querySelector<HTMLElement>('[data-testid="plans-trigger"]') : missingMapPreviewFocus(root, id),
   preserveFocus: (previous, next) => { preserveMapFocus(previous, next); preserveLiveSelects(previous, next); focusRegroupedPlan(previous, next); preserveQuietSwitch(previous, next); },
   reconcilePaint: retainBoardList,
 });
@@ -758,7 +762,7 @@ function boardTop(vc: ViewContext<Ui>, v: SearchViewState | null, modes: HTMLEle
 /**
  * Hide quiet sits inside Filters. Toggling it saves and repaints the board, and the switch is
  * disabled while the save is in flight, which drops focus. Focus returns to the fresh switch once
- * it is enabled again, unless the person moved elsewhere meanwhile; Filters stays open.
+ * it is enabled again, unless the person moved elsewhere or out of this frame meanwhile; Filters stays open.
  */
 let quietFocus = false;
 function preserveQuietSwitch(previous: HTMLElement, next: HTMLElement) {
@@ -767,6 +771,8 @@ function preserveQuietSwitch(previous: HTMLElement, next: HTMLElement) {
   else if (!quietFocus || (active && active !== doc.body)) { quietFocus = false; return; }
   const fresh = next.querySelector<HTMLInputElement>('[data-testid="quiet-plan-filter"]');
   if (!fresh) { quietFocus = false; return; }
+  // Never pull focus out of the host or a sibling frame.
+  if (!(document.hasFocus?.() ?? true)) { quietFocus = false; return; }
   if (!fresh.disabled) { fresh.focus({ preventScroll: true }); quietFocus = false; }
 }
 
@@ -794,7 +800,8 @@ function activeCount(plans: PlanView[], env: Env) {
 /**
  * The Plans menu: Select plans, the Tidy entry and Insights. One instance outlives repaints, so a
  * poll never closes it. Each entry keeps the eligibility, scope and effect of the button it replaced;
- * the Tidy entry needs the cleanup capability only and is disabled, not hidden, when nothing may run.
+ * the Tidy entry needs the cleanup capability only and is disabled, not hidden, while a run is pending, a failure shows or a
+ * submitted search must be refreshed; with nothing eligible it stays enabled and its panel says so.
  */
 let plansMenu: ReturnType<typeof moreMenu> | null = null;
 function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
@@ -803,15 +810,17 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
   const insights = !!vc.read && vc.health?.planInsights === 1 && !vc.ui.search;
   const items: MoreMenuItem[] = [], runs = new Map<string, () => void>();
   const epoch = boardEpoch, busy = vc.cleanup.pending || !!vc.failure;
+  // Select plans and Tidy act on the list and its panel, which the Insights page does not paint: they leave it first.
+  const leaveInsights = () => { if (showingInsights(vc)) vc.setUi({ insightsPage: null }); };
   const add = (id: string, label: string, run: () => void, extra: Partial<MoreMenuItem> = {}) => {
     items.push({ id, label, ...extra });
     runs.set(id, () => { if (boardEpoch === epoch) run(); });
   };
   if (cleanup && bulkCleanupAvailable(vc) && !selection.mode) {
-    add('select', selectionCopy(vc.env.locale).select, () => { selection.clear(); selection.mode = true; selectionChanged(); }, { testId: 'plans-select', disabled: busy });
+    add('select', selectionCopy(vc.env.locale).select, () => { leaveInsights(); selection.clear(); selection.mode = true; selectionChanged(); }, { testId: 'plans-select', disabled: busy });
   }
   if (cleanup) {
-    add('tidy', vc.ui.archived ? tidy.deleteArchived : tidy.archiveClosed, () => vc.requestTidy(), { testId: 'tidy-open', disabled: busy || !bulkCleanupAvailable(vc) });
+    add('tidy', vc.ui.archived ? tidy.deleteArchived : tidy.archiveClosed, () => { leaveInsights(); vc.requestTidy(); }, { testId: 'tidy-open', disabled: busy || !bulkCleanupAvailable(vc) });
   }
   if (insights) {
     const active = showingInsights(vc);
@@ -1155,8 +1164,9 @@ function boardChooser(vc: ViewContext<Ui>, plan: PlanView, plans: PlanView[]) {
     return { id: p.key, label: p.title, ...(days === null ? {} : { hint: quietLabel(days, vc.env.locale) }) };
   }), onChange: selected => vc.setUi({ selected, reveal: ++reveals }) });
   picker.classList.add('ap-board-picker');
-  const name = [plan.title, vc.ui.archived ? '' : activeCount(plans, vc.env)].filter(Boolean).join(', ');
-  picker.querySelector('.oc-sdk-trigger')?.setAttribute('aria-label', `${name}. ${t.chooseOther}`);
+  const zh = resolveLanguage('auto', vc.env.locale) === 'zh-CN';
+  const name = [plan.title, vc.ui.archived ? '' : activeCount(plans, vc.env)].filter(Boolean).join(zh ? '，' : ', ');
+  picker.querySelector('.oc-sdk-trigger')?.setAttribute('aria-label', `${name}${zh ? '。' : '. '}${t.chooseOther}`);
   return picker;
 }
 

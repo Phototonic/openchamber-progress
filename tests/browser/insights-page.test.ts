@@ -47,3 +47,29 @@ test('Insights coalesces page changes, including a hidden visit, while measureme
   await setImmediate();
   assert.equal(requested.length, 12, 'a hidden page cannot issue queued reads');
 });
+
+// The Insights page paints neither the selectable rows nor the Tidy panel, so the two Plans menu entries that
+// need them leave Insights first; otherwise the panel and its focus request would surface only later.
+for (const entry of ['plans-select', 'tidy-open'] as const) test(`${entry} leaves the Insights page before it acts`, () => {
+  let options: { items: { id: string; testId?: string }[]; onSelect: (id: string) => void } | undefined;
+  const events: string[] = [];
+  const vc = {
+    env: { locale: 'en' }, health: { planCleanup: 1, planInsights: 1 }, read: {}, ui: { insightsPage: 0 as number | null, search: null as unknown }, cleanup: { pending: false }, failure: null,
+    setUi(patch: { insightsPage: number | null }) { Object.assign(vc.ui, patch); events.push(`ui:${vc.ui.insightsPage}`); },
+    requestTidy() { events.push(`tidy:${vc.ui.insightsPage}`); },
+  };
+  const selection = { mode: false, clear() {} };
+  const globals: Record<string, unknown> = {
+    tidyCopy: () => ({ plansMenu: 'Plans menu', archiveClosed: 'Archive closed plans…', deleteArchived: 'Delete archived plans permanently…' }),
+    selectionCopy: () => ({ select: 'Select plans' }), insightLabels: { en: { title: 'Insights' } },
+    boardEpoch: 0, selection, selectionChanged: () => { events.push(`select:${vc.ui.insightsPage}:${selection.mode}`); }, bulkCleanupAvailable: () => true, plansMenu: null,
+    moreMenu: (o: typeof options) => { options = o; return { setOptions: (next: typeof options) => { options = next; }, mount() {}, close() {}, dispose() {}, refresh() {}, root: {} }; },
+  };
+  pageFunction('showingInsights', globals);
+  pageFunction('plansMenuMount', globals);
+  assert.equal((globals.plansMenuMount as (v: unknown, p: unknown) => boolean)(vc, {}), true);
+  const id = options!.items.find(i => i.testId === entry)!.id;
+  options!.onSelect(id);
+  assert.equal(vc.ui.insightsPage, null, 'the Insights page is left');
+  assert.deepEqual(events, entry === 'tidy-open' ? ['ui:null', 'tidy:null'] : ['ui:null', 'select:null:true']);
+});

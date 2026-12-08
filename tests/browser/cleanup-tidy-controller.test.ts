@@ -1427,6 +1427,19 @@ test('cancelling Tidy moves focus to the Plans menu trigger, not to a Tidy butto
   } finally { f.stop(); }
 });
 
+test('a queued move to the Plans menu trigger is dropped when a settled paint has no trigger', async () => {
+  const f = frame('page');
+  try {
+    await until(() => !!f.vc?.read);
+    f.vc.requestTidy(); await drain();
+    f.vc.cancelTidy(); await drain();   // no trigger mounted: the request has nowhere to land
+    f.vc.invalidate(); await drain();
+    const late = f.focusable('plans-trigger');
+    f.vc.invalidate(); await drain();
+    assert.equal(late.focused, 0, 'a trigger that appears later is not focused by a stale request');
+  } finally { f.stop(); }
+});
+
 test('cancelling a selection action still returns to the action that opened it', async () => {
   const f = frame('page');
   try {

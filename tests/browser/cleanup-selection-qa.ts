@@ -143,11 +143,19 @@ try {
     await wait(`d.querySelectorAll('button[data-testid^="plan-row-"][aria-pressed="true"]').length===0`);
     check(name + '-clear', await selected() === 0);
     await click('selection-mode');
+    await wait(`!d.querySelector('[data-testid="selection-bar"]')`);
+    check(name + '-done-returns-focus-to-plans-menu', await guest(`return d.activeElement===d.querySelector('[data-testid="plans-trigger"]')`));
   }
   width = 1280;
   await c.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
   await c.send('Emulation.setTouchEmulationEnabled', { enabled: false });
   await evaluate(`qa.show('page',1280);true`); await reload();
+  // The same from the keyboard: Done removes the bar it sits in, and focus must not fall to the page.
+  await enterSelect();
+  await guest(`d.querySelector('[data-testid="selection-mode"] button').focus();return true`);
+  await key('Enter');
+  await wait(`!d.querySelector('[data-testid="selection-bar"]')`);
+  check('keyboard-done-returns-focus-to-plans-menu', await guest(`return d.activeElement===d.querySelector('[data-testid="plans-trigger"]')`));
   check('visible-active-no-per-plan-cleanup', await guest(`return !d.querySelector('[data-testid="cleanup-archive"],[data-testid="cleanup-delete"]')`));
   await enterSelect();
   await guest(`w.focus();d.querySelector('button[data-testid="plan-row-P-active"]').focus();w.__announcements=0;const n=d.querySelector('[data-testid="selection-count"]');new w.MutationObserver(()=>w.__announcements++).observe(n,{childList:true,subtree:true,characterData:true});return true`);

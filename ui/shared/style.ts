@@ -542,9 +542,6 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-plan-top>.ap-info,.ap-plan-top>.ap-actions,.ap-actions-hold{flex:none}
 /* Rail: the title shares the chooser line with Settings and More when there is a single plan. */
 .ap-plan-title-line{flex:1 1 0;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
-/* Narrow board: the chooser shows the title, so the heading beside it is visually hidden (it keeps
-   focus for a recovered read). Wider, the chooser is hidden and the heading is the title. */
-@media(max-width:819px){.ap-plan-lead:has(>.ap-board-picker)>.ap-plan-title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}}
 .ap-actions-hold{display:inline-flex}
 .ap-actions-hold:empty{display:none}
 .ap-meta>.ap-warn-badge::before{content:none}

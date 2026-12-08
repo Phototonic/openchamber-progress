@@ -7,6 +7,7 @@ import * as cleanup from '../../ui/shared/cleanup.ts';
 import { resolveLanguage } from '../../ui/shared/i18n.ts';
 import { matchedByIdentifier } from '../../ui/shared/search-view.ts';
 import { queryTokens, searchMatches } from '../../shared/plan-task-search.ts';
+import { pageFunction } from './page-hooks.ts';
 
 const LOCALES = ['en', 'ru', 'zh-CN'] as const;
 
@@ -71,4 +72,21 @@ for (const locale of LOCALES) test(`the selection bar is absent outside the mode
   assert.ok(!h.buttons.some(b => b.id === 'selection-archive'), 'actions wait for a selection');
   done!.run();
   assert.equal(mode, false); assert.equal(cleared, 1); assert.equal(changed, 1);
+});
+
+test('Select mode ends when its bar can no longer show: no read, no support, or a search that must be refreshed', () => {
+  let available = true;
+  const selection = { mode: true, cleared: 0, clear() { this.cleared++; } };
+  const globals: Record<string, unknown> = { selection, bulkCleanupAvailable: () => available };
+  pageFunction('endSelectionWithoutCleanup', globals);
+  const end = globals.endSelectionWithoutCleanup as (vc: unknown) => void;
+  const vc = { health: { planCleanup: 1 }, read: {} };
+  end(vc);
+  assert.equal(selection.mode, true, 'supported, read and available: the mode stays');
+  available = false; end(vc);
+  assert.equal(selection.mode, false, 'a retained search needing refresh ends it');
+  selection.mode = true; available = true; end({ ...vc, read: null });
+  assert.equal(selection.mode, false, 'no read ends it');
+  selection.mode = true; end({ ...vc, health: {} });
+  assert.equal(selection.mode, false, 'no cleanup support ends it');
 });

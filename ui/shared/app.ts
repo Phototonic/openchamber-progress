@@ -2101,6 +2101,8 @@ export function startView<U>(spec: ViewSpec<U>) {
       // every paint, also while its target is absent: a person who moved on keeps focus, whatever appears later.
       else if (cleanupFocusFrom !== undefined && !activeEmpty && !(cleanupFocusFrom && activeId === cleanupFocusFrom)) askFocus(null);
       else if (target) { if (target.tagName !== 'BUTTON') target.tabIndex = -1; target.focus({ preventScroll: true }); askFocus(null); }
+      // The Plans menu trigger exists whenever the service offers cleanup; a settled read without it will not bring it back by itself.
+      else if (cleanupFocus === 'plans-trigger' && vc.read && !vc.failure && !vc.cleanup.pending) askFocus(null);
     }
     const nextText = root.querySelector<HTMLTextAreaElement>('[data-testid="summary-text"]');
     const nextSupport = root.querySelector<HTMLTextAreaElement>('[data-testid="reporting-support-preview"]');
