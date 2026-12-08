@@ -21,7 +21,7 @@
 ## 4. One menu and the summary dialog
 
 - [ ] 4.1 Move Copy update, Handoff note, Preview completions, Hide quiet plans and Settings (Language, Setup, Troubleshooting) into rail More; keep More present without a plan with the quiet choice and Settings; remove the rail's gear, switch and text buttons.
-- [ ] 4.2 Give board plan More the plan actions (Copy update, Handoff note, Preview completions, Sessions, Finish as cancelled); keep the board's Settings gear. Preview completions switches to List and opens the preview through the shell's view change, List loses its own preview toggle, and incomplete coverage keeps the preview-unavailable note.
+- [ ] 4.2 Give board plan More the plan actions (Copy update, Handoff note, Preview completions, Sessions, Finish as cancelled); keep the board's Settings gear. Preview completions switches to List and opens the preview through the shell's view change, List shows its existing toggle only while the preview is open, as its close control, and incomplete coverage keeps the preview-unavailable note.
 - [ ] 4.3 Open summaries as the labelled dialog, keeping loading, retry and summary-only states and exact-copy behaviour; return focus to More.
 - [ ] 4.4 Return Setup and Troubleshooting to their actual opener on each surface; keep the language note for hosts without device storage as the one accessible explanation.
 - [ ] 4.5 Update the affected unit tests and rendered drivers (shell, preview summaries, interface language, quiet plans, plan relations, joint completion preview) and run the preview-summaries, language-reading and quiet-plans drivers locally.
@@ -31,7 +31,7 @@
 - [ ] 5.1 Add the Plans menu with Select plans, the Tidy entry and Insights, the first and last under their existing eligibility and the Tidy entry under the cleanup capability only; name the Tidy entry for the current view ("Archive closed plans…" in Current); keep the selection bar's Done control visible while selecting; make the Plans trigger the cleanup focus target with the existing deferral rules.
 - [ ] 5.2 Move Hide quiet plans into Filters with its tooltip and description; remove the idle help paragraphs, keeping the matching rule as the search field's accessible description and the submitted-search scope line.
 - [ ] 5.3 Show search results by title, with an identifier only when it is what matched, and the whole-plan count in browse-row form.
-- [ ] 5.4 Put the narrow board's chooser and Plans menu on one header row; make any count beside the chooser, and the count in its accessible name, the list's own active count.
+- [ ] 5.4 Put the narrow board's chooser and Plans menu on one header row; make any count beside the chooser the list's own active count, and make the chooser's accessible name state the title and that count with no position.
 - [ ] 5.5 Remove the sentence under the board heading that restates what opening a plan does, and the two Insights lines that explain overlapping waits and list figures that do not exist; keep the coverage column.
 - [ ] 5.6 Update cleanup, selection, search, quiet-plan and phone-layout tests and drivers, including the cleanup focus scenarios; run the cleanup driver locally.
 

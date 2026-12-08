@@ -100,7 +100,7 @@ Plan More SHALL be the one menu for a plan's secondary actions: Copy update, Han
 
 #### Scenario: Preview completions from More
 - **WHEN** the reader chooses Preview completions
-- **THEN** List is shown, on the board through the same view change as choosing its segment, and its existing completion preview opens with its existing meaning; List shows no preview toggle of its own and the preview closes with its existing exit control
+- **THEN** List is shown, on the board through the same view change as choosing its segment, and its existing completion preview opens with its existing meaning; List shows its existing preview toggle only while the preview is open, as the control that closes it, and shows no preview opener of its own
 - **AND** with incomplete coverage the entry still shows List, with the existing preview-unavailable note in place of the preview; the map's own preview action is unchanged
 
 ### Requirement: Advanced controls leave the default UI without losing facts
@@ -250,7 +250,7 @@ The board SHALL put the title, a wide plan/task search field when supported and 
 #### Scenario: Narrow board header
 - **WHEN** the board is below the 820 CSS pixel browse breakpoint
 - **THEN** the plan chooser, showing the selected plan's title, and the Plans menu share one header row
-- **AND** any count stated beside the chooser, and the count in the chooser's accessible name, is the browse list's scoped active count with the same plus mark, so every reader gets the same total, never a different one
+- **AND** any count stated beside the chooser is the browse list's scoped active count with the same plus mark, and the chooser's accessible name states the plan's title and that same count with no position, so every reader gets the same total and a closed plan never reads as a position beyond it
 
 #### Scenario: Search results read like browse rows
 - **WHEN** a submitted search lists plans and tasks
