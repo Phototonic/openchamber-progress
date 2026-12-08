@@ -11,15 +11,17 @@ interface Driver extends ProgressDriver {
 
 /**
  * Reading-owned state must survive a benign repaint, but never A→B→A or authority changes.
- * The shipped shell mounts two kinds of it: an open ⓘ explanation inside an expanded task row and the List's
- * Show all / Unfinished choice (docs/ui.md, Task view › Reading identity). The Task view, Sessions and Document
- * panels and per-task Copy details are no longer mounted (docs/ui.md, Progress list › Secondary controls), so
- * they have no state left to retire.
+ * The shipped shell mounts three kinds of it: an open ⓘ explanation inside an expanded task row, the List's
+ * Show all / Unfinished choice (docs/ui.md, Task view › Reading identity) and the Sessions panel opened from
+ * More (ui/shared/components.ts, reading-keyed; docs/ui.md, plan header Settings and More). The Task view, order,
+ * participant filter, expand/collapse and per-task Copy details are no longer mounted (docs/ui.md, Progress list ›
+ * Secondary controls), so they have no state left to retire.
  */
 export async function progressRetirementQa(d: Driver) {
   const ui = progressInput(d);
   const boardUi = boardInput(d);
   const state = (kind: string) => kind === 'info' ? '[data-info] [data-testid="info-trigger"][aria-expanded="true"]'
+    : kind === 'sessions' ? '[data-testid="surface-panel-sessions"]'
     : '[data-testid="list-filter-unfinished"] button[aria-pressed="true"]';
   const select = async (surface: string, plan: string) => {
     if (surface === 'page') {
@@ -54,11 +56,16 @@ export async function progressRetirementQa(d: Driver) {
     await d.show([surface], surface === 'page' ? 1100 : 360);
     await d.evaluate(`qa.context('${session}');true`);
     if (surface === 'panel') await d.wait(surface, `d.querySelector('[data-testid="plan-selector"] button')?.getAttribute('aria-label')?.includes('of 2:')`, 'linked session list accepted');
-    for (const kind of ['info', 'filter']) {
+    for (const kind of ['info', 'filter', 'sessions']) {
       for (const boundary of ['plan', 'session', 'store']) {
         await select(surface, 'P-export');
         if (kind === 'info') { await ui.expand(surface, 'T-csv'); await d.click(surface, 'li[data-testid="item-T-csv"] [data-info] [data-testid="info-trigger"]'); }
-        else {
+        else if (kind === 'sessions') {
+          await d.wait(surface, `d.querySelector('[data-testid="more-trigger"]')`, 'More available');
+          await d.click(surface, '[data-testid="more-trigger"]');
+          await d.wait(surface, `d.querySelector('[data-testid="more-sessions"]')`, 'Sessions item in More');
+          await d.click(surface, '[data-testid="more-sessions"]');
+        } else {
           await d.click(surface, 'details[data-testid="list-help-filters"] > summary');
           await d.click(surface, '[data-testid="list-filter-unfinished"] button');
         }
@@ -105,6 +112,8 @@ export async function progressRetirementQa(d: Driver) {
         // A retired reading starts collapsed: open the row again so a surviving explanation could show.
         if (kind === 'info') await ui.expand(surface, 'T-csv');
         d.check(`reading:${surface}:${kind}:${boundary}:no-resurrection`, await d.guest(surface, `return !d.querySelector('${selector}')`));
+        // The retired filter reading is back on its default choice, not merely collapsed.
+        if (kind === 'filter') d.check(`reading:${surface}:${kind}:${boundary}:back-to-show-all`, await d.guest(surface, `return !!d.querySelector('[data-testid="list-filter-all"] button[aria-pressed="true"]')`));
         await d.evaluate(`qa.theme('light');true`);
       }
     }

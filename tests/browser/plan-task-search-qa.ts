@@ -233,7 +233,7 @@ try {
   const setHidden = (hidden: boolean) => guest('page', hidden
     ? `Object.defineProperty(d,'visibilityState',{configurable:true,get:()=>'hidden'});d.dispatchEvent(new Event('visibilitychange'));return true`
     : `delete d.visibilityState;d.dispatchEvent(new Event('visibilitychange'));return true`);
-  const instrument = (surface = 'page') => guest(surface, `if(w.__paints)return true;w.__paints=[];const mount=d.getElementById('root'),orig=w.queueMicrotask.bind(w);w.queueMicrotask=fn=>orig(()=>{const before=mount.firstElementChild,t0=w.performance.now();fn();if(mount.firstElementChild!==before)w.__paints.push(w.performance.now()-t0)});return true`);
+  const instrument = (surface = 'page') => guest(surface, `if(w.__paints)return true;w.__paints=[];w.__paintAt=[];const mount=d.getElementById('root'),orig=w.queueMicrotask.bind(w);w.queueMicrotask=fn=>orig(()=>{const before=mount.firstElementChild,t0=w.performance.now();fn();if(mount.firstElementChild!==before){w.__paints.push(w.performance.now()-t0);w.__paintAt.push(Math.round(parent.performance.now()))}});return true`);
   const paints = (surface = 'page') => guest<number[]>(surface, `return (w.__paints??[]).splice(0)`);
   const pageErrors = () => c.events.map((e) => String(e.params.exceptionDetails?.exception?.description ?? e.params.args?.map((a: any) => a.value ?? a.description).join(' ') ?? '').split('\n')[0].slice(0, 160));
   const T = (plan: string, item: string, source = 'source-alpha') => `[data-testid="search-task-${source}/${plan}/${item}"]`;
@@ -915,7 +915,9 @@ try {
       const mark = await evaluate<number>('qa.replies.length'), layouts = await guest<number>(surface, 'return w.mapPreview.cpu.layouts');
       await wait(surface, `qa.replies.slice(${mark}).filter(r=>r.frame==='${surface}'&&r.path==='/v1/plans'&&r.status===200).length>=2`, 'two completed unchanged polls');
       const idle = await evaluate<any[]>(`qa.replies.slice(${mark}).filter(r=>r.frame==='${surface}')`);
-      check(`map-large:${name}:unchanged-polls-no-graph-detail-layout`, !idle.some(r=>r.path==='/v1/plan'&&!r.head||r.path==='/v1/plan-graph') && await guest<number>(surface, 'return w.mapPreview.cpu.layouts') === layouts);
+      // At most one first-page head per completed poll for the one plan with ready detail (docs/ui.md, Waiting delegation notes).
+      const completedPolls = idle.filter(r => r.path === '/v1/plans' && r.status === 200).length, idleHeads = idle.filter(r => r.path === '/v1/plan' && r.head).length;
+      check(`map-large:${name}:unchanged-polls-no-graph-detail-layout`, !idle.some(r=>r.path==='/v1/plan'&&!r.head||r.path==='/v1/plan-graph') && idleHeads <= completedPolls && await guest<number>(surface, 'return w.mapPreview.cpu.layouts') === layouts, undefined, { completedPolls, heads: idleHeads });
       // A real paged read is held across visibility retirement, then released. A visible peer's
       // two ordinary polls bound the observation without assuming/subtracting a poll interval.
       const peer = surface === 'page' ? 'panel' : 'page';
@@ -2455,9 +2457,12 @@ try {
     const idleMark = await evaluate<number>('qa.replies.length');
     for (const surface of ['panel', 'page']) await paints(surface);
     await wait('page', `['panel','page'].every(f=>qa.replies.slice(${idleMark}).filter(r=>r.frame===f&&r.path==='/v1/plans'&&r.status===200).length>=2)`, 'two completed ordinary polls');
-    const idleReplies = await evaluate<any[]>(`qa.replies.slice(${idleMark})`);
+    // Page and rail only: Work Status never sends reportedDurations, so its detail reads would look like heads.
+    const idleReplies = await evaluate<any[]>(`qa.replies.slice(${idleMark}).filter(r=>r.frame==='page'||r.frame==='panel')`);
     const idlePaints = await Promise.all(['panel', 'page'].map(f => paints(f)));
-    check('large:unchanged-polls-no-detail-or-repaint', !idleReplies.some(r => r.path === '/v1/plan' && !r.head) && idlePaints.every(p => p.length === 0), undefined, { detail: idleReplies.filter(r => r.path === '/v1/plan' && !r.head).length, heads: idleReplies.filter(r => r.head).length, paints: idlePaints });
+    // At most one first-page head per completed poll per surface (one plan with ready detail each).
+    const idlePolls = idleReplies.filter(r => r.path === '/v1/plans' && r.status === 200).length, idleHeads = idleReplies.filter(r => r.path === '/v1/plan' && r.head).length;
+    check('large:unchanged-polls-no-detail-or-repaint', !idleReplies.some(r => r.path === '/v1/plan' && !r.head) && idleHeads <= idlePolls && idlePaints.every(p => p.length === 0), undefined, { detail: idleReplies.filter(r => r.path === '/v1/plan' && !r.head).length, heads: idleHeads, polls: idlePolls, paints: idlePaints });
     perf.idle = { completedPollsPerSurface: 2, detailRequests: idleReplies.filter(r => r.path === '/v1/plan' && !r.head).length, dataRepaints: idlePaints.map(p => p.length) };
 
     await evaluate(`qa.holds.push({tag:'large-hidden',path:'/v1/plan',frame:'page',cursor:true});true`);
@@ -2529,14 +2534,24 @@ try {
     // Unchanged polls are one `/v1/search-state` each, plus the documented background reads: the selected plan's first-page head
     // (delegation overlay; docs/ui.md, Waiting delegation notes) and one Needs you recheck page while loaded inbox pages exist (docs/ui.md, Needs you inbox:
     // re-traversed one continuation page per refresh in the background data lane, which also repaints). Never a list read, a detail
-    // continuation page, a durations/detail first page or a second head or recheck within one poll.
+    // continuation page, a durations/detail first page or a second head or recheck within one poll. An unchanged poll does not
+    // repaint (docs/ui.md, comparison paints); the documented repaints are a recheck's busy mark and its settle (background data lane),
+    // so no recheck means no repaint of search-state polls. Measured today: each unchanged first-page head reply also repaints the
+    // page once (timeline in the facts). That is allowed here as one per head, not as a free allowance: 2 per recheck + 1 per head.
     const pollCount = unchanged.filter(r => r.path === '/v1/search-state').length;
     const heads = unchanged.filter(r => r.path === '/v1/plan'), rechecks = unchanged.filter(r => r.path === '/v1/needs-you');
+    const perPoll: { heads: number; rechecks: number }[] = [];
+    for (const r of unchanged) {
+      if (r.path === '/v1/search-state') perPoll.push({ heads: 0, rechecks: 0 });
+      else if (r.path === '/v1/plan' || r.path === '/v1/needs-you') { if (!perPoll.length) perPoll.push({ heads: 0, rechecks: 0 }); perPoll[perPoll.length - 1][r.path === '/v1/plan' ? 'heads' : 'rechecks']++; }
+    }
+    const paintAt = await guest<number[]>('page', `return (w.__paintAt??[]).splice(0)`);
     const repaints = (await paints()).length;
+    const timeline = [...unchanged.map((r: any) => [Math.round(r.at), r.path + (r.query?.cursor ? '#cursor' : '')]), ...paintAt.map(t => [t, 'PAINT'])].sort((a: any, b: any) => a[0] - b[0]).map((x: any) => `${x[0] - Math.round(mark)} ${x[1]}`);
     check('capture:unchanged-polls', pollCount >= 2 && unchanged.every(r => ['/v1/search-state', '/v1/plan', '/v1/needs-you'].includes(r.path))
-      && heads.length <= pollCount && heads.every((r: any) => !r.query?.cursor && r.query?.reportedDurations === undefined)
-      && rechecks.length <= pollCount && rechecks.every((r: any) => !!r.query?.cursor) && repaints <= 3 * pollCount,
-      ['Only search-state polls, one head and one inbox recheck page per poll; no list or detail reads; repaints bounded to the background lane'], { pollCount, heads: heads.length, rechecks: rechecks.length, repaints });
+      && perPoll.every(p => p.heads <= 1 && p.rechecks <= 1) && heads.every((r: any) => !r.query?.cursor && r.query?.reportedDurations === undefined)
+      && rechecks.every((r: any) => !!r.query?.cursor) && repaints <= 2 * rechecks.length + heads.length,
+      ['Only search-state polls, at most one head and one inbox recheck page per poll; no list or detail reads; repaints only for rechecks and head replies'], { pollCount, heads: heads.length, rechecks: rechecks.length, repaints, perPoll, timeline });
     // Hold the off reply after the service captured it, then hide and re-enable capture.
     await evaluate(`qa.holds.push({tag:'capture-held',path:'/v1/search-state',frame:'page'});true`);
     fx.setCapture(false);
@@ -2592,7 +2607,8 @@ try {
     await wait('page', `d.querySelector('article[data-testid="plan-P-0905-recent"] .ap-tasks[data-complete]')`, 'R5 again');
     await sleep(300);
     race('J1-B4:recent-selection-reused', (await detailReads('P-0905-recent')).length === recentBefore, ['A recently opened result is reused without a new detail read'], { before: recentBefore, after: (await detailReads('P-0905-recent')).length });
-    race('J1-B4:recent-selection-only-head-polls', (await headPolls('P-0905-recent')).length - recentPollsBefore <= 2 && (await headPolls('P-0905-recent')).every((r: any) => !r.query?.cursor), ['The reused plan costs at most the frame’s own first-page polls: no continuation page'], (await headPolls('P-0905-recent')).map((r: any) => r.query));
+    const recentPolls = (await headPolls('P-0905-recent')).slice(recentPollsBefore);
+    race('J1-B4:recent-selection-only-head-polls', recentPolls.length <= 2 && recentPolls.every((r: any) => !r.query?.cursor), ['The reused plan costs at most the frame’s own first-page polls since it was reopened: no continuation page'], recentPolls.map((r: any) => r.query));
     const oldBefore = (await detailReads('P-0901-recent')).length;
     await click('page', H('P-0901-recent'));
     await wait('page', `d.querySelector('article[data-testid="plan-P-0901-recent"] .ap-tasks[data-complete]')`, 'R1 again');
