@@ -547,7 +547,8 @@ function inboxContent({ panel, env, options, state, m, hidden, surface, lead }: 
     }, 'outline', copy?.pending ?? false);
     if (device?.canHide) button(actions, 'needs-you-hide', c.hide, () => {
       const key = hiddenItemKey(panel.storeId ?? '', row);
-      options.focus('needs-you-toggle');
+      // The rail keeps focus in its open sheet, where Undo appears; the board returns it to its opener.
+      options.focus(surface === 'panel' ? 'needs-you-heading' : 'needs-you-toggle');
       void device.hide(key).then(ok => { if (ok && state.matches(options.identity)) { state.undo = key; state.opened = null; options.changed(); } });
     }, 'ghost');
     facts.append(actions, status, fallback); li.append(facts); list.append(li);
