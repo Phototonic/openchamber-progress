@@ -433,8 +433,8 @@ const railPaint = (f: ReturnType<typeof fixture>, plan: any = null) => {
   return { root, chooser, opened };
 };
 const boardPaint = (f: ReturnType<typeof fixture>, plan: any = null) => { f.options.board = true; return f.paint(plan); };
-const summaryOf = (log: string[]) => ({
-  preview: null as any, open: (mode: string, opener?: string) => log.push(`open:${mode}:${opener}`), close: () => log.push('close'),
+const summaryOf = (log: string[], accepts = () => true) => ({
+  preview: null as any, open: (mode: string, opener?: string) => { log.push(`open:${mode}:${opener}`); return accepts(); }, close: () => log.push('close'), retire: () => log.push('retire'),
   copy() {}, retry() {}, summaryOnly() {},
 });
 const focusRoot = (log: { focused: string }): any => ({ contains: () => true, querySelector: (selector: string) => ({ focus: () => { log.focused = selector; } }) });
@@ -553,9 +553,9 @@ test('the summary dialog is drawn only while controller and owner agree, titled 
   const view = summaryOf(log);
   view.preview = { generation: 1, mode: 'progress', text: 'x', message: '', canRetry: false, canSummaryOnly: false, copying: false, status: '' };
   f.vc.summary = () => view;
-  // The controller holds a preview but the owner has no dialog open: the preview is retired.
+  // The controller holds a preview but the owner has no dialog open: the preview is retired silently.
   railPaint(f, f.plan);
-  assert.deepEqual(log, ['close']);
+  assert.deepEqual(log, ['retire']);
   assert.equal(f.dialogs.length, 0);
   // Both open: the dialog is drawn, named for its mode.
   log.length = 0;
@@ -567,9 +567,10 @@ test('the summary dialog is drawn only while controller and owner agree, titled 
   view.preview.mode = 'handoff';
   railPaint(f, f.plan);
   assert.equal(f.dialogs[1].options.title, 'Заметка для передачи');
-  // Close and Escape reach the owner through the dialog: the controller's preview closes with it.
+  // Close and Escape reach the owner through the dialog: the controller's preview retires with it,
+  // and the owner alone decides about focus.
   f.dialogs[1].owner.close('summary', true);
-  assert.deepEqual(log, ['close']);
+  assert.deepEqual(log, ['retire']);
   assert.equal(f.vc.overlay.isOpen('summary'), false);
   // A preview the controller no longer holds closes the dialog.
   f.vc.overlay.open({ id: 'summary', kind: 'dialog', opener: 'more-trigger' });
@@ -637,4 +638,77 @@ test('no Preview completions row without a reading or without two assumable task
   f.vc.reading = null;
   railPaint(f, f.plan);
   assert.equal(moreOf(f).items.some((i: any) => i.id === 'preview-completions'), false);
+});
+
+// The controller can refuse an open (its reading moved on since this paint); the dialog is never opened blank.
+test('Copy update refused by the controller retries once against fresh state, then opens nothing', () => {
+  const f = fixture();
+  const log: string[] = [];
+  const stale = summaryOf(log, () => false), fresh = summaryOf(log, () => true);
+  let next: any = stale;
+  f.vc.summary = () => next;
+  railPaint(f, f.plan);
+  next = fresh;
+  moreOf(f).onSelect('summary-progress');
+  assert.deepEqual(log, ['open:progress:more-trigger', 'open:progress:more-trigger'], 'retried once on the fresh view');
+  assert.equal(f.vc.overlay.isOpen('summary'), true, 'the fresh open is shown');
+  f.vc.overlay.close('summary', false);
+  log.length = 0;
+  next = summaryOf(log, () => false);
+  moreOf(f).onSelect('summary-handoff');
+  assert.equal(f.vc.overlay.isOpen('summary'), false, 'a refused open draws no blank dialog');
+  assert.equal(log.length, 2, 'one retry, no loop');
+});
+// One overlay at a time: a temporary panel replaces the summary dialog.
+test('opening Sessions, Setup or Troubleshooting closes the summary dialog', () => {
+  for (const [rail, kind] of [[true, 'sessions'], [true, 'setup'], [true, 'troubleshooting'], [false, 'sessions'], [false, 'setup']] as const) {
+    const f = fixture();
+    const log: string[] = [];
+    f.vc.summary = () => summaryOf(log);
+    const paint = () => rail ? railPaint(f, f.plan) : boardPaint(f, f.plan);
+    paint();
+    f.vc.overlay.open({ id: 'summary', kind: 'dialog', opener: 'more-trigger' });
+    assert.equal(f.vc.overlay.isOpen('summary'), true);
+    (kind === 'sessions' || rail ? moreOf(f) : f.menus.find(m => m.settings)).onSelect(kind);
+    assert.equal(f.vc.overlay.isOpen('summary'), false, `${rail ? 'rail' : 'board'} ${kind}`);
+    assert.equal(f.shell.activePanel, kind);
+  }
+});
+// The result of Preview completions is never a silent no-op.
+test('Preview completions moves focus to the unavailable note when that is the result', () => {
+  const f = fixture();
+  previewDetail(f, 'partial');
+  previewReading(f);
+  railPaint(f, f.plan);
+  f.shell.switchView('list', () => {}, 'en');
+  moreOf(f).onSelect('preview-completions');
+  const log = { focused: '' };
+  f.shell.afterPaint({ contains: () => true, querySelector: (selector: string) => selector.includes('preview-unavailable') ? { focus: () => { log.focused = selector; } } : null } as any);
+  assert.equal(log.focused, '[data-testid="preview-unavailable"]');
+});
+test('Preview completions leaves focus alone when the preview itself opens', () => {
+  const f = fixture();
+  previewDetail(f, 'complete');
+  previewReading(f);
+  railPaint(f, f.plan);
+  f.shell.switchView('map', () => {}, 'en');
+  moreOf(f).onSelect('preview-completions');
+  const log = { focused: '' };
+  f.shell.afterPaint({ contains: () => true, querySelector: () => null } as any);
+  assert.equal(log.focused, '');
+});
+// A temporary panel open after a Map switch: Preview completions closes it and shows List.
+test('Preview completions closes an open temporary panel and shows List', () => {
+  const f = fixture();
+  previewDetail(f, 'complete');
+  previewReading(f);
+  const views: string[] = [];
+  railPaint(f, f.plan);
+  f.shell.switchView('map', (view: string) => views.push(view), 'en');
+  moreOf(f).onSelect('sessions');
+  assert.equal(f.shell.activePanel, 'sessions');
+  railPaint(f, f.plan);
+  moreOf(f).onSelect('preview-completions');
+  assert.equal(f.shell.activePanel, null, 'the panel is closed');
+  assert.deepEqual(views, ['list']);
 });

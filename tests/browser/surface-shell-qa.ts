@@ -615,7 +615,7 @@ try {
     const url = await evaluate<string>(`(()=>{const s=${js(surface)};qa.mode='setup-refused';qa.seed(undefined);Object.assign(qa.ctx,{locale:${js(locale)},device:{formFactor:${js(size === 390 ? 'phone' : 'desktop')},pointer:${js(size === 390 ? 'coarse' : 'fine')},insets:{top:0,right:0,bottom:0,left:0},keyboard:0}});qa.show(s,${size});qa.reload(s);return frame(s).src})()`);
     await wait(surface, `w.location.href===${js(url)} && d.documentElement.lang===${js(locale)} && !!d.querySelector('[data-testid="state-setup-refused"]')`);
     const refusal = await guest<string>(surface, `return d.querySelector('[data-testid="state-setup-refused"]').textContent`);
-    check(`${id}-guidance`, refusal.includes(t.setup) && (locale === 'zh-CN' ? refusal.includes('设置菜单') : refusal.includes(t.settings)), refusal);
+    check(`${id}-guidance`, refusal.includes(t.setup) && refusal.includes(t.settings) && (surface === 'panel' ? refusal.includes(t.more) : !refusal.includes(t.more)), refusal);
     check(`${id}-not-outage-or-empty`, await guest(surface, `return !d.querySelector('[data-testid="state-unavailable"],[data-testid="setup-needed"],[data-testid="empty-state"]')`));
     check(`${id}-admission-only`, await evaluate(`qa.requests.slice(${mark}).filter(q=>q.surface===${js(surface)}).map(q=>q.path).join(',')==='/health,/v1/setup,/health'`));
     const opening = await evaluate<number>('qa.requests.length');

@@ -137,10 +137,10 @@ const RUSSIAN = {
   'Tasks': 'Задачи', 'This plan has no tasks yet.': 'В этом плане пока нет задач.', 'No task rows are recorded in this plan, only groups.': 'В плане записаны только группы, без задач.',
   'Tasks in {title}, in plan order': 'Задачи плана {title} в порядке плана',
   'Task view': 'Вид задач', 'Show tasks': 'Показать задачи', 'Show all': 'Показать все', 'Order': 'Порядок', 'By attention': 'По вниманию', 'Plan order': 'Порядок плана',
-  'Expand all': 'Развернуть все', 'Collapse all': 'Свернуть все', 'Copy progress update…': 'Копировать сводку прогресса…', 'Copy handoff…': 'Копировать передачу работы…',
+  'Expand all': 'Развернуть все', 'Collapse all': 'Свернуть все', 
   'Task view options…': 'Параметры вида задач…', 'Show by attention': 'Показать по вниманию', 'Show in plan order': 'Показать в порядке плана', 'Expand all tasks': 'Развернуть все задачи', 'Collapse all tasks': 'Свернуть все задачи',
-  'tasks': 'задачи', 'history': 'история', 'Plan summaries': 'Сводки плана', 'Progress update preview': 'Предпросмотр сводки прогресса', 'Handoff preview': 'Предпросмотр передачи работы',
-  'Review the Markdown, then copy it.': 'Проверьте Markdown, затем скопируйте.', 'Markdown preview (read-only)': 'Предпросмотр Markdown (только чтение)',
+  'tasks': 'задачи', 'history': 'история', 
+  'Markdown preview (read-only)': 'Предпросмотр Markdown (только чтение)',
   'Copy Markdown': 'Копировать Markdown', 'Retry': 'Повторить', 'Preview summary only': 'Только краткая сводка',
   'Revisions': 'Ревизии', 'plan reported': 'план записан', 'tasks revised': 'задачи изменены', 'outcome reported': 'результат записан', 'progress update': 'обновление прогресса',
   'Revision {n}': 'Ревизия {n}', 'Only the first {n} revisions are shown.': 'Показаны только первые {n} ревизий.',
@@ -254,10 +254,10 @@ const CHINESE: Record<CopyKey, string> = {
   'Tasks': '任务', 'This plan has no tasks yet.': '此计划尚无任务。', 'No task rows are recorded in this plan, only groups.': '此计划没有记录任务行，只有分组。',
   'Tasks in {title}, in plan order': '{title} 中按计划顺序排列的任务',
   'Task view': '任务视图', 'Show tasks': '显示任务', 'Show all': '显示全部', 'Order': '顺序', 'By attention': '按关注程度', 'Plan order': '计划顺序',
-  'Expand all': '全部展开', 'Collapse all': '全部折叠', 'Copy progress update…': '复制进度更新…', 'Copy handoff…': '复制交接内容…',
+  'Expand all': '全部展开', 'Collapse all': '全部折叠', 
   'Task view options…': '任务视图选项…', 'Show by attention': '按关注程度显示', 'Show in plan order': '按计划顺序显示', 'Expand all tasks': '展开所有任务', 'Collapse all tasks': '折叠所有任务',
-  'tasks': '任务', 'history': '历史记录', 'Plan summaries': '计划摘要', 'Progress update preview': '进度更新预览', 'Handoff preview': '交接内容预览',
-  'Review the Markdown, then copy it.': '请检查 Markdown 后再复制。', 'Markdown preview (read-only)': 'Markdown 预览（只读）',
+  'tasks': '任务', 'history': '历史记录', 
+  'Markdown preview (read-only)': 'Markdown 预览（只读）',
   'Copy Markdown': '复制 Markdown', 'Retry': '重试', 'Preview summary only': '仅预览摘要',
   'Revisions': '修订记录', 'plan reported': '已报告计划', 'tasks revised': '任务已修订', 'outcome reported': '已报告结果', 'progress update': '进度更新',
   'Revision {n}': '修订 {n}', 'Only the first {n} revisions are shown.': '仅显示前 {n} 个修订。',
@@ -717,9 +717,9 @@ function markLineStarts(meta: HTMLElement) {
 }
 
 const SHELL_COPY = {
-  en: { copyUpdate: 'Copy update', handoffNote: 'Handoff note', previewCompletions: 'Preview completions', hideQuiet: 'Hide quiet plans', progressTitle: 'Progress update', more: 'More', back: 'Back', document: 'Plan document', history: 'History', sessions: 'Sessions', setup: 'Setup', troubleshooting: 'Troubleshooting', language: 'Language', automatic: 'Automatic (OpenChamber)', unsupported: "Follows OpenChamber’s language on this version.", progress: 'Copy progress update…', handoff: 'Copy handoff note…', advanced: 'Advanced details', newHistory: 'More, new history', help: 'Help & filters', all: 'Show all', unfinished: 'Unfinished', pending: 'not started', working: 'in progress', blocked: 'blocked', skipped: 'skipped', done: 'All done' },
-  ru: { copyUpdate: 'Копировать отчёт', handoffNote: 'Заметка для передачи', previewCompletions: 'Предпросмотр завершений', hideQuiet: 'Скрыть планы без отчётов', progressTitle: 'Обновление прогресса', more: 'Ещё', back: 'Назад', document: 'Документ плана', history: 'История', sessions: 'Сессии', setup: 'Настройка', troubleshooting: 'Устранение неполадок', language: 'Язык', automatic: 'Автоматически (OpenChamber)', unsupported: 'В этой версии используется язык OpenChamber.', progress: 'Скопировать прогресс…', handoff: 'Скопировать заметку для передачи…', advanced: 'Дополнительные сведения', newHistory: 'Ещё, есть новая история', help: 'Справка и фильтры', all: 'Показать всё', unfinished: 'Незавершённые', pending: 'не начато', working: 'в работе', blocked: 'заблокировано', skipped: 'пропущено', done: 'Всё выполнено' },
-  'zh-CN': { copyUpdate: '复制更新', handoffNote: '交接备注', previewCompletions: '预览任务完成', hideQuiet: '隐藏久未更新的计划', progressTitle: '进度更新', more: '更多', back: '返回', document: '计划文档', history: '历史', sessions: '会话', setup: '设置', troubleshooting: '故障排查', language: '语言', automatic: '自动（OpenChamber）', unsupported: '此版本跟随 OpenChamber 的语言。', progress: '复制进度更新…', handoff: '复制交接备注…', advanced: '高级详情', newHistory: '更多，有新历史', help: '帮助与筛选', all: '显示全部', unfinished: '未完成', pending: '未开始', working: '进行中', blocked: '受阻', skipped: '已跳过', done: '全部完成' },
+  en: { copyUpdate: 'Copy update', handoffNote: 'Handoff note', previewCompletions: 'Preview completions', hideQuiet: 'Hide quiet plans', progressTitle: 'Progress update', more: 'More', back: 'Back', document: 'Plan document', history: 'History', sessions: 'Sessions', setup: 'Setup', troubleshooting: 'Troubleshooting', language: 'Language', automatic: 'Automatic (OpenChamber)', unsupported: "Follows OpenChamber’s language on this version.", advanced: 'Advanced details', newHistory: 'More, new history', help: 'Help & filters', all: 'Show all', unfinished: 'Unfinished', pending: 'not started', working: 'in progress', blocked: 'blocked', skipped: 'skipped', done: 'All done' },
+  ru: { copyUpdate: 'Копировать отчёт', handoffNote: 'Заметка для передачи', previewCompletions: 'Предпросмотр завершений', hideQuiet: 'Скрыть планы без отчётов', progressTitle: 'Обновление прогресса', more: 'Ещё', back: 'Назад', document: 'Документ плана', history: 'История', sessions: 'Сессии', setup: 'Настройка', troubleshooting: 'Устранение неполадок', language: 'Язык', automatic: 'Автоматически (OpenChamber)', unsupported: 'В этой версии используется язык OpenChamber.', advanced: 'Дополнительные сведения', newHistory: 'Ещё, есть новая история', help: 'Справка и фильтры', all: 'Показать всё', unfinished: 'Незавершённые', pending: 'не начато', working: 'в работе', blocked: 'заблокировано', skipped: 'пропущено', done: 'Всё выполнено' },
+  'zh-CN': { copyUpdate: '复制更新', handoffNote: '交接备注', previewCompletions: '预览任务完成', hideQuiet: '隐藏久未更新的计划', progressTitle: '进度更新', more: '更多', back: '返回', document: '计划文档', history: '历史', sessions: '会话', setup: '初始设置', troubleshooting: '故障排查', language: '语言', automatic: '自动（OpenChamber）', unsupported: '此版本跟随 OpenChamber 的语言。', advanced: '高级详情', newHistory: '更多，有新历史', help: '帮助与筛选', all: '显示全部', unfinished: '未完成', pending: '未开始', working: '进行中', blocked: '受阻', skipped: '已跳过', done: '全部完成' },
 } satisfies Record<InterfaceLanguage, Record<string, string>>;
 export const shellCopy = (locale: string) => {
   const language = resolveLanguage('auto', locale);
@@ -754,6 +754,8 @@ export class ProgressShell {
   private menu: ReturnType<typeof moreMenu> | null = null;
   private settings: ReturnType<typeof moreMenu> | null = null;
   private focus: 'heading' | 'more' | 'settings' | 'document' | 'document-heading' | null = null;
+  /** Preview completions was chosen: the unavailable note, if that is what List shows, takes focus once. */
+  private noteFocus = false;
   private previousView: Exclude<DetailView, 'document'> = 'list';
   /** The board paints a Settings gear of its own; the rail's Settings is an entry of More. */
   private board = false;
@@ -808,6 +810,10 @@ export class ProgressShell {
     if (this.settings && !root.contains(this.settings.root)) { this.settings.dispose(); this.settings = null; }
     this.menu?.refresh();
     this.settings?.refresh();
+    if (this.noteFocus) {
+      this.noteFocus = false;
+      root.querySelector<HTMLElement>('[data-testid="preview-unavailable"]')?.focus({ preventScroll: true });
+    }
     const target = this.focus && {
       heading: '[data-testid="surface-panel-heading"]', more: '[data-testid="more-trigger"]', settings: '[data-testid="settings-trigger"]',
       document: '[data-testid="plan-view-document"] button', 'document-heading': '[data-testid="document-heading"]',
@@ -817,13 +823,17 @@ export class ProgressShell {
   }
   private open<U>(vc: ViewContext<U>, kind: SurfacePanel, key: string, openPanel: ((kind: SurfacePanel) => void) | undefined, from: 'more' | 'settings') {
     if (this.key !== key) return;
+    // One overlay at a time: a temporary panel replaces the summary dialog. The panel takes focus.
+    vc.overlay.close(SUMMARY_DIALOG, false);
     this.opener = kind === 'sessions' ? 'more' : from;
     this.setPanel(kind); this.focus = 'heading'; openPanel?.(kind); vc.setUi({});
   }
   /** Copy update or Handoff note: the controller loads it; the dialog draws it for this reading. */
-  private openSummary<U>(vc: ViewContext<U>, summary: SummaryView, mode: SummaryMode, key: string) {
+  private openSummary<U>(vc: ViewContext<U>, plan: PlanView, summary: SummaryView, mode: SummaryMode, key: string) {
     if (this.key !== key) return;
-    summary.open(mode, MORE_TRIGGER);
+    // The view of this paint may be stale (a background poll moved the reading on): try the fresh one
+    // once. If that refuses too, nothing opens and focus stays on More; never a blank dialog.
+    if (!summary.open(mode, MORE_TRIGGER) && !vc.summary(plan)?.open(mode, MORE_TRIGGER)) return;
     vc.overlay.open({ id: SUMMARY_DIALOG, kind: 'dialog', opener: MORE_TRIGGER });
   }
   /**
@@ -834,10 +844,13 @@ export class ProgressShell {
    */
   private summaryDialog<U>(vc: ViewContext<U>, summary: SummaryView | null, t: ReturnType<typeof shellCopy>) {
     const overlay = vc.overlay, state = summary?.preview ?? null;
-    if (!summary || !state) { if (overlay.isOpen(SUMMARY_DIALOG)) overlay.close(SUMMARY_DIALOG, false); return null; }
-    if (!overlay.isOpen(SUMMARY_DIALOG)) { summary.close(); return null; }
-    // The dialog's Close and Escape close the owner's state only; the controller's preview goes with it.
-    const owner: OverlayOwner = { ...overlay, close: (id, returnFocus) => { summary.close(); return overlay.close(id, returnFocus); } };
+    // The controller no longer holds a preview: the dialog goes, and the owner's own rules decide about focus.
+    if (!summary || !state) { if (overlay.isOpen(SUMMARY_DIALOG)) overlay.close(SUMMARY_DIALOG, true); return null; }
+    // The owner has no dialog open: retire the preview silently (no focus move, no extra paint).
+    if (!overlay.isOpen(SUMMARY_DIALOG)) { summary.retire(); return null; }
+    // The dialog's Close and Escape close the owner's state only; the controller's preview goes with it,
+    // silently, because the owner returns focus under its own rules.
+    const owner: OverlayOwner = { ...overlay, close: (id, returnFocus) => { summary.retire(); return overlay.close(id, returnFocus); } };
     return dialogPanel(owner, {
       id: SUMMARY_DIALOG, title: state.mode === 'progress' ? t.progressTitle : t.handoffNote, closeLabel: say('Close', vc.env.locale),
       body: summaryBody(summary, state, vc.env.locale),
@@ -848,6 +861,9 @@ export class ProgressShell {
   /** Shows List, as choosing its segment does, with the completion preview open when it can be. */
   private previewCompletions<U>(vc: ViewContext<U>, plan: PlanView, offer: CompletionOffer, key: string) {
     if (this.key !== key) return;
+    // Already on List, or the offer changed between click and paint: the unavailable note, when it is
+    // the result, takes focus so the choice is never a silent no-op. A preview that opens keeps More.
+    this.noteFocus = true;
     if (offer.state === 'available' && vc.reading) {
       const saved = vc.reading.current()?.preview;
       if (saved?.revision !== plan.revision || saved.token !== offer.token) vc.reading.set({ preview: { revision: plan.revision, token: offer.token, selected: [] } });
@@ -897,8 +913,8 @@ export class ProgressShell {
     const summary = plan ? vc.summary(plan) : null;
     if (plan) {
       if (summary) {
-        add('summary-progress', t.copyUpdate, () => this.openSummary(vc, summary, 'progress', key));
-        add('summary-handoff', t.handoffNote, () => this.openSummary(vc, summary, 'handoff', key));
+        add('summary-progress', t.copyUpdate, () => this.openSummary(vc, plan, summary, 'progress', key));
+        add('summary-handoff', t.handoffNote, () => this.openSummary(vc, plan, summary, 'handoff', key));
       }
       const offer = ready ? completionOffer(vc.env, vc.reading, ready, dependencyTasksOf(plan, ready)) : NO_OFFER;
       if (offer.state !== 'none') add('preview-completions', t.previewCompletions, () => this.previewCompletions(vc, plan, offer, key));
@@ -2254,7 +2270,9 @@ function completionPreview(p: Paint) {
       ru: 'Предпросмотр завершения недоступен: данные о зависимостях неполны.',
       'zh-CN': '前置条件信息不完整，暂时无法预览任务完成后的变化。',
     }[p.env.locale];
-    return testid(el('p', 'ap-note', unavailable), 'preview-unavailable');
+    const note = testid(el('p', 'ap-note', unavailable), 'preview-unavailable');
+    note.tabIndex = -1;
+    return note;
   }
   const candidates = [...tasks!].filter(([, t]) => canAssumeCompletion(t.status));
   const words = completionWords[p.env.locale];
@@ -2446,7 +2464,7 @@ export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options
     const r = proj.readiness;
     const entries = new Map<string, ReadinessEntry>();
     if (r.state === 'ready') for (const list of Object.values(r.groups)) for (const e of list) entries.set(e.item.id, e);
-        const index = reading ? participantIndex(plan, ready) : null;
+    const index = reading ? participantIndex(plan, ready) : null;
     const discoveries = new Map<string, string[]>();
     for (const item of ready.items) {
       if (!item.discoveredFrom || item.kind !== 'task') continue;
@@ -2789,7 +2807,7 @@ const FAILURES: Record<InterfaceLanguage, typeof FAILURE_COPY> = {
     invalid: { title: '无法读取进度', body: '进度服务返回了此视图无法使用的响应。' },
     'not-found': { title: '该计划已不再可用', body: '请选择其他计划。' },
     'setup-lost': { title: '暂时无法读取进度设置', body: '请检查设置，未更改或删除任何内容。' },
-    'setup-refused': { title: '无法验证进度设置', body: '请打开设置菜单并选择「设置」查看原因。' },
+    'setup-refused': { title: '无法验证进度设置', body: '请打开「设置」→「初始设置」查看原因。' },
   },
 };
 export const failureCopy = (kind: ReadFailure['kind'], locale: InterfaceLanguage = 'en') => FAILURES[locale][kind];
@@ -2813,11 +2831,18 @@ export const retryRead = (vc: { handoff: (h: { heading: (root: HTMLElement) => H
   vc.retry();
 };
 
-export function failureBlock(failure: ReadFailure, onRetry?: () => void, locale: InterfaceLanguage = 'en') {
+/** The rail has no Settings gear: it reaches Setup through More → Settings. */
+const RAIL_SETUP_REFUSED: Record<InterfaceLanguage, string> = {
+  en: 'Open More → Settings → Setup to see what needs attention.',
+  ru: 'Откройте «Ещё» → «Настройки» → «Настройка», чтобы узнать причину.',
+  'zh-CN': '请打开「更多」→「设置」→「初始设置」查看原因。',
+};
+export function failureBlock(failure: ReadFailure, onRetry?: () => void, locale: InterfaceLanguage = 'en', rail = false) {
   const slot = testid(el('div'), `state-${failure.kind}`);
   slot.setAttribute('role', 'alert');
   const copy = failureCopy(failure.kind, locale);
-  mountBanner(slot, { tone: failure.kind === 'disconnected' || failure.kind === 'paused' || failure.kind === 'busy' ? 'warning' : 'error', title: copy.title, body: copy.body, action: onRetry ? { label: say('Try again', locale), onClick: onRetry } : undefined });
+  const body = rail && failure.kind === 'setup-refused' ? RAIL_SETUP_REFUSED[locale] : copy.body;
+  mountBanner(slot, { tone: failure.kind === 'disconnected' || failure.kind === 'paused' || failure.kind === 'busy' ? 'warning' : 'error', title: copy.title, body, action: onRetry ? { label: say('Try again', locale), onClick: onRetry } : undefined });
   return slot;
 }
 

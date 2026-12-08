@@ -122,7 +122,8 @@ await checkReadingSurfaces(fx => {
   await wait(node(hook('preview-item-C')));
   await click(toggle);
   await wait('!' + node(toggle) + ' && !' + node(hook('preview-item-C')));
-  await wait('d.activeElement !== d.body && d.activeElement.isConnected');
+  // The explicit close returns focus to the More button that opened the preview.
+  await wait("d.activeElement.matches('[data-testid=more-trigger]')");
   {
     await previewFromMore();
     await guest(option + '.focus()');

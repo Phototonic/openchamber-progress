@@ -194,7 +194,7 @@ startView<Ui>({
       const state = testid(el('p', 'ap-note', text[vc.progressContext]), 'session-action-context');
       state.setAttribute('role', 'status');
       root.append(state);
-      if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale));
+      if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale, true));
       surface(root, vc, null);
       return;
     }
@@ -202,7 +202,7 @@ startView<Ui>({
     if (!read) {
       if (vc.progressAction && failure?.code === 'ACTION_CONTEXT') root.append(testid(el('p', 'ap-note', ACTION_READ_REFUSED[language]), 'session-action-read-refused'));
       if (!vc.session?.id) root.append(emptyBlock('unscoped-state', t.noSession, t.openProgress));
-      if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale));
+      if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale, true));
       else if (vc.health && !vc.health.ready) {
         root.append(setupNeeded(vc, t));
       } else if (vc.session?.id) root.append(loadingBlock(env.locale));
@@ -342,7 +342,6 @@ function current(vc: ViewContext<Ui>) {
 function hooks(vc: ViewContext<Ui>, plan: PlanView) {
   return {
     detail: vc.detail(plan),
-    summary: vc.summary(plan),
     retryDetail: vc.retry,
     document: { get: () => vc.document(plan), request: () => vc.requestDocument(plan) },
   };

@@ -222,8 +222,11 @@ export type Freshness = (service: ServiceHost) => Promise<FreshnessResult>;
 export type SummaryMode = 'progress' | 'handoff';
 export interface SummaryView {
   preview: { generation: number; mode: SummaryMode; text: string | null; message: string; canRetry: boolean; canSummaryOnly: boolean; copying: boolean; status: string } | null;
-  open: (mode: SummaryMode, opener?: string) => void;
+  /** False when this view is stale (its reading moved on): nothing was opened. */
+  open: (mode: SummaryMode, opener?: string) => boolean;
   close: () => void;
+  /** Drops the preview without moving focus or scheduling a paint; for a caller that already owns both. */
+  retire: () => void;
   copy: () => void;
   retry: () => void;
   summaryOnly: () => void;
@@ -789,7 +792,15 @@ export function startView<U>(spec: ViewSpec<U>) {
     const status = !shown || shown.copyState === 'idle' ? '' : shown.copyState === 'copying' ? copy.copying : shown.copyState === 'copied' ? copy.copied : copy.copyFailed;
     return {
       preview: shown ? { generation: shown.generation, mode: shown.mode, text, message: shown.message, canRetry: shown.canRetry, canSummaryOnly: shown.canSummaryOnly, copying: shown.copying, status } : null,
-      open: (mode, opener) => { if (current()) { preview = freshPreview(binding, mode, opener); versions.ui++; schedule(); } },
+      open: (mode, opener) => {
+        if (!current()) return false;
+        preview = freshPreview(binding, mode, opener); versions.ui++; schedule();
+        return true;
+      },
+      retire: () => {
+        if (!active()) return;
+        preview = null; previewGeneration++;
+      },
       close: () => {
         if (!active()) return;
         previewFocus = { selection: binding.selection, hook: bound!.opener };
