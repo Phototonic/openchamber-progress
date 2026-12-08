@@ -197,6 +197,24 @@ try {
     for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: k, code: k, windowsVirtualKeyCode: codes[k], ...(type === 'keyDown' && k === 'Enter' ? { text: '\r' } : {}) });
   };
   const focus = (selector: string) => guest(`const el=${has(selector)};el.focus();return el===d.activeElement`);
+  /**
+   * Presses End on the focused Document body and waits for it to reach the end. The Document view keeps
+   * the reading position across repaints (docs/ui.md, "Document"), but a repaint that lands between the
+   * key and the browser's scroll replaces the focused body, and the key then scrolls a node that has just
+   * left the page. Mark the node that receives the key: if the body was replaced before it scrolled,
+   * press again on the new one; if the same body never scrolls, that is a real failure.
+   */
+  const scrollDocumentToEnd = async (label: string) => {
+    const atEnd = 'n?.scrollTop>0&&n.scrollHeight-n.clientHeight-n.scrollTop<2';
+    for (let attempt = 0; ; attempt++) {
+      assert(await focus(body));
+      await guest(`n.dataset.keyTarget='1';return true`);
+      await key('End');
+      const outcome = await until(() => guest<string | null>(`return ${atEnd}?'scrolled':n&&!n.dataset.keyTarget?'replaced':null`), `${surface}: ${label}`);
+      if (outcome === 'scrolled') return;
+      assert(attempt < 5, `${surface}: ${label}: the Document body was replaced on every press`);
+    }
+  };
   const doc = (id: string) => `[data-testid="document-${id}"]`;
   const opened = () => evaluate<{ frame: string; url: string }[]>('qa.opened');
   const reads = (id: string) => evaluate<number>(`qa.requests.filter(q=>q.frame===${js(surface)}&&q.path==='/v1/document'&&q.query?.plan===${js(id)}).length`);
@@ -698,8 +716,7 @@ try {
       await wait(`!!${has('.ap-tasks[data-complete]')}&&Math.abs(w.scrollY-${savedList})<=2`, 'List resumes the lower reading');
       check(`${s}: List restores the same lower reading after visiting Map`, true, { savedList });
       await click(documentButton); await wait('!!n', 'same capture opened again');
-      assert(await focus(body)); await key('End');
-      await wait('n?.scrollTop>0&&n.scrollHeight-n.clientHeight-n.scrollTop<2', 'end of the saved capture');
+      await scrollDocumentToEnd('end of the saved capture');
       const savedDocument = await guest<number>('return n.scrollTop');
       const old = f.store.get(fx.source, id)!;
       const unchanged = await captureDocument(file(captureName), f.root, async () => {}, old.document);
@@ -710,13 +727,11 @@ try {
       await report(id, captureName, '# Replacement capture\n\n' + longText);
       await wait(`n?.textContent.startsWith('Replacement capture')&&n.scrollTop===0`, 'new capture resets position');
       check(`${s}: new capture retires the old reading position`, true);
-      assert(await focus(body)); await key('End');
-      await wait('n?.scrollTop>0&&n.scrollHeight-n.clientHeight-n.scrollTop<2', 'replacement capture scrolled');
+      await scrollDocumentToEnd('replacement capture scrolled');
       await leave(); await open('literal-txt'); await leave(); await open(id);
       await wait(`n?.textContent.startsWith('Replacement capture')&&n.scrollTop===0`, 'A → B → A starts at capture top');
       check(`${s}: plan round trip does not restore a previous reading`, true);
-      assert(await focus(body)); await key('End');
-      await wait('n?.scrollTop>0&&n.scrollHeight-n.clientHeight-n.scrollTop<2', 'capture scrolled before reload');
+      await scrollDocumentToEnd('capture scrolled before reload');
       const load = await evaluate<number>(`qa.reload(${js(s)})`);
       await wait(`qa.loaded[${js(s)}]===${load}&&!!${has(documentButton)}`, 'guest fixture reloaded');
       await open(id);

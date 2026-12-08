@@ -2638,9 +2638,13 @@ try {
   check('A4:breadcrumb', await guest<string>('page', `return d.querySelector('${T('P-export', 'T-csv')} [data-testid="search-context"]')?.textContent??''`) === 'In: Context only › Export CSV group');
   check('A7:full-plan-totals', /1\/4 done \(whole plan\)/.test(await guest<string>('page', `return d.querySelector('${H('P-export')} .ap-hit-meta').textContent`)));
   const detailMark = await count('/v1/plan');
+  // The reveal announces once ("Search result: …"). A later unchanged repaint rebuilds the article
+  // and drops the live-region text, so record what the notice held instead of sampling it afterwards.
+  await guest('page', `w.__notices=[];w.__noticeWatch?.disconnect();w.__noticeWatch=new MutationObserver(()=>{const t=d.querySelector('article[data-testid="plan-P-export"] [data-testid="focus-notice"]')?.textContent;if(t&&!w.__notices.includes(t))w.__notices.push(t)});w.__noticeWatch.observe(d.body,{subtree:true,childList:true,characterData:true});return true`);
   await click('page', T('P-export', 'T-csv'));
   await wait('page', `d.querySelector('article[data-testid="plan-P-export"][data-source="source-alpha"] .ap-tasks[data-complete]')&&d.activeElement?.dataset.testid==='item-T-csv'`, 'canonical task focused');
-  const reveal = await guest<{ open: boolean; notice: string }>('page', `const a=d.querySelector('article[data-testid="plan-P-export"][data-source="source-alpha"]');return {open:[...a.querySelectorAll('details')].filter(x=>x.contains(d.activeElement)).every(x=>x.open),notice:a.querySelector('[data-testid="focus-notice"]')?.textContent??''}`);
+  const reveal = await guest<{ open: boolean; notice: string }>('page', `const a=d.querySelector('article[data-testid="plan-P-export"][data-source="source-alpha"]');return {open:[...a.querySelectorAll('details')].filter(x=>x.contains(d.activeElement)).every(x=>x.open),notice:[...(w.__notices??[]),a.querySelector('[data-testid="focus-notice"]')?.textContent??''].join(' | ')}`);
+  await guest('page', `w.__noticeWatch?.disconnect();return true`);
   check('A4:canonical-reveal-once', reveal.open && /Search result: Export CSV/.test(reveal.notice), undefined, reveal);
   const detailReads = (await reqs(`r.frame==='page'&&r.path==='/v1/plan'`)).slice(detailMark);
   check('A10:no-detail-fan-out', detailReads.length >= 1 && detailReads.every((r: any) => r.query.plan === 'P-export'), ['Only the opened hit’s plan is read in detail'], detailReads.map((r: any) => r.query.plan));
