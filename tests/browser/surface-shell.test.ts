@@ -86,6 +86,21 @@ function fixture(locale = 'en', saved: number | null = null) {
   };
   return { shell, vc, plan, menus, buttons, paint, options, panel, closed, checkpointReads, exports, window };
 }
+test('a panel opener opens its panel for its reading and does nothing after the reading changes', () => {
+  const f = fixture();
+  f.paint();
+  const calls: string[] = [];
+  f.shell.panelOpener(f.vc, 'setup', (kind: string) => calls.push(kind))();
+  assert.equal(f.shell.activePanel, 'setup');
+  assert.deepEqual(calls, ['setup']);
+  f.shell.showView(f.vc);
+  const stale = f.shell.panelOpener(f.vc, 'setup', (kind: string) => calls.push(kind));
+  f.vc.identity = 'another-store';
+  f.paint();
+  stale();
+  assert.equal(f.shell.activePanel, null, 'a stale opener must not open its panel');
+  assert.deepEqual(calls, ['setup'], 'a stale opener must not call its open action');
+});
 for (const board of [false, true]) test(`${board ? 'board' : 'rail'} keeps More open through a shell repaint`, () => {
   const f = fixture();
   f.options.board = board;

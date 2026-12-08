@@ -218,6 +218,21 @@ test('retry handoff formats its semantic notice in the language supplied at comp
   assert.equal(pending.notice({ dataset: { testid: 'setup-needed' } }, 'ru'), 'Нужна настройка');
 });
 
+test('setup-needed notice offers exactly one Set up action, with the shared hook, only when the surface supplies one', () => {
+  const { components: c } = fixture();
+  const walk = (n: Element | string, out: Element[] = []): Element[] => { if (n instanceof Element) { out.push(n); n.children.forEach(child => walk(child, out)); } return out; };
+  let opened = 0;
+  const notice = c.emptyBlock('setup-needed', 'Agent Progress is not set up yet', 'Connect it to OpenCode to start showing plans.', true, { label: 'Set up', onClick: () => { opened++; } });
+  assert.equal(notice.dataset.testid, 'setup-needed', 'the hook the rail, board and native update host look for');
+  const actions = walk(notice).filter(n => n.dataset.testid === 'setup-needed-action');
+  assert.equal(actions.length, 1);
+  const buttons = walk(actions[0]).filter(n => n.tagName === 'button');
+  assert.deepEqual(buttons.map(b => b.textContent), ['Set up']);
+  buttons[0].listeners.click();
+  assert.equal(opened, 1);
+  assert.equal(walk(c.emptyBlock('setup-needed', 'Agent Progress is not set up yet', 'Connect it to OpenCode to start showing plans.', true)).filter(n => n.dataset.testid === 'setup-needed-action').length, 0, 'no action while Setup is already open');
+});
+
 test('task copy preview translates labels but keeps literal facts; old completion cannot confirm translated generation', async () => {
   const { components: c, resolve, writes } = fixture();
   let paints = 0;
