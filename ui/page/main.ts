@@ -1066,9 +1066,7 @@ function currentTask(root: HTMLElement, vc: ViewContext<Ui>) {
 /** Setup not done: say so and offer one Set up action that opens Setup, a status read only (no setup mutation).
  * Hidden while Setup is already open, so the board never shows a button that does nothing. */
 function setupNeeded(vc: ViewContext<Ui>, t: ReturnType<typeof copy>) {
-  // ProgressShell has no public opener; this is the same call its Settings menu makes (docs/ui.md Setup-needed state).
-  const key = shell['key'];
-  const open = () => shell['open'](vc, 'setup', key, () => vc.requestSetup());
+  const open = shell.panelOpener(vc, 'setup', () => vc.requestSetup());
   const box = emptyBlock('setup-needed', t.setup, t.setupHelp, false, shell.activePanel === 'setup' ? undefined : { label: t.setUp, onClick: open });
   // The centered empty state's button carries no hook of its own; give it the one Work Status and the rail use.
   box.querySelector('.oc-sdk-empty-action:not([hidden])')?.setAttribute('data-testid', 'setup-needed-action');

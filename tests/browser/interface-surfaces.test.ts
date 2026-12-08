@@ -29,7 +29,7 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
   const el = (_tag: string, _class = '', text = ''): any => ({ text, dataset: {}, classList: { add() {} }, childNodes: [], append(...children: any[]) { this.childNodes.push(...children); nodes.push(...children); }, after(...children: any[]) { nodes.push(...children); }, setAttribute() {}, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] });
   const components = { el, allDone: () => {}, ProgressShell: class {
       activePanel: string | null = null; selected: string | null = null; key = 'frame-key'; opened: unknown[][] = [];
-      open(_vc: any, kind: string, key: string, openPanel?: (kind: string) => void) { this.opened.push([kind, key]); this.activePanel = kind; openPanel?.(kind); }
+      panelOpener(_vc: any, kind: string, openPanel?: (kind: string) => void) { const key = this.key; return () => { this.opened.push([kind, key]); this.activePanel = kind; openPanel?.(kind); }; }
       constructor() { shells.push(this); }
       reconcile(_vc: any, plan: any) { const selected = plan?.key ?? null; if (selected !== this.selected) { this.selected = selected; this.activePanel = null; } }
       settingsButton() { return el('button'); }

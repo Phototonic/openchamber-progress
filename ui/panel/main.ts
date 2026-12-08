@@ -99,12 +99,10 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
 /** Setup not done: say so and offer one Set up action that opens Setup, a status read only (no setup mutation).
  * Hidden while Setup is already open, so the rail never shows a button that does nothing. */
 function setupNeeded(vc: ViewContext<Ui>, t: (typeof messages)[InterfaceLanguage]) {
-  // ProgressShell has no public opener; this is the same call its Settings menu makes (docs/ui.md Setup-needed state).
-  const key = shell['key'];
-  const open = () => shell['open'](vc, 'setup', key, () => vc.requestSetup());
+  const open = shell.panelOpener(vc, 'setup', () => vc.requestSetup());
   return emptyBlock('setup-needed', t.setup, t.connect, true, shell.activePanel === 'setup' ? undefined : { label: t.setUp, onClick: open });
 }
-const listSwitch =(root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="plan-view-list"] button');
+const listSwitch = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="plan-view-list"] button');
 const openInbox = (vc: ViewContext<Ui>, row: InboxRowView) => {
   revealInboxTask(vc.reading, current(vc), row, id => railMap.revealTask(id));
 };
