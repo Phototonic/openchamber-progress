@@ -155,14 +155,18 @@ export function createOverlayOwner(options: OverlayOwnerOptions = {}): OverlayOw
       // The overlay is non-modal: a late close (a failed save, say) must not take focus from a field
       // the reader has since clicked into. Focus returns only when it was inside the overlay or has
       // been lost altogether.
-      const give = returnFocus && (inside || focusLost());
+      // Pressing the entry again leaves focus on the opener itself: keep it there across the repaint.
+      const onOpener = typeof document !== 'undefined' && (document.activeElement as HTMLElement | null)?.dataset?.testid === opener;
+      const give = returnFocus && (inside || focusLost() || onOpener);
       state = null; generation += 1;
       returnTo = null;
       try {
         // Focus first, while the opener of the painted frame still exists: the frame's own focus
-        // restoration then carries it across the repaint. `commit` repeats it when the repaint
-        // dropped focus (or the opener was not painted yet) and does nothing when it landed.
-        if (give) { returnTo = { opener, id: closing }; restoreTo(opener); }
+        // restoration then carries it across the repaint. `commit` repeats it (with the fallbacks)
+        // when the repaint dropped focus and does nothing when it landed.
+        // Only the opener here: if it is not painted yet, `commit` tries it again in the new paint
+        // before falling back, so a later-painted opener still wins.
+        if (give) { returnTo = { opener, id: closing }; focusTestid(opener); }
       } finally {
         repaint();
       }

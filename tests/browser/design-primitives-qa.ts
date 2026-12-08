@@ -337,9 +337,8 @@ async function overlayQa(q: Q, ax: () => Promise<any[]>, listeners: () => Promis
     await key('Escape');
     check(id('sheet-escape-returns-to-entry'), !(await open('sheet')) && (await active()) === 'fx-sheet-entry' && await g(`return d.querySelector('${T('fx-sheet-entry')}').getAttribute('aria-expanded')==='false'`));
     await key('Enter'); await wait('page', `!!d.querySelector('${T('sheet')}')`);
-    // Focus is already on the entry, outside the sheet: the owner leaves it, and the frame's restoration carries it across the repaint.
-    await g(`${fx}.setFrameRestore(true);d.querySelector('${T('fx-sheet-entry')}').focus();return true`); await key('Enter');
-    await g(`${fx}.setFrameRestore(false);return true`);
+    // Focus is already on the entry, outside the sheet: the owner keeps it on the entry across the repaint without the frame's help.
+    await g(`d.querySelector('${T('fx-sheet-entry')}').focus();return true`); await key('Enter');
     check(id('sheet-entry-again-closes-with-focus-on-entry'), !(await open('sheet')) && (await active()) === 'fx-sheet-entry');
     await click('page', T('fx-sheet-entry')); await wait('page', `!!d.querySelector('${T('sheet')}')`);
     await g(`${fx}.setReading('plan-c');return true`);

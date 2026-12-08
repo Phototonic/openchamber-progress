@@ -288,9 +288,22 @@ test('close: an opener that is not painted falls back to the caller-supplied tes
   o.setReading('plan-a');
   o.open(dialog);
   o.close('summary');
-  assert.deepEqual(log, ['more-trigger', 'plan-title']);
+  assert.deepEqual(log, ['more-trigger'], 'close tries only the opener, so a later-painted opener can still win');
   o.commit(nothing);
-  assert.deepEqual(log, ['more-trigger', 'plan-title', 'more-trigger', 'plan-title'], 'the retry uses the same fallback');
+  assert.deepEqual(log, ['more-trigger', 'more-trigger', 'plan-title'], 'the retry after the repaint falls back');
+});
+
+test('close: an opener painted only by the repaint wins over the fallback', () => {
+  const log: string[] = [];
+  let painted = false;
+  const o = createOverlayOwner({ fallback: 'plan-title', focus: id => { log.push(id); return id === 'more-trigger' ? painted : id === 'plan-title'; } });
+  paintedOverlay('summary').away();
+  o.setReading('plan-a');
+  o.open(dialog);
+  o.close('summary');
+  painted = true;
+  o.commit(nothing);
+  assert.deepEqual(log, ['more-trigger', 'more-trigger']);
 });
 
 test('close: with no opener and no fallback nothing throws and nothing is claimed', () => {
