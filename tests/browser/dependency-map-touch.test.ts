@@ -130,6 +130,20 @@ test('coarse pointers frame current work at full size; fine pointers accept a re
   assert.equal(coarse, MAP_TOUCH.readable);
 });
 
+test('a coarse pointer centres the current card; it no longer shifts toward the card\u2019s prerequisite', () => {
+  // A working card in the second column with one prerequisite on its left, in a plan too wide for the phone.
+  const chain = [task('P', [], 'done'), task('W', ['P'], 'working'), task('X', ['W']), task('Y', ['X'])];
+  const layout = new DependencyMapLayout().compute(graphItems(chain), metrics, 325);
+  const { c } = setup({ items: chain, layout, working: ['W'], ready: [], viewport: { width: 325, height: 298 }, readable: MAP_TOUCH.readable });
+  const t = c.value.transform, w = layout.positions.get('W')!;
+  assert.equal(t.zoom, MAP_TOUCH.readable);
+  // Centred on the card, whole, with no offset toward P (which sits one column to the left).
+  assert.equal(t.x + (w.x + metrics.width / 2) * t.zoom, 325 / 2);
+  assert.ok(t.x + w.x * t.zoom >= 0 && t.x + (w.x + metrics.width) * t.zoom <= 325);
+  // The prerequisite column is the plan's edge: the frame never shows canvas beyond it.
+  assert.ok(t.x + layout.positions.get('P')!.x * t.zoom <= 16);
+});
+
 test('coarse pointer: the host hint wins over the media query; absent hint falls back to media', () => {
   const media = (matches: boolean) => () => ({ matches });
   assert.equal(mapCoarsePointer({ formFactor: 'phone', pointer: 'coarse', insets: { top: 0, right: 0, bottom: 0, left: 0 }, keyboard: 0 } as never, media(false)), true);

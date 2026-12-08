@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DependencyMapInteraction, MAP_ZOOM, zoomAt, fitProjection, mapAnnouncementText, type MapInteractionCommand, type MapInteractionInput } from '../../ui/shared/dependency-map-interaction.ts';
+import { DependencyMapInteraction, MAP_FADE, MAP_ZOOM, mapFade, zoomAt, fitProjection, mapAnnouncementText, type MapInteractionCommand, type MapInteractionInput } from '../../ui/shared/dependency-map-interaction.ts';
 import { DependencyMapLayout, neighbour } from '../../ui/shared/dependency-map-layout.ts';
 import type { ItemView } from '../../ui/shared/model.ts';
 import { graphItems } from '../../shared/plan-graph.ts';
@@ -307,4 +307,24 @@ test('an explicit task reveal takes control while following a different task', (
   const revealed = c.value.transform;
   update({ working: ['C'] });
   assert.deepEqual(c.value.transform, revealed);
+});
+
+test('edge fade: per side, only where content continues, clear for a focused or selected card in its strip and at a panel-covered edge', () => {
+  const content = { left: 0, right: 800 }, none: { x: number }[] = [];
+  assert.equal(MAP_FADE, 36);
+  // Content cut at both edges fades on both sides.
+  assert.deepEqual(mapFade({ x: -150, y: 0, zoom: .8 }, content, 340, false, none, 220), { left: true, right: true });
+  // The plan's left edge at the margin: nothing continues to the left, so only the right fades.
+  assert.deepEqual(mapFade({ x: 16, y: 0, zoom: .8 }, content, 340, false, none, 220), { left: false, right: true });
+  // Everything inside the frame (Fit): no fade at all, and an exactly-touching edge does not count as continuing.
+  assert.deepEqual(mapFade({ x: 0, y: 0, zoom: .4 }, content, 340, false, none, 220), { left: false, right: false });
+  assert.deepEqual(mapFade({ x: 0, y: 0, zoom: 340 / 800 }, content, 340, false, none, 220), { left: false, right: false });
+  // The board's selection panel covers the right edge: no right fade, the left still follows its own content.
+  assert.deepEqual(mapFade({ x: -150, y: 0, zoom: .8 }, content, 340, true, none, 220), { left: true, right: false });
+  // A focused or selected card inside a strip keeps that side clear (its ring and outline are never dimmed); a card clear of both strips changes nothing.
+  assert.deepEqual(mapFade({ x: -150, y: 0, zoom: .8 }, content, 340, false, [{ x: 290 }], 220), { left: true, right: true }, 'x=290: card spans 82..258, clear of both 36 px strips');
+  assert.deepEqual(mapFade({ x: -150, y: 0, zoom: .8 }, content, 340, false, [{ x: 580 }], 220), { left: true, right: false }, 'x=580: card spans 314..490, inside the right strip');
+  assert.deepEqual(mapFade({ x: -150, y: 0, zoom: .8 }, content, 340, false, [{ x: 0 }], 220), { left: false, right: true }, 'x=0: card spans -150..26, inside the left strip');
+  // A card wholly off-screen is not "in the strip".
+  assert.deepEqual(mapFade({ x: -150, y: 0, zoom: .8 }, content, 340, false, [{ x: 800 }], 220), { left: true, right: true });
 });

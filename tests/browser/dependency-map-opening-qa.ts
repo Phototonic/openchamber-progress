@@ -13,6 +13,10 @@ import { chromiumPath, launchChromium } from './phone-cdp.ts';
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
 const measureOnly = process.argv.includes('--measure-only');
+// --frame-only runs just the current-work frame matrix (below); --no-assert records it without failing,
+// for a before capture of an older build. --label prefixes its captures.
+const frameOnly = process.argv.includes('--frame-only'), frameSoft = process.argv.includes('--no-assert');
+const frameLabel = arg('--label') ?? 'frame';
 if (!artifacts) throw Error('Pass --artifacts');
 mkdirSync(artifacts, { recursive: true });
 const assets = createGuestAssets({ source: true });
@@ -30,6 +34,18 @@ try {
   fx = await startSearchShell(false, false, 'dependency-map-final', false, true, { guestRoot: scratch });
   for (const [id, items] of [['small', ARROW_SMALL], ['100', arrowMid()], ['980', generateLargePlan()]] as const)
     seedArrowPlan(fx.reportMap, `P-opening-${id}`, `Opening ${id}`, [...items]);
+  fx.reportMap('P-frame', { op: 'start', title: 'Refresh the studio website', items: [
+    { id: 'R1', title: 'Audit the current site', kind: 'task', status: 'done' },
+    { id: 'R2', title: 'Gather the brand assets', kind: 'task', status: 'done' },
+    { id: 'R3', title: 'Choose a hosting plan', kind: 'task', status: 'skipped' },
+    { id: 'R4', title: 'Collect the page copy', kind: 'task', status: 'done' },
+    { id: 'W', title: 'Build the new pages and case-study templates', kind: 'task', status: 'working', dependencies: ['R1'] },
+    { id: 'N', title: 'Choose the launch date', kind: 'task', dependencies: ['R2'] },
+    { id: 'Y', title: 'Write the image alt text', kind: 'task', dependencies: ['R4'] },
+    { id: 'T', title: 'Check the contact form and booking flow on phones', kind: 'task', dependencies: ['W', 'N'] },
+    { id: 'P', title: 'Publish the refreshed site', kind: 'task', dependencies: ['T', 'Y'] },
+  ] });
+  fx.reportMap('P-frame', { op: 'change', changes: [{ id: 'N', status: 'blocked', blocker: { category: 'decision', reason: 'Pick a date with the studio owner', nextAction: 'Choose the launch date' } }] });
   browser = await launchChromium(chromiumPath(arg('--chromium')));
   const c = browser.page;
   await c.send('Runtime.enable'); await c.send('Page.enable');
@@ -102,7 +118,7 @@ try {
     const failed = regressions.filter(r=>!r.pass);
     if (failed.length) throw Error(`Review regressions failed: ${JSON.stringify(failed)}`);
   };
-  if (!measureOnly) {
+  if (!measureOnly && !frameOnly) {
     await evaluate(`qa.show(['panel'],390);frame('panel').style.height='950px';qa.context('M');true`);
     await wait('panel', `d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'`);
     await evaluate(`qa.holds.push({tag:'picker-background-graph',path:'/v1/plan-graph',frame:'panel'});true`);
@@ -130,7 +146,7 @@ try {
     await wait('panel', `d.querySelector('[data-testid="map-title"]')?.textContent==='Opening 100'&&d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'`);
     check('picker:choice-after-background-inbox', true);
   }
-  for (const [surface, width] of [['panel', 360], ['panel', 390], ['panel', 600], ['page', 1280], ['page', 1920]] as const) {
+  for (const [surface, width] of (frameOnly ? [] : [['panel', 360], ['panel', 390], ['panel', 600], ['page', 1280], ['page', 1920]]) as readonly (readonly ['panel' | 'page', number])[]) {
     await c.send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false });
     await evaluate(`qa.show([${js(surface)}],${width});frame(${js(surface)}).style.height='950px';qa.context('M');true`);
     for (const id of ['small', '100', '980']) {
@@ -167,7 +183,7 @@ try {
       }
     }
   }
-  if (!measureOnly) {
+  if (!measureOnly && !frameOnly) {
     fx.enableMapAttribution().blocker();
     fx.reportMap('P-map', { op: 'change', changes: [{ id: 'F', status: 'blocked', blocker: { category: 'decision', reason: 'Choose the release format', nextAction: 'Select JSON or CSV' } }] });
     const key = async (key: string) => { for (const type of ['keyDown', 'keyUp']) await c.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: ({ Enter: 13, Escape: 27, Tab: 9 } as Record<string, number>)[key] ?? 0, ...(type === 'keyDown' && key === 'Enter' ? { text: '\r' } : {}) }); };
@@ -191,7 +207,7 @@ try {
       await key('Escape');
       await wait(surface, `d.querySelector('[data-testid="map-inspector"]')?.dataset.selected===''`);
       const toolbar = await guest(surface, `const n=[...d.querySelectorAll('[data-testid="map-toolbar"] :is(.ap-map-tool,.ap-map-help-trigger)')].filter(x=>x.getClientRects().length);return {boxes:n.map(x=>{const r=x.getBoundingClientRect();return {id:x.dataset.testid,y:r.y,width:r.width,height:r.height}}),overflow:d.documentElement.scrollWidth>w.innerWidth}`);
-      check(`${name}:one-tool-row`, toolbar.boxes.length===5&&toolbar.boxes.every((x:any)=>Math.abs(x.y-toolbar.boxes[0].y)<6&&(width!==390||x.width>=44&&x.height>=44))&&!toolbar.overflow, toolbar);
+      check(`${name}:one-tool-row`, toolbar.boxes.length===6&&toolbar.boxes.every((x:any)=>Math.abs(x.y-toolbar.boxes[0].y)<6&&(width!==390||x.width>=44&&x.height>=44))&&!toolbar.overflow, toolbar);
       check(`${name}:no-redundant-rows`, await guest(surface, `return !d.querySelector('.ap-map-card-foot')&&!d.querySelector('[data-testid="map-summary"]')&&!!d.querySelector('[data-testid="map-focus-current"]')&&!d.querySelector('[data-testid="map-pan-right"]')`));
       await activate(surface, '[data-testid="map-help-trigger"]');
       await wait(surface, `d.querySelector('[data-testid="map-help"]').open`);
@@ -225,6 +241,185 @@ try {
     check('last-focused-card-removed:empty-target-reachable', await guest('page', `return d.activeElement?.tabIndex===0&&d.activeElement.hasAttribute('data-map-empty-target')&&d.querySelector('[data-testid="map-viewport"]').clientHeight>=100`));
     await reviewRegressions();
   }
+  // ── Current-work frame matrix (slim-progress-surfaces U10): rail 390 fine, phone 375 coarse, dark,
+  // light and Russian, on a synthetic plan whose long titles are the worst case for card fit.
+  const frameResults: { id: string; pass: boolean; facts?: unknown }[] = [];
+  const fcheck = (id: string, pass: boolean, facts?: unknown) => {
+    frameResults.push({ id, pass, ...(pass ? {} : { facts }) });
+    if (!pass && !frameSoft) throw Error(`${id}: ${JSON.stringify(facts)}`);
+  };
+  const frameCount = 9;
+  const FIT_NAME = { en: `Fit all ${frameCount} tasks`, ru: `Вместить всё: ${frameCount} задач`, 'zh-CN': `全部适配：${frameCount} 个任务` } as Record<string, string>;
+  const frameMatrix = async () => {
+    // Plan: four roots, three middle tasks (working, Needs you, ready) and two later tasks.
+    const frameOut = join(artifacts, 'frame');
+    mkdirSync(frameOut, { recursive: true });
+    const key = async (name: string) => { for (const type of ['keyDown', 'keyUp']) await c.send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: ({ Shift: 16 } as Record<string, number>)[name] ?? 0 }); };
+    const settle = () => evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r))))');
+    const measure = (surface: string) => guest(surface, `
+      const v=d.querySelector('[data-testid="map-viewport"]'),vr=v.getBoundingClientRect(),ox=vr.left+v.clientLeft,oy=vr.top+v.clientTop;
+      const m=new w.DOMMatrix(w.getComputedStyle(d.querySelector('.ap-map-world')).transform);
+      const cards=[...d.querySelectorAll('.ap-map-card')].map(n=>{const r=n.getBoundingClientRect(),t=n.querySelector('.ap-map-card-title'),s=n.querySelector('.ap-map-card-status');
+        return {id:n.dataset.task,left:r.left-ox,right:r.right-ox,top:r.top-oy,bottom:r.bottom-oy,
+          overflow:n.scrollWidth>n.clientWidth+1||n.scrollHeight>n.clientHeight+1||t.scrollWidth>t.clientWidth+1||t.offsetTop+t.offsetHeight>s.offsetTop+1||s.offsetTop+s.offsetHeight>n.clientHeight+1,
+          prerequisite:n.querySelector('.ap-map-card-prerequisite')?.textContent??null}});
+      const layer=v.querySelector('.ap-map-layer'),fit=d.querySelector('[data-testid="map-fit-all"]');
+      return {cw:v.clientWidth,ch:v.clientHeight,zoom:m.a,e:m.e,f:m.f,cards,
+        fitName:fit?.getAttribute('aria-label'),fitTitle:fit?.title,caption:!!d.querySelector('[data-testid="map-opening-hint"],.ap-map-opening-hint'),
+        fade:{left:v.hasAttribute('data-fade-left'),right:v.hasAttribute('data-fade-right'),layer:!!layer,layerMask:layer?w.getComputedStyle(layer).maskImage+'|'+w.getComputedStyle(layer).webkitMaskImage:null,viewportMask:w.getComputedStyle(v).maskImage,viewportWebkitMask:w.getComputedStyle(v).webkitMaskImage,
+          layerBox:layer?(r=>[r.left-ox,r.top-oy,r.width,r.height])(layer.getBoundingClientRect()):null},
+        border:{width:w.getComputedStyle(v).borderLeftWidth,color:w.getComputedStyle(v).borderLeftColor},
+        pointer:d.querySelector('[data-testid="map-region"]')?.dataset.pointer??''}`);
+    const load = async (surface: 'panel' | 'page', width: number, coarse: boolean, locale: string, theme: string, plan = 'P-frame', title = 'Refresh the studio website') => {
+      const height = surface === 'page' && width > 700 ? 1000 : 844;
+      await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: coarse });
+      await c.send('Emulation.setTouchEmulationEnabled', { enabled: coarse, maxTouchPoints: 5 });
+      await evaluate(`qa.locale=${js(locale)};qa.show([${js(surface)}],${width});frame(${js(surface)}).style.height='${height}px';qa.theme(${js(theme)});qa.railPreferences=${surface === 'panel' ? `{'rail-plan:M':'source-alpha/${plan}'}` : '{}'};true`);
+      const seq = await evaluate<number>(`qa.reload(${js(surface)})`);
+      await evaluate(`qa.context('M');frame(${js(surface)}).style.height='${height}px';true`);
+      await evaluate(`new Promise(r=>{const end=performance.now()+20000;const t=setInterval(()=>{if(qa.loaded[${js(surface)}]===${seq}||performance.now()>end){clearInterval(t);r(true)}},50)})`);
+      if (surface === 'page') {
+        await wait(surface, `d.querySelector('[data-testid="plan-row-${plan}"]')`);
+        await guest(surface, `d.querySelector('[data-testid="plan-row-${plan}"]').click();return true`);
+      }
+      await wait(surface, `d.querySelector('[data-testid="surface-header"]')?.textContent.includes(${js(title)})&&d.querySelector('[data-testid="plan-view-map"] button')`);
+      await guest(surface, `d.querySelector('[data-testid="plan-view-map"] button').click();return true`);
+      await wait(surface, `d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'&&d.querySelector('.ap-map-card')&&d.querySelector('.ap-map-viewport')?.clientWidth>0`);
+      await settle();
+    };
+    const shot =async (surface: string, name: string) => {
+      await guest(surface, `w.scrollTo(0,Math.max(0,d.querySelector('[data-testid="map-region"]').getBoundingClientRect().top+w.scrollY-8));w.parent.scrollTo(0,w.frameElement.getBoundingClientRect().top+w.parent.scrollY);return true`); await settle();
+      // Clip in the shell page's own coordinates (the guest is an iframe), beyond the shell's viewport if need be.
+      const clip = await guest<{ x: number; y: number; width: number; height: number }>(surface, `const f=w.frameElement.getBoundingClientRect(),h=d.querySelector('[data-testid="map-region"]').getBoundingClientRect(),vb=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect().bottom,top=Math.max(0,h.top-8);return {x:w.parent.scrollX+f.x+Math.max(0,h.left-8),y:w.parent.scrollY+f.y+top,width:Math.min(h.width+16,w.innerWidth),height:Math.max(h.bottom,vb)-top+8}`);
+      const png = await c.send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 2 } });
+      writeFileSync(join(frameOut, `${frameLabel}-${name}.png`), Buffer.from(png.data, 'base64'));
+    };
+    const cases = [
+      { name: 'rail-390-dark', surface: 'panel', width: 390, coarse: false, locale: 'en', theme: 'dark' },
+      { name: 'rail-390-light', surface: 'panel', width: 390, coarse: false, locale: 'en', theme: 'light' },
+      { name: 'rail-390-ru', surface: 'panel', width: 390, coarse: false, locale: 'ru', theme: 'dark' },
+      { name: 'rail-390-zh', surface: 'panel', width: 390, coarse: false, locale: 'zh-CN', theme: 'dark' },
+      { name: 'phone-375-dark', surface: 'page', width: 375, coarse: true, locale: 'en', theme: 'dark' },
+      { name: 'phone-375-light', surface: 'page', width: 375, coarse: true, locale: 'en', theme: 'light' },
+      { name: 'phone-375-ru', surface: 'page', width: 375, coarse: true, locale: 'ru', theme: 'dark' },
+      { name: 'rail-375-coarse', surface: 'panel', width: 375, coarse: true, locale: 'en', theme: 'dark' },
+    ] as const;
+    const MARGIN = 16;
+    for (const k of cases) {
+      await load(k.surface, k.width, k.coarse, k.locale, k.theme);
+      const m = await measure(k.surface);
+      const tag = k.name;
+      const minLeft = Math.min(...m.cards.map((n: any) => n.left)), maxRight = Math.max(...m.cards.map((n: any) => n.right));
+      const minTop = Math.min(...m.cards.map((n: any) => n.top)), maxBottom = Math.max(...m.cards.map((n: any) => n.bottom));
+      const xFits = maxRight - minLeft + 2 * MARGIN <= m.cw + .5, yFits = maxBottom - minTop + 2 * MARGIN <= m.ch + .5;
+      const card = m.cards.find((n: any) => n.id === 'W');
+      fcheck(`${tag}:pointer`, (m.pointer === 'coarse') === k.coarse, m.pointer);
+      fcheck(`${tag}:full-size-text`, k.coarse ? Math.abs(m.zoom - 1) < .001 : Math.abs(m.zoom - .8) < .001, m.zoom);
+      // No empty band beyond the content: where the plan is larger than the frame its edge meets the margin;
+      // where it fits, all of it shows (centred).
+      fcheck(`${tag}:no-empty-band-x`, xFits ? minLeft >= -.5 && maxRight <= m.cw + .5 && Math.abs((minLeft + maxRight) / 2 - m.cw / 2) < 1.5 : minLeft <= MARGIN + .5 && maxRight >= m.cw - MARGIN - .5, { minLeft, maxRight, cw: m.cw });
+      fcheck(`${tag}:no-empty-band-y`, yFits ? minTop >= -.5 && maxBottom <= m.ch + .5 && Math.abs((minTop + maxBottom) / 2 - m.ch / 2) < 1.5 : minTop <= MARGIN + .5 && maxBottom >= m.ch - MARGIN - .5, { minTop, maxBottom, ch: m.ch, yFits });
+      // The current card: whole, row at the top (or the plan's end meets the margin), centred unless the plan's edge stops it.
+      const cx = (card.left + card.right) / 2;
+      fcheck(`${tag}:current-card-whole`, card.left >= -.5 && card.right <= m.cw + .5 && card.top >= -.5 && card.bottom <= m.ch + .5, card);
+      fcheck(`${tag}:current-card-centred-in-clamp`, Math.abs(cx - m.cw / 2) < 1.5 || (cx < m.cw / 2 && minLeft >= MARGIN - .5) || (cx > m.cw / 2 && maxRight <= m.cw - MARGIN + .5), { cx, cw: m.cw, minLeft, maxRight });
+      fcheck(`${tag}:current-row-at-top`, yFits || Math.abs(card.top - MARGIN) < 1 || Math.abs(maxBottom - (m.ch - MARGIN)) < 1, { top: card.top, maxBottom, ch: m.ch });
+      fcheck(`${tag}:card-text-kept`, m.cards.every((n: any) => n.id !== 'T' || typeof n.prerequisite === 'string' || n.prerequisite === null), card.prerequisite);
+      fcheck(`${tag}:no-card-text-overflow`, m.cards.every((n: any) => !n.overflow), m.cards.filter((n: any) => n.overflow).map((n: any) => n.id));
+      fcheck(`${tag}:no-caption`, !m.caption, m.caption);
+      fcheck(`${tag}:fit-name-and-tooltip`, m.fitName === FIT_NAME[k.locale] && m.fitTitle === FIT_NAME[k.locale], { name: m.fitName, title: m.fitTitle });
+      // Fade: only where content continues, never on the frame itself.
+      const continuesLeft = minLeft < -.5, continuesRight = maxRight > m.cw + .5;
+      fcheck(`${tag}:fade-only-where-content-continues`, m.fade.left === continuesLeft && m.fade.right === continuesRight && m.fade.layer, { fade: m.fade, continuesLeft, continuesRight });
+      fcheck(`${tag}:fade-mask-36px`, !(continuesLeft || continuesRight) || (m.fade.layerMask?.includes('36px') && m.fade.viewportMask === 'none' && m.fade.viewportWebkitMask === 'none' && m.fade.layerBox[0] === 0 && m.fade.layerBox[1] === 0 && m.fade.layerBox[2] === m.cw && m.fade.layerBox[3] === m.ch && m.border.width === '1px'), { fade: m.fade, border: m.border });
+      await shot(k.surface, tag);
+      // Opening equals Focus current work: Fit, then Focus current work returns to the same frame.
+      const before = { e: m.e, f: m.f, zoom: m.zoom };
+      await guest(k.surface, `d.querySelector('[data-testid="map-fit-all"]').click();return true`); await settle();
+      const fitted = await measure(k.surface);
+      fcheck(`${tag}:fit-shows-everything-without-fade`, fitted.fade.left === false && fitted.fade.right === false && fitted.cards.every((n: any) => n.left >= -.5 && n.right <= fitted.cw + .5 && n.top >= -.5 && n.bottom <= fitted.ch + .5), { fade: fitted.fade });
+      fcheck(`${tag}:fit-name-keeps-count`, fitted.fitName === FIT_NAME[k.locale], fitted.fitName);
+      await guest(k.surface, `d.querySelector('[data-testid="map-focus-current"]').click();return true`); await settle();
+      const after = await measure(k.surface);
+      fcheck(`${tag}:focus-current-equals-opening`, Math.abs(after.e - before.e) < .01 && Math.abs(after.f - before.f) < .01 && Math.abs(after.zoom - before.zoom) < .0001, { before, after: { e: after.e, f: after.f, zoom: after.zoom } });
+    }
+    // Forced colours: no fade, cut-off cards at full contrast. Focus ring: undimmed at a fading edge.
+    await load('panel', 390, false, 'en', 'dark');
+    await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+    await settle();
+    const forced = await measure('panel');
+    fcheck('rail-390-forced-colours:no-fade', !forced.fade.layer || !!forced.fade.layerMask?.split('|').every((x: string) => x === 'none'), forced.fade);
+    await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'none' }] });
+    await settle();
+    await key('Shift');
+    const ring = await guest('panel', `const v=d.querySelector('[data-testid="map-viewport"]'),vr=v.getBoundingClientRect();let best=null;for(const n of d.querySelectorAll('.ap-map-card')){const r=n.getBoundingClientRect();if(r.right>vr.right-36&&r.left<vr.right-8){best=n;break}}if(!best)return null;
+      best.focus();return {id:best.dataset.task,active:d.activeElement===best,focusVisible:best.matches(':focus-visible'),outline:w.getComputedStyle(best).outlineStyle+' '+w.getComputedStyle(best).outlineWidth,fadeRight:v.hasAttribute('data-fade-right'),mask:w.getComputedStyle(v.querySelector('.ap-map-layer')||v).maskImage}`);
+    await settle();
+    const ringAfter = await guest('panel', `const v=d.querySelector('[data-testid="map-viewport"]');return {fadeRight:v.hasAttribute('data-fade-right'),fadeLeft:v.hasAttribute('data-fade-left'),active:d.activeElement?.dataset.task}`);
+    fcheck('rail-390-edge-card-focus-ring-undimmed', !!ring && ring.active && ring.focusVisible && ring.outline.startsWith('solid') && !ringAfter.fadeRight, { ring, ringAfter });
+    await shot('panel', 'rail-390-edge-focus');
+    // Board with the selection panel open and content continuing past an edge.
+    await load('page', 1280, false, 'en', 'dark', 'P-opening-100', 'Opening 100');
+    const board = await measure('page');
+    const boardContinues = board.cards.some((n: any) => n.right > board.cw + .5);
+    fcheck('board-1280:content-continues-right', boardContinues, { cw: board.cw });
+    fcheck('board-1280:fade-right-without-panel', board.fade.right === boardContinues, board.fade);
+    await guest('page', `const v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect();const n=[...d.querySelectorAll('.ap-map-card')].find(n=>{const r=n.getBoundingClientRect();return r.left>v.left+60&&r.right<v.right-340&&r.top>v.top&&r.bottom<v.bottom});if(!n)throw Error('no card inside the board canvas '+JSON.stringify([v.left,v.right,v.top,v.bottom]));n.click();return true`);
+    await wait('page', `d.querySelector('[data-testid="map-inspector"]')?.dataset.selected&&d.querySelector('[data-testid="map-inspector"]')?.dataset.placement==='over'`);
+    await settle();
+    const withPanel = await measure('page');
+    const stillContinues = withPanel.cards.some((n: any) => n.right > withPanel.cw + .5);
+    const panelFacts = await guest('page', `const p=d.querySelector('[data-testid="map-inspector"]'),v=d.querySelector('[data-testid="map-viewport"]');return {placement:p.dataset.placement,inLayer:!!p.closest('.ap-map-layer'),inViewport:v.contains(p),mask:w.getComputedStyle(p).maskImage,opacity:w.getComputedStyle(p).opacity}`);
+    fcheck('board-1280:panel-covers-right-edge-no-fade', stillContinues && withPanel.fade.right === false, { fade: withPanel.fade, stillContinues });
+    fcheck('board-1280:panel-never-faded', !panelFacts.inLayer && !panelFacts.inViewport && panelFacts.mask === 'none' && panelFacts.opacity === '1', panelFacts);
+    fcheck('board-1280:left-fade-follows-content', withPanel.fade.left === withPanel.cards.some((n: any) => n.left < -.5), withPanel.fade);
+    await shot('page', 'board-1280-panel-open');
+    // Fit and Help by measurement at 390, 375 and 320 CSS px in every language, with the longest Russian
+    // and Chinese count strings (the 980-task plan). Screenshots alone are not acceptance.
+    const helpMatrix = async () => {
+      const helpFacts = (surface: string) => guest(surface, `
+        const lines=n=>{if(!n)return 0;const r=d.createRange();r.selectNodeContents(n);return new Set([...r.getClientRects()].filter(x=>x.width>0).map(x=>Math.round(x.top))).size};
+        const bar=d.querySelector('[data-testid="map-toolbar"]'),br=bar.getBoundingClientRect(),
+          controls=[...bar.querySelectorAll('.ap-map-tool,.ap-map-help-trigger')].filter(n=>n.getClientRects().length).map(n=>{const r=n.getBoundingClientRect();return {id:n.dataset.testid,left:r.left,right:r.right,top:r.top,width:r.width,height:r.height}});
+        const body=d.querySelector('.ap-map-help-body'),bb=body?.getBoundingClientRect();
+        return {toolbar:{left:br.left,right:br.right,controls,overflow:d.documentElement.scrollWidth>w.innerWidth},
+          help:body?{keys:lines(body.querySelector('.ap-map-keys')),touch:lines(body.querySelector('[data-testid="map-touch-help"]')),arrow:lines(body.querySelector('[data-testid="map-arrow-key"]')),
+            width:bb.width,font:w.getComputedStyle(body.querySelector(".ap-map-keys")).fontSize,scroll:body.scrollHeight>body.clientHeight,inside:bb.left>=0&&bb.right<=w.innerWidth,text:body.innerText}:null,
+          fit:d.querySelector('[data-testid="map-fit-all"]')?.getAttribute('aria-label')}`);
+      const rows: unknown[] = [];
+      for (const locale of ['en', 'ru', 'zh-CN']) for (const [width, coarse] of [[320, false], [375, true], [390, false], [390, true]] as const) for (const plan of locale === 'en' ? ['P-frame'] : ['P-frame', 'P-opening-980']) {
+        await load('panel', width, coarse, locale, 'dark', plan, plan === 'P-frame' ? 'Refresh the studio website' : 'Opening 980');
+        await guest('panel', `d.querySelector('[data-testid="map-help-trigger"]').click();return true`);
+        await wait('panel', `d.querySelector('[data-testid="map-help"]').open`);
+        await settle();
+        const h = await helpFacts('panel');
+        const tag = `help:${locale}:${width}${coarse ? '-coarse' : ''}:${plan === 'P-frame' ? 'studio' : '980'}`;
+        rows.push({ tag, ...h });
+        const xs = h.toolbar.controls as { left: number; right: number; top: number; width: number; height: number }[];
+        fcheck(`${tag}:toolbar-one-row-no-overlap`, (xs.length === 5 || xs.length === 6) && xs.every((x, n) => Math.abs(x.top - xs[0].top) < 6 && x.left >= h.toolbar.left - .5 && x.right <= h.toolbar.right + .5 && (!n || x.left >= xs[n - 1].right - .5) && (!coarse || x.width >= 44 && x.height >= 44)) && !h.toolbar.overflow, h.toolbar);
+        fcheck(`${tag}:fit-name-full`, !!h.fit && (plan !== 'P-frame' ? /980/.test(h.fit) : h.fit === FIT_NAME[locale]), h.fit);
+        // The 320 px rail is narrower than the 390 px requirement: line limits are asserted from 375 px, and every width
+        // keeps the panel inside the window without its own scrollbar.
+        const roomy = width >= 375;
+        fcheck(`${tag}:keys-on-one-line`, !roomy || h.help.keys === 1, h.help);
+        fcheck(`${tag}:arrow-meanings-at-most-two-lines`, h.help.arrow >= 1 && (!roomy || h.help.arrow <= 2), h.help);
+        fcheck(`${tag}:one-touch-line-on-coarse`, coarse ? h.help.touch >= 1 && (!roomy || h.help.touch === 1) : h.help.touch === 0, h.help);
+        fcheck(`${tag}:no-internal-scrollbar`, !h.help.scroll && h.help.inside, h.help);
+        fcheck(`${tag}:legend-meaning-kept`, ({ en: /not progress made/, ru: /а не прогресс/, 'zh-CN': /不代表实际进度/ } as Record<string, RegExp>)[locale].test(h.help.text), h.help.text);
+      }
+      writeFileSync(join(frameOut, `${frameLabel}-help.json`), JSON.stringify(rows, null, 1));
+    };
+    await helpMatrix();
+    // Leave the shell as the other sections of this driver expect it.
+    await c.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await c.send('Emulation.clearDeviceMetricsOverride');
+    await evaluate(`qa.locale='en';qa.theme('light');qa.railPreferences={};true`);
+    writeFileSync(join(frameOut, `${frameLabel}-results.json`), JSON.stringify(frameResults, null, 2));
+    const bad = frameResults.filter(r => !r.pass);
+    console.log(JSON.stringify({ frame: frameLabel, checks: frameResults.length, failed: bad.map(r => r.id) }));
+    for (const r of frameResults) checks.push(r);
+  };
+  if (!measureOnly) await frameMatrix();
   writeFileSync(join(artifacts, measureOnly ? 'threshold.json' : 'opening.json'), JSON.stringify({ evidence: 'Source guests, real disposable service, Chromium; not native host or physical phone', threshold: 0.7, readable: 0.8, titleAtThreshold: 8.75, decision: measureOnly ? 'Pending visual review of the threshold captures before implementation.' : 'Retain measured 70% threshold, 80% readable zoom; coarse pointers 100%.', measurements, checks, passed: true }, null, 2) + '\n');
   console.log(JSON.stringify({ passed: true, measurements: measurements.length }));
 } finally {

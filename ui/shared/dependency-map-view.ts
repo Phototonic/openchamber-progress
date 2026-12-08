@@ -8,7 +8,7 @@ import { assignmentStates } from './assignment-state.ts';
 import { DependencyMap, mapReadingKey, type MapClaim, type MapSnapshot, type MapPicture } from './dependency-map.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
 import { prerequisiteKey, type DerivedTask } from './dependency-derivation.ts';
-import { DependencyMapInteraction, MAP_PANEL, MAP_TOUCH, MAP_ZOOM, fitProjection, mapPanelWidth, mapAnnouncementText, type MapAnnouncement, type MapInteractionCommand, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
+import { DependencyMapInteraction, MAP_PANEL, MAP_TOUCH, MAP_ZOOM, fitProjection, mapFade, mapPanelWidth, mapAnnouncementText, type MapAnnouncement, type MapInteractionCommand, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
 import { mapAttribution } from './dependency-map-attribution.ts';
 import { appendCompletionResults, button, el, recordedLabel, revealCurrentTask, testid } from './components.ts';
 import { canAssumeCompletion, completionOutcomes } from './completion-preview.ts';
@@ -187,12 +187,11 @@ const EN = {
   planView: 'Plan view', list: 'List', map: 'Map', under: 'under 1%', viewList: 'View as list', retry: 'Try again', heading: 'Dependency map',
   closeDetails: 'Close task details', helpTitle: 'Map help and filters', clearKey: ' clear selection · ',
   needsYou: 'Needs you', clearFilters: 'Clear', openSession: 'Open session',
-  openingHint: (tasks: string) => `Fit shows all ${tasks}.`,
   stateCounts: (p: string, w: string, b: string, d: string, s: string) => `${p} not started, ${w} in progress, ${b} blocked, ${d} done, ${s} skipped`,
   panHelp: '. Click the background to clear selection; drag it or scroll to pan. Tab leaves the map.',
-  touchHelp: 'Touch: tap to select · background to clear · drag to pan · pinch to zoom.',
+  touchHelp: 'Tap selects · tap away clears · drag pans · pinch zooms',
   panelHelp: 'Select a card to see its recorded prerequisites, dependents and reported details in a panel at the map’s right edge. Close the panel, press Escape or click the background to clear the selection.',
-  arrowKey: 'Beads: work in progress as reported, not progress made. Bar: blocked · Dashed: skipped · Faint: done.',
+  arrowKey: 'Beads: work in progress as reported, not progress made. Bar: blocked · Dash: skipped · Faint: done.',
   blockedSelection: ' An explicitly blocked task is never shown as ready, whatever its prerequisites.',
   verifiedActivity: 'Session activity is shown only for a verified assignment.',
   mapDescription: 'Use arrow keys to navigate cards. Open Help and filters for all map keys.',
@@ -219,7 +218,7 @@ const EN = {
   filters: 'Map filters', showTasks: 'Show tasks', all: 'Show all', unfinished: 'Unfinished', allGroups: 'All groups', noGroup: 'No group recorded', groupGone: 'Chosen group is no longer recorded', group: 'Group',
   filtered: (visible: string, tasks: string, _hidden: string, _arrows: string) => `Showing ${visible} of ${tasks}.`,
   allShown: (tasks: string, _arrows: string) => `Showing all ${tasks}.`,
-  taskMap: 'Task map', mapView: 'Map view', zoom: (z: string) => `Zoom ${z}`, zoomOut: 'Zoom out', zoomIn: 'Zoom in', fit: 'Fit all', current: 'Focus current work',
+  taskMap: 'Task map', mapView: 'Map view', zoom: (z: string) => `Zoom ${z}`, zoomOut: 'Zoom out', zoomIn: 'Zoom in', fit: (tasks: string) => `Fit all ${tasks}`, current: 'Focus current work',
   moved: (where: string) => `View moved ${where}.`, left: 'left', up: 'up', down: 'down', right: 'right', panLeft: 'Pan left', panUp: 'Pan up', panDown: 'Pan down', panRight: 'Pan right',
   sessionOnly: (text: string) => `${text}, session activity only`, groupPath: (path: string) => `Group: ${path}`,
   direct: (up: string, down: string) => `${up}, ${down}`, hiddenRelated: (n: string) => `${n} hidden by filters`, unlocksFor: (n: string) => `Unlocks ${n}`,
@@ -232,7 +231,7 @@ const EN = {
   unlockHelp: (titles: string) => `If reported done, this would satisfy the last unfinished recorded prerequisite for: ${titles}. That is not permission to start them.`,
   groupContext: 'Group context', groupHelp: (title: string, deps: string) => `Group “${title}” records its own prerequisites: ${deps}. These belong to the group, not to this task.`,
   hiddenHelp: (n: string) => `${n} hidden by the current filters. Choosing one shows it again.`,
-  keys: 'Arrow keys: move · [ / ] links · Esc clear · F fit · + / − zoom',
+  keys: 'Arrows move · [ ] links · Esc clear · F fit · +/− zoom',
   selectionHelp: 'Selecting a card marks the tasks it waits on as Upstream (solid outline) and the tasks waiting on it as Downstream (double outline).',
   readinessHelp: 'Ready: every recorded prerequisite is reported done. Unlocks next: if reported done, a card would satisfy the last unfinished recorded prerequisite of another task.',
   attributionHelp: 'Assigned to: a verified delegation for this revision. Unverified assignee: recorded, but without a verified delegation. Linked to: a session link, not an assignment. A square before the assigned session’s name: that session is active now (filled) or waiting for input (outlined) in this view’s run records. It doesn’t show which task the session is working on.',
@@ -254,12 +253,11 @@ const RU: typeof EN = {
   planView: 'Вид плана', list: 'Список', map: 'Карта', under: 'менее 1%', viewList: 'Показать списком', retry: 'Повторить', heading: 'Карта зависимостей',
   closeDetails: 'Закрыть сведения о задаче', helpTitle: 'Справка и фильтры карты', clearKey: ' снять выбор · ',
   needsYou: 'Нужно ваше участие', clearFilters: 'Сбросить', openSession: 'Открыть сессию',
-  openingHint: tasks => `Вместить всё: ${tasks}.`,
   stateCounts: (p, w, b, d, s) => `Не начато: ${p}; в работе: ${w}; заблокировано: ${b}; выполнено: ${d}; пропущено: ${s}`,
   panHelp: '. Нажмите на фон, чтобы снять выбор; перетаскивайте или прокручивайте для сдвига. Tab выводит с карты.',
-  touchHelp: 'Касание: карточка — выбор · фон — сброс · сдвиг пальцем · масштаб щипком.',
+  touchHelp: 'Тап: выбор · фон: сброс · сдвиг · щипок: масштаб',
   panelHelp: 'Выберите карточку, чтобы увидеть записанные зависимости, зависимые задачи и сообщённые сведения в панели справа на карте. Закройте панель, нажмите Escape или на фон, чтобы снять выбор.',
-  arrowKey: 'Точки: работа по отчёту, не достигнутый прогресс. Черта: заблокировано · Пунктир: пропущено · Бледная: выполнено.',
+  arrowKey: 'Точки: работа по отчёту, а не прогресс. Черта: блокировка · Пунктир: пропуск · Бледная: готово.',
   blockedSelection: ' Явно заблокированная задача никогда не показывается готовой независимо от зависимостей.',
   verifiedActivity: 'Активность сессии показана только при подтверждённом назначении.',
   mapDescription: 'Перемещайтесь между карточками клавишами стрелок. Все клавиши перечислены в справке и фильтрах.',
@@ -286,7 +284,7 @@ const RU: typeof EN = {
   filters: 'Фильтры карты', showTasks: 'Показать задачи', all: 'Все', unfinished: 'Незавершённые', allGroups: 'Все группы', noGroup: 'Группа не записана', groupGone: 'Выбранная группа больше не записана', group: 'Группа',
   filtered: (visible, tasks, _hidden, _arrows) => `Показано ${visible} из ${tasks}.`,
   allShown: (tasks, _arrows) => `Показаны все: ${tasks}.`,
-  taskMap: 'Карта задач', mapView: 'Вид карты', zoom: z => `Масштаб ${z}`, zoomOut: 'Уменьшить', zoomIn: 'Увеличить', fit: 'Вместить всё', current: 'Показать текущую работу',
+  taskMap: 'Карта задач', mapView: 'Вид карты', zoom: z => `Масштаб ${z}`, zoomOut: 'Уменьшить', zoomIn: 'Увеличить', fit: tasks => `Вместить всё: ${tasks}`, current: 'Показать текущую работу',
   moved: where => `Карта сдвинута ${where}.`, left: 'влево', up: 'вверх', down: 'вниз', right: 'вправо', panLeft: 'Сдвинуть влево', panUp: 'Сдвинуть вверх', panDown: 'Сдвинуть вниз', panRight: 'Сдвинуть вправо',
   sessionOnly: text => `${text}, только активность сессии`, groupPath: path => `Группа: ${path}`,
   direct: (up, down) => `${up}, ${down}`, hiddenRelated: n => `Фильтрами скрыто: ${n}`, unlocksFor: n => `Открывает: ${n}`,
@@ -299,7 +297,7 @@ const RU: typeof EN = {
   unlockHelp: titles => `Если сообщить о выполнении, это закроет последнюю незавершённую записанную зависимость для: ${titles}. Это не разрешение начинать их.`,
   groupContext: 'Контекст групп', groupHelp: (title, deps) => `Группа «${title}» записывает собственные зависимости: ${deps}. Они относятся к группе, а не к этой задаче.`,
   hiddenHelp: n => `Текущими фильтрами скрыто: ${n}. Выбор задачи снова покажет её.`,
-  keys: 'Стрелки: переход · [ / ] связи · Esc сброс · F всё · + / − масштаб',
+  keys: 'Стрелки · [ ] связи · Esc сброс · F всё · +/− масштаб',
   selectionHelp: 'При выборе карточки задачи, которых она ожидает, помечаются как предшествующие (сплошной контур), а ожидающие её — как последующие (двойной контур).',
   readinessHelp: 'Готова: о выполнении каждой записанной зависимости сообщено. Открывает далее: отчёт о выполнении карточки закроет последнюю незавершённую записанную зависимость другой задачи.',
   attributionHelp: 'Назначено: подтверждённое делегирование для этой редакции. Непроверенный исполнитель: записан, но без подтверждённого делегирования. Связь с сессией: не назначение. Квадрат перед именем назначенной сессии: по записям запусков этого представления сессия сейчас активна (закрашен) или ожидает ввода (контур). Это не показывает, над какой задачей работает сессия.',
@@ -318,11 +316,10 @@ const RU: typeof EN = {
   },
 };
 const ZH: typeof EN = {
-  touchHelp: '触控：轻点选中，轻点背景清除，单指平移，双指缩放。',
+  touchHelp: '触控：轻点选中 · 点背景清除 · 拖动平移 · 双指缩放',
   planView: '计划视图', list: '列表', map: '依赖图', under: '低于 1%', viewList: '查看列表', retry: '重试', heading: '依赖图',
   closeDetails: '关闭任务详情', helpTitle: '依赖图帮助和筛选', clearKey: ' 清除选择 · ',
   needsYou: '需要你处理', clearFilters: '清除', openSession: '打开会话',
-  openingHint: tasks => `全部适配可显示所有 ${tasks}。`,
   stateCounts: (p, w, b, d, s) => `未开始 ${p}，进行中 ${w}，受阻 ${b}，已完成 ${d}，已跳过 ${s}`,
   panHelp: '。点击背景可清除选择；拖动背景或滚动可平移。Tab 离开依赖图。',
   panelHelp: '选择卡片，可在依赖图右侧面板查看其已记录的前置任务、后续任务和报告详情。关闭面板、按 Escape 或点击背景可清除选择。',
@@ -353,7 +350,7 @@ const ZH: typeof EN = {
   filters: '依赖图筛选', showTasks: '显示任务', all: '显示全部', unfinished: '未完成', allGroups: '所有分组', noGroup: '未记录分组', groupGone: '所选分组已无记录', group: '分组',
   filtered: (visible, tasks, _hidden, _arrows) => `显示 ${tasks} 中的 ${visible}。`,
   allShown: (tasks, _arrows) => `显示全部 ${tasks}。`,
-  taskMap: '任务依赖图', mapView: '依赖图视图', zoom: z => `缩放 ${z}`, zoomOut: '缩小', zoomIn: '放大', fit: '全部适配', current: '聚焦当前工作',
+  taskMap: '任务依赖图', mapView: '依赖图视图', zoom: z => `缩放 ${z}`, zoomOut: '缩小', zoomIn: '放大', fit: tasks => `全部适配：${tasks}`, current: '聚焦当前工作',
   moved: where => `视图已向${where}移动。`, left: '左', up: '上', down: '下', right: '右', panLeft: '向左平移', panUp: '向上平移', panDown: '向下平移', panRight: '向右平移',
   sessionOnly: text => `${text}，仅表示会话活动`, groupPath: path => `分组：${path}`,
   direct: (up, down) => `${up}，${down}`, hiddenRelated: n => `被筛选条件隐藏 ${n}`, unlocksFor: n => `可解锁 ${n}`,
@@ -366,7 +363,7 @@ const ZH: typeof EN = {
   unlockHelp: titles => `若报告为已完成，将满足以下任务最后一个未完成的已记录前置任务：${titles}。这不是开始这些任务的许可。`,
   groupContext: '分组背景', groupHelp: (title, deps) => `分组“${title}”记录了自身的前置任务：${deps}。这些属于分组，而非此任务。`,
   hiddenHelp: n => `当前筛选条件隐藏了 ${n}。选择其中一个可重新显示。`,
-  keys: '方向键移动 · [ / ] 关联 · Esc 清除 · F 全图 · + / − 缩放',
+  keys: '方向键移动 · [ ] 关联 · Esc 清除 · F 全图 · +/− 缩放',
   selectionHelp: '选择卡片后，它等待的任务标为上游（实线边框），等待它的任务标为下游（双线边框）。',
   readinessHelp: '已就绪：所有已记录的前置任务均报告为已完成。接下来可解锁：若某卡片报告为已完成，将满足另一任务最后一个未完成的已记录前置任务。',
   attributionHelp: '已分配给：此修订中已验证的委派。未验证的受派人：已有记录，但没有已验证的委派。关联至：会话链接，不是分配。受派会话名称前的方块表示此视图的运行记录显示该会话当前活跃（实心）或等待输入（空心）。这不说明会话正在处理哪个任务。',
@@ -698,6 +695,24 @@ export function createDependencyMapView(): DependencyMapView {
       if (token === spoken && announcer === node && now?.active && now.identity === identity && now.generation === generation) node.textContent = text;
     });
   }
+  /** Slot extents of the shown cards, the layout they come from and whether the board's selection panel covers the right edge. */
+  let fade: { left: number; right: number; layout: MapLayout; covered: boolean } | null = null;
+  /**
+   * Edge fade: per side, only while content continues past that edge of the frame. A side stays clear while
+   * the focused or selected card is within its strip, so a focus ring or selection outline is never dimmed,
+   * and the right side stays clear while the board's selection panel covers that edge. Forced colours are
+   * handled in CSS. Computed from the transform and cached extents; no layout reads per frame.
+   */
+  function updateFade() {
+    const v = viewportNode, f = fade, b = binding();
+    if (!v?.isConnected || !f || !b) return;
+    const width = v.clientWidth; if (width <= 0) return;
+    const st = b.state();
+    const active = v.ownerDocument.activeElement, focused = active && v.contains(active) ? active.closest('.ap-map-card')?.getAttribute('data-task') : null;
+    const keep = [focused, st.selected].flatMap(id => { const slot = id ? f.layout.positions.get(id) : undefined; return slot ? [slot] : []; });
+    const { left, right } = mapFade(st.transform, f, width, f.covered, keep, f.layout.metrics.width);
+    v.toggleAttribute('data-fade-left', left); v.toggleAttribute('data-fade-right', right);
+  }
   function applyViewport() {
     const b = binding(); if (!b || !worldNode) return;
     regionNode?.querySelector('[data-testid="map-follow-working"]')?.setAttribute('aria-pressed', String(!!b.state().following));
@@ -707,6 +722,7 @@ export function createDependencyMapView(): DependencyMapView {
     worldNode.style.setProperty('--ap-map-zoom', String(t.zoom));
     if (zoomNode) { const language = input?.language ?? 'en'; zoomNode.textContent = zoomText(t.zoom, language); zoomNode.setAttribute('aria-label', COPY[language].zoom(zoomText(t.zoom, language))); }
     applyMotion(t.zoom);
+    updateFade();
   }
   /**
    * The map region's own reported-work gate (`data-motion="on"`, style.ts/app.ts phase). Set only
@@ -1096,7 +1112,7 @@ export function createDependencyMapView(): DependencyMapView {
       zoomNode.hidden = true;
       zoomNode.setAttribute('aria-label', c.zoom(zoomText(t0.zoom, language)));
       zoomSet.append(tool('map-zoom-out', 'zoom-out', c.zoomOut, () => zoomBy(1 / MAP_ZOOM.step)), tool('map-zoom-in', 'zoom-in', c.zoomIn, () => zoomBy(MAP_ZOOM.step)));
-      const fit = tool('map-fit-all', 'fit', c.fit, () => binding()?.dispatch({ type: 'fit' }));
+      const fit = tool('map-fit-all', 'fit', c.fit(count(visible.size, 'task')), () => binding()?.dispatch({ type: 'fit' }));
       const current = tool('map-focus-current', 'current', c.current, () => binding()?.dispatch({ type: 'current' }));
       if (v.viewSwitch) toolbar.append(v.viewSwitch);
       const followLabel = { en: 'Follow work', ru: 'Следить за работой', 'zh-CN': '跟随工作' }[language];
@@ -1132,6 +1148,9 @@ export function createDependencyMapView(): DependencyMapView {
         if (dx || dy) { bb.dispatch({ type: 'pan', x: dx, y: dy }); applyViewport(); }
         revealInPage(card);
       });
+      // The fade clears a side while a focused card is in its strip (updateFade); focus moves repaint nothing.
+      viewport.addEventListener('focusin', updateFade);
+      viewport.addEventListener('focusout', () => queueMicrotask(updateFade));
       // Mouse/pen: a background drag pans; cards are buttons and never start a drag. Touch: one finger
       // pans from the background or a card (a tap still selects through the card's click), two pinch.
       // Other controls inside the canvas (Show all tasks) keep their own touch behaviour.
@@ -1387,7 +1406,9 @@ export function createDependencyMapView(): DependencyMapView {
         }
         viewport.append(empty);
       }
-      viewport.append(world);
+      // Interactive canvas: the world is transformed, so the edge fade's mask lives on this untransformed layer
+      // inside the viewport, never on the viewport itself (its border and corners stay crisp).
+      if (b) { const layer = el('div', 'ap-map-layer'); layer.append(world); viewport.append(layer); } else viewport.append(world);
     }
     // Wide board: the canvas and the selection panel share one positioned box (the panel sits over
     // the canvas's right edge, after the canvas in DOM and Tab order); otherwise the inspector stacks.
@@ -1601,8 +1622,6 @@ export function createDependencyMapView(): DependencyMapView {
     removeHelpListeners = () => { doc.removeEventListener('pointerdown', onOutsideDown, true); doc.removeEventListener('pointerup', onOutsideUp, true); doc.removeEventListener('pointercancel', onOutsideCancel, true); doc.removeEventListener('click', onOutsideClick, true); help.removeEventListener('keydown', onHelpKey); };
     helpNode = help; helpIdentity = identity;
     if (toolbar) toolbar.append(help); else region.prepend(help);
-    if (layout && b && st && st.transform.zoom > fitProjection(layout, [...visible], { width: viewportNode?.clientWidth || 320, height: viewportNode?.clientHeight || 300 }, 16, mapFitLimit(v.frame, layout, v.coarse)).zoom + .001)
-      stage.append(testid(el('p', 'ap-note ap-map-opening-hint', c.openingHint(count(visible.size, 'task'))), 'map-opening-hint'));
     if (b) { const description = el('p', 'ap-sr', c.mapDescription); description.id = helpId; region.append(description); }
 
     // ── Group context: legal group-owned prerequisites stay inspectable without becoming arrows.
@@ -1627,6 +1646,12 @@ export function createDependencyMapView(): DependencyMapView {
     viewportNode = viewport; worldNode = world; if (!b) zoomNode = null;
     painted = { key: scrollKey, viewport };
     host.replaceChildren(region);
+    if (layout && b) {
+      let left = Infinity, right = -Infinity;
+      for (const id of visible) { const p = layout.positions.get(id); if (p) { left = Math.min(left, p.x); right = Math.max(right, p.x + layout.metrics.width); } }
+      fade = Number.isFinite(left) ? { left, right, layout, covered: !!panel && !!st?.selected } : null;
+    } else fade = null;
+    updateFade();
     const restore = () => {
       if (!viewport.isConnected) return false;
       if (b) {
@@ -1640,6 +1665,7 @@ export function createDependencyMapView(): DependencyMapView {
           }
         }
         tryFocus(true);
+        updateFade(); // measured only once the owner has attached this root
         return true;
       }
       if (scroll.left || scroll.top) { viewport.scrollLeft = scroll.left; viewport.scrollTop = scroll.top; }

@@ -184,6 +184,52 @@ export function fitProjection(layout: MapLayout, ids: readonly string[], viewpor
   const zoom = Math.max(MAP_ZOOM.min, Math.min(max, MAP_ZOOM.max, (viewport.width - 2 * inset) / width, (viewport.height - 2 * inset) / height));
   return { x: (viewport.width - width * zoom) / 2 - left * zoom, y: (viewport.height - height * zoom) / 2 - top * zoom, zoom };
 }
+/**
+ * The current-work frame: `target` (a card or a group) at `zoom`, held to the plan's own content so the
+ * view never shows empty canvas beyond it. On an axis where the content with its framing margin fits the
+ * room, all of it is centred. On an axis where it does not, the target is centred horizontally and its
+ * first row starts at the top margin vertically, then the view is clamped so the content's edge meets
+ * the margin rather than leaving a band. `shown` is the visible cards, the same set Fit uses.
+ */
+export function clampedFrame(layout: MapLayout, shown: readonly string[], target: readonly string[], room: MapViewport, zoom: number, inset = 16): Transform {
+  const bounds = (ids: readonly string[]) => {
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const id of ids) {
+      const p = layout.positions.get(id); if (!p) continue;
+      left = Math.min(left, p.x); top = Math.min(top, p.y); right = Math.max(right, p.x + layout.metrics.width); bottom = Math.max(bottom, p.y + layout.metrics.height);
+    }
+    return { left, top, right, bottom };
+  };
+  const content = bounds(shown), card = bounds(target);
+  if (!Number.isFinite(content.left) || !Number.isFinite(card.left)) return { x: inset, y: inset, zoom };
+  const place = (size: number, lo: number, hi: number, wanted: number) => {
+    const span = (hi - lo) * zoom;
+    if (span + 2 * inset <= size) return (size - span) / 2 - lo * zoom;
+    return Math.max(size - inset - hi * zoom, Math.min(inset - lo * zoom, wanted));
+  };
+  return {
+    zoom,
+    x: place(room.width, content.left, content.right, room.width / 2 - ((card.left + card.right) / 2) * zoom),
+    y: place(room.height, content.top, content.bottom, inset - card.top * zoom),
+  };
+}
+/** CSS px over which cut-off content fades at a side edge (matches the stylesheet). */
+export const MAP_FADE = 36;
+/**
+ * Which side edges of a `width`-wide frame fade. A side fades only while content continues past it
+ * (`content` is the shown cards' left and right slot extents). The right side never fades while the board's
+ * selection panel covers it (`covered`). A side clears while any card in `keep` (the focused and the selected
+ * card) lies within its strip, so a focus ring or selection outline is never dimmed. Pure: no DOM.
+ */
+export function mapFade(t: Readonly<Transform>, content: { left: number; right: number }, width: number, covered: boolean, keep: readonly { x: number }[], cardWidth: number): { left: boolean; right: boolean } {
+  let left = t.x + content.left * t.zoom < -.5, right = !covered && t.x + content.right * t.zoom > width + .5;
+  for (const slot of keep) {
+    const cl = t.x + slot.x * t.zoom, cr = cl + cardWidth * t.zoom;
+    if (cr > 0 && cl < MAP_FADE) left = false;
+    if (cl < width && cr > width - MAP_FADE) right = false;
+  }
+  return { left, right };
+}
 /** The part of the canvas left of the selection panel while `selected` is set (the whole canvas otherwise). */
 export function mapRoom(viewport: MapViewport, selected: string | null): MapViewport {
   const cover = selected ? Math.max(0, viewport.cover ?? 0) : 0;
@@ -396,29 +442,11 @@ export class DependencyMapInteraction {
       if (workSet.has(b) && visible.has(a)) neighbours.add(a);
     }
     const group = fitProjection(i.layout, [...neighbours], room, 16, readable);
-    let t = group;
-    if (group.zoom < readable) {
-      const p = i.layout.positions.get(first)!;
-      // A narrow viewport may require less than the usual readable zoom for a whole card.
-      const zoom = Math.min(readable, Math.max(MAP_ZOOM.min, (room.width - 16) / i.layout.metrics.width));
-      t = { zoom, x: room.width / 2 - (p.x + i.layout.metrics.width / 2) * zoom, y: room.height / 2 - (p.y + i.layout.metrics.height / 2) * zoom };
-      if (readable === MAP_TOUCH.readable) {
-        // Move toward the nearest visible direct prerequisite while keeping the target whole.
-        let distance = Infinity;
-        for (const [from, to] of i.layout.edges) {
-          if (to !== first || !visible.has(from)) continue;
-          const upstream = i.layout.positions.get(from)!;
-          const dx = p.x - upstream.x, dy = p.y - upstream.y;
-          const squared = dx * dx + dy * dy;
-          if (squared >= distance) continue;
-          distance = squared;
-          const x = (room.width - (upstream.x + p.x + i.layout.metrics.width) * zoom) / 2;
-          const y = (room.height - (upstream.y + p.y + i.layout.metrics.height) * zoom) / 2;
-          t = anchorSelection(undefined, p, { x, y, zoom }, i.layout.metrics, room, 4);
-        }
-      }
-    }
-    this.viewport(t);
+    // The whole group when it fits at the readable zoom; otherwise the first card alone, at a zoom a narrow
+    // viewport may lower so that the whole card still fits.
+    const grouped = group.zoom >= readable;
+    const zoom = grouped ? group.zoom : Math.min(readable, Math.max(MAP_ZOOM.min, (room.width - 16) / i.layout.metrics.width));
+    this.viewport(clampedFrame(i.layout, this.visible, grouped ? [...neighbours] : [first], room, zoom));
     return true;
   }
   private endDrag() {

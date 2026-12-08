@@ -44,15 +44,14 @@ test('current-work opening uses direct neighbours only and picks working before 
   const items = [task('N', 'blocked'), task('W1', 'working'), task('W2', 'working'), task('R'), task('D', 'pending', ['W1']), task('T', 'pending', ['D'])];
   const near = open(items, 930, 300, { needsYou: ['N'] });
   assert.equal(near.c.value.transform.zoom, .8);
-  // Work group is too tall: centre W1, not the first blocked item or ready item.
+  // Work group is too tall: the card is framed alone and its row starts at the top margin (not centred).
   const slot = near.input.layout.positions.get('W1')!;
-  assert.equal(near.c.value.transform.y, 150 - (slot.y + 50) * .8);
+  assert.equal(near.c.value.transform.y, 16 - slot.y * .8);
   const blocked = open(items, 330, 300, { working: [], needsYou: ['N'], ready: ['R'] });
-  const n = blocked.input.layout.positions.get('N')!;
-  assert.equal(blocked.c.value.transform.y, 150 - (n.y + 50) * .8);
+  assert.equal(blocked.c.value.transform.y, 16, 'Needs you outranks ready; its row (the first) starts at the top');
   const ready = open(items, 330, 300, { working: [], needsYou: [], ready: ['R'] });
-  const r = ready.input.layout.positions.get('R')!;
-  assert.equal(ready.c.value.transform.y, 150 - (r.y + 50) * .8);
+  // R sits in the last row: fewer rows remain below than the frame holds, so the plan's last row meets the bottom margin.
+  assert.equal(ready.c.value.transform.y, 300 - 16 - ready.input.layout.height * .8);
 });
 
 test('no current work and closed plans fit all; coarse current work stays full size', () => {
@@ -72,8 +71,15 @@ test('opening threshold includes 70%; current-work framing includes direct neigh
   const chain = [task('A', 'done'), task('B', 'working', ['A']), task('C', 'pending', ['B']), task('D', 'pending', ['C']), task('E', 'pending', ['D'])];
   const f = open(chain, 750);
   assert.equal(f.c.value.transform.zoom, .8);
-  const x = f.input.layout.positions.get('B')!.x + metrics.width / 2;
-  assert.equal(f.c.value.transform.x + x * .8, 375);
+  // The group A-B-C starts at the plan's first column, so the plan's edge meets the margin instead of centring B.
+  assert.equal(f.c.value.transform.x, 16);
+  assert.ok(f.input.layout.positions.get('D')!.x * .8 + f.c.value.transform.x > 750 - 40, 'D, a transitive neighbour, is only cut by the frame edge');
+  // In the middle of a long chain the group is centred on B, and D-onwards are not part of it.
+  const long = Array.from({ length: 9 }, (_, n) => task(`T${n}`, n === 4 ? 'working' : 'pending', n ? [`T${n - 1}`] : []));
+  const g = open(long, 750);
+  assert.equal(g.c.value.transform.zoom, .8);
+  const x = g.input.layout.positions.get('T4')!.x + metrics.width / 2;
+  assert.equal(g.c.value.transform.x + x * .8, 375);
 });
 
 test('Focus current work with no current-work target announces the overview fallback', () => {
@@ -110,4 +116,125 @@ test('Focus current work restores opening framing without selection, focus or fi
   assert.equal(f.c.value.group, null);
   assert.deepEqual(f.commands.filter(c => c.type === 'announce').map(c => c.type === 'announce' && c.message), [{ kind: 'current' }]);
   assert.equal(f.commands.some(c => c.type === 'selection' || c.type === 'focus' || c.type === 'filters'), false);
+});
+
+// The rendered studio-site plan: four roots, three middle tasks, then two later tasks. Four columns
+// are too wide for any rail or phone, so opening and Focus current work frame current work.
+const studio = [
+  task('R1', 'done'), task('R2', 'done'), task('R3', 'skipped'), task('R4', 'done'),
+  task('W', 'working', ['R1']), task('N', 'pending', ['R2']), task('Y', 'pending', ['R4']),
+  task('T', 'pending', ['W', 'N']), task('P', 'pending', ['T', 'Y']),
+];
+const MARGIN = 16;
+function cardBox(f: ReturnType<typeof open>, id: string) {
+  const slot = f.input.layout.positions.get(id)!, t = f.c.value.transform;
+  return { left: t.x + slot.x * t.zoom, right: t.x + (slot.x + metrics.width) * t.zoom, top: t.y + slot.y * t.zoom, bottom: t.y + (slot.y + metrics.height) * t.zoom };
+}
+function contentBox(f: ReturnType<typeof open>) {
+  const boxes = f.input.layout.order.map(id => cardBox(f, id));
+  return { left: Math.min(...boxes.map(b => b.left)), right: Math.max(...boxes.map(b => b.right)), top: Math.min(...boxes.map(b => b.top)), bottom: Math.max(...boxes.map(b => b.bottom)) };
+}
+
+test('symptom A: a rail opening leaves no empty band above the first row when every row fits', () => {
+  // Measured rail canvas at 390 px: 342 x 410 CSS px (content 4 rows at 80% plus the 32 px allowance).
+  const f = open(studio, 342, 410);
+  const content = contentBox(f), w = cardBox(f, 'W');
+  assert.equal(f.c.value.transform.zoom, .8);
+  assert.ok(content.top >= -.5 && content.bottom <= 410.5, `every row in view: ${JSON.stringify(content)}`);
+  assert.ok(Math.abs(content.top - MARGIN) <= 1, `no empty band above the first row: top ${content.top}`);
+  assert.ok(Math.abs((w.left + w.right) / 2 - 171) <= 1, 'the current card is centred horizontally');
+});
+
+test('symptom B: a coarse phone opening shows the current row at the top and the card centred, not offset', () => {
+  // Measured phone map at 375 px: 325 x 298 CSS px at full size.
+  const f = open(studio, 325, 298, { readable: 1 });
+  const w = cardBox(f, 'W');
+  assert.equal(f.c.value.transform.zoom, 1);
+  assert.ok(Math.abs(w.top - MARGIN) <= 1, `the current row starts at the top: ${w.top}`);
+  assert.ok(Math.abs((w.left + w.right) / 2 - 162.5) <= 1, `the card is centred, not held to one side: ${w.left}..${w.right}`);
+});
+
+/** No empty canvas beyond the content on an axis it overflows; all of it inside the frame where it fits. */
+function assertOnPlan(f: ReturnType<typeof open>, width: number, height: number, label: string) {
+  const c = contentBox(f), eps = .5;
+  const axis = (lo: number, hi: number, size: number, name: string) => {
+    if (hi - lo + 2 * MARGIN <= size + eps) assert.ok(lo >= -eps && hi <= size + eps && Math.abs((lo + hi) / 2 - size / 2) <= 1, `${label}: ${name} fits, so all of it shows centred (${lo}..${hi} of ${size})`);
+    else assert.ok(lo <= MARGIN + eps && hi >= size - MARGIN - eps, `${label}: ${name} overflows, so no band beyond the edge (${lo}..${hi} of ${size})`);
+  };
+  axis(c.left, c.right, width, 'x'); axis(c.top, c.bottom, height, 'y');
+}
+
+test('the current-work frame stays on the plan on rail, phone and board for the studio plan and both reference plans', () => {
+  for (const [width, height, readable] of [[342, 410, undefined], [330, 320, undefined], [325, 298, 1], [343, 300, 1], [570, 540, undefined], [930, 540, undefined]] as const) {
+    const f = open(studio, width, height, readable ? { readable } : {});
+    assertOnPlan(f, width, height, `studio ${width}x${height}`);
+    const w = cardBox(f, 'W');
+    assert.ok(w.left >= -.5 && w.right <= width + .5 && w.top >= -.5 && w.bottom <= height + .5, `studio ${width}x${height}: the current card is whole`);
+  }
+  for (const seed of [arrowMid(), generateLargePlan()]) for (const width of [330, 570, 930, 1478]) {
+    const height = width > 600 ? 540 : 300;
+    const f = open(seed.map(i => ({ ...i, status: i.status ?? 'pending' })), width, height);
+    assertOnPlan(f, width, height, `reference ${seed.length} ${width}`);
+  }
+});
+
+test('the current card is centred horizontally unless the plan edge meets the margin; its row starts at the top or the plan end meets the bottom margin', () => {
+  // Middle column of a wide plan: centred.
+  const mid = open(studio, 342, 410);
+  const w = cardBox(mid, 'W');
+  assert.ok(Math.abs((w.left + w.right) / 2 - 171) <= 1);
+  // A card in the first column cannot be centred without empty canvas to its left: the plan's edge meets the margin.
+  const first = open([task('A', 'working'), task('B', 'pending', ['A']), task('C', 'pending', ['B']), task('D', 'pending', ['C'])], 330, 300, { readable: 1 });
+  assert.equal(cardBox(first, 'A').left, MARGIN);
+  // A card in the last column: the plan's right edge meets the right margin.
+  const last = open([task('A', 'done'), task('B', 'pending', ['A']), task('C', 'pending', ['B']), task('D', 'working', ['C'])], 330, 300, { readable: 1 });
+  assert.equal(contentBox(last).right, 330 - MARGIN);
+  // A card in the last of many rows: its row would start at the top but the plan's last row meets the bottom margin instead.
+  const rows = Array.from({ length: 6 }, (_, n) => task(`R${n}`, n === 5 ? 'working' : 'pending'));
+  const bottom = open([...rows, task('X', 'pending', ['R0']), task('Y', 'pending', ['X']), task('Z', 'pending', ['Y'])], 330, 300, { readable: 1 });
+  assert.equal(contentBox(bottom).bottom, 300 - MARGIN);
+  // A card in a middle row starts at the top margin.
+  const middle = open([...Array.from({ length: 10 }, (_, n) => task(`R${n}`, n === 3 ? 'working' : 'pending')), task('X', 'pending', ['R0']), task('Y', 'pending', ['X']), task('Z', 'pending', ['Y'])], 330, 300, { readable: 1 });
+  assert.equal(cardBox(middle, 'R3').top, MARGIN);
+});
+
+test('content shorter than the frame keeps all rows and the reserved room: a single touch row stays centred in its padded frame', () => {
+  const row = [task('A', 'working'), task('B', 'pending', ['A']), task('C', 'pending', ['B']), task('D', 'pending', ['C'])];
+  // A single full-size row on a coarse pointer: 100 px of cards in a 196 px frame (48 px above and below).
+  const f = open(row, 343, 196, { readable: 1 });
+  const c = contentBox(f);
+  assert.equal(c.top, 48);
+  assert.equal(c.bottom, 148);
+  // Two rows at 80% in a 320 px rail frame: both rows show, centred.
+  const two = open([task('A', 'working'), task('B'), task('C', 'pending', ['A']), task('D', 'pending', ['C']), task('E', 'pending', ['D'])], 342, 320);
+  assertOnPlan(two, 342, 320, 'two rows');
+});
+
+test('Focus current work equals the opening frame after panning, Fit and filters, for the studio plan on rail and phone', () => {
+  for (const [width, height, readable] of [[342, 410, undefined], [325, 298, 1]] as const) {
+    const f = open(studio, width, height, readable ? { readable } : {});
+    const opening = f.c.value.transform;
+    f.c.dispatch({ type: 'pan', x: 140, y: -90 }); f.c.dispatch({ type: 'fit' });
+    f.commands.length = 0;
+    f.c.dispatch({ type: 'current' });
+    assert.deepEqual(f.c.value.transform, opening);
+    assert.deepEqual(f.commands.filter(c => c.type === 'announce').map(c => c.type === 'announce' && c.message), [{ kind: 'current' }]);
+    assert.equal(f.c.value.selected, null);
+    // Repeated polls never re-frame it.
+    f.c.dispatch({ type: 'pan', x: 30, y: 30 });
+    const panned = f.c.value.transform;
+    f.c.reconcile({ ...f.input, working: ['W'] });
+    assert.deepEqual(f.c.value.transform, panned);
+  }
+});
+
+test('a filter that hides cards frames the visible plan: no band where the hidden cards were', () => {
+  const f = open(studio, 342, 410);
+  f.c.dispatch({ type: 'filters', status: 'unfinished', group: null });
+  f.c.dispatch({ type: 'current' });
+  // The done roots are hidden; the visible plan starts at the first middle column.
+  const shown = f.input.layout.order.filter(id => ['pending', 'working', 'blocked'].includes(f.input.items.find(i => i.id === id)!.status));
+  const boxes = shown.map(id => cardBox(f, id));
+  const left = Math.min(...boxes.map(b => b.left)), right = Math.max(...boxes.map(b => b.right));
+  assert.ok(left >= -.5 && (right - left + 2 * MARGIN > 342 ? left <= MARGIN + .5 && right >= 342 - MARGIN - .5 : right <= 342.5), JSON.stringify({ left, right }));
 });
