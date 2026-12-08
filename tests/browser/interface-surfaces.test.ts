@@ -28,7 +28,8 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
   const frameWindow = { innerWidth: 390, addEventListener() {} };
   const el = (_tag: string, _class = '', text = ''): any => ({ text, dataset: {}, classList: { add() {} }, childNodes: [], append(...children: any[]) { this.childNodes.push(...children); nodes.push(...children); }, after(...children: any[]) { nodes.push(...children); }, setAttribute() {}, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] });
   const components = { el, allDone: () => {}, ProgressShell: class {
-      activePanel: string | null = null; selected: string | null = null;
+      activePanel: string | null = null; selected: string | null = null; key = 'frame-key'; opened: unknown[][] = [];
+      panelOpener(_vc: any, kind: string, openPanel?: (kind: string) => void) { const key = this.key; return () => { this.opened.push([kind, key]); this.activePanel = kind; openPanel?.(kind); }; }
       constructor() { shells.push(this); }
       reconcile(_vc: any, plan: any) { const selected = plan?.key ?? null; if (selected !== this.selected) { this.selected = selected; this.activePanel = null; } }
       settingsButton() { return el('button'); }
@@ -42,7 +43,7 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
     quietAge: () => null, quietCheck: () => el('label'), quietNotice: () => null,
     planStatusWord: (status: string) => ({ text: `<${status}>`, dataset: { testid: 'state-word', status } }), statusSeparator: () => ({ text: ', ' }),
     testid: (node: any, id: string) => { node.dataset ??= {}; node.dataset.testid = id; return node; },
-    emptyBlock: (_id: string, title: string, text: string) => ({ text: `${title} ${text}` }), languageBlock: () => ({ text: '' }),
+    emptyBlock: (id: string, title: string, text: string, _compact?: boolean, action?: { label: string; onClick: () => void }) => ({ text: `${title} ${text}`, dataset: { testid: id }, action, querySelector: () => null }), languageBlock: () => ({ text: '' }),
     button: (_p: any, id: string, text: string, click?: () => void) => nodes.push({ text, dataset: { testid: id }, click }), recoveredHeading: (root: any) => root.recovered ?? null, detailsBlock: () => ({ text: '' }), failureFacts: () => [],
     failureBlock: () => ({ text: 'Read failed' }), retryRead: () => () => {}, loadingBlock: () => ({ text: 'Loading' }) };
   const noopController = class { beginPaint() {} claim() { return {}; } };
@@ -197,6 +198,33 @@ for (const surface of ['panel', 'status', 'page']) test(`${surface}: actual empt
   assert.match(rendered(), surface === 'page' ? /Current plans/ : /No session selected/);
   assert.doesNotMatch(rendered(), /Сессия не выбрана|Текущие планы/);
   assert.equal(vc.ui, ui);
+});
+
+// Setup not done: the rail and the board each say so and offer one Set up action that opens Setup.
+// The shell's own opener is the Settings menu's: same frame key, and Setup's status is requested (a read).
+for (const surface of ['panel', 'page']) for (const [locale, words] of Object.entries({
+  en: { title: 'Agent Progress is not set up yet', help: 'Connect it to OpenCode to start showing plans.', action: 'Set up' },
+  ru: { title: 'Agent Progress ещё не настроен', help: 'Подключите его к OpenCode, чтобы видеть планы.', action: 'Настроить' },
+  'zh-CN': { title: '尚未设置 Agent Progress', help: '连接 OpenCode 即可显示计划。', action: '开始设置' },
+})) test(`${surface}/${locale}: setup not done offers one Set up action that opens Setup and requests its status`, () => {
+  const h = surfaceHarness(surface);
+  let statusReads = 0;
+  const vc: any = { ui: { presentation: 'list', tab: 'progress', archived: false, filters: {}, search: null }, env: { locale }, quiet: { hide: true }, language: {}, session: { id: 'A' },
+    health: { ready: false }, read: null, failure: null, setup: {}, ctx: {}, identity: 'test', sessionSubscriptions: 0, requestSetup: () => { statusReads++; } };
+  const root = { prepend: (...children: any[]) => h.nodes.push(...children), append: (...children: any[]) => h.nodes.push(...children) };
+  h.spec.paint(root, vc);
+  const notices = h.nodes.filter(n => n?.dataset?.testid === 'setup-needed');
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].text, `${words.title} ${words.help}`, 'says setup is needed, with help about setup (never the plan-picker help)');
+  assert.equal(notices[0].action?.label, words.action);
+  assert.deepEqual(h.shells[0].opened, [], 'painting opens nothing');
+  notices[0].action.onClick();
+  assert.deepEqual(h.shells[0].opened, [['setup', 'frame-key']]);
+  assert.equal(statusReads, 1, 'Setup status is requested: a read, no setup mutation');
+  // Setup open: the notice stays, without a button that would do nothing.
+  h.nodes.length = 0;
+  h.spec.paint(root, vc);
+  assert.equal(h.nodes.find(n => n?.dataset?.testid === 'setup-needed').action, undefined);
 });
 
 test('panel: a pinned scope offers a localized Show current session that hands focus off before resetting', () => {

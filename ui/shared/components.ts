@@ -710,6 +710,11 @@ export class ProgressShell {
     this.review = null; this.newHistory = false; this.focus = null; this.previousView = 'list';
   }
   get activePanel() { return this.panel; }
+  /** An action that opens a surface panel for this reading, as the Settings menu does; it does nothing once the reading changes. */
+  panelOpener<U>(vc: ViewContext<U>, kind: SurfacePanel, openPanel?: (kind: SurfacePanel) => void) {
+    const key = this.key;
+    return () => this.open(vc, kind, key, openPanel);
+  }
   /** Reconcile selection before callers decide which view is active, not only during paint. */
   reconcile<U>(vc: ViewContext<U>, plan: PlanView | null, options: { board?: boolean; scope?: string } = {}) {
     const key = JSON.stringify([vc.ctx.connection?.account, vc.identity, options.board ? null : vc.session?.id, options.scope, plan?.key]);
@@ -2703,7 +2708,11 @@ export function emptyBlock(id: string, title: string, body: string, compact = fa
   if (compact) {
     box.append(el('p', '', title), el('p', 'ap-note', body));
     if (action) button(box, `${id}-action`, action.label, action.onClick, 'ghost');
-  } else mountEmpty(box, { title, body, action });
+  } else {
+    mountEmpty(box, { title, body, action });
+    // The SDK's centered action carries no hook of its own; give it the one the compact form uses.
+    box.querySelector('.oc-sdk-empty-action:not([hidden])')?.setAttribute('data-testid', `${id}-action`);
+  }
   return box;
 }
 
