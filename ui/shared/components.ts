@@ -2708,7 +2708,11 @@ export function emptyBlock(id: string, title: string, body: string, compact = fa
   if (compact) {
     box.append(el('p', '', title), el('p', 'ap-note', body));
     if (action) button(box, `${id}-action`, action.label, action.onClick, 'ghost');
-  } else mountEmpty(box, { title, body, action });
+  } else {
+    mountEmpty(box, { title, body, action });
+    // The SDK's centered action carries no hook of its own; give it the one the compact form uses.
+    box.querySelector('.oc-sdk-empty-action:not([hidden])')?.setAttribute('data-testid', `${id}-action`);
+  }
   return box;
 }
 

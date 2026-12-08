@@ -24,9 +24,9 @@ const results: { id: string; pass: boolean; facts?: unknown }[] = [];
 const check = (id: string, pass: boolean, facts?: unknown) => { results.push({ id, pass, facts }); if (!pass) console.error(`FAIL ${id}: ${JSON.stringify(facts)}`); };
 
 const WORDS = {
-  en: { action: 'Set up', title: 'Agent Progress is not set up yet', help: 'Connect it to OpenCode to start showing plans.', picker: 'Opening a plan or task shows its current plan. It never starts, assigns or completes work.', setup: 'Setup' },
-  ru: { action: 'Настроить', title: 'Agent Progress ещё не настроен', help: 'Подключите его к OpenCode, чтобы видеть планы.', picker: 'Открытие плана или задачи показывает текущий план. Это не запускает, не назначает и не завершает работу.', setup: 'Настройка' },
-  'zh-CN': { action: '开始设置', title: '尚未设置 Agent Progress', help: '连接 OpenCode 即可显示计划。', picker: '打开计划或任务只会显示其当前计划，不会启动、分配或完成工作。', setup: '设置' },
+  en: { action: 'Set up', title: 'Agent Progress is not set up yet', help: 'Connect it to OpenCode to start showing plans.', picker: 'Opening a plan or task shows its current plan. It never starts, assigns or completes work.' },
+  ru: { action: 'Настроить', title: 'Agent Progress ещё не настроен', help: 'Подключите его к OpenCode, чтобы видеть планы.', picker: 'Открытие плана или задачи показывает текущий план. Это не запускает, не назначает и не завершает работу.' },
+  'zh-CN': { action: '开始设置', title: '尚未设置 Agent Progress', help: '连接 OpenCode 即可显示计划。', picker: '打开计划或任务只会显示其当前计划，不会启动、分配或完成工作。' },
 } as const;
 const TOKEN = 'fixture-only';
 

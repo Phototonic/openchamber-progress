@@ -1067,10 +1067,7 @@ function currentTask(root: HTMLElement, vc: ViewContext<Ui>) {
  * Hidden while Setup is already open, so the board never shows a button that does nothing. */
 function setupNeeded(vc: ViewContext<Ui>, t: ReturnType<typeof copy>) {
   const open = shell.panelOpener(vc, 'setup', () => vc.requestSetup());
-  const box = emptyBlock('setup-needed', t.setup, t.setupHelp, false, shell.activePanel === 'setup' ? undefined : { label: t.setUp, onClick: open });
-  // The centered empty state's button carries no hook of its own; give it the one Work Status and the rail use.
-  box.querySelector('.oc-sdk-empty-action:not([hidden])')?.setAttribute('data-testid', 'setup-needed-action');
-  return box;
+  return emptyBlock('setup-needed', t.setup, t.setupHelp, false, shell.activePanel === 'setup' ? undefined : { label: t.setUp, onClick: open });
 }
 
 /** Footer zone: collapsed Setup and Details, after the progress story. */
