@@ -156,6 +156,22 @@ try {
   await key('Enter');
   await wait(`!d.querySelector('[data-testid="selection-bar"]')`);
   check('keyboard-done-returns-focus-to-plans-menu', await guest(`return d.activeElement===d.querySelector('[data-testid="plans-trigger"]')`));
+  // A selection kept while Insights opens: Archive leaves Insights first, so its confirmation is painted and focused.
+  await enterSelect();
+  await click('plan-row-P-active');
+  await wait(`d.querySelector('button[data-testid="plan-row-P-active"]')?.getAttribute('aria-pressed')==='true'`);
+  await click('plans-trigger');
+  await wait(`!d.querySelector('[data-testid="plans-popup"]').hidden`);
+  check('insights-entry-offered-while-selecting', await guest(`return !!d.querySelector('[data-testid="board-insights"]')`));
+  await click('board-insights');
+  await wait(`!!d.querySelector('[data-testid="insights-page"]') && !!d.querySelector('[data-testid="selection-archive"]')`);
+  await click('selection-archive');
+  await wait(`!!d.querySelector('[data-testid="tidy-confirm"]')`);
+  check('selection-action-from-insights-leaves-insights', await guest(`return !d.querySelector('[data-testid="insights-page"]') && !!d.activeElement?.closest('[data-testid="tidy-cancel"]')`));
+  await key('Escape');
+  await wait(`!d.querySelector('[data-testid="tidy-confirm"]')`);
+  await click('selection-mode');
+  await wait(`!d.querySelector('[data-testid="selection-bar"]')`);
   check('visible-active-no-per-plan-cleanup', await guest(`return !d.querySelector('[data-testid="cleanup-archive"],[data-testid="cleanup-delete"]')`));
   await enterSelect();
   await guest(`w.focus();d.querySelector('button[data-testid="plan-row-P-active"]').focus();w.__announcements=0;const n=d.querySelector('[data-testid="selection-count"]');new w.MutationObserver(()=>w.__announcements++).observe(n,{childList:true,subtree:true,characterData:true});return true`);

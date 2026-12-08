@@ -66,10 +66,34 @@ for (const entry of ['plans-select', 'tidy-open'] as const) test(`${entry} leave
     moreMenu: (o: typeof options) => { options = o; return { setOptions: (next: typeof options) => { options = next; }, mount() {}, close() {}, dispose() {}, refresh() {}, root: {} }; },
   };
   pageFunction('showingInsights', globals);
+  pageFunction('leaveInsights', globals);
   pageFunction('plansMenuMount', globals);
   assert.equal((globals.plansMenuMount as (v: unknown, p: unknown) => boolean)(vc, {}), true);
   const id = options!.items.find(i => i.testId === entry)!.id;
   options!.onSelect(id);
   assert.equal(vc.ui.insightsPage, null, 'the Insights page is left');
   assert.deepEqual(events, entry === 'tidy-open' ? ['ui:null', 'tidy:null'] : ['ui:null', 'select:null:true']);
+});
+
+// A selection kept while Insights opens still shows its bar in the shared header; Archive, Restore and Delete
+// open a confirmation that only the board list paints, so they leave Insights first too.
+for (const action of ['archive', 'restore', 'delete'] as const) test(`selection ${action} leaves the Insights page before it acts`, () => {
+  let onAction: ((action: string) => void) | undefined;
+  const events: string[] = [];
+  const vc = {
+    env: { locale: 'en' }, health: { planCleanup: 1, planInsights: 1 }, read: {}, ui: { insightsPage: 0 as number | null, search: null as unknown, archived: false }, cleanup: { pending: false }, failure: null,
+    setUi(patch: { insightsPage: number | null }) { Object.assign(vc.ui, patch); events.push(`ui:${vc.ui.insightsPage}`); },
+    requestSelection(a: string) { events.push(`${a}:${vc.ui.insightsPage}`); },
+  };
+  const selection = { mode: true, snapshot: () => ({}) };
+  const globals: Record<string, unknown> = {
+    selection, selectionChanged() {}, boardEpoch: 0, bulkCleanupAvailable: () => true, selectionScope: () => 'scope',
+    selectionBar: (_s: unknown, _l: unknown, _a: unknown, _c: unknown, run: typeof onAction) => { onAction = run; return {}; },
+  };
+  pageFunction('showingInsights', globals);
+  pageFunction('leaveInsights', globals);
+  pageFunction('selectionControl', globals);
+  assert.ok((globals.selectionControl as (v: unknown) => unknown)(vc));
+  onAction!(action);
+  assert.deepEqual(events, ['ui:null', `${action}:null`]);
 });

@@ -777,13 +777,22 @@ function preserveQuietSwitch(previous: HTMLElement, next: HTMLElement) {
   if (!fresh.disabled) { fresh.focus({ preventScroll: true }); quietFocus = false; }
 }
 
+/** Insights paints neither the plan rows nor the cleanup panel, so actions that need them return to the list first. */
+function leaveInsights(vc: ViewContext<Ui>) {
+  if (showingInsights(vc)) vc.setUi({ insightsPage: null });
+}
+
 /** Select mode's bar (Done, Select all, count, actions); none until the mode starts from the Plans menu. */
 function selectionControl(vc: ViewContext<Ui>) {
   if (vc.health?.planCleanup !== 1 || !vc.read || !bulkCleanupAvailable(vc)) return null;
   const scope = selectionScope(vc), epoch = boardEpoch;
   return selectionBar(selection, vc.env.locale, vc.ui.archived,
     () => { if (boardEpoch === epoch) selectionChanged(); },
-    action => { if (boardEpoch === epoch) vc.requestSelection(action, { ...selection.snapshot(), scope }); },
+    action => {
+      if (boardEpoch !== epoch) return;
+      leaveInsights(vc);
+      vc.requestSelection(action, { ...selection.snapshot(), scope });
+    },
     vc.cleanup.pending || !!vc.failure,
     // Done removes the bar it sits in: hand focus to the Plans menu trigger, with or without an opened plan.
     () => vc.handoff({ to: 'plans-trigger' }));
@@ -814,16 +823,15 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
   const items: MoreMenuItem[] = [], runs = new Map<string, () => void>();
   const epoch = boardEpoch, busy = vc.cleanup.pending || !!vc.failure;
   // Select plans and Tidy act on the list and its panel, which the Insights page does not paint: they leave it first.
-  const leaveInsights = () => { if (showingInsights(vc)) vc.setUi({ insightsPage: null }); };
   const add = (id: string, label: string, run: () => void, extra: Partial<MoreMenuItem> = {}) => {
     items.push({ id, label, ...extra });
     runs.set(id, () => { if (boardEpoch === epoch) run(); });
   };
   if (cleanup && bulkCleanupAvailable(vc) && !selection.mode) {
-    add('select', selectionCopy(vc.env.locale).select, () => { leaveInsights(); selection.clear(); selection.mode = true; selectionChanged(); }, { testId: 'plans-select', disabled: busy });
+    add('select', selectionCopy(vc.env.locale).select, () => { leaveInsights(vc); selection.clear(); selection.mode = true; selectionChanged(); }, { testId: 'plans-select', disabled: busy });
   }
   if (cleanup) {
-    add('tidy', vc.ui.archived ? tidy.deleteArchived : tidy.archiveClosed, () => { leaveInsights(); vc.requestTidy(); }, { testId: 'tidy-open', disabled: busy || !bulkCleanupAvailable(vc) });
+    add('tidy', vc.ui.archived ? tidy.deleteArchived : tidy.archiveClosed, () => { leaveInsights(vc); vc.requestTidy(); }, { testId: 'tidy-open', disabled: busy || !bulkCleanupAvailable(vc) });
   }
   if (insights) {
     const active = showingInsights(vc);
