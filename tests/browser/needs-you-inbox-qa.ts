@@ -374,6 +374,9 @@ try {
   await wait('page', `!d.querySelector('[data-testid="needs-you-inbox"]').hidden && d.querySelector(${js(row('task-d'))})`);
   check('board-opens-all-plans', await guest('page', `return ${count(3)} && d.querySelector('[data-testid="needs-you-scope-all"] button').getAttribute('aria-pressed')==='true'`));
   await shot('desktop-board');
+  await evaluate(`qa.dark=true;qa.ready();true`); await wait('page', count(3));
+  await shot('desktop-board-dark');
+  await evaluate(`qa.dark=false;qa.ready();true`); await wait('page', count(3));
   await evaluate(`qa.show('panel',600);qa.session='session-with-no-plans';qa.ready();true`);
   await wait('panel', `!!d.querySelector('[data-testid="needs-you-other-plans"] button') && !d.querySelector('[data-testid="needs-you-count"]')`);
   check('empty-session-never-auto-widens', await guest('panel', `return !d.querySelector('.ap-inbox-open')`));
@@ -418,6 +421,23 @@ try {
   real.empty();
   await wait('panel', `d.querySelector('[data-testid="needs-you-inbox"]')?.hidden && d.querySelector('[data-testid="needs-you-inbox"]').getBoundingClientRect().height===0`);
   check('complete-empty-rail-has-no-visible-line', true);
+  // The board keeps its Needs you entry on a complete empty read, with no number or badge; the opened list still says nothing needs the user.
+  await evaluate(`qa.show('page',1200);true`);
+  await wait('page', `d.querySelector('[data-testid="needs-you-inbox"]')?.dataset.availability==='ready' && !!d.querySelector('[data-testid="needs-you-toggle"]')`);
+  await shot('board-complete-zero-closed');
+  await evaluate(`qa.dark=true;qa.ready();true`);
+  await wait('page', `d.querySelector('[data-testid="needs-you-inbox"]')?.dataset.availability==='ready' && !!d.querySelector('[data-testid="needs-you-toggle"]')`);
+  await shot('board-complete-zero-closed-dark');
+  await evaluate(`qa.dark=false;qa.ready();true`);
+  await wait('page', `d.querySelector('[data-testid="needs-you-inbox"]')?.dataset.availability==='ready' && !!d.querySelector('[data-testid="needs-you-toggle"]')`);
+  check('board-complete-zero-no-badge', await guest('page', `const t=d.querySelector('[data-testid="needs-you-toggle"]');return !!t&&!d.querySelector('[data-testid="needs-you-count"]')&&!/\\d/.test(t.textContent)`));
+  const boardExpanded = await guest<boolean>('page', `return d.querySelector('[data-testid="needs-you-toggle"]').getAttribute('aria-expanded')==='true'`);
+  if (!boardExpanded) await click('page', '[data-testid="needs-you-toggle"]');
+  await wait('page', `!!d.querySelector('[data-testid="needs-you-empty"]')`);
+  check('board-complete-zero-list-states-nothing-needs-you', await guest('page', `return d.querySelector('[data-testid="needs-you-empty"]').textContent.length>0&&!d.querySelector('[data-testid="needs-you-count"]')`));
+  await shot('board-complete-zero');
+  if (!boardExpanded) await click('page', '[data-testid="needs-you-toggle"]');
+  await evaluate(`qa.show('panel',600);true`);
   incompleteZero = true;
   for (const locale of ['en', 'ru', 'zh-CN']) for (const width of [600, 390]) {
     const reload = await evaluate<number>(`qa.locale=${js(locale)};qa.ready();qa.show('panel',${width});qa.reload('panel')`);

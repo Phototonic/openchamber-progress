@@ -8,7 +8,7 @@
 
 - [ ] 2.1 Reproduce the setup-not-done state against a disposable, unconfigured build of the real service (never a live profile) and record whether the rail and board show no Set up action and the board shows unrelated help. Drop 2.2 if it does not reproduce.
 - [ ] 2.2 With a regression check that fails first, give the rail and board one Set up action that opens Setup and reads status only, and replace the board's unrelated help text, in three languages.
-- [ ] 2.3 With a regression test that fails first, show no number or badge on the board's Needs you entry after a complete read that finds nothing; keep the opened list's statement that nothing needs the user and every incomplete, stale and failed state.
+- [x] 2.3 With a regression test that fails first, show no number or badge on the board's Needs you entry after a complete read that finds nothing; keep the opened list's statement that nothing needs the user and every incomplete, stale and failed state.
 
 ## 3. Plan header line
 
