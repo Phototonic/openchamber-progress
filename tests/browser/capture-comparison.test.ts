@@ -122,8 +122,12 @@ test('Compare versions is one control: no heading or sentence, the qualification
         const toggle = toggles[0];
         assert.equal(toggle.attrs['aria-expanded'], String(open));
         assert.ok(toggle.attrs.title.includes(qualification), 'tooltip carries the qualification');
-        const description = find(section, 'span').find((n: any) => n.attrs.id === toggle.attrs['aria-describedby'] || n.text === toggle.attrs.title);
-        assert.equal(description?.text, toggle.attrs.title, 'accessible description equals the tooltip');
+        const describedBy = toggle.attrs['aria-describedby'];
+        assert.ok(describedBy, 'the control names its description');
+        const description = find(section, 'span').find((n: any) => n.id === describedBy);
+        assert.ok(description, 'aria-describedby matches an existing element');
+        assert.equal((description as any).hidden, true, 'the description is hidden, not a visible line');
+        assert.equal(description.text, toggle.attrs.title, 'accessible description equals the tooltip');
         assert.ok(!/Compare recorded captures|Сравнить записанные снимки|比较已记录的采集/.test(section.textContent));
         assert.ok(!/See changes between two saved versions/.test(find(section, 'p').map((p: any) => p.text).join(' ')), 'the sentence is not a separate line');
       }

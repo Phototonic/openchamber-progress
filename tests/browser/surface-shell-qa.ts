@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { failureCopy, shellCopy } from '../../ui/shared/components.ts';
 import { managedCopy } from '../../ui/shared/managed-copy.ts';
+import { setupStatusTail } from '../../ui/shared/setup.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
 import { S } from './fixtures.ts';
 import { startPhoneShell } from './phone-layout-shell.ts';
@@ -618,7 +619,14 @@ try {
     await key('Enter');
     await wait(surface, `d.querySelector('[data-testid="setup-details"]').open`);
     const contents = await guest<string>(surface, `return d.querySelector('[data-testid="setup-details"]').innerText`);
-    check(`${id}-details-retain-standing-facts`, [words.configured,words.unknown,words.observation,words.privilege,words.lifecycle,words.reach].every(fact => contents.includes(fact)));
+    // Configured Setup details: the status lines, the full-access sentence, the two conditional lines and the guide link; the long paragraphs live in the setup guide.
+    const tail = setupStatusTail({ mode: 'unknown', observation: 'unknown' }, locale);
+    check(`${id}-details-short-standing-facts`, [words.configured,words.unknown,tail.fullAccess,tail.restart,tail.reload,tail.guide].every(fact => !!fact && contents.includes(fact)) && [words.observation,words.privilege,words.lifecycle,words.reach].every(fact => !contents.includes(fact)), contents);
+    await key('Tab'); // the summary is followed by the guide link, the only control inside the details
+    check(`${id}-guide-link-reached-by-tab`, await guest(surface, `const l=d.querySelector('[data-testid="setup-guide-link"]');return !!l&&l.tagName==='BUTTON'&&d.activeElement===l&&l.textContent===${js(tail.guide)}`));
+    check(`${id}-guide-link-no-overflow`, await guest(surface, 'return d.documentElement.scrollWidth<=d.documentElement.clientWidth'));
+    await key('Tab', true);
+    check(`${id}-guide-summary-regains-focus`, await guest(surface, `return d.activeElement===d.querySelector(${js(summary)})`));
     const tree = await c.send('Page.getFrameTree');
     const frameId = tree.frameTree.childFrames.find((f: any) => f.frame.url.includes(`/ui/${surface}/`)).frame.id;
     const ax = await c.send('Accessibility.getFullAXTree', { frameId });

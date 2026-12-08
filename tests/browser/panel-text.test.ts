@@ -10,6 +10,9 @@ import * as format from '../../ui/shared/format.ts';
 import * as model from '../../ui/shared/model.ts';
 import * as i18n from '../../ui/shared/i18n.ts';
 import * as managedCopy from '../../ui/shared/managed-copy.ts';
+import * as reportingHealth from '../../ui/shared/reporting-health.ts';
+import * as incompleteCounts from '../../ui/shared/incomplete-counts.ts';
+import {createHash} from 'node:crypto';
 
 class Node {
   tag: string; text: string; id = ''; title = ''; hidden = false; className: string;
@@ -66,11 +69,12 @@ function render(p: Record<string, unknown>, locale: string) {
   return {root, mark, all, describedBy, visibleNote: all.find(n => n.dataset.testid === 'digest-review-note'), scope: all.find(n => n.dataset.testid === 'digest-review-scope'), byId};
 }
 
-// The statement as it read before this change, per state and language.
+// The scope statement per state and language: the initial text is the one that was visible before this
+// change, verbatim; the comparison/partial text keeps its earlier wording and adds the plan-unchanged sentence.
 const OLD_SCOPE = {
-  en: {initial: (to: number) => `Marks revision ${to} reviewed in this browser profile and account only. Nothing in the plan changes.`, comparison: (to: number) => `Marks revision ${to} reviewed in this browser profile and account only, not on other devices.`},
-  ru: {initial: (to: number) => `Отмечает ревизию ${to} просмотренной только в этом профиле браузера и аккаунте. План не меняется.`, comparison: (to: number) => `Отмечает ревизию ${to} просмотренной только в этом профиле браузера и аккаунте, не на других устройствах.`},
-  'zh-CN': {initial: (to: number) => `仅在此浏览器配置文件和账户中将修订 ${to} 标记为已审阅。计划不会改变。`, comparison: (to: number) => `仅在此浏览器配置文件和账户中将修订 ${to} 标记为已审阅，其他设备不受影响。`},
+  en: {initial: (to: number) => `Marks revision ${to} reviewed in this browser profile and account only. Nothing in the plan changes.`, comparison: (to: number) => `Marks revision ${to} reviewed in this browser profile and account only, not on other devices. Nothing in the plan changes.`},
+  ru: {initial: (to: number) => `Отмечает ревизию ${to} просмотренной только в этом профиле браузера и аккаунте. План не меняется.`, comparison: (to: number) => `Отмечает ревизию ${to} просмотренной только в этом профиле браузера и аккаунте, не на других устройствах. План не меняется.`},
+  'zh-CN': {initial: (to: number) => `仅在此浏览器配置文件和账户中将修订 ${to} 标记为已审阅。计划不会改变。`, comparison: (to: number) => `仅在此浏览器配置文件和账户中将修订 ${to} 标记为已审阅，其他设备不受影响。计划不会改变。`},
 } as const;
 const WARNING = {
   en: (to: number) => `Marking reviewed starts the next comparison at revision ${to}; earlier changes that couldn’t be compared won’t be recovered.`,
@@ -136,4 +140,41 @@ test('Troubleshooting opens with one sentence, then the controls and collapsed A
     assert.equal(advanced.tag, 'details');
     assert.equal(advanced.attrs.open, undefined, 'Advanced details stays collapsed');
   }
+});
+
+// Reporting health's Advanced details and everything under it (observation rows, explanations, the
+// reused managed lifecycle and reach paragraphs, the support summary preview) must read exactly as
+// before. Only the introduction above the controls changed, so it is the one node left out. The pins are
+// sha-256 of the rendered lines, taken from the sources before this change.
+const FACT_SETS = {
+  configured: {service: 'observed', installation: 'managed-configured', loaded: 'unknown', capture: 'on', report: 'not-checked', scope: 'unknown', viewer: 'unknown', version: '1.2.3'},
+  different: {service: 'observed', installation: 'legacy-unresolved', loaded: 'different-bytes', capture: 'off', report: 'not-checked', scope: 'unknown', viewer: 'unknown', version: '1.2.3'},
+  matching: {service: 'unavailable', installation: 'invalid-binding', loaded: 'matching-observation', capture: 'on', report: 'not-checked', scope: 'unknown', viewer: 'unknown', version: '1.2.3'},
+} as const;
+const renderedHealth = (locale: string, facts: unknown) => {
+  const view = load('reporting-health-view.ts', {
+    './components.ts': {button: (parent: Node, id: string, label: string) => { const h = testid(el('span'), id); h.append(el('button', '', label)); parent.append(h); return h; }, el, shellCopy: () => ({advanced: 'Advanced details'}), testid},
+    './reporting-health.ts': reportingHealth, './incomplete-counts.ts': incompleteCounts, './i18n.ts': i18n, './managed-copy.ts': managedCopy,
+  });
+  const claim = {open: true, busy: false, facts, observation: 'checked', counts: incompleteCounts.emptyCountFacts(), copyState: 'idle', copySummary() {}, refresh() {}};
+  const box: Node = view.reportingHealthBlock(claim, locale);
+  const intro = box.children[0];
+  return box.all().filter(n => n !== intro).map(n => [n.dataset.testid ?? n.tag, n.attrs['aria-label'] ?? '', n.text, (n as unknown as {value?: string}).value ?? ''].join('|')).join('\n');
+};
+const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+const HEALTH_PINS: Record<string, string> = {
+  'en/configured': 'ce169a3c083efa3ccfd3e643843ab39de1864cbdd594bc27cfb2e92495cfb3c9',
+  'en/different': 'f6fd02fa7ddaf2c194534ad1ddfe1fead9c2e80137efce01fd40aa0b8e6ccc16',
+  'en/matching': '69619b9c8cd2fa4973d2d5645ba30a3e9964b2572e21306ffbbcf722ebcf07b2',
+  'ru/configured': '1b735bfd018e7e4819bf6d220ee097fe0f7bd40a8ccf2360e0d852b3c2437609',
+  'ru/different': '9fb61af8e3b054399e90edb5ff692a93f8f2a47b6da9cf0f94f63374dc3fcf3b',
+  'ru/matching': 'f403f92da3c09574f95128563c671f292e082d5c32415e4093b8e135d16460c8',
+  'zh-CN/configured': 'c2e7704afe7084c90f6045703356fd9bd9fc571611ded3d14152ecf6ff7351ed',
+  'zh-CN/different': 'a584983096e459d757ae965c5f2acc6fbf6c65dcbcf4850bfa9f7bf3c9f1d1c6',
+  'zh-CN/matching': '93b830ba5dba9b188f902c01601efa33acf90bf5d697bbb274d5fc7d811e06cf',
+};
+for (const locale of LOCALES) for (const [name, facts] of Object.entries(FACT_SETS)) test(`Reporting health ${locale}/${name}: everything below the introduction is unchanged`, () => {
+  const text = renderedHealth(locale, facts);
+  assert.ok(text.includes('reporting-support-preview') && text.includes('reporting-explanations'), 'the explanations and the support preview are rendered');
+  assert.equal(sha(text), HEALTH_PINS[`${locale}/${name}`]);
 });

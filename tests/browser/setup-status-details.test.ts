@@ -3,7 +3,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readdirSync, readFileSync} from 'node:fs';
 import * as copy from '../../ui/shared/managed-copy.ts';
 import {supportSummary} from '../../ui/shared/reporting-health.ts';
 import {renderSetup, type Observation} from './setup-render-harness.ts';
@@ -118,4 +118,38 @@ test('the copied support summary is byte-for-byte unchanged', () => {
   const summary = supportSummary(facts);
   assert.equal(summary.split('\n').length, 16);
   assert.equal(hash(summary), '7d5068c7b47008eacef92dc88a38eb78cc8e7d6992e5c9f109118ac1ff301dcb');
+});
+
+// The review and confirmation steps: the whole card's text, per action and language, pinned to what it
+// read before this change (sha-256 of the node lines).
+const CARD_PINS: Record<string, string> = {
+  'managed-enable/en': 'f2b21f6abb94e0cd7bae6f0f0044cae1ad1a026f2b6f4bb12d84e38e4b3df044',
+  'managed-enable/ru': '3f2db1542891febdd613b639133a2a20d2af5b6507a282ace4a05a91614b4972',
+  'managed-enable/zh-CN': '0a6b7049d01767c6395dfd1ca3eb42cd5bfbf5a9c563879154637eae699985b8',
+  'managed-disable/en': '668fd4e3eaa5d4a578e22fceef42aae74efe2f835d16337232fc72c77e3f5964',
+  'managed-disable/ru': 'e3618d5d3e1235453baf32459374989cf64160107e16857e9597ce2814a36c23',
+  'managed-disable/zh-CN': '9c907dd4136f05dbef8c46f5c5c6dfe2b5e0d2744703b1e9a74ed031a8b2443f',
+  'managed-migrate/en': '71a8344614c3a486d40c4aa8f31208bcc0b1160a074143a3a49620777b04ac4d',
+  'managed-migrate/ru': '1e9273be422b8d24ea8afade1c85b075fc2c1225083c43cf7c3cc8a8bf3662a2',
+  'managed-migrate/zh-CN': 'c59528fdb3dead7255bdc09963e95942a574bd17af77ee32ddbe38670edfb9cf',
+};
+for (const action of ['managed-enable', 'managed-disable', 'managed-migrate'] as const) for (const locale of LOCALES) test(`review card ${action}/${locale} reads byte-for-byte as before`, () => {
+  const shown = renderSetup({locale, review: action, open: () => {}});
+  const card = shown.node('setup-review');
+  const lines = shown.nodes(card).filter(n => n.text).map(n => `${n.dataset.testid ?? n.tag}: ${n.text}`).join('\n');
+  const digest = createHash('sha256').update(lines).digest('hex');
+  assert.equal(digest, CARD_PINS[`${action}/${locale}`]);
+});
+
+// The setup guide address is the interface's only fixed outbound address. Any other absolute URL in the
+// guest sources (the SVG namespace identifier aside, which is never requested) fails this test, so the
+// documented claim cannot silently stop being true.
+test('the setup guide address is the only fixed outbound address in the guest sources', () => {
+  const sourcesOf = (dir: URL): URL[] => readdirSync(dir, {withFileTypes: true}).flatMap(entry =>
+    entry.isDirectory() ? sourcesOf(new URL(`${entry.name}/`, dir)) : entry.name.endsWith('.ts') ? [new URL(entry.name, dir)] : []);
+  const found: string[] = [];
+  for (const dir of ['shared', 'panel', 'page', 'status']) for (const file of sourcesOf(new URL(`../../ui/${dir}/`, import.meta.url))) {
+    for (const url of readFileSync(file, 'utf8').match(/https?:\/\/[^\s'"`)\\]+/g) ?? []) if (url !== 'http://www.w3.org/2000/svg') found.push(`${file.pathname.split('/ui/')[1]}: ${url}`);
+  }
+  assert.deepEqual(found, [`shared/setup.ts: ${GUIDE}`]);
 });

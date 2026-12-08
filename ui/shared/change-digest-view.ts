@@ -328,10 +328,10 @@ export function digestBlock(panel: DigestPanel, env: Env, onViewTask: (itemId: s
   // The reviewed-through line, the invalid-target message and the warning about earlier changes that
   // could not be compared are not scope: they stay visible, and describe the control too.
   const scopeText = !digest.validTarget || reviewed ? null
-    : ru ? (digest.availability === 'initial' ? `Отмечает ревизию ${to} просмотренной только в этом профиле браузера и аккаунте. План не меняется.` : `Отмечает ревизию ${to} просмотренной только в этом профиле браузера и аккаунте, не на других устройствах.`)
-    : zh ? (digest.availability === 'initial' ? `仅在此浏览器配置文件和账户中将修订 ${to} 标记为已审阅。计划不会改变。` : `仅在此浏览器配置文件和账户中将修订 ${to} 标记为已审阅，其他设备不受影响。`)
+    : ru ? (digest.availability === 'initial' ? `Отмечает ревизию ${to} просмотренной только в этом профиле браузера и аккаунте. План не меняется.` : `Отмечает ревизию ${to} просмотренной только в этом профиле браузера и аккаунте, не на других устройствах. План не меняется.`)
+    : zh ? (digest.availability === 'initial' ? `仅在此浏览器配置文件和账户中将修订 ${to} 标记为已审阅。计划不会改变。` : `仅在此浏览器配置文件和账户中将修订 ${to} 标记为已审阅，其他设备不受影响。计划不会改变。`)
     : digest.availability === 'initial' ? `Marks revision ${to} reviewed in this browser profile and account only. Nothing in the plan changes.`
-      : `Marks revision ${to} reviewed in this browser profile and account only, not on other devices.`;
+      : `Marks revision ${to} reviewed in this browser profile and account only, not on other devices. Nothing in the plan changes.`;
   const visible = !digest.validTarget ? copy.invalid
     : reviewed ? (ru ? `В этом профиле просмотрено до ревизии ${Math.max(panel.reviewedThrough ?? 0, to)}.` : zh ? `此配置文件已审阅至修订 ${Math.max(panel.reviewedThrough ?? 0, to)}。` : `Reviewed through revision ${Math.max(panel.reviewedThrough ?? 0, to)} in this profile.`)
     : digest.availability !== 'initial' && !digest.complete ? (ru ? `Следующее сравнение начнётся с ревизии ${to}; более ранние изменения, которые не удалось сравнить, не будут восстановлены.` : zh ? `标记审阅后下次从修订 ${to} 开始比较；此前无法比较的变更不会恢复。` : `Marking reviewed starts the next comparison at revision ${to}; earlier changes that couldn’t be compared won’t be recovered.`)
