@@ -1324,7 +1324,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   function cancelTidy() {
     if (cleanupBusy) return;
     cleanup.tidy?.scan?.cancel();
-    askFocus(cleanup.tidy?.opener ?? 'tidy-open'); cleanup = initialCleanup(); versions.ui++; schedule();
+    askFocus(cleanup.tidy?.opener ?? 'plans-trigger'); cleanup = initialCleanup(); versions.ui++; schedule();
   }
   let tidyStopped = false;
   function deleteTidy() {
@@ -1366,7 +1366,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     // switch away and back (its Delete receipts already retired their review markers above).
     if (!mine) return;
     const same = cleanup.tidy === state && state.context === tidyContext();
-    if (same && document.activeElement?.closest('[data-testid="tidy-stop"]')) askFocus('tidy-open', 'tidy-stop');
+    if (same && document.activeElement?.closest('[data-testid="tidy-stop"]')) askFocus('plans-trigger', 'tidy-stop');
     // Reconcile once, including uncertain requests; never retry a refused plan automatically.
     const receipts = new Map(result.succeeded.map(t => [t.key, t.request.cleanupRev] as const));
     // Undo of an archive puts plans back in view; every other successful receipt takes them out.

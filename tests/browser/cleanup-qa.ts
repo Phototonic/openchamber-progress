@@ -309,7 +309,10 @@ show('page'); button('page', 'cleanup-visible');
 wait('page', `d.querySelector('[data-testid="plan-list-heading"]') && d.querySelector('#ap-search-q')`);
 click('page', '#ap-search-q'); cdp('type', 'P-page-'); key('Enter');
 wait('page', `d.querySelector('[data-testid="search-more"] button')`);
-button('page', 'selection-mode');
+// Select plans is an entry of the Plans menu.
+click('page', '[data-testid="plans-trigger"]'); wait('page', `!d.querySelector('[data-testid="plans-popup"]').hidden`);
+click('page', '[data-testid="plans-select"]');
+wait('page', `!!d.querySelector('[data-testid="selection-mode"]')`);
 const hit = (plan: string) => `[data-testid="search-plan-source-fixture/${plan}"]`;
 const searchPage = (n: number) => `d.querySelector('[data-testid="search-results"][data-page="${n}"]') && !d.querySelector('[data-testid="search-loading"]')`;
 const displayedPicks = (): string[] => guest('page', `return [...d.querySelectorAll('button[data-testid^="search-plan-source-fixture/P-page-"][aria-pressed="false"]')].map(n=>n.dataset.plan)`);

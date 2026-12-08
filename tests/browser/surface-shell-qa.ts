@@ -744,9 +744,7 @@ try {
   check('board-first-use-inbox-closed', await guest('page', `return d.querySelector(${js(hub)}).getAttribute('aria-expanded')==='false'`));
   await click('page', '#ap-search-q');
   await key('Tab');
-  check('library-tab-from-search-to-quiet', await guest('page', `return d.activeElement?.dataset.testid==='quiet-plan-filter'`));
-  await key('Tab');
-  check('library-tab-from-quiet-to-filters', await guest('page', `return d.activeElement?.dataset.testid==='board-filters-trigger'`));
+  check('library-tab-from-search-to-filters', await guest('page', `return d.activeElement?.dataset.testid==='board-filters-trigger'`));
   await key('Enter');
   await wait('page', `!d.querySelector('[data-testid="board-filters"]').hidden`);
   await click('page', '[data-testid="filter-project"] button');
@@ -787,14 +785,20 @@ try {
   await click('page', hub);
   await click('page', '[data-testid="search-clear"] button');
   await wait('page', `d.querySelectorAll('[data-testid="board-project"]').length>1`);
-  await click('page', '[data-testid="selection-mode"] button');
+  await click('page', '[data-testid="plans-trigger"]');
+  await wait('page', `!d.querySelector('[data-testid="plans-popup"]').hidden`);
+  await click('page', '[data-testid="plans-select"]');
   await wait('page', `!!d.querySelector('button[data-testid^="plan-row-"]')`);
-  await click('page', '[data-testid="tidy-open"] button');
+  // Select mode keeps Done on screen, and the Plans menu still offers Tidy beside it.
+  check('select-mode-done-visible-with-plans-menu', await guest('page', `return !!d.querySelector('[data-testid="selection-mode"] button')?.getClientRects().length&&!!d.querySelector('[data-testid="plans-trigger"]')`));
+  await click('page', '[data-testid="plans-trigger"]');
+  await wait('page', `!d.querySelector('[data-testid="plans-popup"]').hidden`);
+  await click('page', '[data-testid="tidy-open"]');
   await wait('page', `!!d.querySelector('[data-testid="tidy-confirm"]')&&d.activeElement?.closest('[data-testid="tidy-cancel"]')`);
   const tidy = await guest<{ singleLibraryOpener: boolean; count: string }>('page', `return {singleLibraryOpener:d.querySelectorAll('[data-testid="tidy-open"]').length===1&&!d.querySelector('[data-testid="tidy-open"]').closest('[data-testid="board-project"]'),count:d.querySelector('#tidy-heading').textContent}`);
   check('tidy-one-library-opener-with-two-projects', tidy.singleLibraryOpener && tidy.count.includes(`${digest.layoutClosedCount()} closed plans`), tidy);
   await key('Escape');
-  await wait('page', `d.activeElement?.closest('[data-testid="tidy-open"]')&&!d.querySelector('[data-testid="tidy-confirm"]')`);
+  await wait('page', `d.activeElement===d.querySelector('[data-testid="plans-trigger"]')&&!d.querySelector('[data-testid="tidy-confirm"]')`);
   check('tidy-cancel-read-only', await evaluate(`qa.requests.every(q=>q.method==='GET')`));
   await click('page', '[data-testid="selection-mode"] button');
   const historyButton = '[data-testid="plan-view-history"] button';

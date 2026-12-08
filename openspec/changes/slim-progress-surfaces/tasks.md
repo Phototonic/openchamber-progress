@@ -28,12 +28,12 @@
 
 ## 5. Board library controls
 
-- [ ] 5.1 Add the Plans menu with Select plans, the Tidy entry and Insights, the first and last under their existing eligibility and the Tidy entry under the cleanup capability only; name the Tidy entry for the current view ("Archive closed plans…" in Current); keep the selection bar's Done control visible while selecting; make the Plans trigger the cleanup focus target with the existing deferral rules.
-- [ ] 5.2 Move Hide quiet plans into Filters with its tooltip and description; remove the idle help paragraphs, keeping the matching rule as the search field's accessible description and the submitted-search scope line.
-- [ ] 5.3 Show search results by title, with an identifier only when it is what matched, and the whole-plan count in browse-row form.
-- [ ] 5.4 Put the narrow board's chooser and Plans menu on one header row; make any count beside the chooser the list's own active count, and make the chooser's accessible name state the title and that count with no position.
-- [ ] 5.5 Remove the sentence under the board heading that restates what opening a plan does, and the two Insights lines that explain overlapping waits and list figures that do not exist; keep the coverage column.
-- [ ] 5.6 Update cleanup, selection, search, quiet-plan and phone-layout tests and drivers, including the cleanup focus scenarios; run the cleanup driver locally.
+- [x] 5.1 Add the Plans menu with Select plans, the Tidy entry and Insights, the first and last under their existing eligibility and the Tidy entry under the cleanup capability only; name the Tidy entry for the current view ("Archive closed plans…" in Current); keep the selection bar's Done control visible while selecting; make the Plans trigger the cleanup focus target with the existing deferral rules.
+- [x] 5.2 Move Hide quiet plans into Filters with its tooltip and description; remove the idle help paragraphs, keeping the matching rule as the search field's accessible description and the submitted-search scope line.
+- [x] 5.3 Show search results by title, with an identifier only when it is what matched, and the whole-plan count in browse-row form.
+- [x] 5.4 Put the narrow board's chooser and Plans menu on one header row; make any count beside the chooser the list's own active count, and make the chooser's accessible name state the title and that count with no position.
+- [x] 5.5 Remove the sentence under the board heading that restates what opening a plan does, and the two Insights lines that explain overlapping waits and list figures that do not exist; keep the coverage column.
+- [x] 5.6 Update cleanup, selection, search, quiet-plan and phone-layout tests and drivers, including the cleanup focus scenarios; run the cleanup driver locally.
 
 ## 6. Reading views
 

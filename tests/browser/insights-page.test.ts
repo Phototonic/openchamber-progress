@@ -18,6 +18,7 @@ test('Insights coalesces page changes, including a hidden visit, while measureme
       requested.push(request.plan);
       return new Promise<null>(resolve => pending.push(() => resolve(null)));
     },
+    libraryHead: () => null, plansMenu: null,
     captures: retiring, reporting: retiring, boardMap: retiring, search: { hidden() {} },
     insightsPage: undefined as unknown as (context: typeof vc) => void,
   };

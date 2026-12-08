@@ -13,15 +13,12 @@ import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import type { CleanupPlan } from './cleanup.ts';
 
 const EN = {
-  searchHint: 'Search',
-  searchPlans: 'Search plans and tasks', searchTitles: 'Search titles and IDs', filters: 'Filters', close: 'Close', planStatus: 'Plan status', anyPlan: 'Any plan status', taskStatus: 'Task status', anyTask: 'Any task status', source: 'Recorded source', allSources: 'All recorded sources', unverified: 'unverified', unavailable: 'not available here', search: 'Search', constraints: 'Search constraints', clear: 'Clear search and filters', results: 'Search results', retry: 'Retry', removeProject: 'Remove project filter', removeWorktree: 'Remove worktree filter', searching: 'Searching recorded plans', noMatch: 'No plans or tasks match', uncertain: 'No matches in the plans and locations that could be checked', tryOther: 'Try other words, or remove a constraint. Filters and Clear search stay above.', noneYet: 'No matches found yet; more recorded plans remain unchecked.', previous: 'Previous results', next: 'Next results', busy: 'Searching…', refresh: 'Refresh search', more: 'Load more results', continue: 'Continue searching', help: 'Every word must appear in the same plan’s or task’s own title or ID, in any order. Capitalization is ignored; accents are not (café and cafe differ).', apply: 'Plan status, task status and source apply when you search. Location choices apply right away.', pending: 'Not searched yet: these results are for the previous search. Press Search to update them.', unavailableService: 'Search is unavailable with this service version. The board below still lists plans as before.', allPlans: 'all recorded plans in this store', archived: 'archived plans only', current: 'current plans (archived plans excluded)', location: 'in the chosen project or worktree', sessionScope: 'where the chosen session is the owner, linked or a recorded contributor', scopeNote: 'Ordinary board list pages are not the search scope.', words: 'Words', sourceChip: 'Source', project: 'Project', worktree: 'Worktree', session: 'Session', remove: 'Remove', continued: 'Continued from the previous results', planMatch: 'The plan’s own title or ID matches', changed: 'Changed since found', openPlan: 'Open plan', showTask: 'Show task', inside: 'In', setup: 'unverified setup', noTasks: 'no counted tasks', exhausted: 'Every recorded plan in this scope was checked, as searched; reports may change, so this is not a live census.', partial: 'More recorded plans remain unchecked. Counts so far are not totals.', checking: 'Checking that these earlier results are still current…',
+  searchPlans: 'Search plans and tasks', filters: 'Filters', close: 'Close', planStatus: 'Plan status', anyPlan: 'Any plan status', taskStatus: 'Task status', anyTask: 'Any task status', source: 'Recorded source', allSources: 'All recorded sources', unverified: 'unverified', unavailable: 'not available here', search: 'Search', constraints: 'Search constraints', clear: 'Clear search and filters', results: 'Search results', retry: 'Retry', removeProject: 'Remove project filter', removeWorktree: 'Remove worktree filter', searching: 'Searching recorded plans', noMatch: 'No plans or tasks match', uncertain: 'No matches in the plans and locations that could be checked', tryOther: 'Try other words, or remove a constraint. Filters and Clear search stay above.', noneYet: 'No matches found yet; more recorded plans remain unchecked.', previous: 'Previous results', next: 'Next results', busy: 'Searching…', refresh: 'Refresh search', more: 'Load more results', continue: 'Continue searching', help: 'Every word must appear in the same plan’s or task’s own title or ID, in any order. Capitalization is ignored; accents are not (café and cafe differ).', pending: 'Not searched yet: these results are for the previous search. Press Search to update them.', unavailableService: 'Search is unavailable with this service version. The board below still lists plans as before.', allPlans: 'all recorded plans in this store', archived: 'archived plans only', current: 'current plans (archived plans excluded)', location: 'in the chosen project or worktree', sessionScope: 'where the chosen session is the owner, linked or a recorded contributor', scopeNote: 'Ordinary board list pages are not the search scope.', words: 'Words', sourceChip: 'Source', project: 'Project', worktree: 'Worktree', session: 'Session', remove: 'Remove', continued: 'Continued from the previous results', planMatch: 'The plan’s own title or ID matches', changed: 'Changed since found', openPlan: 'Open plan', showTask: 'Show task', inside: 'In', setup: 'unverified setup', noTasks: 'no counted tasks', exhausted: 'Every recorded plan in this scope was checked, as searched; reports may change, so this is not a live census.', partial: 'More recorded plans remain unchecked. Counts so far are not totals.', checking: 'Checking that these earlier results are still current…',
 };
 const COPY = { en: EN, ru: {
-  searchHint: 'Поиск',
-  searchPlans: 'Поиск планов и задач', searchTitles: 'Поиск по названиям и ID', filters: 'Фильтры', close: 'Закрыть', planStatus: 'Статус плана', anyPlan: 'Любой статус плана', taskStatus: 'Статус задачи', anyTask: 'Любой статус задачи', source: 'Записанный источник', allSources: 'Все записанные источники', unverified: 'не подтверждён', unavailable: 'недоступно здесь', search: 'Найти', constraints: 'Условия поиска', clear: 'Очистить поиск и фильтры', results: 'Результаты поиска', retry: 'Повторить', removeProject: 'Убрать фильтр проекта', removeWorktree: 'Убрать фильтр рабочего дерева', searching: 'Поиск записанных планов', noMatch: 'Нет подходящих планов или задач', uncertain: 'Нет совпадений среди проверенных планов и расположений', tryOther: 'Попробуйте другие слова или уберите условие. Фильтры и очистка поиска остаются выше.', noneYet: 'Совпадений пока нет; ещё не все записанные планы проверены.', previous: 'Предыдущие результаты', next: 'Следующие результаты', busy: 'Поиск…', refresh: 'Обновить поиск', more: 'Загрузить ещё результаты', continue: 'Продолжить поиск', help: 'Каждое слово должно присутствовать в собственном названии или ID одного плана или задачи, в любом порядке. Регистр не учитывается; диакритика учитывается (café и cafe различаются).', apply: 'Статусы плана, задачи и источник применяются при поиске. Расположения применяются сразу.', pending: 'Поиск ещё не выполнен: это результаты предыдущего поиска. Нажмите «Найти» для обновления.', unavailableService: 'Эта версия сервиса не поддерживает поиск. Список планов ниже работает как прежде.', allPlans: 'всех записанных планов в этом хранилище', archived: 'только архивные планы', current: 'текущие планы (без архивных)', location: 'в выбранном проекте или рабочем дереве', sessionScope: 'где выбранная сессия — владелец, связанная сессия или записанный участник', scopeNote: 'Обычные страницы списка планов не ограничивают область поиска.', words: 'Слова', sourceChip: 'Источник', project: 'Проект', worktree: 'Рабочее дерево', session: 'Сессия', remove: 'Убрать', continued: 'Продолжение предыдущих результатов', planMatch: 'Совпадает собственное название или ID плана', changed: 'Изменилось после поиска', openPlan: 'Открыть план', showTask: 'Показать задачу', inside: 'В', setup: 'настройка не подтверждена', noTasks: 'нет учитываемых задач', exhausted: 'Все записанные планы этой области проверены на момент поиска; отчёты могут меняться, это не живая перепись.', partial: 'Ещё не все записанные планы проверены. Промежуточные числа не являются итоговыми.', checking: 'Проверка актуальности предыдущих результатов…',
+  searchPlans: 'Поиск планов и задач', filters: 'Фильтры', close: 'Закрыть', planStatus: 'Статус плана', anyPlan: 'Любой статус плана', taskStatus: 'Статус задачи', anyTask: 'Любой статус задачи', source: 'Записанный источник', allSources: 'Все записанные источники', unverified: 'не подтверждён', unavailable: 'недоступно здесь', search: 'Найти', constraints: 'Условия поиска', clear: 'Очистить поиск и фильтры', results: 'Результаты поиска', retry: 'Повторить', removeProject: 'Убрать фильтр проекта', removeWorktree: 'Убрать фильтр рабочего дерева', searching: 'Поиск записанных планов', noMatch: 'Нет подходящих планов или задач', uncertain: 'Нет совпадений среди проверенных планов и расположений', tryOther: 'Попробуйте другие слова или уберите условие. Фильтры и очистка поиска остаются выше.', noneYet: 'Совпадений пока нет; ещё не все записанные планы проверены.', previous: 'Предыдущие результаты', next: 'Следующие результаты', busy: 'Поиск…', refresh: 'Обновить поиск', more: 'Загрузить ещё результаты', continue: 'Продолжить поиск', help: 'Каждое слово должно присутствовать в собственном названии или ID одного плана или задачи, в любом порядке. Регистр не учитывается; диакритика учитывается (café и cafe различаются).', pending: 'Поиск ещё не выполнен: это результаты предыдущего поиска. Нажмите «Найти» для обновления.', unavailableService: 'Эта версия сервиса не поддерживает поиск. Список планов ниже работает как прежде.', allPlans: 'всех записанных планов в этом хранилище', archived: 'только архивные планы', current: 'текущие планы (без архивных)', location: 'в выбранном проекте или рабочем дереве', sessionScope: 'где выбранная сессия — владелец, связанная сессия или записанный участник', scopeNote: 'Обычные страницы списка планов не ограничивают область поиска.', words: 'Слова', sourceChip: 'Источник', project: 'Проект', worktree: 'Рабочее дерево', session: 'Сессия', remove: 'Убрать', continued: 'Продолжение предыдущих результатов', planMatch: 'Совпадает собственное название или ID плана', changed: 'Изменилось после поиска', openPlan: 'Открыть план', showTask: 'Показать задачу', inside: 'В', setup: 'настройка не подтверждена', noTasks: 'нет учитываемых задач', exhausted: 'Все записанные планы этой области проверены на момент поиска; отчёты могут меняться, это не живая перепись.', partial: 'Ещё не все записанные планы проверены. Промежуточные числа не являются итоговыми.', checking: 'Проверка актуальности предыдущих результатов…',
 }, 'zh-CN': {
-  searchHint: '搜索',
-  searchPlans: '搜索计划和任务', searchTitles: '搜索标题和 ID', filters: '筛选', close: '关闭', planStatus: '计划状态', anyPlan: '任意计划状态', taskStatus: '任务状态', anyTask: '任意任务状态', source: '记录来源', allSources: '所有记录来源', unverified: '未验证', unavailable: '此处不可用', search: '搜索', constraints: '搜索条件', clear: '清除搜索和筛选', results: '搜索结果', retry: '重试', removeProject: '移除项目筛选', removeWorktree: '移除工作树筛选', searching: '正在搜索已记录计划', noMatch: '没有匹配的计划或任务', uncertain: '在可检查的计划和位置中没有匹配项', tryOther: '请尝试其他词语或移除条件。筛选和清除搜索仍位于上方。', noneYet: '尚未找到匹配项；仍有记录的计划尚未检查。', previous: '上一页结果', next: '下一页结果', busy: '正在搜索…', refresh: '刷新搜索', more: '加载更多结果', continue: '继续搜索', help: '每个词都必须出现在同一计划或任务自身的标题或 ID 中，顺序不限。不区分大小写，但区分重音（café 和 cafe 不同）。', apply: '计划状态、任务状态和来源在搜索时生效。位置选择立即生效。', pending: '尚未搜索：这些结果属于上一次搜索。按“搜索”更新结果。', unavailableService: '此服务版本不支持搜索。下方看板仍按原方式列出计划。', allPlans: '此存储中的所有已记录计划', archived: '仅限已归档计划', current: '当前计划（不含已归档计划）', location: '位于所选项目或工作树中', sessionScope: '且所选会话是所有者、关联会话或已记录的贡献者', scopeNote: '普通看板列表页面不是搜索范围。', words: '词语', sourceChip: '来源', project: '项目', worktree: '工作树', session: '会话', remove: '移除', continued: '接续前面的结果', planMatch: '计划自身的标题或 ID 匹配', changed: '找到后已更改', openPlan: '打开计划', showTask: '显示任务', inside: '位于', setup: '设置未验证', noTasks: '没有计数任务', exhausted: '已按搜索条件检查此范围内所有记录的计划；报告可能变化，因此这不是实时统计。', partial: '仍有记录的计划尚未检查。目前的数量不是总数。', checking: '正在检查这些较早的结果是否仍然有效…',
+  searchPlans: '搜索计划和任务', filters: '筛选', close: '关闭', planStatus: '计划状态', anyPlan: '任意计划状态', taskStatus: '任务状态', anyTask: '任意任务状态', source: '记录来源', allSources: '所有记录来源', unverified: '未验证', unavailable: '此处不可用', search: '搜索', constraints: '搜索条件', clear: '清除搜索和筛选', results: '搜索结果', retry: '重试', removeProject: '移除项目筛选', removeWorktree: '移除工作树筛选', searching: '正在搜索已记录计划', noMatch: '没有匹配的计划或任务', uncertain: '在可检查的计划和位置中没有匹配项', tryOther: '请尝试其他词语或移除条件。筛选和清除搜索仍位于上方。', noneYet: '尚未找到匹配项；仍有记录的计划尚未检查。', previous: '上一页结果', next: '下一页结果', busy: '正在搜索…', refresh: '刷新搜索', more: '加载更多结果', continue: '继续搜索', help: '每个词都必须出现在同一计划或任务自身的标题或 ID 中，顺序不限。不区分大小写，但区分重音（café 和 cafe 不同）。', pending: '尚未搜索：这些结果属于上一次搜索。按“搜索”更新结果。', unavailableService: '此服务版本不支持搜索。下方看板仍按原方式列出计划。', allPlans: '此存储中的所有已记录计划', archived: '仅限已归档计划', current: '当前计划（不含已归档计划）', location: '位于所选项目或工作树中', sessionScope: '且所选会话是所有者、关联会话或已记录的贡献者', scopeNote: '普通看板列表页面不是搜索范围。', words: '词语', sourceChip: '来源', project: '项目', worktree: '工作树', session: '会话', remove: '移除', continued: '接续前面的结果', planMatch: '计划自身的标题或 ID 匹配', changed: '找到后已更改', openPlan: '打开计划', showTask: '显示任务', inside: '位于', setup: '设置未验证', noTasks: '没有计数任务', exhausted: '已按搜索条件检查此范围内所有记录的计划；报告可能变化，因此这不是实时统计。', partial: '仍有记录的计划尚未检查。目前的数量不是总数。', checking: '正在检查这些较早的结果是否仍然有效…',
 } } satisfies Record<InterfaceLanguage, typeof EN>;
 
 export interface SearchDraft { lifecycle: Lifecycle | typeof ALL; status: ItemStatus | typeof ALL; source: string }
@@ -65,7 +62,7 @@ export interface BoardBarHooks {
   locations: HTMLElement | null;
   /** How many constraints the Filters panel holds now (drafts and locations), for its trigger. */
   active: number;
-  /** The explicit scope line (search-scope), shown inside Filters with the help. */
+  /** The submitted search's one scope line (search-scope), inside Filters; none while browsing. */
   scope: HTMLElement | null;
   open: boolean;
   /** Open or close the Filters panel; `focus`: where focus goes after the repaint. */
@@ -73,8 +70,8 @@ export interface BoardBarHooks {
 }
 
 /**
- * The board bar (docs/ui.md Board search): Current / Archived, one labelled search field and a
- * Filters trigger. Typing changes only the draft (no request, no repaint); Enter in the field
+ * The board bar (docs/ui.md Board search): one labelled search field and a Filters trigger; Current /
+ * Archived and Hide quiet plans are inside Filters. Typing changes only the draft (no request, no repaint); Enter in the field
  * submits, never during IME composition. No document-level key handling. Filters is a nonmodal
  * dialog in normal Tab order after its trigger: plan and task status and recorded source (drafts
  * until Search), the location selects (applied on choice), the help and the explicit scope, and
@@ -96,13 +93,13 @@ export function boardBar(h: BoardBarHooks, locale = 'en') {
   let pending = () => {};
   if (s) {
     const field = el('div', 'ap-search-field');
-    // Named for assistive technology; the placeholder is a shorter visible hint that fits a phone-width field.
-    const label = el('label', 'ap-search-label ap-sr', copy.searchTitles);
+    // The visible hint and the accessible name say the same thing; the matching rule is the description.
+    const label = el('label', 'ap-search-label ap-sr', copy.searchPlans);
     label.htmlFor = 'ap-search-q';
     const holder = testid(el('div'), 'search-query');
     // The kit field is controlled: echo each change back so its clear button shows while there is
     // text, and its clear button and Escape empty the visible text, not only the draft.
-    const kit = mountSearchField(holder, { value: s.text(), label: copy.searchTitles, placeholder: copy.searchHint, onChange: (q) => { s.setText(q); kit.update({ value: q }); pending(); } });
+    const kit = mountSearchField(holder, { value: s.text(), label: copy.searchPlans, placeholder: copy.searchPlans, onChange: (q) => { s.setText(q); kit.update({ value: q }); pending(); } });
     const input = holder.querySelector('input');
     if (input) {
       input.id = 'ap-search-q';
@@ -168,15 +165,20 @@ export function boardBar(h: BoardBarHooks, locale = 'en') {
   grid.append(h.modes);
   if (h.locations) grid.append(h.locations);
   panel.append(grid);
+  // Hide quiet plans belongs to the library's filters; the control keeps its tooltip and description.
+  const quiet = el('div', 'ap-filters-quiet');
+  quiet.append(h.quiet);
+  panel.append(quiet);
   if (s) {
-    const help = testid(el('p', 'ap-note ap-search-help', copy.help), 'search-help');
+    // The matching rule is the field's accessible description, not a paragraph in the panel.
+    const help = testid(el('p', 'ap-search-help', copy.help), 'search-help');
     help.id = 'ap-search-help';
+    help.hidden = true;
     panel.append(help);
   }
   if (h.scope) panel.append(h.scope);
   if (s) {
     const foot = el('div', 'ap-filters-foot');
-    foot.append(el('p', 'ap-note', copy.apply));
     const submit = el('div', 'ap-search-submit');
     button(submit, 'search-submit', copy.search, () => { s.submit(); }, 'default');
     foot.append(submit);
@@ -192,7 +194,7 @@ export function boardBar(h: BoardBarHooks, locale = 'en') {
   });
   owner.append(trigger, panel);
   const filterGroup = el('div', 'ap-library-filters');
-  filterGroup.append(h.quiet, owner);
+  filterGroup.append(owner);
   row.append(filterGroup, h.trailing);
   form.append(row);
   bar.append(form);
@@ -334,18 +336,32 @@ export interface ResultHooks {
   openTask: (hit: SearchHitView) => void;
 }
 
-const hitMeta = (plan: SearchPlanView, env: Env) => {
-  const language = resolveLanguage('auto', env.locale), copy = COPY[language], ru = language === 'ru', zh = language === 'zh-CN';
-  const parts = [plan.id, planLocation({ ...plan, working: [], document: { state: 'unavailable', checklistSynchronized: false, currentFile: 'not-rechecked' } }, env.live, env.boundSource, language)];
+const fold = (text: string) => text.normalize('NFC').toLowerCase().normalize('NFC');
+/**
+ * Whether a record matched the submitted words through its identifier rather than its title. The
+ * service accepts a record when every word is in its title or its identifier (case-insensitive,
+ * accents kept); the identifier is what matched when the title alone does not hold every word.
+ */
+export function matchedByIdentifier(query: string, title: string, id: string) {
+  const words = fold(query).trim().split(/\s+/u).filter(Boolean);
+  if (!words.length) return false;
+  const name = fold(title), key = fold(id);
+  return !words.every((word) => name.includes(word)) && words.every((word) => name.includes(word) || key.includes(word));
+}
+
+const hitMeta = (plan: SearchPlanView, env: Env, identifier: boolean) => {
+  const language = resolveLanguage('auto', env.locale), copy = COPY[language];
+  const parts = [...(identifier ? [plan.id] : []), planLocation({ ...plan, working: [], document: { state: 'unavailable', checklistSynchronized: false, currentFile: 'not-rechecked' } }, env.live, env.boundSource, language)];
   if (plan.lifecycle !== 'active') parts.push(lifecycleLabel(plan.lifecycle, language));
-  if (env.boundSource === null || plan.sourceId !== env.boundSource) parts.push(`${ru ? 'источник' : zh ? '来源' : 'source'} ${plan.sourceId}`);
+  if (env.boundSource === null || plan.sourceId !== env.boundSource) parts.push(`${language === 'ru' ? 'источник' : language === 'zh-CN' ? '来源' : 'source'} ${plan.sourceId}`);
   if (!plan.sourceVerified) parts.push(copy.setup);
-  const numbers = language === 'en' ? `${plan.counts.done}/${plan.counts.total}` : `${formatCount(plan.counts.done, language)}/${formatCount(plan.counts.total, language)}`;
-  parts.push(plan.counts.total ? `${numbers} ${ru ? 'выполнено (весь план)' : zh ? '已完成（整个计划）' : 'done (whole plan)'}` : copy.noTasks);
+  // The whole plan's done/total, written as a browse row writes it.
+  const number = (n: number) => language === 'en' ? String(n) : formatCount(n, language);
+  parts.push(plan.counts.total ? `${number(plan.counts.done)}/${number(plan.counts.total)}` : copy.noTasks);
   return parts.join(' · ');
 };
 
-function groupBlock(g: SearchGroup, env: Env, h: ResultHooks, report: Pick<SearchPlanView, 'lifecycle' | 'reportedAt'>) {
+function groupBlock(g: SearchGroup, env: Env, h: ResultHooks, report: Pick<SearchPlanView, 'lifecycle' | 'reportedAt'>, query: string) {
   const language = resolveLanguage('auto', env.locale), copy = COPY[language], ru = language === 'ru', zh = language === 'zh-CN';
   const section = testid(el('section', 'ap-hit-group'), `search-group-${g.plan.sourceId}/${g.plan.id}`);
   Object.assign(section.dataset, { source: g.plan.sourceId, plan: g.plan.id });
@@ -355,7 +371,7 @@ function groupBlock(g: SearchGroup, env: Env, h: ResultHooks, report: Pick<Searc
   head.disabled = !!h.selection?.disabled;
   Object.assign(head.dataset, { source: g.plan.sourceId, plan: g.plan.id, kind: 'plan' });
   if (h.selected?.key === g.plan.key && !h.selected.item) head.setAttribute('aria-current', 'true');
-  head.append(el('span', 'ap-hit-title', g.plan.title), el('span', 'ap-hit-meta', hitMeta(g.plan, env)));
+  head.append(el('span', 'ap-hit-title', g.plan.title), el('span', 'ap-hit-meta', hitMeta(g.plan, env, matchedByIdentifier(query, g.plan.title, g.plan.id))));
   const quiet = quietAge(report, env); if (quiet) head.append(quiet);
   const notes: string[] = [];
   if (g.continued) notes.push(copy.continued);
@@ -383,7 +399,8 @@ function groupBlock(g: SearchGroup, env: Env, h: ResultHooks, report: Pick<Searc
       const g1 = glyph(t.status, language); g1.setAttribute('aria-hidden', 'true'); g1.removeAttribute('role'); g1.removeAttribute('aria-label');
       const body = el('span', 'ap-hit-body');
       const head = el('span', 'ap-hit-head');
-      head.append(el('span', 'ap-hit-title', t.title), el('span', 'ap-muted', statusLabel(t.status, language)), el('code', 'ap-hit-id', t.id));
+      head.append(el('span', 'ap-hit-title', t.title), el('span', 'ap-muted', statusLabel(t.status, language)));
+      if (matchedByIdentifier(query, t.title, t.id)) head.append(el('code', 'ap-hit-id', t.id));
       body.append(head);
       const crumb = breadcrumb(hit);
       if (crumb.head.length) {
@@ -452,7 +469,7 @@ export function resultsBlock(v: SearchViewState, env: Env, h: ResultHooks & Acti
       nav.append(testid(el('p', 'ap-note', copy.noneYet), 'search-none-yet'));
     }
   }
-  for (const g of v.page.groups) nav.append(groupBlock(g, env, h, h.report?.(g.plan) ?? g.plan));
+  for (const g of v.page.groups) nav.append(groupBlock(g, env, h, h.report?.(g.plan) ?? g.plan, v.criteria.q));
   nav.append(coverageBlock(v, language));
   const actions = testid(el('div', 'ap-row ap-search-actions'), 'search-actions');
   if (v.hasPrevious) button(actions, 'search-prev', copy.previous, () => h.page(-1));

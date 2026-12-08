@@ -186,15 +186,19 @@ export function tidyPanel(state: TidyState | undefined, locale: string, controls
 }
 
 let selectionLive: HTMLElement | null = null;
-/** The count region survives paint; changing a row mutates its text just once. */
+/**
+ * Select mode's bar: Done stays visible and leaves the mode. The mode itself starts from the Plans
+ * menu, so there is no bar until then. The count region survives paint; changing a row mutates its
+ * text just once.
+ */
 export function selectionBar(selection: PlanSelection, locale: string, archived: boolean, changed: () => void,
   action: (action: 'archive' | 'restore' | 'delete') => void, disabled = false) {
+  if (!selection.mode) return null;
   const text = selectionCopy(locale), tidy = tidyCopy(locale);
   const bar = testid(el('div', 'ap-row ap-selection-bar'), 'selection-bar');
-  button(bar, 'selection-mode', selection.mode ? text.done : text.select, () => {
-    selection.clear(); selection.mode = !selection.mode; changed();
+  button(bar, 'selection-mode', text.done, () => {
+    selection.clear(); selection.mode = false; changed();
   }, 'outline', disabled);
-  if (!selection.mode) return bar;
   button(bar, 'selection-all', text.all, () => { selection.selectAll(); changed(); }, 'outline', disabled);
   selectionLive ??= testid(el('span', 'ap-note'), 'selection-count');
   selectionLive.setAttribute('role', 'status'); selectionLive.setAttribute('aria-atomic', 'true');

@@ -70,7 +70,7 @@ try{
     await evaluate(`qa.show(['page'],360);true`);await wait('w.innerWidth===360','narrow frame');check(mode+'-narrow-reflow',await guest('return d.documentElement.scrollWidth<=w.innerWidth+1'));await shot(mode+'-narrow');
   }
   // Narrow Select shows the whole list while the Document stays mounted but hidden.
-  await click('[data-testid="selection-mode"] button');await wait(`!!d.querySelector('.ap-board.ap-selecting')`,'narrow Select');
+  await click('[data-testid="plans-trigger"]');await wait(`!d.querySelector('[data-testid="plans-popup"]').hidden`,'Plans menu');await click('[data-testid="plans-select"]');await wait(`!!d.querySelector('.ap-board.ap-selecting')`,'narrow Select');
   await noteClear('narrow-select');
   await click('[data-testid="selection-mode"] button');await wait(`!d.querySelector('.ap-board.ap-selecting')&&!!d.querySelector('[data-testid="capture-diff"]')`,'Select left');
   await evaluate(`qa.show(['page'],720);true`);await wait('w.innerWidth===720','zoom fixture');

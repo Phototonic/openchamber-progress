@@ -152,6 +152,20 @@ try{
     await evaluate(`qa.focus('panel');qa.tick('panel');true`);await exists(heading);
     assert.equal(await guest(`return !!${by('[data-testid="quiet-plan-age"]')}`),false);
     mark(`${prefix}: fresh report returns hidden plan`);
+    // On the board, Hide quiet lives inside Filters; the keyboard toggles it with Filters staying open and focus kept.
+    phase=`${lang}: board Hide quiet inside Filters`;
+    await select('page',lang);
+    await click('[data-testid="board-filters-trigger"]');
+    await exists('[data-testid="board-filters"] [data-testid="quiet-plan-filter"]');
+    const was=await guest<boolean>(`const s=${by(quietFilter)};s.focus();return s.checked`);
+    const space=async()=>{for(const type of ['keyDown','keyUp'])await c.send('Input.dispatchKeyEvent',{type,key:' ',code:'Space',windowsVirtualKeyCode:32,...(type==='keyDown'?{text:' '}:{})});};
+    await space();
+    await wait(`${by(quietFilter)}?.checked===${!was} && d.activeElement===${by(quietFilter)} && ${by('[data-testid="board-filters-trigger"]')}.getAttribute('aria-expanded')==='true'`);
+    await space();
+    await wait(`${by(quietFilter)}?.checked===${was} && d.activeElement===${by(quietFilter)} && ${by('[data-testid="board-filters-trigger"]')}.getAttribute('aria-expanded')==='true'`);
+    await escape();
+    mark(`${prefix}: board Hide quiet toggles inside Filters, keeping Filters open and focus on the switch`);
+    await select('panel',lang);
     if(lang==='ru'){
       await evaluate(`qa.ready('panel',{features:{deviceStorage:false}});true`);
       // Explained on the switch (tooltip and description), not as a separate line.

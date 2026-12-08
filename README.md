@@ -47,7 +47,7 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
     <th colspan="2">Fullscreen board</th>
   </tr>
   <tr>
-    <td colspan="2" align="center"><img src="docs/images/readme/board-search.png" alt="Fullscreen board: a search for pages in the top bar beside Hide quiet, Filters, Needs you and Settings; the matching task is highlighted in the plan's List, under a header with linked work chips, Copy update, Handoff note and More" width="820"></td>
+    <td colspan="2" align="center"><img src="docs/images/readme/board-search.png" alt="Fullscreen board: a search for pages in the top bar beside Filters, Needs you and Settings; the matching task is highlighted in the plan's List, under a header with linked work chips, Copy update, Handoff note and More" width="820"></td>
   </tr>
   <tr>
     <td colspan="2">Every plan across projects, worktrees and sessions, with search, filters, history and the dependency map.</td>
