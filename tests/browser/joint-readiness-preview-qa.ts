@@ -70,7 +70,7 @@ await checkReadingSurfaces(fx => {
   await guest(card('C') + '.focus()');
   await key('Escape');
   await wait('!' + node(hook('map-preview')) + ' && ' + node(start));
-  await wait(node(hook('map-arrow-key')) + "?.textContent.includes('Dashed: skipped')");
+  await wait(node(hook('map-arrow-key')) + "?.textContent.includes('Dash: skipped')");
   await click(list);
   await click(toggle);
   await click(hook('preview-item-B'));

@@ -63,12 +63,12 @@
 
 ## 9. Dependency map
 
-- [ ] 9.1 Confirm in code why the opening view and Focus current work leave empty grid on the rail and hold the card to one side on a phone, with a failing check for each, before changing anything.
-- [ ] 9.2 Clamp the current-work frame to the plan's content, show all rows when they fit, start the current row at the top otherwise and centre the card horizontally; keep opening and Focus current work identical and every existing opening guarantee.
-- [ ] 9.3 Remove the Fit caption with its strings and hook; state the task count in the Fit control's name and tooltip in three languages.
-- [ ] 9.4 Fade cut-off content over 36 CSS pixels at the left and right edges of the content layer, per side, with no fade in forced colours, undimmed focus and selection, and no fade on an edge the board's open selection panel covers.
-- [ ] 9.5 Shorten the help's key hints and arrow legend in three languages within the existing one-line, two-line and touch-line limits, keeping the reported-work wording and the bar, dash and quiet-arrow meanings; update the checks that pin the old strings.
-- [ ] 9.6 Leave card size, card content, the card's prerequisite line and the toolbar unchanged; extend the opening unit tests and rendered driver; replace the phone driver's prerequisite-visibility assertion with the centring check; update the guide text and illustrations that describe the old phone framing; verify rail 390 fine pointer, phone 375 coarse pointer, dark, light and Russian with long task titles.
+- [x] 9.1 Confirm in code why the opening view and Focus current work leave empty grid on the rail and hold the card to one side on a phone, with a failing check for each, before changing anything.
+- [x] 9.2 Clamp the current-work frame to the plan's content, show all rows when they fit, start the current row at the top otherwise and centre the card horizontally; keep opening and Focus current work identical and every existing opening guarantee.
+- [x] 9.3 Remove the Fit caption with its strings and hook; state the task count in the Fit control's name and tooltip in three languages.
+- [x] 9.4 Fade cut-off content over 36 CSS pixels at the left and right edges of the content layer, per side, with no fade in forced colours, undimmed focus and selection, and no fade on an edge the board's open selection panel covers.
+- [x] 9.5 Shorten the help's key hints and arrow legend in three languages within the existing one-line, two-line and touch-line limits, keeping the reported-work wording and the bar, dash and quiet-arrow meanings; update the checks that pin the old strings.
+- [x] 9.6 Leave card size, card content, the card's prerequisite line and the toolbar unchanged; extend the opening unit tests and rendered driver; replace the phone driver's prerequisite-visibility assertion with the centring check; update the guide text and illustrations that describe the old phone framing; verify rail 390 fine pointer, phone 375 coarse pointer, dark, light and Russian with long task titles.
 
 ## 10. Documents and proof
 

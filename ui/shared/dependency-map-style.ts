@@ -90,13 +90,22 @@ export const MAP_CSS = `
 :root[${POINTER}="coarse"] .ap-map-switch .oc-sdk-btn{min-width:44px;min-height:44px}
 @media (pointer:coarse){:root:not([${POINTER}="fine"]) .ap-map-switch .oc-sdk-btn{min-width:44px;min-height:44px}}
 .ap-map-viewport[data-dragging]{cursor:grabbing}
+/* Edge fade: cut-off content fades over 36 CSS px at a side edge, per side and only while content continues
+   (data-fade-left / data-fade-right, set by the view). The mask is on the untransformed layer inside the
+   viewport, so the frame's border and corners, the toolbar and the selection panel are never faded. A side
+   clears while a focused or selected card is in its strip. Forced colours show cut-off cards at full contrast. */
+.ap-map-layer{position:absolute;inset:0}
+.ap-map-viewport{--ap-fade-start:0px;--ap-fade-end:0px}
+.ap-map-viewport[data-fade-left]{--ap-fade-start:36px}
+.ap-map-viewport[data-fade-right]{--ap-fade-end:36px}
+.ap-map-viewport:is([data-fade-left],[data-fade-right])>.ap-map-layer{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 var(--ap-fade-start),#000 calc(100% - var(--ap-fade-end)),transparent 100%);mask-image:linear-gradient(to right,transparent 0,#000 var(--ap-fade-start),#000 calc(100% - var(--ap-fade-end)),transparent 100%)}
+@media (forced-colors:active){.ap-map-viewport:is([data-fade-left],[data-fade-right])>.ap-map-layer{-webkit-mask-image:none;mask-image:none}}
 .ap-map-viewport[data-interactive] .ap-map-world{position:absolute;left:0;top:0;transform-origin:0 0}
 .ap-map-viewport[data-interactive]:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-3px}
 .ap-map-toolbar{position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;padding:4px 2px}
 .ap-map-toolbar>[data-testid="plan-view"]{display:flex;flex-wrap:wrap;gap:0;margin-right:auto;min-width:0}
 .ap-map-toolbar>[data-testid="plan-view"] .oc-sdk-btn{padding-inline:6px}
 .ap-map-filter-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:12px;color:var(--oc-muted)}
-.ap-map-opening-hint{padding-top:6px}
 .ap-map-tool-set{display:flex;flex-wrap:wrap;align-items:center;gap:3px;min-width:0;max-width:100%}
 .ap-map-pan{margin-left:auto}
 .ap-map-tool{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:28px;height:28px;padding:0 6px;border:1px solid var(--oc-border);border-radius:6px;background:var(--oc-bg);color:var(--oc-fg);font:inherit;font-size:12px;line-height:1;white-space:nowrap;cursor:pointer}

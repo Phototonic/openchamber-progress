@@ -587,7 +587,7 @@ try {
         // Native help is closed by default, keyboard discoverable and scoped to this reading.
         check(`help:${tag}:collapsed-description`, await guest(surface, `const h=d.querySelector('[data-testid="map-help"]'),s=h.querySelector('summary'),v=d.querySelector('[data-testid="map-viewport"]');return !h.open&&s.tabIndex===0&&/Map help/.test(s.getAttribute('aria-label'))&&!!d.getElementById(v.getAttribute('aria-describedby'))`));
         await focusOn(surface, '[data-testid="map-help-trigger"]'); await key('Enter'); await frames2();
-        check(`help:${tag}:opens-truthful`, await guest(surface, `const h=d.querySelector('[data-testid="map-help"]');return h.open&&/Arrow keys/.test(h.innerText)&&/Esc clear/.test(h.innerText)&&/Beads: work in progress as reported, not progress made/.test(h.innerText)&&!/verified delegation|doesn’t show which task|not a schedule/.test(h.innerText)&&!d.querySelector('[data-testid="map-attribution-help"]')`));
+        check(`help:${tag}:opens-truthful`, await guest(surface, `const h=d.querySelector('[data-testid="map-help"]');return h.open&&/Arrows move/.test(h.innerText)&&/Esc clear/.test(h.innerText)&&/Beads: work in progress as reported, not progress made/.test(h.innerText)&&!/verified delegation|doesn’t show which task|not a schedule/.test(h.innerText)&&!d.querySelector('[data-testid="map-attribution-help"]')`));
         await shot(`${tag}-help-open`, '[data-testid="map-region"]', 0, 1400, surface);
         await guest(surface, 'w.mapPreview.repaint();return true'); await frames2();
         check(`help:${tag}:repaint-preserves-open`, await guest(surface, `return d.querySelector('[data-testid="map-help"]').open&&d.activeElement?.dataset.testid==='map-help-trigger'`));
