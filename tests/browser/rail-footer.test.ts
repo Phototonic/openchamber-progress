@@ -273,3 +273,16 @@ test('the board sub-agent line is one line that expands in place, with failed re
   assert.equal(line.hook('subagent-retry-read'), null);
   assert.ok(section.hook('subagent-retry-read'), 'failed read and Retry visible without expanding');
 });
+
+test('retained other-blocked rows with no count-authoritative rows keep the rail entry and their access, not a zero count', () => {
+  for (const locale of ['en', 'ru', 'zh-CN']) {
+    const o = owner();
+    o.open({ id: 'needs-you', kind: 'sheet', opener: 'needs-you-toggle' });
+    const panel = { model: { availability: 'ready', needsYou: [], alsoBlocked: [{ planKey: 'other' }], counts: { needsYou: 0, alsoBlocked: 0 }, complete: false }, storeId: 'store' };
+    const part = railInbox(panel, o, { keys: new Set(['other']) }, locale)!;
+    assert.ok(part, `${locale}: the entry stays`);
+    assert.equal(part.group.hook('needs-you-count'), null);
+    assert.ok(part.group.hook('also-blocked'), 'retained blocked work stays reachable in the sheet');
+    assert.doesNotMatch(part.group.textContent, /\b0\+/);
+  }
+});

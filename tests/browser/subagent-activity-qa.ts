@@ -85,12 +85,13 @@ try {
   await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
   await send('Page.navigate', { url: `http://127.0.0.1:${fixturePort}/` });
   const guest = <T = any>(s: string, code: string) => evaluate<T>(`(()=>{const d=frame('${s}').contentDocument,w=d.defaultView;${code}})()`);
-  // The rail keeps its roster in the footer bar's sheet: while `railSheet` is on, a rail wait opens
-  // the sheet whenever its entry is painted closed (a change of reading closes it), so the checks
-  // below read the same rows, records and pager the sheet holds.
+  // The rail keeps its roster in the footer bar's sheet: a rail wait opens the sheet whenever its
+  // entry is painted closed (a change of reading closes it), so the checks below read the same rows,
+  // records and pager the sheet holds. Each painted entry is clicked once, never toggled shut again.
+  // The indicator flow turns this off: the open sheet sits over the indicator just above the bar.
   let railSheet = true;
   const wait = async (s: string, condition: string, label = condition, ms = 15000) => {
-    const opener = s === 'panel' && railSheet ? `d.querySelector('[data-testid="subagent-entry"][aria-expanded="false"]')?.click();` : '';
+    const opener = s === 'panel' && railSheet ? `{const e=d.querySelector('[data-testid="subagent-entry"][aria-expanded="false"]');if(e&&!e.__qaOpened){e.__qaOpened=true;e.click()}}` : '';
     const ok = await evaluate(`(async()=>{const end=performance.now()+${ms};while(performance.now()<end){try{const d=frame('${s}').contentDocument;${opener}if(${condition})return true}catch{}await new Promise(r=>setTimeout(r,40))}return false})()`);
     if (!ok) {
       const seen = await evaluate(`(()=>{const d=frame('${s}').contentDocument,c=d.querySelector('[data-testid="subagent-activity"]');return {state:c?.dataset.state,text:c?.textContent.slice(0,400),indicator:d.querySelector('[data-testid="incomplete-counts"]')?.dataset.reasons,more:d.querySelector('[data-testid="incomplete-counts-more"]')?.textContent,error:d.querySelector('[data-testid="incomplete-counts-load-error"]')?.textContent,reads:qa.requests.filter(q=>q.surface==='${s}'&&q.path==='/v1/subagent-runs').slice(-4).map(q=>q.query)}})()`).catch(() => null);
@@ -116,7 +117,7 @@ try {
   /** `section`: clip to the sub-agents section of that surface instead of the whole frame. */
   const shot = async (s: string, name: string, maxHeight = 4000, section = false) => {
     // Settle the frame to its content: grow, let the guest relayout, measure main, repeat until stable.
-    const fit = await evaluate<{ overflow: boolean; height: number }>(`(async()=>{const f=frame('${s}'),d=f.contentDocument,w=d.defaultView,r=d.documentElement;d.scrollingElement.scrollTop=0;const tick=()=>new Promise(x=>w.requestAnimationFrame(()=>w.requestAnimationFrame(x)));let h=0;f.style.height='${maxHeight}px';for(let i=0;i<5;i++){await tick();const m=Math.ceil(d.querySelector('main').getBoundingClientRect().height)+12;if(m===h)break;h=Math.min(${maxHeight},m);f.style.height=h+'px';}await tick();return {overflow:r.scrollWidth>r.clientWidth,height:h}})()`);
+    const fit = await evaluate<{ overflow: boolean; height: number }>(`(async()=>{const f=frame('${s}'),d=f.contentDocument,w=d.defaultView,r=d.documentElement;d.scrollingElement.scrollTop=0;const tick=()=>new Promise(x=>w.requestAnimationFrame(()=>w.requestAnimationFrame(x)));let h=0;f.style.height='${maxHeight}px';const fit=d.createElement('style');fit.textContent='.ap[data-surface="panel"]{min-block-size:0!important}';d.head.append(fit);for(let i=0;i<5;i++){await tick();const m=Math.ceil(d.querySelector('main').getBoundingClientRect().height)+12;if(m===h)break;h=Math.min(${maxHeight},m);f.style.height=h+'px';}fit.remove();await tick();return {overflow:r.scrollWidth>r.clientWidth,height:h}})()`);
     check(`${name}: no horizontal overflow`, !fit.overflow, fit);
     // Room for the whole fitted frame, then measure with the outer page unscrolled.
     await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: Math.min(4400, fit.height + 200), deviceScaleFactor: 1, mobile: false });
@@ -522,7 +523,14 @@ try {
   }
   await evaluate(`qa.context('A');true`);
   await wait('panel', `d.querySelector('${row('C1')}')`, 'indicator root ready');
-  await verifyIncompleteCounts({ evaluate, guest, wait, show, click, key, send, shot, check });
+  /** Opens or closes the rail's sub-agent sheet from its entry. */
+  const subagentSheet = async (open: boolean) => {
+    if (await guest<boolean>('panel', `return d.querySelector('[data-testid="subagent-entry"]')?.getAttribute('aria-expanded')===${javascriptLiteral(String(!open))}`)) await click('panel', '[data-testid="subagent-entry"]');
+    await wait('panel', open ? `!!d.querySelector('[data-testid="subagent-sheet"]')` : `!d.querySelector('[data-testid="subagent-sheet"]')`, open ? 'sub-agent sheet open' : 'sub-agent sheet closed');
+  };
+  railSheet = false;
+  await verifyIncompleteCounts({ evaluate, guest, wait, show, click, key, send, shot, check, sheet: subagentSheet });
+  railSheet = true;
 
   // 9. Narrow + dark + reduced motion; 200% reflow equivalents without horizontal overflow.
   await evaluate(`qa.dark();true`);
