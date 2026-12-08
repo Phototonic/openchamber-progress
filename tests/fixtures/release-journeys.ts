@@ -109,6 +109,10 @@ export async function releaseJourneys(o:Parameters<typeof reportingSessionsJourn
   check('real-atomic-finish-replay',JSON.stringify(await report(finish))===JSON.stringify(receipt)&&(await get(finishPlan))?.revision===3);
   stage('release-source-wide-inbox');
   await report({op:'start',plan:'release-decisions',oid:'decisions',rev:0,title:'Source-wide review',items:['review-one','review-two','review-three'].map(id=>({id,title:id,kind:'task',status:'blocked',blocker:{category:id==='review-two'?'review':'decision',reason:'Synthetic choice required',nextAction:'Choose a synthetic format'}}))},b.id);
+  // The rail keeps its Needs you list in the footer bar's sheet; its entry opens it.
+  if(await browser.guest('panel','document.querySelector("[data-testid=needs-you-toggle]")?.getAttribute("aria-expanded")==="false"'))
+    await guestClick('panel','[data-testid="needs-you-toggle"]');
+  await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=needs-you-other-plans] button")'),Boolean,'other plans offered in the sheet');
   await guestClick('panel','[data-testid="needs-you-other-plans"] button');
   await wait(()=>browser.guest('panel','document.querySelector("[data-testid=needs-you-count]")?.getAttribute("data-count")'),v=>v==='3','three source-wide inbox tasks');
   check('source-wide-inbox-three-outside-current-session',true);await browser.shot('release-inbox');
