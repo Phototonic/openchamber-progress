@@ -937,7 +937,7 @@ ${PHONE_CSS}
 .ap-more-row:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-more-row:disabled{opacity:.55;cursor:default}
 .ap-more-row[data-destructive]{color:var(--oc-error-text,var(--oc-error))}
-.ap-more-row[aria-checked="true"]::before{content:'✓ ';color:var(--oc-primary-text,var(--oc-primary))}
+.ap-more-row[aria-checked="true"]::before{content:'✓ ' / '';color:var(--oc-primary-text,var(--oc-primary))}
 .ap-more-separator{height:1px;background:var(--oc-border);margin:5px 4px}
 .ap-more-popup .ap-note{padding:8px 12px;max-width:28ch}
 .ap-library-title{font-size:16px;font-weight:600}
