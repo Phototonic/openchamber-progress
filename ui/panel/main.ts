@@ -106,7 +106,29 @@ function setupNeeded(vc: ViewContext<Ui>, t: (typeof messages)[InterfaceLanguage
  * lines with their retries sit above the entries, outside any sheet. A sheet whose entry is not
  * painted (a surface panel is open, or its entry went away) closes; nothing about it is stored.
  */
+/**
+ * The painted bar's height as `--ap-rail-footer-height` on the document, so an open sheet above it
+ * never reaches past the top of the rail (a tall bar: alerts, wrapped entries, the keyboard up).
+ */
+const footerHeight = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver((entries) => {
+  const box = entries.at(-1);
+  if (box) document.documentElement.style.setProperty('--ap-rail-footer-height', `${Math.ceil(box.borderBoxSize?.[0]?.blockSize ?? (box.target as HTMLElement).offsetHeight)}px`);
+});
+let footerWatch = false;
+/** After the paint is attached, watch the bar that is actually shown (one pending check at a time). */
+function watchFooter() {
+  if (!footerHeight || footerWatch) return;
+  footerWatch = true;
+  requestAnimationFrame(() => {
+    footerWatch = false;
+    footerHeight.disconnect();
+    const bar = document.querySelector<HTMLElement>('main > [data-testid="rail-footer"]');
+    // Border box: the bar's bottom padding grows with the safe area while its content does not.
+    if (bar) footerHeight.observe(bar, { box: 'border-box' }); else document.documentElement.style.removeProperty('--ap-rail-footer-height');
+  });
+}
 function railFooter(vc: ViewContext<Ui>, parts: FooterPart[]) {
+  watchFooter();
   const open = vc.overlay.current();
   if (open?.kind === 'sheet' && !parts.some(p => p.id === open.id)) {
     const id = open.id;

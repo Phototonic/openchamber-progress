@@ -310,7 +310,7 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-footer-entry:focus-visible{outline:2px solid var(--oc-focus,var(--oc-info));outline-offset:2px}
 .ap-footer-label{font-weight:600}
 .ap-sub-entry .ap-sub-part{white-space:normal;overflow-wrap:anywhere}
-.ap-rail-footer .ap-footer-sheet{position:absolute;left:max(8px,var(--ap-safe-left,env(safe-area-inset-left,0px)));right:max(8px,var(--ap-safe-right,env(safe-area-inset-right,0px)));bottom:calc(100% + 6px);max-height:min(28rem,calc((100dvh - var(--ap-keyboard-height,0px) - var(--ap-safe-bottom,env(safe-area-inset-bottom,0px))) * .6))}
+.ap-rail-footer .ap-footer-sheet{position:absolute;left:max(8px,var(--ap-safe-left,env(safe-area-inset-left,0px)));right:max(8px,var(--ap-safe-right,env(safe-area-inset-right,0px)));bottom:calc(100% + 6px);max-height:min(28rem,calc((100dvh - var(--ap-keyboard-height,0px) - var(--ap-safe-bottom,env(safe-area-inset-bottom,0px))) * .6),calc(100dvh - var(--ap-keyboard-height,0px) - var(--ap-rail-footer-height,0px) - 6px - max(8px,var(--ap-safe-top,0px))))}
 .ap-footer-sheet.ap-census{display:flex;gap:0}
 .ap-footer-sheet .ap-overlay-body{display:flex;flex-direction:column;gap:8px}
 .ap-footer-sheet .ap-census-head{flex-wrap:wrap;align-items:flex-start}
