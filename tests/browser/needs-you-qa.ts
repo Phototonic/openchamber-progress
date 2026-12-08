@@ -214,7 +214,7 @@ try {
     check('V3:html-looking-reason-is-literal-text', literal.text === '<b>Awaiting sample input</b>' && literal.elements === 0, literal);
     const remote = await evaluate<string[]>(`['page','panel','status'].flatMap(f=>{const w=frame(f).contentWindow;return w.performance.getEntriesByType('resource').map(e=>e.name).filter(n=>!n.startsWith(w.location.origin))})`);
     check('V3:no-remote-asset-loads', remote.length === 0 && await guest<boolean>('panel', `return !d.querySelector('[data-testid="progress-group-needs-you"] img,[data-testid="progress-group-needs-you"] script,[data-testid="progress-group-needs-you"] iframe')`), remote);
-    check('V3:assignment-recorded-only', F.decision.assignment === 'other' && /Helper session/.test(F.decision.meta) && F.review.assignment === 'none' && F.review.meta === 'Not recorded', [F.decision.meta, F.review.meta]);
+    check('V3:assignment-recorded-only', F.decision.assignment === 'other' && /Helper session/.test(F.decision.meta) && F.review.assignment === undefined && F.review.meta === '', [F.decision.meta, F.review.meta]);
     check('V3:details-provenance-separate-from-relay-history', F.decision.source?.mode === 'direct' && F.decision.source.text === 'Details reported directly by Planner session'
       && F.decision.reports.includes('parent-relay:Task reported by Planner session for Helper session') && F.decision.reports.includes('direct:Task reported directly by Helper session') && F.unknown.source === null, F.decision);
     check('V3:reporter-fallback-labelled', F.review.reports.includes('reporter:Last reported by Planner session · report mode unavailable'), F.review.reports);
