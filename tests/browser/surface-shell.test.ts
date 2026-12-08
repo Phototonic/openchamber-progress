@@ -674,6 +674,34 @@ test('opening Sessions, Setup or Troubleshooting closes the summary dialog', () 
     assert.equal(f.shell.activePanel, kind);
   }
 });
+// One overlay at a time, in both directions: Copy update or Handoff note replaces an open temporary panel.
+test('choosing Copy update or Handoff note closes an open panel, shows the dialog and restores the plan view', () => {
+  for (const [rail, kind, mode] of [[true, 'sessions', 'progress'], [true, 'setup', 'handoff'], [false, 'sessions', 'progress'], [false, 'setup', 'handoff']] as const) {
+    const f = fixture();
+    const log: string[] = [];
+    const view = summaryOf(log);
+    f.vc.summary = () => view;
+    const paint = () => rail ? railPaint(f, f.plan) : boardPaint(f, f.plan);
+    paint();
+    (kind === 'sessions' || rail ? moreOf(f) : f.menus.find(m => m.settings)).onSelect(kind);
+    assert.equal(f.shell.activePanel, kind, 'the panel is open');
+    const withPanel = paint();
+    assert.equal(withPanel.opened, true, 'the panel suppresses the plan view');
+    moreOf(f).onSelect(`summary-${mode}`);
+    assert.deepEqual(log, [`open:${mode}:more-trigger`]);
+    assert.equal(f.shell.activePanel, null, `${rail ? 'rail' : 'board'} ${kind}: the panel is closed`);
+    assert.equal(f.vc.overlay.isOpen('summary'), true);
+    view.preview = { generation: 1, mode, text: 'x', message: '', canRetry: false, canSummaryOnly: false, copying: false, status: '' };
+    const dialogs = f.dialogs.length;
+    const shown = paint();
+    assert.equal(shown.opened, false, 'the plan view is drawn with the dialog');
+    assert.equal(f.dialogs.length, dialogs + 1, 'the dialog is drawn');
+    f.dialogs.at(-1).owner.close('summary', true);
+    assert.equal(f.vc.overlay.isOpen('summary'), false);
+    const after = paint();
+    assert.equal(after.opened, false, 'the plan view stays after the dialog closes');
+  }
+});
 // The result of Preview completions is never a silent no-op.
 test('Preview completions moves focus to the unavailable note when that is the result', () => {
   const f = fixture();

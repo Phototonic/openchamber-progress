@@ -834,6 +834,9 @@ export class ProgressShell {
     // The view of this paint may be stale (a background poll moved the reading on): try the fresh one
     // once. If that refuses too, nothing opens and focus stays on More; never a blank dialog.
     if (!summary.open(mode, MORE_TRIGGER) && !vc.summary(plan)?.open(mode, MORE_TRIGGER)) return;
+    // One overlay at a time: the dialog replaces an open temporary panel, whose teardown runs. The
+    // dialog heading takes focus as on any summary open, so no panel focus is left pending.
+    this.setPanel(null); this.focus = null;
     vc.overlay.open({ id: SUMMARY_DIALOG, kind: 'dialog', opener: MORE_TRIGGER });
   }
   /**
