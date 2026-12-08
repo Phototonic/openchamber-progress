@@ -1,12 +1,25 @@
 import type { HistoryMapLink } from './history-map-reading.ts';
-import { historyBlock } from './components.ts';
+import { historyBlock, planActivityBlock } from './components.ts';
 import { sameBinding } from './change-digest.ts';
 import { occurrenceText } from './change-digest-view.ts';
 import { readChangeDigest } from './source.ts';
 import type { PlanView } from './model.ts';
 import type { ViewContext } from './app.ts';
 
+/**
+ * History's Revisions, then the collapsed Activity section beneath them. Activity is its own paged
+ * read: it is requested only when the reader opens it, never by showing History, and it neither reads
+ * nor saves a review point. It does not wait for the Revisions read, so each can fail on its own.
+ */
 export function revisionHistory<U>(vc: ViewContext<U>, plan: PlanView, mapLink?: HistoryMapLink) {
+  const block = revisions(vc, plan, mapLink), activity = vc.planActivity(plan);
+  if (!activity) return block;
+  const both = document.createDocumentFragment();
+  both.append(block, planActivityBlock(plan, activity, vc.env));
+  return both;
+}
+
+function revisions<U>(vc: ViewContext<U>, plan: PlanView, mapLink?: HistoryMapLink) {
   const reading = vc.reading, read = vc.read;
   const scope = JSON.stringify([read?.storeId, read?.binding, plan.key, plan.revision, plan.cleanup?.revision]);
   return historyBlock(plan, vc.history(plan), vc.env, () => vc.requestHistory(plan),

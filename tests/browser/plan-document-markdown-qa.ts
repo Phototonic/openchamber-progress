@@ -281,7 +281,7 @@ try {
     signatures.push(headings);
     const formatted = JSON.stringify(headings) === JSON.stringify(['H1:Sample plan', 'H2:Next steps', 'STRONG:Note:']);
     claim('uppercase .MD has formatted headings and emphasis', formatted, headings);
-    claim('preview is recorded, not the edited bound file', await guest(`return n.textContent.includes('Review the sample only.')&&!n.textContent.includes(${js(live.trim())})&&${has(doc('markdown'))}.textContent.includes(${js(comparisonBaseline ? 'The current file has not been rechecked since this capture.' : 'Current file not rechecked')})`));
+    claim('preview is recorded, not the edited bound file', await guest(`return n.textContent.includes('Review the sample only.')&&!n.textContent.includes(${js(live.trim())})&&${has(doc('markdown'))}.textContent.includes(${js('The current file has not been rechecked since this capture.')})`));
     claim('body remains focusable and scroll-keyed', await guest(`return n.tabIndex===0&&n.dataset.scrollKey?.startsWith('doc-')`));
     if (formatted) {
       const states = await markState();
@@ -653,7 +653,7 @@ try {
     const fits = await guest<{ page: boolean; bar: boolean; targets: number[] }>(`const bar=${has(findBar)}.getBoundingClientRect();
       return {page:d.documentElement.scrollWidth<=w.innerWidth+1,bar:bar.left>=0&&bar.right<=w.innerWidth+1,targets:[...d.querySelectorAll('.ap-find-toggle,.ap-find-step')].map(b=>Math.round(Math.min(b.offsetWidth,b.offsetHeight)))}`);
     check('rail 390: tap Next reveals the far match; controls fit with 44px targets', s.count === '2/2' && s.visible && s.focus === 'doc-find-next' && fits.page && fits.bar && fits.targets.every(x => x >= 44), { s, fits });
-    check('rail 390: capture qualifications stay visible with Find open', await guest(`return ${has(doc('find'))}.textContent.includes('Current file not rechecked')`));
+    check('rail 390: capture qualifications stay visible with Find open', await guest(`const n=${has(doc('find'))}.querySelector('[data-testid="document-not-rechecked"]');return n?.querySelector('[aria-hidden="true"]')?.textContent==='not rechecked'&&n.querySelector('.ap-sr')?.textContent==='The current file has not been rechecked since this capture.'&&n.getBoundingClientRect().width>0`));
     await shotHere('find-phone-active');
     await tap('[data-testid="doc-find-next"]'); await settle();
     const railWrap = await findState();

@@ -39,7 +39,7 @@ import { icon, segmentedBar, statusMark, warningLine, type MarkStatus } from '..
 import { CompactInbox, inboxCopy, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
 import { InboxPartition, partitionInbox, planInboxComplete, scopeInbox } from '../shared/inbox.ts';
-import { quietAge, quietCheck, quietEmpty, quietNotice } from '../shared/components.ts';
+import { listFilterFor, quietAge, quietCheck, quietEmpty, quietNotice } from '../shared/components.ts';
 import { admitsQuiet, quietCopy, quietDays, quietLabel } from '../shared/quiet-plans.ts';
 
 type Tab = 'progress' | 'document' | 'history' | 'map';
@@ -943,7 +943,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     chooseTab(vc, mode === 'list' ? 'progress' : mode);
   };
   const retrospective = taskHistoryReading(vc, plan, () => chooseTab(vc, 'history'), navigation?.link);
-  const viewSwitch = shell.switchView(ui.tab === 'progress' ? 'list' : ui.tab, change, env.locale);
+  const viewSwitch = shell.switchView(ui.tab === 'progress' ? 'list' : ui.tab, change, env.locale, listFilterFor(vc.reading, plan, vc.detail(plan), viewChoice.current.pending));
   if (ui.tab !== 'map') detail.append(viewSwitch);
   detail.dataset.readingMode = ui.tab;
   const docHooks = { get: () => vc.document(plan), request: () => vc.requestDocument(plan) };
@@ -991,7 +991,6 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     // only the loading placeholder paints (no complete rows) until Progress or Map is settled.
     const article = planDetail(plan, env, {
       detail: vc.detail(plan), summary: vc.summary(plan), retryDetail: vc.retry, document: docHooks,
-      activity: vc.planActivity(plan),
       taskHistory: retrospective.open,
     }, { document: 'omit', compareSession, reading: vc.reading, pending: viewChoice.current.pending, shell: true });
     // An explicit task focus/reveal or pointer selection here is what the Map tab opens on.

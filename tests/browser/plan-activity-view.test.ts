@@ -23,6 +23,7 @@ class Element {
   children: Element[] = [];
   listeners: Record<string, () => void> = {};
   append(...children: Element[]) { this.children.push(...children); }
+  replaceChildren(...children: Element[]) { this.children = children; }
   setAttribute(k: string, v: string) { this.attributes[k] = v; }
   addEventListener(k: string, fn: () => void) { this.listeners[k] = fn; }
   focus() {}
@@ -77,6 +78,7 @@ test('rendered rows use History cancellation, literal stored task IDs and locali
     ['ru', 'Активность', 'Координатор', 'Субагент', 'Отменён пользователем', 'Сведения об отчёте недоступны', 'Идентификаторы задач не указаны'],
     ['zh-CN', '活动', '协调者', '子代理', '由用户取消', '报告详情不可用', '未报告任务 ID'],
   ] as const) {
+    view.planActivityBlock(plan, { act() {}, value: { state: 'closed' } }, env(locale)); // a closed section forgets the ID choice
     const a = asElement(view.planActivityBlock(plan, {
       value: { state: 'ready', pin: 24, through: 4, nextThrough: null, rows: [
         { kind: 'report', revision: 4, reportedAt: time, mode: 'parent-relay', reporterSessionId: plan.ownerSessionId, attributedSessionId: 'saved-child', itemIds: ['removed-task', 'another-task'] },
@@ -86,6 +88,9 @@ test('rendered rows use History cancellation, literal stored task IDs and locali
       ] }, act() {},
     }, env(locale)));
     assert.equal(a.find('activity-toggle')?.text, title);
+    // Identifiers stay out of every row until the section's one control shows them.
+    assert.ok(!a.text.includes('removed-task') && !a.text.includes(noIds), 'no task ID before the control');
+    a.find('activity-task-ids')!.listeners.click();
     const relay = a.find('activity-revision-4')!, direct = a.find('activity-revision-3')!, missing = a.find('activity-revision-2')!, user = a.find('activity-revision-1')!;
     assert.ok(relay.text.includes(role) && relay.text.includes('removed-task, another-task'));
     assert.ok(direct.text.includes(child) && direct.text.includes(noIds));
@@ -98,5 +103,47 @@ test('rendered rows use History cancellation, literal stored task IDs and locali
       entries: [{ revision: 1, structuralRevision: 1, lifecycle: 'cancelled', actor: 'user', reportedAt: time }],
     } }, env(locale)));
     assert.ok(h.find('revision-1')?.text.includes(cancellation));
+  }
+});
+
+test('task IDs show only after the section control, as a choice of this visit that a closed section forgets', () => {
+  const ready = (): Parameters<typeof view.planActivityBlock>[1] => ({ act() {}, value: { state: 'ready', pin: 24, through: 2, nextThrough: null, rows: [
+    { kind: 'report', revision: 2, reportedAt: time, mode: 'direct', reporterSessionId: 'first-child', attributedSessionId: 'first-child', itemIds: ['alpha-task', 'beta-task'] },
+    { kind: 'report', revision: 1, reportedAt: time, mode: 'direct', reporterSessionId: 'first-child', attributedSessionId: 'first-child', itemIds: [] },
+  ] } });
+  for (const [locale, name, taskIds, noIds] of [
+    ['en', 'Show task IDs', 'Task IDs: alpha-task, beta-task', 'No task IDs reported'],
+    ['ru', 'Показать идентификаторы задач', 'Идентификаторы задач: alpha-task, beta-task', 'Идентификаторы задач не указаны'],
+    ['zh-CN', '显示任务 ID', '任务 ID：alpha-task, beta-task', '未报告任务 ID'],
+  ] as const) {
+    view.planActivityBlock(plan, { act() {}, value: { state: 'closed' } }, env(locale));
+    const first = asElement(view.planActivityBlock(plan, ready(), env(locale)));
+    const control = first.find('activity-task-ids')!;
+    assert.equal(control.tagName, 'button');
+    assert.equal(control.text, name);
+    assert.equal(control.attributes['aria-pressed'], 'false');
+    for (const id of ['alpha-task', 'beta-task']) assert.ok(!first.text.includes(id), `${locale}: ${id} hidden by default`);
+    assert.ok(!first.text.includes(noIds), `${locale}: the no-ID line is also an identifier line`);
+    control.listeners.click();
+    assert.equal(control.attributes['aria-pressed'], 'true');
+    assert.ok(first.find('activity-revision-2')!.text.includes(taskIds));
+    assert.ok(first.find('activity-revision-1')!.text.includes(noIds));
+    // A repaint (new nodes, even in another language) keeps the visit's choice.
+    const again = asElement(view.planActivityBlock(plan, ready(), env(locale)));
+    assert.equal(again.find('activity-task-ids')!.attributes['aria-pressed'], 'true');
+    assert.ok(again.find('activity-revision-2')!.text.includes(taskIds));
+    again.find('activity-task-ids')!.listeners.click();
+    assert.ok(!again.text.includes('alpha-task'));
+    assert.equal(again.find('activity-task-ids')!.attributes['aria-pressed'], 'false');
+    // Showing them again and then closing the section forgets the choice.
+    again.find('activity-task-ids')!.listeners.click();
+    assert.equal(asElement(view.planActivityBlock(plan, { act() {}, value: { state: 'closed' } }, env(locale))).find('activity-task-ids'), undefined);
+    assert.equal(asElement(view.planActivityBlock(plan, ready(), env(locale))).find('activity-task-ids')!.attributes['aria-pressed'], 'false');
+  }
+});
+
+test('the control is offered only once rows are shown, never while loading or failed', () => {
+  for (const value of [{ state: 'loading', through: 23, pin: 23 }, { state: 'failure', through: 23, pin: 23 }] as const) {
+    assert.equal(asElement(view.planActivityBlock(plan, { act() {}, value }, env('en'))).find('activity-task-ids'), undefined);
   }
 });

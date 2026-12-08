@@ -21,7 +21,7 @@ import { warningLine } from '../shared/primitives.ts';
 import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView } from '../shared/default-view.ts';
 import { automaticPlanForChoices, railPlanKey as storeKey } from '../shared/plan-selection.ts';
 import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
-import { quietEmpty } from '../shared/components.ts';
+import { listFilterFor, quietEmpty } from '../shared/components.ts';
 import { returnSummaryBlock } from '../shared/return-summary-view.ts';
 
 const messages = {
@@ -252,7 +252,7 @@ startView<Ui>({
         chooseView(vc, mode);
       };
       const retrospective = plan && taskHistoryReading(vc, plan, () => chooseView(vc, 'history'), navigation?.link);
-      const viewSwitch = plan && session ? shell.switchView(vc.ui.presentation, change, language) : undefined;
+      const viewSwitch = plan && session ? shell.switchView(vc.ui.presentation, change, language, listFilterFor(vc.reading, plan, vc.detail(plan), viewChoice.current.pending)) : undefined;
       if (viewSwitch && !mapShown) root.append(viewSwitch);
       if (plan && mapShown && session) {
         // The map keeps its own header and title; the compact picker stays above it.
@@ -276,7 +276,7 @@ startView<Ui>({
       } else if (plan) {
         // D8 wiring (S2-H): pass `pending: true` while this reading's default view is undecided, so
         // only the loading placeholder paints (no complete rows) until List or Map is settled.
-        const article = planDetail(plan, env, { ...hooks(vc, plan), activity: vc.planActivity(plan), taskHistory: retrospective?.open }, {
+        const article = planDetail(plan, env, { ...hooks(vc, plan), taskHistory: retrospective?.open }, {
           document: 'omit', compareSession: scope.kind === 'session' ? scope.sessionId : null, reading: vc.reading, shell: true,
           pending: viewChoice.current.pending,
         });
