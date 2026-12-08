@@ -37,13 +37,13 @@
 
 ## 6. Reading views
 
-- [ ] 6.1 Replace List's help-and-filters disclosure with one unfinished-only toggle at the end of the view row; leave the map's own control untouched.
-- [ ] 6.2 Remove row chevrons, keeping whole-row expansion, keyboard behaviour and the expanded state.
-- [ ] 6.3 Shorten the opened task's reporter line and omit the assignee line only when there is neither a recorded assignee nor a linked session; keep "No prerequisites recorded" and its ⓘ.
-- [ ] 6.4 Mount Activity collapsed under Revisions on both surfaces, with task IDs behind one control; keep its paged read contract, make no request while closed and save no review point.
-- [ ] 6.5 Show History row counts only where they change, with full totals as each row's accessible text and in full on the oldest row and after a gap.
-- [ ] 6.6 Shorten the captured document's age line to "not rechecked" with the full statement as accessible text.
-- [ ] 6.7 Update plan-activity, task-report-history, needs-you, change-digest and document tests and drivers; run the plan-activity and change-digests drivers locally.
+- [x] 6.1 Replace List's help-and-filters disclosure with one unfinished-only toggle at the end of the view row; leave the map's own control untouched.
+- [x] 6.2 Remove row chevrons, keeping whole-row expansion, keyboard behaviour and the expanded state.
+- [x] 6.3 Shorten the opened task's reporter line and omit the assignee line only when there is neither a recorded assignee nor a linked session; keep "No prerequisites recorded" and its ⓘ.
+- [x] 6.4 Mount Activity collapsed under Revisions on both surfaces, with task IDs behind one control; keep its paged read contract, make no request while closed and save no review point.
+- [x] 6.5 Show History row counts only where they change, with full totals as each row's accessible text and in full on the oldest row and after a gap.
+- [x] 6.6 Shorten the captured document's age line to "not rechecked" with the full statement as accessible text.
+- [x] 6.7 Update plan-activity, task-report-history, needs-you, change-digest and document tests and drivers; run the plan-activity and change-digests drivers locally.
 
 ## 7. Rail footer and board sub-agent line
 

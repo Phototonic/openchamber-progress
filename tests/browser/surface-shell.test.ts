@@ -289,7 +289,7 @@ test('View current task in History schedules a paint and reveals only after curr
     el: (tag: string) => new Element(tag), testid: (n: Element, id: string) => { n.dataset.testid = id; return n; },
     historyMapReading: () => ({ historyNotice: () => null, map() {}, cancel() {} }),
     taskHistoryReading: () => ({ taskPicker: () => null, revisions: () => new Element('div') }),
-    revisionHistory: () => new Element('div'),
+    revisionHistory: () => new Element('div'), listFilterFor: () => undefined, viewChoice: { current: { pending: false } },
     surface: () => false, trusted: () => false, cleanupBlock: () => new Element('div'),
     visiblePlans: () => [plan], readingScope: () => 'fixture', isSearching: () => false, selectedPlan: () => plan,
     compactInbox: null, hiddenInboxAction: () => [], historyBlock: () => new Element('div'),

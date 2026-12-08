@@ -2,7 +2,7 @@ import type { HistoryMapLink } from './history-map-reading.ts';
 import { assignmentStates } from './assignment-state.ts';
 import { canAssumeCompletion, completionOutcomes } from './completion-preview.ts';
 import type { DigestEvents, ReadingState } from './model.ts';
-import { revisionCounts, scopeChart } from './scope-chart.ts';
+import { revisionCountText, scopeChart } from './scope-chart.ts';
 // DOM building blocks shared by the three surfaces. Every string lands through textContent.
 import { mountBadge, mountBanner, mountButton, mountEmpty, mountSelect, mountSpinner, type MenuItem, type SelectOption, type Tone } from '@openchamber/sdk/ui';
 import type { Loadable, ReadingView, SummaryMode, SummaryView, ViewContext } from './app.ts';
@@ -130,6 +130,7 @@ const RUSSIAN = {
   'reported by {reporter} for {attributed}': 'передан сессией {reporter} за {attributed}', 'reported directly by {reporter}': 'напрямую от сессии {reporter}',
   'Details and task {report}': 'Сведения и задача: {report}', 'Details {report}': 'Сведения: {report}', 'Task {report}': 'Задача: {report}',
   'Last reported by {name} · report mode unavailable': 'Последний отчёт от {name} · режим отчёта недоступен', 'Reported': 'По отчёту',
+  'Reported by': 'Автор отчёта', 'Last reported by': 'Последний отчёт от', '{reporter}, relayed for {attributed}': '{reporter}, передано за {attributed}', '{name} · report mode unavailable': '{name} · режим отчёта недоступен',
   'Copy details…': 'Копировать сведения…', 'Review before sharing: this is the recorded text exactly as shown.': 'Проверьте перед отправкой: это записанный текст в точности как показано.',
   'Task details (read-only)': 'Сведения о задаче (только чтение)', 'Copied.': 'Скопировано.', 'Clipboard unavailable. Select and copy the text above.': 'Буфер обмена недоступен. Выделите и скопируйте текст выше.',
   'Copy': 'Копировать', 'Close': 'Закрыть', 'kept in view': 'оставлена на виду', 'shown for context': 'показана для контекста',
@@ -247,6 +248,7 @@ const CHINESE: Record<CopyKey, string> = {
   'reported by {reporter} for {attributed}': '由 {reporter} 为 {attributed} 报告', 'reported directly by {reporter}': '由 {reporter} 直接报告',
   'Details and task {report}': '详情与任务：{report}', 'Details {report}': '详情：{report}', 'Task {report}': '任务：{report}',
   'Last reported by {name} · report mode unavailable': '上次报告者：{name} · 报告模式不可用', 'Reported': '报告',
+  'Reported by': '报告者', 'Last reported by': '上次报告者', '{reporter}, relayed for {attributed}': '{reporter}，为 {attributed} 转述', '{name} · report mode unavailable': '{name} · 报告模式不可用',
   'Copy details…': '复制详情…', 'Review before sharing: this is the recorded text exactly as shown.': '分享前请检查：这是与显示内容完全一致的记录文本。',
   'Task details (read-only)': '任务详情（只读）', 'Copied.': '已复制。', 'Clipboard unavailable. Select and copy the text above.': '剪贴板不可用，请选择并复制上方文本。',
   'Copy': '复制', 'Close': '关闭', 'kept in view': '保留显示', 'shown for context': '作为上下文显示',
@@ -717,9 +719,9 @@ function markLineStarts(meta: HTMLElement) {
 }
 
 const SHELL_COPY = {
-  en: { copyUpdate: 'Copy update', handoffNote: 'Handoff note', previewCompletions: 'Preview completions', hideQuiet: 'Hide quiet plans', progressTitle: 'Progress update', more: 'More', back: 'Back', document: 'Plan document', history: 'History', sessions: 'Sessions', setup: 'Setup', troubleshooting: 'Troubleshooting', language: 'Language', automatic: 'Automatic (OpenChamber)', unsupported: "Follows OpenChamber’s language on this version.", advanced: 'Advanced details', newHistory: 'More, new history', help: 'Help & filters', all: 'Show all', unfinished: 'Unfinished', pending: 'not started', working: 'in progress', blocked: 'blocked', skipped: 'skipped', done: 'All done' },
-  ru: { copyUpdate: 'Копировать отчёт', handoffNote: 'Заметка для передачи', previewCompletions: 'Предпросмотр завершений', hideQuiet: 'Скрыть планы без отчётов', progressTitle: 'Обновление прогресса', more: 'Ещё', back: 'Назад', document: 'Документ плана', history: 'История', sessions: 'Сессии', setup: 'Настройка', troubleshooting: 'Устранение неполадок', language: 'Язык', automatic: 'Автоматически (OpenChamber)', unsupported: 'В этой версии используется язык OpenChamber.', advanced: 'Дополнительные сведения', newHistory: 'Ещё, есть новая история', help: 'Справка и фильтры', all: 'Показать всё', unfinished: 'Незавершённые', pending: 'не начато', working: 'в работе', blocked: 'заблокировано', skipped: 'пропущено', done: 'Всё выполнено' },
-  'zh-CN': { copyUpdate: '复制更新', handoffNote: '交接备注', previewCompletions: '预览任务完成', hideQuiet: '隐藏久未更新的计划', progressTitle: '进度更新', more: '更多', back: '返回', document: '计划文档', history: '历史', sessions: '会话', setup: '初始设置', troubleshooting: '故障排查', language: '语言', automatic: '自动（OpenChamber）', unsupported: '此版本跟随 OpenChamber 的语言。', advanced: '高级详情', newHistory: '更多，有新历史', help: '帮助与筛选', all: '显示全部', unfinished: '未完成', pending: '未开始', working: '进行中', blocked: '受阻', skipped: '已跳过', done: '全部完成' },
+  en: { copyUpdate: 'Copy update', handoffNote: 'Handoff note', previewCompletions: 'Preview completions', hideQuiet: 'Hide quiet plans', progressTitle: 'Progress update', more: 'More', back: 'Back', document: 'Plan document', history: 'History', sessions: 'Sessions', setup: 'Setup', troubleshooting: 'Troubleshooting', language: 'Language', automatic: 'Automatic (OpenChamber)', unsupported: "Follows OpenChamber’s language on this version.", advanced: 'Advanced details', newHistory: 'More, new history', unfinishedOnly: 'Show unfinished tasks only', pending: 'not started', working: 'in progress', blocked: 'blocked', skipped: 'skipped', done: 'All done' },
+  ru: { copyUpdate: 'Копировать отчёт', handoffNote: 'Заметка для передачи', previewCompletions: 'Предпросмотр завершений', hideQuiet: 'Скрыть планы без отчётов', progressTitle: 'Обновление прогресса', more: 'Ещё', back: 'Назад', document: 'Документ плана', history: 'История', sessions: 'Сессии', setup: 'Настройка', troubleshooting: 'Устранение неполадок', language: 'Язык', automatic: 'Автоматически (OpenChamber)', unsupported: 'В этой версии используется язык OpenChamber.', advanced: 'Дополнительные сведения', newHistory: 'Ещё, есть новая история', unfinishedOnly: 'Показывать только незавершённые задачи', pending: 'не начато', working: 'в работе', blocked: 'заблокировано', skipped: 'пропущено', done: 'Всё выполнено' },
+  'zh-CN': { copyUpdate: '复制更新', handoffNote: '交接备注', previewCompletions: '预览任务完成', hideQuiet: '隐藏久未更新的计划', progressTitle: '进度更新', more: '更多', back: '返回', document: '计划文档', history: '历史', sessions: '会话', setup: '初始设置', troubleshooting: '故障排查', language: '语言', automatic: '自动（OpenChamber）', unsupported: '此版本跟随 OpenChamber 的语言。', advanced: '高级详情', newHistory: '更多，有新历史', unfinishedOnly: '仅显示未完成任务', pending: '未开始', working: '进行中', blocked: '受阻', skipped: '已跳过', done: '全部完成' },
 } satisfies Record<InterfaceLanguage, Record<string, string>>;
 export const shellCopy = (locale: string) => {
   const language = resolveLanguage('auto', locale);
@@ -797,11 +799,11 @@ export class ProgressShell {
   documentBack(change: (view: DetailView) => void) {
     return () => { this.focus = 'document'; change(this.previousView); };
   }
-  switchView(view: DetailView, change: (view: DetailView) => void, locale: string) {
+  switchView(view: DetailView, change: (view: DetailView) => void, locale: string, filter?: ListFilter) {
     const key = this.key;
     const go = (next: DetailView) => { if (this.key === key) { this.visit(view, next); change(next); } };
     this.go = go;
-    return surfaceViewSwitch(view, go, locale, this.newHistory);
+    return surfaceViewSwitch(view, go, locale, this.newHistory, filter);
   }
   reviewedThrough(revision: number | null) { if (this.review && revision !== null) this.review.revision = revision; }
   /** Called after root replacement, not before (focus must land on a connected control). */
@@ -1034,18 +1036,32 @@ export class ProgressShell {
   }
 }
 
-/** Shared List help/filter mount. Map owns its corresponding help control. */
-export function listFilters(reading: ReadingView | null, locale: string) {
-  const t = shellCopy(locale), box = testid(el('details', 'ap-list-help'), 'list-help-filters');
-  box.append(el('summary', '', t.help));
-  if (reading) for (const [id, label] of [['all', t.all], ['unfinished', t.unfinished]] as const) {
-    const b = button(box, `list-filter-${id}`, label, () => reading.set({ status: id }), 'ghost').querySelector('button');
-    b?.setAttribute('aria-pressed', String(reading.status === id));
-  }
-  return box;
+/** The List's one filter: all tasks or unfinished only. Map owns its own Show all / Unfinished control. */
+export interface ListFilter { unfinished: boolean; set: (unfinished: boolean) => void }
+
+/**
+ * The filter List offers at the end of its view row, or undefined while no complete task rows are
+ * painted (detail loading, failed or for another revision, or the default view still undecided).
+ * It reads and writes the same reading state as before, so the choice persists exactly as it did.
+ */
+export function listFilterFor(reading: ReadingView | null, plan: PlanView, detail: Loadable<PlanDetail> | null | undefined, pending = false): ListFilter | undefined {
+  if (!reading || pending || detail?.state !== 'ready' || detail.value.revision !== plan.revision) return undefined;
+  return { unfinished: reading.status === 'unfinished', set: unfinished => reading.set({ status: unfinished ? 'unfinished' : 'all' }) };
 }
 
-export function surfaceViewSwitch(view: DetailView, change: (view: DetailView) => void, locale: string, newHistory = false) {
+function listFilterToggle(filter: ListFilter, locale: string) {
+  const name = shellCopy(locale).unfinishedOnly;
+  const b = testid(el('button', 'ap-view-filter'), 'list-filter-unfinished');
+  b.type = 'button';
+  b.setAttribute('aria-pressed', String(filter.unfinished));
+  b.setAttribute('aria-label', name);
+  b.title = name;
+  b.append(icon('filter'));
+  b.addEventListener('click', () => filter.set(!filter.unfinished));
+  return b;
+}
+
+export function surfaceViewSwitch(view: DetailView, change: (view: DetailView) => void, locale: string, newHistory = false, filter?: ListFilter) {
   const language = resolveLanguage('auto', locale);
   const names = { en: ['Map', 'List', 'Plan view'], ru: ['Карта', 'Список', 'Вид плана'], 'zh-CN': ['依赖图', '列表', '计划视图'] }[language];
   const box = testid(el('div', 'ap-surface-view-switch'), 'plan-view');
@@ -1061,7 +1077,11 @@ export function surfaceViewSwitch(view: DetailView, change: (view: DetailView) =
       const dot = testid(el('span', 'ap-history-dot'), 'history-new'); dot.setAttribute('aria-hidden', 'true'); b.append(dot);
     }
   }
-  return box;
+  // List alone offers the filter, after the last segment; it is not a view, so it stays outside the group.
+  if (view !== 'list' || !filter) return box;
+  const row = testid(el('div', 'ap-view-row'), 'plan-view-row');
+  row.append(box, listFilterToggle(filter, locale));
+  return row;
 }
 
 export function documentView(owner: HTMLElement, locale: string, back: () => void, documentBlock: HTMLElement, comparison?: HTMLElement) {
@@ -1473,14 +1493,23 @@ export function documentBlock(plan: PlanView, env: Env, mode: 'disclosure' | 'in
     if (d.historical) body.append(testid(el('p', 'ap-doc-warn', say('A newer capture was recorded while this loaded. This is the earlier capture.', env.locale)), 'document-historical'));
     const language = resolveLanguage('auto', env.locale);
     const labels = {
-      en: ['Saved ', 'Last good capture · ', 'Current file not rechecked', 'Task list confirmed', 'Not the current file'],
-      ru: ['Сохранено ', 'Последний успешный снимок · ', 'Текущий файл не перепроверен', 'Список задач сверен', 'Не текущий файл'],
-      'zh-CN': ['保存于', '上次成功采集 · ', '当前文件未复查', '任务列表已确认', '不是当前文件'],
+      en: ['Saved ', 'Last good capture · ', 'not rechecked', 'Task list confirmed', 'Not the current file'],
+      ru: ['Сохранено ', 'Последний успешный снимок · ', 'без повторной проверки', 'Список задач сверен', 'Не текущий файл'],
+      'zh-CN': ['保存于', '上次成功采集 · ', '未复查', '任务列表已确认', '不是当前文件'],
     }[language];
     const note = el('p', 'ap-note ap-doc-facts');
     if (d.ref.capturedAt) note.append(age(d.ref.capturedAt, env, ref.state === 'captured' ? labels[0] : labels[1], true));
     if (d.ref.checklistSynchronized) note.append(el('span', '', labels[3]));
-    note.append(el('span', '', ref.state === 'captured' ? labels[2] : labels[4]));
+    if (ref.state === 'captured') {
+      // Short on screen; the full statement is what assistive technology and the tooltip read.
+      const statement = say('The current file has not been rechecked since this capture.', env.locale);
+      const rechecked = testid(el('span', '', ''), 'document-not-rechecked');
+      rechecked.title = statement;
+      const visible = el('span', '', labels[2]);
+      visible.setAttribute('aria-hidden', 'true');
+      rechecked.append(visible, el('span', 'ap-sr', statement));
+      note.append(rechecked);
+    } else note.append(el('span', '', labels[4]));
     body.append(note);
     body.append(preview);
   };
@@ -1633,7 +1662,6 @@ const INVALID_COPY: Record<InvalidReason, CopyKey> = {
 export interface DetailHooks {
   taskHistory?: (id: string) => void;
   detail: Loadable<PlanDetail> | null;
-  activity?: PlanActivityView | null;
   retryDetail?: () => void;
   document: { get: () => Loadable<DocumentBody> | null; request: () => void };
 }
@@ -1949,10 +1977,11 @@ function rowFacts(p: Paint, row: ProgressRow) {
   const discoveries = item.kind === 'task' && p.discoveries.get(item.id)?.join(', ');
   if (discoveries) add(discoveryLabels[1], discoveries, discoveries, `task-discoveries-${item.id}`);
   const linked = item.assigneeSessionId ? [] : [...new Set(p.detail.links.filter((l) => l.itemIds.includes(item.id)).map((l) => l.sessionId))];
+  // No recorded assignee and no linked session: nothing to say, so the line is omitted.
   if (who.kind === 'none') {
-    const dd = add(say('Assignee', locale), say('Not recorded', locale), say('Not recorded', locale), `task-assignee-${item.id}`);
-    dd.dataset.assignment = 'none';
     if (linked.length) {
+      const dd = add(say('Assignee', locale), say('Not recorded', locale), say('Not recorded', locale), `task-assignee-${item.id}`);
+      dd.dataset.assignment = 'none';
       const holder = testid(el('span', 'ap-ready-links'), `readiness-link-${item.id}`);
       for (const id of linked) { const line = el('span', 'ap-ready-who'); line.dataset.session = id; line.append(say('Linked to ', locale), el('b', '', p.label(id)), say(' · {state} (no recorded assignment)', locale, { state: state(id) })); holder.append(line); }
       dd.append(holder);
@@ -1977,8 +2006,14 @@ function rowFacts(p: Paint, row: ProgressRow) {
     if (same && reports.length === 1) { lines.push({ text: say('Details and task {report}', locale, { report: describe(b.mode, b.reporterSessionId, b.attributedSessionId) }), report: same.mode, blocker: b.mode }); joined = true; }
     else lines.push({ text: say('Details {report}', locale, { report: describe(b.mode, b.reporterSessionId, b.attributedSessionId) }), blocker: b.mode });
   }
-  if (!joined) for (const r of reports) lines.push({ text: say('Task {report}', locale, { report: describe(r.mode, r.reporterSessionId, r.attributedSessionId) }), report: r.mode });
-  if (!reports.length && item.reporterSessionId) lines.push({ text: say('Last reported by {name} · report mode unavailable', locale, { name: p.label(item.reporterSessionId) }), report: 'reporter' });
+  // One short "Reported by" line. Only when blocker details carry their own provenance do the lines
+  // keep their "Details" and "Task" prefixes, which then say which report each one is.
+  const plain = !b;
+  if (!joined) for (const r of reports) lines.push({ text: plain
+    ? railReport(r.mode, r.reporterSessionId, r.attributedSessionId, p.label, locale)
+    : say('Task {report}', locale, { report: describe(r.mode, r.reporterSessionId, r.attributedSessionId) }), report: r.mode });
+  const unknownMode = !reports.length && item.reporterSessionId;
+  if (unknownMode) lines.push({ text: plain ? say('{name} · report mode unavailable', locale, { name: p.label(item.reporterSessionId!) }) : say('Last reported by {name} · report mode unavailable', locale, { name: p.label(item.reporterSessionId!) }), report: 'reporter' });
   if (lines.length) {
     const holder = el('span', 'ap-rfacts-lines');
     for (const l of lines) {
@@ -1987,7 +2022,7 @@ function rowFacts(p: Paint, row: ProgressRow) {
       if (l.blocker) { testid(s, `needs-you-source-${item.id}`); s.dataset.blockerReport = l.blocker; }
       holder.append(s);
     }
-    add(say('Reported', locale), holder, lines.map((l) => l.text).join('; '));
+    add(say(!plain ? 'Reported' : unknownMode ? 'Last reported by' : 'Reported by', locale), holder, lines.map((l) => l.text).join('; '));
   }
   if (p.who && p.who.filter.kind !== 'all' && row.visibility === 'match') add(say('Participant', locale), reasonsLine(item, p.who, locale), relationsOf(p.who.index, item.id, p.who.filter).map((r) => say(RELATION_TEXT[r], locale)).join('; ') || say('No participant recorded', locale));
   return { dl, text };
@@ -2071,12 +2106,9 @@ function taskRow(p: Paint, row: ProgressRow, children: HTMLElement | null = null
   summary.append(mark, el('span', 'ap-trow-title', item.title));
   if (row.visibility === 'retained') summary.append(el('span', 'ap-context', say('kept in view', p.env.locale)));
   else if (row.visibility === 'context') summary.append(el('span', 'ap-context', say('shown for context', p.env.locale)));
-  // Time/wait and the chevron wrap together, so neither is left alone on a line.
-  const end = el('span', 'ap-trow-end');
+  // The whole line is the control (a native summary: pointer, Enter and Space), so it has no chevron.
   const meta = rowMeta(p, row);
-  if (meta) end.append(meta);
-  end.append(icon('chevron-down'));
-  summary.append(end);
+  if (meta) { const end = el('span', 'ap-trow-end'); end.append(meta); summary.append(end); }
   const assigned = p.assignmentLines.get(item.id);
   if (assigned) summary.append(el('span', 'ap-trow-assignment ap-muted', assigned));
   const note = intentNote(p, item.id);
@@ -2495,14 +2527,13 @@ export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options
     else if (panel.kind === 'document' && options.document === 'disclosure') root.append(plainPanel(paint, 'document', say('Plan document', env.locale), documentBlock(plan, env, 'inline', hooks.document)));
     else if (panel.kind === 'sessions') root.append(sessionsPanel(paint));
   }
-  if (paint) root.append(listFilters(reading, env.locale), taskList(paint));
+  if (paint) root.append(taskList(paint));
   else {
     // No task controls until complete matching detail exists: loading or failed is never "no matches".
     const tasks = el('section', 'ap-section ap-tasks');
     tasks.append(tasksHeading(env.locale), partState('detail-loading', say('tasks', env.locale), hooks.detail?.state === 'error' ? hooks.detail : null, hooks.retryDetail, env.locale));
     root.append(tasks);
   }
-  if (hooks.activity) root.append(planActivityBlock(plan, hooks.activity, env));
   // One compact session row; the Sessions panel holds every participant.
   if (!options.shell && !(panel?.plan === plan.key && panel.kind === 'sessions')) root.append(peopleBlock(plan, ready, env, true, paint ? () => openPanel(paint!, 'sessions') : undefined));
   if (options.document === 'inline') root.append(documentBlock(plan, env, 'inline', hooks.document));
@@ -2555,6 +2586,10 @@ function revisionTime(iso: string, env: Env, absolute = false) {
   return time;
 }
 function userCancellation(locale: InterfaceLanguage) { return el('span', 'ap-muted', cancelCopy(locale).history); }
+/** The task rail's short report value: the reporting session, or "<reporter>, relayed for <credited session>" for a parent relay. Activity builds its rows from the same keys. */
+export function railReport(mode: string, reporter: string, attributed: string, label: (id: string) => string, locale: InterfaceLanguage) {
+  return mode === 'parent-relay' ? say('{reporter}, relayed for {attributed}', locale, { reporter: label(reporter), attributed: label(attributed) }) : label(reporter);
+}
 export function reportPhrase(mode: string, reporter: string, attributed: string, label: (id: string) => string, locale: InterfaceLanguage) {
   return say(mode === 'parent-relay' ? 'reported by {reporter} for {attributed}' : 'reported directly by {reporter}', locale, {
     reporter: label(reporter), attributed: label(attributed),
@@ -2565,7 +2600,7 @@ const ACTIVITY_EN = {
   title: 'Activity', older: 'Older updates', newer: 'Newer updates', coordinator: 'Coordinator', child: 'Sub-agent',
   loading: 'Loading activity…', failed: 'Activity is unavailable.', noIds: 'No task IDs reported',
   unavailable: 'Report details unavailable', newReports: 'New updates are available. Close and reopen Activity to see them.',
-  taskIds: (ids: string) => `Task IDs: ${ids}`, range: (newest: number, oldest: number) => `Showing updates ${oldest}–${newest}`,
+  showIds: 'Show task IDs', taskIds: (ids: string) => `Task IDs: ${ids}`, reportedBy: (label: string, value: string) => `${label}: ${value}`, range: (newest: number, oldest: number) => `Showing updates ${oldest}–${newest}`,
 };
 const ACTIVITY_COPY: Record<InterfaceLanguage, typeof ACTIVITY_EN> = {
   en: ACTIVITY_EN,
@@ -2573,19 +2608,26 @@ const ACTIVITY_COPY: Record<InterfaceLanguage, typeof ACTIVITY_EN> = {
     title: 'Активность', older: 'Более ранние обновления', newer: 'Более поздние обновления', coordinator: 'Координатор', child: 'Субагент',
     loading: 'Загрузка обновлений…', failed: 'Не удалось загрузить обновления.', noIds: 'Идентификаторы задач не указаны',
     unavailable: 'Сведения об отчёте недоступны', newReports: 'Есть новые обновления. Закройте и снова откройте раздел «Активность», чтобы увидеть их.',
-    taskIds: ids => `Идентификаторы задач: ${ids}`, range: (newest, oldest) => `Показаны обновления ${oldest}–${newest}`,
+    showIds: 'Показать идентификаторы задач', taskIds: ids => `Идентификаторы задач: ${ids}`, reportedBy: (label, value) => `${label}: ${value}`, range: (newest, oldest) => `Показаны обновления ${oldest}–${newest}`,
   },
   'zh-CN': {
     title: '活动', older: '较早的更新', newer: '较新的更新', coordinator: '协调者', child: '子代理',
     loading: '正在加载活动…', failed: '无法加载活动。', noIds: '未报告任务 ID',
     unavailable: '报告详情不可用', newReports: '有新的更新。请关闭并重新打开“活动”查看。',
-    taskIds: ids => `任务 ID：${ids}`, range: (newest, oldest) => `显示第 ${oldest}–${newest} 次更新`,
+    showIds: '显示任务 ID', taskIds: ids => `任务 ID：${ids}`, reportedBy: (label, value) => `${label}：${value}`, range: (newest, oldest) => `显示第 ${oldest}–${newest} 次更新`,
   },
 };
+
+/**
+ * Plans whose Activity rows show their task IDs. A choice of this visit only: nothing stores it, a
+ * closed section forgets it, and it survives repaints and a change of language while the section is open.
+ */
+const activityIds = new Set<string>();
 
 export function planActivityBlock(plan: PlanView, view: PlanActivityView, env: Env) {
   const { locale } = env, t = ACTIVITY_COPY[locale], state = view.value;
   const expanded = state.state !== 'closed';
+  if (!expanded) activityIds.delete(plan.key);
   const section = testid(el('section', 'ap-activity ap-section'), 'plan-activity');
   const heading = el('h3', 'ap-h');
   const toggle = testid(el('button', 'ap-activity-toggle', t.title), 'activity-toggle');
@@ -2629,18 +2671,33 @@ export function planActivityBlock(plan: PlanView, view: PlanActivityView, env: E
   if (state.state === 'ready') {
     const rows = el('ul', 'ap-history');
     const label = recordedLabel(plan, env);
-    for (const row of state.rows) {
-      const li = testid(el('li', 'ap-history-row'), `activity-revision-${row.revision}`);
-      li.append(revisionNumber(row.revision, locale), revisionTime(row.reportedAt, env, true));
-      if (row.kind === 'user') li.append(userCancellation(locale));
-      else if (row.kind === 'unavailable') li.append(el('span', 'ap-muted', t.unavailable));
-      else {
-        const who = row.reporterSessionId === plan.ownerSessionId ? t.coordinator : t.child;
-        li.append(el('span', 'ap-activity-report', `${who} · ${reportPhrase(row.mode, row.reporterSessionId, row.attributedSessionId, label, locale)}`));
-        li.append(el('span', 'ap-activity-report ap-muted', row.itemIds.length ? t.taskIds(row.itemIds.join(', ')) : t.noIds));
+    const fill = () => {
+      const ids = activityIds.has(plan.key);
+      rows.replaceChildren();
+      for (const row of state.rows) {
+        const li = testid(el('li', 'ap-history-row'), `activity-revision-${row.revision}`);
+        li.append(revisionNumber(row.revision, locale), revisionTime(row.reportedAt, env, true));
+        if (row.kind === 'user') li.append(userCancellation(locale));
+        else if (row.kind === 'unavailable') li.append(el('span', 'ap-muted', t.unavailable));
+        else {
+          const who = row.reporterSessionId === plan.ownerSessionId ? t.coordinator : t.child;
+          li.append(el('span', 'ap-activity-report', `${who} · ${t.reportedBy(say('Reported by', locale), railReport(row.mode, row.reporterSessionId, row.attributedSessionId, label, locale))}`));
+          // Identifiers stay out of the row (and out of the page) until the section's one control shows them.
+          if (ids) li.append(el('span', 'ap-activity-report ap-muted', row.itemIds.length ? t.taskIds(row.itemIds.join(', ')) : t.noIds));
+        }
+        rows.append(li);
       }
-      rows.append(li);
-    }
+    };
+    const idsToggle = testid(el('button', 'ap-activity-button', t.showIds), 'activity-task-ids');
+    idsToggle.type = 'button';
+    idsToggle.setAttribute('aria-pressed', String(activityIds.has(plan.key)));
+    idsToggle.addEventListener('click', () => {
+      if (activityIds.delete(plan.key)) idsToggle.setAttribute('aria-pressed', 'false');
+      else { activityIds.add(plan.key); idsToggle.setAttribute('aria-pressed', 'true'); }
+      fill();
+    });
+    controls.append(idsToggle);
+    fill();
     body.append(rows);
   }
   return section;
@@ -2667,8 +2724,14 @@ export function historyBlock(plan: PlanView, value: Loadable<{ entries: HistoryE
     const li = testid(el('li', 'ap-history-row'), `revision-${e.revision}`);
     li.append(revisionNumber(e.revision, env.locale), e.actor === 'user' ? userCancellation(env.locale) : el('span', 'ap-muted', kind(i)));
     if (e.lifecycle !== 'active' && e.actor !== 'user') li.append(el('span', 'ap-muted', lifecycleLabel(e.lifecycle, env.locale)));
+    const counts = revisionCountText(entries, i, env.locale);
+    const shown = counts.visible ? testid(el('span', 'ap-muted ap-history-counts', counts.visible), `revision-row-counts-${e.revision}`) : null;
+    // A short change reads beside the revision; the full totals follow the time and wrap beneath it.
+    if (shown && counts.mode === 'changed') li.append(shown);
     li.append(revisionTime(e.reportedAt, env));
-    if (e.counts) li.append(el('span', 'ap-muted', revisionCounts(e, env.locale)));
+    if (shown && counts.mode === 'full') li.append(shown);
+    // A row that shows only its change, or nothing, still states both totals to assistive technology.
+    if (counts.mode === 'changed' || counts.mode === 'unchanged') li.append(testid(el('span', 'ap-sr', counts.full), `revision-row-totals-${e.revision}`));
     if (point && e.counts) {
       button(li, 'inspect-revision-' + e.revision, labels[1] + ' ' + e.revision, () => point.inspect(e.revision), 'ghost');
       if (point.selected?.revision === e.revision) {

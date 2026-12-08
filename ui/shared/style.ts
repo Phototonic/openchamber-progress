@@ -646,11 +646,12 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-fold>summary .ap-icon{width:14px;height:14px;transform:rotate(-90deg)}
 .ap-fold[open]>summary .ap-icon{transform:none}
 .ap-fold>summary:focus-visible{outline:none;box-shadow:0 0 0 2px var(--oc-focus)}
-/* One task row: status mark, title, its reported time or readiness word, a chevron; facts open in place */
+/* One task row: status mark, title and its reported time or readiness word; the whole line opens the facts in place */
 .ap-trow-li{min-width:0}
 /* A long title keeps its line; its time/wait wraps below, right-aligned, instead of squeezing it */
 .ap-trow>summary.ap-trow-line{display:flex;flex-wrap:wrap;align-items:center;column-gap:9px;row-gap:0;min-height:32px;margin:0 -6px;padding:4px 6px;border-radius:6px;font-weight:400}
 .ap-trow>summary.ap-trow-line::before{content:none}
+.ap-trow>summary.ap-trow-line{cursor:pointer}
 .ap-trow>summary.ap-trow-line:hover{background:var(--oc-hover)}
 .ap-trow-line>.ap-mark{margin-top:0}
 .ap-trow-title{flex:1 1 10rem;min-width:0;line-height:1.4;overflow-wrap:anywhere}
@@ -666,8 +667,6 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-trow-meta .ap-elapsed:not([data-testid^="elapsed-"]){color:var(--oc-muted)}
 .ap-trow-ready{color:var(--oc-success-text,var(--oc-success))}
 .ap-trow-meta .ap-ny-cat{align-self:center;margin-top:0}
-.ap-trow-end>.ap-icon{width:14px;height:14px;color:var(--oc-muted)}
-.ap-trow[open]>summary .ap-trow-end>.ap-icon{transform:rotate(180deg)}
 .ap-trow-li>.ap-trow[open]{margin:2px -6px 4px;padding:0 6px 10px;border-radius:8px;background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
 .ap-trow-li>.ap-trow[open]>summary{margin:0 -6px}
 .ap-trow-body{display:flex;flex-direction:column;gap:8px;padding:2px 0 0 25px;min-width:0}
@@ -953,7 +952,7 @@ ${PHONE_CSS}
 /* Text starts on the project labels' and plan marks' edge */
 .ap-plan-list-head .ap-region-h{padding-inline:8px;font-size:13px;font-weight:600;color:var(--oc-fg)}
 /* Shell buttons share one text size and the kit's control corner, whatever their kit size */
-:is(.ap-plan-top>[data-testid="surface-more"],.ap-plan-list-head,.ap-library-tidy,.ap-document-heading,.ap-list-help,[data-testid="cleanup-modes"]) .oc-sdk-btn[data-size]{font-size:12px;border-radius:calc(var(--oc-radius,9px) - 2px)}
+:is(.ap-plan-top>[data-testid="surface-more"],.ap-plan-list-head,.ap-library-tidy,.ap-document-heading,[data-testid="cleanup-modes"]) .oc-sdk-btn[data-size]{font-size:12px;border-radius:calc(var(--oc-radius,9px) - 2px)}
 .ap[data-surface="panel"]{gap:10px}
 .ap-detail>.ap-plan-head,.ap-detail>.ap-progress-line{margin-block-end:8px}
 .ap-plan-top>[data-testid="surface-more"]{gap:2px;flex-wrap:wrap;justify-content:flex-end;max-width:100%;margin-inline-start:auto}
@@ -1024,13 +1023,16 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 .ap-progress-line .ap-fraction{order:1}
 .ap-progress-line .ap-fraction strong{font-size:15px;letter-spacing:0}
 .ap-history-dot{display:block;width:6px;height:6px;border-radius:50%;background:var(--oc-primary);position:absolute;right:3px;top:3px}
-/* The same disclosure chevron and hover as the Done and Skipped folds, not the browser triangle */
-.ap-list-help>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px;width:fit-content;max-width:100%;min-height:28px;padding:0 6px;margin-inline-start:-6px;border-radius:6px;color:var(--oc-muted);font-size:12.5px;font-weight:500}
-.ap-list-help>summary::-webkit-details-marker{display:none}
-.ap-list-help>summary::before{content:"";flex:none;width:6px;height:6px;margin:0 4px;border-inline-end:1.5px solid currentColor;border-block-end:1.5px solid currentColor;transform:rotate(-45deg)}
-.ap-list-help[open]>summary::before{transform:rotate(45deg)}
-.ap-list-help>summary:hover{background:var(--oc-hover);color:var(--oc-fg)}
-.ap-list-help>summary:focus-visible{outline:none;box-shadow:0 0 0 2px var(--oc-focus)}
+/* List's one filter sits after the last view segment; it is a toggle, not a view. The switch asks for 270px so the toggle shares its row only where every view label stays on one line, and drops to its own line below that. */
+.ap-view-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;max-width:100%}
+.ap-view-row>.ap-surface-view-switch{flex:1 1 270px;min-width:0}
+.ap[data-surface="page"] .ap-view-row>.ap-surface-view-switch{flex:0 1 auto}
+.ap-detail>.ap-view-row{margin-block-end:6px}
+.ap-view-filter{flex:none;margin-inline-start:auto;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:1px solid transparent;border-radius:calc(var(--oc-radius,9px) - 2px);background:transparent;color:var(--oc-muted);cursor:pointer}
+.ap-view-filter .ap-icon{width:16px;height:16px}
+.ap-view-filter:hover{background:var(--oc-hover);color:var(--oc-fg)}
+.ap-view-filter[aria-pressed="true"],.ap-activity-button[aria-pressed="true"]{border-color:color-mix(in srgb,var(--oc-primary) 55%,transparent);background:color-mix(in srgb,var(--oc-primary) 14%,transparent);color:var(--oc-primary-text,var(--oc-fg))}
+.ap-view-filter:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
 .ap-board-picker{display:none}
 /* The shell supplies the plan header, counts and single view switch. The map owner retains
    its region label and unavailable/error states; its controls are simplified separately. */
@@ -1042,10 +1044,12 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 @media(max-width:320px){.ap-library-actions{justify-content:flex-end;flex:1 1 auto}.ap-board-bar .ap-search-row{gap:4px}.ap-filters-trigger{padding-inline:6px}}
 /* Two segments per row when there is room for both 44px targets and the 2px gap. */
 @media(max-width:240px){.ap[data-surface="panel"] .ap-surface-view-switch{grid-template-columns:repeat(auto-fit,minmax(min(100%,max(44px,calc((100% - 2px) / 2))),1fr))}}
-@media(pointer:coarse){.ap-more-row,.ap-more .ap-actions-btn,.ap-list-help>summary,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn{min-height:44px;min-width:44px}}
-[data-device-pointer="coarse"] :is(.ap-more-row,.ap-more .ap-actions-btn,.ap-list-help>summary,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn){min-height:44px;min-width:44px}
+@media(pointer:coarse){.ap-more-row,.ap-more .ap-actions-btn,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-view-filter,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn{min-height:44px;min-width:44px}}
+[data-device-pointer="coarse"] :is(.ap-more-row,.ap-more .ap-actions-btn,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-view-filter,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn){min-height:44px;min-width:44px}
 @media(forced-colors:active){
-.ap-more-popup,.ap-more .ap-actions-btn,.ap-surface-view-switch .oc-sdk-btn{border:1px solid ButtonText}
+.ap-more-popup,.ap-more .ap-actions-btn,.ap-surface-view-switch .oc-sdk-btn,.ap-view-filter{border:1px solid ButtonText}
+.ap-view-filter[aria-pressed="true"],.ap-activity-button[aria-pressed="true"]{border-color:Highlight;outline:1px solid Highlight;outline-offset:-2px;forced-color-adjust:none;background:Canvas;color:Highlight}
+.ap-view-filter:focus-visible{outline:2px solid Highlight;outline-offset:2px}
 .ap-surface-view-switch .oc-sdk-btn[aria-pressed="true"],.ap-more-row[aria-checked="true"]{border-color:Highlight;outline:1px solid Highlight;outline-offset:-2px}
 .ap-more-row:focus,.ap-more .ap-actions-btn:focus-visible,.ap-surface-view-switch button:focus-visible,.ap-doc-table:focus-visible,.ap-plan-top>[data-testid="surface-more"] button:focus-visible{outline:2px solid Highlight;outline-offset:2px}
 .ap-history-dot{forced-color-adjust:none;background:Highlight}

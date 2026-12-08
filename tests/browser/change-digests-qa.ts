@@ -182,10 +182,7 @@ try {
   const text = (f: string, selector: string) => guest<string>(f, `return d.querySelector(${javascriptLiteral(selector)})?.textContent??''`);
   const focusNotice = () => text('page', '[data-testid="focus-notice"]');
   const onlyUnfinished = async () => {
-    if (!(await guest<boolean>('page', `return d.querySelector('[data-testid="list-help-filters"]')?.open`))) {
-      await click('page', '[data-testid="list-help-filters"] > summary');
-    }
-    await click('page', '[data-testid="list-filter-unfinished"] button');
+    await click('page', '[data-testid="list-filter-unfinished"]');
   };
   const select = async (f: string, plan: string, tab: 'history' | 'progress' = 'history') => {
     if (await guest(f, `return !!d.querySelector('${history}')`)) await view(f, 'progress');
@@ -623,7 +620,7 @@ try {
       const requests = await evaluate(`qa.requests.slice(${revealRequests}).filter(q=>q.frame==='page').map(q=>q.path)`);
       throw Error(`${String(error)}: ${JSON.stringify({ ...state, requests })}`);
     }
-    const r1 = await guest<{ list: boolean; all: boolean; visible: boolean; notice: string }>('page', `return {list:!!d.querySelector('.ap-tasks[data-complete]'),all:d.querySelector('[data-testid="list-filter-all"] button')?.getAttribute('aria-pressed')==='true',visible:!!d.querySelector('[data-testid="item-R1"]')?.getClientRects().length,notice:d.querySelector('[data-testid="focus-notice"]')?.textContent??''}`);
+    const r1 = await guest<{ list: boolean; all: boolean; visible: boolean; notice: string }>('page', `return {list:!!d.querySelector('.ap-tasks[data-complete]'),all:d.querySelector('[data-testid="list-filter-unfinished"]')?.getAttribute('aria-pressed')==='false',visible:!!d.querySelector('[data-testid="item-R1"]')?.getClientRects().length,notice:d.querySelector('[data-testid="focus-notice"]')?.textContent??''}`);
     check('S3:surviving-link-reveals-canonical-row', r1.list && r1.all && r1.visible && /Current task from History: Archive old builds/.test(r1.notice), ['List view, filters cleared, canonical row visible and focused'], r1);
     check('S3:history-reveal-note-once', r1.notice === 'Showing all tasks so this task is visible. Current task from History: Archive old builds', undefined, r1.notice);
     const setLocale = async (locale: string) => {

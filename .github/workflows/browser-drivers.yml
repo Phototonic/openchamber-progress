@@ -64,6 +64,8 @@ jobs:
         run: timeout -k 5 120 node --experimental-strip-types tests/browser/quiet-plans-qa.ts --source --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS/quiet-plans"
       - name: Plan activity
         run: timeout -k 5 120 node --experimental-strip-types tests/browser/plan-activity-qa.ts --source --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS/plan-activity"
+      - name: Reading views
+        run: timeout -k 5 240 node --experimental-strip-types tests/browser/reading-views-qa.ts --source --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS/reading-views"
       - name: Cleanup
         run: bash scripts/run-cleanup-qa.sh "$CHROMIUM_PATH" "$ARTIFACTS/cleanup"
       - name: Upload rendered driver screenshots and results

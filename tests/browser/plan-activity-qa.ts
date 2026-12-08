@@ -125,8 +125,8 @@ try {
       qa.ready(undefined,{locale:'en',device:{formFactor:${js(width === 390 ? 'phone' : 'desktop')},pointer:${js(width === 390 ? 'coarse' : 'fine')}}});
       qa.show(${js(surface)},${width});
       return true;})()`);
-    await exists(`${hook('plan-view-list')} button`);
-    await click(`${hook('plan-view-list')} button`);
+    await exists(`${hook('plan-view-history')} button`);
+    await click(`${hook('plan-view-history')} button`);
     await wait(`${by(toggle)}?.getAttribute('aria-expanded')==='false'`);
   }
   async function open() { await focus(toggle); await pressSpace(); await exists(row(rev)); }
@@ -138,29 +138,36 @@ try {
     phase = `${name} ${size}`;
     failDetail = name === 'page' && size === 390;
     await start(name, size);
+    // Showing History reads its Revisions but no activity page; the closed section sits beneath them.
+    await exists(hook(`history-${plan}`));
     assert.deepEqual(await activityRequests(), []);
-    if (name === 'page' && size === 1280) {
-      await shot('collapsed');
-      assert.ok(await guest(`return ${by(toggle)}.closest('article')?.querySelector('.ap-tasks').compareDocumentPosition(${by(toggle)}) & 4`));
-    }
+    assert.ok(await guest(`return ${by(hook(`history-${plan}`))}.compareDocumentPosition(${by(toggle)}) & 4`), 'Activity follows Revisions');
+    assert.equal(await guest(`return ${by(hook('activity-task-ids'))}`), null, 'no task-ID control while closed');
+    assert.equal(await guest(`return !!${by(hook('plan-view-list'))}`), true);
+    if (name === 'page' && size === 1280) await shot('collapsed');
     await open(); await pageIs(263, 244);
     if (failDetail) {
-      await wait(`${by(hook('detail-loading'))}?.textContent.includes('could not be loaded')`);
+      await wait(`qa.responses.some(r=>r.surface==='page'&&r.path==='/v1/plan'&&r.status===503)`);
       checks.push('board: Activity remains readable when task detail fails');
     }
     assert.deepEqual(await activityRequests(), [263]);
+    // Task IDs stay out of every row until the section's one control shows them.
+    assert.equal(await guest(`return d.querySelector('[data-testid="plan-activity"]').textContent.includes('Task IDs')||d.querySelector('[data-testid="plan-activity"]').textContent.includes('No task IDs reported')`), false);
+    await focus(hook('activity-task-ids')); await pressSpace();
+    await wait(`${by(hook('activity-task-ids'))}.getAttribute('aria-pressed')==='true'&&${by(row(259))}.textContent.includes('Task IDs: publish')`);
+    assert.deepEqual(await activityRequests(), [263], 'showing IDs reads no page');
     const frames = await c.send('Page.getFrameTree');
     const frameId = frames.frameTree.childFrames.find((entry: any) => entry.frame.url.endsWith(`/ui/${surface}/index.html`)).frame.id;
     const ax = await c.send('Accessibility.getFullAXTree', { frameId });
     assert.ok(ax.nodes.some((n: any) => n.role?.value === 'button' && n.name?.value === 'Activity' &&
       n.properties?.some((p: any) => p.name === 'expanded' && p.value?.value === true)));
     assert.equal(await guest(`return ${by(row(254))}.querySelector('time').dateTime`), recordedTime(254));
-    assert.match(await text(row(254)), /Sub-agent · reported directly by .*child-A/);
-    assert.match(await text(row(255)), /Coordinator · reported by .* for .*child-B/);
+    assert.match(await text(row(254)), /Sub-agent · Reported by: .*child-A/);
+    assert.match(await text(row(255)), /Coordinator · Reported by: .*, relayed for .*child-B/);
     assert.ok((await text(row(254))).includes(`${long}, review`));
     assert.ok((await text(row(257))).includes('Cancelled by user'));
     assert.equal(await guest(`return ${by(row(257))}.querySelector('time').dateTime`), cancelled.reportedAt);
-    assert.match(await text(row(259)), /Coordinator · reported directly by .*Task IDs: publish/);
+    assert.match(await text(row(259)), /Coordinator · Reported by: .*Task IDs: publish/);
     assert.match(await text(row(258)), /No task IDs reported/);
     assert.match(await text(row(261)), /Report details unavailable/);
     assert.equal(await guest(`return ${by(row(261))}.querySelector('.ap-activity-report')`), null);
@@ -177,8 +184,8 @@ try {
       assert.deepEqual(await activityRequests(), [263, 243]);
       await wait(`${by(older)}?.getAttribute('aria-disabled')==='true' && d.activeElement===${by(older)}`);
       await pressSpace(); assert.deepEqual(await activityRequests(), [263, 243]);
-      await focus(`${hook('item-toggle-review')} summary`); await pressSpace();
-      await wait(`${by(hook('item-toggle-review'))}?.open===true`);
+      await focus(`${hook('inspect-revision-263')} button`); await pressSpace();
+      await wait(`!!${by(`${hook('revision-263')} .ap-note`)}`);
       await focus(toggle); await pressSpace();
       await wait(`${by(toggle)}?.getAttribute('aria-expanded')==='false'`);
       await evaluate(`qa.holds=[];true`);
@@ -197,36 +204,55 @@ try {
       await evaluate(`qa.tick('page');true`);
       await wait(`qa.responses.filter(r=>r.path==='/v1/plans'&&r.surface==='page').length>${prior}`);
       assert.deepEqual(await activityRequests(), [263, 243, 263, 243, 263]);
+      // Leaving History for List retires the section; History again shows it closed and reads nothing for it.
+      // The History and digest checks below only count requests made after this round trip.
+      const beforeRoundTrip = await evaluate<number>(`qa.requests.length`);
+      await click(`${hook('plan-view-list')} button`);
+      await exists(hook('item-review'));
+      assert.equal(await guest(`return ${by(toggle)}`), null, 'List has no Activity');
       await click(`${hook('plan-view-history')} button`);
       const history = hook('revision-257');
       await exists(history);
       assert.match(await text(history), /Cancelled by user/);
-      assert.equal(await guest(`return ${by(toggle)}`), null);
-      assert.ok(await evaluate(`qa.requests.some(q=>q.surface==='page'&&q.path==='/v1/change-digest')`));
-      assert.ok(await evaluate(`qa.requests.some(q=>q.surface==='page'&&q.path==='/v1/history'&&q.query?.cursor==='13')`));
+      assert.equal(await guest(`return ${by(toggle)}.getAttribute('aria-expanded')`), 'false');
+      assert.ok(await evaluate(`qa.requests.slice(${beforeRoundTrip}).some(q=>q.surface==='page'&&q.path==='/v1/change-digest')`));
+      // History's Revisions were read when History first opened (before the round trip) and are kept for this reading, so
+      // coming back reads only the digest again; no request for Activity pages is made by showing History.
+      assert.ok(await evaluate(`qa.requests.slice(0, ${beforeRoundTrip}).some(q=>q.surface==='page'&&q.path==='/v1/history'&&q.query?.afterRevision==='13')`), 'the first History visit read the Revisions');
+      assert.equal(await evaluate(`qa.requests.slice(${beforeRoundTrip}).filter(q=>q.surface==='page'&&q.path==='/v1/history'&&q.query?.through).length`), 0, 'returning to History reads no Activity page');
       assert.deepEqual(await activityRequests(), [263, 243, 263, 243, 263]);
       checks.push('board: older/newer, no duplicate keys, retained focus, cancel/reopen during a held reply, no refresh work, independent History and digest');
     }
     if (name === 'panel' && width === 390) {
-      for (const [task, mode, revision] of [['review', 'direct', 254], ['publish', 'parent-relay', 255]] as const) {
+      const phrases: Record<string, string[]> = {};
+      await click(`${hook('plan-view-list')} button`);
+      for (const [task, mode] of [['review', 'direct'], ['publish', 'parent-relay']] as const) {
         const taskToggle = hook(`item-toggle-${task}`);
         await focus(`${taskToggle} summary`); await pressSpace();
         const taskReport = `${taskToggle} [data-report="${mode}"]`;
         await exists(taskReport);
-        // The task facts can list multiple distinct reporters for one mode.
-        const phrases = await guest<string[]>(`return [...d.querySelectorAll(${js(taskReport)})].map(n=>n.textContent.replace(/^Task /,''))`);
+        // The task facts can list multiple distinct reporters for one mode; a relay names reporter and credited session.
+        // Activity is built from the same keys, so each of these exact phrases must appear in the Activity row.
+        phrases[task] = await guest<string[]>(`return [...d.querySelectorAll(${js(taskReport)})].map(n=>n.textContent)`);
+        assert.ok(phrases[task].length && phrases[task].every(phrase => phrase.includes(', relayed for ') === (mode === 'parent-relay')), `${task}: ${JSON.stringify(phrases[task])}`);
+      }
+      await click(`${hook('plan-view-history')} button`);
+      await open();
+      await pageIs(263, 244);
+      // Activity and the task rail share one localized phrase and the same session labels.
+      for (const [task, revision] of [['review', 254], ['publish', 255]] as const) {
         const activity = await text(row(revision));
-        assert.ok(phrases.some(phrase => activity.includes(phrase)), `${task} task facts do not include the report displayed in activity`);
+        assert.ok(phrases[task].some(phrase => activity.includes(`Reported by: ${phrase}`)), `${task} task facts do not include the report displayed in activity: ${JSON.stringify(phrases[task])} vs ${activity}`);
       }
       for (const [locale, title, cancel, relay] of [
-        ['ru', 'Активность', 'Отменён пользователем', 'передан сессией'],
+        ['ru', 'Активность', 'Отменён пользователем', 'передано за'],
         ['zh-CN', '活动', '由用户取消', '为'],
       ]) {
         await evaluate(`qa.ready('panel',{locale:${js(locale)}});true`);
         await wait(`d.documentElement.lang===${js(locale)} && ${by(toggle)}?.textContent===${js(title)}`);
         assert.ok((await text(row(257))).includes(cancel));
         assert.ok((await text(row(255))).includes(relay));
-        assert.deepEqual(await activityRequests(), [263]);
+        assert.deepEqual(await activityRequests(), [263, 263]);
         await shot(`panel-390-${locale}`, row(255));
       }
       checks.push('rail: changed language while open without fetching or moving the page');

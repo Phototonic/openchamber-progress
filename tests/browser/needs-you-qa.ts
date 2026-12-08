@@ -214,7 +214,7 @@ try {
     check('V3:html-looking-reason-is-literal-text', literal.text === '<b>Awaiting sample input</b>' && literal.elements === 0, literal);
     const remote = await evaluate<string[]>(`['page','panel','status'].flatMap(f=>{const w=frame(f).contentWindow;return w.performance.getEntriesByType('resource').map(e=>e.name).filter(n=>!n.startsWith(w.location.origin))})`);
     check('V3:no-remote-asset-loads', remote.length === 0 && await guest<boolean>('panel', `return !d.querySelector('[data-testid="progress-group-needs-you"] img,[data-testid="progress-group-needs-you"] script,[data-testid="progress-group-needs-you"] iframe')`), remote);
-    check('V3:assignment-recorded-only', F.decision.assignment === 'other' && /Helper session/.test(F.decision.meta) && F.review.assignment === 'none' && F.review.meta === 'Not recorded', [F.decision.meta, F.review.meta]);
+    check('V3:assignment-recorded-only', F.decision.assignment === 'other' && /Helper session/.test(F.decision.meta) && F.review.assignment === undefined && F.review.meta === '', [F.decision.meta, F.review.meta]);
     check('V3:details-provenance-separate-from-relay-history', F.decision.source?.mode === 'direct' && F.decision.source.text === 'Details reported directly by Planner session'
       && F.decision.reports.includes('parent-relay:Task reported by Planner session for Helper session') && F.decision.reports.includes('direct:Task reported directly by Helper session') && F.unknown.source === null, F.decision);
     check('V3:reporter-fallback-labelled', F.review.reports.includes('reporter:Last reported by Planner session · report mode unavailable'), F.review.reports);
@@ -291,9 +291,8 @@ try {
     // exposed. Exercise the shipped filter and the same canonical reveal path
     // through the dependent row's prerequisite link.
     const needsLink = '[data-testid="item-prerequisite-wait"] [data-dep="decision"] button';
-    await click('panel', '[data-testid="list-help-filters"] > summary');
-    await click('panel', '[data-testid="list-filter-unfinished"] button');
-    await wait('panel', `d.querySelector('[data-testid="list-filter-unfinished"] button')?.getAttribute('aria-pressed')==='true'`, 'Unfinished selected');
+    await click('panel', '[data-testid="list-filter-unfinished"]');
+    await wait('panel', `d.querySelector('[data-testid="list-filter-unfinished"]')?.getAttribute('aria-pressed')==='true'`, 'Unfinished selected');
     check('V3:filter-keeps-whole-plan-blockers', await guest<boolean>('panel', `return d.querySelectorAll('li[data-status="blocked"]').length===6&&![...d.querySelectorAll('li[data-status="blocked"]')].some(n=>n.closest('[hidden]'))`));
     await progressUi.expand('panel', 'prerequisite-wait');
     // The preceding plan selection legitimately auto-opened Map before we chose List.
@@ -306,7 +305,7 @@ try {
     check('V3:prerequisite-button-named', await guest<boolean>('panel', `return d.activeElement?.matches('${needsLink}')&&d.activeElement.getAttribute('aria-label')==='Show prerequisite: Choose format'`));
     await key('Enter');
     await wait('panel', `d.activeElement?.dataset.testid==='item-decision'`, 'focus lands on canonical decision');
-    const landed = await guest<any>('panel', `const n=d.activeElement,r=n.getBoundingClientRect();return {filter:d.querySelector('[data-testid="list-filter-unfinished"] button').getAttribute('aria-pressed'),hidden:!!n.closest('[hidden]'),inView:r.top>=0&&r.bottom<=w.innerHeight,ring:getComputedStyle(n).boxShadow!=='none',animations:d.getAnimations().length}`);
+    const landed = await guest<any>('panel', `const n=d.activeElement,r=n.getBoundingClientRect();return {filter:d.querySelector('[data-testid="list-filter-unfinished"]').getAttribute('aria-pressed'),hidden:!!n.closest('[hidden]'),inView:r.top>=0&&r.bottom<=w.innerHeight,ring:getComputedStyle(n).boxShadow!=='none',animations:d.getAnimations().length}`);
     check('V3:keyboard-reveal-focuses-canonical-row', landed.filter === 'true' && !landed.hidden && landed.inView && landed.ring, landed);
     check('V3:reduced-motion-no-animations', landed.animations === 0, landed);
     await frames2();

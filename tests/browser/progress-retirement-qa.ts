@@ -22,7 +22,7 @@ export async function progressRetirementQa(d: Driver) {
   const boardUi = boardInput(d);
   const state = (kind: string) => kind === 'info' ? '[data-info] [data-testid="info-trigger"][aria-expanded="true"]'
     : kind === 'sessions' ? '[data-testid="surface-panel-sessions"]'
-    : '[data-testid="list-filter-unfinished"] button[aria-pressed="true"]';
+    : '[data-testid="list-filter-unfinished"][aria-pressed="true"]';
   // Choosing a plan and switching to List both close a Sessions panel, so look for a surviving panel after the choice and
   // before the List switch; a survivor is remembered for the iteration's no-resurrection check.
   let panelSurvivedSelect = false;
@@ -71,8 +71,7 @@ export async function progressRetirementQa(d: Driver) {
           await d.wait(surface, `d.querySelector('[data-testid="more-sessions"]')`, 'Sessions item in More');
           await d.click(surface, '[data-testid="more-sessions"]');
         } else {
-          await d.click(surface, 'details[data-testid="list-help-filters"] > summary');
-          await d.click(surface, '[data-testid="list-filter-unfinished"] button');
+          await d.click(surface, '[data-testid="list-filter-unfinished"]');
         }
         const selector = state(kind);
         await d.wait(surface, `d.querySelector('${selector}')`, `${kind} open`);
@@ -118,7 +117,7 @@ export async function progressRetirementQa(d: Driver) {
         if (kind === 'info') await ui.expand(surface, 'T-csv');
         d.check(`reading:${surface}:${kind}:${boundary}:no-resurrection`, !(kind === 'sessions' && panelSurvivedSelect) && await d.guest(surface, `return !d.querySelector('${selector}')`), { panelSurvivedSelect });
         // The retired filter reading is back on its default choice, not merely collapsed.
-        if (kind === 'filter') d.check(`reading:${surface}:${kind}:${boundary}:back-to-show-all`, await d.guest(surface, `return !!d.querySelector('[data-testid="list-filter-all"] button[aria-pressed="true"]')`));
+        if (kind === 'filter') d.check(`reading:${surface}:${kind}:${boundary}:back-to-show-all`, await d.guest(surface, `return d.querySelector('[data-testid="list-filter-unfinished"]')?.getAttribute('aria-pressed')==='false'`));
         await d.evaluate(`qa.theme('light');true`);
       }
     }

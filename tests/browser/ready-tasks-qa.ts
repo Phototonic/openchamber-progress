@@ -150,13 +150,13 @@ try {
   const attribution = await guest('panel', `const t=id=>d.querySelector('[data-testid="task-assignee-'+id+'"]');return {r:t('R').dataset.assignment,k:t('K').dataset.assignment,kText:t('K').textContent,w:t('W').dataset.assignment,reports:[...d.querySelectorAll('li[data-testid="item-K"] [data-report]')].map(x=>x.dataset.report+':'+x.textContent)}`);
   check('Q4:rail-attribution', attribution.r === 'selected' && attribution.k === 'other' && attribution.w === 'none'
     && /Session C.*Not open in this window/.test(attribution.kText)
-    && same(attribution.reports, ['direct:Task reported directly by Session C', 'parent-relay:Task reported by Planner session for Session C']), attribution);
-  // Recorded assignee, link only and neither: three distinct lines; a link never reads as an assignment.
-  const who = await guest('panel', `const t=id=>d.querySelector('[data-testid="task-assignee-'+id+'"]'),m=id=>t(id).textContent;return {r:m('R'),w:m('W'),wLink:d.querySelector('[data-testid="readiness-link-W"]')?.textContent,wLinked:d.querySelector('[data-testid="readiness-link-W"] [data-session]')?.dataset.session,wAssignee:!!d.querySelector('[data-testid="readiness-assignee-W"]'),i:m('I'),iLink:!!d.querySelector('[data-testid="readiness-link-I"]'),rLink:!!d.querySelector('[data-testid="readiness-link-R"]')}`);
+    && same(attribution.reports, ['direct:Session C', 'parent-relay:Planner session, relayed for Session C']), attribution);
+  // Recorded assignee, link only and neither: two lines and one omission; a link never reads as an assignment.
+  const who = await guest('panel', `const t=id=>d.querySelector('[data-testid="task-assignee-'+id+'"]'),m=id=>t(id)?.textContent??null;return {r:m('R'),w:m('W'),wLink:d.querySelector('[data-testid="readiness-link-W"]')?.textContent,wLinked:d.querySelector('[data-testid="readiness-link-W"] [data-session]')?.dataset.session,wAssignee:!!d.querySelector('[data-testid="readiness-assignee-W"]'),i:m('I'),iLink:!!d.querySelector('[data-testid="readiness-link-I"]'),rLink:!!d.querySelector('[data-testid="readiness-link-R"]')}`);
   check('Q4:link-three-cases', who.r === 'The selected session' && !who.rLink
-    && who.wLink === 'Linked to Review session · Idle (no recorded assignment)' && who.wLinked === 'B' && !who.wAssignee && !who.w.includes('Assigned to') && !who.w.includes('No assignee recorded')
-    && who.i === 'Not recorded' && !who.iLink && !who.i.includes('Linked to'), who);
-  check('Q4:relay-row-kept', await guest('panel', `return d.querySelector('li[data-testid="item-K"] [data-report="parent-relay"]')?.textContent==='Task reported by Planner session for Session C'`));
+    && who.wLink === 'Linked to Review session · Idle (no recorded assignment)' && who.wLinked === 'B' && !who.wAssignee && !(who.w ?? '').includes('Assigned to') && !(who.w ?? '').includes('No assignee recorded')
+    && who.i === null && !who.iLink, who); // neither a recorded assignee nor a link: no assignee line at all
+  check('Q4:relay-row-kept', await guest('panel', `return d.querySelector('li[data-testid="item-K"] [data-report="parent-relay"]')?.textContent==='Planner session, relayed for Session C'`));
   check('Q4:no-canonical-testid-duplicates', await guest('panel', `const ids=[...d.querySelectorAll('li[data-testid^="item-"]')].map(n=>n.dataset.testid);return new Set(ids).size===ids.length&&ids.length===8&&d.querySelectorAll('li[data-testid="item-W"]').length===1`));
   await shot('panel', 'rail-light');
 

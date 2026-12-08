@@ -39,7 +39,7 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
     },
     narrowSurface: () => frameWindow.innerWidth < 320,
     planPicker: (options: any) => { const node = el('div'); node.dataset.testid = 'plan-selector'; node.options = options; nodes.push(node); return node; },
-    planDetail: (...args: any[]) => { lists.push(args); return el('article'); }, surfaceViewSwitch: () => el('div'),
+    planDetail: (...args: any[]) => { lists.push(args); return el('article'); }, surfaceViewSwitch: () => el('div'), listFilterFor: () => undefined,
     quietAge: () => null, quietCheck: () => el('label'), quietNotice: () => null,
     planStatusWord: (status: string) => ({ text: `<${status}>`, dataset: { testid: 'state-word', status } }), statusSeparator: () => ({ text: ', ' }),
     testid: (node: any, id: string) => { node.dataset ??= {}; node.dataset.testid = id; return node; },
