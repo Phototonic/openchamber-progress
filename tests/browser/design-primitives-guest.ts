@@ -93,6 +93,8 @@ const overlays = (() => {
   const language = { preference: 'auto', supported: true, pending: false, choose: (v: string) => { picked.push(`language:${v}`); } };
   const owner = createOverlayOwner({ repaint: () => paint(), root: () => host, fallback: 'fx-unrelated' });
   type ToolsMode = 'rows' | 'leaf' | 'gone';
+  /** The checked row's description; undefined removes it again. */
+  let quietNote: string | undefined;
   const settingsItems = (tools: ToolsMode) => [
     { id: 'language', label: 'Language ›' }, { id: 'setup', label: 'Setup' },
     ...(tools === 'rows' ? [{ id: 'tools', label: 'Tools', value: '1', items: [{ id: 'tools-a', label: 'Tool A' }, { id: 'tools-b', label: 'Tool B' }] }] : tools === 'leaf' ? [{ id: 'tools', label: 'Tools' }] : []),
@@ -101,7 +103,7 @@ const overlays = (() => {
     { id: 'copy', label: 'Copy update' },
     { id: 'sessions', label: 'Sessions', value: '3' },
     { separator: true as const },
-    { id: 'quiet-plan-filter', label: 'Hide quiet plans', checked: true, value: 'On' },
+    { id: 'quiet-plan-filter', label: 'Hide quiet plans', checked: true, value: 'On', description: quietNote },
     { id: 'show-closed', label: 'Show closed plans', checked: true },
     { id: 'settings', label: 'Settings', items: settingsItems(tools) },
     { separator: true as const },
@@ -143,6 +145,7 @@ const overlays = (() => {
     setReading(key: string) { reading = key; paint(); },
     setFrameRestore(v: boolean) { frameRestore = v; },
     dropTools(mode: ToolsMode) { more.setOptions(moreOptions(mode)); more.refresh(); },
+    describe(text: string | undefined) { quietNote = text; more.setOptions(moreOptions('rows')); more.refresh(); },
     /** A language change: the same menu repainted with new visible text and no popup alignment. */
     retextPlans(text: string, align?: 'start') { plans.setOptions(plansOptions(text, align)); },
     /** A paint that throws part-way, then a good one: the menu must still treat focus leaving as leaving. */

@@ -135,6 +135,10 @@ try{
     const view=()=>guest(`return [${by(listView)}.getAttribute('aria-pressed'),${by(mapView)}.getAttribute('aria-pressed')]`);
     const selectedView=await view();
     await menu();await exists(finish);await shot(`${prefix}-more`);
+    // Every row of the one More menu fits by measurement, in this language and width.
+    const fit=await guest<{inside:boolean;rows:{id:string;whole:boolean}[]}>(`const p=d.querySelector('[data-testid="more-popup"]'),r=p.getBoundingClientRect(),cw=d.documentElement.clientWidth;return {inside:r.left>=-0.5&&r.right<=cw+0.5&&d.documentElement.scrollWidth<=cw,rows:[...p.querySelectorAll('[role^="menuitem"]')].map(n=>({id:n.dataset.menuId,whole:n.scrollWidth<=n.clientWidth+1&&n.getBoundingClientRect().right<=r.right+0.5}))}`);
+    assert.ok(fit.inside&&fit.rows.length>=4&&fit.rows.every(n=>n.whole),`${prefix}: More fits ${JSON.stringify(fit)}`);
+    mark(`${prefix}: every More row fits`);
     await click(finish);await wait(`d.activeElement===${by(keep)} && !!${by(confirm)}`);
     await shot(`${prefix}-confirmation`);
     await click(keep);await wait(`!${by(confirm)} && d.activeElement===${by(more)}`);

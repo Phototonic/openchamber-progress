@@ -587,3 +587,54 @@ test('a change of reading closes the summary dialog and retires the late reply',
   assert.equal(f.vc.overlay.isOpen('summary'), false);
   assert.equal(f.vc.overlay.live(token), false);
 });
+
+// Preview completions: a More row that shows List with the preview open; incomplete coverage keeps the note.
+const previewDetail = (f: ReturnType<typeof fixture>, coverage: 'complete' | 'partial') => {
+  const items = [
+    { id: 'B', kind: 'task', title: 'Code review', status: 'working' },
+    { id: 'C', kind: 'task', title: 'Migration test', status: 'pending' },
+    { id: 'D', kind: 'task', title: 'Deploy', status: 'pending', dependencies: ['B', 'C'] },
+  ];
+  const relations = { version: 1, source: f.plan.sourceId, plan: f.plan.id, revision: f.plan.revision, cleanupRev: 0, coverage, token: 'relations-token', requires: [], requiredBy: [] };
+  f.vc.detail = () => ({ state: 'ready', value: { key: f.plan.key, revision: f.plan.revision, items, contributions: [], links: [], relations } });
+  f.vc.detailPlan = () => f.plan;
+};
+const previewReading = (f: ReturnType<typeof fixture>) => {
+  const sets: any[] = [];
+  f.vc.reading = { current: () => ({ preview: null }), set: (patch: any) => sets.push(patch), preview: null };
+  return sets;
+};
+test('Preview completions in More shows List through the view change and opens the preview', () => {
+  const f = fixture();
+  previewDetail(f, 'complete');
+  const sets = previewReading(f);
+  const views: string[] = [];
+  railPaint(f, f.plan);
+  f.shell.switchView('map', (view: string) => views.push(view), 'en');
+  const row = moreOf(f).items.find((i: any) => i.id === 'preview-completions');
+  assert.ok(row, 'the row is offered when coverage is complete');
+  assert.equal(row.label, 'Preview completions');
+  moreOf(f).onSelect('preview-completions');
+  assert.deepEqual(views, ['list']);
+  assert.equal(sets.length, 1);
+  assert.deepEqual({ ...sets[0].preview, selected: Array.from(sets[0].preview.selected) }, { revision: f.plan.revision, token: 'relations-token', selected: [] });
+});
+test('Preview completions with incomplete coverage still shows List, opens no preview and writes no reading', () => {
+  const f = fixture();
+  previewDetail(f, 'partial');
+  const sets = previewReading(f);
+  const views: string[] = [];
+  railPaint(f, f.plan);
+  f.shell.switchView('map', (view: string) => views.push(view), 'en');
+  assert.ok(moreOf(f).items.some((i: any) => i.id === 'preview-completions'), 'More still offers it');
+  moreOf(f).onSelect('preview-completions');
+  assert.deepEqual(views, ['list']);
+  assert.deepEqual(sets, [], 'nothing is previewed');
+});
+test('no Preview completions row without a reading or without two assumable tasks', () => {
+  const f = fixture();
+  previewDetail(f, 'complete');
+  f.vc.reading = null;
+  railPaint(f, f.plan);
+  assert.equal(moreOf(f).items.some((i: any) => i.id === 'preview-completions'), false);
+});

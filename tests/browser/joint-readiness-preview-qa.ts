@@ -117,10 +117,16 @@ await checkReadingSurfaces(fx => {
   if (frame === 'page') await wait(node(hook('map-region')) + '.dataset.revision === ' + JSON.stringify(mapRevision));
   await click(list);
   await wait('!' + node(toggle));
-  if (frame === 'panel') {
+  // List's toggle is the close control: it closes the preview and focus stays on a real control.
+  await previewFromMore();
+  await wait(node(hook('preview-item-C')));
+  await click(toggle);
+  await wait('!' + node(toggle) + ' && !' + node(hook('preview-item-C')));
+  await wait('d.activeElement !== d.body && d.activeElement.isConnected');
+  {
     await previewFromMore();
     await guest(option + '.focus()');
-    await run("qa.partialPreviewRelations='panel'");
+    await run('qa.partialPreviewRelations=' + JSON.stringify(frame));
     fx.reportMap('P-map', { op: 'change', changes: [{ id: 'C', status: 'done' }] });
     await wait(node(hook('preview-unavailable')));
     await wait('!' + node(toggle) + ' && !' + result);
@@ -128,5 +134,8 @@ await checkReadingSurfaces(fx => {
     // With incomplete coverage More still offers the preview and List answers with the unavailable note.
     await previewFromMore();
     await wait(node(hook('preview-unavailable')) + ' && !' + node(toggle));
+    // The fixture is shared with the next surface: put the recorded state back.
+    await run('qa.partialPreviewRelations=null');
+    if (frame === 'page') fx.reportMap('P-map', { op: 'change', changes: [{ id: 'C', status: 'pending' }] });
   }
 });

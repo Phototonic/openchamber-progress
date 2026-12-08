@@ -171,6 +171,19 @@ try {
   // The Markdown serializer escapes markup in task titles; its representation has separate
   // tests. Here the retained plan title must remain literal while surrounding labels change.
   check('retained preview translates without changing plan title', englishPreview !== russianPreview && englishPreview.includes('Alpha implementation') && russianPreview.includes('Alpha implementation'));
+  // The dialog fits by measurement in the longest languages at 390, 375 and 320: heading, Close, text and
+  // Copy stay inside it and it stays inside the frame.
+  const dialogFits = (s: string) => guest<any>(s, `const cw=d.documentElement.clientWidth,dlg=d.querySelector('[data-testid="summary-preview"]'),r=dlg.getBoundingClientRect();
+    const parts=[...dlg.querySelectorAll('[data-testid="summary-heading"],[data-testid="summary-close"],[data-testid="summary-copy"],[data-testid="summary-text"]')].map(n=>{const b=n.getBoundingClientRect();return {id:n.dataset.testid,whole:b.left>=r.left-0.5&&b.right<=r.right+0.5&&n.scrollWidth<=n.clientWidth+1}});
+    return {docFits:d.documentElement.scrollWidth<=cw,dialogInside:r.left>=-0.5&&r.right<=cw+0.5,parts}`);
+  for (const language of ['ru', 'zh-CN']) {
+    await choose('page', language);
+    for (const width of [390, 375, 320]) {
+      await show('panel', width);
+      const facts = await dialogFits('panel');
+      check(`dialog fits in ${language} at ${width}`, facts.docFits && facts.dialogInside && facts.parts.length === 4 && facts.parts.every((p: any) => p.whole), facts);
+    }
+  }
   await show('panel', 390); await click('panel', '[data-testid="summary-close"]');
   await choose('page', 'en');
   await evaluate(`qa.holds=[{tag:'language-save',kind:'storage',surface:'page',op:'set',key:${js(LANGUAGE_KEY)}}]`);

@@ -589,6 +589,11 @@ try {
       await click('panel', entry('panel'));
       const rows = await guest<string[]>('panel', `return [...d.querySelectorAll('[data-testid="more-popup"] [data-menu-id]')].map(n=>n.dataset.menuId)`);
       check(`panel-empty-${locale}-more-holds-only-quiet-and-settings`, JSON.stringify(rows) === JSON.stringify(['quiet-plan-filter', 'settings']), rows);
+      // Both rows are reachable by keyboard without a plan.
+      await key('Home');
+      check(`panel-empty-${locale}-keyboard-reaches-quiet`, await guest('panel', `return d.activeElement?.dataset.menuId==='quiet-plan-filter'`));
+      await key('End');
+      check(`panel-empty-${locale}-keyboard-reaches-settings`, await guest('panel', `return d.activeElement?.dataset.menuId==='settings'`));
       await key('Escape');
     }
     await openSettings(surface);
