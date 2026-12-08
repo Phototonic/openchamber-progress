@@ -2535,9 +2535,10 @@ try {
     // (delegation overlay; docs/ui.md, Waiting delegation notes) and one Needs you recheck page while loaded inbox pages exist (docs/ui.md, Needs you inbox:
     // re-traversed one continuation page per refresh in the background data lane, which also repaints). Never a list read, a detail
     // continuation page, a durations/detail first page or a second head or recheck within one poll. An unchanged poll does not
-    // repaint (docs/ui.md, comparison paints); the documented repaints are a recheck's busy mark and its settle (background data lane),
-    // so no recheck means no repaint of search-state polls. Measured today: each unchanged first-page head reply also repaints the
-    // page once (timeline in the facts). That is allowed here as one per head, not as a free allowance: 2 per recheck + 1 per head.
+    // repaint (docs/ui.md, Controller › Repaint: "Only when data, live state, context or UI state changed"); the documented repaints
+    // are a recheck's busy mark and its settle (background data lane), so no recheck means no repaint of search-state polls.
+    // KNOWN DEFECT (docs/ui.md, Known gaps): each unchanged first-page head reply also repaints the page once (timeline in the
+    // facts). It is tolerated here as one per head, nothing more: 2 per recheck + 1 per head. Drop the `+ heads.length` when it is fixed.
     const pollCount = unchanged.filter(r => r.path === '/v1/search-state').length;
     const heads = unchanged.filter(r => r.path === '/v1/plan'), rechecks = unchanged.filter(r => r.path === '/v1/needs-you');
     const perPoll: { heads: number; rechecks: number }[] = [];

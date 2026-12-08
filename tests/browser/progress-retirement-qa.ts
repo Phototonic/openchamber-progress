@@ -23,6 +23,9 @@ export async function progressRetirementQa(d: Driver) {
   const state = (kind: string) => kind === 'info' ? '[data-info] [data-testid="info-trigger"][aria-expanded="true"]'
     : kind === 'sessions' ? '[data-testid="surface-panel-sessions"]'
     : '[data-testid="list-filter-unfinished"] button[aria-pressed="true"]';
+  // Choosing a plan and switching to List both close a Sessions panel, so look for a surviving panel after the choice and
+  // before the List switch; a survivor is remembered for the iteration's no-resurrection check.
+  let panelSurvivedSelect = false;
   const select = async (surface: string, plan: string) => {
     if (surface === 'page') {
       // These source-qualified fixtures can be outside the loaded 500-plan list.
@@ -34,6 +37,7 @@ export async function progressRetirementQa(d: Driver) {
       await d.wait(surface, `d.querySelector('[role="option"][id$="source-alpha/${plan}"]')`);
       await d.click(surface, `[role="option"][id$="source-alpha/${plan}"]`);
     }
+    if (await d.guest(surface, `return !!d.querySelector('[data-testid="surface-panel-sessions"]')`)) panelSurvivedSelect = true;
     await ui.list(surface,{id:plan,source:'source-alpha'});
     await d.wait(surface, `d.querySelector('article[data-source="source-alpha"][data-testid="plan-${plan}"] .ap-tasks[data-complete]')`);
   };
@@ -59,6 +63,7 @@ export async function progressRetirementQa(d: Driver) {
     for (const kind of ['info', 'filter', 'sessions']) {
       for (const boundary of ['plan', 'session', 'store']) {
         await select(surface, 'P-export');
+        panelSurvivedSelect = false;
         if (kind === 'info') { await ui.expand(surface, 'T-csv'); await d.click(surface, 'li[data-testid="item-T-csv"] [data-info] [data-testid="info-trigger"]'); }
         else if (kind === 'sessions') {
           await d.wait(surface, `d.querySelector('[data-testid="more-trigger"]')`, 'More available');
@@ -111,7 +116,7 @@ export async function progressRetirementQa(d: Driver) {
         }
         // A retired reading starts collapsed: open the row again so a surviving explanation could show.
         if (kind === 'info') await ui.expand(surface, 'T-csv');
-        d.check(`reading:${surface}:${kind}:${boundary}:no-resurrection`, await d.guest(surface, `return !d.querySelector('${selector}')`));
+        d.check(`reading:${surface}:${kind}:${boundary}:no-resurrection`, !(kind === 'sessions' && panelSurvivedSelect) && await d.guest(surface, `return !d.querySelector('${selector}')`), { panelSurvivedSelect });
         // The retired filter reading is back on its default choice, not merely collapsed.
         if (kind === 'filter') d.check(`reading:${surface}:${kind}:${boundary}:back-to-show-all`, await d.guest(surface, `return !!d.querySelector('[data-testid="list-filter-all"] button[aria-pressed="true"]')`));
         await d.evaluate(`qa.theme('light');true`);
