@@ -22,13 +22,11 @@ export interface EvidenceLimits {
   /** Linked plans whose tasks are read, and unattached plans listed. */
   linkedPlans: number;
   unattachedPlans: number;
-  /** Store history reads (one per matched done task) that date a done task. */
-  historyReads: number;
   /** The reply budget in bytes; what does not fit is counted and marked. */
   replyBytes: number;
 }
 export const EVIDENCE_LIMITS: EvidenceLimits = {
-  pageSize: LIMITS.maxPageSize, firstPassPages: 4, secondPassPages: 10, linkedPlans: 20, unattachedPlans: 20, historyReads: 16, replyBytes: OPENSPEC_LIMITS.replyBytes,
+  pageSize: LIMITS.maxPageSize, firstPassPages: 4, secondPassPages: 10, linkedPlans: 20, unattachedPlans: 20, replyBytes: OPENSPEC_LIMITS.replyBytes,
 };
 
 /** What `setup.currentForRequest()` yields: the open Store of this request, or none. Nothing is kept between requests. */
@@ -88,10 +86,10 @@ export function classifyTarget(target: RecordedTarget, identity: ChangeIdentity,
   return 'none';
 }
 
-/** Unicode compatibility form, case, collapsed white space, and one leading outline number removed. Empty means unmatchable. */
+/** Unicode compatibility form, case, collapsed white space, and one leading outline number (`1.`, `1)`, `1.2`, `1.2.3.`) followed by white space removed; a bare count such as "3 retries" stays. Empty means unmatchable. */
 export function normaliseTaskText(text: string): string {
   const folded = text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
-  return folded.replace(/^\d+(?:\.\d+)*[.)]?\s+/, '').trim();
+  return folded.replace(/^(?:\d+(?:\.\d+)+\.?|\d+[.)])\s+/, '').trim();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -104,6 +102,8 @@ type Since = TaskEvidence['since'];
 type Timing = Record<string, { since: string; kind: 'exact' | 'lower-bound' }>;
 
 const unavailable = (): FacadeResult<EvidenceReply> => ({ ok: true, reply: { available: false, reason: 'store-unavailable', plans: [], matched: [], unmatched: [], unattached: [], completeness: { complete: false, reasons: ['store-unavailable'] } } });
+/** A Store read that lost a race (`conflict`) is told apart from one that could not be done. */
+const failure = (error: unknown): ReasonCode => (error as { code?: unknown } | null)?.code === 'conflict' ? 'conflict' : 'store-unavailable';
 const refuse = (code: RefusalCode): FacadeResult<EvidenceReply> => ({ ok: false, code });
 
 export function createEvidenceLookup(options: EvidenceOptions): EvidenceLookup {
@@ -201,10 +201,9 @@ function read(store: Store, request: Request, limits: EvidenceLimits, clock: () 
     if (key) sourceByText.set(key, [...(sourceByText.get(key) ?? []), task]);
   }
   const matched: TaskEvidence[] = []; const unmatched: UnmatchedReportedTask[] = [];
-  let historyReads = limits.historyReads;
   for (const { summary } of readable) {
     let full: Stored | undefined;
-    try { full = store.get(summary.sourceId, summary.id); } catch { reasons.add('store-unavailable'); continue; }
+    try { full = store.get(summary.sourceId, summary.id); } catch (error) { reasons.add(failure(error)); continue; }
     // A plan changed between the list and this read: attach nothing from it rather than mix revisions.
     if (!full || full.revision !== summary.revision) { reasons.add('conflict'); continue; }
     const reported = full.items.filter((item: Item) => item.kind === 'task');
@@ -228,18 +227,19 @@ function read(store: Store, request: Request, limits: EvidenceLimits, clock: () 
           working = taskTiming(store, detail, now).items;
           blocked = blockedTiming(store, detail, now).items;
         } else reasons.add('conflict');
-      } catch { reasons.add('store-unavailable'); }
+      } catch (error) { reasons.add(failure(error)); }
     }
+    let done: DoneDates | null | undefined;
     for (const { item, task } of pairs) {
       let since: Since = null;
       const timed = item.status === 'working' ? working[item.id] : item.status === 'blocked' ? blocked[item.id] : undefined;
       if (timed) since = { at: timed.since, exact: timed.kind === 'exact' };
       else if (item.status === 'done') {
-        if (historyReads > 0) {
-          historyReads--;
-          const found = doneSince(store, summary, item.id);
-          if (found === undefined) reasons.add('store-unavailable'); else since = found;
-        } else reasons.add('bound-reached');
+        if (done === undefined) {
+          try { done = doneDates(store, storeId, summary); if (done === null) reasons.add('store-unavailable'); }
+          catch (error) { done = null; reasons.add(failure(error)); }
+        }
+        since = done ? done(item.id) : null;
       }
       const note = item.blocker;
       const blocker = active && item.status === 'blocked' && validBlockerAnnotation(note, full.revision) ? { reason: note.reason ?? null, reportedAt: note.reportedAt } : null;
@@ -251,6 +251,11 @@ function read(store: Store, request: Request, limits: EvidenceLimits, clock: () 
   const kept: { plans: unknown[]; unattached: unknown[]; matched: unknown[]; unmatched: unknown[] } = { plans, unattached, matched, unmatched };
   let used = jsonBytes({ available: true, reason: null, plans: [], matched: [], unmatched: [], unattached: [], completeness: { complete: false, reasons: [...reasons, 'budget-reached'] } });
   for (const key of ['plans', 'unattached', 'matched', 'unmatched'] as const) {
+    if (key === 'matched' || key === 'unmatched') {
+      // Facts of a plan whose row was dropped would name a plan the reply does not list.
+      const listed = new Set((kept.plans as LinkedPlan[]).map(p => p.plan.plan));
+      kept[key] = (kept[key] as { plan: { plan: string } }[]).filter(entry => listed.has(entry.plan.plan));
+    }
     const taken = takeWithinBudget(kept[key], used, limits.replyBytes);
     if (taken.omitted) reasons.add('budget-reached');
     kept[key] = taken.items;
@@ -264,16 +269,26 @@ function read(store: Store, request: Request, limits: EvidenceLimits, clock: () 
 }
 
 /**
- * When a matched task became done, from one bounded Store history read: the newest report that moved it
- * into done (exact) or, when the page ends first, the oldest time seen (a lower bound). Null when the
- * history names no time; undefined when the read failed.
+ * Dates done tasks with one bounded backward walk per plan (the Store's change digest from revision 1, at
+ * most 128 snapshots), not one read per task. A task whose move into done lies inside the walk is exact. A
+ * task that was done across the whole walk is exact only when the walk reached the first revision; when it
+ * did not, or when the digest dropped the task's detail, the time is a lower bound ("done since at least").
+ * Returns null when the walk could not be made; throws when the Store refuses it.
  */
-function doneSince(store: Store, summary: PlanSummary, item: string): Since | undefined {
-  try {
-    const history = store.taskReportHistory(summary.sourceId, summary.id, item, summary.revision);
-    const transition = history.rows.find(row => row.status === 'done' && row.before !== 'done');
-    if (transition) return { at: transition.reportedAt, exact: true };
-    const oldest = history.rows[history.rows.length - 1];
-    return oldest && !history.complete ? { at: oldest.reportedAt, exact: false } : null;
-  } catch { return undefined; }
+type DoneDates = (id: string) => Since;
+function doneDates(store: Store, storeId: string, summary: PlanSummary): DoneDates | null {
+  const digest = store.changeDigest({ storeId, source: summary.sourceId, plan: summary.id, to: summary.revision, after: 1, cleanupRev: summary.cleanup?.revision ?? 0 });
+  const start = digest.interval.coverageStartReportedAt; const target = digest.interval.targetReportedAt;
+  if (!digest.validTarget || !start || !target) return null;
+  const rows = new Map(digest.tasks.map(task => [task.id, task]));
+  return id => {
+    const row = rows.get(id);
+    if (!row) return digest.details.omittedTasks ? { at: target, exact: false } : { at: start, exact: digest.complete };
+    // References run newest first; a move is real only when an earlier snapshot had the task absent or not done.
+    const move = row.references.find(reference => reference.after?.status === 'done' && (reference.before === null || reference.before.status !== 'done'));
+    if (move) return { at: move.reportedAt, exact: true };
+    const oldest = row.references[row.references.length - 1];
+    if (row.omittedReferences > 0 && oldest) return { at: oldest.reportedAt, exact: false };
+    return { at: start, exact: digest.complete };
+  };
 }

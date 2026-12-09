@@ -6,8 +6,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { digest, Store } from '../../shared/store.ts';
-import type { Actor, Capture, Envelope, ItemInput, Source } from '../../shared/progress.ts';
-import { findForbiddenKeys, type ChangeIdentity, type ConfinedRoot, type EvidenceReply, type FacadeResult } from '../../shared/openspec.ts';
+import { ProgressError, type Actor, type Capture, type Envelope, type ItemInput, type Source } from '../../shared/progress.ts';
+import { findForbiddenKeys, jsonBytes, type ChangeIdentity, type ConfinedRoot, type EvidenceReply, type FacadeResult } from '../../shared/openspec.ts';
 import { classifyTarget, createEvidenceLookup, EVIDENCE_LIMITS, normaliseTaskText, recordedTarget, type EvidenceLimits } from '../../service/openspec-evidence.ts';
 
 // Synthetic names and roots only.
@@ -128,6 +128,10 @@ test('task text: normal form, case, white space and one leading outline number; 
   assert.equal(normaliseTaskText('3) Trim notes'), 'trim notes');
   assert.equal(normaliseTaskText('Ｔrim notes'), 'trim notes');
   assert.equal(normaliseTaskText('2fa setup'), '2fa setup');
+  assert.equal(normaliseTaskText('1.2.3. Trim notes'), 'trim notes');
+  assert.equal(normaliseTaskText('3 retries'), '3 retries', 'a bare count is not an outline number');
+  assert.notEqual(normaliseTaskText('3 retries'), normaliseTaskText('5 retries'));
+  assert.equal(normaliseTaskText('1.2'), '1.2');
   assert.equal(normaliseTaskText('   '), '');
   assert.equal(normaliseTaskText('4. '), '4.');
 });
@@ -173,7 +177,8 @@ test('a recorded path is only compared: nothing is opened, resolved or read, tex
   f.report('P-inside-link', { path: path(root, 'add-export', 'linked.md'), directory: root, items: [item('a', 'Trim notes')] });
   f.report('P-gone-file', { path: path(root, 'add-export', 'gone.md'), directory: root, items: [item('a', 'Trim notes')] });
   f.report('P-via-shortcut', { path: join(root, 'shortcut', 'tasks.md'), directory: root, items: [item('a', 'Trim notes')] });
-  f.report('P-real', { path: path(root, 'add-export', 'tasks.md'), directory: root, items: [item('a', 'Trim notes')] });
+  f.report('P-real', { path: path(root, 'add-export', 'tasks.md'), directory: root, items: [item('a', 'Trim notes', 'done'), item('b', 'Add export'), item('c', 'Write guide')] });
+  f.act('P-real', { op: 'change', changes: [{ id: 'b', status: 'working' }, { id: 'c', status: 'blocked', blocker: { reason: 'Choose a format' } }] });
 
   // Spy on every file-system entry point (named imports included) while the lookup runs.
   const seen: string[] = []; const restore: (() => void)[] = [];
@@ -188,13 +193,15 @@ test('a recorded path is only compared: nothing is opened, resolved or read, tex
   }
   syncBuiltinESMExports();
   let result: FacadeResult<EvidenceReply>;
-  try { readFileSync(new URL(import.meta.url)); result = await f.ask({ root }); }
+  try { readFileSync(new URL(import.meta.url)); result = await f.ask({ root, tasks: src(['1.1 Trim notes', 3], ['1.2 Add export', 4], ['1.3 Write guide', 5]) }); }
   finally { for (const undo of restore) undo(); syncBuiltinESMExports(); }
   const r = f.reply(result);
   assert.equal(seen.some(call => call.startsWith('readFileSync:')), true, 'the spy sees calls through named imports');
   assert.deepEqual(seen.filter(call => call.includes(root)), [], 'no file-system call named the root or a recorded path');
   // Textually inside links (even through a link or to a missing file); textually outside does not (even if it resolves inside).
   assert.deepEqual(f.ids(r), ['P-gone-file', 'P-inside-link', 'P-real']);
+  // The done, working and blocked paths (history walk and timing) ran inside the spied window.
+  assert.deepEqual(r.matched.filter(m => m.plan.plan === 'P-real').map(m => [m.task.line, m.status, m.since !== null, m.blocker?.reason ?? null]), [[3, 'done', true, null], [4, 'working', true, null], [5, 'blocked', true, 'Choose a format']]);
   // The module itself has no way to reach the file system.
   const source = readFileSync(new URL('../../service/openspec-evidence.ts', import.meta.url), 'utf8');
   assert.equal(/from ['"](?:node:)?(?:fs|fs\/promises|path|os)['"]/.test(source), false);
@@ -441,4 +448,113 @@ test('the lookup writes nothing: every table keeps its row count, and the reply 
     assert.equal(JSON.stringify(reply).includes('/workspace'), false);
   }
   assert.equal(readFileSync(f.store.file).equals(file), true, 'the database file is byte-identical');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Dating done tasks, failed reads, bounds
+// ---------------------------------------------------------------------------------------------
+
+const minute = (n: number) => new Date(Date.UTC(2026, 2, 1, 0, n)).toISOString();
+const tick = (t: TestContext, n: number) => t.mock.timers.setTime(Date.UTC(2026, 2, 1, 0, n));
+
+test('a done task is dated by one bounded walk: exact inside it, whether done at the start or in the middle of a long plan', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 2, 1, 0, 0) });
+  const f = fixture(t);
+  f.report('P-start', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes', 'done'), item('b', 'Add export')] });
+  f.report('P-middle', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes'), item('b', 'Add export')] });
+  tick(t, 1); f.act('P-middle', { op: 'change', changes: [{ id: 'a', status: 'working' }] });
+  tick(t, 2); f.act('P-middle', { op: 'change', changes: [{ id: 'a', status: 'done' }] });
+  // 57 later changes to the other task only: the history rows of the old per-task read would be empty here.
+  for (let n = 3; n < 60; n++) { tick(t, n); f.act('P-start', { op: 'change', changes: [{ id: 'b', status: n % 2 ? 'working' : 'pending' }] }); f.act('P-middle', { op: 'change', changes: [{ id: 'b', status: n % 2 ? 'working' : 'pending' }] }); }
+  const r = f.reply(await f.ask({ tasks: src(['1.1 Trim notes', 3]) }));
+  const of = (plan: string) => r.matched.find(m => m.plan.plan === plan)!;
+  assert.deepEqual(of('P-start').since, { at: minute(0), exact: true });
+  assert.deepEqual(of('P-middle').since, { at: minute(2), exact: true });
+  assert.deepEqual(r.completeness, { complete: true, reasons: [] });
+});
+
+test('a done task beyond the walk bound is a marked lower bound, never an exact time and never silently missing', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 2, 1, 0, 0) });
+  const f = fixture(t);
+  f.report('P-long', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes', 'done'), item('b', 'Add export')] });
+  for (let n = 1; n <= 135; n++) { tick(t, n); f.act('P-long', { op: 'change', changes: [{ id: 'b', status: n % 2 ? 'working' : 'pending' }] }); }
+  const r = f.reply(await f.ask({ tasks: src(['1.1 Trim notes', 3]) }));
+  // 136 revisions, 128 snapshots walked: the oldest walked is revision 9, reported at minute 8.
+  assert.deepEqual(r.matched.map(m => [m.status, m.since]), [['done', { at: minute(8), exact: false }]]);
+});
+
+test('a done task whose detail the digest dropped is a lower bound at the plan\'s last report', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 2, 1, 0, 0) });
+  const f = fixture(t);
+  f.report('P-wide', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes', 'done'), item('b', 'Add export')] });
+  tick(t, 1); f.act('P-wide', { op: 'change', changes: [{ id: 'b', status: 'working' }] });
+  const original = f.store.changeDigest.bind(f.store);
+  t.mock.method(f.store, 'changeDigest', ((request: Parameters<Store['changeDigest']>[0]) => { const digest = original(request); return { ...digest, tasks: [], details: { ...digest.details, omittedTasks: true } }; }) as Store['changeDigest']);
+  const r = f.reply(await f.ask({ tasks: src(['1.1 Trim notes', 3]) }));
+  assert.deepEqual(r.matched.map(m => m.since), [{ at: minute(1), exact: false }]);
+});
+
+test('a done-time read that fails is reported: conflict as conflict, any other failure as unavailable', async t => {
+  const f = fixture(t);
+  f.report('P-one', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes', 'done')] });
+  const tasks = src(['1.1 Trim notes', 3]);
+  const digest = t.mock.method(f.store, 'changeDigest', (() => { throw new ProgressError('conflict'); }) as Store['changeDigest']);
+  const lost = f.reply(await f.ask({ tasks }));
+  assert.deepEqual([lost.matched.map(m => m.since), lost.completeness], [[null], { complete: false, reasons: ['conflict'] }]);
+  digest.mock.mockImplementation((() => { throw new Error('closed'); }) as Store['changeDigest']);
+  const failed = f.reply(await f.ask({ tasks }));
+  assert.deepEqual([failed.matched.map(m => m.since), failed.completeness], [[null], { complete: false, reasons: ['store-unavailable'] }]);
+  digest.mock.mockImplementation((() => ({ validTarget: false, interval: {}, tasks: [], details: {} })) as unknown as Store['changeDigest']);
+  assert.deepEqual(f.reply(await f.ask({ tasks })).completeness.reasons, ['store-unavailable']);
+  digest.mock.restore();
+  const healthy = f.reply(await f.ask({ tasks }));
+  assert.deepEqual([healthy.completeness, healthy.matched.map(m => m.since !== null)], [{ complete: true, reasons: [] }, [true]]);
+});
+
+test('a plan that changes between the list and the read attaches nothing and says conflict', async t => {
+  const f = fixture(t);
+  f.report('P-one', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes', 'done')] });
+  const original = f.store.get.bind(f.store);
+  t.mock.method(f.store, 'get', ((source: string, id: string) => { const plan = original(source, id); return plan && { ...plan, revision: plan.revision + 1 }; }) as Store['get']);
+  const r = f.reply(await f.ask({ tasks: src(['1.1 Trim notes', 3]) }));
+  assert.deepEqual([f.ids(r), r.matched, r.unmatched, r.completeness], [['P-one'], [], [], { complete: false, reasons: ['conflict'] }]);
+  // A read that throws a conflict is a conflict too.
+  t.mock.method(f.store, 'get', () => { throw new ProgressError('conflict'); });
+  assert.deepEqual(f.reply(await f.ask({ tasks: src(['1.1 Trim notes', 3]) })).completeness.reasons, ['conflict']);
+});
+
+test('the unattached list is bounded and marked', async t => {
+  const f = fixture(t);
+  const entry = '2026-03-04-add-export';
+  for (const plan of ['P-a', 'P-b', 'P-c']) f.report(plan, { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes')] });
+  const ask = (limits: Partial<EvidenceLimits>) => f.ask({ activeNames: ['add-export'], archivedNames: [entry], limits });
+  const cut = f.reply(await ask({ unattachedPlans: 2 }));
+  assert.deepEqual([cut.unattached.map(u => u.plan.plan), cut.completeness], [['P-a', 'P-b'], { complete: false, reasons: ['bound-reached'] }]);
+  assert.deepEqual(f.reply(await ask({})).unattached.length, 3);
+});
+
+test('a change of a registered store links by that store\'s root, and not by a worktree root', async t => {
+  const f = fixture(t);
+  const storeRoot = '/workspace/shared-store';
+  const identity: ChangeIdentity = { origin: { kind: 'store', storeId: 'shared-specs' }, name: 'add-export', archive: null };
+  f.report('P-store', { path: tasksOf(storeRoot, 'add-export'), directory: ROOT, items: [item('a', 'Trim notes', 'done')] });
+  f.report('P-tree', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes', 'done')] });
+  assert.deepEqual(f.ids(f.reply(await f.ask({ root: storeRoot, identity }))), ['P-store']);
+  assert.deepEqual(f.ids(f.reply(await f.ask({ root: ROOT, identity: active('add-export') }))), ['P-tree']);
+  assert.deepEqual(f.ids(f.reply(await f.ask({ root: ROOT, identity }))), ['P-tree'], 'the root decides, as the facade names it');
+});
+
+test('when the budget drops a plan, the facts that name it are dropped too', async t => {
+  const f = fixture(t);
+  for (const plan of ['P-a', 'P-b']) f.report(plan, { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes', 'done'), item('z', 'Unmatched work')] });
+  const tasks = src(['1.1 Trim notes', 3]);
+  const full = f.reply(await f.ask({ tasks }));
+  assert.deepEqual([full.plans.length, full.matched.length, full.unmatched.length], [2, 2, 2]);
+  const shell = jsonBytes({ available: true, reason: null, plans: [], matched: [], unmatched: [], unattached: [], completeness: { complete: false, reasons: ['budget-reached'] } });
+  const replyBytes = shell + jsonBytes(full.plans[0]) + 1;
+  const cut = f.reply(await f.ask({ tasks, limits: { replyBytes } }));
+  assert.equal(cut.plans.length, 1);
+  const listed = new Set(cut.plans.map(p => p.plan.plan));
+  assert.equal([...cut.matched, ...cut.unmatched].every(entry => listed.has(entry.plan.plan)), true);
+  assert.deepEqual(cut.completeness.reasons, ['budget-reached']);
 });
