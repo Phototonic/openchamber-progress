@@ -518,6 +518,130 @@ authorization/provenance. The smallest integration within the existing
 plugin/Store/source owners would then require separate review. Neither a future
 SDK upgrade nor a task-named event family may auto-enable capture.
 
+## OpenSpec change reading
+
+How the service reads a worktree's OpenSpec changes is specified in the
+[contract guide](contracts.md#openspec-change-reading-additive-v2-read-revision-1)
+and [backend guide](backend.md#openspec-change-reading); what a person must do is
+in the [setup guide](setup.md#openspec-changes-command-permission-and-runtime-folder).
+This section records what is tested, how, and what is not.
+
+### Permission review
+
+The release that turns reading on declares `exec: ["openspec", "node",
+"taskkill"]` for the service. The host shows the list in its approval dialog and
+includes it in the approved scope, which it compares as a whole; an installation
+approved for an earlier release therefore reviews permissions once, exactly as
+when the turn-observation subscription widened the scope (see
+[Turn observation approval](#turn-observation-approval)). Deferring leaves the new
+files installed and the service refused until approval. The host documents the
+list as the programs a service starts, shown for review; it does not confine the
+process, so the service enforces its own boundary and does not rely on the list.
+`taskkill` is shown on every system although it runs on Windows only. The check of
+the manifest parser and the scope comparison is made against an extracted host
+package, not in a native desktop session, and that result is not recorded here
+until it has been run.
+
+### Tested releases and how a release enters
+
+The command route is used only for the releases in `TESTED_RELEASES`
+(`shared/openspec.ts`), at present `2.2.0` and `2.3.0`: an exact allowlist, so an
+older release, a newer minor such as 2.4.0, another major, a prerelease and an
+untested patch release such as 2.3.1 all read through files with the "version not
+tested yet" reason. The service also requires the version the command reports to
+equal the version in its installed package manifest.
+
+A release enters the list only through these steps, in one change:
+
+1. A lock folder for the release (a `package.json` and `package-lock.json` that
+   name exactly that release) is added under `tests/fixtures/openspec-real`. It is
+   installed only with `npm ci --ignore-scripts`, never as a dependency of the
+   product, so the product's own lock file and every contributor's install are
+   unchanged.
+2. The pinned replies of the release (`tests/fixtures/openspec/pins`) are
+   regenerated from that installed release through the run-folder arrangement,
+   with a disposable configuration and data home and telemetry and update checks
+   off. Regeneration is the only step that reaches the npm registry; tests make no
+   network call.
+3. The reply comparison (the runner's reading equals the pinned replies and the
+   file route's reading for every default-schema fixture) and the canary pass
+   against a real command of that release, on Linux and on the native Windows job.
+   The canary reads a root whose configuration and project schema carry hook-like
+   keys and templates that would write a marker file if anything ran them, and
+   asserts that no marker appears and that every file keeps its bytes and times.
+4. The release is added to the list and to this guide, and a check asserts that the
+   list equals exactly the releases whose lock folders the native Windows job
+   installs and tests, and that the job may not skip the comparison or the canary.
+
+A release that fails a step is not in the list. On Linux the real-command test is
+opt-in: it needs the command's location from the environment and reports a skip
+honestly where none is installed; the native Windows job sets its must-not-skip
+switch. A reader whose command is newer than the list reads through files until a
+release of this extension adds it.
+
+### Supported and unsupported forms
+
+| Form | Used |
+| --- | --- |
+| Native `openspec` program (decided by its leading bytes, still named `openspec` after links), outside the project, not in a `shims` folder | Yes, started directly |
+| OpenSpec's npm Node script (`@fission-ai/openspec`, found through its package manifest), with a native `node` first on the search path | Yes, as `node <script>` |
+| Script for another interpreter, wrapper script, version manager's shim folder, another package manager's layout | No: files, with a reason |
+| Linux and macOS: first match not executable | Skipped, as a shell skips it |
+| A `node` that resolves to a file not named `node` (Debian's `nodejs`), or only `nodejs` on the path | No: files (`form-not-supported`, or `command-not-found` when no `node` is found) |
+| Windows: native `openspec.exe`; the `openspec.cmd` of a global npm installation, found through the package beside it (never read or run) | Yes |
+| Windows: `.bat`, any other `.cmd` file, local `.bin` launcher, `node.cmd`, network or device paths | No: files, with a reason |
+| Release outside the tested list, version not a plain number, reported version unequal to the package's | No: files, with a reason |
+
+The first match on the search path decides: a later, supported match is never
+tried. Coverage lost this way is a deliberate trade for never running a launcher,
+and the route line says why.
+
+### Windows command route: verification tiers
+
+By the owner's decision the command route also works on Windows, an exception to
+the earlier statement that no child process is part of the runtime there. It is
+verified in three tiers. The first runs now; the second is designed and is proven
+only when the native Windows job runs it; the third is a limit.
+
+1. **Portable checks, on Linux and elsewhere.** Stand-ins run the Windows
+   decision logic through an injected Windows file-system dialect: lookup order
+   with the extension list, case-insensitive comparison, the refusals above, the
+   fixed manifest place, the argument list, the guards on `taskkill`, both
+   spellings of reported paths, and that no shell or launcher is ever started.
+2. **Native Windows job (as designed, not yet recorded as proven).** The `windows-2025` job is to
+   prove what a stand-in cannot: the Node-script form started through a real
+   `node.exe` with no shell; a junction made and removed by the removal rules with
+   the project unchanged in bytes, names and times; files reported under the
+   junction and under the real folder reading alike, including a run folder
+   spelled by its short name; a command that started a child stopped as a tree by
+   the real `taskkill`, and none started for a command that already exited;
+   `.bat`, foreign `.cmd`, `node.cmd`, network and device forms refused; the real
+   command of each tested release in its npm form, with the canary; and the launch
+   counts of the real service (zero for health and Setup, only allowlisted starts
+   for an OpenSpec read). Both releases are proven on Windows in npm form only,
+   and the job needs the npm registry for one `npm ci` per tested release.
+3. **Not verified anywhere.** A real standalone `openspec.exe` on Windows; other
+   package managers' layouts; the reader's remaining race on Windows (a link
+   swapped in between inspection and opening); ownership and access of the
+   runtime folder on Windows (not queried); other kinds of reparse point (only
+   symbolic links and junctions are inspected); a permission review in a native
+   desktop session. On Linux and macOS the native-program form cannot be imitated
+   by a stand-in, so its start is exercised only by the opt-in real-command test
+   and a rehearsal against an installed command.
+
+### Limits
+
+- When `taskkill` is unusable, a process started by a stopped command may outlive
+  it; the service then ends the command process itself and claims no more.
+- A native launcher that starts another program cannot be told from the command;
+  the working-directory rule, the fixed arguments and the tree or process-group
+  stop cover it, not the form check.
+- Each page of the stage board runs about ten commands; a command installed as a
+  script starts more slowly than a native one. A page that runs out of time says
+  so.
+- Evidence under-attaches on purpose when an agent paraphrased a task or the
+  reporting worktree was removed.
+
 ## Native Windows verification
 
 ### Managed startup and released migration regression gate
@@ -598,7 +722,9 @@ inspection, diagnostic status and migration timings are checked against it.
 Authenticated inspection pages and confirmed migration steps must preserve
 Store/source identity, seeded schema-2 history/run storage and retained releases,
 remove only verified legacy discovery, and enable capture on completion. Each
-request, including replay, starts no process and stays within eight seconds on the
+request, including replay, starts no process (the OpenSpec read is the runtime's
+one stated process exception and is not a Setup request; see
+[OpenSpec change reading](#openspec-change-reading)) and stays within eight seconds on the
 undelayed runner. The journey exercises pause/reopen/resume before and after
 capture is off. Fresh children also exercise selected and invalid
 hard-linked state: health never admits it, a real read refuses it, and legitimate
@@ -631,7 +757,11 @@ installation or managed companion-delivery certification.
 
 The native implementation adds no separate binary or compilation requirement for
 users. It uses the existing bundled JavaScript, ordinary Windows file identity
-checks, with no ACL or ownership query and no child process.
+checks, with no ACL or ownership query and no child process for Setup, health or
+any permission check. The one exception, approved by the project owner, is an
+OpenSpec read: only while answering one may the service start the `openspec`
+command, `node` when it is a Node script, and `taskkill` to stop a command it
+started ([OpenSpec change reading](#openspec-change-reading)).
 The [setup guide](setup.md#native-windows) defines its local-account, path and
 durability boundary. Historical Linux observations below remain scoped to their
 original configurations.

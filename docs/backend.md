@@ -401,7 +401,7 @@ under the canonical XDG data/HOME OpenCode root, in the private marked
 state-root/env binding overrides, package siblings and legacy selectors are not
 fallbacks. Reads/dormant load create no binding, marker or store. Confirmed
 configuration alone persists a verified private Store/source selection. Existing
-ownership, canonical-path, marker, schema and (on Linux and macOS) mode boundaries remain enforced; Windows starts no process and relies on the profile's default permissions.
+ownership, canonical-path, marker, schema and (on Linux and macOS) mode boundaries remain enforced; Windows starts no process for these checks and relies on the profile's default permissions. The runtime's one process exception is the OpenSpec command, `node` when it is a Node script, and on Windows `taskkill` to stop it, started only while answering an OpenSpec read (see [OpenSpec change reading](#openspec-change-reading)).
 
 Dormant/coalesced activation retries only at eligible native context/report
 boundaries, not a timer/watcher/probe. An active generation pins verified identity;
@@ -796,7 +796,13 @@ observation into authority and performs no migration effect.
   UTF-8 and text limits are enforced; symlink target changes require rebind.
 - service/server.ts reads the same store through fixed bearer/loopback routes.
   SetupController delegates only validated product operations to setup/lifecycle.
-  The service never exposes project files, shell, SQL or generic fetch APIs.
+  The service never exposes project files, shell, SQL or generic fetch APIs, with
+  one exception: the four fixed OpenSpec read routes return read-only text of
+  regular files under the `openspec` folder of a directory the request names
+  (see [OpenSpec change reading](#openspec-change-reading)). Still no shell, SQL,
+  fetch or general file endpoint; the command route's own bounded reads outside
+  that folder (a package manifest, the head of a script or program, a worktree's
+  `.git` file) are never returned.
 
 Caller permission evidence: pinned2.1.4 SDK permission/tool types and official
 V2.1.2 permission.assert docs (Context7), plus file/permission regression tests.
@@ -806,6 +812,95 @@ platforms return unavailable before reading. No cross-host/container/NFS support
 is claimed. Historical plugin/runtime tests used independent OpenCode2.1.4, no
 models. Current managed web/native-backend evidence uses independent 2.2.7; see
 the [compatibility scopes](compatibility.md#managed-companion-acceptance).
+
+### OpenSpec change reading
+
+The service can read the OpenSpec changes of one directory a request names. This
+is the first route that opens a directory named by a guest, so it sits behind its
+own trust boundary and is split into components that each own one duty. The wire
+contract, bounds and codes are in
+[the contract guide](contracts.md#openspec-change-reading-additive-v2-read-revision-1);
+this section records who owns what.
+
+| Component | Owns | Does not |
+| --- | --- | --- |
+| `service/openspec-root.ts`, the **confined reader** | Validating a named directory, requiring a real `openspec` folder directly inside it, and every read, listing and walk below it; the bounded no-link reads the command route needs outside a root; root tokens. The only code that opens a file for reading | Accept an absolute path or `..`; follow a link; return a canonical path outside `ConfinedRoot.facts` |
+| `service/openspec-files.ts`, the **file route** | The default schema's rules, archived changes, documents and the pure task and heading parser (also applied by the facade to the command's tasks) | Import a file-system or process module (a source scan in its test keeps it so); write |
+| `service/openspec-resolve.ts`, **command resolution** | Deciding which program file would be started and in which form, or a fixed refusal | Start anything; open a file except through the confined reader's bounded read |
+| `service/openspec-runfolder.ts`, **run folders** | Creating, validating and removing the runtime folder, its `runs` parent and each run folder with its link; clearing leftovers | Start anything; remove recursively (its file-system interface has no tree removal and a source scan asserts it) |
+| `service/openspec-cli.ts`, the **command runner** | Starting and stopping the command, the environment, version verdicts, and mapping replies after checking every reported path. The only module that refers to a process-starting interface | Open a file itself; receive an archived name; use a shell |
+| `service/openspec-evidence.ts`, the **evidence lookup** | Linking reported plans and tasks to a change by existing Store reads | Open, `stat` or resolve a recorded path (it imports no file-system or path module); write |
+| `service/openspec-read.ts`, the **reading facade** | Strict request parsing, choosing and stating the route, heading enrichment, sending every archived detail to the file route, sharing or refusing concurrent reads, the request timer, the conflict check, and assembling replies within the budget. It imports no file-system, path or process module | Reveal a path; refuse a reply as too large |
+
+Every request is handled the same way: the request shape is checked (unknown keys
+refused at every level), the directory is opened afresh by the confined reader,
+the root token is compared, the named change must be in the service's own listing,
+the read runs under the request's own 15-second timer, the root is identified
+once more (`conflict` when it changed), and only then is the reply assembled.
+Reads are asynchronous and never block the event loop; health stays cheap and
+starts nothing.
+
+- **Route choice.** With a command route supplied, the facade first asks the
+  runner to resolve and probe the command. A command that cannot be used (not
+  found, an unsupported form, an untested or mismatched version, a run folder or
+  link that cannot be made) gives a file reading that names the route reason. A
+  probe that failed (as opposed to being unusable) is answered `unavailable`
+  rather than with a made-up route. A command that was used and then failed
+  keeps `route.kind` as `command`, marks the reading incomplete with the reason,
+  and shows file facts beside it as limited to the default schema, never as a
+  complete reading. Without a command route (`command-disabled`) the file route
+  answers and stores are unavailable.
+- **Concurrency.** With a command route, one read per root runs at a time: an
+  identical request joins it, a different one is refused `busy`. A stale token
+  never waits for a valid one. Worktree document reads are file reads and take no
+  slot. At most two commands run at once across all roots.
+- **Mapping.** Counts come from the apply reply's `progress`, never from the
+  number of listed tasks; headings come from the file route's parser applied to
+  each tracked task file, read through a view of the confined reader that can
+  reach only the change's own folder; the document list is the file route's (it
+  mints and resolves the ids). Exact counts are never shown beside a task file
+  that could not be read, whoever found that out. An archived change, or a change
+  whose name does not match the name pattern, is read through files and is never
+  a command argument.
+- **Timer.** A request that runs out of time returns what it has, marked
+  `request-timed-out`; a command is not started once the timer has ended.
+- **Evidence** is its own route because it depends on the Store: a Store that
+  cannot be read must not hide the change's own facts. It reuses the change read
+  of the same identity, so a change and an evidence request share one command
+  read, and it answers the Store's binding and unverified-source refusals.
+
+**Processes.** The runtime starts no process except while answering an OpenSpec
+read, and then only the declared `openspec` command, `node` when `openspec` is a
+Node script, and on Windows `taskkill` to stop that command (see
+[the contract guide](contracts.md#command-route-permission-and-enforcement) for
+the exact rules). Health, Setup, permission checks, capture control, reporting,
+the companion, every Store read and every OpenSpec read answered through files
+start none, on any system. The portable static check allows exactly
+`service/openspec-cli.ts` to refer to a process-starting interface (including
+the runtime's own spawn interfaces), and the dynamic checks
+spy on every process entry point, including starts from worker threads, on the real service.
+
+**Run folders and the working directory.** Every command is started in a run
+folder under the service runtime folder, never in a worktree or a store, so that
+start-up configuration files in a repository are not loaded and the code they name
+is not run. The runtime folder is product state of its own (see
+[the setup guide](setup.md#openspec-changes-command-permission-and-runtime-folder)),
+created lazily by the first command and never by health, Setup, status or
+inspection. The run folder holds one link to the root's confinement base, or
+nothing, and is removed only after the command's exit is reported, link first and
+as a link, then the empty folder. The runner calls `unchanged()` after a command
+returns and discards the reply as a conflict when the root is no longer the one the
+read started with. An error while removing leaves the folder as found, records a
+fixed diagnostic and never retries recursively.
+
+**Limits stated, not hidden.** The runtime folder's owner and mode are checked on
+Linux and macOS only; on Windows only that it is a real directory, not a link, on
+a drive-qualified path. The Windows reader inspects symbolic links and junctions
+(other reparse points are not detected) and a link swapped in between inspection
+and opening is a remaining race. When `taskkill` is unusable, a process started
+by a stopped command may outlive it. A native launcher that starts another
+program cannot be told from the command; what covers it is the working-directory
+rule, the fixed arguments and the process-group or tree stop, not the form check.
 
 ## Receipt lookup index
 
