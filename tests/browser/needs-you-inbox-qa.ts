@@ -371,6 +371,9 @@ try {
     await c.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 1000, deviceScaleFactor: 1, mobile: false });
     await c.send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await evaluate(`qa.phone=false;qa.ready();qa.show('panel',600);true`);
+    // The sheet is anchored to the bar, so its rows move when the desktop ready reshapes the bar:
+    // wait for that paint before aiming at a row.
+    await wait('panel', `w.innerWidth===600&&!d.documentElement.hasAttribute('data-device-pointer')`);
     await sheet();
     await click('panel', open('task-a'));
     check(`desktop-${locale}-${darkMode}-actions-and-reflow`, await guest('panel', `return d.documentElement.scrollWidth<=d.documentElement.clientWidth && !!d.querySelector('${row('task-a')} .ap-inbox-facts:not([hidden]) [data-testid="needs-you-copy-reply"] button')`));
