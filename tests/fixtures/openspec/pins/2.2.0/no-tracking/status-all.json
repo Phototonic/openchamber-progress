@@ -1,0 +1,67 @@
+{
+  "args": [
+    "status",
+    "--all",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changes": [
+      {
+        "changeName": "add-export",
+        "schemaName": "plain-notes",
+        "planningHome": {
+          "kind": "repo",
+          "root": "<run>",
+          "changesDir": "<run>/openspec/changes",
+          "defaultSchema": "spec-driven"
+        },
+        "changeRoot": "/workspace/sample/openspec/changes/add-export",
+        "artifactPaths": {
+          "notes": {
+            "outputPath": "notes.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/add-export/notes.md",
+            "existingOutputPaths": [
+              "/workspace/sample/openspec/changes/add-export/notes.md"
+            ]
+          }
+        },
+        "isPlanningComplete": true,
+        "isComplete": true,
+        "applyRequires": [
+          "notes"
+        ],
+        "nextSteps": [
+          "All planning artifacts are complete. Run openspec instructions apply --change \"add-export\" --json to inspect implementation progress."
+        ],
+        "actionContext": {
+          "mode": "repo-local",
+          "sourceOfTruth": "repo",
+          "planningArtifacts": [
+            "notes"
+          ],
+          "linkedContext": [],
+          "allowedEditRoots": [
+            "<run>"
+          ],
+          "requiresAffectedAreaSelection": false,
+          "constraints": [
+            "Repo-local change artifacts and implementation edits are scoped to this project."
+          ]
+        },
+        "artifacts": [
+          {
+            "id": "notes",
+            "outputPath": "notes.md",
+            "status": "done",
+            "requires": []
+          }
+        ]
+      }
+    ],
+    "root": {
+      "path": "<run>",
+      "source": "nearest"
+    }
+  }
+}

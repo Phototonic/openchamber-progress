@@ -1,0 +1,111 @@
+{
+  "args": [
+    "status",
+    "--change",
+    "outline-only",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changeName": "outline-only",
+    "schemaName": "spec-driven",
+    "planningHome": {
+      "kind": "repo",
+      "root": "<run>",
+      "changesDir": "<run>/openspec/changes",
+      "defaultSchema": "spec-driven"
+    },
+    "changeRoot": "/workspace/sample/openspec/changes/outline-only",
+    "artifactPaths": {
+      "proposal": {
+        "outputPath": "proposal.md",
+        "resolvedOutputPath": "/workspace/sample/openspec/changes/outline-only/proposal.md",
+        "existingOutputPaths": [
+          "/workspace/sample/openspec/changes/outline-only/proposal.md"
+        ]
+      },
+      "specs": {
+        "outputPath": "specs/**/*.md",
+        "resolvedOutputPath": "/workspace/sample/openspec/changes/outline-only/specs/**/*.md",
+        "existingOutputPaths": []
+      },
+      "design": {
+        "outputPath": "design.md",
+        "resolvedOutputPath": "/workspace/sample/openspec/changes/outline-only/design.md",
+        "existingOutputPaths": []
+      },
+      "tasks": {
+        "outputPath": "tasks.md",
+        "resolvedOutputPath": "/workspace/sample/openspec/changes/outline-only/tasks.md",
+        "existingOutputPaths": []
+      }
+    },
+    "isPlanningComplete": false,
+    "isComplete": false,
+    "applyRequires": [
+      "tasks"
+    ],
+    "nextSteps": [
+      "Run openspec instructions specs --change \"outline-only\" --json before writing that artifact."
+    ],
+    "actionContext": {
+      "mode": "repo-local",
+      "sourceOfTruth": "repo",
+      "planningArtifacts": [
+        "proposal",
+        "specs",
+        "design",
+        "tasks"
+      ],
+      "linkedContext": [],
+      "allowedEditRoots": [
+        "<run>"
+      ],
+      "requiresAffectedAreaSelection": false,
+      "constraints": [
+        "Repo-local change artifacts and implementation edits are scoped to this project."
+      ]
+    },
+    "artifacts": [
+      {
+        "id": "proposal",
+        "outputPath": "proposal.md",
+        "status": "done",
+        "requires": []
+      },
+      {
+        "id": "specs",
+        "outputPath": "specs/**/*.md",
+        "status": "ready",
+        "requires": [
+          "proposal"
+        ]
+      },
+      {
+        "id": "design",
+        "outputPath": "design.md",
+        "status": "ready",
+        "requires": [
+          "proposal"
+        ]
+      },
+      {
+        "id": "tasks",
+        "outputPath": "tasks.md",
+        "status": "blocked",
+        "requires": [
+          "specs",
+          "design"
+        ],
+        "missingDeps": [
+          "specs",
+          "design"
+        ]
+      }
+    ],
+    "root": {
+      "path": "<run>",
+      "source": "nearest"
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "args": [
+    "list",
+    "--json",
+    "--store",
+    "shared-specs"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changes": [
+      {
+        "name": "add-export",
+        "completedTasks": 1,
+        "totalTasks": 3,
+        "lastModified": "2026-01-01T00:00:00.000Z",
+        "status": "in-progress"
+      },
+      {
+        "name": "share-templates",
+        "completedTasks": 0,
+        "totalTasks": 1,
+        "lastModified": "2026-01-01T00:00:00.000Z",
+        "status": "in-progress"
+      }
+    ],
+    "root": {
+      "path": "<store>",
+      "source": "store",
+      "store_id": "shared-specs"
+    }
+  }
+}
