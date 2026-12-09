@@ -7,7 +7,7 @@ import {
   ReadingGate, artifactProgress, changeKey, documentChoices, evidenceByTask, groupByStage, groupTasks, labelFor, listKey, mergeChangePage, normaliseTaskText, projectArtifacts,
   retirementReason, storeKey, taskKey, taskProgress, uncheckedTasks, worktreeKey, type ReadingContext,
 } from '../../ui/shared/openspec.ts';
-import { TEXT_CAPS, type Artifact, type ChangeIdentity, type ChangeSummary, type DocumentEntry, type TaskCounts, type TaskRow } from '../../shared/openspec.ts';
+import { TEXT_CAPS, type Artifact, type ChangeIdentity, type Completeness, type ChangeSummary, type DocumentEntry, type TaskCounts, type TaskRow } from '../../shared/openspec.ts';
 import { normaliseTaskText as serviceNormalise } from '../../service/openspec-evidence.ts';
 import { deriveDependencies } from '../../shared/dependency-derivation.ts';
 
@@ -293,6 +293,18 @@ test('the last-resort shortened reading (an empty list beside apply facts) is no
   assert.ok(none.known, 'a schema with no artifacts and nothing to apply is an empty graph');
 });
 
+test('a graph cut to fit the reply is not drawn as the whole graph', () => {
+  // 50 of 200 artifacts kept, with the counts of all 200: its cards, edges and ready marks would be a piece taken for the whole.
+  const kept = Array.from({ length: 50 }, (_, i) => art(`a${i}`, i === 0 ? [] : [`a${i - 1}`], i < 40 ? 'done' : 'ready'));
+  const cut = { ...reading(kept, ['a199'], ['a199']), artifactCounts: { done: 40, total: 200, skipped: 0, exact: true } };
+  const budget: Completeness = { complete: false, reasons: ['budget-reached'] };
+  assert.deepEqual(projectArtifacts(cut, budget), { known: false, reason: 'budget-reached' });
+  // A reply cut elsewhere (tasks, documents) with the whole graph in it is still drawn, and so is a list that adds up to its counts.
+  const whole = { ...reading(kept, ['a49'], []), artifactCounts: { done: 40, total: 50, skipped: 0, exact: true } };
+  assert.ok(projectArtifacts(whole, budget).known);
+  assert.ok(projectArtifacts(cut, { complete: true, reasons: [] }).known, 'without the mark nothing is second-guessed');
+});
+
 test('the apply card carries the task count with its mark', () => {
   const p = projectArtifacts({ ...reading([art('tasks', [], 'done')], ['tasks'], []), taskCounts: { tracking: 'tracked', checked: 5, total: null, exact: false } });
   assert.ok(p.known);
@@ -392,6 +404,16 @@ test('a shifted line that now holds a different task keeps the evidence off it',
   const respelled = evidenceByTask({ tasks: [{ ...row('tasks.md', 4, 2, null), text: 'Add a Test' }] }, { available: true, matched: [ev('tasks.md', 4, 'Add a test')] });
   assert.equal(respelled.byTask.size, 0);
   assert.equal(respelled.stale.length, 1);
+});
+
+test('a row whose text was cut never takes evidence', () => {
+  // The held text is only the start of the task: it cannot say that the evidence was read for this task.
+  const cut = [{ ...row('tasks.md', 4, 1, null), text: 'Add a test', textTruncated: true }];
+  const view = evidenceByTask({ tasks: cut }, { available: true, matched: [ev('tasks.md', 4, 'Add a test')] });
+  assert.equal(view.byTask.size, 0);
+  assert.deepEqual(view.stale.map(m => m.task.line), [4]);
+  const whole = evidenceByTask({ tasks: [{ ...cut[0]!, textTruncated: false }] }, { available: true, matched: [ev('tasks.md', 4, 'Add a test')] });
+  assert.equal(whole.byTask.size, 1, 'the same row with its whole text takes it');
 });
 
 test('text that two rows share is not attached to either', () => {

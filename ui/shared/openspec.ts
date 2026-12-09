@@ -220,13 +220,24 @@ export type ArtifactProjection =
     items: ProjectedItem[];
   };
 
+/** Whether a list holds every artifact its counts say the change has (skipped ones are counted apart). */
+function artifactListAddsUp(artifacts: ChangeReading['artifacts'] & object, counts: ArtifactCounts): boolean {
+  const skipped = artifacts.filter(a => a.status === 'skipped').length;
+  return counts.skipped === skipped && counts.done === artifacts.filter(a => a.status === 'done').length && counts.total === artifacts.length - skipped;
+}
+
 const SCHEMA_REASONS: readonly ReasonCode[] = ['schema-unresolved', 'schema-not-default'];
 
 /** Draws nothing invented: an unresolved schema gives `known: false` with the reason, never a default graph. The reason is the
  * schema's own when a gap or the completeness names it, else the first reason that says a part is missing (a fact about a root or
  * a link does not explain a missing graph), else `schema-unresolved`. */
-export function projectArtifacts(reading: Pick<ChangeReading, 'artifacts' | 'applyRequires' | 'applyMissing' | 'taskCounts' | 'gaps'>, completeness?: Completeness): ArtifactProjection {
+export function projectArtifacts(reading: Pick<ChangeReading, 'artifacts' | 'applyRequires' | 'applyMissing' | 'taskCounts' | 'gaps'> & Partial<Pick<ChangeReading, 'artifactCounts'>>, completeness?: Completeness): ArtifactProjection {
   const artifacts = reading.artifacts;
+  // A list the service cut to fit its reply is a piece of the graph, not the graph: its cards, edges and "ready" marks would be
+  // wrong (a prerequisite may be missing from it), so nothing is drawn from it.
+  if (artifacts !== null && !completeness?.complete && completeness?.reasons.includes('budget-reached') && reading.artifactCounts && !artifactListAddsUp(artifacts, reading.artifactCounts)) {
+    return { known: false, reason: 'budget-reached' };
+  }
   // An empty list beside apply requirements is the last-resort shortened reply: the graph was dropped, not empty.
   if (artifacts === null || (artifacts.length === 0 && reading.applyRequires.length > 0)) {
     const reasons = [...reading.gaps.map(g => g.reason), ...(completeness?.reasons ?? [])];
@@ -355,7 +366,7 @@ export function evidenceByTask(reading: Pick<ChangeReading, 'tasks'>, evidence: 
     const key = taskKey(m.task.file, m.task.line);
     const row = at.get(key);
     const unique = row !== undefined && (() => { const n = normaliseTaskText(row.text); return n !== '' && perText.get(n) === 1; })();
-    if (!row || row.text !== m.task.text || !unique) view.stale.push(m);
+    if (!row || row.textTruncated || row.text !== m.task.text || !unique) view.stale.push(m);
     else if (view.byTask.has(key)) view.byTask.get(key)!.push(m);
     else view.byTask.set(key, [m]);
   }

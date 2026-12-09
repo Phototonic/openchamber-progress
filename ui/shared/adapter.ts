@@ -1241,8 +1241,11 @@ function osSummary(v: unknown, request: ChangesRequest): ChangeSummary {
  * Artifacts keep the schema's order. Ids are unique, every prerequisite is another listed artifact, there is no cycle, and a
  * status agrees with the graph: blocked names exactly the prerequisites that are neither done nor skipped, ready has none, and a skipped
  * artifact satisfies what depends on it. `null` (schema not resolved) stays null: nothing is invented.
+ *
+ * `trimmed` is for a list the service shortened to fit its reply budget (marked `budget-reached`): the artifacts that remain
+ * may name a prerequisite that was dropped, so only what a prefix of a sound graph still guarantees is checked.
  */
-function osArtifacts(v: unknown): Artifact[] | null {
+function osArtifacts(v: unknown, trimmed = false): Artifact[] | null {
   if (v === null) return null;
   const rows = osList(v, OS_MAX_ARTIFACTS, 'artifact').map((a): Artifact => {
     check(isRec(a) && osText(a.id, TEXT_CAPS.artifactId) && a.id.length > 0 && (['done', 'ready', 'blocked', 'skipped'] as readonly unknown[]).includes(a.status), 'The OpenSpec reply has an unreadable artifact.');
@@ -1253,7 +1256,12 @@ function osArtifacts(v: unknown): Artifact[] | null {
   check(byId.size === rows.length, 'The OpenSpec artifacts repeat an id.');
   const satisfied = (id: string) => byId.get(id)!.status === 'done' || byId.get(id)!.status === 'skipped';
   for (const a of rows) {
-    check(new Set(a.requires).size === a.requires.length && a.requires.every(r => r !== a.id && byId.has(r)), 'The OpenSpec artifacts name a prerequisite that is not an artifact.');
+    check(new Set(a.requires).size === a.requires.length && a.requires.every(r => r !== a.id && (trimmed || byId.has(r))), 'The OpenSpec artifacts name a prerequisite that is not an artifact.');
+    if (trimmed) {
+      // A blocked artifact still waits on something it requires; the rest needs the whole graph.
+      check(a.missing.every(m => a.requires.includes(m)) && (a.status === 'blocked' ? a.missing.length > 0 : a.missing.length === 0), 'A trimmed artifact names its missing prerequisites wrongly.');
+      continue;
+    }
     const unmet = a.requires.filter(r => !satisfied(r));
     if (a.status === 'blocked') check(unmet.length > 0 && a.missing.length === unmet.length && a.missing.every(m => unmet.includes(m)), 'A blocked artifact does not name what it waits for.');
     else check(a.missing.length === 0, 'An artifact that is not blocked names missing prerequisites.');
@@ -1264,11 +1272,16 @@ function osArtifacts(v: unknown): Artifact[] | null {
     if (state.get(id) === 2) return;
     check(state.get(id) !== 1, 'The OpenSpec artifacts depend on each other in a circle.');
     state.set(id, 1);
-    for (const r of byId.get(id)!.requires) visit(r);
+    for (const r of byId.get(id)!.requires) if (byId.has(r)) visit(r);
     state.set(id, 2);
   };
   for (const a of rows) visit(a.id);
   return rows;
+}
+
+function osCountsMatch(graph: Artifact[], counts: ArtifactCounts): boolean {
+  const skipped = graph.filter(a => a.status === 'skipped').length;
+  return counts.skipped === skipped && counts.done === graph.filter(a => a.status === 'done').length && counts.total === graph.length - skipped;
 }
 
 function osApplyIds(v: unknown, artifacts: Artifact[] | null): string[] {
@@ -1359,18 +1372,19 @@ export function parseOpenSpecChange(body: string, request: ChangeRequest): Chang
   check(r.nameValid === isOpenSpecName(identity.name), 'The OpenSpec reply misjudges a change name.');
   const sc = r.schema;
   check(isRec(sc) && (sc.name === null || osText(sc.name, TEXT_CAPS.schemaName)) && typeof sc.resolved === 'boolean', 'The OpenSpec reply has an unreadable schema.');
-  const artifacts = osArtifacts(r.artifacts);
   const completeness = osCompleteness(v.completeness);
-  // The last-resort reply keeps its facts and drops its lists: an empty artifact list beside counts and apply facts, marked
-  // incomplete with `budget-reached`. It is accepted as shortened; the checks that need the list are not made.
-  const shortened = artifacts !== null && artifacts.length === 0 && !completeness.complete && completeness.reasons.includes('budget-reached');
-  const graph = shortened ? null : artifacts;
   const artifactCounts = r.artifactCounts === null ? null : osArtifactCounts(r.artifactCounts);
+  // The service shortens a reply that would not fit by halving its lists, and marks it `budget-reached`; the counts and the apply facts
+  // keep the whole graph's numbers. A list that falls short of its own counts (or is empty beside apply requirements) in such a reply is
+  // taken as trimmed: it is kept, and the checks that need the whole graph are not made. Without the mark, or when the list does add up
+  // to its counts, every check is made.
+  const marked = !completeness.complete && completeness.reasons.includes('budget-reached');
+  const loose = marked ? osArtifacts(r.artifacts, true) : null;
+  const trimmed = loose !== null && artifactCounts !== null && (!osCountsMatch(loose, artifactCounts) || (loose.length === 0 && Array.isArray(r.applyRequires) && r.applyRequires.length > 0));
+  const artifacts = trimmed ? loose : osArtifacts(r.artifacts);
+  const graph = trimmed ? null : artifacts;
   check((artifacts === null) === (artifactCounts === null), 'The OpenSpec artifacts and their counts disagree on being known.');
-  if (graph && artifactCounts) {
-    const skipped = graph.filter(a => a.status === 'skipped').length;
-    check(artifactCounts.skipped === skipped && artifactCounts.done === graph.filter(a => a.status === 'done').length && artifactCounts.total === graph.length - skipped, 'The OpenSpec artifact counts do not match the artifacts.');
-  }
+  if (graph && artifactCounts) check(osCountsMatch(graph, artifactCounts), 'The OpenSpec artifact counts do not match the artifacts.');
   const applyRequires = osApplyIds(r.applyRequires, graph), applyMissing = osApplyIds(r.applyMissing, graph);
   check(applyMissing.every(id => applyRequires.includes(id)), 'The OpenSpec apply step misses something it does not require.');
   if (graph) {
