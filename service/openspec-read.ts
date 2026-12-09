@@ -228,10 +228,10 @@ function mapTasks(apply: CommandApply, folder: string): MappedTasks {
 }
 
 /** The stage of a reading by the one fixed rule; a fact that is not known makes it unknown. */
-function stageFor(reading: Pick<ChangeReading, 'artifacts' | 'applyMissing' | 'taskCounts'>): ChangeReading['stage'] {
+function stageFor(reading: Pick<ChangeReading, 'artifacts' | 'applyMissing' | 'taskCounts'> & { archived?: boolean }): ChangeReading['stage'] {
   const counts = reading.taskCounts;
   return stageOf({
-    archived: false, known: reading.artifacts !== null && counts.tracking !== 'unknown' && counts.exact,
+    archived: reading.archived === true, known: reading.artifacts !== null && counts.tracking !== 'unknown' && counts.exact,
     requiredArtifactMissing: reading.applyMissing.length > 0, tasksTotal: counts.total ?? 0, tasksChecked: counts.checked,
   });
 }
@@ -245,7 +245,7 @@ function mapCommandReading(identity: ChangeIdentity, status: CommandStatus | nul
   const tasks = apply === null ? null : mapTasks(apply, folderOf(identity));
   if (tasks) gaps.push(...tasks.gaps);
   const partial = {
-    artifacts: artifacts?.artifacts ?? null, applyMissing: artifacts?.applyMissing ?? [],
+    archived: identity.archive !== null, artifacts: artifacts?.artifacts ?? null, applyMissing: artifacts?.applyMissing ?? [],
     taskCounts: tasks?.counts ?? { tracking: 'unknown' as const, checked: 0, total: null, exact: false },
   };
   return {
@@ -516,8 +516,12 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
         ? { tracking: 'not-written', checked: 0, total: null, exact: true }
         : { tracking: 'tracked', checked: progress.complete, total: progress.total, exact: true };
     }
+    // Exact counts never sit beside a file that was not read, whoever found that out: the command's own progress cannot vouch for it.
+    if (taskCounts.tracking === 'tracked' && taskFiles.some(file => file.state === 'not-read')) {
+      taskCounts = { tracking: 'tracked', checked: taskCounts.checked, total: null, exact: false };
+    }
     const next = { ...reading, taskFiles, tasks, taskCounts, gaps: gapsOf(gaps) };
-    return { ...next, stage: stageFor(next) };
+    return { ...next, stage: stageFor({ ...next, archived: reading.identity.archive !== null }) };
   }
 
   /** The reasons of a file-route reading that belong to its walk of the change's files; the schema facts of the file route do not apply to a command reading. */
@@ -914,7 +918,12 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
           unmatched: reply.unmatched.filter(row => !dropped.has(key(row.plan))),
         };
       }
-      reply = { ...reply, completeness: completenessOf(reply.completeness, gaps) };
+      // Each matched task is copied by field: the reading it names is checked by its text, which is capped and cleaned like every task text.
+    reply = {
+      ...reply,
+      matched: reply.matched.map(match => ({ ...match, task: { file: match.task.file, line: match.task.line, text: cleanText(typeof match.task.text === 'string' ? match.task.text : '', TEXT_CAPS.taskText).text } })),
+      completeness: completenessOf(reply.completeness, gaps),
+    };
       if (jsonBytes(reply) > budget) {
         const unmatched = takeWithinBudget(reply.unmatched, jsonBytes({ ...reply, unmatched: [] }) + 96, budget);
         reply = { ...reply, unmatched: unmatched.items, completeness: completenessOf(reply.completeness, ['budget-reached']) };

@@ -14,7 +14,7 @@ import { createFileRoute, isListCursor } from '../../service/openspec-files.ts';
 import { applyCondition, copyRoot } from './openspec-fixture.ts';
 import { Store } from '../../shared/store.ts';
 import {
-  OPENSPEC_HEALTH_FLAG, OPENSPEC_LIMITS, OPENSPEC_ROUTES, REFUSAL_CODES, findForbiddenKeys, jsonBytes,
+  OPENSPEC_HEALTH_FLAG, OPENSPEC_LIMITS, OPENSPEC_ROUTES, REFUSAL_CODES, TEXT_CAPS, findForbiddenKeys, jsonBytes,
   type ApplyState, type ChangeIdentity, type ChangeReading, type ChangeSummary, type CommandApply, type CommandListRow, type CommandRoute,
   type CommandStatus, type ConfinedReader, type ConfinedRoot, type EvidenceLookup, type EvidenceReply, type FileRoute, type OpenSpecDependencies,
   type ServiceOnlyStore, type TaskRow,
@@ -818,7 +818,7 @@ test('evidence downgrades when a listing or a task read is incomplete, even if t
       return { state: 'ready', root };
     },
   };
-  const dishonest = fakeEvidence({ plans: [link, { ...link, plan: { source: 'source-1', plan: 'p2' }, movedWithArchive: false }], matched: [{ task: { file: 'tasks.md', line: 2 }, plan: link.plan, status: 'done', reporter: null, since: null, assignee: null, blocker: null }], completeness: complete });
+  const dishonest = fakeEvidence({ plans: [link, { ...link, plan: { source: 'source-1', plan: 'p2' }, movedWithArchive: false }], matched: [{ task: { file: 'tasks.md', line: 2, text: 'first' }, plan: link.plan, status: 'done', reporter: null, since: null, assignee: null, blocker: null }], completeness: complete });
   await withService(depsOf({ reader, files, evidence: dishonest }), async h => {
     const token = await tokenOf(h, dir);
     const identity = worktree('add-export');
@@ -1396,4 +1396,38 @@ test('evidence has one timer for the change read, the listings and the lookup: a
     assert.deepEqual(reply.body.completeness, { complete: false, reasons: ['request-timed-out'] });
     assert.ok(calls <= 1);
   }, { facade: { requestDeadlineMs: 40 } });
+});
+
+test('exact command counts never sit beside a task file the service itself could not read', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  // The command says the counts are exact; the confined read of the same file refuses a link.
+  const target = path.join(scratch, `outside-${++counter}.md`);
+  writeFileSync(target, '- [x] first\n- [ ] second\n');
+  rmSync(path.join(dir, 'openspec', 'changes', 'add-export', 'tasks.md'));
+  symlinkSync(target, path.join(dir, 'openspec', 'changes', 'add-export', 'tasks.md'));
+  const command = fakeCommand(['add-export']);
+  await withService(depsOf({ command }), async h => {
+    const token = await tokenOf(h, dir);
+    const change = await h.post('change', changeBody(dir, token, worktree('add-export')));
+    assert.equal(change.status, 200);
+    assert.deepEqual(change.body.reading.taskFiles, [{ file: 'tasks.md', state: 'not-read', reason: 'file-linked' }]);
+    assert.deepEqual(change.body.reading.taskCounts, { tracking: 'tracked', checked: 1, total: null, exact: false });
+    assert.equal(change.body.reading.stage, 'unknown');
+    assert.equal(change.body.completeness.complete, false);
+  });
+});
+
+test('a matched task carries its source text, copied by field, capped and cleaned', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const match = (line: number, text: string) => ({ task: { file: 'tasks.md', line, text, extra: 'dropped' }, plan: link.plan, status: 'done' as const, reporter: null, since: null, assignee: null, blocker: null });
+  const lookup = fakeEvidence({ matched: [match(2, 'first'), match(3, `long\u0007${'y'.repeat(3000)}`)] as never });
+  await withService(depsOf({ evidence: lookup }), async h => {
+    const token = await tokenOf(h, dir);
+    const reply = await h.post('evidence', evidenceBody(dir, token, worktree('add-export')));
+    assert.equal(reply.status, 200);
+    assert.deepEqual(reply.body.matched[0].task, { file: 'tasks.md', line: 2, text: 'first' });
+    assert.ok(reply.body.matched[1].task.text.length <= TEXT_CAPS.taskText);
+    assert.ok(!reply.body.matched[1].task.text.includes('\u0007'));
+    assert.deepEqual(Object.keys(reply.body.matched[1].task).sort(), ['file', 'line', 'text']);
+  });
 });

@@ -336,7 +336,8 @@ export interface UnattachedPlan { plan: PlanRef; title: string; reason: 'recorde
 export interface TaskRef { file: string; line: number }
 /** Reported facts for one matched task. They never change a checkbox, a count or a stage. */
 export interface TaskEvidence {
-  task: TaskRef; plan: PlanRef; status: Status;
+  /** `text` is the matched task's source text (capped with `TEXT_CAPS.taskText`), so a reader holding another reading can check it is the same task before attaching this. */
+  task: TaskRef & { text: string }; plan: PlanRef; status: Status;
   /** The reporting session, for "who reported it and when". */
   reporter: string | null;
   since: { at: string; exact: boolean } | null; assignee: string | null;

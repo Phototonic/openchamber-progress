@@ -216,7 +216,7 @@ const documentReply: DocumentReply = { id: 'doc-1', path: 'proposal.md', text: '
 const evidenceReply: EvidenceReply = {
   available: true, reason: null,
   plans: [{ plan: { source: 'src', plan: 'p1' }, title: 'Add export', lifecycle: 'active', reportedAt: '2026-03-02T00:00:00Z', archived: false, movedWithArchive: false }],
-  matched: [{ task: { file: 'tasks.md', line: 3 }, plan: { source: 'src', plan: 'p1' }, status: 'done', reporter: 'session-1', since: { at: '2026-03-01T00:00:00Z', exact: false }, assignee: null, blocker: null }],
+  matched: [{ task: { file: 'tasks.md', line: 3, text: 'Report errors' }, plan: { source: 'src', plan: 'p1' }, status: 'done', reporter: 'session-1', since: { at: '2026-03-01T00:00:00Z', exact: false }, assignee: null, blocker: null }],
   unmatched: [], unattached: [{ plan: { source: 'src', plan: 'p2' }, title: 'Other', reason: 'recorded-path-ambiguous' }], completeness,
 };
 
