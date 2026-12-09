@@ -135,6 +135,10 @@ The stage board and an open change SHALL state the read route in one quiet line 
 - **WHEN** the installed command is a launcher or wrapper the service does not start
 - **THEN** the line says that files were read directly because this way of installing the command is not supported, in one plain sentence
 
+#### Scenario: Version not tested yet
+- **WHEN** the installed command is newer than the releases this version of the extension was tested with
+- **THEN** the line names the version found and says that files were read directly because that version is not supported yet, without offering an update or an install action
+
 #### Scenario: Refresh
 - **WHEN** the reader activates Refresh
 - **THEN** the current reading is read once more for the same worktree and change, focus stays on Refresh, and the result is announced once

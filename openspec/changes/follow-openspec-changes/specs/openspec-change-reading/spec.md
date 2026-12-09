@@ -38,6 +38,14 @@ Each request SHALL name one absolute local directory. On every request the servi
 - **WHEN** a path that was a regular file is replaced by a link, a device or a pipe between lookup and opening
 - **THEN** the service does not block, reads nothing from it and marks that file as not read
 
+#### Scenario: A link along the path on Windows
+- **WHEN** on Windows a folder or the file along a path below the `openspec` folder is a link, a junction or another reparse point
+- **THEN** it is refused before anything is opened, and that part of the reading is marked as not read
+
+#### Scenario: Files are named only below the OpenSpec folder
+- **WHEN** any part of the service asks for a file of a root
+- **THEN** it names the file by its path below that root's `openspec` folder, and a path that is absolute or contains `..` is refused without touching the file system
+
 #### Scenario: The root was replaced
 - **WHEN** the directory is replaced by another folder after the list was read and before a change is opened
 - **THEN** the request for the change is refused as a conflict and the interface reads the list again instead of showing the change
