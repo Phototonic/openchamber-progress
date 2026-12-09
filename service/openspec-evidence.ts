@@ -9,7 +9,7 @@ import { archiveChangeName, capText, jsonBytes, OPENSPEC_LIMITS, takeWithinBudge
 import { LIMITS, validBlockerAnnotation, type Item, type PlanSummary } from '../shared/progress.ts';
 import type { Store } from '../shared/store.ts';
 import { blockedTiming } from './blocked-timing.ts';
-import { taskTiming } from './task-timing.ts';
+import { taskTiming, type TimingDiagnostics } from './task-timing.ts';
 
 /** Fixed bounds. A page is the Store's largest page; the second pass is the wider one. */
 export interface EvidenceLimits {
@@ -219,13 +219,14 @@ function read(store: Store, request: Request, limits: EvidenceLimits, clock: () 
     if (!pairs.length) continue;
     const active = full.lifecycle === 'active';
     let working: Timing = {}; let blocked: Timing = {};
+    const workingWhy: TimingDiagnostics = { bound: false, failed: false }; const blockedWhy: TimingDiagnostics = { bound: false, failed: false };
     if (active && pairs.some(p => p.item.status === 'working' || p.item.status === 'blocked')) {
       try {
         const detail = store.detail(summary.sourceId, summary.id, 0);
         if (detail.plan.revision === summary.revision) {
           const now = clock();
-          working = taskTiming(store, detail, now).items;
-          blocked = blockedTiming(store, detail, now).items;
+          working = taskTiming(store, detail, now, workingWhy).items;
+          blocked = blockedTiming(store, detail, now, { diagnostics: blockedWhy }).items;
         } else reasons.add('conflict');
       } catch (error) { reasons.add(failure(error)); }
     }
@@ -235,8 +236,13 @@ function read(store: Store, request: Request, limits: EvidenceLimits, clock: () 
       // Ids are the reporter's own text: only own properties count (`constructor` and `__proto__` are ids too).
       const table = item.status === 'working' ? working : item.status === 'blocked' ? blocked : null;
       const timed = table && Object.hasOwn(table, item.id) ? table[item.id] : undefined;
-      if (timed) since = { at: timed.since, exact: timed.kind === 'exact' };
-      else if (item.status === 'done') {
+      const why = item.status === 'working' ? workingWhy : item.status === 'blocked' ? blockedWhy : null;
+      if (timed) {
+        since = { at: timed.since, exact: timed.kind === 'exact' };
+        // A lower bound comes from a walk that stopped at its limit.
+        if (timed.kind === 'lower-bound' && why?.bound) reasons.add('bound-reached');
+      } else if (why?.failed) reasons.add('store-unavailable');
+      if (!timed && item.status === 'done') {
         if (done === undefined) {
           try {
             done = doneDates(store, storeId, summary);

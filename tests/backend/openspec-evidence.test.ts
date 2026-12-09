@@ -595,3 +595,29 @@ test('when the budget drops a plan, the facts that name it are dropped too', asy
   assert.equal([...cut.matched, ...cut.unmatched].every(entry => listed.has(entry.plan.plan)), true);
   assert.deepEqual(cut.completeness.reasons, ['budget-reached']);
 });
+
+test('a working or blocked task whose timing walk is cut short or failed says so in the reply', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 2, 1, 0, 0) });
+  const f = fixture(t);
+  // Working since the first report, across 136 revisions: past the walk's 128-snapshot limit.
+  f.report('P-long', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes', 'working'), item('b', 'Add export')] });
+  for (let n = 1; n <= 135; n++) { tick(t, n); f.act('P-long', { op: 'change', changes: [{ id: 'b', status: n % 2 ? 'working' : 'pending' }] }); }
+  const long = f.reply(await f.ask({ tasks: src(['1.1 Trim notes', 3]) }));
+  assert.deepEqual(long.matched.map(m => [m.status, m.since?.exact]), [['working', false]]);
+  assert.deepEqual(long.completeness, { complete: false, reasons: ['bound-reached'] });
+
+  // Working or blocked with a damaged older snapshot: no start claim, and the reply says a read failed.
+  tick(t, 0);
+  const g = fixture(t);
+  g.report('P-damaged', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes'), item('b', 'Add export'), item('c', 'Other work')] });
+  tick(t, 1); g.act('P-damaged', { op: 'change', changes: [{ id: 'a', status: 'working' }, { id: 'b', status: 'blocked', blocker: { reason: 'Waiting' } }] });
+  for (let n = 2; n <= 6; n++) { tick(t, n); g.act('P-damaged', { op: 'change', changes: [{ id: 'c', status: n % 2 ? 'working' : 'pending' }] }); }
+  const tasks = src(['1.1 Trim notes', 3], ['1.2 Add export', 4]);
+  const healthy = g.reply(await g.ask({ tasks }));
+  const mine = healthy.matched.filter(m => m.plan.plan === 'P-damaged');
+  assert.deepEqual(mine.map(m => [m.status, m.since]), [['working', { at: minute(1), exact: true }], ['blocked', { at: minute(1), exact: true }]]);
+  g.store.db.prepare('UPDATE revisions SET snapshot=? WHERE source=? AND plan=? AND revision=?').run('{"damaged":true}', alpha.id, 'P-damaged', 4);
+  const broken = g.reply(await g.ask({ tasks }));
+  assert.deepEqual(broken.matched.filter(m => m.plan.plan === 'P-damaged').map(m => [m.status, m.since]), [['working', null], ['blocked', null]]);
+  assert.equal(broken.completeness.reasons.includes('store-unavailable'), true);
+});

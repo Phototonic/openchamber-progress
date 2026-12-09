@@ -4,12 +4,13 @@ import { cleanupInstalled, cleanupState } from '../shared/cleanup.ts';
 import { USER_CANCEL_ACTOR } from '../shared/user-cancel.ts';
 import type { Store } from '../shared/store.ts';
 import { reportedDurationWalk } from './reported-durations.ts';
+import type { TimingDiagnostics } from './task-timing.ts';
 
 const userCancelActor = JSON.stringify(USER_CANCEL_ACTOR);
 /** Mutable remaining work, shared by all displayed plans in one inbox window. */
 export interface BlockedTimingBudget { snapshotVisits: number; inputBytes: number }
 type TimingDetail = Pick<Envelope & PlanRead, 'storeId' | 'plan' | 'items'>;
-type TimingOptions = { budget?: BlockedTimingBudget; transaction?: 'caller' };
+type TimingOptions = { budget?: BlockedTimingBudget; transaction?: 'caller'; diagnostics?: TimingDiagnostics };
 /** One bounded, revision-pinned scan for the whole plan; never a task/page cache.
  * A caller-owned read transaction is never committed or rolled back here. */
 export function blockedTiming(store: Store, detail: TimingDetail, now = new Date(), options: TimingOptions = {}): BlockedTiming {
@@ -89,6 +90,8 @@ function scan(store: Store, detail: TimingDetail, now: Date, options: TimingOpti
       if (blockedSettled && !duration?.needsHistory) break;
     }
     if (!accepted) throw new Error('missing-current');
+    if (options.diagnostics && pending.size && !damaged) options.diagnostics.bound = true;
+    if (options.diagnostics && damaged && !blockedSettled) options.diagnostics.failed = true;
     for (const [id,since] of pending) derived[id] = { since,kind:'lower-bound' };
     if (began) { store.db.exec('COMMIT'); began = false; }
     // A defect after the blocked reader would have stopped affects only unfinished
@@ -97,6 +100,7 @@ function scan(store: Store, detail: TimingDetail, now: Date, options: TimingOpti
     return { blockedTiming: result, reportedDurations: duration?.result };
   } catch {
     // Invalid history makes no start claim; it never changes reports or detail.
+    if (options.diagnostics) options.diagnostics.failed = true;
     if (began) try { store.db.exec('ROLLBACK'); } catch { /* retain original detail */ }
   }
   return { blockedTiming: result };
