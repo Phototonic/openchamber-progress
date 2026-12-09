@@ -1,13 +1,15 @@
-// Sub-agents section for rail, Work Status and the full page (model: subagents.ts). Every row keeps
-// three facts apart: Ran (host run facts), Claimed (the child's own optional handoff, labelled as
-// reported) and Accepted (task status explicitly reported in this plan). A section exists only with
-// a plan in scope and something useful to show. Words and shapes carry each state; colour only
-// reinforces it. No label here expires: the frame ticker only moves time text.
+// Sub-agents for the rail sheet, the board line and the full section (model: subagents.ts). Each shown
+// sub-agent is one card: its literal title, one state chip and one line of context, ordered by state.
+// Recorded runs counted as finished or unknown fold into one quiet group, so the group never disagrees
+// with its counts. An opened card keeps three facts apart: Run (host run facts), Says (the child's own
+// optional handoff) and Task (task status explicitly reported in this plan). A section exists only
+// with a plan in scope and something useful to show. Words and shapes carry each state; colour only
+// reinforces it. No label here expires: the frame ticker only moves relative time text.
 import { age, el, info, testid, type Env } from './components.ts';
 import { icon, warningLine, type WarningTone } from './primitives.ts';
 import { absoluteTime, elapsedText, formatCount, plural } from './format.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
-import { EARLIER_STEP, rosterFor, type Ran, type Roster, type RosterInput, type RosterNote, type SubagentEntry, type SummaryPart } from './subagents.ts';
+import { EARLIER_STEP, entryChip, rosterFor, type Ran, type Roster, type RosterInput, type RosterNote, type SubagentChip, type SubagentEntry, type SummaryPart } from './subagents.ts';
 import type { RunsPanel } from './runs.ts';
 import { bindOverlayEntry, sheetPanel, type OverlayOwner } from './overlay.ts';
 
@@ -27,24 +29,30 @@ const EN = {
   history: 'From the host’s session history: the session’s last completed run, not a specific dispatch.',
   host: 'What OpenChamber lists for this session now.',
   },
+  chip: { waiting: 'Waiting for you', running: 'Running', failed: 'Failed', interrupted: 'Interrupted', finished: 'Finished', unknown: 'Unknown', idle: 'Idle', unconfirmed: 'Not confirmed' } as Record<SubagentChip, string>,
   claim: { done: 'done', partial: 'partly done', blocked: 'blocked' },
   status: { pending: 'not started', working: 'in progress', blocked: 'blocked', done: 'done', skipped: 'skipped' },
-  waiting: 'Waiting for you', after: (d: string) => ` · ${d} after launch`, took: (d: string) => ` · took ${d}`,
+  after: (d: string) => ` · ${d} after launch`, took: (d: string) => ` · took ${d}`,
   nowTip: 'What OpenChamber lists for this session now. Its recorded run above is unchanged.',
   notSeen: 'not seen in OpenChamber now',
-  again: (label: string, compact: boolean) => `${label} again${compact ? '' : ' now'}`,
-  accepted: (word: string, title: string | null, compact: boolean) => compact ? `task ${word}` : `Task ${word}${title ? `: ${title}` : ''}`,
-  acceptedMany: (n: number, parts: string, omitted: number, compact: boolean) => `${plural(n, 'task', 'tasks')}: ${parts}${!compact && omitted ? `, ${omitted} more` : ''}`,
-  claimed: (word: string, _compact: boolean) => `says ${word}`,
-  unmatched: ' · not matched to one run', open: 'Open', openSession: (title: string) => `Open session ${title}`, startedBy: (title: string) => `started by ${title}`,
-  history: 'from session history', during: 'requested during this plan', ran: 'Run', claimedLabel: 'Sub-agent', acceptedLabel: 'Task state',
+  again: (label: string) => `${label} again now`,
+  /** One reported task: its status word, capitalised, and its title when it has one. */
+  taskLine: (status: string, title: string | null) => title ? `${status}: ${title}` : status,
+  acceptedMany: (n: number, parts: string, omitted: number) => `${plural(n, 'task', 'tasks')}: ${parts}${omitted ? `, ${omitted} more` : ''}`,
+  /** Collapsed-line time words: a proven start, and a last update (the Run fact says "last updated"). */
+  started: 'started ', updated: 'updated ',
+  from: (parent: string) => `from ${parent}`,
+  /** Hidden between the title, the chip and the line beneath, so a summary reads as separate parts. */
+  separator: ', ',
+  unmatched: ' · not matched to one run', open: 'Open', openSession: (title: string) => `Open session ${title}`,
+  history: 'from session history', ran: 'Run', says: 'Says', task: 'Task', noLink: 'No link to this plan recorded',
   recordedTip: 'Runs recorded for this session and its sub-agents. A finished run is not a finished task.',
   hostTip: 'Sub-agents OpenChamber lists now; no run records were available.', soFar: 'so far', unchecked: 'more not checked',
   loss: 'Some runs weren’t recorded.', activityUnavailable: 'Current activity unavailable.', notEvery: 'Not every sub-agent is checked.', unavailable: 'Run records unavailable.',
   loadingHistory: 'Loading older history…', about: 'About these records', loadMore: 'Load more history', retry: 'Retry history',
   loading: 'Loading…', showMore: (n: number | null) => n === null ? 'Show more' : `Show ${n} more`,
-  other: 'Show more', records: 'Sub-agents', otherLabel: 'Show more sub-agents', pageError: 'Couldn’t load more sub-agents; try again.',
-  subagents: 'Sub-agents', aboutLabel: 'About sub-agent records', running: 'Running sub-agents',
+  other: 'Show more', groupLabel: 'Finished and unknown sub-agents', pageError: 'Couldn’t load more sub-agents; try again.',
+  subagents: 'Sub-agents', aboutLabel: 'About sub-agent records',
   none: 'Nothing running now', noneSeen: 'None seen running',
   partial: 'Partial', coverage: ' sub-agent coverage',
   lossText: {
@@ -57,28 +65,32 @@ const EN = {
     'OpenChamber tracks runs, not task completion.',
     'A sub-agent’s “says done” is its own account; the task’s state is separate.',
     'Running describes sessions, while In progress describes tasks.',
+    'Unless marked otherwise, each sub-agent here was requested during this plan or reports a task of it.',
   ],
 };
 const RU: typeof EN = {
   source: { event: 'Состояние запуска из OpenChamber.', dispatch: 'OpenChamber ещё не подтвердил результат.', history: 'Последний завершённый запуск сессии, не обязательно для этой задачи.', host: 'Что OpenChamber сейчас показывает для этой сессии.' },
+  chip: { waiting: 'Ждёт вас', running: 'Выполняется', failed: 'Ошибка', interrupted: 'Прерван', finished: 'Завершён', unknown: 'Неизвестно', idle: 'Бездействует', unconfirmed: 'Не подтверждён' },
   claim: { done: 'выполнено', partial: 'частично выполнено', blocked: 'заблокировано' },
   status: { pending: 'ожидает', working: 'в работе', blocked: 'заблокирована', done: 'выполнена', skipped: 'пропущена' },
-  waiting: 'Ждёт вас', after: d => ` · ${d} после отправки`, took: d => ` · длительность ${d}`,
+  after: d => ` · ${d} после отправки`, took: d => ` · длительность ${d}`,
   nowTip: 'Что OpenChamber сейчас показывает для этой сессии. Записанный запуск выше не изменён.',
   notSeen: 'сейчас не виден в OpenChamber',
-  again: (label, compact) => `${label} снова${compact ? '' : ' сейчас'}`,
-  accepted: (word, title, compact) => compact ? `задача: ${word}` : `Задача ${word}${title ? `: ${title}` : ''}`,
-  acceptedMany: (n, parts, omitted, compact) => `Задачи (${formatCount(n, 'ru')}): ${parts}${!compact && omitted ? `, ещё ${formatCount(omitted, 'ru')}` : ''}`,
-  claimed: (word, _compact) => `говорит: ${word}`,
-  unmatched: ' · не сопоставлено с отдельным запуском', open: 'Открыть', openSession: title => `Открыть сессию ${title}`, startedBy: title => `запущен из ${title}`,
-  history: 'из истории сессии', during: 'запрошен во время этого плана', ran: 'Запуск', claimedLabel: 'Субагент', acceptedLabel: 'Состояние задачи',
+  again: label => `${label} снова сейчас`,
+  taskLine: (status, title) => title ? `${status}: ${title}` : status,
+  acceptedMany: (n, parts, omitted) => `Задачи (${formatCount(n, 'ru')}): ${parts}${omitted ? `, ещё ${formatCount(omitted, 'ru')}` : ''}`,
+  started: 'начат ', updated: 'обновлён ',
+  from: parent => `из ${parent}`,
+  separator: ', ',
+  unmatched: ' · не сопоставлено с отдельным запуском', open: 'Открыть', openSession: title => `Открыть сессию ${title}`,
+  history: 'из истории сессии', ran: 'Запуск', says: 'Сообщает', task: 'Задача', noLink: 'Связь с этим планом не записана',
   recordedTip: 'Запуски этой сессии и её субагентов. Завершённый запуск не означает выполненную задачу.',
   hostTip: 'Субагенты, которых сейчас показывает OpenChamber; записи запусков недоступны.', soFar: 'на данный момент', unchecked: 'остальные не проверены',
   loss: 'Некоторые запуски не записаны.', activityUnavailable: 'Текущая активность недоступна.', notEvery: 'Проверены не все субагенты.', unavailable: 'Записи запусков недоступны.',
   loadingHistory: 'Загрузка прошлой истории…', about: 'Об этих записях', loadMore: 'Загрузить ещё историю', retry: 'Повторить загрузку истории',
   loading: 'Загрузка…', showMore: n => n === null ? 'Показать ещё' : `Показать ещё ${n}`,
-  other: 'Показать ещё', records: 'Субагенты', otherLabel: 'Показать ещё субагентов', pageError: 'Не удалось загрузить ещё субагентов; попробуйте снова.',
-  subagents: 'Субагенты', aboutLabel: 'О записях субагентов', running: 'Выполняющиеся субагенты',
+  other: 'Показать ещё', groupLabel: 'Завершённые субагенты и субагенты с неизвестным результатом', pageError: 'Не удалось загрузить ещё субагентов; попробуйте снова.',
+  subagents: 'Субагенты', aboutLabel: 'О записях субагентов',
   none: 'Сейчас ничего не выполняется', noneSeen: 'Выполняющихся не видно',
   partial: 'Неполный', coverage: ' охват субагентов',
   lossText: {
@@ -91,28 +103,32 @@ const RU: typeof EN = {
     'OpenChamber показывает запуски, а не выполнение задач.',
     'Слова субагента «выполнено» и состояние задачи показаны отдельно.',
     '«Выполняется» относится к сессиям, «В работе» — к задачам.',
+    'Если не указано иное, каждый субагент здесь запрошен во время этого плана или сообщает о его задаче.',
   ],
 };
 const ZH: typeof EN = {
   source: { event: 'OpenChamber 提供的运行状态。', dispatch: 'OpenChamber 尚未确认结果。', history: '该会话最后一次完成的运行，不一定属于此任务。', host: 'OpenChamber 当前为此会话列出的状态。' },
+  chip: { waiting: '等待你处理', running: '运行中', failed: '失败', interrupted: '已中断', finished: '已结束', unknown: '未知', idle: '空闲', unconfirmed: '未确认' },
   claim: { done: '已完成', partial: '部分完成', blocked: '受阻' },
   status: { pending: '未开始', working: '进行中', blocked: '受阻', done: '已完成', skipped: '已跳过' },
-  waiting: '等待你处理', after: d => ` · 派发后 ${d}`, took: d => ` · 耗时 ${d}`,
+  after: d => ` · 派发后 ${d}`, took: d => ` · 耗时 ${d}`,
   nowTip: 'OpenChamber 当前为此会话列出的状态。上方的运行记录不变。',
   notSeen: 'OpenChamber 当前未看到此会话',
-  again: (label, compact) => `${label}（再次${compact ? '' : '，当前'}）`,
-  accepted: (word, title, compact) => compact ? `任务${word}` : `任务${word}${title ? `：${title}` : ''}`,
-  acceptedMany: (n, parts, omitted, compact) => `${formatCount(n, 'zh-CN')} 个任务：${parts}${!compact && omitted ? `，另有 ${formatCount(omitted, 'zh-CN')} 个` : ''}`,
-  claimed: (word, _compact) => `自述${word}`,
-  unmatched: ' · 未匹配到单次运行', open: '打开', openSession: title => `打开会话 ${title}`, startedBy: title => `由 ${title} 启动`,
-  history: '来自会话历史', during: '在此计划期间请求启动', ran: '运行', claimedLabel: '子智能体', acceptedLabel: '任务状态',
+  again: label => `${label}（再次，当前）`,
+  taskLine: (status, title) => title ? `${status}：${title}` : status,
+  acceptedMany: (n, parts, omitted) => `${formatCount(n, 'zh-CN')} 个任务：${parts}${omitted ? `，另有 ${formatCount(omitted, 'zh-CN')} 个` : ''}`,
+  started: '开始于 ', updated: '上次更新于 ',
+  from: parent => `来自 ${parent}`,
+  separator: '，',
+  unmatched: ' · 未匹配到单次运行', open: '打开', openSession: title => `打开会话 ${title}`,
+  history: '来自会话历史', ran: '运行', says: '自述', task: '任务', noLink: '未记录与此计划的关联',
   recordedTip: '此会话及其子智能体的运行记录。运行结束不等于任务完成。',
   hostTip: 'OpenChamber 当前列出的子智能体；没有可用的运行记录。', soFar: '截至目前', unchecked: '更多未检查',
   loss: '部分运行未被记录。', activityUnavailable: '当前活动不可用。', notEvery: '并非所有子智能体都已检查。', unavailable: '运行记录不可用。',
   loadingHistory: '正在加载更早的历史…', about: '关于这些记录', loadMore: '加载更多历史', retry: '重试加载历史',
   loading: '加载中…', showMore: n => n === null ? '显示更多' : `再显示 ${n} 条`,
-  other: '显示更多', records: '子智能体', otherLabel: '显示更多子智能体', pageError: '无法加载更多子智能体，请重试。',
-  subagents: '子智能体', aboutLabel: '关于子智能体记录', running: '运行中的子智能体',
+  other: '显示更多', groupLabel: '已结束和结果未知的子智能体', pageError: '无法加载更多子智能体，请重试。',
+  subagents: '子智能体', aboutLabel: '关于子智能体记录',
   none: '当前没有运行中的', noneSeen: '未见运行中的',
   partial: '覆盖不完整', coverage: '：子智能体覆盖',
   lossText: {
@@ -125,74 +141,146 @@ const ZH: typeof EN = {
     'OpenChamber 跟踪运行，不代表任务已完成。',
     '子智能体自述的完成情况与任务状态分开显示。',
     '“运行中”描述会话，“进行中”描述任务。',
+    '除非另有标注，这里的每个子智能体都是在此计划期间请求启动的，或报告了此计划中的任务。',
   ],
 };
 const COPY: Record<InterfaceLanguage, typeof EN> = { en: EN, ru: RU, 'zh-CN': ZH };
 const iso = (ms: number) => new Date(ms).toISOString();
+const languageOf = (env: Env) => resolveLanguage('auto', env.locale);
+const mark = () => { const m = el('span', 'ap-obs-mark'); m.setAttribute('aria-hidden', 'true'); return m; };
 
-/** The Ran line: a mark, the state words, its real host time and a justified duration. */
-function ranNode(r: Ran, env: Env, compact: boolean) {
-  const language = resolveLanguage('auto', env.locale), c = COPY[language];
+/**
+ * A recorded run counted as finished or unknown, and not shown running or waiting again now: the
+ * quiet group's rows, exactly the ones its "N finished · N unknown" summary counts (the service
+ * counts by recorded state; a launch that is not confirmed is recorded with an unknown outcome).
+ * A child the host lists without a run record is counted in no recorded part, so it is always a card.
+ */
+export const inSubagentGroup = (e: Pick<SubagentEntry, 'runId' | 'now' | 'ran'>) => !!e.runId && !e.now && (e.ran.kind === 'finished' || e.ran.kind === 'unknown');
+/** Card order: what wants the reader first. Differs from the count line's order on purpose. */
+const ORDER: Record<SubagentChip, number> = { waiting: 0, failed: 1, running: 2, idle: 3, interrupted: 4, unknown: 5, unconfirmed: 5, finished: 6 };
+/** The shown rows that are cards, by state; within a state the roster's own order holds (stable sort). */
+export const subagentCards = <T extends SubagentEntry>(rows: readonly T[]) => rows.filter((e) => !inSubagentGroup(e)).sort((a, b) => ORDER[entryChip(a)] - ORDER[entryChip(b)]);
+
+/** A clock time for the opened card: time of day, with the date when it is not today (local). */
+function clock(ms: number, env: Env, language: InterfaceLanguage, prefix = '') {
+  const d = new Date(ms), now = new Date(env.now);
+  const today = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  const options: Intl.DateTimeFormatOptions = today ? { hour: 'numeric', minute: '2-digit' }
+    : { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) };
+  let text: string;
+  try { text = new Intl.DateTimeFormat(language, options).format(d); } catch { text = d.toISOString(); }
+  // Not `data-age`: the label ticker rewrites only relative ages, never a clock time.
+  const t = el('time', '', `${prefix}${text}`);
+  t.dateTime = iso(ms);
+  t.title = absoluteTime(iso(ms), language);
+  return t;
+}
+
+/** The chip: its mark shape and word (colour only reinforces it), after a hidden separator. */
+/**
+ * The card line's spoken commas ("Title, Chip, meta"). They end the inline text of the title and of
+ * the chip word: a separator of its own between grid or flex items would be read with a space before
+ * it, because the browser pads block-level parts of an accessible name.
+ */
+const spokenComma = (language: InterfaceLanguage) => el('span', 'ap-sub-sr-comma', COPY[language].separator);
+
+function chipNode(chip: SubagentChip, language: InterfaceLanguage, comma: boolean) {
+  const c = COPY[language];
+  const n = el('span', 'ap-sub-chip');
+  n.dataset.state = chip;
+  const word = el('span', 'ap-sub-chip-word', c.chip[chip]);
+  if (comma) word.append(spokenComma(language));
+  n.append(mark(), word);
+  return n;
+}
+
+/**
+ * The line beneath the title: "from {parent}", the agent type, one relative host time worded by its
+ * source, then "not seen in OpenChamber now". Each item wraps whole; its separator trails it, so a
+ * wrapped line never starts with one. No time for the host's current word (running or waiting again)
+ * or a host-only row: no host time is known for that state.
+ */
+function metaNode(e: SubagentEntry, env: Env, language: InterfaceLanguage) {
+  const c = COPY[language], r = e.ran;
+  const items: (Node | string)[] = [];
+  if (e.parentTitle) items.push(el('span', 'ap-sub-from', c.from(e.parentTitle)));
+  if (e.agent) items.push(e.agent);
+  if (!e.now && r.time) {
+    const word = r.time.kind === 'start' ? c.started : r.time.kind === 'update' ? c.updated : r.time.kind === 'request' ? r.time.prefix : '';
+    items.push(age(iso(r.time.at), env, word));
+  }
+  if (r.notSeen) {
+    const note = testid(el('span', 'ap-obs-last', c.notSeen), 'subagent-not-seen');
+    note.setAttribute('role', 'note');
+    note.setAttribute('aria-label', c.notSeen);
+    items.push(note);
+  }
+  if (!items.length) return null;
+  const meta = el('span', 'ap-sub-card-meta');
+  items.forEach((node, i) => {
+    const item = el('span', 'ap-sub-meta-item');
+    item.append(node);
+    if (i < items.length - 1) item.append(el('span', 'ap-sub-sep', ' ·'));
+    meta.append(item);
+    if (i < items.length - 1) meta.append(' ');
+  });
+  return meta;
+}
+
+/** Run: the host's run words, any session-history note, the clock time and a justified duration. */
+function runFact(e: SubagentEntry, env: Env, language: InterfaceLanguage) {
+  const c = COPY[language], r = e.ran;
+  const box = el('span', 'ap-ran');
   const n = el('span', 'ap-obs');
   n.dataset.state = STATE[r.kind];
   n.title = c.source[r.source];
-  const mark = el('span', 'ap-obs-mark');
-  mark.setAttribute('aria-hidden', 'true');
-  n.append(mark, el('span', 'ap-obs-label', compact && r.kind === 'waiting' ? c.waiting : r.label));
-  if (r.notSeen) {
-    const qualifier = testid(el('span', 'ap-obs-last', ` · ${c.notSeen}`), 'subagent-not-seen');
-    qualifier.setAttribute('role', 'note');
-    qualifier.setAttribute('aria-label', c.notSeen);
-    n.append(qualifier);
-  }
-  if (r.time) n.append(age(iso(r.time.at), env, compact ? ' · ' : ` · ${r.time.prefix}`));
-  if (r.duration && !compact) {
+  n.append(el('span', 'ap-obs-label', r.label));
+  if (e.historical) n.append(` · ${c.history}`);
+  if (r.time) n.append(' · ', clock(r.time.at, env, language, r.time.prefix));
+  if (r.duration) {
     const d = elapsedText(r.duration.ms, language);
     if (d) n.append(el('span', 'ap-obs-last', r.duration.fromDispatch ? c.after(d) : c.took(d)));
   }
-  return n;
+  box.append(n);
+  // The host's current word for a child whose latest recorded run already ended, on its own line.
+  if (e.now) {
+    const now = el('span', 'ap-obs ap-obs-now');
+    now.dataset.state = e.now.kind;
+    now.title = c.nowTip;
+    now.append(el('span', 'ap-obs-label', c.again(e.now.label)));
+    box.append(el('br'), now);
+  }
+  return box;
 }
 
-/** The host's current word for a child whose latest recorded run already ended. */
-function nowNode(now: NonNullable<SubagentEntry['now']>, compact: boolean, language: InterfaceLanguage) {
+/** Says: the outcome word, the quoted handoff and its clock time, with the unmatched qualifier. */
+function saysFact(claim: NonNullable<SubagentEntry['claimed']>, env: Env, language: InterfaceLanguage) {
   const c = COPY[language];
-  const n = el('span', 'ap-obs ap-obs-now');
-  n.dataset.state = now.kind;
-  n.title = c.nowTip;
-  const mark = el('span', 'ap-obs-mark');
-  mark.setAttribute('aria-hidden', 'true');
-  n.append(mark, el('span', 'ap-obs-label', compact && now.kind === 'waiting' ? c.waiting : c.again(now.label, compact)));
+  const n = el('span', 'ap-claim');
+  n.dataset.outcome = claim.outcome;
+  n.append(`${c.claim[claim.outcome]} `, el('q', 'ap-claim-text', claim.summary), ' · ', clock(claim.reportedAt, env, language));
+  if (claim.association === 'session-only') n.append(el('span', 'ap-obs-last', c.unmatched));
   return n;
 }
 
-function acceptedText(a: NonNullable<SubagentEntry['accepted']>, compact: boolean, language: InterfaceLanguage) {
+/** Task: "{Status}: {title}" for one task (the status alone without a title), else the summary. */
+function taskText(a: NonNullable<SubagentEntry['accepted']>, language: InterfaceLanguage) {
   const c = COPY[language];
   const word = (s: string) => c.status[s as keyof typeof c.status];
   if (a.tasks.length === 1 && !a.omitted) {
-    const t = a.tasks[0];
-    return c.accepted(word(t.status), t.title, compact);
+    const t = a.tasks[0], status = word(t.status);
+    return c.taskLine(status.charAt(0).toLocaleUpperCase(language) + status.slice(1), t.title);
   }
   const by = new Map<string, number>();
   for (const t of a.tasks) by.set(t.status, (by.get(t.status) ?? 0) + 1);
   const parts = [...by].map(([s, n]) => `${n} ${word(s)}`).join(', ');
-  const n = a.tasks.length + a.omitted;
-  return c.acceptedMany(n, parts, a.omitted, compact);
-}
-
-function claimNode(c: NonNullable<SubagentEntry['claimed']>, env: Env, compact: boolean) {
-  const text = COPY[resolveLanguage('auto', env.locale)];
-  const n = el('span', 'ap-claim');
-  n.dataset.outcome = c.outcome;
-  if (compact) { n.textContent = text.claimed(text.claim[c.outcome], true); return n; }
-  n.append(el('span', '', text.claimed(text.claim[c.outcome], false)), el('q', 'ap-claim-text', c.summary), age(iso(c.reportedAt), env, ' · '));
-  if (c.association === 'session-only') n.append(el('span', 'ap-obs-last', text.unmatched));
-  return n;
+  return c.acceptedMany(a.tasks.length + a.omitted, parts, a.omitted);
 }
 
 function openButton(e: SubagentEntry, env: Env) {
-  const c = COPY[resolveLanguage('auto', env.locale)];
+  const c = COPY[languageOf(env)];
   if (!env.openSession || !e.openable || !e.sessionId) return null;
-  const b = testid(el('button', 'ap-link', c.open), `open-observed-${e.sessionId}`);
+  const b = testid(el('button', 'ap-sub-open', c.open), `open-observed-${e.sessionId}`);
   b.type = 'button';
   b.setAttribute('aria-label', c.openSession(e.title));
   const open = env.openSession, id = e.sessionId;
@@ -201,53 +289,48 @@ function openButton(e: SubagentEntry, env: Env) {
 }
 
 /**
- * Rail and board: one line per sub-agent (state, title, agent, real time) that expands in place to
- * every recorded fact (Ran / Claimed / Accepted, lineage, source, a verified Open).
+ * One sub-agent: a native disclosure whose summary is the title, the chip and the line beneath, and
+ * whose body lists Run, Says and Task, the no-link line where it applies, then a verified Open.
+ * The nesting level stays exposed (`aria-level`); lineage is the visible "from {parent}".
  */
-function expandRow(e: SubagentEntry, env: Env, agent = true) {
-  const language = resolveLanguage('auto', env.locale), c = COPY[language];
-  const li = testid(el('li', 'ap-obs-row ap-obs-xrow'), `subagent-row-${e.key}`);
+/** `factsComplete`: the plan's task facts are read in full for its current revision. Without them a
+ * missing Task fact proves nothing, so the no-link line waits. */
+function card(e: SubagentEntry, env: Env, factsComplete: boolean) {
+  const language = languageOf(env), c = COPY[language];
+  const chip = entryChip(e);
+  const li = testid(el('li', 'ap-sub-card'), `subagent-row-${e.key}`);
   li.dataset.role = 'child';
   li.dataset.depth = String(e.depth);
   if (e.runId) li.dataset.run = e.runId;
   if (e.sessionId) li.dataset.session = e.sessionId;
   li.dataset.ran = e.ran.kind;
   if (e.now) li.dataset.now = e.now.kind;
-  li.style.setProperty('--depth', String(Math.min(e.depth, 6)));
+  li.dataset.chip = chip;
   li.setAttribute('aria-level', String(e.depth));
-  const d = testid(el('details', 'ap-obs-x'), `subagent-toggle-${e.key}`);
-  const summary = el('summary', 'ap-obs-line');
-  const title = el('span', 'ap-obs-title', e.title);
-  summary.append(title);
-  if (e.parentTitle) summary.append(el('span', 'ap-sr', `, ${c.startedBy(e.parentTitle)}`));
-  // Agent, state words with real time, and the chevron wrap together under a long title.
-  const end = el('span', 'ap-obs-end');
-  // Work Status keeps the agent in the expanded facts only, so a running row fits one line.
-  if (e.agent && agent) end.append(el('span', 'ap-obs-agent', e.agent));
-  end.append(e.now ? nowNode(e.now, true, language) : ranNode(e.ran, env, true), icon('chevron-down'));
-  summary.append(end);
+  const d = testid(el('details', 'ap-sub-card-x'), `subagent-toggle-${e.key}`);
+  const summary = el('summary', 'ap-sub-card-line');
+  const meta = metaNode(e, env, language);
+  const title = el('span', 'ap-sub-card-title', e.title);
+  title.append(spokenComma(language));
+  summary.append(icon('chevron-down'), title, chipNode(chip, language, !!meta));
+  if (meta) summary.append(meta);
   d.append(summary);
-  const body = el('div', 'ap-obs-body');
-  const meta = [e.agent, e.historical ? c.history : null, e.duringPlan ? c.during : null, e.parentTitle ? c.startedBy(e.parentTitle) : null].filter((x): x is string => !!x);
-  if (meta.length) body.append(el('div', 'ap-obs-meta', meta.join(' · ')));
-  const facts = el('dl', 'ap-obs-facts');
+  const body = el('div', 'ap-sub-card-body');
+  const facts = el('dl', 'ap-sub-facts');
   const add = (term: string, value: Node, hook: string) => { const f = el('div'); f.dataset.fact = hook; f.append(el('dt', '', term)); const dd = el('dd'); dd.append(value); f.append(dd); facts.append(f); };
-  const ran = el('span', 'ap-ran');
-  ran.append(ranNode(e.ran, env, false));
-  if (e.now) ran.append(el('br'), nowNode(e.now, false, language));
-  add(c.ran, ran, 'ran');
-  if (e.claimed) add(c.claimedLabel, claimNode(e.claimed, env, false), 'claimed');
-  if (e.accepted) add(c.acceptedLabel, el('span', 'ap-obs-assign', acceptedText(e.accepted, false, language)), 'accepted');
+  add(c.ran, runFact(e, env, language), 'ran');
+  if (e.claimed) add(c.says, saysFact(e.claimed, env, language), 'claimed');
+  if (e.accepted) add(c.task, el('span', 'ap-obs-assign', taskText(e.accepted, language)), 'accepted');
   body.append(facts);
+  // Unless marked otherwise each row was requested during this plan or reports a task of it (ⓘ).
+  // Session history says so in Run; a reported task is itself the recorded link.
+  if (factsComplete && !e.tasksElsewhere && !e.duringPlan && !e.historical && !e.accepted) body.append(testid(el('p', 'ap-sub-nolink', c.noLink), 'subagent-no-link'));
   const open = openButton(e, env);
-  if (open) body.append(open);
+  if (open) { const actions = el('div', 'ap-sub-card-actions'); actions.append(open); body.append(actions); }
   d.append(body);
   li.append(d);
   return li;
 }
-
-/** Running now, from the host (including a finished run's child running again); everything else folds. */
-const running = (e: SubagentEntry) => e.now ? e.now.kind === 'active' : e.ran.kind === 'active';
 
 const NOTE: Record<InterfaceLanguage, Record<RosterNote['kind'], string>> = { en: {
   'runs-unavailable': 'Run records aren’t available from this progress service, so only sub-agents OpenChamber lists now are shown.',
@@ -299,12 +382,12 @@ const NOTE: Record<InterfaceLanguage, Record<RosterNote['kind'], string>> = { en
 /** Only action-changing states keep their own line; qualifications use the surface-wide note. */
 export const separateNote = (n: RosterNote) => n.kind === 'runs-error' || n.kind === 'capture-off';
 
-/** Finished and unknown records are history, not what matters now: they sit behind Show more. */
+/** Finished and unknown records are history, not what matters now: they sit on the quiet group's summary. */
 const LATER: ReadonlySet<SummaryPart['kind']> = new Set(['finished', 'unknown']);
 
 /**
  * One count line. `subagent-count` leads the section with what matters now (waiting, running,
- * failed, interrupted); `subagent-count-more` opens the Show more disclosure with the rest. With
+ * failed, interrupted); `subagent-count-more` is the quiet group's summary with the rest. With
  * nothing current to lead with, the lead says so plainly, never "0+".
  */
 function summaryNode(r: Roster, parts: SummaryPart[], language: InterfaceLanguage, later = false, tag: 'p' | 'span' = 'p') {
@@ -339,25 +422,29 @@ export function earlierPager(r: Pick<Roster, 'earlier' | 'earlierTotal' | 'canPa
 }
 
 /**
- * Rail and board: every record that is not running now, folded under one summary line. Waiting,
- * failed, interrupted, finished, idle and unknown keep their own words; the existing pager reads on.
+ * The quiet group: recorded runs counted as finished or unknown, as divided rows in one container,
+ * behind a summary that states those counts (`subagent-count-more`), or the existing "Show more"
+ * when there is none to state. The existing pager is its last control. It exists whenever it has
+ * rows or a pager, so every record stays reachable; a failed or interrupted run the pager brings in
+ * is a card in its state's place, not a row here.
  */
-function recordsNode(r: Roster, v: SubagentsView, rest: SubagentEntry[], agent = true, later: SummaryPart[] = []) {
-  const language = resolveLanguage('auto', v.env.locale), c = COPY[language];
+function groupNode(r: Roster, v: SubagentsView, rows: SubagentEntry[], later: SummaryPart[] = []) {
+  const language = languageOf(v.env), c = COPY[language];
   const step = EARLIER_STEP[v.surface];
   const visible = Math.max(step, v.runs?.shown ?? 0);
-  const total = rest.length + r.earlierTotal;
   const runs = v.runs;
   const label = earlierPager(r, runs, visible, step, language);
-  if (!total && !label && !(v.surface === 'status' && runs?.pageError)) return null;
-  const more = testid(el('details', 'ap-obs-more'), 'observed-more');
-  const partial = !r.recorded || r.notes.some(n => !['capture-off', 'host-truncated', 'host-gaps', 'host-activity-unavailable'].includes(n.kind));
-  more.append(el('summary', '', `${r.featured.some(running) ? c.other : c.records}${total > 0 ? ` · ${total}${partial ? '+' : ''}` : ''}`));
-  if (later.length) more.append(summaryNode(r, later, language, true));
-  const list = el('ul', 'ap-obs-list');
-  list.setAttribute('aria-label', c.otherLabel);
-  for (const e of [...rest, ...r.earlier.slice(0, visible)]) list.append(expandRow(e, v.env, agent));
-  if (list.childElementCount) more.append(list);
+  if (!rows.length && !label && !(v.surface === 'status' && runs?.pageError)) return null;
+  const more = testid(el('details', 'ap-sub-group'), 'observed-more');
+  const summary = el('summary', 'ap-sub-group-line');
+  summary.append(icon('chevron-down'), later.length ? summaryNode(r, later, language, true, 'span') : el('span', 'ap-sub-group-other', c.other));
+  more.append(summary);
+  if (rows.length) {
+    const list = el('ul', 'ap-sub-quiet');
+    list.setAttribute('aria-label', c.groupLabel);
+    for (const e of rows) list.append(card(e, v.env, v.facts?.kind === 'complete'));
+    more.append(list);
+  }
   if (v.surface === 'status' && runs?.pageError) more.append(testid(el('p', 'ap-note', c.pageError), 'subagent-page-error'));
   if (runs && label) {
     const b = testid(el('button', 'ap-link ap-sub-page', label), 'subagent-more');
@@ -394,24 +481,29 @@ function coverageNode(notes: RosterNote[], runs: RunsPanel | null, language: Int
 }
 
 const visibleTone = (n: RosterNote): WarningTone => n.kind === 'capture-off' ? 'info' : 'warning';
-/** What every sub-agent presentation draws from one roster: the lead and tucked counts, the rows and the separate failed-read lines. */
+/**
+ * What every sub-agent presentation draws from one roster: the lead count line, the cards, the quiet
+ * group with its counts and pager, and the separate failed-read lines. The shown rows are exactly the
+ * roster's featured rows plus the earlier rows the pager has revealed so far, regrouped by state.
+ */
 function rosterParts(v: SubagentsView) {
-  const language = resolveLanguage('auto', v.env.locale);
+  const language = languageOf(v.env);
   const r = rosterFor(v, language);
   if (!r) return null;
-  const compact = v.surface === 'status';
-  // Lead with what matters now; finished and unknown counts open Show more (kept in the lead only
-  // when there is no disclosure to hold them, so no count is ever dropped). The lead line is always
-  // there: with no current part, even with no count at all (idle task-linked rows only), it says so.
+  const visible = Math.max(EARLIER_STEP[v.surface], v.runs?.shown ?? 0);
+  const shown = [...r.featured, ...r.earlier.slice(0, visible)];
+  // Lead with what matters now; finished and unknown counts sit on the group's summary (kept in the
+  // lead only when there is no group to hold them, so no count is ever dropped). The lead line is
+  // always there: with no current part, even with no count at all (idle task-linked rows only), it says so.
   let lead = r.summary.filter((s) => !LATER.has(s.kind)), later = r.summary.filter((s) => LATER.has(s.kind));
-  const records = recordsNode(r, v, r.featured.filter((e) => !running(e)), !compact, later);
+  const records = groupNode(r, v, shown.filter(inSubagentGroup), later);
   if (!records) { lead = r.summary; later = []; }
-  const now = r.featured.filter(running);
+  const cards = subagentCards(shown);
   let list: HTMLElement | null = null;
-  if (now.length) {
-    list = el('ul', 'ap-obs-list');
-    list.setAttribute('aria-label', COPY[language].running);
-    for (const e of now) list.append(expandRow(e, v.env, !compact));
+  if (cards.length) {
+    // Named by its section (the board line) or its sheet region (the rail); no second label.
+    list = el('ul', 'ap-sub-cards');
+    for (const e of cards) list.append(card(e, v.env, v.facts?.kind === 'complete'));
   }
   // The shell already shows recording-off once for the whole surface.
   const notes = coverageNode(r.notes.filter(n => separateNote(n) && n.kind !== 'capture-off'), v.runs, language);
@@ -434,7 +526,7 @@ export function subagentsBlock(v: SubagentsView): HTMLElement | null {
   if (!parts) return null;
   const { r, language, lead, records, list, notes } = parts, c = COPY[language];
   const compact = v.surface === 'status';
-  // Running rows on one line each, every other record folded. Work Status has no indicator.
+  // Cards by state, finished and unknown records in the quiet group. Work Status has no indicator.
   const section = testid(el('section', 'ap-section ap-census ap-census-calm'), 'subagent-activity');
   markSection(section, r, v);
   section.setAttribute('aria-label', c.subagents);
@@ -503,8 +595,8 @@ export const SUBAGENT_SHEET = 'subagents';
 const SHEET_CLOSE: Record<InterfaceLanguage, string> = { en: 'Close', ru: 'Закрыть', 'zh-CN': '关闭' };
 /**
  * The rail footer's sub-agent part, or null exactly when the section would be absent. The entry
- * states the current counts; it opens the same rows, records and pager in a painted sheet. A failed
- * run read and its Retry stay at the bar, outside the sheet.
+ * states the current counts; it opens the same cards, quiet group and pager in a painted sheet. A
+ * failed run read and its Retry stay at the bar, outside the sheet.
  */
 export function railSubagents(v: SubagentsView, overlay: OverlayOwner): { id: string; group: HTMLElement; alerts: HTMLElement[] } | null {
   const parts = rosterParts(v);
@@ -552,7 +644,7 @@ export function railSubagents(v: SubagentsView, overlay: OverlayOwner): { id: st
 
 /**
  * The board's one sub-agent line under the plan: the heading word and the lead counts on one line
- * that expands in place to the same rows, records and pager. Its open state is the frame's
+ * that expands in place to the same cards, quiet group and pager. Its open state is the frame's
  * ordinary disclosure memory (never stored). A failed run read and its Retry stay outside it.
  */
 export function subagentLine(v: SubagentsView): HTMLElement | null {

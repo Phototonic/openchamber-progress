@@ -75,6 +75,7 @@ export function rosterSnapshot(ids: RosterIds) {
   const section = document.querySelector<HTMLElement>('[data-testid="subagent-activity"]');
   const rows = Array.from(section?.querySelectorAll<HTMLElement>('[data-testid^="subagent-row-"]') ?? []).map(r => ({
     session: r.dataset.session ?? null, recorded: !!r.dataset.run, ran: r.dataset.ran ?? null, now: r.dataset.now ?? null, depth: r.dataset.depth ?? null,
+    // A card (outside the quiet group of finished and unknown records).
     featured: !r.closest('[data-testid="observed-more"]'),
     facts: Array.from(r.querySelectorAll<HTMLElement>('[data-fact]')).map(f => f.dataset.fact!),
   }));
