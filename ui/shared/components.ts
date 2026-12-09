@@ -749,6 +749,8 @@ export class ProgressShell {
     this.panel = panel;
     if (previous && previous !== panel) this.closePanel?.(previous);
   }
+  /** The part of the reading key that is not the plan: what the OpenSpec panel lives and dies with. */
+  private base = '';
   private menu: ReturnType<typeof moreMenu> | null = null;
   private settings: ReturnType<typeof moreMenu> | null = null;
   private focus: 'heading' | 'more' | 'settings' | 'document' | 'document-heading' | null = null;
@@ -763,11 +765,14 @@ export class ProgressShell {
   private go: ((view: DetailView) => void) | null = null;
   private review: { key: string; revision: number | null } | null = null;
   private newHistory = false;
-  reset(keepSetup = false) {
+  reset(keepSetup = false, keepOpenSpec = false) {
     // Same-reading data refreshes (including capture changes) keep Setup usable.
     // Reconcile still closes Setup and More if the account, authority or selection changes.
+    // The OpenSpec panel belongs to the session and the worktree, not to the plan, so a refresh or a plan appearing keeps it too:
+    // the reading ends only when its own context does.
+    const keepChanges = this.panel === 'openspec' && (keepSetup || keepOpenSpec);
     if (keepSetup && this.panel === 'setup') this.closePanel?.('setup');
-    else { this.setPanel(null); this.closePanel = undefined; }
+    else if (!keepChanges) { this.setPanel(null); this.closePanel = undefined; }
     if (!keepSetup) { this.key = ''; this.menu?.dispose(); this.menu = null; this.settings?.dispose(); this.settings = null; }
     this.review = null; this.newHistory = false; this.focus = null; this.previousView = 'list'; this.go = null;
   }
@@ -779,8 +784,9 @@ export class ProgressShell {
   }
   /** Reconcile selection before callers decide which view is active, not only during paint. */
   reconcile<U>(vc: ViewContext<U>, plan: PlanView | null, options: { board?: boolean; scope?: string } = {}) {
+    const base = JSON.stringify([vc.ctx.connection?.account, vc.identity, options.board ? null : vc.session?.id, options.scope]);
     const key = JSON.stringify([vc.ctx.connection?.account, vc.identity, options.board ? null : vc.session?.id, options.scope, plan?.key]);
-    if (key !== this.key) { this.reset(); this.key = key; }
+    if (key !== this.key) { this.reset(false, base === this.base); this.key = key; this.base = base; }
     this.board = !!options.board;
     // The reading the overlays belong to: a change of it closes whatever is open (docs/ui.md Overlays).
     vc.overlay.setReading(this.key);
