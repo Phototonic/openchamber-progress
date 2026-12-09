@@ -349,7 +349,7 @@ Entries `ui/{panel,status,page}/index.html` load `main.js`, the generated instal
 - Capture changes made in Setup keep the panel open with refreshed state. Same-reading data resets retire the step presentation without closing Setup; account, authority or selection changes still close it.
 - Unconfigured service: a setup-needed state that says "Agent Progress is not set up yet", with help about connecting it to OpenCode (never the plan-picker help) and one **Set up** action on the rail, the board and Work Status. On the rail and board the action opens Setup, the same panel as Settings → Setup: it asks for Setup's status (`GET /v1/setup`) and sends no setup mutation, and it is not offered while Setup is already open. Work Status's action opens the rail. Settings → Setup stays reachable. Language, Setup and Troubleshooting remain reachable without a plan or after a failed read. After install, the reload notice remains.
 
-![The selected session's plan with its map and compact Needs you line (synthetic example)](images/session-selected.png)
+![The selected session's plan on the rail: title with a plan picker and More, the state word with the whole-plan bar and fraction, the plan view switch with its Map, and the footer bar with Nothing running now and Needs you (synthetic example)](images/session-selected.png)
 
 **Work Status (`ui/status`).** Compact, scoped only to the section's explicit selected session.
 - **Automatic** features the most recently reported active plan with explicitly working task IDs (stable plan-key tie-break). Without one, it keeps the existing scoped ordering: owned-first, then active/recent within each ownership group, including the existing finished/cancelled fallback. Live Running/Idle labels never determine selection or completion.
@@ -369,7 +369,7 @@ Entries `ui/{panel,status,page}/index.html` load `main.js`, the generated instal
 - `setHeight` follows content through the existing bounded height synchronizer; no roster disclosures remain. Each paint asks once. An already-measured layout or detached root cannot send another request. A dropped request is retried at most three times with growing animation-frame waits (about 100, 200 and 400 ms), with at most one pending check; a newer paint, hiding or closing cancels it. Hidden paints send and queue nothing; showing sends only the latest height. A host resize, including clamping to its 480 px maximum, counts as applied and is not retried, nor is a later height above that cap. Retired checks never cancel or delay newer ones. The frame never writes a badge.
 - `status-card.test.ts` exercises the actual entry's rendering contract, scoped/hidden counts, age and quiet boundaries, the featured plan's word apart from the session count, closing words and every read-error line. `design-status-qa.ts --source --chromium <binary> --artifacts <dir>` renders three languages at 190/280/390 px in light/dark, two 1/2 plans in one session (Waiting for you, In progress, and Blocked after hiding the request), the longest waiting label at 190 px, narrow lifecycle/empty/loading/error states, incomplete-zero counts without a badge or zero-plus accessible name, real keyboard and phone-tap picker/count actions, and Status-frame accessibility names and summary. It uses a disposable real HTTP/SQLite service and synthetic SDK/device storage; this is not native-host, physical-phone or screen-reader-speech certification.
 
-![Compact Work Status at 280 px in dark theme: title with position picker, whole-plan bar and fraction, running and Needs you counts, and Open progress (synthetic example)](images/design-refactor/S4/work-status-280.png)
+![Compact Work Status at 280 px in dark theme: title with position picker, the state word with the fraction and whole-plan bar, the running count and Open progress (synthetic example)](images/design-refactor/S4/work-status-280.png)
 
 **Fullscreen page (`ui/page`).**
 - **Large libraries.** One board projection owns filtering, ordering, project groups and recorded/live locations. It is invalidated by list membership, session/project/worktree snapshots, binding and source trust, filters, Current/Archived, search reading and language; a progress revision alone is not its identity. Session lookup keeps cross-project/directory identifier ambiguity, and directory membership still requires the exact checkout or an unambiguous ready worktree. Unrestricted filtering builds no choice list; location choices are materialised when Filters opens.
@@ -775,7 +775,7 @@ support summary or **Setup → What Setup changes on this computer**, not in
 default notices or accessible names. Diagnostic values in Advanced details use
 the surrounding interface font, including at phone width.
 
-![Troubleshooting with Advanced details expanded at phone width (synthetic example)](images/reporting-health.png)
+![Troubleshooting with Advanced details expanded at phone width in dark theme (synthetic example)](images/reporting-health.png)
 
 History qualifies partial comparisons neutrally with **Some earlier changes
 couldn’t be compared**; a missing earlier plan separately says that totals
@@ -1083,7 +1083,7 @@ message box, edit and send. Hide confirms its device-only scope until the task
 changes and offers Undo. Recording off appears once at surface level, not again
 inside the inbox or sub-agent roster.
 
-![Needs you below the plan’s List view, with Why, Asks you to and trailing-plus waiting time in dark theme (synthetic example)](images/needs-you-dark.png)
+![The Needs you sheet opened from the rail's footer bar over the plan in dark theme: the longest known wait, the This session and All plans switch, and a row with its category and waiting time (synthetic example)](images/needs-you-dark.png)
 
 Positive counts show N only after a complete ungapped traversal (and complete session
 plan list); otherwise N+. Zero has no number or badge, complete or incomplete.
@@ -1243,7 +1243,7 @@ outcome or counts and disappears when the session is listed again. Missing or
 stale census data, incomplete directory coverage, truncation, conflicts or cycles
 never prove absence and never show the qualifier. Terminal runs never show it.
 
-![The rail keeps sub-agents in a compact line until you ask to see more (synthetic example)](images/subagent-runs-rail.png)
+![The Sub-agents sheet: one card per sub-agent with a state chip (waiting for you, failed, running, interrupted), and the finished and unknown runs in a quiet group below (synthetic example)](images/subagent-runs-rail.png)
 
 - **A plan in scope is required (defect A).** Rail: the plan shown for the selected session. Work Status: the featured plan. Page: the selected plan, rooted in its coordinator (`ownerSessionId`), verified-source plans only, independent of the host's selection; the History and Plan document panels have no roster. Without a plan in scope — including "No plan reported for this session", a draft, a child session without a plan, or a page with no plan selected — there is no section, heading, count, root row, history control or prompt, however many children the host lists or runs. Such views start no sub-agent read or reconciliation, and a plan → no-plan change retires the visit so held replies paint nothing. With a plan in scope, the section is still absent when there is nothing useful (no running, waiting, task-linked or recorded child). This is display gating only: the companion keeps capturing dispatches and plan-free child handoffs.
 - **Placement.** On the rail, sub-agents are an entry in the footer bar that opens the roster in a sheet (see Surfaces › Rail footer bar); a failed run read and its retry stay at the bar. Recording off is not repeated there: the surface's own **Recording is off** line covers it. On the board, the section under the plan is one line (`subagent-line`, a native `details` disclosure) with the heading and the lead counts; it expands in place to the roster. A failed run read stays visible beside it.
@@ -2099,7 +2099,7 @@ Each production frame passes its attribution projection (`mapAttribution`, see S
 - **Forced colours and reduced motion.** Status uses words plus distinct mark shapes, selection a `Highlight` border, chain relationships outlines and tags, and arrows system colours, so nothing depends on colour: working arrows keep round beads, blocked arrows a bar before the head and skipped arrows dashes. Pans, zooms and anchoring are instant. Reduced motion stops the moving beads; they stay in place with the same meaning. Arrows are decorative; the selected waiting task's inspector says how many of its prerequisites are reported working or explicitly blocked (an in-progress task is not waiting, so it has no such sentence even when its arrows show beads), and Map help explains the arrow key. Motion starting or stopping never changes card names, focus or what the map announces.
 - **Limits.** Card titles are clamped, with full text in the accessible name and summary. Only the frame acted in announces, never polls. Current browser checks inspect the accessibility tree and live region, not native screen-reader speech. Earlier map layouts had isolated Orca speech-text verification; that is not certification of this layout or other screen readers. Synthetic browser evidence is not physical-phone, native-host resizing or rail-close acceptance.
 
-![Single-row phone map with space to pan above and below the cards](images/phone-single-row-map.png)
+![Single-row phone map opened with its only row centred in the frame, so there is room to pan on every side](images/phone-single-row-map.png)
 
 Phone QA retains native first-tap Help open/close and Map | List switching before gestures. In Chromium touch emulation, the same raw first tap after a canvas pan was suppressed on Help, an independent native disclosure and a plain button outside the map alike: all received uncancelled touch events but no mouse or click events. The driver records that control comparison in `post-pan-controls.json` and requires Help to match the native controls, without retrying to pass. This is a browser/CDP limitation, not evidence that post-pan tapping works on a physical phone; that check remains pending.
 

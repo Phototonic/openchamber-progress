@@ -115,7 +115,7 @@ Language follows **Settings → Language**, including before setup is complete; 
 Setup action. Troubleshooting's Advanced details and copied support summary
 retain the diagnostic vocabulary needed for support.
 
-![Fresh Setup with the recording state, optional progress folder and collapsed technical disclosure (synthetic example)](images/setup-fresh.png)
+![Fresh Setup at phone width in dark theme: the recording state, the optional progress folder with the recommended folder, Review configuration and a collapsed Details disclosure (synthetic example)](images/setup-fresh.png)
 
 Each request has a 17-second work deadline and an 18-second response deadline
 below the host's 20-second limit, and no step starts a process. Health remains

@@ -1,4 +1,6 @@
 // Dark documentation captures from freshly built guests, a synthetic plan and disposable service.
+// Output names and where the guide and README use them: rail-list (README rail), rail (session-selected), rail-needs-you
+// (needs-you-dark), board-search (README board and board-search-results), no-session (no-session-draft), map-NN (map-arrows.gif).
 // Build first; no live profile, host or model. Outputs are reviewed before copying into docs/images.
 // Usage: interface-doc-images.ts --chromium <binary> --artifacts <directory>
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -78,6 +80,12 @@ try {
   await show('panel', 390, 844);
   await wait('panel', `!!d.querySelector('[data-testid="map-card-task-b"]')`);
   await shot('panel', 'rail');
+  // The footer bar's Needs you entry opens its sheet over the plan; a second press closes it.
+  await click('panel', '[data-testid="needs-you-toggle"]');
+  await wait('panel', `!!d.querySelector('[data-testid="needs-you-sheet"]')&&!!d.querySelector('[data-testid="needs-you-row"]')`);
+  await shot('panel', 'rail-needs-you');
+  await click('panel', '[data-testid="needs-you-toggle"]');
+  await wait('panel', `!d.querySelector('[data-testid="needs-you-sheet"]')`);
   await click('panel', '[data-testid="plan-view-list"] button');
   await wait('panel', `!!d.querySelector('[data-testid="item-toggle-task-b"]')`);
   await shot('panel', 'rail-list');
@@ -90,6 +98,12 @@ try {
   await show('page', 1280, 900);
   await wait('page', `!!d.querySelector('[data-testid="map-card-task-b"]')`);
   await shot('page', 'board');
+  // Capture the actual live arrow animation, not reconstructed image frames, on the open board map
+  // (no card selected, so no panel covers the arrows and the blocked prerequisite's stop bar).
+  for (let i = 0; i < 24; i++) {
+    await new Promise(r => setTimeout(r, 100)); // recording cadence, not a readiness wait
+    await shot('page', `map-${String(i).padStart(2, '0')}`);
+  }
   await click('page', '[data-testid="map-help-trigger"]');
   await wait('page', `d.querySelector('[data-testid="map-help"]').open`);
   await shot('page', 'board-help');
@@ -97,11 +111,6 @@ try {
   await click('page', '[data-testid="map-card-task-b"]');
   await wait('page', `d.querySelector('[data-testid="map-inspector"]').dataset.selected==='task-b'`);
   await shot('page', 'board-selected');
-  // Capture the actual live arrow animation, not reconstructed image frames.
-  for (let i = 0; i < 24; i++) {
-    await new Promise(r => setTimeout(r, 100)); // recording cadence, not a readiness wait
-    await shot('page', `map-${String(i).padStart(2, '0')}`);
-  }
   await click('page', '[data-testid="search-query"] input');
   await c.send('Input.insertText', { text: 'pages' });
   await guest('page', `w.__searchAnnouncements=[];new w.MutationObserver(records=>{const n=d.querySelector('[data-testid="search-announcer"]');if(n?.textContent&&records.some(r=>r.target===n||n.contains(r.target)))w.__searchAnnouncements.push(n.textContent)}).observe(d.body,{subtree:true,childList:true,characterData:true});return true`);
