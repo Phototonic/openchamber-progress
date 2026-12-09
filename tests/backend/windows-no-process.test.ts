@@ -13,9 +13,10 @@ import {Store,digest} from '../../shared/store.ts';
 import {copyRoot,installStandin,isAlive,killIfAlive,readRecords,testedReleases} from './openspec-fixture.ts';
 import {createServer} from 'node:net';
 import {EventEmitter} from 'node:events';
-import {createCommandRunner,type ChildLike,type CommandRunner,type SpawnOptions} from '../../service/openspec-cli.ts';
+import {createCommandRunner,type ChildLike,type CommandRunner,type RunnerEvent,type SpawnOptions} from '../../service/openspec-cli.ts';
 import type {CommandResolver,ConfinedReader,ConfinedRoot,ReadScope,ResolvedCommand} from '../../shared/openspec.ts';
-import type {ServiceRunFolders} from '../../service/openspec-runfolder.ts';
+import {createRunFolders,type ServiceRunFolders} from '../../service/openspec-runfolder.ts';
+import {createConfinedReader} from '../../service/openspec-root.ts';
 
 /** Windows permission checks must never start a process. Portable proof: an
  * isolated source copy is switched to the Windows code path (the platform flag and
@@ -453,4 +454,47 @@ test(`${platform} runner: shutdown stops the command that is running, removes it
   const startedBefore=stuck.started.length;
   assert.deepEqual(await stuck.runner.list(stuck.scope,false),{ok:false,outcome:'failed',reason:'command-failed'});
   assert.equal(stuck.started.length,startedBefore,'nothing starts once the service is ending');
+});
+
+test('shutdown stops a command whose leader has exited while a descendant still holds its output: the descendant is gone and the run folder removed',{skip:!posix&&'the case needs process groups',timeout:60000},async()=>{
+  fs.mkdirSync('/tmp/opencode',{recursive:true});
+  const root=fs.mkdtempSync('/tmp/opencode/openspec-holder-');
+  const holders:number[]=[];
+  try{
+    const copy=copyRoot('basic',path.join(root,'roots'));
+    const opened=await createConfinedReader().open(copy.root);
+    assert.equal(opened.state,'ready');
+    const worktree=(opened as {root:ConfinedRoot}).root;
+    // A command whose leader hands its output to a grandchild of the same group and ends at once; the grandchild keeps running.
+    const pidFile=path.join(root,'holder.pid'),script=path.join(root,'command.js');
+    fs.writeFileSync(script,[
+      "const {spawn}=require('node:child_process');const fs=require('node:fs');",
+      "const args=process.argv.slice(2);",
+      "if(args[0]==='version'){process.stdout.write('{\"version\":\"2.2.0\"}');}",
+      "else if(args[0]==='--holder'){setTimeout(()=>process.exit(0),30000);setInterval(()=>{},1000);}",
+      `else{const held=spawn(process.execPath,[__filename,'--holder'],{stdio:['ignore','inherit','ignore']});fs.writeFileSync(${JSON.stringify(pidFile)},String(held.pid));setTimeout(()=>process.exit(0),50);}`,
+    ].join('\n'));
+    const state=path.join(root,'state');fs.mkdirSync(state,{mode:0o700});
+    const resolver:CommandResolver={resolve:async()=>({ok:true,form:'node-script',program:process.execPath,leadingArguments:[script],manifestVersion:'2.2.0',fingerprint:'holder'})};
+    const releases:RunnerEvent[]=[];
+    const runner=createCommandRunner({resolver,reader:createConfinedReader(),env:{PATH:path.dirname(process.execPath)} as NodeJS.ProcessEnv,
+      runFolders:createRunFolders({environment:{platform:'posix',xdgStateHome:state,home:path.join(root,'home'),protectedFolders:[]}}),observe:event=>{releases.push(event);},limits:{deadlineMs:30000}});
+    const read=runner.list({root:worktree,store:null,signal:new AbortController().signal},false);
+    for(const deadline=Date.now()+10000;!fs.existsSync(pidFile)&&Date.now()<deadline;)await new Promise(resolve=>setTimeout(resolve,20));
+    holders.push(Number(fs.readFileSync(pidFile,'utf8')));
+    assert.ok(isAlive(holders[0]!),'the grandchild runs');
+    await new Promise(resolve=>setTimeout(resolve,300)); // the leader has gone by now; the read is still waiting for the output to end
+    const begin=performance.now();
+    await Promise.race([runner.shutdown(),new Promise((_,reject)=>setTimeout(()=>reject(new Error('shutdown took too long')),5000))]);
+    assert.ok(performance.now()-begin<4000);
+    assert.equal((await read).ok,false);
+    for(const deadline=Date.now()+3000;isAlive(holders[0]!)&&Date.now()<deadline;)await new Promise(resolve=>setTimeout(resolve,25));
+    assert.equal(isAlive(holders[0]!),false,'the descendant holding the output is gone');
+    const runs=path.join(state,'agent-progress-runtime','runs');
+    assert.deepEqual(fs.readdirSync(runs),[],'the run folder was removed');
+    assert.ok(releases.some(event=>event.kind==='release'&&event.removed));
+  }finally{
+    for(const pid of holders)killIfAlive(pid);
+    fs.rmSync(root,{recursive:true,force:true});
+  }
 });
