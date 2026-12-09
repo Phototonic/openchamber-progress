@@ -414,7 +414,7 @@ The rail's sub-agent sheet and the board's sub-agent line SHALL show each listed
 - **AND** a finished run whose task is reported blocked stays in this group, and its Task fact says blocked when opened
 
 #### Scenario: Finished run running again
-- **WHEN** the host shows a recorded run that is counted as finished running, or waiting for the user, again now
+- **WHEN** a recorded run counted as finished is shown by the host running, or waiting for the user, again now
 - **THEN** it is a Running or Waiting for you card in that state's place, outside the finished and unknown group, and its line shows no time
 - **AND** the count line counts it exactly as before
 

@@ -72,11 +72,11 @@ The rail sheet and the board line list the same sub-agents as before, laid out s
 |---|---|
 | The host shows the child waiting on a question or permission | Waiting for you |
 | Recorded or host-listed as running, including running again after a recorded end and retrying | Running |
-| Recorded failed run; a launch request that failed before a run was confirmed | Failed |
+| Recorded failed run | Failed |
 | Recorded interrupted run | Interrupted |
 | Recorded finished run | Finished |
 | Open run the host saw go idle with no outcome; a host-listed child whose turn ended or failed | Idle |
-| Launch requested, or not confirmed by the host | Not confirmed |
+| Launch requested, not confirmed by the host, or a launch request that failed before a run was confirmed | Not confirmed |
 | Outcome unknown, session history without an outcome, state unknown, or current activity unavailable | Unknown |
 
 The exact existing words ("Waiting for permission", "Running again now", "Turn failed", "Launch requested; not confirmed yet", an interruption reason, a safe error type) stay, unshortened, in the opened card's Run fact. The roster model cannot derive every chip from its present state kind, because a pending launch, a failed launch and an unknown outcome share one kind. It therefore gains one presentation field naming the chip. Counts, the featured set, the model's ordering and every recorded word are untouched.
