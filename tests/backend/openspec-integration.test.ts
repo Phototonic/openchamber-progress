@@ -566,7 +566,7 @@ test('a task file behind a link is not shown as complete from the command\'s rep
   } finally { await h.close(); }
 });
 
-test('a task file behind a link is not shown as complete in the listing either', { skip: skipWindows, todo: 'the command listing takes counts from the command\'s reply without reading the task files' }, async () => {
+test('a task file behind a link is not shown as complete in the listing either', { skip: skipWindows }, async () => {
   const h = await startHarness(RELEASES[0]!);
   try {
     const copy = h.addRoot('basic', { name: 'linked-listing' });
