@@ -19,6 +19,7 @@ import * as source from '../../ui/shared/source.ts';
 import * as language from '../../ui/shared/language.ts';
 import * as sessionContext from '../../ui/shared/session-context.ts';
 import { launchNeedsYouService } from '../fixtures/needs-you.ts';
+import { provenanceLines } from './provenance-lines.ts';
 
 type Fixture = Awaited<ReturnType<typeof launchNeedsYouService>>;
 type Rec = Record<string, any>;
@@ -237,10 +238,13 @@ test('a cleanup generation change between detail pages restarts the read; persis
 });
 
 test('summary exports omit blocker details, provenance and waits, and say so', async () => {
-  // The provenance lines an opened blocked task shows ("Details via A for B", "Task from A", "Details and task from A").
-  // The pattern has to match what the interface produces, or the check below would pass without finding anything.
+  // The provenance lines an opened blocked task shows, produced by the interface itself (`rowFacts`).
+  // The pattern has to match them, or the check below would pass without finding anything.
   const provenance = /\b(Details|Task|Details and task) (via|from) \S/;
-  for (const line of ['Details via Research helper for Check edge cases', 'Task from Release coordinator', 'Details and task from Release coordinator']) assert.match(line, provenance, line);
+  const relay = { mode: 'parent-relay', reporter: 'Research helper', attributed: 'Check edge cases' } as const, direct = { mode: 'direct', reporter: 'Release coordinator', attributed: 'Release coordinator' } as const;
+  const samples = [...provenanceLines('en', relay, direct), ...provenanceLines('en', direct, direct), ...provenanceLines('en', relay, relay)];
+  assert.deepEqual(samples, ['Details via Research helper for Check edge cases', 'Task from Release coordinator', 'Details and task from Release coordinator', 'Details and task via Research helper for Check edge cases']);
+  for (const line of samples) assert.match(line, provenance, line);
   assert.doesNotMatch('Choose format — blocker details omitted from this summary', provenance);
   const f = await launchNeedsYouService();
   try {
