@@ -215,9 +215,9 @@ test('a look-alike inside the worktree is never started, however the search path
 
 test('a root that is named through a link excludes what lies under its resolved folder too', async () => {
   const world = posixWorld();
-  world.vfs.link('/home/alias', ROOT);
+  world.vfs.link('/srv/alias', ROOT);
   world.vfs.file(`${ROOT}/bin/openspec`, ELF);
-  const result = await run(world, { excludedRoots: ['/home/alias'], searchPath: `${ROOT}/bin:${PREFIX}/bin:/usr/bin` });
+  const result = await run(world, { excludedRoots: ['/srv/alias'], searchPath: `${ROOT}/bin:${PREFIX}/bin:/usr/bin` });
   assert.ok(result.ok);
   assert.equal(result.form, 'node-script');
 });
