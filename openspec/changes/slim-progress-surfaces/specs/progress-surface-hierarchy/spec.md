@@ -396,7 +396,7 @@ The rail SHALL end with one footer bar that stays at the bottom edge while the p
 
 ### Requirement: One card per sub-agent
 
-The rail's sub-agent sheet and the board's sub-agent line SHALL show each listed sub-agent as one expandable card: its literal title, one state chip that reads without colour, and at most one line of context. Cards SHALL be ordered waiting for the user, failed, running, idle, interrupted, and recorded runs counted as finished or unknown SHALL fold into one quiet group. The count line, footer entry, counts, plus marks and the runs the service features and pages SHALL NOT change.
+The rail's sub-agent sheet and the board's sub-agent line SHALL show each listed sub-agent as one expandable card with its literal title, one state chip that reads without colour, and at most one line of context, ordered by state, with recorded runs counted as finished or unknown folded into one quiet group. The count line, footer entry, counts and the runs the service features and pages SHALL NOT change.
 
 #### Scenario: Collapsed card
 - **WHEN** the sheet or the board line shows a child waiting for the user that another sub-agent started, a failed run, a running run and an interrupted run
@@ -413,19 +413,25 @@ The rail's sub-agent sheet and the board's sub-agent line SHALL show each listed
 - **THEN** they sit behind one collapsed disclosure whose summary states those counts with their marks and plus marks, for example "4+ finished · 1 unknown", as divided rows inside one container, each row a card without an edge that opens like any other
 - **AND** a finished run whose task is reported blocked stays in this group, and its Task fact says blocked when opened
 
+#### Scenario: Finished run running again
+- **WHEN** the host shows a recorded run that is counted as finished running, or waiting for the user, again now
+- **THEN** it is a Running or Waiting for you card in that state's place, outside the finished and unknown group, and its line shows no time
+- **AND** the count line counts it exactly as before
+
 #### Scenario: One time, worded by its source
 - **WHEN** a card's line shows a time
 - **THEN** it is the same real host time as before, said once: "started" with the age for a proven start, the existing request-sent wording when only the launch request time is known, the bare age for a recorded end, and "updated" with the age when only a last update is known
-- **AND** a card whose chip comes only from what the host lists now shows no time, and the clock time of a recorded run stays in the opened card
+- **AND** a card for a child the host lists without a run record, and a card whose chip is the host's current word after a recorded end (running or waiting again), shows no time, and the clock time of a recorded run stays in the opened card
 
 #### Scenario: Less common states
 - **WHEN** a run is idle with no outcome reported, running again after a recorded end, a launch that is requested or not confirmed by the host, a launch request that failed before a run was confirmed, or a child the host lists without a run record
-- **THEN** the chip is Idle, Running, "Not confirmed", Failed, or the chip for the host's current word (Running, Waiting for you, Idle or Unknown) respectively, and the exact existing words stay in the opened card's Run fact
+- **THEN** the chip is Idle, Running, "Not confirmed", "Not confirmed", or the chip for the host's current word (Running, Waiting for you, Idle or Unknown) respectively, and the exact existing words stay in the opened card's Run fact
 - **AND** a recorded running run absent from a complete current host census adds "not seen in OpenChamber now" to its line, with its accessible note, and keeps its Running chip
 
 #### Scenario: Place follows the count
 - **WHEN** a launch is not confirmed, or a launch request failed before a run was confirmed
-- **THEN** its row sits in the finished and unknown group, because it is counted as unknown, and wears its "Not confirmed" or Failed chip there without an edge
+- **THEN** its row sits in the finished and unknown group, because it is counted as unknown, and wears its "Not confirmed" chip there without an edge, keeping the existing words (for example "Launch request failed before a run was confirmed") in its Run fact
+- **AND** a Failed chip appears only on a run counted as failed
 - **AND** a child the host lists without a run record is never in that group: it is a card in the place of its chip, an Unknown one after the interrupted cards
 
 #### Scenario: Failed runs not shown yet
@@ -444,13 +450,18 @@ The rail's sub-agent sheet and the board's sub-agent line SHALL show each listed
 - **AND** marks and the chevron are decorative, and an opened card stays open through a routine refresh
 
 #### Scenario: Narrow, translated and forced colours
-- **WHEN** cards are shown on the board at 1100 CSS pixels or on the rail at 390 or 320 CSS pixels, in English, Russian or Simplified Chinese, in light, dark or forced colours
-- **THEN** a long title wraps to at most two lines and never pushes the chip off the card, the chip stays on one line and moves under the title only when the card is too narrow for both, the line beneath wraps as whole items with no separator starting a line, and nothing scrolls sideways
+- **WHEN** cards are shown on the board at 1100 CSS pixels or at 375 CSS pixels with a touch pointer, or on the rail at 390 or 320 CSS pixels, in English, Russian or Simplified Chinese, in light, dark or forced colours
+- **THEN** a long title wraps to at most two lines on a closed card and shows in full on an opened one, and never pushes the chip off the card, the chip stays on one line and moves under the title only when the card is too narrow for both, the line beneath wraps as whole items with no separator starting a line, and nothing scrolls sideways
 - **AND** card summaries, the group summary and Open offer at least 44 CSS pixel targets on a coarse pointer, the rail uses tighter card padding than the board, and in forced colours every card, chip and mark keeps a visible border with the state still readable as a word
 
 ### Requirement: An opened sub-agent card keeps run, claim and task facts apart
 
-An opened card SHALL list, under a hairline, up to three labelled facts that are never inferred from one another: Run (the host's run words with their clock time and any justified duration), Says (the sub-agent's own one-line handoff with its report time) and Task (the task state explicitly reported in the plan shown), followed by Open when navigation is allowed. It SHALL NOT repeat the agent type or the parent, and no card SHALL state individually that it was requested during the plan.
+An opened card SHALL list up to three labelled facts that are never inferred from one another (Run, Says and Task), then any no-link line, then Open when navigation is allowed. It SHALL NOT repeat the agent type or the parent, and no card SHALL state individually that it was requested during the plan.
+
+#### Scenario: Fact contents
+- **WHEN** a card is opened
+- **THEN** Run holds the host's run words with their clock time and any justified duration, Says the sub-agent's own one-line handoff with its report time, and Task the task state explicitly reported in the plan shown as "{status}: {title}", or the status alone when the task has no title
+- **AND** a no-link line, when shown, is a plain line after the facts, not a fourth fact
 
 #### Scenario: Three facts
 - **WHEN** a finished sub-agent that says it is done, on a task reported blocked, is opened
@@ -468,7 +479,7 @@ An opened card SHALL list, under a hairline, up to three labelled facts that are
 
 #### Scenario: Plan link said once
 - **WHEN** the reader opens the section's ⓘ
-- **THEN** it includes one sentence saying that, unless marked otherwise, each sub-agent here was requested during this plan
+- **THEN** it includes one sentence saying that, unless marked otherwise, each sub-agent here was requested during this plan or reports a task of it
 - **AND** a run taken from session history says "from session history" in its Run fact, and any other sub-agent with neither a recorded association to this plan nor a reported task of it says "No link to this plan recorded" in its details
 
 #### Scenario: Reported task without a recorded launch link
