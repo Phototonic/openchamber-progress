@@ -43,7 +43,7 @@ const fromPin = (path: string, name: string, tasks: TaskCounts) => {
 };
 const proposalOnly = () => fromPin('basic/status-change-outline-only.json', 'outline-only', notWritten);
 const customSchema = () => fromPin('custom-schema/status-change-add-export.json', 'add-export', tracked(2, 5));
-const skippedSpecs = () => fromPin('skipped-specs/status-change-trim-notes.json', 'trim-notes', tracked(4, 4));
+const skippedSpecs = () => fromPin('skipped-specs/status-change-trim-notes.json', 'trim-notes', tracked(1, 4));
 const LONG = 'detailed-interface-sketch-with-all-states';
 /** One prerequisite still missing: a short name (named) and a long one (counted once measured). */
 const oneMissing = () => reading('one-missing', [
@@ -140,6 +140,10 @@ test('skipped artifact: says skipped, its arrow stays (quiet and dashed), nothin
   assert.equal(tasks.mark, 'done');
   assert.ok(tasks.requires.includes(specs.id), 'the arrow from a skipped prerequisite is still drawn');
   assert.equal(unlockLine(known(r), 'en'), 'Every artifact is written. Tasks can be worked on.');
+  // Once every task is checked there is nothing left to work on: no line.
+  assert.equal(unlockLine(known(fromPin('skipped-specs/status-change-trim-notes.json', 'trim-notes', tracked(4, 4))), 'en'), null);
+  // A task list fully checked does not hide an artifact that can still be written.
+  assert.equal(unlockLine(known(fromPin('custom-schema/status-change-add-export.json', 'add-export', tracked(5, 5))), 'en'), 'Can be written now: release-notes-draft.');
   // Waiting on design alone: the skipped one is neither counted nor named.
   const waiting = reading('trim-notes', [art('proposal', [], 'done'), art('specs', ['proposal'], 'skipped'), art('design', ['proposal'], 'ready'), art('tasks', ['specs', 'design'], 'blocked', ['specs', 'design'])], ['tasks'], notWritten);
   const card = byTitle(waiting, 'tasks');
@@ -194,11 +198,12 @@ test('Work Status links the Map slot without any map code', () => {
 
 const chromium = process.env.CHROMIUM_PATH;
 const ENTRY = `
-import { mapView, registerChangeMap } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/openspec-map-view.ts', import.meta.url)))};
-import { createChangeMapFrame, createDependencyMapView } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/dependency-map-view.ts', import.meta.url)))};
+import { mapView } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/openspec-map-view.ts', import.meta.url)))};
+import { createMapFrame, createDependencyMapView } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/dependency-map-view.ts', import.meta.url)))};
 import { DependencyMapLayout } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/dependency-map-layout.ts', import.meta.url)))};
 import { MAP_VIEW_CSS } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/openspec-map-view.ts', import.meta.url)))};
-registerChangeMap(createChangeMapFrame());
+// The production path: a surface's plan map frame registers the change map renderer.
+createMapFrame('rail', () => {});
 const frames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))));
 function measure(root) {
   return [...root.querySelectorAll('.ap-map-card')].map(card => {
@@ -269,7 +274,7 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
       cwd: fileURLToPath(new URL('../../', import.meta.url)), env: { PATH: process.env.PATH, HOME: home, TMPDIR: scratch }, encoding: 'utf8', timeout: 120_000, maxBuffer: 4 * 1024 * 1024,
     });
     assert.equal(built.status, 0, built.error?.message ?? built.stderr);
-    writeFileSync(page, '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div><script src="entry.js"></script></body></html>');
+    writeFileSync(page, '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script src="entry.js"></script></body></html>');
     const cdp = browser.page;
     await cdp.send('Runtime.enable'); await cdp.send('Page.enable');
     const evaluate = async <T>(expression: string): Promise<T> => {

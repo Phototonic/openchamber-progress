@@ -145,8 +145,12 @@ type KnownProjection = Extract<ArtifactProjection, { known: true }>;
 
 /** The one line above the map: what can be written now and what writing it unlocks; null when nothing can be written and something still waits. */
 export function unlockLine(projection: KnownProjection, language: InterfaceLanguage): string | null {
-  const ready = projection.writableNow;
-  if (ready.length === 0) return projection.cards.every(c => c.state === 'done' || c.state === 'skipped') && projection.apply.state === 'ready' ? say('unlockApply', language) : null;
+  const ready = projection.writableNow, tasks = projection.apply.tasks;
+  if (ready.length === 0) {
+    // With every task already checked there is nothing left to work on: the line does not invite it.
+    const finished = tasks.kind === 'counted' && tasks.total > 0 && tasks.checked === tasks.total;
+    return !finished && projection.cards.every(c => c.state === 'done' || c.state === 'skipped') && projection.apply.state === 'ready' ? say('unlockApply', language) : null;
+  }
   const next = [...projection.unlockedByWriting.map(shownName), ...(projection.applyUnlocked ? [say('applyTitle', language)] : [])];
   const vars = { ready: listOf(ready.map(shownName), language), next: listOf(next, language) };
   if (next.length === 0) return say('writableOnly', language, vars);
