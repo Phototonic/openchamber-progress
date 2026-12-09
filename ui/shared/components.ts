@@ -723,7 +723,7 @@ export const shellCopy = (locale: string) => {
   const language = resolveLanguage('auto', locale);
   return { ...SHELL_COPY[language], settings: { en: 'Settings', ru: 'Настройки', 'zh-CN': '设置' }[language] };
 };
-export type SurfacePanel = 'sessions' | 'setup' | 'troubleshooting';
+export type SurfacePanel = 'sessions' | 'setup' | 'troubleshooting' | 'openspec';
 const MORE_TRIGGER = 'more-trigger';
 const SUMMARY_DIALOG = 'summary';
 /** Hidden same-origin fixture/host frames can report a provisional 300 px viewport.
@@ -826,6 +826,18 @@ export class ProgressShell {
     this.opener = kind === 'sessions' ? 'more' : from;
     this.setPanel(kind); this.focus = 'heading'; openPanel?.(kind); vc.setUi({});
   }
+  /**
+   * The rail's OpenSpec changes: the stage board of the session's worktree as a temporary panel, or, with a change open,
+   * back to the stage board. Back and Escape return to More, as for Sessions.
+   */
+  private openOpenSpec<U>(vc: ViewContext<U>, key: string) {
+    if (this.key !== key || !vc.openspec?.available) return;
+    vc.overlay.close(SUMMARY_DIALOG, false);
+    this.opener = 'more';
+    // The reading is shown before the panel is, so the panel's own close (a replaced panel) retires it.
+    vc.openspec.show(vc.directory);
+    this.setPanel('openspec'); this.focus = 'heading'; vc.setUi({});
+  }
   /** Copy update or Handoff note: the controller loads it; the dialog draws it for this reading. */
   private openSummary<U>(vc: ViewContext<U>, plan: PlanView, summary: SummaryView, mode: SummaryMode, key: string) {
     if (this.key !== key) return;
@@ -904,15 +916,20 @@ export class ProgressShell {
     this.closePanel = options.closePanel;
     const key = this.key;
     const t = shellCopy(vc.env.locale);
+    // OpenSpec changes: only on the rail, only while the service advertises it. A panel whose reading is gone closes.
+    const openspec = options.railActions && vc.openspec?.available ? vc.openspec : null;
+    if (this.panel === 'openspec' && (!openspec || !openspec.checked)) this.setPanel(null);
+    // With a change open the plan's own rows, its summary dialog and its cancellation are absent; the plan header stays.
+    const planRows = !!plan && !openspec?.changeOpen;
     const detail = plan ? vc.detail(plan) : null;
-    const cancellation = plan ? vc.cancelPlan(plan) : null;
+    const cancellation = planRows ? vc.cancelPlan(plan) : null;
     const ready = detail?.state === 'ready' && detail.value.revision === plan?.revision ? detail.value : null;
     const rail = !!options.railActions;
     const items: MoreMenuItem[] = [], runs = new Map<string, () => void>();
     const add = (id: string, label: string, run: () => void, extra: Partial<MoreRow> = {}) => { items.push({ id, label, ...extra }); runs.set(id, run); };
     const separate = () => { if (items.length && !('separator' in items[items.length - 1]!)) items.push({ separator: true }); };
-    const summary = plan ? vc.summary(plan) : null;
-    if (plan) {
+    const summary = planRows ? vc.summary(plan) : null;
+    if (planRows) {
       if (summary) {
         add('summary-progress', t.copyUpdate, () => this.openSummary(vc, plan, summary, 'progress', key));
         add('summary-handoff', t.handoffNote, () => this.openSummary(vc, plan, summary, 'handoff', key));
@@ -922,6 +939,8 @@ export class ProgressShell {
       const count = participants(plan, ready).length;
       add('sessions', t.sessions, () => this.open(vc, 'sessions', key, undefined, 'more'), count > 1 ? { value: displayCount(count, vc.env.locale) } : {});
     }
+    // After Sessions and before the separator when a plan shows its rows; first, then a separator, when it does not.
+    if (openspec) add('openspec', openspec.entryText(vc.env.locale).entry, () => this.openOpenSpec(vc, key), { description: openspec.entryText(vc.env.locale).hint });
     if (rail) {
       // The quiet choice and Settings belong to the rail's More, with or without a plan.
       separate();
@@ -1021,10 +1040,12 @@ export class ProgressShell {
     if (!this.panel) return false;
     const kind = this.panel;
     const box = testid(el('section', 'ap-panel ap-surface-panel'), `surface-panel-${kind}`);
-    box.setAttribute('aria-label', t[kind]);
+    const panelName = kind === 'openspec' ? vc.openspec?.entryText(vc.env.locale).entry ?? '' : t[kind];
+    if (kind === 'openspec') box.dataset.openspec = '';
+    box.setAttribute('aria-label', panelName);
     const back = () => { if (this.key !== key) return; this.setPanel(null); this.focus = this.opener; vc.setUi({}); };
     button(box, 'surface-panel-back', t.back, back, 'ghost');
-    const h = testid(el('h2', 'ap-h', t[kind]), 'surface-panel-heading'); h.tabIndex = -1;
+    const h = testid(el('h2', 'ap-h', panelName), 'surface-panel-heading'); h.tabIndex = -1;
     box.append(h, options.renderPanel(kind));
     box.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented && !(e.target as Element).closest('[role="menu"],[role="listbox"]')) { e.preventDefault(); back(); } });
     root.append(box);
