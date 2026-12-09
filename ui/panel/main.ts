@@ -76,15 +76,21 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
   bar.append(chooser);
   root.prepend(bar);
   const notice = quietNotice(vc); if (notice) bar.after(notice);
+  // A plan opened from the OpenSpec reading is the rail's selection when this session lists it.
+  vc.openspec?.attach({ openPlan: ref => {
+    const key = `${ref.source}/${ref.plan}`;
+    if (vc.read?.plans.some(p => p.key === key)) vc.setUi({ selected: key, presentation: 'list' });
+  } });
   return shell.paint(root, vc, plan, {
     railActions: chooser,
     openPanel: kind => {
       if (kind === 'setup') vc.requestSetup();
       if (kind === 'troubleshooting') { const p = claim(); if (!p.open) p.toggle(); else p.refresh(); }
     },
-    closePanel: kind => { if (kind === 'setup') retireSetupSteps(); },
+    closePanel: kind => { if (kind === 'setup') retireSetupSteps(); if (kind === 'openspec') vc.openspec?.close(); },
     renderPanel: kind => {
       if (kind === 'setup') return setupBlock(vc);
+      if (kind === 'openspec') return vc.openspec?.render(resolveLanguage('auto', vc.env.locale))?.detail ?? el('div');
       if (kind === 'troubleshooting') {
         const p = claim(); if (!p.open) p.toggle();
         const content = advancedDetails(vc, plan, [[messages[resolveLanguage('auto', vc.env.locale)].watched, String(vc.sessionSubscriptions)], ...failureFacts(vc.failure, vc.env.locale)]);

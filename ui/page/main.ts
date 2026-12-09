@@ -405,6 +405,8 @@ startView<Ui>({
   },
   beforeUiChange: (previous, next) => {
     if (JSON.stringify([previous.filters, previous.search?.key]) !== JSON.stringify([next.filters, next.search?.key])) boardEpoch++;
+    // Using the list's own controls (mode, filters, search) is leaving the stage board for the plans.
+    if (frame?.openspec?.checked && JSON.stringify([previous.archived, previous.filters, previous.search?.key ?? null, previous.insightsPage ?? null]) !== JSON.stringify([next.archived, next.filters, next.search?.key ?? null, next.insightsPage ?? null])) frame.openspec.close();
     if (previous.archived !== next.archived) resetBoard();
     const scope = (u: Ui) => JSON.stringify([u.selected,u.tab,u.archived,u.filters,u.search?.key ?? null]);
     if (scope(previous) !== scope(next)) { captures.retire(); reporting.retire(); }
@@ -458,8 +460,13 @@ startView<Ui>({
     if (!ui.search && search.active) search.clear();
     // The map belongs to the selected plan's reading; graph work runs only while Map is the shown tab.
     const mapPlan = read ? selectedPlan(vc) : null;
-    shell.reconcile(vc, mapPlan, { board: true, scope: readingScope(vc) });
-    boardMap.sync(vc, mapPlan, readingScope(vc), ui.tab === 'map' && !!mapPlan && !shell.activePanel);
+    // A plan opened from the OpenSpec reading is the board's selection when the list holds it.
+    vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref), back: () => vc.handoff({ to: 'plans-trigger' }) });
+    // While the stage board or a change is shown no plan is painted, so the shell's reading is the board's own (no plan): reconciling with the
+    // plan here and with none in the footer would flip its key twice a paint and dispose the Settings menu just mounted.
+    const openspecShown = !!(vc.openspec?.available && vc.openspec.checked);
+    shell.reconcile(vc, openspecShown ? null : mapPlan, { board: true, scope: readingScope(vc) });
+    boardMap.sync(vc, mapPlan, readingScope(vc), ui.tab === 'map' && !!mapPlan && !shell.activePanel && !vc.openspec?.checked);
     const modes = testid(el('div', 'ap-row'), 'cleanup-modes');
     const mode = (archived: boolean) => { endSearch(); vc.setUi({ archived, insightsPage: null, selected: null, filters: NO_FILTERS, reveal: 0, search: null, draft: NO_DRAFT, problem: null }); };
     button(modes, 'cleanup-visible', t.current, () => mode(false), ui.archived ? 'ghost' : 'outline');
@@ -514,6 +521,9 @@ startView<Ui>({
       p.dataset.reason = note.reason;
       root.append(p);
     }
+    // The OpenSpec stage board replaces the browse list, a shown search included; nothing of either is touched.
+    const openspec = vc.openspec?.available && vc.openspec.checked ? vc.openspec.render(resolveLanguage('auto', env.locale)) : null;
+    if (openspec) { openSpecBoard(root, vc, openspec); footer(root, vc, null); return; }
     if (v) { root.append(searchStrip(v)); searchBoard(root, vc, v); footer(root, vc, selectedPlan(vc)); return; }
     if (insights) { root.append(insightsPage(vc)); footer(root, vc, null); return; }
     if (empty) {
@@ -837,12 +847,39 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
     const active = showingInsights(vc);
     add('insights', insightLabels[vc.env.locale].title, () => vc.setUi({ insightsPage: active ? null : 0 }), { testId: 'board-insights', checked: active });
   }
+  // Last, a checked entry like Insights; with the entry advertised the menu exists even when nothing else is in it.
+  const openspec = vc.openspec?.available ? vc.openspec : null;
+  if (openspec) {
+    const text = openspec.entryText(vc.env.locale);
+    add('openspec', text.entry, () => { if (openspec.checked) openspec.close(); else openspec.show(openspec.defaultDirectory(vc.directory)); }, { testId: 'board-openspec', checked: openspec.checked, description: text.hint });
+  }
   if (!items.length) { plansMenu?.dispose(); plansMenu = null; return false; }
   const options = { label: tidy.plansMenu, identity: 'plans', items, onSelect: (id: string) => runs.get(id)?.() };
   plansMenu ??= moreMenu(options);
   plansMenu.setOptions(options);
   plansMenu.mount(parent);
   return true;
+}
+
+/**
+ * The stage board in the board's place. Wide: it takes the list column and a change (or a neutral empty state) takes the detail
+ * column. Narrow: it takes the detail column, and the list column is not painted. The search, filters and selection are not
+ * touched, so Back to plans finds them as they were left.
+ */
+function openSpecBoard(root: HTMLElement, vc: ViewContext<Ui>, parts: { column: HTMLElement | null; detail: HTMLElement }) {
+  const board = el('div', 'ap-board ap-openspec-board');
+  board.dataset.retainKey = 'board';
+  if (parts.column) {
+    const column = el('section', 'ap-plan-list ap-openspec-column');
+    column.setAttribute('aria-label', vc.openspec!.entryText(vc.env.locale).entry);
+    column.append(parts.column);
+    board.append(column);
+  }
+  const detail = testid(el('section', 'ap-detail'), 'openspec-detail');
+  detail.setAttribute('aria-label', copy(vc.env.locale).detail);
+  detail.append(parts.detail);
+  board.append(detail);
+  root.append(board);
 }
 
 /** The library's header row: its heading (and chooser), Select mode's bar and the Plans menu. */
@@ -906,6 +943,20 @@ function searchBoard(root: HTMLElement, vc: ViewContext<Ui>, v: SearchViewState)
   } else detail.append(emptyBlock('search-pick', copy(env.locale).pick, ''));
   board.append(detail);
   root.append(board);
+}
+
+/**
+ * A plan chosen from an OpenSpec change is shown if the board lists it. During a search the plan is the search's own selection
+ * when it is among the results (as opening a hit makes it); otherwise the search is left first, so Back shows the plan, not a blank pane.
+ */
+function openPlanFromOpenSpec(vc: ViewContext<Ui>, ref: { source: string; plan: string }) {
+  const key = `${ref.source}/${ref.plan}`;
+  if (!vc.read?.plans.some(p => p.key === key)) return;
+  const v = searching(vc);
+  const hit = v?.page.hits.find(h => h.plan.key === key);
+  if (v && hit) { openHit(vc, v, hit, null); return; }
+  if (v) { endSearch(); vc.setUi({ search: null, draft: NO_DRAFT, problem: null, selected: key, reveal: ++reveals, insightsPage: null }); return; }
+  vc.setUi({ selected: key, reveal: ++reveals, insightsPage: null });
 }
 
 /** Opening a hit is read-only: select its plan; a task waits for complete current detail, then is revealed once. */
