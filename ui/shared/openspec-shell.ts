@@ -323,8 +323,9 @@ export class OpenSpecReading {
     this.directory = directory ?? this.hooks.context().workspace[0]?.directory ?? null;
     this.store = null;
     this.scopeProblem = null;
-    this.gate.observe(this.readingContext());
+    // The folder is settled to the host's own spelling before the context is held, so the first reply is not mistaken for a move.
     this.resolveScope();
+    this.gate.observe(this.readingContext());
     this.shownKind = 'stage';
     if (this.scopeProblem === null) this.readList(false);
     this.hooks.changed();
