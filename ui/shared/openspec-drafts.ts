@@ -4,8 +4,9 @@
 //
 // A draft names the upstream workflow skill and, for Apply and Archive, the change and its registered repository, and
 // only when both match the shared name pattern. Nothing else from a reading ever reaches a draft: no file content, task
-// text, path or count. The result is said once under the row: added, not added with the same text to copy, or not
-// known (no retry). Below that, what keeps Apply back and what Archive would leave unchecked.
+// text, path or count. The result is shown under the row and said once through the frame's status line: added, not
+// added with the same text to copy, or not known (no retry). Below that, what keeps Apply back and what Archive would
+// leave unchecked.
 import { isOpenSpecName, type ChangeIdentity, type StageOrUnknown, type TaskCounts } from '../../shared/openspec.ts';
 import { button, el, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
 import type { InterfaceLanguage } from './i18n.ts';
@@ -119,6 +120,8 @@ interface Held {
   text: string;
   outcome: 'pending' | DraftOutcome;
   copy: 'idle' | 'pending' | 'copied' | 'failed';
+  /** The frame's status line, and the language the draft was asked in: each outcome is said there once. */
+  announce: (text: string) => void; locale: InterfaceLanguage;
 }
 interface Mounted { key: string; locale: InterfaceLanguage; box: HTMLElement; result: HTMLElement; buttons: HTMLButtonElement[] }
 
@@ -129,8 +132,10 @@ const lastFacts = new Map<string, DraftFacts>();
 let tokens = 0, ids = 0;
 const nextId = (part: string) => `ap-os-draft-${part}-${++ids}`;
 
-/** The one place the result is said: a live region whose text changes in place, so it is read once. */
-function sayResult(node: HTMLElement, text: string) { if (node.textContent !== text) node.textContent = text; }
+/** The one place a result is said to assistive technology: once, through the frame's status line, when it happens. Paints only show it. */
+function sayResult(h: Held, text: string) { h.announce(text); }
+const outcomeText = (outcome: Held['outcome'] | undefined, locale: InterfaceLanguage) =>
+  outcome === 'added' ? say('draftAdded', locale) : outcome === 'refused' ? say('draftFailed', locale) : outcome === 'uncertain' ? say('draftUncertain', locale) : '';
 
 /** The held result of this row, or null; a result held for another row (another scope or change) is dropped. */
 function heldFor(where: Where, key: string): Held | null {
@@ -149,7 +154,7 @@ function setBusy(m: Mounted | null, busy: boolean) {
 function activate(slot: DraftsSlot, where: Where, key: string, action: DraftAction, text: string) {
   // One draft at a time per row; an answer that is not known is never followed by another call on its own.
   if (heldFor(where, key)?.outcome === 'pending') return;
-  const h: Held = { where, key, token: ++tokens, action, text, outcome: 'pending', copy: 'idle' };
+  const h: Held = { where, key, token: ++tokens, action, text, outcome: 'pending', copy: 'idle', announce: slot.calls.announce, locale: slot.locale };
   held.set(where, h);
   const m = live(h);
   if (m) { paintResult(m.result, h, m.locale); setBusy(m, true); }
@@ -160,6 +165,7 @@ function activate(slot: DraftsSlot, where: Where, key: string, action: DraftActi
     h.outcome = outcome;
     const at = live(h);
     if (at) { paintResult(at.result, h, at.locale); setBusy(at, false); }
+    sayResult(h, outcomeText(outcome, at?.locale ?? h.locale));
   });
 }
 
@@ -170,6 +176,7 @@ function copyDraft(h: Held) {
     if (held.get(h.where) !== h) return;
     h.copy = ok ? 'copied' : 'failed';
     const m = live(h);
+    sayResult(h, say(ok ? 'copied' : 'copyFailed', m?.locale ?? h.locale));
     if (!m) return;
     paintResult(m.result, h, m.locale);
     if (!ok) {
@@ -184,18 +191,18 @@ function copyDraft(h: Held) {
   } catch { finish(false); }
 }
 
-/** The result under the row: one notice, and with a refusal the same text and Copy. The notice node is kept so it changes in place. */
+/** The result under the row: one visible notice, and with a refusal the same text and Copy. The notice node is kept so it changes in place. */
 function paintResult(region: HTMLElement, h: Held | null, locale: InterfaceLanguage) {
   let notice = region.querySelector<HTMLElement>('[data-testid="openspec-draft-notice"]');
   if (!notice) {
     notice = testid(el('p', 'ap-note ap-os-draft-notice'), 'openspec-draft-notice');
-    notice.setAttribute('role', 'status');
     notice.id = nextId('notice');
     region.append(notice);
   }
   for (const child of [...region.children]) if (child !== notice) child.remove();
   const outcome = h?.outcome;
-  sayResult(notice, outcome === 'added' ? say('draftAdded', locale) : outcome === 'refused' ? say('draftFailed', locale) : outcome === 'uncertain' ? say('draftUncertain', locale) : '');
+  const shown = outcomeText(outcome, locale);
+  if (notice.textContent !== shown) notice.textContent = shown;
   region.dataset.state = outcome ?? 'none';
   if (!h || outcome !== 'refused') return;
   const area = testid(el('textarea', 'ap-summary-text ap-os-draft-text'), 'openspec-draft-text');
@@ -206,7 +213,6 @@ function paintResult(region: HTMLElement, h: Held | null, locale: InterfaceLangu
   const row = el('div', 'ap-row ap-os-draft-copy');
   button(row, 'openspec-draft-copy', say('copy', locale), () => copyDraft(h), 'outline');
   const status = testid(el('span', 'ap-note ap-os-draft-copied'), 'openspec-draft-copy-status');
-  status.setAttribute('role', 'status');
   status.textContent = h.copy === 'copied' ? say('copied', locale) : h.copy === 'failed' ? say('copyFailed', locale) : '';
   row.append(status);
   region.append(area, row);

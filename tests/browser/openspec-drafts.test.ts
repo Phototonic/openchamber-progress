@@ -84,11 +84,12 @@ const tracked = (checked: number, total: number) => ({ tracking: 'tracked', chec
 const COMMAND = { kind: 'command', reason: null, version: '2.3.0', limitedToDefaultSchema: false };
 
 type Outcome = 'added' | 'refused' | 'uncertain';
-/** Calls in which everything but `composeDraft` throws: a draft reaches nothing else. */
+/** Calls in which everything but `composeDraft` and `announce` throws: a draft reaches nothing else. */
 function calls(answer: () => Promise<Outcome> = async () => 'added') {
-  const composed: string[] = [];
+  const composed: string[] = [], announced: string[] = [];
   const refuse = (name: string) => () => { throw new Error(`${name} must not be called by a draft`); };
-  return { composed, calls: {
+  return { composed, announced, calls: {
+    announce: (text: string) => { announced.push(text); },
     openPlan: refuse('openPlan'), back: refuse('back'), refresh: refuse('refresh'), chooseChange: refuse('chooseChange'),
     openUrl: refuse('openUrl'), sessionLabel: refuse('sessionLabel'),
     composeDraft: (text: string) => { composed.push(text); return answer(); },
@@ -114,12 +115,12 @@ function changeSlot(o: { locale?: Language; identity?: any; over?: Record<string
     locale: o.locale ?? 'en', placement: 'rail', calls: c.calls, where: 'change', scope: scope(identity.origin.kind === 'store' ? identity.origin.storeId : null),
     change: { scopeKey: o.key ?? `change-${++keys}`, identity, change, evidence: { state: 'loading' }, view: 'list', setView() {}, unfinished: false, setUnfinished() {}, documents: {} },
   };
-  return { slot, composed: c.composed };
+  return { slot, composed: c.composed, announced: c.announced };
 }
 function stageSlot(o: { locale?: Language; store?: string | null; answer?: () => Promise<Outcome>; directory?: string } = {}) {
   const c = calls(o.answer);
   const slot = { locale: o.locale ?? 'en', placement: 'rail', calls: c.calls, where: 'stage', scope: { ...scope(o.store ?? null), directory: o.directory ?? DIRECTORY }, change: null };
-  return { slot, composed: c.composed };
+  return { slot, composed: c.composed, announced: c.announced };
 }
 /** Render into the document, as the frame does: the previous paint is replaced. */
 function paint(slot: unknown): Node | null {
@@ -301,13 +302,13 @@ test('Explore and Propose depend on no change; a change not read yet offers noth
 
 // --- results ----------------------------------------------------------------------------------------
 
-test('added: one plain notice under the row, kept across paints and said in place', async () => {
+test('added: one plain notice under the row, kept across paints, and said once through the frame', async () => {
   for (const l of LANGUAGES) {
     let release!: (o: Outcome) => void;
     const stage = stageSlot({ locale: l, answer: () => new Promise(r => { release = r; }) });
     const box = paint(stage.slot)!;
     const notice = box.hook('openspec-draft-notice')!;
-    assert.equal(notice.getAttribute('role'), 'status');
+    assert.equal(notice.getAttribute('role'), null, 'the frame\'s status line speaks; the re-inserted notice does not');
     assert.equal(notice.textContent, '');
     box.press('openspec-draft-explore');
     assert.equal(box.getAttribute('aria-busy'), 'true');
@@ -316,12 +317,14 @@ test('added: one plain notice under the row, kept across paints and said in plac
     box.press('openspec-draft-explore');
     assert.equal(stage.composed.length, 1, 'one draft at a time: a second activation while the first is open does nothing');
     release('added'); await settle();
-    assert.equal(box.hook('openspec-draft-notice'), notice, 'the live region is changed in place, not replaced');
+    assert.equal(box.hook('openspec-draft-notice'), notice, 'the notice is changed in place, not replaced');
     assert.equal(notice.textContent, S.draftAdded![l]);
+    assert.deepEqual(stage.announced, [S.draftAdded![l]], 'said once, when it happened');
     assert.equal(box.getAttribute('aria-busy'), null);
     assert.ok(box.all('button').every(b => b.getAttribute('aria-disabled') === null));
     assert.equal(box.hook('openspec-draft-text'), null, 'no copy text when the draft was added');
-    assert.equal(paint(stage.slot)!.hook('openspec-draft-notice')!.textContent, S.draftAdded![l], 'the next paint says the same');
+    assert.equal(paint(stage.slot)!.hook('openspec-draft-notice')!.textContent, S.draftAdded![l], 'the next paint shows the same');
+    assert.deepEqual(stage.announced, [S.draftAdded![l]], 'a paint says nothing again');
     assert.equal(paint(stageSlot({ locale: l, directory: '/workspace/other' }).slot)!.hook('openspec-draft-notice')!.textContent, '', 'another scope does not inherit it');
   }
   drafts.retire('close');
@@ -343,11 +346,14 @@ test('refused: says so and shows the same text to copy; Copy writes that text, a
     box.press('openspec-draft-copy'); await settle();
     assert.deepEqual(clipboard.writes, [area.value]);
     assert.equal(box.hook('openspec-draft-copy-status')!.textContent, S.copied![l]);
+    assert.equal(box.hook('openspec-draft-copy-status')!.getAttribute('role'), null);
+    assert.deepEqual(change.announced, [S.draftFailed![l], S.copied![l]]);
     clipboard.fail = true; focused = null;
     const again = paint(change.slot)!;
     assert.equal(again.hook('openspec-draft-text')!.value, area.value, 'the copy text survives a paint');
     again.press('openspec-draft-copy'); await settle();
     assert.equal(again.hook('openspec-draft-copy-status')!.textContent, S.copyFailed![l]);
+    assert.deepEqual(change.announced, [S.draftFailed![l], S.copied![l], S.copyFailed![l]]);
     assert.equal(focused, again.hook('openspec-draft-text'));
     assert.equal(again.hook('openspec-draft-text')!.selected, true);
     assert.equal(change.composed.length, 1, 'copying never calls the host');
@@ -378,6 +384,7 @@ test('uncertain: says it cannot tell, offers no copy and never adds the draft ag
     assert.equal(box.hook('openspec-draft-text'), null);
     for (let i = 0; i < 3; i++) { paint(change.slot); await settle(); }
     assert.equal(answers, 1, 'paints and time add nothing');
+    assert.deepEqual(change.announced, [S.draftUncertain![l]]);
     assert.equal(paint(change.slot)!.hook('openspec-draft-notice')!.textContent, S.draftUncertain![l]);
   }
   // A callback that throws or rejects is not an answer either.
@@ -394,6 +401,7 @@ test('an answer that arrives after the reading ended, or for another change, pai
   drafts.retire('close');
   release('added'); await settle();
   assert.equal(paint(first.slot)!.hook('openspec-draft-notice')!.textContent, '');
+  assert.deepEqual(first.announced, [], 'nothing is said for a reading that ended');
 
   const a = changeSlot({ key: 'change-a', answer: () => new Promise(r => { release = r; }) });
   paint(a.slot)!.press('openspec-draft-apply');
