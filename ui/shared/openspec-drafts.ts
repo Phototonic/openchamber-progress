@@ -199,7 +199,9 @@ function paintResult(region: HTMLElement, h: Held | null, locale: InterfaceLangu
   region.dataset.state = outcome ?? 'none';
   if (!h || outcome !== 'refused') return;
   const area = testid(el('textarea', 'ap-summary-text ap-os-draft-text'), 'openspec-draft-text');
-  area.readOnly = true; area.value = h.text; area.rows = 3; area.spellcheck = false;
+  // The whole sentence shows: the box takes its content's height where the browser can, else a line per 28 characters,
+  // what a 320 px rail fits.
+  area.readOnly = true; area.value = h.text; area.rows = Math.min(10, Math.max(3, Math.ceil(h.text.length / 28))); area.spellcheck = false;
   area.setAttribute('aria-labelledby', notice.id);
   const row = el('div', 'ap-row ap-os-draft-copy');
   button(row, 'openspec-draft-copy', say('copy', locale), () => copyDraft(h), 'outline');
@@ -302,7 +304,7 @@ export const DRAFTS_CSS = `
 .ap-os-draft-result[data-state="none"],.ap-os-draft-result[data-state="pending"]{margin-top:-6px}
 .ap-os-draft-result>.ap-os-draft-notice{color:var(--oc-fg)}
 .ap-os-draft-notice,.ap-os-draft-why{overflow-wrap:anywhere}
-.ap-os-draft-text{box-sizing:border-box;resize:none}
+.ap-os-draft-text{box-sizing:border-box;resize:none;field-sizing:content;min-height:0}
 .ap-os-draft-copy{gap:8px}
 @media(pointer:coarse){${coarse(`html:not([${PHONE_LAYOUT_HOOKS.pointer}="fine"])`)}}
 ${coarse(`html[${PHONE_LAYOUT_HOOKS.pointer}="coarse"]`)}
