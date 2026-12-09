@@ -13,6 +13,9 @@ import { test } from 'node:test';
 import { changeMap, changeMapCards, mapViewStrings, prerequisiteLine, unknownText, unlockLine } from '../../ui/shared/openspec-map-view.ts';
 import { projectArtifacts } from '../../ui/shared/openspec.ts';
 import { MAP_CSS } from '../../ui/shared/dependency-map-style.ts';
+import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
+import { changeGraphItems } from '../../ui/shared/dependency-map-view.ts';
+import { GRAPH_LIMITS } from '../../shared/plan-graph.ts';
 import type { Artifact, ArtifactStatus, ChangeIdentity, ChangeReading, Completeness, TaskCounts } from '../../shared/openspec.ts';
 import type { InterfaceLanguage } from '../../ui/shared/i18n.ts';
 import { STATUS_MAP_RUNTIME } from './dependency-map-final-qa.ts';
@@ -50,6 +53,14 @@ const oneMissing = () => reading('one-missing', [
   art('proposal', [], 'done'), art('design', ['proposal'], 'ready'), art(LONG, ['proposal'], 'ready'),
   art('tasks', ['design'], 'blocked', ['design']), art('release-notes', [LONG], 'blocked', [LONG]),
 ], ['tasks', 'release-notes'], notWritten);
+
+/** A custom schema whose last artifact needs more prerequisites than a plan task may have: valid, and drawn whole. */
+const WIDE = GRAPH_LIMITS.dependencies + 1;
+const PARTS = Array.from({ length: WIDE }, (_, n) => `part-${String(n + 1).padStart(2, '0')}`);
+const wideSchema = () => reading('wide-schema', [
+  ...PARTS.map((id, n) => art(id, [], n % 2 ? 'ready' : 'done')),
+  art('bundle', PARTS, 'blocked', PARTS.filter((_, n) => n % 2)),
+], [...PARTS, 'bundle'], notWritten);
 
 const known = (r: ChangeReading) => { const p = projectArtifacts(r, complete); assert.ok(p.known); return p; };
 const cardsOf = (r: ChangeReading, language: InterfaceLanguage = 'en') => changeMapCards(known(r), language).cards;
@@ -131,6 +142,27 @@ test('custom schema: long names keep their full wording in the accessible name, 
   const ru = changeMap(r, complete, 'ru', 'rail');
   assert.ok(ru.known);
   assert.equal(ru.model.copy.fit, 'Вместить всё: 4 артефакта');
+});
+
+test('a wide schema is drawn: an artifact may need more prerequisites than a plan task, and every one is an arrow; plans keep their limit', () => {
+  const map = changeMap(wideSchema(), complete, 'en', 'rail');
+  assert.ok(map.known);
+  const bundle = map.model.cards.find(c => c.title === 'bundle')!;
+  assert.equal(bundle.requires.length, WIDE);
+  const apply = map.model.cards.find(c => c.kind === 'apply')!;
+  assert.equal(apply.requires.length, WIDE + 1, 'the apply step may need more too');
+  const items = map.model.cards.map(c => ({ id: c.id, kind: 'task' as const, status: 'pending' as const, parentId: null, dependencies: c.requires }));
+  const metrics = { width: 220, height: 100, columnGap: 70, rowGap: 25 };
+  const layout = new DependencyMapLayout().compute(items, metrics, 600, changeGraphItems);
+  assert.equal(layout.edges.filter(([, to]) => to === bundle.id).length, WIDE, 'one arrow per prerequisite');
+  assert.equal(layout.edges.filter(([, to]) => to === apply.id).length, WIDE + 1, 'one arrow per apply prerequisite');
+  assert.equal(layout.positions.size, map.model.cards.length);
+  assert.throws(() => new DependencyMapLayout().compute(items, metrics, 600), 'a plan graph keeps its per-task limit');
+  // Still refused: a prerequisite that is not a card, a repeated card, and a cycle.
+  const one = (dependencies: string[]) => ({ id: 'a', kind: 'task' as const, status: 'pending' as const, parentId: null, dependencies });
+  assert.throws(() => changeGraphItems([one(['missing'])]));
+  assert.throws(() => changeGraphItems([one([]), one([])]));
+  assert.throws(() => new DependencyMapLayout().compute([one(['b']), { ...one(['a']), id: 'b' }], metrics, 600, changeGraphItems));
 });
 
 test('skipped artifact: says skipped, its arrow stays (quiet and dashed), nothing waits on it, and the line says tasks can be worked on', () => {
@@ -257,6 +289,13 @@ globalThis.qa = {
   hide: () => { mapView.sync(null); document.getElementById('root').replaceChildren(); },
   retire: () => mapView.retire('close'),
   refreshed: () => mapView.refreshed(),
+  // The canvas is resized: the map repaints in place and focus stays on the same card or tool.
+  async resize(width) {
+    const before = document.activeElement;
+    document.getElementById('root').style.width = width + 'px';
+    await frames(); await frames();
+    return { replaced: !!before && !before.isConnected, focus: globalThis.qa.focus() };
+  },
   focus: () => { const a = document.activeElement; return a ? (a.dataset.task ?? a.dataset.testid ?? a.tagName) : null; },
   point: id => { const r = document.querySelector('.ap-map-card[data-task="' + id + '"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; },
   selected: () => document.querySelector('.ap-map-card[aria-current="true"]')?.dataset.task ?? null,
@@ -297,7 +336,7 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
 
     type Result = { cards: { id: string; card: string | null; label: string; title: string; titleLines: number; overflow: number; wordFits: boolean; after: string | null; afterFits: boolean; box: number[] }[]; unlock: string | null; edges: [string, string, string, string | null][]; follow: boolean; fit: [string, string] | null; region: string | null; viewport: number };
     const frames = [{ width: 390, placement: 'rail', coarse: false }, { width: 320, placement: 'rail', coarse: false }, { width: 375, placement: 'board-narrow', coarse: true }] as const;
-    const scenarios = { proposalOnly, customSchema, skippedSpecs, oneMissing };
+    const scenarios = { proposalOnly, customSchema, skippedSpecs, oneMissing, wideSchema };
     for (const frame of frames) for (const locale of LANGUAGES) for (const [name, make] of Object.entries(scenarios)) {
       await viewport(frame.width, frame.coarse);
       const r = make(), where = `${name} ${locale} ${frame.width}`;
@@ -396,6 +435,10 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
     await evaluate(`qa.change(${JSON.stringify(here)})`);
     assert.equal(await evaluate('qa.focus()'), 'artifact-2', 'focus returns to the card after Refresh');
     assert.equal(await evaluate('qa.selected()'), 'artifact-2', 'and the selection is kept');
+    // A resized canvas repaints the map in place: focus stays on the card, then on a tool.
+    assert.deepEqual(await evaluate('qa.resize(340)'), { replaced: true, focus: 'artifact-2' }, 'a resize keeps focus on the card');
+    await evaluate(`document.querySelector('[data-testid="map-fit-all"]').focus()`);
+    assert.deepEqual(await evaluate('qa.resize(390)'), { replaced: true, focus: 'map-fit-all' }, 'a resize keeps focus on the tool');
     assert.deepEqual(cdp.errors, []);
   } finally {
     await browser.stop();

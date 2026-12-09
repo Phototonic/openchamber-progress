@@ -7,6 +7,7 @@ import { assignmentStates } from './assignment-state.ts';
 // persistent per-frame live region. Without one it stays the S2 read-only, natively scrolled view.
 import { DependencyMap, mapReadingKey, type MapClaim, type MapSnapshot, type MapPicture } from './dependency-map.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
+import type { PlanGraphItem } from '../../shared/progress.ts';
 import { prerequisiteKey, type DerivedTask } from './dependency-derivation.ts';
 import { DependencyMapInteraction, MAP_PANEL, MAP_TOUCH, MAP_ZOOM, mapFade, mapPanelWidth, mapAnnouncementText, type MapAnnouncement, type MapInteractionCommand, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
 import { mapAttribution } from './dependency-map-attribution.ts';
@@ -2253,6 +2254,19 @@ function fitPrerequisites(root: HTMLElement) {
 const CHANGE_STATUS = { done: 'done', skipped: 'skipped', working: 'working', ready: 'pending', waiting: 'pending' } as const;
 
 /**
+ * A change's artifact graph for the layout. A plan's per-task prerequisite limit is for agent-written plans and does not
+ * apply: a schema may give an artifact any number of prerequisites, and every one stays an arrow. The size is bounded by
+ * the OpenSpec reply budget the readers assemble within, so nothing here can refuse a graph they return. Unknown
+ * prerequisites are refused (the cards only name artifacts of the same change); cycles are refused by the layout.
+ */
+export function changeGraphItems(input: readonly PlanGraphItem[]): PlanGraphItem[] {
+  const ids = new Set(input.map(item => item.id));
+  if (ids.size !== input.length || input.some(item => item.kind !== 'task' || item.parentId !== null || item.dependencies.some(id => !ids.has(id))))
+    throw Error('Invalid map topology');
+  return input.map(item => ({ ...item, dependencies: [...new Set(item.dependencies)] }));
+}
+
+/**
  * The change map's frame: one per surface, outside the replaced root, like a plan's. It keeps the layout, the pan, zoom
  * and selection of one change while the slot repaints, and measures the attached canvas. Each paint returns a fresh
  * host the slot mounts; a selection repaints that host in place.
@@ -2278,15 +2292,16 @@ export function createChangeMapFrame(): ChangeMapRenderer {
   const interaction = new DependencyMapInteraction(command => {
     if (command.type === 'announce') { view.command({ ...command, text: spoken(command) }); return; }
     view.command(command);
-    if (command.type === 'selection' && !painting && host?.isConnected && painted) {
-      // The repaint replaces the focused card (or tool): focus its replacement, as the app does after its own repaints.
-      const active = document.activeElement instanceof HTMLElement && host.contains(document.activeElement) ? document.activeElement : null;
-      const task = active?.dataset.task, id = active?.dataset.testid;
-      view.renderChange(host, painted);
-      const again = task ? host.querySelector<HTMLElement>(`.ap-map-card[data-task="${CSS.escape(task)}"]`) : id ? host.querySelector<HTMLElement>(`[data-testid="${CSS.escape(id)}"]`) : null;
-      again?.focus({ preventScroll: true });
-    }
+    if (command.type === 'selection' && !painting && host?.isConnected && painted) repaint(host, painted);
   });
+  // A repaint in place replaces the focused card (or tool): focus its replacement, as the app does after its own repaints.
+  const repaint = (node: HTMLElement, input: ChangeMapViewInput) => {
+    const active = document.activeElement instanceof HTMLElement && node.contains(document.activeElement) ? document.activeElement : null;
+    const task = active?.dataset.task, id = active?.dataset.testid;
+    view.renderChange(node, input);
+    const again = task ? node.querySelector<HTMLElement>(`.ap-map-card[data-task="${CSS.escape(task)}"]`) : id ? node.querySelector<HTMLElement>(`[data-testid="${CSS.escape(id)}"]`) : null;
+    again?.focus({ preventScroll: true });
+  };
   // Inert while this change's map is not on screen (List, Document, a plan's map): the view's document listeners
   // must not drive it from another canvas.
   const shown = () => !!host?.isConnected;
@@ -2319,7 +2334,7 @@ export function createChangeMapFrame(): ChangeMapRenderer {
     canvas = { width, height };
     if (layout && layout.edges.length === 0) layoutFor(model!);
     reconcile();
-    if (host?.isConnected && painted && model) view.renderChange(host, painted = { ...painted, layout: layout! });
+    if (host?.isConnected && painted && model) repaint(host, painted = { ...painted, layout: layout! });
   };
   const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
     if (!measurement) measurement = requestAnimationFrame(() => { measurement = 0; measure(); });
@@ -2337,7 +2352,7 @@ export function createChangeMapFrame(): ChangeMapRenderer {
     const width = Math.max(canvas.width - PAD * 2, CARD_METRICS.width);
     const key = JSON.stringify([items.map(i => [i.id, i.dependencies]), items.some(i => i.dependencies.length) ? 0 : width]);
     if (key === layoutKey && layout) return layout;
-    try { layout = geometry.compute(items, CARD_METRICS, width); layoutKey = key; } catch { layout = null; layoutKey = ''; }
+    try { layout = geometry.compute(items, CARD_METRICS, width, changeGraphItems); layoutKey = key; } catch { layout = null; layoutKey = ''; }
     return layout;
   };
   // A card focused when the change was read again: it gets focus back once the reply is drawn, unless focus moved on.
