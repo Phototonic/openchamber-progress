@@ -15,6 +15,7 @@ const { spawn } = require('node:child_process');
 
 const SELF_LIMIT_MS = 60000; // every misbehaving variant ends on its own
 const config = JSON.parse(fs.readFileSync(path.join(__dirname, 'standin-config.json'), 'utf8'));
+const separator = config.separator ?? path.sep;
 const args = process.argv.slice(2);
 
 if (args[0] === '--standin-child') {
@@ -38,16 +39,23 @@ function emit(value, exitCode) {
   process.stdout.write(typeof value === 'string' ? value : JSON.stringify(value, null, 2) + '\n', () => process.exit(exitCode));
 }
 
-function substitute(value, map) {
+// A pinned path is a token followed by a tail written with forward slashes. Expanding it gives the real folder
+// followed by the tail in the separator of the system being imitated, so a path is never mixed on Windows.
+const TOKEN = /(\/workspace\/sample|<run>|<store>|<install>)([^\s"'`)\]]*)/g;
+
+function expand(value, bases, linkForm) {
   if (typeof value === 'string') {
-    let out = value;
-    for (const [from, to] of map) out = out.split(from).join(to);
-    return out;
+    return value.replace(TOKEN, (_, token, tail) => {
+      let base = bases[token];
+      // Link form: files under the real `openspec` folder are reported under the run folder's link instead.
+      if (linkForm && token === '/workspace/sample' && (tail === '/openspec' || tail.startsWith('/openspec/'))) base = bases['<run>'];
+      return base === undefined ? `${token}${tail}` : base + (separator === '/' ? tail : tail.split('/').join(separator));
+    });
   }
-  if (Array.isArray(value)) return value.map((v) => substitute(v, map));
+  if (Array.isArray(value)) return value.map((v) => expand(v, bases, linkForm));
   if (value && typeof value === 'object') {
     const out = {};
-    for (const [k, v] of Object.entries(value)) out[k] = substitute(v, map);
+    for (const [k, v] of Object.entries(value)) out[k] = expand(v, bases, linkForm);
     return out;
   }
   return value;
@@ -132,17 +140,10 @@ if (config.variant === 'hang') {
   if (!pin) {
     emit(failure(`No pinned reply for: ${args.join(' ')}`, 'standin_no_pin'), 2);
   } else {
-    const installDir = path.resolve(__dirname, '..');
-    const map = [['/workspace/sample', root ?? '/workspace/sample'], ['<run>', cwd], ['<install>', installDir]];
-    // A store read names its own store; the store list names the one store this stand-in was given.
-    const known = store ?? Object.values(config.stores)[0];
-    if (known) map.push(['<store>', known.root]);
-    let stdout = substitute(pin.stdout, map);
-    if (config.variant === 'link-form') {
-      // Report files under the run folder's link rather than under the real folder.
-      const real = root ? path.join(root, 'openspec') : null;
-      if (real) stdout = substitute(stdout, [[real, path.join(cwd, 'openspec')]]);
-    }
+    const known = store ?? Object.values(config.stores)[0]; // a store read names its own store; the store list names the one given
+    const bases = { '/workspace/sample': root, '<run>': cwd, '<install>': path.resolve(__dirname, '..') };
+    if (known) bases['<store>'] = known.root;
+    const stdout = expand(pin.stdout, bases, config.variant === 'link-form');
     if (args[0] === 'version' && stdout && typeof stdout === 'object') stdout.version = config.reportedVersion;
     emit(stdout, pin.exitCode);
   }

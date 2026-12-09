@@ -302,6 +302,8 @@ export interface StandinOptions {
   pinsDir?: string;
   overflowBytes?: number;
   errorExit?: number;
+  /** Path separator the replayed paths use (default: the running system's). A Linux test can force a backslash. */
+  separator?: string;
   /** Manifest overrides, for the refused-package cases. */
   manifest?: Record<string, unknown>;
 }
@@ -337,6 +339,7 @@ export function installStandin(options: StandinOptions): StandinInstall {
     stores: Object.fromEntries(Object.entries(options.stores ?? {}).map(([id, root]) => [id, { root }])),
     overflowBytes: options.overflowBytes,
     errorExit: options.errorExit,
+    separator: options.separator,
   }, null, 2)}\n`);
   writeLauncher(layout);
   return { ...layout, scriptPath, configPath, record: options.record };
@@ -441,6 +444,8 @@ export function installRelease(options: InstallOptions): PrefixLayout {
   if (result.status !== 0) throw new Error(`npm ci failed for ${options.version}: ${result.stderr || result.error?.message}`);
   const manifest = JSON.parse(readFileSync(join(layout.packageDir, 'package.json'), 'utf8')) as { name: string; version: string; bin: { openspec: string } };
   if (manifest.name !== PACKAGE_NAME || manifest.version !== options.version) throw new Error(`Installed ${manifest.name}@${manifest.version}, expected ${options.version}`);
+  const linked = readdirSync(layout.packageDir, { recursive: true, encoding: 'utf8' }).filter((entry) => lstatSync(join(layout.packageDir, entry)).isSymbolicLink());
+  if (linked.length) throw new Error(`A link inside the installed package: ${linked.join(', ')}`);
   writeLauncher(layout, manifest.bin.openspec.replace(/^\.\//, ''));
   return layout;
 }

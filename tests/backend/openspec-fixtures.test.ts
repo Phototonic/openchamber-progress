@@ -392,15 +392,15 @@ const baseEnv = (extra: Record<string, string> = {}) => ({ PATH: dirname(process
 
 interface Rig { copy: ReturnType<typeof copyRoot>; install: ReturnType<typeof installStandin>; record: string; parent: string; run(args: string[], options?: { empty?: boolean; cwd?: string; env?: Record<string, string>; timeout?: number }): ReturnType<typeof runStandin> & { cwd: string } }
 
-function rig(root: string, variant: StandinVariant, extra: { release?: string; reportedVersion?: string; packageVersion?: string; overflowBytes?: number; errorExit?: number } = {}): Rig {
+function rig(root: string, variant: StandinVariant, extra: { release?: string; set?: string; reportedVersion?: string; packageVersion?: string; overflowBytes?: number; errorExit?: number; separator?: string } = {}): Rig {
   const parent = temp(`standin-${variant}`);
   const copy = copyRoot(root, join(parent, 'roots'));
   const store = copyRoot(join(STORES_DIR, STORE_ID), join(parent, 'stores'));
   const record = join(parent, 'record.jsonl');
   const install = installStandin({
     prefix: join(parent, 'prefix'), record, variant, release: extra.release, reportedVersion: extra.reportedVersion, packageVersion: extra.packageVersion,
-    overflowBytes: extra.overflowBytes, errorExit: extra.errorExit,
-    roots: { [copy.realRoot]: root }, stores: { [STORE_ID]: store.realRoot },
+    overflowBytes: extra.overflowBytes, errorExit: extra.errorExit, separator: extra.separator,
+    roots: { [copy.realRoot]: extra.set ?? root }, stores: { [STORE_ID]: store.realRoot },
   });
   return {
     copy, install, record, parent,
@@ -416,22 +416,25 @@ function rig(root: string, variant: StandinVariant, extra: { release?: string; r
   };
 }
 
-function expand(value: unknown, map: Array<[string, string]>): unknown {
-  if (typeof value === 'string') return map.reduce((text, [from, to]) => text.split(from).join(to), value);
-  if (Array.isArray(value)) return value.map((v) => expand(v, map));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, expand(v, map)]));
+/** Expected expansion of a pinned value: each token becomes its real folder, the tail takes the system's separator. */
+function expand(value: unknown, bases: Record<string, string>, separator = sep): unknown {
+  if (typeof value === 'string') {
+    return value.replace(/(\/workspace\/sample|<run>|<store>|<install>)([^\s"'`)\]]*)/g, (_, token: string, tail: string) => bases[token] + (separator === '/' ? tail : tail.split('/').join(separator)));
+  }
+  if (Array.isArray(value)) return value.map((v) => expand(v, bases, separator));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, expand(v, bases, separator)]));
   return value;
 }
 
 test('the stand-in replays the pinned replies of its release for every read of every root, records each call, and runs in the run folder', { skip: links ? false : 'this account cannot create links' }, () => {
   for (const release of releases) {
-    for (const set of rootPinSets().filter((s) => s.conditions.length === 0)) {
-      const r = rig(set.root, 'normal', { release });
+    for (const set of rootPinSets()) {
+      const r = rig(set.root, 'normal', { release, set: set.name });
       for (const [, pin] of pinsOf(release, set.name)) {
         const run = r.run(pin.args);
         assert.equal(run.status, pin.exitCode, `${release}/${set.name} ${pin.args.join(' ')}`);
         const installDir = join(r.install.packageDir);
-        assert.deepEqual(JSON.parse(run.stdout), expand(pin.stdout, [[SYNTHETIC_ROOT, r.copy.realRoot], [RUN_TOKEN, run.cwd], [INSTALL_TOKEN, installDir]]));
+        assert.deepEqual(JSON.parse(run.stdout), expand(pin.stdout, { [SYNTHETIC_ROOT]: r.copy.realRoot, [RUN_TOKEN]: run.cwd, [INSTALL_TOKEN]: installDir }));
       }
       const records = readRecords(r.record);
       assert.equal(records.length, pinsOf(release, set.name).size);
@@ -551,5 +554,48 @@ test('the stand-in starts through its launcher link with a plain node on the sea
     assert.equal((JSON.parse(out.stdout) as { version: string }).version, releases[0]);
   } finally {
     folder.remove();
+  }
+});
+
+test('replayed paths take one separator: a Linux run can force the Windows form and no path is mixed', { skip: links ? false : 'this account cannot create links' }, () => {
+  for (const variant of ['normal', 'link-form'] as const) {
+    const r = rig('basic', variant, { separator: '\\' });
+    const reply = JSON.parse(r.run(['instructions', 'apply', '--change', 'add-export', '--json']).stdout) as { changeDir: string; contextFiles: Record<string, string[]>; tasks: Array<{ sourcePath: string }>; root: { path: string } };
+    const run = reply.root.path;
+    const base = variant === 'normal' ? r.copy.realRoot : run;
+    assert.equal(reply.changeDir, `${base}\\openspec\\changes\\add-export`, variant);
+    for (const file of [...Object.values(reply.contextFiles).flat(), ...reply.tasks.map((t) => t.sourcePath)]) {
+      assert.ok(file.startsWith(`${base}\\openspec\\`), file);
+      assert.ok(!file.slice(base.length).includes('/'), `no mixed separator in ${file}`);
+    }
+    const second = r.run(['status', '--change', 'add-export', '--json']);
+    const status = JSON.parse(second.stdout) as { planningHome: { changesDir: string } };
+    assert.equal(status.planningHome.changesDir, `${second.cwd}\\openspec\\changes`, 'a path under the run folder keeps its tail in the same form');
+  }
+});
+
+test('only the archived-name and unknown-name refusals pin a non-zero exit, and the canary and edge-case reads are real readings', () => {
+  for (const release of releases) {
+    const failing: string[] = [];
+    for (const set of pinSetNames(join(PINS_DIR, release))) for (const [name, pin] of pinsOf(release, set)) if (pin.exitCode !== 0) failing.push(`${set}/${name}`);
+    const refusals = rootPinSets().map((s) => `${s.name}/status-change-no-such-change.json`);
+    assert.deepEqual(failing.sort(), [...refusals, 'basic/instructions-apply-change-2026-01-05-fix-typo.json', 'basic/status-change-2026-01-05-fix-typo.json'].sort(), release);
+    for (const set of rootPinSets()) {
+      const refusal = pinsOf(release, set.name).get('status-change-no-such-change.json')!;
+      assert.equal(refusal.exitCode, 1);
+      assert.equal((refusal.stdout as { status: Array<{ code: string }> }).status[0].code, 'change_error');
+    }
+    // the canary schema (with its hook-like keys) was accepted, so its reads prove something
+    const canary = pinsOf(release, 'canary');
+    const status = canary.get('status-change-add-export.json')!.stdout as { schemaName: string; artifacts: Array<{ id: string; status: string }> };
+    assert.equal(status.schemaName, 'marker-flow');
+    assert.deepEqual(status.artifacts.map((a) => a.id), ['proposal', 'tasks']);
+    assert.deepEqual((canary.get('instructions-apply-change-add-export.json')!.stdout as { progress: unknown }).progress, { total: 2, complete: 1, remaining: 1 });
+    // task text shapes: wrapped text joins, nested and numbered markers count, an empty checkbox counts toward progress but is not listed, a fenced checkbox counts
+    const edge = pinsOf(release, 'tasks-edge').get('instructions-apply-change-add-export.json')!.stdout as { progress: { total: number; complete: number; remaining: number }; tasks: Array<{ description: string }> };
+    assert.deepEqual(edge.progress, { total: 12, complete: 5, remaining: 7 });
+    assert.equal(edge.tasks.length, 11);
+    assert.equal(edge.tasks[0].description, '1.1 A long task whose text wraps onto the next line and keeps going');
+    assert.ok(edge.tasks.some((t) => t.description === '3.1 Inside a code fence'));
   }
 });
