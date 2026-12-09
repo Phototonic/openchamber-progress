@@ -315,8 +315,12 @@ try {
   for (const f of ['panel', 'page']) {
     await show(f);
     if (f === 'panel') await listPanel(); else await boardDetail();
-    const pad = await guest<any>(f, `w.scrollTo(0,0);const root=d.querySelector('[data-testid="progress-root"]'),s=w.getComputedStyle(root),hs=w.getComputedStyle(d.documentElement);return {top:parseFloat(s.paddingTop),first:root.firstElementChild.getBoundingClientRect().top,bottom:parseFloat(s.paddingBottom),scroll:parseFloat(hs.scrollPaddingBottom)}`);
-    check(`${f}-keyboard:padding-clears-keyboard`, pad.bottom >= 300 + 34 && pad.scroll === 334, pad);
+    // The rail's footer bar reports its height a frame after it changes (docs/ui.md, Rail footer bar).
+    await evaluate(`new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))`);
+    const pad = await guest<any>(f, `w.scrollTo(0,0);const root=d.querySelector('[data-testid="progress-root"]'),s=w.getComputedStyle(root),hs=w.getComputedStyle(d.documentElement),bar=d.querySelector('main > [data-testid="rail-footer"]');return {top:parseFloat(s.paddingTop),first:root.firstElementChild.getBoundingClientRect().top,bottom:parseFloat(s.paddingBottom),scroll:parseFloat(hs.scrollPaddingBottom),keyboard:parseFloat(hs.getPropertyValue('--ap-keyboard-height')),safe:parseFloat(hs.getPropertyValue('--ap-safe-bottom')),bar:bar?Math.ceil(bar.getBoundingClientRect().height):null}`);
+    // Focus clears the keyboard and the inset; with the rail's bar, the keyboard plus the measured bar (which holds the inset) and 8 px.
+    const scrollWanted = pad.bar === null ? pad.safe + pad.keyboard : pad.keyboard + pad.bar + 8;
+    check(`${f}-keyboard:padding-clears-keyboard`, pad.keyboard === 300 && pad.safe === 34 && pad.bottom >= 300 + 34 && Math.abs(pad.scroll - scrollWanted) <= 1, { ...pad, scrollWanted });
     const expectedTop = f === 'panel' ? 14 : PHONE.insets.top;
     check(`${f}-insets:top-spacing`, pad.top === expectedTop && pad.first >= expectedTop, pad);
     // The last essential control can be scrolled above the occluded band.
