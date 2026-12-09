@@ -518,6 +518,8 @@ export function railSubagents(v: SubagentsView, overlay: OverlayOwner): { id: st
   const words = subagentEntryText(r.summary, r.livePartial, language);
   // Spoken as "Sub-agents: 1 running, 1 failed": the noun first, the parts kept apart.
   entry.append(el('span', 'ap-sr', ENTRY_NAME[language]));
+  // A focus handoff notice names the entry briefly, not its counts.
+  entry.dataset.handoffName = ENTRY_NAME[language].replace(/[:：]\s*$/, '');
   for (const [i, w] of words.entries()) {
     if (i) entry.append(el('span', 'ap-sr', ENTRY_SEPARATOR[language]));
     const part = el('span', 'ap-sub-part');

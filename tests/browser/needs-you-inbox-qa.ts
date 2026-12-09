@@ -447,7 +447,8 @@ try {
   check('complete-empty-rail-has-no-footer-entry', true);
   // The board keeps its Needs you entry on a complete empty read, with no number or badge; the opened list still says nothing needs the user.
   await evaluate(`qa.show('page',1200);true`);
-  await wait('page', `d.querySelector('[data-testid="needs-you-inbox"]')?.dataset.availability==='ready' && !!d.querySelector('[data-testid="needs-you-toggle"]')`);
+  // The board frame re-reads when shown; wait for the empty read rather than the earlier one.
+  await wait('page', `d.querySelector('[data-testid="needs-you-inbox"]')?.dataset.availability==='ready' && !!d.querySelector('[data-testid="needs-you-toggle"]') && !d.querySelector('[data-testid="needs-you-count"]')`);
   await shot('board-complete-zero-closed');
   await evaluate(`qa.dark=true;qa.ready();true`);
   await wait('page', `d.querySelector('[data-testid="needs-you-inbox"]')?.dataset.availability==='ready' && !!d.querySelector('[data-testid="needs-you-toggle"]')`);
@@ -532,14 +533,23 @@ try {
   await shot('rule-list');
   for (const surface of ['panel', 'page']) {
     await evaluate(`qa.show(${js(surface)},${surface === 'panel' ? 600 : 1200});true`);
-    if (surface === 'page') await progressUi.view(surface, 'list');
+    // Let the board frame take its desktop width before clicking the List tab by its position.
+    if (surface === 'page') { await wait(surface, `w.innerWidth>=1100&&!d.documentElement.hasAttribute('data-device-pointer')`); await progressUi.view(surface, 'list'); }
     await wait(surface, `!!d.querySelector('[data-testid="item-main"]')`);
     if (surface === 'panel') await sheet();
     await click(surface, open('main'));
     await wait(surface, `d.querySelector(${js(open('main'))})?.getAttribute('aria-expanded')==='false'`);
     await click(surface, open('main'));
     await wait(surface, `d.activeElement?.matches(${js(open('main'))}) && !!d.querySelector('${row('main')} .ap-inbox-facts:not([hidden])')`);
-    check(`${surface}-list-reveal-keeps-inbox-focus`, true);
+    // The revealed list row is on screen and, on the rail, above the open sheet and the bar.
+    const listed = await guest<any>(surface, `const r=d.querySelector('[data-testid="item-main"]').getBoundingClientRect(),s=d.querySelector('[data-testid="needs-you-sheet"]')?.getBoundingClientRect(),b=d.querySelector('[data-testid="rail-footer"]')?.getBoundingClientRect(),limit=Math.min(s?s.top:Infinity,b?b.top:Infinity,w.innerHeight);return {row:[Math.round(r.top),Math.round(r.bottom)],limit:Math.round(limit),visible:r.top>=-1&&r.top<limit-8}`);
+    check(`${surface}-list-reveal-keeps-inbox-focus`, listed.visible, listed);
+    // With the sheet open, the page's scroll padding covers the sheet, so a reveal that has to scroll
+    // (a long reading) or Shift+Tab out of the sheet stops above it, not behind it.
+    if (surface === 'panel') {
+      const padding = await guest<any>(surface, `const s=d.querySelector('[data-testid="needs-you-sheet"]').getBoundingClientRect();return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>resolve({padding:parseFloat(getComputedStyle(d.documentElement).scrollPaddingBottom),covered:Math.round(w.innerHeight-s.top)}))))`);
+      check('panel-sheet-open-scroll-padding-covers-sheet', padding.padding >= padding.covered, padding);
+    }
     await tabTo(surface, `${row('main')} [data-testid="needs-you-copy-reply"] button`);
     check(`${surface}-list-reveal-actions-reachable`, await guest(surface, `return !!d.activeElement?.closest(${js(row('main'))})`));
     await key('Escape');

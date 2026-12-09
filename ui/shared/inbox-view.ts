@@ -610,8 +610,12 @@ export function railInbox(panel: InboxPanel, env: Env, options: RailInboxOptions
   const entry = testid(el('button', 'ap-footer-entry ap-inbox-entry'), 'needs-you-toggle');
   entry.type = 'button';
   entry.append(el('span', 'ap-footer-label', t.heading));
+  // A focus handoff notice names the entry, not its count.
+  entry.dataset.handoffName = t.heading;
   if (m.availability === 'ready' && m.counts.needsYou > 0) {
     const n = m.counts.needsYou;
+    // Keeps the name "Needs you 2" rather than "Needs you2" where a reader joins inline text.
+    entry.append(el('span', 'ap-sr', ' '));
     const count = testid(el('span', 'ap-inbox-count', `${n}${m.complete ? '' : '+'}`), ATTENTION_HOOKS.count);
     Object.assign(count.dataset, { count: String(n), exact: String(m.complete), tone: 'attention' });
     if (m.loadingMore || m.rechecking) count.setAttribute('aria-busy', 'true');
