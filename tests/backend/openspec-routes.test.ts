@@ -395,6 +395,19 @@ test('the file route answers with its reason, pages through and states every fac
   assertNoPaths();
 });
 
+test('a page never holds more than the contract allows, and the surplus is stated', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const entries = (count: number, archived: boolean) => Array.from({ length: count }, (_, i) => summaryFor(archived ? worktree(`entry-${i}`, `2026-01-01-entry-${i}`) : worktree(`change-${i}`)));
+  const files = fakeFiles({ async listChanges(root, options) { return { changes: entries(options.archived ? 60 : 12, options.archived), next: 'beyond', completeness: complete }; } });
+  await withService(depsOf({ files }), async h => {
+    const active = await h.post('changes', { directory: dir });
+    assert.equal(active.body.changes.length, OPENSPEC_LIMITS.activeChangesPerPage); assert.equal(active.body.next, null);
+    assert.deepEqual(active.body.completeness, { complete: false, reasons: ['bound-reached'] });
+    const archived = await h.post('changes', { directory: dir, archived: true });
+    assert.equal(archived.body.changes.length, OPENSPEC_LIMITS.archivedChangesPerPage); assert.equal(archived.body.completeness.complete, false);
+  });
+});
+
 test('names with control, direction or too many characters never become an identity', { skip: skipWindows }, async () => {
   const dir = changesRoot(['add-export']);
   const bad = ['evil\u202ename', 'line\nbreak', 'x'.repeat(300), 'zero\u200bwidth'];
@@ -432,16 +445,16 @@ test('a change larger than one reply is assembled up to the budget and marked in
     assert.equal(reply.body.reading.taskCounts.total, 1000, 'counts are the reading\'s, not the listed rows');
   });
   // A page of summaries with gaps is trimmed inside each summary first, and a small budget drops whole summaries and offers no continuation.
-  const many = Array.from({ length: 50 }, (_, i) => ({ ...summaryFor(worktree(`change-${i}`)), gaps: Array.from({ length: 20 }, (_, j) => ({ reason: 'file-unreadable' as const, file: `changes/change-${i}/file-${j}.md` })) }));
+  const many = Array.from({ length: 50 }, (_, i) => ({ ...summaryFor(worktree(`change-${i}`, `2026-01-01-change-${i}`)), gaps: Array.from({ length: 20 }, (_, j) => ({ reason: 'file-unreadable' as const, file: `changes/change-${i}/file-${j}.md` })) }));
   const listing = fakeFiles({ async listChanges() { return { changes: many, next: 'more', completeness: complete }; } });
   await withService(depsOf({ files: listing }), async h => {
-    const reply = await h.post('changes', { directory: dir });
+    const reply = await h.post('changes', { directory: dir, archived: true });
     assert.equal(reply.status, 200); assert.equal(reply.body.changes.length, 50);
     assert.ok(reply.body.changes.every((c: ChangeSummary) => c.gaps.length <= 4));
     assert.equal(reply.body.next, 'more');
   });
   await withService(depsOf({ files: listing }), async h => {
-    const reply = await h.post('changes', { directory: dir });
+    const reply = await h.post('changes', { directory: dir, archived: true });
     assert.equal(reply.status, 200);
     assert.ok(reply.body.changes.length < 50); assert.equal(reply.body.next, null);
     assert.ok(reply.body.completeness.reasons.includes('budget-reached'));

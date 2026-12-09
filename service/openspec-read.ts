@@ -535,13 +535,17 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     const reasons: ReasonCode[] = [...listing.completeness.reasons];
     if (!listing.completeness.complete && reasons.length === 0) reasons.push('bound-reached');
     const summaries: ChangeSummary[] = [];
-    for (const summary of listing.changes) {
+    // A page never holds more than the contract allows, whatever the file route hands over; the surplus is a stated bound, not a silent cut.
+    const cap = archived ? OPENSPEC_LIMITS.archivedChangesPerPage : OPENSPEC_LIMITS.activeChangesPerPage;
+    const surplus = listing.changes.length > cap;
+    if (surplus) reasons.push('bound-reached');
+    for (const summary of surplus ? listing.changes.slice(0, cap) : listing.changes) {
       const { name, archive } = summary.identity;
       const identity: ChangeIdentity = { origin: originFor(scope), name, archive };
       if (!isChangeIdentity(identity) || !isSafeEntryName(name) || (archive !== null && !isSafeEntryName(archive)) || (archive !== null) !== archived) { reasons.push('path-refused'); continue; }
       summaries.push({ ...summary, identity, nameValid: isOpenSpecName(name), gaps: gapsOf(summary.gaps) });
     }
-    const next = listing.next !== null && isOpaque(listing.next, 1024) ? listing.next : null;
+    const next = !surplus && listing.next !== null && isOpaque(listing.next, 1024) ? listing.next : null;
     return { summaries, next, reasons };
   }
 
