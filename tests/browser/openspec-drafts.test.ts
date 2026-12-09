@@ -353,6 +353,13 @@ test('refused: says so and shows the same text to copy; Copy writes that text, a
     assert.equal(change.composed.length, 1, 'copying never calls the host');
   }
   clipboard.fail = false;
+  // The whole sentence shows: the box takes its content's height, and else a row per 28 characters (what 320 px fits).
+  assert.match(DRAFTS_CSS, /\.ap-os-draft-text\{[^}]*field-sizing:content/);
+  const longest = changeSlot({ locale: 'ru', identity: repo('a'.repeat(64), 'b'.repeat(64)), answer: async () => 'refused' });
+  const tall = paint(longest.slot)!;
+  tall.press('openspec-draft-apply'); await settle();
+  const box3 = tall.hook('openspec-draft-text')!;
+  assert.ok(box3.value.length > 3 * 28 && box3.rows * 28 >= box3.value.length, `${box3.rows} rows for ${box3.value.length} characters`);
   // Explore with no chat open shows the Explore text to copy.
   const stage = stageSlot({ answer: async () => 'refused' });
   const box = paint(stage.slot)!;
