@@ -530,20 +530,33 @@ test('a folder swapped for a link while it is walked contributes nothing', { ski
 // The bounded read under a caller-named base, and inspection
 // ---------------------------------------------------------------------------------------------
 
-test('a folder swapped for a link and swapped back during its listing is never listed (Linux lists through the checked handle)', { skip: process.platform !== 'linux' ? 'needs /proc/self/fd' : false }, async () => {
-  const elsewhere = outside({ 'leaked.md': 's' });
+test('a folder swapped for a link or another folder and swapped back during its listing is never listed (Linux lists through the checked handle)', { skip: process.platform !== 'linux' ? 'needs /proc/self/fd' : false }, async () => {
+  for (const how of ['link', 'other folder'] as const) {
+    const elsewhere = outside({ 'leaked.md': 's' });
+    const dir = project({ 'changes/add-export/sub/real.md': 'r' });
+    const sub = path.join(realpathSync(dir), 'openspec', 'changes', 'add-export', 'sub');
+    let swapped = false, restored = false;
+    const { dialect } = spy({
+      afterLstat: file => { if (file === sub && !swapped) { swapped = true; renameSync(sub, `${sub}-old`); if (how === 'link') symlinkSync(elsewhere, sub); else renameSync(elsewhere, sub); } },
+      // Put the real folder back before the caller looks at the folder again, so a path-based listing would go unnoticed.
+      afterEntries: dir => { if (dir === sub && !restored) { restored = true; renameSync(sub, `${sub}-other`); renameSync(`${sub}-old`, sub); } },
+    });
+    const root = await ready(createConfinedReader({ dialect }), dir);
+    const listed = await root.list('changes/add-export/sub');
+    assert.deepEqual(listed, { state: 'not-read', reason: 'file-unreadable' }, how);
+    assert.ok(!JSON.stringify(listed).includes('leaked'));
+  }
+});
+
+test('a folder reached through a link in its path is not listed, although the handle is the very folder', { skip: process.platform !== 'linux' ? 'needs /proc/self/fd' : false }, async () => {
   const dir = project({ 'changes/add-export/sub/real.md': 'r' });
-  const sub = path.join(realpathSync(dir), 'openspec', 'changes', 'add-export', 'sub');
-  let swapped = false, restored = false;
+  const change = path.join(realpathSync(dir), 'openspec', 'changes', 'add-export');
+  let done = false;
   const { dialect } = spy({
-    afterLstat: file => { if (file === sub && !swapped) { swapped = true; renameSync(sub, `${sub}-old`); symlinkSync(elsewhere, sub); } },
-    // Put the real folder back before the caller looks at the folder again, so a path-based listing would go unnoticed.
-    afterEntries: dir => { if (dir === sub && !restored) { restored = true; rmSync(sub); renameSync(`${sub}-old`, sub); } },
+    afterLstat: file => { if (file === path.join(change, 'sub') && !done) { done = true; renameSync(change, `${change}-moved`); symlinkSync(`${change}-moved`, change); } },
   });
   const root = await ready(createConfinedReader({ dialect }), dir);
-  const listed = await root.list('changes/add-export/sub');
-  assert.deepEqual(listed, { state: 'not-read', reason: 'file-unreadable' });
-  assert.ok(!JSON.stringify(listed).includes('leaked'));
+  assert.deepEqual(await root.list('changes/add-export/sub'), { state: 'not-read', reason: 'file-unreadable' });
 });
 
 test('names that are too long or hold control or direction characters are left out and reported, never passed on', { skip: skipWindows }, async () => {
