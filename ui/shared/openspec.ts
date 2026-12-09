@@ -4,7 +4,7 @@
 // views: how a reading is keyed, when it is retired, how an upstream "blocked" artifact reads, how a hostile
 // name is cleaned. Nothing here is ever written to device storage.
 import {
-  STAGES, TEXT_CAPS, cleanLabel, identityKey,
+  STAGES, STATE_REASONS, TEXT_CAPS, cleanLabel, identityKey,
   type ArtifactCounts, type ChangeIdentity, type ChangeReading, type ChangeSummary, type Completeness, type DocumentEntry, type EvidenceReply,
   type IncompleteReason, type ReasonCode, type Stage, type TaskCounts, type TaskEvidence, type TaskFile, type TaskRow,
 } from '../../shared/openspec.ts';
@@ -58,7 +58,7 @@ export function retirementReason(held: ReadingContext, now: ReadingContext): Ret
   if (held.session !== now.session) return 'session';
   if (held.directory !== now.directory) return 'worktree';
   if (held.store !== now.store) return 'store';
-  if (now.directory !== null && !now.workspace.includes(now.directory)) return 'worktree-removed';
+  if (now.directory !== null && held.workspace.includes(now.directory) && !now.workspace.includes(now.directory)) return 'worktree-removed';
   if (!sameSet(held.workspace, now.workspace)) return 'workspace';
   return null;
 }
@@ -222,11 +222,15 @@ export type ArtifactProjection =
 
 const SCHEMA_REASONS: readonly ReasonCode[] = ['schema-unresolved', 'schema-not-default'];
 
-/** Draws nothing invented: an unresolved schema gives `known: false` with the reason, never a default graph. */
+/** Draws nothing invented: an unresolved schema gives `known: false` with the reason, never a default graph. The reason is the
+ * schema's own when a gap or the completeness names it, else the first reason that says a part is missing (a fact about a root or
+ * a link does not explain a missing graph), else `schema-unresolved`. */
 export function projectArtifacts(reading: Pick<ChangeReading, 'artifacts' | 'applyRequires' | 'applyMissing' | 'taskCounts' | 'gaps'>, completeness?: Completeness): ArtifactProjection {
   const artifacts = reading.artifacts;
-  if (artifacts === null) {
-    const reason = [...reading.gaps.map(g => g.reason), ...(completeness?.reasons ?? [])].find(r => SCHEMA_REASONS.includes(r));
+  // An empty list beside apply requirements is the last-resort shortened reply: the graph was dropped, not empty.
+  if (artifacts === null || (artifacts.length === 0 && reading.applyRequires.length > 0)) {
+    const reasons = [...reading.gaps.map(g => g.reason), ...(completeness?.reasons ?? [])];
+    const reason = reasons.find(r => SCHEMA_REASONS.includes(r)) ?? reasons.find(r => !(STATE_REASONS as readonly ReasonCode[]).includes(r));
     return { known: false, reason: reason ?? 'schema-unresolved' };
   }
   const settled = new Set(artifacts.filter(a => a.status === 'done' || a.status === 'skipped').map(a => a.id));
@@ -240,13 +244,15 @@ export function projectArtifacts(reading: Pick<ChangeReading, 'artifacts' | 'app
   const apply: ApplyCard = { state: applyWaiting.length > 0 ? 'waiting' : 'ready', requires: [...reading.applyRequires], waitingOn: applyWaiting, tasks: taskProgress(reading.taskCounts) };
   const writableNow = cards.filter(c => c.state === 'ready').map(c => c.id);
   const writable = new Set(writableNow);
+  const skipped = new Set(cards.filter(c => c.state === 'skipped').map(c => c.id));
   return {
     known: true, cards, apply, edges,
     applyEdges: reading.applyRequires.map(from => ({ from, met: settled.has(from) })),
     writableNow,
     unlockedByWriting: cards.filter(c => c.state === 'waiting' && c.waitingOn.length > 0 && c.waitingOn.every(id => writable.has(id))).map(c => c.id),
     applyUnlocked: applyWaiting.length > 0 && applyWaiting.every(id => writable.has(id)),
-    items: cards.map((c): ProjectedItem => ({ id: c.id, kind: 'task', status: c.state === 'done' ? 'done' : c.state === 'skipped' ? 'skipped' : 'pending', dependencies: [...c.requires] })),
+    // A skipped prerequisite is satisfied, so it is left out here: the readiness derivation would otherwise treat the dependent as skipped too.
+    items: cards.map((c): ProjectedItem => ({ id: c.id, kind: 'task', status: c.state === 'done' ? 'done' : c.state === 'skipped' ? 'skipped' : 'pending', dependencies: c.requires.filter(id => !skipped.has(id)) })),
   };
 }
 
@@ -319,8 +325,8 @@ export function documentChoices(documents: readonly DocumentEntry[]): DocumentCh
 // ---------------------------------------------------------------------------------------------
 
 export interface EvidenceView {
-  /** Matched evidence by task position. It never changes a mark, a count or a stage. */
-  byTask: Map<string, TaskEvidence>;
+  /** Matched evidence by task position, one entry per reporting plan (two plans may report the same task). It never changes a mark, a count or a stage. */
+  byTask: Map<string, TaskEvidence[]>;
   /** Matches whose position holds no task of this reading: the file changed between the two reads, so they are not shown on any task. */
   stale: TaskEvidence[];
 }
@@ -331,7 +337,9 @@ export function evidenceByTask(reading: Pick<ChangeReading, 'tasks'>, evidence: 
   if (!evidence.available) return view;
   for (const m of evidence.matched) {
     const key = taskKey(m.task.file, m.task.line);
-    if (present.has(key)) view.byTask.set(key, m); else view.stale.push(m);
+    if (!present.has(key)) view.stale.push(m);
+    else if (view.byTask.has(key)) view.byTask.get(key)!.push(m);
+    else view.byTask.set(key, [m]);
   }
   return view;
 }

@@ -2,7 +2,13 @@
 // Synthetic names only: add-export, trim-notes, shared-specs, root /workspace/sample.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
+import { createConfinedReader } from '../../service/openspec-root.ts';
+import { createFileRoute } from '../../service/openspec-files.ts';
+import { ROOTS_DIR, copyRoot } from '../backend/openspec-fixture.ts';
 import { ContractError, openSpecChangeBody, openSpecChangesBody, openSpecDocumentBody, openSpecEnabled, openSpecEvidenceBody, parseHealth, parseOpenSpecChange, parseOpenSpecChanges, parseOpenSpecDocument, parseOpenSpecEvidence } from '../../ui/shared/adapter.ts';
 import {
   MAX_OPENSPEC_DOCUMENT_PAGES, readOpenSpecChange, readOpenSpecChanges, readOpenSpecDocumentPage, readOpenSpecDocumentText, readOpenSpecEvidence, type ServiceHost,
@@ -144,13 +150,26 @@ test('a root without a usable OpenSpec folder is its own state, with no token an
   }
 });
 
+test('a store that cannot be read answers a ready root with no token and no changes, and says why', () => {
+  const asked: ChangesRequest = { directory: DIRECTORY, store: 'shared-specs' };
+  for (const reason of ['store-not-registered', 'store-unavailable', 'stores-need-command'] as const) {
+    const reply = changesReply({ root: { state: 'ready', token: null }, changes: [], completeness: { complete: false, reasons: [reason] } });
+    const parsed = parseOpenSpecChanges(text(reply), asked);
+    assert.deepEqual(parsed.root, { state: 'ready', token: null }, reason);
+    assert.deepEqual(parsed.changes, []);
+    assert.deepEqual(parsed.completeness, { complete: false, reasons: [reason] }, 'the reason is kept, the store is not shown as empty');
+  }
+  refuses(() => parseOpenSpecChanges(text(changesReply({ root: { state: 'ready', token: null } })), asked), 'changes without a token');
+  refuses(() => parseOpenSpecChanges(text(changesReply({ root: { state: 'ready', token: 'short' }, changes: [] })), asked), 'a token that is not a token');
+});
+
 test('malformed changes replies are refused whole', () => {
   const mutations: [string, (r: any) => void][] = [
     ['not an object route', r => { r.route = 'file'; }],
     ['unknown route reason', r => { r.route = { kind: 'file', reason: 'because', version: null, limitedToDefaultSchema: true }; }],
     ['route contradicting itself', r => { r.route = { kind: 'command', reason: null, version: null, limitedToDefaultSchema: false }; }],
     ['version that is not plain', r => { r.route.version = '2.2.0-beta'; }],
-    ['token missing for a ready root', r => { r.root.token = null; }],
+    ['token missing for a ready root that lists changes', r => { r.root.token = null; }],
     ['token on a root that is not ready', r => { r.root = { state: 'no-openspec-folder', token: TOKEN }; r.changes = []; }],
     ['changes of a root that is not ready', r => { r.root = { state: 'no-openspec-folder', token: null }; }],
     ['token not opaque text', r => { r.root.token = '/workspace/sample'; }],
@@ -253,6 +272,85 @@ test('a skipped artifact satisfies what depends on it', () => {
   };
   const parsed = parseOpenSpecChange(text(changeReply(worktree('add-export'), reading)), changeRequest());
   assert.deepEqual(parsed.reading.artifacts![3]!.missing, ['design']);
+});
+
+test('the last-resort shortened reading is accepted as incomplete, and not without its mark', () => {
+  const shortened = {
+    stage: 'planning', artifacts: [], artifactCounts: { done: 2, total: 4, skipped: 0, exact: true }, applyRequires: ['tasks'], applyMissing: ['tasks'],
+    taskCounts: { tracking: 'not-written', checked: 0, total: null, exact: true }, taskFiles: [], tasks: [], documents: [], gaps: [{ reason: 'bound-reached' }],
+  };
+  const marked = { ...changeReply(worktree('add-export'), shortened), completeness: { complete: false, reasons: ['budget-reached'] } };
+  const parsed = parseOpenSpecChange(text(marked), changeRequest());
+  assert.deepEqual(parsed.reading.artifacts, []);
+  assert.deepEqual(parsed.reading.artifactCounts, { done: 2, total: 4, skipped: 0, exact: true }, 'the counts are kept');
+  assert.deepEqual(parsed.reading.applyMissing, ['tasks']);
+  assert.deepEqual(parsed.completeness, { complete: false, reasons: ['budget-reached'] });
+  refuses(() => parseOpenSpecChange(text(changeReply(worktree('add-export'), shortened)), changeRequest()), 'an empty graph that is not marked shortened');
+  refuses(() => parseOpenSpecChange(text({ ...marked, completeness: { complete: false, reasons: ['file-unreadable'] } }), changeRequest()), 'another reason');
+});
+
+test('long lists are bounded by the reply budget, not by a small count; a task numbered 0 is accepted', () => {
+  const rows = Array.from({ length: 1000 }, (_, i) => ({ number: i, text: `Task ${i}`, textTruncated: false, checked: false, file: 'tasks.md', line: i + 1, heading: null }));
+  const counts = { tracking: 'tracked', checked: 0, total: 1000, exact: true };
+  const parsed = parseOpenSpecChange(text({ route, reading: changeReading(worktree('add-export'), { stage: 'ready', taskCounts: counts, tasks: rows }), completeness: done }), changeRequest());
+  assert.equal(parsed.reading.tasks.length, 1000, 'a reading at the per-change task bound is read, not refused');
+  assert.equal(parsed.reading.tasks[0]!.number, 0);
+  const artifacts = Array.from({ length: 100 }, (_, i) => art(`artifact-${i}`, [], 'done'));
+  const many = changeReading(worktree('add-export'), { stage: 'ready', artifacts, artifactCounts: { done: 100, total: 100, skipped: 0, exact: true }, applyRequires: ['artifact-0'], applyMissing: [], taskCounts: counts });
+  assert.equal(parseOpenSpecChange(text({ route, reading: many, completeness: done }), changeRequest()).reading.artifacts!.length, 100);
+  const matched = Array.from({ length: 1500 }, (_, i) => ({ task: { file: 'tasks.md', line: i + 1 }, plan: { source: 'source-sample', plan: 'plan-1' }, status: 'pending', reporter: null, since: null, assignee: null, blocker: null }));
+  const unmatched = Array.from({ length: 1500 }, (_, i) => ({ plan: { source: 'source-sample', plan: 'plan-1' }, title: `Reported ${i}`, status: 'pending' }));
+  const evidence = parseOpenSpecEvidence(text(evidenceReply({ matched, unmatched })), evidenceRequest());
+  assert.deepEqual([evidence.matched.length, evidence.unmatched.length], [1500, 1500]);
+});
+
+test('two plans may report the same task; one plan may not report it twice', () => {
+  const one = (evidenceReply().matched as any[])[0];
+  const two = { ...one, plan: { source: 'source-sample', plan: 'plan-2' } };
+  const both = parseOpenSpecEvidence(text(evidenceReply({ matched: [one, two] })), evidenceRequest());
+  assert.deepEqual(both.matched.map(m => m.plan.plan), ['plan-1', 'plan-2']);
+  refuses(() => parseOpenSpecEvidence(text(evidenceReply({ matched: [one, { ...one }] })), evidenceRequest()), 'the same plan twice');
+});
+
+// The file route's own readings, over the committed fixture corpus, as the service would send them.
+test('real file-route readings of every fixture root parse, and parse unchanged', async () => {
+  const reader = createConfinedReader();
+  const fileRoute = createFileRoute();
+  const parent = mkdtempSync(path.join(realpathSync(tmpdir()), 'openspec-ui-'));
+  let changesSeen = 0;
+  try {
+    for (const name of readdirSync(ROOTS_DIR)) {
+      const copy = copyRoot(name, path.join(parent, name), [], 'root');
+      const opened = await reader.open(copy.root);
+      if (opened.state !== 'ready') continue;
+      const root = opened.root;
+      const fileRouteInfo = { kind: 'file', reason: 'command-not-found', version: null, limitedToDefaultSchema: true };
+      for (const archived of [false, true]) {
+        const listing = await fileRoute.listChanges(root, { archived, cursor: null });
+        const request: ChangesRequest = { directory: copy.root, archived };
+        const reply = { route: fileRouteInfo, root: { state: 'ready', token: root.token }, stores: { state: 'unavailable', reason: 'stores-need-command' }, changes: listing.changes, next: listing.next, completeness: listing.completeness };
+        const sent = JSON.parse(text(reply));
+        const parsed = parseOpenSpecChanges(text(reply), request);
+        assert.deepEqual(parsed.changes, sent.changes, `${name} list`);
+        assert.deepEqual(parsed.completeness, sent.completeness, `${name} list completeness`);
+        for (const change of listing.changes) {
+          changesSeen++;
+          const facts = (await fileRoute.readChange(root, change.identity))!;
+          const wire = { route: fileRouteInfo, reading: facts.reading, completeness: facts.completeness };
+          const read = parseOpenSpecChange(text(wire), { directory: copy.root, token: root.token, identity: change.identity });
+          assert.deepEqual(read.reading, JSON.parse(text(facts.reading)), `${name}/${change.identity.name} reading`);
+          assert.deepEqual(read.completeness, facts.completeness, `${name}/${change.identity.name} completeness`);
+          for (const doc of facts.reading.documents.filter(d => d.state === 'listed')) {
+            const page = await fileRoute.readDocumentDetailed(root, change.identity, doc.id, null);
+            if (page.state !== 'page') continue;
+            const docRequest: DocumentRequest = { directory: copy.root, token: root.token, identity: change.identity, document: doc.id };
+            assert.equal(parseOpenSpecDocument(text(page.page), docRequest).text, page.page.text, `${name}/${change.identity.name}/${doc.path}`);
+          }
+        }
+      }
+    }
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+  assert.ok(changesSeen >= 10, `the fixture corpus gave ${changesSeen} changes`);
 });
 
 test('malformed or contradictory change readings are refused whole', () => {
@@ -371,7 +469,7 @@ test('malformed evidence is refused whole', () => {
     ['plan reference that is not an identifier', r => { r.plans[0].plan.plan = 'has space'; }],
     ['unknown lifecycle', r => { r.plans[0].lifecycle = 'completed'; }],
     ['time that is not an instant', r => { r.plans[0].reportedAt = 'yesterday'; }],
-    ['one task matched twice', r => { r.matched.push({ ...r.matched[0] }); }],
+    ['one task matched twice by one plan', r => { r.matched.push({ ...r.matched[0] }); }],
     ['match with a path outside the change', r => { r.matched[0].task.file = '/workspace/sample/tasks.md'; }],
     ['blocker with an unreadable time', r => { r.matched[0].blocker = { reason: 'x', reportedAt: 'soon' }; }],
     ['unattached for another reason', r => { r.unattached = [{ plan: { source: 's', plan: 'p' }, title: 't', reason: 'whatever' }]; }],

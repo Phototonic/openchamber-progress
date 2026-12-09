@@ -62,6 +62,8 @@ test('each trigger retires the reading, with its own reason', () => {
   assert.equal(retirementReason(held(), held({ store: 'shared-specs' })), 'store');
   assert.equal(retirementReason(held({ store: 'shared-specs' }), held({ store: null })), 'store');
   assert.equal(retirementReason(held(), held({ workspace: ['/workspace/sample-feature'] })), 'worktree-removed');
+  // A directory that was never in the list is not "removed": the list simply changed.
+  assert.equal(retirementReason(held({ workspace: ['/workspace/sample-feature'] }), held({ workspace: ['/workspace/other'] })), 'workspace');
   assert.equal(retirementReason(held(), held({ workspace: ['/workspace/sample', '/workspace/sample-feature', '/workspace/new'] })), 'workspace');
   assert.equal(retirementReason(held(), held({ workspace: ['/workspace/sample'] })), 'workspace');
 });
@@ -206,6 +208,26 @@ test('the projected items feed the existing readiness derivation without any blo
   assert.equal([...derived.tasks.values()].some(t => t.group === 'blocked'), false);
 });
 
+test('a skipped prerequisite does not make its dependent skipped in the readiness derivation', () => {
+  const p = projectArtifacts(reading(
+    [art('proposal', [], 'done'), art('specs', ['proposal'], 'skipped'), art('design', ['proposal'], 'done'), art('tasks', ['specs', 'design'], 'ready')], ['tasks'], ['tasks']));
+  assert.ok(p.known);
+  assert.deepEqual(p.items.find(i => i.id === 'tasks')!.dependencies, ['design']);
+  const derived = deriveDependencies(p.items);
+  assert.equal(derived.state, 'valid');
+  if (derived.state !== 'valid') return;
+  assert.equal(derived.tasks.get('tasks')!.group, 'ready');
+  assert.equal(derived.tasks.get('specs')!.status, 'skipped');
+  // The same schema with the other prerequisite still open waits only for that one.
+  const waiting = projectArtifacts(reading(
+    [art('proposal', [], 'done'), art('specs', ['proposal'], 'skipped'), art('design', ['proposal'], 'ready'), art('tasks', ['specs', 'design'], 'blocked', ['design'])], ['tasks'], ['tasks']));
+  assert.ok(waiting.known);
+  const again = deriveDependencies(waiting.items);
+  assert.equal(again.state === 'valid' && again.tasks.get('tasks')!.group, 'waiting');
+  // The edges still draw the arrow from the skipped artifact, met.
+  assert.deepEqual(waiting.edges.filter(e => e.from === 'specs'), [{ from: 'specs', to: 'tasks', met: true }]);
+});
+
 test('writable now and what writing it unlocks are sets, not single prerequisites', () => {
   const p = projectArtifacts(proposalOnly());
   assert.ok(p.known);
@@ -258,6 +280,16 @@ test('an unresolved schema is not drawn: no invented graph, with its reason', ()
   assert.deepEqual(projectArtifacts(reading(null)), { known: false, reason: 'schema-unresolved' });
   assert.deepEqual(projectArtifacts({ ...reading(null), gaps: [{ reason: 'file-unreadable' }, { reason: 'schema-not-default' }] }), { known: false, reason: 'schema-not-default' });
   assert.deepEqual(projectArtifacts(reading(null), { complete: false, reasons: ['schema-not-default'] }), { known: false, reason: 'schema-not-default' });
+  // Without a schema reason, the first reason that says a part is missing explains it; a fact about a root does not.
+  assert.deepEqual(projectArtifacts(reading(null), { complete: false, reasons: ['archived-from-files', 'command-failed'] }), { known: false, reason: 'command-failed' });
+  assert.deepEqual(projectArtifacts({ ...reading(null), gaps: [{ reason: 'file-linked' }] }, { complete: false, reasons: ['command-timed-out'] }), { known: false, reason: 'file-linked' });
+  assert.deepEqual(projectArtifacts(reading(null), { complete: true, reasons: ['archived-from-files'] }), { known: false, reason: 'schema-unresolved' });
+});
+
+test('the last-resort shortened reading (an empty list beside apply facts) is not drawn as an empty graph', () => {
+  assert.deepEqual(projectArtifacts(reading([], ['tasks'], ['tasks']), { complete: false, reasons: ['budget-reached'] }), { known: false, reason: 'budget-reached' });
+  const none = projectArtifacts(reading([], [], []));
+  assert.ok(none.known, 'a schema with no artifacts and nothing to apply is an empty graph');
 });
 
 test('the apply card carries the task count with its mark', () => {
@@ -340,7 +372,12 @@ test('evidence attaches to a task by its position and never to another; a moved 
   const tasks = [row('tasks.md', 3, 1, null), row('tasks.md', 4, 2, null)];
   const view = evidenceByTask({ tasks }, { available: true, matched: [ev('tasks.md', 4), ev('tasks.md', 9), ev('other.md', 3)] });
   assert.deepEqual([...view.byTask.keys()], [taskKey('tasks.md', 4)]);
+  assert.deepEqual(view.byTask.get(taskKey('tasks.md', 4))!.map(m => m.plan.plan), ['p']);
   assert.deepEqual(view.stale.map(m => m.task.line), [9, 3]);
+  // Two plans may report the same task: both are kept, in the order sent.
+  const second = { ...ev('tasks.md', 4), plan: { source: 's', plan: 'q' } };
+  const both = evidenceByTask({ tasks }, { available: true, matched: [ev('tasks.md', 4), second] });
+  assert.deepEqual(both.byTask.get(taskKey('tasks.md', 4))!.map(m => m.plan.plan), ['p', 'q']);
   assert.equal(evidenceByTask({ tasks }, { available: false, matched: [ev('tasks.md', 4)] }).byTask.size, 0);
 });
 
