@@ -10,7 +10,7 @@
 // listing, the read (on its own timer), a last `stillCurrent` check, then assembly within the reply budget.
 import {
   ARCHIVE_DATE_PREFIX, OPENSPEC_LIMITS, TEXT_CAPS, archiveChangeName, capText, isChangeIdentity, isEntryName,
-  isOpenSpecName, isRelativePath, isRootToken, isStage, isTestedRelease, jsonBytes, parsePlainVersion, stageOf, takeWithinBudget,
+  INCOMPLETE_REASONS, isOpenSpecName, isRelativePath, isRootToken, isStage, isTestedRelease, jsonBytes, parsePlainVersion, stageOf, takeWithinBudget,
   type Artifact, type ArtifactCounts, type ChangeIdentity, type ChangeReading, type ChangeReply, type ChangeRequest, type ChangeSummary,
   type ChangesReply, type ChangesRequest, type CommandApply, type CommandResult, type CommandStatus, type Completeness, type ConfinedRoot,
   type DocumentEntry, type DocumentReply, type DocumentRequest, type EvidenceReply, type EvidenceRequest, type FacadeResult, type Gap,
@@ -18,6 +18,7 @@ import {
   type RouteReason, type ServiceOnlyStore, type StoreList, type TaskCounts, type TaskFile, type TaskRow,
 } from '../shared/openspec.ts';
 import { identifier } from '../shared/progress.ts';
+import { isListCursor } from './openspec-files.ts';
 import { confineToFolder } from './openspec-root.ts';
 
 // ---------------------------------------------------------------------------------------------
@@ -413,11 +414,14 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       tasks: cleanCounts(tasks), gaps: gapsOf(summary.gaps),
     };
   }
+  /** The three shapes of the task counts, plus a read file; anything else (or a total that is not a count) is unknown, never a claim. */
   function cleanCounts(counts: TaskCounts): TaskCounts {
-    const tracking = ['tracked', 'none', 'not-written', 'unknown'].includes(counts.tracking) ? counts.tracking : 'unknown';
-    return isCount(counts.checked) && (counts.total === null || isCount(counts.total))
-      ? { tracking, checked: counts.checked, total: counts.total, exact: counts.exact === true }
-      : { tracking: 'unknown', checked: 0, total: null, exact: false };
+    const unknown: TaskCounts = { tracking: 'unknown', checked: 0, total: null, exact: false };
+    if (!['tracked', 'none', 'not-written', 'unknown'].includes(counts.tracking)) return unknown;
+    if (!isCount(counts.checked) || !(counts.total === null || isCount(counts.total))) return unknown;
+    // A lower bound is never exact: a total that is not known cannot be an exact count, except where no file is written.
+    const exact = counts.exact === true && (counts.total !== null || counts.tracking === 'not-written' || counts.tracking === 'none');
+    return { tracking: counts.tracking, checked: counts.checked, total: counts.total, exact };
   }
 
   function cleanReading(identity: ChangeIdentity, reading: ChangeReading, extra: readonly Gap[]): ChangeReading {
@@ -593,6 +597,8 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
 
   /** Summaries from the file route for one root, sanitised. */
   async function fileSummaries(scope: Scope, archived: boolean, cursor: string | null): Promise<{ summaries: ChangeSummary[]; next: string | null; reasons: ReasonCode[] }> {
+    // A continuation the file route did not give (or one for the other listing) is refused here, not answered with a page from the start.
+    if (cursor !== null && (!isListCursor(cursor) || cursor[0] !== (archived ? 'a' : 'c'))) return refuse('invalid');
     const listing = await files.listChanges(scope.root, { archived, cursor });
     const reasons: ReasonCode[] = [...listing.completeness.reasons];
     if (!listing.completeness.complete && reasons.length === 0) reasons.push('bound-reached');
@@ -771,8 +777,19 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       const listed = await listNames(scope.root, archived);
       if ('unreadable' in listed) return refuse('unavailable');
       if (!listed.names.includes(archived ? request.identity.archive! : request.identity.name)) return refuse('not-found');
-      const page = await files.readDocument(scope.root, request.identity, request.document, request.cursor ?? null);
-      if (page === null) return refuse('not-found');
+      const read = await files.readDocumentDetailed(scope.root, request.identity, request.document, request.cursor ?? null);
+      if (read.state === 'unknown') return refuse('not-found');
+      if (read.state === 'not-read') {
+        // Listed and not readable (linked, oversized, not text, unreadable): the reply says so, with the reason, and carries no text.
+        if (!(INCOMPLETE_REASONS as readonly unknown[]).includes(read.reason)) return refuse('unavailable');
+        const entry = await files.readChange(scope.root, request.identity);
+        const listedAs = entry === null ? undefined : entry.reading.documents.find(doc => doc.id === request.document);
+        if (listedAs === undefined || !isRelativePath(listedAs.path)) return refuse('not-found');
+        await current(scope.root);
+        return { id: request.document, path: listedAs.path, text: '', next: null, shortened: false, completeness: completenessOf([read.reason]) };
+      }
+      if (read.state !== 'page') return refuse('unavailable');
+      const page = read.page;
       if (!isRelativePath(page.path) || !isOpaque(page.id, 256)) return refuse('unavailable');
       const text = page.text.length > TEXT_CAPS.documentPage ? capText(page.text, TEXT_CAPS.documentPage) : { text: page.text, truncated: false };
       const next = page.next !== null && isOpaque(page.next, 1024) ? page.next : null;

@@ -10,6 +10,8 @@ import path from 'node:path';
 import { createProgressServer } from '../../service/server.ts';
 import { SetupController } from '../../service/setup-controller.ts';
 import { createConfinedReader } from '../../service/openspec-root.ts';
+import { createFileRoute, isListCursor } from '../../service/openspec-files.ts';
+import { applyCondition, copyRoot } from './openspec-fixture.ts';
 import { Store } from '../../shared/store.ts';
 import {
   OPENSPEC_HEALTH_FLAG, OPENSPEC_LIMITS, OPENSPEC_ROUTES, REFUSAL_CODES, findForbiddenKeys, jsonBytes,
@@ -54,6 +56,8 @@ function deferred() { let resolve!: () => void; const promise = new Promise<void
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const worktree = (name: string, archive: string | null = null): ChangeIdentity => ({ origin: { kind: 'worktree' }, name, archive });
 const complete = { complete: true, reasons: [] };
+/** The file route's own continuation form: `c:` and the base64url of the entry name after which the page goes on. */
+const CURSOR_AFTER_ADD_EXPORT = `c:${Buffer.from('add-export').toString('base64url')}`;
 const emptyReading = (identity: ChangeIdentity, over: Partial<ChangeReading> = {}): ChangeReading => ({
   identity, nameValid: true, stage: 'ready', taskCounts: { tracking: 'tracked', checked: 0, total: 0, exact: true },
   schema: { name: 'spec-driven', resolved: true }, artifacts: [], artifactCounts: { done: 0, total: 0, skipped: 0, exact: true },
@@ -71,13 +75,21 @@ function fakeFiles(over: Partial<FileRoute> = {}): FileFake {
     async listChanges(root, options) { calls.push(`list:${options.archived}:${options.cursor}`); return { changes: [], next: null, completeness: complete }; },
     async readChange(root, identity) { calls.push(`read:${identity.name}`); return { reading: emptyReading(identity), completeness: complete }; },
     async readDocument(root, identity, id, cursor) { calls.push(`document:${id}:${cursor}`); return { id, path: 'proposal.md', text: '# text\n', next: null, shortened: false }; },
+    async readDocumentDetailed() { return { state: 'unknown' }; },
     parseTasks: () => ({ tasks: [], complete: true }),
     headingsAt(text, lines) {
       const rows = text.split('\n');
       return lines.map(line => { for (let i = Math.min(line, rows.length) - 1; i >= 0; i--) if (rows[i]!.startsWith('#')) return rows[i]!.replace(/^#+\s*/, ''); return null; });
     },
   };
-  const wrapped = { ...base, ...over };
+  const wrapped: FileRoute = { ...base, ...over };
+  // The detailed read follows the plain one unless a test gives its own, so a fake needs to state a document once.
+  if (over.readDocumentDetailed === undefined) {
+    wrapped.readDocumentDetailed = async (root, identity, id, cursor) => {
+      const page = await wrapped.readDocument(root, identity, id, cursor);
+      return page === null ? { state: 'unknown' } : { state: 'page', page };
+    };
+  }
   return Object.assign(wrapped, { calls });
 }
 
@@ -373,7 +385,7 @@ test('a change the service does not list is not found, whatever its name', { ski
 
 test('the file route answers with its reason, pages through and states every fact in the reading', { skip: skipWindows }, async () => {
   const dir = changesRoot(['add-export', 'trim-notes']);
-  const pages = new Map<string | null, { names: string[]; next: string | null }>([[null, { names: ['add-export'], next: 'p2' }], ['p2', { names: ['trim-notes'], next: null }]]);
+  const pages = new Map<string | null, { names: string[]; next: string | null }>([[null, { names: ['add-export'], next: CURSOR_AFTER_ADD_EXPORT }], [CURSOR_AFTER_ADD_EXPORT, { names: ['trim-notes'], next: null }]]);
   const files = fakeFiles({
     async listChanges(root, options) {
       const page = pages.get(options.cursor)!;
@@ -385,12 +397,17 @@ test('the file route answers with its reason, pages through and states every fac
     assert.equal(first.status, 200);
     assert.deepEqual(first.body.route, { kind: 'file', reason: 'command-disabled', version: null, limitedToDefaultSchema: true });
     assert.deepEqual(first.body.stores, { state: 'unavailable', reason: 'stores-need-command' });
-    assert.equal(first.body.next, 'p2'); assert.equal(first.body.changes.length, 1);
+    assert.equal(first.body.next, CURSOR_AFTER_ADD_EXPORT); assert.equal(first.body.changes.length, 1);
     const second = await h.post('changes', { directory: dir, cursor: first.body.next });
     assert.deepEqual(second.body.changes.map((c: ChangeSummary) => c.identity.name), ['trim-notes']); assert.equal(second.body.next, null);
     assert.equal((await h.post('changes', { directory: dir, store: 'shared-specs' })).body.completeness.reasons[0], 'stores-need-command');
     // A command-format continuation is not a file-route one.
     assert.equal((await h.post('changes', { directory: dir, cursor: 'c1.YWJj' })).status, 409);
+    // A text the file route never gives, or one for the other listing, is invalid before the route is asked.
+    const asked = files.calls.length;
+    for (const cursor of ['p2', 'c:', 'c:***', `a:${CURSOR_AFTER_ADD_EXPORT.slice(2)}`]) assert.equal((await h.post('changes', { directory: dir, cursor })).status, 400, cursor);
+    assert.equal((await h.post('changes', { directory: dir, archived: true, cursor: CURSOR_AFTER_ADD_EXPORT })).status, 400);
+    assert.equal(files.calls.length, asked);
   });
   assertNoPaths();
 });
@@ -1163,5 +1180,125 @@ test('evidence: an absent lookup runs no command; any gap of the reading withhol
     const reply = await h.post('evidence', evidenceBody(dir, token, worktree('add-export')));
     assert.deepEqual(lookup.requests[0]!.tasks, []);
     assert.equal(reply.body.completeness.complete, false); assert.ok(reply.body.completeness.reasons.includes('schema-unresolved'));
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The facade over the file route that ships (service/openspec-files.ts), on corpus roots and no fakes
+// ---------------------------------------------------------------------------------------------
+
+test('a document the file route lists and cannot read is an incomplete reply with its reason, never a page or a miss', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const listed: ChangeReading['documents'] = [{ id: 'doc-design', path: 'design.md', kind: 'design', capability: null, artifact: null, state: 'not-read', reason: 'file-oversized' }];
+  const files = fakeFiles({
+    async readChange(root, identity) { return { reading: emptyReading(identity, { documents: listed }), completeness: complete }; },
+    async readDocumentDetailed(root, identity, id) {
+      if (id === 'doc-design') return { state: 'not-read', reason: 'file-oversized' };
+      if (id === 'doc-odd') return { state: 'not-read', reason: 'a-reason-nobody-defined' as 'file-oversized' };
+      return { state: 'unknown' };
+    },
+  });
+  await withService(depsOf({ files }), async h => {
+    const token = await tokenOf(h, dir);
+    const base = changeBody(dir, token, worktree('add-export'));
+    const reply = await h.post('document', { ...base, document: 'doc-design' });
+    assert.equal(reply.status, 200);
+    assert.deepEqual(reply.body, { id: 'doc-design', path: 'design.md', text: '', next: null, shortened: false, completeness: { complete: false, reasons: ['file-oversized'] } });
+    assert.equal((await h.post('document', { ...base, document: 'doc-missing' })).status, 404);
+    // A reason outside the contract is not passed on.
+    assert.equal((await h.post('document', { ...base, document: 'doc-odd' })).status, 503);
+  });
+  assertNoPaths();
+});
+
+test('task counts of the file route keep their three shapes and never claim an exact total they do not have', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const shapes: ChangeSummary['tasks'][] = [
+    { tracking: 'not-written', checked: 0, total: null, exact: true },
+    { tracking: 'tracked', checked: 0, total: null, exact: false },
+    { tracking: 'unknown', checked: 0, total: null, exact: false },
+    { tracking: 'tracked', checked: 1, total: 2, exact: true },
+    // Not a shape of either route: a lower bound that says it is exact.
+    { tracking: 'tracked', checked: 0, total: null, exact: true },
+  ];
+  const files = fakeFiles({ async listChanges() { return { changes: shapes.map((tasks, i) => ({ ...summaryFor(worktree(`change-${i}`)), tasks })), next: null, completeness: complete }; } });
+  await withService(depsOf({ files }), async h => {
+    const reply = await h.post('changes', { directory: dir });
+    assert.deepEqual(reply.body.changes.map((c: ChangeSummary) => c.tasks), [...shapes.slice(0, 4), { tracking: 'tracked', checked: 0, total: null, exact: false }]);
+  });
+});
+
+test('over the real file route: list, change, archived change, documents, a document that cannot be read', { skip: skipWindows }, async () => {
+  const copy = copyRoot('basic', scratch, [], `integration-${++counter}`);
+  // A listed document that is too large to open (its state in the change stays listed until it is opened), and a task file too large to count.
+  applyCondition(copy, { kind: 'oversized', file: 'openspec/changes/add-export/design.md' });
+  applyCondition(copy, { kind: 'oversized', file: 'openspec/changes/trim-notes/tasks.md' });
+  roots.push(copy.root);
+  await withService(depsOf({ files: createFileRoute() }), async h => {
+    const list = await h.post('changes', { directory: copy.root });
+    assert.equal(list.status, 200);
+    assert.deepEqual(list.body.changes.map((c: ChangeSummary) => [c.identity.name, c.identity.archive]), [['add-export', null], ['outline-only', null], ['trim-notes', null]]);
+    assert.equal(list.body.route.kind, 'file');
+    const byName = new Map<string, ChangeSummary>(list.body.changes.map((c: ChangeSummary) => [c.identity.name, c]));
+    assert.deepEqual(byName.get('add-export')!.tasks, { tracking: 'tracked', checked: 2, total: 4, exact: true });
+    assert.deepEqual(byName.get('outline-only')!.tasks, { tracking: 'not-written', checked: 0, total: null, exact: true });
+    // The task file that could not be read is a lower bound with that change's gap, and makes the page incomplete with the reason.
+    assert.deepEqual(byName.get('trim-notes')!.tasks, { tracking: 'tracked', checked: 0, total: null, exact: false });
+    assert.ok(byName.get('trim-notes')!.gaps.some(g => g.reason === 'file-oversized'));
+    assert.notEqual(byName.get('trim-notes')!.stage, 'complete');
+    assert.equal(list.body.completeness.complete, false); assert.ok(list.body.completeness.reasons.includes('file-oversized'));
+    const token = list.body.root.token;
+
+    // Archived entries: the change name without its date, and the entry as the archive.
+    const archived = await h.post('changes', { directory: copy.root, archived: true });
+    assert.deepEqual(archived.body.changes.map((c: ChangeSummary) => [c.identity.name, c.identity.archive]), [['fix-typo', '2026-01-05-fix-typo'], ['retire-old-format', '2026-01-10-retire-old-format']]);
+    assert.equal(archived.body.next, null);
+
+    const change = await h.post('change', changeBody(copy.root, token, worktree('add-export')));
+    assert.equal(change.status, 200);
+    assert.equal(change.body.reading.tasks.length, 4);
+    assert.deepEqual(change.body.reading.taskCounts, { tracking: 'tracked', checked: 2, total: 4, exact: true });
+    const documents: ChangeReading['documents'] = change.body.reading.documents;
+    const design = documents.find(d => d.path === 'design.md')!;
+    assert.equal(design.state, 'listed', 'the size is found out when the document is opened');
+
+    const old = await h.post('change', changeBody(copy.root, token, worktree('fix-typo', '2026-01-05-fix-typo')));
+    assert.equal(old.status, 200); assert.equal(old.body.reading.stage, 'archived'); assert.equal(old.body.reading.identity.archive, '2026-01-05-fix-typo');
+    assert.equal((await h.post('change', changeBody(copy.root, token, worktree('fix-typo', '2026-01-99-fix-typo')))).status, 404);
+
+    const base = changeBody(copy.root, token, worktree('add-export'));
+    const proposal = documents.find(d => d.path === 'proposal.md')!;
+    const page = await h.post('document', { ...base, document: proposal.id });
+    assert.equal(page.status, 200); assert.ok(page.body.text.length > 0); assert.equal(page.body.completeness, undefined);
+    const notRead = await h.post('document', { ...base, document: design.id });
+    assert.equal(notRead.status, 200);
+    assert.deepEqual(notRead.body, { id: design.id, path: 'design.md', text: '', next: null, shortened: false, completeness: { complete: false, reasons: ['file-oversized'] } });
+    assert.equal((await h.post('document', { ...base, document: 'no-such-document' })).status, 404);
+    assert.equal((await h.post('document', { ...base, document: proposal.id, cursor: 'not-a-cursor' })).status, 404);
+    const archivedDoc = old.body.reading.documents.find((d: { path: string }) => d.path === 'proposal.md');
+    assert.equal((await h.post('document', { ...changeBody(copy.root, token, worktree('fix-typo', '2026-01-05-fix-typo')), document: archivedDoc.id })).status, 200);
+  });
+  assertNoPaths();
+});
+
+test('over the real file route: a listing cut at the bound says so, and its continuation is the route\'s own', { skip: skipWindows }, async () => {
+  const dir = project();
+  const count = OPENSPEC_LIMITS.walkEntries + 5;
+  for (let i = 0; i < count; i++) mkdirSync(path.join(dir, 'openspec', 'changes', `change-${String(i).padStart(4, '0')}`), { recursive: true });
+  await withService(depsOf({ files: createFileRoute() }), async h => {
+    roots.push(dir);
+    const first = await h.post('changes', { directory: dir });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.changes.length, OPENSPEC_LIMITS.activeChangesPerPage);
+    assert.equal(first.body.completeness.complete, false); assert.ok(first.body.completeness.reasons.includes('bound-reached'));
+    assert.ok(isListCursor(first.body.next), 'the route\'s own continuation');
+    const second = await h.post('changes', { directory: dir, cursor: first.body.next });
+    assert.equal(second.status, 200);
+    const names = [...first.body.changes, ...second.body.changes].map((c: ChangeSummary) => c.identity.name);
+    assert.equal(new Set(names).size, names.length, 'no change is listed twice');
+    assert.equal(names.length, 2 * OPENSPEC_LIMITS.activeChangesPerPage);
+    assert.deepEqual(names, [...names].sort());
+    // A continuation that is not the route's own is refused before the route is asked.
+    assert.equal((await h.post('changes', { directory: dir, cursor: 'garbage' })).status, 400);
   });
 });

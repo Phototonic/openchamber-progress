@@ -322,7 +322,11 @@ export interface ChangesReply {
 export interface ChangeRequest extends RootBinding { identity: ChangeIdentity }
 export interface ChangeReply { route: RouteInfo; reading: ChangeReading; completeness: Completeness }
 export interface DocumentRequest extends ChangeRequest { document: string; cursor?: string }
-export interface DocumentReply { id: string; path: string; text: string; next: string | null; shortened: boolean }
+export interface DocumentReply {
+  id: string; path: string; text: string; next: string | null; shortened: boolean;
+  /** Present only when a listed document was not read (linked, oversized, not text, unreadable): `text` is then empty, never a page, and the reason is here. */
+  completeness?: Completeness;
+}
 export interface EvidenceRequest extends ChangeRequest { storeId: string; binding: Envelope['sourceBinding'] }
 
 export interface PlanRef { source: string; plan: string }
