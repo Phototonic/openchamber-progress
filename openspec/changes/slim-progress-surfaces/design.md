@@ -56,13 +56,60 @@ The oldest known wait leaves the collapsed line. It stays at the top of the shee
 
 The saved rail expansion is no longer read: a sheet that reopened over the task list on every load would be worse than the inline disclosure it replaces. The stored value is left as found; a write that shares its record preserves it. The board's saved expansion is unchanged.
 
-On the board, sub-agents become one line under the plan that expands in place. It is an inline disclosure, not a sheet, and keeps the same rows, records and notices.
+On the board, sub-agents become one line under the plan that expands in place. It is an inline disclosure, not a sheet, and shows the same cards, group and notices as the rail's sheet.
+
+## Sub-agent cards
+
+The rail sheet and the board line list the same sub-agents as before, laid out so that one sub-agent is one visual unit and its state is the first thing read. The count line above the list and the footer entry are not changed.
+
+**Why a card.** The earlier list separated sub-agents by a hairline and ran title, agent, state words and time together on one line, with everything except running rows inside one fold. A reader could not see where one sub-agent's facts ended and the next began. A border around each record is that separation, so this is the one place the change adds a card. The visual-hierarchy requirement names it as the single exception, and nothing else gains a border.
+
+**Collapsed card.** A native `details`/`summary` with a decorative chevron on the left: the literal title in bold on at most two lines, one state chip, and one quiet line beneath. The chip is a mark shape plus a word; tint only reinforces it, and the marks are the count line's own shapes. The line beneath holds, in order, "from {parent}" for a nested run, the agent type and one relative time, and is omitted when it would be empty.
+
+**Chips.** Every row maps to exactly one chip:
+
+| Row | Chip |
+|---|---|
+| The host shows the child waiting on a question or permission | Waiting for you |
+| Recorded or host-listed as running, including running again after a recorded end and retrying | Running |
+| Recorded failed run | Failed |
+| Recorded interrupted run | Interrupted |
+| Recorded finished run | Finished |
+| Open run the host saw go idle with no outcome; a host-listed child whose turn ended or failed | Idle |
+| Launch requested, not confirmed by the host, or a launch request that failed before a run was confirmed | Not confirmed |
+| Outcome unknown, session history without an outcome, state unknown, or current activity unavailable | Unknown |
+
+The exact existing words ("Waiting for permission", "Running again now", "Turn failed", "Launch requested; not confirmed yet", an interruption reason, a safe error type) stay, unshortened, in the opened card's Run fact. The roster model cannot derive every chip from its present state kind, because a pending launch, a failed launch and an unknown outcome share one kind. It therefore gains one presentation field naming the chip. Counts, the featured set, the model's ordering and every recorded word are untouched.
+
+**Order and the quiet group.** Cards are grouped by chip in the order waiting for you, failed, running, idle, interrupted; a host-listed child with an Unknown chip comes last. The count line keeps its own order (waiting, running, failed, interrupted). The list puts failed second because a failure wants the reader before a run that is proceeding. Within a state the existing order holds.
+
+Recorded runs counted as finished or unknown go into one collapsed disclosure whose summary is those two counts with their marks and plus marks. Membership follows the count, not the chip: the group holds only rows its summary counts, so the summary never disagrees with what is inside. The one exception is a recorded run the host shows running or waiting again now: it is a card in that state's place, as today's roster keeps it out of the fold, and the count line keeps counting it as before. Three consequences are accepted:
+
+- A finished run whose task is reported blocked stays in the group. The run finished; the blocked task is a Task fact and, where it is a decision or review wait, a Needs you item.
+- A launch that is not confirmed, or a launch request that failed, is recorded with an unknown outcome and counted as unknown. It sits in the group with a "Not confirmed" chip and no coloured edge, and its Run fact keeps the exact launch words. A Failed chip is kept for runs the count line counts as failed, so a chip never disagrees with the count.
+- A child the host lists without a run record is counted in no recorded part and is therefore always a card.
+
+Inside the group, rows are cards without their own border, divided by hairlines inside one bordered container. The existing "Show N more" pager is the group's last control. The group exists whenever it has rows or a pager, so every record stays reachable; when it has no finished or unknown count to state, its summary uses the existing "Show more" wording. Finished and unknown counts return to the count line only when there is no group to hold them.
+
+**Which rows are cards.** Exactly the rows the surface shows today: the service's featured rows and the earlier rows the pager has revealed so far. The service's featured set (running, waiting and task-linked children, bounded per surface) and its paging are not changed, and the interface makes no extra read to find failed or interrupted runs. A failed or interrupted run that is not among the shown rows is still counted on the count line; when the pager brings it in, it appears as a card in its state's place and focus stays on the pager. The count line can therefore name more failed runs than there are failed cards. That was chosen over a service change.
+
+**Time.** One time per collapsed card: the same real host time as today, with a word that says what it is. "Started" marks a proven start, the existing request-sent wording a launch request whose start is not proven, the bare age a recorded end, and "updated" a last update when nothing better is known. A card for a host-listed child without a run record, and a card whose chip is the host's current word after a recorded end (running or waiting again), has no time, because no host time is known for that state. The qualifier for a running run absent from a complete host census follows the time. The opened card shows the clock time. As before, nothing expires and no receipt time is shown.
+
+**Opened card.** Under a hairline, a facts list labelled Run, Says and Task, then one bordered Open button. Run keeps the run words, the clock time, any duration and the tooltip that names the fact's source. Says is the outcome word, the quoted handoff and its clock time. Task is the reported status and the task's title (the status alone when the task has no title), or the existing summary for several tasks. A no-link line, when shown, is a plain line after the facts list, not a fourth fact. A clamped title shows in full when its card is open. "Says" and "Task" replace "Sub-agent" and "Task state", and the values stop repeating their label. The agent type and the parent are on the collapsed card and are not repeated.
+
+**Plan link.** "Requested during this plan" was true of nearly every row and was printed on each. It becomes one sentence in the section's ⓘ: unless marked otherwise, each sub-agent here was requested during this plan or reports a task of it. The exceptions are marked where they occur: a session-history row says so in its Run fact, and any other row with no recorded association to the plan says "No link to this plan recorded" in its details. A row that holds reported tasks of the plan shows its Task fact and not that line: the task is a recorded link, and the two together would contradict each other.
+
+**Lineage.** A nested run shows "from {parent}" as visible text and is not indented. With cards ordered by state, a child is often not under its parent, so indentation would point at the wrong card. The nesting level stays exposed to assistive technology, and the visible text replaces the screen-reader-only "started by" note.
+
+**Accessible name.** The summary contains hidden comma separators so that it reads as the title, the chip word and then the line beneath. Marks and the chevron are hidden from assistive technology.
+
+**Narrow and forced colours.** The chip sits beside the title and drops under it only when the card is too narrow for both. Items on the line beneath wrap whole, and a separator never starts a line. The rail uses tighter card padding than the board so an open sheet shows more than a few cards. Waiting and failed cards have a 3 CSS pixel edge in the state colour, drawn as a 4 CSS pixel border in forced colours, where cards, chips and marks keep system-colour borders.
 
 ## Activity inside History
 
 Activity stays its own bounded, paged, on-demand reading with its existing read contract. It is mounted collapsed under Revisions on both surfaces. It is not merged into the revision rows: the two reads have different bounds and failure states, and merging would make one read's gap look like the other's. A closed section makes no request, opening History makes none, and opening Activity never saves a review point or reads a digest.
 
-Task IDs leave the default row. They cannot move to the support summary, which by contract carries no identifiers, so one control inside the open section shows them for the rows on the page. The reporter, direct or relay wording, the missing-details qualification and "Cancelled by user" stay on the default row.
+Task IDs leave the default row. They cannot move to the support summary, which by contract carries no identifiers, so one control inside the open section shows them for the rows on the page. The reporter, direct or relay wording, the missing-details qualification and "Cancelled by user" stay on the default row; the reporter is worded as described under Reporter phrases.
 
 ## Board library
 
@@ -80,13 +127,22 @@ Task IDs leave the default row. They cannot move to the support summary, which b
 
 A sentence is removed only when it restates the control it sits beside. A sentence that qualifies what the reader sees is kept, shortened or moved onto the control as tooltip plus accessible description.
 
-- **Opened task.** A direct report reads "Reported by X". A relay keeps reporter and credited session. An unknown report mode keeps a short qualifier so it cannot be read as direct. The assignee line is omitted only when there is neither a recorded assignee nor a linked session; every other field keeps its wording, in particular Needs first keeps "No prerequisites recorded" and its explanatory ⓘ for every task, as the recorded-information rule requires, and unknown values on blocked or waiting tasks keep theirs.
+- **Opened task.** A direct report reads "Reported by X". A relay keeps reporter and credited session. An unknown report mode keeps a short qualifier so it cannot be read as direct. When blocker details record their own reporter, the Details and Task lines use the short phrases described under Reporter phrases. The assignee line is omitted only when there is neither a recorded assignee nor a linked session; every other field keeps its wording, in particular Needs first keeps "No prerequisites recorded" and its explanatory ⓘ for every task, as the recorded-information rule requires, and unknown values on blocked or waiting tasks keep theirs.
 - **History rows.** A row shows counts in full when it is the oldest shown or follows a missing revision, otherwise only the change. The chart is hidden from assistive technology and the rows are its text equivalent, so every row keeps both totals as accessible text.
 - **Captured document.** "Not rechecked" stays visible beside the saved age; the full statement is its accessible text. Failed-check and earlier-capture warnings are unchanged.
 - **Mark reviewed.** The scope statement becomes the control's tooltip and accessible description. The warning about earlier changes that cannot be recovered and the reviewed-through line stay visible. Tooltips do not open on touch, which is why a warning never moves into one.
 - **Insights.** Both lines go: the one explaining how overlapping waits are counted and the one listing figures that do not exist. The coverage column and the figures themselves stay.
 - **Troubleshooting.** One sentence: the summary contains no plan text or file paths. The summary itself and Advanced details are unchanged.
 - **Compare versions.** One control. The opened comparison keeps its qualifications, including that the live file is not read.
+
+## Reporter phrases
+
+Two places spend most of a line on the words for who reported: the blocker-detail lines under Reported in an opened task, and each Activity row. Both use one short phrase instead: "from {reporter}" for a direct report and "via {reporter} for {credited session}" for a relay, with matching phrases in Russian and Simplified Chinese. Session labels follow the existing label rule.
+
+- **Blocker details.** The Details, Task and joined "Details and task" prefixes stay, because they say which report each line names; only the phrase after them is shorter. The English prefix takes no colon ("Details via …", "Task from …"); Russian and Chinese keep theirs. The join rule is unchanged: one line only when mode, reporter and credited session are all the same. The unknown-mode line keeps its qualifier.
+- **Activity.** A row reads the reporter's role, then the phrase ("Sub-agent · via … for …", "Coordinator · from …"). The "Reported by:" label goes, because the role and the phrase already say it.
+- **Left alone.** The opened task's plain "Reported by" line was shortened earlier in this change and stays as it is. The task-report history keeps its longer wording, which the UI guide records as deliberate. The short phrases therefore get their own strings; the shared history phrase is not edited.
+- **Map.** The map's attribution copy holds the same two sentences for report lines. They are aligned with the short phrases so the wording does not drift, although no surface renders them today.
 
 ## Setup status details
 
@@ -114,8 +170,12 @@ The fade is specified as a requirement, not left as a visual note in the guide, 
 
 Stable test IDs stay where the control survives (`plan-selector`, `more-trigger`, `more-sessions`, `more-finish-cancelled`, `quiet-plan-filter`, `needs-you-toggle`, `selection-mode`, `tidy-open`, `board-insights`, `summary-copy`, `summary-close`, `setup-details`, `advanced-details`, `activity-toggle`). IDs for removed controls are deleted from the guide's test-hook contract in the same pull request that removes them (`settings-trigger` on the rail only, `summary-open-progress`, `summary-open-handoff`, `progress-legend`, `list-help-filters`, `map-opening-hint`). New hooks are documented with their owner.
 
+The sub-agent list keeps its hooks through the move to cards: `subagent-activity`, `subagent-count`, `subagent-row-<key>` with its data attributes, `subagent-toggle-<key>`, the `data-fact` values, `open-observed-<session>`, `subagent-not-seen`, `subagent-more` and `subagent-records`. `observed-more` now names the finished and unknown group and `subagent-count-more` its summary counts. The chip and the no-link line get new hooks.
+
 The UI guide remains the contract of record and is edited by each pull request for the behaviour it changes. README and setup-guide navigation text that names the Settings gear, the header buttons, Hide quiet beside search, Tidy or List Activity is corrected with the unit that moves the control. Guide and README illustrations are regenerated from synthetic fixtures once the last unit lands.
 
 ## Compatibility and rollback
 
 Presentation only. Services of any supported version keep their capability gates and unavailable states; no request, route, payload or stored record changes. Device storage keeps every existing key and value: the rail expansion value is ignored, not migrated, so an older guest and a rollback both find it as they left it. Guests on different versions can be open together without coordination. Reverting any pull request restores its previous presentation with no data step.
+
+The sub-agent cards read the same run read and host census as the list they replace. With a service that provides no run records they show only what the host lists, as before. The roster's chip field is derived in the guest and is neither stored nor sent.
