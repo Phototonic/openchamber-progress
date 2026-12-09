@@ -300,7 +300,9 @@ test('the open handle is checked as a regular file even when the lookup said fil
   const fifo = path.join(realpathSync(dir), 'openspec', 'changes', 'add-export', 'tasks.md');
   execFileSync('mkfifo', [fifo]);
   // The lookup is made to say "regular file" for the pipe, with the pipe's own identity.
-  const { dialect } = spy({ lstat: async (file, real) => { const s = await real(); return file === fifo && s ? { ...s, kind: 'file' } : s; } });
+  // The pipe could even be read (a positional read of a pipe fails by itself, which would hide a missing check).
+  const readable = (real: DialectHandle): DialectHandle => ({ stat: () => real.stat(), path: () => real.path(), close: () => real.close(), read: async (b, p) => { if (p >= 2) return 0; b.set([0x68, 0x69]); return 2; } });
+  const { dialect } = spy({ handle: readable, lstat: async (file, real) => { const s = await real(); return file === fifo && s ? { ...s, kind: 'file' } : s; } });
   const root = await ready(createConfinedReader({ dialect }), dir);
   assert.deepEqual(await root.read('changes/add-export/tasks.md'), { state: 'not-read', reason: 'file-unreadable' });
 });
