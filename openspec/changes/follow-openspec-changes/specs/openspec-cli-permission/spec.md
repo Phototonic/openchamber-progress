@@ -184,11 +184,15 @@ Every command process SHALL be started with telemetry and update checks turned o
 
 ### Requirement: Only tested releases use the command route
 
-The command route SHALL be used only for a release inside the tested range that the contract records. A release SHALL enter that range only after the reply comparison and the canary have passed against it. The service SHALL read only the documented fields it needs, ignore unknown fields, and treat a missing or mistyped needed field as an unusable reply. Any other version SHALL use the file route with the reason stated.
+The command route SHALL be used only for a release in the exact tested list that the contract records (initially 2.2.0 and 2.3.0). A release SHALL enter the list only after the reply comparison and the canary have passed against it on Linux and on native Windows. The service SHALL read only documented fields, ignore unknown ones, and treat a missing or mistyped needed field as unusable. Any other version SHALL use the file route with the "version not tested yet" reason.
 
-#### Scenario: Version outside the tested range
-- **WHEN** the installed command reports a version below the range, a release newer than the range holds, or another major version
-- **THEN** the reading uses the file route and says that this `openspec` version is not supported, naming the version found
+#### Scenario: Version not in the tested list
+- **WHEN** the installed command reports a version that the list does not name, such as an older release, 2.4.0 or another major version
+- **THEN** the reading uses the file route and says that this `openspec` version is not tested yet, naming the version found
+
+#### Scenario: Untested patch release of a listed minor
+- **WHEN** the installed command reports 2.3.1 while the list names 2.2.0 and 2.3.0
+- **THEN** the reading uses the file route with the "version not tested yet" reason, and the command route is not used until 2.3.1 has passed the comparison and the canary and is added to the list
 
 #### Scenario: Version text that is not a version
 - **WHEN** the version report's text, or the manifest's version, does not match exactly `^\d+\.\d+\.\d+$`
@@ -199,7 +203,7 @@ The command route SHALL be used only for a release inside the tested range that 
 - **THEN** it is not a plain version number and the file route is used with the reason stated
 
 #### Scenario: Extra fields from a tested release
-- **WHEN** a reply of a release inside the range carries fields the service does not know
+- **WHEN** a reply of a listed release carries fields the service does not know
 - **THEN** the reply is accepted and the unknown fields are ignored
 
 #### Scenario: A needed field is missing
@@ -207,12 +211,12 @@ The command route SHALL be used only for a release inside the tested range that 
 - **THEN** the reply is unusable, and the reading is marked incomplete instead of showing a change without artifacts
 
 #### Scenario: Canary
-- **WHEN** a real command of each release in the range reads a root whose OpenSpec configuration and project schema carry hook-like keys and templates that would write a marker file if anything ran them
+- **WHEN** a real command of each release in the list reads a root whose OpenSpec configuration and project schema carry hook-like keys and templates that would write a marker file if anything ran them
 - **THEN** no marker appears, and every file under the root keeps its bytes and times
 
-#### Scenario: The range equals what was tested
-- **WHEN** the contract's range is compared with the releases that the native Windows job installs and tests
-- **THEN** both name the same minor releases, and that job may not skip the comparison or the canary
+#### Scenario: The list equals what was tested
+- **WHEN** the contract's list is compared with the releases whose lock folders the native Windows job installs and tests
+- **THEN** both name exactly the same releases, and that job may not skip the comparison or the canary
 
 ### Requirement: A command is stopped completely and commands never pile up
 
