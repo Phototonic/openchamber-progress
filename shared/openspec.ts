@@ -322,7 +322,11 @@ export interface ChangesReply {
 export interface ChangeRequest extends RootBinding { identity: ChangeIdentity }
 export interface ChangeReply { route: RouteInfo; reading: ChangeReading; completeness: Completeness }
 export interface DocumentRequest extends ChangeRequest { document: string; cursor?: string }
-export interface DocumentReply { id: string; path: string; text: string; next: string | null; shortened: boolean }
+export interface DocumentReply {
+  id: string; path: string; text: string; next: string | null; shortened: boolean;
+  /** Present only when a listed document was not read (linked, oversized, not text, unreadable): `text` is then empty, never a page, and the reason is here. */
+  completeness?: Completeness;
+}
 export interface EvidenceRequest extends ChangeRequest { storeId: string; binding: Envelope['sourceBinding'] }
 
 export interface PlanRef { source: string; plan: string }
@@ -332,7 +336,8 @@ export interface UnattachedPlan { plan: PlanRef; title: string; reason: 'recorde
 export interface TaskRef { file: string; line: number }
 /** Reported facts for one matched task. They never change a checkbox, a count or a stage. */
 export interface TaskEvidence {
-  task: TaskRef; plan: PlanRef; status: Status;
+  /** `text` is the matched task's source text (capped with `TEXT_CAPS.taskText`), so a reader holding another reading can check it is the same task before attaching this. */
+  task: TaskRef & { text: string }; plan: PlanRef; status: Status;
   /** The reporting session, for "who reported it and when". */
   reporter: string | null;
   since: { at: string; exact: boolean } | null; assignee: string | null;
@@ -547,7 +552,8 @@ export interface CommandApply {
   trackedFiles: string[];
   /** Tracked files that could not be read, change-relative; their reason text is dropped (it holds an absolute path). */
   unavailableFiles: string[];
-  tasks: { number: number; text: string; checked: boolean; file: string; line: number }[];
+  /** `textTruncated` is set only when the mapping itself cut the task's text to its cap; the reading it becomes is then marked truncated too. */
+  tasks: { number: number; text: string; checked: boolean; file: string; line: number; textTruncated?: boolean }[];
 }
 /**
  * A registered store as the service holds it: its id (the only part on the wire) and the root the command reported
@@ -579,9 +585,10 @@ export type CommandResult<T> =
  */
 export interface CommandRoute {
   /** Resolve, check the form and version (remembered per executable file). `root` is the root being read: search-path entries inside it are excluded. */
-  probe(root: ConfinedRoot): Promise<CommandResult<{ version: string }>>;
+  probe(root: ConfinedRoot, signal?: AbortSignal): Promise<CommandResult<{ version: string }>>;
   /** Runs the store list in an empty run folder and opens each reported root through the confined reader; a store whose id does not match the name pattern is dropped. */
-  stores(root: ConfinedRoot): Promise<CommandResult<ServiceOnlyStore[]>>;
+  /** `signal` is the request's own timer: when it aborts, the command is stopped and its slot freed, as for the reads below. */
+  stores(root: ConfinedRoot, signal?: AbortSignal): Promise<CommandResult<ServiceOnlyStore[]>>;
   list(scope: ReadScope, archived: boolean): Promise<CommandResult<CommandListRow[]>>;
   statusAll(scope: ReadScope): Promise<CommandResult<CommandStatus[]>>;
   status(scope: ReadScope, name: string): Promise<CommandResult<CommandStatus>>;

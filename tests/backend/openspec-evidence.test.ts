@@ -218,6 +218,8 @@ test('a task inserted before a checked task keeps each task\'s history by text a
   const after = f.reply(await f.ask({ tasks: src(['1.1 Write the guide', 3], ['1.2 Trim notes', 4], ['1.3 Add export', 5]) }));
   assert.deepEqual(after.matched.map(m => [m.task.line, m.status]), [[4, 'done'], [5, 'working']]);
   assert.equal(after.matched.some(m => m.task.line === 3), false, 'the inserted task shows none');
+  // Each match carries the source text of the task it matched, so a reader holding another reading can check it is the same task.
+  assert.deepEqual(after.matched.map(m => [m.task.line, m.task.text]), [[4, '1.2 Trim notes'], [5, '1.3 Add export']]);
   assert.deepEqual(after.unmatched, []);
 });
 

@@ -93,7 +93,7 @@ When the command route is in use, the reading SHALL list the stores the command 
 
 ### Requirement: Two routes produce one reading and the route is stated
 
-The service SHALL use the command route when it is permitted and usable, and otherwise the file route, which applies only the default schema's rules. Both SHALL produce the same reading shape. Every reading SHALL name its route and, on the file route, why the command was not used. A failed command MUST NOT be replaced by a file reading presented as complete.
+The service SHALL use the command route when the command is usable, and otherwise the file route, which applies only the default schema's rules. Both SHALL produce the same reading shape. Every reading SHALL name its route and, on the file route, why the command was not used. A failed command MUST NOT be replaced by a file reading presented as complete.
 
 #### Scenario: Command not found
 - **WHEN** no usable `openspec` command is found

@@ -197,7 +197,7 @@ test('Windows selects fast PR/push checks and full release, weekly and manual jo
   const windows = source.split('\n  windows-native:\n')[1].split('\n  publish:\n')[0];
   assert.ok(windows.includes("AP_WINDOWS_FULL: ${{ needs.gate.outputs.windows_full == 'true' && '1' || '0' }}"));
   assert.match(windows, /name: Fetch released Windows migration fixture\n        if: env.AP_WINDOWS_FULL == '1'\n        run: git fetch --no-tags origin tag v1\.1\.1/);
-  assert.match(windows, /\$runs = @\('windows-platform', 'windows-service'\)/);
+  assert.match(windows, /\$runs = @\('windows-platform', 'windows-service', 'windows-openspec'\)/);
   assert.match(windows, /--test-concurrency=1 tests\/backend\/\$\(\$run\.File\)\.test\.ts/);
   // Each file runs under Start-Process -Wait, which waits for the whole process tree, inside its own thread job.
   assert.match(windows, /Start-ThreadJob[^\n]*-ScriptBlock \{/);

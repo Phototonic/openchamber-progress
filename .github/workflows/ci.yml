@@ -219,14 +219,16 @@ jobs:
           $name = 'progress' + [Guid]::NewGuid().ToString('N').Substring(0, 10)
           $password = ConvertTo-SecureString ('Aa1!' + [Guid]::NewGuid().ToString('N')) -AsPlainText -Force
           $trace = Join-Path $env:RUNNER_TEMP 'windows-migration-trace.jsonl'
-          # The two native files run side by side, each in its own serial test
+          # The native files run side by side, each in its own serial test
           # runner. Only the service file starts a server and request workers,
           # which are what take Setup coordination ports; the platform file
-          # drives the setup controller directly. Each runs under Start-Process
-          # -Wait inside a thread job, so it is waited for with everything it
-          # started, exactly as when they ran one after the other. Starting the
-          # two at the same instant can be refused once, so the start is retried.
-          $runs = @('windows-platform', 'windows-service') | ForEach-Object {
+          # drives the setup controller directly, and the OpenSpec file drives
+          # the command runner with stand-in commands and takes no port. Each
+          # runs under Start-Process -Wait inside a thread job, so it is waited
+          # for with everything it started, exactly as when they ran one after
+          # the other. Starting them at the same instant can be refused once, so
+          # the start is retried.
+          $runs = @('windows-platform', 'windows-service', 'windows-openspec') | ForEach-Object {
             [pscustomobject]@{
               File = $_
               Output = Join-Path $env:RUNNER_TEMP ($name + '.' + $_ + '.stdout')
