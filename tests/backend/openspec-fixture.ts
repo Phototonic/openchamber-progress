@@ -688,6 +688,10 @@ export interface GenerateResult { files: string[]; store: { registeredRoot: stri
  */
 export function generatePins(options: GenerateOptions): GenerateResult {
   if (process.platform === 'win32') throw new Error('Pins are regenerated on Linux or macOS only');
+  // A mode of zero does not stop root from reading a file, so an "unreadable" pin set would silently record a normal read.
+  if (!canMakeUnreadable() && rootPinSets().some((set) => set.conditions.some((c) => c.kind === 'unreadable'))) {
+    throw new Error('Pins need a file that this process cannot read; regenerate as a non-root user on Linux or macOS');
+  }
   const work = resolve(options.work);
   mkdirSync(work, { recursive: true });
   const layout = options.prefix ? prefixLayout(options.prefix) : installRelease({ version: options.version, prefix: join(work, 'prefix'), npm: options.npm, scratch: work });
