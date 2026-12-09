@@ -78,25 +78,27 @@ The board's top bar SHALL hold the title, a wide plan/task search field when sup
 
 #### Scenario: Narrow or searching
 - **WHEN** the board uses the narrow picker or displays search results
-- **THEN** the top controls reflow without obscuring input, scope, results or Settings; the Plans menu stays reachable with Select plans under its existing eligibility and the Tidy entry under the cleanup capability
+- **THEN** the top controls reflow without obscuring input, scope, results or Settings; where the browse list's header row is shown, the Plans menu stays reachable with Select plans under its existing eligibility and the Tidy entry under the cleanup capability
 - **AND** Enter submits search but committing text with an input method does not; changing Hide quiet plans does not run a new search for the user
 
 #### Scenario: Plans menu
 - **WHEN** the reader opens the Plans menu
 - **THEN** Select plans enters the existing Select mode, the Tidy entry opens the existing Tidy panel and Insights opens the existing closed-plan Insights page, each with the scope and effect its former button had
 - **AND** Select plans and Insights are listed under their existing eligibility, the Tidy entry is gated on the cleanup capability only and is never hidden for lack of eligible plans, and Escape returns focus to the menu's trigger
-- **AND** the menu is absent only when it would be empty, which cannot happen while the service advertises OpenSpec reading
+- **AND** the menu is absent when it would be empty, and it is never empty while the service advertises OpenSpec reading
 - **AND** while the reader is selecting, the selection bar's Done control stays visible and leaves Select mode
 
 #### Scenario: OpenSpec changes in the Plans menu
 - **WHEN** the service advertises OpenSpec reading and the reader opens the Plans menu
 - **THEN** OpenSpec changes is the last row, after Insights, and like Insights it is a checked entry whose state says whether its view, the stage board, is shown
 - **AND** the keyboard reaches the rows in the order Select plans, the Tidy entry, Insights, OpenSpec changes, each present under its own rule
-- **AND** choosing it shows the stage board in the browse list's place, the list's header row included, or in the detail column below the 820 CSS pixel browse breakpoint, and Back to plans restores the list, its header row and the Plans menu
+- **AND** choosing it shows the stage board in the browse list's place, the list's header row included, or in the detail column below the 820 CSS pixel browse breakpoint, and hides the browse list, a shown search and its results included
+- **AND** Back to plans restores the list, its header row and the Plans menu, and the search and filter the reader had, scope included
 
 #### Scenario: Plans menu with only the OpenSpec entry
-- **WHEN** the service advertises OpenSpec reading while Select plans, the Tidy entry and Insights are all unavailable
+- **WHEN** the service advertises OpenSpec reading while Select plans, the Tidy entry and Insights are all unavailable, and the browse list's header row is shown
 - **THEN** the Plans menu is present and holds OpenSpec changes alone
+- **AND** while the library is loading or has failed the board still mounts no Plans menu, as before
 - **AND** without OpenSpec reading the menu has no OpenSpec row, its other rows are unchanged, and it is absent when it would be empty
 
 #### Scenario: Narrow board header

@@ -40,6 +40,7 @@ On the rail the stage board SHALL be a temporary panel under the plan header wit
 #### Scenario: Wide board
 - **WHEN** the reader chooses OpenSpec changes in the Plans menu on a board at or above the 820 CSS pixel browse breakpoint
 - **THEN** the stage board replaces the plan list in its column, with Back to plans above its heading, and a chosen change opens in the detail column beside it
+- **AND** while no change is chosen yet the detail column shows a neutral empty state, in the existing empty-detail pattern or a plain Choose a change line, and not the previous plan reading
 
 #### Scenario: Narrow board
 - **WHEN** the reader chooses OpenSpec changes on a board below the 820 CSS pixel browse breakpoint
@@ -92,7 +93,7 @@ A chosen change SHALL open in the same shell as a plan with the existing Map, Li
 
 #### Scenario: Parts of the plan reading stay with the plan
 - **WHEN** the stage board or a change is shown
-- **THEN** the "Counts may be incomplete." indicator is not shown, on either surface, even where a plan is still read beside the stage board, and it is shown again under its existing rules when the reader returns to plans
+- **THEN** the "Counts may be incomplete." indicator is not shown, on either surface, except beside an incomplete zero count in the rail footer or the board's top bar, and it is shown again under its existing rules when the reader returns to plans
 - **AND** a possibly low count of a change carries the plus mark, with its reason on the change's row or route line
 
 ### Requirement: Map draws artifact prerequisites and says what unlocks next
