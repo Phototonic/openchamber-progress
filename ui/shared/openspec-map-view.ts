@@ -117,12 +117,21 @@ export interface ChangeMapModel {
   current: string[];
   copy: ChangeMapCopy;
 }
-/** Draws the map, or returns null when the graph cannot be laid out (it is then said to be unknown). */
-export type ChangeMapRenderer = (model: ChangeMapModel) => HTMLElement | null;
+/** The map a surface draws for a change, and what it holds between paints (pan, zoom, selection, focus). */
+export interface ChangeMapRenderer {
+  /** Draws the map, or returns null when the graph cannot be laid out (it is then said to be unknown). */
+  draw(model: ChangeMapModel): HTMLElement | null;
+  /** The Map is no longer shown (another view, the stage board, a plan): it leaves, keeping its pan, zoom and selection. */
+  hide(): void;
+  /** The reading ended or was retired: everything held is forgotten. */
+  forget(): void;
+  /** The change is read again: a focused card gets focus back when the reply is drawn. */
+  refreshed(): void;
+}
 
 let renderer: ChangeMapRenderer | null = null;
 /** The dependency-map renderer registers itself on the surfaces that carry it. */
-export function registerChangeMap(draw: ChangeMapRenderer): void { renderer = draw; }
+export function registerChangeMap(next: ChangeMapRenderer): void { renderer = next; }
 
 // ---------------------------------------------------------------------------------------------
 // Card facts, the prerequisite line and the unlock line (pure)
@@ -212,7 +221,8 @@ export type ChangeMapReading =
   | { known: true; model: ChangeMapModel; unlock: string | null };
 
 /** Everything the slot shows for one reading, without drawing it. */
-export function changeMap(reading: ChangeReading, completeness: Completeness, language: InterfaceLanguage, placement: Placement): ChangeMapReading {
+/** `scopeKey`: the shell's key of this change in its account and folder; the map's pan, zoom and selection belong to it. */
+export function changeMap(reading: ChangeReading, completeness: Completeness, language: InterfaceLanguage, placement: Placement, scopeKey: string = JSON.stringify(reading.identity)): ChangeMapReading {
   const projection = projectArtifacts(reading, completeness);
   if (!projection.known) return { known: false, text: unknownText(projection.reason, language) };
   const { cards, current } = changeMapCards(projection, language);
@@ -226,7 +236,7 @@ export function changeMap(reading: ChangeReading, completeness: Completeness, la
   };
   return {
     known: true, unlock: unlockLine(projection, language),
-    model: { key: JSON.stringify(['openspec-map', reading.identity]), language, frame: placement === 'rail' ? 'rail' : 'board', cards, current, copy },
+    model: { key: JSON.stringify(['openspec-map', scopeKey]), language, frame: placement === 'rail' ? 'rail' : 'board', cards, current, copy },
   };
 }
 
@@ -240,6 +250,10 @@ export const MAP_VIEW_CSS = `
 `;
 
 export const mapView: MapViewModule = {
+  // Called before every paint: null whenever this change's Map is not the view shown.
+  sync(change) { if (!change) renderer?.hide(); },
+  refreshed() { renderer?.refreshed(); },
+  retire() { renderer?.forget(); },
   renderMap(slot: MapSlot) {
     const { locale } = slot;
     const section = testid(el('section', 'ap-openspec-map'), 'openspec-map');
@@ -247,10 +261,10 @@ export const mapView: MapViewModule = {
     const read = slot.change.change;
     if (read.state === 'loading') { section.append(loadingBlock(locale)); return section; }
     if (read.state === 'failed') { note(unknownText(null, locale)); button(section, 'openspec-map-retry', say('tryAgain', locale), slot.calls.refresh, 'ghost'); return section; }
-    const map = changeMap(read.value.reading, read.value.completeness, locale, slot.placement);
+    const map = changeMap(read.value.reading, read.value.completeness, locale, slot.placement, slot.change.scopeKey);
     if (!map.known) return note(map.text);
     if (map.unlock) section.append(testid(el('p', 'ap-note ap-openspec-map-unlock', map.unlock), 'openspec-map-unlock'));
-    const drawn = renderer?.(map.model) ?? null;
+    const drawn = renderer?.draw(map.model) ?? null;
     if (!drawn) return note(unknownText(null, locale));
     section.append(drawn);
     return section;

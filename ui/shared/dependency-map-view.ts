@@ -2020,7 +2020,10 @@ let changeFrame: ChangeMapRenderer | null = null;
 
 export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewContext<U>) => void): MapFrame<U> {
   // A surface that carries a plan's map (the rail, the board) draws a change's map too, with its own frame made on first use.
-  registerChangeMap(model => (changeFrame ??= createChangeMapFrame())(model));
+  registerChangeMap({
+    draw: model => (changeFrame ??= createChangeMapFrame()).draw(model),
+    hide: () => changeFrame?.hide(), forget: () => changeFrame?.forget(), refreshed: () => changeFrame?.refreshed(),
+  });
   const view = createDependencyMapView(), geometry = new DependencyMapLayout();
   let latest: ViewContext<U> | null = null, painting = false, shown = false;
   // Measured canvas, kept across root replacement. Until it is measured, a conservative single-card row.
@@ -2337,21 +2340,48 @@ export function createChangeMapFrame(): ChangeMapRenderer {
     try { layout = geometry.compute(items, CARD_METRICS, width); layoutKey = key; } catch { layout = null; layoutKey = ''; }
     return layout;
   };
-  return next => {
-    if (model?.key !== next.key) {
-      view.clearAnnouncements(); view.clearHelp(); geometry.clear(); interaction.reset();
-      layout = null; layoutKey = ''; canvas = { width: 0, height: 0 };
-      observer?.disconnect(); measured = null;
-    }
-    model = next;
-    interaction.identify(next.key);
-    if (!interaction.value.active) interaction.enter(false);
-    if (!layoutFor(next)) return null;
-    reconcile();
-    host = testid(el('div', 'ap-openspec-map-host'), 'openspec-map-canvas');
-    painted = { model: next, layout: layout!, interaction: binding, language: next.language, frame: next.frame, coarse: coarse(), onCanvas };
-    view.renderChange(host, painted);
-    return host;
+  // A card focused when the change was read again: it gets focus back once the reply is drawn, unless focus moved on.
+  let refocus: string | null = null;
+  const detach = () => { observer?.disconnect(); measured = null; host = null; painted = null; };
+  const forget = () => {
+    view.clearAnnouncements(); view.clearHelp(); geometry.clear(); interaction.reset();
+    model = null; layout = null; layoutKey = ''; canvas = { width: 0, height: 0 }; refocus = null;
+    detach();
+  };
+  return {
+    draw(next) {
+      if (model?.key !== next.key) forget();
+      model = next;
+      interaction.identify(next.key);
+      if (!interaction.value.active) interaction.enter(false);
+      if (!layoutFor(next)) return null;
+      reconcile();
+      const node = host = testid(el('div', 'ap-openspec-map-host'), 'openspec-map-canvas');
+      painted = { model: next, layout: layout!, interaction: binding, language: next.language, frame: next.frame, coarse: coarse(), onCanvas };
+      view.renderChange(node, painted);
+      if (refocus) {
+        const id = refocus; refocus = null;
+        // After the owner attached this paint and restored its own focus.
+        queueMicrotask(() => queueMicrotask(() => {
+          const active = document.activeElement;
+          if (host !== node || !node.isConnected || (active && active !== document.body && active.isConnected)) return;
+          node.querySelector<HTMLElement>(`.ap-map-card[data-task="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+        }));
+      }
+      return node;
+    },
+    hide() {
+      if (!host && !interaction.value.active) return;
+      refocus = null;
+      view.clearAnnouncements(); view.clearHelp(); view.revokeMotion();
+      if (interaction.value.active) interaction.leave();
+      detach();
+    },
+    forget,
+    refreshed() {
+      const active = document.activeElement;
+      refocus = active instanceof HTMLElement && host?.contains(active) ? active.dataset.task ?? null : null;
+    },
   };
 }
 

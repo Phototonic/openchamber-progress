@@ -224,7 +224,10 @@ globalThis.qa = {
     if (spec.coarse) document.documentElement.dataset.devicePointer = 'coarse'; else delete document.documentElement.dataset.devicePointer;
     const root = document.getElementById('root');
     root.style.width = spec.width + 'px';
-    const slot = { locale: spec.locale, placement: spec.placement, calls: { refresh() {} }, change: { identity: spec.reading.identity, change: { state: 'ready', value: { reading: spec.reading, completeness: { complete: true, reasons: [] } }, at: 0 } } };
+    const scopeKey = spec.scopeKey ?? JSON.stringify([spec.locale, spec.width, spec.reading.identity.name]);
+    const read = spec.loading ? { state: 'loading' } : { state: 'ready', value: { reading: spec.reading, completeness: { complete: true, reasons: [] } }, at: 0 };
+    const slot = { locale: spec.locale, placement: spec.placement, calls: { refresh() {}, announce() {} }, change: { scopeKey, identity: spec.reading.identity, change: read } };
+    mapView.sync({ scopeKey });
     root.replaceChildren(mapView.renderMap(slot));
     await frames(); await frames();
     const map = root.querySelector('[data-testid="map-region"]');
@@ -250,6 +253,10 @@ globalThis.qa = {
     await frames();
     return measure(root);
   },
+  // The shell's lifecycle hooks: another view shown, the reading retired, the change read again.
+  hide: () => { mapView.sync(null); document.getElementById('root').replaceChildren(); },
+  retire: () => mapView.retire('close'),
+  refreshed: () => mapView.refreshed(),
   focus: () => { const a = document.activeElement; return a ? (a.dataset.task ?? a.dataset.testid ?? a.tagName) : null; },
   point: id => { const r = document.querySelector('.ap-map-card[data-task="' + id + '"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; },
   selected: () => document.querySelector('.ap-map-card[aria-current="true"]')?.dataset.task ?? null,
@@ -354,6 +361,41 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
     await evaluate('new Promise(r => setTimeout(r, 80))');
     assert.equal(await evaluate('qa.selected()'), null);
     assert.equal(await evaluate('qa.focus()'), moved, 'clearing keeps focus on the card');
+
+    // Pan, zoom and selection belong to one change in one worktree: the same change elsewhere starts afresh.
+    const here = { reading: r, locale: 'en', width: 390, placement: 'rail', coarse: false, scopeKey: 'worktree-a' };
+    const there = { ...here, scopeKey: 'worktree-b' };
+    await evaluate(`qa.change(${JSON.stringify(here)})`);
+    const [cx, cy] = await evaluate<[number, number]>(`qa.point('artifact-2')`);
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: cx, y: cy, button: 'left', clickCount: 1 });
+    await evaluate('new Promise(r => setTimeout(r, 80))');
+    assert.equal(await evaluate('qa.selected()'), 'artifact-2');
+    // Another view shown and back: the map left and returns as it was.
+    await evaluate('qa.hide()');
+    await evaluate(`qa.change(${JSON.stringify(here)})`);
+    assert.equal(await evaluate('qa.selected()'), 'artifact-2', 'leaving the Map keeps its selection');
+    await evaluate(`qa.change(${JSON.stringify(there)})`);
+    assert.equal(await evaluate('qa.selected()'), null, 'another worktree does not share the selection');
+    // A retired reading forgets everything.
+    await evaluate(`qa.change(${JSON.stringify(here)})`);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: cx, y: cy, button: 'left', clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cx, y: cy, button: 'left', clickCount: 1 });
+    await evaluate('new Promise(r => setTimeout(r, 80))');
+    assert.equal(await evaluate('qa.selected()'), 'artifact-2');
+    await evaluate('qa.retire()');
+    await evaluate(`qa.change(${JSON.stringify(here)})`);
+    assert.equal(await evaluate('qa.selected()'), null, 'a retired reading starts afresh');
+    // Refresh: the focused card is focused again once the reply is drawn.
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: cx, y: cy, button: 'left', clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cx, y: cy, button: 'left', clickCount: 1 });
+    await evaluate('new Promise(r => setTimeout(r, 80))');
+    assert.equal(await evaluate('qa.focus()'), 'artifact-2');
+    await evaluate('qa.refreshed()');
+    await evaluate(`qa.change(${JSON.stringify({ ...here, loading: true })})`);
+    assert.notEqual(await evaluate('qa.focus()'), 'artifact-2', 'the loading paint has no cards');
+    await evaluate(`qa.change(${JSON.stringify(here)})`);
+    assert.equal(await evaluate('qa.focus()'), 'artifact-2', 'focus returns to the card after Refresh');
+    assert.equal(await evaluate('qa.selected()'), 'artifact-2', 'and the selection is kept');
     assert.deepEqual(cdp.errors, []);
   } finally {
     await browser.stop();
