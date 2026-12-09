@@ -232,14 +232,19 @@ function read(store: Store, request: Request, limits: EvidenceLimits, clock: () 
     let done: DoneDates | null | undefined;
     for (const { item, task } of pairs) {
       let since: Since = null;
-      const timed = item.status === 'working' ? working[item.id] : item.status === 'blocked' ? blocked[item.id] : undefined;
+      // Ids are the reporter's own text: only own properties count (`constructor` and `__proto__` are ids too).
+      const table = item.status === 'working' ? working : item.status === 'blocked' ? blocked : null;
+      const timed = table && Object.hasOwn(table, item.id) ? table[item.id] : undefined;
       if (timed) since = { at: timed.since, exact: timed.kind === 'exact' };
       else if (item.status === 'done') {
         if (done === undefined) {
-          try { done = doneDates(store, storeId, summary); if (done === null) reasons.add('store-unavailable'); }
-          catch (error) { done = null; reasons.add(failure(error)); }
+          try {
+            done = doneDates(store, storeId, summary);
+            if (done === null) reasons.add('store-unavailable');
+            else for (const reason of done.reasons) reasons.add(reason);
+          } catch (error) { done = null; reasons.add(failure(error)); }
         }
-        since = done ? done(item.id) : null;
+        since = done ? done.at(item.id) : null;
       }
       const note = item.blocker;
       const blocker = active && item.status === 'blocked' && validBlockerAnnotation(note, full.revision) ? { reason: note.reason ?? null, reportedAt: note.reportedAt } : null;
@@ -275,13 +280,20 @@ function read(store: Store, request: Request, limits: EvidenceLimits, clock: () 
  * did not, or when the digest dropped the task's detail, the time is a lower bound ("done since at least").
  * Returns null when the walk could not be made; throws when the Store refuses it.
  */
-type DoneDates = (id: string) => Since;
+/** `reasons` is what stopped the walk short of the first revision (empty when it reached it). */
+type DoneDates = { at(id: string): Since; reasons: ReasonCode[] };
 function doneDates(store: Store, storeId: string, summary: PlanSummary): DoneDates | null {
   const digest = store.changeDigest({ storeId, source: summary.sourceId, plan: summary.id, to: summary.revision, after: 1, cleanupRev: summary.cleanup?.revision ?? 0 });
   const start = digest.interval.coverageStartReportedAt; const target = digest.interval.targetReportedAt;
   if (!digest.validTarget || !start || !target) return null;
   const rows = new Map(digest.tasks.map(task => [task.id, task]));
-  return id => {
+  const reasons: ReasonCode[] = [];
+  if (!digest.complete) {
+    // A bound is a limit of the walk; a missing, unreadable or out-of-order snapshot is a failed read.
+    if (digest.reasons.length === 0 || digest.reasons.some(r => r === 'revision-bound' || r === 'byte-bound')) reasons.push('bound-reached');
+    if (digest.reasons.some(r => r === 'gap' || r === 'missing-snapshot' || r === 'invalid-snapshot')) reasons.push('store-unavailable');
+  }
+  const at: DoneDates['at'] = id => {
     const row = rows.get(id);
     if (!row) return digest.details.omittedTasks ? { at: target, exact: false } : { at: start, exact: digest.complete };
     // References run newest first; a move is real only when an earlier snapshot had the task absent or not done.
@@ -291,4 +303,5 @@ function doneDates(store: Store, storeId: string, summary: PlanSummary): DoneDat
     if (row.omittedReferences > 0 && oldest) return { at: oldest.reportedAt, exact: false };
     return { at: start, exact: digest.complete };
   };
+  return { at, reasons };
 }

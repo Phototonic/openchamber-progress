@@ -481,6 +481,43 @@ test('a done task beyond the walk bound is a marked lower bound, never an exact 
   const r = f.reply(await f.ask({ tasks: src(['1.1 Trim notes', 3]) }));
   // 136 revisions, 128 snapshots walked: the oldest walked is revision 9, reported at minute 8.
   assert.deepEqual(r.matched.map(m => [m.status, m.since]), [['done', { at: minute(8), exact: false }]]);
+  assert.deepEqual(r.completeness, { complete: false, reasons: ['bound-reached'] }, 'the reply says the walk was cut short');
+});
+
+test('an unreadable older snapshot ends the walk: a lower bound, and the reply says a read failed', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 2, 1, 0, 0) });
+  const f = fixture(t);
+  f.report('P-damaged', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes', 'done'), item('b', 'Add export')] });
+  for (let n = 1; n <= 7; n++) { tick(t, n); f.act('P-damaged', { op: 'change', changes: [{ id: 'b', status: n % 2 ? 'working' : 'pending' }] }); }
+  const tasks = src(['1.1 Trim notes', 3]);
+  assert.equal(f.reply(await f.ask({ tasks })).completeness.complete, true);
+  f.store.db.prepare('UPDATE revisions SET snapshot=? WHERE source=? AND plan=? AND revision=?').run('{"damaged":true}', alpha.id, 'P-damaged', 4);
+  const r = f.reply(await f.ask({ tasks }));
+  // Revisions 8 down to 5 were read; revision 4 was not, so the oldest read is revision 5 (minute 4).
+  assert.deepEqual(r.matched.map(m => m.since), [{ at: minute(4), exact: false }]);
+  assert.deepEqual(r.completeness, { complete: false, reasons: ['store-unavailable'] });
+});
+
+test('task ids that are names on the object prototype are ordinary ids, in every lookup', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 2, 1, 0, 0) });
+  const f = fixture(t);
+  // The Store's id pattern starts with a letter or digit, so `__proto__` itself cannot be an id; these can.
+  const ids = ['constructor', 'toString', 'valueOf'];
+  const rows = (status: ItemInput['status']) => ids.map((id, n) => item(id, `Task ${n}`, status));
+  f.report('P-live', { path: tasksOf(ROOT, 'add-export'), items: rows('pending') });
+  f.report('P-closed', { path: tasksOf(ROOT, 'add-export'), items: rows('pending') });
+  tick(t, 1);
+  f.act('P-live', { op: 'change', changes: [{ id: 'constructor', status: 'working' }, { id: 'toString', status: 'blocked', blocker: { reason: 'Waiting' } }, { id: 'valueOf', status: 'done' }] });
+  f.act('P-closed', { op: 'change', changes: [{ id: 'constructor', status: 'working' }, { id: 'toString', status: 'blocked' }, { id: 'valueOf', status: 'done' }] });
+  tick(t, 2); f.act('P-closed', { op: 'finish', outcome: 'cancelled' });
+  const r = f.reply(await f.ask({ tasks: src(['1.1 Task 0', 3], ['1.2 Task 1', 4], ['1.3 Task 2', 5]) }));
+  const of = (plan: string, line: number) => r.matched.find(m => m.plan.plan === plan && m.task.line === line)!;
+  // Never an inherited function: a time is an own entry or null, and its `at` is text.
+  for (const m of r.matched) assert.equal(m.since === null || typeof m.since.at === 'string', true, JSON.stringify(m));
+  assert.deepEqual([of('P-live', 3).status, of('P-live', 3).since], ['working', { at: minute(1), exact: true }]);
+  assert.deepEqual([of('P-live', 4).status, of('P-live', 4).since, of('P-live', 4).blocker?.reason], ['blocked', { at: minute(1), exact: true }, 'Waiting']);
+  assert.equal(of('P-live', 5).since?.at, minute(1));
+  assert.deepEqual([of('P-closed', 3).since, of('P-closed', 4).since], [null, null], 'a closed plan states no running time');
 });
 
 test('a done task whose detail the digest dropped is a lower bound at the plan\'s last report', async t => {
