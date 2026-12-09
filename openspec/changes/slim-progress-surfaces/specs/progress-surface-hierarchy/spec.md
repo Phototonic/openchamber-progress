@@ -37,7 +37,7 @@ The rail and board SHALL show one selected-plan header, with state and whole-pla
 
 #### Scenario: Board sub-agent line
 - **WHEN** the board's selected plan has sub-agent activity, records or notices
-- **THEN** one line under the plan summarizes them and expands in place to the same rows, records and notices as before, with failed-read lines and retries visible without expanding
+- **THEN** one line under the plan summarizes them and expands in place to the sub-agent cards, the finished and unknown group and the same notices as before, with failed-read lines and retries visible without expanding
 
 #### Scenario: Explicit choice
 - **WHEN** the reader explicitly selects a view while task detail is loading
@@ -164,8 +164,13 @@ The rail and board SHALL offer a collapsed, keyboard-operable Activity section i
 #### Scenario: Two sub-agents and a coordinator
 - **WHEN** a coordinator reports directly, one assigned child reports its own tasks, and the coordinator relays an update attributed to a second child
 - **THEN** each row matches that revision's stored time and distinguishes the coordinator from the reporting sub-agent; with task IDs shown, each row lists that revision's item IDs, including multiple IDs in one report
-- **AND** direct and relay rows use the same localized wording and session labels as the task rail, with both reporter and credited child on the relay
+- **AND** direct and relay rows use the same session labels as the task rail, with both reporter and credited child on the relay
 - **AND** later reports for the same tasks neither merge earlier rows nor change task counts
+
+#### Scenario: Short reporter phrase
+- **WHEN** Activity lists a report the coordinator made directly and a report the coordinator relayed for a child
+- **THEN** each row states the reporter's role and then one short phrase, with no separate "Reported by" label: "Coordinator · from Release coordinator" for the direct report and "Coordinator · via Release coordinator for Check edge cases" for the relay, with the same meaning in Russian and Simplified Chinese
+- **AND** the opened task's own "Reported by" line and the task-report history keep their existing wording
 
 #### Scenario: Reports without item details
 - **WHEN** a report names no task IDs, names an ID since removed, or a revision has no available report details
@@ -260,7 +265,12 @@ The board SHALL put the title, a wide plan/task search field when supported and 
 
 ### Requirement: Quiet and stable visual hierarchy
 
-The rail and board SHALL share a type scale, header pattern, spacing and control heights. Use host colour tokens and preserve system forced colours. Sections SHALL be distinguished by spacing rather than new cards, banners or borders around each group. Notices SHALL be one short line of copy, not stacked explanations; allow accessible reflow. The plan header SHALL keep its height while task detail loads. A sentence that only restates its control SHALL NOT take a line of its own.
+The rail and board SHALL share a type scale, header pattern, spacing and control heights. Use host colour tokens and preserve system forced colours. Except in the sub-agent list, sections SHALL be distinguished by spacing, not new cards, banners or group borders. Notices SHALL be one short line of copy, not stacked explanations; allow accessible reflow. The plan header SHALL keep its height while task detail loads. A sentence that only restates its control SHALL NOT take a line of its own.
+
+#### Scenario: Sub-agent cards are the one exception
+- **WHEN** the rail's sub-agent sheet or the board's sub-agent line lists sub-agents
+- **THEN** each record is its own bordered card and the finished and unknown records share one bordered container
+- **AND** no other section, group or list on the rail or board gains a card, banner or border around a group
 
 #### Scenario: Refresh does not move under the pointer
 - **WHEN** board History is open and task detail resolves
@@ -330,7 +340,7 @@ Work Status, the rail and the board’s current-plan detail header SHALL show th
 
 ### Requirement: One rail footer for Needs you and sub-agents
 
-The rail SHALL end with one footer bar that stays at the bottom edge while the plan scrolls and covers no content permanently. It SHALL hold at most two entries, the session's sub-agent summary and session-scoped Needs you, each opening its existing list in a non-modal sheet. An entry SHALL be present whenever it has something to show or reach, and the bar absent only when neither is. Failed or stale reads and their retries SHALL stay visible at the bar.
+The rail SHALL end with one footer bar that stays at the bottom edge while the plan scrolls and covers no content permanently. It SHALL hold at most two entries, the session's sub-agent summary and session-scoped Needs you, each opening its list in a non-modal sheet. An entry SHALL be present whenever it has something to show or reach, and the bar absent only when neither is. Failed or stale reads and their retries SHALL stay visible at the bar.
 
 #### Scenario: When each entry is present
 - **WHEN** the rail is painted for a session
@@ -364,7 +374,7 @@ The rail SHALL end with one footer bar that stays at the bottom edge while the p
 
 #### Scenario: Open and close a sheet
 - **WHEN** the reader opens an entry
-- **THEN** its sheet shows the same list, scope choice, row actions and notes as before, any other sheet closes, and focus moves to the sheet's heading
+- **THEN** its sheet shows that entry's list, any other sheet closes, and focus moves to the sheet's heading: Needs you keeps the same list, scope choice, row actions and notes as before, and sub-agents show their count line, their cards, the finished and unknown group and the same notes as before
 - **AND** Close, an unhandled Escape or activating the entry again closes it and returns focus to the entry; the plan above stays readable, scrollable and operable
 
 #### Scenario: Refresh while a sheet is open
@@ -384,9 +394,99 @@ The rail SHALL end with one footer bar that stays at the bottom edge while the p
 - **WHEN** a run-record or inbox read fails
 - **THEN** its undismissable line with retry is visible at the bar without opening a sheet
 
+### Requirement: One card per sub-agent
+
+The rail's sub-agent sheet and the board's sub-agent line SHALL show each listed sub-agent as one expandable card: its literal title, one state chip that reads without colour, and at most one line of context. Cards SHALL be ordered waiting for the user, failed, running, idle, interrupted, and recorded runs counted as finished or unknown SHALL fold into one quiet group. The count line, footer entry, counts, plus marks and the runs the service features and pages SHALL NOT change.
+
+#### Scenario: Collapsed card
+- **WHEN** the sheet or the board line shows a child waiting for the user that another sub-agent started, a failed run, a running run and an interrupted run
+- **THEN** each is one bordered card with its title, exactly one chip ("Waiting for you", "Failed", "Running" or "Interrupted" in English, with the same meaning in Russian and Simplified Chinese) and one line beneath; a chip is a mark shape and a word, and colour only reinforces it
+- **AND** that line reads "from" with the parent's title first for the nested run, then the agent type, then one relative host time; the card is not indented and shows nothing else until opened
+
+#### Scenario: Order and attention
+- **WHEN** cards in several states are shown
+- **THEN** waiting-for-the-user cards come first, then failed, running, idle and interrupted, each state keeping its existing order, whatever order the count line lists its parts in
+- **AND** waiting and failed cards carry a state-coloured edge, which becomes a thicker border in forced colours; no other card has one
+
+#### Scenario: Finished and unknown group
+- **WHEN** recorded runs counted as finished or unknown are shown
+- **THEN** they sit behind one collapsed disclosure whose summary states those counts with their marks and plus marks, for example "4+ finished · 1 unknown", as divided rows inside one container, each row a card without an edge that opens like any other
+- **AND** a finished run whose task is reported blocked stays in this group, and its Task fact says blocked when opened
+
+#### Scenario: One time, worded by its source
+- **WHEN** a card's line shows a time
+- **THEN** it is the same real host time as before, said once: "started" with the age for a proven start, the existing request-sent wording when only the launch request time is known, the bare age for a recorded end, and "updated" with the age when only a last update is known
+- **AND** a card whose chip comes only from what the host lists now shows no time, and the clock time of a recorded run stays in the opened card
+
+#### Scenario: Less common states
+- **WHEN** a run is idle with no outcome reported, running again after a recorded end, a launch that is requested or not confirmed by the host, a launch request that failed before a run was confirmed, or a child the host lists without a run record
+- **THEN** the chip is Idle, Running, "Not confirmed", Failed, or the chip for the host's current word (Running, Waiting for you, Idle or Unknown) respectively, and the exact existing words stay in the opened card's Run fact
+- **AND** a recorded running run absent from a complete current host census adds "not seen in OpenChamber now" to its line, with its accessible note, and keeps its Running chip
+
+#### Scenario: Place follows the count
+- **WHEN** a launch is not confirmed, or a launch request failed before a run was confirmed
+- **THEN** its row sits in the finished and unknown group, because it is counted as unknown, and wears its "Not confirmed" or Failed chip there without an edge
+- **AND** a child the host lists without a run record is never in that group: it is a card in the place of its chip, an Unknown one after the interrupted cards
+
+#### Scenario: Failed runs not shown yet
+- **WHEN** the service counts three failed runs and only one is among the rows the surface has shown so far
+- **THEN** the count line still says three failed, one failed card is shown, and no extra read is made to find the others
+- **AND** paging from the group brings them in, each appearing as a card in its state's place while focus stays on the pager
+
+#### Scenario: Pager and reachability
+- **WHEN** more records can be shown or read
+- **THEN** the existing "Show N more" pager is the last control in the finished and unknown group, with its existing counts, loading state and steps
+- **AND** the group is present whenever it has rows or a pager, using the existing "Show more" wording as its summary when there is no finished or unknown count to state; those counts stay on the count line only when there is no group to hold them
+
+#### Scenario: Accessible name and keyboard
+- **WHEN** a screen-reader or keyboard user reaches a collapsed card
+- **THEN** its summary is one native disclosure control whose accessible name states the title, the chip word and the line beneath as comma-separated parts, exposes its expanded state, and keeps the nesting level it exposed before
+- **AND** marks and the chevron are decorative, and an opened card stays open through a routine refresh
+
+#### Scenario: Narrow, translated and forced colours
+- **WHEN** cards are shown on the board at 1100 CSS pixels or on the rail at 390 or 320 CSS pixels, in English, Russian or Simplified Chinese, in light, dark or forced colours
+- **THEN** a long title wraps to at most two lines and never pushes the chip off the card, the chip stays on one line and moves under the title only when the card is too narrow for both, the line beneath wraps as whole items with no separator starting a line, and nothing scrolls sideways
+- **AND** card summaries, the group summary and Open offer at least 44 CSS pixel targets on a coarse pointer, the rail uses tighter card padding than the board, and in forced colours every card, chip and mark keeps a visible border with the state still readable as a word
+
+### Requirement: An opened sub-agent card keeps run, claim and task facts apart
+
+An opened card SHALL list, under a hairline, up to three labelled facts that are never inferred from one another: Run (the host's run words with their clock time and any justified duration), Says (the sub-agent's own one-line handoff with its report time) and Task (the task state explicitly reported in the plan shown), followed by Open when navigation is allowed. It SHALL NOT repeat the agent type or the parent, and no card SHALL state individually that it was requested during the plan.
+
+#### Scenario: Three facts
+- **WHEN** a finished sub-agent that says it is done, on a task reported blocked, is opened
+- **THEN** Run reads like "Finished · 2:23 PM · took 3 min", Says reads like "done “Reviewed the note; two wording fixes remain” · 2:23 PM" and Task reads "Blocked: Review the release note", each as recorded and none changing another
+- **AND** a sub-agent without a handoff or without reported tasks shows no Says or Task line and no filler
+
+#### Scenario: Labels
+- **WHEN** the facts are shown in English, Russian or Simplified Chinese
+- **THEN** they are labelled Run, Says and Task, and the Says and Task values do not repeat their label as a leading word
+
+#### Scenario: Clock times and safe words
+- **WHEN** a card is opened
+- **THEN** Run and Says show the clock time of the same host times as the collapsed card, with the date when it is not today, formatted for the reader's language
+- **AND** a failed run still shows only its safe error-type word, an interrupted run its recorded reason, and a handoff not matched to one run its existing qualifier
+
+#### Scenario: Plan link said once
+- **WHEN** the reader opens the section's ⓘ
+- **THEN** it includes one sentence saying that, unless marked otherwise, each sub-agent here was requested during this plan
+- **AND** a run taken from session history says "from session history" in its Run fact, and any other sub-agent with neither a recorded association to this plan nor a reported task of it says "No link to this plan recorded" in its details
+
+#### Scenario: Reported task without a recorded launch link
+- **WHEN** a sub-agent holds explicitly reported tasks of this plan and its launch has no recorded association to the plan
+- **THEN** its Task fact is shown and the no-link line is not, because the reported task is the recorded link
+
+#### Scenario: Open
+- **WHEN** navigation to the sub-agent's session is allowed under the existing source and host rules
+- **THEN** one bordered Open button follows the facts, named "Open session" with the sub-agent's title
+- **AND** it is absent otherwise, including for the session already open in the rail
+
+#### Scenario: Literal text
+- **WHEN** a title or handoff contains HTML-looking text
+- **THEN** it is shown as literal text in the collapsed card, the opened facts and the accessible name
+
 ### Requirement: Task rows and history rows show facts, not placeholders
 
-A List row SHALL expand from anywhere on the row with its existing keyboard behaviour and expanded state, without a separate chevron. An opened task SHALL say who reported it in one short line and omit the assignee line when there is neither a recorded assignee nor a linked session. A History revision row SHALL show its counted and completed totals in full where no comparable earlier row precedes it, otherwise only what changed, and SHALL keep both totals as accessible text.
+A List row SHALL expand from anywhere on the row with its existing keyboard behaviour and expanded state, without a separate chevron. An opened task SHALL say who reported it in one short line per report and omit the assignee line when there is neither a recorded assignee nor a linked session. A History revision row SHALL show its counted and completed totals in full where no comparable earlier row precedes it, otherwise only what changed, and SHALL keep both totals as accessible text.
 
 #### Scenario: Row without a chevron
 - **WHEN** a keyboard or pointer reader activates a task row
@@ -396,6 +496,12 @@ A List row SHALL expand from anywhere on the row with its existing keyboard beha
 - **WHEN** an opened task was reported directly by a session
 - **THEN** one line says it was reported by that session
 - **AND** a relayed report still names both the reporter and the credited session, and a report whose mode is unknown keeps a short qualifier so it does not read as a direct report
+
+#### Scenario: Blocker details name their reporter
+- **WHEN** an opened blocked task shows blocker details that one session relayed for another, while the task's own report came directly from a third session
+- **THEN** under Reported one line reads "Details via Research helper for Check edge cases" and another "Task from Release coordinator" in English, with the same meaning in Russian and Simplified Chinese
+- **AND** when the details and the task's one report share the same mode, reporter and credited session they read as one line, "Details and task from Release coordinator"
+- **AND** a report whose mode is unknown keeps its existing qualifier, and no line claims that one report wrote the other's content
 
 #### Scenario: Nothing recorded
 - **WHEN** an opened task has no recorded assignee and no linked session
