@@ -58,6 +58,9 @@ button{font:inherit}
 .ap-summary-text{display:block;width:100%;min-width:0;max-width:100%;resize:vertical;padding:9px;border:1px solid var(--oc-border);border-radius:6px;background:var(--oc-bg);color:var(--oc-fg);font-family:var(--oc-font-mono,monospace);font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .ap-summary button{max-width:100%;white-space:normal;min-height:28px}
 .ap-summary :is(button,textarea):focus-visible{outline:2px solid var(--oc-info);outline-offset:2px}
+/* The dialog's Markdown is a quiet read-only code panel, not a form field: no border, a subdued surface, wrapped monospace lines. Forced colours get an edge back. */
+.ap-summary .ap-summary-text{padding:10px 12px;border:0;background:var(--oc-muted-surface,var(--oc-hover));resize:none}
+@media(forced-colors:active){.ap-summary .ap-summary-text{border:1px solid CanvasText}}
 
 /* Plan header and progress story */
 .ap-plan{display:flex;flex-direction:column;gap:14px;min-width:0}
@@ -131,7 +134,6 @@ summary:focus-visible,.ap-link:focus-visible,pre:focus-visible,.ap-tasks-h:focus
 .ap .oc-sdk-btn:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-plan-list [role="listbox"]:focus-visible [role="option"][data-active="true"]{box-shadow:inset 0 0 0 2px var(--oc-focus)}
 .ap-plan-list [role="listbox"]:focus-visible:not(:has([role="option"][data-active="true"])){outline:2px solid var(--oc-focus);outline-offset:-2px;border-radius:8px}
-[data-testid="detail-tabs"] [role="tab"]:focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px}
 :is(.ap-focus,.ap-focus-empty,.ap-setup,[data-testid="open-detail"],[data-testid="setup-needed"],[data-testid="stale-banner"],[data-testid^="state-"]) .oc-sdk-btn:focus-visible,.ap-picker .oc-sdk-trigger:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-group>summary{flex-wrap:wrap;row-gap:2px}
 .ap-group>summary .ap-grow{flex:1 1 0}
@@ -663,7 +665,6 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-title-picker .oc-sdk-popup{width:min(22rem,calc(100vw - 16px));max-height:min(320px,calc(100vh - 40px))}
 .ap-title-picker .oc-sdk-option-label{white-space:normal;overflow-wrap:anywhere}
 .ap-title-picker .oc-sdk-option-hint{flex:0 1 auto;max-width:45%;white-space:normal}
-.ap-rail-pick{display:flex;align-items:center;gap:6px;min-width:0}
 /* done/total and the bar on one line */
 .ap-progress-line{flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 10px}
 .ap-progress-line .ap-fraction{flex:none;align-items:baseline;gap:0}
@@ -796,17 +797,9 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-sub-cue[data-tone="warning"]{padding-left:5px;border-color:color-mix(in srgb,var(--oc-warning) 55%,var(--oc-border));background:color-mix(in srgb,var(--oc-warning) 14%,transparent);color:var(--oc-warning-text,var(--oc-fg))}
 .ap-sub-cue[data-tone="warning"]:hover,.ap-sub-cue[data-tone="warning"][aria-expanded="true"]{background:color-mix(in srgb,var(--oc-warning) 24%,transparent);color:var(--oc-warning-text,var(--oc-fg))}
 .ap-census .ap-sub-cue:focus-visible{border-radius:999px}
-.ap-sub-cue-notes{padding-left:8px;border-left:2px solid var(--oc-border)}
-/* Dismiss warning under the recording-gap note, aligned with its text (after the 14 px mark). */
-/* The detection date is part of the sentence: it wraps inside it and keeps its full stop. */
-.ap-census .ap-sub-cue-notes time{display:inline}
-.ap-sub-dismiss{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-width:0;padding-left:20px}
-.ap-sub-dismiss-help{min-width:0;color:var(--oc-muted);overflow-wrap:anywhere}
-.ap-sub-dismiss>.ap-link[aria-disabled="true"]{color:var(--oc-muted);cursor:default;text-decoration:none}
-.ap-sub-dismiss>.ap-warn{flex:1 1 100%;margin:0}
 .ap-census-title>.ap-h[tabindex]:focus{outline:none}
 .ap-census-title>.ap-h[tabindex]:focus-visible{box-shadow:0 0 0 2px var(--oc-focus);border-radius:4px}
-@media(forced-colors:active){.ap-sub-cue{border-color:ButtonText;color:ButtonText}.ap-sub-cue[aria-expanded="true"]{border-width:2px;padding:0 2px 0 6px}.ap-census .ap-sub-cue:focus-visible,.ap-census-title>.ap-h[tabindex]:focus-visible{outline:2px solid Highlight;outline-offset:1px}.ap-sub-cue-notes{border-left-color:CanvasText}}
+@media(forced-colors:active){.ap-sub-cue{border-color:ButtonText;color:ButtonText}.ap-sub-cue[aria-expanded="true"]{border-width:2px;padding:0 2px 0 6px}.ap-census .ap-sub-cue:focus-visible,.ap-census-title>.ap-h[tabindex]:focus-visible{outline:2px solid Highlight;outline-offset:1px}}
 
 /* Status section */
 /* Work Status is auto-height inside the sidebar: the host owns gutters and scrolling. */
@@ -834,16 +827,10 @@ html[data-oc-surface="status"]{scrollbar-gutter:auto}
 /* Informational chips here: mark, count and word inline, no pill (nothing to press) */
 .ap-status-counts .ap-state-chip{min-height:0;padding:0;border:0;gap:4px;font-size:12px}
 .ap-status-counts .ap-state-chip .ap-mark{width:12px;height:12px}
-.ap-status-focus{display:flex;flex-direction:column;gap:3px;min-width:0}
 .ap-status-row{display:flex;align-items:baseline;gap:8px;min-width:0}
 .ap-status-row .ap-grow{min-width:0;overflow-wrap:anywhere}
-.ap-status-meta{font-size:11px}
-.ap-status-more{width:fit-content;font-size:12px;color:var(--oc-muted)}
-.ap-status-more:hover{color:var(--oc-fg)}
 /* Work Status has no side padding (the host owns its gutters): roster lines keep inside the frame */
 .ap[data-surface="status"] .ap-census-calm{gap:4px}
-/* A wrapped title keeps its mark on the first line */
-.ap-status-focus>.ap-status-row>.ap-mark{align-self:flex-start;margin-top:2px}
 
 /* Five-row Work Status only; rail and board keep their existing layout. */
 .ap[data-surface="status"] .ap-status-head{flex-wrap:nowrap;align-items:start}
@@ -875,9 +862,6 @@ html[data-oc-surface="status"]{scrollbar-gutter:auto}
 .ap-plan-list{display:flex;flex-direction:column;gap:12px;min-width:0}
 .ap-plan-list .oc-sdk-row{min-height:52px}
 .ap-detail{min-width:0;padding:16px;border-radius:var(--oc-radius,12px);background:color-mix(in srgb,var(--oc-fg) 3%,transparent)}
-.ap-detail-tabs{margin-bottom:4px}
-/* Four tabs (Progress, Document, History, Map) wrap at 400% zoom instead of scrolling the last ones out of view */
-.ap-detail-tabs .oc-sdk-tabs{flex-wrap:wrap}
 
 /* Board search: labelled form, explicit scope, removable chips, grouped hits. No motion. */
 .ap-search-area{display:flex;flex-direction:column;gap:8px;min-width:0}
@@ -885,9 +869,6 @@ html[data-oc-surface="status"]{scrollbar-gutter:auto}
 .ap-search-row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;min-width:0}
 .ap-search-field{display:flex;flex-direction:column;gap:4px;flex:2 1 280px;min-width:0}
 .ap-search-label{font-size:12px;font-weight:600}
-.ap-search-filters{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;flex:3 1 360px;min-width:0}
-.ap-search-filters>div{min-width:140px;flex:1 1 140px;max-width:220px}
-.ap-search-filters>.ap-search-submit{flex:0 0 auto;min-width:0}
 .ap-search-help{max-width:72ch}
 .ap-search-scope{color:var(--oc-fg)}
 .ap-search-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}
@@ -996,12 +977,11 @@ ${PHONE_CSS}
 .ap-library-actions{margin-inline-start:auto}
 .ap-library-actions .ap-inbox-toggle{width:auto;min-height:32px;padding:0 8px;border-radius:calc(var(--oc-radius,9px) - 2px);white-space:nowrap}
 .ap-library-actions .ap-inbox-toggle:hover{background:var(--oc-hover)}
-.ap-library-tidy{align-self:flex-start}
 .ap-plan-list-head{justify-content:space-between;flex-wrap:wrap}
 /* Text starts on the project labels' and plan marks' edge */
 .ap-plan-list-head .ap-region-h{padding-inline:8px;font-size:13px;font-weight:600;color:var(--oc-fg)}
 /* Shell buttons share one text size and the kit's control corner, whatever their kit size */
-:is(.ap-plan-top>[data-testid="surface-more"],.ap-plan-list-head,.ap-library-tidy,.ap-document-heading,[data-testid="cleanup-modes"]) .oc-sdk-btn[data-size]{font-size:12px;border-radius:calc(var(--oc-radius,9px) - 2px)}
+:is(.ap-plan-top>[data-testid="surface-more"],.ap-plan-list-head,.ap-document-heading,[data-testid="cleanup-modes"]) .oc-sdk-btn[data-size]{font-size:12px;border-radius:calc(var(--oc-radius,9px) - 2px)}
 .ap[data-surface="panel"]{gap:10px}
 .ap-detail>.ap-plan-head,.ap-detail>.ap-progress-line{margin-block-end:8px}
 .ap-plan-top>[data-testid="surface-more"]{gap:2px;flex-wrap:wrap;justify-content:flex-end;max-width:100%;margin-inline-start:auto}

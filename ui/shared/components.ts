@@ -49,7 +49,7 @@ export const ATTENTION_HOOKS = Object.freeze({
 
 // Keys are the existing English copy; only these fixed messages are translated, never user text.
 const RUSSIAN = {
-  'time unknown': 'время неизвестно', 'at least {time}': 'не менее {time}',
+  'time unknown': 'время неизвестно',
   'The progress service could not tell when this task was reported in progress.': 'Сервис прогресса не смог определить, когда задача была отмечена как выполняемая.',
   'Reported in progress at {at}': 'Отмечена как выполняемая: {at}',
   'Observed in progress by {at}; start unknown': 'Наблюдалась в работе к {at}; начало неизвестно',
@@ -76,9 +76,6 @@ const RUSSIAN = {
   'Plan document': 'Документ плана', 'No earlier capture is available.': 'Предыдущего снимка нет.', 'the document': 'документ',
   'The captured text is not available.': 'Текст снимка недоступен.',
   'A newer capture was recorded while this loaded. This is the earlier capture.': 'Во время загрузки записан новый снимок. Здесь показан предыдущий.',
-  'Captured ': 'Снимок сделан ', 'Last good capture ': 'Последний успешный снимок ',
-  'This is the last successful capture, not the current file.': 'Это последний успешный снимок, а не текущий файл.',
-  'The task list was confirmed against this capture. The current file has not been rechecked since.': 'Список задач сверен с этим снимком. Текущий файл с тех пор не проверялся.',
   'The current file has not been rechecked since this capture.': 'Текущий файл не проверялся с момента этого снимка.',
   'That task is no longer shown in this plan.': 'Эта задача больше не отображается в плане.',
   'Showing all tasks so this task is visible.': 'Показаны все задачи, чтобы была видна эта задача.',
@@ -168,7 +165,7 @@ const RUSSIAN = {
 } as const;
 type CopyKey = keyof typeof RUSSIAN;
 const CHINESE: Record<CopyKey, string> = {
-  'time unknown': '时间未知', 'at least {time}': '至少 {time}',
+  'time unknown': '时间未知',
   'The progress service could not tell when this task was reported in progress.': '进度服务无法确定此任务何时被报告为进行中。',
   'Reported in progress at {at}': '报告为进行中：{at}',
   'Observed in progress by {at}; start unknown': '截至 {at} 观察到进行中；开始时间未知',
@@ -195,9 +192,6 @@ const CHINESE: Record<CopyKey, string> = {
   'Plan document': '计划文档', 'No earlier capture is available.': '没有可用的较早采集。', 'the document': '文档',
   'The captured text is not available.': '已采集的文本不可用。',
   'A newer capture was recorded while this loaded. This is the earlier capture.': '加载期间记录了较新的采集；此处显示的是较早的采集。',
-  'Captured ': '采集于 ', 'Last good capture ': '上次成功采集于 ',
-  'This is the last successful capture, not the current file.': '这是上次成功的采集，不是当前文件。',
-  'The task list was confirmed against this capture. The current file has not been rechecked since.': '任务列表已针对本次采集确认，此后尚未重新检查当前文件。',
   'The current file has not been rechecked since this capture.': '本次采集后尚未重新检查当前文件。',
   'That task is no longer shown in this plan.': '此计划中已不再显示该任务。',
   'Showing all tasks so this task is visible.': '已显示全部任务，以便查看此任务。',

@@ -36,8 +36,8 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
     <th width="50%">Work Status</th>
   </tr>
   <tr>
-    <td align="center"><img src="docs/images/readme/rail.png" alt="Right rail: plan chooser with Settings and More, Hide quiet beside small Copy update and Handoff note buttons, the plan title with two linked work chips, the progress bar, and the List view with Now, Blocked and Up next tasks" width="390"></td>
-    <td align="center"><img src="docs/images/readme/work-status.png" alt="Work Status: plan title with position picker, progress bar, running and Needs you counts, and Open progress" width="322"></td>
+    <td align="center"><img src="docs/images/readme/rail.png" alt="Right rail in dark theme: the plan title with its picker and More, the Waiting for you state word with the 3/13 bar, the Map, List, Document and History switch with its filter menu, the List with Now, Blocked and Up next tasks, and a footer bar with Nothing running now and Needs you" width="390"></td>
+    <td align="center"><img src="docs/images/readme/work-status.png" alt="Work Status: plan title with position picker, the In progress state word with the 3/8 count and bar, the running count and Open progress" width="322"></td>
   </tr>
   <tr>
     <td>The current session's plan, right beside your chat.</td>
@@ -47,7 +47,7 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
     <th colspan="2">Fullscreen board</th>
   </tr>
   <tr>
-    <td colspan="2" align="center"><img src="docs/images/readme/board-search.png" alt="Fullscreen board: a search for pages in the top bar beside Filters, Needs you and Settings; the matching task is highlighted in the plan's List, under a header with linked work chips, Copy update, Handoff note and More" width="820"></td>
+    <td colspan="2" align="center"><img src="docs/images/readme/board-search.png" alt="Fullscreen board: a search for pages in the top bar beside Filters, Needs you and Settings; the matching task is highlighted in the plan's List, under a header with the Waiting for you state word, the 3/13 count and More" width="820"></td>
   </tr>
   <tr>
     <td colspan="2">Every plan across projects, worktrees and sessions, with search, filters, history and the dependency map.</td>
