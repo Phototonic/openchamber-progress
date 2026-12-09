@@ -621,12 +621,16 @@ native Windows job runs it; the third is a limit.
      started for a command that already exited; `.bat`, foreign `.cmd`,
      `node.cmd`, network and device forms refused. The file runs as an
      unprivileged user.
-   - **Designed, not yet recorded as proven:** the real command of each tested
-     release in its npm form, with the canary, and the launch counts of the real
+   - **Proven for each tested release (2.2.0 and 2.3.0), in npm form only**, by
+     `tests/backend/openspec-cli-real.test.ts`: each release is installed from its
+     lock folder with scripts off as an npm global prefix (one `npm ci` per
+     release, so the job needs the npm registry), and the real command passes the
+     reply comparison and the canary through the runner. Nothing may be skipped
+     there, a lock folder without an installation fails, and the command must
+     report exactly its folder's release.
+   - **Designed, not yet recorded as proven:** the launch counts of the real
      service (zero for health and Setup, only allowlisted starts for an OpenSpec
-     read). Both releases are to be proven on Windows in npm form only, and that
-     job step needs the npm registry for one `npm ci` per tested release. Until
-     it passes, no release is verified on Windows.
+     read).
 3. **Not verified anywhere.** A real standalone `openspec.exe` on Windows; other
    package managers' layouts; the reader's remaining race on Windows (a link
    swapped in between inspection and opening); ownership and access of the
@@ -697,7 +701,7 @@ cleanup/permission repair. See
 
 The `Windows setup, storage and capture` CI job runs the native platform suite,
 `tests/backend/windows-service.test.ts` in the same provisioned non-admin
-account, with `windows-openspec` (the command runner), as separate processes at once, each in its own serial test runner and each waited for
+account, with `windows-openspec` (the command runner) and `openspec-cli-real` (each tested release installed from its lock folder with scripts off as an npm global prefix), as separate processes at once, each in its own serial test runner and each waited for
 with everything it started (`Start-Process -Wait` inside a thread job). Ordinary PRs run it when backend/build/test inputs change (unknown
 paths conservatively run it); UI, documentation, OpenSpec and browser-test-only
 PRs skip it, as do duplicate same-repository main/dev heads outside promotion.

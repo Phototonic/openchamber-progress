@@ -177,12 +177,12 @@ dispatch run the full set, even for UI/docs-only changes. The workflow sets
 `AP_WINDOWS_FULL=1` only for those full runs and fetches `v1.1.1` only then.
 Without that opt-in, that journey explicitly skips; no per-request
 assertion, budget or deadline is relaxed. Local full native runs must also set
-`AP_WINDOWS_FULL=1`. The Windows job starts its native files (`windows-platform`, `windows-service`, `windows-openspec`)
+`AP_WINDOWS_FULL=1`. The Windows job starts its native files (`windows-platform`, `windows-service`, `windows-openspec`, `openspec-cli-real`)
 as separate processes at once, each in its own serial test runner and as the same
 unprivileged principal, each started with `Start-Process -Wait` inside a PowerShell thread job so
 it is waited for together with everything it started, and reads both exit codes after both end; only the
 service file starts a server and request workers, which take the Setup coordination
-ports (the OpenSpec file drives the command runner with stand-in commands and takes none). In `ci.yml`, weekly and manual runs target Windows only; the Linux
+ports (the two OpenSpec files drive the command runner, with stand-in commands and with each tested release installed from its lock folder with scripts off as an npm global prefix, and take none). In `ci.yml`, weekly and manual runs target Windows only; the Linux
 jobs retain their PR/push coverage. See [native Windows verification](docs/compatibility.md#native-windows-verification).
 
 The separate [Rendered browser drivers workflow](.github/workflows/browser-drivers.yml)
