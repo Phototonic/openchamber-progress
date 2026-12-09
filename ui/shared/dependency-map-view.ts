@@ -137,6 +137,23 @@ const pointerHint = (device: ViewContext<unknown>['device']): 'coarse' | 'fine' 
 };
 /** Coarse primary pointer: the host's optional `ready.device.pointer` hint wins; without a usable
  * hint, the `(pointer: coarse)` media query. Never an identity or permission signal. */
+/** Smallest rail canvas kept when the room above the footer bar is smaller still. */
+const RAIL_MAP_FLOOR = 96;
+/**
+ * Height of the interactive canvas for its frame, pointer and laid-out content height (CSS length).
+ * The rail has a host-sized viewport (only Work Status requests height sync). On the rail the canvas
+ * also ends at or above the footer bar at scroll 0: the room is the frame height less the canvas's
+ * document top (`--ap-map-top`, measured after each paint) and the measured bar
+ * (`--ap-rail-footer-height`), never below a small floor. Without a bar, or until both are measured,
+ * the room does not bind, so a short rail without a bar keeps the 320 px floor. The board is never
+ * bounded by either.
+ */
+export function mapViewportHeight(frame: 'board' | 'rail', coarse: boolean, content: number): string {
+  if (frame === 'board') return `min(${content}px, ${coarse ? '300px' : '64vh'})`;
+  const room = `max(${RAIL_MAP_FLOOR}px, 100dvh - var(--ap-map-top, -100dvh) - var(--ap-rail-footer-height, -100dvh) - var(--ap-keyboard-height, 0px))`;
+  // CSS clamp's minimum wins even when 60vh is below 320px on a short rail; the room still bounds it.
+  return coarse ? `min(${content}px, 300px, ${room})` : `min(clamp(320px, ${content}px, 60vh), ${room})`;
+}
 export function mapCoarsePointer(device: ViewContext<unknown>['device'], media: ((query: string) => { matches: boolean }) | undefined = globalThis.matchMedia?.bind(globalThis)): boolean {
   const hint = pointerHint(device);
   if (hint) return hint === 'coarse';
@@ -622,6 +639,15 @@ export function createDependencyMapView(): DependencyMapView {
   let spoken = 0, speakFrame = 0;
   let pendingFocus: { id: string | null; generation: number; reveal?: boolean } | null = null;
   let painted = { key: '', viewport: null as HTMLElement | null };
+  // The rail canvas's document top, kept across root replacement so a repaint starts at the right height.
+  let railTop: number | null = null;
+  const placeRail = (node: HTMLElement) => {
+    if (!node.getClientRects().length) return; // a hidden frame has no layout to measure
+    const top = Math.round(node.getBoundingClientRect().top + (node.ownerDocument.scrollingElement?.scrollTop ?? 0));
+    if (top === railTop && node.style.getPropertyValue('--ap-map-top')) return;
+    railTop = top;
+    node.style.setProperty('--ap-map-top', `${top}px`);
+  };
   let listening: Document | null = null, announcer: HTMLElement | null = null;
   // Controller speech waits one task (after this turn's focus and any repaint's restore; a timer, not
   // an animation frame, so a throttled window can't hold it back). A
@@ -757,8 +783,11 @@ export function createDependencyMapView(): DependencyMapView {
   function revealInPage(node: HTMLElement) {
     const r = node.getBoundingClientRect(), page = node.ownerDocument.scrollingElement;
     if (!page) return;
-    if (r.top < 0) page.scrollTop += r.top - 8;
-    else if (r.bottom > innerHeight) page.scrollTop += Math.min(r.top - 8, r.bottom - innerHeight + 8);
+    // The page's scroll padding keeps the rail's footer bar, an open sheet and the keyboard clear.
+    const style = getComputedStyle(page), top = parseFloat(style.scrollPaddingTop) || 0;
+    const bottom = innerHeight - (parseFloat(style.scrollPaddingBottom) || 0);
+    if (r.top < top) page.scrollTop += r.top - top - 8;
+    else if (r.bottom > bottom) page.scrollTop += Math.min(r.top - top - 8, r.bottom - bottom + 8);
   }
   /** `settle`: this is the post-connect pass, after the owner's own focus restoration. */
   function tryFocus(settle: boolean) {
@@ -1093,11 +1122,8 @@ export function createDependencyMapView(): DependencyMapView {
       const content = !layout.order.length ? 180 : paddedRow
         ? layout.metrics.height + 2 * 48
         : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 32);
-      // The rail has a host-sized viewport (only Work Status requests height sync).
-      // CSS clamp's minimum wins even when 60vh is below 320px on a short rail.
-      viewport.style.height = v.frame === 'rail' && !v.coarse
-        ? `clamp(320px, ${content}px, 60vh)`
-        : `min(${content}px, ${v.coarse ? '300px' : '64vh'})`;
+      viewport.style.height = mapViewportHeight(v.frame, !!v.coarse, content);
+      if (v.frame === 'rail' && railTop !== null) viewport.style.setProperty('--ap-map-top', `${railTop}px`);
     }
     if (b) {
       viewport.dataset.interactive = '';
@@ -1663,6 +1689,7 @@ export function createDependencyMapView(): DependencyMapView {
     measureFade(); updateFade();
     const restore = () => {
       if (!viewport.isConnected) return false;
+      if (v.frame === 'rail' && b) placeRail(viewport);
       if (b) {
         // A scrolled reader keeps the canvas where it was on screen when header text changes height.
         const page = viewport.ownerDocument.scrollingElement;

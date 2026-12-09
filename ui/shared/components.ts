@@ -152,7 +152,7 @@ const RUSSIAN = {
   'Plan source': 'Источник плана', 'Document source': 'Источник документа', 'Document state': 'Состояние документа', ', task list confirmed': ', список задач подтверждён',
   'Document capture': 'Снимок документа', 'Document checked': 'Документ проверен', 'Store': 'Хранилище', 'Bound source': 'Привязанный источник',
   ' (verified)': ' (проверен)', ' (not verified)': ' (не проверен)', 'None': 'Нет', 'Recorded source': 'Записанный источник', 'Capture': 'Сбор', 'On': 'Включён', 'Off': 'Выключен', 'Coverage': 'Охват',
-  'Loading progress': 'Загрузка прогресса', 'Setup is needed': 'Нужна настройка', 'Progress loaded again': 'Прогресс снова загружен',
+  'Loading progress': 'Загрузка прогресса', 'Setup is needed': 'Нужна настройка', 'Progress loaded again': 'Прогресс снова загружен', 'Choices on this device are available again': 'Выбор на этом устройстве снова доступен',
   'Showing progress from {time}': 'Показан прогресс на {time}', '{failure}. This may be out of date.': '{failure}. Данные могут быть устаревшими.', 'Last refresh error': 'Ошибка последнего обновления',
   'Next sub-agent will take this': 'Следующий субагент возьмёт эту задачу', 'Sub-agent handoff refused': 'Передача субагенту отклонена', 'Sub-agent handoff': 'Передача субагенту',
   'Waiting for sub-agent handoff': 'Ожидает передачи субагенту',
@@ -271,7 +271,7 @@ const CHINESE: Record<CopyKey, string> = {
   'Plan source': '计划来源', 'Document source': '文档来源', 'Document state': '文档状态', ', task list confirmed': '，任务列表已确认',
   'Document capture': '文档采集', 'Document checked': '文档检查时间', 'Store': '存储', 'Bound source': '绑定来源',
   ' (verified)': '（已验证）', ' (not verified)': '（未经验证）', 'None': '无', 'Recorded source': '记录的来源', 'Capture': '采集', 'On': '开启', 'Off': '关闭', 'Coverage': '覆盖范围',
-  'Loading progress': '正在加载进度', 'Setup is needed': '需要设置', 'Progress loaded again': '进度已重新加载',
+  'Loading progress': '正在加载进度', 'Setup is needed': '需要设置', 'Progress loaded again': '进度已重新加载', 'Choices on this device are available again': '此设备上的选择已恢复可用',
   'Showing progress from {time}': '显示 {time} 的进度', '{failure}. This may be out of date.': '{failure}。信息可能已过期。', 'Last refresh error': '上次刷新错误',
   'Next sub-agent will take this': '下一个子智能体将接手此任务', 'Sub-agent handoff refused': '子智能体交接被拒绝', 'Sub-agent handoff': '子智能体交接',
   'Waiting for sub-agent handoff': '等待移交给子智能体',
@@ -2896,9 +2896,15 @@ export function loadingBlock(locale: InterfaceLanguage = 'en') {
  */
 export const recoveredHeading = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="plan-list-heading"], [data-testid="plan-title"], [data-testid="status-plan-title"], [data-testid="empty-state"], [data-testid="unscoped-state"], [data-testid="setup-needed"], [data-testid="setup-status-heading"]');
 /** Try again on a failed or stale read: the banner leaves on success, so focus goes to the owning heading once. */
-export const retryRead = (vc: { handoff: (h: { heading: (root: HTMLElement) => HTMLElement | null; notice: (heading: HTMLElement, locale?: InterfaceLanguage) => string }) => void; retry: () => void; env?: Pick<Env, 'locale'> }, locale: InterfaceLanguage = 'en') => () => {
+/** The outcome a successful Try again announces where focus lands ("Progress loaded again", or Setup). */
+export const recoveredNotice = (vc: { env?: Pick<Env, 'locale'> }, locale: InterfaceLanguage = 'en') => (h: HTMLElement, currentLocale: InterfaceLanguage = (vc.env?.locale as InterfaceLanguage | undefined) ?? locale) =>
   // A service that answers but is not set up recovers into its setup state, not into progress.
-  vc.handoff({ heading: recoveredHeading, notice: (h, currentLocale = vc.env?.locale ?? locale) => say(/^setup-/.test(h.dataset.testid ?? '') ? 'Setup is needed' : 'Progress loaded again', currentLocale) });
+  say(/^setup-/.test(h.dataset.testid ?? '') ? 'Setup is needed' : 'Progress loaded again', currentLocale);
+/** The device-store retry's outcome: saved choices, not progress, came back. */
+export const deviceRecoveredNotice = (vc: { env?: Pick<Env, 'locale'> }) => (_h: HTMLElement, currentLocale: InterfaceLanguage = (vc.env?.locale as InterfaceLanguage | undefined) ?? 'en') =>
+  say('Choices on this device are available again', currentLocale);
+export const retryRead = (vc: { handoff: (h: { heading: (root: HTMLElement) => HTMLElement | null; notice: (heading: HTMLElement, locale?: InterfaceLanguage) => string }) => void; retry: () => void; env?: Pick<Env, 'locale'> }, locale: InterfaceLanguage = 'en') => () => {
+  vc.handoff({ heading: recoveredHeading, notice: recoveredNotice(vc, locale) });
   vc.retry();
 };
 

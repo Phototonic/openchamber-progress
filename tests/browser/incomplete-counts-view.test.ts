@@ -173,20 +173,7 @@ test('collapsed board inbox retains its count and region and rebuilds cards from
   assert.equal(view.box.hook('needs-you-open-First request'), null);
 });
 
-test('retained other-blocked rows with no count-authoritative rows keep access, not a zero count', () => {
-  const { inboxSection, CompactInbox } = load('inbox-view');
-  for (const locale of ['en', 'ru', 'zh-CN']) {
-    const state = new CompactInbox(); state.expanded = true;
-    const panel = { model: { availability: 'ready', needsYou: [], alsoBlocked: [{ planKey: 'other' }],
-      counts: { needsYou: 0, alsoBlocked: 0 }, complete: false }, storeId: 'example' };
-    const node = inboxSection(panel, { locale }, { state, surface: 'panel', keys: new Set(['other']), scopeComplete: true,
-      identity: 'example', stale: null, changed() {}, plans: [] });
-    assert.equal(node.hook('needs-you-count'), null);
-    assert.ok(node.hook('also-blocked'), 'retained blocked work stays reachable');
-    assert.doesNotMatch(node.textContent, /\b0\+/);
-  }
-});
-
+// The rail entry and its retained other-blocked rows: rail-footer.test.ts.
 test('board Needs you entry shows no number or badge for a zero, complete or incomplete, and keeps positive states', () => {
   const { inboxSection, CompactInbox } = load('inbox-view');
   const row = (title: string) => ({ rowKey: title, planKey: 'p', plan: 'p', planTitle: 'Plan',
@@ -206,7 +193,6 @@ test('board Needs you entry shows no number or badge for a zero, complete or inc
       assert.ok(view.mount.hook('needs-you-toggle'), 'the entry itself stays reachable');
     }
   }
-  assert.equal(paint('panel', [], true).count, null, 'rail complete zero has no badge');
   const exact = paint('page', [row('First request')], true).count!;
   assert.equal(exact.textContent, '1'); assert.equal(exact.dataset.exact, 'true');
   const plus = paint('page', [row('First request')], false).count!;

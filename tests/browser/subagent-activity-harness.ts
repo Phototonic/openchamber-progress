@@ -68,6 +68,10 @@ export interface RosterIds { a: string; b: string; c1: string; c2: string; bound
 export function rosterSnapshot(ids: RosterIds) {
   // The removed copy, exactly and case-sensitively: a dispatch description may say "unassigned".
   const CLUTTER = /Unassigned (?:in this plan|here)|No update reported|No task recorded here|This session|Main session|seen just now|only the first \d+|may be incomplete|Unknown now/;
+  // The rail keeps its rows in the footer bar's sheet: open it from its entry once per painted entry
+  // (a later snapshot reads it; a second click before the repaint would close it again).
+  const entry = document.querySelector<HTMLElement & { qaOpened?: boolean }>('[data-testid="subagent-entry"][aria-expanded="false"]');
+  if (entry && !entry.qaOpened) { entry.qaOpened = true; entry.click(); }
   const section = document.querySelector<HTMLElement>('[data-testid="subagent-activity"]');
   const rows = Array.from(section?.querySelectorAll<HTMLElement>('[data-testid^="subagent-row-"]') ?? []).map(r => ({
     session: r.dataset.session ?? null, recorded: !!r.dataset.run, ran: r.dataset.ran ?? null, now: r.dataset.now ?? null, depth: r.dataset.depth ?? null,

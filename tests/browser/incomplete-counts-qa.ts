@@ -12,12 +12,16 @@ interface Harness {
   send: (method: string, params?: object, sessionId?: string) => Promise<any>;
   shot: (surface: string, name: string, maxHeight?: number, section?: boolean) => Promise<void>;
   check: (label: string, ok: boolean, facts?: unknown) => void;
+  /** Opens or closes the rail's sub-agent sheet (it sits over the indicator just above the footer bar). */
+  sheet?: (open: boolean) => Promise<void>;
 }
 export async function verifyIncompleteCounts(h: Harness) {
   const { evaluate, guest, wait, show, click, key, send, shot, check } = h;
+  const sheet = h.sheet ?? (async () => {});
   const note = '[data-testid="incomplete-counts"]', toggle = '[data-testid="incomplete-counts-toggle"]';
   const dismiss = '[data-testid="incomplete-counts-dismiss"]', body = '[data-testid="incomplete-counts-body"]';
   const open = async (surface = 'panel') => {
+    if (surface === 'panel') await sheet(false);
     if (await guest(surface, `return d.querySelector('${toggle}')?.getAttribute('aria-expanded')==='false'`)) await click(surface, toggle);
     await wait(surface, `d.querySelector('${toggle}')?.getAttribute('aria-expanded')==='true'`);
   };
@@ -36,11 +40,14 @@ export async function verifyIncompleteCounts(h: Harness) {
   check('native Load more activation reaches its control', await guest('panel', `return w.__countLoadClicked===true`));
   await wait('panel', `!d.querySelector('${note}')`);
   check('completed Load more hands keyboard focus to More', await guest('panel', `return d.activeElement?.dataset.testid==='more-trigger'`));
+  await sheet(true);
   check('complete counts have no indicator', await guest('panel', `return d.querySelector('[data-kind="finished"]')?.textContent==='4 finished'`));
 
   await changed(`qa.partialPlans=true;qa.runs.A.recovery={state:'partial',reason:null,token:'example-next'};qa.lose()`);
   await reasons('panel', 'recording-gap');
-  check('several reasons produce one neutral last indicator', await guest('panel', `const n=d.querySelector('${note}');return d.querySelectorAll('${note}').length===1&&n===d.querySelector('main').lastElementChild&&!n.querySelector('[data-tone="warning"],[data-icon="warning"]')&&!d.querySelector('[data-testid="subagent-coverage-cue"]')&&n.textContent.includes('Counts may be incomplete.')`));
+  // Last in the reading content: on the rail only the footer bar follows it.
+  check('several reasons produce one neutral last indicator', await guest('panel', `const n=d.querySelector('${note}'),l=d.querySelector('main').lastElementChild,last=l?.dataset.testid==='rail-footer'?l.previousElementSibling:l;return d.querySelectorAll('${note}').length===1&&n===last&&!n.querySelector('[data-tone="warning"],[data-icon="warning"]')&&!d.querySelector('[data-testid="subagent-coverage-cue"]')&&n.textContent.includes('Counts may be incomplete.')`));
+  await sheet(true);
   check('history gap qualifies completed counts', await guest('panel', `return d.querySelector('[data-kind="finished"]').textContent==='4+ finished'`));
   // The new run revision retires loaded history rows. Reload those children before
   // testing history-only qualification; otherwise current activity is genuinely incomplete.
@@ -57,6 +64,7 @@ export async function verifyIncompleteCounts(h: Harness) {
   check('expandable control has its accessible name and state', tree.nodes.some((n: any) => n.role?.value === 'button' && n.name?.value === 'Counts may be incomplete.' && n.properties?.some((p: any) => p.name === 'expanded' && p.value.value === true)), tree.nodes.map((n: any) => ({ role: n.role?.value, name: n.name?.value, properties: n.properties })));
   await send('Runtime.releaseObject', { objectId: remote.result.objectId });
   const posts = () => evaluate<number>(`qa.requests.filter(q=>q.surface==='panel'&&q.path.endsWith('/reconcile')).length`);
+  await sheet(false);
   const before = await posts(); await evaluate(`qa.hold=true;true`); await click('panel', '[data-testid="incomplete-counts-more"]');
   await wait('panel', `d.querySelector('[data-testid="incomplete-counts-more"]')?.getAttribute('aria-disabled')==='true'`);
   check('Load more requests one bounded history pass', await posts() === before + 1);
@@ -79,10 +87,15 @@ export async function verifyIncompleteCounts(h: Harness) {
   await open(); await guest('panel', `w.focus();d.querySelector('${dismiss}').focus();return true`); await key('Enter');
   await wait('panel', `!d.querySelector('${note}')`);
   check('dismissed indicator hands keyboard focus to More', await guest('panel', `return d.activeElement?.dataset.testid==='more-trigger'`));
+  await sheet(true);
   check('successful dismissal acknowledges store-wide but keeps plus counts', await evaluate(`qa.stores['store-1'].sequence===qa.stores['store-1'].dismissed`) && await guest('panel', `return d.querySelector('[data-kind="finished"]').textContent==='4+ finished'`));
   check('failed read remains visible after indicator dismissal', await guest('panel', `return !!d.querySelector('[data-testid="incomplete-counts-retry"]')`));
   // Reload only the guest frame: the fixture's device store survives.
-  await evaluate(`frame('panel').src='/ui/panel/index.html?reload='+Date.now();true`);
+  const reloadToken = String(Date.now());
+  await evaluate(`frame('panel').src='/ui/panel/index.html?reload=${reloadToken}';true`);
+  // A reloaded guest settles its reading first (a change of reading closes an open sheet).
+  await wait('panel', `d.defaultView.location.search==='?reload=${reloadToken}' && !!d.querySelector('[data-testid="subagent-entry"]') && !!d.querySelector('.ap-tasks[data-complete]')`);
+  await sheet(true);
   await wait('panel', `d.querySelector('[data-testid="subagent-count-more"]')?.textContent.includes('4+ finished')`);
   check('dismissal survives a guest reload', await guest('panel', `return !d.querySelector('${note}')`));
   await changed(`qa.lose()`); await reasons('panel', 'recording-gap');

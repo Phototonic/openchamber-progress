@@ -106,6 +106,11 @@ const shot = async (name: string) => { const r = await c.send('Page.captureScree
 const count = (n: number) => `d.querySelector('[data-testid="needs-you-count"]')?.dataset.count==='${n}'`;
 const row = (id: string) => `[data-testid="needs-you-row"][data-task="${id}"]`;
 const open = (id: string) => `${row(id)} .ap-inbox-open`;
+/** The rail's Needs you list lives in the footer bar's sheet: open it from its entry, or close it (it covers part of the reading). */
+const sheet = async (show = true) => {
+  if (await guest<boolean>('panel', `return d.querySelector('[data-testid="needs-you-toggle"]')?.getAttribute('aria-expanded')===${js(String(!show))}`)) await click('panel', '[data-testid="needs-you-toggle"]');
+  await wait('panel', show ? `!!d.querySelector('[data-testid="needs-you-sheet"]')` : `!d.querySelector('[data-testid="needs-you-sheet"]')`);
+};
 // Plan state word in the rail, board and Work Status: the selected plan's own report leads its
 // header with one word and the whole-plan count, apart from the session or board inbox count.
 const headerFacts = (f: string) => guest(f, `const h=d.querySelector('[data-testid="surface-header"]'),n=h.querySelector('[data-testid="state-word"]'),c=h.querySelector('[data-testid="counts"]'),t=d.querySelector('[data-testid="plan-title"]'),hb=h.getBoundingClientRect(),tb=t.getBoundingClientRect(),cb=c?.getBoundingClientRect(),r=d.createRange();if(n)r.selectNodeContents(n);const ink=n?r.getBoundingClientRect():null;
@@ -191,6 +196,7 @@ async function stateWords() {
   if (await guest('panel', `return d.querySelector('[data-testid="needs-you-toggle"]').getAttribute('aria-expanded')==='false'`)) await click('panel', '[data-testid="needs-you-toggle"]');
   await click('panel', open('a-review'));
   await click('panel', `${row('a-review')} [data-testid="needs-you-hide"] button`);
+  await sheet(false);
   await expectAll('a-hidden-blocked', 'blocked', null);
   await evaluate(`qa.show('page',1200);true`);
   await shot('word-board-blocked');
@@ -231,7 +237,7 @@ try {
   await wait('panel', `d.querySelector('[data-testid="needs-you-toggle"]').getAttribute('aria-expanded')==='true'`);
   // Another frame's saved preference arrives on the existing device refresh while
   // this opener is pressed. Hold the real SDK response to exercise that boundary.
-  await evaluate(`const saved=structuredClone(qa.storage.get('device:progress-view.v1'));saved.dismissed.page='another-frame';qa.storage.set('device:progress-view.v1',saved);qa.holdStorage=true;true`);
+  await evaluate(`const saved=structuredClone(qa.storage.get('device:progress-view.v1')??{v:1,hidden:[],expanded:{},dismissed:{}});saved.dismissed.page='another-frame';qa.storage.set('device:progress-view.v1',saved);qa.holdStorage=true;true`);
   await wait('panel', 'qa.pendingStorage.length>0');
   await guest('panel', `d.addEventListener('pointerdown',e=>{w.pressNode=e.target.closest('.ap-inbox-open')},{capture:true,once:true});return true`);
   await click('panel', open('task-a'), false, async () => {
@@ -259,7 +265,7 @@ try {
   const replyText = await guest<string>('panel', `return d.querySelector(${js(fallbackSelector)}).value`);
   const repaintCopy = async (tag: string) => {
     await guest('panel', `w.beforeCopyPaint=d.querySelector(${js(fallbackSelector)});return true`);
-    await evaluate(`(()=>{const saved=structuredClone(qa.storage.get('device:progress-view.v1'));saved.dismissed.page=${js(tag)};qa.storage.set('device:progress-view.v1',saved);return true})()`);
+    await evaluate(`(()=>{const saved=structuredClone(qa.storage.get('device:progress-view.v1')??{v:1,hidden:[],expanded:{},dismissed:{}});saved.dismissed.page=${js(tag)};qa.storage.set('device:progress-view.v1',saved);return true})()`);
     await wait('panel', '!w.beforeCopyPaint.isConnected');
   };
   // Diagnose both refusal orderings in one run, then fail the group if either regresses.
@@ -310,7 +316,7 @@ try {
   await click('panel', open('task-a'));
   await click('panel', `${row('task-a')} [data-testid="needs-you-hide"] button`);
   await wait('panel', count(1));
-  await wait('panel', `d.activeElement?.dataset.testid==='needs-you-toggle'`);
+  await wait('panel', `d.activeElement?.dataset.testid==='needs-you-heading'`);
   await wait('status', count(1));
   check('other-frame-excludes-hidden-on-existing-refresh', true);
   await wait('panel', `!!d.querySelector('[data-testid="needs-you-undo-hide"] button')`);
@@ -319,7 +325,9 @@ try {
   await click('panel', open('task-a')); await click('panel', `${row('task-a')} [data-testid="needs-you-hide"] button`); await wait('panel', count(1));
   const reload = await evaluate<number>(`qa.reload('panel')`);
   await wait('panel', `w.location.search==='?reload=${reload}' && ${count(1)}`);
-  check('reload-remembers-hidden-and-expanded-not-open-item', await guest('panel', `return d.querySelector('[data-testid="needs-you-toggle"]').getAttribute('aria-expanded')==='true' && !d.querySelector('.ap-inbox-facts:not([hidden])')`));
+  // Hidden items are remembered on this device; the rail's sheet and open item are not.
+  check('reload-remembers-hidden-not-sheet-or-open-item', await guest('panel', `return d.querySelector('[data-testid="needs-you-toggle"]').getAttribute('aria-expanded')==='false' && !d.querySelector('[data-testid="needs-you-sheet"]') && !d.querySelector('.ap-inbox-facts:not([hidden])')`));
+  await sheet();
   // The fresh List lays out above the inbox; let its initial detail paint
   // finish before measuring the hidden disclosure's pointer target.
   await wait('panel', `d.querySelector('.ap-tasks[data-complete]') && d.querySelector('[data-testid="needs-you-hidden-count"] button')?.checkVisibility()`);
@@ -341,6 +349,7 @@ try {
     await c.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     await evaluate(`qa.locale=${js(locale)};qa.dark=${darkMode};qa.phone=true;qa.ready();qa.show('panel',390);true`);
     await wait('panel', `d.documentElement.lang===${js(locale)}`);
+    await sheet();
     await click('panel', open('task-a'), true);
     const overflow = await guest('panel', `return {sw:d.documentElement.scrollWidth,cw:d.documentElement.clientWidth,small:[...d.querySelectorAll('.ap-inbox-compact button')].filter(n=>{const r=n.getBoundingClientRect();return r.width&&r.height&&r.height<43.5}).length}`);
     check(`phone-${locale}-${darkMode}-reflow-targets`, overflow.sw <= overflow.cw && overflow.small === 0, overflow);
@@ -362,6 +371,10 @@ try {
     await c.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 1000, deviceScaleFactor: 1, mobile: false });
     await c.send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await evaluate(`qa.phone=false;qa.ready();qa.show('panel',600);true`);
+    // The sheet is anchored to the bar, so its rows move when the desktop ready reshapes the bar:
+    // wait for that paint before aiming at a row.
+    await wait('panel', `w.innerWidth===600&&!d.documentElement.hasAttribute('data-device-pointer')`);
+    await sheet();
     await click('panel', open('task-a'));
     check(`desktop-${locale}-${darkMode}-actions-and-reflow`, await guest('panel', `return d.documentElement.scrollWidth<=d.documentElement.clientWidth && !!d.querySelector('${row('task-a')} .ap-inbox-facts:not([hidden]) [data-testid="needs-you-copy-reply"] button')`));
     await shot(`desktop-${locale}-${darkMode ? 'dark' : 'light'}`);
@@ -380,7 +393,10 @@ try {
   await shot('desktop-board-dark');
   await evaluate(`qa.dark=false;qa.ready();true`); await wait('page', count(3));
   await evaluate(`qa.show('panel',600);qa.session='session-with-no-plans';qa.ready();true`);
-  await wait('panel', `!!d.querySelector('[data-testid="needs-you-other-plans"] button') && !d.querySelector('[data-testid="needs-you-count"]')`);
+  // Another session is another reading: the sheet closed, and the entry carries no number.
+  await wait('panel', `!!d.querySelector('[data-testid="needs-you-toggle"]') && !d.querySelector('[data-testid="needs-you-count"]') && !d.querySelector('[data-testid="needs-you-sheet"]')`);
+  await sheet();
+  await wait('panel', `!!d.querySelector('[data-testid="needs-you-other-plans"] button')`);
   check('empty-session-never-auto-widens', await guest('panel', `return !d.querySelector('.ap-inbox-open')`));
   await shot('empty-current-scope');
   await click('panel', '[data-testid="needs-you-other-plans"] button'); await wait('panel', count(3));
@@ -388,7 +404,11 @@ try {
   await evaluate(`qa.session=${js(S.M)};qa.ready();true`); await wait('panel', count(2));
   fail = true; await wait('panel', `!!d.querySelector('[data-testid="needs-you-stale"]')`);
   check('failed-read-not-empty', await guest('panel', `return !!d.querySelector('[data-testid="needs-you-retry"]')`)); await shot('failed-read'); fail = false;
+  // A successful Retry at the bar removes its line and hands focus to the entry, announcing why.
+  await click('panel', '[data-testid="needs-you-retry"] button');
   await wait('panel', `!d.querySelector('[data-testid="needs-you-stale"]')`);
+  await wait('panel', `d.activeElement?.dataset.testid==='needs-you-toggle'`);
+  check('retry-success-focuses-entry-with-notice', await guest('panel', `const n=d.querySelector('[data-testid="focus-handoff-notice"]');return d.activeElement?.dataset.testid==='needs-you-toggle'&&!!n&&n.textContent.includes('Progress loaded again')`), await guest('panel', `return {active:d.activeElement?.dataset.testid??d.activeElement?.nodeName,notice:d.querySelector('[data-testid="focus-handoff-notice"]')?.textContent??null}`));
   failFirstContinuation.add('panel'); failFirstContinuation.add('page');
   real.partial(); await wait('panel', `d.querySelector('[data-testid="needs-you-count"]')?.dataset.exact==='false'`);
   for (const surface of ['panel', 'page']) {
@@ -418,14 +438,30 @@ try {
   await tabTo('panel', '[data-testid="incomplete-counts-reopen"]', true); await key('Enter');
   await wait('panel', `d.querySelector('[data-testid="incomplete-counts-toggle"]')?.getAttribute('aria-expanded')==='true'`);
   await tabTo('panel', '[data-testid="incomplete-counts-more"]'); await key('Enter');
+  await wait('panel', `!d.querySelector('[data-testid="incomplete-counts-more"]')?.getAttribute('aria-disabled')`);
+  await sheet();
   await wait('panel', `!!d.querySelector(${js(row('continuation-target'))})`);
   check('dismiss-reload-keyboard-reaches-remaining-inbox-item', true);
+  // Keyboard inside an open sheet leaves the reading where it is: the bar and sheet are sticky, so
+  // focusing their controls must not scroll the page (the sheet's scroll padding is for the reading).
+  await guest('panel', `w.focus();const e=d.scrollingElement;e.scrollTop=Math.round((e.scrollHeight-w.innerHeight)/2);const c=[...d.querySelectorAll('[data-testid="needs-you-sheet"] [data-testid="needs-you-row"] :is(button,summary,a[href])')].filter(n=>n.getClientRects().length).at(-1);c.focus({preventScroll:true});return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>r(true))))`);
+  const sheetTab = { start: await guest<number>('panel', `return Math.round(d.scrollingElement.scrollTop)`), rows: 1, steps: [] as any[] };
+  for (let i = 0; i < 40; i++) {
+    await key('Tab', true);
+    const step = await guest<any>('panel', `return new Promise(r=>w.requestAnimationFrame(()=>{const a=d.activeElement;r({top:Math.round(d.scrollingElement.scrollTop),hook:a?.dataset.testid??a?.closest('[data-testid]')?.dataset.testid,row:!!a?.closest('[data-testid="needs-you-row"]'),entry:a?.dataset.testid==='needs-you-toggle'})}))`);
+    sheetTab.steps.push(step);
+    if (step.row) sheetTab.rows++;
+    if (step.entry) break;
+  }
+  check('panel-sheet-tab-keeps-reading-scroll', sheetTab.start > 0 && sheetTab.rows >= 2 && sheetTab.steps.at(-1)?.entry && sheetTab.steps.every((s: any) => Math.abs(s.top - sheetTab.start) <= 1), sheetTab);
+  await guest('panel', `d.scrollingElement.scrollTop=0;return true`);
   real.empty();
-  await wait('panel', `d.querySelector('[data-testid="needs-you-inbox"]')?.hidden && d.querySelector('[data-testid="needs-you-inbox"]').getBoundingClientRect().height===0`);
-  check('complete-empty-rail-has-no-visible-line', true);
+  await wait('panel', `!d.querySelector('[data-testid="needs-you-inbox"]') && !d.querySelector('[data-testid="needs-you-sheet"]')`);
+  check('complete-empty-rail-has-no-footer-entry', true);
   // The board keeps its Needs you entry on a complete empty read, with no number or badge; the opened list still says nothing needs the user.
   await evaluate(`qa.show('page',1200);true`);
-  await wait('page', `d.querySelector('[data-testid="needs-you-inbox"]')?.dataset.availability==='ready' && !!d.querySelector('[data-testid="needs-you-toggle"]')`);
+  // The board frame re-reads when shown; wait for the empty read rather than the earlier one.
+  await wait('page', `d.querySelector('[data-testid="needs-you-inbox"]')?.dataset.availability==='ready' && !!d.querySelector('[data-testid="needs-you-toggle"]') && !d.querySelector('[data-testid="needs-you-count"]')`);
   await shot('board-complete-zero-closed');
   await evaluate(`qa.dark=true;qa.ready();true`);
   await wait('page', `d.querySelector('[data-testid="needs-you-inbox"]')?.dataset.availability==='ready' && !!d.querySelector('[data-testid="needs-you-toggle"]')`);
@@ -443,7 +479,9 @@ try {
   incompleteZero = true;
   for (const locale of ['en', 'ru', 'zh-CN']) for (const width of [600, 390]) {
     const reload = await evaluate<number>(`qa.locale=${js(locale)};qa.ready();qa.show('panel',${width});qa.reload('panel')`);
-    await wait('panel', `w.location.search==='?reload=${reload}' && d.documentElement.lang===${js(locale)} && !!d.querySelector('[data-testid="incomplete-counts"]') && !!d.querySelector('[data-testid="needs-you-empty"]')`);
+    await wait('panel', `w.location.search==='?reload=${reload}' && d.documentElement.lang===${js(locale)} && !!d.querySelector('[data-testid="incomplete-counts"]') && !!d.querySelector('[data-testid="needs-you-toggle"]')`);
+    await sheet();
+    await wait('panel', `!!d.querySelector('[data-testid="needs-you-empty"]')`);
     check(`incomplete-zero-${locale}-${width}-no-badge`, await guest('panel', `const n=d.querySelector('[data-testid="needs-you-inbox"]');return !n.hidden&&!n.querySelector('[data-testid="needs-you-count"]')&&!/\\b0\\+/.test(n.textContent)`));
     const fr = (await c.send('Page.getFrameTree')).frameTree.childFrames.find((f: any) => f.frame.url.includes('/panel/')).frame.id;
     const ax = await c.send('Accessibility.getFullAXTree', { frameId: fr });
@@ -462,6 +500,7 @@ try {
   unsupported = false; rulePhase = true;
   const ruleReload = await evaluate<number>(`qa.session=${js(S.M)};qa.show('panel',600);qa.ready();qa.reload('panel')`);
   await wait('panel', `w.location.search==='?reload=${ruleReload}' && ${count(2)} && !!d.querySelector('[data-testid="map-card-direct"]')`);
+  await sheet();
   await click('panel', '[data-testid="needs-you-scope-all"] button');
   check('main-session-rule-excludes-direct-and-owned', await guest('panel', `return ${count(2)} && !d.querySelector(${js(row('direct'))}) && !d.querySelector(${js(row('owned'))})`));
   for (const surface of ['panel', 'page']) {
@@ -472,6 +511,8 @@ try {
       await wait(surface, `d.querySelector('[data-testid="plan-row-plan-alpha"]')?.getAttribute('aria-selected')==='true'`);
     }
     await wait(surface, `!!d.querySelector('[data-testid="map-card-direct"]') && !!d.querySelector(${js(open('main'))})`);
+    // The rail's open sheet sits over part of the map: close it for the map, reopen it for the row.
+    if (surface === 'panel') await sheet(false);
     await click(surface, '[data-testid="map-card-direct"]');
     await tabTo(surface, '[data-testid="map-help-trigger"]');
     await key('Enter');
@@ -482,13 +523,17 @@ try {
     check(`${surface}-map-filter-hides-inbox-target`, await guest(surface, `return d.querySelector('[data-testid="map-card-direct"]')?.getAttribute('aria-current')==='true'`));
     await key('Escape');
     await wait(surface, `!d.querySelector('[data-testid="map-help"]')?.open && d.activeElement?.dataset.testid==='map-help-trigger'`);
+    if (surface === 'panel') await sheet();
     await click(surface, open('main'));
     await wait(surface, `d.querySelector('[data-testid="map-card-main"]')?.getAttribute('aria-current')==='true' && d.querySelector('[data-testid="map-group"]')?.value==='*'`);
-    check(`${surface}-inbox-reveals-filtered-map-target`, await guest(surface, `return d.activeElement?.matches(${js(open('main'))}) && !!d.querySelector('${row('main')} .ap-inbox-facts:not([hidden])')`));
+    // The revealed card is on screen inside the canvas and, on the rail, not under the open sheet or the bar.
+    const revealed = await guest<any>(surface, `const c=d.querySelector('[data-testid="map-card-main"]').getBoundingClientRect(),v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect(),s=d.querySelector('[data-testid="needs-you-sheet"]')?.getBoundingClientRect(),b=d.querySelector('[data-testid="rail-footer"]')?.getBoundingClientRect(),limit=Math.min(s?s.top:Infinity,b?b.top:Infinity,w.innerHeight);return {card:[Math.round(c.top),Math.round(c.bottom)],canvas:[Math.round(v.top),Math.round(v.bottom)],limit:Math.round(limit),visible:c.top>=Math.max(0,v.top)-1&&c.bottom<=Math.min(v.bottom,limit)+1}`);
+    check(`${surface}-inbox-reveals-filtered-map-target`, await guest(surface, `return d.activeElement?.matches(${js(open('main'))}) && !!d.querySelector('${row('main')} .ap-inbox-facts:not([hidden])')`) && revealed.visible, revealed);
     await shot(`${surface}-inbox-map-reveal`);
   }
   await evaluate(`qa.show('panel',600);true`);
   await shot('rule-rail');
+  await sheet(false);
   await click('panel', '[data-testid="map-card-direct"]');
   await wait('panel', `d.querySelector('[data-testid="map-inspector"]')?.textContent.includes('Parent must supply the sample')`);
   check('excluded-map-retains-blocker', await guest('panel', `return d.querySelector('[data-testid="map-card-direct"]').dataset.status==='blocked'`));
@@ -501,13 +546,23 @@ try {
   await shot('rule-list');
   for (const surface of ['panel', 'page']) {
     await evaluate(`qa.show(${js(surface)},${surface === 'panel' ? 600 : 1200});true`);
-    if (surface === 'page') await progressUi.view(surface, 'list');
+    // Let the board frame take its desktop width before clicking the List tab by its position.
+    if (surface === 'page') { await wait(surface, `w.innerWidth>=1100&&!d.documentElement.hasAttribute('data-device-pointer')`); await progressUi.view(surface, 'list'); }
     await wait(surface, `!!d.querySelector('[data-testid="item-main"]')`);
+    if (surface === 'panel') await sheet();
     await click(surface, open('main'));
     await wait(surface, `d.querySelector(${js(open('main'))})?.getAttribute('aria-expanded')==='false'`);
     await click(surface, open('main'));
     await wait(surface, `d.activeElement?.matches(${js(open('main'))}) && !!d.querySelector('${row('main')} .ap-inbox-facts:not([hidden])')`);
-    check(`${surface}-list-reveal-keeps-inbox-focus`, true);
+    // The revealed list row is on screen and, on the rail, above the open sheet and the bar.
+    const listed = await guest<any>(surface, `const r=d.querySelector('[data-testid="item-main"]').getBoundingClientRect(),s=d.querySelector('[data-testid="needs-you-sheet"]')?.getBoundingClientRect(),b=d.querySelector('[data-testid="rail-footer"]')?.getBoundingClientRect(),limit=Math.min(s?s.top:Infinity,b?b.top:Infinity,w.innerHeight);return {row:[Math.round(r.top),Math.round(r.bottom)],limit:Math.round(limit),visible:r.top>=-1&&r.top<limit-8}`);
+    check(`${surface}-list-reveal-keeps-inbox-focus`, listed.visible, listed);
+    // With the sheet open, the page's scroll padding covers the sheet, so a reveal that has to scroll
+    // (a long reading) or Shift+Tab out of the sheet stops above it, not behind it.
+    if (surface === 'panel') {
+      const padding = await guest<any>(surface, `const s=d.querySelector('[data-testid="needs-you-sheet"]').getBoundingClientRect();return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>resolve({padding:parseFloat(getComputedStyle(d.documentElement).scrollPaddingBottom),covered:Math.round(w.innerHeight-s.top)}))))`);
+      check('panel-sheet-open-scroll-padding-covers-sheet', padding.padding >= padding.covered, padding);
+    }
     await tabTo(surface, `${row('main')} [data-testid="needs-you-copy-reply"] button`);
     check(`${surface}-list-reveal-actions-reachable`, await guest(surface, `return !!d.activeElement?.closest(${js(row('main'))})`));
     await key('Escape');
