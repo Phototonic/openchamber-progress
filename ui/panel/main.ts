@@ -106,21 +106,30 @@ function setupNeeded(vc: ViewContext<Ui>, t: (typeof messages)[InterfaceLanguage
  * never reaches past the top of the rail (a tall bar: alerts, wrapped entries, the keyboard up).
  */
 const footerHeight = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver((entries) => {
-  const box = entries.at(-1);
-  if (box) document.documentElement.style.setProperty('--ap-rail-footer-height', `${Math.ceil(box.borderBoxSize?.[0]?.blockSize ?? (box.target as HTMLElement).offsetHeight)}px`);
+  const box = entries.find(e => e.target === trackedFooter);
+  // A replaced bar reports 0 as it leaves; track the one now shown instead.
+  if (!box || !trackedFooter?.isConnected) { trackFooter(); return; }
+  const height = Math.ceil(box.borderBoxSize?.[0]?.blockSize ?? trackedFooter.offsetHeight);
+  // 0 only while the frame is hidden: keep the last real height (or the stylesheet's estimate).
+  if (height > 0) document.documentElement.style.setProperty('--ap-rail-footer-height', `${height}px`);
 });
+let trackedFooter: HTMLElement | null = null;
 let footerWatch = false;
-/** After the paint is attached, watch the bar that is actually shown (one pending check at a time). */
+/** Observe the bar that is actually in the document (border box: its bottom padding holds the safe area). */
+function trackFooter() {
+  if (!footerHeight) return;
+  const bar = document.querySelector<HTMLElement>('main > [data-testid="rail-footer"]');
+  if (bar === trackedFooter) return;
+  footerHeight.disconnect();
+  trackedFooter = bar;
+  if (bar) footerHeight.observe(bar, { box: 'border-box' }); else document.documentElement.style.removeProperty('--ap-rail-footer-height');
+}
+/** After the paint is attached (a microtask; a frame later as well, in case it was attached later). */
 function watchFooter() {
   if (!footerHeight || footerWatch) return;
   footerWatch = true;
-  requestAnimationFrame(() => {
-    footerWatch = false;
-    footerHeight.disconnect();
-    const bar = document.querySelector<HTMLElement>('main > [data-testid="rail-footer"]');
-    // Border box: the bar's bottom padding grows with the safe area while its content does not.
-    if (bar) footerHeight.observe(bar, { box: 'border-box' }); else document.documentElement.style.removeProperty('--ap-rail-footer-height');
-  });
+  queueMicrotask(() => { footerWatch = false; trackFooter(); });
+  requestAnimationFrame(trackFooter);
 }
 /**
  * The rail footer bar, or null when neither entry has anything to show or reach. Failed and stale

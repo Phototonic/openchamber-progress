@@ -310,7 +310,7 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-footer-entry:focus-visible{outline:2px solid var(--oc-focus,var(--oc-info));outline-offset:2px}
 .ap-footer-label{font-weight:600}
 .ap-sub-entry .ap-sub-part{white-space:normal;overflow-wrap:anywhere}
-.ap-rail-footer .ap-footer-sheet{position:absolute;left:max(8px,var(--ap-safe-left,env(safe-area-inset-left,0px)));right:max(8px,var(--ap-safe-right,env(safe-area-inset-right,0px)));bottom:calc(100% + 6px);max-height:min(28rem,calc((100dvh - var(--ap-keyboard-height,0px) - var(--ap-safe-bottom,env(safe-area-inset-bottom,0px))) * .6),calc(100dvh - var(--ap-keyboard-height,0px) - var(--ap-rail-footer-height,0px) - 6px - max(8px,var(--ap-safe-top,0px))))}
+.ap-rail-footer .ap-footer-sheet{position:absolute;left:max(8px,var(--ap-safe-left,env(safe-area-inset-left,0px)));right:max(8px,var(--ap-safe-right,env(safe-area-inset-right,0px)));bottom:calc(100% + 6px);max-height:min(28rem,calc((100dvh - var(--ap-keyboard-height,0px) - var(--ap-safe-bottom,env(safe-area-inset-bottom,0px))) * .6),calc(100dvh - var(--ap-keyboard-height,0px) - var(--ap-rail-footer-height,calc(var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) + 4.5rem)) - 6px - max(8px,var(--ap-safe-top,0px))))}
 .ap-footer-sheet.ap-census{display:flex;gap:0}
 .ap-footer-sheet .ap-overlay-body{display:flex;flex-direction:column;gap:8px}
 .ap-footer-sheet .ap-census-head{flex-wrap:wrap;align-items:flex-start}
@@ -320,8 +320,9 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 body:has(.ap-rail-footer)>.ap-sr{top:0}
 @media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-footer-entry{min-height:44px}}
 html[data-device-pointer="coarse"] .ap-footer-entry{min-height:44px}
-/* Keyboard focus is scrolled clear of the bar, not behind it */
-html:not([data-oc-surface="status"]):has(.ap-rail-footer){scroll-padding-bottom:calc(var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) + var(--ap-keyboard-height,0px) + 4.5rem)}
+/* Keyboard focus is scrolled clear of the bar, not behind it: the keyboard plus the measured bar
+   (its border box already holds the bottom safe area), with an estimate until it is measured */
+html:not([data-oc-surface="status"]):has(.ap-rail-footer){scroll-padding-bottom:calc(var(--ap-keyboard-height,0px) + var(--ap-rail-footer-height,calc(var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) + 4.5rem)) + 8px)}
 @media(forced-colors:active){.ap-rail-footer{border-top-color:CanvasText}.ap-footer-entry{border-color:CanvasText}.ap-footer-entry[aria-expanded="true"]{border-color:Highlight}.ap-footer-entry:focus-visible{outline-color:Highlight}}
 /* Board: one sub-agent line under the plan that expands in place */
 .ap-sub-line>summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;min-height:28px;padding:2px 0;cursor:pointer;list-style:none}
