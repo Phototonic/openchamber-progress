@@ -149,7 +149,7 @@ function slot(o: { locale?: Locale; change?: ChangeReading | 'loading' | 'failed
   const change: any = {
     identity,
     change: o.change === 'loading' ? { state: 'loading' } : o.change === 'failed' ? { state: 'failed', reason: 'unavailable', failure: { kind: 'unavailable', code: 'X', message: 'x' } } : { state: 'ready', value: { route: {}, reading: o.change ?? reading(), completeness: { complete: true, reasons: [] } }, at: 1 },
-    evidence: o.evidence === 'loading' ? { state: 'loading' } : o.evidence && 'failed' in o.evidence ? { state: 'failed', reason: 'refused', failure: { kind: 'unavailable', code: o.evidence.failed, message: 'private message' } } : { state: 'ready', value: o.evidence ?? evidence(), at: 1 },
+    evidence: o.evidence === 'loading' ? { state: 'loading' } : o.evidence && 'failed' in o.evidence ? { state: 'failed', reason: o.evidence.failed, failure: { kind: 'unavailable', code: o.evidence.failed.toUpperCase(), message: 'private message' } } : { state: 'ready', value: o.evidence ?? evidence(), at: 1 },
     view: 'list', setView: (v: string) => calls.views.push(v),
     documents: { selected: o.selected ?? null, select: (id: string) => calls.selected.push(id), text: (id: string) => o.docs?.[id] ?? null, request: (id: string) => calls.requested.push(id) },
   };
@@ -241,7 +241,7 @@ test('evidence attaches only where the data layer attached it, as a separate lin
   const named = slot({ evidence: evidence() });
   named.slot.calls.sessionLabel = (id: string) => `Named ${id.length}`;
   assert.match(text(list(named.slot).find('openspec-agent-line')), /· Named 19 ·/, 'the shell\'s session name is used once offered');
-  for (const unavailable of [evidence({ available: false, reason: 'source-unverified' }), 'loading' as const, { failed: 'UNAVAILABLE' }]) {
+  for (const unavailable of [evidence({ available: false, reason: 'source-unverified' }), 'loading' as const, { failed: 'failed' }]) {
     assert.equal(list(slot({ evidence: unavailable }).slot).findAll('openspec-agent-line').length, 0);
   }
   const twice = reading({ tasks: [...TASKS, row('tasks/ui.md', 9, 6, TASKS[1]!.text, '3. Export dialog')] });
@@ -367,10 +367,15 @@ test('nothing linked, unavailable, failed, loading and possibly incomplete each 
   assert.equal(text(unverifiedRoot.find('openspec-evidence-why')), 'This progress service is not connected to a verified OpenCode setup.');
   unverifiedRoot.find('openspec-evidence-retry')!.querySelector('button')!.fire('click');
   assert.equal(unverified.calls.refreshed, 1);
-  const failed = history(slot({ evidence: { failed: 'UNAVAILABLE' } }).slot);
+  const failed = history(slot({ evidence: { failed: 'failed' } }).slot);
   assert.ok(failed.find('openspec-evidence-unavailable'));
   assert.equal(failed.find('openspec-evidence-why'), null, 'no reason is invented, and no code is shown');
-  assert.doesNotMatch(text(failed), /UNAVAILABLE|private/);
+  assert.doesNotMatch(text(failed), /FAILED|private/);
+  for (const reason of ['source-unverified', 'binding']) {
+    const refused = history(slot({ evidence: { failed: reason } }).slot);
+    assert.equal(text(refused.find('openspec-evidence-why')), 'This progress service is not connected to a verified OpenCode setup.', `refused: ${reason}`);
+    assert.doesNotMatch(text(refused), /unverified|binding/i);
+  }
   assert.ok(history(slot({ evidence: 'loading' }).slot).find('openspec-evidence-loading'));
   const partial = history(slot({ evidence: evidence({ completeness: { complete: false, reasons: ['bound-reached'] } }) }).slot);
   assert.equal(text(partial.find('openspec-evidence-incomplete')), 'Some plans may be missing here.');

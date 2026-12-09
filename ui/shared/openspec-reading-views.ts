@@ -379,8 +379,8 @@ function linkedNotes(plan: LinkedPlan, locale: InterfaceLanguage): (string | Nod
   return notes;
 }
 
-/** Codes saying the progress service is not tied to a verified setup. Any other code gives no reason, and no code is ever shown. */
-const UNVERIFIED = new Set(['source-unverified', 'binding', 'SOURCE_UNVERIFIED', 'BINDING']);
+/** Reasons saying the progress service is not tied to a verified setup: a refused read, or a reply without evidence. Any other gives no reason, and none is ever shown as a code. */
+const UNVERIFIED = new Set(['source-unverified', 'binding']);
 
 function renderHistory(slot: ReadingViewSlot): HTMLElement {
   const box = section('openspec-history', 'history');
@@ -389,7 +389,7 @@ function renderHistory(slot: ReadingViewSlot): HTMLElement {
   const read = slot.change.evidence;
   if (read.state === 'loading') { box.append(busy('openspec-evidence-loading', say('evidenceLoading', locale))); return box; }
   if (read.state === 'failed' || !read.value.available) {
-    const code = read.state === 'failed' ? read.failure.code : read.value.reason;
+    const code: string | null = read.state === 'failed' ? read.reason : read.value.reason;
     const holder = testid(el('div', 'ap-os-failed'), 'openspec-evidence-unavailable');
     holder.setAttribute('role', 'status');
     holder.append(el('p', '', say('evidenceUnavailable', locale)));
@@ -438,8 +438,8 @@ export const READING_VIEWS_CSS = `
 .ap-openspec-reading .ap-os-doc-chooser .oc-sdk-trigger{max-width:100%;color:var(--oc-fg);font-size:13px;font-weight:600}
 .ap-openspec-reading .ap-os-doc-chooser .oc-sdk-trigger-value{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ap-openspec-reading .ap-os-doc-chooser .oc-sdk-trigger-chevron{order:0;flex:none}
-@media(pointer:coarse){.ap-openspec-reading .ap-os-doc-chooser .oc-sdk-trigger{min-height:44px}}
-[data-device-pointer="coarse"] .ap-openspec-reading .ap-os-doc-chooser .oc-sdk-trigger{min-height:44px}
+@media(pointer:coarse){.ap-openspec-reading .ap-os-doc-chooser .oc-sdk-trigger,.ap-openspec-reading .ap-trow-end .ap-link{min-height:44px;min-width:44px}}
+[data-device-pointer="coarse"] .ap-openspec-reading .ap-os-doc-chooser .oc-sdk-trigger,[data-device-pointer="coarse"] .ap-openspec-reading .ap-trow-end .ap-link{min-height:44px;min-width:44px}
 @media(forced-colors:active){.ap-openspec-reading .ap-os-doc-chooser .oc-sdk-trigger{border:1px solid ButtonText}}
 .ap-openspec-reading .ap-os-plain{white-space:pre-wrap;overflow-wrap:anywhere}
 .ap-openspec-reading .ap-document-view,.ap-openspec-reading .ap-document-view>.ap-doc{flex:none}
