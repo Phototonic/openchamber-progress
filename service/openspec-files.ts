@@ -1,0 +1,665 @@
+// The file route: reads OpenSpec changes straight from their files when the command route is not used.
+//
+// It applies the default schema only, writes nothing, and opens nothing itself: every read, listing and walk
+// goes through a `ConfinedRoot` from the confined reader, whose limits and refusals (unreadable, oversized,
+// not text, linked, path refused) are carried into the reading as "not read" parts, never as a failed change.
+// This module imports no file-system or process module; the source scan in its test keeps it so.
+//
+// The task and heading parser is pure (text in, rows out) and is exported for the reading facade, which applies
+// it to tasks the command route reports. Behaviour of the task rule is settled by parity with the pinned replies
+// of each tested release; the unpinned corners follow what those releases do with the same text.
+import { createHash } from 'node:crypto';
+import {
+  OPENSPEC_LIMITS, TEXT_CAPS, archiveChangeName, capText, isChangeIdentity, isOpenSpecName, isRelativePath, stageOf,
+  type Artifact, type ArtifactCounts, type ChangeIdentity, type ChangeReading, type ChangeSummary, type Completeness,
+  type ConfinedRoot, type DocumentEntry, type DocumentPage, type FileChangeFacts, type FileListing, type FileRoute,
+  type FolderEntry, type Gap, type IncompleteReason, type ReasonCode, type TaskCounts, type TaskFile, type TaskRow,
+} from '../shared/openspec.ts';
+
+// ---------------------------------------------------------------------------------------------
+// Task parsing (pure)
+// ---------------------------------------------------------------------------------------------
+
+const WHITESPACE = /\s/;
+const isSpace = (ch: string | undefined): boolean => ch !== undefined && WHITESPACE.test(ch);
+function skipSpace(line: string, from: number): number {
+  let i = from;
+  while (i < line.length && WHITESPACE.test(line[i]!)) i++;
+  return i;
+}
+/** The text of a task stops at a carriage return and at the two Unicode line separators. */
+const isTextEnd = (ch: string): boolean => ch === '\r' || ch === ' ' || ch === ' ';
+
+interface TaskLine { checked: boolean; text: string }
+
+/**
+ * A task line: optional indentation, a list marker (a hyphen, asterisk or plus sign, or one to nine digits and a dot or
+ * a parenthesis), optional space, a bracket pair holding at most one character that is not a space or a closing
+ * bracket (any other content is not a task), then the text. The pair is refused when a `(` or `[` follows it directly,
+ * so a link or reference is not a checkbox, unless the bracket holds only space (then it still is one).
+ * Written as a scan, not one pattern: a long run of blanks cannot make it slow.
+ */
+function matchTaskLine(line: string): TaskLine | null {
+  let i = skipSpace(line, 0);
+  const first = line[i];
+  if (first === '-' || first === '*' || first === '+') i += 1;
+  else {
+    let digits = 0;
+    while (line[i + digits] !== undefined && line[i + digits]! >= '0' && line[i + digits]! <= '9') digits++;
+    const after = line[i + digits];
+    if (digits < 1 || digits > 9 || (after !== '.' && after !== ')')) return null;
+    i += digits + 1;
+  }
+  i = skipSpace(line, i);
+  if (line[i] !== '[') return null;
+  i += 1;
+  let mark = '';
+  let end = -1;
+  // Space, at most one mark character, space, a closing bracket not followed by `(` or `[`.
+  let j = skipSpace(line, i);
+  if (j < line.length && line[j] !== ']' && !isSpace(line[j])) { mark = line[j]!; j += 1; j = skipSpace(line, j); }
+  if (line[j] === ']' && line[j + 1] !== '(' && line[j + 1] !== '[') end = j + 1;
+  else {
+    mark = '';
+    // Space only inside the brackets always makes a checkbox, even before a link.
+    const k = skipSpace(line, i);
+    if (k > i && line[k] === ']') end = k + 1;
+  }
+  if (end < 0) return null;
+  const start = skipSpace(line, end);
+  let stop = start;
+  while (stop < line.length && !isTextEnd(line[stop]!)) stop++;
+  return { checked: mark.toLowerCase() === 'x', text: line.slice(start, stop).trim() };
+}
+
+/** A line that ends the text of the task above it: blank, heading, fence, quote, comment or declaration, a line of `=`
+ * or `-` only, a thematic break, or another list item. Anything else continues the text. */
+function endsTaskText(line: string): boolean {
+  const t = line.trim();
+  if (t === '') return true;
+  if (/^#{1,6}(?:\s|$)/.test(t)) return true;
+  if (t.startsWith('```') || t.startsWith('~~~') || t[0] === '>' || /^<[!?]/.test(t)) return true;
+  if (/^=+$/.test(t) || /^-+$/.test(t)) return true;
+  const c = t[0]!;
+  if (c === '-' || c === '*' || c === '_') {
+    let count = 0, only = true;
+    for (const ch of t) { if (ch === c) count++; else if (!isSpace(ch)) { only = false; break; } }
+    if (only && count >= 3) return true;
+  }
+  return /^(?:[-*+]|\d{1,9}[.)])(?:\s|$)/.test(t);
+}
+
+/** A trailing odd run of backslashes is a hard break: it is dropped when the next line is joined. */
+function dropHardBreak(text: string): string {
+  let n = 0;
+  while (n < text.length && text[text.length - 1 - n] === '\\') n++;
+  return n % 2 === 1 ? text.slice(0, -1).trimEnd() : text;
+}
+
+export interface TaskItem { checked: boolean; text: string; /** 1-based line of the checkbox. */ line: number }
+
+/** Every checkbox item of a text, in order, including those whose text is empty. Lines are split on `\n` only. */
+export function parseTaskItems(text: string): TaskItem[] {
+  const items: TaskItem[] = [];
+  let current: TaskItem | undefined;
+  const lines = text.split('\n');
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
+    const match = matchTaskLine(line);
+    if (match) {
+      current = { checked: match.checked, text: match.text, line: index + 1 };
+      items.push(current);
+    } else if (current && !endsTaskText(line)) {
+      const head = dropHardBreak(current.text);
+      current.text = head ? `${head} ${line.trim()}` : line.trim();
+    } else current = undefined;
+  }
+  return items;
+}
+
+export interface TaskFileParse {
+  /** The listed tasks: those with text, numbered from `firstNumber`, at most as many as one change may carry. */
+  tasks: TaskRow[];
+  /** Every checkbox of the text, empty ones included: the counts. Never the length of `tasks`. */
+  total: number; checked: number;
+  /** False when more tasks than the limit were found and the rest is not listed. */
+  complete: boolean;
+}
+
+/** Parse the text of one task file. `file` is the path below the change folder, and `firstNumber` continues the numbering of earlier files. */
+export function parseTaskFile(text: string, file: string, firstNumber = 1): TaskFileParse {
+  if (!Number.isSafeInteger(firstNumber) || firstNumber < 1) throw new RangeError('firstNumber');
+  const items = parseTaskItems(text);
+  const listed = items.filter(item => item.text !== '');
+  const room = Math.max(0, OPENSPEC_LIMITS.tasksPerChange - (firstNumber - 1));
+  const kept = listed.slice(0, room);
+  const headings = headingsAt(text, kept.map(item => item.line));
+  const tasks = kept.map((item, index): TaskRow => {
+    const capped = capText(item.text, TEXT_CAPS.taskText);
+    return { number: firstNumber + index, text: capped.text, textTruncated: capped.truncated, checked: item.checked, file, line: item.line, heading: headings[index] ?? null };
+  });
+  return { tasks, total: items.length, checked: items.filter(item => item.checked).length, complete: kept.length === listed.length };
+}
+
+/** The tasks of a text for the reading facade; see `parseTaskFile` for the counts. */
+export function parseTasks(text: string, file: string, firstNumber = 1): { tasks: TaskRow[]; complete: boolean } {
+  const { tasks, complete } = parseTaskFile(text, file, firstNumber);
+  return { tasks, complete };
+}
+
+/** Heading text: closing marks removed, control, format and line-separator characters turned to spaces, white space collapsed, capped. */
+function headingText(raw: string): string | null {
+  let content = raw.trim();
+  let end = content.length;
+  while (end > 0 && content[end - 1] === '#') end--;
+  if (end === 0) content = '';
+  else if (end < content.length && (content[end - 1] === ' ' || content[end - 1] === '\t')) content = content.slice(0, end).trimEnd();
+  const cleaned = content.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned === '' ? null : capText(cleaned, TEXT_CAPS.heading).text;
+}
+
+/**
+ * The nearest heading above each 1-based line, or null. A heading is a line of one to six `#` marks, indented by at most
+ * three spaces, followed by a space, a tab or the end of the line, outside a fenced block; a heading without text is
+ * ignored. A task inside a fence is still a task, but a `#` line inside a fence is code, not a heading.
+ */
+export function headingsAt(text: string, lines: readonly number[]): (string | null)[] {
+  const all = text.split('\n');
+  const before: (string | null)[] = new Array(all.length + 1).fill(null);
+  let current: string | null = null;
+  let fence: { char: string; length: number } | null = null;
+  for (let n = 1; n <= all.length; n++) {
+    before[n] = current;
+    const line = all[n - 1]!.endsWith('\r') ? all[n - 1]!.slice(0, -1) : all[n - 1]!;
+    let indent = 0;
+    while (indent < line.length && line[indent] === ' ') indent++;
+    if (indent > 3) continue;
+    const rest = line.slice(indent);
+    const mark = rest[0];
+    if (mark === '`' || mark === '~') {
+      let run = 0;
+      while (rest[run] === mark) run++;
+      if (run >= 3) {
+        const info = rest.slice(run);
+        if (fence === null) { if (mark === '~' || !info.includes('`')) fence = { char: mark, length: run }; }
+        else if (fence.char === mark && run >= fence.length && info.trim() === '') fence = null;
+        continue;
+      }
+    }
+    if (fence !== null || mark !== '#') continue;
+    let hashes = 0;
+    while (rest[hashes] === '#') hashes++;
+    if (hashes > 6) continue;
+    const next = rest[hashes];
+    if (next !== undefined && next !== ' ' && next !== '\t') continue;
+    const heading = headingText(rest.slice(hashes));
+    if (heading !== null) current = heading;
+  }
+  return lines.map(n => (Number.isInteger(n) && n >= 1 && n <= all.length ? before[n]! : null));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The two facts read from YAML without a parser
+// ---------------------------------------------------------------------------------------------
+
+const DEFAULT_SCHEMA = 'spec-driven';
+type KeyValue = { value: string; quoted: boolean } | 'unrecognised';
+
+const KEY_LINE = /^([A-Za-z0-9_][A-Za-z0-9_.-]*):(?:[ \t]+([^\n]*))?$/;
+const BARE_VALUE = /^([A-Za-z0-9._-]+)(?:[ \t]+#[^\n]*)?$/;
+const QUOTED_VALUE = /^(["'])([A-Za-z0-9._-]+)\1(?:[ \t]+#[^\n]*)?$/;
+
+/**
+ * Reads the wanted top-level keys by exact line form only: `key: value` with a bare or quoted word, an optional trailing
+ * comment, nothing indented. A wanted key written any other way or written twice is `unrecognised`; so is every wanted key
+ * when any top-level line is not a plain key, a comment, a sequence item or a leading `---`: nothing is guessed from such a file.
+ */
+function scanTopLevelKeys(text: string, wanted: readonly string[]): Map<string, KeyValue> {
+  const keys = new Map<string, KeyValue>();
+  let structured = true;
+  let significant = 0;
+  for (const raw of text.split('\n')) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    if (line.trim() === '' || line[0] === ' ' || line[0] === '\t' || line[0] === '#') continue;
+    significant++;
+    if (line === '---' || (line.startsWith('--- ') && line.slice(4).trim() === '')) { if (significant !== 1) structured = false; continue; }
+    if (line.startsWith('- ') || line === '-') continue;
+    const match = KEY_LINE.exec(line);
+    if (!match) { structured = false; continue; }
+    const key = match[1]!;
+    if (!wanted.includes(key)) continue;
+    if (keys.has(key)) { keys.set(key, 'unrecognised'); continue; }
+    const rest = (match[2] ?? '').trim();
+    const bare = BARE_VALUE.exec(rest);
+    const quoted = bare ? null : QUOTED_VALUE.exec(rest);
+    keys.set(key, bare ? { value: bare[1]!, quoted: false } : quoted ? { value: quoted[2]!, quoted: true } : 'unrecognised');
+  }
+  if (!structured) for (const key of wanted) keys.set(key, 'unrecognised');
+  return keys;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Schema resolution
+// ---------------------------------------------------------------------------------------------
+
+interface RootSchemaFacts {
+  config: { state: 'none' } | { state: 'named'; name: string } | { state: 'unresolved'; reason: IncompleteReason; file: string };
+  override: { state: 'none' } | { state: 'present' } | { state: 'unresolved'; reason: IncompleteReason };
+}
+
+/** The worktree-wide facts: the configuration's schema name and whether a project folder overrides the default's name. */
+async function loadRootSchemaFacts(root: ConfinedRoot): Promise<RootSchemaFacts> {
+  let config: RootSchemaFacts['config'] = { state: 'none' };
+  for (const file of ['config.yaml', 'config.yml']) {
+    const read = await root.read(file);
+    if (read.state === 'missing') continue;
+    if (read.state === 'not-read') config = { state: 'unresolved', reason: read.reason, file };
+    else {
+      const schema = scanTopLevelKeys(read.text, ['schema']).get('schema');
+      config = schema === undefined ? { state: 'none' }
+        : schema === 'unrecognised' ? { state: 'unresolved', reason: 'schema-unresolved', file }
+        : { state: 'named', name: schema.value };
+    }
+    break;
+  }
+  let override: RootSchemaFacts['override'] = { state: 'none' };
+  const schemas = await root.list('schemas');
+  if (schemas.state === 'not-read') override = { state: 'unresolved', reason: schemas.reason };
+  else if (schemas.state === 'listed') {
+    const named = schemas.entries.some(entry => entry.name === DEFAULT_SCHEMA && (entry.kind === 'directory' || entry.kind === 'link'));
+    override = named ? { state: 'present' } : schemas.complete ? { state: 'none' } : { state: 'unresolved', reason: 'bound-reached' };
+  }
+  return { config, override };
+}
+
+type SchemaResolution =
+  | { kind: 'default'; skipSpecs: boolean }
+  | { kind: 'other'; name: string | null; reason: IncompleteReason; file?: string };
+
+/**
+ * Metadata and configuration must both be readable and name the default schema (or name none); a change's metadata must
+ * name a schema, as the command requires, and its skip marker must be exactly `true` or `false`. A project folder named
+ * like the default schema overrides it. Anything else is not the default: the artifacts and the stage are unknown.
+ */
+async function resolveSchema(root: ConfinedRoot, folder: string, facts: RootSchemaFacts): Promise<SchemaResolution> {
+  const metaFile = `${folder}/.openspec.yaml`;
+  const meta = await root.read(metaFile);
+  let skipSpecs = false;
+  let metaName: string | null = null;
+  if (meta.state === 'not-read') return { kind: 'other', name: null, reason: meta.reason, file: metaFile };
+  if (meta.state === 'read') {
+    const keys = scanTopLevelKeys(meta.text, ['schema', 'skip_specs']);
+    const schema = keys.get('schema');
+    if (schema === undefined || schema === 'unrecognised') return { kind: 'other', name: null, reason: 'schema-unresolved', file: metaFile };
+    metaName = schema.value;
+    const skip = keys.get('skip_specs');
+    if (skip === 'unrecognised' || (skip !== undefined && (skip.quoted || (skip.value !== 'true' && skip.value !== 'false')))) {
+      return { kind: 'other', name: capText(metaName, TEXT_CAPS.schemaName).text, reason: 'schema-unresolved', file: metaFile };
+    }
+    skipSpecs = skip?.value === 'true';
+  }
+  if (facts.config.state === 'unresolved') return { kind: 'other', name: null, reason: facts.config.reason, file: facts.config.file };
+  const named = [metaName, facts.config.state === 'named' ? facts.config.name : null].filter((n): n is string => n !== null);
+  const other = named.find(n => n !== DEFAULT_SCHEMA);
+  if (other !== undefined) return { kind: 'other', name: capText(other, TEXT_CAPS.schemaName).text, reason: 'schema-not-default' };
+  if (facts.override.state === 'present') return { kind: 'other', name: DEFAULT_SCHEMA, reason: 'schema-not-default', file: `schemas/${DEFAULT_SCHEMA}` };
+  if (facts.override.state === 'unresolved') return { kind: 'other', name: DEFAULT_SCHEMA, reason: facts.override.reason, file: 'schemas' };
+  return { kind: 'default', skipSpecs };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reading one change
+// ---------------------------------------------------------------------------------------------
+
+const ARTIFACTS: readonly { id: string; requires: readonly string[] }[] = [
+  { id: 'proposal', requires: [] },
+  { id: 'specs', requires: ['proposal'] },
+  { id: 'design', requires: ['proposal'] },
+  { id: 'tasks', requires: ['specs', 'design'] },
+];
+const APPLY_REQUIRES = ['tasks'] as const;
+const TASK_FILE = 'tasks.md';
+
+const gapOf = (reason: ReasonCode, file: string): Gap => (isRelativePath(file) ? { reason, file } : { reason });
+
+function completenessOf(gaps: readonly Gap[], extra: readonly ReasonCode[] = []): Completeness {
+  const reasons = [...new Set([...gaps.map(g => g.reason), ...extra])];
+  return { complete: reasons.length === 0, reasons };
+}
+
+const folderOf = (identity: ChangeIdentity): string => (identity.archive === null ? `changes/${identity.name}` : `changes/archive/${identity.archive}`);
+
+/** An id that names a document of one change; resolved only by looking it up in that change's own fresh listing. */
+function documentId(folder: string, path: string): string {
+  return `d${createHash('sha256').update(`${folder}\0${path}`).digest('base64url').slice(0, 22)}`;
+}
+const DOCUMENT_ID = /^d[A-Za-z0-9_-]{22}$/;
+
+type Presence = 'file' | 'absent' | 'linked';
+
+interface ChangeLayout {
+  entries: Map<string, FolderEntry['kind']>;
+  /** False when the folder listing left entries out: an absent name may then be present. */
+  complete: boolean;
+  specs: { files: string[]; blocked: { reason: IncompleteReason; path: string }[]; complete: boolean; linked: boolean };
+}
+
+const isSpecMarkdown = (relative: string): boolean => {
+  const parts = relative.split('/');
+  return parts.every(part => !part.startsWith('.')) && parts[parts.length - 1]!.endsWith('.md');
+};
+
+async function readLayout(root: ConfinedRoot, folder: string, top: { entries: FolderEntry[]; complete: boolean }): Promise<ChangeLayout> {
+  const entries = new Map(top.entries.map(e => [e.name, e.kind] as const));
+  const specs: ChangeLayout['specs'] = { files: [], blocked: [], complete: true, linked: false };
+  const kind = entries.get('specs');
+  if (kind === 'link') specs.linked = true;
+  else if (kind === 'directory') {
+    const walk = await root.walk(`${folder}/specs`);
+    const prefix = `${folder}/specs/`;
+    for (const file of walk.files) if (file.startsWith(prefix) && isSpecMarkdown(file.slice(prefix.length))) specs.files.push(file.slice(folder.length + 1));
+    for (const skip of walk.skipped) {
+      const inside = skip.path.startsWith(prefix) ? skip.path.slice(prefix.length) : '';
+      // A name with a dot segment is never matched by the schema's pattern; anything else might be.
+      if (inside === '' || !inside.split('/').some(part => part.startsWith('.'))) specs.blocked.push({ reason: skip.reason, path: skip.path });
+    }
+    specs.complete = walk.complete;
+  }
+  return { entries, complete: top.complete, specs };
+}
+
+function presenceOf(layout: ChangeLayout, name: string): Presence {
+  const kind = layout.entries.get(name);
+  return kind === 'file' ? 'file' : kind === 'link' ? 'linked' : 'absent';
+}
+
+function capabilityOf(path: string): string | null {
+  const parts = path.split('/').slice(1, -1);
+  return parts.length === 0 ? null : parts.join('/');
+}
+
+interface ChangeContext { root: ConfinedRoot; facts: Promise<RootSchemaFacts> | null }
+const rootFacts = (ctx: ChangeContext): Promise<RootSchemaFacts> => (ctx.facts ??= loadRootSchemaFacts(ctx.root));
+
+function emptyReading(identity: ChangeIdentity, gaps: Gap[], stage: ChangeReading['stage']): ChangeReading {
+  return {
+    identity, nameValid: isOpenSpecName(identity.name), stage, gaps,
+    taskCounts: { tracking: 'unknown', checked: 0, total: null, exact: false },
+    schema: { name: null, resolved: false }, artifacts: null, artifactCounts: null, applyRequires: [], applyMissing: [],
+    taskFiles: [], tasks: [], documents: [],
+  };
+}
+
+async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Promise<FileChangeFacts | null> {
+  if (!isChangeIdentity(identity)) return null;
+  const archived = identity.archive !== null;
+  // `archive` is the folder that holds archived changes, never a change.
+  if (!archived && identity.name === 'archive') return null;
+  const { root } = ctx;
+  const folder = folderOf(identity);
+  const top = await root.list(folder);
+  if (top.state === 'missing') return null;
+  if (top.state === 'not-read') {
+    const gaps = [gapOf(top.reason, folder)];
+    return { reading: emptyReading(identity, gaps, archived ? 'archived' : 'unknown'), completeness: completenessOf(gaps) };
+  }
+  const gaps: Gap[] = [];
+  const note = (reason: ReasonCode, file?: string): void => {
+    const gap: Gap = file === undefined ? { reason } : gapOf(reason, file);
+    if (!gaps.some(g => g.reason === gap.reason && g.file === gap.file)) gaps.push(gap);
+  };
+  const extra: ReasonCode[] = [];
+  const layout = await readLayout(root, folder, top);
+  const schema = await resolveSchema(root, folder, await rootFacts(ctx));
+  const isDefault = schema.kind === 'default';
+  if (schema.kind === 'other') note(schema.reason, schema.file);
+
+  // Documents under the default names, listed whatever the schema.
+  const documents: DocumentEntry[] = [];
+  const addDocument = (path: string, kind: DocumentEntry['kind'], capability: string | null, state: DocumentEntry['state'], reason?: IncompleteReason): void => {
+    if (documents.length >= OPENSPEC_LIMITS.filesPerChange) { if (!extra.includes('bound-reached')) extra.push('bound-reached'); return; }
+    const entry: DocumentEntry = { id: documentId(folder, path), path, kind, capability, artifact: null, state };
+    if (reason !== undefined) entry.reason = reason;
+    documents.push(entry);
+  };
+  const single = (path: string, kind: 'proposal' | 'design'): Presence => {
+    const presence = presenceOf(layout, path);
+    if (presence === 'file') addDocument(path, kind, null, 'listed');
+    else if (presence === 'linked') { addDocument(path, kind, null, 'not-read', 'file-linked'); note('file-linked', `${folder}/${path}`); }
+    return presence;
+  };
+  const proposal = single('proposal.md', 'proposal');
+  for (const path of layout.specs.files) addDocument(path, 'spec', capabilityOf(path), 'listed');
+  for (const blocked of layout.specs.blocked) {
+    const path = blocked.path.slice(folder.length + 1);
+    if (blocked.reason !== 'bound-reached' && path.startsWith('specs/') && isSpecMarkdown(path.slice('specs/'.length))) addDocument(path, 'spec', capabilityOf(path), 'not-read', blocked.reason);
+    note(blocked.reason, blocked.path);
+  }
+  if (layout.specs.linked) { addDocument('specs', 'spec', null, 'not-read', 'file-linked'); note('file-linked', `${folder}/specs`); }
+  if (!layout.specs.complete) note('bound-reached');
+  const design = single('design.md', 'design');
+  const tasksPresence = presenceOf(layout, TASK_FILE);
+
+  // The tracked task file. Only the default schema tracks one that is known.
+  let taskCounts: TaskCounts = { tracking: 'unknown', checked: 0, total: null, exact: false };
+  const taskFiles: TaskFile[] = [];
+  let tasks: TaskRow[] = [];
+  const notWritten = (): void => {
+    taskFiles.push({ file: TASK_FILE, state: 'not-written' });
+    taskCounts = { tracking: 'not-written', checked: 0, total: null, exact: true };
+  };
+  const unread = (reason: IncompleteReason): void => {
+    taskFiles.push({ file: TASK_FILE, state: 'not-read', reason });
+    taskCounts = { tracking: 'tracked', checked: 0, total: null, exact: false };
+  };
+  if (tasksPresence === 'linked') {
+    addDocument(TASK_FILE, 'tasks', null, 'not-read', 'file-linked');
+    if (isDefault) unread('file-linked');
+    note('file-linked', `${folder}/${TASK_FILE}`);
+  } else if (!isDefault) {
+    if (tasksPresence === 'file') addDocument(TASK_FILE, 'tasks', null, 'listed');
+  } else if (tasksPresence === 'file') {
+    const read = await root.read(`${folder}/${TASK_FILE}`);
+    if (read.state === 'read') {
+      addDocument(TASK_FILE, 'tasks', null, 'listed');
+      const parsed = parseTaskFile(read.text, TASK_FILE);
+      tasks = parsed.tasks;
+      taskFiles.push({ file: TASK_FILE, state: 'read' });
+      taskCounts = { tracking: 'tracked', checked: parsed.checked, total: parsed.total, exact: true };
+      if (!parsed.complete) extra.push('bound-reached');
+    } else if (read.state === 'not-read') {
+      addDocument(TASK_FILE, 'tasks', null, 'not-read', read.reason);
+      unread(read.reason);
+      note(read.reason, `${folder}/${TASK_FILE}`);
+    } else notWritten();
+  } else {
+    addDocument(TASK_FILE, 'tasks', null, 'not-written');
+    notWritten();
+  }
+
+  // Artifacts: only for the default schema and only when every output could be looked at.
+  let artifacts: Artifact[] | null = null;
+  let artifactCounts: ArtifactCounts | null = null;
+  let applyMissing: string[] = [];
+  let artifactsKnown = false;
+  if (isDefault) {
+    let undecided = false;
+    // An absent name proves nothing when the folder listing left entries out.
+    const exists = (presence: Presence): boolean | null => {
+      if (presence === 'file') return true;
+      if (presence === 'linked') return null;
+      if (!layout.complete) { undecided = true; return null; }
+      return false;
+    };
+    const specsFound = layout.specs.files.length > 0;
+    const specsKind = layout.entries.get('specs');
+    let specs: boolean | null;
+    if (specsFound) specs = true;
+    else if (layout.specs.linked || layout.specs.blocked.length > 0 || !layout.specs.complete) specs = null;
+    else if (specsKind === undefined && !layout.complete) { undecided = true; specs = null; }
+    else specs = false;
+    const outputs: Record<string, boolean | null> = { proposal: exists(proposal), specs, design: exists(design), tasks: exists(tasksPresence) };
+    if (undecided) note('bound-reached');
+    artifactsKnown = Object.values(outputs).every(v => v !== null);
+    if (artifactsKnown) {
+      const skipped = new Set<string>();
+      if (schema.kind === 'default' && schema.skipSpecs && outputs.specs === false) skipped.add('specs');
+      const satisfied = (id: string): boolean => outputs[id] === true || skipped.has(id);
+      artifacts = ARTIFACTS.map((a): Artifact => {
+        const missing = a.requires.filter(r => !satisfied(r));
+        const status = skipped.has(a.id) ? 'skipped' : outputs[a.id] === true ? 'done' : missing.length === 0 ? 'ready' : 'blocked';
+        return { id: a.id, requires: [...a.requires], status, missing: status === 'blocked' ? missing : [] };
+      });
+      const skippedCount = artifacts.filter(a => a.status === 'skipped').length;
+      artifactCounts = { done: artifacts.filter(a => a.status === 'done').length, total: artifacts.length - skippedCount, skipped: skippedCount, exact: true };
+      applyMissing = APPLY_REQUIRES.filter(id => !satisfied(id));
+    }
+  }
+
+  const tasksKnown = isDefault && (taskCounts.tracking === 'not-written' || (taskCounts.tracking === 'tracked' && taskCounts.exact));
+  const stage = stageOf({
+    archived, known: artifactsKnown && tasksKnown, requiredArtifactMissing: applyMissing.length > 0,
+    tasksTotal: taskCounts.total ?? 0, tasksChecked: taskCounts.checked,
+  });
+  const reading: ChangeReading = {
+    identity, nameValid: isOpenSpecName(identity.name), stage, gaps,
+    taskCounts,
+    schema: isDefault ? { name: DEFAULT_SCHEMA, resolved: true } : { name: schema.kind === 'other' ? schema.name : null, resolved: false },
+    artifacts, artifactCounts,
+    applyRequires: isDefault ? [...APPLY_REQUIRES] : [], applyMissing,
+    taskFiles, tasks, documents,
+  };
+  return { reading, completeness: completenessOf(gaps, extra) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Listing
+// ---------------------------------------------------------------------------------------------
+
+const CURSOR = /^[ac]:[A-Za-z0-9_-]{1,512}$/;
+
+function encodeCursor(archived: boolean, afterName: string): string {
+  return `${archived ? 'a' : 'c'}:${Buffer.from(afterName, 'utf8').toString('base64url')}`;
+}
+function decodeCursor(cursor: string, archived: boolean): string | null {
+  if (!CURSOR.test(cursor) || cursor[0] !== (archived ? 'a' : 'c')) return null;
+  const name = Buffer.from(cursor.slice(2), 'base64url').toString('utf8');
+  return encodeCursor(archived, name) === cursor && name.length > 0 && name.length <= OPENSPEC_LIMITS.entryNameChars ? name : null;
+}
+/** Whether a text can be a continuation of a listing, so the facade may refuse anything else as invalid. */
+export const isListCursor = (value: unknown): value is string => typeof value === 'string' && CURSOR.test(value) && decodeCursor(value, value[0] === 'a') !== null;
+
+const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+function summaryOf(reading: ChangeReading): ChangeSummary {
+  return { identity: reading.identity, nameValid: reading.nameValid, stage: reading.stage, artifacts: reading.artifactCounts, tasks: reading.taskCounts, gaps: reading.gaps };
+}
+
+/**
+ * One page of the active changes or of the archive. The completeness of the listing covers the listing itself (entries left
+ * out, links not followed); what a change could not read is in that change's own gaps.
+ */
+async function listChanges(root: ConfinedRoot, options: { archived: boolean; cursor: string | null }): Promise<FileListing> {
+  const archived = options.archived;
+  const parent = archived ? 'changes/archive' : 'changes';
+  let after: string | null = null;
+  if (options.cursor !== null) {
+    after = decodeCursor(options.cursor, archived);
+    // An unusable continuation yields nothing, marked incomplete, rather than a page from the start.
+    if (after === null) return { changes: [], next: null, completeness: { complete: false, reasons: ['bound-reached'] } };
+  }
+  const listing = await root.list(parent);
+  if (listing.state === 'missing') return { changes: [], next: null, completeness: { complete: true, reasons: [] } };
+  if (listing.state === 'not-read') return { changes: [], next: null, completeness: { complete: false, reasons: [listing.reason] } };
+  const reasons: ReasonCode[] = [];
+  if (!listing.complete) reasons.push('bound-reached');
+  const candidates: { entry: string; name: string }[] = [];
+  for (const entry of listing.entries) {
+    if (!archived && entry.name === 'archive') continue;
+    if (archived && entry.name.startsWith('.')) continue;
+    if (entry.kind === 'link') { if (!reasons.includes('file-linked')) reasons.push('file-linked'); continue; }
+    if (entry.kind !== 'directory') continue;
+    // An archive entry is its date and its change name; one with nothing after the date has no change to name.
+    const name = archived ? archiveChangeName(entry.name) : entry.name;
+    if (name === null) { if (!reasons.includes('path-refused')) reasons.push('path-refused'); continue; }
+    candidates.push({ entry: entry.name, name });
+  }
+  candidates.sort((a, b) => byCodeUnit(a.entry, b.entry));
+  const rest = after === null ? candidates : candidates.filter(c => byCodeUnit(c.entry, after) > 0);
+  const size = archived ? OPENSPEC_LIMITS.archivedChangesPerPage : OPENSPEC_LIMITS.activeChangesPerPage;
+  const page = rest.slice(0, size);
+  const ctx: ChangeContext = { root, facts: null };
+  const changes: ChangeSummary[] = [];
+  for (const { entry, name } of page) {
+    const identity: ChangeIdentity = { origin: { kind: 'worktree' }, name, archive: archived ? entry : null };
+    const facts = await readChangeFacts(ctx, identity);
+    if (facts !== null) changes.push(summaryOf(facts.reading));
+  }
+  const last = page[page.length - 1];
+  const next = rest.length > page.length && last !== undefined ? encodeCursor(archived, last.entry) : null;
+  return { changes, next, completeness: { complete: reasons.length === 0, reasons } };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Documents
+// ---------------------------------------------------------------------------------------------
+
+const PAGE_CURSOR = /^p(\d{1,9})$/;
+
+export type DocumentRead =
+  | { state: 'page'; page: DocumentPage }
+  /** The document is listed for the change but cannot be read. */
+  | { state: 'not-read'; reason: IncompleteReason }
+  /** No such change, an id the change's own listing does not hold, or an unusable continuation. */
+  | { state: 'unknown' };
+
+async function readDocumentDetailed(root: ConfinedRoot, identity: ChangeIdentity, id: string, cursor: string | null): Promise<DocumentRead> {
+  if (typeof id !== 'string' || !DOCUMENT_ID.test(id)) return { state: 'unknown' };
+  let offset = 0;
+  if (cursor !== null) {
+    const match = typeof cursor === 'string' ? PAGE_CURSOR.exec(cursor) : null;
+    if (!match) return { state: 'unknown' };
+    offset = Number(match[1]);
+  }
+  // The listing is rebuilt on every call; an id is never decoded into a path.
+  const facts = await readChangeFacts({ root, facts: null }, identity);
+  const entry = facts?.reading.documents.find(d => d.id === id);
+  if (!facts || !entry) return { state: 'unknown' };
+  if (entry.state === 'not-read') return { state: 'not-read', reason: entry.reason ?? 'file-unreadable' };
+  if (entry.state !== 'listed') return { state: 'unknown' };
+  const read = await root.read(`${folderOf(identity)}/${entry.path}`);
+  if (read.state === 'missing') return { state: 'unknown' };
+  if (read.state === 'not-read') return { state: 'not-read', reason: read.reason };
+  const text = read.text;
+  const splitsPair = (i: number): boolean => i > 0 && i < text.length && text.charCodeAt(i) >= 0xdc00 && text.charCodeAt(i) <= 0xdfff && text.charCodeAt(i - 1) >= 0xd800 && text.charCodeAt(i - 1) <= 0xdbff;
+  let start = Math.min(offset, text.length);
+  if (splitsPair(start)) start -= 1;
+  let end = Math.min(text.length, start + TEXT_CAPS.documentPage);
+  if (end < text.length && splitsPair(end)) end -= 1;
+  return { state: 'page', page: { id, path: entry.path, text: text.slice(start, end), next: end < text.length ? `p${end}` : null, shortened: false } };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The route
+// ---------------------------------------------------------------------------------------------
+
+export interface FileRouteWithReasons extends FileRoute {
+  /** `readDocument` with the reason a listed document could not be read, which `DocumentPage | null` cannot carry. */
+  readDocumentDetailed(root: ConfinedRoot, identity: ChangeIdentity, documentId: string, cursor: string | null): Promise<DocumentRead>;
+}
+
+export function createFileRoute(): FileRouteWithReasons {
+  return {
+    parseTasks, headingsAt,
+    listChanges,
+    readChange: (root, identity) => readChangeFacts({ root, facts: null }, identity),
+    async readDocument(root, identity, id, cursor) {
+      const read = await readDocumentDetailed(root, identity, id, cursor);
+      return read.state === 'page' ? read.page : null;
+    },
+    readDocumentDetailed,
+  };
+}
+
+/** The route holds no state: one instance serves every root. */
+export const fileRoute: FileRouteWithReasons = createFileRoute();
