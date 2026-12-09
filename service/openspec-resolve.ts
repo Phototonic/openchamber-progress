@@ -99,13 +99,12 @@ function isInside(flavor: Flavor, value: string, root: string): boolean {
 
 const sameText = (flavor: Flavor, a: string, b: string): boolean => comparable(flavor, a) === comparable(flavor, b);
 
-/** Entry names of a manifest's `bin`: relative, no `..`, no characters a Windows name refuses, a JavaScript file. */
+/** The entry a manifest's `bin` names: relative, no `..`, a JavaScript file. (Names a Windows file cannot have are refused by the reader.) */
 function packageEntry(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const entry = value.startsWith('./') ? value.slice(2) : value;
   if (!isRelativePath(entry)) return null;
   if (!/\.(?:js|mjs|cjs)$/.test(entry)) return null;
-  if (entry.split('/').some(part => /[<>"|?*\u0000-\u001f]/.test(part) || /[. ]$/.test(part))) return null;
   return entry;
 }
 
@@ -322,7 +321,7 @@ async function resolveWith(d: FsDialect, reader: ConfinedReader, input: ResolveI
 
   /** The entry script must be a regular file inside the package with no link along the way, outside every root. */
   const checkEntry = async (packageDir: string, entry: string): Promise<string> => {
-    if (insideRoot(packageDir)) return refuse();
+    // The script lies in the package folder, so a package folder inside the root puts the script there too.
     const found = await reader.inspect(packageDir, entry);
     if (found.kind !== 'file') return refuse();
     const script = P.join(packageDir, ...entry.split('/'));

@@ -566,7 +566,9 @@ test('a node that resolves into the root is refused', async () => {
 test('the fingerprint changes with each file that would be started and with nothing else', async () => {
   const base = await run(posixWorld());
   assert.ok(base.ok);
-  assert.equal((await run(posixWorld())).ok && (await run(posixWorld() )).fingerprint, base.fingerprint);
+  const again = await run(posixWorld());
+  assert.ok(again.ok);
+  assert.equal(again.fingerprint, base.fingerprint);
   const touch = async (file: string) => {
     const world = posixWorld();
     world.vfs.nodes.get(file)!.ctimeNs += 1n;
@@ -591,10 +593,10 @@ test('a folder that is swapped between the check and the read discards the read'
   world.vfs.realpathOverride = file => {
     if (file !== PACKAGE) return undefined;
     answers++;
-    return answers >= 2 ? '/somewhere/else' : undefined;
+    return answers >= 3 ? '/somewhere/else' : undefined;
   };
   await refused(world);
-  assert.ok(answers >= 2);
+  assert.ok(answers >= 3);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -740,6 +742,10 @@ test('Windows: node.cmd, node.bat and a node that is not a native node.exe are r
   const shim = windowsWorld();
   shim.vfs.file('C:\\Managers\\shims\\node.exe', PE);
   await refused(shim, 'form-not-supported', { searchPath: `${NPM};C:\\Managers\\shims;${NODE_DIR}` });
+  // A node.cmd that is only a link to node.exe is still a launcher by its name.
+  const named = windowsWorld();
+  named.vfs.link(`${NODE_DIR}\\node.cmd`, `${NODE_DIR}\\node.exe`);
+  await refused(named, 'form-not-supported', { extensions: ['.CMD', '.EXE'] });
   const none = windowsWorld();
   none.vfs.remove(`${NODE_DIR}\\node.exe`);
   await refused(none, 'command-not-found');
