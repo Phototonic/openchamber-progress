@@ -135,7 +135,7 @@ test('chip words for every chip in English, Russian and Simplified Chinese', () 
     const section = board({ featured: [e] }, locale);
     const node = section.hook(`subagent-row-${e.key}`)!.querySelector('.ap-sub-chip')!;
     assert.equal(node.dataset.state, chip, `${locale} ${chip}`);
-    assert.equal(node.textContent.replace(/^(, |，)/, ''), word, `${locale} ${chip}`);
+    assert.equal(node.textContent.replace(/(, |，)$/, ''), word, `${locale} ${chip}`);
     assert.equal(node.querySelector('.ap-obs-mark')!.getAttribute('aria-hidden'), 'true', 'the mark is decorative');
   }
 });
@@ -158,6 +158,11 @@ test('collapsed card: title, chip, then one line "from {parent} · agent · time
   const bareSummary = summaryOf(board({ featured: [bare] }).hook('subagent-row-host-bare')!);
   assert.equal(bareSummary.querySelector('.ap-sub-card-meta'), null);
   assert.equal(plain(bareSummary.textContent), 'Bare, Running');
+  // The spoken commas end the title's and the chip word's own inline text (a browser pads separate
+  // grid or flex parts of a name with spaces); the chip gets none when no line follows it.
+  assert.equal(summary.querySelector('.ap-sub-card-title')!.querySelector('.ap-sub-sr-comma')!.textContent, ', ');
+  assert.equal(summary.querySelector('.ap-sub-chip-word')!.querySelector('.ap-sub-sr-comma')!.textContent, ', ');
+  assert.equal(bareSummary.querySelector('.ap-sub-chip')!.querySelector('.ap-sub-sr-comma'), null);
 });
 
 test('one time per card, worded by its source; none for the host\'s current word or a host-only row', () => {

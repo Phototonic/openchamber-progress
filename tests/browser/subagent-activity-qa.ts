@@ -81,7 +81,7 @@ try {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? 'Browser expression failed');
     return r.result.value;
   };
-  await send('Runtime.enable'); await send('Network.enable');
+  await send('Runtime.enable'); await send('Network.enable'); await send('DOM.enable'); await send('Accessibility.enable');
   await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
   await send('Page.navigate', { url: `http://127.0.0.1:${fixturePort}/` });
   const guest = <T = any>(s: string, code: string) => evaluate<T>(`(()=>{const d=frame('${s}').contentDocument,w=d.defaultView;${code}})()`);
@@ -133,8 +133,12 @@ try {
   };
   const text = (s: string, sel: string) => guest<string | null>(s, `return d.querySelector(${javascriptLiteral(sel)})?.textContent??null`);
   const sec = '[data-testid="subagent-activity"]';
-  /** The running-now list: in the rail sheet's body or the board line's body, never the records list. */
-  const nowList = `${sec} :not(.ap-obs-more) > .ap-obs-list`;
+  /** The card list (one card per sub-agent), in the rail sheet's body or the board line's body;
+   * finished and unknown records sit in the quiet group instead. */
+  const nowList = `${sec} .ap-sub-cards`;
+  const group = '[data-testid="observed-more"]';
+  /** Every sub-agent row of the rail section: cards and quiet-group rows. */
+  const allRows = () => guest<number>('panel', `return d.querySelectorAll(${javascriptLiteral(`${sec} li[data-testid^="subagent-row-"]`)}).length`);
   const progressUi = progressInput({ guest, wait, click });
   const row = (session: string) => `${sec} [data-session="${session}"]`;
   const fact = (session: string, f: string) => `${row(session)} [data-fact="${f}"]`;
@@ -167,18 +171,21 @@ try {
   await show('panel');
   // Run facts and host activity arrive separately; wait for both (N1's host-reported wait).
   await wait('panel', `d.querySelector('${fact('C2', 'accepted')}') && d.querySelector('${row('N1')}')?.dataset.ran==='waiting' && d.querySelector('[data-testid="subagent-count"]')`, 'rail roster');
-  const featured = await guest<string[]>('panel', `return [...d.querySelectorAll('${nowList} > li')].map(n=>n.dataset.session+':'+n.dataset.ran)`);
-  check('rail features only running children; waiting and task-linked records remain reachable', JSON.stringify(featured) === JSON.stringify(['C1:active']) && await guest('panel', `return !!d.querySelector('[data-testid="observed-more"] ${row('N1')},[data-testid="observed-more"] [data-session="N1"]')&&!!d.querySelector('[data-testid="observed-more"] [data-session="C2"]')`), featured);
+  const featured = await guest<string[]>('panel', `return [...d.querySelectorAll('${nowList} > li')].map(n=>n.dataset.chip)`);
+  const placed = await guest<boolean>('panel', `const l=[...d.querySelectorAll('${nowList} > li')];return l[0]?.dataset.session==='N1'&&l[2]?.dataset.session==='C1'&&!!d.querySelector('${group} [data-session="C2"]')&&!d.querySelector('${group} [data-session="N1"],${group} [data-session="C1"]')`);
+  check('one card per sub-agent: waiting, failed, running, interrupted; finished records in the quiet group', JSON.stringify(featured) === JSON.stringify(['waiting', 'failed', 'running', 'interrupted']) && placed, featured);
   await progressUi.records('panel');
   // The line leads with what matters now; finished and unknown open Show more, with the same words and marks.
   check('summary parts', JSON.stringify(await lineParts('panel')) === JSON.stringify({ lead: ['1+ waiting for you', '1+ running', '1 failed', '1 interrupted'], later: ['4 finished', '1 unknown'] }), await lineParts('panel'));
   const c1 = (await text('panel', fact('C1', 'ran')))!.replace(/\s+/g, ' ');
-  check('C1 run: Running with its real host start, not a receipt', /^RunRunning · started 4 minutes ago$/.test(c1), c1);
+  check('C1 run: Running with its real host start as a clock time, not a receipt', /^RunRunning · started \d{1,2}:\d{2}(?: [AP]M)?$/.test(c1), c1);
+  const c1Meta = (await text('panel', `${row('C1')} .ap-sub-card-meta`))!.replace(/\s+/g, ' ').trim();
+  check('C1 card line: agent and its start age', /^explorer · started 4 minutes ago$/.test(c1Meta), c1Meta);
   check('N1 Ran: waiting for an answer (host activity on an open run)', (await text('panel', fact('N1', 'ran')))!.includes('Waiting for an answer'));
   const c2 = { ran: await text('panel', fact('C2', 'ran')), claimed: await text('panel', fact('C2', 'claimed')), accepted: await text('panel', fact('C2', 'accepted')) };
-  check('C2: finished run, child says done, task still blocked', /^RunFinished · \d+ minutes ago · took 3 min$/.test(c2.ran!.replace(/\s+/g, ' ')) && c2.claimed!.startsWith('Sub-agentsays done') && c2.claimed!.includes('<i>wording</i>') && c2.accepted === 'Task stateTask blocked: Review the release note', c2);
-  check('literal markup in description and claim', await guest('panel', `const r=d.querySelector('${row('C2')}');return !r.querySelector('b,i')&&r.querySelector('.ap-obs-title').textContent==='<b>Review</b> the release note'`) === true);
-  check('no child-claim line without that fact (C1 has no claim)', !(await has('panel', fact('C1', 'claimed'))) && (await text('panel', fact('C1', 'accepted'))) === 'Task state2 tasks: 1 done, 1 in progress');
+  check('C2: finished run, child says done, task still blocked', /^RunFinished · \d{1,2}:\d{2}(?: [AP]M)? · took 3 min$/.test(c2.ran!.replace(/\s+/g, ' ')) && c2.claimed!.startsWith('Saysdone ') && c2.claimed!.includes('<i>wording</i>') && c2.accepted === 'TaskBlocked: Review the release note', c2);
+  check('literal markup in description and claim', await guest('panel', `const r=d.querySelector('${row('C2')}');return !r.querySelector('b,i')&&r.querySelector('.ap-sub-card-title').firstChild.textContent==='<b>Review</b> the release note'`) === true);
+  check('no child-claim line without that fact (C1 has no claim)', !(await has('panel', fact('C1', 'claimed'))) && (await text('panel', fact('C1', 'accepted'))) === 'Task2 tasks: 1 done, 1 in progress');
   await noClutter('panel', 'rail');
   check('complete history: no coverage line, Partial cue or cap warning at all', !(await has('panel', '[data-testid="subagent-coverage"]')) && !(await has('panel', '[data-testid="subagent-coverage-cue"]')) && await has('panel', '[data-testid="info-trigger"][aria-label="About sub-agent records"]'));
   await click('panel', '[data-testid="info-trigger"][aria-label="About sub-agent records"]');
@@ -199,7 +206,7 @@ try {
   await guest('panel', `w.focus();d.querySelector('${row('N1')} details > summary').focus();return true`);
   for(let n=0;n<8;n++) { await key('Tab'); if(await guest('panel', `return d.activeElement?.dataset.testid==='open-observed-N1'`)) break; }
   const firstOpen = await guest<string>('panel', `return d.activeElement?.dataset.testid`);
-  check('Tab reaches the first featured Open control', firstOpen === 'open-observed-N1', firstOpen);
+  check('Tab reaches the waiting card\'s Open control', firstOpen === 'open-observed-N1', firstOpen);
   await evaluate(`qa.set('C2',{title:'Restricted reviewer (renamed)'});true`);
   await settle();
   check('focus survives a host refresh', await guest('panel', `return d.activeElement?.dataset.testid`) === 'open-observed-N1');
@@ -207,24 +214,46 @@ try {
   await evaluate(`(async()=>{for(let i=0;i<50&&!qa.opened.length;i++)await new Promise(r=>setTimeout(r,20));return true})()`);
   check('keyboard Enter opens that child only', JSON.stringify(await evaluate('qa.opened')) === JSON.stringify([{ surface: 'panel', id: 'N1' }]));
 
-  // 2. Earlier disclosure: failed/interrupted rows, then the history page on request.
+  // The closed card reads as one sentence: title, chip, the line beneath; its state is expanded or collapsed.
+  await guest('panel', `const x=d.querySelector('${row('N1')} details');if(x.open){x.open=false;x.dispatchEvent(new Event('toggle'))}x.querySelector('summary').focus();return true`);
+  const axOf = async () => {
+    const { result } = await send('Runtime.evaluate', { expression: `frame('panel').contentDocument.querySelector('${row('N1')} details > summary')` });
+    const { nodes } = await send('Accessibility.getPartialAXTree', { objectId: result.objectId, fetchRelatives: false });
+    const n = nodes.find((x: any) => !x.ignored) ?? nodes[0];
+    return { name: String(n?.name?.value ?? '').replace(/\s+/g, ' ').trim(), expanded: n?.properties?.find((p: any) => p.name === 'expanded')?.value?.value };
+  };
+  const closedAx = await axOf();
+  check('closed card: one comma-separated accessible name, collapsed', closedAx.name === 'Check edge cases, Waiting for you, from Research helper · general · started 2 minutes ago' && closedAx.expanded === false, closedAx);
+  await key('Enter');
+  await wait('panel', `d.querySelector('${row('N1')} details').open`, 'card opened by Enter');
+  const openAx = await axOf();
+  check('Enter on the card line opens it and reports expanded', openAx.expanded === true, openAx);
+  await key(' ');
+  await wait('panel', `!d.querySelector('${row('N1')} details').open`, 'card closed by Space');
+  await key(' ');
+  await wait('panel', `d.querySelector('${row('N1')} details').open`, 'card reopened by Space');
+  await evaluate(`qa.set('C2',{title:'Restricted reviewer'});true`);
+  await settle();
+  check('an opened card stays open and focused through a refresh', await guest('panel', `return d.querySelector('${row('N1')} details').open&&d.activeElement===d.querySelector('${row('N1')} details > summary')`) === true);
+
+  // 2. The quiet group: finished and unknown rows, then the history page on request.
   await click('panel', '[data-testid="observed-more"] > summary');
   await guest('panel', `d.querySelector('[data-testid="observed-more"] summary').focus();return true`);
   await key('Enter');
-  await wait('panel', `d.querySelector('[data-testid="observed-more"]').open && d.querySelector('[data-testid="observed-more"] [data-ran="failed"]')`, 'earlier list opened by keyboard');
-  check('records summary counts all nonrunning records', (await text('panel', '[data-testid="observed-more"] > summary')) === 'Show more · 8');
-  check('opened Show more leads with the finished and unknown counts', await guest('panel', `const m=d.querySelector('[data-testid="observed-more"]'),c=m.querySelector(':scope > [data-testid="subagent-count-more"]');return !!c&&c.checkVisibility()&&c.previousElementSibling===m.querySelector('summary')&&c.textContent==='4 finished1 unknown'`));
+  await wait('panel', `d.querySelector('${group}').open && d.querySelector('${group} [data-session="C2"]')`, 'quiet group opened by keyboard');
+  check('the quiet group\'s line names its finished and unknown counts', await guest('panel', `const s=d.querySelector('${group} > summary'),c=s.querySelector('[data-testid="subagent-count-more"]');return !!c&&c.checkVisibility()&&c.textContent==='4 finished1 unknown'&&s.textContent.replace(/\\s+/g,'')==='4finished1unknown'`) === true);
   await progressUi.records('panel');
-  const earlier = await guest<string[]>('panel', `return [...d.querySelectorAll('[data-testid="observed-more"] li')].map(n=>n.querySelector('[data-fact="ran"] .ap-obs-label').textContent)`);
-  check('failed and interrupted stay distinct from finished', earlier.includes('Failed: SyntheticFailure') && earlier.includes('Interrupted: stopped by the user') && earlier.filter((x) => x === 'Finished').length === 3, earlier);
+  const quietRows = await guest<string[]>('panel', `return [...d.querySelectorAll('${group} li')].map(n=>n.querySelector('[data-fact="ran"] .ap-obs-label').textContent)`);
+  const loud = await guest<string[]>('panel', `return [...d.querySelectorAll('${nowList} > li')].map(n=>n.querySelector('[data-fact="ran"] .ap-obs-label').textContent)`);
+  check('failed and interrupted are cards of their own, never filed with finished', loud.includes('Failed: SyntheticFailure') && loud.includes('Interrupted: stopped by the user') && quietRows.length === 3 && quietRows.every((x) => x === 'Finished'), { loud, quietRows });
   await shot('panel', 'failed-interrupted', 4000, true);
   const historyBefore = await runRequests('A');
   await guest('panel', `d.querySelector('[data-testid="subagent-more"]').focus();return true`);
   await key('Enter');
   await wait('panel', `d.querySelector('[data-testid="observed-more"] [data-session="OLD1"]')`, 'history page loaded on request');
   check('history rows only on explicit request', (await runRequests('A')) > historyBefore && await evaluate(`qa.requests.some(q=>q.query?.view==='history')`) === true);
-  const old = (await text('panel', `[data-testid="observed-more"] [data-session="OLD1"] .ap-obs`))!;
-  check('historical session: outcome unknown with its honest two-day-old time', /^Outcome unknown · 2 days ago$/.test(old.replace(/\s+/g, ' ')), old);
+  const old = { meta: (await text('panel', `${group} [data-session="OLD1"] .ap-sub-card-meta`))!.replace(/\s+/g, ' ').trim(), ran: (await text('panel', `${group} [data-session="OLD1"] [data-fact="ran"]`))!.replace(/\s+/g, ' ') };
+  check('historical session: outcome unknown with its honest two-day-old time', /updated 2 days ago$/.test(old.meta) && /^RunOutcome unknown · from session history · last updated \S+ \d{1,2}, \d{1,2}:\d{2}(?: [AP]M)?$/.test(old.ran) && await guest('panel', `return d.querySelector('${group} [data-session="OLD1"]').dataset.chip==='unknown'`) === true, old);
   check('historical row labelled as session history', (await text('panel', `[data-testid="observed-more"] [data-session="OLD1"] .ap-obs`))!.length > 0 && await guest('panel', `return d.querySelector('[data-testid="observed-more"] [data-session="OLD1"] .ap-obs').title.includes('session history')`) === true);
   await shot('panel', 'historical-unknown', 4000, true);
   // Old activity stays old after A → B → A and host reloads (no receipt time anywhere).
@@ -233,7 +262,7 @@ try {
   await evaluate(`qa.context('A');qa.reload();true`);
   await wait('panel', `d.querySelector('${row('C2')}')`, 'A again');
   await settle(600);
-  check('A→B→A + reload: C2 still finished 9+ minutes ago, never just now', /\d+ minutes ago/.test((await text('panel', fact('C2', 'ran')))!) && !/just now/.test(await sectionText('panel')));
+  check('A→B→A + reload: C2 still finished 9+ minutes ago, never just now', /\d+ minutes ago/.test((await text('panel', `${row('C2')} .ap-sub-card-meta`))!) && !/just now/.test(await sectionText('panel')));
 
   // 3. Defect A: no plan in scope → no section, count or request, with two host children (one running).
   const before = await runRequests('B');
@@ -274,14 +303,15 @@ try {
   await evaluate(`qa.context('M');true`);
   await show('status', 280);
   await wait('status', `d.querySelector('[data-testid="status-plan-title"]')?.textContent==='Data migration sweep' && d.querySelector('[data-testid="status-activity"]')`, 'five-line status for many children');
-  check('Status keeps activity without roster or disclosure rows', await guest('status', `return d.querySelector('[data-testid="status-activity"]').textContent.includes('running')&&!d.querySelector('${sec},[data-testid="observed-more"],[data-testid="subagent-count"]')&&!!d.querySelector('[data-testid="counts"]')`));
+  check('Status keeps activity without roster or disclosure rows', await guest('status', `return d.querySelector('[data-testid="status-activity"]').textContent.includes('running')&&!d.querySelector('${sec},${group},[data-testid="subagent-count"]')&&!!d.querySelector('[data-testid="counts"]')`));
   await shot('status', 'status-213');
   await show('panel', 390);
   await wait('panel', `d.querySelector('${row('M-live')}') && d.querySelector('[data-testid="subagent-count"]')`, 'rail 213');
   const many = await lineParts('panel');
   check('213 children: compact truthful summary, running and interrupted first', JSON.stringify(many) === JSON.stringify({ lead: ['1+ running', '4 failed', '2 interrupted'], later: ['205 finished', '1 unknown'] }), many);
-  check('213 children: finished and unknown wait behind the closed Show more', await guest('panel', `const m=d.querySelector('[data-testid="observed-more"]');return !m.open&&!m.querySelector('[data-testid="subagent-count-more"]').checkVisibility()`));
-  check('213 children: one featured row, the rest folded', (await guest<number>('panel', `return d.querySelectorAll('${nowList} > li').length`)) === 1 && (await text('panel', '[data-testid="observed-more"] summary')) === 'Show more · 212');
+  check('213 children: finished and unknown wait in the closed quiet group, its line naming them', await guest('panel', `const m=d.querySelector('${group}');return !m.open&&m.querySelector(':scope > summary [data-testid="subagent-count-more"]')?.textContent==='205 finished1 unknown'&&![...m.querySelectorAll('li')].some(n=>n.checkVisibility())`));
+  const manyCards = await guest<string[]>('panel', `return [...d.querySelectorAll('${nowList} > li')].map(n=>n.dataset.chip)`);
+  check('213 children: failed, running and interrupted cards in state order; nothing finished outside the group', JSON.stringify(manyCards) === JSON.stringify(['failed', 'failed', 'failed', 'failed', 'running', 'interrupted', 'interrupted']), manyCards);
   check('213 children: no repeated coverage line in the roster', !(await has('panel', '[data-testid="subagent-coverage"]')));
   await noClutter('panel', 'rail 213');
   await click('panel', `${row('M-live')} details > summary`);
@@ -327,21 +357,26 @@ try {
   await evaluate(`qa.set('M-live',{activity:'running'});qa.runs.M.useful=qa.runs.M.saved;qa.ws.sessions['proj-alpha']=qa.ws.sessions['proj-alpha'].filter(s=>s.id!=='Q50');qa.bump();qa.push('sessions');true`);
   await show('panel', 320);
   // The restored run read, not just the host rows: the pager below must start from it.
-  await wait('panel', `d.querySelector('[data-testid="observed-more"] > summary')?.textContent==='Show more · 212' && d.querySelector('${row('M-live')}') && !d.querySelector('${row('Q50')}')`, 'many children restored after the resumed child');
+  await wait('panel', `d.querySelector('[data-testid="subagent-count-more"]')?.textContent==='205 finished1 unknown' && d.querySelector('${row('M-live')}') && !d.querySelector('${row('Q50')}')`, 'many children restored after the resumed child');
   // Paging in the rail: keyboard, bounded steps, focus kept on the pager.
   await show('panel');
   await wait('panel', `d.querySelector('${row('M-live')}')`, 'rail 213');
-  await guest('panel', `d.querySelector('[data-testid="observed-more"] summary').focus();return true`);
+  // The first step of records is shown with the cards; each pager step adds ten more rows, as cards
+  // (failed, interrupted) or quiet-group rows (finished, unknown), whichever each record is.
+  if (await guest<boolean>('panel', `return d.querySelector('${group}').open`)) await click('panel', `${group} > summary`);
+  const firstStep = await allRows();
+  await guest('panel', `d.querySelector('${group} summary').focus();return true`);
   await key('Enter');
-  await wait('panel', `d.querySelectorAll('[data-testid="observed-more"] li').length===10`, 'first step');
+  await wait('panel', `d.querySelector('${group}').open`, 'quiet group opened');
   await guest('panel', `d.querySelector('[data-testid="subagent-more"]').focus();return true`);
   await key('Enter');
-  await wait('panel', `d.querySelectorAll('[data-testid="observed-more"] li').length===20`, 'second step');
-  check('pager keeps focus and the disclosure stays open', await guest('panel', `return d.activeElement?.dataset.testid==='subagent-more'&&d.querySelector('[data-testid="observed-more"]').open`) === true);
-  for (const count of [30, 40, 50, 60]) {
+  await wait('panel', `d.querySelectorAll('${sec} li[data-testid^="subagent-row-"]').length===${firstStep + 10}`, 'second step');
+  check('pager keeps focus and the group stays open', await guest('panel', `return d.activeElement?.dataset.testid==='subagent-more'&&d.querySelector('${group}').open`) === true);
+  for (const add of [20, 30, 40, 50]) {
     await key('Enter');
-    await wait('panel', `d.querySelectorAll('[data-testid="observed-more"] li').length===${count} && d.querySelector('[data-testid="subagent-more"]')?.getAttribute('aria-disabled')!=='true'`, `step to ${count}`);
+    await wait('panel', `d.querySelectorAll('${sec} li[data-testid^="subagent-row-"]').length===${firstStep + add} && d.querySelector('[data-testid="subagent-more"]')?.getAttribute('aria-disabled')!=='true'`, `step to ${firstStep + add}`);
   }
+  check('paged-in failed records become cards while focus stays on the pager', await guest('panel', `return d.activeElement?.dataset.testid==='subagent-more'&&!d.querySelector('${group} li[data-chip="failed"],${group} li[data-chip="interrupted"]')&&d.querySelectorAll('${nowList} > li[data-chip="failed"]').length>=1`) === true);
   check('focus stays on the pager across a server page read', await guest('panel', `return d.activeElement?.dataset.testid==='subagent-more'`) === true);
   check('later server pages read on demand with the cursor', await evaluate(`qa.requests.some(q=>q.query?.root==='M'&&q.query?.cursor==='50')`) === true);
 
@@ -378,23 +413,26 @@ try {
   await settle(800);
   check('reload and identical callbacks leave C1 Running', (await text('panel', `${fact('C1', 'ran')} .ap-obs-label`)) === 'Running');
   await guest('panel', `d.querySelector('${row('C1')}').__steady=true;return true`);
-  const startText = (await text('panel', `${fact('C1', 'ran')} time`))!;
-  const startTime = await guest<string>('panel', `return d.querySelector('${fact('C1', 'ran')} time').dateTime`);
+  // The card line carries the moving age; the opened Run fact carries the fixed clock time.
+  const ageOf = `${row('C1')} .ap-sub-card-meta time`;
+  const startText = (await text('panel', ageOf))!;
+  const startTime = await guest<string>('panel', `return d.querySelector('${ageOf}').dateTime`);
+  const clockText = (await text('panel', `${fact('C1', 'ran')} time`))!;
   await guest('panel', `const off=95000,n=w.Date.now.bind(w.Date),p=w.performance.now.bind(w.performance);w.Date.now=()=>n()+off;w.performance.now=()=>p()+off;return true`);
-  await wait('panel', `d.querySelector('${fact('C1', 'ran')} time')?.textContent!==${javascriptLiteral(startText)}`, 'label ticker advanced the start age', 40_000);
-  const steady = await guest<{ same: boolean; label: string; state: string; time: string }>('panel', `const r=d.querySelector('${row('C1')}');return {same:r.__steady===true,label:r.querySelector('.ap-obs-label').textContent,state:r.querySelector('.ap-obs').dataset.state,time:r.querySelector('time').textContent}`);
-  check('steady run past 60 s: same node (no repaint), still Running, only its age moved', steady.same && steady.label === 'Running' && steady.state === 'active' && steady.time !== startText, { ...steady, startText });
+  await wait('panel', `d.querySelector('${ageOf}')?.textContent!==${javascriptLiteral(startText)}`, 'label ticker advanced the start age', 40_000);
+  const steady = await guest<{ same: boolean; label: string; state: string; time: string; clock: string }>('panel', `const r=d.querySelector('${row('C1')}');return {same:r.__steady===true,label:r.querySelector('.ap-obs-label').textContent,state:r.querySelector('.ap-obs').dataset.state,time:r.querySelector('.ap-sub-card-meta time').textContent,clock:r.querySelector('[data-fact="ran"] time').textContent}`);
+  check('steady run past 60 s: same node (no repaint), still Running, only its age moved; the clock time stays', steady.same && steady.label === 'Running' && steady.state === 'active' && steady.time !== startText && steady.clock === clockText, { ...steady, startText, clockText });
   await shot('panel', 'steady-running', 4000, true);
   // Re-entering the view (new subscriptions) neither expires nor restarts it.
   await evaluate(`qa.context('B');true`);
   await wait('panel', `d.querySelector('[data-testid="empty-state"]')`, 'away');
   await evaluate(`qa.context('A');true`);
   await wait('panel', `d.querySelector('${fact('C1', 'ran')} .ap-obs-label')?.textContent==='Running'`, 'back');
-  check('view re-entry: still Running from the same real start', await guest('panel', `return d.querySelector('${fact('C1', 'ran')} time').dateTime===${javascriptLiteral(startTime)}`), { startTime });
+  check('view re-entry: still Running from the same real start', await guest('panel', `return d.querySelector('${ageOf}').dateTime===${javascriptLiteral(startTime)}`), { startTime });
   // A valid host status change updates it promptly; tasks stay as reported.
   await evaluate(`qa.set('C1',{activity:'waiting-permission'});true`);
   await wait('panel', `d.querySelector('${fact('C1', 'ran')} .ap-obs-label')?.textContent==='Waiting for permission'`, 'host change applies');
-  check('host change does not touch task facts', (await text('panel', fact('C1', 'accepted'))) === 'Task state2 tasks: 1 done, 1 in progress');
+  check('host change does not touch task facts', (await text('panel', fact('C1', 'accepted'))) === 'Task2 tasks: 1 done, 1 in progress');
   await evaluate(`qa.set('C1',{activity:'running'});true`);
 
   // Pager while a continuation cursor exists: 51 recorded running children, all host-listed.
@@ -449,8 +487,8 @@ try {
     check(`waiting child after paging (${label}): 1 waiting for you, 50 running`, JSON.stringify(after) === JSON.stringify(['1 waiting for you', '50 running']) && await has(s, `${scope} ${sec} [data-session="W50"][data-run][data-ran="waiting"]`), after);
     await noNeedsYou('after paging');
     await shot(s, `waiting-child-${label}-after`, 4000, true);
-    await click(s, `${scope} [data-testid="observed-more"] > summary`);
-    await wait(s, `!${inScope('[data-testid="observed-more"]')}.open`, `${label}: Show more closed`);
+    // All 51 are running or waiting cards: once the last page is in, nothing is left for the quiet group.
+    check(`waiting child after paging (${label}): every record is a card, no quiet group left`, !(await has(s, `${scope} [data-testid="observed-more"]`)) && (await guest<number>(s, `return d.querySelectorAll(${javascriptLiteral(`${scope} ${sec} .ap-sub-cards > li`)}).length`)) >= 51);
   };
   await show('panel');
   await waitingChild('panel', '', 'rail');
@@ -505,13 +543,13 @@ try {
     await show('panel');
     await wait('panel', `(()=>{${idleOnly}})()===${javascriptLiteral(rows)} && d.querySelector('[data-testid="subagent-count"]')?.textContent===${javascriptLiteral(words)}`, `rail idle-only roster, ${coverage} coverage`);
     const rail = await lineParts('panel');
-    check(`idle-only roster, ${coverage} coverage (rail): the lead says "${words}"; no count, no running list`, JSON.stringify(rail) === JSON.stringify({ lead: [words], later: [] }) && await guest('panel', `return !d.querySelector('${nowList}')&&d.querySelector('${sec} [data-testid="subagent-count"] [data-kind="none"]')?.closest('.ap-census-head')!==null&&d.querySelector('[data-testid="observed-more"] > summary').textContent==='Sub-agents · 3'`), rail);
+    check(`idle-only roster, ${coverage} coverage (rail): the lead says "${words}"; no count; three ${ran} cards and no quiet group`, JSON.stringify(rail) === JSON.stringify({ lead: [words], later: [] }) && await guest('panel', `const c=[...d.querySelectorAll('${nowList} > li')];return c.length===3&&c.every(n=>n.dataset.chip==='${ran}')&&!d.querySelector('${group}')&&d.querySelector('${sec} [data-testid="subagent-count"] [data-kind="none"]')?.closest('.ap-census-head')!==null`), rail);
     await shot('panel', `subagents-line-idle-only-${coverage}-rail`, 4000, true);
     await show('page', 1100);
     await selectPlan('src-local');
     await wait('page', `d.querySelector('[data-testid="plan-detail"] [data-testid="subagent-count"]')?.textContent===${javascriptLiteral(words)}`, `board idle-only roster, ${coverage} coverage`);
     const boardIdle = await lineParts('page', '[data-testid="plan-detail"]');
-    check(`idle-only roster, ${coverage} coverage (board): the lead says "${words}"`, JSON.stringify(boardIdle) === JSON.stringify({ lead: [words], later: [] }) && await guest('page', `const s=d.querySelector('[data-testid="plan-detail"] ${sec}');return !s.querySelector(':not(.ap-obs-more) > .ap-obs-list')&&s.querySelectorAll('[data-testid="observed-more"] [data-session]').length===3`), boardIdle);
+    check(`idle-only roster, ${coverage} coverage (board): the lead says "${words}"`, JSON.stringify(boardIdle) === JSON.stringify({ lead: [words], later: [] }) && await guest('page', `const s=d.querySelector('[data-testid="plan-detail"] ${sec}');return s.querySelectorAll('.ap-sub-cards > li').length===3&&!s.querySelector('${group}')`), boardIdle);
     await shot('page', `subagents-line-idle-only-${coverage}-board`, 4000, true);
   }
   await evaluate(`qa.ws.coverage['proj-alpha']=[{directory:'/fixture/Alpha',state:'ready'}];qa.runs.A=qa.saved.runs;for(const [id,activity,outcome] of qa.saved.activity)Object.assign(qa.ws.sessions['proj-alpha'].find(s=>s.id===id),{activity,outcome});qa.bump();qa.push('sessions');qa.context('B');true`);

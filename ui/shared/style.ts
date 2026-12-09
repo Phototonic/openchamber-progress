@@ -296,6 +296,8 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-sub-card-x[open] .ap-sub-card-title{display:block;-webkit-line-clamp:none;overflow:visible}
 .ap-sub-chip{grid-column:3;grid-row:1;justify-self:end;display:inline-flex;align-items:center;padding:0 8px 0 7px;border:1px solid var(--oc-border);border-radius:999px;font-size:11.5px;font-weight:500;line-height:19px;white-space:nowrap;color:var(--oc-muted);background:transparent}
 .ap-sub-chip .ap-obs-mark{width:8px;height:8px;margin-right:5px}
+/* Spoken, never shown: zero-size inline text keeps the comma joined to the word before it. */
+.ap-sub-sr-comma{font-size:0;line-height:0;user-select:none}
 .ap-sub-chip[data-state="waiting"]{color:var(--oc-warning-text,var(--oc-warning));background:color-mix(in srgb,var(--oc-warning) 13%,transparent);border-color:color-mix(in srgb,var(--oc-warning) 40%,transparent);font-weight:600}
 .ap-sub-chip[data-state="running"]{color:var(--oc-info-text,var(--oc-info));background:color-mix(in srgb,var(--oc-info) 11%,transparent);border-color:color-mix(in srgb,var(--oc-info) 30%,transparent)}
 .ap-sub-chip[data-state="failed"]{color:var(--oc-error-text,var(--oc-error));background:color-mix(in srgb,var(--oc-error) 11%,transparent);border-color:color-mix(in srgb,var(--oc-error) 35%,transparent);font-weight:600}
@@ -331,7 +333,7 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-footer-sheet .ap-sub-cards{gap:4px}
 .ap-footer-sheet .ap-sub-card-line{column-gap:6px;padding:5px 8px}
 .ap-footer-sheet .ap-sub-card-body{gap:6px;margin:0 8px 0 28px;padding:6px 0 7px}
-@container (max-width:240px){.ap-sub-card-line{grid-template-columns:14px minmax(0,1fr)}.ap-sub-chip{grid-column:2;grid-row:2;justify-self:start;margin:2px 0}.ap-sub-card-meta{grid-column:2;grid-row:3}}
+@container (max-width:240px){.ap-sub-card-line{grid-template-columns:14px minmax(0,1fr)}.ap-sub-chip{grid-column:2;grid-row:2;justify-self:start;max-width:100%;margin:2px 0;white-space:normal;overflow-wrap:anywhere}.ap-sub-card-meta{grid-column:2;grid-row:3}}
 @media(pointer:coarse){html:not([data-device-pointer="fine"]) :is(.ap-sub-card-line,.ap-sub-group-line,.ap-sub-open){min-height:44px}html:not([data-device-pointer="fine"]) .ap-sub-card-line{align-content:center}}
 html[data-device-pointer="coarse"] :is(.ap-sub-card-line,.ap-sub-group-line,.ap-sub-open){min-height:44px}
 html[data-device-pointer="coarse"] .ap-sub-card-line{align-content:center}

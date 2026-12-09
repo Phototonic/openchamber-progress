@@ -177,11 +177,20 @@ function clock(ms: number, env: Env, language: InterfaceLanguage, prefix = '') {
 }
 
 /** The chip: its mark shape and word (colour only reinforces it), after a hidden separator. */
-function chipNode(chip: SubagentChip, language: InterfaceLanguage) {
+/**
+ * The card line's spoken commas ("Title, Chip, meta"). They end the inline text of the title and of
+ * the chip word: a separator of its own between grid or flex items would be read with a space before
+ * it, because the browser pads block-level parts of an accessible name.
+ */
+const spokenComma = (language: InterfaceLanguage) => el('span', 'ap-sub-sr-comma', COPY[language].separator);
+
+function chipNode(chip: SubagentChip, language: InterfaceLanguage, comma: boolean) {
   const c = COPY[language];
   const n = el('span', 'ap-sub-chip');
   n.dataset.state = chip;
-  n.append(el('span', 'ap-sr', c.separator), mark(), el('span', 'ap-sub-chip-word', c.chip[chip]));
+  const word = el('span', 'ap-sub-chip-word', c.chip[chip]);
+  if (comma) word.append(spokenComma(language));
+  n.append(mark(), word);
   return n;
 }
 
@@ -208,7 +217,6 @@ function metaNode(e: SubagentEntry, env: Env, language: InterfaceLanguage) {
   }
   if (!items.length) return null;
   const meta = el('span', 'ap-sub-card-meta');
-  meta.append(el('span', 'ap-sr', c.separator));
   items.forEach((node, i) => {
     const item = el('span', 'ap-sub-meta-item');
     item.append(node);
@@ -299,8 +307,10 @@ function card(e: SubagentEntry, env: Env) {
   li.setAttribute('aria-level', String(e.depth));
   const d = testid(el('details', 'ap-sub-card-x'), `subagent-toggle-${e.key}`);
   const summary = el('summary', 'ap-sub-card-line');
-  summary.append(icon('chevron-down'), el('span', 'ap-sub-card-title', e.title), chipNode(chip, language));
   const meta = metaNode(e, env, language);
+  const title = el('span', 'ap-sub-card-title', e.title);
+  title.append(spokenComma(language));
+  summary.append(icon('chevron-down'), title, chipNode(chip, language, !!meta));
   if (meta) summary.append(meta);
   d.append(summary);
   const body = el('div', 'ap-sub-card-body');
