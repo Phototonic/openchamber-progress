@@ -1,0 +1,9 @@
+{
+  "name": "openspec-release-2-2-0",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Installs exactly one OpenSpec release for fixture pins and real-command tests. Install only with: npm ci --ignore-scripts",
+  "dependencies": {
+    "@fission-ai/openspec": "2.2.0"
+  }
+}

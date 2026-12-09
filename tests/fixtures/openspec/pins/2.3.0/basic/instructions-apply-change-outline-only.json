@@ -1,0 +1,41 @@
+{
+  "args": [
+    "instructions",
+    "apply",
+    "--change",
+    "outline-only",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changeName": "outline-only",
+    "changeDir": "/workspace/sample/openspec/changes/outline-only",
+    "schemaName": "spec-driven",
+    "contextFiles": {
+      "proposal": [
+        "/workspace/sample/openspec/changes/outline-only/proposal.md"
+      ]
+    },
+    "progress": {
+      "total": 0,
+      "complete": 0,
+      "remaining": 0
+    },
+    "tasks": [],
+    "taskTrackingConfigured": true,
+    "state": "blocked",
+    "missingArtifacts": [
+      "tasks"
+    ],
+    "missingPrerequisites": [
+      "specs",
+      "design",
+      "tasks"
+    ],
+    "instruction": "Cannot apply this change yet. Missing artifacts: tasks.\nNot created yet, in build order: specs, design, tasks. Build the ones this change needs before applying - the schema says which are conditional.\nCreate each with `openspec instructions <artifact> --change outline-only` (`openspec status --change outline-only` shows what is left).",
+    "root": {
+      "path": "<run>",
+      "source": "nearest"
+    }
+  }
+}

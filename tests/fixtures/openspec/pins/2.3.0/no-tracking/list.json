@@ -1,0 +1,22 @@
+{
+  "args": [
+    "list",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changes": [
+      {
+        "name": "add-export",
+        "completedTasks": 0,
+        "totalTasks": 0,
+        "lastModified": "2026-01-01T00:00:00.000Z",
+        "status": "no-tasks"
+      }
+    ],
+    "root": {
+      "path": "<run>",
+      "source": "nearest"
+    }
+  }
+}

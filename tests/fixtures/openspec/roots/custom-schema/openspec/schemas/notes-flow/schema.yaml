@@ -1,0 +1,31 @@
+name: notes-flow
+version: 1
+description: Synthetic project schema with several task files
+artifacts:
+  - id: background-and-motivation-for-the-whole-change
+    generates: background.md
+    description: Why the change exists
+    template: background.md
+    requires: []
+  - id: detailed-interface-sketch-with-all-states
+    generates: sketch.md
+    description: Interface sketch
+    template: sketch.md
+    requires:
+      - background-and-motivation-for-the-whole-change
+  - id: implementation-task-lists
+    generates: "tasks/*.md"
+    description: Task lists by area
+    template: tasks.md
+    requires:
+      - detailed-interface-sketch-with-all-states
+  - id: release-notes-draft
+    generates: release-notes.md
+    description: Notes for the release
+    template: release-notes.md
+    requires:
+      - implementation-task-lists
+apply:
+  requires:
+    - implementation-task-lists
+  tracks: "tasks/*.md"
