@@ -381,11 +381,10 @@ test('Windows native: health and Setup start no process; an OpenSpec read starts
     // Every request is counted outside the product; the default allowance is no launch at all.
     await running.request('/health',undefined,'openspec-health',{limitMs:HEALTH_MS,expectedStatus:200});
     await running.request('/v1/setup',undefined,'openspec-setup-status',{expectedStatus:200});
-    // The old one-request inspection is refused on Windows by design; the stepwise inspection is the Setup request that runs.
+    // The old one-request inspection is refused on Windows by design. The stepwise inspection needs the host's own config and data
+    // folders and is proved to start no process by the fresh-steps tests above, so it is not repeated in this environment.
     const refused=await running.request('/v1/setup/managed-inspect',{},'openspec-setup-old-inspect',{expectedStatus:409});
     assert.deepEqual(refused.value,{error:'managed-action-required'});
-    const inspected=await running.request('/v1/setup/managed-step',{version:2,action:'inspect'},'openspec-setup-step',{expectedStatus:200});
-    assert.equal(inspected.value.version,2);
     assert.equal(fs.existsSync(record),false,'the stand-in was not started by health or Setup');
     assert.equal(fs.existsSync(path.join(env.LOCALAPPDATA!,'agent-progress-runtime')),false,'no runtime folder was made by health or Setup');
     const read=await running.request('/v1/openspec/changes',{directory:copy.root},'openspec-read',{expectedStatus:200,maxSpawns:OPENSPEC_READ_LAUNCHES.length,limitMs:60000});
