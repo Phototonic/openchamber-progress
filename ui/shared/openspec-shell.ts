@@ -9,7 +9,7 @@
 //   types from this file and never each other.
 //
 // With the switch off the frame builds no reading, the menus list what they always listed and nothing is requested.
-import type { ChangeIdentity, ChangeReply, ChangesReply, ChangeSummary, EvidenceReply, PlanRef, StoreList } from '../../shared/openspec.ts';
+import type { ChangeIdentity, ChangeReply, ChangesReply, ChangeSummary, Completeness, EvidenceReply, PlanRef, StoreList } from '../../shared/openspec.ts';
 import type { Envelope } from '../../shared/progress.ts';
 import { openSpecEnabled } from './adapter.ts';
 import { surfaceViewSwitch } from './components.ts';
@@ -73,6 +73,8 @@ export interface OpenSpecCalls {
   back(): void;
   /** Read the stage board, or the open change, once more. */
   refresh(): void;
+  /** Read the stage board's list once more, whatever is shown beside it; an open change stays open and is not read again. */
+  refreshList(): void;
   /** Open this change (from the stage board or the header's chooser). */
   chooseChange(identity: ChangeIdentity): void;
   /** Open a link through the host. The view decides which links are active: only http and https. */
@@ -481,7 +483,9 @@ export class OpenSpecReading {
         const reply = result.reply;
         const previous = cursor !== undefined && held?.state === 'ready' ? held.value : null;
         const changes = previous ? mergeChanges(previous.changes, reply.changes) : [...reply.changes];
-        this.setPage(archived, { state: 'ready', at: this.now(), value: { reply: previous?.reply ?? reply, changes, next: reply.next, more: 'idle', token: reply.root.token, stores: previous?.stores ?? reply.stores } });
+        // The held reply stands for the whole listing; its completeness gathers every page's, so a later page cut short says so.
+        const merged = previous ? { ...previous.reply, completeness: mergeCompleteness(previous.reply.completeness, reply.completeness) } : reply;
+        this.setPage(archived, { state: 'ready', at: this.now(), value: { reply: merged, changes, next: reply.next, more: 'idle', token: reply.root.token, stores: previous?.stores ?? reply.stores } });
       }
       this.hooks.changed();
     });
@@ -583,14 +587,31 @@ export class OpenSpecReading {
       this.change.documents = new Map();
       this.change.generation++;
       this.readChange(this.change);
-    } else {
-      const archivedOpen = !!this.list?.archived;
-      this.list = null;
-      this.readList(false);
-      if (archivedOpen) this.readList(true);
-    }
+    } else this.rereadList();
     for (const module of this.modules()) module.refreshed?.();
     this.hooks.changed();
+  }
+
+  /** The stage board's own Refresh: the list is read again even while a change is open beside it, which keeps its reading. */
+  refreshList(): void {
+    if (this.disposed || this.shownKind === 'none') return;
+    if (this.scopeProblem === 'removed') { this.hooks.changed(); return; }
+    if (this.scopeProblem !== null) { this.settleScope(); if (this.scopeProblem !== null) { this.hooks.changed(); return; } }
+    this.rereadList();
+    for (const module of this.modules()) module.refreshed?.();
+    this.hooks.changed();
+  }
+
+  /**
+   * Read the list from its first page, and Archived again if it was opened. Beginning each read under its list key
+   * retires any list read still in flight (a page or a continuation), so its late reply is dropped; the open change's
+   * reads have their own keys and stand.
+   */
+  private rereadList(): void {
+    const archivedOpen = !!this.list?.archived;
+    this.list = null;
+    this.readList(false);
+    if (archivedOpen) this.readList(true);
   }
 
   /** The reader's own choice of what the stage board lists: another folder or a registered repository. Retires what was read. */
@@ -645,6 +666,7 @@ export class OpenSpecReading {
       announce: text => { if (!this.disposed) this.hooks.announce(text); },
       back: () => { this.close(); this.onBack?.(); },
       refresh: () => this.refresh(),
+      refreshList: () => this.refreshList(),
       chooseChange: identity => this.chooseChange(identity),
       composeDraft: async text => {
         try { await this.hooks.compose(text); return 'added'; } catch (error) {
@@ -750,6 +772,13 @@ export class OpenSpecReading {
 
 /** The two columns of the wide board; `column` is null where the stage board takes the detail column. */
 export interface OpenSpecParts { column: HTMLElement | null; detail: HTMLElement }
+
+/** The completeness of pages read one after another: incomplete when any page is, with the reasons of every page. */
+function mergeCompleteness(held: Completeness, page: Completeness): Completeness {
+  const reasons = [...held.reasons];
+  for (const reason of page.reasons) if (!reasons.includes(reason)) reasons.push(reason);
+  return { complete: held.complete && page.complete, reasons };
+}
 
 /** A later page joins the held list by full identity, so a change seen twice is held once (the later reading wins its place). */
 function mergeChanges(held: readonly ChangeSummary[], page: readonly ChangeSummary[]): ChangeSummary[] {

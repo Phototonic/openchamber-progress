@@ -468,6 +468,35 @@ async function withChange(f: ReturnType<typeof shellFixture>, name = 'add-export
   return f;
 }
 
+test('the stage board\'s Refresh reads the list again beside an open change on the wide board, and the change stays as read', async () => {
+  const f = await withChange(shellFixture({ surface: 'page', wide: true }));
+  f.take('change')[0]!.resolve(ok(changeReply('add-export')));
+  await f.settle();
+  f.reading.render('en');
+  const stage = f.slots.stage!.at(-1);
+  assert.equal(stage.placement, 'board');
+  assert.ok(stage.openChange, 'a change is open beside the stage board');
+  const lists = f.take('changes').length, changes = f.take('change').length, evidence = f.take('evidence').length;
+  stage.calls.refreshList();
+  assert.equal(f.take('changes').length, lists + 1, 'the list is read again');
+  assert.equal(f.take('change').length, changes, 'the open change is not read again');
+  assert.equal(f.take('evidence').length, evidence);
+  assert.equal(f.reading.shown, 'change', 'the change stays open');
+  f.reading.render('en');
+  assert.equal(f.slots.stage!.at(-1).stage.active.state, 'loading');
+  assert.equal(f.slots.header!.at(-1).change.change.state, 'ready', 'its reading is kept');
+  f.take('changes').at(-1)!.resolve(ok(listReply(['add-export', 'trim-notes', 'tidy-settings'])));
+  await f.settle();
+  f.reading.render('en');
+  const read = f.slots.stage!.at(-1).stage.active;
+  assert.equal(read.state, 'ready');
+  assert.equal(read.value.changes.length, 3, 'the new list is shown');
+  // The general Refresh still reads what is shown: the change.
+  stage.calls.refresh();
+  assert.equal(f.take('change').length, changes + 1);
+  assert.equal(f.take('changes').length, lists + 1);
+});
+
 test('a change is two keyed reads and a refused evidence read never hides the change', async () => {
   const f = await withChange(shellFixture());
   assert.equal(f.reading.shown, 'change');
@@ -554,7 +583,7 @@ test('every slot gets the same eight callbacks and nothing else that reads or wr
   stage.reading.render('en');
   f.slots.stage!.push(...stage.slots.stage!);
   for (const slots of [f.slots.stage!, f.slots.header!, f.slots.map!, f.slots.drafts!]) {
-    for (const slot of slots) same(Object.keys(slot.calls).sort(), ['announce', 'back', 'chooseChange', 'composeDraft', 'openPlan', 'openUrl', 'refresh', 'sessionLabel']);
+    for (const slot of slots) same(Object.keys(slot.calls).sort(), ['announce', 'back', 'chooseChange', 'composeDraft', 'openPlan', 'openUrl', 'refresh', 'refreshList', 'sessionLabel']);
   }
   const keys = (slot: object) => Object.keys(slot).sort();
   same(keys(f.slots.map!.at(-1)), ['calls', 'change', 'locale', 'placement']);
@@ -1129,6 +1158,35 @@ for (const origin of ['change', 'document'] as const) test(`a list page still on
   same(stage.active.value.changes.map((c: any) => c.identity.name), ['only-one']);
   assert.equal(stage.active.value.token, 'root-2');
   assert.equal(page.live(), false);
+});
+
+test('a listing read page by page is incomplete when any page is, with every page\'s reasons', async () => {
+  const done = { complete: true, reasons: [] };
+  const f = shellFixture({ surface: 'page' });
+  f.reading.show(DIR);
+  f.take('changes')[0]!.resolve(ok({ ...listReply(['add-export'], 'root-1', 'cursor-2'), completeness: done }));
+  await f.settle();
+  f.reading.render('en');
+  f.slots.stage!.at(-1).stage.more(false);
+  // The later page was cut short and has nothing after it.
+  f.take('changes')[1]!.resolve(ok({ ...listReply(['trim-notes'], 'root-1', null), completeness: { complete: false, reasons: ['request-timed-out'] } }));
+  await f.settle();
+  f.reading.render('en');
+  const active = f.slots.stage!.at(-1).stage.active.value;
+  same(active.changes.map((c: any) => c.identity.name), ['add-export', 'trim-notes']);
+  same(active.reply.completeness, { complete: false, reasons: ['request-timed-out'] });
+  assert.equal(active.next, null);
+  // An incomplete first page stays incomplete after a complete one, and reasons are gathered once each.
+  const g = shellFixture({ surface: 'page' });
+  g.reading.show(DIR);
+  g.take('changes')[0]!.resolve(ok({ ...listReply(['add-export'], 'root-1', 'cursor-2'), completeness: { complete: false, reasons: ['file-linked'] } }));
+  await g.settle();
+  g.reading.render('en');
+  g.slots.stage!.at(-1).stage.more(false);
+  g.take('changes')[1]!.resolve(ok({ ...listReply(['trim-notes'], 'root-1', 'cursor-3'), completeness: { complete: false, reasons: ['file-linked', 'bound-reached'] } }));
+  await g.settle();
+  g.reading.render('en');
+  same(g.slots.stage!.at(-1).stage.active.value.reply.completeness, { complete: false, reasons: ['file-linked', 'bound-reached'] });
 });
 
 test('the stage board slot names the open change, and announcements go through the frame once', async () => {
