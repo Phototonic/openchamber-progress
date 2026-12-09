@@ -1302,3 +1302,98 @@ test('over the real file route: a listing cut at the bound says so, and its cont
     assert.equal((await h.post('changes', { directory: dir, cursor: 'garbage' })).status, 400);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// Review fixes: files past the read limit, an oversized shell, a fallback continuation, one timer for evidence
+// ---------------------------------------------------------------------------------------------
+
+test('task files past the read limit are a stated bound, and an unavailable one beyond it keeps the counts from being exact', { skip: skipWindows }, async () => {
+  const count = OPENSPEC_LIMITS.filesPerChange + 1;
+  const names = Array.from({ length: count }, (_, i) => `tasks-${String(i).padStart(3, '0')}.md`);
+  const tree: Record<string, string> = { 'changes/add-export/proposal.md': '# add-export\n' };
+  for (const name of names.slice(0, OPENSPEC_LIMITS.filesPerChange)) tree[`changes/add-export/${name}`] = '- [x] one\n';
+  const dir = project(tree);
+  const unavailable = names[count - 1]!;
+  const command = fakeCommand(['add-export'], {
+    async apply(scope, name) { return ok(applyFor(name, { progress: { total: 2, complete: 1 }, trackedFiles: names, unavailableFiles: [unavailable], tasks: [{ number: 1, text: 'one', checked: true, file: names[0]!, line: 1 }] })); },
+  });
+  const lookup = fakeEvidence({ completeness: complete });
+  await withService(depsOf({ command, evidence: lookup }), async h => {
+    const token = await tokenOf(h, dir);
+    const change = await h.post('change', changeBody(dir, token, worktree('add-export')));
+    assert.equal(change.status, 200);
+    assert.equal(change.body.reading.taskCounts.exact, false, 'the file beyond the cut that could not be read is not forgotten');
+    assert.equal(change.body.reading.taskCounts.total, null);
+    assert.equal(change.body.completeness.complete, false); assert.ok(change.body.completeness.reasons.includes('bound-reached'));
+    assert.equal(change.body.reading.stage, 'unknown');
+    const reply = await h.post('evidence', evidenceBody(dir, token, worktree('add-export')));
+    assert.equal(reply.status, 200);
+    assert.deepEqual(lookup.requests.at(-1)!.tasks, [], 'no task is matched by text from a reading that did not see every file');
+    assert.equal(reply.body.completeness.complete, false);
+  });
+});
+
+test('a change whose lists alone exceed the reply budget is trimmed, marked incomplete and never refused as too large', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const ids = Array.from({ length: 5000 }, (_, i) => `${String(i).padStart(5, '0')}-${'x'.repeat(120)}`);
+  const command = fakeCommand(['add-export'], { async status(scope, name) { return ok(statusFor(name, { applyRequires: ids, artifacts: [] })); } });
+  await withService(depsOf({ command }), async h => {
+    const token = await tokenOf(h, dir);
+    const reply = await h.post('change', changeBody(dir, token, worktree('add-export')));
+    assert.equal(reply.status, 200);
+    assert.ok(Buffer.byteLength(JSON.stringify(reply.body)) <= OPENSPEC_LIMITS.replyBytes, 'the serialised reply fits');
+    assert.equal(reply.body.completeness.complete, false); assert.ok(reply.body.completeness.reasons.includes('budget-reached'));
+    assert.ok(reply.body.reading.applyRequires.length < ids.length);
+    assert.ok(reply.body.reading.applyMissing.length < ids.length);
+  });
+  // A budget smaller than the shell of the reading can hold leaves a minimal incomplete reading, still not an error.
+  await withService(depsOf({ command }), async h => {
+    const token = await tokenOf(h, dir);
+    const reply = await h.post('change', changeBody(dir, token, worktree('add-export')));
+    assert.equal(reply.status, 200);
+    assert.ok(Buffer.byteLength(JSON.stringify(reply.body)) <= 4 * 1024);
+    assert.equal(reply.body.completeness.complete, false);
+  }, { facade: { replyBytes: 4 * 1024 } });
+});
+
+test('a file listing that stood in for the command goes on from its continuation under the same route line', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export', 'trim-notes']);
+  const pages = new Map<string | null, { names: string[]; next: string | null }>([[null, { names: ['add-export'], next: CURSOR_AFTER_ADD_EXPORT }], [CURSOR_AFTER_ADD_EXPORT, { names: ['trim-notes'], next: null }]]);
+  const files = fakeFiles({ async listChanges(root, options) { const page = pages.get(options.cursor)!; return { changes: page.names.map(name => summaryFor(worktree(name))), next: page.next, completeness: complete }; } });
+  const command = fakeCommand(['add-export', 'trim-notes'], { async list() { return { ok: false, outcome: 'unsupported', reason: 'version-mismatch' }; } });
+  await withService(depsOf({ files, command }), async h => {
+    const first = await h.post('changes', { directory: dir });
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.body.route, { kind: 'file', reason: 'version-mismatch', version: null, limitedToDefaultSchema: true });
+    assert.deepEqual(first.body.changes.map((c: ChangeSummary) => c.identity.name), ['add-export']);
+    assert.ok(typeof first.body.next === 'string');
+    const listed = command.log.filter(entry => entry.startsWith('list:')).length;
+    const second = await h.post('changes', { directory: dir, cursor: first.body.next });
+    assert.equal(second.status, 200);
+    assert.deepEqual(second.body.changes.map((c: ChangeSummary) => c.identity.name), ['trim-notes']);
+    assert.equal(second.body.next, null);
+    assert.deepEqual(second.body.route, first.body.route);
+    assert.equal(command.log.filter(entry => entry.startsWith('list:')).length, listed, 'the command was not asked to list again');
+    // A continuation that names no route reason, or holds no file-route text, or belongs to the archive, is invalid.
+    for (const cursor of [`f1.nonsense.${CURSOR_AFTER_ADD_EXPORT}`, 'f1.version-mismatch.garbage', 'f1.version-mismatch', 'f1.']) assert.equal((await h.post('changes', { directory: dir, cursor })).status, 400, cursor);
+    assert.equal((await h.post('changes', { directory: dir, archived: true, cursor: first.body.next })).status, 400);
+  });
+});
+
+test('evidence has one timer for the change read, the listings and the lookup: a slow lookup is a timed-out incomplete reply', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  let calls = 0;
+  const slow: EvidenceLookup = {
+    async lookup() { calls++; await new Promise(resolve => setTimeout(resolve, 300)); return { ok: true, reply: { available: true, reason: null, plans: [], matched: [], unmatched: [], unattached: [], completeness: complete } }; },
+  };
+  await withService(depsOf({ evidence: slow }), async h => {
+    const token = await tokenOf(h, dir);
+    const started = Date.now();
+    const reply = await h.post('evidence', evidenceBody(dir, token, worktree('add-export')));
+    assert.ok(Date.now() - started < 250, 'the reply did not wait for the lookup');
+    assert.equal(reply.status, 200);
+    assert.equal(reply.body.available, false); assert.equal(reply.body.reason, 'request-timed-out');
+    assert.deepEqual(reply.body.completeness, { complete: false, reasons: ['request-timed-out'] });
+    assert.ok(calls <= 1);
+  }, { facade: { requestDeadlineMs: 40 } });
+});

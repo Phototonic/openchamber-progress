@@ -10,7 +10,7 @@
 // listing, the read (on its own timer), a last `stillCurrent` check, then assembly within the reply budget.
 import {
   ARCHIVE_DATE_PREFIX, OPENSPEC_LIMITS, TEXT_CAPS, archiveChangeName, capText, isChangeIdentity, isEntryName,
-  INCOMPLETE_REASONS, isOpenSpecName, isRelativePath, isRootToken, isStage, isTestedRelease, jsonBytes, parsePlainVersion, stageOf, takeWithinBudget,
+  INCOMPLETE_REASONS, ROUTE_REASONS, isOpenSpecName, isRelativePath, isRootToken, isStage, isTestedRelease, jsonBytes, parsePlainVersion, stageOf, takeWithinBudget,
   type Artifact, type ArtifactCounts, type ChangeIdentity, type ChangeReading, type ChangeReply, type ChangeRequest, type ChangeSummary,
   type ChangesReply, type ChangesRequest, type CommandApply, type CommandResult, type CommandStatus, type Completeness, type ConfinedRoot,
   type DocumentEntry, type DocumentReply, type DocumentRequest, type EvidenceReply, type EvidenceRequest, type FacadeResult, type Gap,
@@ -271,6 +271,20 @@ function parseCommandCursor(cursor: string | null): { ok: true; after: string | 
   const name = Buffer.from(encoded, 'base64url').toString('utf8');
   return isSafeEntryName(name) && commandCursor(name) === cursor ? { ok: true, after: name } : { ok: false };
 }
+/**
+ * A file-route continuation handed out when the command could not list and the files answered in its place. It names the reason, so
+ * following it resumes the same file listing under the same route line without asking the command again.
+ */
+const FALLBACK_CURSOR = 'f1.';
+const fallbackCursor = (reason: RouteReason, inner: string): string => `${FALLBACK_CURSOR}${reason}.${inner}`;
+function parseFallbackCursor(cursor: string): { reason: RouteReason; inner: string } | null {
+  if (!cursor.startsWith(FALLBACK_CURSOR)) return null;
+  const rest = cursor.slice(FALLBACK_CURSOR.length);
+  const dot = rest.indexOf('.');
+  if (dot < 1) return null;
+  const reason = rest.slice(0, dot);
+  return (ROUTE_REASONS as readonly string[]).includes(reason) ? { reason: reason as RouteReason, inner: rest.slice(dot + 1) } : null;
+}
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 // ---------------------------------------------------------------------------------------------
@@ -298,11 +312,11 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
   const flights = new Map<string, { key: string; promise: Promise<unknown> }>();
 
   /** Run `work` under the request's own timer. `onTimeout` builds what is known when the timer ends first. */
-  function bounded<T>(work: (signal: AbortSignal) => Promise<T>, onTimeout: () => T): Promise<T> {
+  function bounded<T>(work: (signal: AbortSignal) => Promise<T>, onTimeout: () => T, ms: number = deadlineMs): Promise<T> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ended = new Promise<T>((resolve, reject) => {
-      timer = setTimeout(() => { controller.abort(); try { resolve(onTimeout()); } catch (error) { reject(error); } }, deadlineMs);
+      timer = setTimeout(() => { controller.abort(); try { resolve(onTimeout()); } catch (error) { reject(error); } }, ms);
     });
     const running = work(controller.signal);
     running.catch(() => undefined);
@@ -471,7 +485,13 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     const taskFiles: TaskFile[] = [];
     const gaps: Gap[] = reading.gaps.filter(gap => !(gap.reason === 'file-unreadable' && gap.file !== undefined));
     const tasks = reading.tasks.map(task => ({ ...task }));
-    const names = [...new Set([...reading.taskFiles.map(file => file.file), ...tasks.map(task => task.file)])].slice(0, OPENSPEC_LIMITS.filesPerChange);
+    const allNames = [...new Set([...reading.taskFiles.map(file => file.file), ...tasks.map(task => task.file)])];
+    const names = allNames.slice(0, OPENSPEC_LIMITS.filesPerChange);
+    // Files past the read limit are not opened and not dropped silently: the cut is a stated bound, and a file the command
+    // already reported as unavailable beyond it still keeps the counts from being exact.
+    const beyond = allNames.slice(OPENSPEC_LIMITS.filesPerChange);
+    if (beyond.length > 0) gaps.push({ reason: 'bound-reached' });
+    const unreadBeyond = beyond.some(file => reading.taskFiles.some(f => f.file === file && f.state === 'not-read'));
     for (const file of names) {
       if (signal.aborted) { gaps.push({ reason: 'request-timed-out' }); break; }
       const reported = reading.taskFiles.find(f => f.file === file);
@@ -491,7 +511,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     }
     // A tracked file that is not there yet is not a file that could not be read: counts are exact again, and say so.
     let taskCounts = reading.taskCounts;
-    if (taskCounts.tracking === 'tracked' && !taskCounts.exact && taskFiles.every(file => file.state !== 'not-read')) {
+    if (taskCounts.tracking === 'tracked' && !taskCounts.exact && !unreadBeyond && taskFiles.every(file => file.state !== 'not-read')) {
       taskCounts = taskFiles.every(file => file.state === 'not-written')
         ? { tracking: 'not-written', checked: 0, total: null, exact: true }
         : { tracking: 'tracked', checked: progress.complete, total: progress.total, exact: true };
@@ -566,15 +586,36 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
   function fitChange(loaded: Loaded): ChangeReply {
     const slack = 96;
     const probe = completenessOf(loaded.completeness, ['budget-reached']);
-    const shell = (reading: ChangeReading) => jsonBytes({ route: loaded.route, reading: { ...reading, tasks: [], documents: [] }, completeness: probe }) + slack;
-    const docs = takeWithinBudget(loaded.reading.documents, shell(loaded.reading), budget);
-    const rest = takeWithinBudget(loaded.reading.tasks, shell(loaded.reading) + jsonBytes(docs.items), budget);
+    const fits = (reading: ChangeReading, completeness: Completeness): boolean => jsonBytes({ route: loaded.route, reading, completeness }) <= budget;
+    // Everything but the tasks and documents is the shell; its lists (apply requirements, files, artifacts) are trimmed first
+    // when they alone would not fit, by halving the largest until they do.
+    let head: ChangeReading = { ...loaded.reading, tasks: [], documents: [] };
+    let trimmed = false;
+    const shellBytes = (reading: ChangeReading): number => jsonBytes({ route: loaded.route, reading, completeness: probe }) + slack;
+    const lists = ['applyRequires', 'applyMissing', 'taskFiles', 'artifacts'] as const;
+    while (shellBytes(head) > budget) {
+      let largest: typeof lists[number] | null = null;
+      let largestBytes = 0;
+      for (const key of lists) {
+        const list = head[key];
+        if (list === null || list.length === 0) continue;
+        const bytes = jsonBytes(list);
+        if (bytes > largestBytes) { largest = key; largestBytes = bytes; }
+      }
+      if (largest === null) break;
+      const list = head[largest] as unknown[];
+      head = { ...head, [largest]: list.slice(0, Math.floor(list.length / 2)) };
+      trimmed = true;
+    }
+    const docs = takeWithinBudget(loaded.reading.documents, shellBytes(head), budget);
+    const rest = takeWithinBudget(loaded.reading.tasks, shellBytes(head) + jsonBytes(docs.items), budget);
     const omitted = docs.omitted + rest.omitted;
-    let completeness = omitted > 0 ? probe : loaded.completeness;
-    let reading: ChangeReading = { ...loaded.reading, tasks: rest.items, documents: docs.items };
-    // Last resort for an artifact or gap list that is itself too large: keep the facts, drop the lists.
-    if (jsonBytes({ route: loaded.route, reading, completeness }) > budget) {
-      reading = { ...reading, tasks: [], documents: [], artifacts: reading.artifacts === null ? null : [], taskFiles: [], gaps: gapsOf(reading.gaps).slice(0, 1) };
+    let completeness = omitted > 0 || trimmed ? probe : loaded.completeness;
+    let reading: ChangeReading = { ...head, tasks: rest.items, documents: docs.items };
+    // Last resort for anything still too large (long gap lists, for one): keep the facts, drop the lists. The reply that goes out
+    // is always measured, never assumed to fit.
+    if (!fits(reading, completeness)) {
+      reading = { ...loaded.reading, tasks: [], documents: [], artifacts: loaded.reading.artifacts === null ? null : [], taskFiles: [], applyRequires: [], applyMissing: [], gaps: gapsOf(loaded.reading.gaps).slice(0, 1) };
       completeness = probe;
     }
     return { route: loaded.route, reading, completeness };
@@ -716,7 +757,15 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
 
       let next: string | null = null;
       let pagedByCommand = false;
-      if (choice.use === 'command' && !archived) {
+      const resumed = cursor !== null ? parseFallbackCursor(cursor) : null;
+      if (cursor !== null && cursor.startsWith(FALLBACK_CURSOR) && resumed === null) return refuse('invalid');
+      if (resumed !== null) {
+        // The previous page was a file listing in place of the command: it goes on as one, under the route line it had.
+        route = fileRoute(resumed.reason);
+        const listing = await fileSummaries(scope, archived, resumed.inner);
+        acc.summaries.push(...listing.summaries); reasons.push(...listing.reasons);
+        next = listing.next === null ? null : fallbackCursor(resumed.reason, listing.next);
+      } else if (choice.use === 'command' && !archived) {
         if (cursor !== null && !cursor.startsWith(COMMAND_CURSOR)) return refuse('conflict');
         const page = await commandPage(scope, cursor, signal, acc.summaries);
         if ('badCursor' in page) return refuse('conflict');
@@ -728,7 +777,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
           acc.summaries.length = 0;
           const fallback = await fileSummaries(scope, false, null);
           acc.summaries.push(...fallback.summaries); reasons.push(...fallback.reasons);
-          if (page.result.outcome === 'unsupported') { route = fileRoute(page.result.reason); next = fallback.next; }
+          if (page.result.outcome === 'unsupported') { route = fileRoute(page.result.reason); next = fallback.next === null ? null : fallbackCursor(page.result.reason, fallback.next); }
           else { route = { ...route, limitedToDefaultSchema: true }; reasons.push(page.result.reason); if (fallback.next !== null) reasons.push('bound-reached'); }
         }
       } else {
@@ -815,57 +864,64 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       if (request.identity.origin.kind === 'worktree' && !opened.matches(request.token)) return refuse('conflict');
       return unavailable('store-unavailable');
     }
+    // One request has one timer: what the change read used is not available again to the listings, the lookup and the assembly.
+    const startedAt = Date.now();
     const { root, loaded } = await loadFor({ directory: request.directory, token: request.token, identity: request.identity });
     const { scope, reading } = loaded;
     if (scope === null) return unavailable('request-timed-out');
+    const remaining = deadlineMs - (Date.now() - startedAt);
+    if (remaining <= 0) return unavailable('request-timed-out');
+    return bounded(async signal => {
+      // The link table is only correct when the listings are complete and the task list is whole; anything less is downgraded.
+      const active = await listNames(scope.root, false);
+      const archivedEntries = await listNames(scope.root, true);
+      const gaps: ReasonCode[] = [];
+      const activeComplete = 'names' in active && active.complete;
+      const archivedComplete = 'names' in archivedEntries && archivedEntries.complete;
+      if (!activeComplete) gaps.push('names' in active ? 'bound-reached' : active.unreadable);
+      if (!archivedComplete) gaps.push('names' in archivedEntries ? 'bound-reached' : archivedEntries.unreadable);
+      // The task list is whole only when the whole reading is: any gap the reading carries, whatever its reason, withholds the tasks.
+      const tasksComplete = loaded.completeness.complete && reading.taskCounts.exact && reading.taskCounts.tracking !== 'unknown'
+        && reading.taskFiles.every(file => file.state !== 'not-read') && reading.tasks.every(task => !task.textTruncated);
+      if (!tasksComplete) {
+        const cause = loaded.completeness.reasons.find(reason => !FACT_ONLY.has(reason)) ?? reading.taskFiles.find(file => file.state === 'not-read')?.reason;
+        gaps.push(cause ?? 'bound-reached');
+      }
 
-    // The link table is only correct when the listings are complete and the task list is whole; anything less is downgraded.
-    const active = await listNames(scope.root, false);
-    const archivedEntries = await listNames(scope.root, true);
-    const gaps: ReasonCode[] = [];
-    const activeComplete = 'names' in active && active.complete;
-    const archivedComplete = 'names' in archivedEntries && archivedEntries.complete;
-    if (!activeComplete) gaps.push('names' in active ? 'bound-reached' : active.unreadable);
-    if (!archivedComplete) gaps.push('names' in archivedEntries ? 'bound-reached' : archivedEntries.unreadable);
-    // The task list is whole only when the whole reading is: any gap the reading carries, whatever its reason, withholds the tasks.
-    const tasksComplete = loaded.completeness.complete && reading.taskCounts.exact && reading.taskCounts.tracking !== 'unknown'
-      && reading.taskFiles.every(file => file.state !== 'not-read') && reading.tasks.every(task => !task.textTruncated);
-    if (!tasksComplete) {
-      const cause = loaded.completeness.reasons.find(reason => !FACT_ONLY.has(reason)) ?? reading.taskFiles.find(file => file.state === 'not-read')?.reason;
-      gaps.push(cause ?? 'bound-reached');
-    }
 
-    const result = await evidence.lookup({
-      root: scope.root, identity: request.identity, storeId: request.storeId, binding: request.binding,
-      // With the tasks not all read, nothing is matched by text: a repeated task in an unread file would make a wrong match look unique.
-      tasks: tasksComplete ? reading.tasks.map(task => ({ file: task.file, line: task.line, text: task.text })) : [],
-      activeNames: 'names' in active ? active.names : [],
-      archivedNames: 'names' in archivedEntries ? archivedEntries.names.filter(name => ARCHIVE_DATE_PREFIX.test(name) && archiveChangeName(name) !== null) : [],
-    });
-    if (!result.ok) return refuse(result.code);
-    let reply = result.reply;
-    if (gaps.length > 0) {
-      // A listing that is not complete cannot rule out another owner of a name: links inferred from the listings are not kept.
-      const dropped = new Set<string>();
-      const key = (plan: { source: string; plan: string }) => `${plan.source}\0${plan.plan}`;
-      const plans = reply.plans.filter(link => {
-        const inferred = (link.movedWithArchive && !(activeComplete && archivedComplete)) || (request.identity.archive === null && !archivedComplete);
-        if (inferred) dropped.add(key(link.plan));
-        return !inferred;
+      if (signal.aborted) return unavailable('request-timed-out');
+      const result = await evidence.lookup({
+        root: scope.root, identity: request.identity, storeId: request.storeId, binding: request.binding,
+        // With the tasks not all read, nothing is matched by text: a repeated task in an unread file would make a wrong match look unique.
+        tasks: tasksComplete ? reading.tasks.map(task => ({ file: task.file, line: task.line, text: task.text })) : [],
+        activeNames: 'names' in active ? active.names : [],
+        archivedNames: 'names' in archivedEntries ? archivedEntries.names.filter(name => ARCHIVE_DATE_PREFIX.test(name) && archiveChangeName(name) !== null) : [],
       });
-      reply = {
-        ...reply, plans,
-        matched: reply.matched.filter(match => !dropped.has(key(match.plan))),
-        unmatched: reply.unmatched.filter(row => !dropped.has(key(row.plan))),
-      };
-    }
-    reply = { ...reply, completeness: completenessOf(reply.completeness, gaps) };
-    if (jsonBytes(reply) > budget) {
-      const unmatched = takeWithinBudget(reply.unmatched, jsonBytes({ ...reply, unmatched: [] }) + 96, budget);
-      reply = { ...reply, unmatched: unmatched.items, completeness: completenessOf(reply.completeness, ['budget-reached']) };
-    }
-    await current(root, ...(scope.root !== root ? [scope.root] : []));
-    return reply;
+      if (!result.ok) return refuse(result.code);
+      let reply = result.reply;
+      if (gaps.length > 0) {
+        // A listing that is not complete cannot rule out another owner of a name: links inferred from the listings are not kept.
+        const dropped = new Set<string>();
+        const key = (plan: { source: string; plan: string }) => `${plan.source}\0${plan.plan}`;
+        const plans = reply.plans.filter(link => {
+          const inferred = (link.movedWithArchive && !(activeComplete && archivedComplete)) || (request.identity.archive === null && !archivedComplete);
+          if (inferred) dropped.add(key(link.plan));
+          return !inferred;
+        });
+        reply = {
+          ...reply, plans,
+          matched: reply.matched.filter(match => !dropped.has(key(match.plan))),
+          unmatched: reply.unmatched.filter(row => !dropped.has(key(row.plan))),
+        };
+      }
+      reply = { ...reply, completeness: completenessOf(reply.completeness, gaps) };
+      if (jsonBytes(reply) > budget) {
+        const unmatched = takeWithinBudget(reply.unmatched, jsonBytes({ ...reply, unmatched: [] }) + 96, budget);
+        reply = { ...reply, unmatched: unmatched.items, completeness: completenessOf(reply.completeness, ['budget-reached']) };
+      }
+      await current(root, ...(scope.root !== root ? [scope.root] : []));
+      return reply;
+    }, () => unavailable('request-timed-out'), remaining);
   }
 
   return {
