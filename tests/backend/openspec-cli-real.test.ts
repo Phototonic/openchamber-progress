@@ -7,7 +7,7 @@ import { createCommandRunner } from '../../service/openspec-cli.ts';
 import { createConfinedReader } from '../../service/openspec-root.ts';
 import { createRunFolders } from '../../service/openspec-runfolder.ts';
 import { TESTED_RELEASES, isTestedRelease, type CommandApply, type CommandListRow, type CommandStatus, type ConfinedRoot } from '../../shared/openspec.ts';
-import { PINS_DIR, canMakeUnreadable, copyRoot, disposableEnv, rootPinSets, snapshotTree } from './openspec-fixture.ts';
+import { PINS_DIR, canMakeUnreadable, copyRoot, disposableEnv, prefixLayout, realSearchPath, rootPinSets, snapshotTree, testedReleases } from './openspec-fixture.ts';
 
 // Opt-in: the real installed command, through the runner only. Skipped unless the environment names where the
 // command is installed.
@@ -16,16 +16,31 @@ import { PINS_DIR, canMakeUnreadable, copyRoot, disposableEnv, rootPinSets, snap
 //                              with the system's path delimiter. Not set: this file is skipped.
 //   AP_OPENSPEC_REAL_REQUIRED  `1` makes a missing command a failure instead of a skip (the native Windows job sets it).
 //   AP_OPENSPEC_REAL_RELEASE   when set, the command must report exactly this release.
+//   AP_OPENSPEC_REAL_ROOT      a folder that holds one lock-installed prefix per lock folder, named by the release
+//                              (`<root>/<release>`, laid out by `installRelease`). When set, the test runs once per lock
+//                              folder against that folder's prefix and the real `node` of this process, nothing may be
+//                              skipped, a lock folder without an installation fails, and the command must report
+//                              exactly the release of its folder. The native Windows job sets it.
 //
 // It compares the runner's readings with the pinned replies of the release the command reports, and runs the canary:
 // a root whose configuration and project schema carry hook-like keys and templates that would write a marker file if
-// anything ran them must be read with no marker and with every file keeping its bytes and times. A native
-// `openspec.exe` on Windows, other package managers' layouts and the reader's swap race on Windows stay unverified.
+// anything ran them must be read with no marker and with every file keeping its bytes and times. Both tested releases
+// are proven in npm form only: a native `openspec.exe` on Windows, other package managers' layouts and the reader's
+// swap race on Windows stay unverified.
 
 const dirs = (process.env.AP_OPENSPEC_REAL_DIRS ?? '').split(path.delimiter).filter(Boolean);
-const required = process.env.AP_OPENSPEC_REAL_REQUIRED === '1';
+const installedRoot = process.env.AP_OPENSPEC_REAL_ROOT;
+const required = process.env.AP_OPENSPEC_REAL_REQUIRED === '1' || installedRoot !== undefined;
 const expectedRelease = process.env.AP_OPENSPEC_REAL_RELEASE;
 const skip = dirs.length === 0 && !required ? 'AP_OPENSPEC_REAL_DIRS is not set (no installed command to run)' : false;
+
+interface Target { label: string; dirs: string[]; release: string | undefined; command?: string }
+const targets: Target[] = installedRoot !== undefined
+  ? testedReleases().map((release) => {
+      const layout = prefixLayout(path.join(installedRoot, release));
+      return { label: release, dirs: realSearchPath(layout), release, command: layout.command };
+    })
+  : [{ label: 'installed command', dirs, release: expectedRelease }];
 
 const win = process.platform === 'win32';
 const scratch = mkdtempSync(path.join(realpathSync(tmpdir()), 'openspec-real-'));
@@ -59,10 +74,10 @@ function expectedApply(stdout: any): CommandApply {
 }
 const ok = <T>(result: { ok: boolean }): T => { assert.equal(result.ok, true, JSON.stringify(result)); return (result as unknown as { value: T }).value; };
 
-function runner() {
-  const home = path.join(scratch, 'disposable');
-  const env = disposableEnv(home, dirs) as NodeJS.ProcessEnv;
-  const state = path.join(scratch, 'state');
+function runner(label: string, searchDirs: readonly string[]) {
+  const home = path.join(scratch, label, 'disposable');
+  const env = disposableEnv(home, searchDirs) as NodeJS.ProcessEnv;
+  const state = path.join(scratch, label, 'state');
   mkdirSync(state, { recursive: true, mode: 0o700 });
   const runFolders = createRunFolders({
     environment: win
@@ -78,10 +93,11 @@ async function open(reader: ReturnType<typeof createConfinedReader>, folder: str
   return (opened as { root: ConfinedRoot }).root;
 }
 
-test('the real command: replies equal the pins of its release, and the canary finds no marker', { skip }, async () => {
-  assert.ok(dirs.length > 0, 'AP_OPENSPEC_REAL_REQUIRED is set but AP_OPENSPEC_REAL_DIRS is not: the real command must not be skipped');
-  const { runner: route, state, reader } = runner();
-  const first = copyRoot('basic', path.join(scratch, 'probe'));
+const runTarget = async ({ label, dirs: searchDirs, release: expectedRelease, command }: Target): Promise<void> => {
+  assert.ok(searchDirs.length > 0, 'AP_OPENSPEC_REAL_REQUIRED is set but AP_OPENSPEC_REAL_DIRS is not: the real command must not be skipped');
+  if (command !== undefined) assert.ok(existsSync(command), `no installation for ${label}: the lock folder was not installed`);
+  const { runner: route, state, reader } = runner(label, searchDirs);
+  const first = copyRoot('basic', path.join(scratch, label, 'probe'));
   const probed = await route.probe(await open(reader, first.root));
   if (!probed.ok) {
     // An installed release that is not tested is a correct refusal; there is nothing to compare, unless a release was expected.
@@ -99,7 +115,7 @@ test('the real command: replies equal the pins of its release, and the canary fi
   let compared = 0;
   for (const set of rootPinSets()) {
     if (set.conditions.some(c => c.kind === 'unreadable') && !canMakeUnreadable()) continue;
-    const copy = copyRoot(set.root, path.join(scratch, 'roots'), set.conditions, set.name);
+    const copy = copyRoot(set.root, path.join(scratch, label, 'roots'), set.conditions, set.name);
     try {
       const root = await open(reader, copy.root);
       const scope = { root, store: null, signal: new AbortController().signal };
@@ -130,4 +146,10 @@ test('the real command: replies equal the pins of its release, and the canary fi
   await route.drain();
   assert.deepEqual(readdirSync(path.join(state, 'agent-progress-runtime', 'runs')), [], 'every run folder was removed');
   first.remove();
-});
+};
+
+for (const target of targets) {
+  test(`the real command, ${target.label}, npm form: replies equal the pins of its release, and the canary finds no marker`, { skip }, () => runTarget(target));
+}
+
+test('not verified here: a real standalone openspec.exe on Windows, other package managers\' layouts, and the reader\'s race on Windows between inspecting a path and opening the file', { todo: 'stated limits of the real-release proof; see the compatibility guide' });
