@@ -215,8 +215,8 @@ try {
     const remote = await evaluate<string[]>(`['page','panel','status'].flatMap(f=>{const w=frame(f).contentWindow;return w.performance.getEntriesByType('resource').map(e=>e.name).filter(n=>!n.startsWith(w.location.origin))})`);
     check('V3:no-remote-asset-loads', remote.length === 0 && await guest<boolean>('panel', `return !d.querySelector('[data-testid="progress-group-needs-you"] img,[data-testid="progress-group-needs-you"] script,[data-testid="progress-group-needs-you"] iframe')`), remote);
     check('V3:assignment-recorded-only', F.decision.assignment === 'other' && /Helper session/.test(F.decision.meta) && F.review.assignment === undefined && F.review.meta === '', [F.decision.meta, F.review.meta]);
-    check('V3:details-provenance-separate-from-relay-history', F.decision.source?.mode === 'direct' && F.decision.source.text === 'Details reported directly by Planner session'
-      && F.decision.reports.includes('parent-relay:Task reported by Planner session for Helper session') && F.decision.reports.includes('direct:Task reported directly by Helper session') && F.unknown.source === null, F.decision);
+    check('V3:details-provenance-separate-from-relay-history', F.decision.source?.mode === 'direct' && F.decision.source.text === 'Details from Planner session'
+      && F.decision.reports.includes('parent-relay:Task via Planner session for Helper session') && F.decision.reports.includes('direct:Task from Helper session') && F.unknown.source === null, F.decision);
     check('V3:reporter-fallback-labelled', F.review.reports.includes('reporter:Last reported by Planner session · report mode unavailable'), F.review.reports);
     const exact = order.map((id) => F[id].wait);
     check('V3:exact-waits', exact.every((w) => w.kind === 'exact' && w.timing === 'exact' && w.tag === 'TIME' && /^\d+ h( \d+ min)?$/.test(w.text) && /^Blocked since .+$/.test(w.title) && Number(w.elapsed) > 170 * 60_000 && Number(w.elapsed) < 200 * 60_000), exact);
@@ -538,7 +538,7 @@ try {
     await wait('panel', `d.querySelector('${ART()}')?.dataset.revision==='${revRelay}'&&d.querySelector('${NY()}[data-count="6"]')`, 'relays painted');
     const relay = await facts('panel', 'decision');
     const announced = await guest<string[]>('panel', `return w.__qaAnnounce`);
-    race('V4:repeated-relay-no-multiplication', same(await rows('panel'), ['decision', 'dependency', 'review', 'external', 'other', 'unknown']) && relay.reports.filter((r: string) => r.startsWith('parent-relay:')).length === 1 && relay.source?.text === 'Details reported directly by Planner session' && announced.length === 0, { reports: relay.reports, announced });
+    race('V4:repeated-relay-no-multiplication', same(await rows('panel'), ['decision', 'dependency', 'review', 'external', 'other', 'unknown']) && relay.reports.filter((r: string) => r.startsWith('parent-relay:')).length === 1 && relay.source?.text === 'Details from Planner session' && announced.length === 0, { reports: relay.reports, announced });
 
     // Held pre-cleanup replies released after authoritative archive / delete: nothing returns.
     for (const action of ['archive', 'delete'] as const) {

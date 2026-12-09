@@ -128,6 +128,7 @@ const RUSSIAN = {
   '; linked to {names} (no recorded assignment)': '; связана с {names} (назначение не записано)',
   'the selected session': 'выбранная сессия', 'The selected session': 'Выбранная сессия',
   'reported by {reporter} for {attributed}': 'передан сессией {reporter} за {attributed}', 'reported directly by {reporter}': 'напрямую от сессии {reporter}',
+  'via {reporter} for {attributed}': 'через сессию {reporter} за {attributed}', 'from {reporter}': 'от сессии {reporter}',
   'Details and task {report}': 'Сведения и задача: {report}', 'Details {report}': 'Сведения: {report}', 'Task {report}': 'Задача: {report}',
   'Last reported by {name} · report mode unavailable': 'Последний отчёт от {name} · режим отчёта недоступен', 'Reported': 'По отчёту',
   'Reported by': 'Автор отчёта', 'Last reported by': 'Последний отчёт от', '{reporter}, relayed for {attributed}': '{reporter}, передано за {attributed}', '{name} · report mode unavailable': '{name} · режим отчёта недоступен',
@@ -246,6 +247,7 @@ const CHINESE: Record<CopyKey, string> = {
   '; linked to {names} (no recorded assignment)': '；关联到 {names}（未记录分配）',
   'the selected session': '所选会话', 'The selected session': '所选会话',
   'reported by {reporter} for {attributed}': '由 {reporter} 为 {attributed} 报告', 'reported directly by {reporter}': '由 {reporter} 直接报告',
+  'via {reporter} for {attributed}': '经 {reporter} 代 {attributed} 报告', 'from {reporter}': '来自 {reporter}',
   'Details and task {report}': '详情与任务：{report}', 'Details {report}': '详情：{report}', 'Task {report}': '任务：{report}',
   'Last reported by {name} · report mode unavailable': '上次报告者：{name} · 报告模式不可用', 'Reported': '报告',
   'Reported by': '报告者', 'Last reported by': '上次报告者', '{reporter}, relayed for {attributed}': '{reporter}，为 {attributed} 转述', '{name} · report mode unavailable': '{name} · 报告模式不可用',
@@ -1999,7 +2001,7 @@ function rowFacts(p: Paint, row: ProgressRow) {
   const lines: { text: string; report?: string; blocker?: string }[] = [];
   const b = item.status === 'blocked' && item.reportedBlocker?.state === 'reported' ? item.reportedBlocker : null;
   const reports = reportsFor(item.id, p.detail.contributions);
-  const describe = (mode: string, reporter: string, attributed: string) => reportPhrase(mode, reporter, attributed, p.label, locale);
+  const describe = (mode: string, reporter: string, attributed: string) => shortReportPhrase(mode, reporter, attributed, p.label, locale);
   let joined = false;
   if (b) {
     const same = reports.find((r) => r.mode === b.mode && r.reporterSessionId === b.reporterSessionId && r.attributedSessionId === b.attributedSessionId);
@@ -2586,9 +2588,13 @@ function revisionTime(iso: string, env: Env, absolute = false) {
   return time;
 }
 function userCancellation(locale: InterfaceLanguage) { return el('span', 'ap-muted', cancelCopy(locale).history); }
-/** The task rail's short report value: the reporting session, or "<reporter>, relayed for <credited session>" for a parent relay. Activity builds its rows from the same keys. */
+/** The task rail's short report value: the reporting session, or "<reporter>, relayed for <credited session>" for a parent relay. Activity rows and blocker-detail lines use `shortReportPhrase` instead. */
 export function railReport(mode: string, reporter: string, attributed: string, label: (id: string) => string, locale: InterfaceLanguage) {
   return mode === 'parent-relay' ? say('{reporter}, relayed for {attributed}', locale, { reporter: label(reporter), attributed: label(attributed) }) : label(reporter);
+}
+/** The short reporter phrase of a blocker-detail line and an Activity row: "via <reporter> for <credited session>" for a parent relay, "from <reporter>" otherwise. */
+export function shortReportPhrase(mode: string, reporter: string, attributed: string, label: (id: string) => string, locale: InterfaceLanguage) {
+  return say(mode === 'parent-relay' ? 'via {reporter} for {attributed}' : 'from {reporter}', locale, { reporter: label(reporter), attributed: label(attributed) });
 }
 export function reportPhrase(mode: string, reporter: string, attributed: string, label: (id: string) => string, locale: InterfaceLanguage) {
   return say(mode === 'parent-relay' ? 'reported by {reporter} for {attributed}' : 'reported directly by {reporter}', locale, {
@@ -2600,7 +2606,7 @@ const ACTIVITY_EN = {
   title: 'Activity', older: 'Older updates', newer: 'Newer updates', coordinator: 'Coordinator', child: 'Sub-agent',
   loading: 'Loading activity…', failed: 'Activity is unavailable.', noIds: 'No task IDs reported',
   unavailable: 'Report details unavailable', newReports: 'New updates are available. Close and reopen Activity to see them.',
-  showIds: 'Show task IDs', taskIds: (ids: string) => `Task IDs: ${ids}`, reportedBy: (label: string, value: string) => `${label}: ${value}`, range: (newest: number, oldest: number) => `Showing updates ${oldest}–${newest}`,
+  showIds: 'Show task IDs', taskIds: (ids: string) => `Task IDs: ${ids}`, range: (newest: number, oldest: number) => `Showing updates ${oldest}–${newest}`,
 };
 const ACTIVITY_COPY: Record<InterfaceLanguage, typeof ACTIVITY_EN> = {
   en: ACTIVITY_EN,
@@ -2608,13 +2614,13 @@ const ACTIVITY_COPY: Record<InterfaceLanguage, typeof ACTIVITY_EN> = {
     title: 'Активность', older: 'Более ранние обновления', newer: 'Более поздние обновления', coordinator: 'Координатор', child: 'Субагент',
     loading: 'Загрузка обновлений…', failed: 'Не удалось загрузить обновления.', noIds: 'Идентификаторы задач не указаны',
     unavailable: 'Сведения об отчёте недоступны', newReports: 'Есть новые обновления. Закройте и снова откройте раздел «Активность», чтобы увидеть их.',
-    showIds: 'Показать идентификаторы задач', taskIds: ids => `Идентификаторы задач: ${ids}`, reportedBy: (label, value) => `${label}: ${value}`, range: (newest, oldest) => `Показаны обновления ${oldest}–${newest}`,
+    showIds: 'Показать идентификаторы задач', taskIds: ids => `Идентификаторы задач: ${ids}`, range: (newest, oldest) => `Показаны обновления ${oldest}–${newest}`,
   },
   'zh-CN': {
     title: '活动', older: '较早的更新', newer: '较新的更新', coordinator: '协调者', child: '子代理',
     loading: '正在加载活动…', failed: '无法加载活动。', noIds: '未报告任务 ID',
     unavailable: '报告详情不可用', newReports: '有新的更新。请关闭并重新打开“活动”查看。',
-    showIds: '显示任务 ID', taskIds: ids => `任务 ID：${ids}`, reportedBy: (label, value) => `${label}：${value}`, range: (newest, oldest) => `显示第 ${oldest}–${newest} 次更新`,
+    showIds: '显示任务 ID', taskIds: ids => `任务 ID：${ids}`, range: (newest, oldest) => `显示第 ${oldest}–${newest} 次更新`,
   },
 };
 
@@ -2681,7 +2687,7 @@ export function planActivityBlock(plan: PlanView, view: PlanActivityView, env: E
         else if (row.kind === 'unavailable') li.append(el('span', 'ap-muted', t.unavailable));
         else {
           const who = row.reporterSessionId === plan.ownerSessionId ? t.coordinator : t.child;
-          li.append(el('span', 'ap-activity-report', `${who} · ${t.reportedBy(say('Reported by', locale), railReport(row.mode, row.reporterSessionId, row.attributedSessionId, label, locale))}`));
+          li.append(el('span', 'ap-activity-report', `${who} · ${shortReportPhrase(row.mode, row.reporterSessionId, row.attributedSessionId, label, locale)}`));
           // Identifiers stay out of the row (and out of the page) until the section's one control shows them.
           if (ids) li.append(el('span', 'ap-activity-report ap-muted', row.itemIds.length ? t.taskIds(row.itemIds.join(', ')) : t.noIds));
         }
