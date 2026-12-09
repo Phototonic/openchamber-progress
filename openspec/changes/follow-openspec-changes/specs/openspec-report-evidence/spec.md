@@ -18,7 +18,7 @@ A change's artifacts, checkbox states, counts and stage SHALL come only from its
 
 ### Requirement: A plan is linked to a change only by its recorded document
 
-A reported plan SHALL be linked to a change only when the document path recorded for it in the verified source canonically names a file inside that change's folder in the same root. A link MUST NOT be made from a name, a title, a session, a directory alone or task order. When the recorded path could name more than one change, the plan SHALL be listed as not attached, with the reason.
+A reported plan SHALL be linked to a change only when the document path recorded for it in the verified source, compared as text with the root the service resolved, names a file inside that change's folder. The service MUST NOT open or resolve a recorded path. A link MUST NOT be made from a name, a title, a session, a directory alone or task order. When the recorded path could name more than one change, the plan SHALL be listed as not attached, with the reason.
 
 #### Scenario: The same name in two worktrees
 - **WHEN** two worktrees each hold a change `add-export` and one reported plan records the task file of the first
@@ -31,6 +31,14 @@ A reported plan SHALL be linked to a change only when the document path recorded
 #### Scenario: Reopening
 - **WHEN** a linked plan is finished and later reopened, or an archived change is moved back to the active changes, or the frame is reloaded
 - **THEN** the plan's history is shown on the same change as before, and on no other
+
+#### Scenario: The recorded path is only compared
+- **WHEN** a plan's recorded document path leads through a link, or names a file that no longer exists
+- **THEN** it is compared as text only, and nothing is opened or resolved for it
+
+#### Scenario: The reporting worktree was removed
+- **WHEN** a plan was reported from a worktree that no longer exists, for a change that now lives in another worktree
+- **THEN** the plan is linked to no change, and History does not claim that nothing was reported
 
 #### Scenario: A new change takes the archived one's name
 - **WHEN** an archive entry has the name of an active change once its leading date is removed, and a plan records the active path

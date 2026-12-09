@@ -16,6 +16,10 @@ The rail and the board SHALL each offer one entry, inside an existing menu, that
 - **WHEN** a change's stage is unknown
 - **THEN** it is listed after the five stages under a heading that says the stage is not known, with the reason on its row, and it stays selectable
 
+#### Scenario: Unusual names
+- **WHEN** a change folder's name does not match the shared name pattern, or holds control or direction-changing characters
+- **THEN** its row shows a cleaned, shortened label without those characters, and the change stays readable through files
+
 #### Scenario: Nothing to list
 - **WHEN** the worktree has no OpenSpec folder, or has one without changes
 - **THEN** one line says which of the two it is, and a failed read says so with a retry instead of either line
@@ -108,7 +112,8 @@ For a change, Document SHALL offer the proposal, the design, each capability's s
 
 #### Scenario: Inert content
 - **WHEN** a document contains HTML, an image, a script-looking block or a link
-- **THEN** HTML is inert, an image shows only its alternative text, and only explicit activation of a valid web link asks the host to open it
+- **THEN** HTML is inert, an image shows only its alternative text, and only explicit activation of an `http` or `https` link asks the host to open it
+- **AND** a link of any other kind is shown as text and cannot be activated
 
 #### Scenario: Missing and unreadable documents
 - **WHEN** the design is not written and one spec delta is larger than the document limit
@@ -116,7 +121,7 @@ For a change, Document SHALL offer the proposal, the design, each capability's s
 
 ### Requirement: The read route is stated in one quiet line
 
-The stage board and an open change SHALL state the read route in one quiet line with the time of the reading and a Refresh action. On the file route the line SHALL say that only the default schema is read and why: the command was not found, its version is not supported, it is not used on this system, or it failed. It MUST NOT be a banner, and it MUST NOT offer an action that installs, approves or configures anything.
+The stage board and an open change SHALL state the read route in one quiet line with the time of the reading and a Refresh action. On the file route the line SHALL say that only the default schema is read and why: the command was not found, its version or its installed form is not supported, it cannot be used for this folder, or it failed. It MUST NOT be a banner, and it MUST NOT offer an action that installs, approves or configures anything.
 
 #### Scenario: Command route
 - **WHEN** a reading came from the command
@@ -125,6 +130,10 @@ The stage board and an open change SHALL state the read route in one quiet line 
 #### Scenario: File route
 - **WHEN** the command was not found
 - **THEN** the line says that files were read directly with the default schema only, that the `openspec` command was not found, and offers Refresh
+
+#### Scenario: Installed form not supported
+- **WHEN** the installed command is a launcher or wrapper the service does not start
+- **THEN** the line says that files were read directly because this way of installing the command is not supported, in one plain sentence
 
 #### Scenario: Refresh
 - **WHEN** the reader activates Refresh

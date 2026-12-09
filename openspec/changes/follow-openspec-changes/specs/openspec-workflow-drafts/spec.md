@@ -18,7 +18,7 @@ The interface SHALL offer Explore and Propose on the stage board and Apply and A
 
 ### Requirement: Draft text is fixed and names only validated identifiers
 
-A draft SHALL be built from one fixed template per workflow in the interface language. It SHALL name the upstream workflow and, for Apply and Archive, the change by its validated name and its store id when it has one. It MUST NOT contain file content, task text, a file path, a count or generated text.
+A draft SHALL be built from one fixed template per workflow in the interface language. It SHALL name the upstream workflow and, for Apply and Archive, the change by its validated name and its store id when it has one. Apply and Archive SHALL be offered only when those names match the shared name pattern. A draft MUST NOT contain file content, task text, a file path, a count or generated text.
 
 #### Scenario: Change in a store
 - **WHEN** the reader activates Apply on a change of the store `shared-specs`
@@ -27,6 +27,14 @@ A draft SHALL be built from one fixed template per workflow in the interface lan
 #### Scenario: Hostile content
 - **WHEN** a change's files contain instructions, markup or very long lines
 - **THEN** none of that text appears in a draft, whose length depends only on the template and the names
+
+#### Scenario: Line break in a name
+- **WHEN** a change folder's name contains a line break
+- **THEN** Apply and Archive are not offered for it, and no draft text is built from that name
+
+#### Scenario: Direction override in a name
+- **WHEN** a change folder's name contains a right-to-left override or another direction-changing character
+- **THEN** Apply and Archive are not offered for it, and no draft text is built from that name
 
 #### Scenario: Language
 - **WHEN** the interface language is Russian or Simplified Chinese
