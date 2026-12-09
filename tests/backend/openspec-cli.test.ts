@@ -10,7 +10,7 @@ import path from 'node:path';
 import { mock } from 'node:test';
 import { syncBuiltinESMExports } from 'node:module';
 import {
-  COMMANDS, createCommandRunner, relativeBelowOpenSpec, taskCountsOf,
+  COMMANDS, createCommandRunner, mapApplyReply, relativeBelowOpenSpec, taskCountsOf,
   type ChildLike, type CommandRunner, type RunnerEvent, type RunnerLimits, type SpawnFunction, type SpawnOptions,
 } from '../../service/openspec-cli.ts';
 import { createConfinedReader } from '../../service/openspec-root.ts';
@@ -1546,4 +1546,19 @@ test('Windows: a taskkill that misses its deadline is ended too, drain waits for
   await stubborn.runner.drain();
   assert.ok(Date.now() - started < 600);
   assert.equal(stubborn.taskkill.length, 1);
+});
+
+test('a task description cut to its cap is flagged as cut, and one that fits carries no flag', async () => {
+  const context = {
+    flavor: 'posix' as const, expectedRoot: '/workspace/sample', resolvePath: async (file: string) => file,
+    folders: { flavor: 'posix' as const, linkSpellings: [], confinementBase: '/workspace/sample/openspec' },
+  };
+  const task = (id: string, description: string, line: number) => ({ id, description, done: false, line, sourcePath: '/workspace/sample/openspec/changes/add-export/tasks.md' });
+  const reply = {
+    changeName: 'add-export', changeDir: '/workspace/sample/openspec/changes/add-export', root: { path: '/workspace/sample' },
+    progress: { total: 2, complete: 0 }, taskTrackingConfigured: true, state: 'ready',
+    tasks: [task('1', 'x'.repeat(TEXT_CAPS.taskText + 76), 3), task('2', 'x'.repeat(TEXT_CAPS.taskText), 4), task('3', 'short', 5)],
+  };
+  const mapped = await mapApplyReply(context, reply, 'add-export');
+  assert.deepEqual(mapped.tasks.map(t => [t.text.length, t.textTruncated]), [[TEXT_CAPS.taskText, true], [TEXT_CAPS.taskText, undefined], [5, undefined]]);
 });

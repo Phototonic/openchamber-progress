@@ -330,7 +330,8 @@ export async function mapApplyReply(context: MappingContext, reply: unknown, exp
     if (typeof task.description !== 'string' || typeof task.done !== 'boolean') return unusable();
     if (typeof task.line !== 'number' || !Number.isSafeInteger(task.line) || task.line < 1) return unusable();
     const number = typeof task.id === 'string' && /^\d{1,9}$/.test(task.id) ? Number(task.id) : index + 1;
-    return { number, text: capText(task.description, TEXT_CAPS.taskText).text, checked: task.done, file: mapFile(context, task.sourcePath, expectedName), line: task.line };
+    const text = capText(task.description, TEXT_CAPS.taskText);
+    return { number, text: text.text, checked: task.done, file: mapFile(context, task.sourcePath, expectedName), line: task.line, ...(text.truncated ? { textTruncated: true } : {}) };
   });
 
   const unavailable = body.unavailableTrackingFiles === undefined ? [] : asArray(body.unavailableTrackingFiles)

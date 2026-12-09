@@ -11,7 +11,8 @@ import { createProgressServer } from '../../service/server.ts';
 import { SetupController } from '../../service/setup-controller.ts';
 import { createConfinedReader } from '../../service/openspec-root.ts';
 import { createFileRoute, isListCursor } from '../../service/openspec-files.ts';
-import { applyCondition, copyRoot } from './openspec-fixture.ts';
+import { PINS_DIR, applyCondition, copyRoot } from './openspec-fixture.ts';
+import { mapApplyReply, mapStatusReply, type MappingContext } from '../../service/openspec-cli.ts';
 import { Store } from '../../shared/store.ts';
 import {
   OPENSPEC_HEALTH_FLAG, OPENSPEC_LIMITS, OPENSPEC_ROUTES, REFUSAL_CODES, TEXT_CAPS, findForbiddenKeys, jsonBytes,
@@ -1520,5 +1521,80 @@ test('continuations made from the longest entry names are accepted: command, fil
     const reply = await h.post('changes', { directory: dir, cursor: wrapped });
     assert.equal(reply.status, 200);
     assert.equal(reply.body.route.reason, 'runtime-folder-in-root');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Review fixes: the command route against the runner's own mapping and the pinned 2.2.0 replies
+// ---------------------------------------------------------------------------------------------
+
+/** The runner's own mapping of a pinned reply, as the service would hand it over (the pins name the run folder as `<run>`). */
+const mapping: MappingContext = {
+  flavor: 'posix', expectedRoot: '/workspace/sample', resolvePath: async file => file,
+  folders: { flavor: 'posix', linkSpellings: [], confinementBase: '/workspace/sample/openspec' },
+};
+const pinned = (file: string): any => {
+  const body = JSON.parse(readFileSync(path.join(PINS_DIR, '2.2.0', 'basic', file), 'utf8')).stdout;
+  if (body.root !== undefined) body.root.path = '/workspace/sample';
+  return body;
+};
+
+test('a blocked apply with no tracked file is not-written only when no needed artifact has an output; a summary and a reading say the same', { skip: skipWindows }, async () => {
+  const dir = project({ 'changes/outline-only/proposal.md': '# outline-only\n' });
+  const apply = await mapApplyReply(mapping, pinned('instructions-apply-change-outline-only.json'), 'outline-only');
+  const status = await mapStatusReply(mapping, pinned('status-change-outline-only.json'), 'outline-only');
+  assert.equal(apply.state, 'blocked'); assert.deepEqual(apply.trackedFiles, []);
+  const notWritten = { tracking: 'not-written', checked: 0, total: null, exact: true };
+  const lowerBound = { tracking: 'tracked', checked: 0, total: null, exact: false };
+  for (const [shown, expected] of [[status, notWritten], [{ ...status, artifacts: status.artifacts.map(a => (a.id === status.applyRequires[0] ? { ...a, files: ['tasks.md'] } : a)) }, lowerBound]] as const) {
+    const command = fakeCommand(['outline-only'], {
+      async statusAll() { return ok([shown]); }, async status() { return ok(shown); }, async apply() { return ok(apply); },
+    });
+    await withService(depsOf({ command }), async h => {
+      const list = await h.post('changes', { directory: dir });
+      assert.deepEqual(list.body.changes[0].tasks, expected);
+      const change = await h.post('change', changeBody(dir, list.body.root.token, worktree('outline-only')));
+      assert.deepEqual(change.body.reading.taskCounts, expected);
+      if (expected.exact) assert.notEqual(change.body.reading.stage, 'unknown');
+      else assert.equal(change.body.reading.stage, 'unknown');
+    });
+  }
+  // With no status reply to say which artifacts have an output, nothing is claimed.
+  const bare = fakeCommand(['outline-only'], { async statusAll() { return ok([{ ...status, applyRequires: [] }]); }, async apply() { return ok(apply); } });
+  await withService(depsOf({ command: bare }), async h => {
+    const list = await h.post('changes', { directory: dir });
+    assert.deepEqual(list.body.changes[0].tasks, lowerBound);
+  });
+});
+
+test('a task description the runner cut is truncated in the reading, and no task of such a reading is matched by text', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const raw = pinned('instructions-apply-change-add-export.json');
+  raw.tasks[0].description = 'z'.repeat(1100);
+  const apply = await mapApplyReply(mapping, raw, 'add-export');
+  assert.equal(apply.tasks[0]!.text.length, TEXT_CAPS.taskText); assert.equal(apply.tasks[0]!.textTruncated, true);
+  assert.equal(apply.tasks[1]!.textTruncated, undefined, 'only a task that was cut is flagged');
+  const command = fakeCommand(['add-export'], { async apply() { return ok(apply); } });
+  const lookup = fakeEvidence({ completeness: complete });
+  await withService(depsOf({ command, evidence: lookup }), async h => {
+    const token = await tokenOf(h, dir);
+    const change = await h.post('change', changeBody(dir, token, worktree('add-export')));
+    assert.equal(change.status, 200);
+    assert.deepEqual(change.body.reading.tasks.map((t: TaskRow) => t.textTruncated), [true, ...apply.tasks.slice(1).map(() => false)]);
+    const reply = await h.post('evidence', evidenceBody(dir, token, worktree('add-export')));
+    assert.equal(reply.status, 200);
+    assert.deepEqual(lookup.requests.at(-1)!.tasks, [], 'a cut text makes no match');
+  });
+});
+
+test('a command page whose directory listing was cut at the reader bound says so', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const reader = readerWithListing((relative, listed) => (relative === 'changes' && listed.state === 'listed' ? { ...listed, complete: false } : listed));
+  await withService(depsOf({ reader, command: fakeCommand(['add-export']) }), async h => {
+    const reply = await h.post('changes', { directory: dir });
+    assert.equal(reply.status, 200);
+    assert.equal(reply.body.route.kind, 'command');
+    assert.equal(reply.body.changes.length, 1);
+    assert.equal(reply.body.completeness.complete, false); assert.ok(reply.body.completeness.reasons.includes('bound-reached'));
   });
 });

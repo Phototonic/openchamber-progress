@@ -200,7 +200,7 @@ function mapArtifacts(status: CommandStatus): { artifacts: Artifact[]; counts: A
 interface MappedTasks { counts: TaskCounts; files: TaskFile[]; gaps: Gap[]; rows: TaskRow[] }
 
 /** Counts come from the apply reply's progress, never from the number of listed tasks. Files are change-relative; gaps name them below the OpenSpec folder. */
-function mapTasks(apply: CommandApply, folder: string): MappedTasks {
+function mapTasks(apply: CommandApply, folder: string, status: CommandStatus | null): MappedTasks {
   const gaps: Gap[] = [];
   const files: TaskFile[] = [];
   const unavailable = new Set(apply.unavailableFiles.filter(file => isRelativePath(file)));
@@ -214,7 +214,7 @@ function mapTasks(apply: CommandApply, folder: string): MappedTasks {
     if (!isRelativePath(t.file) || !Number.isSafeInteger(t.line) || t.line < 1 || !Number.isSafeInteger(t.number)) { gaps.push({ reason: 'path-refused' }); continue; }
     if (rows.length >= OPENSPEC_LIMITS.tasksPerChange) { gaps.push({ reason: 'bound-reached' }); break; }
     const text = cleanText(t.text, TEXT_CAPS.taskText);
-    rows.push({ number: t.number, text: text.text, textTruncated: text.truncated, checked: t.checked === true, file: t.file, line: t.line, heading: null });
+    rows.push({ number: t.number, text: text.text, textTruncated: text.truncated || t.textTruncated === true, checked: t.checked === true, file: t.file, line: t.line, heading: null });
   }
   const { total, complete } = apply.progress;
   const countsOk = Number.isSafeInteger(total) && Number.isSafeInteger(complete) && total >= 0 && complete >= 0 && complete <= total;
@@ -223,6 +223,15 @@ function mapTasks(apply: CommandApply, folder: string): MappedTasks {
   if (!apply.taskTrackingConfigured) counts = { tracking: 'none', checked: 0, total: null, exact: true };
   else if (!countsOk) { counts = { tracking: 'unknown', checked: 0, total: null, exact: false }; gaps.push({ reason: 'reply-unusable' }); }
   else if (unread) counts = { tracking: 'tracked', checked: complete, total: null, exact: false };
+  else if (apply.state === 'blocked' && apply.trackedFiles.length === 0) {
+    // Blocked with no tracked file is not a count of zero: the file is not written only when every artifact the apply step needs has
+    // no output. An existing file that lists nothing looks the same in this reply, so without that evidence the counts are a lower bound.
+    const needed = status === null ? [] : status.applyRequires;
+    const rows = needed.map(id => status!.artifacts.find(artifact => artifact.id === id));
+    counts = needed.length > 0 && rows.every(row => row !== undefined && row.files.length === 0)
+      ? { tracking: 'not-written', checked: 0, total: null, exact: true }
+      : { tracking: 'tracked', checked: 0, total: null, exact: false };
+  }
   else counts = { tracking: 'tracked', checked: complete, total, exact: true };
   return { counts, files, gaps, rows };
 }
@@ -242,7 +251,7 @@ function mapCommandReading(identity: ChangeIdentity, status: CommandStatus | nul
   const artifacts = status === null ? null : mapArtifacts(status);
   if (artifacts === null && status !== null) gaps.push({ reason: 'reply-unusable' });
   if (status === null && extra.length === 0) gaps.push({ reason: 'reply-unusable' });
-  const tasks = apply === null ? null : mapTasks(apply, folderOf(identity));
+  const tasks = apply === null ? null : mapTasks(apply, folderOf(identity), status);
   if (tasks) gaps.push(...tasks.gaps);
   // A schema the command did not name (or named in a form that is no name) leaves the artifacts' meaning unknown: stage unknown, and said.
   const schemaResolved = status !== null && status.schema != null && isArtifactId(status.schema);
@@ -519,7 +528,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     }
     // A tracked file that is not there yet is not a file that could not be read: counts are exact again, and say so.
     let taskCounts = reading.taskCounts;
-    if (taskCounts.tracking === 'tracked' && !taskCounts.exact && !unreadBeyond && taskFiles.every(file => file.state !== 'not-read')) {
+    if (taskCounts.tracking === 'tracked' && !taskCounts.exact && !unreadBeyond && taskFiles.length > 0 && taskFiles.every(file => file.state !== 'not-read')) {
       taskCounts = taskFiles.every(file => file.state === 'not-written')
         ? { tracking: 'not-written', checked: 0, total: null, exact: true }
         : { tracking: 'tracked', checked: progress.complete, total: progress.total, exact: true };
@@ -700,6 +709,8 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     const reasons: ReasonCode[] = [];
     // Without the service's own listing no name can be checked, so none of the command's names goes any further.
     if ('unreadable' in onDisk) return { ok: true, next: null, reasons: [onDisk.unreadable, 'reply-unusable'] };
+    // A listing cut at the reader's bound may hold more names than it shows: the page says so, as the file route's listing does.
+    if (!onDisk.complete) reasons.push('bound-reached');
     const known = new Set(onDisk.names);
     // Only names the service's own listing holds go on; the command's order is replaced by a fixed one so a continuation is stable.
     const rows = [...new Set(list.value.map(row => row.name))]

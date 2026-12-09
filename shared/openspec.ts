@@ -552,7 +552,8 @@ export interface CommandApply {
   trackedFiles: string[];
   /** Tracked files that could not be read, change-relative; their reason text is dropped (it holds an absolute path). */
   unavailableFiles: string[];
-  tasks: { number: number; text: string; checked: boolean; file: string; line: number }[];
+  /** `textTruncated` is set only when the mapping itself cut the task's text to its cap; the reading it becomes is then marked truncated too. */
+  tasks: { number: number; text: string; checked: boolean; file: string; line: number; textTruncated?: boolean }[];
 }
 /**
  * A registered store as the service holds it: its id (the only part on the wire) and the root the command reported
