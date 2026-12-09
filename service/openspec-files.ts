@@ -236,14 +236,19 @@ function scanTopLevelKeys(text: string, wanted: readonly string[]): Map<string, 
   let significant = 0;
   // A real top-level entry has been seen: the document marker does not count.
   let entry = false;
+  // The wanted key whose value may go on over the following indented lines (YAML folds them into one value).
+  let open: string | null = null;
   for (const raw of text.split('\n')) {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     if (line.trim() === '' || line[0] === '#') continue;
     if (line[0] === ' ' || line[0] === '\t') {
       // An indented line before any plain top-level line: the mapping itself may be indented, so its keys are not seen.
       if (!entry && !line.trim().startsWith('#')) structured = false;
+      // A continuation line: the value is more than the first line shows, so it is not one this reading understands.
+      if (open !== null && !line.trim().startsWith('#')) keys.set(open, 'unrecognised');
       continue;
     }
+    open = null;
     significant++;
     if (line === '---' || (line.startsWith('--- ') && line.slice(4).trim() === '')) { if (significant !== 1) structured = false; continue; }
     entry = true;
@@ -257,6 +262,7 @@ function scanTopLevelKeys(text: string, wanted: readonly string[]): Map<string, 
     const bare = BARE_VALUE.exec(rest);
     const quoted = bare ? null : QUOTED_VALUE.exec(rest);
     keys.set(key, bare ? { value: bare[1]!, quoted: false } : quoted ? { value: quoted[2]!, quoted: true } : 'unrecognised');
+    open = key;
   }
   if (!structured) for (const key of wanted) keys.set(key, 'unrecognised');
   return keys;
