@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createCommandResolver, localForm, nativeFormat, MAX_SEARCH_ENTRIES } from '../../service/openspec-resolve.ts';
 import { createConfinedReader, type DialectHandle, type DialectStat, type EntryKind, type FsDialect } from '../../service/openspec-root.ts';
-import { OPENSPEC_LIMITS, TESTED_RELEASES, type ResolveInput, type ResolvedCommand } from '../../shared/openspec.ts';
+import { OPENSPEC_LIMITS, TESTED_RELEASES, type ConfinedReader, type ResolveInput, type ResolvedCommand } from '../../shared/openspec.ts';
 import { installRefusedForm, installStandin, type RefusedForm } from './openspec-fixture.ts';
 
 // Command resolution decides which program file would be started and starts nothing. Every rule is a
@@ -291,7 +291,10 @@ test('a search path of too many entries is cut, never widened', async () => {
 
 test('the system the rules are for must be the system of the file-system dialect; bad input is refused', async () => {
   const world = posixWorld();
-  await refused(world, 'form-not-supported', { platform: 'windows' });
+  // Windows rules over a POSIX file system, and the reverse: refused, whatever the rest of the input says.
+  const windowsInput = { platform: 'windows' as const, searchPath: 'C:\\Bin', extensions: ['.EXE'], excludedRoots: ['C:\\Work\\Sample'] };
+  assert.deepEqual(await resolverFor(world.vfs).resolve(windowsInput), { ok: false, reason: 'form-not-supported' });
+  assert.deepEqual(await resolverFor(windowsWorld().vfs).resolve({ platform: 'posix', searchPath: '/bin', extensions: [], excludedRoots: ['/work'] }), { ok: false, reason: 'form-not-supported' });
   for (const bad of [{ searchPath: 5 }, { excludedRoots: 'x' }, { excludedRoots: ['relative'] }] as unknown as Partial<ResolveInput>[])
     assert.equal((await run(world, bad)).ok, false);
   assert.equal((await resolverFor(world.vfs).resolve(null as unknown as ResolveInput)).ok, false);
@@ -457,23 +460,27 @@ test('the manifest is found within the fixed number of folders above the script 
 });
 
 test('a manifest that is a link, not a regular file or too large is not read and not skipped past', async () => {
+  // A manifest higher up that would vouch for the very same script: it must not be reached around a refused nearer one.
+  const HIGHER = '/opt/npm/lib/node_modules/@fission-ai/package.json';
+  const higher = manifest({ bin: { openspec: 'openspec/bin/openspec.js' } });
   const link = posixWorld();
   link.vfs.remove(`${PACKAGE}/package.json`);
   link.vfs.file('/opt/elsewhere/package.json', manifest());
   link.vfs.link(`${PACKAGE}/package.json`, '/opt/elsewhere/package.json');
+  link.vfs.file(HIGHER, higher);
   await refused(link);
   assert.ok(!link.vfs.opened.includes('/opt/elsewhere/package.json'));
 
   const folder = posixWorld();
   folder.vfs.remove(`${PACKAGE}/package.json`);
   folder.vfs.dir(`${PACKAGE}/package.json`);
-  // A real manifest higher up must not be reached around a refused nearer one.
-  folder.vfs.file('/opt/npm/lib/node_modules/@fission-ai/package.json', manifest());
+  folder.vfs.file(HIGHER, higher);
   await refused(folder);
 
   const big = posixWorld();
   big.vfs.remove(`${PACKAGE}/package.json`);
   big.vfs.file(`${PACKAGE}/package.json`, manifest({ padding: 'x'.repeat(OPENSPEC_LIMITS.manifestBytes) }));
+  big.vfs.file(HIGHER, higher);
   await refused(big);
 });
 
@@ -531,6 +538,34 @@ test('the entry is a relative path without .., a JavaScript file, a regular file
   await refused(withEntry({ openspec: 'bin/other.js' }, SCRIPT, world => world.vfs.file(`${PACKAGE}/bin/other.js`, SHEBANG)));
   // The named entry is not there.
   await refused(withEntry({ openspec: 'bin/gone.js' }));
+});
+
+/** The reader of the world, except that it looks at an entry by joining its path as written (the reader's own refusal of `..` and absolute paths is not in the way). */
+function looseResolver(vfs: Vfs) {
+  const strict = createConfinedReader({ dialect: vfs.dialect });
+  const reader: ConfinedReader = {
+    ...strict,
+    async inspect(base, relative) {
+      const s = await vfs.dialect.lstat(vfs.P.join(base, ...relative.split('/')));
+      return s === null ? { kind: 'missing', size: null, changedMs: null } : { kind: s.kind, size: s.size, changedMs: s.changedMs };
+    },
+  };
+  return createCommandResolver({ dialect: vfs.dialect, reader });
+}
+
+test('the rules for the entry hold on their own, where the reader would let the path through', async () => {
+  const posix = (bin: unknown) => { const w = posixWorld(); w.vfs.remove(`${PACKAGE}/package.json`); w.vfs.file(`${PACKAGE}/package.json`, `${JSON.stringify({ name: '@fission-ai/openspec', version: '2.2.0', bin })}\n`); return w; };
+  const win = (bin: unknown) => { const w = windowsWorld(); w.vfs.remove(`${WPACKAGE}\\package.json`); w.vfs.file(`${WPACKAGE}\\package.json`, `${JSON.stringify({ name: '@fission-ai/openspec', version: '2.2.0', bin })}\n`); return w; };
+  const okA = posix({ openspec: './bin/openspec.js' });
+  assert.equal((await looseResolver(okA.vfs).resolve(okA.input)).ok, true);
+  const okB = win({ openspec: './bin/openspec.js' });
+  assert.equal((await looseResolver(okB.vfs).resolve(okB.input)).ok, true);
+  for (const entry of ['bin/../bin/openspec.js', '/bin/openspec.js', 'bin//openspec.js', './/bin/openspec.js', 'bin/./openspec.js']) {
+    const a = posix({ openspec: entry });
+    assert.deepEqual(await looseResolver(a.vfs).resolve(a.input), { ok: false, reason: 'form-not-supported' }, `posix ${entry}`);
+    const b = win({ openspec: entry });
+    assert.deepEqual(await looseResolver(b.vfs).resolve(b.input), { ok: false, reason: 'form-not-supported' }, `windows ${entry}`);
+  }
 });
 
 test('an entry script reached through a link inside the package is refused', async () => {
@@ -593,7 +628,7 @@ test('a folder that is swapped between the check and the read discards the read'
   world.vfs.realpathOverride = file => {
     if (file !== PACKAGE) return undefined;
     answers++;
-    return answers >= 3 ? '/somewhere/else' : undefined;
+    return answers === 3 ? '/somewhere/else' : undefined;
   };
   await refused(world);
   assert.ok(answers >= 3);
@@ -822,6 +857,21 @@ test('Windows: roots and entries compare without regard to case and separator, i
   const resolved = await run(short, { searchPath: `C:\\WORKSA~1\\Tools;${NPM};${NODE_DIR}` });
   assert.ok(resolved.ok);
   assert.equal(resolved.program, `${NODE_DIR}\\node.exe`);
+});
+
+test('Windows: the comparison ignores case even where the system answers with the spelling it was given', async () => {
+  const world = windowsWorld();
+  world.vfs.file(`${WROOT}\\Bin\\openspec.exe`, PE);
+  world.vfs.file(`${WROOT}\\Bin\\node.exe`, PE);
+  world.vfs.realpathOverride = file => file;
+  for (const entry of ['c:\\work\\sample\\bin', 'C:\\WORK\\SAMPLE\\BIN', 'C:/work/Sample/bin/']) {
+    const result = await run(world, { searchPath: `${entry};${NPM};${NODE_DIR}` });
+    assert.ok(result.ok, entry);
+    assert.equal(result.form, 'node-script', entry);
+  }
+  const pkg = windowsWorld();
+  pkg.vfs.realpathOverride = file => file;
+  await refused(pkg, 'form-not-supported', { excludedRoots: [`${WPACKAGE}\\bin`.toUpperCase()] });
 });
 
 test('Windows: a program, a package or an entry script inside the root is refused, whatever its case', async () => {
