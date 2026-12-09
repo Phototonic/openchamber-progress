@@ -150,7 +150,7 @@ const RAIL_MAP_FLOOR = 96;
  */
 export function mapViewportHeight(frame: 'board' | 'rail', coarse: boolean, content: number): string {
   if (frame === 'board') return `min(${content}px, ${coarse ? '300px' : '64vh'})`;
-  const room = `max(${RAIL_MAP_FLOOR}px, 100dvh - var(--ap-map-top, -100dvh) - var(--ap-rail-footer-height, -100dvh))`;
+  const room = `max(${RAIL_MAP_FLOOR}px, 100dvh - var(--ap-map-top, -100dvh) - var(--ap-rail-footer-height, -100dvh) - var(--ap-keyboard-height, 0px))`;
   // CSS clamp's minimum wins even when 60vh is below 320px on a short rail; the room still bounds it.
   return coarse ? `min(${content}px, 300px, ${room})` : `min(clamp(320px, ${content}px, 60vh), ${room})`;
 }
