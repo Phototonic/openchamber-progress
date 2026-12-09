@@ -1,0 +1,50 @@
+{
+  "args": [
+    "instructions",
+    "apply",
+    "--change",
+    "add-export",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changeName": "add-export",
+    "changeDir": "/workspace/sample/openspec/changes/add-export",
+    "schemaName": "spec-driven",
+    "contextFiles": {
+      "proposal": [
+        "/workspace/sample/openspec/changes/add-export/proposal.md"
+      ],
+      "specs": [
+        "/workspace/sample/openspec/changes/add-export/specs/export/spec.md"
+      ],
+      "design": [
+        "/workspace/sample/openspec/changes/add-export/design.md"
+      ],
+      "tasks": [
+        "/workspace/sample/openspec/changes/add-export/tasks.md"
+      ]
+    },
+    "progress": {
+      "total": 1,
+      "complete": 1,
+      "remaining": 0
+    },
+    "tasks": [
+      {
+        "id": "1",
+        "description": "1.1 Only step",
+        "done": true,
+        "sourcePath": "/workspace/sample/openspec/changes/add-export/tasks.md",
+        "line": 3
+      }
+    ],
+    "taskTrackingConfigured": true,
+    "state": "all_done",
+    "instruction": "All tracked tasks are complete.\nReview or verify the change as appropriate before archiving.",
+    "root": {
+      "path": "<run>",
+      "source": "nearest"
+    }
+  }
+}

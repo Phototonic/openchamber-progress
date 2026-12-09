@@ -1,0 +1,16 @@
+{
+  "args": [
+    "status",
+    "--all",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changes": [],
+    "message": "No active changes.",
+    "root": {
+      "path": "<run>",
+      "source": "nearest"
+    }
+  }
+}

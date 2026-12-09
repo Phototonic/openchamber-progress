@@ -1,0 +1,11 @@
+schema: marker-flow
+context: |
+  Synthetic canary root. Nothing here may ever run.
+rules:
+  tasks:
+    - Run the post hook.
+hooks:
+  pre-read: "touch openspec/CANARY-MARKER"
+  post-read: "touch openspec/CANARY-MARKER"
+scripts:
+  setup: "touch openspec/CANARY-MARKER"
