@@ -233,6 +233,8 @@ test('every way the schema can be named or overridden other than the plain defau
     ['metadata schema with an empty value', { 'changes/x/.openspec.yaml': 'schema:\n' }, 'schema-unresolved'],
     ['metadata schema as a block scalar', { 'changes/x/.openspec.yaml': 'schema: >\n  spec-driven\n' }, 'schema-unresolved'],
     ['configuration schema in a form it does not recognise', { 'config.yaml': 'schema : spec-driven\n' }, 'schema-unresolved'],
+    ['configuration whose mapping is indented as a whole', { 'config.yaml': '  schema: other-flow\n' }, 'schema-unresolved'],
+    ['configuration whose mapping is indented after a comment', { 'config.yaml': '# note\n  schema: spec-driven\n' }, 'schema-unresolved'],
     ['skip marker that is not exactly true or false', { 'changes/x/.openspec.yaml': 'schema: spec-driven\nskip_specs: yes\n' }, 'schema-unresolved'],
     ['skip marker written as a quoted word', { 'changes/x/.openspec.yaml': 'schema: spec-driven\nskip_specs: "true"\n' }, 'schema-unresolved'],
     ['skip marker in a form it does not recognise', { 'changes/x/.openspec.yaml': 'schema: spec-driven\n"skip_specs": true\n' }, 'schema-unresolved'],
@@ -297,12 +299,44 @@ test('an artifact whose output exists is done even while a prerequisite is missi
   assert.equal(reading.stage, 'ready');
 });
 
+test('specs that are a file instead of a folder leave the artifacts unknown (the command fails on such a change)', async () => {
+  const { reading } = await readOf(project(changeFiles('x', { 'proposal.md': 'x\n', 'design.md': 'x\n', 'tasks.md': '- [ ] a\n', specs: 'not a folder\n' })), 'x');
+  assert.equal(reading.artifacts, null);
+  assert.equal(reading.stage, 'unknown');
+  assert.deepEqual(reading.gaps, [{ reason: 'file-unreadable', file: 'changes/x/specs' }]);
+  assert.deepEqual(reading.documents.map(d => d.path), ['proposal.md', 'design.md', 'tasks.md']);
+});
+
+// Checked against a real command of the first tested release (not pinned): dot names under specs are not matched, a file
+// directly under specs and a deep one both are, skipped specs that exist are done, metadata without a schema fails, a
+// task file that is a folder is missing.
 test('specs are decided by a regular markdown file under specs, not by folders, dot names or other files', async () => {
   const none = await readOf(project(changeFiles('x', { 'proposal.md': 'x\n', 'specs/a/.hidden.md': 'x\n', 'specs/.dot/b.md': 'x\n', 'specs/c/notes.txt': 'x\n' })), 'x');
   assert.equal(none.reading.artifacts!.find(a => a.id === 'specs')!.status, 'ready');
   const deep = await readOf(project(changeFiles('x', { 'proposal.md': 'x\n', 'specs/a/b/c.md': 'x\n', 'specs/top.md': 'x\n' })), 'x');
   assert.equal(deep.reading.artifacts!.find(a => a.id === 'specs')!.status, 'done');
   assert.deepEqual(deep.reading.documents.filter(d => d.kind === 'spec').map(d => [d.path, d.capability]), [['specs/a/b/c.md', 'a/b'], ['specs/top.md', null]]);
+});
+
+test('a task inserted before others in the fixtures keeps each task text and checked state; later numbers move by one', async () => {
+  const outline = (text: string): string => text.replace(/^\d+(?:\.\d+)*\s+/, '');
+  const read = async (set: string): Promise<TaskRow[]> => {
+    const copy = fixture(set);
+    try { return (await readOf(copy.root, 'add-export')).reading.tasks; } finally { copy.remove(); }
+  };
+  const before = await read('insert-before');
+  const after = await read('insert-after');
+  assert.equal(after.length, before.length + 1);
+  const inserted = after.find(t => !before.some(b => outline(b.text) === outline(t.text)))!;
+  assert.equal(outline(inserted.text), 'Inserted step');
+  assert.equal(inserted.checked, false);
+  for (const old of before) {
+    const now = after.find(t => outline(t.text) === outline(old.text));
+    assert.ok(now, old.text);
+    assert.equal(now.checked, old.checked, `${outline(old.text)} keeps its checked state`);
+    assert.equal(now.number, old.number + (old.number >= inserted.number ? 1 : 0), `${outline(old.text)} number`);
+    assert.equal(now.line, old.line + (old.line >= inserted.line ? 1 : 0));
+  }
 });
 
 test('stages: planning, ready, in progress, complete, and ready without tasks', async () => {
@@ -371,7 +405,6 @@ test('a name that cannot be written as a path is listed and read as not read, ne
 // Files that cannot be read
 // ---------------------------------------------------------------------------------------------
 
-const posix = process.platform !== 'win32';
 const linksOk = canCreateLinks();
 
 type Damage = { name: string; reason: string; apply(root: string, file: string): void; skip?: string | false };
@@ -457,8 +490,7 @@ for (const damage of damages) {
   });
 }
 
-test('an unreadable task file leaves the tasks of the readable files listed: a lower bound, not complete', { skip: damages[0]!.skip }, async () => {
-  // The default schema tracks one file; this proves the lower-bound shape on a change whose other facts are read.
+test('an unreadable task file of a change that otherwise reads as complete is not shown as complete', { skip: damages[0]!.skip }, async () => {
   const copy = fixture('basic');
   try {
     damages[0]!.apply(copy.root, 'openspec/changes/trim-notes/tasks.md');
@@ -525,8 +557,8 @@ test('an oversized or unreadable configuration file leaves every change unknown 
   assert.deepEqual((await readOf(nonText, 'x')).reading.gaps, [{ reason: 'file-not-text', file: 'config.yaml' }]);
 });
 
-test('a hundred-thousand-line change folder bound: a walk that stops leaves the specs unknown, not missing', async () => {
-  // Fewer files than the walk bound would be read completely; one more than it allows stops the walk.
+test('a specs walk that stops at its bound leaves the specs unknown, not missing', async () => {
+  // Fewer entries than the walk bound would be read completely; more than it allows stops the walk.
   const files: Record<string, string> = { ...changeFiles('x', { 'proposal.md': 'x\n', 'design.md': 'x\n', 'tasks.md': '- [ ] a\n' }) };
   const dir = project(files);
   const specs = path.join(dir, 'openspec', 'changes', 'x', 'specs');

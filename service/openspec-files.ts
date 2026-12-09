@@ -6,8 +6,9 @@
 // This module imports no file-system or process module; the source scan in its test keeps it so.
 //
 // The task and heading parser is pure (text in, rows out) and is exported for the reading facade, which applies
-// it to tasks the command route reports. Behaviour of the task rule is settled by parity with the pinned replies
-// of each tested release; the unpinned corners follow what those releases do with the same text.
+// it to tasks the command route reports. The task rule is settled by parity with the pinned replies of each tested
+// release; the corners the pins do not reach follow the behaviour of a real command on the same text, recorded as
+// cases in this module's test.
 import { createHash } from 'node:crypto';
 import {
   OPENSPEC_LIMITS, TEXT_CAPS, archiveChangeName, capText, isChangeIdentity, isOpenSpecName, isRelativePath, stageOf,
@@ -212,7 +213,8 @@ const QUOTED_VALUE = /^(["'])([A-Za-z0-9._-]+)\1(?:[ \t]+#[^\n]*)?$/;
 /**
  * Reads the wanted top-level keys by exact line form only: `key: value` with a bare or quoted word, an optional trailing
  * comment, nothing indented. A wanted key written any other way or written twice is `unrecognised`; so is every wanted key
- * when any top-level line is not a plain key, a comment, a sequence item or a leading `---`: nothing is guessed from such a file.
+ * when any top-level line is not a plain key, a comment, a sequence item or a leading `---`, or when the first content
+ * line is indented (the whole mapping may then be indented): nothing is guessed from such a file.
  */
 function scanTopLevelKeys(text: string, wanted: readonly string[]): Map<string, KeyValue> {
   const keys = new Map<string, KeyValue>();
@@ -220,7 +222,12 @@ function scanTopLevelKeys(text: string, wanted: readonly string[]): Map<string, 
   let significant = 0;
   for (const raw of text.split('\n')) {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
-    if (line.trim() === '' || line[0] === ' ' || line[0] === '\t' || line[0] === '#') continue;
+    if (line.trim() === '' || line[0] === '#') continue;
+    if (line[0] === ' ' || line[0] === '\t') {
+      // An indented line before any plain top-level line: the mapping itself may be indented, so its keys are not seen.
+      if (significant === 0 && !line.trim().startsWith('#')) structured = false;
+      continue;
+    }
     significant++;
     if (line === '---' || (line.startsWith('--- ') && line.slice(4).trim() === '')) { if (significant !== 1) structured = false; continue; }
     if (line.startsWith('- ') || line === '-') continue;
@@ -354,6 +361,8 @@ async function readLayout(root: ConfinedRoot, folder: string, top: { entries: Fo
   const specs: ChangeLayout['specs'] = { files: [], blocked: [], complete: true, linked: false };
   const kind = entries.get('specs');
   if (kind === 'link') specs.linked = true;
+  // A file or device where the folder belongs: the command fails on it, so what the artifact is cannot be said.
+  else if (kind === 'file' || kind === 'other') specs.blocked.push({ reason: 'file-unreadable', path: `${folder}/specs` });
   else if (kind === 'directory') {
     const walk = await root.walk(`${folder}/specs`);
     const prefix = `${folder}/specs/`;
