@@ -1382,12 +1382,20 @@ export function parseOpenSpecChange(body: string, request: ChangeRequest): Chang
   return { route, reading, completeness: osCompleteness(v.completeness) };
 }
 
-export function parseOpenSpecDocument(body: string, request: DocumentRequest): DocumentReply {
+/** A page of a document. `completeness` rides only on a listed document that was not read: its text is then empty and never a page. */
+export type OpenSpecDocumentPage = DocumentReply & { completeness?: Completeness };
+
+export function parseOpenSpecDocument(body: string, request: DocumentRequest): OpenSpecDocumentPage {
   const v = osReply(body, 'document');
   check(v.id === request.document, 'The OpenSpec reply is for another document.');
   check(isRelativePath(v.path, TEXT_CAPS.filePath) && osText(v.text, TEXT_CAPS.documentPage) && typeof v.shortened === 'boolean', 'The OpenSpec document page is unreadable.');
   check(v.next === null || (osCursor(v.next) && v.next !== request.cursor), 'The OpenSpec document continuation does not advance.');
-  return { id: v.id as string, path: v.path, text: v.text, next: v.next as string | null, shortened: v.shortened as boolean };
+  const page = { id: v.id as string, path: v.path, text: v.text, next: v.next as string | null, shortened: v.shortened as boolean };
+  if (v.completeness === undefined) return page;
+  // A document that was not read is never an empty complete page: the mark and its reason are kept, and nothing else rides with them.
+  const completeness = osCompleteness(v.completeness);
+  check(!completeness.complete && v.text === '' && v.next === null, 'The OpenSpec document reply marks itself not read yet carries a page.');
+  return { ...page, completeness };
 }
 
 const osPlanRef = (v: unknown): PlanRef => { check(isRec(v) && identifier(v.source) && identifier(v.plan), 'The OpenSpec evidence has an unreadable plan.'); return { source: v.source, plan: v.plan }; };

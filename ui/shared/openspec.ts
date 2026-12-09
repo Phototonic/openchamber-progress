@@ -70,13 +70,12 @@ export interface ReadTicket {
 }
 
 /**
- * Holds the context of the open reading and hands a ticket to every read. A change of context retires every
- * ticket at once; beginning a read of a key retires the older read of that key (Refresh while one is in flight).
+ * Holds the context of the open reading and hands a ticket to every read. A change of context clears every
+ * live ticket at once; beginning a read of a key retires the older read of that key (Refresh while one is in flight).
  * A retired ticket's reply is dropped and nothing of it is painted.
  */
 export class ReadingGate {
   private context: ReadingContext | null;
-  private generation = 0;
   private sequence = 0;
   private latest = new Map<string, number>();
   constructor(initial: ReadingContext | null = null) { this.context = initial ? snapshot(initial) : null; }
@@ -94,12 +93,12 @@ export class ReadingGate {
   }
 
   /** Retire everything in flight without changing the context (closing the reading). */
-  retire(): void { this.generation++; this.latest.clear(); }
+  retire(): void { this.latest.clear(); }
 
   begin(key: string): ReadTicket {
-    const generation = this.generation, sequence = ++this.sequence;
+    const sequence = ++this.sequence;
     this.latest.set(key, sequence);
-    return { key, live: () => generation === this.generation && this.latest.get(key) === sequence };
+    return { key, live: () => this.latest.get(key) === sequence };
   }
 }
 

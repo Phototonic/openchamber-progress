@@ -272,6 +272,7 @@ test('malformed or contradictory change readings are refused whole', () => {
     ['prerequisite that is not an artifact', r => { r.reading.artifacts[1].requires = ['nothing']; }],
     ['self prerequisite', r => { r.reading.artifacts[1].requires = ['specs']; }],
     ['circle', r => { r.reading.artifacts[0].requires = ['tasks']; r.reading.artifacts[0].status = 'blocked'; r.reading.artifacts[0].missing = ['tasks']; }],
+    ['circle between two waiting artifacts', r => { r.reading.artifacts = [{ id: 'a', requires: ['b'], status: 'blocked', missing: ['b'] }, { id: 'b', requires: ['a'], status: 'blocked', missing: ['a'] }]; r.reading.artifactCounts = { done: 0, total: 2, skipped: 0, exact: true }; r.reading.applyRequires = ['a']; r.reading.applyMissing = ['a']; }],
     ['blocked without what it waits for', r => { r.reading.artifacts[3].missing = []; }],
     ['blocked naming something done', r => { r.reading.artifacts[3].missing = ['specs', 'proposal']; }],
     ['ready that still waits', r => { r.reading.artifacts[1].requires = ['tasks']; }],
@@ -316,6 +317,32 @@ test('a document page is checked against the document that was asked for', () =>
   refuses(() => parseOpenSpecDocument(text({ ...page, path: '../proposal.md' }), documentRequest()), 'path');
   refuses(() => parseOpenSpecDocument(text({ ...page, shortened: 'no' }), documentRequest()), 'shortened mark');
   assert.equal(parseOpenSpecDocument(text({ ...page, shortened: true, next: null }), documentRequest()).shortened, true);
+});
+
+test('a listed document that was not read keeps its incomplete mark and reason, and is never an empty complete page', async () => {
+  const pinned = { id: 'doc-design', path: 'design.md', text: '', next: null, shortened: false, completeness: { complete: false, reasons: ['file-oversized'] } };
+  const parsed = parseOpenSpecDocument(text(pinned), documentRequest({ document: 'doc-design' }));
+  assert.deepEqual(parsed.completeness, { complete: false, reasons: ['file-oversized'] });
+  assert.equal(parsed.text, '');
+  assert.equal(parseOpenSpecDocument(text({ ...pinned, completeness: undefined }), documentRequest({ document: 'doc-design' })).completeness, undefined, 'an ordinary page carries no mark');
+  refuses(() => parseOpenSpecDocument(text({ ...pinned, text: 'some text' }), documentRequest({ document: 'doc-design' })), 'text beside a not-read mark');
+  refuses(() => parseOpenSpecDocument(text({ ...pinned, next: 'p2' }), documentRequest({ document: 'doc-design' })), 'continuation beside a not-read mark');
+  refuses(() => parseOpenSpecDocument(text({ ...pinned, completeness: { complete: true, reasons: [] } }), documentRequest({ document: 'doc-design' })), 'a complete mark on an empty page');
+  refuses(() => parseOpenSpecDocument(text({ ...pinned, completeness: { complete: false, reasons: ['mystery'] } }), documentRequest({ document: 'doc-design' })), 'unknown reason');
+  // The whole-document read reports it as not read, with the reason, not as an empty document.
+  const { host } = fakeHost({ [OPENSPEC_ROUTES.document]: [{ body: pinned }] });
+  const { cursor: _cursor, ...base } = documentRequest({ document: 'doc-design' });
+  const whole = await readOpenSpecDocumentText(host, flag, base);
+  assert.ok(whole.ok);
+  assert.equal(whole.reply.complete, false);
+  assert.equal(whole.reply.text, '');
+  assert.deepEqual(whole.reply.notRead, { complete: false, reasons: ['file-oversized'] });
+  const later = fakeHost({ [OPENSPEC_ROUTES.document]: [{ body: { id: 'doc-design', path: 'design.md', text: 'first page', next: 'p2', shortened: false } }, { body: pinned }] });
+  const midway = await readOpenSpecDocumentText(later.host, flag, base);
+  assert.ok(midway.ok);
+  assert.equal(midway.reply.text, '', 'no partial text beside a not-read mark');
+  assert.equal(midway.reply.complete, false);
+  assert.deepEqual(midway.reply.notRead, { complete: false, reasons: ['file-oversized'] });
 });
 
 // --- evidence ---------------------------------------------------------------------------------
@@ -493,7 +520,7 @@ test('a whole document is its pages in order, bounded, and never partial on fail
   const { host, calls } = fakeHost({ [OPENSPEC_ROUTES.document]: [page('doc-proposal', 'one ', 'p2'), page('doc-proposal', 'two ', 'p3'), page('doc-proposal', 'three', null)] });
   const { cursor: _cursor, ...base } = documentRequest();
   const whole = await readOpenSpecDocumentText(host, flag, base);
-  assert.deepEqual(whole.ok && whole.reply, { id: 'doc-proposal', path: 'proposal.md', text: 'one two three', shortened: false, complete: true });
+  assert.deepEqual(whole.ok && whole.reply, { id: 'doc-proposal', path: 'proposal.md', text: 'one two three', shortened: false, complete: true, notRead: null });
   assert.deepEqual(calls.map(c => JSON.parse(c.body!).cursor), [undefined, 'p2', 'p3']);
 
   const repeat = fakeHost({ [OPENSPEC_ROUTES.document]: [page('doc-proposal', 'a', 'p2'), page('doc-proposal', 'b', 'p3'), page('doc-proposal', 'c', 'p2')] });

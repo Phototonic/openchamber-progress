@@ -18,9 +18,9 @@ import {
 import { NEEDS_YOU_LIMITS, type NeedsYouRequest } from '../../shared/needs-you.ts';
 import {
   openSpecEnabled, openSpecChangesBody, openSpecChangeBody, openSpecDocumentBody, openSpecEvidenceBody,
-  parseOpenSpecChanges, parseOpenSpecChange, parseOpenSpecDocument, parseOpenSpecEvidence,
+  parseOpenSpecChanges, parseOpenSpecChange, parseOpenSpecDocument, parseOpenSpecEvidence, type OpenSpecDocumentPage,
 } from './adapter.ts';
-import { OPENSPEC_LIMITS, OPENSPEC_ROUTES, TEXT_CAPS, type ChangeReply, type ChangeRequest, type ChangesReply, type ChangesRequest, type DocumentReply, type DocumentRequest, type EvidenceReply, type EvidenceRequest } from '../../shared/openspec.ts';
+import { OPENSPEC_LIMITS, OPENSPEC_ROUTES, TEXT_CAPS, type ChangeReply, type ChangeRequest, type ChangesReply, type ChangesRequest, type Completeness, type DocumentRequest, type EvidenceReply, type EvidenceRequest } from '../../shared/openspec.ts';
 import { SEARCH_LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
 import type { InboxWindowView } from './model.ts';
 import type { DigestRequest, DigestView, ContributionView, DocumentBody, HealthView, HistoryEntry, ItemView, PlanDetail, PlanView, SearchKeyView, SearchRequest, SearchStateView, SearchWindowView, SetupTargets, SetupView, StoreRead } from './model.ts';
@@ -822,7 +822,7 @@ export const readOpenSpecChange = (host: ServiceHost, health: { readonly openspe
   checkedRead(host, health, request, () => openSpecCall(host, health, OPENSPEC_ROUTES.change, () => openSpecChangeBody(request), body => parseOpenSpecChange(body, request)));
 
 /** One page of one document. */
-export const readOpenSpecDocumentPage = (host: ServiceHost, health: { readonly openspecChanges?: unknown } | null | undefined, request: DocumentRequest): Promise<OpenSpecChecked<DocumentReply>> =>
+export const readOpenSpecDocumentPage = (host: ServiceHost, health: { readonly openspecChanges?: unknown } | null | undefined, request: DocumentRequest): Promise<OpenSpecChecked<OpenSpecDocumentPage>> =>
   checkedRead(host, health, request, () => openSpecCall(host, health, OPENSPEC_ROUTES.document, () => openSpecDocumentBody(request), body => parseOpenSpecDocument(body, request)));
 
 /** Evidence is its own read: a refusal here (binding, unverified source) never hides the change's own facts. */
@@ -831,9 +831,17 @@ export const readOpenSpecEvidence = (host: ServiceHost, health: { readonly opens
 
 /** Pages to follow for one document: the document limit over the smallest page, with room for a short last page. */
 export const MAX_OPENSPEC_DOCUMENT_PAGES = Math.ceil(OPENSPEC_LIMITS.documentBytes / TEXT_CAPS.documentPage) * 2;
-export interface OpenSpecDocumentText { id: string; path: string; text: string; /** The service shortened a page. */ shortened: boolean; /** False when a bound ended the read before the last page. */ complete: boolean }
+export interface OpenSpecDocumentText {
+  id: string; path: string; text: string;
+  /** The service shortened a page. */
+  shortened: boolean;
+  /** False when a bound ended the read before the last page, or the document was not read. */
+  complete: boolean;
+  /** Set when the document was listed but could not be read: the text is then empty and this is never an empty complete document. */
+  notRead: Completeness | null;
+}
 
-/** A whole document for the existing reader: the pages are followed in order, bounded, and joined. Any failed page fails the read; nothing partial is returned. */
+/** A whole document for the existing reader: the pages are followed in order, bounded, and joined. Any failed page fails the read; nothing partial is returned. A page that says the document was not read ends the read as not read, with its reason. */
 export async function readOpenSpecDocumentText(host: ServiceHost, health: { readonly openspecChanges?: unknown } | null | undefined, request: Omit<DocumentRequest, 'cursor'>): Promise<OpenSpecChecked<OpenSpecDocumentText>> {
   let cursor: string | undefined;
   const seen = new Set<string>();
@@ -841,11 +849,12 @@ export async function readOpenSpecDocumentText(host: ServiceHost, health: { read
   for (let pages = 0; pages < MAX_OPENSPEC_DOCUMENT_PAGES; pages++) {
     const page = await readOpenSpecDocumentPage(host, health, { ...request, ...(cursor !== undefined ? { cursor } : {}) });
     if (!page.ok) return page;
+    if (page.reply.completeness) return { ok: true, reply: { id: page.reply.id, path: page.reply.path, text: '', shortened: false, complete: false, notRead: page.reply.completeness } };
     if (pages > 0 && page.reply.path !== path) return { ok: false, reason: 'malformed', failure: classify(new ContractError('The OpenSpec document changed between pages.')), status: null };
     path = page.reply.path; text += page.reply.text; shortened ||= page.reply.shortened;
-    if (page.reply.next === null) return { ok: true, reply: { id: page.reply.id, path, text, shortened, complete: true } };
+    if (page.reply.next === null) return { ok: true, reply: { id: page.reply.id, path, text, shortened, complete: true, notRead: null } };
     if (seen.has(page.reply.next)) return { ok: false, reason: 'malformed', failure: classify(new ContractError('The OpenSpec document continuation repeats.')), status: null };
     seen.add(page.reply.next); cursor = page.reply.next;
   }
-  return { ok: true, reply: { id: request.document, path, text, shortened, complete: false } };
+  return { ok: true, reply: { id: request.document, path, text, shortened, complete: false, notRead: null } };
 }

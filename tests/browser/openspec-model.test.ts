@@ -33,6 +33,7 @@ test('a change is keyed by account, directory, origin, name and archive entry; a
 test('keys do not run components together', () => {
   assert.notEqual(worktreeKey({ account: 'a|b', directory: 'c' }), worktreeKey({ account: 'a', directory: 'b|c' }));
   assert.notEqual(worktreeKey({ account: 'a', directory: '"b' }), worktreeKey({ account: 'a"', directory: 'b' }));
+  assert.notEqual(worktreeKey({ account: 'a', directory: '/workspace/one' }), worktreeKey({ account: 'a', directory: '/workspace/two' }));
   assert.notEqual(changeKey({ account: 'a', directory: 'b/c' }, wt('d')), changeKey({ account: 'a', directory: 'b' }, wt('c/d')));
 });
 
@@ -218,6 +219,10 @@ test('writable now and what writing it unlocks are sets, not single prerequisite
   const chain = projectArtifacts(reading([art('a', [], 'ready'), art('b', ['a'], 'blocked', ['a']), art('c', ['b'], 'blocked', ['b'])], ['c'], ['c']));
   assert.ok(chain.known);
   assert.deepEqual(chain.unlockedByWriting, ['b'], 'one step ahead only: c still waits for b');
+  const mixed = projectArtifacts(reading([art('a', [], 'ready'), art('b', [], 'ready'), art('c', ['a'], 'blocked', ['a']), art('d', ['b', 'c'], 'blocked', ['b', 'c'])], ['d'], ['d']));
+  assert.ok(mixed.known);
+  assert.deepEqual(mixed.unlockedByWriting, ['c'], 'd needs c as well, which is not writable yet');
+  assert.equal(mixed.applyUnlocked, false, 'apply needs d, which is not writable yet');
   const apply = projectArtifacts(reading([art('proposal', [], 'done'), art('tasks', ['proposal'], 'ready')], ['tasks'], ['tasks']));
   assert.ok(apply.known);
   assert.equal(apply.applyUnlocked, true);
