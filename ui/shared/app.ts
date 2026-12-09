@@ -925,7 +925,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   };
   const resetCaches = (sameReturnVisit = false) => {
     cancellation?.retire(); retireParts(); details.clear(); confirmedTokens.clear(); documents.clear(); histories.clear(); memory.clear(); runs?.retire(); inbox?.retire('reset');
-    if (!sameReturnVisit) { retireReturnSummary(); openspec?.retire(); }
+    if (!sameReturnVisit) retireReturnSummary();
     spec.retire?.('reset');
   };
   /**
@@ -1183,7 +1183,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         authorityChanged = nextIdentity !== identity;
         if (authorityChanged) { setup = null; setupSerial++; }
         // A hand-off belongs to the old store/binding: it never focuses or announces in the new one.
-        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); clearReading(); observeSwitch(); cleanup = initialCleanup(); handoff = null; handoffNote = null; live.restart(); }
+        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); clearReading(); openspec?.retire(); observeSwitch(); cleanup = initialCleanup(); handoff = null; handoffNote = null; live.restart(); }
         // A complete refreshed scope is authoritative about keys formerly in that scope.
         // Evict all remembered scopes/parts so another session cannot resurrect removed data.
         const previous = memory.get(memoryKey(key))?.read;
@@ -2222,6 +2222,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     const keep = spec.retainParts?.(vc);
     if (keep) retainParts(keep);
     spec.afterPaint?.(root, vc);
+    openspec?.afterPaint(root);
     // Last: it only fills in what the frame's own focus restoration above did not carry across.
     overlay.commit(root);
     paintedReading = reading;

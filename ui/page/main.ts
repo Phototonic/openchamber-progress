@@ -464,8 +464,11 @@ startView<Ui>({
     vc.openspec?.attach({ openPlan: ref => {
       const key = `${ref.source}/${ref.plan}`;
       if (vc.read?.plans.some(p => p.key === key)) vc.setUi({ selected: key, reveal: ++reveals, insightsPage: null });
-    } });
-    shell.reconcile(vc, mapPlan, { board: true, scope: readingScope(vc) });
+    }, back: () => vc.handoff({ to: 'plans-trigger' }) });
+    // While the stage board or a change is shown no plan is painted, so the shell's reading is the board's own (no plan): reconciling with the
+    // plan here and with none in the footer would flip its key twice a paint and dispose the Settings menu just mounted.
+    const openspecShown = !!(vc.openspec?.available && vc.openspec.checked);
+    shell.reconcile(vc, openspecShown ? null : mapPlan, { board: true, scope: readingScope(vc) });
     boardMap.sync(vc, mapPlan, readingScope(vc), ui.tab === 'map' && !!mapPlan && !shell.activePanel && !vc.openspec?.checked);
     const modes = testid(el('div', 'ap-row'), 'cleanup-modes');
     const mode = (archived: boolean) => { endSearch(); vc.setUi({ archived, insightsPage: null, selected: null, filters: NO_FILTERS, reveal: 0, search: null, draft: NO_DRAFT, problem: null }); };
@@ -851,7 +854,7 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
   const openspec = vc.openspec?.available ? vc.openspec : null;
   if (openspec) {
     const text = openspec.entryText(vc.env.locale);
-    add('openspec', text.entry, () => { if (openspec.checked) openspec.close(); else openspec.show(boardOpenSpecDirectory(vc)); }, { testId: 'board-openspec', checked: openspec.checked, description: text.hint });
+    add('openspec', text.entry, () => { if (openspec.checked) openspec.close(); else openspec.show(openspec.defaultDirectory(vc.directory)); }, { testId: 'board-openspec', checked: openspec.checked, description: text.hint });
   }
   if (!items.length) { plansMenu?.dispose(); plansMenu = null; return false; }
   const options = { label: tidy.plansMenu, identity: 'plans', items, onSelect: (id: string) => runs.get(id)?.() };
@@ -859,11 +862,6 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
   plansMenu.setOptions(options);
   plansMenu.mount(parent);
   return true;
-}
-
-/** The folder the stage board starts from: the selected plan's, else the host's own. The shell reads it only if the host lists a folder that holds it. */
-function boardOpenSpecDirectory(vc: ViewContext<Ui>) {
-  return selectedPlan(vc)?.directory ?? vc.directory;
 }
 
 /**
