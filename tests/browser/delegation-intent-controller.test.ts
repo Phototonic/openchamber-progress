@@ -41,20 +41,21 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
   const el = (): any => ({ dataset: {}, children: [], append() {}, replaceChildren() {}, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [], contains: () => false, getAnimations: () => [] });
   const mount = el();
   const document = { documentElement: el(), head: el(), body: el(), visibilityState: 'visible', activeElement: null, getElementById: (id: string) => id === 'root' ? mount : {}, addEventListener() {}, scrollingElement: { scrollTop: 0 } };
-  const state = { token: 'intent-pending', overlay: overlay(INTENT_PENDING) as Rec | null, revision: 3, capture: true };
+  const state = { token: 'intent-pending', overlay: overlay(INTENT_PENDING) as Rec | null, revision: 3, capture: true, store: 'store-1' };
   const plan = () => ({ ...summary('plan-alpha', ITEMS, { revision: state.revision, cleanup: { state: 'visible', revision: 0 } } as never), ...(state.token ? { delegationToken: state.token } : {}) });
   // Only the list carries `delegationToken` (service/server.ts); /v1/plan answers the plan without it, the token rides in the overlay.
   const detailPlan = () => { const { delegationToken: _token, ...rest } = plan() as Rec; return rest; };
   const normal = (q: GuestRequest) => reply({ ...planPage(detailPlan() as never, ITEMS, [], undefined, []), captureEnabled: state.capture,
-    ...(q.query?.delegationIntent === '1' && state.overlay ? { delegationIntent: state.overlay } : {}),
-    ...(q.query?.delegationIntent === '2' && state.overlay ? { labelledDelegations: state.overlay } : {}) });
+    storeId: state.store,
+    ...(q.query?.delegationIntent === '1' && state.overlay ? { delegationIntent: { ...state.overlay, storeId: state.store } } : {}),
+    ...(q.query?.delegationIntent === '2' && state.overlay ? { labelledDelegations: { ...state.overlay, storeId: state.store } } : {}) });
   let detail: (q: GuestRequest) => Promise<GuestRequestResult> | GuestRequestResult = normal;
   const host = {
     serviceRequest: async (q: GuestRequest) => {
       requests.push(q);
       if (q.path === '/health') return reply({ ...HEALTH, ...(capable ? { delegationIntent: 1 } : {}), ...(plural ? { labelledDelegations: 1 } : {}) });
       if (q.path === '/v1/setup') return reply(setupRead());
-      if (q.path === '/v1/plans') return reply({ ...plansPage([plan() as never]), captureEnabled: state.capture });
+      if (q.path === '/v1/plans') return reply({ ...plansPage([plan() as never]), captureEnabled: state.capture, storeId: state.store });
       if (q.path === '/v1/plan') return detail(q);
       return reply({ error: 'not-found' }, 404);
     },
@@ -162,6 +163,66 @@ test('an unchanged first-page head reply repaints nothing, even right after a de
     const after = c.paints();
     await c.poll();
     assert.equal(c.paints() - after, 0, 'and the next unchanged head repaints nothing');
+  } finally { c.stop(); }
+});
+
+/** Search-mode controller held at a capture toggle, so a detail read and a head can land in a chosen order. */
+async function heldAfterToggle() {
+  const c = controller('panel', true, true);
+  c.ready(); await settle();
+  await c.poll(); // the first head confirms the declared token
+  assert.equal(c.intent?.state, 'waiting');
+  const held: { q: GuestRequest; resolve: (r: GuestRequestResult) => void }[] = [];
+  c.route(q => new Promise(resolve => held.push({ q, resolve })));
+  return { c, held, release: (i: number) => held[i].resolve(c.normal(held[i].q) as GuestRequestResult) };
+}
+
+test('a head that overtakes a detail read stored under the old token retires its note, not the next head', async () => {
+  const { c, held, release } = await heldAfterToggle();
+  try {
+    c.state.capture = false;
+    await c.poll(); // the capture toggle starts a detail read D
+    await c.poll(); // a second head H2 is sent while D is still loading
+    assert.equal(held.length, 2);
+    release(0); await settle(); // D lands with the confirmed token, so it shows the note
+    assert.equal(c.intent?.state, 'waiting');
+    c.state.token = 'intent-cancelled'; c.state.overlay = overlay(INTENT_CANCELLED);
+    const paints = c.paints();
+    release(1); await settle(); // H2 carries the cancelled token
+    assert.notEqual(c.intent?.state, 'waiting', 'the cancelled note is not shown after H2');
+    assert.equal(c.intent?.tasks.size, 0);
+    assert.ok(c.paints() > paints, 'H2 repainted the retirement');
+  } finally { c.stop(); }
+});
+
+test('a same-revision re-read under a different, unconfirmed token stays stale until a head confirms it', async () => {
+  const { c, held, release } = await heldAfterToggle();
+  try {
+    c.state.token = 'intent-reserved'; c.state.overlay = { ...overlay(INTENT_PENDING), token: c.state.token };
+    c.state.capture = false;
+    await c.poll();
+    release(0); await settle(); // D reads the new token; no head has confirmed it
+    assert.equal(c.intent?.state, 'stale');
+    await c.poll();
+    release(1); await settle(); // the next head confirms it
+    assert.equal(c.intent?.state, 'waiting');
+  } finally { c.stop(); }
+});
+
+test('a store change forgets which token a head confirmed', async () => {
+  const c = controller('panel', true, false, true);
+  try {
+    c.ready(); await settle();
+    await c.poll(); // the first head confirms the declared token
+    assert.equal(c.intent?.state, 'waiting');
+    c.state.store = 'store-2';
+    await c.poll(); await settle();
+    c.state.store = 'store-1'; // back to the same store, token and revision: nothing is carried over
+    await c.poll(); await settle();
+    assert.equal(c.detail?.state, 'ready');
+    assert.equal(c.intent?.state, 'stale', 'a head in this store has not confirmed the token yet');
+    await c.poll();
+    assert.equal(c.intent?.state, 'waiting');
   } finally { c.stop(); }
 });
 

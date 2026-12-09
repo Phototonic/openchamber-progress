@@ -1486,14 +1486,29 @@ export function startView<U>(spec: ViewSpec<U>) {
           if (cached && (result.plan.revision < Math.max(cached.revision, cached.requested) ||
             (cached !== before && cached.value.state === 'error') ||
             (result.plan.cleanup?.revision ?? 0) < Math.max(cached.cleanup, cached.requestedCleanup))) return;
+          // Every current head that asks for the overlay is the latest word on this plan's token, whatever it
+          // does to the cached detail below: remember it (or forget it when the overlay is gone) before any early return.
+          if (intent) {
+            const headToken = result.plan.delegationToken;
+            if (headToken != null) confirmedTokens.set(p.key, { identity, revision: result.plan.revision, cleanup: result.plan.cleanup?.revision ?? 0, token: headToken });
+            else confirmedTokens.delete(p.key);
+          }
           // At the same revision, a head can still retire a declaration. Search polls do not
           // refresh the list token. Adopt only the overlay, never the head's partial task page;
           // keep complete detail/timing, and never overwrite a detail read that overtook us.
           if ((intent || relations) && cached?.value.state === 'ready' && cached.result?.ok &&
             result.plan.revision === cached.revision && (result.plan.cleanup?.revision ?? 0) === cached.cleanup) {
-            if (cached !== before || cached.refreshing) return;
+            if (cached !== before || cached.refreshing) {
+              // That detail may have been stored under a token this head has since replaced (it landed after this head was
+              // sent). Never leave it showing as current: drop the stored token so it reads stale until a head matches it.
+              const stored = cached.result.plan.delegationToken;
+              if (intent && stored != null && stored !== result.plan.delegationToken) {
+                cached.result = { ...cached.result, plan: { ...cached.result.plan, delegationToken: undefined } };
+                bump();
+              }
+              return;
+            }
             const token = intent ? result.plan.delegationToken : cached.result.plan.delegationToken;
-            if (intent && token != null) confirmedTokens.set(p.key, { identity, revision: result.plan.revision, cleanup: cached.cleanup, token });
             const listed = read?.plans.find(n => n.key === p.key);
             if (read && listed && listed.revision === result.plan.revision && (listed.cleanup?.revision ?? 0) === cached.cleanup && listed.delegationToken !== token) {
               read = { ...read, plans: read.plans.map(n => n === listed ? { ...n, delegationToken: token } : n) };

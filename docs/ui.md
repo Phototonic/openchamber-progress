@@ -1018,9 +1018,13 @@ full detail read stores its plan without one. The controller remembers, per plan
 the overlay token a head last confirmed at that progress and cleanup revision, and stores a re-read
 detail carrying exactly that token as already matching it (for example the forced detail read that
 opening a summary preview starts). A token no head has confirmed
-yet (the first read of a plan, or a new declaration or capture state) is stored without one, shows
-no note until the first head confirms it, and that confirmation repaints once because the note's
-state really changes. These
+yet (the first read of a plan, or a new declaration or capture state) is stored without one. Plans a
+view reads through their list row (rail and board list) show the note at once; plans it reads through
+the detail alone (a search selection, an inbox reading) show no note until the first head confirms the
+token. Either way the first head after such a read repaints once, because that is when the stored token
+changes. Every current head that asks for the overlay also updates the remembered token before it does
+anything else, and a head that finds a same-revision detail stored under a token it has just replaced
+drops that stored token, so a cancelled note never outlives the head that retired it. These
 heads share the inbox's single-flight, coalescing and retired-reading guards;
 an overtaken head cannot overwrite newer detail. Detail must match the current
 list or open-plan head token and reply identity; legacy,

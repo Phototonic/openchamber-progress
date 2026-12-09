@@ -118,7 +118,7 @@ let browserVersion = '';
 const facts: Record<string, unknown> = {};
 const perf: Record<string, unknown> = {};
 const gates: { id: string; pass: boolean; observed: unknown; limit: string }[] = [];
-const actions: { action: string; windows: number; overlap?: number; detail?: { cursor: boolean; at: number }[] }[] = [];
+const actions: { action: string; windows: number; detail?: { cursor: boolean; at: number }[] }[] = [];
 let replies: any[] = [];
 try {
   let devtools = '';
@@ -207,22 +207,25 @@ try {
   const planHits = () => guest<string[]>('page', `return [...d.querySelectorAll('[data-testid="search-results"] .ap-hit-plan')].map(b=>b.dataset.plan)`);
   /** One explicit action and the windows it issued (hard gate: at most ten). */
   const act = async (label: string, run: () => Promise<unknown>) => {
+    // Sample from a quiet board. A filter or chip change starts a search of its own that the driver does not wait for; the next
+    // submit retires it, but a window it already sent cannot be recalled and would land in this action's count. The board is quiet
+    // after three checks 100 ms apart with no spinner and no new search request.
+    for (let quiet = 0, last = -1, spins = 0; quiet < 3 && spins < 200; spins++) {
+      const sent = await count('/v1/search');
+      quiet = sent === last && !(await guest<boolean>('page', `return ${busy}`)) ? quiet + 1 : 0;
+      last = sent;
+      await sleep(100);
+    }
     const before = await count('/v1/search');
     await run();
     // Pointer input can return before the paint swaps the old Continue button
     // for a spinner. Observe this action's first request before testing idle.
     await wait('page', `qa.requests.filter(r=>r.frame==='page'&&r.path==='/v1/search').length>${before}`, `${label}: first search request`);
     await idle();
-    // A new search's first window is the one request without a cursor, and its continuations follow it. A retired run's last
-    // window can already be on the wire when the new search is submitted (an earlier filter change starts its own search that this
-    // driver does not wait for; the controller retires it, but a sent request cannot be recalled), so it is counted apart:
-    // at most one per action ("one retired plus one current window", SearchController.inFlight), never against this action.
-    const sent = (await reqs(`r.frame==='page'&&r.path==='/v1/search'`)).slice(before);
-    const first = sent.map((r: any) => !r.query?.cursor).lastIndexOf(true);
-    const own = first > 0 ? sent.slice(first) : sent, overlap = sent.length - own.length, windows = own.length;
-    // Name the windows when an action goes over a limit, so a failure shows which request was extra.
-    const detail = windows > 10 || overlap > 1 ? sent.map((r: any) => ({ cursor: !!r.query?.cursor, at: Math.round(r.at) })) : undefined;
-    actions.push({ action: label, windows, overlap, ...(detail ? { detail } : {}) });
+    const windows = (await count('/v1/search')) - before;
+    // Name the windows when an action goes over the limit, so a failure shows which request was extra.
+    const detail = windows > 10 ? (await reqs(`r.frame==='page'&&r.path==='/v1/search'`)).slice(before).map((r: any) => ({ cursor: !!r.query?.cursor, at: Math.round(r.at) })) : undefined;
+    actions.push({ action: label, windows, ...(detail ? { detail } : {}) });
     return windows;
   };
   const more = (label = 'continue/load more') => act(label, () => click('page', '[data-testid="search-more"] button'));
@@ -2535,7 +2538,9 @@ try {
       }
     }
     // The last capture toggle changed the plan's delegation token, and the first head after it adopts that token: a real change
-    // that repaints once. Let one head complete first so the window below sees only unchanged polls.
+    // that repaints once. Let one head complete first so the window below sees only unchanged polls. This window is not the guard for
+    // re-reads at an already confirmed token (reverting that controller change still passes it); the controller unit tests in
+    // delegation-intent-controller.test.ts are.
     const headCount = `qa.replies.filter(r=>r.frame==='page'&&r.path==='/v1/plan'&&r.head&&r.status===200).length`;
     const adopted = await evaluate<number>(headCount);
     await wait('page', `${headCount}>${adopted}`, 'head after the last capture toggle');
@@ -3045,7 +3050,6 @@ try {
     { id: 'hits', pass: Math.max(0, ...windows.map((r) => r.hits)) <= 50, observed: Math.max(0, ...windows.map((r) => r.hits)), limit: '≤50 per request' },
     { id: 'output-bytes', pass: max('outputBytes') <= 256 * 1024 && Math.max(0, ...windows.map((r) => r.bytes)) <= 256 * 1024, observed: { work: max('outputBytes'), measured: Math.max(0, ...windows.map((r) => r.bytes)) }, limit: '≤256 KiB per response' },
     { id: 'windows-per-action', pass: actions.every((a) => a.windows <= 10), observed: Math.max(...actions.map((a) => a.windows)), limit: '≤10 per explicit action' },
-    { id: 'retired-window-overlap', pass: actions.every((a) => (a.overlap ?? 0) <= 1), observed: Math.max(0, ...actions.map((a) => a.overlap ?? 0)), limit: '≤1 retired-run window overtaken by the next action' },
     { id: 'freshness-keys', pass: replies.filter((r) => r.path === '/v1/search-state').every((r) => r.keys >= 1 && r.keys <= 50), observed: Math.max(0, ...replies.filter((r) => r.path === '/v1/search-state').map((r) => r.keys)), limit: '1–50 keys per read' },
   );
   for (const g of gates) check(`V6:${g.id}`, g.pass, [g.limit], g.observed);
