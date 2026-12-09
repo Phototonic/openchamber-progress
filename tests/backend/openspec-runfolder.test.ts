@@ -83,7 +83,8 @@ function spied(hooks: Partial<Record<keyof RunFs, (...args: any[]) => unknown>> 
 }
 const fault = (code: string): Error => Object.assign(new Error(code), { code });
 
-const instant = async (): Promise<void> => undefined;
+/** Waits no time but lets timers run, so a loop that never ends can still be stopped. */
+const instant = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 function service(env: RuntimeEnvironment, extra: Partial<RunFoldersOptions> = {}) {
   return createRunFolders({ environment: env, sleep: instant, ...extra });
 }
@@ -657,8 +658,8 @@ class MemFs implements RunFs {
     for (const f of this.faults) if (f.op === op && f.times > 0 && f.match.test(file)) { f.times--; throw fault(f.code); }
   }
   private resolve(file: string, followLast = true): string {
-    const parts = path.win32.normalize(file).split('\\').filter(Boolean);
-    let current = `${parts.shift()!}\\`;
+    const { root, parts } = this.splitRoot(file);
+    let current = `${root}\\`;
     for (let i = 0; i < parts.length; i++) {
       const node = this.nodes.get(this.key(path.win32.join(current, parts[i]!)));
       if (!node) throw fault('ENOENT');
@@ -682,7 +683,15 @@ class MemFs implements RunFs {
     this.nodes.set(this.key(full), node);
     return node;
   }
-  mkdirs(file: string): void { const parts = path.win32.normalize(file).split('\\').filter(Boolean); let cur = `${parts.shift()!}\\`; for (const p of parts) { cur = path.win32.join(cur, p); if (!this.nodes.has(this.key(cur))) this.add(cur, 'directory'); } }
+  /** The first token is a drive, or `\\\\server\\share` is the root of a network form: any root can be made, so that only the shape rules can refuse it. */
+  private splitRoot(file: string): { root: string; parts: string[] } {
+    const normal = path.win32.normalize(file);
+    const unc = /^\\\\([^\\]+)\\([^\\]+)/.exec(normal);
+    if (unc) return { root: unc[0], parts: normal.slice(unc[0].length).split('\\').filter(Boolean) };
+    const parts = normal.split('\\').filter(Boolean);
+    return { root: parts.shift() ?? '', parts };
+  }
+  mkdirs(file: string): void { const { root, parts } = this.splitRoot(file); if (!this.nodes.has(this.key(root + '\\'))) this.nodes.set(this.key(root + '\\'), { kind: 'directory', name: root, ino: this.next++, mtimeMs: this.clock, reparse: false }); let cur = `${root}\\`; for (const p of parts) { cur = path.win32.join(cur, p); if (!this.nodes.has(this.key(cur))) this.add(cur, 'directory'); } }
   exists(file: string): boolean { try { return this.nodes.has(this.key(this.resolve(file, false))); } catch { return false; } }
   names(directory: string): string[] { const real = this.resolve(directory); const k = this.key(real) + '\\'; return [...this.nodes.entries()].filter(([key]) => key.startsWith(k) && !key.slice(k.length).includes('\\')).map(([, n]) => n.name).sort(); }
   node(file: string): MemNode | undefined { return this.nodes.get(this.key(this.resolve(file, false))); }
@@ -750,8 +759,10 @@ test('Windows: the check is a real, non-link directory on a drive path, and no o
 });
 
 test('Windows: a link or reparse point, a network or relative form and a missing folder are refused', async () => {
-  const refuse = async (prepare: (s: ReturnType<typeof winSetup>) => void, why: string, extra: Partial<RuntimeEnvironment> = {}) => {
+  // The named state folder exists in every case but the one that says otherwise, so that only its shape can refuse it.
+  const refuse = async (prepare: (s: ReturnType<typeof winSetup>) => void, why: string, extra: Partial<RuntimeEnvironment> = {}, exists = true) => {
     const s = winSetup(extra);
+    if (exists && extra.localAppData !== undefined) s.mem.mkdirs(extra.localAppData);
     prepare(s);
     assert.deepEqual(await s.folders.acquire({ link: null, readFor: s.root }), { ok: false, reason: 'runtime-folder-unusable' }, why);
   };
@@ -765,7 +776,7 @@ test('Windows: a link or reparse point, a network or relative form and a missing
   await refuse(() => undefined, 'device form', { localAppData: '\\\\?\\C:\\Users\\sample\\AppData\\Local' });
   await refuse(() => undefined, 'relative form', { localAppData: 'AppData\\Local' });
   await refuse(() => undefined, 'drive-relative form', { localAppData: 'C:Local' });
-  await refuse(() => undefined, 'missing folder', { localAppData: 'C:\\Users\\sample\\Nowhere' });
+  await refuse(() => undefined, 'missing folder', { localAppData: 'C:\\Users\\sample\\Nowhere' }, false);
   await refuse(s => { s.env.localAppData = undefined; }, 'no value', { localAppData: undefined });
   // A folder that resolves onto a network share is not a local drive path, whatever its spelling.
   await refuse(s => { s.mem.realpathHook = (file, real) => /agent-progress-runtime/i.test(file) ? real.replace(/^C:/, '\\\\server\\share') : real; }, 'resolves to a network form');
