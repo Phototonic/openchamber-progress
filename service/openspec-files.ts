@@ -473,6 +473,7 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Pr
   }
   if (layout.specs.linked) { addDocument('specs', 'spec', null, 'not-read', 'file-linked'); note('file-linked', `${folder}/specs`); }
   if (!layout.specs.complete) note('bound-reached');
+  if (!layout.complete) note('bound-reached');
   const design = single('design.md', 'design', presences.design);
   const tasksPresence = presences.tasks;
 

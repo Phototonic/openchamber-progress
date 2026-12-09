@@ -600,7 +600,8 @@ test('a change folder whose listing stops at the bound still finds the task file
         assert.deepEqual(reading.taskCounts, { tracking: 'not-written', checked: 0, total: null, exact: true });
         assert.deepEqual(reading.taskFiles, [{ file: 'tasks.md', state: 'not-written' }]);
       }
-      assert.equal(completeness.reasons.includes('file-unreadable'), false);
+      assert.ok(completeness.reasons.includes('bound-reached'));
+      assert.equal(completeness.complete, false);
     }
   }
 });
