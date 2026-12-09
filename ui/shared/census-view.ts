@@ -516,8 +516,9 @@ export function railSubagents(v: SubagentsView, overlay: OverlayOwner): { id: st
   entry.type = 'button';
   entry.title = c.subagents;
   const words = subagentEntryText(r.summary, r.livePartial, language);
-  // Spoken as "Sub-agents: 1 running, 1 failed": the noun first, the parts kept apart.
-  entry.append(el('span', 'ap-sr', ENTRY_NAME[language]));
+  // The first counted part already names sub-agents ("1 sub-agent running"); the nothing-running
+  // words do not, so they get the noun. Separators keep the parts apart where a reader joins text.
+  if (words[0].kind === 'none') entry.append(el('span', 'ap-sr', ENTRY_NAME[language]));
   // A focus handoff notice names the entry briefly, not its counts.
   entry.dataset.handoffName = ENTRY_NAME[language].replace(/[:：]\s*$/, '');
   for (const [i, w] of words.entries()) {

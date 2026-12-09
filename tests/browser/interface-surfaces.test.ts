@@ -50,7 +50,7 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
   const noopController = class { beginPaint() {} claim() { return {}; } };
   const js = ts.transpileModule(readFileSync(new URL(`../../ui/${surface}/main.ts`, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports: any = {};
-  const exposed = surface === 'status' ? 'statusProgress, messages' : surface === 'page' ? 'planList, labelsFor, boardTop, currentTask, surface, footer' : 'picker';
+  const exposed = surface === 'status' ? 'statusProgress, messages' : surface === 'page' ? 'planList, labelsFor, boardTop, currentTask, surface, footer' : 'picker, railFooter';
   const historyIntent = surface === 'page' ? `exports.historyIntent = (key,stage='detail') => { pendingTask = { key, item:'I1', title:'Fixture task', stage, origin:stage==='detail'?'history':'search' }; }; exports.surfacePanel = kind => { shell.activePanel = kind; }; exports.pendingIntent = () => pendingTask; exports.boardContext = vc => { frame = vc; };` : '';
   runInNewContext(`${js}\nObject.assign(exports, { ${exposed} });\n${historyIntent}`, { exports, queueMicrotask, document: { addEventListener() {}, getElementById: () => null }, window: frameWindow, require: (path: string) => {
     if (overrides[path]) return overrides[path];
@@ -210,6 +210,19 @@ test('rail: an open sheet closes on the no-read and action-context paints, which
     assert.equal(appended.some(n => n?.dataset?.testid === 'rail-footer'), false, `${state}: no bar`);
     await Promise.resolve();
     assert.equal(closed, 1, `${state}: the open sheet closes after the paint`);
+  }
+});
+
+test('rail: an open sheet stays while its entry only waits for a first read, and closes when the entry is gone', async () => {
+  const h = surfaceHarness('panel');
+  for (const [pending, expected] of [[['subagents'], 0], [[], 1]] as const) {
+    let closed = 0;
+    const vc: any = { overlay: { reading: 'reading', current: () => ({ id: 'subagents', kind: 'sheet' }), close: () => { closed++; return true; } }, handoff() {} };
+    // Needs you is painted, the sub-agent part is not (a new run visit has not read yet, or nothing to show).
+    const needsYou = { id: 'needs-you', group: { dataset: {}, querySelector: () => ({ dataset: { testid: 'needs-you-toggle' } }) }, alerts: [] };
+    h.exports.railFooter(vc, [needsYou], pending);
+    await Promise.resolve();
+    assert.equal(closed, expected, pending.length ? 'a pending sub-agent sheet stays open' : 'a sheet whose entry is gone closes');
   }
 });
 
