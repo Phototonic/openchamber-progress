@@ -1,5 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -43,8 +44,17 @@ const targets: Target[] = installedRoot !== undefined
   : [{ label: 'installed command', dirs, release: expectedRelease }];
 
 const win = process.platform === 'win32';
-const scratch = mkdtempSync(path.join(realpathSync(tmpdir()), 'openspec-real-'));
-after(() => rmSync(scratch, { recursive: true, force: true }));
+// On Windows the native job runs this file as a separate unprivileged user whose temporary-folder variables still name
+// the runner account's profile, which that user cannot read: use a fresh folder under the drive root, as the other native
+// files do. Nothing is created when the file is skipped.
+function makeScratch(): string {
+  if (!win) return mkdtempSync(path.join(realpathSync(tmpdir()), 'openspec-real-'));
+  const folder = path.join(path.parse(tmpdir()).root, `agent-progress-openspec-real-${randomUUID()}`);
+  mkdirSync(folder);
+  return realpathSync.native(folder);
+}
+const scratch = skip ? '' : makeScratch();
+after(() => { if (scratch) rmSync(scratch, { recursive: true, force: true }); });
 
 const readPin = (release: string, set: string, file: string): { stdout: any } => JSON.parse(readFileSync(path.join(PINS_DIR, release, set, file), 'utf8'));
 const underChange = (reported: string, name: string): string => {
