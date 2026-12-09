@@ -187,6 +187,9 @@ jobs:
     timeout-minutes: 25
     env:
       AP_WINDOWS_FULL: ${{ needs.gate.outputs.windows_full == 'true' && '1' || '0' }}
+      # Folder that holds one installed prefix per lock folder of the tested OpenSpec releases. Setting it makes the
+      # real-command test run once per lock folder and forbids skipping.
+      AP_OPENSPEC_REAL_ROOT: ${{ github.workspace }}\.temp\openspec-real
     concurrency:
       group: ${{ github.workflow }}-windows-native-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -210,6 +213,26 @@ jobs:
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Build service and companion entries
         run: bun run build:backend
+      - name: Install the tested OpenSpec releases
+        # One `npm ci --ignore-scripts` per lock folder under tests/fixtures/openspec-real, from a copy of its two files,
+        # into <root>\<release> laid out as a global npm installation (real files under node_modules, an inert
+        # openspec.cmd beside it). The product's own dependencies and lock file are not involved.
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @'
+          import { installRelease, testedReleases } from './tests/backend/openspec-fixture.ts';
+          import { mkdtempSync } from 'node:fs';
+          import { dirname, join } from 'node:path';
+          const root = process.env.AP_OPENSPEC_REAL_ROOT;
+          const scratch = mkdtempSync(join(process.env.RUNNER_TEMP, 'openspec-npm-'));
+          const npm = [process.execPath, join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')];
+          for (const version of testedReleases()) {
+            installRelease({ version, prefix: join(root, version), scratch, npm });
+            console.log('installed ' + version);
+          }
+          '@ | node --experimental-strip-types --input-type=module -
+          if ($LASTEXITCODE -ne 0) { throw 'Installing the tested OpenSpec releases failed.' }
       - name: Test Windows setup, storage and capture
         shell: pwsh
         run: |
@@ -222,13 +245,13 @@ jobs:
           # The native files run side by side, each in its own serial test
           # runner. Only the service file starts a server and request workers,
           # which are what take Setup coordination ports; the platform file
-          # drives the setup controller directly, and the OpenSpec file drives
-          # the command runner with stand-in commands and takes no port. Each
+          # drives the setup controller directly, and the OpenSpec files drive
+          # the command runner, with stand-in commands and with each installed real release, and take no port. Each
           # runs under Start-Process -Wait inside a thread job, so it is waited
           # for with everything it started, exactly as when they ran one after
           # the other. Starting them at the same instant can be refused once, so
           # the start is retried.
-          $runs = @('windows-platform', 'windows-service', 'windows-openspec') | ForEach-Object {
+          $runs = @('windows-platform', 'windows-service', 'windows-openspec', 'openspec-cli-real') | ForEach-Object {
             [pscustomobject]@{
               File = $_
               Output = Join-Path $env:RUNNER_TEMP ($name + '.' + $_ + '.stdout')
