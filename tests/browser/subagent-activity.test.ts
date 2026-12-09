@@ -1247,6 +1247,9 @@ test('latest run per child: the service\'s latestForChild decides, also when the
   const rows = k0(both);
   assert.ok(rows.find((e) => e.runId === newer.id)!.accepted, 'tasks on the latest row once loaded');
   assert.equal(rows.find((e) => e.runId === page1[0].id)!.accepted, null);
+  // Presentation only: the older run says its task facts live elsewhere, so the card shows no no-link line.
+  assert.deepEqual([rows.find((e) => e.runId === page1[0].id)!.tasksElsewhere, rows.find((e) => e.runId === newer.id)!.tasksElsewhere], [true, false]);
+  assert.ok(k0(first).every((e) => e.tasksElsewhere === true), 'with the latest row unloaded, no loaded row can tell');
 });
 
 test('latest run per child: a payload without latestForChild withholds per-child refinements instead of guessing', () => {

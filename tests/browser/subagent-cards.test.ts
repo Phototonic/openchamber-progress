@@ -90,7 +90,7 @@ const entry = (chip: SubagentChip, extra: Partial<SubagentEntry> = {}): Subagent
   return { key, runId: key, sessionId: `S${serial}`, title: `Title ${serial}`, agent: 'explorer', depth: 1, parentTitle: null, ran: ran(chip), now: null,
     claimed: null, accepted: null, duringPlan: true, historical: false, openable: false, ...extra };
 };
-const view = (surface: 'panel' | 'page' = 'page', locale = 'en', extra: Record<string, unknown> = {}) => ({ surface, plan: { sourceId: 'source', id: 'plan-a' }, currentSession: null, env: { locale, now: NOW, openSession: () => {} }, runs: null, ...extra });
+const view = (surface: 'panel' | 'page' = 'page', locale = 'en', extra: Record<string, unknown> = {}) => ({ surface, plan: { sourceId: 'source', id: 'plan-a' }, currentSession: null, env: { locale, now: NOW, openSession: () => {} }, runs: null, facts: { kind: 'complete' }, ...extra });
 const board = (roster: Partial<Roster>, locale = 'en', extra: Record<string, unknown> = {}) => load(roster).subagentLine(view('page', locale, extra)) as Node;
 const cardsOf = (section: Node) => section.querySelector('.ap-sub-cards')?.elements ?? [];
 const groupOf = (section: Node) => section.hook('observed-more');
@@ -116,7 +116,7 @@ test('one card per sub-agent: state order, the quiet group follows the count, ru
   assert.equal(group.querySelector('.ap-sub-quiet')!.getAttribute('aria-label'), 'Finished and unknown sub-agents');
   const againCard = cardsOf(section).find(c => c.dataset.testid === `subagent-row-${again.key}`)!;
   assert.deepEqual([againCard.dataset.ran, againCard.dataset.now], ['finished', 'active'], 'the recorded run is unchanged');
-  assert.equal(section.querySelector('.ap-sub-cards')!.getAttribute('aria-label'), 'Sub-agents');
+  assert.equal(section.querySelector('.ap-sub-cards')!.getAttribute('aria-label'), null, 'the section already names the list');
   // The count line is unchanged: it leads with running; finished and unknown sit on the group's summary.
   assert.equal(section.hook('subagent-count')!.textContent, '2 running');
   const more = group.querySelector('summary')!.hook('subagent-count-more')!;
@@ -255,6 +255,12 @@ test('no-link line only with neither a recorded association nor a reported task;
   assert.equal(line(entry('finished', { duringPlan: false, historical: true })), null, 'session history says so in Run');
   assert.equal(line(entry('running', { duringPlan: false, accepted: { tasks: [{ id: 't', title: 'T', status: 'working' }], omitted: 0 } })), null, 'a reported task is the recorded link');
   assert.ok(line(entry('running', { runId: null, key: 'host-free', duringPlan: false, ran: ran('running', { time: null }) })), 'a host-only row without tasks');
+  // Task facts not read in full (loading, failed, a revision behind): a missing Task fact proves nothing.
+  const lineWith = (e: SubagentEntry, facts: unknown) => board({ featured: [e] }, 'en', { facts }).hook(`subagent-row-${e.key}`)!.hook('subagent-no-link');
+  for (const facts of [{ kind: 'unknown' }, { kind: 'loading' }, null])
+    assert.equal(lineWith(entry('running', { runId: null, key: 'host-lag', duringPlan: false, ran: ran('running', { time: null }) }), facts), null, `facts ${JSON.stringify(facts)}: no line`);
+  // An older run of a child: its task facts sit on the child's latest run, so this row cannot tell.
+  assert.equal(line(entry('finished', { duringPlan: false, tasksElsewhere: true })), null, 'a non-latest run');
   infos.length = 0;
   board({ featured: [entry('running')] });
   assert.deepEqual([...infos.find(i => i.key === 'subagent-records')!.lines as string[]], [

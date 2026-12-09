@@ -293,7 +293,9 @@ function openButton(e: SubagentEntry, env: Env) {
  * whose body lists Run, Says and Task, the no-link line where it applies, then a verified Open.
  * The nesting level stays exposed (`aria-level`); lineage is the visible "from {parent}".
  */
-function card(e: SubagentEntry, env: Env) {
+/** `factsComplete`: the plan's task facts are read in full for its current revision. Without them a
+ * missing Task fact proves nothing, so the no-link line waits. */
+function card(e: SubagentEntry, env: Env, factsComplete: boolean) {
   const language = languageOf(env), c = COPY[language];
   const chip = entryChip(e);
   const li = testid(el('li', 'ap-sub-card'), `subagent-row-${e.key}`);
@@ -322,7 +324,7 @@ function card(e: SubagentEntry, env: Env) {
   body.append(facts);
   // Unless marked otherwise each row was requested during this plan or reports a task of it (ⓘ).
   // Session history says so in Run; a reported task is itself the recorded link.
-  if (!e.duringPlan && !e.historical && !e.accepted) body.append(testid(el('p', 'ap-sub-nolink', c.noLink), 'subagent-no-link'));
+  if (factsComplete && !e.tasksElsewhere && !e.duringPlan && !e.historical && !e.accepted) body.append(testid(el('p', 'ap-sub-nolink', c.noLink), 'subagent-no-link'));
   const open = openButton(e, env);
   if (open) { const actions = el('div', 'ap-sub-card-actions'); actions.append(open); body.append(actions); }
   d.append(body);
@@ -440,7 +442,7 @@ function groupNode(r: Roster, v: SubagentsView, rows: SubagentEntry[], later: Su
   if (rows.length) {
     const list = el('ul', 'ap-sub-quiet');
     list.setAttribute('aria-label', c.groupLabel);
-    for (const e of rows) list.append(card(e, v.env));
+    for (const e of rows) list.append(card(e, v.env, v.facts?.kind === 'complete'));
     more.append(list);
   }
   if (v.surface === 'status' && runs?.pageError) more.append(testid(el('p', 'ap-note', c.pageError), 'subagent-page-error'));
@@ -499,9 +501,9 @@ function rosterParts(v: SubagentsView) {
   const cards = subagentCards(shown);
   let list: HTMLElement | null = null;
   if (cards.length) {
+    // Named by its section (the board line) or its sheet region (the rail); no second label.
     list = el('ul', 'ap-sub-cards');
-    list.setAttribute('aria-label', COPY[language].subagents);
-    for (const e of cards) list.append(card(e, v.env));
+    for (const e of cards) list.append(card(e, v.env, v.facts?.kind === 'complete'));
   }
   // The shell already shows recording-off once for the whole surface.
   const notes = coverageNode(r.notes.filter(n => separateNote(n) && n.kind !== 'capture-off'), v.runs, language);

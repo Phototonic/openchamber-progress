@@ -103,6 +103,9 @@ export interface SubagentEntry {
   /** Dispatched while this plan was the parent's only open plan: context, never assignment. */
   duringPlan: boolean;
   historical: boolean;
+  /** Presentation only: this run row does not carry the child's task facts (they belong to its
+   * latest run), so its link to the plan is not known from this row. */
+  tasksElsewhere?: boolean;
   openable: boolean;
 }
 export interface SummaryPart { kind: 'waiting' | 'running' | 'finished' | 'failed' | 'interrupted' | 'unknown'; count: number; partial: boolean; text: string }
@@ -324,7 +327,7 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
     return {
       key: r.id, runId: r.id, sessionId, title: r.description || (sessionId ? titles.get(sessionId) : null) || r.agent || (sessionId ? c.session(shortId(sessionId)) : c.subagent),
       agent: r.agent, depth: (sessionId ? listed.get(sessionId)?.depth : undefined) ?? (nested ? 2 : 1), parentTitle: nested ? titles.get(r.parentSessionId) ?? c.session(shortId(r.parentSessionId)) : null,
-      ran, now, claimed: r.claimed, accepted: isLatest || !sessionId ? acceptedOf(r, sessionId, plan, v.facts) : null, duringPlan: r.planContext?.plan === plan.id,
+      ran, now, claimed: r.claimed, accepted: isLatest || !sessionId ? acceptedOf(r, sessionId, plan, v.facts) : null, tasksElsewhere: !(isLatest || !sessionId), duringPlan: r.planContext?.plan === plan.id,
       historical: r.kind === 'historical-session', openable: v.verified && openable(sessionId),
     };
   });
