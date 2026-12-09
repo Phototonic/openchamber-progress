@@ -3,15 +3,13 @@
 // the stylesheet text and the renderers are this module's own; it reads only what its slot hands it.
 import { mountSelect, mountSpinner } from '@openchamber/sdk/ui';
 import type { ChangeReading as Reading, DocumentEntry, IncompleteReason, LinkedPlan, PlanRef, TaskEvidence, TaskRow } from '../../shared/openspec.ts';
-import { button, documentView, el, shellCopy, testid } from './components.ts';
+import { button, documentView, el, testid } from './components.ts';
 import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown } from './document-markdown.ts';
 import { absoluteTime, relativeAge } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
-import { EMPTY_LIVE, sessionLabel } from './live.ts';
 import { lifecycleLabel, statusLabel } from './model.ts';
 import { documentChoices, evidenceByTask, groupTasks, labelFor, taskKey, type DocumentChoice, type EvidenceView } from './openspec.ts';
-import type { OpenSpecCalls, ReadingViewsModule, ReadingViewSlot } from './openspec-shell.ts';
-import { icon } from './primitives.ts';
+import type { ReadingViewsModule, ReadingViewSlot } from './openspec-shell.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Words. The first block is the approved table, verbatim; the second covers states it has no line for.
@@ -69,31 +67,17 @@ const say = (key: Key, locale: InterfaceLanguage, vars: Record<string, string | 
   readingViewsStrings[key][locale].replace(/\{(\w+)\}/g, (whole, name: string) => (name in vars ? String(vars[name]) : whole));
 
 // ---------------------------------------------------------------------------------------------
-// Calls and state the shell is gaining: a host link opener, a session's name, and List's unfinished-only choice
-// held with the reading (the shell then puts the existing toggle in the view row). Until the shell offers them,
-// links are shown as text, a session is named by its short id, and List draws the same toggle itself.
+// Announcements: the frame's own status line says an outcome once. A repaint of the same state says nothing.
 // ---------------------------------------------------------------------------------------------
 
-type Change = ReadingViewSlot['change'];
-type Calls = OpenSpecCalls & { openUrl?(url: string): void; sessionLabel?(id: string): string };
-type HeldChange = Change & { unfinished?: boolean; setUnfinished?(value: boolean): void };
-
-const openUrlOf = (slot: ReadingViewSlot): ((url: string) => void) | undefined => {
-  const calls = slot.calls as Calls;
-  return typeof calls.openUrl === 'function' ? url => calls.openUrl!(url) : undefined;
-};
-const sessionName = (slot: ReadingViewSlot, id: string) => (slot.calls as Calls).sessionLabel?.(id) ?? sessionLabel(id, EMPTY_LIVE, slot.locale);
-
-/** The unfinished-only choice while the shell does not hold it: per change, in memory only, never stored. */
-const localFilter = new Map<string, boolean>();
-function unfinishedFilter(change: Change, repaint: () => void): { unfinished: boolean; set(value: boolean): void; own: boolean } {
-  const held = change as HeldChange;
-  if (typeof held.setUnfinished === 'function') return { unfinished: held.unfinished === true, set: v => held.setUnfinished!(v), own: false };
-  const key = JSON.stringify(change.identity);
-  return {
-    unfinished: localFilter.get(key) === true, own: true,
-    set: value => { if (localFilter.size >= 64 && !localFilter.has(key)) localFilter.clear(); localFilter.set(key, value); repaint(); },
-  };
+/** What each change's parts (change, document, agents) last said, so only a new state is spoken. In memory only. */
+const spoken = new Map<string, string>();
+function speak(slot: ReadingViewSlot, part: 'change' | 'document' | 'agents', state: string, text: string | null) {
+  const key = JSON.stringify([slot.change.scopeKey, slot.change.identity, part]);
+  if (spoken.get(key) === state) return;
+  if (spoken.size >= 64 && !spoken.has(key)) spoken.clear();
+  spoken.set(key, state);
+  if (text !== null) slot.calls.announce(text);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -109,16 +93,15 @@ const section = (id: string, view: string) => {
 /** Literal text from a file or an agent, with control and direction characters removed and nothing shortened. */
 const literal = (text: string) => labelFor(text, Number.MAX_SAFE_INTEGER).text;
 
+/** The kit's spinner names what is being read; nothing else is said. */
 function busy(id: string, label: string) {
   const box = testid(el('div', 'ap-row ap-note'), id);
-  box.setAttribute('role', 'status');
   mountSpinner(box, { size: 'sm', label });
   return box;
 }
 
 function failedLine(id: string, text: string, locale: InterfaceLanguage, retry: () => void) {
   const box = testid(el('div', 'ap-os-failed'), id);
-  box.setAttribute('role', 'status');
   box.append(el('p', '', text));
   button(box, `${id}-retry`, say('tryAgain', locale), retry, 'outline');
   return box;
@@ -127,6 +110,7 @@ function failedLine(id: string, text: string, locale: InterfaceLanguage, retry: 
 /** The change's own facts, or the line that stands in for them while they are read again. */
 function withReading(slot: ReadingViewSlot, box: HTMLElement, draw: (reading: Reading) => void): HTMLElement {
   const read = slot.change.change;
+  speak(slot, 'change', read.state, read.state === 'failed' ? say('readFailed', slot.locale) : null);
   if (read.state === 'loading') box.append(busy('openspec-change-loading', say('changeLoading', slot.locale)));
   else if (read.state === 'failed') box.append(failedLine('openspec-change-failed', say('readFailed', slot.locale), slot.locale, slot.calls.refresh));
   else draw(read.value.reading);
@@ -173,12 +157,12 @@ function agentLine(slot: ReadingViewSlot, evidence: TaskEvidence) {
   const { locale } = slot;
   const line = testid(el('p', 'ap-note ap-os-agent'), 'openspec-agent-line');
   const at = evidence.since ?? (evidence.blocker ? { at: evidence.blocker.reportedAt, exact: true } : null);
-  const who = evidence.reporter !== null ? sessionName(slot, evidence.reporter) : '';
+  const who = evidence.reporter !== null ? slot.calls.sessionLabel(evidence.reporter) : '';
   // The template keeps its order in every language; a part that is absent takes its separator with it.
   const text = say('agentLine', locale, { status: statusLabel(evidence.status, locale), who, age: MARK })
     .split(' · ').filter(part => part.trim() !== '' && (part !== MARK || at !== null)).join(' · ');
   line.append(...(at ? withNode(text, timeNode(at.at, at.exact, locale)) : [text]));
-  if (evidence.assignee !== null) line.append(` · ${say('agentAssigned', locale, { who: sessionName(slot, evidence.assignee) })}`);
+  if (evidence.assignee !== null) line.append(` · ${say('agentAssigned', locale, { who: slot.calls.sessionLabel(evidence.assignee) })}`);
   if (evidence.blocker?.reason) line.append(' · ', el('span', 'ap-os-agent-reason', literal(evidence.blocker.reason)));
   return line;
 }
@@ -235,36 +219,10 @@ function drawTasks(slot: ReadingViewSlot, box: HTMLElement, reading: Reading, un
   if (unfinished && shown === 0 && reading.tasks.length > 0) box.append(testid(el('p', 'ap-note', say('applyAllChecked', locale)), 'openspec-all-checked'));
 }
 
-/** The existing List toggle: the same name, mark and pressed state as a plan's. */
-function filterToggle(locale: InterfaceLanguage, filter: { unfinished: boolean; set(value: boolean): void }) {
-  const name = shellCopy(locale).unfinishedOnly;
-  const b = testid(el('button', 'ap-view-filter'), 'list-filter-unfinished');
-  b.type = 'button';
-  b.setAttribute('aria-pressed', String(filter.unfinished));
-  b.setAttribute('aria-label', name);
-  b.title = name;
-  b.append(icon('filter'));
-  b.addEventListener('click', () => filter.set(!filter.unfinished));
-  return b;
-}
-
+/** The unfinished-only choice is the reading's, and its toggle is in the view row the shell draws. */
 function renderList(slot: ReadingViewSlot): HTMLElement {
   const box = section('openspec-list', 'list');
-  const paint = (focusToggle: boolean) => {
-    box.replaceChildren();
-    const filter = unfinishedFilter(slot.change, () => paint(true));
-    withReading(slot, box, reading => {
-      if (filter.own) {
-        const bar = el('div', 'ap-os-filter-row');
-        const toggle = filterToggle(slot.locale, filter);
-        bar.append(toggle); box.append(bar);
-        if (focusToggle) toggle.focus();
-      }
-      drawTasks(slot, box, reading, filter.unfinished);
-    });
-  };
-  paint(false);
-  return box;
+  return withReading(slot, box, reading => drawTasks(slot, box, reading, slot.change.unfinished));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -293,6 +251,7 @@ function documentBody(slot: ReadingViewSlot, choice: DocumentChoice, label: stri
   const read = access.text(choice.id);
   // Asked for once; a failed read is asked for again only by Try again, so a paint never loops on a failure.
   if (read === null) access.request(choice.id);
+  speak(slot, 'document', `${choice.id}:${read === null ? 'loading' : read.state}`, read?.state === 'failed' ? say('docFailed', locale) : null);
   if (read === null || read.state === 'loading') { wrap.append(busy('openspec-document-loading', say('docLoading', locale))); return wrap; }
   if (read.state === 'failed') { wrap.append(failedLine('openspec-document-failed', say('docFailed', locale), locale, () => access.request(choice.id))); return wrap; }
   const doc = read.value;
@@ -308,7 +267,7 @@ function documentBody(slot: ReadingViewSlot, choice: DocumentChoice, label: stri
   const body = testid(tokens ? el('div', 'ap-doc-markdown') : el('pre', 'ap-os-plain'), 'document-text');
   body.tabIndex = 0;
   body.dataset.scrollKey = `openspec-doc-${wrap.dataset.findKey}`;
-  if (tokens) renderDocumentMarkdown(body, tokens, locale, openUrlOf(slot));
+  if (tokens) renderDocumentMarkdown(body, tokens, locale, url => slot.calls.openUrl(url));
   else body.textContent = doc.text;
   wrap.append(body);
   return wrap;
@@ -387,17 +346,19 @@ function renderHistory(slot: ReadingViewSlot): HTMLElement {
   const { locale } = slot;
   box.append(testid(el('p', 'ap-note', say('historyFiles', locale)), 'openspec-history-files'));
   const read = slot.change.evidence;
-  if (read.state === 'loading') { box.append(busy('openspec-evidence-loading', say('evidenceLoading', locale))); return box; }
+  if (read.state === 'loading') { speak(slot, 'agents', 'loading', null); box.append(busy('openspec-evidence-loading', say('evidenceLoading', locale))); return box; }
   if (read.state === 'failed' || !read.value.available) {
     const code: string | null = read.state === 'failed' ? read.reason : read.value.reason;
+    const why = code !== null && UNVERIFIED.has(code);
+    speak(slot, 'agents', `unavailable:${code}`, why ? `${say('evidenceUnavailable', locale)} ${say('evidenceUnverified', locale)}` : say('evidenceUnavailable', locale));
     const holder = testid(el('div', 'ap-os-failed'), 'openspec-evidence-unavailable');
-    holder.setAttribute('role', 'status');
     holder.append(el('p', '', say('evidenceUnavailable', locale)));
-    if (code !== null && UNVERIFIED.has(code)) holder.append(testid(el('p', 'ap-note', say('evidenceUnverified', locale)), 'openspec-evidence-why'));
+    if (why) holder.append(testid(el('p', 'ap-note', say('evidenceUnverified', locale)), 'openspec-evidence-why'));
     button(holder, 'openspec-evidence-retry', say('tryAgain', locale), slot.calls.refresh, 'outline');
     box.append(holder);
     return box;
   }
+  speak(slot, 'agents', 'ready', null);
   const evidence = read.value;
   const reading = slot.change.change.state === 'ready' ? slot.change.change.value.reading : null;
   // A match this reading cannot confirm (the file changed, or its text is not unique) is listed as matching no task.
@@ -430,7 +391,6 @@ export const READING_VIEWS_CSS = `
 .ap-openspec-reading .ap-trow .ap-note{margin:0 0 4px;overflow-wrap:anywhere}
 .ap-openspec-reading .ap-os-tasks{list-style:none;margin:0;padding:0}
 .ap-openspec-reading .ap-os-file-h{margin:8px 0 2px;font-size:12px;overflow-wrap:anywhere}
-.ap-openspec-reading .ap-os-filter-row{display:flex;justify-content:flex-end}
 .ap-openspec-reading .ap-os-failed{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .ap-openspec-reading .ap-os-failed>p{margin:0}
 .ap-openspec-reading .ap-os-doc-chooser{flex:1 1 6rem;min-width:0;max-width:100%}
@@ -447,7 +407,11 @@ export const READING_VIEWS_CSS = `
 .ap-openspec-reading .ap-os-history-list{margin-top:8px}
 `;
 
-export const readingViews: ReadingViewsModule = { renderList, renderDocument, renderHistory };
+export const readingViews: ReadingViewsModule = {
+  renderList, renderDocument, renderHistory,
+  /** A reading that ends forgets what it said: the next one says its states afresh. */
+  retire() { spoken.clear(); },
+};
 
 /** The chooser's entries for a reading's documents, in its order and words. */
 export const documentLabels = (documents: readonly DocumentEntry[], locale: InterfaceLanguage) => {

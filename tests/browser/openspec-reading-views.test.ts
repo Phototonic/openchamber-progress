@@ -65,7 +65,7 @@ const document = { createElement: (tag: string) => new Node(tag), createElementN
 const selects: any[] = [];
 const kit = {
   mountButton: (root: Node, o: any) => { const b = new Node('button'); b.textContent = o.label; b.addEventListener('click', o.onClick); root.append(b); },
-  mountSpinner: (root: Node, o: any) => { const s = new Node('span'); s.setAttribute('aria-label', o.label); root.append(s); },
+  mountSpinner: (root: Node, o: any) => { const s = new Node('span'); s.className = 'oc-sdk oc-sdk-spinner'; s.setAttribute('role', 'status'); s.setAttribute('aria-label', o.label); root.append(s); },
   mountSelect: (root: Node, o: any) => { selects.push(o); const b = new Node('button'); b.className = 'oc-sdk-trigger'; b.setAttribute('aria-labelledby', 'caption'); root.append(b); },
   mountBanner() {}, mountBadge() {}, mountEmpty() {},
 };
@@ -144,20 +144,25 @@ function evidence(over: Partial<EvidenceReply> = {}): EvidenceReply {
 }
 
 type Doc = { state: 'loading' } | { state: 'ready'; value: any; at: number } | { state: 'failed'; reason: string; failure: any };
-function slot(o: { locale?: Locale; change?: ChangeReading | 'loading' | 'failed'; evidence?: EvidenceReply | 'loading' | { failed: string }; selected?: string | null; docs?: Record<string, Doc>; openUrl?: boolean; held?: { unfinished: boolean } } = {}) {
-  const calls = { opened: [] as unknown[], refreshed: 0, views: [] as string[], selected: [] as string[], requested: [] as string[], urls: [] as string[] };
+let scopes = 0;
+function slot(o: { locale?: Locale; change?: ChangeReading | 'loading' | 'failed'; evidence?: EvidenceReply | 'loading' | { failed: string }; selected?: string | null; docs?: Record<string, Doc>; unfinished?: boolean } = {}) {
+  const calls = { opened: [] as unknown[], refreshed: 0, views: [] as string[], selected: [] as string[], requested: [] as string[], urls: [] as string[], announced: [] as string[], unfinished: [] as boolean[] };
   const change: any = {
-    identity,
+    // Each slot is its own reading, so what one test said is never remembered by the next.
+    scopeKey: `scope-${++scopes}`, identity,
     change: o.change === 'loading' ? { state: 'loading' } : o.change === 'failed' ? { state: 'failed', reason: 'unavailable', failure: { kind: 'unavailable', code: 'X', message: 'x' } } : { state: 'ready', value: { route: {}, reading: o.change ?? reading(), completeness: { complete: true, reasons: [] } }, at: 1 },
     evidence: o.evidence === 'loading' ? { state: 'loading' } : o.evidence && 'failed' in o.evidence ? { state: 'failed', reason: o.evidence.failed, failure: { kind: 'unavailable', code: o.evidence.failed.toUpperCase(), message: 'private message' } } : { state: 'ready', value: o.evidence ?? evidence(), at: 1 },
     view: 'list', setView: (v: string) => calls.views.push(v),
+    unfinished: o.unfinished ?? false, setUnfinished: (v: boolean) => calls.unfinished.push(v),
     documents: { selected: o.selected ?? null, select: (id: string) => calls.selected.push(id), text: (id: string) => o.docs?.[id] ?? null, request: (id: string) => calls.requested.push(id) },
   };
-  if (o.held) { change.unfinished = o.held.unfinished; change.setUnfinished = (v: boolean) => { o.held!.unfinished = v; }; }
   const callbacks: any = {
     openPlan: (p: unknown) => calls.opened.push(p), back() {}, refresh: () => { calls.refreshed++; }, chooseChange() {}, composeDraft: async () => 'added',
+    openUrl: (url: string) => calls.urls.push(url),
+    // The shell's own fallback when the host has no title: the short label of the id.
+    sessionLabel: (id: string) => `Session …${id.slice(-6)}`,
+    announce: (said: string) => calls.announced.push(said),
   };
-  if (o.openUrl) callbacks.openUrl = (url: string) => calls.urls.push(url);
   return { slot: { locale: o.locale ?? 'en', placement: 'rail', calls: callbacks, change }, calls };
 }
 const list = (s: ReturnType<typeof slot>['slot']) => mod.readingViews.renderList(s) as Node;
@@ -203,25 +208,19 @@ test('both no-task states and an unknown task list each say so in one line', () 
   for (const tracking of ['none', 'not-written', 'unknown'] as const) assert.equal(none(tracking).querySelectorAll('input').length, 0);
 });
 
-test('the unfinished-only toggle hides checked tasks; the reading holds the choice once the shell offers it', () => {
-  const { slot: s } = slot();
-  const root = list(s);
-  const toggle = root.find('list-filter-unfinished')!;
-  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
-  assert.equal(toggle.getAttribute('aria-label'), 'Show unfinished tasks only');
-  toggle.fire('click');
-  const pressed = root.find('list-filter-unfinished')!;
-  assert.equal(pressed.getAttribute('aria-pressed'), 'true');
-  assert.equal(pressed.focused, 1, 'focus stays on the toggle after it repaints the list');
-  assert.deepEqual(root.querySelectorAll('input').map(m => m.checked), [false, false, false]);
-  assert.equal(list(s).find('list-filter-unfinished')!.getAttribute('aria-pressed'), 'true', 'the choice outlives a repaint of the same change');
-  root.find('list-filter-unfinished')!.fire('click');
+test('the reading holds the unfinished-only choice, and List draws no toggle of its own', () => {
+  const all = list(slot().slot);
+  assert.equal(all.find('list-filter-unfinished'), null, 'the toggle is in the view row the shell draws');
+  assert.deepEqual(all.querySelectorAll('input').map(m => m.checked), [true, false, false, true, false]);
+  const s = slot({ unfinished: true });
+  const root = list(s.slot);
+  assert.deepEqual(root.querySelectorAll('input').map(m => m.checked), [false, false, false], 'checked tasks are hidden');
+  assert.deepEqual(s.calls.unfinished, [], 'a paint never changes the choice');
   const allChecked = reading({ tasks: TASKS.map(t => ({ ...t, checked: true })) });
-  const done = slot({ change: allChecked, held: { unfinished: true } });
-  const held = list(done.slot);
-  assert.equal(held.find('list-filter-unfinished'), null, 'with the shell holding the choice, the view row has the toggle');
-  assert.equal(text(held.find('openspec-all-checked')), 'Every task is checked.');
-  assert.equal(held.findAll('openspec-file-').length, 2, 'the file groups stay');
+  const done = list(slot({ change: allChecked, unfinished: true }).slot);
+  assert.equal(text(done.find('openspec-all-checked')), 'Every task is checked.');
+  assert.equal(done.findAll('openspec-file-').length, 2, 'the file groups stay');
+  assert.equal(list(slot({ change: allChecked }).slot).find('openspec-all-checked'), null, 'only the filter says every task is checked');
 });
 
 test('evidence attaches only where the data layer attached it, as a separate line from agents', () => {
@@ -240,7 +239,7 @@ test('evidence attaches only where the data layer attached it, as a separate lin
   assert.equal(root.find('openspec-task-2')!.querySelector('input')!.checked, false, 'evidence never changes a mark');
   const named = slot({ evidence: evidence() });
   named.slot.calls.sessionLabel = (id: string) => `Named ${id.length}`;
-  assert.match(text(list(named.slot).find('openspec-agent-line')), /· Named 19 ·/, 'the shell\'s session name is used once offered');
+  assert.match(text(list(named.slot).find('openspec-agent-line')), /· Named 19 ·/, 'a session is named by the shell');
   for (const unavailable of [evidence({ available: false, reason: 'source-unverified' }), 'loading' as const, { failed: 'failed' }]) {
     assert.equal(list(slot({ evidence: unavailable }).slot).findAll('openspec-agent-line').length, 0);
   }
@@ -303,7 +302,7 @@ const SAMPLE = [
 const ready = (text: string, over: Record<string, unknown> = {}): Doc => ({ state: 'ready', at: 5, value: { id: 'd-proposal', path: 'proposal.md', text, shortened: false, complete: true, notRead: null, ...over } });
 
 test('a document is inert, and only http and https links can be activated, through the shell', () => {
-  const s = slot({ docs: { 'd-proposal': ready(SAMPLE) }, openUrl: true });
+  const s = slot({ docs: { 'd-proposal': ready(SAMPLE) } });
   const root = doc(s.slot);
   const body = root.find('document-text')!;
   assert.ok(body.matches('.ap-doc-markdown'));
@@ -319,8 +318,6 @@ test('a document is inert, and only http and https links can be activated, throu
   links[1]!.fire('keydown', { key: 'Enter' });
   assert.deepEqual(s.calls.urls, ['https://example.invalid/notes', 'http://example.invalid/']);
   assert.equal(root.find('openspec-document-body')!.dataset.findKey, JSON.stringify([identity, 'd-proposal', 5]), 'Find has a key for this document');
-  const without = doc(slot({ docs: { 'd-proposal': ready(SAMPLE) } }).slot);
-  assert.equal(without.find('document-text')!.querySelectorAll('a').length, 0, 'without a host opener no link is active');
 });
 
 test('a plain document, a shortened one and one listed but not read', () => {
@@ -387,6 +384,43 @@ test('every view says when the change is being read again or could not be read',
     const s = slot({ change: 'failed' });
     render(s.slot).find('openspec-change-failed-retry')!.querySelector('button')!.fire('click');
     assert.equal(s.calls.refreshed, 1);
+  }
+});
+
+test('outcomes are said once through the frame, and the views keep no status line of their own', () => {
+  const failed = slot({ change: 'failed' });
+  for (const render of [list, doc, list]) render(failed.slot);
+  assert.deepEqual(failed.calls.announced, ['OpenSpec changes could not be read.'], 'a repaint, or another view of the same reading, says nothing more');
+  const back = failed.slot.change as any;
+  back.change = { state: 'loading' }; list(failed.slot);
+  back.change = { state: 'failed', reason: 'unavailable', failure: { kind: 'unavailable', code: 'X', message: 'x' } }; list(failed.slot);
+  assert.equal(failed.calls.announced.length, 2, 'failing again after Try again is said again');
+  mod.readingViews.retire!('close');
+  list(failed.slot);
+  assert.equal(failed.calls.announced.length, 3, 'a new reading says its state afresh');
+
+  const document = slot({ docs: { 'd-proposal': { state: 'failed', reason: 'refused', failure: { kind: 'unavailable', code: 'X', message: 'private' } } } });
+  doc(document.slot); doc(document.slot);
+  assert.deepEqual(document.calls.announced, ['This document could not be read.']);
+
+  const refused = slot({ evidence: { failed: 'binding' } });
+  history(refused.slot); history(refused.slot);
+  assert.deepEqual(refused.calls.announced, ['Updates from agents could not be read. This progress service is not connected to a verified OpenCode setup.']);
+  const plain = slot({ evidence: { failed: 'failed' } });
+  history(plain.slot);
+  assert.deepEqual(plain.calls.announced, ['Updates from agents could not be read.']);
+
+  const quiet = slot({ evidence: 'loading', change: 'loading' });
+  for (const render of [list, doc, history]) render(quiet.slot);
+  const ready = slot();
+  for (const render of [list, doc, history]) render(ready.slot);
+  assert.deepEqual([...quiet.calls.announced, ...ready.calls.announced], [], 'reading and ready states say nothing; the kit spinner names what is read');
+
+  for (const s of [failed, document, refused, slot(), quiet]) {
+    for (const render of [list, doc, history]) {
+      const roles = render(s.slot).all().filter(n => n.getAttribute('role') === 'status' || n.getAttribute('aria-live'));
+      assert.deepEqual(roles.map(n => n.className), roles.map(() => 'oc-sdk oc-sdk-spinner'), 'only the kit spinner is a status');
+    }
   }
 });
 
