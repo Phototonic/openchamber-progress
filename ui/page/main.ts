@@ -461,10 +461,7 @@ startView<Ui>({
     // The map belongs to the selected plan's reading; graph work runs only while Map is the shown tab.
     const mapPlan = read ? selectedPlan(vc) : null;
     // A plan opened from the OpenSpec reading is the board's selection when the list holds it.
-    vc.openspec?.attach({ openPlan: ref => {
-      const key = `${ref.source}/${ref.plan}`;
-      if (vc.read?.plans.some(p => p.key === key)) vc.setUi({ selected: key, reveal: ++reveals, insightsPage: null });
-    }, back: () => vc.handoff({ to: 'plans-trigger' }) });
+    vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref), back: () => vc.handoff({ to: 'plans-trigger' }) });
     // While the stage board or a change is shown no plan is painted, so the shell's reading is the board's own (no plan): reconciling with the
     // plan here and with none in the footer would flip its key twice a paint and dispose the Settings menu just mounted.
     const openspecShown = !!(vc.openspec?.available && vc.openspec.checked);
@@ -946,6 +943,20 @@ function searchBoard(root: HTMLElement, vc: ViewContext<Ui>, v: SearchViewState)
   } else detail.append(emptyBlock('search-pick', copy(env.locale).pick, ''));
   board.append(detail);
   root.append(board);
+}
+
+/**
+ * A plan chosen from an OpenSpec change is shown if the board lists it. During a search the plan is the search's own selection
+ * when it is among the results (as opening a hit makes it); otherwise the search is left first, so Back shows the plan, not a blank pane.
+ */
+function openPlanFromOpenSpec(vc: ViewContext<Ui>, ref: { source: string; plan: string }) {
+  const key = `${ref.source}/${ref.plan}`;
+  if (!vc.read?.plans.some(p => p.key === key)) return;
+  const v = searching(vc);
+  const hit = v?.page.hits.find(h => h.plan.key === key);
+  if (v && hit) { openHit(vc, v, hit, null); return; }
+  if (v) { endSearch(); vc.setUi({ search: null, draft: NO_DRAFT, problem: null, selected: key, reveal: ++reveals, insightsPage: null }); return; }
+  vc.setUi({ selected: key, reveal: ++reveals, insightsPage: null });
 }
 
 /** Opening a hit is read-only: select its plan; a task waits for complete current detail, then is revealed once. */

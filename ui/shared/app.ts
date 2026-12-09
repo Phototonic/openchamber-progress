@@ -1032,6 +1032,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     openUrl: openWebUrl,
     sessionLabel: id => sessionLabel(id, live.snapshot, language.snapshot().language),
     changed: () => bump(),
+    announce: text => announceStatus(() => text),
     wide: spec.surface === 'page' && typeof matchMedia === 'function' ? (() => {
       const query = matchMedia('(min-width: 820px)');
       return { matches: () => query.matches, subscribe: (listener: () => void) => { query.addEventListener('change', listener); return () => query.removeEventListener('change', listener); } };

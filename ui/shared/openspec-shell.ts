@@ -79,6 +79,8 @@ export interface OpenSpecCalls {
   openUrl(url: string): void;
   /** A reporter session's title from the host's live list, or the short label of its id when the host has none. */
   sessionLabel(id: string): string;
+  /** Say something once to assistive technology, through the frame's own status line. Views keep none of their own. */
+  announce(text: string): void;
   /** Append a draft to the active chat composer. Never sends. The shell does not retry, and an uncertain result is not an answer. */
   composeDraft(text: string): Promise<DraftOutcome>;
 }
@@ -153,7 +155,12 @@ export interface SlotBase {
   readonly placement: Placement;
   readonly calls: OpenSpecCalls;
 }
+/** A change's identity as a comparable string: a view marks the row whose key is `openChange` as the current one. */
+export const identityKey = (identity: ChangeIdentity): string => JSON.stringify(identity);
+
 export interface StageBoardSlot extends SlotBase {
+  /** The key (see `identityKey`) of the change open beside the stage board, or null while none is open. */
+  readonly openChange: string | null;
   readonly scope: ScopeFacts;
   readonly stage: StageReading;
   /** The one row of Explore and Propose, from the drafts slot, to be placed above the route line. */
@@ -235,6 +242,8 @@ export interface OpenSpecHooks {
   sessionLabel(id: string): string;
   /** Something painted changed. */
   changed(): void;
+  /** Say this once to assistive technology. */
+  announce(text: string): void;
   /** Whether the board is at or above the browse breakpoint. Absent on the rail. */
   wide?: { matches(): boolean; subscribe(listener: () => void): () => void };
   now?(): number;
@@ -498,24 +507,33 @@ export class OpenSpecReading {
     return null;
   }
 
+  /**
+   * A refused or conflicting read returns the reader to the stage board with the reason, whatever read it was. The list a
+   * conflict read again replaces the held one; the change and its token are dropped.
+   */
+  private returnToStage(result: { reason: OpenSpecFailureReason; list?: { ok: true; reply: ChangesReply } | { ok: false } | null }): void {
+    if (this.list) {
+      if (result.reason === 'conflict' && result.list?.ok) {
+        const reply = result.list.reply;
+        // A page still on its way was asked of the root that moved: its reply must never overwrite the recovered list or bring back the old token.
+        this.gate.retire();
+        this.list.active = { state: 'ready', at: this.now(), value: { reply, changes: [...reply.changes], next: reply.next, more: 'idle', token: reply.root.token, stores: reply.stores } };
+        this.list.archived = null;
+      }
+      this.list.returned = { reason: result.reason };
+    }
+    this.change = null;
+    this.shownKind = 'stage';
+  }
+
   private readChange(held: ChangeState): void {
     if (this.directory === null || held.token === null) return;
     const { identity, token } = held, directory = this.directory;
     const ticket = this.gate.begin(held.key);
     void readOpenSpecChange(this.hooks.service(ticket.live), this.hooks.health(), { directory, token, identity }).then(result => {
       if (!this.accept(ticket) || this.change !== held) return;
-      if (!result.ok && STAGE_REFUSALS.has(result.reason)) {
-        // A refused or conflicting read returns the reader to the stage board with the reason. The list a conflict read again replaces the held one.
-        if (this.list) {
-          if (result.reason === 'conflict' && result.list?.ok) {
-            const reply = result.list.reply;
-            this.list.active = { state: 'ready', at: this.now(), value: { reply, changes: [...reply.changes], next: reply.next, more: 'idle', token: reply.root.token, stores: reply.stores } };
-            this.list.archived = null;
-          }
-          this.list.returned = { reason: result.reason };
-        }
-        this.change = null; this.shownKind = 'stage';
-      } else if (!result.ok) held.change = failedRead(result); // a busy service, a failed or malformed read: said in place, nothing taken away
+      if (!result.ok && STAGE_REFUSALS.has(result.reason)) this.returnToStage(result);
+      else if (!result.ok) held.change = failedRead(result); // a busy service, a failed or malformed read: said in place, nothing taken away
       else { held.change = { state: 'ready', value: result.reply, at: this.now() }; if (this.list) this.list.returned = null; }
       this.hooks.changed();
     });
@@ -548,6 +566,8 @@ export class OpenSpecReading {
     const { token, identity } = held, directory = this.directory;
     void readOpenSpecDocumentText(this.hooks.service(ticket.live), this.hooks.health(), { directory, token, identity, document: id }).then(result => {
       if (!this.accept(ticket) || this.change !== held || held.generation !== generation) return;
+      // The root moved under the open change: its token is stale, so it is dropped with the rest of the change.
+      if (!result.ok && result.reason === 'conflict') { this.returnToStage(result); this.hooks.changed(); return; }
       held.documents.set(id, result.ok ? { state: 'ready', value: result.reply, at: this.now() } : failedRead(result));
       this.hooks.changed();
     });
@@ -622,6 +642,7 @@ export class OpenSpecReading {
       openPlan: plan => { this.close(); this.openPlan?.(plan); },
       openUrl: url => { this.hooks.openUrl(url); },
       sessionLabel: id => this.hooks.sessionLabel(id),
+      announce: text => { if (!this.disposed) this.hooks.announce(text); },
       back: () => { this.close(); this.onBack?.(); },
       refresh: () => this.refresh(),
       chooseChange: identity => this.chooseChange(identity),
@@ -692,7 +713,7 @@ export class OpenSpecReading {
       box.append(...children);
       return box;
     };
-    const stageBoard = () => part('stage', boardView.renderStageBoard({ ...base, scope, stage, drafts: drafts.renderDrafts({ ...base, where: 'stage', scope, change: null }) }));
+    const stageBoard = () => part('stage', boardView.renderStageBoard({ ...base, scope, stage, openChange: shownChange ? identityKey(shownChange.identity) : null, drafts: drafts.renderDrafts({ ...base, where: 'stage', scope, change: null }) }));
     const change = shownChange;
     const changeDetail = change ? (() => {
       const slot: ReadingViewSlot = { ...base, change };
