@@ -239,6 +239,8 @@ export const MAP_CSS = `
 .ap-map-card-status[data-mark="ready"] .ap-map-card-word{color:var(--oc-success-text,var(--oc-success))}
 .ap-map-card-status[data-mark="blocked"] .ap-map-card-word{color:var(--oc-warning-text,var(--oc-warning))}
 .ap-map-card-title{flex:0 1 auto;min-height:0;max-height:2lh;font-size:14px;font-weight:600;line-height:18px;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+/* A change's card without a prerequisite line has room for a third title line; a plan's card keeps two. */
+.ap-map-card[data-card]:not([data-after]) .ap-map-card-title{max-height:3lh;-webkit-line-clamp:3}
 .ap-map-card-foot{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;font-size:11px;line-height:16px;color:var(--oc-muted)}
 .ap-map-card-group{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* An attributed task keeps a two-line title above its status and session line. */

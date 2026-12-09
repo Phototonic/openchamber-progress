@@ -19,9 +19,10 @@ export interface MapLayout {
 export class DependencyMapLayout {
   private cached: MapLayout | null = null;
   clear() { this.cached = null; }
-  compute(input: readonly PlanGraphItem[], metrics: CardMetrics, viewportWidth: number): MapLayout {
+  /** `validate` checks the items before layout; a plan's graph keeps the plan limits, and a change's map passes its own. */
+  compute(input: readonly PlanGraphItem[], metrics: CardMetrics, viewportWidth: number, validate: (input: readonly PlanGraphItem[]) => PlanGraphItem[] = graphItems): MapLayout {
     // Validate even when a geometry key would hit: invalid status/topology never uses a good cache.
-    const items = graphItems(input);
+    const items = validate(input);
     if (![metrics.width, metrics.height, viewportWidth].every(n => Number.isFinite(n) && n > 0)
       || ![metrics.columnGap, metrics.rowGap].every(n => Number.isFinite(n) && n >= 0)) throw Error('Invalid map metrics');
     const facts = deriveDependencies(items);

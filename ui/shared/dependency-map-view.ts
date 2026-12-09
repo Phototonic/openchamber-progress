@@ -7,6 +7,7 @@ import { assignmentStates } from './assignment-state.ts';
 // persistent per-frame live region. Without one it stays the S2 read-only, natively scrolled view.
 import { DependencyMap, mapReadingKey, type MapClaim, type MapSnapshot, type MapPicture } from './dependency-map.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
+import type { PlanGraphItem } from '../../shared/progress.ts';
 import { prerequisiteKey, type DerivedTask } from './dependency-derivation.ts';
 import { DependencyMapInteraction, MAP_PANEL, MAP_TOUCH, MAP_ZOOM, mapFade, mapPanelWidth, mapAnnouncementText, type MapAnnouncement, type MapInteractionCommand, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
 import { mapAttribution } from './dependency-map-attribution.ts';
@@ -23,6 +24,7 @@ import { canOpen, coverageFor, EMPTY_LIVE, sessionLabel } from './live.ts';
 import { itemNeedsYou, showsLiveness, statusMatch, type BlockerView, type ItemView, type PlanView, type StatusFilter } from './model.ts';
 import { childTaskProgress, type ChildNeedsYou } from './child-plan-progress.ts';
 import type { MapTaskAttribution } from './dependency-map-attribution.ts';
+import { registerChangeMap, type ChangeMapModel, type ChangeMapRenderer } from './openspec-map-view.ts';
 
 /** The frame's interaction controller, as the view sees it. The controller lives outside the root. */
 export interface MapInteractionBinding {
@@ -89,6 +91,21 @@ export interface DependencyMapViewInput extends MapSnapshot {
    * region's `data-pointer`. Touch gestures follow each event's own pointer type, never this flag.
    */
   coarse?: boolean;
+}
+/**
+ * One paint of an OpenSpec change's map (`renderChange`): artifact cards and the apply step, already worded by the
+ * Map slot, with the frame's layout of them and its interaction. Always interactive; no filters, inspector or
+ * follow control.
+ */
+export interface ChangeMapViewInput {
+  model: ChangeMapModel;
+  layout: MapLayout;
+  interaction: MapInteractionBinding;
+  language: InterfaceLanguage;
+  frame: 'board' | 'rail';
+  coarse: boolean;
+  /** The canvas once the owner attached it: the frame measures it. */
+  onCanvas: (viewport: HTMLElement) => void;
 }
 const PREVIEW_COPY = {
   en: {
@@ -162,6 +179,8 @@ export function mapCoarsePointer(device: ViewContext<unknown>['device'], media: 
 export interface DependencyMapView {
   /** One paint into a (possibly new) host. State/geometry remain frame-owned, not DOM-owned. */
   render: (host: HTMLElement, input: DependencyMapViewInput) => void;
+  /** One paint of a change's map into a (possibly new) host; `update` and `mount` repaint whichever was given last. */
+  renderChange: (host: HTMLElement, input: ChangeMapViewInput) => void;
   /** Rebind after root replacement (paints with the last input). */
   mount: (host: HTMLElement) => void;
   update: (input: DependencyMapViewInput) => void;
@@ -403,6 +422,65 @@ function mapFitLimit(frame: 'board' | 'rail', layout: MapLayout, coarse = false)
 const SVG = 'http://www.w3.org/2000/svg';
 let instances = 0;
 
+/** The arrow drawing: an SVG over the world with one marker per arrow tone (blocked tones add a stop bar). */
+function arrowLayer(width: number, height: number, uid: string) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('class', 'ap-map-edges');
+  svg.setAttribute('width', String(width)); svg.setAttribute('height', String(height));
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+  const defs = document.createElementNS(SVG, 'defs');
+  // Blocked markers add a stop bar just before the arrowhead (same tip, same 0.9 scale).
+  for (const tone of ['open', 'quiet', 'path', 'working', 'blocked', 'blocked-path'] as const) {
+    const bar = tone.startsWith('blocked');
+    const marker = document.createElementNS(SVG, 'marker');
+    marker.id = `${uid}-arrow-${tone}`;
+    marker.setAttribute('class', `ap-map-marker ap-map-marker-${tone}`);
+    for (const [k, val] of [['viewBox', bar ? '-9 -2 19 14' : '0 0 10 10'], ['refX', '9'], ['refY', '5'], ['markerWidth', bar ? '17.1' : '9'], ['markerHeight', bar ? '12.6' : '9'], ['markerUnits', 'userSpaceOnUse'], ['orient', 'auto']]) marker.setAttribute(k, val);
+    const head = document.createElementNS(SVG, 'path');
+    head.setAttribute('d', 'M 0 0.5 L 10 5 L 0 9.5 z');
+    head.setAttribute('class', 'ap-map-arrowhead');
+    marker.append(head);
+    if (bar) { const stop = document.createElementNS(SVG, 'path'); stop.setAttribute('d', 'M -8 -1.5 L -4.5 -1.5 L -4.5 11.5 L -8 11.5 z'); stop.setAttribute('class', 'ap-map-stopbar'); marker.append(stop); }
+    defs.append(marker);
+  }
+  svg.append(defs);
+  return svg;
+}
+
+/** Each shown arrow's path in world coordinates (padded), from the full layout and the arrows shown with it. */
+function arrowPaths(layout: MapLayout, shownEdges: readonly (readonly [string, string])[]) {
+  const m = layout.metrics;
+  // Spread ports along card sides so converging arrowheads stay distinguishable.
+  const ports = (side: 0 | 1) => {
+    const by = new Map<string, string[]>();
+    for (const e of shownEdges) { const own = e[side], other = e[side ? 0 : 1]; const list = by.get(own) ?? []; list.push(other); by.set(own, list); }
+    for (const list of by.values()) list.sort((a, b) => layout.positions.get(a)!.y - layout.positions.get(b)!.y || layout.order.indexOf(a) - layout.order.indexOf(b));
+    return (own: string, other: string) => { const list = by.get(own)!; const n = list.length, k = list.indexOf(other); const step = Math.min(14, (m.height - 28) / Math.max(1, n - 1)); return m.height / 2 + (k - (n - 1) / 2) * step; };
+  };
+  const outPort = ports(0), inPort = ports(1);
+  const pitch = m.height + m.rowGap;
+  const lastRow = Math.max(0, ...[...layout.positions.values()].map(s => s.row));
+  return (from: string, to: string) => {
+    const a = layout.positions.get(from)!, bb = layout.positions.get(to)!;
+    const x1 = a.x + m.width + PAD, y1 = a.y + PAD + outPort(from, to);
+    const x2 = bb.x + PAD - 1, y2 = bb.y + PAD + inPort(to, from);
+    const dx = Math.max(24, (x2 - x1) * 0.5);
+    // Adjacent columns: one curve inside the column gap. Longer spans travel along a row gap
+    // (slots share one grid, so it is free of cards in every column) instead of behind cards.
+    let d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+    if (bb.column - a.column > 1) {
+      const mid = (y1 + y2) / 2 - PAD;
+      const gap = Math.min(lastRow, Math.max(-1, Math.round((mid - m.height - m.rowGap / 2) / pitch)));
+      const yc = PAD + gap * pitch + m.height + m.rowGap / 2;
+      const xa = x1 + m.columnGap * 0.7, xb = x2 - m.columnGap * 0.7;
+      const ka = (xa - x1) / 2, kb = (x2 - xb) / 2;
+      d = `M ${x1} ${y1} C ${x1 + ka} ${y1}, ${xa - ka} ${yc}, ${xa} ${yc} L ${xb} ${yc} C ${xb + kb} ${yc}, ${x2 - kb} ${y2}, ${x2} ${y2}`;
+    }
+    return d;
+  };
+}
+
 /**
  * Map CSS lives only with the map (Work Status, which never mounts it, ships none). One
  * `<style data-map-style>` per document in `<head>`, after the shared sheet and outside every
@@ -478,6 +556,15 @@ function icon(name: keyof typeof ICONS) {
   path.setAttribute('d', ICONS[name]);
   svg.append(path);
   return svg;
+}
+/** One toolbar button: an icon named by its accessible name and tooltip, or an icon with visible words. */
+function mapTool(id: string, name: keyof typeof ICONS, label: string, run: () => void, text = false) {
+  const t = testid(el('button', 'ap-map-tool'), id);
+  t.type = 'button';
+  t.append(icon(name));
+  if (text) { t.append(el('span', '', label)); t.dataset.text = ''; } else { t.setAttribute('aria-label', label); t.title = label; }
+  t.onclick = run;
+  return t;
 }
 const zoomText = (zoom: number, language: InterfaceLanguage) => zoom * 100 < 1 ? COPY[language].under : `${Math.round(zoom * 100)}%`;
 
@@ -593,6 +680,9 @@ export function preserveMapFocus(previous: HTMLElement, next: HTMLElement) {
 
 export function createDependencyMapView(): DependencyMapView {
   let host: HTMLElement | null = null, input: DependencyMapViewInput | null = null;
+  // A change's map (`renderChange`) paints through the same view; only one of the two inputs is held at a time.
+  let changeInput: ChangeMapViewInput | null = null;
+  const lang = (): InterfaceLanguage => (input ?? changeInput)?.language ?? 'en';
   const uid = `ap-map-${++instances}`;
   // Native scroll position of the read-only canvas, kept across root replacement for the same plan only.
   let scroll = { key: '', left: 0, top: 0 };
@@ -638,7 +728,7 @@ export function createDependencyMapView(): DependencyMapView {
   let turnSelection: string | null = null, pointerFocused: string | null = null;
   // Each painted card's name without the selection-relative Upstream/Downstream phrase.
   let baseNames = new Map<string, string>();
-  const binding = () => input?.interaction ?? null;
+  const binding = () => input?.interaction ?? changeInput?.interaction ?? null;
   let helpNode: HTMLDetailsElement | null = null, helpIdentity: string | null = null;
   let removeHelpListeners = () => {};
   let outsidePointer: number | null = null, outsideTimer: ReturnType<typeof setTimeout> | null = null;
@@ -669,7 +759,8 @@ export function createDependencyMapView(): DependencyMapView {
       const active = document.activeElement as HTMLElement | null;
       // Only the selection description itself ("<title>. <state>. …") can be dropped.
       if (item.message?.kind === 'selection' && item.selection && item.focus === item.selection && document.hasFocus() && active?.matches('.ap-map-card') && active.dataset.task === item.selection) return;
-      announce(item.message ? mapAnnouncementText(item.message, input?.language ?? 'en') : item.text);
+      // A change's map words its own announcements (artifacts, not tasks): its text is final.
+      announce(item.message && !changeInput ? mapAnnouncementText(item.message, lang()) : item.text);
     }, 0);
     speech = item;
   }
@@ -734,7 +825,7 @@ export function createDependencyMapView(): DependencyMapView {
     // Slot coordinates are unpadded; the world carries PAD of padding on every side.
     worldNode.style.transform = `translate(${t.x - PAD * t.zoom}px,${t.y - PAD * t.zoom}px) scale(${t.zoom})`;
     worldNode.style.setProperty('--ap-map-zoom', String(t.zoom));
-    if (zoomNode) { const language = input?.language ?? 'en'; zoomNode.textContent = zoomText(t.zoom, language); zoomNode.setAttribute('aria-label', COPY[language].zoom(zoomText(t.zoom, language))); }
+    if (zoomNode) { const language = lang(); zoomNode.textContent = zoomText(t.zoom, language); zoomNode.setAttribute('aria-label', COPY[language].zoom(zoomText(t.zoom, language))); }
     applyMotion(t.zoom);
     updateFade();
   }
@@ -808,7 +899,7 @@ export function createDependencyMapView(): DependencyMapView {
     if (touchGesture?.starts.delete(e.pointerId) && !touchGesture.starts.size) {
       const state = binding()?.state(), zoom = state?.transform.zoom;
       if (e.type === 'pointerup' && state?.active && state.identity === touchGesture.identity && state.generation === touchGesture.generation && zoom !== undefined && zoom !== touchGesture.zoom) {
-        const language = input?.language ?? 'en';
+        const language = lang();
         zoomFeedback(); announce(COPY[language].zoom(zoomText(zoom, language)));
       }
       suppressTap = touchGesture.panned; touchGesture = null;
@@ -827,6 +918,120 @@ export function createDependencyMapView(): DependencyMapView {
     const doc = listening; if (!doc) return; listening = null;
     doc.removeEventListener('pointermove', onMove); doc.removeEventListener('pointerup', onEnd); doc.removeEventListener('pointercancel', onEnd);
     doc.removeEventListener('focusin', onFocusIn); doc.defaultView?.removeEventListener('blur', onBlur);
+  }
+
+  /**
+   * The help disclosure's outside-close and Escape behaviour, retired on every repaint, leave or disposal.
+   * Do not collapse on pointerdown: the in-flow disclosure would move the pressed control before pointerup.
+   * A click has a fixed target; for canceled/non-click gestures close after pointerup, with the pending action
+   * surviving a same-reading repaint.
+   */
+  function attachHelp(help: HTMLDetailsElement, summaryHelp: HTMLElement, identity: string) {
+    const outside = (event: Event) => event.target instanceof Node && !help.contains(event.target);
+    const closeOutside = () => { cancelOutside(); if (helpNode?.open && helpIdentity === identity) helpNode.open = false; };
+    const onOutsideDown = (event: PointerEvent) => { if (help.open && outside(event)) { cancelOutside(); outsidePointer = event.pointerId; } };
+    const onOutsideUp = (event: PointerEvent) => {
+      if (outsidePointer !== event.pointerId) return;
+      outsidePointer = null;
+      outsideTimer = setTimeout(closeOutside, 0);
+    };
+    const onOutsideCancel = (event: PointerEvent) => { if (outsidePointer === event.pointerId) closeOutside(); };
+    const onOutsideClick = (event: MouseEvent) => { if (help.open && outside(event)) closeOutside(); };
+    const onHelpKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && help.open) { event.preventDefault(); cancelOutside(); help.open = false; summaryHelp.focus(); } };
+    const doc = help.ownerDocument;
+    doc.addEventListener('pointerdown', onOutsideDown, true); doc.addEventListener('pointerup', onOutsideUp, true);
+    doc.addEventListener('pointercancel', onOutsideCancel, true); doc.addEventListener('click', onOutsideClick, true);
+    help.addEventListener('keydown', onHelpKey);
+    removeHelpListeners = () => { doc.removeEventListener('pointerdown', onOutsideDown, true); doc.removeEventListener('pointerup', onOutsideUp, true); doc.removeEventListener('pointercancel', onOutsideCancel, true); doc.removeEventListener('click', onOutsideClick, true); help.removeEventListener('keydown', onHelpKey); };
+    helpNode = help; helpIdentity = identity;
+  }
+
+  /** After the owner attached an interactive paint: rail height, screen continuity, gestures in flight, pending focus, fade. */
+  function restoreCanvas(viewport: HTMLElement, b: MapInteractionBinding, before: number | null, frame: 'board' | 'rail') {
+    if (frame === 'rail') placeRail(viewport);
+    // A scrolled reader keeps the canvas where it was on screen when header text changes height.
+    const page = viewport.ownerDocument.scrollingElement;
+    if (before !== null && page && page.scrollTop > 0) { const delta = viewport.getBoundingClientRect().top - before; if (Math.abs(delta) >= 1) page.scrollTop += delta; }
+    // An active background drag (and a pinch's second finger) continues on the replacement canvas.
+    for (const pointer of [b.state().dragging, b.state().pinching]) {
+      if (pointer !== null && !viewport.hasPointerCapture(pointer)) {
+        try { viewport.setPointerCapture(pointer); viewport.dataset.dragging = ''; } catch { b.dispatch({ type: 'pointer-end', pointerId: pointer, cancelled: true }); }
+      }
+    }
+    tryFocus(true);
+    measureFade(); updateFade(); // measured only once the owner has attached this root
+    return true;
+  }
+
+  /** The zoom level as one spoken sentence. */
+  const zoomSentence = (zoom: number) => { const language = lang(); return `${COPY[language].zoom(zoomText(zoom, language))}${language === 'zh-CN' ? '。' : '.'}`; };
+  /**
+   * The interactive canvas's own listeners: scoped keys, Tab reveal, the edge fade, pointer/touch gestures and wheel
+   * panning. `panel`: the board's selection panel width over the right edge (0: none). `escape`: a mode that Escape
+   * leaves first (the completion preview); it returns whether it did.
+   */
+  function bindCanvas(viewport: HTMLElement, panel: number, escape: (() => boolean) | null) {
+    // Keys only while the canvas (a card or the empty target) owns focus; never modified/browser keys.
+    viewport.addEventListener('keydown', e => {
+      const target = e.target as HTMLElement, bb = binding();
+      const canvas = target === viewport || target.classList.contains('ap-map-card');
+      if (!bb || !canvas || e.defaultPrevented || e.isComposing) return;
+      const modified = e.ctrlKey || e.metaKey || e.altKey || (e.shiftKey && e.key.startsWith('Arrow'));
+      if (escape && !modified && e.key === 'Escape' && escape()) { e.preventDefault(); return; }
+      if (!bb.dispatch({ type: 'key', key: e.key, canvas, modified, editable: false })) return;
+      e.preventDefault();
+      if (e.key === '+' || e.key === '-') { zoomFeedback(); announce(zoomSentence(bb.state().transform.zoom)); }
+    });
+    // Tab into an off-screen roving card: pan just enough to show it (no selection change). Passive
+    // focus restoration after a repaint (e.g. an unchanged poll) never pans: the reader's pan stays.
+    viewport.addEventListener('focusin', e => {
+      const card = e.target as HTMLElement, bb = binding();
+      if (!bb || restoring || suppressFocusReveal || !card.classList.contains('ap-map-card')) return;
+      const r = card.getBoundingClientRect(), box = viewport.getBoundingClientRect(), inset = 8;
+      const shift = (start: number, end: number, lo: number, hi: number) => start < lo + inset ? lo + inset - start : end > hi - inset ? Math.max(lo + inset - start, hi - inset - end) : 0;
+      // While the selection panel is open it covers the canvas's right edge: stay clear of it.
+      const right = box.right - (panel && bb.state().selected ? panel + MAP_PANEL.margin : 0);
+      const dx = shift(r.left, r.right, box.left, right), dy = shift(r.top, r.bottom, box.top, box.bottom);
+      if (dx || dy) { bb.dispatch({ type: 'pan', x: dx, y: dy }); applyViewport(); }
+      revealInPage(card);
+    });
+    // The fade clears a side while a focused card is in its strip (updateFade); focus moves repaint nothing.
+    viewport.addEventListener('focusin', updateFade);
+    viewport.addEventListener('focusout', () => queueMicrotask(updateFade));
+    // Mouse/pen: a background drag pans; cards are buttons and never start a drag. Touch: one finger
+    // pans from the background or a card (a tap still selects through the card's click), two pinch.
+    // Other controls inside the canvas (Show all tasks) keep their own touch behaviour.
+    viewport.addEventListener('pointerdown', e => {
+      const bb = binding(); if (!bb) return;
+      const control = (e.target as Element).closest('button,a,select,input,textarea,summary');
+      const touch = e.pointerType === 'touch';
+      if (touch) {
+        if (control && !control.classList.contains('ap-map-card')) return;
+        if (!touchGesture) { const state = bb.state(); touchGesture = { starts: new Map(), panned: false, zoom: state.transform.zoom, identity: state.identity, generation: state.generation }; suppressTap = false; }
+        touchGesture.starts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (touchGesture.starts.size > 1) touchGesture.panned = true;
+        const box = viewport.getBoundingClientRect();
+        bb.dispatch({ type: 'pointer-down', pointerId: e.pointerId, point: { x: e.clientX, y: e.clientY }, background: !control, primary: true, touch: true, origin: { x: box.left, y: box.top } });
+        return;
+      }
+      suppressTap = false;
+      bb.dispatch({ type: 'pointer-down', pointerId: e.pointerId, point: { x: e.clientX, y: e.clientY }, background: !control, primary: e.isPrimary && e.button === 0 && !e.ctrlKey && !e.metaKey });
+    });
+    viewport.addEventListener('lostpointercapture', e => {
+      // Root replacement detaches this node: that loss is rebound, not a gesture end. Only the
+      // canvas's own capture counts: a card losing a finger's implicit capture to the canvas bubbles here.
+      const bb = binding();
+      if (e.target === viewport && !releasing && viewport.isConnected && bb && gestureOf(e.pointerId)) bb.dispatch({ type: 'pointer-end', pointerId: e.pointerId, cancelled: true });
+    });
+    // A long press must never open the platform's callout or text selection over the canvas.
+    viewport.addEventListener('contextmenu', e => { if (touchGesture) e.preventDefault(); });
+    // Wheel/trackpad pans inside the canvas only. Ctrl/Cmd (browser zoom, pinch) is left alone.
+    viewport.addEventListener('wheel', e => {
+      const bb = binding(); if (!bb || e.ctrlKey || e.metaKey) return;
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewport.clientHeight : 1;
+      const dx = (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * unit, dy = (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * unit;
+      if (bb.dispatch({ type: 'pan', x: -dx, y: -dy })) e.preventDefault();
+    }, { passive: false });
   }
 
   function paint() {
@@ -1112,14 +1317,7 @@ export function createDependencyMapView(): DependencyMapView {
       toolbar = testid(el('div', 'ap-map-toolbar'), 'map-toolbar');
       toolbar.setAttribute('role', 'group');
       toolbar.setAttribute('aria-label', c.mapView);
-      const tool = (id: string, name: keyof typeof ICONS, label: string, run: () => void, text = false) => {
-        const t = testid(el('button', 'ap-map-tool'), id);
-        t.type = 'button';
-        t.append(icon(name));
-        if (text) { t.append(el('span', '', label)); t.dataset.text = ''; } else { t.setAttribute('aria-label', label); t.title = label; }
-        t.onclick = run;
-        return t;
-      };
+      const tool = mapTool;
       const zoomBy = (factor: number) => { const bb = binding(); if (bb?.dispatch({ type: 'zoom', factor })) { zoomFeedback(); announce(`${c.zoom(zoomText(bb.state().transform.zoom, language))}${sentenceEnd}`); } };
       const zoomSet = el('div', 'ap-map-tool-set');
       zoomNode = testid(el('span', 'ap-map-zoom', zoomText(t0.zoom, language)), 'map-zoom-level');
@@ -1138,67 +1336,7 @@ export function createDependencyMapView(): DependencyMapView {
       toolbar.append(zoomSet, fit, current, follow, zoomNode);
       stage.append(toolbar);
 
-      // Keys only while the canvas (a card or the empty target) owns focus; never modified/browser keys.
-      viewport.addEventListener('keydown', e => {
-        const target = e.target as HTMLElement, bb = binding();
-        const canvas = target === viewport || target.classList.contains('ap-map-card');
-        if (!bb || !canvas || e.defaultPrevented || e.isComposing) return;
-        const modified = e.ctrlKey || e.metaKey || e.altKey || (e.shiftKey && e.key.startsWith('Arrow'));
-        if (assumed && !modified && e.key === 'Escape') { e.preventDefault(); exitPreview(); return; }
-        if (!bb.dispatch({ type: 'key', key: e.key, canvas, modified, editable: false })) return;
-        e.preventDefault();
-        if (e.key === '+' || e.key === '-') { zoomFeedback(); announce(`${c.zoom(zoomText(bb.state().transform.zoom, language))}${sentenceEnd}`); }
-      });
-      // Tab into an off-screen roving card: pan just enough to show it (no selection change). Passive
-      // focus restoration after a repaint (e.g. an unchanged poll) never pans: the reader's pan stays.
-      viewport.addEventListener('focusin', e => {
-        const card = e.target as HTMLElement, bb = binding();
-        if (!bb || restoring || suppressFocusReveal || !card.classList.contains('ap-map-card')) return;
-        const r = card.getBoundingClientRect(), box = viewport.getBoundingClientRect(), inset = 8;
-        const shift = (start: number, end: number, lo: number, hi: number) => start < lo + inset ? lo + inset - start : end > hi - inset ? Math.max(lo + inset - start, hi - inset - end) : 0;
-        // While the selection panel is open it covers the canvas's right edge: stay clear of it.
-        const right = box.right - (panel && bb.state().selected ? panel + MAP_PANEL.margin : 0);
-        const dx = shift(r.left, r.right, box.left, right), dy = shift(r.top, r.bottom, box.top, box.bottom);
-        if (dx || dy) { bb.dispatch({ type: 'pan', x: dx, y: dy }); applyViewport(); }
-        revealInPage(card);
-      });
-      // The fade clears a side while a focused card is in its strip (updateFade); focus moves repaint nothing.
-      viewport.addEventListener('focusin', updateFade);
-      viewport.addEventListener('focusout', () => queueMicrotask(updateFade));
-      // Mouse/pen: a background drag pans; cards are buttons and never start a drag. Touch: one finger
-      // pans from the background or a card (a tap still selects through the card's click), two pinch.
-      // Other controls inside the canvas (Show all tasks) keep their own touch behaviour.
-      viewport.addEventListener('pointerdown', e => {
-        const bb = binding(); if (!bb) return;
-        const control = (e.target as Element).closest('button,a,select,input,textarea,summary');
-        const touch = e.pointerType === 'touch';
-        if (touch) {
-          if (control && !control.classList.contains('ap-map-card')) return;
-          if (!touchGesture) { const state = bb.state(); touchGesture = { starts: new Map(), panned: false, zoom: state.transform.zoom, identity: state.identity, generation: state.generation }; suppressTap = false; }
-          touchGesture.starts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-          if (touchGesture.starts.size > 1) touchGesture.panned = true;
-          const box = viewport.getBoundingClientRect();
-          bb.dispatch({ type: 'pointer-down', pointerId: e.pointerId, point: { x: e.clientX, y: e.clientY }, background: !control, primary: true, touch: true, origin: { x: box.left, y: box.top } });
-          return;
-        }
-        suppressTap = false;
-        bb.dispatch({ type: 'pointer-down', pointerId: e.pointerId, point: { x: e.clientX, y: e.clientY }, background: !control, primary: e.isPrimary && e.button === 0 && !e.ctrlKey && !e.metaKey });
-      });
-      viewport.addEventListener('lostpointercapture', e => {
-        // Root replacement detaches this node: that loss is rebound, not a gesture end. Only the
-        // canvas's own capture counts: a card losing a finger's implicit capture to the canvas bubbles here.
-        const bb = binding();
-        if (e.target === viewport && !releasing && viewport.isConnected && bb && gestureOf(e.pointerId)) bb.dispatch({ type: 'pointer-end', pointerId: e.pointerId, cancelled: true });
-      });
-      // A long press must never open the platform's callout or text selection over the canvas.
-      viewport.addEventListener('contextmenu', e => { if (touchGesture) e.preventDefault(); });
-      // Wheel/trackpad pans inside the canvas only. Ctrl/Cmd (browser zoom, pinch) is left alone.
-      viewport.addEventListener('wheel', e => {
-        const bb = binding(); if (!bb || e.ctrlKey || e.metaKey) return;
-        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewport.clientHeight : 1;
-        const dx = (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * unit, dy = (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * unit;
-        if (bb.dispatch({ type: 'pan', x: -dx, y: -dy })) e.preventDefault();
-      }, { passive: false });
+      bindCanvas(viewport, panel, assumed ? () => { exitPreview(); return true; } : null);
     } else {
       if (scroll.key !== scrollKey) scroll = { key: scrollKey, left: 0, top: 0 };
       viewport.addEventListener('scroll', () => { scroll = { key: scrollKey, left: viewport.scrollLeft, top: viewport.scrollTop }; }, { passive: true });
@@ -1215,27 +1353,7 @@ export function createDependencyMapView(): DependencyMapView {
         world.style.transform = `translate(${t.x - PAD * t.zoom}px,${t.y - PAD * t.zoom}px) scale(${t.zoom})`;
         world.style.setProperty('--ap-map-zoom', String(t.zoom));
       }
-      const svg = document.createElementNS(SVG, 'svg');
-      svg.setAttribute('class', 'ap-map-edges');
-      svg.setAttribute('width', String(width)); svg.setAttribute('height', String(height));
-      svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-      svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
-      const defs = document.createElementNS(SVG, 'defs');
-      // Blocked markers add a stop bar just before the arrowhead (same tip, same 0.9 scale).
-      for (const tone of ['open', 'quiet', 'path', 'working', 'blocked', 'blocked-path'] as const) {
-        const bar = tone.startsWith('blocked');
-        const marker = document.createElementNS(SVG, 'marker');
-        marker.id = `${uid}-arrow-${tone}`;
-        marker.setAttribute('class', `ap-map-marker ap-map-marker-${tone}`);
-        for (const [k, val] of [['viewBox', bar ? '-9 -2 19 14' : '0 0 10 10'], ['refX', '9'], ['refY', '5'], ['markerWidth', bar ? '17.1' : '9'], ['markerHeight', bar ? '12.6' : '9'], ['markerUnits', 'userSpaceOnUse'], ['orient', 'auto']]) marker.setAttribute(k, val);
-        const head = document.createElementNS(SVG, 'path');
-        head.setAttribute('d', 'M 0 0.5 L 10 5 L 0 9.5 z');
-        head.setAttribute('class', 'ap-map-arrowhead');
-        marker.append(head);
-        if (bar) { const stop = document.createElementNS(SVG, 'path'); stop.setAttribute('d', 'M -8 -1.5 L -4.5 -1.5 L -4.5 11.5 L -8 11.5 z'); stop.setAttribute('class', 'ap-map-stopbar'); marker.append(stop); }
-        defs.append(marker);
-      }
-      svg.append(defs);
+      const svg = arrowLayer(width, height, uid);
       // Working beads that may move live in their own small decorative layer (same size, viewBox and
       // world transform), so a moving dash never invalidates the full arrow drawing. Off-chain beads
       // during a selection are stationary and stay with the static drawing.
@@ -1244,36 +1362,13 @@ export function createDependencyMapView(): DependencyMapView {
       for (const k of ['width', 'height', 'viewBox']) flowLayer.setAttribute(k, svg.getAttribute(k)!);
       flowLayer.setAttribute('aria-hidden', 'true'); flowLayer.setAttribute('focusable', 'false');
       const cues = !assumed && arrowCuesEligible(plan, v);
-      // Spread ports along card sides so converging arrowheads stay distinguishable.
-      const ports = (side: 0 | 1) => {
-        const by = new Map<string, string[]>();
-        for (const e of shownEdges) { const own = e[side], other = e[side ? 0 : 1]; const list = by.get(own) ?? []; list.push(other); by.set(own, list); }
-        for (const list of by.values()) list.sort((a, b) => layout.positions.get(a)!.y - layout.positions.get(b)!.y || layout.order.indexOf(a) - layout.order.indexOf(b));
-        return (own: string, other: string) => { const list = by.get(own)!; const n = list.length, k = list.indexOf(other); const step = Math.min(14, (m.height - 28) / Math.max(1, n - 1)); return m.height / 2 + (k - (n - 1) / 2) * step; };
-      };
-      const outPort = ports(0), inPort = ports(1);
-      const pitch = m.height + m.rowGap;
-      const lastRow = Math.max(0, ...[...layout.positions.values()].map(s => s.row));
+      const arrowPath = arrowPaths(layout, shownEdges);
       const onPath: SVGPathElement[] = [];
       const sel = selected?.id;
       const chainOf = (from: string, to: string) => !highlight || !sel ? null : (to === sel || upstreamSet?.has(to)) && upstreamSet?.has(from) ? 'upstream' as const : (from === sel || downstreamSet?.has(from)) && downstreamSet?.has(to) ? 'downstream' as const : null;
       const flows = cues ? arrowFlowCount(shownEdges, id => byId.get(id)?.status, id => visible.has(id), highlight && sel ? (a, z) => !!chainOf(a, z) : null) : 0;
       for (const [from, to] of shownEdges) {
-        const a = layout.positions.get(from)!, bb = layout.positions.get(to)!;
-        const x1 = a.x + m.width + PAD, y1 = a.y + PAD + outPort(from, to);
-        const x2 = bb.x + PAD - 1, y2 = bb.y + PAD + inPort(to, from);
-        const dx = Math.max(24, (x2 - x1) * 0.5);
-        // Adjacent columns: one curve inside the column gap. Longer spans travel along a row gap
-        // (slots share one grid, so it is free of cards in every column) instead of behind cards.
-        let d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-        if (bb.column - a.column > 1) {
-          const mid = (y1 + y2) / 2 - PAD;
-          const gap = Math.min(lastRow, Math.max(-1, Math.round((mid - m.height - m.rowGap / 2) / pitch)));
-          const yc = PAD + gap * pitch + m.height + m.rowGap / 2;
-          const xa = x1 + m.columnGap * 0.7, xb = x2 - m.columnGap * 0.7;
-          const ka = (xa - x1) / 2, kb = (x2 - xb) / 2;
-          d = `M ${x1} ${y1} C ${x1 + ka} ${y1}, ${xa - ka} ${yc}, ${xa} ${yc} L ${xb} ${yc} C ${xb + kb} ${yc}, ${x2 - kb} ${y2}, ${x2} ${y2}`;
-        }
+        const d = arrowPath(from, to);
         const prereq = byId.get(from)?.status;
         const tone = prereq === 'done' || prereq === 'skipped' ? 'quiet' : 'open';
         const cue = cues ? arrowCue(prereq, byId.get(to)?.status) : null;
@@ -1615,26 +1710,7 @@ export function createDependencyMapView(): DependencyMapView {
     helpBody.append(controls, el('p', '', c.arrows));
     helpBody.append(testid(el('p', '', assumed ? previewCopy.arrows : c.arrowKey), 'map-arrow-key'));
     help.append(helpBody);
-    // Do not collapse on pointerdown: the in-flow disclosure would move the pressed control
-    // before pointerup. A click has a fixed target; for canceled/non-click gestures close after
-    // pointerup, with the pending action surviving a same-reading repaint.
-    const outside = (event: Event) => event.target instanceof Node && !help.contains(event.target);
-    const closeOutside = () => { cancelOutside(); if (helpNode?.open && helpIdentity === identity) helpNode.open = false; };
-    const onOutsideDown = (event: PointerEvent) => { if (help.open && outside(event)) { cancelOutside(); outsidePointer = event.pointerId; } };
-    const onOutsideUp = (event: PointerEvent) => {
-      if (outsidePointer !== event.pointerId) return;
-      outsidePointer = null;
-      outsideTimer = setTimeout(closeOutside, 0);
-    };
-    const onOutsideCancel = (event: PointerEvent) => { if (outsidePointer === event.pointerId) closeOutside(); };
-    const onOutsideClick = (event: MouseEvent) => { if (help.open && outside(event)) closeOutside(); };
-    const onHelpKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && help.open) { event.preventDefault(); cancelOutside(); help.open = false; summaryHelp.focus(); } };
-    const doc = help.ownerDocument;
-    doc.addEventListener('pointerdown', onOutsideDown, true); doc.addEventListener('pointerup', onOutsideUp, true);
-    doc.addEventListener('pointercancel', onOutsideCancel, true); doc.addEventListener('click', onOutsideClick, true);
-    help.addEventListener('keydown', onHelpKey);
-    removeHelpListeners = () => { doc.removeEventListener('pointerdown', onOutsideDown, true); doc.removeEventListener('pointerup', onOutsideUp, true); doc.removeEventListener('pointercancel', onOutsideCancel, true); doc.removeEventListener('click', onOutsideClick, true); help.removeEventListener('keydown', onHelpKey); };
-    helpNode = help; helpIdentity = identity;
+    attachHelp(help, summaryHelp, identity);
     if (toolbar) toolbar.append(help); else region.prepend(help);
     if (b) { const description = el('p', 'ap-sr', c.mapDescription); description.id = helpId; region.append(description); }
 
@@ -1668,21 +1744,7 @@ export function createDependencyMapView(): DependencyMapView {
     measureFade(); updateFade();
     const restore = () => {
       if (!viewport.isConnected) return false;
-      if (v.frame === 'rail' && b) placeRail(viewport);
-      if (b) {
-        // A scrolled reader keeps the canvas where it was on screen when header text changes height.
-        const page = viewport.ownerDocument.scrollingElement;
-        if (before !== null && page && page.scrollTop > 0) { const delta = viewport.getBoundingClientRect().top - before; if (Math.abs(delta) >= 1) page.scrollTop += delta; }
-        // An active background drag (and a pinch's second finger) continues on the replacement canvas.
-        for (const pointer of [b.state().dragging, b.state().pinching]) {
-          if (pointer !== null && !viewport.hasPointerCapture(pointer)) {
-            try { viewport.setPointerCapture(pointer); viewport.dataset.dragging = ''; } catch { b.dispatch({ type: 'pointer-end', pointerId: pointer, cancelled: true }); }
-          }
-        }
-        tryFocus(true);
-        measureFade(); updateFade(); // measured only once the owner has attached this root
-        return true;
-      }
+      if (b) return restoreCanvas(viewport, b, before, v.frame);
       if (scroll.left || scroll.top) { viewport.scrollLeft = scroll.left; viewport.scrollTop = scroll.top; }
       if (focusCard) {
         const target = viewport.querySelector<HTMLElement>(`[data-task="${CSS.escape(focusCard)}"]`);
@@ -1702,10 +1764,180 @@ export function createDependencyMapView(): DependencyMapView {
       observer.observe(viewport);
     }
   }
+  /**
+   * A change's map: the same canvas, toolbar, keys, gestures, help and live region as a plan's, drawing artifact cards
+   * and the apply step. Cards carry the slot's words as they are; arrows run from every prerequisite, quiet once it is
+   * written or skipped and dashed when it was skipped. No filters, inspector, follow control or beads.
+   */
+  function paintChange() {
+    observer?.disconnect(); observer = null;
+    const previousHelp = helpNode, previousIdentity = helpIdentity;
+    const wasOpen = previousHelp?.open ?? false;
+    removeHelpListeners(); removeHelpListeners = () => {}; helpNode = null;
+    baseNames = new Map();
+    if (!host || !changeInput) return;
+    restoring = true; queueMicrotask(() => { restoring = false; });
+    const v = changeInput, b = v.interaction, model = v.model, layout = v.layout, copy = model.copy;
+    const language = v.language, c = COPY[language];
+    listen(host.ownerDocument); announcer = mapAnnouncer(host.ownerDocument);
+    const st = b.state();
+    const byId = new Map(model.cards.map(card => [card.id, card]));
+    const edges = model.cards.flatMap(card => layout.positions.has(card.id)
+      ? card.requires.filter(from => layout.positions.has(from)).map(from => [from, card.id] as const) : []);
+    // Selection emphasis: everything the selected card waits on, directly or through others, and everything waiting on it.
+    const selected = st.selected && byId.has(st.selected) ? st.selected : null;
+    const reach = (start: string, next: (id: string) => readonly string[]) => {
+      const seen = new Set<string>(), queue = [...next(start)];
+      for (let id = queue.shift(); id !== undefined; id = queue.shift()) if (!seen.has(id)) { seen.add(id); queue.push(...next(id)); }
+      return seen;
+    };
+    const upstream = selected ? reach(selected, id => edges.filter(([, to]) => to === id).map(([from]) => from)) : new Set<string>();
+    const downstream = selected ? reach(selected, id => edges.filter(([from]) => from === id).map(([, to]) => to)) : new Set<string>();
+
+    const region = testid(el('article', 'ap-map'), 'map-region');
+    regionNode = region; motionCounts = null;
+    region.setAttribute('role', 'region');
+    region.setAttribute('aria-label', copy.region);
+    if (st.identity) region.dataset.mapIdentity = st.identity;
+    Object.assign(region.dataset, { frame: v.frame, kind: 'change', tasks: String(layout.order.length), edges: String(edges.length), interactive: '' });
+    if (v.coarse) region.dataset.pointer = 'coarse';
+    if (selected) region.dataset.highlight = 'true';
+
+    const body = el('div', 'ap-map-body'), stage = el('div', 'ap-map-stage');
+    const viewport = testid(el('div', 'ap-map-viewport'), 'map-viewport');
+    viewport.setAttribute('role', 'region');
+    viewport.setAttribute('aria-label', copy.map);
+    const helpId = `${uid}-help`;
+    const paddedRow = singleRow(layout) && (v.frame === 'board' || v.coarse);
+    const content = paddedRow ? layout.metrics.height + 2 * 48 : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 32);
+    viewport.style.height = mapViewportHeight(v.frame, v.coarse, content);
+    if (v.frame === 'rail' && railTop !== null) viewport.style.setProperty('--ap-map-top', `${railTop}px`);
+    viewport.dataset.interactive = '';
+    viewport.setAttribute('aria-describedby', helpId);
+    if (st.dragging !== null) viewport.dataset.dragging = '';
+
+    const toolbar = testid(el('div', 'ap-map-toolbar'), 'map-toolbar');
+    toolbar.setAttribute('role', 'group');
+    toolbar.setAttribute('aria-label', c.mapView);
+    const zoomBy = (factor: number) => { const bb = binding(); if (bb?.dispatch({ type: 'zoom', factor })) { zoomFeedback(); announce(zoomSentence(bb.state().transform.zoom)); } };
+    const zoomSet = el('div', 'ap-map-tool-set');
+    zoomNode = testid(el('span', 'ap-map-zoom', zoomText(st.transform.zoom, language)), 'map-zoom-level');
+    zoomNode.hidden = true;
+    zoomNode.setAttribute('aria-label', c.zoom(zoomText(st.transform.zoom, language)));
+    zoomSet.append(mapTool('map-zoom-out', 'zoom-out', c.zoomOut, () => zoomBy(1 / MAP_ZOOM.step)), mapTool('map-zoom-in', 'zoom-in', c.zoomIn, () => zoomBy(MAP_ZOOM.step)));
+    const fit = mapTool('map-fit-all', 'fit', copy.fit, () => binding()?.dispatch({ type: 'fit' }));
+    const current = mapTool('map-focus-current', 'current', c.current, () => binding()?.dispatch({ type: 'current' }));
+    toolbar.append(zoomSet, fit, current, zoomNode);
+    stage.append(toolbar);
+    bindCanvas(viewport, 0, null);
+
+    const m = layout.metrics;
+    const world = testid(el('div', 'ap-map-world'), 'map-world');
+    const width = layout.width + PAD * 2, height = layout.height + PAD * 2;
+    world.style.width = `${width}px`; world.style.height = `${height}px`;
+    world.style.transformOrigin = '0 0';
+    world.style.transform = `translate(${st.transform.x - PAD * st.transform.zoom}px,${st.transform.y - PAD * st.transform.zoom}px) scale(${st.transform.zoom})`;
+    world.style.setProperty('--ap-map-zoom', String(st.transform.zoom));
+    const svg = arrowLayer(width, height, uid);
+    const arrowPath = arrowPaths(layout, edges);
+    const onPath: SVGPathElement[] = [];
+    const chainOf = (from: string, to: string) => !selected ? null
+      : (to === selected || upstream.has(to)) && upstream.has(from) ? 'upstream' as const
+      : (from === selected || downstream.has(from)) && downstream.has(to) ? 'downstream' as const : null;
+    for (const [from, to] of edges) {
+      const prerequisite = byId.get(from)!;
+      const tone = prerequisite.settled ? 'quiet' : 'open';
+      const path = document.createElementNS(SVG, 'path');
+      path.setAttribute('class', 'ap-map-edge');
+      path.dataset.tone = tone;
+      if (prerequisite.skipped) path.dataset.skipped = 'true';
+      path.setAttribute('data-from', from); path.setAttribute('data-to', to);
+      path.setAttribute('d', arrowPath(from, to));
+      const way = chainOf(from, to);
+      if (way) path.dataset.path = way;
+      path.setAttribute('marker-end', `url(#${uid}-arrow-${way ? 'path' : tone})`);
+      if (way) onPath.push(path); else svg.append(path);
+    }
+    svg.append(...onPath);
+    world.append(svg);
+    applyMotion(st.transform.zoom);
+
+    const roving = st.roving && layout.positions.has(st.roving) ? st.roving : layout.order[0] ?? null;
+    for (const id of layout.order) {
+      const card = byId.get(id), slot = layout.positions.get(id);
+      if (!card || !slot) continue;
+      const node = testid(el('button', 'ap-map-card'), `map-card-${id}`);
+      node.type = 'button';
+      Object.assign(node.dataset, { task: id, x: String(slot.x), y: String(slot.y), mark: card.mark, card: card.kind });
+      if (selected === id) node.setAttribute('aria-current', 'true');
+      const rel = selected ? upstream.has(id) ? 'upstream' : downstream.has(id) ? 'downstream' : null : null;
+      if (rel) node.dataset.related = rel;
+      node.tabIndex = id === roving ? 0 : -1;
+      Object.assign(node.style, { left: `${slot.x + PAD}px`, top: `${slot.y + PAD}px`, width: `${m.width}px`, height: `${m.height}px` });
+      const statusRow = el('span', 'ap-map-card-status');
+      statusRow.append(mark(card.mark), el('span', 'ap-map-card-word', card.word));
+      node.append(el('span', 'ap-map-card-title', card.title), statusRow);
+      if (card.after) {
+        // The named prerequisite only when it fits this line (measured once attached); otherwise the count.
+        node.dataset.after = '';
+        const line = testid(el('span', 'ap-map-card-prerequisite', card.after.named ?? card.after.counted), `map-card-after-${id}`);
+        line.setAttribute('aria-hidden', 'true');
+        if (card.after.named) { line.dataset.named = ''; line.dataset.counted = card.after.counted; }
+        node.append(line);
+      }
+      // The name carries the full title, the status and every prerequisite still missing; the visible line may shorten them.
+      baseNames.set(id, card.name);
+      node.setAttribute('aria-label', card.name);
+      node.onpointerdown = () => { pointerFocused = document.activeElement === node ? null : id; };
+      node.onclick = e => {
+        if (suppressTap && e.detail > 0) { suppressTap = false; pointerFocused = null; return; }
+        b.dispatch({ type: 'select', id }); pointerFocused = null;
+      };
+      world.append(node);
+    }
+    const layer = el('div', 'ap-map-layer');
+    layer.append(world); viewport.append(layer);
+    stage.append(viewport); body.append(stage); region.append(body);
+
+    const help = testid(el('details', 'ap-map-help'), 'map-help');
+    const identity = st.identity ?? model.key;
+    help.open = wasOpen && previousIdentity === identity && st.active;
+    const summaryHelp = testid(el('summary', 'ap-map-help-trigger', '?'), 'map-help-trigger');
+    summaryHelp.setAttribute('aria-label', copy.helpTitle);
+    summaryHelp.title = copy.helpTitle;
+    help.append(summaryHelp);
+    const helpBody = el('div', 'ap-map-help-body');
+    helpBody.append(el('p', 'ap-map-keys', c.keys));
+    if (v.coarse) helpBody.append(testid(el('p', '', c.touchHelp), 'map-touch-help'));
+    helpBody.append(testid(el('p', '', copy.arrows), 'map-arrow-key'));
+    help.append(helpBody);
+    attachHelp(help, summaryHelp, identity);
+    toolbar.append(help);
+    const description = el('p', 'ap-sr', copy.description); description.id = helpId; region.append(description);
+
+    const before = painted.key === model.key && painted.viewport?.isConnected ? painted.viewport.getBoundingClientRect().top : null;
+    viewportNode = viewport; worldNode = world;
+    painted = { key: model.key, viewport };
+    host.replaceChildren(region);
+    let left = Infinity, right = -Infinity;
+    for (const slot of layout.positions.values()) { left = Math.min(left, slot.x); right = Math.max(right, slot.x + m.width); }
+    fade = Number.isFinite(left) ? { left, right, layout, covered: false, width: 0, height: 0 } : null;
+    measureFade(); updateFade();
+    const restore = () => {
+      if (!viewport.isConnected) return false;
+      fitPrerequisites(world);
+      restoreCanvas(viewport, b, before, v.frame);
+      v.onCanvas(viewport);
+      return true;
+    };
+    queueMicrotask(() => { if (!restore()) requestAnimationFrame(restore); });
+  }
+
   return {
-    render(next, nextInput) { ensureMapStyle(next.ownerDocument); host = next; input = nextInput; paint(); },
-    mount(next) { ensureMapStyle(next.ownerDocument); host = next; paint(); },
-    update(next) { input = next; paint(); },
+    render(next, nextInput) { ensureMapStyle(next.ownerDocument); host = next; input = nextInput; changeInput = null; paint(); },
+    renderChange(next, nextInput) { ensureMapStyle(next.ownerDocument); host = next; input = null; changeInput = nextInput; paintChange(); },
+    mount(next) { ensureMapStyle(next.ownerDocument); host = next; if (changeInput) paintChange(); else paint(); },
+    update(next) { input = next; changeInput = null; paint(); },
     command(c) {
       switch (c.type) {
         case 'viewport': scheduleViewport(); break;
@@ -1738,7 +1970,7 @@ export function createDependencyMapView(): DependencyMapView {
       observer?.disconnect(); observer = null; unlisten(); clearAnnouncements(); clearHelp();
       if (frame) cancelAnimationFrame(frame); frame = 0;
       clearTimeout(zoomTimer);
-      host = null; input = null; viewportNode = worldNode = zoomNode = null; pendingFocus = null; painted = { key: '', viewport: null };
+      host = null; input = null; changeInput = null; viewportNode = worldNode = zoomNode = null; pendingFocus = null; painted = { key: '', viewport: null };
     },
   };
 }
@@ -1785,8 +2017,14 @@ export interface MapFrame<U> {
   retire: (reason: 'reset' | 'hidden' | 'dispose') => void;
 }
 const CARD_METRICS = { width: 220, height: 100, columnGap: 70, rowGap: 25 };
+let changeFrame: ChangeMapRenderer | null = null;
 
 export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewContext<U>) => void): MapFrame<U> {
+  // A surface that carries a plan's map (the rail, the board) draws a change's map too, with its own frame made on first use.
+  registerChangeMap({
+    draw: model => (changeFrame ??= createChangeMapFrame()).draw(model),
+    hide: () => changeFrame?.hide(), forget: () => changeFrame?.forget(), refreshed: () => changeFrame?.refreshed(),
+  });
   const view = createDependencyMapView(), geometry = new DependencyMapLayout();
   let latest: ViewContext<U> | null = null, painting = false, shown = false;
   // Measured canvas, kept across root replacement. Until it is measured, a conservative single-card row.
@@ -2002,6 +2240,162 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       if (reason === 'dispose') { map.dispose(); view.dispose(); interaction.reset(); shown = false; }
       else if (reason === 'hidden') { view.clearAnnouncements(); view.clearHelp(); map.pause(); interaction.leave(); }
       else forget();
+    },
+  };
+}
+
+/** A named prerequisite line wider than its card shows the count instead. Read once the card is laid out. */
+function fitPrerequisites(root: HTMLElement) {
+  for (const line of root.querySelectorAll<HTMLElement>('.ap-map-card-prerequisite[data-named]')) {
+    if (line.scrollWidth > line.clientWidth) { line.textContent = line.dataset.counted ?? ''; delete line.dataset.named; }
+  }
+}
+
+const CHANGE_STATUS = { done: 'done', skipped: 'skipped', working: 'working', ready: 'pending', waiting: 'pending' } as const;
+
+/**
+ * A change's artifact graph for the layout. A plan's per-task prerequisite limit is for agent-written plans and does not
+ * apply: a schema may give an artifact any number of prerequisites, and every one stays an arrow. The size is bounded by
+ * the OpenSpec reply budget the readers assemble within, so nothing here can refuse a graph they return. Unknown
+ * prerequisites are refused (the cards only name artifacts of the same change); cycles are refused by the layout.
+ */
+export function changeGraphItems(input: readonly PlanGraphItem[]): PlanGraphItem[] {
+  const ids = new Set(input.map(item => item.id));
+  if (ids.size !== input.length || input.some(item => item.kind !== 'task' || item.parentId !== null || item.dependencies.some(id => !ids.has(id))))
+    throw Error('Invalid map topology');
+  return input.map(item => ({ ...item, dependencies: [...new Set(item.dependencies)] }));
+}
+
+/**
+ * The change map's frame: one per surface, outside the replaced root, like a plan's. It keeps the layout, the pan, zoom
+ * and selection of one change while the slot repaints, and measures the attached canvas. Each paint returns a fresh
+ * host the slot mounts; a selection repaints that host in place.
+ */
+export function createChangeMapFrame(): ChangeMapRenderer {
+  const view = createDependencyMapView(), geometry = new DependencyMapLayout();
+  let model: ChangeMapModel | null = null, layout: MapLayout | null = null, layoutKey = '';
+  let host: HTMLElement | null = null, painted: ChangeMapViewInput | null = null, painting = false;
+  let canvas = { width: 0, height: 0 }, measured: HTMLElement | null = null, measurement = 0;
+  const end = () => model?.language === 'zh-CN' ? '。' : '.';
+  // The controller's own sentences speak of tasks and filters; a change's map says what happened in its own words.
+  const spoken = (command: Extract<MapInteractionCommand, { type: 'announce' }>) => {
+    const m = command.message, copy = model?.copy;
+    if (!m || !copy || !model) return command.text;
+    switch (m.kind) {
+      case 'selection': return m.title;
+      case 'current': return copy.focused;
+      case 'fit': case 'filters': return `${copy.fit}${end()}`;
+      case 'cleared': return mapAnnouncementText(m, model.language);
+      default: return copy.moved;
+    }
+  };
+  const interaction = new DependencyMapInteraction(command => {
+    if (command.type === 'announce') { view.command({ ...command, text: spoken(command) }); return; }
+    view.command(command);
+    if (command.type === 'selection' && !painting && host?.isConnected && painted) repaint(host, painted);
+  });
+  // A repaint in place replaces the focused card (or tool): focus its replacement, as the app does after its own repaints.
+  const repaint = (node: HTMLElement, input: ChangeMapViewInput) => {
+    const active = document.activeElement instanceof HTMLElement && node.contains(document.activeElement) ? document.activeElement : null;
+    const task = active?.dataset.task, id = active?.dataset.testid;
+    view.renderChange(node, input);
+    const again = task ? node.querySelector<HTMLElement>(`.ap-map-card[data-task="${CSS.escape(task)}"]`) : id ? node.querySelector<HTMLElement>(`[data-testid="${CSS.escape(id)}"]`) : null;
+    again?.focus({ preventScroll: true });
+  };
+  // Inert while this change's map is not on screen (List, Document, a plan's map): the view's document listeners
+  // must not drive it from another canvas.
+  const shown = () => !!host?.isConnected;
+  const binding: MapInteractionBinding = {
+    state: () => interaction.value,
+    dispatch: event => shown() && interaction.dispatch(event),
+    focusOwner: owns => interaction.focusOwner(owns && shown()),
+  };
+  const coarse = () => mapCoarsePointer({ pointer: document.documentElement.dataset.devicePointer } as ViewContext<unknown>['device']);
+  const reconcile = () => {
+    if (!model || !layout || canvas.width <= 0 || canvas.height <= 0) return;
+    const touch = coarse();
+    painting = true;
+    try {
+      interaction.reconcile({
+        identity: model.key, layout,
+        items: model.cards.map((card): ItemView => ({ id: card.id, title: card.name, kind: 'task', status: CHANGE_STATUS[card.mark], dependencies: card.requires })),
+        // Focus current work frames what can be worked on now, with its neighbours.
+        working: model.current, ready: model.current, current: true, guidance: true, status: 'all',
+        viewport: { width: canvas.width, height: canvas.height, cover: 0 },
+        framingMax: mapFitLimit(model.frame, layout, touch),
+        ...(touch ? { readable: MAP_TOUCH.readable } : {}),
+      });
+    } finally { painting = false; }
+  };
+  const measure = () => {
+    if (!measured?.isConnected) return;
+    const width = measured.clientWidth, height = measured.clientHeight;
+    if (width === canvas.width && height === canvas.height) return;
+    canvas = { width, height };
+    if (layout && layout.edges.length === 0) layoutFor(model!);
+    reconcile();
+    if (host?.isConnected && painted && model) repaint(host, painted = { ...painted, layout: layout! });
+  };
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+    if (!measurement) measurement = requestAnimationFrame(() => { measurement = 0; measure(); });
+  }) : null;
+  const onCanvas = (viewport: HTMLElement) => {
+    if (measured === viewport) return;
+    observer?.disconnect();
+    measured = viewport;
+    observer?.observe(viewport);
+    measure();
+  };
+  /** The layout of a model's cards; a graph without arrows packs to the measured width. Null when it cannot be laid out. */
+  const layoutFor = (next: ChangeMapModel) => {
+    const items = next.cards.map(card => ({ id: card.id, kind: 'task' as const, status: CHANGE_STATUS[card.mark], parentId: null, dependencies: card.requires }));
+    const width = Math.max(canvas.width - PAD * 2, CARD_METRICS.width);
+    const key = JSON.stringify([items.map(i => [i.id, i.dependencies]), items.some(i => i.dependencies.length) ? 0 : width]);
+    if (key === layoutKey && layout) return layout;
+    try { layout = geometry.compute(items, CARD_METRICS, width, changeGraphItems); layoutKey = key; } catch { layout = null; layoutKey = ''; }
+    return layout;
+  };
+  // A card focused when the change was read again: it gets focus back once the reply is drawn, unless focus moved on.
+  let refocus: string | null = null;
+  const detach = () => { observer?.disconnect(); measured = null; host = null; painted = null; };
+  const forget = () => {
+    view.clearAnnouncements(); view.clearHelp(); geometry.clear(); interaction.reset();
+    model = null; layout = null; layoutKey = ''; canvas = { width: 0, height: 0 }; refocus = null;
+    detach();
+  };
+  return {
+    draw(next) {
+      if (model?.key !== next.key) forget();
+      model = next;
+      interaction.identify(next.key);
+      if (!interaction.value.active) interaction.enter(false);
+      if (!layoutFor(next)) return null;
+      reconcile();
+      const node = host = testid(el('div', 'ap-openspec-map-host'), 'openspec-map-canvas');
+      painted = { model: next, layout: layout!, interaction: binding, language: next.language, frame: next.frame, coarse: coarse(), onCanvas };
+      view.renderChange(node, painted);
+      if (refocus) {
+        const id = refocus; refocus = null;
+        // After the owner attached this paint and restored its own focus.
+        queueMicrotask(() => queueMicrotask(() => {
+          const active = document.activeElement;
+          if (host !== node || !node.isConnected || (active && active !== document.body && active.isConnected)) return;
+          node.querySelector<HTMLElement>(`.ap-map-card[data-task="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+        }));
+      }
+      return node;
+    },
+    hide() {
+      if (!host && !interaction.value.active) return;
+      refocus = null;
+      view.clearAnnouncements(); view.clearHelp(); view.revokeMotion();
+      if (interaction.value.active) interaction.leave();
+      detach();
+    },
+    forget,
+    refreshed() {
+      const active = document.activeElement;
+      refocus = active instanceof HTMLElement && host?.contains(active) ? active.dataset.task ?? null : null;
     },
   };
 }
