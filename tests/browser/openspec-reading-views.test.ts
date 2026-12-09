@@ -223,6 +223,19 @@ test('the reading holds the unfinished-only choice, and List draws no toggle of 
   assert.equal(list(slot({ change: allChecked }).slot).find('openspec-all-checked'), null, 'only the filter says every task is checked');
 });
 
+test('with tasks left unread, the filter says only that the tasks it read are checked', () => {
+  const read = TASKS.slice(0, 3).map(t => ({ ...t, checked: true }));
+  const unread = reading({ taskCounts: { tracking: 'tracked', checked: 3, total: null, exact: false }, taskFiles: [{ file: 'tasks/backend.md', state: 'read' }, { file: 'tasks/ui.md', state: 'not-read', reason: 'file-oversized' }], tasks: read });
+  const shorter = reading({ taskCounts: { tracking: 'tracked', checked: 3, total: 9, exact: true }, tasks: read });
+  const words = { en: 'Every task that was read is checked.', ru: 'Все прочитанные задачи отмечены.', 'zh-CN': '所有已读取的任务均已勾选。' } as const;
+  for (const change of [unread, shorter]) {
+    for (const locale of ['en', 'ru', 'zh-CN'] as const) {
+      const root = list(slot({ change, unfinished: true, locale }).slot);
+      assert.equal(text(root.find('openspec-all-checked')), words[locale], `${locale}: no claim about tasks that were not read`);
+    }
+  }
+});
+
 test('evidence attaches only where the data layer attached it, as a separate line from agents', () => {
   const edited = { ...match(TASKS[2]!), task: { file: TASKS[2]!.file, line: TASKS[2]!.line, text: 'Remove old exports nightly' } };
   const moved = { ...match(TASKS[0]!), task: { file: 'tasks/backend.md', line: 99, text: TASKS[0]!.text } };
@@ -291,6 +304,10 @@ test('Document opens the first readable document once, offers the others, and go
   assert.equal(text(failedRoot.find('openspec-document-failed')?.querySelector('p')), 'This document could not be read.');
   failedRoot.find('openspec-document-failed-retry')!.querySelector('button')!.fire('click');
   assert.deepEqual(failed.calls.requested, ['d-proposal']);
+  assert.equal(failedRoot.find('openspec-document-failed'), null, 'Try again takes the failure away at once');
+  assert.equal(failedRoot.find('openspec-document-loading')?.focused, 1, 'and shows the document being read, where focus stays');
+  doc(failed.slot);
+  assert.deepEqual(failed.calls.announced, ['This document could not be read.', 'This document could not be read.'], 'failing again is said again');
   assert.doesNotMatch(text(failedRoot), /private/);
 });
 
@@ -433,6 +450,7 @@ const LITERALS = ['OpenSpec', 'OpenCode', ...TASKS.map(t => t.text), 'Export for
 test('no view in any language uses the internal words or "at least"', () => {
   for (const locale of ['en', 'ru', 'zh-CN'] as const) {
     const trees = [
+      list(slot({ locale, unfinished: true, change: reading({ taskCounts: { tracking: 'tracked', checked: 5, total: 9, exact: true }, tasks: TASKS.map(t => ({ ...t, checked: true })) }) }).slot),
       list(slot({ locale }).slot), list(slot({ locale, change: reading({ taskFiles: [{ file: 'tasks/backend.md', state: 'read' }, { file: 'tasks/ui.md', state: 'not-read', reason: 'file-linked' }] }) }).slot),
       ...(['none', 'not-written', 'unknown'] as const).map(tracking => list(slot({ locale, change: reading({ taskCounts: { tracking, checked: 0, total: null, exact: false }, taskFiles: [], tasks: [] }) }).slot)),
       list(slot({ locale, evidence: evidence({ matched: [match(TASKS[1]!, { assignee: 'ses_x', since: { at: ago(40), exact: false } })] }) }).slot),

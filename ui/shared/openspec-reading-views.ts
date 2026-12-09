@@ -25,6 +25,7 @@ export const readingViewsStrings = {
   unchecked: t('Not checked', 'Не отмечено', '未勾选'),
   agentLine: t('Agents: {status} · {who} · {age}', 'От агентов: {status} · {who} · {age}', '智能体：{status} · {who} · {age}'),
   applyAllChecked: t('Every task is checked.', 'Все задачи отмечены.', '所有任务均已勾选。'),
+  allReadChecked: t('Every task that was read is checked.', 'Все прочитанные задачи отмечены.', '所有已读取的任务均已勾选。'),
   // Document
   docProposal: t('Proposal', 'Предложение', '提案'),
   docDesign: t('Design', 'Дизайн', '设计'),
@@ -216,7 +217,11 @@ function drawTasks(slot: ReadingViewSlot, box: HTMLElement, reading: Reading, un
     if (ul.childElementCount) holder.append(ul);
     box.append(holder);
   }
-  if (unfinished && shown === 0 && reading.tasks.length > 0) box.append(testid(el('p', 'ap-note', say('applyAllChecked', locale)), 'openspec-all-checked'));
+  if (unfinished && shown === 0 && reading.tasks.length > 0) {
+    // Every task is claimed only when every task was read: an unread file or a shortened list says so of the read ones only.
+    const counts = reading.taskCounts, whole = counts.exact && counts.total === reading.tasks.length;
+    box.append(testid(el('p', 'ap-note', say(whole ? 'applyAllChecked' : 'allReadChecked', locale)), 'openspec-all-checked'));
+  }
 }
 
 /** The unfinished-only choice is the reading's, and its toggle is in the view row the shell draws. */
@@ -253,7 +258,20 @@ function documentBody(slot: ReadingViewSlot, choice: DocumentChoice, label: stri
   if (read === null) access.request(choice.id);
   speak(slot, 'document', `${choice.id}:${read === null ? 'loading' : read.state}`, read?.state === 'failed' ? say('docFailed', locale) : null);
   if (read === null || read.state === 'loading') { wrap.append(busy('openspec-document-loading', say('docLoading', locale))); return wrap; }
-  if (read.state === 'failed') { wrap.append(failedLine('openspec-document-failed', say('docFailed', locale), locale, () => access.request(choice.id))); return wrap; }
+  if (read.state === 'failed') {
+    // Try again shows the read at once and forgets the failure, so failing again is seen and said again.
+    const loading = () => busy('openspec-document-loading', say('docLoading', locale));
+    wrap.append(failedLine('openspec-document-failed', say('docFailed', locale), locale, () => {
+      speak(slot, 'document', `${choice.id}:loading`, null);
+      // Focus was on the Try again button that goes away: it stays in the document's place.
+      const box = loading();
+      box.tabIndex = -1;
+      wrap.replaceChildren(box);
+      box.focus();
+      access.request(choice.id);
+    }));
+    return wrap;
+  }
   const doc = read.value;
   if (doc.notRead) {
     const reason: Key = doc.notRead.reasons.includes('file-oversized') ? 'docNotRead' : 'docNotReadPlain';
