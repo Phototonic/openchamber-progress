@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createCommandResolver, localForm, nativeFormat, MAX_SEARCH_ENTRIES } from '../../service/openspec-resolve.ts';
-import { createConfinedReader, type DialectHandle, type DialectStat, type EntryKind, type FsDialect } from '../../service/openspec-root.ts';
+import { createCommandResolver, localForm, nativeFormat, MAX_SEARCH_ENTRIES, type ResolverDialect } from '../../service/openspec-resolve.ts';
+import { createConfinedReader, type DialectHandle, type DialectStat, type EntryKind } from '../../service/openspec-root.ts';
 import { OPENSPEC_LIMITS, TESTED_RELEASES, type ConfinedReader, type ResolveInput, type ResolvedCommand } from '../../shared/openspec.ts';
 import { installRefusedForm, installStandin, type RefusedForm } from './openspec-fixture.ts';
 
@@ -24,7 +24,7 @@ const skipWindowsHost = posixHost ? false : 'the case needs a POSIX file system'
 // An in-memory dialect
 // ---------------------------------------------------------------------------------------------
 
-interface VNode { path: string; kind: EntryKind; ino: bigint; content: Uint8Array; target?: string; nlink: bigint; reparse: boolean; ctimeNs: bigint }
+interface VNode { path: string; kind: EntryKind; ino: bigint; content: Uint8Array; target?: string; nlink: bigint; reparse: boolean; ctimeNs: bigint; /** Whether the process may execute it (POSIX); every file may unless a case says otherwise. */ executable: boolean }
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values);
 const text = (value: string): Uint8Array => new TextEncoder().encode(value);
 const ELF = Uint8Array.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0, ...new Array(56).fill(0)]);
@@ -39,7 +39,9 @@ class Vfs {
   realpathOverride?: (file: string) => string | undefined;
   private ino = 100n;
   readonly P: path.PlatformPath;
-  readonly dialect: FsDialect;
+  readonly dialect: ResolverDialect;
+  /** Files asked about for execute permission, as asked. */
+  readonly executableAsked: string[] = [];
   readonly flavor: 'posix' | 'win32';
   private cwd: string;
   constructor(flavor: 'posix' | 'win32', cwd = flavor === 'win32' ? 'C:\\Elsewhere' : '/elsewhere') {
@@ -74,6 +76,11 @@ class Vfs {
         } satisfies DialectHandle;
       },
       entries: async function* () { /* nothing lists a folder here */ },
+      executable: async file => {
+        this.executableAsked.push(file);
+        const r = this.resolve(file, true);
+        return r !== null && r.node.kind === 'file' && r.node.executable;
+      },
     };
   }
   private key(p: string): string { return this.flavor === 'win32' ? p.replaceAll('/', '\\').replace(/(?<!:)\\+$/, '').toLowerCase() : p.length > 1 ? p.replace(/\/+$/, '') : p; }
@@ -82,10 +89,10 @@ class Vfs {
   }
   private put(p: string, extra: Partial<VNode> & { kind: EntryKind }): VNode {
     for (let parent = this.P.dirname(p); ; parent = this.P.dirname(parent)) {
-      if (!this.nodes.has(this.key(parent))) this.nodes.set(this.key(parent), { path: parent, kind: 'directory', ino: this.ino++, content: new Uint8Array(), nlink: 1n, reparse: false, ctimeNs: 1_000n });
+      if (!this.nodes.has(this.key(parent))) this.nodes.set(this.key(parent), { path: parent, kind: 'directory', ino: this.ino++, content: new Uint8Array(), nlink: 1n, reparse: false, ctimeNs: 1_000n, executable: true });
       if (this.P.dirname(parent) === parent) break;
     }
-    const node: VNode = { path: p, ino: this.ino++, content: new Uint8Array(), nlink: 1n, reparse: false, ctimeNs: 1_000n, ...extra };
+    const node: VNode = { path: p, ino: this.ino++, content: new Uint8Array(), nlink: 1n, reparse: false, ctimeNs: 1_000n, executable: true, ...extra };
     this.nodes.set(this.key(p), node);
     return node;
   }
@@ -364,6 +371,68 @@ test('a native program in a version manager\'s shim folder is refused, found the
   world.vfs.file('/opt/manager/shims/node', ELF);
   world.vfs.link('/usr/bin/node', '/opt/manager/shims/node');
   await refused(world);
+});
+
+test('a file this process may not execute is skipped like a folder, so a usable one later on the path is found', async () => {
+  // openspec: a mode-0644 native file earlier, a usable one later.
+  const world = posixWorld();
+  world.vfs.file('/usr/local/bin/openspec', ELF, { executable: false });
+  world.vfs.file('/opt/standalone/bin/openspec', ELF);
+  const later = await run(world, { searchPath: '/usr/local/bin:/opt/standalone/bin:/usr/bin' });
+  assert.ok(later.ok);
+  assert.equal(later.form, 'native');
+  assert.equal(later.program, '/opt/standalone/bin/openspec');
+  // Nothing usable at all: not found, not refused.
+  await refused(world, 'command-not-found', { searchPath: '/usr/local/bin' });
+  // The same for a script (the npm layout): a non-executable launcher target does not hide the real installation.
+  const script = posixWorld();
+  script.vfs.nodes.get(SCRIPT)!.executable = false;
+  await refused(script, 'command-not-found', { searchPath: `${PREFIX}/bin:/usr/bin` });
+  script.vfs.file('/opt/other/bin/openspec', ELF);
+  const ok = await run(script, { searchPath: `${PREFIX}/bin:/opt/other/bin:/usr/bin` });
+  assert.ok(ok.ok);
+  assert.equal(ok.form, 'native');
+  // node: a non-executable file earlier than the real one.
+  const node = posixWorld();
+  node.vfs.file('/usr/local/bin/node', ELF, { executable: false });
+  const found = await run(node, { searchPath: `${PREFIX}/bin:/usr/local/bin:/usr/bin` });
+  assert.ok(found.ok);
+  assert.equal(found.program, '/usr/bin/node');
+  node.vfs.nodes.get('/usr/bin/node')!.executable = false;
+  await refused(node, 'command-not-found', { searchPath: `${PREFIX}/bin:/usr/local/bin:/usr/bin` });
+  // A permission question that fails is no for an answer.
+  const failing = posixWorld();
+  failing.vfs.dialect.executable = async () => { throw Object.assign(new Error('fs'), { code: 'EIO' }); };
+  await refused(failing, 'command-not-found');
+});
+
+test('the execute permission is that of the link\'s target, not of the link', async () => {
+  const world = posixWorld();
+  world.vfs.file('/opt/standalone/openspec', ELF, { executable: false });
+  world.vfs.link('/usr/local/bin/openspec', '/opt/standalone/openspec');
+  world.vfs.file('/opt/standalone2/openspec', ELF);
+  world.vfs.link('/opt/links/openspec', '/opt/standalone2/openspec');
+  const result = await run(world, { searchPath: '/usr/local/bin:/opt/links:/usr/bin' });
+  assert.ok(result.ok);
+  assert.equal(result.program, '/opt/standalone2/openspec');
+  // The question is asked about the resolved file, never about the link.
+  assert.ok(world.vfs.executableAsked.includes('/opt/standalone/openspec'));
+  assert.ok(!world.vfs.executableAsked.includes('/usr/local/bin/openspec'));
+  // A link to a node that may not be executed is skipped too.
+  world.vfs.file('/opt/runtime/node', ELF, { executable: false });
+  world.vfs.link('/opt/first/node', '/opt/runtime/node');
+  const node = await run(world, { searchPath: `${PREFIX}/bin:/opt/first:/usr/bin` });
+  assert.ok(node.ok);
+  assert.equal(node.program, '/usr/bin/node');
+});
+
+test('Windows does not ask for an execute permission', async () => {
+  const world = windowsWorld();
+  const result = await run(world);
+  assert.ok(result.ok);
+  assert.deepEqual(world.vfs.executableAsked, []);
+  world.vfs.nodes.get(`${NODE_DIR}\\node.exe`.toLowerCase())!.executable = false;
+  assert.equal((await run(world)).ok, true);
 });
 
 test('a program that has several names is not read (the reader refuses a hard-linked file)', async () => {
@@ -1073,6 +1142,30 @@ test('real folders: a manifest larger than its limit and a folder that is a link
   writeFileSync(path.join(stand.packageDir, 'package.json'), manifest({ padding: 'x'.repeat(OPENSPEC_LIMITS.manifestBytes) }));
   assert.deepEqual(await realRun([stand.searchDir, nodeDir], [root]), { ok: false, reason: 'form-not-supported' });
   assert.ok(statSync(path.join(stand.packageDir, 'package.json')).size > OPENSPEC_LIMITS.manifestBytes);
+});
+
+test('real folders: a mode-0644 file earlier on the path does not hide a usable one later', { skip: skipWindowsHost }, async () => {
+  const dir = fresh();
+  const make = (name: string, mode: number) => {
+    const folder = path.join(dir, name);
+    mkdirSync(folder, { recursive: true });
+    for (const program of ['openspec', 'node']) { writeFileSync(path.join(folder, program), ELF); chmodSync(path.join(folder, program), mode); }
+    return folder;
+  };
+  const plain = make('plain', 0o644);
+  const usable = make('usable', 0o755);
+  const result = await realRun([plain, usable], [path.join(dir, 'root')]);
+  assert.ok(result.ok);
+  assert.equal(result.form, 'native');
+  assert.equal(result.program, path.join(usable, 'openspec'));
+  // A link to the 0644 file is skipped the same way.
+  const links = path.join(dir, 'links');
+  mkdirSync(links);
+  symlinkSync(path.join(plain, 'openspec'), path.join(links, 'openspec'));
+  const viaLink = await realRun([links, usable], [path.join(dir, 'root')]);
+  assert.ok(viaLink.ok);
+  assert.equal(viaLink.program, path.join(usable, 'openspec'));
+  assert.deepEqual(await realRun([plain], [path.join(dir, 'root')]), { ok: false, reason: 'command-not-found' });
 });
 
 test('localForm reduces native Windows prefixes and refuses network and device forms', () => {

@@ -13,6 +13,7 @@
 //     tested version and an entry that stays inside the package.
 // Every refusal is a fixed reason code of the shared contract, never a message of the system.
 import { createHash } from 'node:crypto';
+import { constants, promises as fsp } from 'node:fs';
 import path from 'node:path';
 import {
   OPENSPEC_LIMITS, isRelativePath, isTestedRelease, parsePlainVersion,
@@ -112,9 +113,25 @@ function packageEntry(value: unknown): string | null {
 // The resolver
 // ---------------------------------------------------------------------------------------------
 
+/** The reader's file-system dialect, and the one question the resolver adds: may this process execute that file (POSIX only; never asked on Windows). */
+export interface ResolverDialect extends FsDialect {
+  /** Whether the file, links followed, is one this process may execute: the system's `access(X_OK)`. False for anything it cannot tell. */
+  executable(file: string): Promise<boolean>;
+}
+
+/** The system's dialect with the system's own execute-permission check. */
+export function systemResolverDialect(): ResolverDialect {
+  return {
+    ...nodeDialect(),
+    async executable(file) {
+      try { await fsp.access(file, constants.X_OK); return true; } catch { return false; }
+    },
+  };
+}
+
 export interface ResolverOptions {
   /** The file-system dialect; the system's own when omitted. It must be the dialect `reader` uses. */
-  dialect?: FsDialect;
+  dialect?: ResolverDialect;
   /** The confined reader; the system's own, over `dialect`, when omitted. */
   reader?: ConfinedReader;
 }
@@ -143,7 +160,7 @@ interface Program {
 }
 
 export function createCommandResolver(options: ResolverOptions = {}): CommandResolver {
-  const dialect = options.dialect ?? nodeDialect();
+  const dialect = options.dialect ?? systemResolverDialect();
   const reader = options.reader ?? (options.dialect === undefined ? confinedReader : undefined);
   if (reader === undefined) throw new TypeError('a custom dialect needs the reader that uses it');
   return {
@@ -160,7 +177,7 @@ export function createCommandResolver(options: ResolverOptions = {}): CommandRes
 /** The service's resolver: the system's dialect and the service's confined reader. */
 export const commandResolver: CommandResolver = createCommandResolver();
 
-async function resolveWith(d: FsDialect, reader: ConfinedReader, input: ResolveInput): Promise<ResolvedCommand> {
+async function resolveWith(d: ResolverDialect, reader: ConfinedReader, input: ResolveInput): Promise<ResolvedCommand> {
   if (typeof input !== 'object' || input === null || (input.platform !== 'posix' && input.platform !== 'windows')) return refuse();
   const windows = input.platform === 'windows';
   const flavor: Flavor = windows ? 'win32' : 'posix';
@@ -236,12 +253,17 @@ async function resolveWith(d: FsDialect, reader: ConfinedReader, input: ResolveI
         try { stat = await d.lstat(file); } catch { continue; }
         // A folder, or anything that is not a file or a link, is not a program: the system's own lookup skips it.
         if (stat === null || (stat.kind !== 'file' && stat.kind !== 'link')) continue;
+        let named = file;
         if (stat.kind === 'link') {
           // A link that leads nowhere, or to something that is not a file, is skipped as the system's lookup skips it.
           const resolved = await canonical(file);
-          const named = resolved === null ? null : await d.lstat(resolved).catch(() => null);
-          if (named === null || named.kind !== 'file') continue;
+          const leads = resolved === null ? null : await d.lstat(resolved).catch(() => null);
+          if (resolved === null || leads === null || leads.kind !== 'file') continue;
+          named = resolved;
         }
+        // On Linux and macOS a file this process may not execute is skipped too, as a shell's lookup skips it: it
+        // must not hide a usable installation later on the path. The file asked is the link's target, not the link.
+        if (!windows && !(await d.executable(named).catch(() => false))) continue;
         return { dir, file, extension: candidate.extension, stat };
       }
     }
