@@ -203,13 +203,17 @@ async function readEverything(service: Service, dir: string): Promise<Everything
 // What the entry wires
 // ---------------------------------------------------------------------------------------------
 
-test('the service entry hands over the reader, the file route and the evidence lookup, and nothing that can start a process', () => {
+test('the service entry hands over the reader, the file route, the command runner and the evidence lookup, and starts nothing itself', () => {
   const source = readFileSync(new URL('../../service/main.ts', import.meta.url), 'utf8');
   const imports = [...source.matchAll(/from\s+['"]([^'"]+)['"]/g)].map(match => match[1]!);
-  for (const wired of ['./openspec-root.ts', './openspec-files.ts', './openspec-evidence.ts']) assert.ok(imports.includes(wired), wired);
-  // The command route, the run folders and the resolver belong to the go-live change, not to this wiring.
-  for (const unwired of ['./openspec-cli.ts', './openspec-runfolder.ts', './openspec-resolve.ts']) assert.ok(!imports.includes(unwired), unwired);
-  assert.match(source, /command:null/);
+  for (const wired of ['./openspec-root.ts', './openspec-files.ts', './openspec-evidence.ts', './openspec-cli.ts', './openspec-runfolder.ts']) assert.ok(imports.includes(wired), wired);
+  // The resolver is the runner's own; the entry never reaches for it, nor for a process interface.
+  assert.ok(!imports.includes('./openspec-resolve.ts'));
+  assert.match(source, /reader:confinedReader,files:fileRoute,command,/);
+  assert.doesNotMatch(source, /command:\s*null/);
+  // The run folders are placed outside the binding folder and the progress store, read when a command is about to start.
+  assert.doesNotMatch(source, /protectedFolders:\s*\[\s*\]/);
+  assert.match(source, /get protectedFolders\(\)\{/);
   assert.ok(!/\bspawn|child_process|mkdir/.test(source), 'the entry itself starts and creates nothing');
 });
 
@@ -618,7 +622,7 @@ test('the flag and the routes exist only with the dependencies, and only on a re
 });
 
 // ---------------------------------------------------------------------------------------------
-// The service entry itself: ready health, the routes over files, no process, no runtime folder
+// The service entry itself: ready health, the routes over files where no command is installed, no process, no runtime folder
 // ---------------------------------------------------------------------------------------------
 
 /** A hook for `NODE_OPTIONS` that appends one line per child-process start and per folder creation, in every thread and child. */
@@ -684,7 +688,7 @@ function directoryNames(roots: readonly string[]): string[] {
   return out.sort();
 }
 
-test('the service entry answers the routes over files on a ready service and starts no process and creates no runtime folder', { skip: skipWindows }, async () => {
+test('the service entry answers the routes over files when no command is installed, and starts no process and creates no runtime folder', { skip: skipWindows }, async () => {
   mkdirSync('/tmp/opencode', { recursive: true });
   const root = mkdtempSync('/tmp/opencode/openspec-integration-');
   const { env, binding } = createFixtureBinding(root);
@@ -700,16 +704,18 @@ test('the service entry answers the routes over files on a ready service and sta
     }, actor, { state: 'captured', path: recorded, canonicalPath: recorded, text: 'plan', hash: digest('plan'), checkedAt: '2026-01-01T00:00:00.000Z' });
   } finally { seeding.close(); }
 
-  // Were the service to start the command, the stand-in would record it: it is the only `openspec` on the search path.
+  // The stand-in is installed but not on the search path, which holds one empty folder: the command is not found, so the read
+  // answers through files and nothing is started. (The wired command route over the stand-in is proved in windows-no-process.)
   const record = path.join(root, 'standin-record.jsonl');
-  const install = installStandin({ prefix: path.join(root, 'prefix'), record, release: RELEASES[0]! });
+  installStandin({ prefix: path.join(root, 'prefix'), record, release: RELEASES[0]! });
+  const emptyBin = path.join(root, 'empty-bin'); mkdirSync(emptyBin);
   const observer = path.join(root, 'observer.mjs'); const log = path.join(root, 'observer-log.txt');
   writeFileSync(observer, OBSERVER);
   const port = await freePort();
   const entry = fileURLPath('../../service/main.ts');
   const child: ChildProcess = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', entry], {
     env: {
-      ...env, PATH: `${install.searchDir}:${env.PATH}`, OPENCHAMBER_SERVICE_PORT: String(port), OPENCHAMBER_SERVICE_TOKEN: TOKEN,
+      ...env, PATH: emptyBin, OPENCHAMBER_SERVICE_PORT: String(port), OPENCHAMBER_SERVICE_TOKEN: TOKEN,
       NODE_OPTIONS: `--import=${pathToFileURL(observer).href}`, OBSERVER_LOG: log,
     }, stdio: 'ignore',
   });
@@ -742,7 +748,7 @@ test('the service entry answers the routes over files on a ready service and sta
     const before = snapshotTree(copy.root);
     const list = await request(OPENSPEC_ROUTES.changes, { directory: copy.root });
     assert.equal(list.status, 200, JSON.stringify(list.body));
-    assert.deepEqual([list.body.route.kind, list.body.route.reason, list.body.stores.reason], ['file', 'command-disabled', 'stores-need-command']);
+    assert.deepEqual([list.body.route.kind, list.body.route.reason, list.body.stores.reason], ['file', 'command-not-found', 'stores-need-command']);
     assert.deepEqual(byName(list.body.changes), ['add-export', 'outline-only', 'trim-notes']);
     const token = list.body.root.token as string;
     const change = await request(OPENSPEC_ROUTES.change, bodyOf(copy.root, token, worktree('add-export')));

@@ -1261,7 +1261,12 @@ the root, so every command starts in a folder of the service's own.
   exist. It holds one dedicated parent, `runs`. It lies outside the managed
   binding folder and the progress store: the command route is not used when it
   resolves inside the root being read (`runtime-folder-in-root`) or inside one of
-  those (`runtime-folder-unusable`).
+  those (`runtime-folder-unusable`). The list of those folders (the managed
+  binding folder, the default store root and the configured store's folder) is
+  read lazily, when a command is about to start and never at startup, and it
+  fails closed: when it cannot be determined the service prints a fixed code,
+  the read answers `runtime-folder-unusable` and uses files, and nothing is
+  started.
 - Both are created by the first read that starts the command and by nothing
   else (on Linux and macOS that read may also create `.local` and
   `.local/state` when they are absent), with mode 0700. On Linux and macOS each
@@ -1298,6 +1303,12 @@ seconds), whose name is 32 lower-case hexadecimal characters, and whose only
 entry (if any) is `openspec` and says it is a link or junction; a newer folder
 may belong to another running service. A command waits at most two seconds for
 that pass.
+
+**Ending the service.** On SIGTERM or SIGINT the service stops every command it
+started (the process group on POSIX, `taskkill` on Windows) and removes their run
+folders before it closes, and starts no new one, all within a few seconds. A
+command that cannot be ended keeps its folder, which a later service run clears
+under the leftover rules above.
 
 **Which file is started.** The service resolves the command itself and passes a
 full path; it never relies on the system's own search, which on Windows looks in

@@ -15,6 +15,7 @@ const fenceTests = new Set([
   'service-lifecycle.test.ts',
   'setup-paths.test.ts',
   'setup-suggestions.test.ts',
+  'windows-no-process.test.ts',
   'windows-service.test.ts',
 ]);
 

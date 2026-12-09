@@ -151,6 +151,12 @@ export interface CommandRunner extends CommandRoute {
   probe(root: ConfinedRoot, signal?: AbortSignal): Promise<ProbeResult>;
   /** Resolves when every background clean-up (stopping, waiting for exit, run-folder removal) has finished. */
   drain(): Promise<void>;
+  /**
+   * For the end of the service: starts nothing more, stops every command still running (the process group on POSIX, `taskkill` on
+   * Windows, by the rules of any other stop), and resolves once their run folders are removed. A command that cannot be ended keeps
+   * its folder and this does not wait for it, so the caller bounds the wait.
+   */
+  shutdown(): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -452,6 +458,10 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   const resolvePath = options.resolvePath ?? ((file: string) => new Promise<string>((resolve, reject) => realpathCallback.native(file, (error, resolved) => (error ? reject(error) : resolve(resolved)))));
   const background = new Set<Promise<void>>();
   const cache = new Map<string, Cached>();
+  /** Commands that were started and whose clean-up is not finished (a leader that exited may leave a member of its group holding the output), the reads in progress, and whether the service is ending. */
+  const running = new Set<Live>();
+  const inflight = new Set<Promise<Outcome>>();
+  let closing = false;
 
   // ---- Concurrency: at most `limits.concurrent` commands at once, across all roots ------------
 
@@ -601,7 +611,15 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
     map(reply: unknown, run: RunFacts): Promise<unknown>;
   }
 
+  /** While the service is ending nothing new starts; a read in progress is tracked so that the end can wait for it. */
   async function execute(spec: Spec): Promise<Outcome> {
+    if (closing) return { kind: 'failed', reason: 'command-failed' };
+    const work = start(spec);
+    inflight.add(work);
+    try { return await work; } finally { inflight.delete(work); }
+  }
+
+  async function start(spec: Spec): Promise<Outcome> {
     if (spec.signal?.aborted) return { kind: 'failed', reason: 'request-timed-out' };
     const free = await acquireSlot(spec.signal);
     if (free === null) return { kind: 'failed', reason: 'request-timed-out' };
@@ -621,9 +639,12 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
         observe({ kind: 'release', removed: result.removed, diagnostic: result.diagnostic });
       } catch { observe({ kind: 'release', removed: false, diagnostic: 'link-not-removed' }); }
     };
-    const finishWith = async (result: Outcome): Promise<Outcome> => { await release(); freeOnce(); return result; };
+    let tracked: Live | null = null;
+    const untrack = (): void => { if (tracked !== null) running.delete(tracked); };
+    const finishWith = async (result: Outcome): Promise<Outcome> => { await release(); untrack(); freeOnce(); return result; };
     // The request may have ended while the slot or the folder was being obtained: nothing is started then.
     if (spec.signal?.aborted) return finishWith({ kind: 'failed', reason: 'request-timed-out' });
+    if (closing) return finishWith({ kind: 'failed', reason: 'command-failed' });
 
     let child: ChildLike;
     try {
@@ -635,6 +656,8 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
       return finishWith({ kind: 'failed', reason: 'command-failed' });
     }
     const live: Live = { child, exited: false, stdoutEnded: false, exitWaiters: [], stopping: false };
+    running.add(live);
+    tracked = live;
     const markExited = (): void => { live.exited = true; for (const waiter of live.exitWaiters.splice(0)) waiter(); };
     const chunks: Uint8Array[] = [];
     let bytes = 0;
@@ -674,12 +697,13 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
         if (!live.exited) {
           // The folder stays until the exit is reported, however late that is; the slot does not wait for it.
           observe({ kind: 'stuck' });
-          track(new Promise<void>(resolve => { live.exitWaiters.push(() => { release().then(resolve, resolve); }); }));
+          track(new Promise<void>(resolve => { live.exitWaiters.push(() => { release().then(resolve, resolve); untrack(); }); }));
           freeOnce();
           return;
         }
       }
       await release();
+      untrack();
       freeOnce();
     };
 
@@ -843,6 +867,14 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
       : refusedName),
 
     async drain() {
+      while (background.size > 0) await Promise.all([...background]);
+    },
+
+    async shutdown() {
+      closing = true;
+      await Promise.all([...running].map(live => stop(live, 'request')));
+      // Each read ends once its command has closed, and hands its clean-up (waiting for the exit, removing the folder) to the background.
+      await Promise.allSettled([...inflight]);
       while (background.size > 0) await Promise.all([...background]);
     },
   };
