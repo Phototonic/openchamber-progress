@@ -162,12 +162,13 @@ try {
     assert.ok(ax.nodes.some((n: any) => n.role?.value === 'button' && n.name?.value === 'Activity' &&
       n.properties?.some((p: any) => p.name === 'expanded' && p.value?.value === true)));
     assert.equal(await guest(`return ${by(row(254))}.querySelector('time').dateTime`), recordedTime(254));
-    assert.match(await text(row(254)), /Sub-agent · Reported by: .*child-A/);
-    assert.match(await text(row(255)), /Coordinator · Reported by: .*, relayed for .*child-B/);
+    assert.doesNotMatch(await text(row(254)) + await text(row(255)), /Reported by|relayed for/, 'Activity rows carry no "Reported by" label');
+    assert.match(await text(row(254)), /Sub-agent · from .*child-A/);
+    assert.match(await text(row(255)), /Coordinator · via .* for .*child-B/);
     assert.ok((await text(row(254))).includes(`${long}, review`));
     assert.ok((await text(row(257))).includes('Cancelled by user'));
     assert.equal(await guest(`return ${by(row(257))}.querySelector('time').dateTime`), cancelled.reportedAt);
-    assert.match(await text(row(259)), /Coordinator · Reported by: .*Task IDs: publish/);
+    assert.match(await text(row(259)), /Coordinator · (from|via) .*Task IDs: publish/);
     assert.match(await text(row(258)), /No task IDs reported/);
     assert.match(await text(row(261)), /Report details unavailable/);
     assert.equal(await guest(`return ${by(row(261))}.querySelector('.ap-activity-report')`), null);
@@ -232,21 +233,22 @@ try {
         const taskReport = `${taskToggle} [data-report="${mode}"]`;
         await exists(taskReport);
         // The task facts can list multiple distinct reporters for one mode; a relay names reporter and credited session.
-        // Activity is built from the same keys, so each of these exact phrases must appear in the Activity row.
+        // Activity words the same sessions with the short phrase: "from A" for a direct report, "via A for B" for a relay of "A, relayed for B".
         phrases[task] = await guest<string[]>(`return [...d.querySelectorAll(${js(taskReport)})].map(n=>n.textContent)`);
         assert.ok(phrases[task].length && phrases[task].every(phrase => phrase.includes(', relayed for ') === (mode === 'parent-relay')), `${task}: ${JSON.stringify(phrases[task])}`);
       }
       await click(`${hook('plan-view-history')} button`);
       await open();
       await pageIs(263, 244);
-      // Activity and the task rail share one localized phrase and the same session labels.
+      // Activity and the task rail share the same session labels; Activity words them as the short phrase after the role.
       for (const [task, revision] of [['review', 254], ['publish', 255]] as const) {
         const activity = await text(row(revision));
-        assert.ok(phrases[task].some(phrase => activity.includes(`Reported by: ${phrase}`)), `${task} task facts do not include the report displayed in activity: ${JSON.stringify(phrases[task])} vs ${activity}`);
+        const short = phrases[task].map(phrase => phrase.includes(', relayed for ') ? `via ${phrase.replace(', relayed for ', ' for ')}` : `from ${phrase}`);
+        assert.ok(short.some(phrase => activity.includes(` · ${phrase}`)) && !activity.includes('Reported by'), `${task} task facts do not include the report displayed in activity: ${JSON.stringify(phrases[task])} vs ${activity}`);
       }
       for (const [locale, title, cancel, relay] of [
-        ['ru', 'Активность', 'Отменён пользователем', 'передано за'],
-        ['zh-CN', '活动', '由用户取消', '为'],
+        ['ru', 'Активность', 'Отменён пользователем', 'через сессию'],
+        ['zh-CN', '活动', '由用户取消', '经'],
       ]) {
         await evaluate(`qa.ready('panel',{locale:${js(locale)}});true`);
         await wait(`d.documentElement.lang===${js(locale)} && ${by(toggle)}?.textContent===${js(title)}`);

@@ -237,6 +237,11 @@ test('a cleanup generation change between detail pages restarts the read; persis
 });
 
 test('summary exports omit blocker details, provenance and waits, and say so', async () => {
+  // The provenance lines an opened blocked task shows ("Details via A for B", "Task from A", "Details and task from A").
+  // The pattern has to match what the interface produces, or the check below would pass without finding anything.
+  const provenance = /\b(Details|Task|Details and task) (via|from) \S/;
+  for (const line of ['Details via Research helper for Check edge cases', 'Task from Release coordinator', 'Details and task from Release coordinator']) assert.match(line, provenance, line);
+  assert.doesNotMatch('Choose format — blocker details omitted from this summary', provenance);
   const f = await launchNeedsYouService();
   try {
     const res = await complete(proxy(f), 'P-attention');
@@ -244,7 +249,8 @@ test('summary exports omit blocker details, provenance and waits, and say so', a
       assert.ok(text);
       assert.match(text, /Choose format — blocker details omitted from this summary/);
       assert.doesNotMatch(text, /no reason recorded/);
-      for (const secret of ['Choose an output format', 'Select CSV or JSON', 'Awaiting sample input', 'Review the format proposal', 'Input is not yet available', 'Details reported']) assert.ok(!text.includes(secret), secret);
+      for (const secret of ['Choose an output format', 'Select CSV or JSON', 'Awaiting sample input', 'Review the format proposal', 'Input is not yet available']) assert.ok(!text.includes(secret), secret);
+      assert.doesNotMatch(text, provenance, 'no blocker-detail provenance line');
       assert.doesNotMatch(text, /at least|\b\d+ (min|h|days?)\b/, 'no waiting durations');
     }
   } finally { await f.stop(); }

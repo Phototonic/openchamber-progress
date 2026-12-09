@@ -94,10 +94,16 @@ test('rendered rows use History cancellation, literal stored task IDs and locali
     const relay = a.find('activity-revision-4')!, direct = a.find('activity-revision-3')!, missing = a.find('activity-revision-2')!, user = a.find('activity-revision-1')!;
     assert.ok(relay.text.includes(role) && relay.text.includes('removed-task, another-task'));
     assert.ok(direct.text.includes(child) && direct.text.includes(noIds));
-    // The same short wording the task rail uses: a reporting session, or reporter and credited session for a relay.
-    const [by, relayed] = { en: ['Reported by: ', ', relayed for '], ru: ['Автор отчёта: ', ', передано за '], 'zh-CN': ['报告者：', '，为 '] }[locale];
-    assert.ok(direct.text.includes(by) && !direct.text.includes(relayed) && !/directly|напрямую|直接/.test(direct.text), direct.text);
-    assert.ok(relay.text.includes(by) && relay.text.includes(relayed), relay.text);
+    // One short phrase after the role and no "Reported by" label: "from <reporter>", or "via <reporter> for <credited session>" for a relay.
+    const report = (row: Element) => row.children.find(n => n.textContent.includes(' · '))?.textContent ?? '';
+    const [fromRow, viaRow, old] = {
+      en: [/^Sub-agent · from \S.*$/, /^Coordinator · via \S.* for \S.*$/, /Reported by|relayed for|directly/],
+      ru: [/^Субагент · от сессии \S.*$/, /^Координатор · через сессию \S.* за \S.*$/, /Автор отчёта|передано за|напрямую/],
+      'zh-CN': [/^子代理 · 来自 \S.*$/, /^协调者 · 经 \S.* 代 \S.* 报告$/, /报告者|转述|直接报告/],
+    }[locale];
+    assert.match(report(direct), fromRow);
+    assert.match(report(relay), viaRow);
+    assert.doesNotMatch(direct.text + relay.text, old);
     assert.equal(missing.children.at(-1)?.text, unavailable);
     assert.equal(user.children.at(-1)?.text, cancellation);
     assert.equal(user.children.find(n => n.tagName === 'time')?.dateTime, time);
