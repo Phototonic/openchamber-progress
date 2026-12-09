@@ -2,19 +2,19 @@
 
 ### Requirement: Reports stay separate evidence
 
-A change's artifacts, checkbox states, counts and stage SHALL come only from its OpenSpec files. Reported assignment, blockers and timing from verified Agent Progress reports SHALL be shown beside them as reported evidence, labelled as reported, and MUST NOT change a checkbox, a count, a stage or a file. Evidence SHALL be shown only from the verified source.
+A change's artifacts, checkbox states, counts and stage SHALL come only from its OpenSpec files. Reported assignment, blockers and timing from verified Agent Progress reports SHALL be shown beside them as separate evidence, labelled as updates from agents, and MUST NOT change a checkbox, a count, a stage or a file. Evidence SHALL be shown only from the verified source.
 
 #### Scenario: Reported done but not ticked
 - **WHEN** a linked plan reports a task as done and the task file still has it unchecked
-- **THEN** the task stays unchecked and uncounted, and a separate line says that it was reported done, with who reported it and when
+- **THEN** the task stays unchecked and uncounted, and a separate line labelled as coming from agents says done, with who sent it and when
 
 #### Scenario: Blocker, assignment and timing
 - **WHEN** a linked plan reports a matched task as blocked with a reason and assigned to a sub-agent, and the verified source records since when
-- **THEN** the task shows that reported blocker, assignment and time as evidence, marking a time that is only a lower bound, without any change to its checkbox mark
+- **THEN** the task shows that blocker, assignment and time on its line from agents, marking a time that is only a lower bound, without any change to its checkbox mark
 
 #### Scenario: Unverified source
 - **WHEN** the reporting source is not verified
-- **THEN** no evidence is shown, and one line says that reported evidence is unavailable and why
+- **THEN** no evidence is shown, and one line says that updates from agents are unavailable and why
 
 ### Requirement: A plan is linked to a change only by its recorded document
 
@@ -38,11 +38,11 @@ A reported plan SHALL be linked to a change only when the document path recorded
 
 #### Scenario: The reporting worktree was removed
 - **WHEN** a plan was reported from a worktree that no longer exists, for a change that now lives in another worktree
-- **THEN** the plan is linked to no change, and History does not claim that nothing was reported
+- **THEN** the plan is linked to no change, and History does not claim that agents sent nothing
 
 #### Scenario: A new change takes the archived one's name
 - **WHEN** an archive entry has the name of an active change once its leading date is removed, and a plan records the active path
-- **THEN** the plan is listed under both as not attached, with the reason that its recorded document could belong to either
+- **THEN** the plan is listed under both as a plan that may belong there, with the reason that an archived change has the same name
 
 ### Requirement: Reported tasks attach to source tasks only by matching text
 
@@ -59,7 +59,7 @@ Evidence SHALL be shown on a source task only when the reported task's title and
 
 #### Scenario: Text was edited or repeated
 - **WHEN** a source task's text no longer equals the reported title, or two source tasks share the same text
-- **THEN** the evidence is not attached to any source task and the reported task is listed as not matched
+- **THEN** the evidence is not attached to any source task and the reported task is listed among the agent updates that match no task
 
 ### Requirement: History lists what was reported for the change
 
@@ -71,11 +71,16 @@ For a change, History SHALL list its linked plans with their state, last report 
 
 #### Scenario: Nothing linked
 - **WHEN** no reported plan records a document of this change
-- **THEN** History says that no reported plan names this change's documents, and does not say that no work was reported
+- **THEN** History says that no plan from agents names this change's documents, and does not say that agents did no work
 
 #### Scenario: Not matched
 - **WHEN** a linked plan holds reported tasks whose titles match no source task
-- **THEN** History lists them as reported tasks that are not matched to a task in the files
+- **THEN** History lists them under a heading that says they are agent updates that match no task
+
+#### Scenario: Headings
+- **WHEN** History shows a change in English
+- **THEN** its three lists are headed "Plans for this change", "Agent updates that match no task" and "Plans that may belong here"
+- **AND** the History view's existing heading keeps its wording
 
 ### Requirement: The evidence lookup is bounded and read-only
 
@@ -87,7 +92,7 @@ The lookup SHALL use existing Store reads within fixed bounds and MUST NOT write
 
 #### Scenario: Store unavailable
 - **WHEN** the Store cannot be read
-- **THEN** the change's own facts are still shown, and one line says that reported evidence could not be read, with a retry
+- **THEN** the change's own facts are still shown, and one line says that updates from agents could not be read, with a retry
 
 #### Scenario: Nothing recorded
 - **WHEN** a change is opened and refreshed several times
