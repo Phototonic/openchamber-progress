@@ -25,6 +25,8 @@ export interface DialectStat {
   kind: EntryKind;
   dev: bigint;
   ino: bigint;
+  /** Hard links to the file. A file with more than one is not read: its other name may lie anywhere. */
+  nlink: bigint;
   size: number;
   /** Nanoseconds; 0n when the system cannot tell. */
   birthtimeNs: bigint;
@@ -57,8 +59,12 @@ export interface FsDialect {
   realpath(file: string): Promise<string>;
   /** Open for reading without following a final link and without blocking, where the system can. */
   open(file: string): Promise<DialectHandle>;
-  /** Iterate a folder's entries (names and kinds only), never following links. */
-  entries(directory: string): AsyncIterable<DialectEntry>;
+  /**
+   * Iterate a folder's entries (names and kinds only), never following links. `before` is what the caller's
+   * lookup saw of the folder; where the system can, the listing is made through a handle that is checked to be
+   * that very folder (Linux), so a folder swapped for a link after the lookup is never listed.
+   */
+  entries(directory: string, before: DialectStat): AsyncIterable<DialectEntry>;
 }
 
 const codeOf = (error: unknown): string =>
@@ -67,7 +73,7 @@ const codeOf = (error: unknown): string =>
 function toStat(s: import('node:fs').BigIntStats): DialectStat {
   return {
     kind: s.isSymbolicLink() ? 'link' : s.isFile() ? 'file' : s.isDirectory() ? 'directory' : 'other',
-    dev: s.dev, ino: s.ino, size: Number(s.size), birthtimeNs: s.birthtimeNs, ctimeNs: s.ctimeNs, changedMs: Number(s.ctimeMs),
+    dev: s.dev, ino: s.ino, nlink: s.nlink, size: Number(s.size), birthtimeNs: s.birthtimeNs, ctimeNs: s.ctimeNs, changedMs: Number(s.ctimeMs),
     reparse: false,
   };
 }
@@ -100,14 +106,36 @@ export function nodeDialect(): FsDialect {
         async close() { await handle.close().catch(() => undefined); },
       };
     },
-    async *entries(directory) {
-      const dir = await fsp.opendir(directory);
+    async *entries(directory, before) {
+      let handle: import('node:fs/promises').FileHandle | undefined;
+      let dir: import('node:fs').Dir;
+      try {
+        if (process.platform === 'linux') {
+          // Open the folder itself (no final link, must be a folder), prove it is the folder that was looked up and
+          // that its real path is the expected one, then list through the handle: nothing can be swapped any more.
+          const flags = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0);
+          if (constants.O_DIRECTORY === undefined || constants.O_NOFOLLOW === undefined) throw Object.assign(new Error('unsupported'), { code: 'ENOSYS' });
+          // A link (ELOOP, or ENOTDIR with O_DIRECTORY) where the lookup saw a folder means it changed since.
+          try { handle = await fsp.open(directory, flags); }
+          catch (error) { throw ['ELOOP', 'ENOTDIR'].includes(codeOf(error)) ? Object.assign(new Error('changed'), { code: 'ESTALE' }) : error; }
+          const opened = toStat(await handle.stat({ bigint: true }));
+          const through = `/proc/self/fd/${handle.fd}`;
+          let named: string | null = null;
+          try { named = await fsp.readlink(through); } catch (error) { if (codeOf(error) !== 'ENOENT') throw error; }
+          // Without /proc the handle cannot be listed; fall back to the path and the caller's second look.
+          if (named === null) dir = await fsp.opendir(directory);
+          else {
+            if (opened.kind !== 'directory' || opened.dev !== before.dev || opened.ino !== before.ino || named !== directory) throw Object.assign(new Error('changed'), { code: 'ESTALE' });
+            dir = await fsp.opendir(through);
+          }
+        } else dir = await fsp.opendir(directory);
+      } catch (error) { await handle?.close().catch(() => undefined); throw error; }
       try {
         for await (const e of dir) {
           yield { name: e.name, kind: e.isSymbolicLink() ? 'link' : e.isFile() ? 'file' : e.isDirectory() ? 'directory'
             : e.isFIFO() || e.isSocket() || e.isBlockDevice() || e.isCharacterDevice() ? 'other' : 'unknown' };
         }
-      } finally { await dir.close().catch(() => undefined); }
+      } finally { await dir.close().catch(() => undefined); await handle?.close().catch(() => undefined); }
     },
   };
 }
@@ -209,16 +237,21 @@ async function readConfined(d: FsDialect, base: string, parts: readonly string[]
     // The open handle must be a regular file, and the very file that was looked up.
     if (opened.kind !== 'file') return { state: 'refused', reason: 'file-unreadable' };
     if (!sameFile(opened, looked)) return { state: 'refused', reason: 'file-unreadable' };
+    // A hard link is a second name for a file that may lie anywhere (outside the root, outside the user's project);
+    // a name inside the confinement base proves nothing about it.
+    if (opened.nlink > 1n) return { state: 'refused', reason: 'file-unreadable' };
     const named = await handle.path();
     if (named !== null) {
       // Linux: the handle's own real path must be the path that was looked up, so a folder swapped for a link
       // along the way is caught even though only the last component is protected by O_NOFOLLOW.
       if (named !== found.target) return { state: 'refused', reason: 'file-unreadable' };
     } else {
-      // No handle path on this system (macOS, Windows): look at the whole way again after the open. This only narrows
-      // the race. On Windows, where a file cannot be opened without following a link, a link or junction swapped in
-      // between the inspection of the path and the open is an accepted residual: the identity comparison above and
-      // this second inspection make it small, and it is neither closed nor tested.
+      // No handle path on this system (macOS, Windows): look at the whole way again after the open. A folder swapped
+      // for a link along the way can then only lead to the file that was looked up (the identity comparison above
+      // proves the handle is that file, and a file with several hard links is refused below), so the mid-path race is
+      // closed here by identity. On Windows, where a file cannot be opened without following a link, a link or
+      // junction swapped in between the inspection of the path and the open stays an accepted residual of the design:
+      // it can lead only to the same file, but it is stated as a limit and is not tested.
       const again = await locate(d, base, parts, 'file');
       if (!again.ok || again.stats.length !== found.stats.length || again.stats.some((s, i) => !sameFile(s, found.stats[i]!))) return { state: 'refused', reason: 'file-unreadable' };
     }
@@ -254,7 +287,14 @@ const clampLimit = (value: unknown, fallback: number): number | null => {
 // Folder listing and walking
 // ---------------------------------------------------------------------------------------------
 
-type Listed = { ok: true; entries: FolderEntry[]; complete: boolean } | { ok: false; failure: Failure };
+type Listed = { ok: true; entries: FolderEntry[]; complete: boolean; unsafeNames: number } | { ok: false; failure: Failure };
+
+/**
+ * A name the service never passes on: longer than a folder entry name may be, or with a control, line-separator
+ * or direction-changing character in it. Such entries are left out of listings and walks and counted.
+ */
+const unsafeName = (name: string): boolean =>
+  name.length > OPENSPEC_LIMITS.entryNameChars || /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(name);
 
 /**
  * List one folder, at most `cap` entries. The folder was looked up (`before`); after the listing it must still be
@@ -266,14 +306,16 @@ async function listFolder(d: FsDialect, folder: string, before: DialectStat, cap
   const raw: DialectEntry[] = [];
   let complete = true;
   try {
-    for await (const entry of d.entries(folder)) {
+    for await (const entry of d.entries(folder, before)) {
       if (raw.length >= cap) { complete = false; break; }
       raw.push(entry);
     }
     const after = await d.lstat(folder);
     if (after === null || after.kind !== 'directory' || after.reparse || !sameFile(after, before)) return { ok: false, failure: { reason: 'file-unreadable' } };
     const entries: FolderEntry[] = [];
+    let unsafeNames = 0;
     for (const e of raw) {
+      if (unsafeName(e.name)) { unsafeNames++; continue; }
       let kind: EntryKind;
       if (e.kind !== 'unknown') kind = e.kind;
       else { const s = await d.lstat(P.join(folder, e.name)).catch(() => null); kind = s ? s.kind : 'other'; }
@@ -282,7 +324,7 @@ async function listFolder(d: FsDialect, folder: string, before: DialectStat, cap
       entries.push({ name: e.name, kind });
     }
     entries.sort((a, b) => byCodeUnit(a.name, b.name));
-    return { ok: true, entries, complete };
+    return { ok: true, entries, complete, unsafeNames };
   } catch (error) { return { ok: false, failure: failureOf(error) }; }
 }
 
@@ -313,12 +355,18 @@ async function walkFolder(d: FsDialect, base: string, relative: string, bounds: 
       result.complete = false;
       continue;
     }
-    visited += listed.entries.length;
+    visited += listed.entries.length + listed.unsafeNames;
     if (!listed.complete) { result.complete = false; }
+    // Entries with an unusable name (too long, control or direction characters) are never named in a result: the folder is reported instead.
+    const refuseFolder = () => { if (!result.skipped.some(x => x.path === rel && x.reason === 'path-refused')) result.skipped.push({ path: rel, reason: 'path-refused' }); };
+    if (listed.unsafeNames > 0) refuseFolder();
     const folders: { rel: string; depth: number; stat: DialectStat }[] = [];
     for (const entry of listed.entries) {
       const child = rel === '' ? entry.name : `${rel}/${entry.name}`;
-      if (entry.kind === 'file') {
+      if (child.length > OPENSPEC_LIMITS.relativePathChars) {
+        // Too long to be addressed as a relative path; the folder it is in is reported, not the path.
+        refuseFolder();
+      } else if (entry.kind === 'file') {
         if (isRelativeFor(d.flavor, entry.name)) result.files.push(child); else result.skipped.push({ path: child, reason: 'path-refused' });
       } else if (entry.kind === 'link') result.skipped.push({ path: child, reason: 'file-linked' });
       else if (entry.kind === 'other') result.skipped.push({ path: child, reason: isRelativeFor(d.flavor, entry.name) ? 'file-unreadable' : 'path-refused' });
@@ -447,7 +495,8 @@ function makeRoot(d: FsDialect, key: Uint8Array, named: string, facts: RootFacts
         }
         const listed = await listFolder(d, parts.length === 0 ? confinementBase : pathOf(d.flavor).join(confinementBase, ...parts), before, OPENSPEC_LIMITS.walkEntries);
         if (!listed.ok) return 'missing' in listed.failure ? { state: 'missing' } : { state: 'not-read', reason: listed.failure.reason };
-        return { state: 'listed', entries: listed.entries, complete: listed.complete };
+        // Entries with an unusable name are left out, so a listing that left some out is not complete.
+        return { state: 'listed', entries: listed.entries, complete: listed.complete && listed.unsafeNames === 0 };
       } catch { return { state: 'not-read', reason: 'file-unreadable' }; }
     },
     async walk(relative, bounds) {
@@ -539,7 +588,8 @@ export function createConfinedReader(options: ReaderOptions = {}): ConfinedReade
         if (!found.ok) return 'missing' in found.failure ? missing : found.failure.reason === 'file-linked' ? { kind: 'link', size: null, changedMs: null } : missing;
         const s = found.stats[found.stats.length - 1] ?? await d.lstat(b.base);
         if (s === null) return missing;
-        return { kind: s.kind, size: s.size, changedMs: s.changedMs };
+        // A file with several hard links is not a plain file here: it is never read.
+        return { kind: s.kind === 'file' && s.nlink > 1n ? 'other' : s.kind, size: s.size, changedMs: s.changedMs };
       } catch { return missing; }
     },
   };

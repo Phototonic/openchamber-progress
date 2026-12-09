@@ -69,9 +69,9 @@ function spy(hooks: Partial<Spy> = {}): { dialect: FsDialect; calls: string[] } 
     },
     realpath(file) { calls.push(`realpath ${file}`); return hooks.realpath ? hooks.realpath(file, () => real.realpath(file)) : real.realpath(file); },
     async open(file) { calls.push(`open ${file}`); const h = await real.open(file); return hooks.handle ? hooks.handle(h) : h; },
-    async *entries(dir) {
+    async *entries(dir, before) {
       calls.push(`entries ${dir}`);
-      yield* real.entries(dir);
+      yield* real.entries(dir, before);
       await hooks.afterEntries?.(dir);
     },
   };
@@ -326,20 +326,20 @@ test('a file swapped for a link, a pipe or another file after the lookup is not 
   assert.deepEqual(await root.read('changes/add-export/tasks.md'), { state: 'not-read', reason: 'file-unreadable' });
 });
 
+/** The file system's own stat of `file`, to be reported as the identity of a different path (a swapped-in look-alike). */
+const identityOf = async (file: string) => (await nodeDialect().lstat(file))!;
+
 test('a folder swapped for a link after the lookup is caught through the handle\'s real path', { skip: process.platform !== 'linux' ? 'needs /proc/self/fd' : false }, async () => {
   const dir = project({ 'changes/add-export/proposal.md': 'original' });
   const change = path.join(realpathSync(dir), 'openspec', 'changes', 'add-export');
-  // The same file (a hard link, so the identity matches) reachable through another folder.
-  const elsewhere = outside();
-  linkSync(path.join(change, 'proposal.md'), path.join(elsewhere, 'proposal.md'));
+  const elsewhere = outside({ 'proposal.md': 'OUTSIDE CONTENT' });
+  // The lookup is made to report the look-alike's own identity, so only the handle's path can tell the files apart.
+  const lookalike = await identityOf(path.join(elsewhere, 'proposal.md'));
   let done = false;
   const { dialect } = spy({
+    lstat: async (file, real) => { const s = await real(); return file === path.join(change, 'proposal.md') && s ? { ...s, dev: lookalike.dev, ino: lookalike.ino } : s; },
     afterLstat: file => {
-      if (file === path.join(change, 'proposal.md') && !done) {
-        done = true;
-        renameSync(change, `${change}-old`);
-        symlinkSync(elsewhere, change);
-      }
+      if (file === path.join(change, 'proposal.md') && !done) { done = true; renameSync(change, `${change}-old`); symlinkSync(elsewhere, change); }
     },
   });
   const root = await ready(createConfinedReader({ dialect }), dir);
@@ -349,17 +349,39 @@ test('a folder swapped for a link after the lookup is caught through the handle\
 test('without a handle path the whole way is looked at again after the open', { skip: skipWindows }, async () => {
   const dir = project({ 'changes/add-export/proposal.md': 'original' });
   const change = path.join(realpathSync(dir), 'openspec', 'changes', 'add-export');
-  const elsewhere = outside();
-  linkSync(path.join(change, 'proposal.md'), path.join(elsewhere, 'proposal.md'));
+  const elsewhere = outside({ 'proposal.md': 'OUTSIDE CONTENT' });
+  const lookalike = await identityOf(path.join(elsewhere, 'proposal.md'));
   let done = false;
   const { dialect } = spy({
     handle: real => ({ stat: () => real.stat(), read: (b, p) => real.read(b, p), path: async () => null, close: () => real.close() }),
+    lstat: async (file, real) => { const s = await real(); return file === path.join(change, 'proposal.md') && s ? { ...s, dev: lookalike.dev, ino: lookalike.ino } : s; },
     afterLstat: file => {
       if (file === path.join(change, 'proposal.md') && !done) { done = true; renameSync(change, `${change}-old`); symlinkSync(elsewhere, change); }
     },
   });
   const root = await ready(createConfinedReader({ dialect }), dir);
   assert.deepEqual(await root.read('changes/add-export/proposal.md'), { state: 'not-read', reason: 'file-unreadable' });
+});
+
+test('a file with another hard link is not read, so a name inside the root cannot expose a file outside it', { skip: skipWindows }, async () => {
+  const elsewhere = outside({ 'secret.md': 'TOP SECRET' });
+  const dir = project({ 'changes/add-export/proposal.md': 'ok', 'changes/add-export/twin.md': 'shared' });
+  const change = path.join(dir, 'openspec', 'changes', 'add-export');
+  linkSync(path.join(elsewhere, 'secret.md'), path.join(change, 'design.md'));     // a hard link to a file outside the root
+  linkSync(path.join(change, 'twin.md'), path.join(change, 'twin-copy.md'));       // two names inside the change
+  const reader = createConfinedReader();
+  const root = await ready(reader, dir);
+  for (const name of ['design.md', 'twin.md', 'twin-copy.md']) {
+    const got = await root.read(`changes/add-export/${name}`);
+    assert.deepEqual(got, { state: 'not-read', reason: 'file-unreadable' }, name);
+  }
+  assert.deepEqual(await root.read('changes/add-export/proposal.md'), { state: 'read', text: 'ok', bytes: 2 });
+  assert.deepEqual(await reader.readBounded({ base: change, relative: 'design.md', limitBytes: 100, mode: 'whole' }), { state: 'refused', reason: 'file-unreadable' });
+  assert.equal((await reader.inspect(change, 'design.md')).kind, 'other');
+  assert.equal((await reader.inspect(change, 'proposal.md')).kind, 'file');
+  // Folders have several links as a matter of course and are unaffected.
+  assert.equal((await reader.inspect(change, '')).kind, 'directory');
+  assert.equal((await root.list('changes/add-export')).state, 'listed');
 });
 
 test('size limits: at most one byte past the limit is read and a stated size is never trusted', { skip: skipWindows }, async () => {
@@ -508,6 +530,52 @@ test('a folder swapped for a link while it is walked contributes nothing', { ski
 // The bounded read under a caller-named base, and inspection
 // ---------------------------------------------------------------------------------------------
 
+test('a folder swapped for a link and swapped back during its listing is never listed (Linux lists through the checked handle)', { skip: process.platform !== 'linux' ? 'needs /proc/self/fd' : false }, async () => {
+  const elsewhere = outside({ 'leaked.md': 's' });
+  const dir = project({ 'changes/add-export/sub/real.md': 'r' });
+  const sub = path.join(realpathSync(dir), 'openspec', 'changes', 'add-export', 'sub');
+  let swapped = false, restored = false;
+  const { dialect } = spy({
+    afterLstat: file => { if (file === sub && !swapped) { swapped = true; renameSync(sub, `${sub}-old`); symlinkSync(elsewhere, sub); } },
+    // Put the real folder back before the caller looks at the folder again, so a path-based listing would go unnoticed.
+    afterEntries: dir => { if (dir === sub && !restored) { restored = true; rmSync(sub); renameSync(`${sub}-old`, sub); } },
+  });
+  const root = await ready(createConfinedReader({ dialect }), dir);
+  const listed = await root.list('changes/add-export/sub');
+  assert.deepEqual(listed, { state: 'not-read', reason: 'file-unreadable' });
+  assert.ok(!JSON.stringify(listed).includes('leaked'));
+});
+
+test('names that are too long or hold control or direction characters are left out and reported, never passed on', { skip: skipWindows }, async () => {
+  const names = ['bad\nname.md', 'bad\x1bname.md', 'rlo\u202egnp.md', 'sep\u2028x.md', 'nbsp\u0085x.md', 'x'.repeat(OPENSPEC_LIMITS.entryNameChars + 1) + '.md'];
+  const dir = project({ 'changes/add-export/good.md': 'g' });
+  for (const n of names) { try { writeFileSync(path.join(dir, 'openspec', 'changes', 'add-export', n), 'x'); } catch { /* a name this file system refuses */ } }
+  mkdirSync(path.join(dir, 'openspec', 'changes', 'add-export', 'dir\twith-tab'));
+  writeFileSync(path.join(dir, 'openspec', 'changes', 'add-export', 'dir\twith-tab', 'inner.md'), 'x');
+  const root = await ready(createConfinedReader(), dir);
+  const listed = await root.list('changes/add-export');
+  assert.deepEqual(listed, { state: 'listed', entries: [{ name: 'good.md', kind: 'file' }], complete: false });
+  const walked = await root.walk('changes/add-export');
+  assert.deepEqual(walked.files, ['changes/add-export/good.md']);
+  assert.deepEqual(walked.skipped, [{ path: 'changes/add-export', reason: 'path-refused' }]);
+  const text = JSON.stringify([listed, walked]);
+  assert.ok(!text.includes('bad') && !text.includes('rlo') && !text.includes('inner.md'));
+});
+
+test('a path too long to address is skipped by the walk and named by its folder', { skip: skipWindows }, async () => {
+  const segment = 'd'.repeat(200);
+  const files: Record<string, string> = {};
+  const deep = [segment, segment, segment, segment, segment, segment].join('/');
+  files[`${deep}/leaf.md`] = 'x';
+  files['short.md'] = 'x';
+  const dir = project(files);
+  const walked = await (await ready(createConfinedReader(), dir)).walk('');
+  assert.ok(!walked.files.some(f => f.length > OPENSPEC_LIMITS.relativePathChars));
+  assert.ok(walked.skipped.every(x => x.path.length <= OPENSPEC_LIMITS.relativePathChars && x.reason === 'path-refused'));
+  assert.ok(walked.skipped.length >= 1);
+  assert.ok(walked.files.includes('short.md'));
+});
+
 test('the bounded read: whole and head, refusing links, pipes and large files', { skip: skipWindows, timeout: 20_000 }, async () => {
   const pkg = outside({ 'package.json': '{"name":"x"}', 'big.bin': 'y'.repeat(300), 'script.js': '#!/usr/bin/env node\nconsole.log(1)\n' });
   mkdirSync(path.join(pkg, 'dist'));
@@ -629,7 +697,7 @@ test('a folder whose name cannot be a relative path is listed with its true kind
 // The Windows rules, through a dialect of their own
 // ---------------------------------------------------------------------------------------------
 
-interface WinNode { path: string; kind: EntryKind; ino: bigint; dev?: bigint; reparse?: boolean; content?: Uint8Array; target?: string }
+interface WinNode { path: string; kind: EntryKind; ino: bigint; dev?: bigint; nlink?: bigint; reparse?: boolean; content?: Uint8Array; target?: string }
 function windows(options: { realpath?: (file: string) => string | undefined; openAs?: (file: string, node: WinNode) => WinNode } = {}) {
   const nodes = new Map<string, WinNode>();
   const calls: string[] = [];
@@ -637,7 +705,7 @@ function windows(options: { realpath?: (file: string) => string | undefined; ope
   let ino = 100n;
   const key = (p: string) => p.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase();
   const error = (code: string) => Object.assign(new Error('fs'), { code });
-  const stat = (n: WinNode): DialectStat => ({ kind: n.kind, dev: n.dev ?? 1n, ino: n.ino, size: n.content?.length ?? 0, birthtimeNs: 5_000n, ctimeNs: 6_000n, changedMs: 6, reparse: n.reparse ?? false });
+  const stat = (n: WinNode): DialectStat => ({ kind: n.kind, dev: n.dev ?? 1n, ino: n.ino, nlink: n.nlink ?? 1n, size: n.content?.length ?? 0, birthtimeNs: 5_000n, ctimeNs: 6_000n, changedMs: 6, reparse: n.reparse ?? false });
   const add = (p: string, extra: Partial<WinNode> & { kind: EntryKind }) => {
     for (let parent = path.win32.dirname(p); parent !== path.win32.dirname(parent); parent = path.win32.dirname(parent)) if (!nodes.has(key(parent))) nodes.set(key(parent), { path: parent, kind: 'directory', ino: ino++ });
     nodes.set(key(p), { path: p, ino: ino++, ...extra });
@@ -840,4 +908,15 @@ test('Windows: the openspec folder is inspected again before each read, so a roo
   assert.deepEqual(await root.walk('changes'), { files: [], skipped: [{ path: '', reason: 'file-linked' }], complete: false });
   assert.deepEqual(w.opened, []);
   assert.deepEqual(w.calls.filter(c => c.startsWith('entries ')), []);
+});
+
+test('Windows: a file with another hard link is not read', async () => {
+  const w = sampleWindows();
+  w.add(`${BASE}\\changes\\add-export\\linked.md`, { kind: 'file', nlink: 2n, content: text('SECRET') });
+  const root = await ready(createConfinedReader({ dialect: w.dialect }), ROOT);
+  assert.deepEqual(await root.read('changes/add-export/linked.md'), { state: 'not-read', reason: 'file-unreadable' });
+  assert.equal((await root.read('changes/add-export/proposal.md')).state, 'read');
+  const reader = createConfinedReader({ dialect: w.dialect });
+  assert.deepEqual(await reader.readBounded({ base: `${BASE}\\changes\\add-export`, relative: 'linked.md', limitBytes: 100, mode: 'whole' }), { state: 'refused', reason: 'file-unreadable' });
+  assert.equal((await reader.inspect(`${BASE}\\changes\\add-export`, 'linked.md')).kind, 'other');
 });
