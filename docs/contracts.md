@@ -1002,11 +1002,13 @@ Four authenticated POST reads. The directory is a body field, never a query.
 | --- | --- | --- |
 | `/v1/openspec/changes` | `directory`; optional `store` (a name matching the pattern below), `archived` (boolean), `cursor` | `route`, `root {state, token}`, `stores`, `changes[]` (summaries), `next`, `completeness` |
 | `/v1/openspec/change` | `directory`, `token`, `identity` | `route`, `reading` (artifacts, tasks, task files, documents), `completeness` |
-| `/v1/openspec/document` | `directory`, `token`, `identity`, `document` (opaque id), optional `cursor` | one page of that document's text; `next`, `shortened` |
-| `/v1/openspec/evidence` | `directory`, `token`, `identity`, `storeId`, `binding {sourceId, verified}` (as the other bound reads carry it) | linked plans, matched task evidence, unmatched reported tasks, unattached plans, `completeness` |
+| `/v1/openspec/document` | `directory`, `token`, `identity`, `document` (opaque id), optional `cursor` | one page of that document's text; `next`, `shortened`; for a listed document that could not be read (linked, oversized, not text, unreadable) empty text and a `completeness` naming the reason, never a page |
+| `/v1/openspec/evidence` | `directory`, `token`, `identity`, `storeId`, `binding {sourceId, verified}` (as the other bound reads carry it) | linked plans, matched task evidence (each match names its task by file, line and the task's source text), unmatched reported tasks, unattached plans, `completeness` |
 
 Bodies stay within the 16,384-byte request limit and must be UTF-8 JSON;
-`directory` is 1 to 4,096 characters. A body over the limit, a query string, a
+`directory` is 1 to 4,096 characters; a `cursor` is 1 to 1,049 characters (the
+file route's longest continuation inside the longest `f1.` wrapping; the
+command route's own is at most 1,023). A body over the limit, a query string, a
 fragment or any other malformed body is `invalid` (not 413); no body or
 exception text is echoed. Replies are `no-store` JSON within the reply budget
 below, and never carry a key named like a resolved path (the shared contract
@@ -1045,10 +1047,16 @@ Fixed in `shared/openspec.ts`:
 | Folder walk | 2,000 entries, depth 8 |
 | One document file | 262,144 bytes (the existing document limit); one reply page of it is 32,768 UTF-16 units |
 | Text caps (UTF-16 units; shortened text ends with `…` inside the cap and is marked shortened) | label 80, artifact id 128, heading 256, task text 1,024, file path 1,024 |
+| Stores listed in one reply | at most half the reply budget; a longer list is cut and the reply marked `budget-reached` |
 | Name limits | directory 4,096 characters, relative path 1,024, folder entry name 255 |
 | Gaps listed on one summary | 4 (the last stands for the rest) |
 | Command | 10 s deadline, 4 MiB output, 2 at once across all roots |
 | Request | 15 s |
+
+A task's text is marked shortened (`textTruncated`) in three cases: the runner
+cut it to its cap, the facade cut it, or cleaning replaced a character in it
+(control and direction-changing characters become a space), so the text shown is
+not the text written. A cleaned text is also kept out of evidence matching.
 
 A reply is assembled up to the budget in a fixed order; what does not fit is
 left out, shortened text is marked, and the reply is marked incomplete with
@@ -1111,7 +1119,9 @@ reading incomplete. `command-disabled` means no command route was tried.
 
 - **Stage**, one fixed rule in order: Archived when the change lies under the
   archive; Unknown when a needed fact is unknown (schema unresolved, a tracked
-  file unread, an unusable reply, contradictory counts); Planning while an
+  file unread, an unusable reply, contradictory counts); a command reply that
+  names no schema, or names one in a form that is no name, gives a
+  `schema-unresolved` gap and an unknown stage; Planning while an
   artifact the apply step requires is missing and not skipped; Complete when at
   least one task is tracked and every tracked task is checked; In progress when
   at least one task is checked; otherwise Ready (including no task tracking and
@@ -1120,7 +1130,11 @@ reading incomplete. `command-disabled` means no command route was tried.
 - **Counts** are two, each with its unit, never combined: artifacts (done of
   total, skipped counted apart) and tasks. Task counts have these shapes:
   *tracked and read* (checked, total, exact); *not written* (the default
-  schema's task file is absent: exact, no total); *none* (the command reports no
+  schema's task file is absent: exact, no total; on the command route a blocked
+  apply with no tracked file counts as not written only when the status shows
+  every artifact the apply step requires without an output file, and otherwise
+  is a lower bound with no completion claim, because a file that lists nothing
+  looks the same in that reply); *none* (the command reports no
   task tracking; command route only); *tracked but not read* (a lower bound:
   checked, no total, not exact, no completion claim); *unknown* (the schema is not
   the default on the file route, or a name differs only by case from the task
@@ -1158,11 +1172,16 @@ reading incomplete. `command-disabled` means no command route was tried.
   and real-directory checks and gets its own confinement base and token. A 65th
   valid store makes the store list fail with `bound-reached`. A chosen store that
   is not in the command's list is `store-not-registered` (`conflict` for a read
-  that carries its token).
+  that carries its token). The store list shares the reply budget (at most half
+  of it, then `budget-reached`). Every read of a store's change, a joined one
+  included, ends with the conflict check on both the requested directory's root
+  and the store's own root.
 - **Pages.** File-route continuations are opaque (`c:` or `a:` plus base64url of
   the last entry name, for the active and the archived list); the command route's
   are `c1.` plus the same; a file listing that stood in for a command listing
   carries `f1.<reason>.` in front so that following it keeps the route line. A
+  command listing whose own folder listing was cut at the reader's bound is
+  marked `bound-reached`. A
   continuation that is not the route's own is `invalid` or `conflict`, never a
   page from the start. A document continuation is `p` plus an offset.
 
@@ -1400,7 +1419,10 @@ resolved, on Windows both resolved forms, and the confinement base). The rest
 must be a relative path without `..`, and only that path is given to the confined
 reader. A path that matches neither is dropped. A task or file outside its
 change's folder, or a change folder other than `changes/<name>`, makes the reply
-unusable; a name the service's own listing does not hold is dropped and the
+unusable. For an apply reply this is the whole reply: if any one task names a
+file outside its change, none of that reply's tasks or fields is used and the
+reading is marked incomplete (`reply-unusable`), never a reading that silently
+lacks a task; a name the service's own listing does not hold is dropped and the
 reading marked incomplete. Text from the command is literal data within the caps
 above.
 
@@ -1430,7 +1452,8 @@ checkbox, a count, a stage or a file.
   form, lower case, collapsed white space, one leading outline number removed)
   and each is unique in its plan and in the change. Position, the upstream number
   and reporter identifiers never attach anything. When the change's task list is
-  not whole, no text matching is done; when the active or archived listing is not
+  not whole (any gap, an unread tracked file, or a task whose text was shortened
+  or altered), no text matching is done; when the active or archived listing is not
   whole, the links that depend on it are dropped.
 - **What is shown.** Per matched task: the reported status, since when (exact or
   a lower bound, as the existing timing reads give it), the assignee, the

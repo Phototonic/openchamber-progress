@@ -861,9 +861,19 @@ starts nothing.
   mints and resolves the ids). Exact counts are never shown beside a task file
   that could not be read, whoever found that out. An archived change, or a change
   whose name does not match the name pattern, is read through files and is never
-  a command argument.
+  a command argument. A task whose text the runner cut to its cap, or whose text
+  cleaning altered, is marked `textTruncated`, and an apply reply that names any
+  task outside its change is refused whole (the reading is then incomplete, not
+  one that silently lacks a task). A blocked apply with no tracked file is
+  counted as not written only when the status shows every required artifact
+  without output; otherwise its counts are a lower bound. A reply that names no
+  usable schema gives a `schema-unresolved` gap and an unknown stage. The store
+  list is budgeted, and every read of a store's change, a joined one included,
+  is checked against both roots before its reply is returned.
 - **Timer.** A request that runs out of time returns what it has, marked
-  `request-timed-out`; a command is not started once the timer has ended.
+  `request-timed-out`; a command is not started once the timer has ended. The
+  request's timer is handed to the probe and the store list as an abort signal,
+  so a command still running when it ends is stopped and its slot freed.
 - **Evidence** is its own route because it depends on the Store: a Store that
   cannot be read must not hide the change's own facts. It reuses the change read
   of the same identity, so a change and an evidence request share one command

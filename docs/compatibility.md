@@ -600,26 +600,33 @@ and the route line says why.
 
 By the owner's decision the command route also works on Windows, an exception to
 the earlier statement that no child process is part of the runtime there. It is
-verified in three tiers. The first runs now; the second is designed and is proven
-only when the native Windows job runs it; the third is a limit.
+verified in three tiers. The first runs on every platform; the second has a
+proven part (the runner) and a part that is designed and is proven only when the
+native Windows job runs it; the third is a limit.
 
 1. **Portable checks, on Linux and elsewhere.** Stand-ins run the Windows
    decision logic through an injected Windows file-system dialect: lookup order
    with the extension list, case-insensitive comparison, the refusals above, the
    fixed manifest place, the argument list, the guards on `taskkill`, both
    spellings of reported paths, and that no shell or launcher is ever started.
-2. **Native Windows job (as designed, not yet recorded as proven).** The `windows-2025` job is to
-   prove what a stand-in cannot: the Node-script form started through a real
-   `node.exe` with no shell; a junction made and removed by the removal rules with
-   the project unchanged in bytes, names and times; files reported under the
-   junction and under the real folder reading alike, including a run folder
-   spelled by its short name; a command that started a child stopped as a tree by
-   the real `taskkill`, and none started for a command that already exited;
-   `.bat`, foreign `.cmd`, `node.cmd`, network and device forms refused; the real
-   command of each tested release in its npm form, with the canary; and the launch
-   counts of the real service (zero for health and Setup, only allowlisted starts
-   for an OpenSpec read). Both releases are proven on Windows in npm form only,
-   and the job needs the npm registry for one `npm ci` per tested release.
+2. **Native Windows job.** The `windows-2025` job proves what a stand-in cannot.
+   - **Proven for the command runner**, by `tests/backend/windows-openspec.test.ts`
+     driving the runner through the real resolver, confined reader and run
+     folders, with a stand-in command laid out as a global npm installation: the
+     Node-script form started through a real `node.exe` with no shell; a junction
+     made and removed by the removal rules with the project unchanged in bytes,
+     names and times; files reported under the junction and under the real folder
+     reading alike, including a run folder spelled by its short name; a command
+     that started a child stopped as a tree by the real `taskkill`, and none
+     started for a command that already exited; `.bat`, foreign `.cmd`,
+     `node.cmd`, network and device forms refused. The file runs as an
+     unprivileged user.
+   - **Designed, not yet recorded as proven:** the real command of each tested
+     release in its npm form, with the canary, and the launch counts of the real
+     service (zero for health and Setup, only allowlisted starts for an OpenSpec
+     read). Both releases are to be proven on Windows in npm form only, and that
+     job step needs the npm registry for one `npm ci` per tested release. Until
+     it passes, no release is verified on Windows.
 3. **Not verified anywhere.** A real standalone `openspec.exe` on Windows; other
    package managers' layouts; the reader's remaining race on Windows (a link
    swapped in between inspection and opening); ownership and access of the
@@ -688,9 +695,9 @@ the job's assertions, not portable certification. Timeout never undoes changes o
 cleanup/permission repair. See
 [Setup](setup.md#install-review-confirm) for partial-creation refusal boundaries.
 
-The `Windows setup, storage and capture` CI job runs the native platform suite
-and `tests/backend/windows-service.test.ts` in the same provisioned non-admin
-account, as two processes at once, each in its own serial test runner and each waited for
+The `Windows setup, storage and capture` CI job runs the native platform suite,
+`tests/backend/windows-service.test.ts` in the same provisioned non-admin
+account, with `windows-openspec` (the command runner), as separate processes at once, each in its own serial test runner and each waited for
 with everything it started (`Start-Process -Wait` inside a thread job). Ordinary PRs run it when backend/build/test inputs change (unknown
 paths conservatively run it); UI, documentation, OpenSpec and browser-test-only
 PRs skip it, as do duplicate same-repository main/dev heads outside promotion.
