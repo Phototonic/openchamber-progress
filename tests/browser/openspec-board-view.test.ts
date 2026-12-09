@@ -120,7 +120,7 @@ const ready = (value: unknown, at = NOW) => ({ state: 'ready', value, at });
 function calls() {
   const log: unknown[][] = [];
   return { log, calls: {
-    openPlan: (p: unknown) => log.push(['openPlan', p]), back: () => log.push(['back']), refresh: () => log.push(['refresh']),
+    openPlan: (p: unknown) => log.push(['openPlan', p]), back: () => log.push(['back']), refresh: () => log.push(['refresh']), refreshList: () => log.push(['refreshList']),
     chooseChange: (id: unknown) => log.push(['chooseChange', id]), composeDraft: async () => 'added',
     announce: (text: string) => log.push(['announce', text]), openUrl: () => {}, sessionLabel: (id: string) => id,
   } };
@@ -232,7 +232,7 @@ test('Archived is closed and unread until opened; opened, it lists its rows and 
   const failedGroup = render(failed.slot).hook('openspec-stage-archived')!;
   assert.equal(failedGroup.hook('openspec-archived-failed')!.getAttribute('role'), 'alert');
   failedGroup.hook('openspec-archived-retry')!.querySelector('button')!.click();
-  assert.deepEqual(failed.log.at(-1), ['refresh']);
+  assert.deepEqual(failed.log.at(-1), ['refreshList']);
 });
 
 test('unchecked tasks take the Russian plural forms', () => {
@@ -258,7 +258,7 @@ test('empty, failed and unavailable states say which, in one line, with a retry 
   assert.match(failed.hook('openspec-failed')!.textContent, /OpenSpec changes could not be read\./);
   assert.equal(failed.hook('openspec-empty'), null, 'a failed read never says there is nothing');
   failed.hook('openspec-retry')!.querySelector('button')!.click();
-  assert.deepEqual(failing.log.at(-1), ['refresh']);
+  assert.deepEqual(failing.log.at(-1), ['refreshList']);
 
   const unusable = render(stageSlot({ active: ready(page([], { reply: { ...page([]).reply, root: { state: 'openspec-folder-unusable', token: null } } })) }).slot);
   assert.ok(unusable.hook('openspec-failed'));
@@ -379,7 +379,7 @@ test('the route line has the reading time, files not read, a list that may be in
   const time = line.querySelector('time')!;
   assert.ok(time.dateTime && time.title, 'the time has its date and a tooltip');
   line.hook('openspec-stage-refresh')!.click();
-  assert.deepEqual(s.log.at(-1), ['refresh']);
+  assert.deepEqual(s.log.at(-1), ['refreshList']);
   const ok = render(stageSlot({ active: ready(page(CHANGES.filter(c => !c.gaps.length)), Date.now()) }).slot).hook('openspec-stage-route')!;
   assert.deepEqual(ok.children.map(c => c.textContent), ['Read by openspec 2.3.0', 'just now', 'Refresh']);
   for (const l of LANGUAGES) for (const reason of shared.ROUTE_REASONS) {
@@ -482,6 +482,15 @@ test('header: name, stage chip and both counts; no chooser beside the stage boar
   // Archived changes join the chooser once read, between Complete and the stage not known.
   const s = stageSlot({ archived: ready(page(ARCHIVED)) });
   assert.deepEqual(chooserOptions(s.slot.stage, 'en').options.map((o: any) => o.label).slice(-2), ['2026-11-30-old-export', 'split-reports']);
+});
+
+test('the stage board reads its list again; the change header reads the change', () => {
+  const s = stageSlot({ placement: 'board', openChange: JSON.stringify(wt('trim-notes')) });
+  render(s.slot).hook('openspec-stage-refresh')!.click();
+  assert.deepEqual(s.log.at(-1), ['refreshList'], 'even with a change open beside it');
+  const h = headerSlot({ placement: 'board', chooser: false });
+  h.header().hook('openspec-change-refresh')!.click();
+  assert.deepEqual(h.log.at(-1), ['refresh']);
 });
 
 test('header while the change is read again keeps its row facts, and a reading not fully read gives no task number', () => {

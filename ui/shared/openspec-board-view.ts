@@ -381,7 +381,7 @@ function archivedGroup(changes: ChangeSummary[], slot: StageBoardSlot): HTMLElem
     if (stage.archived === null) stage.openArchived();
   });
   if (read?.state === 'loading') fold.append(loadingBlock(locale));
-  else if (read?.state === 'failed') fold.append(failedBlock('openspec-archived-failed', 'openspec-archived-retry', slot.calls.refresh, locale));
+  else if (read?.state === 'failed') fold.append(failedBlock('openspec-archived-failed', 'openspec-archived-retry', slot.calls.refreshList, locale));
   else if (page) {
     if (changes.length) fold.append(rowsList(changes, slot, 'archived'));
     const more = continuation(page, true, slot);
@@ -457,11 +457,12 @@ function renderStageBoard(slot: StageBoardSlot): HTMLElement {
   const refreshing = pendingRefresh.get('stage')?.key === key;
   if (read.state === 'ready') lastRoute.set(key, stageRoute(read));
   const facts = read.state === 'ready' || (read.state === 'loading' && refreshing) ? lastRoute.get(key) : undefined;
-  if (facts) box.append(routeLine('stage', key, facts, locale, slot.calls.refresh, read.state === 'loading'));
+  // The stage board's Refresh reads the list again, even with a change open beside it.
+  if (facts) box.append(routeLine('stage', key, facts, locale, slot.calls.refreshList, read.state === 'loading'));
   if (stage.returned) box.append(stateLine('openspec-returned', say(stage.returned.reason === 'conflict' ? 'returnedConflict' : 'returnedFailed', locale)));
   if (read.state === 'loading') { box.append(loadingBlock(locale)); return box; }
   if (read.state === 'failed' || read.value.reply.root.state === 'openspec-folder-unusable') {
-    box.append(failedBlock('openspec-failed', 'openspec-retry', slot.calls.refresh, locale));
+    box.append(failedBlock('openspec-failed', 'openspec-retry', slot.calls.refreshList, locale));
     return box;
   }
   const page = read.value;

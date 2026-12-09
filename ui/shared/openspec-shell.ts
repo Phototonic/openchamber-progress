@@ -73,6 +73,8 @@ export interface OpenSpecCalls {
   back(): void;
   /** Read the stage board, or the open change, once more. */
   refresh(): void;
+  /** Read the stage board's list once more, whatever is shown beside it; an open change stays open and is not read again. */
+  refreshList(): void;
   /** Open this change (from the stage board or the header's chooser). */
   chooseChange(identity: ChangeIdentity): void;
   /** Open a link through the host. The view decides which links are active: only http and https. */
@@ -583,14 +585,31 @@ export class OpenSpecReading {
       this.change.documents = new Map();
       this.change.generation++;
       this.readChange(this.change);
-    } else {
-      const archivedOpen = !!this.list?.archived;
-      this.list = null;
-      this.readList(false);
-      if (archivedOpen) this.readList(true);
-    }
+    } else this.rereadList();
     for (const module of this.modules()) module.refreshed?.();
     this.hooks.changed();
+  }
+
+  /** The stage board's own Refresh: the list is read again even while a change is open beside it, which keeps its reading. */
+  refreshList(): void {
+    if (this.disposed || this.shownKind === 'none') return;
+    if (this.scopeProblem === 'removed') { this.hooks.changed(); return; }
+    if (this.scopeProblem !== null) { this.settleScope(); if (this.scopeProblem !== null) { this.hooks.changed(); return; } }
+    this.rereadList();
+    for (const module of this.modules()) module.refreshed?.();
+    this.hooks.changed();
+  }
+
+  /**
+   * Read the list from its first page, and Archived again if it was opened. Beginning each read under its list key
+   * retires any list read still in flight (a page or a continuation), so its late reply is dropped; the open change's
+   * reads have their own keys and stand.
+   */
+  private rereadList(): void {
+    const archivedOpen = !!this.list?.archived;
+    this.list = null;
+    this.readList(false);
+    if (archivedOpen) this.readList(true);
   }
 
   /** The reader's own choice of what the stage board lists: another folder or a registered repository. Retires what was read. */
@@ -645,6 +664,7 @@ export class OpenSpecReading {
       announce: text => { if (!this.disposed) this.hooks.announce(text); },
       back: () => { this.close(); this.onBack?.(); },
       refresh: () => this.refresh(),
+      refreshList: () => this.refreshList(),
       chooseChange: identity => this.chooseChange(identity),
       composeDraft: async text => {
         try { await this.hooks.compose(text); return 'added'; } catch (error) {

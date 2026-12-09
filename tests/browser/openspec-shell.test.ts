@@ -468,6 +468,35 @@ async function withChange(f: ReturnType<typeof shellFixture>, name = 'add-export
   return f;
 }
 
+test('the stage board\'s Refresh reads the list again beside an open change on the wide board, and the change stays as read', async () => {
+  const f = await withChange(shellFixture({ surface: 'page', wide: true }));
+  f.take('change')[0]!.resolve(ok(changeReply('add-export')));
+  await f.settle();
+  f.reading.render('en');
+  const stage = f.slots.stage!.at(-1);
+  assert.equal(stage.placement, 'board');
+  assert.ok(stage.openChange, 'a change is open beside the stage board');
+  const lists = f.take('changes').length, changes = f.take('change').length, evidence = f.take('evidence').length;
+  stage.calls.refreshList();
+  assert.equal(f.take('changes').length, lists + 1, 'the list is read again');
+  assert.equal(f.take('change').length, changes, 'the open change is not read again');
+  assert.equal(f.take('evidence').length, evidence);
+  assert.equal(f.reading.shown, 'change', 'the change stays open');
+  f.reading.render('en');
+  assert.equal(f.slots.stage!.at(-1).stage.active.state, 'loading');
+  assert.equal(f.slots.header!.at(-1).change.change.state, 'ready', 'its reading is kept');
+  f.take('changes').at(-1)!.resolve(ok(listReply(['add-export', 'trim-notes', 'tidy-settings'])));
+  await f.settle();
+  f.reading.render('en');
+  const read = f.slots.stage!.at(-1).stage.active;
+  assert.equal(read.state, 'ready');
+  assert.equal(read.value.changes.length, 3, 'the new list is shown');
+  // The general Refresh still reads what is shown: the change.
+  stage.calls.refresh();
+  assert.equal(f.take('change').length, changes + 1);
+  assert.equal(f.take('changes').length, lists + 1);
+});
+
 test('a change is two keyed reads and a refused evidence read never hides the change', async () => {
   const f = await withChange(shellFixture());
   assert.equal(f.reading.shown, 'change');
@@ -554,7 +583,7 @@ test('every slot gets the same eight callbacks and nothing else that reads or wr
   stage.reading.render('en');
   f.slots.stage!.push(...stage.slots.stage!);
   for (const slots of [f.slots.stage!, f.slots.header!, f.slots.map!, f.slots.drafts!]) {
-    for (const slot of slots) same(Object.keys(slot.calls).sort(), ['announce', 'back', 'chooseChange', 'composeDraft', 'openPlan', 'openUrl', 'refresh', 'sessionLabel']);
+    for (const slot of slots) same(Object.keys(slot.calls).sort(), ['announce', 'back', 'chooseChange', 'composeDraft', 'openPlan', 'openUrl', 'refresh', 'refreshList', 'sessionLabel']);
   }
   const keys = (slot: object) => Object.keys(slot).sort();
   same(keys(f.slots.map!.at(-1)), ['calls', 'change', 'locale', 'placement']);
