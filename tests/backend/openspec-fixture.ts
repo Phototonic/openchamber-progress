@@ -20,7 +20,7 @@ import {
   realpathSync, rmdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const FIXTURE_DIR = fileURLToPath(new URL('../fixtures/openspec/', import.meta.url));
@@ -49,11 +49,14 @@ const hostPlatform = (): Platform => (process.platform === 'win32' ? 'win32' : p
 // ---------------------------------------------------------------------------
 // Corpus
 
+/** Numeric order of plain versions (2.10.0 sorts after 2.9.0). */
+export function compareVersions(a: string, b: string): number {
+  const [pa, pb] = [a.split('.').map(Number), b.split('.').map(Number)];
+  return pa[0] - pb[0] || pa[1] - pb[1] || pa[2] - pb[2];
+}
+
 export function testedReleases(): string[] {
-  return readdirSync(REAL_DIR).filter((name) => /^\d+\.\d+\.\d+$/.test(name)).sort((a, b) => {
-    const [pa, pb] = [a.split('.').map(Number), b.split('.').map(Number)];
-    return pa[0] - pb[0] || pa[1] - pb[1] || pa[2] - pb[2];
-  });
+  return readdirSync(REAL_DIR).filter((name) => /^\d+\.\d+\.\d+$/.test(name)).sort(compareVersions);
 }
 
 export function corpusRootNames(): string[] {
@@ -216,6 +219,35 @@ export function snapshotTree(root: string): Map<string, SnapshotEntry> {
   return out;
 }
 
+/**
+ * Digest of a committed source tree (names and contents, line endings normalised) and of the conditions applied to
+ * it at run time. Written beside each pin set and asserted offline, so a corpus edit without a regeneration fails.
+ */
+export function treeDigest(dir: string, conditions: readonly Condition[] = []): string {
+  const hash = createHash('sha256');
+  const visit = (current: string) => {
+    for (const entry of readdirSync(current, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const full = join(current, entry.name);
+      const key = relative(dir, full).split(sep).join('/');
+      if (entry.isDirectory()) { hash.update(`dir ${key}\n`); visit(full); }
+      else hash.update(`file ${key} ${createHash('sha256').update(readFileSync(full, 'utf8').replace(/\r\n/g, '\n')).digest('hex')}\n`);
+    }
+  };
+  visit(dir);
+  hash.update(`conditions ${JSON.stringify(conditions)}\n`);
+  return hash.digest('hex');
+}
+
+export const TREE_DIGEST_FILE = 'tree.digest';
+
+/** Where the source of each root pin set and of the store set lives, with the conditions applied to it. */
+export function pinSetSource(set: string): { dir: string; conditions: Condition[] } | undefined {
+  const root = rootPinSets().find((candidate) => candidate.name === set);
+  if (root) return { dir: join(ROOTS_DIR, root.root), conditions: root.conditions };
+  if (set === `store-${STORE_ID}`) return { dir: join(STORES_DIR, STORE_ID), conditions: [] };
+  return undefined;
+}
+
 // ---------------------------------------------------------------------------
 // Run folders for fixture runs (the product's own run-folder module is separate)
 
@@ -280,8 +312,8 @@ export function writeLauncher(layout: PrefixLayout, entry = 'bin/openspec.js') {
   symlinkSync(target, layout.command);
 }
 
-export type StandinVariant = 'normal' | 'hang' | 'child' | 'overflow' | 'fail' | 'error-json' | 'link-form' | 'loads-workdir-file';
-export const STANDIN_VARIANTS: readonly StandinVariant[] = ['normal', 'hang', 'child', 'overflow', 'fail', 'error-json', 'link-form', 'loads-workdir-file'];
+export type StandinVariant = 'normal' | 'hang' | 'child' | 'partial-then-hang' | 'overflow' | 'stderr-flood' | 'fail' | 'error-json' | 'link-form' | 'loads-workdir-file';
+export const STANDIN_VARIANTS: readonly StandinVariant[] = ['normal', 'hang', 'child', 'partial-then-hang', 'overflow', 'stderr-flood', 'fail', 'error-json', 'link-form', 'loads-workdir-file'];
 
 export interface StandinOptions {
   prefix: string;
@@ -301,6 +333,10 @@ export interface StandinOptions {
   stores?: Record<string, string>;
   pinsDir?: string;
   overflowBytes?: number;
+  /** The `child` variant's child: `ignore` (default) or `inherit`, which holds the output pipes after the parent is gone. */
+  childStdio?: 'inherit' | 'ignore';
+  /** Bytes the `stderr-flood` variant writes to error output before its normal reply (default 4 MiB). */
+  floodBytes?: number;
   errorExit?: number;
   /** Path separator the replayed paths use (default: the running system's). A Linux test can force a backslash. */
   separator?: string;
@@ -338,6 +374,8 @@ export function installStandin(options: StandinOptions): StandinInstall {
     roots: options.roots ?? {},
     stores: Object.fromEntries(Object.entries(options.stores ?? {}).map(([id, root]) => [id, { root }])),
     overflowBytes: options.overflowBytes,
+    childStdio: options.childStdio,
+    floodBytes: options.floodBytes,
     errorExit: options.errorExit,
     separator: options.separator,
   }, null, 2)}\n`);
@@ -434,6 +472,9 @@ export function disposableNpmEnv(scratch: string, nodeDir = dirname(process.exec
 
 /** `npm ci --ignore-scripts` from the committed lock files into a global-npm-shaped prefix, then the launcher. */
 export function installRelease(options: InstallOptions): PrefixLayout {
+  if ((options.platform ?? hostPlatform()) === 'win32' && !options.npm?.length) {
+    throw new Error('On Windows installRelease needs an explicit npm argv, for example [process.execPath, <path to npm-cli.js>]: npm.cmd cannot be started without a shell.');
+  }
   const layout = prefixLayout(options.prefix, options.platform);
   mkdirSync(layout.installDir, { recursive: true });
   for (const file of ['package.json', 'package-lock.json']) cpSync(join(REAL_DIR, options.version, file), join(layout.installDir, file));
@@ -450,21 +491,50 @@ export function installRelease(options: InstallOptions): PrefixLayout {
   return layout;
 }
 
-/** The explicit environment of a fixture run of the real command: disposable homes, telemetry and update checks off. */
-export function disposableEnv(home: string, searchDirs: readonly string[]): Record<string, string> {
-  for (const sub of ['home', 'config', 'data', 'state']) mkdirSync(join(home, sub), { recursive: true });
-  return {
-    HOME: join(home, 'home'),
-    XDG_CONFIG_HOME: join(home, 'config'),
-    XDG_DATA_HOME: join(home, 'data'),
-    XDG_STATE_HOME: join(home, 'state'),
-    PATH: searchDirs.join(delimiter),
+export interface DisposableEnvOptions {
+  platform?: Platform;
+  /** Create the folders (default). A test of the Windows form on another system passes false. */
+  create?: boolean;
+  /** Pass-through of the system folder variable on Windows (default: this process's). */
+  systemRoot?: string;
+}
+
+/**
+ * The explicit environment of a fixture run of the real command: disposable home, configuration, data and state
+ * folders, telemetry and update checks off. On Windows the profile variables the command falls back to (profile,
+ * roaming and local application data, home drive and path, temporary folders) are disposable too, so nothing
+ * reaches the real profile; only the system folder is passed through.
+ */
+export function disposableEnv(home: string, searchDirs: readonly string[], options: DisposableEnvOptions = {}): Record<string, string> {
+  const platform = options.platform ?? hostPlatform();
+  const win = platform === 'win32';
+  const at = (name: string) => (win ? win32.join(home, name) : join(home, name));
+  if (options.create !== false) for (const sub of ['home', 'config', 'data', 'state', 'tmp', 'appdata', 'localappdata']) mkdirSync(join(home, sub), { recursive: true });
+  const env: Record<string, string> = {
+    HOME: at('home'),
+    XDG_CONFIG_HOME: at('config'),
+    XDG_DATA_HOME: at('data'),
+    XDG_STATE_HOME: at('state'),
+    PATH: searchDirs.join(win ? ';' : delimiter),
     OPENSPEC_TELEMETRY: '0',
     DO_NOT_TRACK: '1',
     OPENSPEC_NO_UPDATE_CHECK: '1',
     OPENSPEC_NO_COMPLETIONS: '1',
     NO_COLOR: '1',
   };
+  if (win) {
+    const profile = win32.parse(at('home'));
+    env.USERPROFILE = at('home');
+    env.APPDATA = at('appdata');
+    env.LOCALAPPDATA = at('localappdata');
+    env.HOMEDRIVE = profile.root.replace(/[\\/]+$/, '');
+    env.HOMEPATH = at('home').slice(env.HOMEDRIVE.length);
+    env.TEMP = at('tmp');
+    env.TMP = at('tmp');
+    const systemRoot = options.systemRoot ?? process.env.SystemRoot ?? process.env.SYSTEMROOT;
+    if (systemRoot) env.SystemRoot = systemRoot;
+  }
+  return env;
 }
 
 /** The filtered search path of a real run: the prefix's launcher folder, the folder of the running `node`, and the system folders `env` lives in. */
@@ -689,6 +759,13 @@ export function generatePins(options: GenerateOptions): GenerateResult {
     }
   }
   storeCopy.remove();
+  for (const set of pinSetNames(options.outDir)) {
+    const source = pinSetSource(set);
+    if (!source) continue;
+    const file = join(options.outDir, set, TREE_DIGEST_FILE);
+    writeFileSync(file, `${treeDigest(source.dir, source.conditions)}\n`);
+    written.push(file);
+  }
   return { files: written, store: { registeredRoot: storeList.stores[0].root, reportedRoot: storeRead.root.path, source: storeSource }, canaryMarkerFound, unchangedRoots };
 }
 
@@ -751,7 +828,7 @@ export function comparePins(dirA: string, dirB: string): { needed: PinDifference
 
 export interface InvocationRecord {
   argv: string[]; cwd: string; pid: number; env: Record<string, string>; variant: string;
-  workdirFileLoaded?: string | null; childPid?: number;
+  workdirFileLoaded?: string | null; childPid?: number; childStdio?: string;
 }
 
 export function readRecords(file: string): InvocationRecord[] {
@@ -759,16 +836,16 @@ export function readRecords(file: string): InvocationRecord[] {
   return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as InvocationRecord);
 }
 
-export interface StandinRun { status: number | null; stdout: string; signal: NodeJS.Signals | null; timedOut: boolean; bytes: number }
+export interface StandinRun { status: number | null; stdout: string; signal: NodeJS.Signals | null; timedOut: boolean; bytes: number; stderrBytes: number }
 
 /** Starts the stand-in's script through the running `node` (no shell), with closed input, an explicit environment and a hard timeout. */
-export function runStandin(install: Pick<StandinInstall, 'scriptPath'>, args: readonly string[], cwd: string, env: Record<string, string>, timeoutMs = 20_000): StandinRun {
+export function runStandin(install: Pick<StandinInstall, 'scriptPath'>, args: readonly string[], cwd: string, env: Record<string, string>, timeoutMs = 20_000, captureStderr = false): StandinRun {
   const result = spawnSync(process.execPath, [install.scriptPath, ...args], {
-    cwd, env, shell: false, input: '', timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'ignore'],
+    cwd, env, shell: false, input: '', timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', captureStderr ? 'pipe' : 'ignore'],
   });
   const timedOut = result.error !== undefined && (result.error as NodeJS.ErrnoException).code === 'ETIMEDOUT';
   const stdout = result.stdout ? result.stdout.toString('utf8') : '';
-  return { status: result.status, stdout, signal: result.signal, timedOut, bytes: result.stdout ? result.stdout.length : 0 };
+  return { status: result.status, stdout, signal: result.signal, timedOut, bytes: result.stdout ? result.stdout.length : 0, stderrBytes: result.stderr ? result.stderr.length : 0 };
 }
 
 export function isAlive(pid: number): boolean {

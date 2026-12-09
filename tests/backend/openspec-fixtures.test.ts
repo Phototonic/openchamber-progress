@@ -6,15 +6,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, sep } from 'node:path';
 import {
-  argsKey, canCreateLinks, canMakeUnreadable, comparePins, copyRoot, corpusRootNames, FIXED_MTIME, GLOBAL_COMMANDS, INERT_CMD,
+  argsKey, compareVersions, canCreateLinks, canMakeUnreadable, comparePins, copyRoot, corpusRootNames, FIXED_MTIME, GLOBAL_COMMANDS, INERT_CMD,
   installRefusedForm, installStandin, isAlive, killIfAlive, makeRunFolder, PINS_DIR, pinFileName, pinProblems, pinSetNames, pinText,
   pinValueProblems, readPinSet, readRecords, REAL_DIR, REFUSED_FORMS, replacementsFor, rootCommands, rootPinSets, runStandin, sanitize,
   snapshotTree, STORE_ID, STORE_TOKEN, storeCommands, SYNTHETIC_ROOT, testedReleases, RUN_TOKEN, INSTALL_TOKEN,
-  ROOTS_DIR, STORES_DIR, prefixLayout, type PinFile, type StandinVariant,
+  ROOTS_DIR, STORES_DIR, prefixLayout, disposableEnv, installRelease, pinSetSource, treeDigest, TREE_DIGEST_FILE, type PinFile, type StandinVariant,
 } from './openspec-fixture.ts';
 
 const links = canCreateLinks();
@@ -49,7 +50,7 @@ function walkFiles(dir: string, out: string[] = []): string[] {
 
 test('each tested minor has one lock folder that names exactly that release and installs without scripts', () => {
   assert.ok(releases.includes('2.2.0') && releases.includes('2.3.0'));
-  assert.deepEqual(readdirSync(REAL_DIR).sort(), releases, 'only lock folders of tested minors');
+  assert.deepEqual(readdirSync(REAL_DIR).sort(compareVersions), releases, 'only lock folders of tested minors');
   for (const release of releases) {
     const dir = join(REAL_DIR, release);
     assert.deepEqual(readdirSync(dir).sort(), ['package-lock.json', 'package.json']);
@@ -390,16 +391,16 @@ test('comparing two releases reports a changed field and a missing pin', () => {
 
 const baseEnv = (extra: Record<string, string> = {}) => ({ PATH: dirname(process.execPath), ALLOWED_ONE: '1', ALLOWED_TWO: '2', ...extra });
 
-interface Rig { copy: ReturnType<typeof copyRoot>; install: ReturnType<typeof installStandin>; record: string; parent: string; run(args: string[], options?: { empty?: boolean; cwd?: string; env?: Record<string, string>; timeout?: number }): ReturnType<typeof runStandin> & { cwd: string } }
+interface Rig { copy: ReturnType<typeof copyRoot>; install: ReturnType<typeof installStandin>; record: string; parent: string; run(args: string[], options?: { empty?: boolean; cwd?: string; env?: Record<string, string>; timeout?: number; captureStderr?: boolean }): ReturnType<typeof runStandin> & { cwd: string } }
 
-function rig(root: string, variant: StandinVariant, extra: { release?: string; set?: string; reportedVersion?: string; packageVersion?: string; overflowBytes?: number; errorExit?: number; separator?: string } = {}): Rig {
+function rig(root: string, variant: StandinVariant, extra: { release?: string; set?: string; reportedVersion?: string; packageVersion?: string; overflowBytes?: number; errorExit?: number; separator?: string; childStdio?: 'inherit' | 'ignore'; floodBytes?: number } = {}): Rig {
   const parent = temp(`standin-${variant}`);
   const copy = copyRoot(root, join(parent, 'roots'));
   const store = copyRoot(join(STORES_DIR, STORE_ID), join(parent, 'stores'));
   const record = join(parent, 'record.jsonl');
   const install = installStandin({
     prefix: join(parent, 'prefix'), record, variant, release: extra.release, reportedVersion: extra.reportedVersion, packageVersion: extra.packageVersion,
-    overflowBytes: extra.overflowBytes, errorExit: extra.errorExit, separator: extra.separator,
+    overflowBytes: extra.overflowBytes, errorExit: extra.errorExit, separator: extra.separator, childStdio: extra.childStdio, floodBytes: extra.floodBytes,
     roots: { [copy.realRoot]: extra.set ?? root }, stores: { [STORE_ID]: store.realRoot },
   });
   return {
@@ -408,7 +409,7 @@ function rig(root: string, variant: StandinVariant, extra: { release?: string; s
       const folder = makeRunFolder(join(parent, 'runs'), options.empty ? undefined : copy.openspec);
       try {
         const cwd = options.cwd ?? realpathSync(folder.dir);
-        return { ...runStandin(install, args, cwd, options.env ?? baseEnv(), options.timeout), cwd };
+        return { ...runStandin(install, args, cwd, options.env ?? baseEnv(), options.timeout, options.captureStderr), cwd };
       } finally {
         folder.remove();
       }
@@ -528,7 +529,6 @@ test('the stand-in variants that hang or start a child stay alive until stopped,
     assert.equal(result.timedOut, true);
     assert.equal(result.stdout, '');
     const [record] = readRecords(hung.record);
-    spawned.push(record.pid);
     assert.equal(record.variant, 'hang');
 
     const parent = rig('basic', 'child');
@@ -537,7 +537,7 @@ test('the stand-in variants that hang or start a child stay alive until stopped,
     const records = readRecords(parent.record);
     const childPid = records.find((r) => r.childPid !== undefined)?.childPid;
     assert.ok(childPid, 'the stand-in recorded the child it started');
-    spawned.push(childPid!, records[0].pid);
+    spawned.push(childPid!); // only the child: the parent was reaped by the timeout, and its id may be reused
     assert.ok(isAlive(childPid!), 'the child outlives a parent that was stopped alone');
     assert.notEqual(childPid, records[0].pid);
   } finally {
@@ -597,5 +597,124 @@ test('only the archived-name and unknown-name refusals pin a non-zero exit, and 
     assert.equal(edge.tasks.length, 11);
     assert.equal(edge.tasks[0].description, '1.1 A long task whose text wraps onto the next line and keeps going');
     assert.ok(edge.tasks.some((t) => t.description === '3.1 Inside a code fence'));
+  }
+});
+
+test('the child variant can hold the output pipe after its parent is stopped; the default child does not', { skip: process.platform === 'win32' || !links ? 'a process started in a folder blocks its removal on Windows' : false }, async () => {
+  const spawned: number[] = [];
+  try {
+    const outcome: Record<string, boolean> = {};
+    for (const childStdio of ['ignore', 'inherit'] as const) {
+      const r = rig('basic', 'child', { childStdio });
+      const folder = makeRunFolder(join(r.parent, 'runs'), r.copy.openspec);
+      const parent = spawn(process.execPath, [r.install.scriptPath, 'list', '--json'], { cwd: folder.dir, env: baseEnv(), stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+      parent.stdout.resume();
+      parent.stderr.resume();
+      let closed = false;
+      parent.on('close', () => { closed = true; });
+      const exited = new Promise((resolve) => parent.once('exit', resolve));
+      for (let waited = 0; waited < 8000 && !readRecords(r.record).some((entry) => entry.childPid !== undefined); waited += 50) await delay(50);
+      const child = readRecords(r.record).find((entry) => entry.childPid !== undefined);
+      assert.ok(child, 'the stand-in started its child');
+      spawned.push(child!.childPid!);
+      parent.kill('SIGKILL');
+      await exited;
+      await delay(600);
+      outcome[childStdio] = closed;
+      assert.equal(child!.childStdio, childStdio);
+      assert.ok(isAlive(child!.childPid!), 'the child outlives its stopped parent');
+      killIfAlive(child!.childPid);
+      folder.remove();
+    }
+    assert.deepEqual(outcome, { ignore: true, inherit: false }, 'the output pipe closes with the parent unless the child holds it');
+  } finally {
+    for (const pid of spawned) killIfAlive(pid);
+  }
+});
+
+test('the stderr-flood variant writes a great deal of error output and then gives its normal reply', { skip: links ? false : 'this account cannot create links' }, () => {
+  const quiet = rig('basic', 'stderr-flood', { floodBytes: 3 * 1024 * 1024 });
+  const run = quiet.run(['list', '--json'], { captureStderr: true });
+  assert.equal(run.status, 0);
+  assert.ok(run.stderrBytes >= 3 * 1024 * 1024, `${run.stderrBytes} bytes of error output`);
+  const expected = pinsOf(releases[0], 'basic').get('list.json')!.stdout;
+  assert.deepEqual(JSON.parse(run.stdout), expand(expected, { [RUN_TOKEN]: run.cwd, [SYNTHETIC_ROOT]: quiet.copy.realRoot }));
+  // with error output ignored (as a runner discards it) the reply is the same
+  assert.equal(rig('basic', 'stderr-flood', { floodBytes: 3 * 1024 * 1024 }).run(['list', '--json']).status, 0);
+});
+
+test('the partial-then-hang variant sends the start of a reply and then goes silent', { skip: links ? false : 'this account cannot create links' }, () => {
+  const r = rig('basic', 'partial-then-hang');
+  const run = r.run(['list', '--json'], { timeout: 4000 });
+  assert.equal(run.timedOut, true);
+  assert.ok(run.stdout.startsWith('{\n  "changes": ['), run.stdout);
+  assert.throws(() => JSON.parse(run.stdout), 'what arrived is not a reading');
+  assert.equal(run.status, null);
+});
+
+test('the disposable environment is complete on Windows and holds the switches that turn telemetry and update checks off', () => {
+  const win = disposableEnv('C:\\scratch\\disposable', ['C:\\prefix', 'C:\\node'], { platform: 'win32', create: false, systemRoot: 'C:\\Windows' });
+  assert.deepEqual(win, {
+    HOME: 'C:\\scratch\\disposable\\home',
+    XDG_CONFIG_HOME: 'C:\\scratch\\disposable\\config',
+    XDG_DATA_HOME: 'C:\\scratch\\disposable\\data',
+    XDG_STATE_HOME: 'C:\\scratch\\disposable\\state',
+    PATH: 'C:\\prefix;C:\\node',
+    OPENSPEC_TELEMETRY: '0', DO_NOT_TRACK: '1', OPENSPEC_NO_UPDATE_CHECK: '1', OPENSPEC_NO_COMPLETIONS: '1', NO_COLOR: '1',
+    USERPROFILE: 'C:\\scratch\\disposable\\home',
+    APPDATA: 'C:\\scratch\\disposable\\appdata',
+    LOCALAPPDATA: 'C:\\scratch\\disposable\\localappdata',
+    HOMEDRIVE: 'C:',
+    HOMEPATH: '\\scratch\\disposable\\home',
+    TEMP: 'C:\\scratch\\disposable\\tmp',
+    TMP: 'C:\\scratch\\disposable\\tmp',
+    SystemRoot: 'C:\\Windows',
+  });
+  const posix = disposableEnv('/scratch/disposable', ['/prefix/bin', '/usr/bin'], { platform: 'linux', create: false });
+  assert.deepEqual(Object.keys(posix).sort(), ['DO_NOT_TRACK', 'HOME', 'NO_COLOR', 'OPENSPEC_NO_COMPLETIONS', 'OPENSPEC_NO_UPDATE_CHECK', 'OPENSPEC_TELEMETRY', 'PATH', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME']);
+  assert.equal(posix.PATH, `/prefix/bin${delimiter}/usr/bin`);
+});
+
+test('installing a real release on Windows needs an explicit npm argv and fails before touching anything otherwise', () => {
+  const prefix = join(temp('win-install'), 'p');
+  assert.throws(() => installRelease({ version: releases[0], prefix, platform: 'win32', scratch: temp('win-scratch') }), /explicit npm argv/);
+  assert.throws(() => installRelease({ version: releases[0], prefix, platform: 'win32', npm: [], scratch: temp('win-scratch') }), /explicit npm argv/);
+  assert.ok(!existsSync(prefix), 'nothing was created');
+});
+
+test('each pin set records the digest of its committed source, so a corpus edit without a regeneration fails', () => {
+  for (const release of releases) {
+    for (const set of pinSetNames(join(PINS_DIR, release))) {
+      const source = pinSetSource(set);
+      const file = join(PINS_DIR, release, set, TREE_DIGEST_FILE);
+      if (!source) { assert.ok(!existsSync(file), `${set} has no source tree`); continue; }
+      assert.equal(readFileSync(file, 'utf8'), `${treeDigest(source.dir, source.conditions)}\n`, `${release}/${set}: the corpus changed since the pins were made`);
+    }
+  }
+  // the digest sees content, names and conditions
+  const dir = temp('digest');
+  mkdirSync(join(dir, 'a'));
+  writeFileSync(join(dir, 'a', 'x.md'), 'one\n');
+  const base = treeDigest(dir);
+  assert.equal(treeDigest(dir), base);
+  writeFileSync(join(dir, 'a', 'x.md'), 'one\r\n');
+  assert.equal(treeDigest(dir), base, 'line endings do not matter');
+  writeFileSync(join(dir, 'a', 'x.md'), 'two\n');
+  assert.notEqual(treeDigest(dir), base);
+  writeFileSync(join(dir, 'a', 'x.md'), 'one\n');
+  writeFileSync(join(dir, 'a', 'y.md'), '');
+  assert.notEqual(treeDigest(dir), base);
+  rmSync(join(dir, 'a', 'y.md'));
+  assert.notEqual(treeDigest(dir, [{ kind: 'unreadable', file: 'a/x.md' }]), base);
+});
+
+test('pins use only the path tokens the stand-in expands (upstream prose may hold other angle-bracket words)', () => {
+  for (const release of releases) {
+    for (const set of pinSetNames(join(PINS_DIR, release))) {
+      for (const name of readdirSync(join(PINS_DIR, release, set)).filter((n) => n.endsWith('.json'))) {
+        const tokens = new Set(readFileSync(join(PINS_DIR, release, set, name), 'utf8').match(/<(?:run|store|install)[a-z-]*>/g) ?? []);
+        for (const token of tokens) assert.ok([RUN_TOKEN, STORE_TOKEN, INSTALL_TOKEN].includes(token), `${set}/${name} holds ${token}`);
+      }
+    }
   }
 });

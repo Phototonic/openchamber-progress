@@ -9,10 +9,10 @@
  *
  * All logic lives in tests/backend/openspec-fixture.ts.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { comparePins, generatePins, PINS_DIR, pinSetNames, readPinSet, testedReleases } from '../tests/backend/openspec-fixture.ts';
+import { comparePins, generatePins, PINS_DIR, pinSetNames, testedReleases } from '../tests/backend/openspec-fixture.ts';
 
 function option(args: string[], name: string): string[] {
   const out: string[] = [];
@@ -22,7 +22,7 @@ function option(args: string[], name: string): string[] {
 
 function snapshot(dir: string): Map<string, string> {
   const out = new Map<string, string>();
-  for (const set of pinSetNames(dir)) for (const name of readPinSet(join(dir, set)).keys()) out.set(`${set}/${name}`, readFileSync(join(dir, set, name), 'utf8'));
+  for (const set of pinSetNames(dir)) for (const name of readdirSync(join(dir, set))) out.set(`${set}/${name}`, readFileSync(join(dir, set, name), 'utf8'));
   return out;
 }
 
@@ -30,9 +30,19 @@ function main(argv: string[]): number {
   const [command, ...rest] = argv;
   const releases = option(rest, '--version');
   const chosen = releases.length ? releases : testedReleases();
-  const scratch = option(rest, '--work')[0] ?? mkdtempSync(join(tmpdir(), 'openspec-pins-'));
+  // A scratch folder this script made is removed on every path out, including a failure. A folder named with
+  // --work belongs to the caller and is left alone.
+  const given = option(rest, '--work')[0];
+  const scratch = given ?? mkdtempSync(join(tmpdir(), 'openspec-pins-'));
   mkdirSync(scratch, { recursive: true });
+  try {
+    return run(command, rest, chosen, scratch);
+  } finally {
+    if (!given) rmSync(scratch, { recursive: true, force: true });
+  }
+}
 
+function run(command: string | undefined, rest: string[], chosen: string[], scratch: string): number {
   if (command === 'regenerate' || command === 'check') {
     const out = resolve(option(rest, '--out')[0] ?? (command === 'check' ? join(scratch, 'check-pins') : PINS_DIR));
     let failed = false;
@@ -49,7 +59,6 @@ function main(argv: string[]): number {
         else console.log(`${version}: committed pins equal a fresh run byte for byte`);
       }
     }
-    if (!option(rest, '--work').length) rmSync(scratch, { recursive: true, force: true });
     return failed ? 1 : 0;
   }
   if (command === 'compare') {
