@@ -890,6 +890,13 @@ start none, on any system. The portable static check allows exactly
 the runtime's own spawn interfaces), and the dynamic checks
 spy on every process entry point, including starts from worker threads, on the real service.
 
+**Ending the service.** SIGTERM and SIGINT first stop every command still running
+(its process group on POSIX, `taskkill` on Windows, by the rules of any other
+stop), start no new one and remove their run folders, then close the server. The
+whole is bounded (a few seconds): a command that cannot be ended keeps its folder
+for the next service run to clear by the leftover rules, and the service exits 0
+regardless.
+
 **Run folders and the working directory.** Every command is started in a run
 folder under the service runtime folder, never in a worktree or a store, so that
 start-up configuration files in a repository are not loaded and the code they name

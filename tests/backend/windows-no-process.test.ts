@@ -10,7 +10,8 @@ import {cleanupFixture} from '../fixtures/cleanup.ts';
 import {createFixtureBinding} from '../fixtures/managed.ts';
 import {nativeService,type Observation} from '../fixtures/windows-service-driver.ts';
 import {Store,digest} from '../../shared/store.ts';
-import {copyRoot,installStandin,readRecords,testedReleases} from './openspec-fixture.ts';
+import {copyRoot,installStandin,isAlive,killIfAlive,readRecords,testedReleases} from './openspec-fixture.ts';
+import {createServer} from 'node:net';
 import {EventEmitter} from 'node:events';
 import {createCommandRunner,type ChildLike,type CommandRunner,type SpawnOptions} from '../../service/openspec-cli.ts';
 import type {CommandResolver,ConfinedReader,ConfinedRoot,ReadScope,ResolvedCommand} from '../../shared/openspec.ts';
@@ -180,7 +181,7 @@ test('Windows setup, service and companion paths start no process',{skip:process
 // only the declared command, directly or through `node`, and only the stand-in is installed. Two layers are proved here and labelled as such:
 //   * the real service entry, as a child process with every launch counted outside the product (Linux code path: the built bundle; Windows code
 //     path: a source copy switched to the Windows platform flag, the same substitution as above, so the Setup and storage paths are the Windows ones);
-//   * the runner alone with `platform: 'windows'` and a fake spawn, for `taskkill` and its deadline. The entry cannot show that on Linux: the runner
+//   * the runner alone with `platform: 'windows'` and a fake spawn, for `taskkill`, its deadline and the end of the service. The entry cannot show that on Linux: the runner
 //     takes its platform from the system, and run folders refuse a mismatched one. The native Windows job counts launches of the real entry.
 // ---------------------------------------------------------------------------------------------------------------------------------------
 
@@ -205,6 +206,12 @@ const dirNames=(roots:string[]):string[]=>{
   for(const root of roots)visit(root);
   return out.sort();
 };
+async function freePort():Promise<number> {
+  const reservation=createServer();reservation.listen(0,'127.0.0.1');await EventEmitter.once(reservation,'listening');
+  const port=(reservation.address() as {port:number}).port;
+  await new Promise<void>(resolve=>reservation.close(()=>resolve()));
+  return port;
+}
 const plain=(file:string)=>path.basename(file).replace(/\.exe$/i,'');
 const OPENSPEC_READ_COMMANDS=['version --json','store list --json','list --json','status --all --json','instructions apply --change add-export --json','instructions apply --change outline-only --json','instructions apply --change trim-notes --json'];
 
@@ -298,8 +305,8 @@ interface Started {program:string;args:string[];at:number;options:SpawnOptions}
 const fakeRoot=(canonical:string,sep:string):ConfinedRoot=>({token:'T'.repeat(24),facts:{canonicalPath:canonical,confinementBase:`${canonical}${sep}openspec`},matches:()=>true,stillCurrent:async()=>true,
   read:async()=>({state:'missing'}),list:async()=>({state:'missing'}),walk:async()=>({files:[],skipped:[],complete:true})}as unknown as ConfinedRoot);
 const emptyReader={open:async()=>({state:'no-openspec-folder'}),readBounded:async()=>({state:'missing'}),inspect:async()=>({kind:'missing',size:null,changedMs:null})}as unknown as ConfinedReader;
-const fakeRunFolders=(directory:string,link:string):ServiceRunFolders=>({clearLeftovers:async()=>({cleared:0,left:[]}),
-  acquire:async()=>({ok:true,run:{directory,linkSpellings:[link],release:async()=>({removed:true,diagnostic:null}),unchanged:async()=>true}})});
+const fakeRunFolders=(directory:string,link:string,releases:boolean[]=[]):ServiceRunFolders=>({clearLeftovers:async()=>({cleared:0,left:[]}),
+  acquire:async()=>({ok:true,run:{directory,linkSpellings:[link],release:async exited=>{releases.push(exited);return {removed:true,diagnostic:null};},unchanged:async()=>true}})});
 
 /** The runner on one platform over a fake spawn. A `quick` command answers; any other never does. Everything started is recorded with its time. */
 function fakeRunner(platform:'posix'|'windows',options:{deadlineMs:number;quick:boolean}) {
@@ -308,12 +315,12 @@ function fakeRunner(platform:'posix'|'windows',options:{deadlineMs:number;quick:
   const run=win?'C:\\State\\runs\\0123456789abcdef0123456789abcdef':'/state/runs/0123456789abcdef0123456789abcdef';
   const resolved:ResolvedCommand={ok:true,form:'node-script',program:node,leadingArguments:[script],manifestVersion:'2.2.0',fingerprint:'fixed'};
   const resolver:CommandResolver={resolve:async()=>resolved};
-  const started:Started[]=[],groupSignals:NodeJS.Signals[]=[],children:FakeChild[]=[];
+  const started:Started[]=[],groupSignals:NodeJS.Signals[]=[],children:FakeChild[]=[],releases:boolean[]=[];
   const taskkill='C:\\Windows\\System32\\taskkill.exe';
   const runner:CommandRunner=createCommandRunner({
     platform,resolver,reader:emptyReader,resolvePath:async file=>file,
     env:(win?{SystemRoot:'C:\\Windows',Path:'C:\\Program Files\\nodejs;C:\\Windows\\System32'}:{PATH:'/usr/bin:/bin'}) as NodeJS.ProcessEnv,
-    runFolders:fakeRunFolders(run,win?`${run}\\openspec`:`${run}/openspec`),
+    runFolders:fakeRunFolders(run,win?`${run}\\openspec`:`${run}/openspec`,releases),
     stopFs:{lstat:async file=>file===taskkill?{kind:'file',reparse:false}:null},
     killGroup:(_pid,signal)=>{groupSignals.push(signal);setTimeout(()=>children.at(-1)?.finish(1),0);},
     limits:{deadlineMs:options.deadlineMs,graceMs:20,taskkillDeadlineMs:100,slotBackstopMs:300},
@@ -328,7 +335,7 @@ function fakeRunner(platform:'posix'|'windows',options:{deadlineMs:number;quick:
     },
   });
   const scope:ReadScope={root:fakeRoot(win?'C:\\Work\\Proj':'/work/proj',win?'\\':'/'),store:null,signal:new AbortController().signal};
-  return {runner,started,groupSignals,node,taskkill,scope};
+  return {runner,started,groupSignals,releases,node,taskkill,scope};
 }
 const notTheCommand=(setup:{started:Started[];node:string})=>setup.started.filter(call=>call.program!==setup.node);
 
@@ -374,4 +381,76 @@ test('no product source mentions taskkill outside the one OpenSpec command modul
   };
   for(const dir of ['plugin','service','setup','shared'])visit(path.resolve(dir));
   assert.deepEqual(offenders,['service/openspec-cli.ts']);
+});
+
+// --- Ending the service while a command runs -------------------------------------------------------------------------------------------------
+
+for(const signal of ['SIGTERM','SIGINT'] as const)
+test(`the built service ends on ${signal} in the middle of a command: exit 0 inside the bound, the command and what it started gone, no run folder left`,{skip:!posix&&'the child needs a POSIX file system and the stand-in script form of the command',timeout:60000},async()=>{
+  fs.mkdirSync('/tmp/opencode',{recursive:true});
+  const root=fs.mkdtempSync('/tmp/opencode/openspec-ending-');
+  let service:cp.ChildProcess|undefined;
+  const pids:number[]=[];
+  try{
+    const entry=path.resolve('build/service/main.js');
+    assert.ok(fs.existsSync(entry),'build the service first: bun run build:backend');
+    const {env:base}=createFixtureBinding(root);
+    const copy=copyRoot('basic',path.join(root,'roots'));
+    const record=path.join(root,'standin-record.jsonl');
+    // The command never answers and starts a second process of its own, in the same group.
+    const install=installStandin({prefix:path.join(root,'prefix'),record,release:testedReleases()[0]!,variant:'child',roots:{[copy.realRoot]:'basic'}});
+    const port=await freePort();
+    service=cp.spawn(process.execPath,[entry],{env:{...base,PATH:[install.searchDir,path.dirname(process.execPath)].join(path.delimiter),OPENCHAMBER_SERVICE_PORT:String(port),OPENCHAMBER_SERVICE_TOKEN:'fixture-only'},stdio:'ignore'});
+    const exited=new Promise<{code:number|null;signal:NodeJS.Signals|null;at:number}>(resolve=>service!.once('exit',(code,signalName)=>resolve({code,signal:signalName,at:performance.now()})));
+    const request=(route:string,body?:unknown)=>fetch(`http://127.0.0.1:${port}${route}`,{method:body===undefined?'GET':'POST',headers:{authorization:'Bearer fixture-only','content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(20000)});
+    for(const deadline=Date.now()+15000;;){try{if((await request('/health')).ok)break;}catch{/* not listening yet */}assert.ok(Date.now()<deadline,'the service came up');await new Promise(resolve=>setTimeout(resolve,50));}
+
+    // A read whose first command never answers; it is still running when the signal comes.
+    const pending=request('/v1/openspec/changes',{directory:copy.root}).then(reply=>reply.text(),()=>'connection ended');
+    for(const deadline=Date.now()+15000;readRecords(record).length===0||readRecords(record).every(call=>call.childPid===undefined);){assert.ok(Date.now()<deadline,'the command started');await new Promise(resolve=>setTimeout(resolve,50));}
+    const started=readRecords(record);
+    for(const call of started){pids.push(call.pid);if(call.childPid!==undefined)pids.push(call.childPid);}
+    assert.ok(pids.every(isAlive),'the command and its child are running');
+    const runs=path.join(base.XDG_STATE_HOME!,'agent-progress-runtime','runs');
+    assert.equal(fs.readdirSync(runs).length,1,'the command has a run folder');
+
+    const sent=performance.now();
+    service.kill(signal);
+    const end=await exited;
+    assert.deepEqual([end.code,end.signal],[0,null],'a clean exit, not a kill');
+    assert.ok(end.at-sent<3000,`the service ended ${Math.round(end.at-sent)} ms after the signal`);
+    await pending;
+    for(const deadline=Date.now()+3000;pids.some(isAlive)&&Date.now()<deadline;)await new Promise(resolve=>setTimeout(resolve,25));
+    assert.deepEqual(pids.filter(isAlive),[],'the command and what it started are gone');
+    assert.deepEqual(fs.readdirSync(runs),[],'no run folder is left');
+  }finally{
+    for(const pid of pids)killIfAlive(pid);
+    if(service&&service.exitCode===null&&service.signalCode===null)service.kill('SIGKILL');
+    fs.rmSync(root,{recursive:true,force:true});
+  }
+});
+
+for(const platform of ['windows','posix'] as const)
+test(`${platform} runner: shutdown stops the command that is running, removes its run folder, and starts nothing afterwards`,async()=>{
+  // The deadline is far away: only the end of the service stops this command.
+  const stuck=fakeRunner(platform,{deadlineMs:60_000,quick:false});
+  const read=stuck.runner.list(stuck.scope,false);
+  for(const deadline=Date.now()+2000;stuck.started.filter(call=>call.program===stuck.node).length<2&&Date.now()<deadline;)await new Promise(resolve=>setTimeout(resolve,5));
+  assert.equal(stuck.started.filter(call=>call.program===stuck.node).length,2,'the version report and the stuck command are running');
+  assert.deepEqual(notTheCommand(stuck),[],'nothing is stopped yet');
+  const begin=performance.now();
+  await stuck.runner.shutdown();
+  assert.ok(performance.now()-begin<1500,'shutdown is quick');
+  assert.equal((await read).ok,false);
+  if(platform==='windows'){
+    assert.deepEqual(notTheCommand(stuck).map(call=>call.program),[stuck.taskkill],'the one stop of the one running command goes through taskkill');
+    assert.deepEqual(stuck.groupSignals,[]);
+  }else{
+    assert.deepEqual(notTheCommand(stuck),[]);
+    assert.ok(stuck.groupSignals.length>0,'the process group was signalled');
+  }
+  assert.deepEqual(stuck.releases,[true,true],'both run folders were removed once their command had exited');
+  const startedBefore=stuck.started.length;
+  assert.deepEqual(await stuck.runner.list(stuck.scope,false),{ok:false,outcome:'failed',reason:'command-failed'});
+  assert.equal(stuck.started.length,startedBefore,'nothing starts once the service is ending');
 });

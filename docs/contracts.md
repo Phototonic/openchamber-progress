@@ -1304,6 +1304,12 @@ entry (if any) is `openspec` and says it is a link or junction; a newer folder
 may belong to another running service. A command waits at most two seconds for
 that pass.
 
+**Ending the service.** On SIGTERM or SIGINT the service stops every command it
+started (the process group on POSIX, `taskkill` on Windows) and removes their run
+folders before it closes, and starts no new one, all within a few seconds. A
+command that cannot be ended keeps its folder, which a later service run clears
+under the leftover rules above.
+
 **Which file is started.** The service resolves the command itself and passes a
 full path; it never relies on the system's own search, which on Windows looks in
 the working directory first.
