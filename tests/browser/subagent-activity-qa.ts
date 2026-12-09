@@ -361,6 +361,10 @@ try {
   // Paging in the rail: keyboard, bounded steps, focus kept on the pager.
   await show('panel');
   await wait('panel', `d.querySelector('${row('M-live')}')`, 'rail 213');
+  // One failed run far past the first pages (row 151 of the read, on its fourth page), so only paging
+  // can bring it in; every other failed and interrupted run of this fixture is on the first page.
+  await evaluate(`qa.runs.M.savedLate=qa.runs.M.useful.slice();qa.runs.M.useful[151]=run('M','PF1','failed',{ago:20+150*13,took:2,plan:'plan-many',description:'Late failed batch',agent:'migrator',errorType:'SyntheticTimeout'});qa.bump();qa.push('sessions');true`);
+  await wait('panel', `[...d.querySelectorAll('[data-testid="subagent-count"] .ap-sub-part')].some(n=>n.textContent==='5 failed')&&!d.querySelector('${sec} [data-session="PF1"]')`, 'late failed run counted, not loaded');
   // The first step of records is shown with the cards; each pager step adds ten more rows, as cards
   // (failed, interrupted) or quiet-group rows (finished, unknown), whichever each record is.
   if (await guest<boolean>('panel', `return d.querySelector('${group}').open`)) await click('panel', `${group} > summary`);
@@ -376,9 +380,26 @@ try {
     await key('Enter');
     await wait('panel', `d.querySelectorAll('${sec} li[data-testid^="subagent-row-"]').length===${firstStep + add} && d.querySelector('[data-testid="subagent-more"]')?.getAttribute('aria-disabled')!=='true'`, `step to ${firstStep + add}`);
   }
-  check('paged-in failed records become cards while focus stays on the pager', await guest('panel', `return d.activeElement?.dataset.testid==='subagent-more'&&!d.querySelector('${group} li[data-chip="failed"],${group} li[data-chip="interrupted"]')&&d.querySelectorAll('${nowList} > li[data-chip="failed"]').length>=1`) === true);
+  check('no failed or interrupted row in the quiet group after paging', await guest('panel', `return !d.querySelector('${group} li[data-chip="failed"],${group} li[data-chip="interrupted"]')`) === true);
   check('focus stays on the pager across a server page read', await guest('panel', `return d.activeElement?.dataset.testid==='subagent-more'`) === true);
   check('later server pages read on demand with the cursor', await evaluate(`qa.requests.some(q=>q.query?.root==='M'&&q.query?.cursor==='50')`) === true);
+  // Page on to the late failed run. A step inside the loaded rows reads nothing; a step past them reads
+  // exactly one more page. The run becomes a failed card in its state's place; focus stays on the pager.
+  const lateRow = `${sec} [data-session="PF1"]`;
+  const failedCards = () => guest<number>('panel', `return d.querySelectorAll('${nowList} > li[data-chip="failed"]').length`);
+  const mReads = () => evaluate<number>(`qa.requests.filter(q=>q.path==='/v1/subagent-runs'&&q.query?.root==='M'&&q.query?.cursor).length`);
+  const failedBefore = await failedCards();
+  const reads: number[] = [];
+  for (let press = 0; press < 20 && !(await has('panel', lateRow)); press++) {
+    const rows = await allRows(), before = await mReads();
+    await key('Enter');
+    await wait('panel', `d.querySelectorAll('${sec} li[data-testid^="subagent-row-"]').length>${rows}`, `press ${press + 1} adds rows`);
+    await settle(150);
+    reads.push((await mReads()) - before);
+  }
+  const late = await guest<{ card: boolean; chip: string | null; inGroup: boolean; focus: string | null }>('panel', `const r=d.querySelector('${lateRow}');return {card:!!r?.closest('.ap-sub-cards'),chip:r?.dataset.chip??null,inGroup:!!r?.closest('${group}'),focus:d.activeElement?.dataset.testid??null}`);
+  check('a failed run paged in from a later page becomes a failed card; focus stays on the pager; one read per page', late.card && late.chip === 'failed' && !late.inGroup && late.focus === 'subagent-more' && (await failedCards()) === failedBefore + 1 && reads.every((n) => n === 0 || n === 1) && reads.filter((n) => n === 1).length >= 2, { late, failedBefore, reads });
+  await evaluate(`qa.runs.M.useful=qa.runs.M.savedLate;qa.bump();qa.push('sessions');true`);
 
   // 6. Page: rooted in the selected plan's coordinator, independent of host selection.
   await evaluate(`qa.context('B');true`);

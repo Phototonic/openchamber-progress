@@ -321,7 +321,7 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-sub-group-line>.ap-icon{flex:none;width:14px;height:14px;transform:rotate(-90deg)}
 .ap-sub-group[open]>.ap-sub-group-line>.ap-icon{transform:none}
 .ap-sub-group-line:hover{color:var(--oc-fg)}
-.ap-sub-group-line .ap-sub-part{color:inherit;font-weight:400;white-space:normal;overflow-wrap:anywhere}
+.ap-sub-group-line .ap-sub-part{color:inherit;font-weight:400;white-space:normal;overflow-wrap:break-word}
 .ap-census .ap-sub-group-line>.ap-sub-summary{flex:0 1 auto;min-width:0}
 .ap-sub-quiet{gap:0;margin-top:4px;border:1px solid var(--oc-border);border-radius:8px;overflow:hidden}
 .ap-sub-quiet>.ap-sub-card{border:0;border-radius:0;background:transparent;box-shadow:none}
@@ -333,7 +333,9 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-footer-sheet .ap-sub-cards{gap:4px}
 .ap-footer-sheet .ap-sub-card-line{column-gap:6px;padding:5px 8px}
 .ap-footer-sheet .ap-sub-card-body{gap:6px;margin:0 8px 0 28px;padding:6px 0 7px}
-@container (max-width:240px){.ap-sub-card-line{grid-template-columns:14px minmax(0,1fr)}.ap-sub-chip{grid-column:2;grid-row:2;justify-self:start;max-width:100%;margin:2px 0;white-space:normal;overflow-wrap:anywhere}.ap-sub-card-meta{grid-column:2;grid-row:3}}
+/* Too narrow for title and chip side by side: the chip moves under the title, still on one line, and
+   may use the chevron's column too (a 200% zoom of a narrow rail leaves about 120 px). */
+@container (max-width:240px){.ap-sub-card-line,.ap-footer-sheet .ap-sub-card-line{grid-template-columns:14px minmax(0,1fr);column-gap:6px;padding-left:6px;padding-right:6px}.ap-sub-chip{grid-column:1/-1;grid-row:2;justify-self:start;margin:2px 0;padding:0 6px 0 5px}.ap-sub-card-meta{grid-column:1/-1;grid-row:3}.ap-sub-card-body,.ap-footer-sheet .ap-sub-card-body{margin-left:6px;margin-right:6px}.ap-sub-facts{grid-template-columns:minmax(0,1fr);row-gap:0}.ap-sub-facts>div+div>dt{margin-top:4px}}
 @media(pointer:coarse){html:not([data-device-pointer="fine"]) :is(.ap-sub-card-line,.ap-sub-group-line,.ap-sub-open){min-height:44px}html:not([data-device-pointer="fine"]) .ap-sub-card-line{align-content:center}}
 html[data-device-pointer="coarse"] :is(.ap-sub-card-line,.ap-sub-group-line,.ap-sub-open){min-height:44px}
 html[data-device-pointer="coarse"] .ap-sub-card-line{align-content:center}

@@ -3,6 +3,7 @@ import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { startActivityHost } from './subagent-activity-host.ts';
+import { EARLIER_STEP } from '../../ui/shared/subagents.ts';
 import { nativeActions, partialCapture, readyRosterSnapshot, rosterSnapshot, runtimeFailure, screenshotFrame, screenshotSection, stableScreenshot, type RosterIds } from './subagent-activity-harness.ts';
 
 export async function nativeProductionViews(root: string, env: Record<string, string>, ids: RosterIds, evidence: any, activity: { start(): Promise<void>; stop(): Promise<void> }) {
@@ -34,9 +35,10 @@ export async function nativeProductionViews(root: string, env: Record<string, st
     assert.ok(!r.rows.some(x => x.session === ids.a), `${surface}: no root row for the session itself`);
     assert.ok(!r.rows.some(x => x.session === ids.b), `${surface}: the unrelated session never joins`);
     assert.ok(!r.rows.some(x => x.session === ids.n1), `${surface}: an idle child without a run or task is not listed`);
-    // Cards are the service's featured rows plus failed or interrupted runs of the first pager step,
-    // which are cards of their own; only the featured part is bounded.
-    assert.ok(featured.filter(x => x.ran !== 'failed' && x.ran !== 'interrupted').length <= cap, `${surface}: featured cards bounded to ${cap}`);
+    // Before paging a surface shows the service's featured rows (at most `cap`) and the first pager
+    // step of the other records, as cards or quiet-group rows; nothing else is listed.
+    const step = EARLIER_STEP[surface.startsWith('page') ? 'page' : 'panel'];
+    assert.ok(r.rows.length <= cap + step, `${surface}: rows before paging bounded to ${cap} featured + ${step}`);
     const bound = r.rows.filter(x => x.session === ids.bound);
     assert.equal(bound.filter(x => x.facts.includes('accepted')).length, 1, `${surface}: the linked child's task facts appear once, on its latest run`);
     assert.ok(bound.some(x => !x.featured && x.recorded && x.ran === 'finished'), `${surface}: linked child's recorded finished run is folded, not running or done`);
