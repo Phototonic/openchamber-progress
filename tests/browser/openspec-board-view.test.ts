@@ -493,6 +493,47 @@ test('the stage board reads its list again; the change header reads the change',
   assert.deepEqual(h.log.at(-1), ['refresh']);
 });
 
+test('a change header Refresh that fails keeps the route line and Refresh, says so in place, and announces it once', () => {
+  for (const reason of ['busy', 'failed', 'malformed']) {
+    const h = headerSlot({ placement: 'board', chooser: false, identity: wt(`refresh-${reason}`) });
+    h.header().hook('openspec-change-refresh')!.click();
+    h.slot.change.change = { state: 'loading' } as any;
+    assert.ok(h.header().hook('openspec-change-refresh'));
+    h.slot.change.change = { state: 'failed', reason, failure: { kind: 'unavailable', code: 'X', message: 'x' } } as any;
+    const head = h.header();
+    const line = head.hook('openspec-change-route')!;
+    assert.ok(line, `${reason}: the route line stays`);
+    assert.equal(line.hook('openspec-change-route-text')!.textContent, 'Read by openspec 2.3.0', 'the last reading is still named');
+    assert.equal(line.hook('openspec-change-route-failed')!.textContent, 'The change could not be read.');
+    const refresh = line.hook('openspec-change-refresh')!;
+    assert.ok(refresh, 'Refresh stays as the retry, under the same hook, so focus stays on it');
+    assert.equal(refresh.getAttribute('aria-busy'), null);
+    assert.deepEqual(h.log.filter(e => e[0] === 'announce').map(e => e[1]), ['The change could not be read.']);
+    h.header();
+    assert.equal(h.log.filter(e => e[0] === 'announce').length, 1, 'announced once');
+    refresh.click();
+    assert.deepEqual(h.log.at(-1), ['refresh'], 'Refresh is the retry');
+  }
+  // A change whose first reading failed still offers Refresh, without a reading to name.
+  const first = headerSlot({ identity: wt('never-read') });
+  first.slot.change.change = { state: 'failed', reason: 'failed', failure: { kind: 'unavailable', code: 'X', message: 'x' } } as any;
+  const line = first.header().hook('openspec-change-route')!;
+  assert.equal(line.hook('openspec-change-route-text'), null);
+  assert.deepEqual(line.children.map(c => c.textContent), ['The change could not be read.', 'Refresh']);
+});
+
+test('the stage list may be incomplete when the reader skipped entries, not for one change\'s own unread file', () => {
+  const incomplete = (reasons: string[], changes: unknown[] = CHANGES) =>
+    render(stageSlot({ active: ready(page(changes, { reply: { ...page(changes).reply, completeness: { complete: false, reasons } } })) }).slot)
+      .hook('openspec-stage-route')!.children.some(c => c.textContent === 'the list may be incomplete');
+  assert.equal(incomplete(['file-linked']), true, 'a linked change folder was left out');
+  assert.equal(incomplete(['path-refused']), true, 'a refused entry was left out');
+  assert.equal(incomplete(['file-unreadable'], []), true, 'a listing that could not be read, with nothing to explain it');
+  assert.equal(incomplete(['bound-reached']), true);
+  assert.equal(incomplete(['file-unreadable']), false, 'split-reports explains it, and the line counts it as a file not read');
+  assert.equal(render(stageSlot().slot).hook('openspec-stage-route')!.children.some(c => c.textContent === 'the list may be incomplete'), false);
+});
+
 test('header while the change is read again keeps its row facts, and a reading not fully read gives no task number', () => {
   const loading = headerSlot({ loading: true }).header();
   assert.equal(loading.hook('openspec-stage-chip')!.textContent, 'In progress');

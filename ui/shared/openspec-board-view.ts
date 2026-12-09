@@ -144,10 +144,23 @@ function unreadFiles(gaps: readonly Gap[], extra: readonly string[] = []): numbe
   return files.size;
 }
 const cutShort = (completeness: Completeness) => !completeness.complete && completeness.reasons.some(r => LIST_REASONS.includes(r));
+/** What the file reader states when it leaves a change out of the listing: an entry that is a link, or a name it refused. */
+const LISTING_SKIPS: readonly ReasonCode[] = ['file-linked', 'path-refused'];
+/**
+ * A list's completeness also carries each listed change's own gaps, which the line counts as files not read. The list
+ * itself may be incomplete when it was cut short, when the reader skipped an entry, or for any reason no listed change
+ * explains (a listing that could not be read at all, for one).
+ */
+function listCutShort(page: ListPage): boolean {
+  const completeness = page.reply.completeness;
+  if (completeness.complete) return false;
+  const explained = new Set(page.changes.flatMap(c => c.gaps.map(g => g.reason)));
+  return completeness.reasons.some(r => LIST_REASONS.includes(r) || LISTING_SKIPS.includes(r) || !explained.has(r));
+}
 
 function stageRoute(read: Extract<Read<ListPage>, { state: 'ready' }>): RouteFacts {
   const page = read.value;
-  return { route: page.reply.route, at: read.at, notRead: unreadFiles(page.changes.flatMap(c => c.gaps)), incomplete: cutShort(page.reply.completeness) };
+  return { route: page.reply.route, at: read.at, notRead: unreadFiles(page.changes.flatMap(c => c.gaps)), incomplete: listCutShort(page) };
 }
 
 // The time of a reading: "just now" under a minute, then whole minutes. One quiet timer keeps painted times current
@@ -190,15 +203,20 @@ function settleRefresh(where: Where, key: string, read: Read<unknown>, locale: I
   if (pending.key !== key) { pendingRefresh.delete(where); return; }
   if (read.state === 'loading' || (read.state === 'ready' && read.at < pending.since)) return;
   pendingRefresh.delete(where);
-  calls.announce(read.state === 'ready' ? say('refreshed', locale) : say('readFailed', locale));
+  calls.announce(read.state === 'ready' ? say('refreshed', locale) : say(where === 'change' ? 'returnedFailed' : 'readFailed', locale));
 }
 
-function routeLine(where: Where, key: string, facts: RouteFacts, locale: InterfaceLanguage, refresh: () => void, busy: boolean) {
+/**
+ * The route line. After a reread that failed it keeps the last reading's facts, says in place that the change could not
+ * be read, and keeps Refresh as the retry, so focus stays on it.
+ */
+function routeLine(where: Where, key: string, facts: RouteFacts | null, locale: InterfaceLanguage, refresh: () => void, busy: boolean, failed = false) {
   const line = testid(el('div', 'ap-meta ap-os-route'), `openspec-${where}-route`);
-  line.append(testid(el('span', 'ap-os-route-text', routeSentence(facts.route, locale)), `openspec-${where}-route-text`));
-  if (facts.notRead > 0) line.append(el('span', '', say('someNotRead', locale, { n: facts.notRead })));
-  if (facts.incomplete) line.append(el('span', '', say('mayBeIncomplete', locale)));
-  line.append(readingTime(facts.at, locale));
+  if (facts) line.append(testid(el('span', 'ap-os-route-text', routeSentence(facts.route, locale)), `openspec-${where}-route-text`));
+  if (failed) line.append(testid(el('span', 'ap-os-route-failed', say('returnedFailed', locale)), `openspec-${where}-route-failed`));
+  if (facts && facts.notRead > 0) line.append(el('span', '', say('someNotRead', locale, { n: facts.notRead })));
+  if (facts?.incomplete) line.append(el('span', '', say('mayBeIncomplete', locale)));
+  if (facts) line.append(readingTime(facts.at, locale));
   const control = testid(el('button', 'ap-link ap-os-refresh', say('refresh', locale)), `openspec-${where}-refresh`);
   control.type = 'button';
   if (busy) control.setAttribute('aria-busy', 'true');
@@ -548,8 +566,9 @@ function renderChangeHeader(slot: ChangeHeaderSlot): HTMLElement {
     const unreadTaskFiles = reading.taskFiles.filter(f => f.state === 'not-read').map(f => f.file);
     lastRoute.set(key, { route: change.change.value.route, at: change.change.at, notRead: unreadFiles(gaps, unreadTaskFiles), incomplete: cutShort(change.change.value.completeness) });
   }
-  const facts = change.change.state === 'ready' || (change.change.state === 'loading' && refreshing) ? lastRoute.get(key) : undefined;
-  if (facts) head.append(routeLine('change', key, facts, locale, slot.calls.refresh, change.change.state === 'loading'));
+  const failed = change.change.state === 'failed';
+  const facts = change.change.state === 'ready' || failed || (change.change.state === 'loading' && refreshing) ? lastRoute.get(key) : undefined;
+  if (facts || failed) head.append(routeLine('change', key, facts ?? null, locale, slot.calls.refresh, change.change.state === 'loading', failed));
   if (slot.actions) head.append(slot.actions);
   if (change.change.state === 'loading') head.append(loadingBlock(locale));
   return head;
@@ -578,6 +597,7 @@ export const BOARD_VIEW_CSS = `
 .ap-openspec .ap-meta>.ap-os-count{white-space:nowrap}
 .ap-openspec .ap-os-counts{display:inline-flex;flex-wrap:wrap;column-gap:16px;color:var(--oc-fg);font-size:13px;font-variant-numeric:tabular-nums}
 .ap-openspec .ap-os-route-text{overflow-wrap:anywhere}
+.ap-openspec .ap-os-route-failed{color:var(--oc-error-text,inherit)}
 .ap-openspec .ap-os-scope{max-width:100%}
 .ap-openspec .ap-os-scope .oc-sdk-select{width:auto;max-width:100%}
 .ap-openspec .ap-os-scope .oc-sdk-trigger{max-width:100%}
