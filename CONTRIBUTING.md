@@ -24,7 +24,7 @@ Larger changes to behaviour, storage or compatibility are proposed under `opensp
 
 Use **Node.js 24.x >= 24.19.0** and **Bun 1.3.14**; dependencies are pinned in `package.json` and `bun.lock`. This distribution requires **OpenChamber 2.8.2 or later** and builds with exactly **`@openchamber/sdk` 2.8.2**. Node 24.19.0 is the tested baseline and CI's release gate uses exactly 24.19.0 and a second job runs the newest 24.x; later 24.x releases are accepted but not separately certified. Historical Linux integration used OpenCode 2.1.4 and OpenChamber 2.5.1; historical native Windows validation used OpenCode 2.1.4 and OpenChamber 2.5.2. Current native runtime tests use the OpenCode baseline below. These are tested configurations, not proof of every newer runtime. Linux package checks also need system `zip` and `unzip`.
 
-For native Windows development, use local NTFS storage. No native helper, compiler or child process is part of the runtime: Windows permission checks are plain Node filesystem calls, and state relies on the user profile's default permissions. After the frozen dependency install, run `node --experimental-strip-types --test tests/backend/windows-platform.test.ts`, the root/UI typechecks, and the relevant browser tests. The Windows suite creates and cleans isolated fixtures under a fresh drive-root folder; it does not use a live profile or model. One fixture sets an owner-only ACL with the built-in `icacls` to prove that existing ACLs keep working and are never modified; the product never applies or queries an ACL. The existing Linux isolation/auth/performance helpers are not Windows tests. ZIP production can remain on Linux; Windows consumers install the built outputs without compiling.
+For native Windows development, use local NTFS storage. No native helper or compiler is part of the runtime, and its only child processes are the ones an OpenSpec read may start, on every system: the declared `openspec` command, `node` when `openspec` is a Node script, and on Windows `taskkill` to stop a command the service started (see [OpenSpec change reading](docs/backend.md#openspec-change-reading)); health, Setup and every permission check start none. Windows permission checks are plain Node filesystem calls, and state relies on the user profile's default permissions. After the frozen dependency install, run `node --experimental-strip-types --test tests/backend/windows-platform.test.ts`, the root/UI typechecks, and the relevant browser tests. The Windows suite creates and cleans isolated fixtures under a fresh drive-root folder; it does not use a live profile or model. One fixture sets an owner-only ACL with the built-in `icacls` to prove that existing ACLs keep working and are never modified; the product never applies or queries an ACL. The existing Linux isolation/auth/performance helpers are not Windows tests. ZIP production can remain on Linux; Windows consumers install the built outputs without compiling.
 
 From the repository root:
 
@@ -177,12 +177,12 @@ dispatch run the full set, even for UI/docs-only changes. The workflow sets
 `AP_WINDOWS_FULL=1` only for those full runs and fetches `v1.1.1` only then.
 Without that opt-in, that journey explicitly skips; no per-request
 assertion, budget or deadline is relaxed. Local full native runs must also set
-`AP_WINDOWS_FULL=1`. The Windows job starts the platform file and the service file
-as two processes at once, each in its own serial test runner and as the same
+`AP_WINDOWS_FULL=1`. The Windows job starts its native files (`windows-platform`, `windows-service`, `windows-openspec`, `openspec-cli-real`)
+as separate processes at once, each in its own serial test runner and as the same
 unprivileged principal, each started with `Start-Process -Wait` inside a PowerShell thread job so
 it is waited for together with everything it started, and reads both exit codes after both end; only the
 service file starts a server and request workers, which take the Setup coordination
-ports. In `ci.yml`, weekly and manual runs target Windows only; the Linux
+ports (the two OpenSpec files drive the command runner, with stand-in commands and with each tested release installed from its lock folder with scripts off as an npm global prefix, and take none). In `ci.yml`, weekly and manual runs target Windows only; the Linux
 jobs retain their PR/push coverage. See [native Windows verification](docs/compatibility.md#native-windows-verification).
 
 The separate [Rendered browser drivers workflow](.github/workflows/browser-drivers.yml)

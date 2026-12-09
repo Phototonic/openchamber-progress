@@ -591,7 +591,12 @@ until explicitly disabled or removed. Stored history is retained on capture remo
 The board lists recorded plans and enriches them with host workspace snapshots;
 discovery is not guaranteed complete, and missing or partial live coverage is shown
 explicitly. Capture and service require the same host/account and shared local
-files; there is no cross-host transport.
+files; there is no cross-host transport. The service also reads, read-only, the
+`openspec` folder of a directory a request names, through four fixed routes
+(see [OpenSpec change reading](#openspec-change-reading-additive-v2-read-revision-1)).
+That is the one place the service starts a process, and the only processes are
+the declared `openspec` command, `node` when `openspec` is a Node script, and on
+Windows `taskkill` to stop that command; every other route starts none.
 Host-linked issues and changes stay in the current guest reading, not in reports,
 storage or exports. They do not establish plan identity, assignment, progress or
 resource state. Only explicit activation of an admitted web address asks the
@@ -925,7 +930,8 @@ are in [the compatibility guide](compatibility.md#progress-resume-capsule-verifi
 
 Every route requires the host bearer, including `/health`; bind127.0.0.1 only.
 Guests use SDK serviceRequest and never receive bearer/port. Read routes use GET,
-except the bounded mention POST reads specified above:
+except the bounded mention POST reads specified above and the four OpenSpec POST
+reads specified in [OpenSpec change reading](#openspec-change-reading-additive-v2-read-revision-1):
 
 - `/health`: `{ok:true,ready:boolean,sqlite:boolean,protocolVersion:2,schemaVersion:2,runtime:{node,bun},diagnostics?}`.
   Unconfigured service is200/ready=false, never an empty progress success;
@@ -978,6 +984,487 @@ instance even with modified files; enabling requires verified installed ownershi
 The setup routes below share the standalone utility's validator, never a general
 filesystem endpoint. Service reports record-only coverage, not live
 SDK coverage. Navigation must be verified against the CURRENT host.
+
+## OpenSpec change reading (additive v2 read, revision 1)
+
+Ready `/health` advertises `openspecChanges:1` only when the service has the
+OpenSpec reading routes; protocol and schema stay 2. A consumer must not treat a
+missing flag as a worktree without changes: without it there are no routes, no
+request and no statement about changes. The service reads the OpenSpec changes
+of one directory the request names. It writes nothing there, in a store, or in
+OpenSpec's own registry, and it never returns a path of the machine.
+
+### Routes and refusals
+
+Four authenticated POST reads. The directory is a body field, never a query.
+
+| Route | Body (strict JSON; unknown keys refused at every level) | Reply |
+| --- | --- | --- |
+| `/v1/openspec/changes` | `directory`; optional `store` (a name matching the pattern below), `archived` (boolean), `cursor` | `route`, `root {state, token}`, `stores`, `changes[]` (summaries), `next`, `completeness` |
+| `/v1/openspec/change` | `directory`, `token`, `identity` | `route`, `reading` (artifacts, tasks, task files, documents), `completeness` |
+| `/v1/openspec/document` | `directory`, `token`, `identity`, `document` (opaque id), optional `cursor` | one page of that document's text; `next`, `shortened`; for a listed document that could not be read (linked, oversized, not text, unreadable) empty text and a `completeness` naming the reason, never a page |
+| `/v1/openspec/evidence` | `directory`, `token`, `identity`, `storeId`, `binding {sourceId, verified}` (as the other bound reads carry it) | linked plans, matched task evidence (each match names its task by file, line and the task's source text), unmatched reported tasks, unattached plans, `completeness` |
+
+Bodies stay within the 16,384-byte request limit and must be UTF-8 JSON;
+`directory` is 1 to 4,096 characters; a `cursor` is 1 to 1,049 characters (the
+file route's longest continuation inside the longest `f1.` wrapping; the
+command route's own is at most 1,023). A body over the limit, a query string, a
+fragment or any other malformed body is `invalid` (not 413); no body or
+exception text is echoed. Replies are `no-store` JSON within the reply budget
+below, and never carry a key named like a resolved path (the shared contract
+lists them and a structural test walks every reply type). Failures are
+`{error: code}` with one of nine fixed codes. A reason is a fixed code too, never
+the command's or the system's message, because those carry absolute paths.
+
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `invalid` | 400 | Malformed body, directory, name, cursor or identity. A directory that is relative, a network or device form, holds a NUL or exceeds the limit is decided before the file system is touched |
+| `unauthorized` | 401 | Missing or wrong host bearer |
+| `not-found` | 404 | Not the loopback origin, no such change in the service's own listing, or an unknown document id |
+| `wrong-method` | 405 | Not POST |
+| `conflict` | 409 | A stale root token, a replaced root, a root that changed during the read, or a store that is no longer registered |
+| `binding` | 409 | Evidence only: the Store identifier or source binding is not the verified one |
+| `source-unverified` | 409 | Evidence only: the source is not verified |
+| `busy` | 503 | A different read of the same root is running (an identical request joins it) |
+| `unavailable` | 503 | A document read that ran out of time, a command probe that failed, or an internal failure |
+
+`changes` for a directory without a usable `openspec` folder is a 200 reply whose
+`root.state` is `no-openspec-folder` or `openspec-folder-unusable` (distinct from
+an empty list and from a failed read) and whose `root.token` is null. When the
+`openspec` entry is a link or junction, or resolves anywhere but directly below
+the resolved directory, nothing behind it is read.
+
+### Bounds, reply budget and text caps
+
+Fixed in `shared/openspec.ts`:
+
+| Bound | Value |
+| --- | --- |
+| Reply budget | 512 KiB, below the 1 MiB `responseBytes` limit |
+| Changes per page | 8 active, 50 archived |
+| Files (documents) per change | 200 |
+| Tasks per change | 1,000 |
+| Folder walk | 2,000 entries, depth 8 |
+| One document file | 262,144 bytes (the existing document limit); one reply page of it is 32,768 UTF-16 units |
+| Text caps (UTF-16 units; shortened text ends with `…` inside the cap and is marked shortened) | label 80, artifact id 128, heading 256, task text 1,024, file path 1,024 |
+| Stores listed in one reply | at most half the reply budget; a longer list is cut and the reply marked `budget-reached` |
+| Name limits | directory 4,096 characters, relative path 1,024, folder entry name 255 |
+| Gaps listed on one summary | 4 (the last stands for the rest) |
+| Command | 10 s deadline, 4 MiB output, 2 at once across all roots |
+| Request | 15 s |
+
+A task's text is marked shortened (`textTruncated`) in three cases: the runner
+cut it to its cap, the facade cut it, or cleaning replaced a character in it
+(control and direction-changing characters become a space), so the text shown is
+not the text written. A cleaned text is also kept out of evidence matching.
+
+A reply is assembled up to the budget in a fixed order; what does not fit is
+left out, shortened text is marked, and the reply is marked incomplete with
+`budget-reached` and, where one exists, a continuation. A large change is never
+refused as too large. The request ends on its own timer, not on the command's
+exit, and returns what it has with `request-timed-out`. Reads happen only when
+the reader opens a list or a change or refreshes; no timer, watcher or polling
+exists for OpenSpec and the plan views' idle traffic is unchanged.
+
+Completeness is `{complete, reasons[]}`. A reading is complete only when its
+schema was resolved and every file it depends on was read within bounds. Reason
+codes are fixed. **Route** reasons (why the file route answered):
+`command-not-found`, `command-disabled`, `form-not-supported`,
+`version-not-tested`, `version-not-plain`, `version-mismatch`, `link-not-created`,
+`runtime-folder-unusable`, `runtime-folder-in-root`. **Incomplete** reasons:
+`command-failed`, `command-timed-out`, `output-too-large`, `reply-unusable`,
+`request-timed-out`, `file-unreadable`, `file-oversized`, `file-not-text`,
+`file-linked`, `path-refused`, `schema-unresolved`, `schema-not-default`,
+`bound-reached`, `budget-reached`. **State** reasons (facts beside a reading):
+`no-openspec-folder`, `openspec-folder-unusable`, `store-not-registered`,
+`stores-need-command`, `archived-from-files`, `recorded-path-ambiguous`,
+`moved-with-archive`, `source-unverified`, `store-unavailable`; and `conflict`.
+`archived-from-files`, `moved-with-archive`, `stores-need-command`,
+`recorded-path-ambiguous` and `source-unverified` state a fact and do not make a
+reading incomplete. `command-disabled` means no command route was tried.
+
+### Identity, names and the root token
+
+- A change is its **origin** (the worktree, or a registered store by id), its
+  root, its **name** and its **archive entry** (the folder name under
+  `changes/archive/`, or none). On the wire the root is the directory the
+  request itself named, or the store id, bound by the root token. A name alone
+  never identifies a change; selections, held readings and evidence links use
+  the full identity. The same name active and archived, in two worktrees, or in
+  a worktree and a store are separate changes.
+- An archive entry's change name is the entry without its leading
+  `YYYY-MM-DD-`; an entry with nothing after the date names no change.
+- **Name pattern:** `^[a-z0-9][a-z0-9._-]{0,63}$`, for change names and store
+  ids. Only a matching name can become a command argument or part of a draft.
+  The pattern is also the Windows quoting guarantee for command arguments and
+  must not be loosened. Any other folder entry name (1 to 255 units, no NUL,
+  `/` or `\`, not `.` or `..`) is still listed and read through files only,
+  addressed by exact membership in the service's own listing, and the interface
+  shows a cleaned, shortened label. A name with a control or direction-changing
+  character is left out of listings.
+- A **plain version** is exactly `^\d+\.\d+\.\d+$`; prerelease and build
+  suffixes are not plain. A version reaches a reply only when it is plain.
+- The **root token** is opaque (`^[A-Za-z0-9_-]{16,128}$`): an HMAC keyed with a
+  secret that lives for one service run, over the resolved path (lower-cased on
+  Windows) and the device, file id and creation time (change time where none
+  exists) of the root and of its `openspec` folder. It reveals no path and
+  cannot be forged or carried across runs. The service opens the root afresh on
+  every request; a token that no longer matches is `conflict`, and so is a read
+  whose root changed while it ran.
+- Document ids are opaque (`d` plus 22 base64url characters of a hash of the
+  change folder and the path). They are never decoded: each request rebuilds the
+  change's own document list and resolves the id against it.
+
+### Readings
+
+- **Stage**, one fixed rule in order: Archived when the change lies under the
+  archive; Unknown when a needed fact is unknown (schema unresolved, a tracked
+  file unread, an unusable reply, contradictory counts); a command reply that
+  names no schema, or names one in a form that is no name, gives a
+  `schema-unresolved` gap and an unknown stage; Planning while an
+  artifact the apply step requires is missing and not skipped; Complete when at
+  least one task is tracked and every tracked task is checked; In progress when
+  at least one task is checked; otherwise Ready (including no task tracking and
+  a task file without tasks, never Complete). An archived change keeps its counts
+  and stays Archived with unchecked tasks.
+- **Counts** are two, each with its unit, never combined: artifacts (done of
+  total, skipped counted apart) and tasks. Task counts have these shapes:
+  *tracked and read* (checked, total, exact); *not written* (the default
+  schema's task file is absent: exact, no total; on the command route a blocked
+  apply with no tracked file counts as not written only when the status shows
+  every artifact the apply step requires without an output file, and otherwise
+  is a lower bound with no completion claim, because a file that lists nothing
+  looks the same in that reply); *none* (the command reports no
+  task tracking; command route only); *tracked but not read* (a lower bound:
+  checked, no total, not exact, no completion claim); *unknown* (the schema is not
+  the default on the file route, or a name differs only by case from the task
+  file). Totals count every checkbox, including one with empty text, and are
+  never derived from the number of listed tasks.
+- **Tasks** carry their file, line, nearest preceding heading, text and the
+  upstream number, which is for display only and never an identity.
+- **Route.** `route.kind` is `command` (with the plain version it reported) or
+  `file` with one route reason. `limitedToDefaultSchema` is true whenever file
+  facts are shown, because the file route cannot see a user-level schema
+  override. A command that was used and failed stays `command`, with its reason
+  in `completeness`; it is never replaced by a file reading presented as
+  complete. A file route reply for an untested or mismatched release may carry
+  the plain version that was found.
+- **File route.** Default schema only (`spec-driven`: `proposal.md`,
+  `specs/**/*.md` after proposal, `design.md` after proposal, `tasks.md` after
+  specs and design; apply requires tasks and tracks `tasks.md`). It reads two
+  facts by exact line form, without a YAML parser: the schema name (in
+  `openspec/config.yaml`, or `.yml`, and in a change's `.openspec.yaml`) and the
+  `skip_specs` marker (exactly `true` or `false`). A schema name other than the
+  default, a project schema folder that overrides the default's name, a name that
+  differs only by case from a file the rules look for, or either key in a form it
+  does not recognise makes artifacts and stage unknown; documents under the
+  default names are still listed. A task is a list item with a checkbox under a
+  hyphen, asterisk, plus or numbered marker, whose text may wrap onto following
+  lines; the rule is settled by parity with the pinned replies of every tested
+  release.
+- **Archived changes.** The command lists archived changes with counts but
+  refuses their names for status and apply instructions, so an archived
+  change's artifacts and tasks always come from files (`archived-from-files`).
+- **Stores.** A registered store is read only through the command route: its
+  store list and `--store` selector are the only supported way. Without the
+  command route stores are `unavailable` with `stores-need-command`, never none.
+  A store's root is the path the command reports for it; it passes the same shape
+  and real-directory checks and gets its own confinement base and token. A 65th
+  valid store makes the store list fail with `bound-reached`. A chosen store that
+  is not in the command's list is `store-not-registered` (`conflict` for a read
+  that carries its token). The store list shares the reply budget (at most half
+  of it, then `budget-reached`). Every read of a store's change, a joined one
+  included, ends with the conflict check on both the requested directory's root
+  and the store's own root.
+- **Pages.** File-route continuations are opaque (`c:` or `a:` plus base64url of
+  the last entry name, for the active and the archived list); the command route's
+  are `c1.` plus the same; a file listing that stood in for a command listing
+  carries `f1.<reason>.` in front so that following it keeps the route line. A
+  command listing whose own folder listing was cut at the reader's bound is
+  marked `bound-reached`. A
+  continuation that is not the route's own is `invalid` or `conflict`, never a
+  page from the start. A document continuation is `p` plus an offset.
+
+### Confinement
+
+One module, the confined reader, is the only code that opens a file for reading.
+On every request it checks the directory's shape (absolute, local, within the
+limit, no NUL, no `.` or `..` segment; on Windows drive-qualified only, network
+and device forms refused), resolves it, and requires `openspec` directly inside
+it (no walking up) to be a real directory, not a link or junction, whose resolved
+path is exactly the resolved root plus `openspec`. That path is the one
+confinement base. A file is named only by a path below it (no `..`, no absolute
+or drive form, no backslash or colon; on Windows no reserved device names). A
+file is opened without following a link and without blocking, then must be a
+regular file with a single hard link (more than one is refused, because its
+other name may lie anywhere), the very file that was looked up and, where the
+system can tell (Linux), at the path that was looked up; at most one byte past
+the limit is read. A file is text when it is valid UTF-8 without a NUL. A link
+along the way is never followed (`file-linked`), and a folder walk never follows a
+directory link and stops at the bounds above. On Windows the reader inspects every
+component and refuses a symbolic link or junction before opening, then compares
+the open file with what it inspected. Other kinds of reparse point are not
+detected (the same limit the setup guide states for paths), and a link swapped in
+between inspection and opening is a stated, untested remaining race.
+
+The service cannot ask the host which worktrees exist; that check is the
+interface's, which offers only a project root or a ready worktree of the host's
+current workspace list. The service's guarantee is that whatever directory it is
+given, the reply holds only regular text files under that directory's real
+`openspec` folder, and nothing is written there.
+
+The command route makes a few bounded reads of its own, outside any root, each
+through the same no-link read under a base the caller names: a package manifest
+(at most 64 KiB), the first 256 bytes of an entry script, the first 64 bytes of
+an executable, and the worktree's `.git` file (at most 4 KiB), used only to
+exclude a linked worktree's common checkout from the search path. None of them is
+returned to a reader.
+
+### Command route: permission and enforcement
+
+**What is declared and what runs.** The release that turns OpenSpec reading on
+declares `service.permissions.exec: ["openspec", "node", "taskkill"]`; earlier
+releases declare `permissions: {}`. The host shows the list in its approval
+dialog and compares it, as part of the service scope, for equality, so an
+installation approved for an earlier release reviews permissions once after
+updating; until then the host refuses the service (the interface shows its
+existing service-unavailable state, so a reading never says approval is
+missing). The extension adds no consent of its own and declares no other host
+capability. The host does not confine a started process, so the service
+confines itself, as below. What is actually started, and the only thing:
+
+- the `openspec` command, directly when it is a native program;
+- `node`, only to run OpenSpec's own entry script when `openspec` is installed
+  as that Node script;
+- on Windows `taskkill`, only to stop a command the service itself started.
+  The name is listed on every system, because the host's list is by program name;
+  it runs on Windows only.
+
+This is the one stated exception to the earlier rule that the runtime starts no
+process, on every system including Windows, and the project owner approved it.
+Health, Setup, permission checks, capture control, reporting, the companion and
+every other route, and every OpenSpec read answered through files, start no
+process. Exactly one service module (`service/openspec-cli.ts`) may refer to a
+process-starting interface: a static check names it, and the dynamic checks
+observe every process entry point of the real service.
+
+**Working directory.** A command never runs in a worktree or a store. A runtime
+or a version manager may read start-up configuration files from its working
+directory, and such files can name code to run; upstream has no option that names
+the root, so every command starts in a folder of the service's own.
+
+- The **service runtime folder** is `agent-progress-runtime` under the state
+  folder: `XDG_STATE_HOME` when set (an empty value counts as unset; it must be
+  absolute, and an unusable explicit value is an error, never a reason to fall
+  back), otherwise `.local/state` under the home folder (`HOME`, or the home
+  folder the runtime reports); on Windows `LOCALAPPDATA`, which must already
+  exist. It holds one dedicated parent, `runs`. It lies outside the managed
+  binding folder and the progress store: the command route is not used when it
+  resolves inside the root being read (`runtime-folder-in-root`) or inside one of
+  those (`runtime-folder-unusable`).
+- Both are created by the first read that starts the command and by nothing
+  else (on Linux and macOS that read may also create `.local` and
+  `.local/state` when they are absent), with mode 0700. On Linux and macOS each
+  must be a real directory, not a link, owned by the service's user, with no
+  group or other write bit; otherwise the route is `runtime-folder-unusable`. On
+  Windows each must be a real directory, not a symbolic link or junction, on a
+  drive-qualified local path (UNC refused); no ownership or ACL query is made, and
+  that limit is stated. Health, Setup, status, inspection and file reads neither
+  create nor touch them.
+- Every command gets a run folder of its own: 16 random bytes in lower-case
+  hexadecimal, created under `runs`, never shared or reused. The version report,
+  the store list and every read with the store selector get an empty one. A
+  worktree read's folder holds only a link named `openspec` (a symbolic link, or
+  a junction on Windows) to the confinement base. If the link cannot be created
+  the route is `link-not-created`; no directory or copy named `openspec` is made
+  in its place.
+- The command starts with the resolved run folder as its working directory.
+  After it returns, the root is identified again; a root that is no longer the
+  one the read started with is a `conflict` and the reply is discarded.
+
+**Removing a run folder.** Removal is the one place this design could alter a
+worktree, so it is narrow. It starts only once the command is known to have
+exited. The entry itself is inspected and must be the link that run created
+(same identity, pointing where the run pointed it); anything else (a real
+directory, another link, a file) is never deleted, and the folder is left as
+found with a fixed diagnostic (`not-exited`, `entry-not-run-link`,
+`extra-entries`, `name-not-pattern`, `entry-busy`, `link-not-removed`). The link
+is removed as a link, never through to its target, and then the empty folder is
+removed without recursion; no recursive removal exists in that module. A busy
+entry is retried a bounded number of times and then left. Before the first
+command of a service run, leftovers in `runs` are cleared by the same rules, and
+only a folder older than the longest request budget plus 60 seconds (75
+seconds), whose name is 32 lower-case hexadecimal characters, and whose only
+entry (if any) is `openspec` and says it is a link or junction; a newer folder
+may belong to another running service. A command waits at most two seconds for
+that pass.
+
+**Which file is started.** The service resolves the command itself and passes a
+full path; it never relies on the system's own search, which on Windows looks in
+the working directory first.
+
+- The search path is the service's `PATH`, reduced to absolute local entries
+  (at most the first 256) that lie outside the root being read and, for a linked
+  worktree, outside its common checkout, as written and once resolved. Relative,
+  empty, network and device entries and duplicates are skipped. On Windows the
+  extension list (`PATHEXT`, default `.com .exe .bat .cmd`) orders the candidates.
+- The first match decides; a later match is never tried. On Linux and macOS a
+  file the service may not execute, or a link that leads nowhere, is skipped as a
+  shell skips it. A match in an unsupported form is a refusal, never a skip.
+- A native program is decided by leading bytes, never by name: ELF or Mach-O
+  (thin or universal) on Linux and macOS, a `MZ` header on Windows. It must still
+  be named `openspec` (`openspec.exe`) once links are resolved, lie outside the
+  root and have no folder named `shims` in its path.
+- **OpenSpec's own Node script.** On Linux and macOS the first match resolves,
+  through links, to a script whose first line is exactly `#!/usr/bin/env node`
+  (trailing blanks ignored); the manifest is the nearest `package.json` within
+  three folders from the script's own, and the nearest one decides. On Windows the
+  first match is the `openspec.cmd` of a global npm installation (a regular file,
+  not in a `.bin` folder): it is neither read nor run, and the manifest is at
+  exactly `node_modules\@fission-ai\openspec\package.json` beside it. The manifest
+  is a regular file of at most 64 KiB read through the bounded no-link read; its
+  `name` must be `@fission-ai/openspec`; its version must be plain and in the
+  tested list; its `bin` entry for `openspec` must be a relative path without
+  `..` ending in `.js`, `.mjs` or `.cjs`, naming a regular file inside the package
+  folder with no link along the way and outside the root, and on Linux and macOS
+  the very script the first match resolved to. The script is started as
+  `node <script> <arguments>`.
+- `node` is resolved by the same rules: the first match on the filtered search
+  path (on Windows only `node.exe`; `node.cmd`, a `.bat` and every other extension
+  are refused), a native program by content, still named `node` (`node.exe`) once
+  links are resolved, outside the root and not under a `shims` folder. When only
+  `nodejs` is on the search path the route is `command-not-found`; when `node`
+  resolves to a file that is not named `node` (a link to `nodejs`, say) it is
+  `form-not-supported`. Either way the file route answers. This concerns the
+  Node-script form only: a native `openspec` needs no `node`.
+- Everything else is refused with a fixed reason and the file route is used: a
+  `.bat` or other `.cmd` file, a `.cmd` with no OpenSpec package at the fixed
+  place, wrapper scripts, scripts for another interpreter, shim folders, other
+  package managers' layouts, local `.bin` launchers on Windows, and a manifest
+  that is a link, oversized, unparseable or of a package with another name.
+  Nothing is ever resolved through a package runner, the worktree's dependency
+  folders or the working directory, and the command interpreter is never started.
+
+**Arguments and environment.** The command is started directly with an argument
+list built from fixed templates, never through a shell, with input closed, error
+output discarded and a hidden window. The only variable parts are a change name
+and a store id, each matching the name pattern and present in the service's own
+listing. The commands, each with `--json` and, for a store, `--store <id>` last:
+`version`; `store list`; `list` (with `--archived` for the archived list);
+`status --all`; `status --change <name>`; `instructions apply --change <name>`.
+Nothing else, and the version report never asks for a registry check. The
+environment is built from nothing: the filtered search path; on Linux and macOS
+`HOME`, `TMPDIR`, the locale variables (`LANG`, `LANGUAGE`, `LC_ALL`, `LC_CTYPE`,
+`LC_MESSAGES`, `LC_COLLATE`, `LC_NUMERIC`, `LC_TIME`), `XDG_CONFIG_HOME` and
+`XDG_DATA_HOME`, each when set; on Windows `USERPROFILE`, `HOMEDRIVE`,
+`HOMEPATH`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP`, `SystemRoot`, `SystemDrive`,
+`windir`, `LANG`, `XDG_CONFIG_HOME` and `XDG_DATA_HOME`, each when set; and always
+the switches `OPENSPEC_TELEMETRY=0`, `DO_NOT_TRACK=1`,
+`OPENSPEC_NO_UPDATE_CHECK=1`, `OPENSPEC_NO_COMPLETIONS=1` and `NO_COLOR=1`.
+
+**Stopping and limits.** A deadline (10 s) or the output limit (4 MiB) stops the
+command together with what it started. A stopped command is an incomplete reading
+(`command-timed-out`, `output-too-large`), never a partial parse; a command that
+exits with an error, or whose JSON reports an error entry, is `command-failed`;
+text that is not usable JSON is `reply-unusable`. At most two commands run at
+once across all roots; others wait within their request budget.
+
+- On Linux and macOS the command runs in its own process group, which is asked to
+  end (`SIGTERM`) and killed after one second.
+- On Windows the service ends the process tree with `taskkill`, by full path:
+  `System32\taskkill.exe` under the folder the `SystemRoot` variable names, which
+  must be a drive-qualified local path with a regular file (not a link) there;
+  never looked up on the search path. Its arguments are `/T /F /PID` and the
+  integer id of a command the service itself started that has not reported its
+  exit. It runs in that folder with `SystemRoot` as its whole environment, input
+  closed and output discarded, with a three-second deadline, and counts as a tree
+  stop only when it exits with success. It is never started after the exit is
+  reported, because the id may then belong to another program.
+- If `taskkill` is unusable or fails, the service ends the command process
+  itself. Anything that process had started may then outlive it; this is stated
+  as a limit, and nothing claims it ends with the service.
+- A run folder is released only after the exit is reported. A process that cannot
+  be ended frees its slot after ten seconds, never its folder.
+
+**Tested releases.** The command route is used only for a release named in the
+tested list, an exact allowlist and never a range: `TESTED_RELEASES` in
+`shared/openspec.ts`, at this release `2.2.0` and `2.3.0`. The reported version
+and the manifest's version must both be plain, in the list, and equal: a version
+that is not plain is `version-not-plain`, a release outside the list (an untested
+patch such as 2.3.1 included) is `version-not-tested`, and a reported version
+that differs from the installed package's is `version-mismatch`. The verdict is
+remembered per executable file until that file changes. A release enters the list
+only after the reply comparison and the canary have passed against it on Linux and
+on the native Windows job, and the list equals exactly the releases whose lock
+folders that job installs and tests (`tests/fixtures/openspec-real`). A release
+that does not pass is taken out of the list and out of these guides. For a listed
+release the service reads only the fields it needs and ignores the rest; an
+artifact status other than `done`, `ready`, `blocked` and `skipped`, an apply
+state other than `ready`, `blocked` and `all_done`, or a missing or mistyped
+needed field makes the reply unusable. The **canary** reads a root whose
+configuration and project schema carry hook-like keys and templates that would
+write a marker file if anything ran them; no marker may appear and every file
+must keep its bytes and times.
+
+**Reported paths.** The command reports its root and files as absolute paths, in
+spellings that depend on the system (a file under the run folder's link or under
+the real folder, a system alias such as `/var` and `/private/var`, a short and a
+long name on Windows). The reported root must pass the directory shape check,
+resolve, and equal the run folder (compared without regard to case on Windows),
+or, for a read with the store selector, the root the service validated for that
+store; otherwise the reply is unusable. A reported file is never opened, resolved
+or inspected as reported: its text is matched by prefix, with a separator after
+it, against the spellings the service itself knows (the link as created and as
+resolved, on Windows both resolved forms, and the confinement base). The rest
+must be a relative path without `..`, and only that path is given to the confined
+reader. A path that matches neither is dropped. A task or file outside its
+change's folder, or a change folder other than `changes/<name>`, makes the reply
+unusable. For an apply reply this is the whole reply: if any one task names a
+file outside its change, none of that reply's tasks or fields is used and the
+reading is marked incomplete (`reply-unusable`), never a reading that silently
+lacks a task; a name the service's own listing does not hold is dropped and the
+reading marked incomplete. Text from the command is literal data within the caps
+above.
+
+### Reported evidence
+
+Nothing new is stored; the lookup reads existing plan summaries and details of
+the verified source. It checks the source binding as the other bound reads do and
+answers their `binding` and `source-unverified` refusals; a Store that cannot be
+read gives `available:false` with `store-unavailable` beside the change's own
+facts, which need no Store. Reports are separate evidence: they never change a
+checkbox, a count, a stage or a file.
+
+- **Plan to change.** A plan is a candidate when its recorded document path,
+  compared as text with the root the service resolved, names a file inside
+  `openspec/changes/<name>/` or `openspec/changes/archive/<entry>/` of that root
+  (Windows-shaped text is compared with `/` separators and an upper-case drive
+  letter; no other case is folded; dot, empty and parent segments name nothing).
+  The path is never opened or resolved. An active name that no longer exists
+  while exactly one archive entry carries it follows to that entry
+  (`moved-with-archive`); an active change that exists while an archive entry also
+  has its name is attached to neither and listed as `recorded-path-ambiguous`
+  under both. A finished plan that is reopened, or a change moved back, keeps its
+  link. A plan reported from a removed worktree links to nothing, which is never
+  stated as "nothing was reported".
+- **Task to task.** Evidence attaches to a source task only when the reported
+  title and the source text are equal after normalisation (Unicode compatibility
+  form, lower case, collapsed white space, one leading outline number removed)
+  and each is unique in its plan and in the change. Position, the upstream number
+  and reporter identifiers never attach anything. When the change's task list is
+  not whole (any gap, an unread tracked file, or a task whose text was shortened
+  or altered), no text matching is done; when the active or archived listing is not
+  whole, the links that depend on it are dropped.
+- **What is shown.** Per matched task: the reported status, since when (exact or
+  a lower bound, as the existing timing reads give it), the assignee, the
+  reporting session and a current blocker with its reason and time. History lists
+  linked plans, unmatched reported tasks and unattached plans.
+- **Bounds.** Two passes over active and archived plans, in pages of 50: first the
+  plans recorded for the root's own directory (4 pages per archive state), then
+  the rest of the source without a directory filter (10 pages per archive state).
+  Twenty linked plans have their tasks read and twenty unattached plans are
+  listed. A bound or a failed read marks the evidence incomplete; the reply is
+  assembled within the same 512 KiB budget.
 
 ## Turn observation (additive v2 read)
 
@@ -1942,7 +2429,10 @@ descriptor, canonical non-symlink roots, owner (POSIX), Windows object checks,
 
 Absent discovery is `unconfigured`; present unsafe/invalid/unsupported state is
 `invalid` and cannot authorize writes. Opening/status/inspect creates no product
-directory, marker, binding or Store. Health stays reachable with
+directory, marker, binding or Store. The one other folder the product makes, the
+OpenSpec service runtime folder, is created only by an OpenSpec read that starts
+the command (see [Command route](#command-route-permission-and-enforcement)), so
+that statement stays true as written. Health stays reachable with
 `200/ready:false`; unavailable Store-backed reads keep fixed 503 errors. Valid
 retained descriptors keep their known targets while Store availability is lost.
 
@@ -2140,7 +2630,10 @@ Existing schema/binding/busy/corrupt/storage errors retain their 503 semantics;
 existing bounded bodies, auth, method and query checks remain unchanged.
 Migration inspection preserves schema/busy/corrupt/storage failures rather than
 converting them into `managed-migration-conflict`. Windows starts no process for
-permission checks, so `windows-security-unavailable`, `private-permissions` and
+permission checks (the runtime's only process is the OpenSpec command, and
+`taskkill` on Windows to stop it, started only while answering an OpenSpec read:
+see [Command route](#command-route-permission-and-enforcement)), so
+`windows-security-unavailable`, `private-permissions` and
 `unsafe-parent` are no longer produced; they stay in the fixed diagnostic
 vocabulary so earlier journals and clients remain readable. A platform failure
 retains its fixed code in status diagnostics and the existing 503 `storage`
@@ -2463,7 +2956,9 @@ Every successful new committed plan mutation advances `revision` once. Only `sta
 ## Adopted bounds / compatibility
 
 16,384-byte requests;262,144-byte full document captures;20 default/50 max page
-size;1000 items/plan;32 chunks,50 items/chunk;1MiB service response ceiling.
+size;1000 items/plan;32 chunks,50 items/chunk;1MiB service response ceiling. The
+OpenSpec reads keep their own, lower reply budget and bounds (see
+[Bounds, reply budget and text caps](#bounds-reply-budget-and-text-caps)).
 Large plans require explicit chunk commit; no truncation-as-complete. Routine
 status request/receipt token targets250/100 are tuning estimates, not rejection
 rules. No token billing or exact tokenizer measurement is implied by estimates.
