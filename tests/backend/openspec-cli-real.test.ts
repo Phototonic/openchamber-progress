@@ -1,0 +1,133 @@
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createCommandRunner } from '../../service/openspec-cli.ts';
+import { createConfinedReader } from '../../service/openspec-root.ts';
+import { createRunFolders } from '../../service/openspec-runfolder.ts';
+import { TESTED_RELEASES, isTestedRelease, type CommandApply, type CommandListRow, type CommandStatus, type ConfinedRoot } from '../../shared/openspec.ts';
+import { PINS_DIR, canMakeUnreadable, copyRoot, disposableEnv, rootPinSets, snapshotTree } from './openspec-fixture.ts';
+
+// Opt-in: the real installed command, through the runner only. Skipped unless the environment names where the
+// command is installed.
+//
+//   AP_OPENSPEC_REAL_DIRS      folders that hold the command (and, for the Node-script form, the real `node`), joined
+//                              with the system's path delimiter. Not set: this file is skipped.
+//   AP_OPENSPEC_REAL_REQUIRED  `1` makes a missing command a failure instead of a skip (the native Windows job sets it).
+//   AP_OPENSPEC_REAL_RELEASE   when set, the command must report exactly this release.
+//
+// It compares the runner's readings with the pinned replies of the release the command reports, and runs the canary:
+// a root whose configuration and project schema carry hook-like keys and templates that would write a marker file if
+// anything ran them must be read with no marker and with every file keeping its bytes and times. A native
+// `openspec.exe` on Windows, other package managers' layouts and the reader's swap race on Windows stay unverified.
+
+const dirs = (process.env.AP_OPENSPEC_REAL_DIRS ?? '').split(path.delimiter).filter(Boolean);
+const required = process.env.AP_OPENSPEC_REAL_REQUIRED === '1';
+const expectedRelease = process.env.AP_OPENSPEC_REAL_RELEASE;
+const skip = dirs.length === 0 && !required ? 'AP_OPENSPEC_REAL_DIRS is not set (no installed command to run)' : false;
+
+const win = process.platform === 'win32';
+const scratch = mkdtempSync(path.join(realpathSync(tmpdir()), 'openspec-real-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const readPin = (release: string, set: string, file: string): { stdout: any } => JSON.parse(readFileSync(path.join(PINS_DIR, release, set, file), 'utf8'));
+const underChange = (reported: string, name: string): string => {
+  const marker = `/workspace/sample/openspec/changes/${name}/`;
+  assert.ok(reported.startsWith(marker), reported);
+  return reported.slice(marker.length);
+};
+const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const expectedList = (stdout: any): CommandListRow[] => stdout.changes.map((c: any) => ({ name: c.name, tasks: { checked: c.completedTasks, total: c.totalTasks } })).sort((a: CommandListRow, b: CommandListRow) => byName(a.name, b.name));
+const expectedStatus = (entry: any): CommandStatus => ({
+  name: entry.changeName, schema: entry.schemaName ?? null, applyRequires: entry.applyRequires,
+  artifacts: entry.artifacts.map((a: any) => ({
+    id: a.id, requires: a.requires, status: a.status, missing: a.missingDeps ?? [], outputPattern: a.outputPath,
+    files: (entry.artifactPaths?.[a.id]?.existingOutputPaths ?? []).map((p: string) => underChange(p, entry.changeName)).sort(byName),
+  })),
+});
+function expectedApply(stdout: any): CommandApply {
+  const name = stdout.changeName as string;
+  const tasks = stdout.tasks.map((t: any, index: number) => ({ number: Number(t.id) || index + 1, text: t.description, checked: t.done, file: underChange(t.sourcePath, name), line: t.line }));
+  const unavailable = (stdout.unavailableTrackingFiles ?? []).map((u: any) => underChange(u.path, name)).sort(byName);
+  const tracked = new Set<string>([...tasks.map((t: any) => t.file), ...unavailable]);
+  for (const group of Object.values<string[]>(stdout.contextFiles ?? {})) {
+    const files = group.map(p => underChange(p, name));
+    if (files.some(f => tracked.has(f))) files.forEach(f => tracked.add(f));
+  }
+  return { name, taskTrackingConfigured: stdout.taskTrackingConfigured, state: stdout.state, progress: { total: stdout.progress.total, complete: stdout.progress.complete }, trackedFiles: [...tracked].sort(byName), unavailableFiles: unavailable, tasks };
+}
+const ok = <T>(result: { ok: boolean }): T => { assert.equal(result.ok, true, JSON.stringify(result)); return (result as unknown as { value: T }).value; };
+
+function runner() {
+  const home = path.join(scratch, 'disposable');
+  const env = disposableEnv(home, dirs) as NodeJS.ProcessEnv;
+  const state = path.join(scratch, 'state');
+  mkdirSync(state, { recursive: true, mode: 0o700 });
+  const runFolders = createRunFolders({
+    environment: win
+      ? { platform: 'windows', localAppData: state, protectedFolders: [] }
+      : { platform: 'posix', xdgStateHome: state, home: path.join(home, 'home'), protectedFolders: [] },
+  });
+  return { runner: createCommandRunner({ runFolders, env }), state, reader: createConfinedReader() };
+}
+
+async function open(reader: ReturnType<typeof createConfinedReader>, folder: string): Promise<ConfinedRoot> {
+  const opened = await reader.open(folder);
+  assert.equal(opened.state, 'ready');
+  return (opened as { root: ConfinedRoot }).root;
+}
+
+test('the real command: replies equal the pins of its release, and the canary finds no marker', { skip }, async () => {
+  assert.ok(dirs.length > 0, 'AP_OPENSPEC_REAL_REQUIRED is set but AP_OPENSPEC_REAL_DIRS is not: the real command must not be skipped');
+  const { runner: route, state, reader } = runner();
+  const first = copyRoot('basic', path.join(scratch, 'probe'));
+  const probed = await route.probe(await open(reader, first.root));
+  if (!probed.ok) {
+    // An installed release that is not tested is a correct refusal; there is nothing to compare, unless a release was expected.
+    assert.equal(expectedRelease, undefined, `the command was refused although ${expectedRelease} was expected: ${JSON.stringify(probed)}`);
+    assert.equal(probed.outcome, 'unsupported', JSON.stringify(probed));
+    assert.ok(['version-not-tested', 'version-not-plain'].includes((probed as { reason: string }).reason), JSON.stringify(probed));
+    first.remove();
+    return;
+  }
+  const release = probed.value.version;
+  assert.ok(isTestedRelease(release) && (TESTED_RELEASES as readonly string[]).includes(release));
+  if (expectedRelease !== undefined) assert.equal(release, expectedRelease);
+  assert.ok(existsSync(path.join(PINS_DIR, release)), `pins exist for ${release}`);
+
+  let compared = 0;
+  for (const set of rootPinSets()) {
+    if (set.conditions.some(c => c.kind === 'unreadable') && !canMakeUnreadable()) continue;
+    const copy = copyRoot(set.root, path.join(scratch, 'roots'), set.conditions, set.name);
+    try {
+      const root = await open(reader, copy.root);
+      const scope = { root, store: null, signal: new AbortController().signal };
+      const before = snapshotTree(copy.root);
+      const list: any = readPin(release, set.name, 'list.json').stdout;
+      assert.deepEqual(ok(await route.list(scope, false)), expectedList(list), `${set.name} list`);
+      assert.deepEqual(ok(await route.list(scope, true)), expectedList(readPin(release, set.name, 'list-archived.json').stdout), `${set.name} archived list`);
+      assert.deepEqual(ok(await route.statusAll(scope)), readPin(release, set.name, 'status-all.json').stdout.changes.map(expectedStatus).sort((a: CommandStatus, b: CommandStatus) => byName(a.name, b.name)), `${set.name} status all`);
+      for (const row of list.changes as { name: string }[]) {
+        if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(row.name)) continue;
+        assert.deepEqual(ok(await route.status(scope, row.name)), expectedStatus(readPin(release, set.name, `status-change-${row.name}.json`).stdout), `${set.name} status ${row.name}`);
+        assert.deepEqual(ok(await route.apply(scope, row.name)), expectedApply(readPin(release, set.name, `instructions-apply-change-${row.name}.json`).stdout), `${set.name} apply ${row.name}`);
+        compared++;
+      }
+      // Canary: nothing was written, whatever the root's configuration and schema ask for.
+      assert.deepEqual([...snapshotTree(copy.root)], [...before], `${set.name} changed on disk`);
+      const marker = readdirSync(copy.root, { recursive: true, encoding: 'utf8' }).filter(entry => /CANARY-MARKER/i.test(entry));
+      assert.deepEqual(marker, [], `${set.name}: a marker appeared`);
+    } finally {
+      copy.remove();
+    }
+  }
+  assert.ok(compared >= 10, `compared ${compared} changes`);
+  await route.drain();
+  // No store is registered in a disposable data home.
+  const empty = ok<unknown[]>(await route.stores(await open(reader, first.root)));
+  assert.deepEqual(empty, []);
+  await route.drain();
+  assert.deepEqual(readdirSync(path.join(state, 'agent-progress-runtime', 'runs')), [], 'every run folder was removed');
+  first.remove();
+});
