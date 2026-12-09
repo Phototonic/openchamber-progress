@@ -367,6 +367,9 @@ async function main() {
     await key('Tab'); await key('Enter');
     await wait(`d.defaultView.parent.qa.messages.some(m=>m.surface==='status'&&m.type==='open-surface')`);
     check('keyboard-needs-you-opens-rail', await evaluate(`qa.messages.some(m=>m.surface==='status'&&m.type==='open-surface')`));
+    // The rail it opens keeps Needs you in its footer bar, the list closed until the reader opens it.
+    const railEntry = await evaluate<{ expanded: string | null; count: string | null; sheet: boolean } | null>(`(async()=>{const end=performance.now()+20000;while(performance.now()<end){const d=frame('panel').contentDocument,e=d?.querySelector('[data-testid="rail-footer"] [data-testid="needs-you-toggle"]');if(e)return {expanded:e.getAttribute('aria-expanded'),count:e.querySelector('[data-testid="needs-you-count"]')?.dataset.count??null,sheet:!!d.querySelector('[data-testid="needs-you-sheet"]')};await new Promise(r=>setTimeout(r,50))}return null})()`);
+    check('needs-you-rail-footer-entry-closed', railEntry?.expanded === 'false' && !railEntry.sheet && railEntry.count !== null, railEntry);
     await key('Tab'); await key('Enter');
     check('open-progress-keyboard', await guest(`return d.activeElement?.closest('[data-testid="open-detail"]')!==null`));
     await c.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });

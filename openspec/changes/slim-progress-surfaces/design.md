@@ -40,7 +40,7 @@ Fit is checked by measurement at 390, 375 and 320 CSS pixels in all three langua
 
 ## Rail footer
 
-The bar is the last element of the rail root, sticky to the bottom of the rail's scroll container, and it takes its own height in the flow. Content scrolls under it but nothing is permanently covered. The map's frame-height rule is not touched; a rail unit must show the map frame before and after and stop if the frame would need a different rule.
+The bar is the last element of the rail root, sticky to the bottom of the rail's scroll container, and it takes its own height in the flow. Content scrolls under it but nothing is permanently covered. The map's frame-height rule is kept, with one owner-approved exception: the owner chose to shrink the map so the bar never covers it. With a footer bar, the rail's map frame is further capped so that at scroll 0 it ends at or above the bar's top (the raised bar's top with the keyboard up), never below 96 CSS pixels. Without a bar, on the board, and wherever the frame already clears the bar, the earlier rule holds unchanged (`dependency-map-view-controls`, Opening view fits the plan only when readable). A rail unit shows the map frame before and after.
 
 Presence rules are today's rules, moved:
 

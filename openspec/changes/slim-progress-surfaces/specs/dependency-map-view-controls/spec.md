@@ -26,7 +26,7 @@ Once per reading, the map SHALL open on the whole plan when its fit-all scale is
 - **THEN** they open on current work within the existing large-plan load and interaction budgets, and Fit still shows the whole plan
 
 #### Scenario: Small plan on the rail
-- **WHEN** a plan with one or two rows of tasks is shown on a rail 900 CSS pixels tall with a fine pointer
+- **WHEN** a plan with one or two rows of tasks is shown on a rail 900 CSS pixels tall with a fine pointer, with no footer bar or with a footer bar the frame already clears
 - **THEN** the map frame is 320 CSS pixels tall
 
 #### Scenario: Larger plan on the rail
@@ -34,18 +34,43 @@ Once per reading, the map SHALL open on the whole plan when its fit-all scale is
 - **THEN** the map frame is as tall as that content
 
 #### Scenario: Large plan on the rail
-- **WHEN** a plan whose content at the readable zoom is taller than 60% of the rail is shown on a rail 900 CSS pixels tall with a fine pointer
-- **THEN** the map frame is 540 CSS pixels tall
+- **WHEN** a plan whose content at the readable zoom is taller than 60% of the rail is shown on a rail 900 CSS pixels tall with a fine pointer, and the frame's top is 184 CSS pixels down the rail with a 49 CSS pixel footer bar or there is no bar
+- **THEN** the map frame is 540 CSS pixels tall, because it already ends above the bar
 
 #### Scenario: Short rail
-- **WHEN** 60% of the rail's visible height is less than 320 CSS pixels
+- **WHEN** 60% of the rail's visible height is less than 320 CSS pixels and the rail has no footer bar
 - **THEN** the map frame is 320 CSS pixels tall
 
 #### Scenario: Frame height
 - **WHEN** the plan's content is shorter than the frame's maximum on the board, or the pointer is coarse on either surface
-- **THEN** the frame shrinks to the content, up to 64% of the viewport height on the board with a fine pointer and up to 300 CSS pixels with a coarse pointer
+- **THEN** the frame shrinks to the content, up to 64% of the viewport height on the board with a fine pointer and up to 300 CSS pixels with a coarse pointer, and on the rail no further than its footer bar cap allows
 
 ## ADDED Requirements
+
+### Requirement: Rail map frame clears the footer bar
+
+When the rail shows its footer bar, the rail's map frame SHALL end at or above the bar's top at scroll 0, on either pointer, and with the on-screen keyboard up at or above the top of the bar raised above it. The frame SHALL NOT be shorter than 96 CSS pixels. Without a footer bar, on the board, and wherever the frame already ends above the bar, the frame SHALL follow Opening view fits the plan only when readable unchanged.
+
+#### Scenario: Short rail with the footer bar
+- **WHEN** a large plan is shown with a fine pointer on a rail 390 by 560 CSS pixels whose map frame starts 184 CSS pixels down, above a 49 CSS pixel footer bar
+- **THEN** the map frame is 327 CSS pixels tall and ends at the bar's top at scroll 0, below the 336 CSS pixels the 60% rule alone would give
+
+#### Scenario: Small phone with the footer bar
+- **WHEN** a large plan is shown with a coarse pointer on a rail 320 by 520 CSS pixels whose map frame starts 227 CSS pixels down, above a 61 CSS pixel footer bar
+- **THEN** the map frame is 232 CSS pixels tall rather than 300, and ends at the bar's top at scroll 0
+
+#### Scenario: Landscape phone with the footer bar
+- **WHEN** a large plan is shown with a coarse pointer on a rail 844 by 390 CSS pixels whose map frame starts 227 CSS pixels down, above a 61 CSS pixel footer bar
+- **THEN** the map frame is 102 CSS pixels tall and ends at the bar's top at scroll 0
+- **AND** with a 200 CSS pixel keyboard up it keeps the 96 CSS pixel minimum, and the reading scrolls to reveal the rest
+
+#### Scenario: Keyboard up with the footer bar
+- **WHEN** a large plan is shown with a fine pointer on a rail 390 by 844 CSS pixels whose map frame starts 184 CSS pixels down, with a 49 CSS pixel footer bar and a 300 CSS pixel on-screen keyboard
+- **THEN** the map frame is 311 CSS pixels tall and ends at the top of the bar raised above the keyboard
+
+#### Scenario: Board map and the footer bar
+- **WHEN** the plan's map is shown on the board
+- **THEN** its frame follows the board rule below, never the rail's footer bar cap
 
 ### Requirement: Current-work frame stays on the plan
 

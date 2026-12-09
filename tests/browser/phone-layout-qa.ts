@@ -315,14 +315,33 @@ try {
   for (const f of ['panel', 'page']) {
     await show(f);
     if (f === 'panel') await listPanel(); else await boardDetail();
-    const pad = await guest<any>(f, `w.scrollTo(0,0);const root=d.querySelector('[data-testid="progress-root"]'),s=w.getComputedStyle(root),hs=w.getComputedStyle(d.documentElement);return {top:parseFloat(s.paddingTop),first:root.firstElementChild.getBoundingClientRect().top,bottom:parseFloat(s.paddingBottom),scroll:parseFloat(hs.scrollPaddingBottom)}`);
-    check(`${f}-keyboard:padding-clears-keyboard`, pad.bottom >= 300 + 34 && pad.scroll === 334, pad);
+    // The rail's footer bar reports its height a frame after it changes (docs/ui.md, Rail footer bar).
+    await evaluate(`new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))`);
+    const pad = await guest<any>(f, `w.scrollTo(0,0);const root=d.querySelector('[data-testid="progress-root"]'),s=w.getComputedStyle(root),hs=w.getComputedStyle(d.documentElement),bar=d.querySelector('main > [data-testid="rail-footer"]');return {top:parseFloat(s.paddingTop),first:root.firstElementChild.getBoundingClientRect().top,bottom:parseFloat(s.paddingBottom),scroll:parseFloat(hs.scrollPaddingBottom),keyboard:parseFloat(hs.getPropertyValue('--ap-keyboard-height')),safe:parseFloat(hs.getPropertyValue('--ap-safe-bottom')),bar:bar?Math.ceil(bar.getBoundingClientRect().height):null}`);
+    // Focus clears the keyboard and the inset; with the rail's bar, the keyboard plus the measured bar (which holds the inset) and 8 px.
+    const scrollWanted = pad.bar === null ? pad.safe + pad.keyboard : pad.keyboard + pad.bar + 8;
+    check(`${f}-keyboard:padding-clears-keyboard`, pad.keyboard === 300 && pad.safe === 34 && pad.bottom >= 300 + 34 && Math.abs(pad.scroll - scrollWanted) <= 1, { ...pad, scrollWanted });
     const expectedTop = f === 'panel' ? 14 : PHONE.insets.top;
     check(`${f}-insets:top-spacing`, pad.top === expectedTop && pad.first >= expectedTop, pad);
-    // The last essential control can be scrolled above the occluded band.
-    const last = await guest<any>(f, `const n=[...d.querySelectorAll('button:not(:disabled),summary,input:not(:disabled)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-sr,[hidden]')).at(-1);n?.scrollIntoView({block:'end',behavior:'instant'});return new Promise(resolve=>w.requestAnimationFrame(()=>{const r=n?.getBoundingClientRect();resolve({top:r?.top,bottom:r?.bottom,limit:w.innerHeight-334,hook:n?.closest('[data-testid]')?.dataset.testid})}))`);
+    // The last essential reading control (not one of the rail footer bar's own) can be scrolled above
+    // the occluded band: the keyboard and inset, and on the rail the bar riding on the keyboard.
+    const last = await guest<any>(f, `const n=[...d.querySelectorAll('button:not(:disabled),summary,input:not(:disabled)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-sr,[hidden],[data-testid="rail-footer"]')).at(-1);n?.scrollIntoView({block:'end',behavior:'instant'});return new Promise(resolve=>w.requestAnimationFrame(()=>{const r=n?.getBoundingClientRect(),bar=d.querySelector('main > [data-testid="rail-footer"]')?.getBoundingClientRect();resolve({top:r?.top,bottom:r?.bottom,limit:bar?bar.top:w.innerHeight-334,hook:n?.closest('[data-testid]')?.dataset.testid})}))`);
     check(`${f}-keyboard:last-control-above-keyboard`, last.top >= -1 && last.bottom <= last.limit + 1, last);
+    // At the end of the reading the last content (the indicator when present) clears the bar, and the
+    // bar rests on the keyboard edge rather than being lifted over the content.
+    const end = await guest<any>(f, `w.scrollTo(0,d.documentElement.scrollHeight);return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>{const main=d.querySelector('main'),bar=main.querySelector(':scope > [data-testid="rail-footer"]'),content=bar?bar.previousElementSibling:main.lastElementChild,c=content?.getBoundingClientRect(),b=bar?.getBoundingClientRect();resolve({content:content?.dataset.testid??content?.className,contentBottom:c&&Math.round(c.bottom),barTop:b?Math.round(b.top):null,barBottom:b?Math.round(b.bottom):null,limit:w.innerHeight-300,innerHeight:w.innerHeight})})))`);
+    check(`${f}-keyboard:reading-end-clears-bar-and-keyboard`, end.contentBottom !== undefined && (end.barTop === null ? end.contentBottom <= end.limit + 1 : end.contentBottom <= end.barTop + 1 && Math.abs(end.barBottom - end.limit) <= 1), end);
+    await guest(f, `w.scrollTo(0,0);return true`);
   }
+  // Document view fills the frame above the keyboard: the view ends above the bar, and the bar rests on
+  // the keyboard edge rather than a keyboard height above it.
+  await show('panel');
+  await click('panel', '[data-testid="plan-view-document"] button');
+  await wait('panel', `d.querySelector('main')?.dataset.readingMode==='document'&&!!d.querySelector('[data-testid="document-view"]')`, 'rail Document view');
+  const docKeyboard = await guest<any>('panel', `w.scrollTo(0,0);return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>{const b=d.querySelector('main > [data-testid="rail-footer"]')?.getBoundingClientRect(),t=d.querySelector('[data-testid="document-view"]').getBoundingClientRect();resolve({text:!!d.querySelector('[data-testid="document-text"]'),barTop:b&&Math.round(b.top),barBottom:b&&Math.round(b.bottom),textBottom:Math.round(t.bottom),textHeight:Math.round(t.height),keyboardEdge:w.innerHeight-300,scroll:d.documentElement.scrollHeight-w.innerHeight})})))`);
+  check('panel-keyboard:document-bar-on-keyboard-edge', docKeyboard.barTop !== null && Math.abs(docKeyboard.barBottom - docKeyboard.keyboardEdge) <= 1 && docKeyboard.textBottom <= docKeyboard.barTop + 1 && docKeyboard.textHeight > 0, docKeyboard);
+  await click('panel', '[data-testid="plan-view-list"] button');
+  await wait('panel', `d.querySelector('main')?.dataset.readingMode!=='document'`, 'rail back to List');
   // Keyboard focus walk: the focused control is kept out of the occluded band by scroll padding.
   await show('page');
   await guest('page', `w.scrollTo(0,0);d.querySelector('[data-testid="search-query"] input,[data-testid="search-query"]').focus();return true`);

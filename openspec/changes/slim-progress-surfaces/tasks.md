@@ -16,7 +16,7 @@
 - [x] 3.2 Keep the rail's `plan-title` heading as the recovered-read focus target (visually hidden beside a chooser, visible with a single plan); keep the age, span, source-warning and turn-observation facts visible on the metadata line, wrapping as whole items. Put the state pill, linked chips and whole-plan count on one line (label then count in reading order) on the rail, and title, pill, count and More on one line on the board; remove the visible linked-chips label, keeping it as the group's accessible name.
 - [x] 3.3 Remove the counts line under the bar; keep every per-state count in the bar's accessible summary; keep the header height stable while detail loads.
 - [x] 3.4 Fix the separator that starts a wrapped metadata line, with a rendered check that fails first at phone width.
-- [x] 3.5 Assert fit by measurement at 390, 375 and 320 CSS pixels in English, Russian and Simplified Chinese with the longest state label, a long title, several chips, a source warning and a stale update age; capture dark, light and phone before and after, including Map view with the map frame's height unchanged.
+- [x] 3.5 Assert fit by measurement at 390, 375 and 320 CSS pixels in English, Russian and Simplified Chinese with the longest state label, a long title, several chips, a source warning and a stale update age; capture dark, light and phone before and after, including Map view with the map frame's height unchanged where the rail has no footer bar or the frame already clears it (with a bar, the frame ends at or above the bar's top; see design, Rail footer).
 
 ## 4. One menu and the summary dialog
 
@@ -47,11 +47,11 @@
 
 ## 7. Rail footer and board sub-agent line
 
-- [ ] 7.1 Build the rail footer bar with the sub-agent and Needs you entries under their existing presence rules, in all four plan views and not on the surface panels; keep the incomplete-count indicator last in the reading content, directly above the bar; open each list in its sheet; keep failed and stale lines with retries visible at the bar; word an empty-but-recorded sub-agent entry "Nothing running now" or "None seen running".
-- [ ] 7.2 Stop restoring rail expansion from storage without rewriting the stored value; keep board expansion as it is.
-- [ ] 7.3 Turn the board's sub-agent section into one line under the plan that expands in place.
-- [ ] 7.4 Verify phone insets and on-screen keyboard, repaint and change of reading while a sheet is open, and plural forms in three languages; capture the rail in Map view before and after with the map frame unchanged.
-- [ ] 7.5 Update inbox, sub-agent activity, incomplete-count and release-journey tests and drivers.
+- [x] 7.1 Build the rail footer bar with the sub-agent and Needs you entries under their existing presence rules, in all four plan views and not on the surface panels; keep the incomplete-count indicator last in the reading content, directly above the bar; open each list in its sheet; keep failed and stale lines with retries visible at the bar; word an empty-but-recorded sub-agent entry "Nothing running now" or "None seen running".
+- [x] 7.2 Stop restoring rail expansion from storage without rewriting the stored value; keep board expansion as it is.
+- [x] 7.3 Turn the board's sub-agent section into one line under the plan that expands in place.
+- [x] 7.4 Verify phone insets and on-screen keyboard, repaint and change of reading while a sheet is open, and plural forms in three languages; capture the rail in Map view before and after, with the map frame unchanged where the rail has no bar or the frame already clears it, and otherwise ending at or above the bar's top (raised with the keyboard), never below 96 CSS pixels.
+- [x] 7.5 Update inbox, sub-agent activity, incomplete-count and release-journey tests and drivers.
 
 ## 8. Panel text
 
