@@ -327,17 +327,35 @@ export function documentChoices(documents: readonly DocumentEntry[]): DocumentCh
 export interface EvidenceView {
   /** Matched evidence by task position, one entry per reporting plan (two plans may report the same task). It never changes a mark, a count or a stage. */
   byTask: Map<string, TaskEvidence[]>;
-  /** Matches whose position holds no task of this reading: the file changed between the two reads, so they are not shown on any task. */
+  /** Matches that cannot be shown on a task of this reading: nothing at that position, other text there, or the text is not unique in the reading (the file changed between the two reads, or the reading cannot tell the task apart). They are shown on no task. */
   stale: TaskEvidence[];
 }
 
+/**
+ * The service's normalisation of task text for matching, kept in step with `normaliseTaskText` in service/openspec-evidence.ts
+ * (a test holds the two equal): compatibility form, case, collapsed white space, one leading outline number removed. Empty means unmatchable.
+ */
+export function normaliseTaskText(text: string): string {
+  const folded = text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+  return folded.replace(/^(?:\d+(?:\.\d+)+\.?|\d+[.)])\s+/, '').trim();
+}
+
+/**
+ * Attaches each match to a task only when this reading's row at the match's file and line holds exactly the matched text, and that
+ * text (normalised as the service matches) belongs to no other row of the reading. Evidence is read separately from the change, so a
+ * position alone could land on another task after an edit: anything else goes to `stale`.
+ */
 export function evidenceByTask(reading: Pick<ChangeReading, 'tasks'>, evidence: Pick<EvidenceReply, 'available' | 'matched'>): EvidenceView {
-  const present = new Set(reading.tasks.map(t => taskKey(t.file, t.line)));
+  const at = new Map(reading.tasks.map(t => [taskKey(t.file, t.line), t] as const));
+  const perText = new Map<string, number>();
+  for (const t of reading.tasks) { const n = normaliseTaskText(t.text); perText.set(n, (perText.get(n) ?? 0) + 1); }
   const view: EvidenceView = { byTask: new Map(), stale: [] };
   if (!evidence.available) return view;
   for (const m of evidence.matched) {
     const key = taskKey(m.task.file, m.task.line);
-    if (!present.has(key)) view.stale.push(m);
+    const row = at.get(key);
+    const unique = row !== undefined && (() => { const n = normaliseTaskText(row.text); return n !== '' && perText.get(n) === 1; })();
+    if (!row || row.text !== m.task.text || !unique) view.stale.push(m);
     else if (view.byTask.has(key)) view.byTask.get(key)!.push(m);
     else view.byTask.set(key, [m]);
   }

@@ -1419,7 +1419,7 @@ export function parseOpenSpecEvidence(body: string, _request: EvidenceRequest): 
   });
   const seen = new Set<string>();
   const matched = osList(v.matched, OS_MAX_EVIDENCE, 'evidence').map((m): TaskEvidence => {
-    check(isRec(m) && isRec(m.task) && isRelativePath(m.task.file, TEXT_CAPS.filePath) && isInt(m.task.line) && m.task.line >= 1 && (STATUSES as readonly unknown[]).includes(m.status)
+    check(isRec(m) && isRec(m.task) && isRelativePath(m.task.file, TEXT_CAPS.filePath) && isInt(m.task.line) && m.task.line >= 1 && osText(m.task.text, TEXT_CAPS.taskText) && (STATUSES as readonly unknown[]).includes(m.status)
       && (m.reporter === null || identifier(m.reporter)) && (m.assignee === null || identifier(m.assignee)), 'The OpenSpec evidence has an unreadable task match.');
     // Uniqueness is per plan: two plans may each report the same task, and neither match replaces the other.
     const owner = osPlanRef(m.plan);
@@ -1428,7 +1428,7 @@ export function parseOpenSpecEvidence(body: string, _request: EvidenceRequest): 
     seen.add(key);
     const since = m.since === null ? null : (check(isRec(m.since) && isoInstant(m.since.at) && typeof m.since.exact === 'boolean', 'The OpenSpec evidence has an unreadable time.'), { at: m.since.at as string, exact: m.since.exact as boolean });
     const blocker = m.blocker === null ? null : (check(isRec(m.blocker) && (m.blocker.reason === null || blockerText(m.blocker.reason)) && isoInstant(m.blocker.reportedAt), 'The OpenSpec evidence has an unreadable blocker.'), { reason: m.blocker.reason as string | null, reportedAt: m.blocker.reportedAt as string });
-    return { task: { file: m.task.file, line: m.task.line }, plan: osPlanRef(m.plan), status: m.status as TaskEvidence['status'], reporter: m.reporter as string | null, since, assignee: m.assignee as string | null, blocker };
+    return { task: { file: m.task.file, line: m.task.line, text: m.task.text }, plan: osPlanRef(m.plan), status: m.status as TaskEvidence['status'], reporter: m.reporter as string | null, since, assignee: m.assignee as string | null, blocker };
   });
   const unmatched = osList(v.unmatched, OS_MAX_EVIDENCE, 'unmatched task').map((u): UnmatchedReportedTask => {
     check(isRec(u) && osText(u.title, TEXT_CAPS.taskText) && (STATUSES as readonly unknown[]).includes(u.status), 'The OpenSpec evidence has an unreadable reported task.');

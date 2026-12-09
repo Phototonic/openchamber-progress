@@ -59,7 +59,7 @@ const evidenceRequest = (): EvidenceRequest => ({ ...changeRequest(), storeId: '
 const evidenceReply = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   available: true, reason: null,
   plans: [{ plan: { source: 'source-sample', plan: 'plan-1' }, title: 'Export work', lifecycle: 'active', reportedAt: '2026-01-02T03:04:05.000Z', archived: false, movedWithArchive: false }],
-  matched: [{ task: { file: 'tasks.md', line: 4 }, plan: { source: 'source-sample', plan: 'plan-1' }, status: 'working', reporter: 'session-1', since: { at: '2026-01-02T03:04:05.000Z', exact: false }, assignee: null, blocker: null }],
+  matched: [{ task: { file: 'tasks.md', line: 4, text: 'Add a test' }, plan: { source: 'source-sample', plan: 'plan-1' }, status: 'working', reporter: 'session-1', since: { at: '2026-01-02T03:04:05.000Z', exact: false }, assignee: null, blocker: null }],
   unmatched: [{ plan: { source: 'source-sample', plan: 'plan-1' }, title: 'Something else', status: 'pending' }],
   unattached: [], completeness: done, ...over,
 });
@@ -298,10 +298,18 @@ test('long lists are bounded by the reply budget, not by a small count; a task n
   const artifacts = Array.from({ length: 100 }, (_, i) => art(`artifact-${i}`, [], 'done'));
   const many = changeReading(worktree('add-export'), { stage: 'ready', artifacts, artifactCounts: { done: 100, total: 100, skipped: 0, exact: true }, applyRequires: ['artifact-0'], applyMissing: [], taskCounts: counts });
   assert.equal(parseOpenSpecChange(text({ route, reading: many, completeness: done }), changeRequest()).reading.artifacts!.length, 100);
-  const matched = Array.from({ length: 1500 }, (_, i) => ({ task: { file: 'tasks.md', line: i + 1 }, plan: { source: 'source-sample', plan: 'plan-1' }, status: 'pending', reporter: null, since: null, assignee: null, blocker: null }));
+  const matched = Array.from({ length: 1500 }, (_, i) => ({ task: { file: 'tasks.md', line: i + 1, text: `Task ${i}` }, plan: { source: 'source-sample', plan: 'plan-1' }, status: 'pending', reporter: null, since: null, assignee: null, blocker: null }));
   const unmatched = Array.from({ length: 1500 }, (_, i) => ({ plan: { source: 'source-sample', plan: 'plan-1' }, title: `Reported ${i}`, status: 'pending' }));
   const evidence = parseOpenSpecEvidence(text(evidenceReply({ matched, unmatched })), evidenceRequest());
   assert.deepEqual([evidence.matched.length, evidence.unmatched.length], [1500, 1500]);
+});
+
+test('the matched task text is kept, and task text cleaned for display is accepted as marked', () => {
+  const evidence = parseOpenSpecEvidence(text(evidenceReply()), evidenceRequest());
+  assert.deepEqual(evidence.matched[0]!.task, { file: 'tasks.md', line: 4, text: 'Add a test' });
+  const cleaned = { number: 1, text: 'Write the exporter', textTruncated: true, checked: false, file: 'tasks.md', line: 3, heading: null };
+  const read = parseOpenSpecChange(text({ route, reading: changeReading(worktree('add-export'), { tasks: [cleaned] }), completeness: done }), changeRequest());
+  assert.equal(read.reading.tasks[0]!.textTruncated, true, 'cleaned text keeps its shortened mark');
 });
 
 test('two plans may report the same task; one plan may not report it twice', () => {
@@ -470,6 +478,8 @@ test('malformed evidence is refused whole', () => {
     ['unknown lifecycle', r => { r.plans[0].lifecycle = 'completed'; }],
     ['time that is not an instant', r => { r.plans[0].reportedAt = 'yesterday'; }],
     ['one task matched twice by one plan', r => { r.matched.push({ ...r.matched[0] }); }],
+    ['match without the matched text', r => { delete r.matched[0].task.text; }],
+    ['match text over its cap', r => { r.matched[0].task.text = 'x'.repeat(5000); }],
     ['match with a path outside the change', r => { r.matched[0].task.file = '/workspace/sample/tasks.md'; }],
     ['blocker with an unreadable time', r => { r.matched[0].blocker = { reason: 'x', reportedAt: 'soon' }; }],
     ['unattached for another reason', r => { r.unattached = [{ plan: { source: 's', plan: 'p' }, title: 't', reason: 'whatever' }]; }],

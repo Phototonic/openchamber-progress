@@ -4,10 +4,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  ReadingGate, artifactProgress, changeKey, documentChoices, evidenceByTask, groupByStage, groupTasks, labelFor, listKey, mergeChangePage, projectArtifacts,
+  ReadingGate, artifactProgress, changeKey, documentChoices, evidenceByTask, groupByStage, groupTasks, labelFor, listKey, mergeChangePage, normaliseTaskText, projectArtifacts,
   retirementReason, storeKey, taskKey, taskProgress, uncheckedTasks, worktreeKey, type ReadingContext,
 } from '../../ui/shared/openspec.ts';
 import { TEXT_CAPS, type Artifact, type ChangeIdentity, type ChangeSummary, type DocumentEntry, type TaskCounts, type TaskRow } from '../../shared/openspec.ts';
+import { normaliseTaskText as serviceNormalise } from '../../service/openspec-evidence.ts';
 import { deriveDependencies } from '../../shared/dependency-derivation.ts';
 
 const scope = { account: 'account-a', directory: '/workspace/sample' };
@@ -367,18 +368,46 @@ test('document choices are ordered by kind, with spec deltas by capability and c
 
 // --- evidence ---------------------------------------------------------------------------------
 
-test('evidence attaches to a task by its position and never to another; a moved position is kept apart', () => {
-  const ev = (file: string, line: number) => ({ task: { file, line }, plan: { source: 's', plan: 'p' }, status: 'working' as const, reporter: null, since: null, assignee: null, blocker: null });
+const ev = (file: string, line: number, text: string, plan = 'p') => ({ task: { file, line, text }, plan: { source: 's', plan }, status: 'working' as const, reporter: null, since: null, assignee: null, blocker: null });
+
+test('evidence attaches only where the row at the position holds exactly the matched text', () => {
   const tasks = [row('tasks.md', 3, 1, null), row('tasks.md', 4, 2, null)];
-  const view = evidenceByTask({ tasks }, { available: true, matched: [ev('tasks.md', 4), ev('tasks.md', 9), ev('other.md', 3)] });
+  const view = evidenceByTask({ tasks }, { available: true, matched: [ev('tasks.md', 4, 'task 2'), ev('tasks.md', 9, 'task 2'), ev('other.md', 3, 'task 1')] });
   assert.deepEqual([...view.byTask.keys()], [taskKey('tasks.md', 4)]);
   assert.deepEqual(view.byTask.get(taskKey('tasks.md', 4))!.map(m => m.plan.plan), ['p']);
-  assert.deepEqual(view.stale.map(m => m.task.line), [9, 3]);
+  assert.deepEqual(view.stale.map(m => m.task.line), [9, 3], 'no row at the position, or another file');
   // Two plans may report the same task: both are kept, in the order sent.
-  const second = { ...ev('tasks.md', 4), plan: { source: 's', plan: 'q' } };
-  const both = evidenceByTask({ tasks }, { available: true, matched: [ev('tasks.md', 4), second] });
+  const both = evidenceByTask({ tasks }, { available: true, matched: [ev('tasks.md', 4, 'task 2'), ev('tasks.md', 4, 'task 2', 'q')] });
   assert.deepEqual(both.byTask.get(taskKey('tasks.md', 4))!.map(m => m.plan.plan), ['p', 'q']);
-  assert.equal(evidenceByTask({ tasks }, { available: false, matched: [ev('tasks.md', 4)] }).byTask.size, 0);
+  assert.equal(evidenceByTask({ tasks }, { available: false, matched: [ev('tasks.md', 4, 'task 2')] }).byTask.size, 0);
+});
+
+test('a shifted line that now holds a different task keeps the evidence off it', () => {
+  // The evidence was read for "Add a test" at line 4. Since then a task was inserted above it: line 4 holds another task now.
+  const after = [row('tasks.md', 3, 1, null), { ...row('tasks.md', 4, 2, null), text: 'Write the docs' }, { ...row('tasks.md', 5, 3, null), text: 'Add a test' }];
+  const view = evidenceByTask({ tasks: after }, { available: true, matched: [ev('tasks.md', 4, 'Add a test')] });
+  assert.equal(view.byTask.size, 0, 'not attached to the other task now at line 4');
+  assert.deepEqual(view.stale.map(m => m.task.text), ['Add a test'], 'and not guessed onto line 5 either');
+  // The text is compared exactly: another spelling at the same position is not the same task.
+  const respelled = evidenceByTask({ tasks: [{ ...row('tasks.md', 4, 2, null), text: 'Add a Test' }] }, { available: true, matched: [ev('tasks.md', 4, 'Add a test')] });
+  assert.equal(respelled.byTask.size, 0);
+  assert.equal(respelled.stale.length, 1);
+});
+
+test('text that two rows share is not attached to either', () => {
+  const rows = [{ ...row('tasks.md', 3, 1, null), text: 'Add a test' }, { ...row('tasks.md', 8, 2, null), text: '2. add  a TEST' }, { ...row('tasks.md', 9, 3, null), text: 'Document it' }];
+  const view = evidenceByTask({ tasks: rows }, { available: true, matched: [ev('tasks.md', 3, 'Add a test'), ev('tasks.md', 9, 'Document it')] });
+  assert.deepEqual([...view.byTask.keys()], [taskKey('tasks.md', 9)], 'the shared text is ambiguous in this reading, the unique one attaches');
+  assert.deepEqual(view.stale.map(m => m.task.line), [3]);
+  // A row whose text normalises to nothing is unmatchable.
+  const empty = evidenceByTask({ tasks: [{ ...row('tasks.md', 3, 1, null), text: '  ' }] }, { available: true, matched: [ev('tasks.md', 3, '  ')] });
+  assert.equal(empty.byTask.size, 0);
+});
+
+test('the interface normalises task text exactly as the service does', () => {
+  for (const text of ['Add a test', '  add   A TEST ', '1. Write it', '1.2 Write it', '1.2.3. Write it', '2) Write it', '3 retries', 'Ａｄｄ ｉｔ', 'İstanbul', '\t12. Done\n', '', '1.', '1.5x faster']) {
+    assert.equal(normaliseTaskText(text), serviceNormalise(text), JSON.stringify(text));
+  }
 });
 
 // --- scope ------------------------------------------------------------------------------------
