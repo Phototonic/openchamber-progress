@@ -6,7 +6,7 @@
 // and the heading, so the slot starts with the scope. On the board the slot paints all five.
 import { mountSelect, type SelectOption } from '@openchamber/sdk/ui';
 import {
-  ROUTE_REASONS,
+  INCOMPLETE_REASONS, ROUTE_REASONS,
   type ChangeIdentity, type ChangeSummary, type Completeness, type Gap, type ReasonCode, type RouteInfo, type RouteReason, type StageOrUnknown,
 } from '../../shared/openspec.ts';
 import { button, el, loadingBlock, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
@@ -155,14 +155,16 @@ const cutShort = (completeness: Completeness) => !completeness.complete && compl
 const LISTING_SKIPS: readonly ReasonCode[] = ['file-linked', 'path-refused'];
 /**
  * A list's completeness also carries each listed change's own gaps, which the line counts as files not read. The list
- * itself may be incomplete when it was cut short, when the reader skipped an entry, or for any reason no listed change
- * explains (a listing that could not be read at all, for one).
+ * itself may be incomplete when it was cut short, when the reader skipped an entry, or for any reason of incompleteness
+ * no listed change explains (a listing that could not be read at all, for one). Facts stated beside a reading (an
+ * archive read from files, repositories that need the command) are not gaps.
  */
 function listCutShort(page: ListPage): boolean {
   const completeness = page.reply.completeness;
   if (completeness.complete) return false;
   const explained = new Set(page.changes.flatMap(c => c.gaps.map(g => g.reason)));
-  return completeness.reasons.some(r => LIST_REASONS.includes(r) || LISTING_SKIPS.includes(r) || !explained.has(r));
+  return completeness.reasons.some(r => LIST_REASONS.includes(r) || LISTING_SKIPS.includes(r)
+    || ((INCOMPLETE_REASONS as readonly ReasonCode[]).includes(r) && !explained.has(r)));
 }
 
 function stageRoute(read: Extract<Read<ListPage>, { state: 'ready' }>): RouteFacts {
@@ -424,6 +426,16 @@ function archivedGroup(changes: ChangeSummary[], slot: StageBoardSlot): HTMLElem
   if (read?.state === 'loading') fold.append(loadingBlock(locale));
   else if (read?.state === 'failed') fold.append(failedBlock('openspec-archived-failed', 'openspec-archived-retry', slot.calls.refreshList, locale));
   else if (page) {
+    // The archive is its own listing: its count is qualified here, by the same rules as the route line's.
+    const notRead = unreadFiles(page.changes.flatMap(c => c.gaps));
+    const incomplete = listCutShort(page);
+    if (notRead > 0 || incomplete) {
+      const note = testid(el('p', 'ap-meta ap-os-archived-note'), 'openspec-archived-note');
+      if (notRead > 0) note.append(el('span', '', say('someNotRead', locale, { n: notRead })));
+      if (incomplete) note.append(el('span', '', say('mayBeIncomplete', locale)));
+      markLineStarts(note);
+      fold.append(note);
+    }
     if (changes.length) fold.append(rowsList(changes, slot, 'archived'));
     const more = continuation(page, true, slot);
     if (more) fold.append(more);
@@ -629,6 +641,7 @@ export const BOARD_VIEW_CSS = `
 .ap-openspec .ap-os-scope .oc-sdk-trigger{max-width:100%}
 .ap-openspec .ap-os-scope .oc-sdk-trigger-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ap-openspec .ap-os-archived>summary{color:var(--oc-muted)}
+.ap-openspec .ap-os-archived-note{margin:2px 0 4px}
 .ap-openspec .ap-os-state{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:0}
 @media(forced-colors:active){.ap-openspec button.ap-os-row:focus-visible{outline-color:Highlight}.ap-openspec button.ap-os-row[aria-current="true"]{outline:2px solid Highlight;outline-offset:-2px}.ap-openspec .ap-plan-status{border:1px solid CanvasText}}
 @media(pointer:coarse){${coarse(`html:not([${PHONE_LAYOUT_HOOKS.pointer}="fine"])`)}}

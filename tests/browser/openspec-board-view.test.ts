@@ -207,6 +207,29 @@ test('rows are grouped under the five stages in order, empty stages take no room
   assert.equal(row.dataset.focusKey, JSON.stringify([null, 'split-reports', null]));
 });
 
+test('an opened Archived group qualifies its count when its own listing is incomplete or a file was not read', () => {
+  const archivedPage = (reasons: string[], changes: unknown[] = ARCHIVED) => page(changes, { reply: { ...page(changes).reply, completeness: { complete: reasons.length === 0, reasons } } });
+  const note = (archived: unknown) => render(stageSlot({ archived: ready(archived) }).slot).hook('openspec-stage-archived')!.hook('openspec-archived-note');
+  // Linked archive folders were skipped: the active list is complete, the archive is not.
+  const skipped = render(stageSlot({ archived: ready(archivedPage(['file-linked'])) }).slot);
+  assert.equal(skipped.hook('openspec-stage-route')!.children.some(c => c.textContent === 'the list may be incomplete'), false, 'the active list is complete');
+  const group = skipped.hook('openspec-stage-archived')!;
+  assert.equal(group.hook('openspec-archived-toggle')!.textContent, 'Archived · 1');
+  const qualified = group.hook('openspec-archived-note')!;
+  assert.deepEqual(qualified.children.map(c => c.textContent), ['the list may be incomplete']);
+  assert.ok(group.children[0]!.children.indexOf(qualified) < group.children[0]!.children.indexOf(group.querySelector('ul')!), 'before its rows');
+  // A file not read in an archived change is counted, and the list stays whole.
+  const unread = [change(wt('old-export', '2026-11-30-old-export'), 'archived', { tasks: { tracking: 'tracked', checked: 0, total: null, exact: false }, gaps: [{ reason: 'file-unreadable', file: 'changes/archive/2026-11-30-old-export/tasks.md' }] })];
+  assert.deepEqual(note(archivedPage(['file-unreadable'], unread))!.children.map(c => c.textContent), ['files not read: 1']);
+  // A fact beside the reading is not a gap: an archive read from files, as on the command route, stays unqualified.
+  assert.equal(note(archivedPage(['archived-from-files'])), null);
+  assert.equal(note(archivedPage([])), null);
+  for (const l of LANGUAGES) {
+    const text = render(stageSlot({ locale: l, archived: ready(archivedPage(['path-refused'])) }).slot).hook('openspec-archived-note')!.textContent;
+    assert.equal(text, S.mayBeIncomplete![l]);
+  }
+});
+
 test('Archived is closed and unread until opened; opened, it lists its rows and states unchecked tasks', () => {
   const closed = stageSlot();
   const board = render(closed.slot);
