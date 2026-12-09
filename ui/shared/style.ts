@@ -296,9 +296,11 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 /* Rail footer bar (sub-agents and Needs you): last in the rail root, sticky to the frame's bottom
    edge above the inset and keyboard, taking its own height so the content above can scroll clear of
    it. A rail with the bar fills the frame, so the bar (and a sheet anchored above it) starts at the
-   bottom edge even under a short plan. The map's own frame-height rule is untouched. */
+   bottom edge even under a short plan. Its margin cancels the root's bottom padding except the
+   keyboard, so at the end of the reading the bar rests on the keyboard edge without covering the
+   last content. The rail map leaves room for it (dependency-map-view.ts, mapViewportHeight). */
 .ap[data-surface="panel"]:has(>.ap-rail-footer){min-block-size:100dvh}
-.ap-rail-footer{position:sticky;bottom:var(--ap-keyboard-height,0px);z-index:10;display:flex;flex-direction:column;gap:6px;min-width:0;margin-top:auto;margin-inline:calc(-1 * max(14px,var(--ap-safe-left,env(safe-area-inset-left,0px)))) calc(-1 * max(14px,var(--ap-safe-right,env(safe-area-inset-right,0px))));margin-bottom:calc(-16px - var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) - var(--ap-keyboard-height,0px));padding:8px max(14px,var(--ap-safe-right,env(safe-area-inset-right,0px))) calc(8px + var(--ap-safe-bottom,env(safe-area-inset-bottom,0px))) max(14px,var(--ap-safe-left,env(safe-area-inset-left,0px)));background:var(--oc-bg);border-top:1px solid var(--oc-border)}
+.ap-rail-footer{position:sticky;bottom:var(--ap-keyboard-height,0px);z-index:10;display:flex;flex-direction:column;gap:6px;min-width:0;margin-top:auto;margin-inline:calc(-1 * max(14px,var(--ap-safe-left,env(safe-area-inset-left,0px)))) calc(-1 * max(14px,var(--ap-safe-right,env(safe-area-inset-right,0px))));margin-bottom:calc(-16px - var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)));padding:8px max(14px,var(--ap-safe-right,env(safe-area-inset-right,0px))) calc(8px + var(--ap-safe-bottom,env(safe-area-inset-bottom,0px))) max(14px,var(--ap-safe-left,env(safe-area-inset-left,0px)));background:var(--oc-bg);border-top:1px solid var(--oc-border)}
 .ap-footer-alerts{display:flex;flex-direction:column;gap:4px;min-width:0}
 .ap-footer-alert{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;min-width:0;font-size:12px}
 .ap-footer-alert>.ap-sub-notes{padding:0}
@@ -310,7 +312,7 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-footer-entry:focus-visible{outline:2px solid var(--oc-focus,var(--oc-info));outline-offset:2px}
 .ap-footer-label{font-weight:600}
 .ap-sub-entry .ap-sub-part{white-space:normal;overflow-wrap:anywhere}
-.ap-rail-footer .ap-footer-sheet{position:absolute;left:max(8px,var(--ap-safe-left,env(safe-area-inset-left,0px)));right:max(8px,var(--ap-safe-right,env(safe-area-inset-right,0px)));bottom:calc(100% + 6px);max-height:min(28rem,calc((100dvh - var(--ap-keyboard-height,0px) - var(--ap-safe-bottom,env(safe-area-inset-bottom,0px))) * .6),calc(100dvh - var(--ap-keyboard-height,0px) - var(--ap-rail-footer-height,calc(var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) + 4.5rem)) - 6px - max(8px,var(--ap-safe-top,0px))))}
+.ap-rail-footer .ap-footer-sheet{position:absolute;left:max(8px,var(--ap-safe-left,env(safe-area-inset-left,0px)));right:max(8px,var(--ap-safe-right,env(safe-area-inset-right,0px)));bottom:calc(100% + 6px);max-height:min(28rem,calc((100dvh - var(--ap-keyboard-height,0px) - var(--ap-safe-bottom,env(safe-area-inset-bottom,0px))) * .6),calc(100dvh - var(--ap-keyboard-height,0px) - var(--ap-rail-footer-height,50dvh) - 6px - max(8px,var(--ap-safe-top,0px))))}
 .ap-footer-sheet.ap-census{display:flex;gap:0}
 .ap-footer-sheet .ap-overlay-body{display:flex;flex-direction:column;gap:8px}
 .ap-footer-sheet .ap-census-head{flex-wrap:wrap;align-items:flex-start}
@@ -323,6 +325,8 @@ html[data-device-pointer="coarse"] .ap-footer-entry{min-height:44px}
 /* Keyboard focus is scrolled clear of the bar, not behind it: the keyboard plus the measured bar
    (its border box already holds the bottom safe area), with an estimate until it is measured */
 html:not([data-oc-surface="status"]):has(.ap-rail-footer){scroll-padding-bottom:calc(var(--ap-keyboard-height,0px) + var(--ap-rail-footer-height,calc(var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) + 4.5rem)) + 8px)}
+/* With a sheet open, a reveal or a focused control lands above the sheet too */
+html:not([data-oc-surface="status"]):has(.ap-rail-footer .ap-footer-sheet){scroll-padding-bottom:calc(var(--ap-keyboard-height,0px) + var(--ap-rail-footer-height,calc(var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) + 4.5rem)) + var(--ap-rail-sheet-height,0px) + 14px)}
 @media(forced-colors:active){.ap-rail-footer{border-top-color:CanvasText}.ap-footer-entry{border-color:CanvasText}.ap-footer-entry[aria-expanded="true"]{border-color:Highlight}.ap-footer-entry:focus-visible{outline-color:Highlight}}
 /* Board: one sub-agent line under the plan that expands in place */
 .ap-sub-line>summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;min-height:28px;padding:2px 0;cursor:pointer;list-style:none}

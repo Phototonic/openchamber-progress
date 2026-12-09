@@ -55,7 +55,8 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
   runInNewContext(`${js}\nObject.assign(exports, { ${exposed} });\n${historyIntent}`, { exports, queueMicrotask, document: { addEventListener() {}, getElementById: () => null }, window: frameWindow, require: (path: string) => {
     if (overrides[path]) return overrides[path];
     if (childPlanProgressModules[path]) return childPlanProgressModules[path];
-    if (path.endsWith('/app.ts')) return { startView: (value: any) => { spec = value; } };
+    // Every real context has the frame's overlay owner; these contexts open none.
+    if (path.endsWith('/app.ts')) return { startView: (value: any) => { spec = { ...value, paint: (root: any, vc: any) => { vc.overlay ??= { reading: null, current: () => null, close: () => false }; return value.paint(root, vc); } }; } };
     if (path.endsWith('/i18n.ts')) return { resolveLanguage };
     if (path.endsWith('/model.ts')) return model;
     if (path.endsWith('/history-map-reading.ts')) return { restoreHistoryMapFocus() {}, historyMapReading: () => ({ historyNotice: () => null, map() {}, cancel() {} }) };
@@ -151,7 +152,10 @@ test('rail reconciles a previous plan panel before choosing the cached plan Map 
 });
 
 test('rail: the footer bar ends every plan view after the reading, and a surface panel paints none', async () => {
-  const part = (id: string) => ({ id, group: { text: id, dataset: { testid: `${id}-group` } }, alerts: [] as unknown[] });
+  let alerts: unknown[] = [];
+  const retried: string[] = [];
+  const alert = (id: string) => ({ dataset: { testid: `${id}-alert` }, querySelectorAll: () => [{ addEventListener: () => retried.push(id) }] });
+  const part = (id: string) => ({ id, group: { text: id, dataset: { testid: `${id}-group` }, querySelector: () => ({ dataset: { testid: `${id}-entry` } }) }, alerts: alerts.filter((a: any) => a.dataset.testid === `${id}-alert`) });
   const overrides = {
     '../shared/census-view.ts': { runClaim: () => null, railSubagents: () => part('subagents') },
     '../shared/inbox-view.ts': { CompactInbox, revealInboxTask() {}, railInbox: () => part('needs-you') },
@@ -175,12 +179,37 @@ test('rail: the footer bar ends every plan view after the reading, and a surface
     const groups = bar.childNodes.at(-1).childNodes.map((n: any) => n.dataset.testid);
     assert.deepEqual(groups, ['subagents-group', 'needs-you-group'], 'sub-agents first, then Needs you');
   }
+  // Failed and stale lines with their retries sit at the bar, above the entries, in part order.
+  alerts = [alert('needs-you'), alert('subagents')];
+  const withAlerts = paint('list').at(-1);
+  const box = withAlerts.childNodes[0];
+  assert.equal(box.dataset.testid, 'rail-footer-alerts', 'the alerts lead the bar');
+  assert.deepEqual(box.childNodes.map((n: any) => n.dataset.testid), ['subagents-alert', 'needs-you-alert']);
+  assert.deepEqual(withAlerts.childNodes.at(-1).childNodes.map((n: any) => n.dataset.testid), ['subagents-group', 'needs-you-group']);
+  assert.deepEqual(retried.sort(), ['needs-you', 'subagents'], 'each retry hands focus to its own entry on success');
+  alerts = [];
   for (const panel of ['sessions', 'setup', 'troubleshooting']) {
     let closed = 0;
     const appended = paint('list', panel, () => { closed++; return true; });
     assert.equal(appended.some(n => n?.dataset?.testid === 'rail-footer'), false, `${panel}: no bar under a surface panel`);
     await Promise.resolve();
     assert.equal(closed, 1, `${panel}: an open sheet whose entry is gone closes`);
+  }
+});
+
+test('rail: an open sheet closes on the no-read and action-context paints, which have no footer bar', async () => {
+  for (const state of ['no-read', 'action-context'] as const) {
+    const h = surfaceHarness('panel'), { vc } = shellContext();
+    let closed = 0;
+    vc.overlay = { reading: 'reading', current: () => ({ id: 'needs-you', kind: 'sheet' }), close: () => { closed++; return true; } };
+    vc.failure = null; vc.retry = () => {}; vc.handoff = () => {};
+    if (state === 'no-read') vc.read = null;
+    else { vc.progressContext = 'invalid'; vc.progressAction = false; }
+    const appended: any[] = [];
+    h.spec.paint({ dataset: {}, prepend() {}, append: (...nodes: any[]) => { appended.push(...nodes); h.nodes.push(...nodes); }, querySelector: () => null }, vc);
+    assert.equal(appended.some(n => n?.dataset?.testid === 'rail-footer'), false, `${state}: no bar`);
+    await Promise.resolve();
+    assert.equal(closed, 1, `${state}: the open sheet closes after the paint`);
   }
 });
 

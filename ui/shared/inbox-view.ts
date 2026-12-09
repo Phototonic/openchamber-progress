@@ -377,15 +377,15 @@ export interface CompactInboxOptions {
  * The board's one disclosure (its trigger mounts in the top bar), scoped rows and one in-place
  * reading. The rail uses `railInbox`, its footer entry and sheet. No task or host composer writes.
  */
-export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxOptions) {
-  const { state, surface } = options, device = panel.device;
-  state.reconcile(options.identity, surface === 'page');
-  if (surface === 'page' && !options.shownPlan) state.all = true;
+export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxOptions & { triggerMount: HTMLElement }) {
+  const { state } = options, device = panel.device, surface = 'page' as const;
+  state.reconcile(options.identity, true);
+  if (!options.shownPlan) state.all = true;
   const t = inboxCopy(env.locale), c = compactInboxCopy(env.locale);
   const isHidden = (row: InboxRowView) => device?.hidden(hiddenItemKey(panel.storeId ?? '', row)) ?? false;
   const scoped = scopeInbox(panel.model, state.all ? null : options.keys, options.stale === null && (state.all || options.scopeComplete), device, panel.storeId);
   const { model: m } = scoped;
-  const countModel = surface === 'page' && !state.all ? scopeInbox(panel.model, null, options.stale === null, device, panel.storeId).model : m;
+  const countModel = !state.all ? scopeInbox(panel.model, null, options.stale === null, device, panel.storeId).model : m;
   const hidden = panel.model.needsYou.filter(isHidden);
   if (state.opened && !m.needsYou.some(row => row.rowKey === state.opened)) state.opened = null;
   if (state.undo && !device?.hidden(state.undo)) state.undo = null;
@@ -407,21 +407,17 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
     toggle.append(count);
   }
   toggle.addEventListener('click', () => {
-    if (!expanded && surface === 'page') { state.all = true; state.opened = null; }
+    if (!expanded) { state.all = true; state.opened = null; }
     if (device && device.error !== 'read') void device.setExpanded(surface, !expanded).then(ok => { if (ok && state.matches(options.identity)) { state.expanded = null; options.changed(); } }); else state.expanded = !expanded;
     options.changed();
   });
-  if (options.triggerMount) {
-    options.triggerMount.append(toggle);
-    toggle.setAttribute('aria-controls', 'ap-inbox-reading');
-    box.id = 'ap-inbox-reading';
-    box.hidden = !expanded;
-    // Keep the board trigger and its controlled region mounted. Build cards from the
-    // latest reading when the user opens it. The rail keeps its inline disclosure.
-    if (surface === 'page' && !expanded) return box;
-  } else {
-    const h = testid(el('h2', 'ap-inbox-title'), 'needs-you-heading'); h.append(toggle); box.append(h);
-  }
+  options.triggerMount.append(toggle);
+  toggle.setAttribute('aria-controls', 'ap-inbox-reading');
+  box.id = 'ap-inbox-reading';
+  box.hidden = !expanded;
+  // Keep the board trigger and its controlled region mounted. Build cards from the
+  // latest reading when the user opens it.
+  if (!expanded) return box;
   if (m.availability !== 'ready') {
     box.append(testid(warningLine(m.availability === 'unsupported' ? t.unsupported : m.availability === 'unverified' ? t.unverified : t.invalid, 'info', 'p'), 'needs-you-unavailable'));
     if (options.retry) button(box, 'needs-you-retry', t.retry, options.retry, 'ghost');
@@ -432,7 +428,7 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
     if (options.retry) button(box, 'needs-you-retry', t.retry, options.retry, 'ghost');
   }
   // Recording state belongs to the surface's one non-dismissible recording line.
-  const wait = surface === 'page' && expanded ? oldestWait() : null;
+  const wait = oldestWait();
   const body = inboxContent({ panel, env, options, state, m, hidden, surface, lead: wait && longestWaitLine(wait, env.locale) });
   body.hidden = !expanded;
   box.append(body);

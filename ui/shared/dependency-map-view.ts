@@ -783,8 +783,11 @@ export function createDependencyMapView(): DependencyMapView {
   function revealInPage(node: HTMLElement) {
     const r = node.getBoundingClientRect(), page = node.ownerDocument.scrollingElement;
     if (!page) return;
-    if (r.top < 0) page.scrollTop += r.top - 8;
-    else if (r.bottom > innerHeight) page.scrollTop += Math.min(r.top - 8, r.bottom - innerHeight + 8);
+    // The page's scroll padding keeps the rail's footer bar, an open sheet and the keyboard clear.
+    const style = getComputedStyle(page), top = parseFloat(style.scrollPaddingTop) || 0;
+    const bottom = innerHeight - (parseFloat(style.scrollPaddingBottom) || 0);
+    if (r.top < top) page.scrollTop += r.top - top - 8;
+    else if (r.bottom > bottom) page.scrollTop += Math.min(r.top - top - 8, r.bottom - bottom + 8);
   }
   /** `settle`: this is the post-connect pass, after the owner's own focus restoration. */
   function tryFocus(settle: boolean) {

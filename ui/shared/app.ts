@@ -1999,13 +1999,16 @@ export function startView<U>(spec: ViewSpec<U>) {
       // the content, directly above the bar (docs/ui.md, Surfaces › Rail footer bar).
       const footer = root.querySelector<HTMLElement>(':scope > [data-testid="rail-footer"]');
       footer?.remove();
-      incomplete.paint(root, {
-        facts: vc.countFacts, store: vc.read?.storeId ?? '',
-        surface: spec.surface, device: deviceView, runs: paintedRuns, inbox: vc.inbox, locale: vc.env.locale,
-        lastGoodAt: vc.lastGoodAt,
-        refresh: vc.refreshSerial,
-      });
-      if (footer) root.append(footer);
+      try {
+        incomplete.paint(root, {
+          facts: vc.countFacts, store: vc.read?.storeId ?? '',
+          surface: spec.surface, device: deviceView, runs: paintedRuns, inbox: vc.inbox, locale: vc.env.locale,
+          lastGoodAt: vc.lastGoodAt,
+          refresh: vc.refreshSerial,
+        });
+      } finally {
+        if (footer) root.append(footer);
+      }
       root.dataset.countScope = JSON.stringify([identity, vc.session?.id, scopeKey(currentScope()), paintedRunScope]);
     }
     document.documentElement.lang = vc.env.locale;

@@ -480,6 +480,7 @@ const ENTRY: Record<InterfaceLanguage, EntryWords> = {
   },
 };
 const ENTRY_NAME: Record<InterfaceLanguage, string> = { en: 'Sub-agents: ', ru: 'Субагенты: ', 'zh-CN': '子智能体：' };
+const ENTRY_SEPARATOR: Record<InterfaceLanguage, string> = { en: ', ', ru: ', ', 'zh-CN': '，' };
 /**
  * The rail footer entry's words: the lead line made self-describing with the noun on its first part
  * ("1 sub-agent running · 2 failed"), with plural forms and plus marks; with no current part but
@@ -515,8 +516,10 @@ export function railSubagents(v: SubagentsView, overlay: OverlayOwner): { id: st
   entry.type = 'button';
   entry.title = c.subagents;
   const words = subagentEntryText(r.summary, r.livePartial, language);
-  if (words[0].kind === 'none') entry.append(el('span', 'ap-sr', ENTRY_NAME[language]));
-  for (const w of words) {
+  // Spoken as "Sub-agents: 1 running, 1 failed": the noun first, the parts kept apart.
+  entry.append(el('span', 'ap-sr', ENTRY_NAME[language]));
+  for (const [i, w] of words.entries()) {
+    if (i) entry.append(el('span', 'ap-sr', ENTRY_SEPARATOR[language]));
     const part = el('span', 'ap-sub-part');
     part.dataset.kind = w.kind;
     const mark = el('span', 'ap-obs-mark');

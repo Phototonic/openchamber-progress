@@ -323,9 +323,15 @@ try {
     check(`${f}-keyboard:padding-clears-keyboard`, pad.keyboard === 300 && pad.safe === 34 && pad.bottom >= 300 + 34 && Math.abs(pad.scroll - scrollWanted) <= 1, { ...pad, scrollWanted });
     const expectedTop = f === 'panel' ? 14 : PHONE.insets.top;
     check(`${f}-insets:top-spacing`, pad.top === expectedTop && pad.first >= expectedTop, pad);
-    // The last essential control can be scrolled above the occluded band.
-    const last = await guest<any>(f, `const n=[...d.querySelectorAll('button:not(:disabled),summary,input:not(:disabled)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-sr,[hidden]')).at(-1);n?.scrollIntoView({block:'end',behavior:'instant'});return new Promise(resolve=>w.requestAnimationFrame(()=>{const r=n?.getBoundingClientRect();resolve({top:r?.top,bottom:r?.bottom,limit:w.innerHeight-334,hook:n?.closest('[data-testid]')?.dataset.testid})}))`);
+    // The last essential reading control (not one of the rail footer bar's own) can be scrolled above
+    // the occluded band: the keyboard and inset, and on the rail the bar riding on the keyboard.
+    const last = await guest<any>(f, `const n=[...d.querySelectorAll('button:not(:disabled),summary,input:not(:disabled)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-sr,[hidden],[data-testid="rail-footer"]')).at(-1);n?.scrollIntoView({block:'end',behavior:'instant'});return new Promise(resolve=>w.requestAnimationFrame(()=>{const r=n?.getBoundingClientRect(),bar=d.querySelector('main > [data-testid="rail-footer"]')?.getBoundingClientRect();resolve({top:r?.top,bottom:r?.bottom,limit:bar?bar.top:w.innerHeight-334,hook:n?.closest('[data-testid]')?.dataset.testid})}))`);
     check(`${f}-keyboard:last-control-above-keyboard`, last.top >= -1 && last.bottom <= last.limit + 1, last);
+    // At the end of the reading the last content (the indicator when present) clears the bar, and the
+    // bar rests on the keyboard edge rather than being lifted over the content.
+    const end = await guest<any>(f, `w.scrollTo(0,d.documentElement.scrollHeight);return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>{const main=d.querySelector('main'),bar=main.querySelector(':scope > [data-testid="rail-footer"]'),content=bar?bar.previousElementSibling:main.lastElementChild,c=content?.getBoundingClientRect(),b=bar?.getBoundingClientRect();resolve({content:content?.dataset.testid??content?.className,contentBottom:c&&Math.round(c.bottom),barTop:b?Math.round(b.top):null,barBottom:b?Math.round(b.bottom):null,limit:w.innerHeight-300,innerHeight:w.innerHeight})})))`);
+    check(`${f}-keyboard:reading-end-clears-bar-and-keyboard`, end.contentBottom !== undefined && (end.barTop === null ? end.contentBottom <= end.limit + 1 : end.contentBottom <= end.barTop + 1 && Math.abs(end.barBottom - end.limit) <= 1), end);
+    await guest(f, `w.scrollTo(0,0);return true`);
   }
   // Keyboard focus walk: the focused control is kept out of the occluded band by scroll padding.
   await show('page');

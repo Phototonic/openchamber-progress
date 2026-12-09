@@ -2890,9 +2890,12 @@ export function loadingBlock(locale: InterfaceLanguage = 'en') {
  */
 export const recoveredHeading = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="plan-list-heading"], [data-testid="plan-title"], [data-testid="status-plan-title"], [data-testid="empty-state"], [data-testid="unscoped-state"], [data-testid="setup-needed"], [data-testid="setup-status-heading"]');
 /** Try again on a failed or stale read: the banner leaves on success, so focus goes to the owning heading once. */
-export const retryRead = (vc: { handoff: (h: { heading: (root: HTMLElement) => HTMLElement | null; notice: (heading: HTMLElement, locale?: InterfaceLanguage) => string }) => void; retry: () => void; env?: Pick<Env, 'locale'> }, locale: InterfaceLanguage = 'en') => () => {
+/** The outcome a successful Try again announces where focus lands ("Progress loaded again", or Setup). */
+export const recoveredNotice = (vc: { env?: Pick<Env, 'locale'> }, locale: InterfaceLanguage = 'en') => (h: HTMLElement, currentLocale: InterfaceLanguage = (vc.env?.locale as InterfaceLanguage | undefined) ?? locale) =>
   // A service that answers but is not set up recovers into its setup state, not into progress.
-  vc.handoff({ heading: recoveredHeading, notice: (h, currentLocale = vc.env?.locale ?? locale) => say(/^setup-/.test(h.dataset.testid ?? '') ? 'Setup is needed' : 'Progress loaded again', currentLocale) });
+  say(/^setup-/.test(h.dataset.testid ?? '') ? 'Setup is needed' : 'Progress loaded again', currentLocale);
+export const retryRead = (vc: { handoff: (h: { heading: (root: HTMLElement) => HTMLElement | null; notice: (heading: HTMLElement, locale?: InterfaceLanguage) => string }) => void; retry: () => void; env?: Pick<Env, 'locale'> }, locale: InterfaceLanguage = 'en') => () => {
+  vc.handoff({ heading: recoveredHeading, notice: recoveredNotice(vc, locale) });
   vc.retry();
 };
 

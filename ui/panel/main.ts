@@ -3,7 +3,7 @@ import { taskHistoryReading } from '../shared/task-history-reading.ts';
 import { revisionHistory } from '../shared/revision-history-reading.ts';
 import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
 import { RecentMemory } from '../shared/refresh.ts';
-import { advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, peopleBlock, planDetail, planPicker, ProgressShell, quietNotice, recoveredHeading, retryRead, staleBlock, testid } from '../shared/components.ts';
+import { advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, peopleBlock, planDetail, planPicker, ProgressShell, quietNotice, recoveredHeading, recoveredNotice, retryRead, staleBlock, testid } from '../shared/components.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
 import { CompactInbox, railInbox, revealInboxTask, type FooterPart } from '../shared/inbox-view.ts';
@@ -14,7 +14,7 @@ import { contextListScope, contextScope, projectsFor } from '../shared/scope.ts'
 import { initialSetupUi, reloadNote, retireSetupSteps, setupBlock, type SetupUi } from '../shared/setup.ts';
 import { cleanupBlock, cleanupNotice } from '../shared/cleanup-view.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
-import { railSubagents, runClaim } from '../shared/census-view.ts';
+import { railSubagents, runClaim, SUBAGENT_SHEET } from '../shared/census-view.ts';
 import { planProject, sessionLabel } from '../shared/live.ts';
 import { createMapFrame, missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-view.ts';
 import { warningLine } from '../shared/primitives.ts';
@@ -103,26 +103,35 @@ function setupNeeded(vc: ViewContext<Ui>, t: (typeof messages)[InterfaceLanguage
 }
 /**
  * The painted bar's height as `--ap-rail-footer-height` on the document, so an open sheet above it
- * never reaches past the top of the rail (a tall bar: alerts, wrapped entries, the keyboard up).
+ * never reaches past the top of the rail (a tall bar: alerts, wrapped entries, the keyboard up), and
+ * the open sheet's as `--ap-rail-sheet-height`, so a revealed task or a focused control is scrolled
+ * into the space above the sheet rather than behind it.
  */
+const FOOTER_VARS = { bar: '--ap-rail-footer-height', sheet: '--ap-rail-sheet-height' } as const;
 const footerHeight = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver((entries) => {
-  const box = entries.find(e => e.target === trackedFooter);
-  // A replaced bar reports 0 as it leaves; track the one now shown instead.
-  if (!box || !trackedFooter?.isConnected) { trackFooter(); return; }
-  const height = Math.ceil(box.borderBoxSize?.[0]?.blockSize ?? trackedFooter.offsetHeight);
-  // 0 only while the frame is hidden: keep the last real height (or the stylesheet's estimate).
-  if (height > 0) document.documentElement.style.setProperty('--ap-rail-footer-height', `${height}px`);
+  // A replaced bar or sheet reports 0 as it leaves; track the ones now shown instead.
+  if (!trackedFooter.bar?.isConnected || (trackedFooter.sheet && !trackedFooter.sheet.isConnected)) { trackFooter(); return; }
+  for (const kind of ['bar', 'sheet'] as const) {
+    const node = trackedFooter[kind], box = node && entries.find(e => e.target === node);
+    if (!node || !box) continue;
+    const height = Math.ceil(box.borderBoxSize?.[0]?.blockSize ?? node.offsetHeight);
+    // 0 only while the frame is hidden: keep the last real height (or the stylesheet's estimate).
+    if (height > 0) document.documentElement.style.setProperty(FOOTER_VARS[kind], `${height}px`);
+  }
 });
-let trackedFooter: HTMLElement | null = null;
+let trackedFooter: { bar: HTMLElement | null; sheet: HTMLElement | null } = { bar: null, sheet: null };
 let footerWatch = false;
-/** Observe the bar that is actually in the document (border box: its bottom padding holds the safe area). */
+/** Observe the bar and open sheet that are actually in the document (border box: the bar's bottom padding holds the safe area). */
 function trackFooter() {
   if (!footerHeight) return;
   const bar = document.querySelector<HTMLElement>('main > [data-testid="rail-footer"]');
-  if (bar === trackedFooter) return;
+  const sheet = bar?.querySelector<HTMLElement>('.ap-footer-sheet') ?? null;
+  if (bar === trackedFooter.bar && sheet === trackedFooter.sheet) return;
   footerHeight.disconnect();
-  trackedFooter = bar;
-  if (bar) footerHeight.observe(bar, { box: 'border-box' }); else document.documentElement.style.removeProperty('--ap-rail-footer-height');
+  trackedFooter = { bar, sheet };
+  const root = document.documentElement.style;
+  if (bar) footerHeight.observe(bar, { box: 'border-box' }); else root.removeProperty(FOOTER_VARS.bar);
+  if (sheet) footerHeight.observe(sheet, { box: 'border-box' }); else root.removeProperty(FOOTER_VARS.sheet);
 }
 /** After the paint is attached (a microtask; a frame later as well, in case it was attached later). */
 function watchFooter() {
@@ -134,18 +143,31 @@ function watchFooter() {
 /**
  * The rail footer bar, or null when neither entry has anything to show or reach. Failed and stale
  * lines with their retries sit above the entries, outside any sheet. A sheet whose entry is not
- * painted (a surface panel is open, or its entry went away) closes; nothing about it is stored.
+ * painted closes: a surface panel is open, there is no read, or the entry's presence rule says
+ * there is nothing to show. `pending` names sheets whose entry is only waiting for a first read in
+ * the same reading (a new run visit); those stay open. Nothing about a sheet is stored.
  */
-function railFooter(vc: ViewContext<Ui>, parts: FooterPart[]) {
+function railFooter(vc: ViewContext<Ui>, parts: FooterPart[], pending: readonly string[] = []) {
   watchFooter();
   const open = vc.overlay.current();
-  if (open?.kind === 'sheet' && !parts.some(p => p.id === open.id)) {
+  if (open?.kind === 'sheet' && !parts.some(p => p.id === open.id) && !pending.includes(open.id)) {
     const id = open.id;
     // After this paint: the owner repaints, and focus that was inside goes back to the entry or its fallback.
     queueMicrotask(() => { if (vc.overlay.current()?.id === id) vc.overlay.close(id, true); });
   }
   if (!parts.length) return null;
   const bar = testid(el('footer', 'ap-rail-footer'), 'rail-footer');
+  // A Retry at the bar that succeeds removes its line: focus goes to that part's entry, with the
+  // same announcement as Try again on a failed read. A failed retry keeps the line and its focus.
+  for (const part of parts) {
+    const entry = part.group.querySelector<HTMLElement>('.ap-footer-entry')?.dataset.testid;
+    if (!entry) continue;
+    for (const alert of part.alerts) for (const retry of alert.querySelectorAll('button')) {
+      retry.addEventListener('click', () => vc.handoff({
+        heading: root => root.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(root), notice: recoveredNotice(vc),
+      }), { capture: true });
+    }
+  }
   const alerts = parts.flatMap(p => p.alerts);
   if (alerts.length) {
     const box = testid(el('div', 'ap-footer-alerts'), 'rail-footer-alerts');
@@ -252,6 +274,7 @@ startView<Ui>({
       root.append(state);
       if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale, true));
       surface(root, vc, null);
+      railFooter(vc, []);
       return;
     }
     const notice = cleanupNotice(vc); if (notice) root.append(notice);
@@ -263,6 +286,8 @@ startView<Ui>({
         root.append(setupNeeded(vc, t));
       } else if (vc.session?.id) root.append(loadingBlock(env.locale));
       surface(root, vc, null);
+      // No read, no entries: an open sheet closes rather than staying open unpainted.
+      railFooter(vc, []);
       return;
     }
     if (failure && vc.lastGoodAt) root.append(staleBlock(failure, vc.lastGoodAt, env.locale, retryRead(vc)));
@@ -360,7 +385,7 @@ startView<Ui>({
       focus: hook => vc.handoff({ to: hook }), overlay: vc.overlay,
     });
     if (inbox) parts.push(inbox);
-    const bar = railFooter(vc, parts);
+    const bar = railFooter(vc, parts, runs?.state === 'loading' ? [SUBAGENT_SHEET] : []);
     if (bar) root.append(bar);
   },
 });

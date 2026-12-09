@@ -529,6 +529,13 @@ try {
     await wait('panel', open ? `!!d.querySelector('[data-testid="subagent-sheet"]')` : `!d.querySelector('[data-testid="subagent-sheet"]')`, open ? 'sub-agent sheet open' : 'sub-agent sheet closed');
   };
   railSheet = false;
+  // Same reading, new revision and a host session push: the open sheet stays open on its own (no
+  // helper reopens it here), and its entry still says so.
+  await subagentSheet(true);
+  await guest('panel', `w.__qaPaints=0;new w.MutationObserver(()=>w.__qaPaints++).observe(d.getElementById('root'),{childList:true});return true`);
+  await evaluate(`qa.bump();qa.push('sessions');true`);
+  await wait('panel', `d.defaultView.__qaPaints>=2`, 'same-reading repaints with the sub-agent sheet open', 20000);
+  check('rail sheet: a same-reading refresh keeps the open sub-agent sheet without reopening it', await guest('panel', `return !!d.querySelector('[data-testid="subagent-sheet"]')&&d.querySelector('[data-testid="subagent-entry"]')?.getAttribute('aria-expanded')==='true'`), await guest('panel', `return {paints:w.__qaPaints,sheet:!!d.querySelector('[data-testid="subagent-sheet"]')}`));
   await verifyIncompleteCounts({ evaluate, guest, wait, show, click, key, send, shot, check, sheet: subagentSheet });
   railSheet = true;
 

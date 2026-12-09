@@ -404,7 +404,11 @@ try {
   await evaluate(`qa.session=${js(S.M)};qa.ready();true`); await wait('panel', count(2));
   fail = true; await wait('panel', `!!d.querySelector('[data-testid="needs-you-stale"]')`);
   check('failed-read-not-empty', await guest('panel', `return !!d.querySelector('[data-testid="needs-you-retry"]')`)); await shot('failed-read'); fail = false;
+  // A successful Retry at the bar removes its line and hands focus to the entry, announcing why.
+  await click('panel', '[data-testid="needs-you-retry"] button');
   await wait('panel', `!d.querySelector('[data-testid="needs-you-stale"]')`);
+  await wait('panel', `d.activeElement?.dataset.testid==='needs-you-toggle'`);
+  check('retry-success-focuses-entry-with-notice', await guest('panel', `const n=d.querySelector('[data-testid="focus-handoff-notice"]');return d.activeElement?.dataset.testid==='needs-you-toggle'&&!!n&&n.textContent.includes('Progress loaded again')`), await guest('panel', `return {active:d.activeElement?.dataset.testid??d.activeElement?.nodeName,notice:d.querySelector('[data-testid="focus-handoff-notice"]')?.textContent??null}`));
   failFirstContinuation.add('panel'); failFirstContinuation.add('page');
   real.partial(); await wait('panel', `d.querySelector('[data-testid="needs-you-count"]')?.dataset.exact==='false'`);
   for (const surface of ['panel', 'page']) {
@@ -508,7 +512,9 @@ try {
     if (surface === 'panel') await sheet();
     await click(surface, open('main'));
     await wait(surface, `d.querySelector('[data-testid="map-card-main"]')?.getAttribute('aria-current')==='true' && d.querySelector('[data-testid="map-group"]')?.value==='*'`);
-    check(`${surface}-inbox-reveals-filtered-map-target`, await guest(surface, `return d.activeElement?.matches(${js(open('main'))}) && !!d.querySelector('${row('main')} .ap-inbox-facts:not([hidden])')`));
+    // The revealed card is on screen inside the canvas and, on the rail, not under the open sheet or the bar.
+    const revealed = await guest<any>(surface, `const c=d.querySelector('[data-testid="map-card-main"]').getBoundingClientRect(),v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect(),s=d.querySelector('[data-testid="needs-you-sheet"]')?.getBoundingClientRect(),b=d.querySelector('[data-testid="rail-footer"]')?.getBoundingClientRect(),limit=Math.min(s?s.top:Infinity,b?b.top:Infinity,w.innerHeight);return {card:[Math.round(c.top),Math.round(c.bottom)],canvas:[Math.round(v.top),Math.round(v.bottom)],limit:Math.round(limit),visible:c.top>=Math.max(0,v.top)-1&&c.bottom<=Math.min(v.bottom,limit)+1}`);
+    check(`${surface}-inbox-reveals-filtered-map-target`, await guest(surface, `return d.activeElement?.matches(${js(open('main'))}) && !!d.querySelector('${row('main')} .ap-inbox-facts:not([hidden])')`) && revealed.visible, revealed);
     await shot(`${surface}-inbox-map-reveal`);
   }
   await evaluate(`qa.show('panel',600);true`);
