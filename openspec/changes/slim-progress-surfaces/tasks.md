@@ -76,7 +76,7 @@
 - [x] 10.2 Correct navigation text in `README.md` and `docs/setup.md` that names the Settings gear, header buttons, Hide quiet beside search, Tidy or List Activity, with the unit that moves the control.
 - [x] 10.3 After the last unit, regenerate the guide and README illustrations from synthetic fixtures and remove superseded styles, strings and hooks.
 - [x] 10.4 Run type checks for both projects, the browser unit tests, the fast suite and every rendered driver the weekly workflow runs; build locally and commit no generated runtime output on the development branch.
-- [ ] 10.5 Validate this change strictly and obtain the owner's review of the captures for Setup, Troubleshooting, History, Document and the phone layouts, which were approved from a written description.
+- [x] 10.5 Validate this change strictly and obtain the owner's review of the captures for Setup, Troubleshooting, History, Document and the phone layouts, which were approved from a written description.
 
 ## 11. Sub-agent cards and shorter reporter lines
 
