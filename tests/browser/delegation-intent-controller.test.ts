@@ -19,6 +19,7 @@ import * as overlayModule from '../../ui/shared/overlay.ts';
 import * as language from '../../ui/shared/language.ts';
 import * as sessionContext from '../../ui/shared/session-context.ts';
 import { EMPTY_LIVE } from '../../ui/shared/live.ts';
+import * as intentModule from '../../ui/shared/intent.ts';
 import { currentIntent } from '../../ui/shared/intent.ts';
 import { readingRequest, type InboxReading } from '../../ui/shared/inbox-view.ts';
 import type { PlanDetail, PlanView } from '../../ui/shared/model.ts';
@@ -34,15 +35,17 @@ const ITEMS = [{ id: 'task-a', title: 'Draft', kind: 'task' as const, status: 'p
 const overlay = (base: unknown) => { const v = structuredClone(base) as Rec; Object.assign(v, { storeId: 'store-1', source: SRC, sourceBinding: { sourceId: SRC, verified: true } }); return v; };
 type Ui = { n: number };
 
-function controller(surface: 'panel' | 'status' = 'panel', capable = true, searching = false, inbox = false, plural = false) {
+function controller(surface: 'panel' | 'status' = 'panel', capable = true, searching = false, inbox = false, plural = false, listOwned = false) {
   const listeners: Record<string, (v?: any) => void> = {};
   const requests: GuestRequest[] = [];
   const el = (): any => ({ dataset: {}, children: [], append() {}, replaceChildren() {}, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [], contains: () => false, getAnimations: () => [] });
   const mount = el();
   const document = { documentElement: el(), head: el(), body: el(), visibilityState: 'visible', activeElement: null, getElementById: (id: string) => id === 'root' ? mount : {}, addEventListener() {}, scrollingElement: { scrollTop: 0 } };
-  const state = { token: 'intent-pending', overlay: overlay(INTENT_PENDING) as Rec | null, revision: 3 };
+  const state = { token: 'intent-pending', overlay: overlay(INTENT_PENDING) as Rec | null, revision: 3, capture: true };
   const plan = () => ({ ...summary('plan-alpha', ITEMS, { revision: state.revision, cleanup: { state: 'visible', revision: 0 } } as never), ...(state.token ? { delegationToken: state.token } : {}) });
-  const normal = (q: GuestRequest) => reply({ ...planPage(plan() as never, ITEMS, [], undefined, []),
+  // Only the list carries `delegationToken` (service/server.ts); /v1/plan answers the plan without it, the token rides in the overlay.
+  const detailPlan = () => { const { delegationToken: _token, ...rest } = plan() as Rec; return rest; };
+  const normal = (q: GuestRequest) => reply({ ...planPage(detailPlan() as never, ITEMS, [], undefined, []), captureEnabled: state.capture,
     ...(q.query?.delegationIntent === '1' && state.overlay ? { delegationIntent: state.overlay } : {}),
     ...(q.query?.delegationIntent === '2' && state.overlay ? { labelledDelegations: state.overlay } : {}) });
   let detail: (q: GuestRequest) => Promise<GuestRequestResult> | GuestRequestResult = normal;
@@ -51,7 +54,7 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
       requests.push(q);
       if (q.path === '/health') return reply({ ...HEALTH, ...(capable ? { delegationIntent: 1 } : {}), ...(plural ? { labelledDelegations: 1 } : {}) });
       if (q.path === '/v1/setup') return reply(setupRead());
-      if (q.path === '/v1/plans') return reply(plansPage([plan() as never]));
+      if (q.path === '/v1/plans') return reply({ ...plansPage([plan() as never]), captureEnabled: state.capture });
       if (q.path === '/v1/plan') return detail(q);
       return reply({ error: 'not-found' }, 404);
     },
@@ -72,6 +75,7 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
       if (name === './cleanup.ts') return cleanup;
       if (name === './refresh.ts') return refresh;
       if (name === './path.ts') return path;
+      if (name === './intent.ts') return intentModule;
       if (name === './overlay.ts') return overlayModule;
       if (name === './language.ts') return language;
       if (name === './session-context.ts') return sessionContext;
@@ -82,13 +86,15 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
     },
   });
   let vc!: ViewContext<Ui>;
+  let paints = 0;
   const reading: InboxReading = { token: 1, target: { storeId: 'store-1', source: SRC, plan: 'plan-alpha', task: 'task-a', revision: 3, cleanupRev: 0 }, task: 'Draft', planTitle: 'Plan alpha', coordinator: 'A', group: 'needs-you', rowKey: 'task-a' };
   const inboxPlan = (c: ViewContext<Ui>) => {
     const request = readingRequest(reading);
     return readingRequest(reading, null, c.detailPlan(request));
   };
   // Search selection metadata deliberately omits the list's delegation token.
-  const searchPlan = (c: ViewContext<Ui>): PlanView[] => (c.read?.plans.slice(0, 1) ?? []).map(({ delegationToken: _token, ...p }) => p);
+  // `listOwned` keeps the list's token on the request, as the board's Plans list does when it shows the open plan.
+  const searchPlan = (c: ViewContext<Ui>): PlanView[] => (c.read?.plans.slice(0, 1) ?? []).map(({ delegationToken: token, ...p }) => listOwned ? { ...p, delegationToken: token } : p);
   const spec: ViewSpec<Ui> = {
     surface, maxSessionSubscriptions: 2, initialUi: () => ({ n: 0 }),
     scope: ({ session }) => session ? { session: session.id } : null,
@@ -97,7 +103,7 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
       // Only the open plan's bounded head may update its overlay; requests remain token-free,
       // like SearchController.selectedPlan(). Rendered QA exercises the actual board.
       wantDetails: searchPlan,
-      freshness: () => async () => ({ state: 'fresh' as const, captureEnabled: true }),
+      freshness: () => async () => ({ state: 'fresh' as const, captureEnabled: state.capture }),
       refreshDetails: searchPlan,
       reading: (c: ViewContext<Ui>) => ({ plan: c.read?.plans[0]?.key ?? '', scope: `search:${c.ui.n}` }),
     } : {}),
@@ -106,12 +112,12 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
       refreshDetails: (c: ViewContext<Ui>) => [inboxPlan(c)],
       reading: () => ({ plan: `${SRC}/plan-alpha`, scope: 'inbox:1' }),
     } : {}),
-    paint: (_root, c) => { vc = c; },
+    paint: (_root, c) => { vc = c; paints++; },
   };
   exports.startView(spec);
   const listed = (): PlanView => inbox ? inboxPlan(vc) : searching ? searchPlan(vc)[0] : vc.read!.plans[0];
   return {
-    state, requests,
+    state, requests, paints: () => paints,
     ready: () => listeners.ready({ session: { id: 'A' }, directory: null, connection: { account: 'example' }, locale: 'en', surface }),
     /** One ordinary list refresh (the visible poll's job). */
     poll: async () => { vc.retry(); await settle(); },
@@ -124,6 +130,58 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
     leave: () => vc.setUi({ n: vc.ui.n + 1 }),
   };
 }
+
+test('an unchanged first-page head reply repaints nothing, even right after a detail read', async () => {
+  // The service puts delegationToken on the list only; a full detail read carries the token just in its overlay.
+  const c = controller('panel', true, true, false, false, true);
+  try {
+    c.ready(); await settle();
+    const detail = (c.detail as { value: PlanDetail }).value;
+    await c.poll(); // the first head confirms this plan's token
+    assert.equal(c.intent?.state, 'waiting');
+    for (let i = 0; i < 2; i++) {
+      const paints = c.paints();
+      await c.poll();
+      assert.equal(c.paints() - paints, 0, `poll ${i + 1} sent an unchanged head and must not repaint`);
+    }
+    // A capture toggle re-reads the full detail at the same revision and token. The head that follows is unchanged.
+    c.state.capture = false;
+    await c.poll(); await settle();
+    assert.notEqual((c.detail as { value: PlanDetail }).value, detail, 'the capture toggle re-read the detail');
+    const heads = c.reads();
+    const paints = c.paints();
+    await c.poll();
+    assert.equal(c.reads(), heads + 1, 'the next poll sent its one head');
+    assert.equal(c.paints() - paints, 0, 'the head after a detail re-read is unchanged and must not repaint');
+    assert.equal(c.intent?.state, 'waiting', 'the re-read detail still shows the note');
+    // A real change still paints once, then settles again.
+    c.state.token = 'intent-reserved'; c.state.overlay = { ...overlay(INTENT_PENDING), token: c.state.token };
+    const before = c.paints();
+    await c.poll();
+    assert.equal(c.paints() - before, 1, 'a changed token repaints once');
+    const after = c.paints();
+    await c.poll();
+    assert.equal(c.paints() - after, 0, 'and the next unchanged head repaints nothing');
+  } finally { c.stop(); }
+});
+
+test('a head that makes a stale overlay current repaints once, then unchanged heads repaint nothing', async () => {
+  // The open plan has no list token (search selection): the detail plan is the owner and shows nothing until the head confirms the token.
+  const c = controller('panel', true, true);
+  try {
+    c.ready(); await settle();
+    assert.equal(c.intent?.state, 'stale');
+    const before = c.paints();
+    await c.poll();
+    assert.equal(c.intent?.state, 'waiting');
+    assert.ok(c.paints() - before >= 1, 'the note appears');
+    for (let i = 0; i < 3; i++) {
+      const paints = c.paints();
+      await c.poll();
+      assert.equal(c.paints() - paints, 0, `poll ${i + 1} sent an unchanged head and must not repaint`);
+    }
+  } finally { c.stop(); }
+});
 
 test('an inbox reading with token-free metadata and no overlay uses only one head per unchanged poll', async () => {
   const c = controller('panel', true, false, true);
@@ -167,6 +225,9 @@ test('search cadence clears a same-revision cancellation without rereading the l
   const c = controller('panel', true, true);
   try {
     c.ready(); await settle();
+    // The detail plan carries no token (only the list does), so the first head confirms it.
+    assert.equal(c.intent?.state, 'stale');
+    await c.poll();
     assert.equal(c.intent?.state, 'waiting');
     const lists = c.requests.filter(q => q.path === '/v1/plans').length;
     const detail = (c.detail as { value: PlanDetail }).value;

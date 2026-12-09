@@ -118,7 +118,7 @@ let browserVersion = '';
 const facts: Record<string, unknown> = {};
 const perf: Record<string, unknown> = {};
 const gates: { id: string; pass: boolean; observed: unknown; limit: string }[] = [];
-const actions: { action: string; windows: number; detail?: { cursor: boolean; at: number }[] }[] = [];
+const actions: { action: string; windows: number; overlap?: number; detail?: { cursor: boolean; at: number }[] }[] = [];
 let replies: any[] = [];
 try {
   let devtools = '';
@@ -213,10 +213,16 @@ try {
     // for a spinner. Observe this action's first request before testing idle.
     await wait('page', `qa.requests.filter(r=>r.frame==='page'&&r.path==='/v1/search').length>${before}`, `${label}: first search request`);
     await idle();
-    const windows = (await count('/v1/search')) - before;
-    // Name the windows when an action goes over the limit, so a failure shows which request was extra.
-    const detail = windows > 10 ? (await reqs(`r.frame==='page'&&r.path==='/v1/search'`)).slice(before).map((r: any) => ({ cursor: !!r.query?.cursor, at: Math.round(r.at) })) : undefined;
-    actions.push({ action: label, windows, ...(detail ? { detail } : {}) });
+    // A new search's first window is the one request without a cursor, and its continuations follow it. A retired run's last
+    // window can already be on the wire when the new search is submitted (an earlier filter change starts its own search that this
+    // driver does not wait for; the controller retires it, but a sent request cannot be recalled), so it is counted apart:
+    // at most one per action ("one retired plus one current window", SearchController.inFlight), never against this action.
+    const sent = (await reqs(`r.frame==='page'&&r.path==='/v1/search'`)).slice(before);
+    const first = sent.map((r: any) => !r.query?.cursor).lastIndexOf(true);
+    const own = first > 0 ? sent.slice(first) : sent, overlap = sent.length - own.length, windows = own.length;
+    // Name the windows when an action goes over a limit, so a failure shows which request was extra.
+    const detail = windows > 10 || overlap > 1 ? sent.map((r: any) => ({ cursor: !!r.query?.cursor, at: Math.round(r.at) })) : undefined;
+    actions.push({ action: label, windows, overlap, ...(detail ? { detail } : {}) });
     return windows;
   };
   const more = (label = 'continue/load more') => act(label, () => click('page', '[data-testid="search-more"] button'));
@@ -2528,6 +2534,12 @@ try {
         if (enabled && mode === 'progress') await shot('capture-on-progress', '[data-testid="summary-preview"]');
       }
     }
+    // The last capture toggle changed the plan's delegation token, and the first head after it adopts that token: a real change
+    // that repaints once. Let one head complete first so the window below sees only unchanged polls.
+    const headCount = `qa.replies.filter(r=>r.frame==='page'&&r.path==='/v1/plan'&&r.head&&r.status===200).length`;
+    const adopted = await evaluate<number>(headCount);
+    await wait('page', `${headCount}>${adopted}`, 'head after the last capture toggle');
+    await sleep(500);
     await paints();
     const mark = await now();
     await sleep(6600);
@@ -2538,8 +2550,6 @@ try {
     // continuation page, a durations/detail first page or a second head or recheck within one poll. An unchanged poll does not
     // repaint (docs/ui.md, Controller › Repaint: "Only when data, live state, context or UI state changed"); the documented repaints
     // are a recheck's busy mark and its settle (background data lane), so no recheck means no repaint of search-state polls.
-    // KNOWN DEFECT (docs/ui.md, Known gaps): each unchanged first-page head reply also repaints the page once (timeline in the
-    // facts). It is tolerated here as one per head, nothing more: 2 per recheck + 1 per head. Drop the `+ heads.length` when it is fixed.
     const pollCount = unchanged.filter(r => r.path === '/v1/search-state').length;
     const heads = unchanged.filter(r => r.path === '/v1/plan'), rechecks = unchanged.filter(r => r.path === '/v1/needs-you');
     const perPoll: { heads: number; rechecks: number }[] = [];
@@ -2552,8 +2562,8 @@ try {
     const timeline = [...unchanged.map((r: any) => [Math.round(r.at), r.path + (r.query?.cursor ? '#cursor' : '')]), ...paintAt.map(t => [t, 'PAINT'])].sort((a: any, b: any) => a[0] - b[0]).map((x: any) => `${x[0] - Math.round(mark)} ${x[1]}`);
     check('capture:unchanged-polls', pollCount >= 2 && unchanged.every(r => ['/v1/search-state', '/v1/plan', '/v1/needs-you'].includes(r.path))
       && perPoll.every(p => p.heads <= 1 && p.rechecks <= 1) && heads.every((r: any) => !r.query?.cursor && r.query?.reportedDurations === undefined)
-      && rechecks.every((r: any) => !!r.query?.cursor) && repaints <= 2 * rechecks.length + heads.length,
-      ['Only search-state polls, at most one head and one inbox recheck page per poll; no list or detail reads; repaints only for rechecks and head replies'], { pollCount, heads: heads.length, rechecks: rechecks.length, repaints, perPoll, timeline });
+      && rechecks.every((r: any) => !!r.query?.cursor) && repaints <= 2 * rechecks.length,
+      ['Only search-state polls, at most one head and one inbox recheck page per poll; no list or detail reads; repaints only for rechecks (2 each), none for head replies'], { pollCount, heads: heads.length, rechecks: rechecks.length, repaints, perPoll, timeline });
     // Hold the off reply after the service captured it, then hide and re-enable capture.
     await evaluate(`qa.holds.push({tag:'capture-held',path:'/v1/search-state',frame:'page'});true`);
     fx.setCapture(false);
@@ -3035,6 +3045,7 @@ try {
     { id: 'hits', pass: Math.max(0, ...windows.map((r) => r.hits)) <= 50, observed: Math.max(0, ...windows.map((r) => r.hits)), limit: '≤50 per request' },
     { id: 'output-bytes', pass: max('outputBytes') <= 256 * 1024 && Math.max(0, ...windows.map((r) => r.bytes)) <= 256 * 1024, observed: { work: max('outputBytes'), measured: Math.max(0, ...windows.map((r) => r.bytes)) }, limit: '≤256 KiB per response' },
     { id: 'windows-per-action', pass: actions.every((a) => a.windows <= 10), observed: Math.max(...actions.map((a) => a.windows)), limit: '≤10 per explicit action' },
+    { id: 'retired-window-overlap', pass: actions.every((a) => (a.overlap ?? 0) <= 1), observed: Math.max(0, ...actions.map((a) => a.overlap ?? 0)), limit: '≤1 retired-run window overtaken by the next action' },
     { id: 'freshness-keys', pass: replies.filter((r) => r.path === '/v1/search-state').every((r) => r.keys >= 1 && r.keys <= 50), observed: Math.max(0, ...replies.filter((r) => r.path === '/v1/search-state').map((r) => r.keys)), limit: '1–50 keys per read' },
   );
   for (const g of gates) check(`V6:${g.id}`, g.pass, [g.limit], g.observed);
