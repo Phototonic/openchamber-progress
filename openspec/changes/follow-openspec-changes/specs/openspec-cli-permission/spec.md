@@ -2,11 +2,11 @@
 
 ### Requirement: The executables are requested in the manifest and approved in the host
 
-The package SHALL declare exactly the executables `openspec` and `taskkill` for its service. `openspec` MAY be started through `node` when it is installed as OpenSpec's own Node script; `taskkill` SHALL be used only on Windows and only to stop that command. The host's approval of the declaration SHALL be the grant: the extension MUST NOT add an approval, a bypass or a stored consent of its own, and SHALL declare no other new host capability.
+The package SHALL declare exactly the executables `openspec`, `node` and `taskkill` for its service. `node` SHALL be started only to run OpenSpec's own Node script for `openspec`, never for anything else; `taskkill` SHALL be used only on Windows and only to stop that command. The host's approval of the declaration SHALL be the grant: the extension MUST NOT add an approval, a bypass or a stored consent of its own, and SHALL declare no other new host capability.
 
 #### Scenario: Fresh install
 - **WHEN** the package is installed on a supported host
-- **THEN** the host's approval dialog names `openspec` and `taskkill` as the commands the local service runs, and nothing is run before the reader approves
+- **THEN** the host's approval dialog names `openspec`, `node` and `taskkill` as the commands the local service runs, and nothing is run before the reader approves
 
 #### Scenario: Update from a release without the declaration
 - **WHEN** an installation approved for an earlier release updates to this one
@@ -15,7 +15,7 @@ The package SHALL declare exactly the executables `openspec` and `taskkill` for 
 
 #### Scenario: Declared scope
 - **WHEN** the manifest is checked
-- **THEN** the executable list is exactly `openspec` and `taskkill`, and the declared capabilities are the same as in the previous release
+- **THEN** the executable list is exactly `openspec`, `node` and `taskkill`, and the declared capabilities are the same as in the previous release
 
 #### Scenario: The guides say what runs
 - **WHEN** the setup guide is read after this change
@@ -84,7 +84,7 @@ The service SHALL start the command only as a native program still named `opensp
 
 ### Requirement: The command never runs inside a worktree or a store
 
-A command SHALL be started only in a run folder of its own inside the service runtime folder, accessible to the service's user only and never shared or reused. For a worktree read it SHALL hold nothing but a link to that root's validated `openspec` folder; otherwise it SHALL be empty. The runtime folder MUST lie outside the managed binding folder, the progress store and, once resolved, the root being read; otherwise the command route MUST NOT be used.
+A command SHALL be started only in a run folder of its own inside the service runtime folder, accessible to the service's user only, validated as the design states, and never shared or reused. For a worktree read it SHALL hold nothing but a link to that root's validated `openspec` folder; otherwise it SHALL be empty. The runtime folder MUST lie outside the managed binding folder, the progress store and, once resolved, the root being read; otherwise the command route MUST NOT be used.
 
 #### Scenario: Start-up configuration in the worktree
 - **WHEN** the worktree's top folder holds configuration that a runtime or a version manager loads from the working directory, including one that names code to run at start-up
@@ -98,6 +98,14 @@ A command SHALL be started only in a run folder of its own inside the service ru
 #### Scenario: Reads that need no root
 - **WHEN** the version report, the store list or a read with the store selector runs
 - **THEN** its working directory is an empty run folder of its own, not a worktree and not the store
+
+#### Scenario: Runtime folder ownership on Linux and macOS
+- **WHEN** the dedicated parent or the runtime folder is a link, is owned by another user, or has a group or other write bit
+- **THEN** the command route is not used and the file route states the reason
+
+#### Scenario: Runtime folder check on Windows
+- **WHEN** the dedicated parent or the runtime folder is a link or reparse point, or is not on a drive-qualified local path (a UNC path is refused)
+- **THEN** the command route is not used; no ownership or ACL query is made on Windows, and that limit is stated
 
 #### Scenario: The root contains the runtime folder
 - **WHEN** the named root, once resolved, is an ancestor of the service runtime folder
@@ -117,7 +125,7 @@ A command SHALL be started only in a run folder of its own inside the service ru
 
 ### Requirement: A run folder is removed without touching what it links to
 
-The service SHALL remove a run folder only after its command has exited. It SHALL inspect the entry itself, remove it only when it is the link that run created, by removing the link itself, and then remove the empty folder. It MUST NOT use a recursive delete. Anything else found in a run folder SHALL be left as found. Leftovers SHALL be cleared by the same rule before the first command of a service run, touching only run folders older than the longest request plus a margin.
+The service SHALL remove a run folder only after its command has exited. It SHALL remove the entry only when it is the link that run created, as a link, and then the empty folder. It MUST NOT use a recursive delete. Anything else SHALL be left as found. Leftovers of an earlier run SHALL be cleared only under the criterion in the scenarios, in the dedicated parent, once older than the longest request plus a margin.
 
 #### Scenario: The link is removed and the root is untouched
 - **WHEN** a read ends, fails or is stopped at its deadline, and its command has exited
@@ -139,6 +147,14 @@ The service SHALL remove a run folder only after its command has exited. It SHAL
 - **WHEN** the first command of a service run finds run folders in the dedicated parent
 - **THEN** only those older than the longest request budget plus a margin are cleared, by the same rule
 - **AND** a newer one, which another running service may be using, and anything outside the dedicated parent are left alone
+
+#### Scenario: A leftover that meets the criterion
+- **WHEN** an old leftover folder's name matches the service's random-name pattern, its only entry is `openspec`, and `lstat` says that entry is a link or junction
+- **THEN** the link is removed as a link and then the empty folder
+
+#### Scenario: A leftover that does not meet the criterion
+- **WHEN** an old folder's name does not match the pattern, or it holds any other entry, or its `openspec` entry is a real directory or a file
+- **THEN** nothing in it is deleted, the folder is left as found, and a fixed diagnostic is recorded
 
 ### Requirement: Only read-only commands with fixed arguments
 
@@ -175,8 +191,12 @@ The command route SHALL be used only for a release inside the tested range that 
 - **THEN** the reading uses the file route and says that this `openspec` version is not supported, naming the version found
 
 #### Scenario: Version text that is not a version
-- **WHEN** the version report's text is not a plain version number
+- **WHEN** the version report's text, or the manifest's version, does not match exactly `^\d+\.\d+\.\d+$`
 - **THEN** the command is treated as unsupported and that text is not passed to the interface
+
+#### Scenario: Prerelease or build suffix
+- **WHEN** the version text carries a prerelease or build suffix, such as a hyphen or plus sign part
+- **THEN** it is not a plain version number and the file route is used with the reason stated
 
 #### Scenario: Extra fields from a tested release
 - **WHEN** a reply of a release inside the range carries fields the service does not know
