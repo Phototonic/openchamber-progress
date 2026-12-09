@@ -25,7 +25,7 @@
       "marks": true,
       "attach": false,
       "capabilities": ["sessions"],
-      "service": { "entry": "build/service/main.js", "runtime": "host", "permissions": {} },
+      "service": { "entry": "build/service/main.js", "runtime": "host", "permissions": { "exec": ["openspec", "node", "taskkill"] } },
       "sessionEvents": { "events": ["turn-finished", "turn-failed", "turn-started"] }
     }
   },

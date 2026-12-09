@@ -7,6 +7,14 @@ import {syncBuiltinESMExports} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {cleanupFixture} from '../fixtures/cleanup.ts';
+import {createFixtureBinding} from '../fixtures/managed.ts';
+import {nativeService,type Observation} from '../fixtures/windows-service-driver.ts';
+import {Store,digest} from '../../shared/store.ts';
+import {copyRoot,installStandin,readRecords,testedReleases} from './openspec-fixture.ts';
+import {EventEmitter} from 'node:events';
+import {createCommandRunner,type ChildLike,type CommandRunner,type SpawnOptions} from '../../service/openspec-cli.ts';
+import type {CommandResolver,ConfinedReader,ConfinedRoot,ReadScope,ResolvedCommand} from '../../shared/openspec.ts';
+import type {ServiceRunFolders} from '../../service/openspec-runfolder.ts';
 
 /** Windows permission checks must never start a process. Portable proof: an
  * isolated source copy is switched to the Windows code path (the platform flag and
@@ -163,4 +171,207 @@ test('Windows setup, service and companion paths start no process',{skip:process
     for(const [k,v]of saved){if(v===undefined)delete process.env[k];else process.env[k]=v;}
     fs.rmSync(root,{recursive:true,force:true});
   }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// The OpenSpec command route on the real wiring
+//
+// Health, Setup, the plan list and a plan detail never reach the command route, so they start nothing and create no folder. An OpenSpec read starts
+// only the declared command, directly or through `node`, and only the stand-in is installed. Two layers are proved here and labelled as such:
+//   * the real service entry, as a child process with every launch counted outside the product (Linux code path: the built bundle; Windows code
+//     path: a source copy switched to the Windows platform flag, the same substitution as above, so the Setup and storage paths are the Windows ones);
+//   * the runner alone with `platform: 'windows'` and a fake spawn, for `taskkill` and its deadline. The entry cannot show that on Linux: the runner
+//     takes its platform from the system, and run folders refuse a mismatched one. The native Windows job counts launches of the real entry.
+// ---------------------------------------------------------------------------------------------------------------------------------------
+
+const posix=process.platform!=='win32';
+const launchLogSource=`
+import cp from 'node:child_process';
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const log=process.env.LAUNCH_LOG;
+for(const name of ['spawn','spawnSync','exec','execSync','execFile','execFileSync','fork']){
+  const original=cp[name];
+  cp[name]=function(...args){
+    try{fs.appendFileSync(log,JSON.stringify({api:name,program:String(args[0]),args:Array.isArray(args[1])?args[1].map(String):[],shell:args.at(-1)?.shell===true})+'\\n');}catch{}
+    return original.apply(this,args);
+  };
+}
+syncBuiltinESMExports();
+`;
+const dirNames=(roots:string[]):string[]=>{
+  const out:string[]=[];
+  const visit=(dir:string)=>{for(const entry of fs.readdirSync(dir,{withFileTypes:true}))if(entry.isDirectory()){out.push(path.join(dir,entry.name));visit(path.join(dir,entry.name));}};
+  for(const root of roots)visit(root);
+  return out.sort();
+};
+const plain=(file:string)=>path.basename(file).replace(/\.exe$/i,'');
+const OPENSPEC_READ_COMMANDS=['version --json','store list --json','list --json','status --all --json','instructions apply --change add-export --json','instructions apply --change outline-only --json','instructions apply --change trim-notes --json'];
+
+for(const [label,source] of [['Linux code path (the built service)',false],['Windows code path (a source copy with the Windows platform flag)',true]] as const)
+test(`${label}: health, Setup, the plan list and a plan detail start nothing and create no folder${source?'':'; an OpenSpec read starts only the declared command'}`,{skip:!posix&&'the child needs a POSIX file system and the stand-in script form of the command',timeout:120000},async()=>{
+  fs.mkdirSync('/tmp/opencode',{recursive:true});
+  const root=fs.mkdtempSync('/tmp/opencode/openspec-live-');
+  let running:Awaited<ReturnType<typeof nativeService>>|undefined;
+  try{
+    const entry=source?path.join(windowsSource(root,['shared','setup','service','plugin']),'service/main.ts'):path.resolve('build/service/main.js');
+    if(source)fs.symlinkSync(path.resolve('node_modules'),path.join(root,'source/node_modules'));
+    else assert.ok(fs.existsSync(entry),'build the service first: bun run build:backend');
+    const {env:base,binding}=createFixtureBinding(root);
+    const copy=copyRoot('basic',path.join(root,'roots'));
+    // One reported plan whose recorded document is a file of the change, seeded before the service starts.
+    const recorded=path.join(copy.realRoot,'openspec','changes','add-export','tasks.md');
+    const actor={sourceId:binding.source.id,sessionId:'session-one',agent:'build',directory:copy.realRoot,projectId:'project-sample',parentId:null,ancestry:[] as string[],verifiedSource:true};
+    const seeding=new Store(binding.database);
+    try{seeding.apply({op:'start',plan:'P-one',oid:'seed-1',rev:0,title:'Export plan',source:recorded,items:[{id:'a',title:'Add the export command',kind:'task',status:'done'}]} as never,actor,{state:'captured',path:recorded,canonicalPath:recorded,text:'plan',hash:digest('plan'),checkedAt:'2026-01-01T00:00:00.000Z'} as never);}finally{seeding.close();}
+    // The stand-in is the only `openspec` anywhere; were the service to start it, it would record itself.
+    const record=path.join(root,'standin-record.jsonl'),log=path.join(root,'launch-log.jsonl'),preload=path.join(root,'launch-log.mjs');
+    const install=installStandin({prefix:path.join(root,'prefix'),record,release:testedReleases()[0]!,roots:{[copy.realRoot]:'basic'}});
+    fs.writeFileSync(preload,launchLogSource);
+    const env:NodeJS.ProcessEnv={...base,PATH:[install.searchDir,path.dirname(process.execPath)].join(path.delimiter),NODE_OPTIONS:`--import=${pathToFileURL(preload).href}`,LAUNCH_LOG:log};
+    const traces:Observation[]=[];
+    running=await nativeService(env,o=>traces.push(o),entry);
+    const quiet=[env.HOME!,env.XDG_CONFIG_HOME!,env.XDG_DATA_HOME!,env.XDG_STATE_HOME!,env.XDG_CACHE_HOME!,env.XDG_RUNTIME_DIR!,env.TMPDIR!];
+    const foldersBefore=dirNames(quiet);
+    const launches=()=>fs.existsSync(log)?fs.readFileSync(log,'utf8').split('\n').filter(Boolean).map(line=>JSON.parse(line) as {api:string;program:string;args:string[];shell:boolean}):[];
+
+    // Every request below is counted by the preload of the harness, outside the product: it fails on any launch (the default allowance is none).
+    await running.request('/health',undefined,'health',{expectedStatus:200});
+    await running.request('/v1/setup',undefined,'setup-status',{expectedStatus:200});
+    await running.request('/v1/setup/managed-inspect',{},'setup-inspect',{expectedStatus:200});
+    const plans=await running.request('/v1/plans',undefined,'plan-list',{expectedStatus:200});
+    assert.deepEqual(plans.value.data.map((plan:{id:string})=>plan.id),['P-one']);
+    await running.request(`/v1/plan?source=${encodeURIComponent(binding.source.id)}&plan=P-one`,undefined,'plan-detail',{expectedStatus:200});
+    const ready=await running.request('/health',undefined,'ready-health',{expectedStatus:200});
+    assert.equal(ready.value.ready,true);
+    assert.deepEqual(launches(),[],'nothing was launched by the service or any worker of it');
+    assert.equal(fs.existsSync(record),false,'the stand-in was never started');
+    assert.deepEqual(dirNames(quiet),foldersBefore,'no folder appeared under the home, configuration, data, state, cache, runtime or temporary folders');
+    assert.equal(fs.existsSync(path.join(env.XDG_STATE_HOME!,'agent-progress-runtime')),false,'no runtime folder');
+    assert.deepEqual(traces.map(trace=>trace.counts.queries),traces.map(()=>0));
+    if(source)return;
+
+    // An OpenSpec read: the stand-in only, nothing else, no shell, no `taskkill`, and the run folder is gone afterwards.
+    const read=await running.request('/v1/openspec/changes',{directory:copy.root},'openspec-read',{expectedStatus:200,maxSpawns:40,limitMs:20000});
+    assert.equal(read.value.route.kind,'command',JSON.stringify(read.value.route));
+    const started=launches();
+    assert.ok(started.length>0,'the read started the command');
+    assert.equal(read.counts.queries,started.length,'every launch of the read is accounted for');
+    assert.equal(readRecords(record).length,started.length,'every launch was an invocation of the stand-in');
+    const words:string[]=[];
+    for(const call of started){
+      assert.equal(call.api,'spawn');assert.equal(call.shell,false);
+      const program=plain(call.program),viaNode=program==='node';
+      assert.ok(viaNode||program==='openspec',`started ${call.program}`);
+      const given=viaNode?call.args.slice(1):call.args;
+      if(viaNode)assert.equal(fs.realpathSync(call.args[0]!),fs.realpathSync(install.scriptPath),'node is given the one command script');
+      assert.ok(['version','list','status','instructions','store'].includes(given[0]!)&&given.includes('--json'),`started with ${given.join(' ')}`);
+      words.push(given.join(' '));
+    }
+    // The read of this corpus root starts exactly these seven invocations: the version report, the store list, the change list, one status for all
+    // changes and one apply instruction for each of the three changes. The native Windows job pins the same count.
+    assert.equal(started.length,OPENSPEC_READ_COMMANDS.length);
+    assert.deepEqual(words.sort(),[...OPENSPEC_READ_COMMANDS].sort());
+    assert.deepEqual(started.filter(call=>/taskkill/i.test(call.program)),[],'taskkill is for Windows only');
+    const runs=path.join(env.XDG_STATE_HOME!,'agent-progress-runtime','runs');
+    for(const deadline=Date.now()+8000;fs.existsSync(runs)&&fs.readdirSync(runs).length>0&&Date.now()<deadline;)await new Promise(resolve=>setTimeout(resolve,50));
+    assert.deepEqual(fs.readdirSync(runs),[],'every run folder was removed after its command exited');
+    for(const line of readRecords(record))assert.ok(line.cwd.startsWith(runs),'the command ran in a run folder of the service, never in the worktree');
+  }finally{
+    await running?.stop();
+    fs.rmSync(root,{recursive:true,force:true});
+  }
+});
+
+// --- The runner alone: `taskkill` is for Windows only, and only after a deadline ---------------------------------------------------------
+
+class FakeStream extends EventEmitter {destroy(){return this;}}
+/** A child process that says and does only what the test tells it. */
+class FakeChild extends EventEmitter {
+  stdout=new FakeStream();pid:number|undefined;
+  constructor(pid=4242){super();this.pid=pid;}
+  kill(){return true;}
+  reply(text:string){setTimeout(()=>{this.stdout.emit('data',Buffer.from(text));this.stdout.emit('end');this.finish(0);},0);}
+  finish(code=0){this.emit('exit',code,null);this.emit('close');}
+}
+interface Started {program:string;args:string[];at:number;options:SpawnOptions}
+const fakeRoot=(canonical:string,sep:string):ConfinedRoot=>({token:'T'.repeat(24),facts:{canonicalPath:canonical,confinementBase:`${canonical}${sep}openspec`},matches:()=>true,stillCurrent:async()=>true,
+  read:async()=>({state:'missing'}),list:async()=>({state:'missing'}),walk:async()=>({files:[],skipped:[],complete:true})}as unknown as ConfinedRoot);
+const emptyReader={open:async()=>({state:'no-openspec-folder'}),readBounded:async()=>({state:'missing'}),inspect:async()=>({kind:'missing',size:null,changedMs:null})}as unknown as ConfinedReader;
+const fakeRunFolders=(directory:string,link:string):ServiceRunFolders=>({clearLeftovers:async()=>({cleared:0,left:[]}),
+  acquire:async()=>({ok:true,run:{directory,linkSpellings:[link],release:async()=>({removed:true,diagnostic:null}),unchanged:async()=>true}})});
+
+/** The runner on one platform over a fake spawn. A `quick` command answers; any other never does. Everything started is recorded with its time. */
+function fakeRunner(platform:'posix'|'windows',options:{deadlineMs:number;quick:boolean}) {
+  const win=platform==='windows';
+  const node=win?'C:\\Program Files\\nodejs\\node.exe':'/usr/bin/node',script=win?'C:\\Tools\\npm\\node_modules\\@fission-ai\\openspec\\bin\\openspec.js':'/opt/npm/lib/node_modules/@fission-ai/openspec/bin/openspec.js';
+  const run=win?'C:\\State\\runs\\0123456789abcdef0123456789abcdef':'/state/runs/0123456789abcdef0123456789abcdef';
+  const resolved:ResolvedCommand={ok:true,form:'node-script',program:node,leadingArguments:[script],manifestVersion:'2.2.0',fingerprint:'fixed'};
+  const resolver:CommandResolver={resolve:async()=>resolved};
+  const started:Started[]=[],groupSignals:NodeJS.Signals[]=[],children:FakeChild[]=[];
+  const taskkill='C:\\Windows\\System32\\taskkill.exe';
+  const runner:CommandRunner=createCommandRunner({
+    platform,resolver,reader:emptyReader,resolvePath:async file=>file,
+    env:(win?{SystemRoot:'C:\\Windows',Path:'C:\\Program Files\\nodejs;C:\\Windows\\System32'}:{PATH:'/usr/bin:/bin'}) as NodeJS.ProcessEnv,
+    runFolders:fakeRunFolders(run,win?`${run}\\openspec`:`${run}/openspec`),
+    stopFs:{lstat:async file=>file===taskkill?{kind:'file',reparse:false}:null},
+    killGroup:(_pid,signal)=>{groupSignals.push(signal);setTimeout(()=>children.at(-1)?.finish(1),0);},
+    limits:{deadlineMs:options.deadlineMs,graceMs:20,taskkillDeadlineMs:100,slotBackstopMs:300},
+    spawn:(program,args,spawnOptions)=>{
+      started.push({program,args:[...args],at:performance.now(),options:spawnOptions});
+      const child=new FakeChild(program===taskkill?7000:4242);
+      if(program===taskkill){setTimeout(()=>{children.at(-1)?.finish(1);child.finish(0);},5);return child as unknown as ChildLike;}
+      children.push(child);
+      if(args.includes('version'))child.reply('{"version":"2.2.0"}');
+      else if(options.quick)child.reply(JSON.stringify({changes:[],root:{path:run,source:'nearest'}}));
+      return child as unknown as ChildLike;
+    },
+  });
+  const scope:ReadScope={root:fakeRoot(win?'C:\\Work\\Proj':'/work/proj',win?'\\':'/'),store:null,signal:new AbortController().signal};
+  return {runner,started,groupSignals,node,taskkill,scope};
+}
+const notTheCommand=(setup:{started:Started[];node:string})=>setup.started.filter(call=>call.program!==setup.node);
+
+test('Windows runner: taskkill is started only after the command passed its deadline, by full path, for the one command that has not exited',async()=>{
+  const deadline=120;
+  // A command that answers promptly is never followed by taskkill.
+  const quick=fakeRunner('windows',{deadlineMs:deadline,quick:true});
+  assert.equal((await quick.runner.list(quick.scope,false)).ok,true);await quick.runner.drain();
+  assert.ok(quick.started.length>0);assert.deepEqual(notTheCommand(quick),[],'only the node program started');
+
+  // One that never answers is stopped, and only then, through the system's taskkill with the child's integer id.
+  const stuck=fakeRunner('windows',{deadlineMs:deadline,quick:false});
+  const begin=performance.now();
+  const result=await stuck.runner.list(stuck.scope,false);
+  await stuck.runner.drain();
+  assert.deepEqual(result,{ok:false,outcome:'failed',reason:'command-timed-out'});
+  const killers=notTheCommand(stuck);
+  assert.equal(killers.length,1,'one taskkill for the one command that missed its deadline');
+  assert.equal(killers[0]!.program,stuck.taskkill);
+  assert.ok(killers[0]!.args.includes('4242')&&killers[0]!.args.every(arg=>typeof arg==='string'),'the integer id of the child it started');
+  assert.ok(killers[0]!.at-begin>=deadline-10,`taskkill started ${Math.round(killers[0]!.at-begin)} ms in, before the ${deadline} ms deadline`);
+  assert.deepEqual(stuck.groupSignals,[],'no process group is signalled on Windows');
+  assert.ok(stuck.started.filter(call=>call.program===stuck.node).every(call=>call.options.shell===false&&call.args[0]===stuck.started[0]!.args[0]));
+});
+
+test('POSIX runner: the same stuck command is ended through its process group, and taskkill is never started',async()=>{
+  const stuck=fakeRunner('posix',{deadlineMs:120,quick:false});
+  const result=await stuck.runner.list(stuck.scope,false);
+  await stuck.runner.drain();
+  assert.deepEqual(result,{ok:false,outcome:'failed',reason:'command-timed-out'});
+  assert.deepEqual(notTheCommand(stuck),[],'only the node program started');
+  assert.ok(stuck.groupSignals.length>0,'the process group was signalled');
+});
+
+test('no product source mentions taskkill outside the one OpenSpec command module',()=>{
+  const offenders:string[]=[];
+  const visit=(dir:string)=>{
+    for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
+      const file=path.join(dir,entry.name);
+      if(entry.isDirectory())visit(file);
+      else if(/\.(?:ts|mts|cts|js|mjs|cjs)$/.test(entry.name)&&/taskkill/i.test(fs.readFileSync(file,'utf8')))offenders.push(path.relative(process.cwd(),file).split(path.sep).join('/'));
+    }
+  };
+  for(const dir of ['plugin','service','setup','shared'])visit(path.resolve(dir));
+  assert.deepEqual(offenders,['service/openspec-cli.ts']);
 });

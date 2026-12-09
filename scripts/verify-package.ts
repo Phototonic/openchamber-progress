@@ -38,6 +38,32 @@ export function verifyPackageContents(artifact:string,kind:'extension'|'companio
   return expected;
 }
 
+/** The executables the service declares for the OpenSpec command route: the command, the runtime it may run through, the Windows tool that ends it. */
+export const OPENSPEC_EXEC=['openspec','node','taskkill'] as const;
+const ENTRY_ON='agent-progress-openspec-entry=on',ENTRY_OFF='agent-progress-openspec-entry=off';
+/** The declaration and the interface entry go live together, and neither without the other: a declared executable with no way to use it asks
+ * every installation for a permission it never needs, and an entry without the declaration offers readings the host would refuse to start.
+ * Reads the declaration from the manifest and the entry's state from the marker built into the rail and board bundles. Throws on any mismatch. */
+export function verifyOpenSpecGoLive(manifest:unknown,bundles:{panel:string;page:string}):{declared:boolean;entry:boolean} {
+  const service=(manifest as {openchamber?:{contributes?:{service?:{permissions?:Record<string,unknown>}}}})?.openchamber?.contributes?.service;
+  const permissions=service?.permissions??{};
+  const exec=permissions.exec;
+  const declared=exec!==undefined&&!(Array.isArray(exec)&&exec.length===0);
+  const states=(['panel','page'] as const).map(name=>{
+    const on=bundles[name].includes(ENTRY_ON),off=bundles[name].includes(ENTRY_OFF);
+    assert.ok(on!==off,`the ${name==='panel'?'rail':'board'} bundle must carry exactly one OpenSpec entry marker`);
+    return on;
+  });
+  assert.equal(states[0],states[1],'the rail and board bundles disagree about the OpenSpec entry');
+  const entry=states[0]!;
+  assert.equal(declared,entry,declared?'the manifest declares the OpenSpec executables but the rail and board bundles lack the entry':'the rail and board bundles carry the OpenSpec entry but the manifest does not declare the executables');
+  if(declared){
+    assert.deepEqual(exec,[...OPENSPEC_EXEC],'the declared executables are exactly the command, node and taskkill');
+    assert.deepEqual(Object.keys(permissions),['exec'],'nothing but executables is declared');
+  }
+  return {declared,entry};
+}
+
 async function verifyPackage() {
   const root=mkdtempSync('/tmp/opencode/agent-progress-package-'),env=isolatedEnvironment(root);
   const extension=path.resolve(`build/artifacts/agent-progress-extension-${RELEASE}`),companion=path.resolve(`build/artifacts/agent-progress-companion-${RELEASE}`);
@@ -89,6 +115,9 @@ async function verifyPackage() {
     }
     verifyCompanionEntry(extension);verifyCompanionEntry(`${root}/extension`);
     const manifest=JSON.parse(readFileSync(`${extension}/package.json`,'utf8'));assert.equal(parseManifestJson(JSON.stringify(manifest)).ok,true);assert.equal(VERSION,2);
+    // Both the packaged payload and the source it was built from: the declaration and the entry agree.
+    for(const [folder,declaration] of [[extension,manifest],[process.cwd(),JSON.parse(readFileSync('package.json','utf8'))]] as const)
+      verifyOpenSpecGoLive(declaration,{panel:readFileSync(`${folder}/ui/panel/main.js`,'utf8'),page:readFileSync(`${folder}/ui/page/main.js`,'utf8')});
     assert.equal(manifest.openchamber.contributes.panel.id,'agent-progress-probe');
     for(const surface of ['ui/panel','ui/status','ui/page','background']){assert.match(readFileSync(`${extension}/${surface}/index.html`,'utf8'),/src=["'](?:\.\/)?main\.js["']/);assert.doesNotMatch(readFileSync(`${extension}/${surface}/main.js`,'utf8'),/^\s*(?:import\s|export\s)/m);}
     const inventory=path.resolve(`build/artifacts/entries-${RELEASE}.sha256`),before=readFileSync(inventory,'utf8');run(['--experimental-strip-types',path.resolve('scripts/package.ts')]);assert.equal(readFileSync(inventory,'utf8'),before);

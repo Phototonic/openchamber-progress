@@ -35,7 +35,7 @@ import { OPENSPEC_SHELL_CSS } from './openspec-style.ts';
 // way they were built (`agent-progress-openspec-entry=off` or `=on`).
 // ---------------------------------------------------------------------------------------------
 
-export const OPENSPEC_ENTRY_MARKER: string = 'agent-progress-openspec-entry=off';
+export const OPENSPEC_ENTRY_MARKER: string = 'agent-progress-openspec-entry=on';
 /** True when the entry is built in. A method call, so a bundler keeps the marker literal instead of folding it away. */
 export const OPENSPEC_ENTRY: boolean = OPENSPEC_ENTRY_MARKER.endsWith('=on');
 

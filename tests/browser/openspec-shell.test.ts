@@ -105,8 +105,8 @@ function shellFixture(options: { entry?: boolean; surface?: 'panel' | 'page'; wi
     './openspec-style.ts': { OPENSPEC_SHELL_CSS: '' },
   };
   const exports: any = {};
-  // The switch line is the only thing changed: the shipped file says `off`.
-  const code = transpile('ui/shared/openspec-shell.ts').replace("'agent-progress-openspec-entry=off'", `'agent-progress-openspec-entry=${options.entry === false ? 'off' : 'on'}'`);
+  // The switch line is the only thing changed: the shipped file says `on`.
+  const code = transpile('ui/shared/openspec-shell.ts').replace("'agent-progress-openspec-entry=on'", `'agent-progress-openspec-entry=${options.entry === false ? 'off' : 'on'}'`);
   runInNewContext(code, { exports, document: documentStub, Date, require: (name: string) => modules[name] ?? {} });
 
   const state = {
@@ -139,9 +139,9 @@ function shellFixture(options: { entry?: boolean; surface?: 'panel' | 'page'; wi
 
 // --- the switch -----------------------------------------------------------------------------------
 
-test('the shipped switch is off and the marker, the boolean and the frame agree', () => {
+test('the shipped switch is on and the marker, the boolean and the frame agree', () => {
   const source = read('ui/shared/openspec-shell.ts');
-  assert.match(source, /export const OPENSPEC_ENTRY_MARKER: string = 'agent-progress-openspec-entry=off';/);
+  assert.match(source, /export const OPENSPEC_ENTRY_MARKER: string = 'agent-progress-openspec-entry=on';/);
   assert.match(source, /OPENSPEC_ENTRY: boolean = OPENSPEC_ENTRY_MARKER\.endsWith\('=on'\)/);
   const app = read('ui/shared/app.ts');
   assert.match(app, /OPENSPEC_ENTRY && spec\.surface !== 'status' \? new OpenSpecReading\(/, 'the frame builds a reading only behind the switch');
@@ -156,8 +156,8 @@ test('the shipped switch is off and the marker, the boolean and the frame agree'
 test('the built rail and board bundles carry the marker of the switch they were built with', { skip: !existsSync(new URL('../../ui/panel/main.js', import.meta.url)) && 'bundles are not built' }, () => {
   for (const file of ['ui/panel/main.js', 'ui/page/main.js']) {
     const built = read(file);
-    assert.equal(built.includes('agent-progress-openspec-entry=off'), true, `${file} carries the off marker`);
-    assert.equal(built.includes('agent-progress-openspec-entry=on'), false, file);
+    assert.equal(built.includes('agent-progress-openspec-entry=on'), true, `${file} carries the on marker`);
+    assert.equal(built.includes('agent-progress-openspec-entry=off'), false, file);
   }
 });
 

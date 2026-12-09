@@ -13,6 +13,8 @@ import {MANAGED_INSPECTION_STEPS,MANAGED_MIGRATION_STEPS,MANAGED_FRESH_INSPECTIO
 import {MANAGED_ACTION_CODES} from '../../shared/progress.ts';
 import {nativeService,nativeHarnessCode,HEALTH_MS,type Observation} from '../fixtures/windows-service-driver.ts';
 import {makeOwnerOnly} from '../fixtures/windows-acl.ts';
+import {createConfinedReader} from '../../service/openspec-root.ts';
+import {copyRoot,disposableEnv,installStandin,readRecords,testedReleases} from './openspec-fixture.ts';
 
 /** Released emitted lifecycle AND Store, not a current-source reconstruction. */
 async function released(root:string){
@@ -354,5 +356,43 @@ test('Windows built released 1.1.1 step migration',{skip:fullJourneySkip||proces
   }finally{
     await running?.stop();console.log('WINDOWS_MIGRATION_TRACE '+JSON.stringify({mode,request:'summary',stage:phase,failed,serviceSha256:createHash('sha256').update(fs.readFileSync('build/service/main.js')).digest('hex'),...facts()}));
     if(fs.existsSync(root))fs.rmSync(root,{recursive:true,force:true});
+  }
+});
+
+// The OpenSpec command route on the real native service. Health and Setup start no process (the harness fails any launch it counts, outside the product);
+// one OpenSpec read starts exactly the stand-in's invocations, each through the real `node.exe`, and never `taskkill`, which only follows a missed deadline.
+// Developed without a local Windows machine: it has been iterated through the native job only.
+const OPENSPEC_READ_LAUNCHES=['version --json','store list --json','list --json','status --all --json','instructions apply --change add-export --json','instructions apply --change outline-only --json','instructions apply --change trim-notes --json'];
+test('Windows native: health and Setup start no process; an OpenSpec read starts only the stand-in through node.exe',{skip:process.platform!=='win32',timeout:300000},async()=>{
+  const root=path.join(path.parse(os.tmpdir()).root,`agent-progress-openspec-${randomUUID()}`);
+  let running:Awaited<ReturnType<typeof nativeService>>|undefined;
+  try{
+    privateDirectory(root);
+    const copy=copyRoot('basic',path.join(root,'roots'));
+    const opened=await createConfinedReader().open(copy.root);
+    assert.equal(opened.state,'ready');
+    const canonical=(opened as {root:{facts:{canonicalPath:string}}}).root.facts.canonicalPath;
+    const record=path.join(root,'standin-record.jsonl');
+    const install=installStandin({prefix:path.join(root,'prefix'),record,release:testedReleases()[0]!,roots:{[canonical]:'basic',[copy.realRoot]:'basic'}});
+    const env=disposableEnv(path.join(root,'env'),[install.searchDir,path.dirname(process.execPath)]) as NodeJS.ProcessEnv;
+    running=await nativeService(env,()=>undefined);
+    // Every request is counted outside the product; the default allowance is no launch at all.
+    await running.request('/health',undefined,'openspec-health',{limitMs:HEALTH_MS,expectedStatus:200});
+    await running.request('/v1/setup',undefined,'openspec-setup-status',{expectedStatus:200});
+    await running.request('/v1/setup/managed-inspect',{},'openspec-setup-inspect',{expectedStatus:200});
+    assert.equal(fs.existsSync(record),false,'the stand-in was not started by health or Setup');
+    assert.equal(fs.existsSync(path.join(env.LOCALAPPDATA!,'agent-progress-runtime')),false,'no runtime folder was made by health or Setup');
+    const read=await running.request('/v1/openspec/changes',{directory:copy.root},'openspec-read',{expectedStatus:200,maxSpawns:OPENSPEC_READ_LAUNCHES.length,limitMs:60000});
+    assert.equal(read.value.route.kind,'command',JSON.stringify(read.value.route));
+    assert.equal(read.counts.queries,OPENSPEC_READ_LAUNCHES.length,'the expected number of launches for this read');
+    const invocations=readRecords(record);
+    assert.deepEqual(invocations.map(call=>call.argv.join(' ')).sort(),[...OPENSPEC_READ_LAUNCHES].sort(),'every launch was an invocation of the stand-in, and nothing else started');
+    const runs=path.join(env.LOCALAPPDATA!,'agent-progress-runtime','runs');
+    for(const deadline=Date.now()+15000;fs.existsSync(runs)&&fs.readdirSync(runs).length>0&&Date.now()<deadline;)await new Promise(resolve=>setTimeout(resolve,100));
+    assert.deepEqual(fs.readdirSync(runs),[],'every run folder was removed after its command exited');
+    for(const call of invocations)assert.ok(call.cwd.toLowerCase().startsWith(runs.toLowerCase()),'the command ran in a run folder of the service');
+  }finally{
+    await running?.stop();
+    fs.rmSync(root,{recursive:true,force:true});
   }
 });
