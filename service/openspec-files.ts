@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import {
   OPENSPEC_LIMITS, TEXT_CAPS, archiveChangeName, capText, isChangeIdentity, isOpenSpecName, isRelativePath, stageOf,
   type Artifact, type ArtifactCounts, type ChangeIdentity, type ChangeReading, type ChangeSummary, type Completeness,
-  type ConfinedRoot, type DocumentEntry, type DocumentPage, type FileChangeFacts, type FileListing, type FileRoute,
+  type ConfinedRoot, type DocumentEntry, type DocumentRead, type FileChangeFacts, type FileListing, type FileRoute,
   type FolderEntry, type Gap, type IncompleteReason, type ReasonCode, type TaskCounts, type TaskFile, type TaskRow,
 } from '../shared/openspec.ts';
 
@@ -33,6 +33,9 @@ const isTextEnd = (ch: string): boolean => ch === '\r' || ch === ' ' || ch ===
 
 interface TaskLine { checked: boolean; text: string }
 
+// Provenance: the task-checkbox rule below follows the behaviour of OpenSpec's own task parser (MIT licence, Fission AI).
+// It was written independently, as a scan, and verified against the output of the command and the pinned replies; no upstream
+// text is copied.
 /**
  * A task line: optional indentation, a list marker (a hyphen, asterisk or plus sign, or one to nine digits and a dot or
  * a parenthesis), optional space, a bracket pair holding at most one character that is not a space or a closing
@@ -615,13 +618,6 @@ async function listChanges(root: ConfinedRoot, options: { archived: boolean; cur
 
 const PAGE_CURSOR = /^p(\d{1,9})$/;
 
-export type DocumentRead =
-  | { state: 'page'; page: DocumentPage }
-  /** The document is listed for the change but cannot be read. */
-  | { state: 'not-read'; reason: IncompleteReason }
-  /** No such change, an id the change's own listing does not hold, or an unusable continuation. */
-  | { state: 'unknown' };
-
 async function readDocumentDetailed(root: ConfinedRoot, identity: ChangeIdentity, id: string, cursor: string | null): Promise<DocumentRead> {
   if (typeof id !== 'string' || !DOCUMENT_ID.test(id)) return { state: 'unknown' };
   let offset = 0;
@@ -652,12 +648,7 @@ async function readDocumentDetailed(root: ConfinedRoot, identity: ChangeIdentity
 // The route
 // ---------------------------------------------------------------------------------------------
 
-export interface FileRouteWithReasons extends FileRoute {
-  /** `readDocument` with the reason a listed document could not be read, which `DocumentPage | null` cannot carry. */
-  readDocumentDetailed(root: ConfinedRoot, identity: ChangeIdentity, documentId: string, cursor: string | null): Promise<DocumentRead>;
-}
-
-export function createFileRoute(): FileRouteWithReasons {
+export function createFileRoute(): FileRoute {
   return {
     parseTasks, headingsAt,
     listChanges,
@@ -671,4 +662,4 @@ export function createFileRoute(): FileRouteWithReasons {
 }
 
 /** The route holds no state: one instance serves every root. */
-export const fileRoute: FileRouteWithReasons = createFileRoute();
+export const fileRoute: FileRoute = createFileRoute();

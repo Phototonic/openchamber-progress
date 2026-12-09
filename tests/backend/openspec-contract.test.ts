@@ -11,6 +11,7 @@ import {
   type ApplyState, type CommandApply, type CommandStatus, type ChangeIdentity, type ServiceOnlyStore, type ChangeReply, type ChangesReply, type DocumentReply, type EvidenceReply, type OpenSpecReplies,
   type OpenSpecRequest, type ServiceOnlyRootFacts, type StageFacts, type WireHasNoCanonicalPath,
 } from '../../shared/openspec.ts';
+import type { DocumentRead, FileRoute } from '../../shared/openspec.ts';
 
 const facts = (over: Partial<StageFacts> = {}): StageFacts => ({ archived: false, known: true, requiredArtifactMissing: false, tasksTotal: 0, tasksChecked: 0, ...over });
 
@@ -352,4 +353,18 @@ test('command mapping types: change-relative files, reported counts apart from l
   for (const file of [...status.artifacts.flatMap(a => a.files), ...apply.trackedFiles, ...apply.unavailableFiles, ...apply.tasks.map(t => t.file)]) assert.equal(isRelativePath(file), true, file);
   assert.notEqual(apply.progress.total, apply.tasks.length);
   assert.deepEqual(findForbiddenKeys([status, apply], FORBIDDEN_WIRE_KEYS), []);
+});
+
+test('opening a document gives a page, the reason it was not read, or unknown; the file route offers both forms', () => {
+  const describe = (read: DocumentRead): string => {
+    switch (read.state) {
+      case 'page': return read.page.id;
+      case 'not-read': return read.reason;
+      case 'unknown': return 'unknown';
+    }
+  };
+  assert.equal(describe({ state: 'not-read', reason: 'file-oversized' }), 'file-oversized');
+  assert.equal(describe({ state: 'page', page: { id: 'd1', path: 'proposal.md', text: '', next: null, shortened: false } }), 'd1');
+  const keys: (keyof FileRoute)[] = ['readDocument', 'readDocumentDetailed', 'parseTasks', 'headingsAt', 'listChanges', 'readChange'];
+  assert.equal(keys.length, 6);
 });

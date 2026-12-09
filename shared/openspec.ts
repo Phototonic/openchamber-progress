@@ -447,11 +447,19 @@ export interface TaskParser {
 export interface FileListing { changes: ChangeSummary[]; next: string | null; completeness: Completeness }
 export interface FileChangeFacts { reading: ChangeReading; completeness: Completeness }
 export interface DocumentPage { id: string; path: string; text: string; next: string | null; shortened: boolean }
+/** What opening a document gives, with the reason a listed document cannot be read (which a page or null cannot carry). */
+export type DocumentRead =
+  | { state: 'page'; page: DocumentPage }
+  | { state: 'not-read'; reason: IncompleteReason }
+  /** No such change, an id the change's own listing does not hold, or an unusable continuation. */
+  | { state: 'unknown' };
 /** The file route (service/openspec-files.ts): default-schema rules, archived changes, documents. */
 export interface FileRoute extends TaskParser {
   listChanges(root: ConfinedRoot, options: { archived: boolean; cursor: string | null }): Promise<FileListing>;
   readChange(root: ConfinedRoot, identity: ChangeIdentity): Promise<FileChangeFacts | null>;
   readDocument(root: ConfinedRoot, identity: ChangeIdentity, documentId: string, cursor: string | null): Promise<DocumentPage | null>;
+  /** `readDocument` with the reason an unreadable, oversized or non-text document was not read. */
+  readDocumentDetailed(root: ConfinedRoot, identity: ChangeIdentity, documentId: string, cursor: string | null): Promise<DocumentRead>;
 }
 
 // --- Command route -----------------------------------------------------------------------------
