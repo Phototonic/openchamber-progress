@@ -32,7 +32,7 @@ import { OPENSPEC_SHELL_CSS } from './openspec-style.ts';
 // ---------------------------------------------------------------------------------------------
 // The switch. Go-live edits this line and nothing else in this file: the boolean below and the
 // marker the packaging check reads both follow it, so the built rail and board bundles say which
-// way they were built (`agent-progress-openspec-entry=on` or `=on`).
+// way they were built (`agent-progress-openspec-entry=off` or `=on`).
 // ---------------------------------------------------------------------------------------------
 
 export const OPENSPEC_ENTRY_MARKER: string = 'agent-progress-openspec-entry=off';
@@ -224,7 +224,7 @@ export interface OpenSpecHooks {
    * The frame's account, the selected session (null on the board), the frame's own directory (the rail's folder, which the host
    * can change or fill in without changing the session) and the host's workspace list right now.
    */
-  context(): { account: string | null; session: string | null; directory: string | null; workspace: readonly WorkspaceEntry[] };
+  context(): { account: string | null; session: string | null; directory: string | null; workspace: readonly WorkspaceEntry[] | null };
   /** The observed progress store and source binding evidence is asked under, or null while the plans are not read. */
   evidenceSource(): { storeId: string; binding: Envelope['sourceBinding'] } | null;
   /** Host compose in append mode. */
@@ -273,6 +273,7 @@ export class OpenSpecReading {
   private store: string | null = null;
   /** The frame's directory as it was when the rail's reading began or last moved. */
   private frameDirectory: string | null = null;
+  private settledWorkspace: readonly WorkspaceEntry[] = [];
   /** The host's name of the folder last resolved, kept for the line that says it is gone. */
   private scopeName = '';
   private onBack: (() => void) | null = null;
@@ -305,9 +306,19 @@ export class OpenSpecReading {
 
   // -- context ----------------------------------------------------------------------------------
 
+  /**
+   * The host's list as it last settled. While the host reloads its projects or worktrees (a session or folder switch restarts it)
+   * the list is not known to have lost anything, so the last settled one stands: a folder is judged gone only against a settled list.
+   */
+  private workspace(): readonly WorkspaceEntry[] {
+    const now = this.hooks.context().workspace;
+    if (now) this.settledWorkspace = now;
+    return this.settledWorkspace;
+  }
+
   private readingContext(): ReadingContext {
     const c = this.hooks.context();
-    return { account: c.account, session: c.session, directory: this.directory, store: this.store, workspace: c.workspace.map(w => w.directory) };
+    return { account: c.account, session: c.session, directory: this.directory, store: this.store, workspace: this.workspace().map(w => w.directory) };
   }
 
   /**
@@ -361,7 +372,7 @@ export class OpenSpecReading {
 
   /** The listed folder that is this directory, compared exactly. */
   private listed(directory: string): WorkspaceEntry | undefined {
-    return listedFolder(this.hooks.context().workspace, directory);
+    return listedFolder(this.workspace(), directory);
   }
 
   /** The directory a request names is the host's own spelling of a listed folder; anything else is not known and reads nothing. */
@@ -381,7 +392,7 @@ export class OpenSpecReading {
 
   /** The folder a board would start on: the one the host lists that is this directory, else the first it lists, else none. */
   defaultDirectory(directory: string | null): string | null {
-    const workspace = this.hooks.context().workspace;
+    const workspace = this.workspace();
     return (directory !== null ? listedFolder(workspace, directory) : undefined)?.directory ?? workspace[0]?.directory ?? null;
   }
 
@@ -625,7 +636,7 @@ export class OpenSpecReading {
   }
 
   private scopeFacts(): ScopeFacts {
-    const workspace = this.hooks.context().workspace;
+    const workspace = this.workspace();
     const entry = this.directory !== null ? this.listed(this.directory) : undefined;
     const stores = this.list?.active.state === 'ready' && this.list.active.value.stores.state === 'listed' ? this.list.active.value.stores.stores : [];
     const home = this.directory;
@@ -749,6 +760,13 @@ export function workspaceEntries(snapshot: Pick<LiveSnapshot, 'projects' | 'work
     for (const w of trees.records) if (w.status === 'ready' && !found.has(directoryKey(w.directory))) found.set(directoryKey(w.directory), { directory: w.directory, name: w.name, kind: 'worktree' });
   }
   return [...found.values()];
+}
+
+/** The list when the host has settled it, else null: a project list or any worktree list still loading (or failed) says nothing about what is gone. */
+export function settledWorkspaceEntries(snapshot: Pick<LiveSnapshot, 'projectsState' | 'projects' | 'worktrees'>): WorkspaceEntry[] | null {
+  if (snapshot.projectsState === 'loading' || snapshot.projectsState === 'error') return null;
+  for (const trees of snapshot.worktrees.values()) if (trees.state !== 'ready') return null;
+  return workspaceEntries(snapshot);
 }
 
 /**

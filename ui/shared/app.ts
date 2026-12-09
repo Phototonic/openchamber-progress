@@ -56,7 +56,7 @@ import { directoryKey } from './path.ts';
 import { LanguageController, type LanguageSnapshot } from './language.ts';
 import type { InterfaceLanguage, LanguagePreference } from './i18n.ts';
 import { retireSetupSteps } from './setup.ts';
-import { incompleteZeroShown, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, workspaceEntries } from './openspec-shell.ts';
+import { incompleteZeroShown, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, settledWorkspaceEntries } from './openspec-shell.ts';
 
 const APP_EN = {
   loading: 'Loading complete plan…', copying: 'Copying…', copied: 'Markdown copied.',
@@ -1026,7 +1026,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     surface: spec.surface === 'panel' ? 'panel' : 'page',
     service: current => guardedHost(current),
     health: () => health as { readonly openspecChanges?: unknown } | null,
-    context: () => ({ account: ctx?.connection?.account ?? null, session: spec.surface === 'panel' ? session?.id ?? null : null, directory: spec.surface === 'panel' ? directory : null, workspace: workspaceEntries(live.snapshot) }),
+    context: () => ({ account: ctx?.connection?.account ?? null, session: spec.surface === 'panel' ? session?.id ?? null : null, directory: spec.surface === 'panel' ? directory : null, workspace: settledWorkspaceEntries(live.snapshot) }),
     evidenceSource: () => read && identity ? { storeId: read.storeId, binding: read.binding } : null,
     compose: text => host.compose({ text, mode: 'append' }),
     openUrl: openWebUrl,

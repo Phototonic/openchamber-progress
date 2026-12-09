@@ -284,7 +284,27 @@ test('a change of the host workspace list retires the reading and reads the stag
   assert.equal(f.slots.stage!.at(-1).stage.active.state, 'loading');
 });
 
-test('a worktree that left the list says so, reads nothing, and stays gone until the reader chooses again', async () => {
+test('a host reload that clears its list is not a removal: the reading, its change and its requests stay as they were', async () => {
+  for (const surface of ['page', 'panel'] as const) {
+    const f = await withChange(shellFixture({ surface }));
+    f.take('change')[0]!.resolve(ok(changeReply('add-export')));
+    await f.settle();
+    const requests = f.pending.length;
+    f.state.workspace = null as any; // the host restarts: projects and worktrees are loading
+    assert.equal(f.reading.observe(), null);
+    f.state.workspace = entries(DIR, OTHER); // settled again with the same folders
+    assert.equal(f.reading.observe(), null);
+    assert.equal(f.reading.shown, 'change', 'the open change is kept');
+    assert.equal(f.reading.retired.length, 0);
+    assert.equal(f.pending.length, requests, 'no new request');
+    f.reading.refresh();
+    assert.equal(f.pending.length, requests + 2, 'only the Refresh itself read (the change and its evidence)');
+    f.reading.render('en');
+    assert.equal(f.slots.header!.at(-1).scope.unavailable, null);
+  }
+});
+
+test('a worktree that left a settled list says so, reads nothing, and stays gone until the reader chooses again', async () => {
   const f = shellFixture({ surface: 'page' });
   f.reading.show(DIR);
   f.take('changes')[0]!.resolve(ok(listReply(['add-export'])));
@@ -1045,4 +1065,13 @@ test('view modules may take optional lifecycle hooks: sync before painting, afte
   f.reading.dispose();
   assert.ok(f.lifecycle.includes('map:retire:dispose'));
   f.reading.afterPaint({ tag: 'root' }); // after disposal: nothing throws
+});
+
+test('the host list is settled only when its projects and every worktree list are ready', () => {
+  const f = shellFixture();
+  const project = { id: 'p1', directory: DIR, name: 'alpha' };
+  const snap = (projectsState: string, trees: string) => ({ projectsState, projects: [project], worktrees: new Map([['p1', { state: trees, records: [] }]]) });
+  same(f.exports.settledWorkspaceEntries(snap('ready', 'ready')).map((e: any) => e.directory), [DIR]);
+  for (const [a, b] of [['loading', 'ready'], ['error', 'ready'], ['ready', 'loading'], ['ready', 'error']]) assert.equal(f.exports.settledWorkspaceEntries(snap(a!, b!)), null, a + '/' + b);
+  same(f.exports.settledWorkspaceEntries({ projectsState: 'off', projects: [], worktrees: new Map() }), []);
 });
