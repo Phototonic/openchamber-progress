@@ -170,10 +170,10 @@ const LITERALS = ['openspec', 'OpenSpec', 'OpenChamber', 'add-export', 'split-re
 
 // --- tests ------------------------------------------------------------------------------------------
 
-test('every string has English, Russian and Chinese, and the three lines added beside the approved table are present', () => {
+test('every string has English, Russian and Chinese, and the lines added beside the approved table are present', () => {
   for (const [key, value] of Object.entries(S)) for (const l of LANGUAGES) assert.ok(value[l]?.trim(), `${key} ${l}`);
   // The table's own keys, kept in the module for the approved wording; anything else must be named in the hand-back.
-  const added = ['showMore', 'returnedConflict', 'returnedFailed'];
+  const added = ['showMore', 'returnedConflict', 'returnedFailed', 'byFilesArchived'];
   for (const key of added) assert.ok(key in S, key);
   assert.equal(S.byFiles!.en, 'Files read directly, standard layout only');
 });
@@ -194,7 +194,13 @@ test('rows are grouped under the five stages in order, empty stages take no room
   const unknown = board.hook('openspec-stage-unknown')!;
   assert.equal(unknown.querySelector('h3')!.textContent, 'Stage not known · 1');
   const row = unknown.hook('openspec-change-row')!;
-  assert.deepEqual(row.querySelectorAll('.ap-os-count').map(n => n.textContent), ['4/4 artifacts', 'tasks/ui.md not read']);
+  // A count keeps to one line; the description of a file that was not read may wrap, as a path can be long.
+  assert.deepEqual(row.querySelectorAll('.ap-os-count').map(n => n.textContent), ['4/4 artifacts']);
+  assert.deepEqual(row.querySelectorAll('.ap-os-count-file').map(n => n.textContent), ['tasks/ui.md not read']);
+  assert.equal(row.getAttribute('aria-label'), 'split-reports. 4/4 artifacts, tasks/ui.md not read');
+  const css = exports.BOARD_VIEW_CSS as string;
+  assert.match(css, /\.ap-meta>\.ap-os-count\{white-space:nowrap\}/);
+  assert.match(css, /\.ap-meta>\.ap-os-count-file\{[^}]*white-space:normal[^}]*overflow-wrap:anywhere/);
   row.click();
   assert.deepEqual(JSON.parse(JSON.stringify(log.at(-1))), ['chooseChange', wt('split-reports')]);
   // Rows are keyed by full identity for focus.
@@ -368,6 +374,24 @@ test('every route reason maps as designed, in three languages', () => {
   assert.equal(routeSentence(files('version-not-tested', '2.3.1'), 'en'), 'Files read directly, standard layout only: openspec 2.3.1 is not supported yet');
   assert.equal(routeSentence(files('form-not-supported'), 'en'), 'Files read directly, standard layout only: this way of installing openspec is not supported');
   assert.equal(routeSentence(files('command-disabled'), 'en'), 'Files read directly, standard layout only', 'no reason, no permission state, no trailing colon');
+});
+
+test('an archived change read from its files by design says so, with no failure wording', () => {
+  const archivedRoute = { kind: 'command', reason: null, version: '2.3.0', limitedToDefaultSchema: true };
+  for (const l of LANGUAGES) {
+    const text = routeSentence(archivedRoute, l, ['archived-from-files']);
+    assert.equal(text, S.byFilesArchived![l]);
+    assert.ok(!text.includes(S.whyFailed![l]!), `${l}: no failure`);
+    assert.deepEqual(internalCopy(text, LITERALS), []);
+  }
+  // Without the reason, the same route is a command that failed.
+  assert.equal(routeSentence(archivedRoute, 'en'), 'Files read directly, standard layout only: openspec stopped with an error');
+  // In the header of an archived change, from the reply's completeness.
+  const identity = wt('old-export', '2026-11-30-old-export');
+  const reading = { ...change(identity, 'archived'), taskCounts: tracked(6, 8), artifactCounts: arts(4, 4), schema: { name: 'spec-driven', resolved: true }, artifacts: [], applyRequires: [], applyMissing: [], taskFiles: [], tasks: [], documents: [] };
+  const head = headerSlot({ identity, reply: { route: archivedRoute, reading, completeness: { complete: false, reasons: ['archived-from-files'] } } }).header();
+  assert.equal(head.hook('openspec-change-route-text')!.textContent, 'Archived change: its files read directly, standard layout only');
+  assert.doesNotMatch(head.hook('openspec-change-route')!.textContent, /stopped with an error/);
 });
 
 test('the route line has the reading time, files not read, a list that may be incomplete, and Refresh; it never says default schema or asks for approval', () => {

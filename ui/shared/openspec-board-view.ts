@@ -69,10 +69,12 @@ export const boardViewStrings = {
   minutesAgo: t('{n} min ago', '{n} мин назад', '{n} 分钟前'),
   refreshed: t('OpenSpec changes read again', 'Изменения OpenSpec прочитаны заново', '已重新读取 OpenSpec 变更'),
   chooserName: t('Change {name}, {stage}. Choose another change', 'Изменение {name}, {stage}. Выбрать другое изменение', '变更 {name}，{stage}。选择其他变更'),
-  // Not in the approved table: continuation, and the reason a chosen change was not opened.
+  // Not in the approved table: continuation, the reason a chosen change was not opened, and the route of an archived
+  // change, which is always read from its files (the approved files sentence, said of the archived change).
   showMore: t('Show more changes', 'Показать ещё изменения', '显示更多变更'),
   returnedConflict: t('The change changed while it was read, so the list was read again.', 'Изменение поменялось во время чтения, поэтому список прочитан заново.', '此变更在读取时发生了变化，因此已重新读取列表。'),
   returnedFailed: t('The change could not be read.', 'Не удалось прочитать изменение.', '无法读取该变更。'),
+  byFilesArchived: t('Archived change: its files read directly, standard layout only', 'Изменение в архиве: его файлы прочитаны напрямую, только стандартная структура', '已归档的变更：已直接读取其文件，仅限标准结构'),
 } as const;
 type Key = keyof typeof boardViewStrings;
 const say = (key: Key, locale: InterfaceLanguage, vars: Record<string, string | number> = {}) =>
@@ -114,9 +116,14 @@ export const ROUTE_REASON_WORDS: Record<RouteReason, 'whyNotFound' | 'whyForm' |
   'runtime-folder-in-root': 'whyFolder',
 };
 
-/** The sentence that names the route, with its reason. Every visible form of the line's first item is built here. */
-export function routeSentence(route: RouteInfo, locale: InterfaceLanguage): string {
+/**
+ * The sentence that names the route, with its reason. Every visible form of the line's first item is built here. The
+ * reply's completeness reasons say whether files were read by design: an archived change is always read from its
+ * files, which is no failure of the command.
+ */
+export function routeSentence(route: RouteInfo, locale: InterfaceLanguage, reasons: readonly ReasonCode[] = []): string {
   if (route.kind === 'command' && !route.limitedToDefaultSchema && route.version !== null) return say('byCommand', locale, { v: route.version });
+  if (reasons.includes('archived-from-files')) return say('byFilesArchived', locale);
   const files = say('byFiles', locale);
   // A command that was used and stopped with an error: what the files gave is shown beside it.
   if (route.kind === 'command') return `${files}${reasonJoin(locale)}${say('whyFailed', locale)}`;
@@ -136,7 +143,7 @@ export function changePath(file: string, identity: ChangeIdentity): string {
   return file.startsWith(inside) ? file.slice(inside.length) : file;
 }
 
-interface RouteFacts { route: RouteInfo; at: number; notRead: number; incomplete: boolean }
+interface RouteFacts { route: RouteInfo; reasons: readonly ReasonCode[]; at: number; notRead: number; incomplete: boolean }
 
 function unreadFiles(gaps: readonly Gap[], extra: readonly string[] = []): number {
   const files = new Set(extra);
@@ -160,7 +167,7 @@ function listCutShort(page: ListPage): boolean {
 
 function stageRoute(read: Extract<Read<ListPage>, { state: 'ready' }>): RouteFacts {
   const page = read.value;
-  return { route: page.reply.route, at: read.at, notRead: unreadFiles(page.changes.flatMap(c => c.gaps)), incomplete: listCutShort(page) };
+  return { route: page.reply.route, reasons: page.reply.completeness.reasons, at: read.at, notRead: unreadFiles(page.changes.flatMap(c => c.gaps)), incomplete: listCutShort(page) };
 }
 
 // The time of a reading: "just now" under a minute, then whole minutes. One quiet timer keeps painted times current
@@ -219,7 +226,7 @@ function settleRefresh(where: Where, key: string, read: Read<unknown>, locale: I
  */
 function routeLine(where: Where, key: string, facts: RouteFacts | null, locale: InterfaceLanguage, refresh: () => void, busy: boolean, failed = false) {
   const line = testid(el('div', 'ap-meta ap-os-route'), `openspec-${where}-route`);
-  if (facts) line.append(testid(el('span', 'ap-os-route-text', routeSentence(facts.route, locale)), `openspec-${where}-route-text`));
+  if (facts) line.append(testid(el('span', 'ap-os-route-text', routeSentence(facts.route, locale, facts.reasons)), `openspec-${where}-route-text`));
   if (failed) line.append(testid(el('span', 'ap-os-route-failed', say(where === 'change' ? 'returnedFailed' : 'readFailed', locale)), `openspec-${where}-route-failed`));
   if (facts && facts.notRead > 0) line.append(el('span', '', say('someNotRead', locale, { n: facts.notRead })));
   if (facts?.incomplete) line.append(el('span', '', say('mayBeIncomplete', locale)));
@@ -270,27 +277,36 @@ type Counted = Pick<ChangeSummary, 'artifacts' | 'tasks' | 'gaps' | 'identity' |
  * tasks that are not all read give no number, and on a row the file that was not read is named instead.
  */
 export function countTexts(change: Counted, locale: InterfaceLanguage, nameFile = true): string[] {
-  const parts: string[] = [];
+  return countParts(change, locale, nameFile).map(p => p.text);
+}
+
+/** One count, or the description of a file that was not read: a path can be long, so only a count keeps to one line. */
+interface CountPart { text: string; file: boolean }
+function countParts(change: Counted, locale: InterfaceLanguage, nameFile: boolean): CountPart[] {
+  const parts: CountPart[] = [];
+  const count = (text: string) => parts.push({ text, file: false });
   const artifacts = artifactProgress(change.artifacts);
-  parts.push(artifacts.kind === 'counted' ? fraction('artifacts', artifacts.lowerBound ? `${artifacts.done}+` : artifacts.done, artifacts.total, locale) : say('schemaNotKnown', locale));
+  count(artifacts.kind === 'counted' ? fraction('artifacts', artifacts.lowerBound ? `${artifacts.done}+` : artifacts.done, artifacts.total, locale) : say('schemaNotKnown', locale));
   const tasks = taskProgress(change.tasks);
   const unread = nameFile ? change.gaps.find(g => g.file && FILE_REASONS.includes(g.reason)) : undefined;
   switch (tasks.kind) {
-    case 'counted': parts.push(fraction('tasks', tasks.checked, tasks.total, locale)); break;
-    case 'none': parts.push(say('noTaskTracking', locale)); break;
-    case 'not-written': parts.push(say('noTasksYet', locale)); break;
-    default: parts.push(unread?.file ? say('fileNotRead', locale, { path: labelFor(changePath(unread.file, change.identity)).text }) : say('tasksNotKnown', locale));
+    case 'counted': count(fraction('tasks', tasks.checked, tasks.total, locale)); break;
+    case 'none': count(say('noTaskTracking', locale)); break;
+    case 'not-written': count(say('noTasksYet', locale)); break;
+    default:
+      if (unread?.file) parts.push({ text: say('fileNotRead', locale, { path: labelFor(changePath(unread.file, change.identity)).text }), file: true });
+      else count(say('tasksNotKnown', locale));
   }
   if (change.stage === 'archived') {
     const open = uncheckedTasks(change.tasks);
-    if (open !== null && open > 0) parts.push(uncheckedText(open, locale));
+    if (open !== null && open > 0) count(uncheckedText(open, locale));
   }
   return parts;
 }
 
-function countsBox(parts: string[], className: string) {
+function countsBox(parts: CountPart[], className: string) {
   const box = el('span', `ap-meta ${className}`);
-  for (const part of parts) box.append(el('span', 'ap-os-count', part));
+  for (const part of parts) box.append(el('span', part.file ? 'ap-os-count-file' : 'ap-os-count', part.text));
   markLineStarts(box);
   return box;
 }
@@ -317,7 +333,7 @@ const scopeKey = (scope: ScopeFacts) => JSON.stringify([scope.directory, scope.s
 function changeRow(change: ChangeSummary, slot: StageBoardSlot) {
   const { locale } = slot;
   const label = changeLabel(change.identity);
-  const counts = countTexts(change, locale);
+  const parts = countParts(change, locale, true), counts = parts.map(p => p.text);
   const item = el('li', 'ap-trow-li');
   const wrap = el('div', 'ap-trow');
   const line = testid(el('button', 'ap-trow-line ap-os-row'), 'openspec-change-row');
@@ -329,7 +345,7 @@ function changeRow(change: ChangeSummary, slot: StageBoardSlot) {
   if (label.shortened) title.title = fullLabel(change.identity);
   line.setAttribute('aria-label', `${fullLabel(change.identity)}. ${counts.join(listJoin(locale))}`);
   const end = el('span', 'ap-trow-end');
-  end.append(countsBox(counts, 'ap-trow-meta'));
+  end.append(countsBox(parts, 'ap-trow-meta'));
   line.append(title, end);
   line.addEventListener('click', () => slot.calls.chooseChange(change.identity));
   wrap.append(line); item.append(wrap);
@@ -560,7 +576,7 @@ function renderChangeHeader(slot: ChangeHeaderSlot): HTMLElement {
     const status = testid(el('div', 'ap-plan-status-line ap-os-status'), 'openspec-change-status');
     const chip = testid(el('span', 'ap-plan-status', stageWord(current, locale)), 'openspec-stage-chip');
     chip.dataset.status = STAGE_PILL[current];
-    status.append(chip, el('span', 'ap-sr', listJoin(locale)), testid(countsBox(countTexts(counted, locale, false), 'ap-os-counts'), 'openspec-change-counts'));
+    status.append(chip, el('span', 'ap-sr', listJoin(locale)), testid(countsBox(countParts(counted, locale, false), 'ap-os-counts'), 'openspec-change-counts'));
     top.append(status);
   }
   head.append(top);
@@ -573,7 +589,7 @@ function renderChangeHeader(slot: ChangeHeaderSlot): HTMLElement {
     const reading = change.change.value.reading;
     const gaps = reading.gaps.map(g => ({ ...g, file: g.file ? changePath(g.file, change.identity) : undefined }));
     const unreadTaskFiles = reading.taskFiles.filter(f => f.state === 'not-read').map(f => f.file);
-    lastRoute.set(key, { route: change.change.value.route, at: change.change.at, notRead: unreadFiles(gaps, unreadTaskFiles), incomplete: cutShort(change.change.value.completeness) });
+    lastRoute.set(key, { route: change.change.value.route, reasons: change.change.value.completeness.reasons, at: change.change.at, notRead: unreadFiles(gaps, unreadTaskFiles), incomplete: cutShort(change.change.value.completeness) });
   }
   const failed = change.change.state === 'failed';
   const facts = change.change.state === 'ready' || (failed && refreshFailed.has(key)) || (change.change.state === 'loading' && refreshing) ? lastRoute.get(key) : undefined;
@@ -604,6 +620,7 @@ export const BOARD_VIEW_CSS = `
 .ap-openspec button.ap-os-row[aria-current="true"] .ap-trow-meta{color:inherit;opacity:.75}
 .ap-openspec .ap-trow-meta.ap-meta{column-gap:16px}
 .ap-openspec .ap-meta>.ap-os-count{white-space:nowrap}
+.ap-openspec .ap-meta>.ap-os-count-file{min-width:0;white-space:normal;overflow-wrap:anywhere}
 .ap-openspec .ap-os-counts{display:inline-flex;flex-wrap:wrap;column-gap:16px;color:var(--oc-fg);font-size:13px;font-variant-numeric:tabular-nums}
 .ap-openspec .ap-os-route-text{overflow-wrap:anywhere}
 .ap-openspec .ap-os-route-failed{color:var(--oc-error-text,inherit)}
