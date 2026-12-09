@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { changeMap, changeMapCards, mapViewStrings, prerequisiteLine, unknownText, unlockLine } from '../../ui/shared/openspec-map-view.ts';
+import { ChangeCardIds, changeMap, changeMapCards, mapViewStrings, prerequisiteLine, unknownText, unlockLine } from '../../ui/shared/openspec-map-view.ts';
 import { projectArtifacts } from '../../ui/shared/openspec.ts';
 import { MAP_CSS } from '../../ui/shared/dependency-map-style.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
@@ -184,6 +184,25 @@ test('skipped artifact: says skipped, its arrow stays (quiet and dashed), nothin
   assert.equal(card.requires.length, 2, 'arrows come from every prerequisite');
 });
 
+/** One change read again with its artifacts reshaped: the first reading, one without proposal, one without design. */
+const reshaped = {
+  three: () => reading('reshaped', [art('proposal', [], 'done'), art('design', ['proposal'], 'ready'), art('tasks', ['design'], 'blocked', ['design'])], ['tasks'], notWritten),
+  withoutProposal: () => reading('reshaped', [art('design', [], 'ready'), art('tasks', ['design'], 'blocked', ['design'])], ['tasks'], notWritten),
+  withoutDesign: () => reading('reshaped', [art('proposal', [], 'done'), art('tasks', ['proposal'], 'ready')], ['tasks'], notWritten),
+};
+
+test('card ids follow the artifact across readings: kept while it stays, never given to another artifact, never its name', () => {
+  const ids = new ChangeCardIds('scope');
+  const idsOf = (r: ChangeReading) => Object.fromEntries(changeMapCards(known(r), 'en', ids).cards.map(c => [c.title, c.id]));
+  assert.deepEqual(idsOf(reshaped.three()), { proposal: 'artifact-0', design: 'artifact-1', tasks: 'artifact-2', 'Apply tasks': 'apply' });
+  assert.deepEqual(idsOf(reshaped.withoutProposal()), { design: 'artifact-1', tasks: 'artifact-2', 'Apply tasks': 'apply' }, 'a removed artifact leaves the others their ids');
+  assert.deepEqual(idsOf(reshaped.withoutDesign()), { proposal: 'artifact-3', tasks: 'artifact-2', 'Apply tasks': 'apply' }, 'ids are never reused');
+  const arrows = changeMapCards(known(reshaped.withoutDesign()), 'en', ids).cards.find(c => c.title === 'tasks')!.requires;
+  assert.deepEqual(arrows, ['artifact-3'], 'arrows use the same ids');
+  // Without a change's ids, a reading numbers its cards afresh.
+  assert.deepEqual(cardsOf(reshaped.withoutProposal()).map(c => c.id), ['artifact-0', 'artifact-1', 'apply']);
+});
+
 test('the prerequisite line: one missing is named when whole, otherwise a count with the right plural', () => {
   assert.equal(prerequisiteLine([], 'en'), null);
   assert.deepEqual(prerequisiteLine(['design'], 'en'), { named: 'After: design', counted: 'After 1 artifact' });
@@ -299,6 +318,8 @@ globalThis.qa = {
   focus: () => { const a = document.activeElement; return a ? (a.dataset.task ?? a.dataset.testid ?? a.tagName) : null; },
   point: id => { const r = document.querySelector('.ap-map-card[data-task="' + id + '"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; },
   selected: () => document.querySelector('.ap-map-card[aria-current="true"]')?.dataset.task ?? null,
+  title: id => document.querySelector('.ap-map-card[data-task="' + id + '"] .ap-map-card-title')?.textContent ?? null,
+  idOf: title => [...document.querySelectorAll('.ap-map-card')].find(c => c.querySelector('.ap-map-card-title')?.textContent === title)?.dataset.task ?? null,
   announced: () => document.querySelector('[data-testid="map-announcer"]')?.textContent ?? '',
 };
 const style = document.createElement('style');
@@ -439,6 +460,25 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
     assert.deepEqual(await evaluate('qa.resize(340)'), { replaced: true, focus: 'artifact-2' }, 'a resize keeps focus on the card');
     await evaluate(`document.querySelector('[data-testid="map-fit-all"]').focus()`);
     assert.deepEqual(await evaluate('qa.resize(390)'), { replaced: true, focus: 'map-fit-all' }, 'a resize keeps focus on the tool');
+
+    // A Refresh that reshapes the artifacts keeps the selection and focus on the same artifact. One that removes the
+    // selected artifact retires its selection: the controller moves it to the next card in the earlier order, as on a
+    // plan's map, and never to whichever artifact now stands where the removed one stood.
+    const reshape = (r: ChangeReading) => evaluate(`qa.change(${JSON.stringify({ reading: r, locale: 'en', width: 390, placement: 'rail', coarse: false, scopeKey: 'reshaped' })})`);
+    await reshape(reshaped.three());
+    const design = await evaluate<string>(`qa.idOf('design')`);
+    const [dx, dy] = await evaluate<[number, number]>(`qa.point(${JSON.stringify(design)})`);
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: dx, y: dy, button: 'left', clickCount: 1 });
+    await evaluate('new Promise(r => setTimeout(r, 80))');
+    assert.equal(await evaluate(`qa.title(qa.selected())`), 'design');
+    await evaluate('qa.refreshed()');
+    await reshape(reshaped.withoutProposal());
+    assert.equal(await evaluate(`qa.title(qa.selected())`), 'design', 'design is still selected once proposal is gone');
+    assert.equal(await evaluate(`qa.title(qa.focus())`), 'design', 'and still focused');
+    await evaluate('qa.refreshed()');
+    await reshape(reshaped.withoutDesign());
+    assert.equal(await evaluate(`qa.idOf('design')`), null);
+    assert.equal(await evaluate(`qa.title(qa.selected())`), 'tasks', 'removing the selected artifact retires its selection to the next card, not to proposal in its old place');
     assert.deepEqual(cdp.errors, []);
   } finally {
     await browser.stop();

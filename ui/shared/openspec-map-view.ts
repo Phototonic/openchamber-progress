@@ -172,14 +172,32 @@ export function unknownText(reason: ReasonCode | null, language: InterfaceLangua
   return say(reason && SCHEMA_REASONS.includes(reason) ? 'artifactsUnknown' : 'artifactsUnread', language);
 }
 
+/**
+ * Map-local card ids for one change, kept across its readings. An artifact keeps its id while it stays in the change, and
+ * an id is never given to another artifact: a Refresh that adds, removes or reorders artifacts keeps the selection and
+ * focus on the same artifact, and a removed artifact's selection goes with it. The id is never the artifact's own name,
+ * which may hold any character. Only the artifacts of the latest reading are remembered.
+ */
+export class ChangeCardIds {
+  private names = new Map<string, string>();
+  private next = 0;
+  readonly scope: string;
+  constructor(scope = '') { this.scope = scope; }
+  assign(names: readonly string[]): ReadonlyMap<string, string> {
+    const kept = new Map<string, string>();
+    for (const name of names) if (!kept.has(name)) kept.set(name, this.names.get(name) ?? `artifact-${this.next++}`);
+    return this.names = kept;
+  }
+}
+
 const CARD_WORD = { done: 'cardWritten', ready: 'cardReady', waiting: 'cardWaiting', skipped: 'cardSkipped' } as const;
 
 /**
  * The map's cards from a projection. A card's line and accessible name state only what it still waits for (a written or
  * skipped prerequisite is neither counted nor named); its arrows come from every prerequisite.
  */
-export function changeMapCards(projection: KnownProjection, language: InterfaceLanguage): { cards: ChangeMapCard[]; current: string[] } {
-  const local = new Map(projection.cards.map((card, index) => [card.id, `artifact-${index}`] as const));
+export function changeMapCards(projection: KnownProjection, language: InterfaceLanguage, cardIds: ChangeCardIds = new ChangeCardIds()): { cards: ChangeMapCard[]; current: string[] } {
+  const local = cardIds.assign(projection.cards.map(card => card.id));
   const settled = new Set(projection.cards.filter(c => c.state === 'done' || c.state === 'skipped').map(c => c.id));
   // Still missing: what the reading says the card waits for, less anything written or skipped. A waiting card whose reading
   // names nothing falls back to its prerequisites that are not settled.
@@ -221,11 +239,12 @@ export type ChangeMapReading =
   | { known: true; model: ChangeMapModel; unlock: string | null };
 
 /** Everything the slot shows for one reading, without drawing it. */
-/** `scopeKey`: the shell's key of this change in its account and folder; the map's pan, zoom and selection belong to it. */
-export function changeMap(reading: ChangeReading, completeness: Completeness, language: InterfaceLanguage, placement: Placement, scopeKey: string = JSON.stringify(reading.identity)): ChangeMapReading {
+/** `scopeKey`: the shell's key of this change in its account and folder; the map's pan, zoom and selection belong to it.
+ * `ids`: the change's card ids across its readings (fresh when omitted). */
+export function changeMap(reading: ChangeReading, completeness: Completeness, language: InterfaceLanguage, placement: Placement, scopeKey: string = JSON.stringify(reading.identity), ids: ChangeCardIds = new ChangeCardIds(scopeKey)): ChangeMapReading {
   const projection = projectArtifacts(reading, completeness);
   if (!projection.known) return { known: false, text: unknownText(projection.reason, language) };
-  const { cards, current } = changeMapCards(projection, language);
+  const { cards, current } = changeMapCards(projection, language, ids);
   const artifacts = projection.cards.length;
   const copy: ChangeMapCopy = {
     map: say('artifactMap', language),
@@ -249,11 +268,16 @@ export const MAP_VIEW_CSS = `
 .ap-openspec-map-unlock{margin:0;overflow-wrap:anywhere}
 `;
 
+// The shown change's card ids: kept with the frame's pan, zoom and selection under the same key, replaced with them when
+// another change is drawn, and dropped with them on retire.
+let cardIds: ChangeCardIds | null = null;
+const cardIdsFor = (scope: string) => cardIds?.scope === scope ? cardIds : (cardIds = new ChangeCardIds(scope));
+
 export const mapView: MapViewModule = {
   // Called before every paint: null whenever this change's Map is not the view shown.
   sync(change) { if (!change) renderer?.hide(); },
   refreshed() { renderer?.refreshed(); },
-  retire() { renderer?.forget(); },
+  retire() { cardIds = null; renderer?.forget(); },
   renderMap(slot: MapSlot) {
     const { locale } = slot;
     const section = testid(el('section', 'ap-openspec-map'), 'openspec-map');
@@ -261,7 +285,7 @@ export const mapView: MapViewModule = {
     const read = slot.change.change;
     if (read.state === 'loading') { section.append(loadingBlock(locale)); return section; }
     if (read.state === 'failed') { note(unknownText(null, locale)); button(section, 'openspec-map-retry', say('tryAgain', locale), slot.calls.refresh, 'ghost'); return section; }
-    const map = changeMap(read.value.reading, read.value.completeness, locale, slot.placement, slot.change.scopeKey);
+    const map = changeMap(read.value.reading, read.value.completeness, locale, slot.placement, slot.change.scopeKey, cardIdsFor(slot.change.scopeKey));
     if (!map.known) return note(map.text);
     if (map.unlock) section.append(testid(el('p', 'ap-note ap-openspec-map-unlock', map.unlock), 'openspec-map-unlock'));
     const drawn = renderer?.draw(map.model) ?? null;

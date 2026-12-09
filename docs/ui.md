@@ -2133,6 +2133,20 @@ Unavailable observations show **Progress unknown** when none can be read, or
 mark the available subtotal **Partial** rather than counting missing work as
 zero. The existing refresh picks up child-only reports without a parent report.
 
+## Map for an OpenSpec change
+
+The **Map** of an OpenSpec change shows the change's artifacts and its apply step as cards, with arrows from each prerequisite to the card that needs it. It shows what the change reading says and never writes an artifact. The OpenSpec entry that opens it is still switched off (`agent-progress-openspec-entry=off`), so no surface shows it yet.
+
+- **Renderer.** `openspec-map-view.ts` builds the cards, words and lines. The dependency-map renderer draws them with the plan map's canvas, toolbar, keyboard, touch and announcement rules. `createMapFrame` registers the change map's frame, so only the rail and board bundles carry it. Work Status links the Map slot but carries no map code, which `tests/browser/openspec-map-view.test.ts` checks against its bundle. A change map has no Follow work, and its Fit tool's accessible name and tooltip count artifacts ("Fit all 4 artifacts").
+- **Cards.** There is one card per artifact, in the reading's order, then **Apply tasks**. An artifact card shows its name and one word: **Written**, **Can be written now**, **Waiting** or **Skipped**. The apply card shows the task count ("2/5 tasks done", or "3+ tasks done" when only a lower count is known), **no tasks yet**, **no task list**, **tasks not known**, or **Waiting**. A card's accessible name holds the full name, the word and every missing prerequisite.
+- **Arrows.** Every prerequisite draws an arrow, whatever its state. An arrow is faint once its prerequisite is written or skipped, and dashed when it is skipped. Map help explains both.
+- **Prerequisite line.** A waiting card states only what it still needs; a written or skipped prerequisite is neither counted nor named. One missing prerequisite is named ("After: design") when its whole name fits the line. Otherwise the line gives a count ("After 1 artifact", "After 2 artifacts", with Russian plural forms).
+- **Unlock line.** One line above the map says what can be written now and what writing it unlocks. For example, "Can be written now: specs, design. Writing both unlocks tasks." Once every artifact is written or skipped and tasks can be worked on, it says so. There is no line when nothing can be written and something still waits, or when every task is already checked.
+- **Titles.** A change card without a prerequisite line may use three title lines; a plan card keeps two.
+- **Unknown artifacts.** When the change's schema or its artifacts cannot be read, or the graph cannot be laid out, the Map says the artifacts are not known and draws no graph. A failed read offers **Try again**.
+- **State.** Pan, zoom, selection and focus belong to one change in one worktree (the shell's `scopeKey`). They survive switching to another view and back, and a Refresh. After a Refresh the focused card gets focus back once the reply is drawn. Card ids are map-local and follow the artifact across readings, so a Refresh that adds, removes or reorders artifacts keeps the selection on the same artifact. If the selected artifact is removed, the selection moves to the next card, as on a plan's map. A retired reading drops everything, and the same change in another worktree starts afresh. A resize keeps focus on the focused card or tool.
+- **Size.** A plan's limit on prerequisites per task does not apply: an artifact or the apply step may need any number of prerequisites, and each one draws an arrow. A change's graph is bounded by the OpenSpec reply budget. Duplicate cards, a prerequisite that is not a card, and cycles are still refused.
+
 ## Follow reported work
 
 Turn on **Follow work** in the Map toolbar to keep a reported in-progress task in view. When several tasks are in progress, the map stays with the current one until its report changes. Panning, zooming, choosing another task or leaving Map ends the follow. Selection and keyboard focus stay with the reader.
