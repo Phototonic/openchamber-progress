@@ -1012,7 +1012,19 @@ only the token and overlay, retaining complete tasks and timing anchors. Search
 requests remain token-free after head adoption, so unchanged polls and cancellation
 each need only one head, without rereading complete detail. An absent
 overlay clears the note and remains token-free in both head and cached metadata;
-unchanged inbox polls need only the head, never redundant full-detail reads. These
+unchanged inbox polls need only the head, never redundant full-detail reads. A head that
+changes nothing painted repaints nothing: the service puts `delegationToken` on the list only, so a
+full detail read stores its plan without one. The controller remembers, per plan and reading identity,
+the overlay token a head last confirmed at that progress and cleanup revision, and stores a re-read
+detail carrying exactly that token as already matching it (for example the forced detail read that
+opening a summary preview starts). A token no head has confirmed
+yet (the first read of a plan, or a new declaration or capture state) is stored without one. Plans a
+view reads through their list row (rail and board list) show the note at once; plans it reads through
+the detail alone (a search selection, an inbox reading) show no note until the first head confirms the
+token. Either way the first head after such a read repaints once, because that is when the stored token
+changes. Every current head that asks for the overlay also updates the remembered token before it does
+anything else, and a head that finds a same-revision detail stored under a token it has just replaced
+drops that stored token, so a cancelled note never outlives the head that retired it. These
 heads share the inbox's single-flight, coalescing and retired-reading guards;
 an overtaken head cannot overwrite newer detail. Detail must match the current
 list or open-plan head token and reply identity; legacy,
@@ -1951,8 +1963,6 @@ The real-service run is recorded in `evidence/ui/qa.md`.
 
 - Change digests: device-storage sharing is proven in a synthetic SDK shell, not on a native host or relay; no cross-device sharing exists by design.
 - Phone layout and the touch map are proven with Chromium touch emulation and synthetic host device hints, not on a physical phone, a native mobile host or a relay. Real keyboard-viewport behaviour in iOS and Android web views and screen-reader speech on a phone are untested. The owner approved shipping the rail and board mobile opt-in for 1.4.0; physical-phone acceptance runs on the live release, with a hotfix if needed (see Phone layout).
-- Unchanged first-page head reply: today it repaints the frame once per poll, contrary to Controller › Repaint ("Only when data, live state, context or UI state changed"). The capture driver (`--only capture`, `capture:unchanged-polls`) tolerates one repaint per head reply until this is fixed; polls without a Needs you recheck should repaint nothing else.
-- Search windows per action: in the default board-search run, `V6:windows-per-action` occasionally counts 11 windows for one action against the limit of 10 (about one run in four). The extra window is a continuation request sent about 1 ms before the new search's first window, which carries no cursor. The cause is not yet known; the limit is unchanged.
 - Board search: saved/named views are blocked (no proven authenticated-user storage isolation). Browsing keeps its loaded-list location choices; live project choices appear once a search is shown. Summary preview and the History digest of a search-opened plan need the same revision in the loaded list. Proven in a synthetic SDK shell, not on a native host or relay.
 
 - The relay runtime was verified once on OpenChamber's public cloud relay between two isolated desktops (relay-only pairing link). There is no isolated or self-hosted relay route for repeatable testing (`evidence/ui/qa.md`).

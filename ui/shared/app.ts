@@ -918,7 +918,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     for (const cache of [documents, histories]) cache.deleteWhere(entry => entry.value.state === 'loading');
   };
   const resetCaches = (sameReturnVisit = false) => {
-    cancellation?.retire(); retireParts(); details.clear(); documents.clear(); histories.clear(); memory.clear(); runs?.retire(); inbox?.retire('reset');
+    cancellation?.retire(); retireParts(); details.clear(); confirmedTokens.clear(); documents.clear(); histories.clear(); memory.clear(); runs?.retire(); inbox?.retire('reset');
     if (!sameReturnVisit) retireReturnSummary();
     spec.retire?.('reset');
   };
@@ -1436,6 +1436,19 @@ export function startView<U>(spec: ViewSpec<U>) {
   }
 
   const headReads = new Map<string, { reading: string; queued: boolean; current: () => boolean }>();
+  /**
+   * The overlay token a first-page head last confirmed for an open plan (Waiting delegation notes). The service puts
+   * `delegationToken` on the list only, so a full detail read stores a plan without one and the next head would
+   * "adopt" the same token and repaint an unchanged frame. A detail whose overlay carries exactly the token this
+   * identity's head already confirmed at the same revision matches that head, so it is stored with it. A token no head
+   * has confirmed (the first read of a plan, or a new declaration) is stored without one until a head confirms it.
+   */
+  const confirmedTokens = new Map<string, { identity: string; revision: number; cleanup: number; token: string }>();
+  const withConfirmedToken = (key: string, result: DetailResult): DetailResult => {
+    const confirmed = confirmedTokens.get(key), token = result.ok ? result.detail.intent?.token : undefined;
+    return result.ok && confirmed && token != null && confirmed.identity === identity && confirmed.token === token && confirmed.revision === result.detail.revision &&
+      confirmed.cleanup === (result.plan.cleanup?.revision ?? 0) && result.plan.delegationToken !== token ? { ...result, plan: { ...result.plan, delegationToken: token } } : result;
+  };
   const wantsRelations = () => spec.surface !== 'status' && health?.planRelations === 1;
   const headPlans = (relations: boolean) => {
     const vc = context();
@@ -1473,12 +1486,28 @@ export function startView<U>(spec: ViewSpec<U>) {
           if (cached && (result.plan.revision < Math.max(cached.revision, cached.requested) ||
             (cached !== before && cached.value.state === 'error') ||
             (result.plan.cleanup?.revision ?? 0) < Math.max(cached.cleanup, cached.requestedCleanup))) return;
+          // Every current head that asks for the overlay is the latest word on this plan's token, whatever it
+          // does to the cached detail below: remember it (or forget it when the overlay is gone) before any early return.
+          if (intent) {
+            const headToken = result.plan.delegationToken;
+            if (headToken != null) confirmedTokens.set(p.key, { identity, revision: result.plan.revision, cleanup: result.plan.cleanup?.revision ?? 0, token: headToken });
+            else confirmedTokens.delete(p.key);
+          }
           // At the same revision, a head can still retire a declaration. Search polls do not
           // refresh the list token. Adopt only the overlay, never the head's partial task page;
           // keep complete detail/timing, and never overwrite a detail read that overtook us.
           if ((intent || relations) && cached?.value.state === 'ready' && cached.result?.ok &&
             result.plan.revision === cached.revision && (result.plan.cleanup?.revision ?? 0) === cached.cleanup) {
-            if (cached !== before || cached.refreshing) return;
+            if (cached !== before || cached.refreshing) {
+              // That detail may have been stored under a token this head has since replaced (it landed after this head was
+              // sent). Never leave it showing as current: drop the stored token so it reads stale until a head matches it.
+              const stored = cached.result.plan.delegationToken;
+              if (intent && stored != null && stored !== result.plan.delegationToken) {
+                cached.result = { ...cached.result, plan: { ...cached.result.plan, delegationToken: undefined } };
+                bump();
+              }
+              return;
+            }
             const token = intent ? result.plan.delegationToken : cached.result.plan.delegationToken;
             const listed = read?.plans.find(n => n.key === p.key);
             if (read && listed && listed.revision === result.plan.revision && (listed.cleanup?.revision ?? 0) === cached.cleanup && listed.delegationToken !== token) {
@@ -1567,7 +1596,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         // A capture toggle can overtake a queued/held detail read at the same plan revision.
         if (captureEnabled !== read?.captureEnabled) { details.delete(p.key); bump(); return; }
         if (result.snapshot && !matchesSnapshot(result.snapshot, p)) result = { ok: false, snapshot: null, cause: { kind: 'identity-contract' }, failure: { kind: 'invalid', code: 'CONTRACT', message: 'The detail reading identity was refused.' } };
-        result = withFreshRelations(result, pending.fresherRelations);
+        result = withConfirmedToken(p.key, withFreshRelations(result, pending.fresherRelations));
         const common = { requested: p.revision, requestedCleanup: cleanupRev, captureEnabled, generation, result, historical, requestedToken: token };
         details.set(p.key, result.ok ? { ...common, revision: result.detail.revision, cleanup: result.plan.cleanup?.revision ?? 0, value: { state: 'ready', value: result.detail } } : { ...common, revision: p.revision, cleanup: cleanupRev, value: { state: 'error', failure: result.failure }, listRead: listReads });
         bump();
@@ -1591,7 +1620,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (!own()) return;
       if (captureEnabled !== read?.captureEnabled) { details.delete(p.key); bump(); return; }
       if (result.snapshot && !matchesSnapshot(result.snapshot, p)) result = { ok: false, snapshot: null, cause: { kind: 'identity-contract' }, failure: { kind: 'invalid', code: 'CONTRACT', message: 'The detail reading identity was refused.' } };
-      result = withFreshRelations(result, pending.fresherRelations);
+      result = withConfirmedToken(p.key, withFreshRelations(result, pending.fresherRelations));
       if (result.ok) details.set(p.key, { requested: p.revision, requestedCleanup: pending.requestedCleanup, captureEnabled, generation, result, historical: pending.historical, requestedToken: token, revision: result.detail.revision, cleanup: result.plan.cleanup?.revision ?? 0, value: { state: 'ready', value: result.detail } });
       else details.set(p.key, { ...pending, refreshing: undefined, tokenRead: listReads });
       bump();

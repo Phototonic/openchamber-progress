@@ -207,6 +207,15 @@ try {
   const planHits = () => guest<string[]>('page', `return [...d.querySelectorAll('[data-testid="search-results"] .ap-hit-plan')].map(b=>b.dataset.plan)`);
   /** One explicit action and the windows it issued (hard gate: at most ten). */
   const act = async (label: string, run: () => Promise<unknown>) => {
+    // Sample from a quiet board. A filter or chip change starts a search of its own that the driver does not wait for; the next
+    // submit retires it, but a window it already sent cannot be recalled and would land in this action's count. The board is quiet
+    // after three checks 100 ms apart with no spinner and no new search request.
+    for (let quiet = 0, last = -1, spins = 0; quiet < 3 && spins < 200; spins++) {
+      const sent = await count('/v1/search');
+      quiet = sent === last && !(await guest<boolean>('page', `return ${busy}`)) ? quiet + 1 : 0;
+      last = sent;
+      await sleep(100);
+    }
     const before = await count('/v1/search');
     await run();
     // Pointer input can return before the paint swaps the old Continue button
@@ -2528,6 +2537,14 @@ try {
         if (enabled && mode === 'progress') await shot('capture-on-progress', '[data-testid="summary-preview"]');
       }
     }
+    // The last capture toggle changed the plan's delegation token, and the first head after it adopts that token: a real change
+    // that repaints once. Let one head complete first so the window below sees only unchanged polls. This window is not the guard for
+    // re-reads at an already confirmed token (reverting that controller change still passes it); the controller unit tests in
+    // delegation-intent-controller.test.ts are.
+    const headCount = `qa.replies.filter(r=>r.frame==='page'&&r.path==='/v1/plan'&&r.head&&r.status===200).length`;
+    const adopted = await evaluate<number>(headCount);
+    await wait('page', `${headCount}>${adopted}`, 'head after the last capture toggle');
+    await sleep(500);
     await paints();
     const mark = await now();
     await sleep(6600);
@@ -2538,8 +2555,6 @@ try {
     // continuation page, a durations/detail first page or a second head or recheck within one poll. An unchanged poll does not
     // repaint (docs/ui.md, Controller › Repaint: "Only when data, live state, context or UI state changed"); the documented repaints
     // are a recheck's busy mark and its settle (background data lane), so no recheck means no repaint of search-state polls.
-    // KNOWN DEFECT (docs/ui.md, Known gaps): each unchanged first-page head reply also repaints the page once (timeline in the
-    // facts). It is tolerated here as one per head, nothing more: 2 per recheck + 1 per head. Drop the `+ heads.length` when it is fixed.
     const pollCount = unchanged.filter(r => r.path === '/v1/search-state').length;
     const heads = unchanged.filter(r => r.path === '/v1/plan'), rechecks = unchanged.filter(r => r.path === '/v1/needs-you');
     const perPoll: { heads: number; rechecks: number }[] = [];
@@ -2552,8 +2567,8 @@ try {
     const timeline = [...unchanged.map((r: any) => [Math.round(r.at), r.path + (r.query?.cursor ? '#cursor' : '')]), ...paintAt.map(t => [t, 'PAINT'])].sort((a: any, b: any) => a[0] - b[0]).map((x: any) => `${x[0] - Math.round(mark)} ${x[1]}`);
     check('capture:unchanged-polls', pollCount >= 2 && unchanged.every(r => ['/v1/search-state', '/v1/plan', '/v1/needs-you'].includes(r.path))
       && perPoll.every(p => p.heads <= 1 && p.rechecks <= 1) && heads.every((r: any) => !r.query?.cursor && r.query?.reportedDurations === undefined)
-      && rechecks.every((r: any) => !!r.query?.cursor) && repaints <= 2 * rechecks.length + heads.length,
-      ['Only search-state polls, at most one head and one inbox recheck page per poll; no list or detail reads; repaints only for rechecks and head replies'], { pollCount, heads: heads.length, rechecks: rechecks.length, repaints, perPoll, timeline });
+      && rechecks.every((r: any) => !!r.query?.cursor) && repaints <= 2 * rechecks.length,
+      ['Only search-state polls, at most one head and one inbox recheck page per poll; no list or detail reads; repaints only for rechecks (2 each), none for head replies'], { pollCount, heads: heads.length, rechecks: rechecks.length, repaints, perPoll, timeline });
     // Hold the off reply after the service captured it, then hide and re-enable capture.
     await evaluate(`qa.holds.push({tag:'capture-held',path:'/v1/search-state',frame:'page'});true`);
     fx.setCapture(false);
