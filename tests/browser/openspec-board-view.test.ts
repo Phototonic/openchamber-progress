@@ -83,6 +83,8 @@ runInNewContext(transpile('ui/shared/openspec-board-view.ts'), {
   require: (name: string) => ({
     '@openchamber/sdk/ui': sdk, '../../shared/openspec.ts': shared, './openspec.ts': openspec, './format.ts': format,
     './components.ts': components, './primitives.ts': { icon: () => new Node('span') },
+    // The shell's key, as the shell defines it; the shell itself is not loaded here.
+    './openspec-shell.ts': { identityKey: (identity: unknown) => JSON.stringify(identity) },
   } as Record<string, unknown>)[name] ?? {},
 });
 const { boardView, boardViewStrings, routeSentence, ROUTE_REASON_WORDS, chooserOptions, uncheckedText } = exports;
@@ -120,6 +122,7 @@ function calls() {
   return { log, calls: {
     openPlan: (p: unknown) => log.push(['openPlan', p]), back: () => log.push(['back']), refresh: () => log.push(['refresh']),
     chooseChange: (id: unknown) => log.push(['chooseChange', id]), composeDraft: async () => 'added',
+    announce: (text: string) => log.push(['announce', text]), openUrl: () => {}, sessionLabel: (id: string) => id,
   } };
 }
 const OPTIONS = [
@@ -127,13 +130,13 @@ const OPTIONS = [
   { id: 'dir-tree', kind: 'worktree', label: 'sample-export', directory: '/workspace/sample-export', store: null },
   { id: 'repo-shared', kind: 'repository', label: 'shared-specs', directory: DIRECTORY, store: 'shared-specs' },
 ];
-function stageSlot(o: { locale?: Language; placement?: string; active?: any; archived?: any; store?: string | null; unavailable?: string | null; returned?: any; drafts?: boolean; options?: unknown[] | null; label?: string } = {}) {
+function stageSlot(o: { locale?: Language; placement?: string; active?: any; archived?: any; store?: string | null; unavailable?: string | null; returned?: any; drafts?: boolean; options?: unknown[] | null; label?: string; openChange?: string | null } = {}) {
   const c = calls();
   const chosen: unknown[] = [], opened: number[] = [], more: boolean[] = [];
   const placement = o.placement ?? 'rail';
   const drafts = o.drafts === false ? null : Object.assign(new Node('div'), { dataset: { testid: 'openspec-drafts' } });
   const slot = {
-    locale: o.locale ?? 'en', placement, calls: c.calls, drafts,
+    locale: o.locale ?? 'en', placement, calls: c.calls, drafts, openChange: o.openChange ?? null,
     scope: { directory: DIRECTORY, store: o.store ?? null, label: o.label ?? o.store ?? 'sample', unavailable: o.unavailable ?? null,
       options: placement === 'rail' ? null : (o.options ?? OPTIONS), choose: (option: unknown) => chosen.push(option) },
     stage: { active: o.active ?? ready(page(CHANGES)), archived: o.archived ?? null, returned: o.returned ?? null, openArchived: () => opened.push(1), more: (a: boolean) => more.push(a) },
@@ -386,33 +389,46 @@ test('the route line has the reading time, files not read, a list that may be in
   }
 });
 
-test('Refresh stays in place while the reading comes back, and the result is announced once', () => {
+test('Refresh stays in place while the reading comes back, and the result is announced once through the frame', () => {
   const s = stageSlot();
-  const earlier = body.hook('openspec-announce');
-  if (earlier) earlier.textContent = '';
+  const said = () => s.log.filter(e => e[0] === 'announce').map(e => e[1]);
   render(s.slot).hook('openspec-stage-refresh')!.click();
   const reloading = render({ ...s.slot, stage: { ...s.slot.stage, active: { state: 'loading' } } });
   const refresh = reloading.hook('openspec-stage-refresh')!;
   assert.ok(refresh, 'the same control is painted through the reload, so focus returns to it');
   assert.equal(refresh.getAttribute('aria-busy'), 'true');
-  assert.equal(body.hook('openspec-announce')?.textContent ?? '', '', 'nothing is announced while it is read');
+  assert.deepEqual(said(), [], 'nothing is announced while it is read');
   render({ ...s.slot, stage: { ...s.slot.stage, active: ready(page(CHANGES), Date.now() + 1) } });
-  const announcer = body.hook('openspec-announce')!;
-  assert.equal(announcer.getAttribute('role'), 'status');
-  assert.equal(announcer.textContent, 'OpenSpec changes read again');
-  announcer.textContent = '';
+  assert.deepEqual(said(), ['OpenSpec changes read again']);
   render({ ...s.slot, stage: { ...s.slot.stage, active: ready(page(CHANGES), Date.now() + 2) } });
-  assert.equal(announcer.textContent, '', 'announced once');
+  assert.deepEqual(said(), ['OpenSpec changes read again'], 'announced once');
+  assert.equal(body.hook('openspec-announce'), null, 'the view keeps no status line of its own');
+  // A failed reread says so instead.
+  const f = stageSlot();
+  render(f.slot).hook('openspec-stage-refresh')!.click();
+  render({ ...f.slot, stage: { ...f.slot.stage, active: { state: 'failed', reason: 'failed', failure: { kind: 'unavailable', code: 'X', message: 'x' } } } });
+  assert.deepEqual(f.log.filter(e => e[0] === 'announce').map(e => e[1]), ['OpenSpec changes could not be read.']);
   // A Refresh left behind by a change of scope is dropped, not announced on the other reading.
-  announcer.textContent = '';
   const left = stageSlot();
   render(left.slot).hook('openspec-stage-refresh')!.click();
   const elsewhere = stageSlot({ store: 'shared-specs', active: ready(page([change(repo('add-export'), 'in-progress')]), Date.now() + 5) });
   render(elsewhere.slot);
   render({ ...left.slot, stage: { ...left.slot.stage, active: ready(page(CHANGES), Date.now() + 6) } });
-  assert.equal(announcer.textContent, '', 'not announced on another scope, nor later on its own');
+  assert.deepEqual([...left.log, ...elsewhere.log].filter(e => e[0] === 'announce'), [], 'not announced on another scope, nor later on its own');
   // A first opening shows no line while it is read: nothing was asked for.
   assert.equal(render(stageSlot({ active: { state: 'loading' } }).slot).hook('openspec-stage-route'), null);
+});
+
+test('the change open beside the stage board is marked current, by its full identity', () => {
+  const open = render(stageSlot({ placement: 'board', openChange: JSON.stringify(wt('trim-notes')), archived: ready(page(ARCHIVED)) }).slot);
+  const current = open.hooks('openspec-change-row').filter(r => r.getAttribute('aria-current') === 'true');
+  assert.deepEqual(current.map(r => r.querySelector('.ap-trow-title')!.textContent), ['trim-notes']);
+  // The archived change of another name, and the same name in a registered repository, are not it.
+  const archivedOpen = render(stageSlot({ placement: 'board', openChange: JSON.stringify(wt('old-export', '2026-11-30-old-export')), archived: ready(page(ARCHIVED)) }).slot);
+  assert.deepEqual(archivedOpen.hooks('openspec-change-row').filter(r => r.getAttribute('aria-current')).map(r => r.querySelector('.ap-trow-title')!.textContent), ['2026-11-30-old-export']);
+  const repoOpen = render(stageSlot({ placement: 'board', openChange: JSON.stringify(repo('trim-notes')) }).slot);
+  assert.equal(repoOpen.hooks('openspec-change-row').filter(r => r.getAttribute('aria-current')).length, 0);
+  assert.equal(render(stageSlot({ placement: 'board', openChange: null }).slot).hooks('openspec-change-row').filter(r => r.getAttribute('aria-current')).length, 0);
 });
 
 test('continuation: Show more, its reading and its failure', () => {

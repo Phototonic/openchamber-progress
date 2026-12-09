@@ -14,7 +14,7 @@ import { absoluteTime } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { icon } from './primitives.ts';
 import { artifactProgress, groupByStage, labelFor, taskProgress, uncheckedTasks, type Label } from './openspec.ts';
-import type { BoardViewModule, ChangeHeaderSlot, ListPage, Read, ScopeFacts, ScopeOption, StageBoardSlot, StageReading } from './openspec-shell.ts';
+import { identityKey, type BoardViewModule, type ChangeHeaderSlot, type ListPage, type OpenSpecCalls, type Read, type ScopeFacts, type ScopeOption, type StageBoardSlot, type StageReading } from './openspec-shell.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Words: the approved table in English, Russian and Simplified Chinese. Literal names (openspec, change names,
@@ -177,34 +177,20 @@ function readingTime(at: number, locale: InterfaceLanguage) {
 }
 
 // Refresh keeps focus: its hook stays the same through the reload, so the frame puts focus back on it. The result is
-// announced once, in a live region outside the reading that its repaints do not replace.
+// announced once, through the frame's own status line.
 type Where = 'stage' | 'change';
 /** A Refresh the reader asked for, with the reading it was asked on; another reading drops it unannounced. */
 const pendingRefresh = new Map<Where, { since: number; key: string }>();
 /** The last line painted per scope, shown again only while a Refresh the reader asked for is being read. Memory only. */
 const lastRoute = new Map<string, RouteFacts>();
-let announcer: HTMLElement | null = null;
-function announce(text: string) {
-  if (typeof document === 'undefined' || !document.body) return;
-  if (!announcer || !announcer.isConnected) {
-    announcer = testid(el('p', 'ap-sr'), 'openspec-announce');
-    announcer.setAttribute('role', 'status');
-    announcer.setAttribute('aria-atomic', 'true');
-    document.body.append(announcer);
-  }
-  const node = announcer;
-  node.textContent = '';
-  const fill = () => { if (node.isConnected) node.textContent = text; };
-  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fill); else fill();
-}
 /** After a Refresh, once: the reading came back, or it failed. */
-function settleRefresh(where: Where, key: string, read: Read<unknown>, locale: InterfaceLanguage) {
+function settleRefresh(where: Where, key: string, read: Read<unknown>, locale: InterfaceLanguage, calls: OpenSpecCalls) {
   const pending = pendingRefresh.get(where);
   if (pending === undefined) return;
   if (pending.key !== key) { pendingRefresh.delete(where); return; }
   if (read.state === 'loading' || (read.state === 'ready' && read.at < pending.since)) return;
   pendingRefresh.delete(where);
-  announce(read.state === 'ready' ? say('refreshed', locale) : say('readFailed', locale));
+  calls.announce(read.state === 'ready' ? say('refreshed', locale) : say('readFailed', locale));
 }
 
 function routeLine(where: Where, key: string, facts: RouteFacts, locale: InterfaceLanguage, refresh: () => void, busy: boolean) {
@@ -312,6 +298,8 @@ function changeRow(change: ChangeSummary, slot: StageBoardSlot) {
   const line = testid(el('button', 'ap-trow-line ap-os-row'), 'openspec-change-row');
   line.type = 'button';
   line.dataset.focusKey = identityId(change.identity);
+  // The change open beside the stage board.
+  if (slot.openChange !== null && slot.openChange === identityKey(change.identity)) line.setAttribute('aria-current', 'true');
   const title = el('span', 'ap-trow-title', label.text);
   if (label.shortened) title.title = fullLabel(change.identity);
   line.setAttribute('aria-label', `${fullLabel(change.identity)}. ${counts.join(listJoin(locale))}`);
@@ -465,7 +453,7 @@ function renderStageBoard(slot: StageBoardSlot): HTMLElement {
   if (slot.drafts) box.append(slot.drafts);
   const read = stage.active;
   const key = JSON.stringify(['stage', scope.directory, scope.store]);
-  settleRefresh('stage', key, read, locale);
+  settleRefresh('stage', key, read, locale, slot.calls);
   const refreshing = pendingRefresh.get('stage')?.key === key;
   if (read.state === 'ready') lastRoute.set(key, stageRoute(read));
   const facts = read.state === 'ready' || (read.state === 'loading' && refreshing) ? lastRoute.get(key) : undefined;
@@ -551,7 +539,7 @@ function renderChangeHeader(slot: ChangeHeaderSlot): HTMLElement {
   if (placement !== 'rail') head.append(scopeLine(slot.scope, locale));
 
   const key = JSON.stringify(['change', slot.scope.directory, slot.scope.store, id]);
-  settleRefresh('change', key, change.change, locale);
+  settleRefresh('change', key, change.change, locale, slot.calls);
   const refreshing = pendingRefresh.get('change')?.key === key;
   if (change.change.state === 'ready') {
     const reading = change.change.value.reading;
@@ -583,6 +571,8 @@ export const BOARD_VIEW_CSS = `
 .ap-openspec button.ap-os-row{display:flex;flex-wrap:wrap;align-items:center;column-gap:9px;row-gap:0;box-sizing:border-box;width:calc(100% + 12px);min-height:32px;margin:0 -6px;padding:4px 6px;border:0;border-radius:6px;background:none;font:inherit;color:inherit;text-align:start;cursor:pointer}
 .ap-openspec button.ap-os-row:hover{background:var(--oc-hover)}
 .ap-openspec button.ap-os-row:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
+.ap-openspec button.ap-os-row[aria-current="true"]{background:var(--oc-selection,var(--oc-hover));color:var(--oc-selection-fg,inherit)}
+.ap-openspec button.ap-os-row[aria-current="true"] .ap-trow-meta{color:inherit;opacity:.75}
 .ap-openspec .ap-trow-meta.ap-meta{column-gap:16px}
 .ap-openspec .ap-meta>.ap-os-count{white-space:nowrap}
 .ap-openspec .ap-os-counts{display:inline-flex;flex-wrap:wrap;column-gap:16px;color:var(--oc-fg);font-size:13px;font-variant-numeric:tabular-nums}
@@ -593,7 +583,7 @@ export const BOARD_VIEW_CSS = `
 .ap-openspec .ap-os-scope .oc-sdk-trigger-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ap-openspec .ap-os-archived>summary{color:var(--oc-muted)}
 .ap-openspec .ap-os-state{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:0}
-@media(forced-colors:active){.ap-openspec button.ap-os-row:focus-visible{outline-color:Highlight}.ap-openspec .ap-plan-status{border:1px solid CanvasText}}
+@media(forced-colors:active){.ap-openspec button.ap-os-row:focus-visible{outline-color:Highlight}.ap-openspec button.ap-os-row[aria-current="true"]{outline:2px solid Highlight;outline-offset:-2px}.ap-openspec .ap-plan-status{border:1px solid CanvasText}}
 @media(pointer:coarse){${coarse(`html:not([${PHONE_LAYOUT_HOOKS.pointer}="fine"])`)}}
 ${coarse(`html[${PHONE_LAYOUT_HOOKS.pointer}="coarse"]`)}
 `;
