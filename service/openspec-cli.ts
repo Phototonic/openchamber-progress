@@ -148,7 +148,7 @@ export type VersionedUnsupported = { ok: false; outcome: 'unsupported'; reason: 
 export type ProbeResult = CommandResult<{ version: string }> | VersionedUnsupported;
 
 export interface CommandRunner extends CommandRoute {
-  probe(root: ConfinedRoot): Promise<ProbeResult>;
+  probe(root: ConfinedRoot, signal?: AbortSignal): Promise<ProbeResult>;
   /** Resolves when every background clean-up (stopping, waiting for exit, run-folder removal) has finished. */
   drain(): Promise<void>;
 }
@@ -799,16 +799,16 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   const refusedName: CommandResult<never> = { ok: false, outcome: 'failed', reason: 'path-refused' };
 
   return {
-    async probe(root) {
-      const checked = await ensure(root);
+    async probe(root, signal) {
+      const checked = await ensure(root, signal);
       return checked.ok ? { ok: true, value: { version: checked.version } } : toResult<{ version: string }>(checked.outcome, checked.version);
     },
 
-    async stores(root) {
-      const checked = await ensure(root);
+    async stores(root, signal) {
+      const checked = await ensure(root, signal);
       if (!checked.ok) return toResult<ServiceOnlyStore[]>(checked.outcome);
       const outcome = await execute({
-        prepared: checked.prepared, args: COMMANDS.storeList(), link: null, readFor: root,
+        prepared: checked.prepared, args: COMMANDS.storeList(), link: null, readFor: root, signal,
         map: async reply => {
           const seen = new Set<string>();
           const found: { id: string; root: string }[] = [];

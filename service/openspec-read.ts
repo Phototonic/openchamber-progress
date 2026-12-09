@@ -144,8 +144,12 @@ function gapsOf(gaps: readonly Gap[]): Gap[] {
   return out.length > MAX_GAPS ? [...out.slice(0, MAX_GAPS - 1), { reason: 'bound-reached' }] : out;
 }
 
-const cleanText = (value: string, cap: number): { text: string; truncated: boolean } =>
-  capText(value.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' '), cap);
+const UNSAFE_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+/** `altered` is set when a character was replaced (not merely cut at the cap): the text shown is then not the text that was written. */
+function cleanText(value: string, cap: number): { text: string; truncated: boolean; altered: boolean } {
+  const cleaned = value.replace(UNSAFE_CHARS, ' ');
+  return { ...capText(cleaned, cap), altered: cleaned !== value };
+}
 
 /** A command is never started once the request's own timer has ended. The caller's reply was already chosen; this only stops the work. */
 function live(signal: AbortSignal): void { if (signal.aborted) throw new Refusal('unavailable'); }
@@ -214,7 +218,8 @@ function mapTasks(apply: CommandApply, folder: string, status: CommandStatus | n
     if (!isRelativePath(t.file) || !Number.isSafeInteger(t.line) || t.line < 1 || !Number.isSafeInteger(t.number)) { gaps.push({ reason: 'path-refused' }); continue; }
     if (rows.length >= OPENSPEC_LIMITS.tasksPerChange) { gaps.push({ reason: 'bound-reached' }); break; }
     const text = cleanText(t.text, TEXT_CAPS.taskText);
-    rows.push({ number: t.number, text: text.text, textTruncated: text.truncated || t.textTruncated === true, checked: t.checked === true, file: t.file, line: t.line, heading: null });
+    // A text whose characters were replaced is not the written text: it is marked like a cut one, and kept out of matching by text.
+    rows.push({ number: t.number, text: text.text, textTruncated: text.truncated || text.altered || t.textTruncated === true, checked: t.checked === true, file: t.file, line: t.line, heading: null });
   }
   const { total, complete } = apply.progress;
   const countsOk = Number.isSafeInteger(total) && Number.isSafeInteger(complete) && total >= 0 && complete >= 0 && complete <= total;
@@ -377,7 +382,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
   async function storesOf(root: ConfinedRoot, signal: AbortSignal): Promise<{ list: ServiceOnlyStore[] } | { reason: ReasonCode }> {
     if (command === null) return { reason: 'stores-need-command' };
     live(signal);
-    const result = await command.stores(root);
+    const result = await command.stores(root, signal);
     if (result.ok) return { list: result.value.filter(store => isOpenSpecName(store.id)) };
     if (result.outcome === 'conflict') return refuse('conflict');
     return { reason: result.outcome === 'failed' ? result.reason : 'stores-need-command' };
@@ -413,7 +418,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
   async function chooseRoute(root: ConfinedRoot, signal: AbortSignal): Promise<RouteChoice> {
     if (command === null) return { use: 'file', route: fileRoute('command-disabled') };
     live(signal);
-    const probed = await command.probe(root);
+    const probed = await command.probe(root, signal);
     if (probed.ok) {
       // The version goes into a reply: it is stated only when it is a plain version of a tested release, whatever the runner handed over.
       const version = probed.value.version;
@@ -463,7 +468,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       if (tasks.length >= OPENSPEC_LIMITS.tasksPerChange) { gaps.push({ reason: 'bound-reached' }); break; }
       const text = cleanText(task.text, TEXT_CAPS.taskText);
       const heading = task.heading === null ? null : cleanText(task.heading, TEXT_CAPS.heading).text;
-      tasks.push({ number: task.number, text: text.text, textTruncated: task.textTruncated === true || text.truncated, checked: task.checked === true, file: task.file, line: task.line, heading });
+      tasks.push({ number: task.number, text: text.text, textTruncated: task.textTruncated === true || text.truncated || text.altered, checked: task.checked === true, file: task.file, line: task.line, heading });
     }
     const documents: DocumentEntry[] = [];
     for (const doc of reading.documents) {

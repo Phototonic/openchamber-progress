@@ -1598,3 +1598,54 @@ test('a command page whose directory listing was cut at the reader bound says so
     assert.equal(reply.body.completeness.complete, false); assert.ok(reply.body.completeness.reasons.includes('bound-reached'));
   });
 });
+
+test('a task text whose characters were replaced for display is marked like a cut one and never matched by text', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  // The source holds a zero-width character; displayed with a space it would equal the reported title `api deploy`.
+  const written = 'api​deploy';
+  const command = fakeCommand(['add-export'], {
+    async apply(scope, name) { return ok(applyFor(name, { progress: { total: 1, complete: 0 }, tasks: [{ number: 1, text: written, checked: false, file: 'tasks.md', line: 2 }] })); },
+  });
+  const lookup = fakeEvidence({ completeness: complete });
+  await withService(depsOf({ command, evidence: lookup }), async h => {
+    const token = await tokenOf(h, dir);
+    const change = await h.post('change', changeBody(dir, token, worktree('add-export')));
+    assert.equal(change.body.reading.tasks[0].text, 'api deploy');
+    assert.equal(change.body.reading.tasks[0].textTruncated, true);
+    const reply = await h.post('evidence', evidenceBody(dir, token, worktree('add-export')));
+    assert.equal(reply.status, 200);
+    assert.deepEqual(lookup.requests.at(-1)!.tasks, [], 'nothing is offered for matching');
+    assert.deepEqual(reply.body.matched, []);
+    assert.equal(reply.body.completeness.complete, false);
+  });
+  // A clean text, on the same route, is offered as before.
+  const clean = fakeCommand(['add-export']);
+  const offered = fakeEvidence({ completeness: complete });
+  await withService(depsOf({ command: clean, evidence: offered }), async h => {
+    const token = await tokenOf(h, dir);
+    const reply = await h.post('evidence', evidenceBody(dir, token, worktree('add-export')));
+    assert.equal(offered.requests.at(-1)!.tasks.length, 2);
+    assert.equal(reply.body.completeness.complete, true);
+  });
+});
+
+test('store discovery runs under the request\'s timer: a timeout aborts the store command it started', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  let received: AbortSignal | undefined; let aborted = false;
+  const command = fakeCommand(['add-export'], {
+    async stores(root, signal) {
+      received = signal;
+      await new Promise<void>(resolve => signal?.addEventListener('abort', () => { aborted = true; resolve(); }));
+      return { ok: false, outcome: 'failed', reason: 'request-timed-out' };
+    },
+  });
+  await withService(depsOf({ command }), async h => {
+    const started = Date.now();
+    const reply = await h.post('changes', { directory: dir });
+    assert.ok(Date.now() - started < 2000);
+    assert.equal(reply.status, 200);
+    assert.ok(received !== undefined, 'the facade passed the request\'s signal to the store list');
+    assert.ok(aborted, 'the store command was told to stop when the request ended');
+    assert.equal(reply.body.completeness.complete, false);
+  }, { facade: { requestDeadlineMs: 100 } });
+});

@@ -585,9 +585,10 @@ export type CommandResult<T> =
  */
 export interface CommandRoute {
   /** Resolve, check the form and version (remembered per executable file). `root` is the root being read: search-path entries inside it are excluded. */
-  probe(root: ConfinedRoot): Promise<CommandResult<{ version: string }>>;
+  probe(root: ConfinedRoot, signal?: AbortSignal): Promise<CommandResult<{ version: string }>>;
   /** Runs the store list in an empty run folder and opens each reported root through the confined reader; a store whose id does not match the name pattern is dropped. */
-  stores(root: ConfinedRoot): Promise<CommandResult<ServiceOnlyStore[]>>;
+  /** `signal` is the request's own timer: when it aborts, the command is stopped and its slot freed, as for the reads below. */
+  stores(root: ConfinedRoot, signal?: AbortSignal): Promise<CommandResult<ServiceOnlyStore[]>>;
   list(scope: ReadScope, archived: boolean): Promise<CommandResult<CommandListRow[]>>;
   statusAll(scope: ReadScope): Promise<CommandResult<CommandStatus[]>>;
   status(scope: ReadScope, name: string): Promise<CommandResult<CommandStatus>>;

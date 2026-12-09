@@ -436,6 +436,26 @@ test('the request ends on its own timer: an aborted scope stops the command and 
   assert.equal(readRecords(h.record).length, before);
 });
 
+test('the store list ends on the request\'s timer too: the command is stopped, its slot and run folder are freed', { skip: skipWindows }, async () => {
+  const h = harness({ limits: { deadlineMs: 20_000, graceMs: 200, concurrent: 1 } });
+  const { root } = await h.addRoot('basic');
+  ok(await h.runner.probe(root));
+  h.setVariant('hang');
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 300);
+  const started = Date.now();
+  failedWith(await h.runner.stores(root, controller.signal), 'command-timed-out');
+  assert.ok(Date.now() - started < 4000, 'it did not wait for the command deadline');
+  await h.runner.drain();
+  assert.equal(readdirSync(h.runsDir).length, 0);
+  // The slot is free again, and a spent signal starts nothing.
+  h.setVariant('normal');
+  ok(await h.runner.stores(root, new AbortController().signal));
+  const before = readRecords(h.record).length;
+  failedWith(await h.runner.stores(root, controller.signal), 'request-timed-out');
+  assert.equal(readRecords(h.record).length, before);
+});
+
 test('oversized output is a fixed failure, never a partial parse, and the command is stopped', { skip: skipWindows }, async () => {
   const h = harness({ limits: { outputBytes: 256 * 1024, graceMs: 200 }, overflowBytes: 8 * 1024 * 1024 });
   const { root } = await h.addRoot('basic');
