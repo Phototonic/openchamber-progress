@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import * as i18n from '../../ui/shared/i18n.ts';
 import * as format from '../../ui/shared/format.ts';
-import { EARLIER_STEP } from '../../ui/shared/subagents.ts';
+import { EARLIER_STEP, entryChip } from '../../ui/shared/subagents.ts';
 import * as deviceView from '../../ui/shared/device-view-state.ts';
 import { DEVICE_VIEW_KEY, DeviceViewState } from '../../ui/shared/device-view-state.ts';
 import { scopeInbox } from '../../ui/shared/inbox.ts';
@@ -85,7 +85,7 @@ const shared = {
   './format.ts': { ...format, absoluteTime: () => 'a known time', clockTime: () => '10:00' },
 };
 const inboxView = run('inbox-view', { ...shared, './inbox.ts': { scopeInbox }, './device-view-state.ts': deviceView, './live.ts': { canOpen: () => false, coverageFor: () => null }, './model.ts': { elapsedAt: () => 60_000 } });
-const censusFor = (roster: unknown) => run('census-view', { ...shared, './subagents.ts': { EARLIER_STEP, rosterFor: () => roster } });
+const censusFor = (roster: unknown) => run('census-view', { ...shared, './subagents.ts': { EARLIER_STEP, entryChip, rosterFor: () => roster } });
 
 const owner = (reading = 'reading-a') => { const o = overlay.createOverlayOwner({ focus: () => true }); o.setReading(reading); return o; };
 const row = (title: string, plan = 'plan-a') => ({ rowKey: title, planKey: `source/${plan}`, plan, source: 'source', planTitle: 'Plan', coordinatorSessionId: 'S',
@@ -239,7 +239,7 @@ test('sub-agent entry words: noun on the first part, plural forms, plus marks an
 });
 
 test('an empty but recorded sub-agent entry still opens its records, and a failed run read stays at the bar', () => {
-  const idle = { key: 'C1', depth: 1, sessionId: 'C1', title: 'Title C1', agent: 'general', openable: false, ran: { kind: 'idle', label: 'Idle', time: null, duration: null }, now: null };
+  const idle = { key: 'C1', depth: 1, sessionId: 'C1', title: 'Title C1', agent: 'general', openable: false, ran: { kind: 'idle', chip: 'idle', label: 'Idle', time: null, duration: null }, now: null };
   for (const livePartial of [false, true]) {
     const roster = { featured: [idle], earlier: [], earlierTotal: 0, summary: [], livePartial, recorded: true, soFar: false, notes: [{ kind: 'runs-error' }], canPage: false };
     const o = owner();
@@ -252,13 +252,14 @@ test('an empty but recorded sub-agent entry still opens its records, and a faile
     entry.click();
     part = censusFor(roster).railSubagents(view, o);
     const sheet = part.group.hook('subagent-sheet');
-    assert.ok(sheet.hook('observed-more')?.hook('subagent-row-C1'), 'the records open in the sheet');
+    assert.ok(sheet.hook('subagent-row-C1'), 'the records open in the sheet');
+    assert.equal(sheet.hook('observed-more'), null, 'a host-listed idle child is a card, never in the finished and unknown group');
     assert.equal(sheet.hook('subagent-retry-read'), null, 'the Retry is not duplicated inside the sheet');
   }
 });
 
 test('the board sub-agent line is one line that expands in place, with failed reads outside it', () => {
-  const running = { key: 'C1', depth: 1, sessionId: 'C1', title: 'Title C1', agent: 'general', openable: false, ran: { kind: 'active', label: 'Running', time: null, duration: null }, now: null };
+  const running = { key: 'C1', depth: 1, sessionId: 'C1', title: 'Title C1', agent: 'general', openable: false, ran: { kind: 'active', chip: 'running', label: 'Running', time: null, duration: null }, now: null };
   const roster = { featured: [running], earlier: [], earlierTotal: 0, summary: [{ kind: 'running', count: 1, partial: false, text: '1 running' }], livePartial: false, recorded: true, soFar: false, notes: [{ kind: 'runs-error' }], canPage: false };
   const section = censusFor(roster).subagentLine({ surface: 'page', plan: { sourceId: 'source', id: 'plan-a' }, currentSession: null, env: { locale: 'en' }, runs: { retryRead() {} } });
   assert.equal(section.dataset.testid, 'subagent-activity');
@@ -269,7 +270,7 @@ test('the board sub-agent line is one line that expands in place, with failed re
   assert.equal(summary.tag, 'summary');
   assert.equal(summary.textContent, 'Sub-agents1 running');
   assert.equal(summary.hook('subagent-count')!.tag, 'span', 'phrasing content only inside the summary');
-  assert.ok(line.hook('subagent-row-C1'), 'the same rows inside the line');
+  assert.ok(line.hook('subagent-row-C1'), 'the same cards inside the line');
   assert.equal(line.hook('subagent-retry-read'), null);
   assert.ok(section.hook('subagent-retry-read'), 'failed read and Retry visible without expanding');
 });

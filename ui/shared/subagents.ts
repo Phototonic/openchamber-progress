@@ -61,13 +61,23 @@ function observationLabel(r: ObservedRow, language: InterfaceLanguage): string {
 
 export type RosterSurface = 'panel' | 'status' | 'page';
 export type RanKind = 'active' | 'waiting' | 'idle' | 'finished' | 'failed' | 'interrupted' | 'unknown';
+/**
+ * The one state chip a sub-agent card shows (presentation only; never a count, rank or selection
+ * input). Language-neutral: the view words it. A pending, unconfirmed or failed launch shares the
+ * `unknown` kind with an unknown outcome, so only the chip tells them apart.
+ */
+export type SubagentChip = 'waiting' | 'running' | 'failed' | 'interrupted' | 'finished' | 'idle' | 'unconfirmed' | 'unknown';
+/** What a Ran time is: a proven start, a launch request, a recorded end or a last update. */
+export type RanTimeKind = 'start' | 'request' | 'end' | 'update';
 export interface Ran {
   kind: RanKind;
+  /** The card's chip for this recorded or host-listed run; the host's `now` word overrides it (`entryChip`). */
+  chip: SubagentChip;
   label: string;
   /** Present only for a recorded Running run absent from a complete current host census. */
   notSeen?: boolean;
-  /** Real host time this label refers to (ms), with how to say it; null when none is known. */
-  time: { at: number; prefix: string } | null;
+  /** Real host time this label refers to (ms), with how to say it and what it is; null when none is known. */
+  time: { at: number; prefix: string; kind: RanTimeKind } | null;
   /** Proven execution duration (start → end), or dispatch → end when only that is known. */
   duration: { ms: number; fromDispatch: boolean } | null;
   /** Where the fact comes from, for the label's tooltip. */
@@ -93,6 +103,9 @@ export interface SubagentEntry {
   /** Dispatched while this plan was the parent's only open plan: context, never assignment. */
   duringPlan: boolean;
   historical: boolean;
+  /** Presentation only: this run row does not carry the child's task facts (they belong to its
+   * latest run), so its link to the plan is not known from this row. */
+  tasksElsewhere?: boolean;
   openable: boolean;
 }
 export interface SummaryPart { kind: 'waiting' | 'running' | 'finished' | 'failed' | 'interrupted' | 'unknown'; count: number; partial: boolean; text: string }
@@ -173,36 +186,42 @@ export function ranOf(row: RunRow, host: ObservedRow | null, evidence: { idleAft
   const r = row.ran;
   const historical = row.kind === 'historical-session';
   const source: Ran['source'] = r.provenance === 'native-event' ? 'event' : r.provenance === 'native-session' ? 'history' : 'dispatch';
-  const end = (label: string, kind: RanKind): Ran => {
+  const updated = { at: r.updatedAt, prefix: c.updated, kind: 'update' as const };
+  const end = (label: string, kind: RanKind, chip: SubagentChip): Ran => {
     const start = r.startedAt ?? (historical ? null : row.dispatch?.at ?? null);
     const duration = r.endedAt !== null && start !== null && r.endedAt >= start ? { ms: r.endedAt - start, fromDispatch: r.startedAt === null } : null;
-    return { kind, label, time: r.endedAt !== null ? { at: r.endedAt, prefix: '' } : { at: r.updatedAt, prefix: c.updated }, duration, source };
+    return { kind, chip, label, time: r.endedAt !== null ? { at: r.endedAt, prefix: '', kind: 'end' } : updated, duration, source };
   };
-  if (r.state === 'succeeded') return end(c.finished, 'finished');
-  if (r.state === 'failed') return end(r.errorType && r.errorType !== 'unknown' ? c.failure(r.errorType) : c.failed, 'failed');
-  if (r.state === 'interrupted') return end(c.interrupted(c.reasons[r.interruptionReason ?? 'unknown']), 'interrupted');
+  if (r.state === 'succeeded') return end(c.finished, 'finished', 'finished');
+  if (r.state === 'failed') return end(r.errorType && r.errorType !== 'unknown' ? c.failure(r.errorType) : c.failed, 'failed', 'failed');
+  if (r.state === 'interrupted') return end(c.interrupted(c.reasons[r.interruptionReason ?? 'unknown']), 'interrupted', 'interrupted');
   // Open run (or no outcome yet): the host's current activity may say more, never less.
   const o = host ? observe(host) : null;
-  const started = r.startedAt !== null ? { at: r.startedAt, prefix: c.started } : row.dispatch ? { at: row.dispatch.at, prefix: c.dispatched } : null;
-  if (o?.kind === 'waiting') return { kind: 'waiting', label: observationLabel(host!, language), time: started, duration: null, source: 'host' };
+  const started = r.startedAt !== null ? { at: r.startedAt, prefix: c.started, kind: 'start' as const } : row.dispatch ? { at: row.dispatch.at, prefix: c.dispatched, kind: 'request' as const } : null;
+  if (o?.kind === 'waiting') return { kind: 'waiting', chip: 'waiting', label: observationLabel(host!, language), time: started, duration: null, source: 'host' };
   if (r.state === 'running') {
     // An idle/completed snapshot alone may be the cached result of the child's previous execution:
     // only an active → idle change seen after this execution's start is newer evidence. It updates
     // the word, not the outcome: no end time, no success.
-    if (evidence.idleAfterStart && o && (o.kind === 'idle' || o.kind === 'ended' || o.kind === 'failed')) return { kind: 'idle', label: c.idle, time: started, duration: null, source: 'host' };
-    return { kind: 'active', label: c.running, time: started, duration: null, source };
+    if (evidence.idleAfterStart && o && (o.kind === 'idle' || o.kind === 'ended' || o.kind === 'failed')) return { kind: 'idle', chip: 'idle', label: c.idle, time: started, duration: null, source: 'host' };
+    return { kind: 'active', chip: 'running', label: c.running, time: started, duration: null, source };
   }
-  if (o?.kind === 'active') return { kind: 'active', label: observationLabel(host!, language), time: started, duration: null, source: 'host' };
-  if (historical) return { kind: 'unknown', label: c.outcome, time: { at: r.updatedAt, prefix: c.updated }, duration: null, source };
+  if (o?.kind === 'active') return { kind: 'active', chip: 'running', label: observationLabel(host!, language), time: started, duration: null, source: 'host' };
+  if (historical) return { kind: 'unknown', chip: 'unknown', label: c.outcome, time: updated, duration: null, source };
+  // A launch that is requested, not confirmed by the host, or whose request failed before a run was
+  // confirmed is "Not confirmed"; only an outcome nobody reported is "Unknown".
+  const launch = r.dispatchState === 'pending' || r.dispatchState === 'failed-unconfirmed' || r.dispatchState === 'unconfirmed';
   const label = r.dispatchState === 'pending' ? c.pending : r.dispatchState === 'failed-unconfirmed' ? c.dispatchFailed : r.dispatchState === 'unconfirmed' ? c.unconfirmed : c.noOutcome;
-  return { kind: 'unknown', label, time: started, duration: null, source };
+  return { kind: 'unknown', chip: launch ? 'unconfirmed' : 'unknown', label, time: started, duration: null, source };
 }
 
 /** Ran for a child the host lists now but no run record covers. No time: only the host's word. */
 export function hostRan(r: ObservedRow, language: InterfaceLanguage = 'en'): Ran {
   const o = observe(r);
   const kind: RanKind = o.kind === 'active' ? 'active' : o.kind === 'waiting' ? 'waiting' : o.kind === 'unknown' ? 'unknown' : 'idle';
-  return { kind, label: observationLabel(r, language), time: null, duration: null, source: 'host' };
+  // A turn that ended or failed is not a recorded outcome: the chip stays Idle.
+  const chip: SubagentChip = kind === 'active' ? 'running' : kind === 'waiting' ? 'waiting' : kind === 'unknown' ? 'unknown' : 'idle';
+  return { kind, chip, label: observationLabel(r, language), time: null, duration: null, source: 'host' };
 }
 
 const taskTitles = (facts: PlanFacts) => new Map(facts.kind === 'complete' ? facts.detail.items.map((i) => [i.id, i.title] as const) : []);
@@ -240,6 +259,12 @@ export function latestChildRuns(runRows: readonly RunRow[]): Map<string, RunRow>
   }
   return latest;
 }
+
+/**
+ * The chip a card shows: the host's current word after a recorded end (running or waiting again)
+ * replaces the recorded run's chip; the recorded run itself is unchanged.
+ */
+export const entryChip = (e: Pick<SubagentEntry, 'ran' | 'now'>): SubagentChip => e.now ? (e.now.kind === 'waiting' ? 'waiting' : 'running') : e.ran.chip;
 
 /** Same execution/coverage qualification for roster words and map proof; no receipt-age heuristic. */
 export function runActivity(r: RunRow, h: ObservedRow | null, baselines: ExecutionBaselines | null, seq: number, language: InterfaceLanguage = 'en') {
@@ -302,7 +327,7 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
     return {
       key: r.id, runId: r.id, sessionId, title: r.description || (sessionId ? titles.get(sessionId) : null) || r.agent || (sessionId ? c.session(shortId(sessionId)) : c.subagent),
       agent: r.agent, depth: (sessionId ? listed.get(sessionId)?.depth : undefined) ?? (nested ? 2 : 1), parentTitle: nested ? titles.get(r.parentSessionId) ?? c.session(shortId(r.parentSessionId)) : null,
-      ran, now, claimed: r.claimed, accepted: isLatest || !sessionId ? acceptedOf(r, sessionId, plan, v.facts) : null, duringPlan: r.planContext?.plan === plan.id,
+      ran, now, claimed: r.claimed, accepted: isLatest || !sessionId ? acceptedOf(r, sessionId, plan, v.facts) : null, tasksElsewhere: !(isLatest || !sessionId), duringPlan: r.planContext?.plan === plan.id,
       historical: r.kind === 'historical-session', openable: v.verified && openable(sessionId),
     };
   });
@@ -313,7 +338,7 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
     if (covered.has(h.id)) continue;
     const accepted = acceptedOf(null, h.id, plan, v.facts);
     // Without current coverage only a task-linked child keeps its row, and without a current word.
-    const ran: Ran = current ? hostRan(h, language) : { kind: 'unknown', label: c.unavailable, time: null, duration: null, source: 'host' };
+    const ran: Ran = current ? hostRan(h, language) : { kind: 'unknown', chip: 'unknown', label: c.unavailable, time: null, duration: null, source: 'host' };
     if (ran.kind !== 'active' && ran.kind !== 'waiting' && !accepted) continue;
     hostOnly.push({ key: `host-${h.id}`, runId: null, sessionId: h.id, title: h.title.trim() || c.session(shortId(h.id)), agent: null, depth: h.depth,
       parentTitle: h.depth > 1 && h.parentId ? titles.get(h.parentId) ?? null : null, ran, now: null, claimed: null, accepted, duringPlan: false, historical: false, openable: v.verified && openable(h.id) });
