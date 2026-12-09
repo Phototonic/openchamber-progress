@@ -215,7 +215,10 @@ async function readConfined(d: FsDialect, base: string, parts: readonly string[]
       // along the way is caught even though only the last component is protected by O_NOFOLLOW.
       if (named !== found.target) return { state: 'refused', reason: 'file-unreadable' };
     } else {
-      // No handle path on this system: look at the whole way again; any change narrows the race that remains.
+      // No handle path on this system (macOS, Windows): look at the whole way again after the open. This only narrows
+      // the race. On Windows, where a file cannot be opened without following a link, a link or junction swapped in
+      // between the inspection of the path and the open is an accepted residual: the identity comparison above and
+      // this second inspection make it small, and it is neither closed nor tested.
       const again = await locate(d, base, parts, 'file');
       if (!again.ok || again.stats.length !== found.stats.length || again.stats.some((s, i) => !sameFile(s, found.stats[i]!))) return { state: 'refused', reason: 'file-unreadable' };
     }
@@ -274,8 +277,9 @@ async function listFolder(d: FsDialect, folder: string, before: DialectStat, cap
       let kind: EntryKind;
       if (e.kind !== 'unknown') kind = e.kind;
       else { const s = await d.lstat(P.join(folder, e.name)).catch(() => null); kind = s ? s.kind : 'other'; }
-      // A name that cannot be written as a relative path is listed but never addressable.
-      entries.push({ name: e.name, kind: kind !== 'link' && !isRelativeFor(d.flavor, e.name) ? 'other' : kind });
+      // The true kind is reported. A name that cannot be written as a relative path is listed, but reads and
+      // walks refuse its files as `path-refused` (see `isRelativePath`).
+      entries.push({ name: e.name, kind });
     }
     entries.sort((a, b) => byCodeUnit(a.name, b.name));
     return { ok: true, entries, complete };
@@ -318,6 +322,7 @@ async function walkFolder(d: FsDialect, base: string, relative: string, bounds: 
         if (isRelativeFor(d.flavor, entry.name)) result.files.push(child); else result.skipped.push({ path: child, reason: 'path-refused' });
       } else if (entry.kind === 'link') result.skipped.push({ path: child, reason: 'file-linked' });
       else if (entry.kind === 'other') result.skipped.push({ path: child, reason: isRelativeFor(d.flavor, entry.name) ? 'file-unreadable' : 'path-refused' });
+      else if (!isRelativeFor(d.flavor, entry.name)) result.skipped.push({ path: child, reason: 'path-refused' });
       else if (depth + 1 > depthCap) { result.complete = false; result.skipped.push({ path: child, reason: 'bound-reached' }); }
       else {
         const s = await d.lstat(P.join(base, ...child.split('/'))).catch(() => null);
@@ -336,7 +341,7 @@ async function walkFolder(d: FsDialect, base: string, relative: string, bounds: 
 // Roots
 // ---------------------------------------------------------------------------------------------
 
-interface RootFacts { canonical: string; base: string; token: RootToken }
+interface RootFacts { canonical: string; base: string; baseStat: DialectStat; token: RootToken }
 type Resolved = { state: 'ready'; facts: RootFacts } | { state: 'invalid' | 'no-openspec-folder' | 'openspec-folder-unusable' };
 
 const identityOf = (s: DialectStat): string[] => [
@@ -374,7 +379,7 @@ async function resolveRoot(d: FsDialect, key: Uint8Array, named: unknown): Promi
     // Resolved, it must be exactly the resolved root plus `openspec`.
     const resolvedBase = localCanonical(d.flavor, await d.realpath(base));
     if (resolvedBase === null || !samePath(d.flavor, resolvedBase, base)) return { state: 'openspec-folder-unusable' };
-    return { state: 'ready', facts: { canonical, base, token: tokenFor(key, d.flavor, canonical, root, entry) } };
+    return { state: 'ready', facts: { canonical, base, baseStat: entry, token: tokenFor(key, d.flavor, canonical, root, entry) } };
   } catch (error) {
     return { state: ['ENOENT', 'ENOTDIR'].includes(codeOf(error)) ? 'no-openspec-folder' : 'openspec-folder-unusable' };
   }
@@ -387,6 +392,16 @@ function makeRoot(d: FsDialect, key: Uint8Array, named: string, facts: RootFacts
   const now = async (): Promise<RootToken | null> => {
     const again = await resolveRoot(d, key, named);
     return again.state === 'ready' ? again.facts.token : null;
+  };
+  // The confinement base itself is inspected again before every read, list and walk: a root object outlives the
+  // moment it was opened, and `openspec` (or a folder above it) may have become a link or another folder since.
+  const baseFailure = async (): Promise<IncompleteReason | null> => {
+    try {
+      const s = await d.lstat(confinementBase);
+      if (s === null) return 'file-unreadable';
+      if (s.kind === 'link' || s.reparse) return 'file-linked';
+      return s.kind === 'directory' && sameFile(s, facts.baseStat) ? null : 'file-unreadable';
+    } catch (error) { const f = failureOf(error); return 'missing' in f ? 'file-unreadable' : f.reason; }
   };
   const root: ConfinedRoot = {
     token: facts.token,
@@ -404,6 +419,8 @@ function makeRoot(d: FsDialect, key: Uint8Array, named: string, facts: RootFacts
       const limit = clampLimit(limitBytes, OPENSPEC_LIMITS.documentBytes);
       if (limit === null) return refusedFile;
       try {
+        const stale = await baseFailure();
+        if (stale !== null) return { state: 'not-read', reason: stale };
         const got = await readConfined(d, confinementBase, relative.split('/'), limit, 'whole');
         if (got.state === 'missing') return { state: 'missing' };
         if (got.state === 'refused') return { state: 'not-read', reason: got.reason };
@@ -414,6 +431,8 @@ function makeRoot(d: FsDialect, key: Uint8Array, named: string, facts: RootFacts
     async list(relative) {
       if (relative !== '' && !isRelativeFor(d.flavor, relative)) return { state: 'not-read', reason: 'path-refused' };
       try {
+        const stale = await baseFailure();
+        if (stale !== null) return { state: 'not-read', reason: stale };
         const parts = relative === '' ? [] : relative.split('/');
         let before: DialectStat;
         if (parts.length === 0) {
@@ -433,7 +452,11 @@ function makeRoot(d: FsDialect, key: Uint8Array, named: string, facts: RootFacts
     },
     async walk(relative, bounds) {
       if (relative !== '' && !isRelativeFor(d.flavor, relative)) return { files: [], skipped: [{ path: '', reason: 'path-refused' }], complete: false };
-      try { return await walkFolder(d, confinementBase, relative, bounds); }
+      try {
+        const stale = await baseFailure();
+        if (stale !== null) return { files: [], skipped: [{ path: '', reason: stale }], complete: false };
+        return await walkFolder(d, confinementBase, relative, bounds);
+      }
       catch { return { files: [], skipped: [], complete: false }; }
     },
   };

@@ -13,7 +13,7 @@ import { OPENSPEC_LIMITS, ROOT_TOKEN_PATTERN, isRootToken, type ConfinedRoot, ty
 // The confined reader is the only code that opens a file for reading; every later OpenSpec unit reads through it.
 // Real-folder cases run on POSIX systems; the Windows rules run everywhere against an in-memory dialect.
 //
-// Stated limit, not tested: on Windows a link swapped in between the inspection of a path and the opening of
+// Stated limit, not tested (also in the Windows handle test's title): on Windows a link swapped in between the inspection of a path and the opening of
 // the file cannot be refused by the open itself (there is no no-follow open); the identity comparison of the
 // open handle narrows that race and it remains an accepted, untested race.
 
@@ -594,6 +594,37 @@ test('no result holds an absolute path, and failures carry no error text', { ski
   assert.ok(!root.token.includes(path.basename(dir)));
 });
 
+test('a root whose openspec folder was swapped after it was opened refuses every read, list and walk', { skip: skipWindows }, async () => {
+  const elsewhere = outside({ 'secret.md': 'TOP SECRET' });
+  mkdirSync(path.join(elsewhere, 'changes'));
+  writeFileSync(path.join(elsewhere, 'changes', 'proposal.md'), 'TOP SECRET');
+  // No handle path (as on macOS), so only the inspection of the base can catch the swap.
+  const { dialect } = spy({ handle: real => ({ stat: () => real.stat(), read: (b, p) => real.read(b, p), path: async () => null, close: () => real.close() }) });
+  for (const how of ['link', 'other folder'] as const) {
+    const dir = project({ 'changes/proposal.md': 'original' });
+    const root = await ready(createConfinedReader({ dialect }), dir);
+    renameSync(path.join(dir, 'openspec'), path.join(dir, 'openspec-old'));
+    if (how === 'link') symlinkSync(elsewhere, path.join(dir, 'openspec'));
+    else { mkdirSync(path.join(dir, 'openspec', 'changes'), { recursive: true }); writeFileSync(path.join(dir, 'openspec', 'changes', 'proposal.md'), 'replacement'); }
+    const reason = how === 'link' ? 'file-linked' : 'file-unreadable';
+    assert.deepEqual(await root.read('changes/proposal.md'), { state: 'not-read', reason }, how);
+    assert.deepEqual(await root.list('changes'), { state: 'not-read', reason }, how);
+    assert.deepEqual(await root.list(''), { state: 'not-read', reason }, how);
+    assert.deepEqual(await root.walk('changes'), { files: [], skipped: [{ path: '', reason }], complete: false }, how);
+  }
+});
+
+test('a folder whose name cannot be a relative path is listed with its true kind and its files are refused', { skip: skipWindows }, async () => {
+  const dir = project({ 'changes/odd:name/proposal.md': 'p', 'changes/plain/proposal.md': 'p' });
+  const root = await ready(createConfinedReader(), dir);
+  const listed = await root.list('changes');
+  assert.deepEqual(listed.state === 'listed' && listed.entries, [{ name: 'odd:name', kind: 'directory' }, { name: 'plain', kind: 'directory' }]);
+  assert.deepEqual(await root.read('changes/odd:name/proposal.md'), { state: 'not-read', reason: 'path-refused' });
+  const walked = await root.walk('changes');
+  assert.deepEqual(walked.files, ['changes/plain/proposal.md']);
+  assert.deepEqual(walked.skipped, [{ path: 'changes/odd:name', reason: 'path-refused' }]);
+});
+
 // ---------------------------------------------------------------------------------------------
 // The Windows rules, through a dialect of their own
 // ---------------------------------------------------------------------------------------------
@@ -709,8 +740,8 @@ test('Windows: every folder and the file along a path are inspected before the f
   const root = await ready(createConfinedReader({ dialect: w.dialect }), ROOT);
   w.calls.length = 0;
   assert.deepEqual(await root.read('changes/add-export/proposal.md'), { state: 'read', text: '# Add export\n', bytes: 13 });
-  assert.deepEqual(w.calls.slice(0, 3), [`lstat ${BASE}\\changes`, `lstat ${BASE}\\changes\\add-export`, `lstat ${BASE}\\changes\\add-export\\proposal.md`]);
-  assert.ok(w.calls.indexOf(`open ${BASE}\\changes\\add-export\\proposal.md`) > 2, 'the open comes after the inspections');
+  assert.deepEqual(w.calls.slice(0, 4), [`lstat ${BASE}`, `lstat ${BASE}\\changes`, `lstat ${BASE}\\changes\\add-export`, `lstat ${BASE}\\changes\\add-export\\proposal.md`]);
+  assert.ok(w.calls.indexOf(`open ${BASE}\\changes\\add-export\\proposal.md`) > 3, 'the open comes after the inspections');
   assert.deepEqual(w.opened, [`${BASE}\\changes\\add-export\\proposal.md`]);
 });
 
@@ -745,7 +776,7 @@ test('Windows: a junction, a link or another reparse point anywhere on the way i
   assert.deepEqual(await root.list('changes/add-export/reparse'), { state: 'not-read', reason: 'file-linked' });
 });
 
-test('Windows: the open handle is compared with what was inspected', async () => {
+test('Windows: the open handle is compared with what was inspected (a link swapped in between inspection and opening on Windows is an accepted, untested race)', async () => {
   const swapped = sampleWindows({ openAs: (_file, node) => ({ ...node, ino: node.ino + 1n }) });
   assert.deepEqual(await (await ready(createConfinedReader({ dialect: swapped.dialect }), ROOT)).read('changes/add-export/proposal.md'), { state: 'not-read', reason: 'file-unreadable' });
   const otherVolume = sampleWindows({ openAs: (_file, node) => ({ ...node, dev: 9n }) });
@@ -797,4 +828,16 @@ test('Windows: size and text rules hold on this dialect too', async () => {
   assert.deepEqual(await root.read('big.md', 49), { state: 'not-read', reason: 'file-oversized' });
   assert.deepEqual(await root.read('big.md', 50), { state: 'read', text: 'x'.repeat(50), bytes: 50 });
   assert.deepEqual(await root.read('bin.md'), { state: 'not-read', reason: 'file-not-text' });
+});
+
+test('Windows: the openspec folder is inspected again before each read, so a root turned into a link refuses', async () => {
+  const w = sampleWindows();
+  const root = await ready(createConfinedReader({ dialect: w.dialect }), ROOT);
+  w.add('C:\\Elsewhere\\changes\\add-export\\proposal.md', { kind: 'file', content: text('SECRET') });
+  w.add(BASE, { kind: 'link', target: 'C:\\Elsewhere' });
+  assert.deepEqual(await root.read('changes/add-export/proposal.md'), { state: 'not-read', reason: 'file-linked' });
+  assert.deepEqual(await root.list('changes'), { state: 'not-read', reason: 'file-linked' });
+  assert.deepEqual(await root.walk('changes'), { files: [], skipped: [{ path: '', reason: 'file-linked' }], complete: false });
+  assert.deepEqual(w.opened, []);
+  assert.deepEqual(w.calls.filter(c => c.startsWith('entries ')), []);
 });
