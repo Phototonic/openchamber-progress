@@ -1431,3 +1431,94 @@ test('a matched task carries its source text, copied by field, capped and cleane
     assert.deepEqual(Object.keys(reply.body.matched[1].task).sort(), ['file', 'line', 'text']);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// Review fixes: an unresolved schema, a long store list, joined store reads, long continuations
+// ---------------------------------------------------------------------------------------------
+
+test('a command that names no schema leaves the stage unknown and says why, in a summary and in a reading', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const command = fakeCommand(['add-export'], {
+    async statusAll() { return ok([statusFor('add-export', { schema: null })]); },
+    async status(scope, name) { return ok(statusFor(name, { schema: null })); },
+  });
+  await withService(depsOf({ command }), async h => {
+    const list = await h.post('changes', { directory: dir });
+    assert.equal(list.status, 200);
+    const summary: ChangeSummary = list.body.changes[0];
+    assert.equal(summary.stage, 'unknown');
+    assert.ok(summary.gaps.some(gap => gap.reason === 'schema-unresolved'));
+    assert.equal(list.body.completeness.complete, false); assert.ok(list.body.completeness.reasons.includes('schema-unresolved'));
+    const change = await h.post('change', changeBody(dir, list.body.root.token, worktree('add-export')));
+    assert.equal(change.body.reading.stage, 'unknown');
+    assert.deepEqual(change.body.reading.schema, { name: null, resolved: false });
+    assert.ok(change.body.reading.gaps.some((gap: { reason: string }) => gap.reason === 'schema-unresolved'));
+    assert.equal(change.body.completeness.complete, false);
+  });
+});
+
+test('a very long store list is trimmed with the changes, marked incomplete, and the reply is never refused as too large', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const stores = Array.from({ length: 15_000 }, (_, i) => ({ id: `${String(i).padStart(5, '0')}-${'s'.repeat(58)}`, root: { state: 'invalid' } })) as ServiceOnlyStore[];
+  const command = fakeCommand(['add-export'], { async stores() { return ok(stores); } });
+  for (const replyBytes of [OPENSPEC_LIMITS.replyBytes, 8 * 1024]) {
+    await withService(depsOf({ command }), async h => {
+      const reply = await h.post('changes', { directory: dir });
+      assert.equal(reply.status, 200);
+      assert.ok(Buffer.byteLength(JSON.stringify(reply.body)) <= replyBytes, `${replyBytes}`);
+      assert.equal(reply.body.stores.state, 'listed'); assert.ok(reply.body.stores.stores.length > 0 && reply.body.stores.stores.length < stores.length, 'trimmed, not emptied');
+      assert.equal(reply.body.changes.length, 1, 'the changes keep their room');
+      assert.equal(reply.body.completeness.complete, false); assert.ok(reply.body.completeness.reasons.includes('budget-reached'));
+    }, { facade: { replyBytes } });
+  }
+});
+
+test('a request that joins a shared store read checks the same store root and gets the same conflict', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const storeDir = changesRoot(['trim-notes']);
+  const reader = createConfinedReader();
+  const stores = [{ id: 'shared-specs', root: await reader.open(storeDir) }] as ServiceOnlyStore[];
+  const held = deferred(); let hold = false;
+  const command = fakeCommand(['trim-notes'], { async stores() { if (hold) await held.promise; return ok(stores); } });
+  await withService(depsOf({ reader, command }), async h => {
+    hold = true;
+    const first = h.post('changes', { directory: dir, store: 'shared-specs' });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const joined = h.post('changes', { directory: dir, store: 'shared-specs' });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    // The store's folder is replaced while the shared read waits.
+    renameSync(storeDir, `${storeDir}-moved`);
+    mkdirSync(path.join(storeDir, 'openspec', 'changes', 'trim-notes'), { recursive: true });
+    held.resolve();
+    const [a, b] = await Promise.all([first, joined]);
+    assert.equal(a.status, 409);
+    assert.equal(b.status, 409, 'the joined request did not skip the store root check');
+  });
+});
+
+test('continuations made from the longest entry names are accepted: command, file and fallback forms', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const encode = (name: string) => Buffer.from(name, 'utf8').toString('base64url');
+  const listing = fakeFiles({ async listChanges() { return { changes: [], next: null, completeness: complete }; } });
+  await withService(depsOf({ command: fakeCommand(['add-export']), files: listing }), async h => {
+    for (const length of [200, OPENSPEC_LIMITS.entryNameChars]) {
+      const cursor = `c1.${encode('漢'.repeat(length))}`;
+      assert.ok(cursor.length > 600);
+      const reply = await h.post('changes', { directory: dir, cursor });
+      assert.equal(reply.status, 200, `${length} characters`);
+    }
+    // One character more than a name can have is not a continuation.
+    assert.equal((await h.post('changes', { directory: dir, cursor: `c1.${encode('漢'.repeat(OPENSPEC_LIMITS.entryNameChars + 1))}` })).status, 409);
+  });
+  const failing = fakeCommand(['add-export'], { async list() { return { ok: false, outcome: 'unsupported', reason: 'runtime-folder-in-root' }; } });
+  await withService(depsOf({ command: failing, files: listing }), async h => {
+    const inner = `c:${encode('漢'.repeat(OPENSPEC_LIMITS.entryNameChars))}`;
+    // A plain file continuation is not the command's (the route changed between pages); the wrapped one resumes the file listing.
+    assert.equal((await h.post('changes', { directory: dir, cursor: inner })).status, 409);
+    const wrapped = `f1.runtime-folder-in-root.${inner}`;
+    assert.ok(wrapped.length > 1024, 'longer than the old field limit');
+    const reply = await h.post('changes', { directory: dir, cursor: wrapped });
+    assert.equal(reply.status, 200);
+    assert.equal(reply.body.route.reason, 'runtime-folder-in-root');
+  });
+});

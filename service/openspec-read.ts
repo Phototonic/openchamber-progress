@@ -63,7 +63,7 @@ function parseIdentity(value: unknown): ChangeIdentity | null {
 }
 
 /** A cursor handed back from a reply: bounded text. Its meaning is the facade's (command route) or the file route's. `undefined` is a bad cursor. */
-const parseCursor = (value: unknown): string | null | undefined => (value === undefined ? null : isOpaque(value, 1024) ? value : undefined);
+const parseCursor = (value: unknown): string | null | undefined => (value === undefined ? null : isOpaque(value, CURSOR_MAX) ? value : undefined);
 
 /**
  * Turn a parsed JSON body into a request, or null when it is not exactly the route's shape. Unknown keys are refused
@@ -228,10 +228,10 @@ function mapTasks(apply: CommandApply, folder: string): MappedTasks {
 }
 
 /** The stage of a reading by the one fixed rule; a fact that is not known makes it unknown. */
-function stageFor(reading: Pick<ChangeReading, 'artifacts' | 'applyMissing' | 'taskCounts'> & { archived?: boolean }): ChangeReading['stage'] {
+function stageFor(reading: Pick<ChangeReading, 'artifacts' | 'applyMissing' | 'taskCounts' | 'schema'> & { archived?: boolean }): ChangeReading['stage'] {
   const counts = reading.taskCounts;
   return stageOf({
-    archived: reading.archived === true, known: reading.artifacts !== null && counts.tracking !== 'unknown' && counts.exact,
+    archived: reading.archived === true, known: reading.schema.resolved && reading.artifacts !== null && counts.tracking !== 'unknown' && counts.exact,
     requiredArtifactMissing: reading.applyMissing.length > 0, tasksTotal: counts.total ?? 0, tasksChecked: counts.checked,
   });
 }
@@ -244,13 +244,16 @@ function mapCommandReading(identity: ChangeIdentity, status: CommandStatus | nul
   if (status === null && extra.length === 0) gaps.push({ reason: 'reply-unusable' });
   const tasks = apply === null ? null : mapTasks(apply, folderOf(identity));
   if (tasks) gaps.push(...tasks.gaps);
+  // A schema the command did not name (or named in a form that is no name) leaves the artifacts' meaning unknown: stage unknown, and said.
+  const schemaResolved = status !== null && status.schema != null && isArtifactId(status.schema);
+  if (status !== null && !schemaResolved) gaps.push({ reason: 'schema-unresolved' });
   const partial = {
-    archived: identity.archive !== null, artifacts: artifacts?.artifacts ?? null, applyMissing: artifacts?.applyMissing ?? [],
+    archived: identity.archive !== null, schema: { name: schemaResolved ? status!.schema : null, resolved: schemaResolved }, artifacts: artifacts?.artifacts ?? null, applyMissing: artifacts?.applyMissing ?? [],
     taskCounts: tasks?.counts ?? { tracking: 'unknown' as const, checked: 0, total: null, exact: false },
   };
   return {
     identity, nameValid: isOpenSpecName(identity.name), stage: stageFor(partial), taskCounts: partial.taskCounts,
-    schema: { name: status?.schema != null && isArtifactId(status.schema) ? status.schema : null, resolved: status?.schema != null },
+    schema: partial.schema,
     artifacts: partial.artifacts, artifactCounts: artifacts?.counts ?? null,
     applyRequires: artifacts?.applyRequires ?? [], applyMissing: partial.applyMissing,
     taskFiles: tasks?.files ?? [], tasks: tasks?.rows ?? [], documents: [], gaps,
@@ -262,10 +265,13 @@ function mapCommandReading(identity: ChangeIdentity, status: CommandStatus | nul
 // ---------------------------------------------------------------------------------------------
 
 const COMMAND_CURSOR = 'c1.';
+/** The base64url text of a longest entry name: `entryNameChars` UTF-16 units of up to 3 UTF-8 bytes each, no padding (the file route's own bound). */
+const NAME_CURSOR_CHARS = Math.ceil((OPENSPEC_LIMITS.entryNameChars * 3 * 4) / 3);
+const COMMAND_CURSOR_MAX = COMMAND_CURSOR.length + NAME_CURSOR_CHARS;
 const commandCursor = (lastName: string): string => COMMAND_CURSOR + Buffer.from(lastName, 'utf8').toString('base64url');
 function parseCommandCursor(cursor: string | null): { ok: true; after: string | null } | { ok: false } {
   if (cursor === null) return { ok: true, after: null };
-  if (!cursor.startsWith(COMMAND_CURSOR) || cursor.length > 600) return { ok: false };
+  if (!cursor.startsWith(COMMAND_CURSOR) || cursor.length > COMMAND_CURSOR_MAX) return { ok: false };
   const encoded = cursor.slice(COMMAND_CURSOR.length);
   if (!/^[A-Za-z0-9_-]+$/.test(encoded)) return { ok: false };
   const name = Buffer.from(encoded, 'base64url').toString('utf8');
@@ -277,6 +283,8 @@ function parseCommandCursor(cursor: string | null): { ok: true; after: string | 
  */
 const FALLBACK_CURSOR = 'f1.';
 const fallbackCursor = (reason: RouteReason, inner: string): string => `${FALLBACK_CURSOR}${reason}.${inner}`;
+/** The longest continuation a request may carry: the file route's own (a longest name, `a:`/`c:` and base64url) inside the longest fallback wrapping; the command's is shorter. */
+const CURSOR_MAX = FALLBACK_CURSOR.length + Math.max(...ROUTE_REASONS.map(reason => reason.length)) + 1 + 2 + NAME_CURSOR_CHARS;
 function parseFallbackCursor(cursor: string): { reason: RouteReason; inner: string } | null {
   if (!cursor.startsWith(FALLBACK_CURSOR)) return null;
   const rest = cursor.slice(FALLBACK_CURSOR.length);
@@ -627,13 +635,24 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
 
   /** `resumeAfter` makes a continuation from the last summary kept; only the command route's own paging can do that. */
   function fitChanges(base: Omit<ChangesReply, 'changes'>, changes: ChangeSummary[], resumeAfter?: (last: ChangeSummary) => string): ChangesReply {
-    const kept = takeWithinBudget(changes, jsonBytes({ ...base, changes: [] }) + 96, budget);
-    if (kept.omitted === 0) return { ...base, changes: kept.items };
+    // The store list is bounded like everything else: at most half the budget, the rest is for the changes.
+    let head = base;
+    let storesCut = false;
+    if (head.stores.state === 'listed') {
+      const kept = takeWithinBudget(head.stores.stores, jsonBytes({ ...head, stores: { state: 'listed', stores: [] }, changes: [] }) + 96, Math.floor(budget / 2));
+      if (kept.omitted > 0) { head = { ...head, stores: { state: 'listed', stores: kept.items } }; storesCut = true; }
+    }
+    const withMark = (part: Omit<ChangesReply, 'changes'>, marked: boolean): Omit<ChangesReply, 'changes'> => (marked ? { ...part, completeness: completenessOf(part.completeness, ['budget-reached']) } : part);
+    const kept = takeWithinBudget(changes, jsonBytes({ ...withMark(head, storesCut), changes: [] }) + 96, budget);
     // What does not fit is counted, not refused. A file-route continuation would skip it, so none is offered; the command route's own
     // paging continues after the last summary that was kept.
     const last = kept.items[kept.items.length - 1];
-    const next = resumeAfter && last !== undefined ? resumeAfter(last) : null;
-    return { ...base, changes: kept.items, next, completeness: completenessOf(base.completeness, ['budget-reached']) };
+    const next = kept.omitted === 0 ? head.next : resumeAfter && last !== undefined ? resumeAfter(last) : null;
+    let reply: ChangesReply = { ...withMark(head, storesCut || kept.omitted > 0), next, changes: kept.items };
+    // The reply that goes out is measured, never assumed to fit: the changes go first, then the store list.
+    if (jsonBytes(reply) > budget) reply = { ...reply, changes: [], next: null, completeness: completenessOf(reply.completeness, ['budget-reached']) };
+    if (jsonBytes(reply) > budget && reply.stores.state === 'listed') reply = { ...reply, stores: { state: 'listed', stores: [] } };
+    return reply;
   }
 
   // --- changes -----------------------------------------------------------------------------
@@ -733,7 +752,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     }, acc.summaries);
 
     const key = JSON.stringify(['changes', root.token, request.store ?? null, archived, cursor]);
-    const reply = await execute(root.facts.canonicalPath, key, async signal => {
+    const run = async (signal: AbortSignal): Promise<ChangesReply> => {
       const choice = await chooseRoute(root, signal);
       acc.route = choice.route;
       let route = choice.route;
@@ -791,9 +810,11 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
         if (choice.use === 'command') { route = { ...route, limitedToDefaultSchema: true }; reasons.push('archived-from-files'); }
       }
       return fitChanges({ route, root: { state: 'ready', token: rootToken }, stores, next, completeness: completenessOf(reasons) }, acc.summaries, pagedByCommand ? last => commandCursor(last.identity.name) : undefined);
-    }, timedOut);
-    await current(root, ...(acc.scope && acc.scope.root !== root ? [acc.scope.root] : []));
-    return reply;
+    };
+    // The scope the read selected travels with its reply, so a request that joined the shared read checks the same store root.
+    const shared = await execute(root.facts.canonicalPath, key, async signal => { const reply = await run(signal); return { reply, scope: acc.scope }; }, () => ({ reply: timedOut(), scope: acc.scope }));
+    await current(root, ...(shared.scope && shared.scope.root !== root ? [shared.scope.root] : []));
+    return shared.reply;
   }
 
   // --- change ------------------------------------------------------------------------------
