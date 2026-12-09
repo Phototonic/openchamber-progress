@@ -316,13 +316,13 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-sub-open{min-height:26px;padding:1px 12px;border:1px solid var(--oc-border);border-radius:6px;background:transparent;color:var(--oc-primary-text,var(--oc-primary));font:inherit;font-size:12px;cursor:pointer}
 .ap-sub-open:hover{background:var(--oc-hover)}
 .ap-sub-group{min-width:0}
-.ap-sub-group-line{display:flex;align-items:center;flex-wrap:wrap;gap:2px 12px;width:fit-content;max-width:100%;min-height:30px;padding:3px 10px 3px 4px;border-radius:6px;list-style:none;cursor:pointer;font-size:12px;color:var(--oc-muted)}
+.ap-sub-group-line{display:flex;align-items:center;flex-wrap:nowrap;gap:2px 8px;width:fit-content;max-width:100%;min-height:30px;padding:3px 10px 3px 4px;border-radius:6px;list-style:none;cursor:pointer;font-size:12px;color:var(--oc-muted)}
 .ap-sub-group-line::-webkit-details-marker{display:none}
-.ap-sub-group-line>.ap-icon{width:14px;height:14px;transform:rotate(-90deg)}
+.ap-sub-group-line>.ap-icon{flex:none;width:14px;height:14px;transform:rotate(-90deg)}
 .ap-sub-group[open]>.ap-sub-group-line>.ap-icon{transform:none}
 .ap-sub-group-line:hover{color:var(--oc-fg)}
-.ap-sub-group-line .ap-sub-part{color:inherit;font-weight:400}
-.ap-census .ap-sub-group-line>.ap-sub-summary{flex:0 1 auto}
+.ap-sub-group-line .ap-sub-part{color:inherit;font-weight:400;white-space:normal;overflow-wrap:anywhere}
+.ap-census .ap-sub-group-line>.ap-sub-summary{flex:0 1 auto;min-width:0}
 .ap-sub-quiet{gap:0;margin-top:4px;border:1px solid var(--oc-border);border-radius:8px;overflow:hidden}
 .ap-sub-quiet>.ap-sub-card{border:0;border-radius:0;background:transparent;box-shadow:none}
 .ap-sub-quiet>.ap-sub-card+.ap-sub-card{border-top:1px solid color-mix(in srgb,var(--oc-border) 70%,transparent)}
