@@ -179,7 +179,8 @@ function readingTime(at: number, locale: InterfaceLanguage) {
 // Refresh keeps focus: its hook stays the same through the reload, so the frame puts focus back on it. The result is
 // announced once, in a live region outside the reading that its repaints do not replace.
 type Where = 'stage' | 'change';
-const pendingRefresh = new Map<Where, number>();
+/** A Refresh the reader asked for, with the reading it was asked on; another reading drops it unannounced. */
+const pendingRefresh = new Map<Where, { since: number; key: string }>();
 /** The last line painted per scope, shown again only while a Refresh the reader asked for is being read. Memory only. */
 const lastRoute = new Map<string, RouteFacts>();
 let announcer: HTMLElement | null = null;
@@ -197,15 +198,16 @@ function announce(text: string) {
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fill); else fill();
 }
 /** After a Refresh, once: the reading came back, or it failed. */
-function settleRefresh(where: Where, read: Read<unknown>, locale: InterfaceLanguage) {
-  const since = pendingRefresh.get(where);
-  if (since === undefined || read.state === 'loading') return;
-  if (read.state === 'ready' && read.at < since) return;
+function settleRefresh(where: Where, key: string, read: Read<unknown>, locale: InterfaceLanguage) {
+  const pending = pendingRefresh.get(where);
+  if (pending === undefined) return;
+  if (pending.key !== key) { pendingRefresh.delete(where); return; }
+  if (read.state === 'loading' || (read.state === 'ready' && read.at < pending.since)) return;
   pendingRefresh.delete(where);
   announce(read.state === 'ready' ? say('refreshed', locale) : say('readFailed', locale));
 }
 
-function routeLine(where: Where, facts: RouteFacts, locale: InterfaceLanguage, refresh: () => void, busy: boolean) {
+function routeLine(where: Where, key: string, facts: RouteFacts, locale: InterfaceLanguage, refresh: () => void, busy: boolean) {
   const line = testid(el('div', 'ap-meta ap-os-route'), `openspec-${where}-route`);
   line.append(testid(el('span', 'ap-os-route-text', routeSentence(facts.route, locale)), `openspec-${where}-route-text`));
   if (facts.notRead > 0) line.append(el('span', '', say('someNotRead', locale, { n: facts.notRead })));
@@ -214,7 +216,7 @@ function routeLine(where: Where, facts: RouteFacts, locale: InterfaceLanguage, r
   const control = testid(el('button', 'ap-link ap-os-refresh', say('refresh', locale)), `openspec-${where}-refresh`);
   control.type = 'button';
   if (busy) control.setAttribute('aria-busy', 'true');
-  control.addEventListener('click', () => { pendingRefresh.set(where, Date.now()); refresh(); });
+  control.addEventListener('click', () => { pendingRefresh.set(where, { since: Date.now(), key }); refresh(); });
   line.append(control);
   markLineStarts(line);
   return line;
@@ -463,11 +465,11 @@ function renderStageBoard(slot: StageBoardSlot): HTMLElement {
   if (slot.drafts) box.append(slot.drafts);
   const read = stage.active;
   const key = JSON.stringify(['stage', scope.directory, scope.store]);
-  const refreshing = pendingRefresh.has('stage');
-  settleRefresh('stage', read, locale);
+  settleRefresh('stage', key, read, locale);
+  const refreshing = pendingRefresh.get('stage')?.key === key;
   if (read.state === 'ready') lastRoute.set(key, stageRoute(read));
   const facts = read.state === 'ready' || (read.state === 'loading' && refreshing) ? lastRoute.get(key) : undefined;
-  if (facts) box.append(routeLine('stage', facts, locale, slot.calls.refresh, read.state === 'loading'));
+  if (facts) box.append(routeLine('stage', key, facts, locale, slot.calls.refresh, read.state === 'loading'));
   if (stage.returned) box.append(stateLine('openspec-returned', say(stage.returned.reason === 'conflict' ? 'returnedConflict' : 'returnedFailed', locale)));
   if (read.state === 'loading') { box.append(loadingBlock(locale)); return box; }
   if (read.state === 'failed' || read.value.reply.root.state === 'openspec-folder-unusable') {
@@ -549,8 +551,8 @@ function renderChangeHeader(slot: ChangeHeaderSlot): HTMLElement {
   if (placement !== 'rail') head.append(scopeLine(slot.scope, locale));
 
   const key = JSON.stringify(['change', slot.scope.directory, slot.scope.store, id]);
-  const refreshing = pendingRefresh.has('change');
-  settleRefresh('change', change.change, locale);
+  settleRefresh('change', key, change.change, locale);
+  const refreshing = pendingRefresh.get('change')?.key === key;
   if (change.change.state === 'ready') {
     const reading = change.change.value.reading;
     const gaps = reading.gaps.map(g => ({ ...g, file: g.file ? changePath(g.file, change.identity) : undefined }));
@@ -558,7 +560,7 @@ function renderChangeHeader(slot: ChangeHeaderSlot): HTMLElement {
     lastRoute.set(key, { route: change.change.value.route, at: change.change.at, notRead: unreadFiles(gaps, unreadTaskFiles), incomplete: cutShort(change.change.value.completeness) });
   }
   const facts = change.change.state === 'ready' || (change.change.state === 'loading' && refreshing) ? lastRoute.get(key) : undefined;
-  if (facts) head.append(routeLine('change', facts, locale, slot.calls.refresh, change.change.state === 'loading'));
+  if (facts) head.append(routeLine('change', key, facts, locale, slot.calls.refresh, change.change.state === 'loading'));
   if (slot.actions) head.append(slot.actions);
   if (change.change.state === 'loading') head.append(loadingBlock(locale));
   return head;

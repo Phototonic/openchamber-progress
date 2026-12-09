@@ -403,6 +403,14 @@ test('Refresh stays in place while the reading comes back, and the result is ann
   announcer.textContent = '';
   render({ ...s.slot, stage: { ...s.slot.stage, active: ready(page(CHANGES), Date.now() + 2) } });
   assert.equal(announcer.textContent, '', 'announced once');
+  // A Refresh left behind by a change of scope is dropped, not announced on the other reading.
+  announcer.textContent = '';
+  const left = stageSlot();
+  render(left.slot).hook('openspec-stage-refresh')!.click();
+  const elsewhere = stageSlot({ store: 'shared-specs', active: ready(page([change(repo('add-export'), 'in-progress')]), Date.now() + 5) });
+  render(elsewhere.slot);
+  render({ ...left.slot, stage: { ...left.slot.stage, active: ready(page(CHANGES), Date.now() + 6) } });
+  assert.equal(announcer.textContent, '', 'not announced on another scope, nor later on its own');
   // A first opening shows no line while it is read: nothing was asked for.
   assert.equal(render(stageSlot({ active: { state: 'loading' } }).slot).hook('openspec-stage-route'), null);
 });
