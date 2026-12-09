@@ -1,0 +1,50 @@
+{
+  "args": [
+    "instructions",
+    "apply",
+    "--change",
+    "Notes_Cleanup",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changeName": "Notes_Cleanup",
+    "changeDir": "/workspace/sample/openspec/changes/Notes_Cleanup",
+    "schemaName": "spec-driven",
+    "contextFiles": {
+      "proposal": [
+        "/workspace/sample/openspec/changes/Notes_Cleanup/proposal.md"
+      ],
+      "specs": [
+        "/workspace/sample/openspec/changes/Notes_Cleanup/specs/notes/spec.md"
+      ],
+      "design": [
+        "/workspace/sample/openspec/changes/Notes_Cleanup/design.md"
+      ],
+      "tasks": [
+        "/workspace/sample/openspec/changes/Notes_Cleanup/tasks.md"
+      ]
+    },
+    "progress": {
+      "total": 1,
+      "complete": 0,
+      "remaining": 1
+    },
+    "tasks": [
+      {
+        "id": "1",
+        "description": "1.1 Only step",
+        "done": false,
+        "sourcePath": "/workspace/sample/openspec/changes/Notes_Cleanup/tasks.md",
+        "line": 3
+      }
+    ],
+    "taskTrackingConfigured": true,
+    "state": "ready",
+    "instruction": "Read context files, work through pending tasks, mark complete as you go.\nPause if you hit blockers or need clarification.",
+    "root": {
+      "path": "<run>",
+      "source": "nearest"
+    }
+  }
+}

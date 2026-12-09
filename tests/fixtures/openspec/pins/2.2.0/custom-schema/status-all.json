@@ -1,0 +1,115 @@
+{
+  "args": [
+    "status",
+    "--all",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changes": [
+      {
+        "changeName": "add-export",
+        "schemaName": "notes-flow",
+        "planningHome": {
+          "kind": "repo",
+          "root": "<run>",
+          "changesDir": "<run>/openspec/changes",
+          "defaultSchema": "spec-driven"
+        },
+        "changeRoot": "/workspace/sample/openspec/changes/add-export",
+        "artifactPaths": {
+          "background-and-motivation-for-the-whole-change": {
+            "outputPath": "background.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/add-export/background.md",
+            "existingOutputPaths": [
+              "/workspace/sample/openspec/changes/add-export/background.md"
+            ]
+          },
+          "detailed-interface-sketch-with-all-states": {
+            "outputPath": "sketch.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/add-export/sketch.md",
+            "existingOutputPaths": [
+              "/workspace/sample/openspec/changes/add-export/sketch.md"
+            ]
+          },
+          "implementation-task-lists": {
+            "outputPath": "tasks/*.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/add-export/tasks/*.md",
+            "existingOutputPaths": [
+              "/workspace/sample/openspec/changes/add-export/tasks/01-core.md",
+              "/workspace/sample/openspec/changes/add-export/tasks/02-interface.md",
+              "/workspace/sample/openspec/changes/add-export/tasks/03-docs.md"
+            ]
+          },
+          "release-notes-draft": {
+            "outputPath": "release-notes.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/add-export/release-notes.md",
+            "existingOutputPaths": []
+          }
+        },
+        "isPlanningComplete": false,
+        "isComplete": false,
+        "applyRequires": [
+          "implementation-task-lists"
+        ],
+        "nextSteps": [
+          "Run openspec instructions release-notes-draft --change \"add-export\" --json before writing that artifact."
+        ],
+        "actionContext": {
+          "mode": "repo-local",
+          "sourceOfTruth": "repo",
+          "planningArtifacts": [
+            "background-and-motivation-for-the-whole-change",
+            "detailed-interface-sketch-with-all-states",
+            "implementation-task-lists",
+            "release-notes-draft"
+          ],
+          "linkedContext": [],
+          "allowedEditRoots": [
+            "<run>"
+          ],
+          "requiresAffectedAreaSelection": false,
+          "constraints": [
+            "Repo-local change artifacts and implementation edits are scoped to this project."
+          ]
+        },
+        "artifacts": [
+          {
+            "id": "background-and-motivation-for-the-whole-change",
+            "outputPath": "background.md",
+            "status": "done",
+            "requires": []
+          },
+          {
+            "id": "detailed-interface-sketch-with-all-states",
+            "outputPath": "sketch.md",
+            "status": "done",
+            "requires": [
+              "background-and-motivation-for-the-whole-change"
+            ]
+          },
+          {
+            "id": "implementation-task-lists",
+            "outputPath": "tasks/*.md",
+            "status": "done",
+            "requires": [
+              "detailed-interface-sketch-with-all-states"
+            ]
+          },
+          {
+            "id": "release-notes-draft",
+            "outputPath": "release-notes.md",
+            "status": "ready",
+            "requires": [
+              "implementation-task-lists"
+            ]
+          }
+        ]
+      }
+    ],
+    "root": {
+      "path": "<run>",
+      "source": "nearest"
+    }
+  }
+}

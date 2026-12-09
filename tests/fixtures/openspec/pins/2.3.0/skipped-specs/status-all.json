@@ -1,0 +1,114 @@
+{
+  "args": [
+    "status",
+    "--all",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changes": [
+      {
+        "changeName": "trim-notes",
+        "schemaName": "spec-driven",
+        "planningHome": {
+          "kind": "repo",
+          "root": "<run>",
+          "changesDir": "<run>/openspec/changes",
+          "defaultSchema": "spec-driven"
+        },
+        "changeRoot": "/workspace/sample/openspec/changes/trim-notes",
+        "artifactPaths": {
+          "proposal": {
+            "outputPath": "proposal.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/trim-notes/proposal.md",
+            "existingOutputPaths": [
+              "/workspace/sample/openspec/changes/trim-notes/proposal.md"
+            ]
+          },
+          "specs": {
+            "outputPath": "specs/**/*.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/trim-notes/specs/**/*.md",
+            "existingOutputPaths": []
+          },
+          "design": {
+            "outputPath": "design.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/trim-notes/design.md",
+            "existingOutputPaths": [
+              "/workspace/sample/openspec/changes/trim-notes/design.md"
+            ]
+          },
+          "tasks": {
+            "outputPath": "tasks.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/trim-notes/tasks.md",
+            "existingOutputPaths": [
+              "/workspace/sample/openspec/changes/trim-notes/tasks.md"
+            ]
+          }
+        },
+        "isPlanningComplete": true,
+        "isComplete": true,
+        "applyRequires": [
+          "tasks"
+        ],
+        "nextSteps": [
+          "All planning artifacts are complete. Run openspec instructions apply --change \"trim-notes\" --json to inspect implementation progress."
+        ],
+        "actionContext": {
+          "mode": "repo-local",
+          "sourceOfTruth": "repo",
+          "planningArtifacts": [
+            "proposal",
+            "specs",
+            "design",
+            "tasks"
+          ],
+          "linkedContext": [],
+          "allowedEditRoots": [
+            "<run>"
+          ],
+          "requiresAffectedAreaSelection": false,
+          "constraints": [
+            "Repo-local change artifacts and implementation edits are scoped to this project."
+          ]
+        },
+        "artifacts": [
+          {
+            "id": "proposal",
+            "outputPath": "proposal.md",
+            "status": "done",
+            "requires": []
+          },
+          {
+            "id": "specs",
+            "outputPath": "specs/**/*.md",
+            "status": "skipped",
+            "requires": [
+              "proposal"
+            ]
+          },
+          {
+            "id": "design",
+            "outputPath": "design.md",
+            "status": "done",
+            "requires": [
+              "proposal"
+            ]
+          },
+          {
+            "id": "tasks",
+            "outputPath": "tasks.md",
+            "status": "done",
+            "requires": [
+              "specs",
+              "design"
+            ]
+          }
+        ]
+      }
+    ],
+    "root": {
+      "path": "<run>",
+      "source": "nearest"
+    }
+  }
+}

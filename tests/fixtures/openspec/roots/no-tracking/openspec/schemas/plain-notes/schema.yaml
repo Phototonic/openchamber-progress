@@ -1,0 +1,13 @@
+name: plain-notes
+version: 1
+description: Synthetic schema that tracks no tasks
+artifacts:
+  - id: notes
+    generates: notes.md
+    description: Free-form notes
+    template: notes.md
+    requires: []
+apply:
+  requires:
+    - notes
+  tracks: null

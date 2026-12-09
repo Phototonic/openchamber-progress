@@ -1,0 +1,17 @@
+{
+  "args": [
+    "store",
+    "list",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "stores": [
+      {
+        "id": "shared-specs",
+        "root": "<store>"
+      }
+    ],
+    "status": []
+  }
+}
