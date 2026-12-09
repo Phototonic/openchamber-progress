@@ -209,11 +209,11 @@ function read(store: Store, request: Request, limits: EvidenceLimits, clock: () 
     const reported = full.items.filter((item: Item) => item.kind === 'task');
     const perText = new Map<string, number>();
     for (const item of reported) { const key = normaliseTaskText(item.title); perText.set(key, (perText.get(key) ?? 0) + 1); }
-    const pairs: { item: Item; task: TaskRef }[] = [];
+    const pairs: { item: Item; task: TaskRef & { text: string } }[] = [];
     for (const item of reported) {
       const key = normaliseTaskText(item.title);
       const candidates = key ? sourceByText.get(key) : undefined;
-      if (key && perText.get(key) === 1 && candidates?.length === 1) pairs.push({ item, task: { file: candidates[0]!.file, line: candidates[0]!.line } });
+      if (key && perText.get(key) === 1 && candidates?.length === 1) pairs.push({ item, task: { file: candidates[0]!.file, line: candidates[0]!.line, text: capText(candidates[0]!.text, TEXT_CAPS.taskText).text } });
       else unmatched.push({ plan: ref(summary), title: capText(item.title, TEXT_CAPS.taskText).text, status: item.status });
     }
     if (!pairs.length) continue;
