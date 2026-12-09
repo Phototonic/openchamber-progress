@@ -234,6 +234,7 @@ test('every way the schema can be named or overridden other than the plain defau
     ['metadata schema as a block scalar', { 'changes/x/.openspec.yaml': 'schema: >\n  spec-driven\n' }, 'schema-unresolved'],
     ['configuration schema in a form it does not recognise', { 'config.yaml': 'schema : spec-driven\n' }, 'schema-unresolved'],
     ['configuration whose mapping is indented as a whole', { 'config.yaml': '  schema: other-flow\n' }, 'schema-unresolved'],
+    ['configuration with a document marker then an indented mapping', { 'config.yaml': '---\n  schema: custom-flow\n' }, 'schema-unresolved'],
     ['configuration whose mapping is indented after a comment', { 'config.yaml': '# note\n  schema: spec-driven\n' }, 'schema-unresolved'],
     ['skip marker that is not exactly true or false', { 'changes/x/.openspec.yaml': 'schema: spec-driven\nskip_specs: yes\n' }, 'schema-unresolved'],
     ['skip marker written as a quoted word', { 'changes/x/.openspec.yaml': 'schema: spec-driven\nskip_specs: "true"\n' }, 'schema-unresolved'],
@@ -570,6 +571,40 @@ test('a specs walk that stops at its bound leaves the specs unknown, not missing
   assert.ok(completeness.reasons.includes('bound-reached'));
 });
 
+test('a change folder whose listing stops at the bound still finds the task file by its own path, and never calls it not written without looking', async () => {
+  for (const withTasks of [true, false]) {
+    const files = { 'proposal.md': 'x\n', 'design.md': 'x\n', 'specs/export/spec.md': 'x\n', ...(withTasks ? { 'tasks.md': '- [x] a\n- [ ] b\n' } : {}) };
+    const dir = project(changeFiles('x', files));
+    const folder = path.join(dir, 'openspec', 'changes', 'x');
+    for (let i = 0; i < OPENSPEC_LIMITS.walkEntries + 5; i++) writeFileSync(path.join(folder, `f${String(i).padStart(4, '0')}.txt`), '');
+    // Which entries a stopped listing keeps depends on the file system, so the listing is also given with the named files left out.
+    const real = await open(dir);
+    const left: ConfinedRoot = Object.create(real, {
+      list: {
+        value: async (relative: string) => {
+          const listed = await real.list(relative);
+          return relative === 'changes/x' && listed.state === 'listed'
+            ? { ...listed, entries: listed.entries.filter(e => !['tasks.md', 'proposal.md', 'design.md'].includes(e.name)), complete: false }
+            : listed;
+        },
+      },
+    });
+    for (const root of [real, left]) {
+      const { reading, completeness } = (await fileRoute.readChange(root, worktree('x')))!;
+      if (withTasks) {
+        assert.deepEqual(reading.taskCounts, { tracking: 'tracked', checked: 1, total: 2, exact: true });
+        assert.deepEqual(reading.taskFiles, [{ file: 'tasks.md', state: 'read' }]);
+        assert.deepEqual(reading.tasks.map(t => t.text), ['a', 'b']);
+        assert.ok(reading.documents.some(d => d.kind === 'tasks' && d.state === 'listed'));
+      } else {
+        assert.deepEqual(reading.taskCounts, { tracking: 'not-written', checked: 0, total: null, exact: true });
+        assert.deepEqual(reading.taskFiles, [{ file: 'tasks.md', state: 'not-written' }]);
+      }
+      assert.equal(completeness.reasons.includes('file-unreadable'), false);
+    }
+  }
+});
+
 test('more spec files than a change may list: the list stops at the bound, is marked incomplete, and specs is still done', async () => {
   const dir = project(changeFiles('x', { 'proposal.md': 'x\n', 'design.md': 'x\n', 'tasks.md': '- [ ] a\n' }));
   const specs = path.join(dir, 'openspec', 'changes', 'x', 'specs');
@@ -846,6 +881,47 @@ test('a link or reference is not a checkbox, but a blank bracket before a link i
 
 test('the text of a task stops at a carriage return or a line separator, and white space is collapsed only at the ends', () => {
   assert.deepEqual(parseTasks('- [ ] a b\n- [ ]   inner   gap  \n', 'tasks.md').tasks.map(t => t.text), ['a', 'inner   gap']);
+});
+
+test('a task file with a very large number of continuation lines is parsed in linear time, with the same text', () => {
+  const started = Date.now();
+  const long = `- [ ] head\n${'word \\\n'.repeat(30_000)}tail\n`;
+  const [one] = parseTaskItems(long);
+  assert.equal(one!.text, `head ${'word '.repeat(29_999)}word tail`);
+  const many = Array.from({ length: 6000 }, (_, i) => `- [ ] task ${i}\n  second\n  third\n`).join('');
+  const parsed = parseTaskFile(many, 'tasks.md');
+  assert.equal(parsed.total, 6000);
+  assert.equal(parseTaskItems(many)[5999]!.text, 'task 5999 second third');
+  assert.ok(Buffer.byteLength(long) + Buffer.byteLength(many) > 200_000);
+  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+});
+
+test('a name of the longest accepted width ends a page and its continuation is accepted by the route that made it', async () => {
+  // Windows accepts 255 UTF-16 units, which a Linux folder cannot hold, so the listing is given by a stand-in for the root.
+  const wide = `2026-01-01-${'\u754c'.repeat(200)}`;
+  const names = [...Array.from({ length: OPENSPEC_LIMITS.archivedChangesPerPage - 1 }, (_, i) => `2025-01-01-a${String(i).padStart(2, '0')}`), wide, '2027-01-01-z'];
+  const real = await open(project({ 'config.yaml': 'schema: spec-driven\n' }));
+  const stand: ConfinedRoot = Object.create(real, {
+    list: {
+      value: async (relative: string) => relative === 'changes/archive'
+        ? { state: 'listed', entries: names.map(name => ({ name, kind: 'directory' })), complete: true }
+        : { state: 'listed', entries: [{ name: 'proposal.md', kind: 'file' }], complete: true },
+    },
+    read: { value: async () => ({ state: 'missing' }) },
+    walk: { value: async () => ({ files: [], skipped: [], complete: true }) },
+  });
+  const first = await fileRoute.listChanges(stand, { archived: true, cursor: null });
+  assert.equal(first.changes.length, OPENSPEC_LIMITS.archivedChangesPerPage);
+  assert.equal(first.changes.at(-1)!.identity.archive, wide);
+  assert.ok(first.next !== null && first.next.length > 513);
+  assert.equal(isListCursor(first.next), true);
+  const second = await fileRoute.listChanges(stand, { archived: true, cursor: first.next });
+  assert.deepEqual(second.changes.map(c => c.identity.archive), ['2027-01-01-z']);
+  assert.equal(second.next, null);
+  // The widest name that can be accepted fits too, and a longer cursor does not.
+  const widest = '\u754c'.repeat(OPENSPEC_LIMITS.entryNameChars);
+  assert.equal(isListCursor(`c:${Buffer.from(widest, 'utf8').toString('base64url')}`), true);
+  assert.equal(isListCursor(`c:${Buffer.from(`${widest}\u754c`, 'utf8').toString('base64url')}`), false);
 });
 
 test('a very long line of blanks or brackets is scanned in linear time', () => {

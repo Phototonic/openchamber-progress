@@ -106,18 +106,29 @@ export interface TaskItem { checked: boolean; text: string; /** 1-based line of 
 export function parseTaskItems(text: string): TaskItem[] {
   const items: TaskItem[] = [];
   let current: TaskItem | undefined;
+  // The fragments of the open item, joined once when the item ends so that long continuations stay linear.
+  let fragments: string[] = [];
+  const close = (): void => {
+    if (current) current.text = fragments.join(' ');
+    current = undefined;
+  };
   const lines = text.split('\n');
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!;
     const match = matchTaskLine(line);
     if (match) {
+      close();
       current = { checked: match.checked, text: match.text, line: index + 1 };
+      fragments = [match.text];
       items.push(current);
     } else if (current && !endsTaskText(line)) {
-      const head = dropHardBreak(current.text);
-      current.text = head ? `${head} ${line.trim()}` : line.trim();
-    } else current = undefined;
+      const head = dropHardBreak(fragments[fragments.length - 1]!);
+      if (head) fragments[fragments.length - 1] = head;
+      else fragments.pop();
+      fragments.push(line.trim());
+    } else close();
   }
+  close();
   return items;
 }
 
@@ -223,16 +234,19 @@ function scanTopLevelKeys(text: string, wanted: readonly string[]): Map<string, 
   const keys = new Map<string, KeyValue>();
   let structured = true;
   let significant = 0;
+  // A real top-level entry has been seen: the document marker does not count.
+  let entry = false;
   for (const raw of text.split('\n')) {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     if (line.trim() === '' || line[0] === '#') continue;
     if (line[0] === ' ' || line[0] === '\t') {
       // An indented line before any plain top-level line: the mapping itself may be indented, so its keys are not seen.
-      if (significant === 0 && !line.trim().startsWith('#')) structured = false;
+      if (!entry && !line.trim().startsWith('#')) structured = false;
       continue;
     }
     significant++;
     if (line === '---' || (line.startsWith('--- ') && line.slice(4).trim() === '')) { if (significant !== 1) structured = false; continue; }
+    entry = true;
     if (line.startsWith('- ') || line === '-') continue;
     const match = KEY_LINE.exec(line);
     if (!match) { structured = false; continue; }
@@ -434,13 +448,23 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Pr
     if (reason !== undefined) entry.reason = reason;
     documents.push(entry);
   };
-  const single = (path: string, kind: 'proposal' | 'design'): Presence => {
-    const presence = presenceOf(layout, path);
+  // A listing that left entries out cannot show a name to be absent: the fixed path is looked at directly.
+  const resolved = new Set<string>();
+  const presenceFor = async (name: string): Promise<Presence> => {
+    const presence = presenceOf(layout, name);
+    if (presence !== 'absent' || layout.complete) return presence;
+    const direct = await root.read(`${folder}/${name}`);
+    if (direct.state === 'missing') { resolved.add(name); return 'absent'; }
+    if (direct.state === 'not-read' && direct.reason === 'file-linked') return 'linked';
+    return 'file';
+  };
+  const presences = { proposal: await presenceFor('proposal.md'), design: await presenceFor('design.md'), tasks: await presenceFor(TASK_FILE) };
+  const single = (path: string, kind: 'proposal' | 'design', presence: Presence): Presence => {
     if (presence === 'file') addDocument(path, kind, null, 'listed');
     else if (presence === 'linked') { addDocument(path, kind, null, 'not-read', 'file-linked'); note('file-linked', `${folder}/${path}`); }
     return presence;
   };
-  const proposal = single('proposal.md', 'proposal');
+  const proposal = single('proposal.md', 'proposal', presences.proposal);
   for (const path of layout.specs.files) addDocument(path, 'spec', capabilityOf(path), 'listed');
   for (const blocked of layout.specs.blocked) {
     const path = blocked.path.slice(folder.length + 1);
@@ -449,8 +473,8 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Pr
   }
   if (layout.specs.linked) { addDocument('specs', 'spec', null, 'not-read', 'file-linked'); note('file-linked', `${folder}/specs`); }
   if (!layout.specs.complete) note('bound-reached');
-  const design = single('design.md', 'design');
-  const tasksPresence = presenceOf(layout, TASK_FILE);
+  const design = single('design.md', 'design', presences.design);
+  const tasksPresence = presences.tasks;
 
   // The tracked task file. Only the default schema tracks one that is known.
   let taskCounts: TaskCounts = { tracking: 'unknown', checked: 0, total: null, exact: false };
@@ -497,10 +521,10 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Pr
   if (isDefault) {
     let undecided = false;
     // An absent name proves nothing when the folder listing left entries out.
-    const exists = (presence: Presence): boolean | null => {
+    const exists = (presence: Presence, name: string): boolean | null => {
       if (presence === 'file') return true;
       if (presence === 'linked') return null;
-      if (!layout.complete) { undecided = true; return null; }
+      if (!layout.complete && !resolved.has(name)) { undecided = true; return null; }
       return false;
     };
     const specsFound = layout.specs.files.length > 0;
@@ -510,7 +534,7 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Pr
     else if (layout.specs.linked || layout.specs.blocked.length > 0 || !layout.specs.complete) specs = null;
     else if (specsKind === undefined && !layout.complete) { undecided = true; specs = null; }
     else specs = false;
-    const outputs: Record<string, boolean | null> = { proposal: exists(proposal), specs, design: exists(design), tasks: exists(tasksPresence) };
+    const outputs: Record<string, boolean | null> = { proposal: exists(proposal, 'proposal.md'), specs, design: exists(design, 'design.md'), tasks: exists(tasksPresence, TASK_FILE) };
     if (undecided) note('bound-reached');
     artifactsKnown = Object.values(outputs).every(v => v !== null);
     if (artifactsKnown) {
@@ -548,7 +572,9 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Pr
 // Listing
 // ---------------------------------------------------------------------------------------------
 
-const CURSOR = /^[ac]:[A-Za-z0-9_-]{1,512}$/;
+// The longest accepted name is `entryNameChars` UTF-16 units of up to 3 UTF-8 bytes each, then base64url without padding.
+const CURSOR_NAME_MAX = Math.ceil((OPENSPEC_LIMITS.entryNameChars * 3 * 4) / 3);
+const CURSOR = new RegExp(`^[ac]:[A-Za-z0-9_-]{1,${CURSOR_NAME_MAX}}$`);
 
 function encodeCursor(archived: boolean, afterName: string): string {
   return `${archived ? 'a' : 'c'}:${Buffer.from(afterName, 'utf8').toString('base64url')}`;
