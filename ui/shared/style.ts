@@ -58,6 +58,9 @@ button{font:inherit}
 .ap-summary-text{display:block;width:100%;min-width:0;max-width:100%;resize:vertical;padding:9px;border:1px solid var(--oc-border);border-radius:6px;background:var(--oc-bg);color:var(--oc-fg);font-family:var(--oc-font-mono,monospace);font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .ap-summary button{max-width:100%;white-space:normal;min-height:28px}
 .ap-summary :is(button,textarea):focus-visible{outline:2px solid var(--oc-info);outline-offset:2px}
+/* The dialog's Markdown is a quiet read-only code panel, not a form field: no border, a subdued surface, wrapped monospace lines. Forced colours get an edge back. */
+.ap-summary .ap-summary-text{padding:10px 12px;border:0;background:var(--oc-muted-surface,var(--oc-hover));resize:none}
+@media(forced-colors:active){.ap-summary .ap-summary-text{border:1px solid CanvasText}}
 
 /* Plan header and progress story */
 .ap-plan{display:flex;flex-direction:column;gap:14px;min-width:0}
