@@ -514,8 +514,9 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     const beyond = allNames.slice(OPENSPEC_LIMITS.filesPerChange);
     if (beyond.length > 0) gaps.push({ reason: 'bound-reached' });
     const unreadBeyond = beyond.some(file => reading.taskFiles.some(f => f.file === file && f.state === 'not-read'));
+    let cut = false;
     for (const file of names) {
-      if (signal.aborted) { gaps.push({ reason: 'request-timed-out' }); break; }
+      if (signal.aborted) { gaps.push({ reason: 'request-timed-out' }); cut = true; break; }
       const reported = reading.taskFiles.find(f => f.file === file);
       const read = await view.read(`${folder}/${file}`);
       if (read.state === 'read') {
@@ -542,6 +543,8 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     if (taskCounts.tracking === 'tracked' && taskFiles.some(file => file.state === 'not-read')) {
       taskCounts = { tracking: 'tracked', checked: taskCounts.checked, total: null, exact: false };
     }
+    // A check the request's own timer cut short has not vouched for the files it did not reach: no exact count, no stage claimed.
+    if (cut && taskCounts.tracking === 'tracked') taskCounts = { tracking: 'tracked', checked: taskCounts.checked, total: null, exact: false };
     const next = { ...reading, taskFiles, tasks, taskCounts, gaps: gapsOf(gaps) };
     return { ...next, stage: stageFor({ ...next, archived: reading.identity.archive !== null }) };
   }
@@ -740,7 +743,10 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       const applied = await command!.apply(readScope, name);
       if (!applied.ok && applied.outcome === 'conflict') return { ok: false, result: applied };
       const extra: Gap[] = applied.ok ? [] : [{ reason: applied.outcome === 'failed' ? applied.reason : 'reply-unusable' }];
-      const summary = summaryOf(mapCommandReading(identity, all.value.find(status => status.name === name) ?? null, applied.ok ? applied.value : null, extra));
+      let mapped = mapCommandReading(identity, all.value.find(status => status.name === name) ?? null, applied.ok ? applied.value : null, extra);
+      // The command follows links and reads what the confined reader refuses: a row is never more complete than the files the service itself can read.
+      if (applied.ok) mapped = await enrich(scope, identity, mapped, applied.value.progress, signal);
+      const summary = summaryOf(mapped);
       out.push(summary);
       // One change whose apply failed, or whose files were not all read, makes the page incomplete.
       for (const gap of summary.gaps) reasons.push(gap.reason);

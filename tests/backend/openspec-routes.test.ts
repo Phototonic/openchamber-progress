@@ -1418,7 +1418,29 @@ test('exact command counts never sit beside a task file the service itself could
   });
 });
 
-test('a matched task carries its source text, copied by field, capped and cleaned', { skip: skipWindows }, async () => {
+test('a listing row never shows counts as exact or a change as complete beside a task file the service could not read', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export', 'trim-notes']);
+  const target = path.join(scratch, `outside-${++counter}.md`);
+  writeFileSync(target, '- [x] first\n- [x] second\n');
+  rmSync(path.join(dir, 'openspec', 'changes', 'add-export', 'tasks.md'));
+  symlinkSync(target, path.join(dir, 'openspec', 'changes', 'add-export', 'tasks.md'));
+  // The command follows the link and says everything is done.
+  const command = fakeCommand(['add-export', 'trim-notes'], { async apply(scope, name) { return ok(applyFor(name, { state: 'all_done', progress: { total: 2, complete: 2 } })); } });
+  await withService(depsOf({ command }), async h => {
+    const reply = await h.post('changes', { directory: dir });
+    assert.equal(reply.status, 200);
+    const rows = Object.fromEntries(reply.body.changes.map((c: ChangeSummary) => [c.identity.name, c]));
+    assert.deepEqual(rows['add-export'].tasks, { tracking: 'tracked', checked: 2, total: null, exact: false });
+    assert.equal(rows['add-export'].stage, 'unknown');
+    assert.deepEqual(rows['add-export'].gaps.map((g: { reason: string }) => g.reason), ['file-linked']);
+    // The change beside it is read normally.
+    assert.deepEqual(rows['trim-notes'].tasks, { tracking: 'tracked', checked: 2, total: 2, exact: true });
+    assert.equal(rows['trim-notes'].stage, 'complete');
+    assert.deepEqual(reply.body.completeness, { complete: false, reasons: ['file-linked'] });
+  });
+});
+
+test('a matched task carries its source text, copied by field, capped and cleaned',{ skip: skipWindows }, async () => {
   const dir = changesRoot(['add-export']);
   const match = (line: number, text: string) => ({ task: { file: 'tasks.md', line, text, extra: 'dropped' }, plan: link.plan, status: 'done' as const, reporter: null, since: null, assignee: null, blocker: null });
   const lookup = fakeEvidence({ matched: [match(2, 'first'), match(3, `long\u0007${'y'.repeat(3000)}`)] as never });

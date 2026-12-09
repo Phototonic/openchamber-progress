@@ -289,6 +289,33 @@ test('the last-resort shortened reading is accepted as incomplete, and not witho
   refuses(() => parseOpenSpecChange(text({ ...marked, completeness: { complete: false, reasons: ['file-unreadable'] } }), changeRequest()), 'another reason');
 });
 
+test('a graph the service halved to fit is accepted as trimmed, only when the reply says it was cut', () => {
+  // 200 artifacts, cut to the first 50 with the original counts: the 50th waits on one that was dropped.
+  const whole = Array.from({ length: 200 }, (_, i) => art(`a${i}`, i === 0 ? [] : [`a${i - 1}`], i < 40 ? 'done' : 'blocked', i < 40 ? [] : i === 40 ? [] : [`a${i - 1}`]));
+  const kept = whole.slice(0, 50).map((a, i) => (i === 40 ? { ...a, status: 'ready' } : i === 49 ? { ...a, requires: ['a60'], missing: ['a60'] } : a));
+  const trimmed = {
+    stage: 'planning', artifacts: kept, artifactCounts: { done: 40, total: 200, skipped: 0, exact: true }, applyRequires: ['a199'], applyMissing: ['a199'],
+    taskCounts: { tracking: 'not-written', checked: 0, total: null, exact: true }, taskFiles: [], tasks: [], documents: [],
+  };
+  const marked = { ...changeReply(worktree('add-export'), trimmed), completeness: { complete: false, reasons: ['budget-reached'] } };
+  const parsed = parseOpenSpecChange(text(marked), changeRequest());
+  assert.equal(parsed.reading.artifacts!.length, 50, 'the kept artifacts are kept');
+  assert.deepEqual(parsed.reading.artifactCounts, { done: 40, total: 200, skipped: 0, exact: true }, 'the counts stay those of the whole graph');
+  assert.deepEqual(parsed.reading.applyRequires, ['a199'], 'an apply requirement may name an artifact that was dropped');
+  assert.deepEqual(parsed.completeness, { complete: false, reasons: ['budget-reached'] });
+  // Without the mark the same list is a contradiction, and so is a mark with another reason.
+  refuses(() => parseOpenSpecChange(text(changeReply(worktree('add-export'), trimmed)), changeRequest()), 'a trimmed graph that is not marked');
+  refuses(() => parseOpenSpecChange(text({ ...marked, completeness: { complete: false, reasons: ['file-unreadable'] } }), changeRequest()), 'a trimmed graph with another reason');
+  // The mark does not excuse a trimmed list that still contradicts itself: a self-prerequisite, a circle, a blocked one with nothing missing.
+  const withFirst = (first: Record<string, unknown>) => ({ ...marked, reading: { ...changeReading(worktree('add-export'), trimmed), artifacts: [first, ...kept.slice(1)] } });
+  refuses(() => parseOpenSpecChange(text(withFirst(art('a0', ['a0'], 'done'))), changeRequest()), 'a self-prerequisite');
+  refuses(() => parseOpenSpecChange(text(withFirst(art('a0', ['a1'], 'done'))), changeRequest()), 'a circle among the kept');
+  refuses(() => parseOpenSpecChange(text(withFirst(art('a0', [], 'blocked'))), changeRequest()), 'a blocked artifact that waits on nothing');
+  // A mark for something else (tasks cut) does not loosen a graph that is whole: its dangling prerequisite is still refused.
+  const wholeGraph = { ...trimmed, artifacts: [art('proposal', [], 'done'), art('tasks', ['specs'], 'blocked', ['specs'])], artifactCounts: { done: 1, total: 2, skipped: 0, exact: true }, applyRequires: ['tasks'], applyMissing: ['tasks'] };
+  refuses(() => parseOpenSpecChange(text({ ...changeReply(worktree('add-export'), wholeGraph), completeness: { complete: false, reasons: ['budget-reached'] } }), changeRequest()), 'a whole graph with a dangling prerequisite');
+});
+
 test('long lists are bounded by the reply budget, not by a small count; a task numbered 0 is accepted', () => {
   const rows = Array.from({ length: 1000 }, (_, i) => ({ number: i, text: `Task ${i}`, textTruncated: false, checked: false, file: 'tasks.md', line: i + 1, heading: null }));
   const counts = { tracking: 'tracked', checked: 0, total: 1000, exact: true };
