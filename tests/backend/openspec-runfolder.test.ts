@@ -542,7 +542,8 @@ test('leftovers are cleared at the first command by the criterion, once old, ins
   const extra = plant(runs, hex(4), { openspec: { link: target }, 'note.txt': { file: 'x' } });
   const realDir = plant(runs, hex(5), { openspec: { dir: 'mine' } });
   const fileEntry = plant(runs, hex(6), { openspec: { file: 'mine' } });
-  const empty = plant(runs, hex(7), {});
+  removable.push(plant(runs, hex(7), {}));
+  const youngEmpty = plant(runs, hex(12), {}, 1000);
   const linkedFolder = path.join(runs, hex(8));
   symlinkSync(decoy, linkedFolder, 'dir');
   age(linkedFolder, OLD_MS);
@@ -551,7 +552,7 @@ test('leftovers are cleared at the first command by the criterion, once old, ins
   age(plainFile, OLD_MS);
   const otherName = plant(runs, hex(10), { other: { link: target } });
   const sibling = plant(outsideRuns, hex(11), { openspec: { link: target } }, OLD_MS);
-  const kept = [young, oldOddName, youngOddName, extra, realDir, fileEntry, empty, otherName, sibling];
+  const kept = [young, oldOddName, youngOddName, extra, realDir, fileEntry, youngEmpty, otherName, sibling];
   const keptBefore = kept.map(snapshot);
   const rootBefore = snapshot(dir);
 
@@ -570,11 +571,24 @@ test('leftovers are cleared at the first command by the criterion, once old, ins
   const byName = Object.fromEntries(second.left.map(entry => [entry.name, entry.diagnostic]));
   assert.deepEqual(byName, {
     'run-with-another-name': 'name-not-pattern',
-    [hex(4)]: 'extra-entries', [hex(5)]: 'entry-not-run-link', [hex(6)]: 'entry-not-run-link', [hex(7)]: 'entry-not-run-link',
+    [hex(4)]: 'extra-entries', [hex(5)]: 'entry-not-run-link', [hex(6)]: 'entry-not-run-link',
     [hex(8)]: 'entry-not-run-link', [hex(9)]: 'entry-not-run-link', [hex(10)]: 'extra-entries',
   });
   assert.equal(second.cleared, 0);
   await run.release(true);
+});
+
+test('an old, empty run folder is cleared by a plain folder removal, a young one is not', { skip: skipWindows }, async () => {
+  const base = stateBase();
+  const runs = runsOf(base);
+  const old = plant(runs, hex(1), {});
+  const young = plant(runs, hex(2), {}, 1000);
+  const fs = spied();
+  assert.deepEqual(await service(posixEnv(base), { fs }).clearLeftovers(), { cleared: 1, left: [] });
+  assert.throws(() => lstatSync(old), { code: 'ENOENT' });
+  assert.equal(lstatSync(young).isDirectory(), true);
+  assert.deepEqual(fs.calls('unlink'), []);
+  assert.deepEqual(fs.calls('rmdir'), [old]);
 });
 
 test('only the first command of a service run clears, even when several start at once', { skip: skipWindows }, async () => {
@@ -885,11 +899,15 @@ test('Windows: leftovers meet the same criterion, with a junction as the entry',
   const real = make(hex(3), { openspec: 'directory' });
   const file = make(hex(4), { openspec: 'file' });
   const extra = make(hex(5), { openspec: 'junction', 'note.txt': 'file' });
+  const empty = make(hex(6), {});
+  const youngEmpty = make(hex(7), {}, s.mem.clock);
   const f = service(s.env, { fs: s.mem, now: () => s.mem.clock });
   const result = await f.clearLeftovers();
-  assert.equal(result.cleared, 1);
+  assert.equal(result.cleared, 2);
   assert.equal(s.mem.exists(good), false);
-  for (const kept of [young, odd, real, file, extra]) assert.equal(s.mem.exists(kept), true, kept);
+  assert.equal(s.mem.exists(empty), false, 'an old empty run folder is cleared');
+  assert.deepEqual(s.mem.calls('rmdir').filter(folder => folder === empty), [empty], 'by a plain folder removal');
+  for (const kept of [young, odd, real, file, extra, youngEmpty]) assert.equal(s.mem.exists(kept), true, kept);
   assert.deepEqual(s.mem.calls('unlink'), []);
   assert.equal(s.mem.exists(path.win32.join(WIN.root, 'openspec', 'config.yaml')), true);
   assert.deepEqual(Object.fromEntries(result.left.map(e => [e.name, e.diagnostic])), {

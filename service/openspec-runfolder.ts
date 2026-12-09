@@ -352,9 +352,9 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
     // Everything is judged before anything is removed: an extra entry means the link stays too.
     if (names.some(name => name !== linkName)) return left('extra-entries');
     const hasEntry = names.includes(linkName);
-    // A folder that was not made by this run is cleared only when it holds the link; one that this run made holds
-    // the link only if the run created it.
-    if (own !== null ? (!own.link && hasEntry) : !hasEntry) return left('entry-not-run-link');
+    // A leftover is cleared when it holds nothing or only the link (an empty one is removed by `rmdir` alone). A
+    // folder this run made holds the link only if the run created it.
+    if (own !== null && !own.link && hasEntry) return left('entry-not-run-link');
     if (hasEntry) {
       const entryPath = P.join(directory, linkName);
       const entry = await fs.lstat(entryPath);
