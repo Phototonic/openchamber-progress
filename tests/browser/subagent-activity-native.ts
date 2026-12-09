@@ -34,7 +34,9 @@ export async function nativeProductionViews(root: string, env: Record<string, st
     assert.ok(!r.rows.some(x => x.session === ids.a), `${surface}: no root row for the session itself`);
     assert.ok(!r.rows.some(x => x.session === ids.b), `${surface}: the unrelated session never joins`);
     assert.ok(!r.rows.some(x => x.session === ids.n1), `${surface}: an idle child without a run or task is not listed`);
-    assert.ok(featured.length <= cap, `${surface}: featured rows bounded to ${cap}`);
+    // Cards are the service's featured rows plus failed or interrupted runs of the first pager step,
+    // which are cards of their own; only the featured part is bounded.
+    assert.ok(featured.filter(x => x.ran !== 'failed' && x.ran !== 'interrupted').length <= cap, `${surface}: featured cards bounded to ${cap}`);
     const bound = r.rows.filter(x => x.session === ids.bound);
     assert.equal(bound.filter(x => x.facts.includes('accepted')).length, 1, `${surface}: the linked child's task facts appear once, on its latest run`);
     assert.ok(bound.some(x => !x.featured && x.recorded && x.ran === 'finished'), `${surface}: linked child's recorded finished run is folded, not running or done`);
@@ -54,10 +56,10 @@ export async function nativeProductionViews(root: string, env: Record<string, st
     evidence.panelRoster = sanitize(facts);
     evidence.stage = 'panel-roster';
     assertRoster(facts, 'rail', 6);
-    // Earlier list: the child's own handoff (Claimed) and distinct failed/interrupted native runs.
+    // Quiet group open: the child's own handoff (Says) and distinct failed/interrupted native runs.
     await evaluate(`(()=>{const d=document.querySelector('${census} [data-testid="observed-more"]');if(d)d.open=true;return !!d})()`, panel);
     const earlier = await snapshot(panel);
-    assert.ok(earlier.rows.some(x => !x.featured && x.facts.includes('claimed')), 'rail: registered child handoff shown as Claimed');
+    assert.ok(earlier.rows.some(x => x.facts.includes('claimed')), 'rail: registered child handoff shown as Says');
     assert.ok(earlier.rows.some(x => x.ran === 'failed') && earlier.rows.some(x => x.ran === 'interrupted'), 'rail: failed and interrupted runs stay distinct');
     evidence.panelEarlier = sanitize(earlier);
     evidence.panel = { roster: true, threeLayers: true, linkedOnce: true, noClutter: true, noCanary: true, noHorizontalOverflow: true };

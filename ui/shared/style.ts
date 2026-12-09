@@ -401,6 +401,11 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-census time{display:inline-block;max-width:100%}
 .ap-obs-mark{display:inline-block;flex:none;vertical-align:-1px;margin-right:6px;width:9px;height:9px;border-radius:50%;border:1.5px solid color-mix(in srgb,var(--oc-muted) 80%,transparent)}
 .ap-census :is(button,summary):focus-visible{outline:none;box-shadow:0 0 0 2px var(--oc-focus);border-radius:4px}
+/* A card line's ring is inset: the quiet group clips its rows to its rounded border. Forced colours
+   drop box shadows, so the card line, group line and Open get a system outline there. */
+.ap-census .ap-sub-card-line:focus-visible{box-shadow:inset 0 0 0 2px var(--oc-focus);border-radius:7px}
+.ap-census .ap-sub-quiet .ap-sub-card-line:focus-visible{border-radius:0}
+@media(forced-colors:active){.ap-census :is(.ap-sub-card-line,.ap-sub-group-line,.ap-sub-open):focus-visible{outline:2px solid Highlight;outline-offset:-2px}}
 .ap[data-surface="status"] .ap-census{gap:4px;border-top:1px solid var(--oc-border);padding-top:6px}
 /* Forced colours: marks keep a visible system-colour shape; the word carries the state. */
 @media(forced-colors:active){.ap-obs-mark{forced-color-adjust:none;border-color:CanvasText!important;background:Canvas!important}:is(.ap-sub-part[data-kind="running"],.ap-sub-chip[data-state="running"]) .ap-obs-mark{background:radial-gradient(circle,CanvasText 0 2px,Canvas 2.5px)!important}:is(.ap-sub-part[data-kind="failed"],.ap-sub-chip[data-state="failed"],.ap-sub-part[data-kind="finished"],.ap-sub-chip[data-state="finished"]) .ap-obs-mark{background:CanvasText!important}}
