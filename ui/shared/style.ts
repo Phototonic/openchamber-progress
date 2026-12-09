@@ -324,9 +324,10 @@ body:has(.ap-rail-footer)>.ap-sr{top:0}
 html[data-device-pointer="coarse"] .ap-footer-entry{min-height:44px}
 /* Keyboard focus is scrolled clear of the bar, not behind it: the keyboard plus the measured bar
    (its border box already holds the bottom safe area), with an estimate until it is measured */
-html:not([data-oc-surface="status"]):has(.ap-rail-footer){scroll-padding-bottom:calc(var(--ap-keyboard-height,0px) + var(--ap-rail-footer-height,calc(var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) + 4.5rem)) + 8px)}
-/* With a sheet open, a reveal or a focused control lands above the sheet too */
-html:not([data-oc-surface="status"]):has(.ap-rail-footer .ap-footer-sheet){scroll-padding-bottom:calc(var(--ap-keyboard-height,0px) + var(--ap-rail-footer-height,calc(var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) + 4.5rem)) + var(--ap-rail-sheet-height,0px) + 14px)}
+html:not([data-oc-surface="status"]):has(.ap-rail-footer){scroll-padding-bottom:min(calc(var(--ap-keyboard-height,0px) + var(--ap-rail-footer-height,calc(var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) + 4.5rem)) + 8px),calc(100dvh - 48px))}
+/* With a sheet open, a reveal or a focused control lands above the sheet too. Both paddings are
+   capped so a short frame (landscape, keyboard up, sheet open) keeps 48 px to scroll targets into. */
+html:not([data-oc-surface="status"]):has(.ap-rail-footer .ap-footer-sheet){scroll-padding-bottom:min(calc(var(--ap-keyboard-height,0px) + var(--ap-rail-footer-height,calc(var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) + 4.5rem)) + var(--ap-rail-sheet-height,0px) + 14px),calc(100dvh - 48px))}
 @media(forced-colors:active){.ap-rail-footer{border-top-color:CanvasText}.ap-footer-entry{border-color:CanvasText}.ap-footer-entry[aria-expanded="true"]{border-color:Highlight}.ap-footer-entry:focus-visible{outline-color:Highlight}}
 /* Board: one sub-agent line under the plan that expands in place */
 .ap-sub-line>summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;min-height:28px;padding:2px 0;cursor:pointer;list-style:none}

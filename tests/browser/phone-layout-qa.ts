@@ -333,6 +333,15 @@ try {
     check(`${f}-keyboard:reading-end-clears-bar-and-keyboard`, end.contentBottom !== undefined && (end.barTop === null ? end.contentBottom <= end.limit + 1 : end.contentBottom <= end.barTop + 1 && Math.abs(end.barBottom - end.limit) <= 1), end);
     await guest(f, `w.scrollTo(0,0);return true`);
   }
+  // Document view fills the frame above the keyboard: the view ends above the bar, and the bar rests on
+  // the keyboard edge rather than a keyboard height above it.
+  await show('panel');
+  await click('panel', '[data-testid="plan-view-document"] button');
+  await wait('panel', `d.querySelector('main')?.dataset.readingMode==='document'&&!!d.querySelector('[data-testid="document-view"]')`, 'rail Document view');
+  const docKeyboard = await guest<any>('panel', `w.scrollTo(0,0);return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>{const b=d.querySelector('main > [data-testid="rail-footer"]')?.getBoundingClientRect(),t=d.querySelector('[data-testid="document-view"]').getBoundingClientRect();resolve({text:!!d.querySelector('[data-testid="document-text"]'),barTop:b&&Math.round(b.top),barBottom:b&&Math.round(b.bottom),textBottom:Math.round(t.bottom),textHeight:Math.round(t.height),keyboardEdge:w.innerHeight-300,scroll:d.documentElement.scrollHeight-w.innerHeight})})))`);
+  check('panel-keyboard:document-bar-on-keyboard-edge', docKeyboard.barTop !== null && Math.abs(docKeyboard.barBottom - docKeyboard.keyboardEdge) <= 1 && docKeyboard.textBottom <= docKeyboard.barTop + 1 && docKeyboard.textHeight > 0, docKeyboard);
+  await click('panel', '[data-testid="plan-view-list"] button');
+  await wait('panel', `d.querySelector('main')?.dataset.readingMode!=='document'`, 'rail back to List');
   // Keyboard focus walk: the focused control is kept out of the occluded band by scroll padding.
   await show('page');
   await guest('page', `w.scrollTo(0,0);d.querySelector('[data-testid="search-query"] input,[data-testid="search-query"]').focus();return true`);

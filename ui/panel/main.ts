@@ -3,7 +3,7 @@ import { taskHistoryReading } from '../shared/task-history-reading.ts';
 import { revisionHistory } from '../shared/revision-history-reading.ts';
 import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
 import { RecentMemory } from '../shared/refresh.ts';
-import { advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, peopleBlock, planDetail, planPicker, ProgressShell, quietNotice, recoveredHeading, recoveredNotice, retryRead, staleBlock, testid } from '../shared/components.ts';
+import { advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, peopleBlock, planDetail, planPicker, ProgressShell, quietNotice, deviceRecoveredNotice, recoveredHeading, recoveredNotice, retryRead, staleBlock, testid } from '../shared/components.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
 import { CompactInbox, railInbox, revealInboxTask, type FooterPart } from '../shared/inbox-view.ts';
@@ -141,6 +141,23 @@ function watchFooter() {
   requestAnimationFrame(trackFooter);
 }
 /**
+ * Tab and Shift+Tab scroll the page before focus lands. The bar and its sheet are sticky and always
+ * on screen, but they sit inside the page's bottom scroll padding (kept for the reading), so the
+ * browser would scroll the reading on every step. Focus that lands in the bar puts the page back
+ * where the key found it; the sheet body's own scroll still reveals its row. Programmatic focus
+ * already passes preventScroll.
+ */
+if (typeof document !== 'undefined') {
+  let tabScroll: number | null = null;
+  document.addEventListener('keydown', (e) => { if (e.key === 'Tab') tabScroll = document.scrollingElement?.scrollTop ?? null; }, true);
+  document.addEventListener('keyup', (e) => { if (e.key === 'Tab') tabScroll = null; }, true);
+  document.addEventListener('focusin', (e) => {
+    const page = document.scrollingElement, from = tabScroll;
+    if (from === null || !page || !(e.target instanceof Element) || !e.target.closest('.ap-rail-footer')) return;
+    if (page.scrollTop !== from) page.scrollTop = from;
+  }, true);
+}
+/**
  * The rail footer bar, or null when neither entry has anything to show or reach. Failed and stale
  * lines with their retries sit above the entries, outside any sheet. A sheet whose entry is not
  * painted closes: a surface panel is open, there is no read, or the entry's presence rule says
@@ -163,8 +180,10 @@ function railFooter(vc: ViewContext<Ui>, parts: FooterPart[], pending: readonly 
     const entry = part.group.querySelector<HTMLElement>('.ap-footer-entry')?.dataset.testid;
     if (!entry) continue;
     for (const alert of part.alerts) for (const retry of alert.querySelectorAll('button')) {
+      // The device-store retry brings back saved choices, not progress: it says so.
+      const notice = retry.closest<HTMLElement>('[data-testid]')?.dataset.testid === 'needs-you-device-retry' ? deviceRecoveredNotice(vc) : recoveredNotice(vc);
       retry.addEventListener('click', () => vc.handoff({
-        heading: root => root.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(root), notice: recoveredNotice(vc),
+        heading: root => root.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(root), notice,
       }), { capture: true });
     }
   }

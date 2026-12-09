@@ -442,6 +442,19 @@ try {
   await sheet();
   await wait('panel', `!!d.querySelector(${js(row('continuation-target'))})`);
   check('dismiss-reload-keyboard-reaches-remaining-inbox-item', true);
+  // Keyboard inside an open sheet leaves the reading where it is: the bar and sheet are sticky, so
+  // focusing their controls must not scroll the page (the sheet's scroll padding is for the reading).
+  await guest('panel', `w.focus();const e=d.scrollingElement;e.scrollTop=Math.round((e.scrollHeight-w.innerHeight)/2);const c=[...d.querySelectorAll('[data-testid="needs-you-sheet"] [data-testid="needs-you-row"] :is(button,summary,a[href])')].filter(n=>n.getClientRects().length).at(-1);c.focus({preventScroll:true});return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>r(true))))`);
+  const sheetTab = { start: await guest<number>('panel', `return Math.round(d.scrollingElement.scrollTop)`), rows: 1, steps: [] as any[] };
+  for (let i = 0; i < 40; i++) {
+    await key('Tab', true);
+    const step = await guest<any>('panel', `return new Promise(r=>w.requestAnimationFrame(()=>{const a=d.activeElement;r({top:Math.round(d.scrollingElement.scrollTop),hook:a?.dataset.testid??a?.closest('[data-testid]')?.dataset.testid,row:!!a?.closest('[data-testid="needs-you-row"]'),entry:a?.dataset.testid==='needs-you-toggle'})}))`);
+    sheetTab.steps.push(step);
+    if (step.row) sheetTab.rows++;
+    if (step.entry) break;
+  }
+  check('panel-sheet-tab-keeps-reading-scroll', sheetTab.start > 0 && sheetTab.rows >= 2 && sheetTab.steps.at(-1)?.entry && sheetTab.steps.every((s: any) => Math.abs(s.top - sheetTab.start) <= 1), sheetTab);
+  await guest('panel', `d.scrollingElement.scrollTop=0;return true`);
   real.empty();
   await wait('panel', `!d.querySelector('[data-testid="needs-you-inbox"]') && !d.querySelector('[data-testid="needs-you-sheet"]')`);
   check('complete-empty-rail-has-no-footer-entry', true);

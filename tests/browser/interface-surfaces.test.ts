@@ -46,7 +46,7 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
     testid: (node: any, id: string) => { node.dataset ??= {}; node.dataset.testid = id; return node; },
     emptyBlock: (id: string, title: string, text: string, _compact?: boolean, action?: { label: string; onClick: () => void }) => ({ text: `${title} ${text}`, dataset: { testid: id }, action, querySelector: () => null }), languageBlock: () => ({ text: '' }),
     button: (_p: any, id: string, text: string, click?: () => void) => nodes.push({ text, dataset: { testid: id }, click }), recoveredHeading: (root: any) => root.recovered ?? null, detailsBlock: () => ({ text: '' }), failureFacts: () => [],
-    failureBlock: () => ({ text: 'Read failed' }), retryRead: () => () => {}, loadingBlock: () => ({ text: 'Loading' }) };
+    failureBlock: () => ({ text: 'Read failed' }), retryRead: () => () => {}, recoveredNotice: () => () => 'Progress loaded again', deviceRecoveredNotice: () => () => 'Choices on this device are available again', loadingBlock: () => ({ text: 'Loading' }) };
   const noopController = class { beginPaint() {} claim() { return {}; } };
   const js = ts.transpileModule(readFileSync(new URL(`../../ui/${surface}/main.ts`, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports: any = {};
@@ -154,7 +154,7 @@ test('rail reconciles a previous plan panel before choosing the cached plan Map 
 test('rail: the footer bar ends every plan view after the reading, and a surface panel paints none', async () => {
   let alerts: unknown[] = [];
   const retried: string[] = [];
-  const alert = (id: string) => ({ dataset: { testid: `${id}-alert` }, querySelectorAll: () => [{ addEventListener: () => retried.push(id) }] });
+  const alert = (id: string) => ({ dataset: { testid: `${id}-alert` }, querySelectorAll: () => [{ closest: () => ({ dataset: { testid: `${id}-retry` } }), addEventListener: () => retried.push(id) }] });
   const part = (id: string) => ({ id, group: { text: id, dataset: { testid: `${id}-group` }, querySelector: () => ({ dataset: { testid: `${id}-entry` } }) }, alerts: alerts.filter((a: any) => a.dataset.testid === `${id}-alert`) });
   const overrides = {
     '../shared/census-view.ts': { runClaim: () => null, railSubagents: () => part('subagents') },
@@ -224,6 +224,19 @@ test('rail: an open sheet stays while its entry only waits for a first read, and
     await Promise.resolve();
     assert.equal(closed, expected, pending.length ? 'a pending sub-agent sheet stays open' : 'a sheet whose entry is gone closes');
   }
+});
+
+test('rail: a successful bar retry focuses its entry; the device-store retry says saved choices came back', () => {
+  const h = surfaceHarness('panel');
+  const handoffs: any[] = [], clicks: Record<string, () => void> = {};
+  const vc: any = { overlay: { reading: 'reading', current: () => null, close: () => false }, handoff: (h: any) => handoffs.push(h) };
+  const retry = (hook: string) => ({ querySelectorAll: () => [{ closest: () => ({ dataset: { testid: hook } }), addEventListener: (_: string, f: () => void) => { clicks[hook] = f; } }] });
+  const part = { id: 'needs-you', group: { dataset: {}, querySelector: () => ({ dataset: { testid: 'needs-you-toggle' } }) }, alerts: [retry('needs-you-retry'), retry('needs-you-device-retry')] };
+  h.exports.railFooter(vc, [part]);
+  clicks['needs-you-retry']!(); clicks['needs-you-device-retry']!();
+  const root = { querySelector: (s: string) => (s === '[data-testid="needs-you-toggle"]' ? 'entry' : null) };
+  assert.deepEqual(handoffs.map(x => x.heading(root)), ['entry', 'entry'], 'focus goes to the part\'s entry');
+  assert.deepEqual(handoffs.map(x => x.notice()), ['Progress loaded again', 'Choices on this device are available again']);
 });
 
 test('leaving History cancels a delayed current-task reveal before it can read or navigate', () => {
