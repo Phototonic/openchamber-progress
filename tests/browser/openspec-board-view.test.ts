@@ -569,6 +569,38 @@ test('a change header Refresh that fails keeps the route line and Refresh, says 
   assert.deepEqual(line.children.map(c => c.textContent), ['The change could not be read.', 'Refresh']);
 });
 
+test('retiring the reading drops the held route lines and Refresh, so a reading opened later shows and announces nothing old', () => {
+  // A Refresh asked for, then the reading is retired (closed, or another account or session) before it settles.
+  const s = stageSlot({ store: 'retired-scope', label: 'retired-scope' });
+  render(s.slot).hook('openspec-stage-refresh')!.click();
+  boardView.retire();
+  const reopened = stageSlot({ store: 'retired-scope', label: 'retired-scope', active: { state: 'loading' } });
+  assert.equal(render(reopened.slot).hook('openspec-stage-route'), null, 'no old line while the new reading is read');
+  render({ ...reopened.slot, stage: { ...reopened.slot.stage, active: ready(page(CHANGES), Date.now() + 20) } });
+  assert.deepEqual([...s.log, ...reopened.log].filter(e => e[0] === 'announce'), [], 'the old Refresh is not announced');
+  // A change whose Refresh failed: once retired, a failed reading of it names no old route.
+  const h = headerSlot({ identity: wt('retired-change') });
+  h.header().hook('openspec-change-refresh')!.click();
+  h.slot.change.change = { state: 'failed', reason: 'failed', failure: { kind: 'unavailable', code: 'X', message: 'x' } } as any;
+  assert.ok(h.header().hook('openspec-change-route-text'), 'before retiring, the failed Refresh keeps the last reading');
+  boardView.retire();
+  assert.equal(h.header().hook('openspec-change-route-text'), null);
+  // Archived closed by the reader opens again in a new reading.
+  const a = stageSlot({ store: 'retired-scope', label: 'retired-scope', archived: ready(page(ARCHIVED)) });
+  const fold = render(a.slot).hook('openspec-stage-archived')!.querySelector('details')!;
+  fold.open = false; fold.fire('toggle');
+  assert.equal(render(a.slot).hook('openspec-stage-archived')!.querySelector('details')!.open, false);
+  boardView.retire();
+  assert.equal(render(a.slot).hook('openspec-stage-archived')!.querySelector('details')!.open, true);
+});
+
+test('the route line takes the whole listing\'s completeness: a later page cut short makes the list possibly incomplete', () => {
+  // The shell gathers the completeness of every page read into the held reply.
+  const merged = page([...CHANGES, change(wt('later-page'), 'planning')], { next: null, reply: { ...page(CHANGES).reply, next: null, completeness: { complete: false, reasons: ['request-timed-out'] } } });
+  const line = render(stageSlot({ active: ready(merged) }).slot).hook('openspec-stage-route')!;
+  assert.ok(line.children.some(c => c.textContent === 'the list may be incomplete'));
+});
+
 test('a stage Refresh that fails keeps the route line and Refresh, says so in place, and announces it once', () => {
   const FAILED = { state: 'failed', reason: 'busy', failure: { kind: 'unavailable', code: 'X', message: 'x' } };
   // A scope of its own, so no earlier reading of the shared one stands in.

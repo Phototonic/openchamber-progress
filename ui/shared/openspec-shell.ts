@@ -9,7 +9,7 @@
 //   types from this file and never each other.
 //
 // With the switch off the frame builds no reading, the menus list what they always listed and nothing is requested.
-import type { ChangeIdentity, ChangeReply, ChangesReply, ChangeSummary, EvidenceReply, PlanRef, StoreList } from '../../shared/openspec.ts';
+import type { ChangeIdentity, ChangeReply, ChangesReply, ChangeSummary, Completeness, EvidenceReply, PlanRef, StoreList } from '../../shared/openspec.ts';
 import type { Envelope } from '../../shared/progress.ts';
 import { openSpecEnabled } from './adapter.ts';
 import { surfaceViewSwitch } from './components.ts';
@@ -483,7 +483,9 @@ export class OpenSpecReading {
         const reply = result.reply;
         const previous = cursor !== undefined && held?.state === 'ready' ? held.value : null;
         const changes = previous ? mergeChanges(previous.changes, reply.changes) : [...reply.changes];
-        this.setPage(archived, { state: 'ready', at: this.now(), value: { reply: previous?.reply ?? reply, changes, next: reply.next, more: 'idle', token: reply.root.token, stores: previous?.stores ?? reply.stores } });
+        // The held reply stands for the whole listing; its completeness gathers every page's, so a later page cut short says so.
+        const merged = previous ? { ...previous.reply, completeness: mergeCompleteness(previous.reply.completeness, reply.completeness) } : reply;
+        this.setPage(archived, { state: 'ready', at: this.now(), value: { reply: merged, changes, next: reply.next, more: 'idle', token: reply.root.token, stores: previous?.stores ?? reply.stores } });
       }
       this.hooks.changed();
     });
@@ -770,6 +772,13 @@ export class OpenSpecReading {
 
 /** The two columns of the wide board; `column` is null where the stage board takes the detail column. */
 export interface OpenSpecParts { column: HTMLElement | null; detail: HTMLElement }
+
+/** The completeness of pages read one after another: incomplete when any page is, with the reasons of every page. */
+function mergeCompleteness(held: Completeness, page: Completeness): Completeness {
+  const reasons = [...held.reasons];
+  for (const reason of page.reasons) if (!reasons.includes(reason)) reasons.push(reason);
+  return { complete: held.complete && page.complete, reasons };
+}
 
 /** A later page joins the held list by full identity, so a change seen twice is held once (the later reading wins its place). */
 function mergeChanges(held: readonly ChangeSummary[], page: readonly ChangeSummary[]): ChangeSummary[] {

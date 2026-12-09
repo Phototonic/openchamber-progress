@@ -648,4 +648,15 @@ export const BOARD_VIEW_CSS = `
 ${coarse(`html[${PHONE_LAYOUT_HOOKS.pointer}="coarse"]`)}
 `;
 
-export const boardView: BoardViewModule = { renderStageBoard, renderChangeHeader };
+/**
+ * The reading ended or was retired (closed, another folder, account or session): what this module held of it goes, so a
+ * reading opened later never shows an old route line, announces an old Refresh, or keeps Archived closed for it.
+ */
+function retire(): void {
+  pendingRefresh.clear();
+  lastRoute.clear();
+  refreshFailed.clear();
+  archivedClosed.clear();
+}
+
+export const boardView: BoardViewModule = { renderStageBoard, renderChangeHeader, retire };

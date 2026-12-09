@@ -1160,6 +1160,35 @@ for (const origin of ['change', 'document'] as const) test(`a list page still on
   assert.equal(page.live(), false);
 });
 
+test('a listing read page by page is incomplete when any page is, with every page\'s reasons', async () => {
+  const done = { complete: true, reasons: [] };
+  const f = shellFixture({ surface: 'page' });
+  f.reading.show(DIR);
+  f.take('changes')[0]!.resolve(ok({ ...listReply(['add-export'], 'root-1', 'cursor-2'), completeness: done }));
+  await f.settle();
+  f.reading.render('en');
+  f.slots.stage!.at(-1).stage.more(false);
+  // The later page was cut short and has nothing after it.
+  f.take('changes')[1]!.resolve(ok({ ...listReply(['trim-notes'], 'root-1', null), completeness: { complete: false, reasons: ['request-timed-out'] } }));
+  await f.settle();
+  f.reading.render('en');
+  const active = f.slots.stage!.at(-1).stage.active.value;
+  same(active.changes.map((c: any) => c.identity.name), ['add-export', 'trim-notes']);
+  same(active.reply.completeness, { complete: false, reasons: ['request-timed-out'] });
+  assert.equal(active.next, null);
+  // An incomplete first page stays incomplete after a complete one, and reasons are gathered once each.
+  const g = shellFixture({ surface: 'page' });
+  g.reading.show(DIR);
+  g.take('changes')[0]!.resolve(ok({ ...listReply(['add-export'], 'root-1', 'cursor-2'), completeness: { complete: false, reasons: ['file-linked'] } }));
+  await g.settle();
+  g.reading.render('en');
+  g.slots.stage!.at(-1).stage.more(false);
+  g.take('changes')[1]!.resolve(ok({ ...listReply(['trim-notes'], 'root-1', 'cursor-3'), completeness: { complete: false, reasons: ['file-linked', 'bound-reached'] } }));
+  await g.settle();
+  g.reading.render('en');
+  same(g.slots.stage!.at(-1).stage.active.value.reply.completeness, { complete: false, reasons: ['file-linked', 'bound-reached'] });
+});
+
 test('the stage board slot names the open change, and announcements go through the frame once', async () => {
   const f = await withChange(shellFixture({ surface: 'page', wide: true }));
   f.reading.render('en');
