@@ -99,7 +99,8 @@ export function availability(facts: DraftFacts, locale: InterfaceLanguage): Avai
   const { tasks } = facts;
   const unchecked = uncheckedTasks(tasks);
   const allChecked = unchecked === 0 && (tasks.total ?? 0) > 0;
-  const missing = facts.applyMissing;
+  // A task file known not to be written keeps Apply back even when the reading lists nothing missing (artifacts not known).
+  const missing = tasks.tracking === 'not-written' && !facts.applyMissing.includes('tasks') ? [...facts.applyMissing, 'tasks'] : facts.applyMissing;
   const applyWhy = missing.length
     ? missing.length === 1 && missing[0] === 'tasks' ? say('applyNeedsTasks', locale) : say('applyNeedsFirst', locale, { names: missing.map(m => labelFor(m).text).join(listJoin(locale)) })
     : allChecked ? say('applyAllChecked', locale) : null;
@@ -178,7 +179,9 @@ function copyDraft(h: Held) {
     const m = live(h);
     sayResult(h, say(ok ? 'copied' : 'copyFailed', m?.locale ?? h.locale));
     if (!m) return;
-    paintResult(m.result, h, m.locale);
+    // Only the status text changes, in place: the Copy button keeps focus, or on failure the text takes it, selected.
+    const status = m.result.querySelector<HTMLElement>('[data-testid="openspec-draft-copy-status"]');
+    if (status) status.textContent = say(ok ? 'copied' : 'copyFailed', m.locale);
     if (!ok) {
       const area = m.result.querySelector<HTMLTextAreaElement>('textarea');
       area?.focus(); area?.select();

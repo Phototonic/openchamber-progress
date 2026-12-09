@@ -219,8 +219,8 @@ test('hostile file content never reaches a draft: its length depends only on the
 });
 
 const HOSTILE_NAMES = [
-  'add-export\nsend-now', 'add-export\r', 'add export', 'add export', 'add-‮tropxe', 'add-export‬', 'add⁦export⁩',
-  'add‏export', 'add‎export', 'add؜export', 'add\u0000export', 'Add-Export', 'add export', '<b>add</b>', '-add-export', 'a'.repeat(65), '',
+  'add-export\nsend-now', 'add-export\r', 'add\u2028export', 'add\u2029export', 'add-\u202Etropxe', 'add-export\u202C', 'add\u2066export\u2069',
+  'add\u200Fexport', 'add\u200Eexport', 'add\u061Cexport', 'add\u0000export', 'Add-Export', 'add export', '<b>add</b>', '-add-export', 'a'.repeat(65), '',
 ];
 
 test('a name with a line break or a direction-changing character, or any name outside the pattern, gets no draft', async () => {
@@ -258,9 +258,15 @@ test('availability follows the reading: blocked, all checked, unchecked, not kno
     assert.deepEqual({ ...availability(facts({ stage: 'unknown', tasks: { tracking: 'unknown', checked: 0, total: null, exact: false } }), l) }, { apply: true, applyWhy: null, archive: true, archiveWhy: S.archiveUnknown![l] });
     assert.deepEqual({ ...availability(facts({ stage: 'ready', tasks: { tracking: 'none', checked: 0, total: null, exact: true } }), l) }, { apply: true, applyWhy: null, archive: true, archiveWhy: null });
     assert.deepEqual({ ...availability(facts({ stage: 'archived', tasks: tracked(6, 8) }), l) }, { apply: false, applyWhy: null, archive: false, archiveWhy: null });
-    const custom = availability(facts({ stage: 'planning', applyMissing: ['implementation-checklist', 'threat-‮model'] }), l);
+    // No task file written: Apply waits for tasks even when the artifacts are not known and nothing is listed as missing.
+    const notWritten = { tracking: 'not-written', checked: 0, total: null, exact: true };
+    assert.deepEqual({ ...availability(facts({ stage: 'unknown', applyMissing: [], tasks: notWritten }), l) }, { apply: false, applyWhy: S.applyNeedsTasks![l], archive: true, archiveWhy: null });
+    const withSpecs = availability(facts({ stage: 'planning', applyMissing: ['specs'], tasks: notWritten }), l);
+    assert.equal(withSpecs.apply, false);
+    assert.ok(withSpecs.applyWhy.includes('specs') && withSpecs.applyWhy.includes('tasks'), 'tasks is named beside what the reading lists');
+    const custom = availability(facts({ stage: 'planning', applyMissing: ['implementation-checklist', 'threat-\u202Emodel'] }), l);
     assert.equal(custom.apply, false);
-    assert.ok(custom.applyWhy.includes('implementation-checklist') && !custom.applyWhy.includes('‮'), 'other prerequisites are named literally and cleaned');
+    assert.ok(custom.applyWhy.includes('implementation-checklist') && !custom.applyWhy.includes('\u202E'), 'other prerequisites are named literally and cleaned');
   }
 });
 
@@ -343,7 +349,12 @@ test('refused: says so and shows the same text to copy; Copy writes that text, a
     assert.equal(area.getAttribute('aria-labelledby'), notice.id);
     assert.equal(change.composed.length, 1, 'nothing is retried');
     clipboard.writes = []; clipboard.fail = false;
-    box.press('openspec-draft-copy'); await settle();
+    const copyButton = box.hook('openspec-draft-copy')!.querySelector('button')!;
+    copyButton.focus();
+    copyButton.click(); await settle();
+    assert.equal(focused, copyButton, 'focus stays on Copy');
+    assert.ok(copyButton.isConnected, 'the focused Copy button is not replaced');
+    assert.equal(box.hook('openspec-draft-text'), area, 'the copy text is kept in place');
     assert.deepEqual(clipboard.writes, [area.value]);
     assert.equal(box.hook('openspec-draft-copy-status')!.textContent, S.copied![l]);
     assert.equal(box.hook('openspec-draft-copy-status')!.getAttribute('role'), null);
@@ -351,7 +362,10 @@ test('refused: says so and shows the same text to copy; Copy writes that text, a
     clipboard.fail = true; focused = null;
     const again = paint(change.slot)!;
     assert.equal(again.hook('openspec-draft-text')!.value, area.value, 'the copy text survives a paint');
-    again.press('openspec-draft-copy'); await settle();
+    const againArea = again.hook('openspec-draft-text')!, againCopy = again.hook('openspec-draft-copy')!.querySelector('button')!;
+    againCopy.focus();
+    againCopy.click(); await settle();
+    assert.ok(againCopy.isConnected && again.hook('openspec-draft-text') === againArea, 'nothing is replaced on a refused clipboard either');
     assert.equal(again.hook('openspec-draft-copy-status')!.textContent, S.copyFailed![l]);
     assert.deepEqual(change.announced, [S.draftFailed![l], S.copied![l], S.copyFailed![l]]);
     assert.equal(focused, again.hook('openspec-draft-text'));
