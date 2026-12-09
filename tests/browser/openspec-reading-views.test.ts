@@ -236,6 +236,16 @@ test('with tasks left unread, the filter says only that the tasks it read are ch
   }
 });
 
+test('a lower-bound time keeps its qualifier when the age has no number', () => {
+  const words = { en: 'yesterday or earlier', ru: 'вчера или раньше', 'zh-CN': '昨天或更早' } as const;
+  for (const locale of ['en', 'ru', 'zh-CN'] as const) {
+    const s = slot({ locale, evidence: evidence({ matched: [match(TASKS[4]!, { since: { at: ago(26 * 60), exact: false } })] }) });
+    const time = list(s.slot).find('openspec-agent-line')!.querySelector('time')!;
+    assert.equal(text(time), words[locale], `${locale}: a named day is not shown as exact`);
+    assert.equal(time.dataset.age, undefined, 'a lower bound does not tick');
+  }
+});
+
 test('evidence attaches only where the data layer attached it, as a separate line from agents', () => {
   const edited = { ...match(TASKS[2]!), task: { file: TASKS[2]!.file, line: TASKS[2]!.line, text: 'Remove old exports nightly' } };
   const moved = { ...match(TASKS[0]!), task: { file: 'tasks/backend.md', line: 99, text: TASKS[0]!.text } };
@@ -248,7 +258,7 @@ test('evidence attaches only where the data layer attached it, as a separate lin
   assert.equal(root.find('openspec-task-1')!.find('openspec-agent-line'), null);
   assert.equal(text(lines[0]), 'Agents: In progress · Session …a1b2c3 · 12 minutes ago · assigned to Session …ffeedd · Waiting for the <b>schema</b>');
   assert.equal(lines[0]!.querySelectorAll('b').length, 0, 'an agent\'s text stays text');
-  assert.match(text(lines[1]), /^Agents: In progress · 30\+ minutes ago$/, 'a lower-bound time carries the plus mark; a missing sender drops its part');
+  assert.equal(text(lines[1]), 'Agents: In progress · 30 minutes ago or earlier', 'a lower-bound time says so; a missing sender drops its part');
   assert.equal(root.find('openspec-task-2')!.querySelector('input')!.checked, false, 'evidence never changes a mark');
   const named = slot({ evidence: evidence() });
   named.slot.calls.sessionLabel = (id: string) => `Named ${id.length}`;

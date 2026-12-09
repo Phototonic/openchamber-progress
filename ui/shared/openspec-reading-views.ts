@@ -61,6 +61,7 @@ export const readingViewsStrings = {
   evidenceLoading: t('Reading updates from agents…', 'Чтение обновлений от агентов…', '正在读取智能体的更新…'),
   evidenceUnverified: t('This progress service is not connected to a verified OpenCode setup.', 'Эта служба прогресса не подключена к проверенной настройке OpenCode.', '此进度服务未连接到经过验证的 OpenCode 设置。'),
   noLinkedPlans: t('No plan from agents names the documents of this change.', 'Ни один план от агентов не указывает на документы этого изменения.', '没有来自智能体的计划指向此变更的文档。'),
+  ageOrEarlier: t('{age} or earlier', '{age} или раньше', '{age}或更早'),
   planUpdated: t('updated {age}', 'обновлён {age}', '更新于 {age}'),
 } as const;
 type Key = keyof typeof readingViewsStrings;
@@ -125,13 +126,13 @@ function evidenceOf(slot: ReadingViewSlot, reading: Reading): EvidenceView | nul
   return evidenceByTask(reading, read.value);
 }
 
-/** A time. Exact, it ticks with the frame's labels; a lower bound carries the plus mark and keeps its painted text. */
+/** A time. Exact, it ticks with the frame's labels; a lower bound always says "or earlier", also for a named day, and keeps its painted text. */
 function timeNode(iso: string, exact: boolean, locale: InterfaceLanguage) {
   const node = el('time', 'ap-os-time');
   node.dateTime = iso;
   node.title = absoluteTime(iso, locale);
   const text = relativeAge(iso, Date.now(), locale);
-  if (exact) { node.dataset.age = ''; node.textContent = text; } else { node.dataset.lowerBound = ''; node.textContent = text.replace(/\d+/, '$&+'); }
+  if (exact) { node.dataset.age = ''; node.textContent = text; } else { node.dataset.lowerBound = ''; node.textContent = say('ageOrEarlier', locale, { age: text }); }
   return node;
 }
 
