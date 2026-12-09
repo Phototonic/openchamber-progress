@@ -1261,7 +1261,12 @@ the root, so every command starts in a folder of the service's own.
   exist. It holds one dedicated parent, `runs`. It lies outside the managed
   binding folder and the progress store: the command route is not used when it
   resolves inside the root being read (`runtime-folder-in-root`) or inside one of
-  those (`runtime-folder-unusable`).
+  those (`runtime-folder-unusable`). The list of those folders (the managed
+  binding folder, the default store root and the configured store's folder) is
+  read lazily, when a command is about to start and never at startup, and it
+  fails closed: when it cannot be determined the service prints a fixed code,
+  the read answers `runtime-folder-unusable` and uses files, and nothing is
+  started.
 - Both are created by the first read that starts the command and by nothing
   else (on Linux and macOS that read may also create `.local` and
   `.local/state` when they are absent), with mode 0700. On Linux and macOS each
