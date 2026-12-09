@@ -274,9 +274,11 @@ interface RootSchemaFacts {
 /** The worktree-wide facts: the configuration's schema name and whether a project folder overrides the default's name. */
 async function loadRootSchemaFacts(root: ConfinedRoot): Promise<RootSchemaFacts> {
   let config: RootSchemaFacts['config'] = { state: 'none' };
+  let found = false;
   for (const file of ['config.yaml', 'config.yml']) {
     const read = await root.read(file);
     if (read.state === 'missing') continue;
+    found = true;
     if (read.state === 'not-read') config = { state: 'unresolved', reason: read.reason, file };
     else {
       const schema = scanTopLevelKeys(read.text, ['schema']).get('schema');
@@ -286,12 +288,23 @@ async function loadRootSchemaFacts(root: ConfinedRoot): Promise<RootSchemaFacts>
     }
     break;
   }
+  if (!found) {
+    // No exact configuration file: one that differs only by case would be read on a case-insensitive file system.
+    const top = await root.list('');
+    if (top.state === 'listed') {
+      const variant = caseVariantOf(top.entries.map(e => e.name), 'config.yaml') ?? caseVariantOf(top.entries.map(e => e.name), 'config.yml');
+      if (variant !== undefined) config = { state: 'unresolved', reason: 'schema-unresolved', file: variant };
+    }
+  }
   let override: RootSchemaFacts['override'] = { state: 'none' };
   const schemas = await root.list('schemas');
   if (schemas.state === 'not-read') override = { state: 'unresolved', reason: schemas.reason };
   else if (schemas.state === 'listed') {
     const named = schemas.entries.some(entry => entry.name === DEFAULT_SCHEMA && (entry.kind === 'directory' || entry.kind === 'link'));
-    override = named ? { state: 'present' } : schemas.complete ? { state: 'none' } : { state: 'unresolved', reason: 'bound-reached' };
+    const variant = schemas.entries.some(entry => entry.name !== DEFAULT_SCHEMA && entry.name.toLowerCase() === DEFAULT_SCHEMA && (entry.kind === 'directory' || entry.kind === 'link'));
+    override = named ? { state: 'present' }
+      : variant ? { state: 'unresolved', reason: 'schema-unresolved' }
+      : schemas.complete ? { state: 'none' } : { state: 'unresolved', reason: 'bound-reached' };
   }
   return { config, override };
 }
@@ -305,9 +318,13 @@ type SchemaResolution =
  * name a schema, as the command requires, and its skip marker must be exactly `true` or `false`. A project folder named
  * like the default schema overrides it. Anything else is not the default: the artifacts and the stage are unknown.
  */
-async function resolveSchema(root: ConfinedRoot, folder: string, facts: RootSchemaFacts): Promise<SchemaResolution> {
+async function resolveSchema(root: ConfinedRoot, folder: string, facts: RootSchemaFacts, names: readonly string[]): Promise<SchemaResolution> {
   const metaFile = `${folder}/.openspec.yaml`;
   const meta = await root.read(metaFile);
+  if (meta.state === 'missing') {
+    const variant = caseVariantOf(names, '.openspec.yaml');
+    if (variant !== undefined) return { kind: 'other', name: null, reason: 'schema-unresolved', file: `${folder}/${variant}` };
+  }
   let skipSpecs = false;
   let metaName: string | null = null;
   if (meta.state === 'not-read') return { kind: 'other', name: null, reason: meta.reason, file: metaFile };
@@ -359,13 +376,21 @@ function documentId(folder: string, path: string): string {
 }
 const DOCUMENT_ID = /^d[A-Za-z0-9_-]{22}$/;
 
-type Presence = 'file' | 'absent' | 'linked';
+/** `variant`: no entry has the exact name but one differs only by case, which a case-insensitive file system would match. */
+type Presence = 'file' | 'absent' | 'linked' | 'variant';
+
+/** The entry whose name equals `name` ignoring case but not exactly, if any. */
+function caseVariantOf(names: Iterable<string>, name: string): string | undefined {
+  const lower = name.toLowerCase();
+  for (const candidate of names) if (candidate !== name && candidate.toLowerCase() === lower) return candidate;
+  return undefined;
+}
 
 interface ChangeLayout {
   entries: Map<string, FolderEntry['kind']>;
   /** False when the folder listing left entries out: an absent name may then be present. */
   complete: boolean;
-  specs: { files: string[]; blocked: { reason: IncompleteReason; path: string }[]; complete: boolean; linked: boolean };
+  specs: { files: string[]; blocked: { reason: IncompleteReason; path: string }[]; complete: boolean; linked: boolean; variant: string | null };
 }
 
 const isSpecMarkdown = (relative: string): boolean => {
@@ -375,8 +400,9 @@ const isSpecMarkdown = (relative: string): boolean => {
 
 async function readLayout(root: ConfinedRoot, folder: string, top: { entries: FolderEntry[]; complete: boolean }): Promise<ChangeLayout> {
   const entries = new Map(top.entries.map(e => [e.name, e.kind] as const));
-  const specs: ChangeLayout['specs'] = { files: [], blocked: [], complete: true, linked: false };
+  const specs: ChangeLayout['specs'] = { files: [], blocked: [], complete: true, linked: false, variant: null };
   const kind = entries.get('specs');
+  if (kind === undefined) specs.variant = caseVariantOf(entries.keys(), 'specs') ?? null;
   if (kind === 'link') specs.linked = true;
   // A file or device where the folder belongs: the command fails on it, so what the artifact is cannot be said.
   else if (kind === 'file' || kind === 'other') specs.blocked.push({ reason: 'file-unreadable', path: `${folder}/specs` });
@@ -396,6 +422,7 @@ async function readLayout(root: ConfinedRoot, folder: string, top: { entries: Fo
 
 function presenceOf(layout: ChangeLayout, name: string): Presence {
   const kind = layout.entries.get(name);
+  if (kind === undefined && caseVariantOf(layout.entries.keys(), name) !== undefined) return 'variant';
   return kind === 'file' ? 'file' : kind === 'link' ? 'linked' : 'absent';
 }
 
@@ -436,7 +463,7 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Pr
   };
   const extra: ReasonCode[] = [];
   const layout = await readLayout(root, folder, top);
-  const schema = await resolveSchema(root, folder, await rootFacts(ctx));
+  const schema = await resolveSchema(root, folder, await rootFacts(ctx), top.entries.map(e => e.name));
   const isDefault = schema.kind === 'default';
   if (schema.kind === 'other') note(schema.reason, schema.file);
 
@@ -464,14 +491,27 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Pr
     else if (presence === 'linked') { addDocument(path, kind, null, 'not-read', 'file-linked'); note('file-linked', `${folder}/${path}`); }
     return presence;
   };
+  // A name that differs only by case may or may not be the file on this file system: what it is cannot be said.
+  for (const [name, presence] of [['proposal.md', presences.proposal], ['design.md', presences.design], [TASK_FILE, presences.tasks]] as const) {
+    const variant = presence === 'variant' ? caseVariantOf(layout.entries.keys(), name) : undefined;
+    if (variant !== undefined) note('schema-unresolved', `${folder}/${variant}`);
+  }
+  if (layout.specs.variant !== null) note('schema-unresolved', `${folder}/${layout.specs.variant}`);
   const proposal = single('proposal.md', 'proposal', presences.proposal);
-  for (const path of layout.specs.files) addDocument(path, 'spec', capabilityOf(path), 'listed');
+  // The design and task entries are kept a place of their own, so that many specs never push them off the list.
+  const reserved = (presences.design === 'file' || presences.design === 'linked' ? 1 : 0)
+    + (schema.kind === 'default' || presences.tasks === 'file' || presences.tasks === 'linked' ? 1 : 0);
+  const addSpec = (path: string, capability: string | null, state: DocumentEntry['state'], reason?: IncompleteReason): void => {
+    if (documents.length >= OPENSPEC_LIMITS.filesPerChange - reserved) { if (!extra.includes('bound-reached')) extra.push('bound-reached'); return; }
+    addDocument(path, 'spec', capability, state, reason);
+  };
+  for (const path of layout.specs.files) addSpec(path, capabilityOf(path), 'listed');
   for (const blocked of layout.specs.blocked) {
     const path = blocked.path.slice(folder.length + 1);
-    if (blocked.reason !== 'bound-reached' && path.startsWith('specs/') && isSpecMarkdown(path.slice('specs/'.length))) addDocument(path, 'spec', capabilityOf(path), 'not-read', blocked.reason);
+    if (blocked.reason !== 'bound-reached' && path.startsWith('specs/') && isSpecMarkdown(path.slice('specs/'.length))) addSpec(path, capabilityOf(path), 'not-read', blocked.reason);
     note(blocked.reason, blocked.path);
   }
-  if (layout.specs.linked) { addDocument('specs', 'spec', null, 'not-read', 'file-linked'); note('file-linked', `${folder}/specs`); }
+  if (layout.specs.linked) { addSpec('specs', null, 'not-read', 'file-linked'); note('file-linked', `${folder}/specs`); }
   if (!layout.specs.complete) note('bound-reached');
   if (!layout.complete) note('bound-reached');
   const design = single('design.md', 'design', presences.design);
@@ -489,7 +529,9 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Pr
     taskFiles.push({ file: TASK_FILE, state: 'not-read', reason });
     taskCounts = { tracking: 'tracked', checked: 0, total: null, exact: false };
   };
-  if (tasksPresence === 'linked') {
+  if (tasksPresence === 'variant') {
+    // Neither read nor called not written: the counts stay unknown.
+  } else if (tasksPresence === 'linked') {
     addDocument(TASK_FILE, 'tasks', null, 'not-read', 'file-linked');
     if (isDefault) unread('file-linked');
     note('file-linked', `${folder}/${TASK_FILE}`);
@@ -508,7 +550,12 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Pr
       addDocument(TASK_FILE, 'tasks', null, 'not-read', read.reason);
       unread(read.reason);
       note(read.reason, `${folder}/${TASK_FILE}`);
-    } else notWritten();
+    } else {
+      // Listed, then gone: the file changed during the read, so nothing is claimed about it.
+      addDocument(TASK_FILE, 'tasks', null, 'not-read', 'file-unreadable');
+      unread('file-unreadable');
+      note('file-unreadable', `${folder}/${TASK_FILE}`);
+    }
   } else {
     addDocument(TASK_FILE, 'tasks', null, 'not-written');
     notWritten();
@@ -524,7 +571,7 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Pr
     // An absent name proves nothing when the folder listing left entries out.
     const exists = (presence: Presence, name: string): boolean | null => {
       if (presence === 'file') return true;
-      if (presence === 'linked') return null;
+      if (presence === 'linked' || presence === 'variant') return null;
       if (!layout.complete && !resolved.has(name)) { undecided = true; return null; }
       return false;
     };
@@ -532,7 +579,7 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Pr
     const specsKind = layout.entries.get('specs');
     let specs: boolean | null;
     if (specsFound) specs = true;
-    else if (layout.specs.linked || layout.specs.blocked.length > 0 || !layout.specs.complete) specs = null;
+    else if (layout.specs.linked || layout.specs.blocked.length > 0 || !layout.specs.complete || layout.specs.variant !== null) specs = null;
     else if (specsKind === undefined && !layout.complete) { undecided = true; specs = null; }
     else specs = false;
     const outputs: Record<string, boolean | null> = { proposal: exists(proposal, 'proposal.md'), specs, design: exists(design, 'design.md'), tasks: exists(tasksPresence, TASK_FILE) };
@@ -633,6 +680,8 @@ async function listChanges(root: ConfinedRoot, options: { archived: boolean; cur
     const identity: ChangeIdentity = { origin: { kind: 'worktree' }, name, archive: archived ? entry : null };
     const facts = await readChangeFacts(ctx, identity);
     if (facts !== null) changes.push(summaryOf(facts.reading));
+    // A change that was listed and is not there to read (or whose name cannot be one) is not dropped without a word.
+    else if (!reasons.includes('path-refused')) reasons.push('path-refused');
   }
   const last = page[page.length - 1];
   const next = rest.length > page.length && last !== undefined ? encodeCursor(archived, last.entry) : null;

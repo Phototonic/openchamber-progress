@@ -454,10 +454,12 @@ for (const damage of damages) {
     try {
       damage.apply(copy.root, 'openspec/changes/add-export/specs/export/spec.md');
       const root = await open(copy.root);
-      const { reading } = await readOf(copy.root, 'add-export');
+      const { reading, completeness } = await readOf(copy.root, 'add-export');
       const doc = reading.documents.find(d => d.kind === 'spec')!;
       assert.equal(reading.tasks.length, 4);
       if (damage.name === 'linked') {
+        assert.deepEqual(completeness, { complete: false, reasons: ['file-linked'] });
+        assert.deepEqual(reading.gaps, [{ reason: 'file-linked', file: 'changes/add-export/specs/export/spec.md' }]);
         // A link is known from the walk, before anything is opened.
         assert.equal(doc.state, 'not-read');
         assert.equal(doc.reason, 'file-linked');
@@ -465,8 +467,9 @@ for (const damage of damages) {
         assert.equal(reading.stage, 'unknown');
       } else {
         assert.equal(doc.state, 'listed');
+        // The file is only opened on request, so the listing names no gap.
+        assert.deepEqual(completeness, { complete: true, reasons: [] });
         assert.equal(reading.stage, 'in-progress');
-        assert.equal(fileRoute.readDocument(root, worktree('add-export'), doc.id, null) instanceof Promise, true);
         assert.equal(await fileRoute.readDocument(root, worktree('add-export'), doc.id, null), null);
         assert.deepEqual(await fileRoute.readDocumentDetailed(root, worktree('add-export'), doc.id, null), { state: 'not-read', reason: damage.reason });
         // The other documents still open.
@@ -480,8 +483,12 @@ for (const damage of damages) {
     const copy = fixture('skipped-specs');
     try {
       damage.apply(copy.root, 'openspec/changes/trim-notes/.openspec.yaml');
-      const { reading } = await readOf(copy.root, 'trim-notes');
-      assert.deepEqual(reading.gaps, [{ reason: damage.reason, file: 'changes/trim-notes/.openspec.yaml' }]);
+      damage.apply(copy.root, 'openspec/changes/trim-notes/proposal.md');
+      const { reading, completeness } = await readOf(copy.root, 'trim-notes');
+      // The proposal is only looked at for its name, except that a link is seen at once.
+      const expected = [{ reason: damage.reason, file: 'changes/trim-notes/.openspec.yaml' }, ...(damage.name === 'linked' ? [{ reason: 'file-linked', file: 'changes/trim-notes/proposal.md' }] : [])];
+      assert.deepEqual(reading.gaps, expected);
+      assert.deepEqual(completeness, { complete: false, reasons: [damage.reason] });
       assert.equal(reading.stage, 'unknown');
       assert.equal(reading.artifacts, null);
       // The documents are still listed and the tasks are not claimed.
@@ -556,6 +563,16 @@ test('an oversized or unreadable configuration file leaves every change unknown 
   assert.equal(listing.changes[0]!.stage, 'unknown');
   const nonText = project({ ...changeFiles('x', CORE), 'config.yaml': new Uint8Array([0xff, 0xfe, 0x00]) });
   assert.deepEqual((await readOf(nonText, 'x')).reading.gaps, [{ reason: 'file-not-text', file: 'config.yaml' }]);
+});
+
+test('an unreadable configuration file leaves the change unknown with the reason', { skip: canMakeUnreadable() ? false : 'a mode of zero does not stop this process (root or Windows)' }, async () => {
+  const dir = project({ ...changeFiles('x', CORE), 'config.yaml': 'schema: spec-driven\n' });
+  applyCondition({ root: dir, outside: `${dir}-outside` }, { kind: 'unreadable', file: 'openspec/config.yaml' });
+  const { reading, completeness } = await readOf(dir, 'x');
+  assert.deepEqual(reading.gaps, [{ reason: 'file-unreadable', file: 'config.yaml' }]);
+  assert.deepEqual(completeness, { complete: false, reasons: ['file-unreadable'] });
+  assert.equal(reading.stage, 'unknown');
+  assert.equal(reading.artifacts, null);
 });
 
 test('a specs walk that stops at its bound leaves the specs unknown, not missing', async () => {
@@ -966,4 +983,117 @@ test('heading text is cleaned of control and direction characters and capped', (
 test('rows hold change-relative file names and nothing absolute', () => {
   const [row] = parseTasks('- [ ] a\n', 'tasks/01-core.md').tasks;
   assert.equal(row!.file, 'tasks/01-core.md');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Names that differ only by case, a change that is gone, a read that races, the schemas folder
+// ---------------------------------------------------------------------------------------------
+
+const without = (files: Record<string, string>, name: string): Record<string, string> => Object.fromEntries(Object.entries(files).filter(([k]) => k !== name && !k.startsWith(`${name}/`)));
+
+test('a name that differs only by case from a default name is neither present nor absent: the artifacts and stage are unknown', async () => {
+  const variants: [string, Record<string, string>, string, Record<string, string>][] = [
+    ['proposal', { ...without(CORE, 'proposal.md'), 'Proposal.md': 'x\n' }, 'changes/x/Proposal.md', {}],
+    ['design', { ...without(CORE, 'design.md'), 'DESIGN.md': 'x\n' }, 'changes/x/DESIGN.md', {}],
+    ['tasks', { ...without(CORE, 'tasks.md'), 'Tasks.md': '- [x] a\n' }, 'changes/x/Tasks.md', {}],
+    ['specs', { ...without(CORE, 'specs'), 'Specs/export/spec.md': 'x\n' }, 'changes/x/Specs', {}],
+    ['metadata', { ...CORE, '.OpenSpec.yaml': 'schema: spec-driven\n' }, 'changes/x/.OpenSpec.yaml', {}],
+    ['configuration', CORE, 'Config.yaml', { 'Config.yaml': 'schema: spec-driven\n' }],
+    ['schema override folder', CORE, 'schemas', { 'schemas/Spec-Driven/schema.yaml': 'name: spec-driven\n' }],
+  ];
+  for (const [label, files, file, outside] of variants) {
+    const dir = project({ ...changeFiles('x', files), ...outside });
+    const { reading, completeness } = await readOf(dir, 'x');
+    assert.deepEqual(reading.gaps, [{ reason: 'schema-unresolved', file }], label);
+    assert.deepEqual(completeness, { complete: false, reasons: ['schema-unresolved'] }, label);
+    assert.equal(reading.stage, 'unknown', label);
+    assert.equal(reading.artifacts, null, label);
+    assert.equal(reading.artifactCounts, null, label);
+    if (label === 'tasks') {
+      assert.deepEqual(reading.taskCounts, { tracking: 'unknown', checked: 0, total: null, exact: false });
+      assert.deepEqual(reading.taskFiles, []);
+      assert.deepEqual(reading.tasks, []);
+    }
+    const listing = await fileRoute.listChanges(await open(dir), { archived: false, cursor: null });
+    assert.equal(listing.changes[0]!.stage, 'unknown', label);
+  }
+  // The exact names still read as before when no variant is around.
+  assert.equal((await readOf(project(changeFiles('x', CORE)), 'x')).reading.stage, 'in-progress');
+});
+
+test('a change that is listed but cannot be read is reported, not dropped without a word', { skip: process.platform === 'win32' ? 'a backslash is not a name on Windows' : false }, async () => {
+  const dir = project({ ...changeFiles('good', CORE), ...changeFiles('bad\\name', { 'proposal.md': 'x\n' }) });
+  const listing = await fileRoute.listChanges(await open(dir), { archived: false, cursor: null });
+  assert.deepEqual(listing.changes.map(c => c.identity.name), ['good']);
+  assert.equal(listing.completeness.complete, false);
+  assert.ok(listing.completeness.reasons.includes('path-refused'), JSON.stringify(listing.completeness));
+});
+
+test('a task file that is listed and then gone is not read: the counts are a lower bound and nothing says not written', async () => {
+  const dir = project(changeFiles('x', CORE));
+  const real = await open(dir);
+  const raced: ConfinedRoot = Object.create(real, {
+    read: { value: async (relative: string, limit?: number) => (relative === 'changes/x/tasks.md' ? { state: 'missing' } : real.read(relative, limit)) },
+  });
+  const { reading, completeness } = (await fileRoute.readChange(raced, worktree('x')))!;
+  assert.deepEqual(reading.taskCounts, { tracking: 'tracked', checked: 0, total: null, exact: false });
+  assert.deepEqual(reading.taskFiles, [{ file: 'tasks.md', state: 'not-read', reason: 'file-unreadable' }]);
+  assert.equal(reading.documents.find(d => d.kind === 'tasks')!.state, 'not-read');
+  assert.deepEqual(reading.gaps, [{ reason: 'file-unreadable', file: 'changes/x/tasks.md' }]);
+  assert.deepEqual(completeness, { complete: false, reasons: ['file-unreadable'] });
+  assert.equal(reading.stage, 'unknown');
+});
+
+test('a linked schemas folder leaves the schema unresolved', { skip: linksOk ? false : 'this process cannot create links' }, async () => {
+  const dir = project(changeFiles('x', CORE));
+  const elsewhere = path.join(dir, 'elsewhere');
+  mkdirSync(elsewhere, { recursive: true });
+  symlinkSync(elsewhere, path.join(dir, 'openspec', 'schemas'));
+  const { reading } = await readOf(dir, 'x');
+  assert.deepEqual(reading.gaps, [{ reason: 'file-linked', file: 'schemas' }]);
+  assert.equal(reading.stage, 'unknown');
+  assert.equal(reading.artifacts, null);
+});
+
+test('a schemas folder listed only in part leaves the schema unresolved', async () => {
+  const dir = project(changeFiles('x', CORE));
+  const schemas = path.join(dir, 'openspec', 'schemas');
+  mkdirSync(schemas, { recursive: true });
+  for (let i = 0; i < OPENSPEC_LIMITS.walkEntries + 5; i++) writeFileSync(path.join(schemas, `f${String(i).padStart(4, '0')}.txt`), '');
+  const { reading, completeness } = await readOf(dir, 'x');
+  assert.deepEqual(reading.gaps, [{ reason: 'bound-reached', file: 'schemas' }]);
+  assert.deepEqual(completeness, { complete: false, reasons: ['bound-reached'] });
+  assert.equal(reading.stage, 'unknown');
+  assert.equal(reading.artifacts, null);
+});
+
+test('a document that the listing already shows as not read gives its reason when opened', async () => {
+  const dir = project(changeFiles('x', { ...CORE, 'tasks.md': `- [ ] a\n# ${'x'.repeat(300 * 1024)}\n` }));
+  const root = await open(dir);
+  const { reading } = (await fileRoute.readChange(root, worktree('x')))!;
+  const tasks = reading.documents.find(d => d.kind === 'tasks')!;
+  assert.equal(tasks.state, 'not-read');
+  assert.equal(tasks.reason, 'file-oversized');
+  assert.deepEqual(await fileRoute.readDocumentDetailed(root, worktree('x'), tasks.id, null), { state: 'not-read', reason: 'file-oversized' });
+  assert.equal(await fileRoute.readDocument(root, worktree('x'), tasks.id, null), null);
+});
+
+test('an archived change with the default schema and an unread task file stays Archived, with the counts a lower bound', async () => {
+  const dir = project(changeFiles('archive/2026-01-01-x', { ...CORE, 'tasks.md': `- [ ] a\n# ${'x'.repeat(300 * 1024)}\n` }));
+  const { reading, completeness } = await readOf(dir, 'x', '2026-01-01-x');
+  assert.equal(reading.stage, 'archived');
+  assert.deepEqual(reading.taskCounts, { tracking: 'tracked', checked: 0, total: null, exact: false });
+  assert.deepEqual(reading.taskFiles, [{ file: 'tasks.md', state: 'not-read', reason: 'file-oversized' }]);
+  assert.deepEqual(reading.gaps, [{ reason: 'file-oversized', file: 'changes/archive/2026-01-01-x/tasks.md' }]);
+  assert.deepEqual(completeness, { complete: false, reasons: ['file-oversized'] });
+});
+
+test('many spec files never push the design and task entries off the list', async () => {
+  const specs = Object.fromEntries(Array.from({ length: OPENSPEC_LIMITS.filesPerChange + 20 }, (_, i) => [`specs/s${String(i).padStart(3, '0')}/spec.md`, 'x\n']));
+  const dir = project(changeFiles('x', { ...without(CORE, 'specs'), ...specs }));
+  const { reading, completeness } = await readOf(dir, 'x');
+  assert.equal(reading.documents.length, OPENSPEC_LIMITS.filesPerChange);
+  assert.deepEqual(reading.documents.map(d => d.kind).filter(k => k !== 'spec'), ['proposal', 'design', 'tasks']);
+  assert.equal(reading.documents.at(-1)!.kind, 'tasks');
+  assert.deepEqual(completeness, { complete: false, reasons: ['bound-reached'] });
 });

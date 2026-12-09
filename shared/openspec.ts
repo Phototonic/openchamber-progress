@@ -258,7 +258,14 @@ export interface Artifact { id: string; requires: string[]; status: ArtifactStat
 export interface ArtifactCounts { done: number; total: number; skipped: number; exact: boolean }
 
 export type TaskTracking = 'tracked' | 'none' | 'not-written' | 'unknown';
-/** `total` is null (and `exact` false) when a tracked file was not read: a lower bound, no completion claim. */
+/**
+ * The counts of the task file, in one of three shapes that both routes give alike:
+ * - not written (`tracking: 'not-written'`): the default schema's task file is known to be absent; `checked: 0`, `total: null`, `exact: true`.
+ * - tracked but not read (`tracking: 'tracked'`): the file exists and could not be read (linked, oversized, not text, unreadable, or gone during the read); `checked: 0`, `total: null`, `exact: false`. A lower bound, no completion claim.
+ * - unknown (`tracking: 'unknown'`): the schema is not the default, or the file could not be told from a differently cased name; `checked: 0`, `total: null`, `exact: false`.
+ * A read file is `tracking: 'tracked'` with the counted `checked` and `total` and `exact: true`. The file route never gives `none`.
+ * `total` is null (and `exact` false) when a tracked file was not read.
+ */
 export interface TaskCounts { tracking: TaskTracking; checked: number; total: number | null; exact: boolean }
 
 /** Paths in a reading are relative to the change folder; a document entry's `path` too. */
