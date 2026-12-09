@@ -127,7 +127,11 @@ export interface RunFoldersOptions {
   random?: (bytes: number) => Uint8Array;
   /** Attempts at one removal step before an entry that stays busy is left. */
   removalAttempts?: number;
+  /** The longest a command waits for the first-command clearing pass; the pass then goes on unawaited. */
+  clearBudgetMs?: number;
 }
+
+const CLEAR_BUDGET_MS = 2000;
 
 /** The environment run folders are placed from, taken from the running service. */
 export function runtimeEnvironmentFromProcess(protectedFolders: readonly string[], env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): RuntimeEnvironment {
@@ -193,9 +197,12 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
   const random = options.random ?? (bytes => randomBytes(bytes));
-  const attempts = Math.max(1, Math.min(10, options.removalAttempts ?? 4));
+  const requested = options.removalAttempts ?? 4;
+  const attempts = Number.isFinite(requested) ? Math.max(1, Math.min(10, Math.floor(requested))) : 4;
+  const budget = options.clearBudgetMs !== undefined && Number.isFinite(options.clearBudgetMs) ? Math.max(0, options.clearBudgetMs) : CLEAR_BUDGET_MS;
   const linkName = RUNTIME_FOLDER.linkName;
   let clearedOnce: Promise<ClearResult> | null = null;
+  let clearWaitSpent = false;
 
   // ---- Locating the runtime folder -----------------------------------------------------------
 
@@ -376,10 +383,13 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
     return failed === null ? { removed: true, diagnostic: null } : left(failed);
   }
 
-  async function clearIn(runs: string): Promise<ClearResult> {
+  async function clearIn(runs: string): Promise<ClearResult> { return (await clearPass(runs)).result; }
+
+  /** `listed` is false when the dedicated parent could not be listed: nothing was examined, so the pass proved nothing. */
+  async function clearPass(runs: string): Promise<{ result: ClearResult; listed: boolean }> {
     const result: ClearResult = { cleared: 0, left: [] };
     let names: string[];
-    try { names = (await fs.readdir(runs)).sort().slice(0, MAX_LEFTOVERS_EXAMINED); } catch { return result; }
+    try { names = (await fs.readdir(runs)).sort().slice(0, MAX_LEFTOVERS_EXAMINED); } catch { return { result, listed: false }; }
     for (const name of names) {
       try {
         const directory = P.join(runs, name);
@@ -393,7 +403,7 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
         else if (removal.diagnostic !== null) result.left.push({ name, diagnostic: removal.diagnostic });
       } catch { result.left.push({ name, diagnostic: 'link-not-removed' }); }
     }
-    return result;
+    return { result, listed: true };
   }
 
   // ---- Public --------------------------------------------------------------------------------
@@ -405,8 +415,25 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
     if (prepared.state === 'refused') return { ok: false, reason: prepared.reason };
     if (prepared.state === 'absent') return { ok: false, reason: 'runtime-folder-unusable' };
     // The first command of a service run clears old leftovers; concurrent first commands wait for the same pass.
-    clearedOnce ??= clearIn(prepared.runs).catch(() => ({ cleared: 0, left: [] }));
-    await clearedOnce;
+    // A pass that could not list the parent is not remembered, so the next command tries again. No command waits
+    // longer than the budget for it: a slow or hung file system must not hold every command, and a pass that
+    // goes on after the budget runs unawaited (its failure is swallowed here).
+    if (clearedOnce === null) {
+      const forget = (pass: Promise<ClearResult>): void => { if (clearedOnce === pass) clearedOnce = null; };
+      const pass: Promise<ClearResult> = clearPass(prepared.runs).then(
+        ({ result, listed }) => { if (!listed) forget(pass); return result; },
+        (): ClearResult => { forget(pass); return { cleared: 0, left: [] }; },
+      );
+      clearedOnce = pass;
+    }
+    if (!clearWaitSpent) {
+      const pass = clearedOnce;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const outOfTime = new Promise<'late'>(resolve => { timer = setTimeout(() => resolve('late'), budget); });
+      const outcome = await Promise.race([pass.then(() => 'done' as const), outOfTime]);
+      clearTimeout(timer);
+      if (outcome === 'late') clearWaitSpent = true;
+    }
 
     let name = '';
     let directory = '';

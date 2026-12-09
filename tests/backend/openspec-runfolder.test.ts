@@ -609,6 +609,71 @@ test('only the first command of a service run clears, even when several start at
   assert.equal(lstatSync(later).isDirectory(), true, 'a later command does not clear again');
 });
 
+test('a clearing pass that never ends does not hold commands beyond the budget', { skip: skipWindows }, async () => {
+  const base = stateBase();
+  const runs = runsOf(base);
+  const root = await openRoot(project());
+  const hung = spied({ readdir: (file: string, real: () => Promise<string[]>) => file === runs ? new Promise<string[]>(() => undefined) : real() });
+  const folders = service(posixEnv(base), { fs: hung, clearBudgetMs: 300 });
+  const started = Date.now();
+  const first = await acquired(folders, null, root);
+  const waited = Date.now() - started;
+  assert.ok(waited >= 250 && waited < 5000, `the first command waited for the budget and no longer (${waited} ms)`);
+  // The budget is spent once: later commands do not wait for the same pass again.
+  const again = Date.now();
+  await acquired(folders, null, root);
+  assert.ok(Date.now() - again < 200, 'later commands do not wait for the pass');
+  assert.deepEqual(await first.release(true), { removed: true, diagnostic: null });
+
+  // A pass that fails after the budget is swallowed: no unhandled rejection.
+  let fail: (error: Error) => void = () => undefined;
+  const slowBase = stateBase();
+  const slow = spied({ readdir: (file: string, real: () => Promise<string[]>) => file === runsOf(slowBase) ? new Promise<string[]>((_resolve, reject) => { fail = reject; }) : real() });
+  const rejections: unknown[] = [];
+  const onRejection = (reason: unknown) => rejections.push(reason);
+  process.on('unhandledRejection', onRejection);
+  try {
+    await acquired(service(posixEnv(slowBase), { fs: slow, clearBudgetMs: 20 }), null, root);
+    fail(fault('EIO'));
+    await new Promise(resolve => setTimeout(resolve, 30));
+  } finally { process.off('unhandledRejection', onRejection); }
+  assert.deepEqual(rejections, []);
+});
+
+test('a clearing pass that could not list the parent is tried again by the next command', { skip: skipWindows }, async () => {
+  const base = stateBase();
+  const runs = runsOf(base);
+  const root = await openRoot(project());
+  const target = unique('target');
+  mkdirSync(target);
+  let failures = 1;
+  const flaky = spied({ readdir: (file: string, real: () => Promise<string[]>) => {
+    if (file === runs && failures-- > 0) return Promise.reject(fault('EIO'));
+    return real();
+  } });
+  const folders = service(posixEnv(base), { fs: flaky });
+  const first = await acquired(folders, null, root);
+  const leftover = plant(runs, hex(1), { openspec: { link: target } });
+  assert.equal(lstatSync(leftover).isDirectory(), true, 'the first pass proved nothing');
+  await acquired(folders, null, root);
+  assert.throws(() => lstatSync(leftover), { code: 'ENOENT' });
+  // Once a pass has listed the parent it is not repeated.
+  const later = plant(runs, hex(2), { openspec: { link: target } });
+  await acquired(folders, null, root);
+  assert.equal(lstatSync(later).isDirectory(), true);
+  await first.release(true);
+});
+
+test('a removal attempt count that is not a number cannot retry forever', { skip: skipWindows }, async () => {
+  const root = await openRoot(project());
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const stuck = spied({ unlink: async () => { throw fault('EBUSY'); } });
+    const run = await acquired(service(posixEnv(stateBase()), { fs: stuck, removalAttempts: bad }), root, root);
+    assert.deepEqual(await run.release(true), { removed: false, diagnostic: 'entry-busy' }, String(bad));
+    assert.ok(stuck.calls('unlink').length <= 10, String(bad));
+  }
+});
+
 // ---------------------------------------------------------------------------------------------
 // No recursive removal anywhere
 // ---------------------------------------------------------------------------------------------
