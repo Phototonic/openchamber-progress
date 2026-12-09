@@ -194,26 +194,33 @@ function readingTime(at: number, locale: InterfaceLanguage) {
 type Where = 'stage' | 'change';
 /** A Refresh the reader asked for, with the reading it was asked on; another reading drops it unannounced. */
 const pendingRefresh = new Map<Where, { since: number; key: string }>();
-/** The last line painted per scope, shown again only while a Refresh the reader asked for is being read. Memory only. */
+/**
+ * The last line painted per scope, shown again only while a Refresh the reader asked for is being read, or after that
+ * Refresh failed. Memory only.
+ */
 const lastRoute = new Map<string, RouteFacts>();
+/** Readings whose Refresh failed, until they are read again: their line stays with the failure in place. */
+const refreshFailed = new Set<string>();
 /** After a Refresh, once: the reading came back, or it failed. */
 function settleRefresh(where: Where, key: string, read: Read<unknown>, locale: InterfaceLanguage, calls: OpenSpecCalls) {
+  if (read.state === 'ready') refreshFailed.delete(key);
   const pending = pendingRefresh.get(where);
   if (pending === undefined) return;
   if (pending.key !== key) { pendingRefresh.delete(where); return; }
   if (read.state === 'loading' || (read.state === 'ready' && read.at < pending.since)) return;
   pendingRefresh.delete(where);
+  if (read.state === 'failed') refreshFailed.add(key);
   calls.announce(read.state === 'ready' ? say('refreshed', locale) : say(where === 'change' ? 'returnedFailed' : 'readFailed', locale));
 }
 
 /**
- * The route line. After a reread that failed it keeps the last reading's facts, says in place that the change could not
- * be read, and keeps Refresh as the retry, so focus stays on it.
+ * The route line. After a reread that failed it keeps the last reading's facts, says in place that the reading failed,
+ * and keeps Refresh as the retry, so focus stays on it.
  */
 function routeLine(where: Where, key: string, facts: RouteFacts | null, locale: InterfaceLanguage, refresh: () => void, busy: boolean, failed = false) {
   const line = testid(el('div', 'ap-meta ap-os-route'), `openspec-${where}-route`);
   if (facts) line.append(testid(el('span', 'ap-os-route-text', routeSentence(facts.route, locale)), `openspec-${where}-route-text`));
-  if (failed) line.append(testid(el('span', 'ap-os-route-failed', say('returnedFailed', locale)), `openspec-${where}-route-failed`));
+  if (failed) line.append(testid(el('span', 'ap-os-route-failed', say(where === 'change' ? 'returnedFailed' : 'readFailed', locale)), `openspec-${where}-route-failed`));
   if (facts && facts.notRead > 0) line.append(el('span', '', say('someNotRead', locale, { n: facts.notRead })));
   if (facts?.incomplete) line.append(el('span', '', say('mayBeIncomplete', locale)));
   if (facts) line.append(readingTime(facts.at, locale));
@@ -474,11 +481,13 @@ function renderStageBoard(slot: StageBoardSlot): HTMLElement {
   settleRefresh('stage', key, read, locale, slot.calls);
   const refreshing = pendingRefresh.get('stage')?.key === key;
   if (read.state === 'ready') lastRoute.set(key, stageRoute(read));
-  const facts = read.state === 'ready' || (read.state === 'loading' && refreshing) ? lastRoute.get(key) : undefined;
-  // The stage board's Refresh reads the list again, even with a change open beside it.
-  if (facts) box.append(routeLine('stage', key, facts, locale, slot.calls.refreshList, read.state === 'loading'));
+  const facts = read.state === 'ready' || (read.state === 'failed' && refreshFailed.has(key)) || (read.state === 'loading' && refreshing) ? lastRoute.get(key) : undefined;
+  // The stage board's Refresh reads the list again, even with a change open beside it. A reread that failed keeps the
+  // line, says so in place and keeps Refresh as the retry; only a list never read shows the failure on its own.
+  if (facts) box.append(routeLine('stage', key, facts, locale, slot.calls.refreshList, read.state === 'loading', read.state === 'failed'));
   if (stage.returned) box.append(stateLine('openspec-returned', say(stage.returned.reason === 'conflict' ? 'returnedConflict' : 'returnedFailed', locale)));
   if (read.state === 'loading') { box.append(loadingBlock(locale)); return box; }
+  if (read.state === 'failed' && facts) return box;
   if (read.state === 'failed' || read.value.reply.root.state === 'openspec-folder-unusable') {
     box.append(failedBlock('openspec-failed', 'openspec-retry', slot.calls.refreshList, locale));
     return box;
@@ -567,7 +576,7 @@ function renderChangeHeader(slot: ChangeHeaderSlot): HTMLElement {
     lastRoute.set(key, { route: change.change.value.route, at: change.change.at, notRead: unreadFiles(gaps, unreadTaskFiles), incomplete: cutShort(change.change.value.completeness) });
   }
   const failed = change.change.state === 'failed';
-  const facts = change.change.state === 'ready' || failed || (change.change.state === 'loading' && refreshing) ? lastRoute.get(key) : undefined;
+  const facts = change.change.state === 'ready' || (failed && refreshFailed.has(key)) || (change.change.state === 'loading' && refreshing) ? lastRoute.get(key) : undefined;
   if (facts || failed) head.append(routeLine('change', key, facts ?? null, locale, slot.calls.refresh, change.change.state === 'loading', failed));
   if (slot.actions) head.append(slot.actions);
   if (change.change.state === 'loading') head.append(loadingBlock(locale));

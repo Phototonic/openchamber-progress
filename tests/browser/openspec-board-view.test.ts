@@ -522,6 +522,37 @@ test('a change header Refresh that fails keeps the route line and Refresh, says 
   assert.deepEqual(line.children.map(c => c.textContent), ['The change could not be read.', 'Refresh']);
 });
 
+test('a stage Refresh that fails keeps the route line and Refresh, says so in place, and announces it once', () => {
+  const FAILED = { state: 'failed', reason: 'busy', failure: { kind: 'unavailable', code: 'X', message: 'x' } };
+  // A scope of its own, so no earlier reading of the shared one stands in.
+  const s = stageSlot({ placement: 'board', store: 'stage-refresh-fails', label: 'stage-refresh-fails' });
+  render(s.slot).hook('openspec-stage-refresh')!.click();
+  assert.deepEqual(s.log.at(-1), ['refreshList']);
+  render({ ...s.slot, stage: { ...s.slot.stage, active: { state: 'loading' } } });
+  const failed = { ...s.slot, stage: { ...s.slot.stage, active: FAILED } };
+  const board = render(failed);
+  const line = board.hook('openspec-stage-route')!;
+  assert.ok(line, 'the route line stays');
+  assert.equal(line.hook('openspec-stage-route-text')!.textContent, 'Read by openspec 2.3.0', 'the last reading is still named');
+  assert.equal(line.hook('openspec-stage-route-failed')!.textContent, 'OpenSpec changes could not be read.');
+  const refresh = line.hook('openspec-stage-refresh')!;
+  assert.ok(refresh, 'Refresh stays under the same hook, so focus stays on it');
+  assert.equal(refresh.getAttribute('aria-busy'), null);
+  assert.equal(board.hook('openspec-failed'), null, 'no second retry beside it');
+  assert.deepEqual(s.log.filter(e => e[0] === 'announce').map(e => e[1]), ['OpenSpec changes could not be read.']);
+  render(failed);
+  assert.equal(s.log.filter(e => e[0] === 'announce').length, 1, 'announced once');
+  refresh.click();
+  assert.deepEqual(s.log.at(-1), ['refreshList'], 'Refresh is the retry');
+  // Read again, the line is the new reading's, with no failure.
+  const back = render({ ...s.slot, stage: { ...s.slot.stage, active: ready(page(CHANGES), Date.now() + 10) } });
+  assert.equal(back.hook('openspec-stage-route-failed'), null);
+  // A list that failed without a Refresh shows the failure on its own, with Try again.
+  const never = render(stageSlot({ placement: 'board', store: 'never-read', label: 'never-read', active: FAILED }).slot);
+  assert.equal(never.hook('openspec-stage-route'), null);
+  assert.ok(never.hook('openspec-retry'));
+});
+
 test('the stage list may be incomplete when the reader skipped entries, not for one change\'s own unread file', () => {
   const incomplete = (reasons: string[], changes: unknown[] = CHANGES) =>
     render(stageSlot({ active: ready(page(changes, { reply: { ...page(changes).reply, completeness: { complete: false, reasons } } })) }).slot)
