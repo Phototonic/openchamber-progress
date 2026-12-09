@@ -8,6 +8,7 @@ import fs, {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { mock } from 'node:test';
+import { syncBuiltinESMExports } from 'node:module';
 import {
   COMMANDS, createCommandRunner, relativeBelowOpenSpec, taskCountsOf,
   type ChildLike, type CommandRunner, type RunnerEvent, type RunnerLimits, type SpawnFunction, type SpawnOptions,
@@ -129,7 +130,7 @@ function harness(options: HarnessOptions = {}): Harness {
   const env: Record<string, string> = {
     PATH: [install.searchDir, path.dirname(process.execPath), 'relative-bin', ...(options.extraPath?.(dir) ?? [])].join(':'),
     HOME: home, XDG_CONFIG_HOME: path.join(dir, 'config'), XDG_DATA_HOME: path.join(dir, 'data'), XDG_STATE_HOME: stateSpelling, LANG: 'C.UTF-8', TMPDIR: path.join(dir, 'tmp'),
-    NODE_OPTIONS: '--no-warnings', SECRET_TOKEN: 'not-for-children', OPENSPEC_TELEMETRY: '1', LD_PRELOAD: '/nonexistent.so',
+    NODE_OPTIONS: '--no-warnings', SECRET_TOKEN: 'not-for-children', OPENSPEC_TELEMETRY: '1', LD_LIBRARY_PATH: '/nonexistent-libs',
     ...options.envExtra,
   };
   const reader = createConfinedReader();
@@ -276,7 +277,7 @@ for (const release of testedReleases()) {
         assert.equal(record.env.OPENSPEC_TELEMETRY, '0');
         assert.equal(record.env.SECRET_TOKEN, undefined);
         assert.equal(record.env.NODE_OPTIONS, undefined);
-        assert.equal(record.env.LD_PRELOAD, undefined);
+        assert.equal(record.env.LD_LIBRARY_PATH, undefined);
         assert.ok(record.cwd.startsWith(path.join(realpathSync(h.state), 'agent-progress-runtime', 'runs') + path.sep), record.cwd);
         assert.match(path.basename(record.cwd), /^[0-9a-f]{32}$/);
         assert.equal(record.workdirFileLoaded, undefined);
@@ -720,15 +721,20 @@ test('a run folder is released only after the exit is reported, and a slot is ne
   assert.deepEqual(killed.map(k => k[1]), ['SIGTERM', 'SIGKILL']);
   assert.ok(killed.every(([pid]) => pid === 5001 && Number.isSafeInteger(pid) && pid > 0));
   assert.deepEqual(releases, [true], 'only the version report (which exited) was released');
-  // After the backstop the slot is free again although the process is not.
-  await sleep(300);
-  const next = runner.probe(fakeRoot('/work/other'));
-  await next;
+  // The slot is held while the process may still run: a read of another root waits for it, and starts only after the backstop.
+  const other = { root: fakeRoot('/work/other'), store: null, signal: new AbortController().signal };
+  const waiter = runner.list(other, false);
+  await sleep(60);
+  assert.equal(exits.length, 2, 'the slot was not free: nothing started for the other root');
+  await sleep(350);
+  assert.equal(exits.length, 3, 'after the backstop the slot is free although the process is not');
+  failedWith(await waiter, 'command-timed-out');
   assert.deepEqual(releases, [true], 'the folder of a process that never exited is never released');
   // A late exit is reported: now the folder goes.
   exits[1]!.finish(0);
+  exits[2]!.finish(0);
   await runner.drain();
-  assert.deepEqual(releases.slice(0, 2), [true, true]);
+  assert.deepEqual(releases, [true, true, true]);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -810,8 +816,19 @@ test('files reported under the link and under the real folder read alike', { ski
   assert.deepEqual(apply.trackedFiles, ['tasks/01-core.md', 'tasks/02-interface.md', 'tasks/03-docs.md']);
 });
 
+test('a tracked task file that holds no task is still a tracked file', { skip: skipWindows }, async () => {
+  const { h, scope } = await hostile((args, reply) => (args[0] === 'instructions' ? { ...reply, tasks: reply.tasks.filter((task: any) => task.sourcePath.endsWith('01-core.md')) } : reply), 'custom-schema');
+  const apply = ok(await h.runner.apply(scope, 'add-export'));
+  assert.deepEqual(apply.tasks.map(task => task.file), ['tasks/01-core.md', 'tasks/01-core.md']);
+  assert.deepEqual(apply.trackedFiles, ['tasks/01-core.md', 'tasks/02-interface.md', 'tasks/03-docs.md']);
+  assert.deepEqual(apply.unavailableFiles, []);
+  // A group of context files that holds none of the tasks is not tracked.
+  const plain = await hostile((args, reply) => reply);
+  assert.deepEqual(ok(await plain.h.runner.apply(plain.scope, 'add-export')).trackedFiles, ['tasks.md']);
+});
+
 test('a run folder reached through an aliased parent is accepted in both spellings', { skip: skipWindows }, async () => {
-  const h = harness({ stateAlias: true, spawn: calls => delegating(calls, (args, reply, options) => {
+  const h = harness({ stateAlias: true, variant: 'link-form', spawn: calls => delegating(calls, (args, reply, options) => {
     // The command reports the run folder under the alias of the state folder, as a system with a folder alias would.
     const realState = realpathSync(path.dirname(path.dirname(path.dirname(options.cwd))));
     const alias = path.join(path.dirname(realState), 'state-alias');
@@ -831,7 +848,10 @@ test('a task file outside its change, or a file outside both folders, makes the 
   const marker = `/definitely-not-a-folder-${process.pid}-${Date.now()}`;
   const seen: string[] = [];
   const spied: { restore(): void }[] = [];
-  const record = (name: string) => (args: unknown[]) => { if (typeof args[0] === 'string') seen.push(`${name} ${args[0]}`); };
+  // Only what happens inside the runner's own calls is recorded, not the test's own set-up.
+  let recording = false;
+  const during = async <T>(work: () => Promise<T>): Promise<T> => { recording = true; try { return await work(); } finally { recording = false; } };
+  const record = (name: string) => (args: unknown[]) => { if (recording && typeof args[0] === 'string') seen.push(`${name} ${args[0]}`); };
   const wrap = (target: any, key: string) => {
     const original = target[key];
     const spy = mock.method(target, key, function (this: unknown, ...args: unknown[]) { record(key)(args); return original.apply(this, args); });
@@ -840,6 +860,7 @@ test('a task file outside its change, or a file outside both folders, makes the 
   for (const key of ['open', 'readFile', 'lstat', 'stat', 'realpath', 'readdir', 'access', 'readlink', 'opendir']) wrap(fs.promises, key);
   for (const key of ['openSync', 'readFileSync', 'lstatSync', 'statSync', 'realpathSync', 'readdirSync', 'existsSync', 'accessSync']) wrap(fs, key);
   wrap(fs.realpath, 'native');
+  syncBuiltinESMExports();
   try {
     const cases: [string, (ctx: { real: string; openspec: string; link: string }) => string][] = [
       ['another change', c => `${c.openspec}/changes/trim-notes/tasks.md`],
@@ -861,7 +882,7 @@ test('a task file outside its change, or a file outside both folders, makes the 
         if (args[0] !== 'instructions') return reply;
         return { ...reply, tasks: reply.tasks.map((task: any, index: number) => (index === 1 ? { ...task, sourcePath: spell(ctx) } : task)) };
       });
-      failedWith(await h.runner.apply(scope, 'add-export'), 'reply-unusable');
+      failedWith(await during(() => h.runner.apply(scope, 'add-export')), 'reply-unusable');
       // The same hostile path as a listed output file and as an unreadable file.
       const { h: h2, scope: scope2 } = await hostile((args, reply, ctx) => {
         if (args[0] !== 'status') return reply;
@@ -869,9 +890,9 @@ test('a task file outside its change, or a file outside both folders, makes the 
         copy.artifactPaths.tasks.existingOutputPaths = [spell(ctx)];
         return copy;
       });
-      failedWith(await h2.runner.status(scope2, 'add-export'), 'reply-unusable');
+      failedWith(await during(() => h2.runner.status(scope2, 'add-export')), 'reply-unusable');
       const { h: h3, scope: scope3 } = await hostile((args, reply, ctx) => (args[0] === 'instructions' ? { ...reply, unavailableTrackingFiles: [{ path: spell(ctx), reason: 'x' }] } : reply));
-      failedWith(await h3.runner.apply(scope3, 'add-export'), 'reply-unusable');
+      failedWith(await during(() => h3.runner.apply(scope3, 'add-export')), 'reply-unusable');
       assert.ok(label.length > 0);
     }
     assert.ok(seen.length > 0, 'the spies are live: the run folders and the resolver do touch the file system');
@@ -879,13 +900,12 @@ test('a task file outside its change, or a file outside both folders, makes the 
     // A successful reading does not open the files it names either: only folders of the run and the install are looked at.
     seen.length = 0;
     const { h, scope } = await hostile((args, reply) => reply);
-    ok(await h.runner.apply(scope, 'add-export'));
-    ok(await h.runner.statusAll(scope));
-    await h.runner.drain();
+    await during(async () => { ok(await h.runner.apply(scope, 'add-export')); ok(await h.runner.statusAll(scope)); await h.runner.drain(); });
     const touched = seen.filter(line => /\/changes\/|\/tasks\.md|\/proposal\.md|\/spec\.md/.test(line));
     assert.deepEqual(touched, [], 'a file the reply names was touched');
   } finally {
     for (const spy of spied.reverse()) spy.restore();
+    syncBuiltinESMExports();
   }
 });
 
@@ -959,7 +979,7 @@ test('task counts follow the file route\'s shapes', () => {
   assert.deepEqual(taskCountsOf(apply({ progress: { total: 12, complete: 5 }, tasks: [] })), { tracking: 'tracked', checked: 5, total: 12, exact: true });
   assert.deepEqual(taskCountsOf(apply({ taskTrackingConfigured: false, progress: { total: 0, complete: 0 }, trackedFiles: [] })), { tracking: 'none', checked: 0, total: 0, exact: true });
   assert.deepEqual(taskCountsOf(apply({ state: 'blocked', progress: { total: 0, complete: 0 }, trackedFiles: [] })), { tracking: 'not-written', checked: 0, total: null, exact: true });
-  assert.deepEqual(taskCountsOf(apply({ unavailableFiles: ['tasks/02.md'], trackedFiles: ['tasks/01.md', 'tasks/02.md'] })), { tracking: 'tracked', checked: 1, total: null, exact: false });
+  assert.deepEqual(taskCountsOf(apply({ unavailableFiles: ['tasks/02.md'], trackedFiles: ['tasks/01.md', 'tasks/02.md'] })), { tracking: 'tracked', checked: 0, total: null, exact: false });
   assert.deepEqual(taskCountsOf(apply({ state: 'blocked', trackedFiles: ['tasks.md'] })), { tracking: 'tracked', checked: 1, total: 3, exact: true });
 });
 

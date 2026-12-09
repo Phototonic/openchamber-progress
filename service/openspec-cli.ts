@@ -349,14 +349,14 @@ export async function mapApplyReply(context: MappingContext, reply: unknown, exp
 /**
  * The task counts an apply reply gives, in the shapes the file route uses. `progress` counts every checkbox, empty ones
  * included, and is never derived from the listed tasks.
- *  - no tracking configured: `none`;
- *  - a tracked file that could not be read: a lower bound, `{ tracking: 'tracked', total: null, exact: false }`;
+ *  - no tracking configured: `none` with total 0 (the file route has no such case; this shape is not confirmed against it);
+ *  - a tracked file that could not be read: `{ tracking: 'tracked', checked: 0, total: null, exact: false }`, as the file route says;
  *  - tracking configured, blocked, and no tracked file reported: the file is not written yet.
  * (Only the facade can say `unknown` for an unresolved schema, from the status reply's null schema.)
  */
 export function taskCountsOf(apply: CommandApply): TaskCounts {
   if (!apply.taskTrackingConfigured) return { tracking: 'none', checked: 0, total: 0, exact: true };
-  if (apply.unavailableFiles.length > 0) return { tracking: 'tracked', checked: apply.progress.complete, total: null, exact: false };
+  if (apply.unavailableFiles.length > 0) return { tracking: 'tracked', checked: 0, total: null, exact: false };
   if (apply.state === 'blocked' && apply.trackedFiles.length === 0) return { tracking: 'not-written', checked: 0, total: null, exact: true };
   return { tracking: 'tracked', checked: apply.progress.complete, total: apply.progress.total, exact: true };
 }
