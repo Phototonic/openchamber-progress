@@ -685,14 +685,14 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   }
 
   type Ensured = { ok: true; prepared: Prepared; version: string } | { ok: false; outcome: Outcome; version?: string };
-  async function ensure(root: ConfinedRoot): Promise<Ensured> {
+  async function ensure(root: ConfinedRoot, signal?: AbortSignal): Promise<Ensured> {
     const prepared = await prepare(root);
     if (!prepared.ok) return prepared;
     const { value } = prepared;
     const key = value.resolved.fingerprint;
     let known = cache.get(key);
     if (known === undefined) {
-      const outcome = await execute({ prepared: value, args: COMMANDS.version(), link: null, readFor: root, map: async reply => reply });
+      const outcome = await execute({ prepared: value, args: COMMANDS.version(), link: null, readFor: root, signal, map: async reply => reply });
       if (outcome.kind !== 'ok') return { ok: false, outcome };
       const reply = outcome.value;
       if (!isObject(reply) || reply.version === undefined) return { ok: false, outcome: { kind: 'failed', reason: 'reply-unusable' } };
@@ -727,7 +727,7 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   /** A read of one root: the version first (remembered), then the one command, in a run folder of its own. */
   async function read<T>(scope: ReadScope, args: string[], map: (reply: unknown, context: MappingContext) => Promise<T>): Promise<CommandResult<T> | VersionedUnsupported> {
     if (scope.store !== null && !isOpenSpecName(scope.store)) return { ok: false, outcome: 'failed', reason: 'path-refused' };
-    const checked = await ensure(scope.root);
+    const checked = await ensure(scope.root, scope.signal);
     if (!checked.ok) return toResult<T>(checked.outcome, checked.version);
     const outcome = await execute({
       prepared: checked.prepared, args, link: scope.store === null ? scope.root : null, readFor: scope.root, signal: scope.signal,

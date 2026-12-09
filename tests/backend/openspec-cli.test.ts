@@ -529,8 +529,10 @@ test('a request that waits for a slot ends on its own timer without starting any
   await sleep(50);
   const controller = new AbortController();
   setTimeout(() => controller.abort(), 100);
+  const queued = Date.now();
   const waiter = await h.runner.list(h.scope(root, null, controller.signal), false);
   failedWith(waiter, 'request-timed-out');
+  assert.ok(Date.now() - queued < 400, 'the waiter ended on its own timer, not when the slot became free');
   ok(await first);
   await h.runner.drain();
   assert.equal(h.calls.filter(call => call.args.includes('list')).length, 0);
@@ -551,6 +553,13 @@ test('a hostile change name or store id never becomes an argument', { skip: skip
   for (const store of ['-s', '../x', 'A', 'a b']) failedWith(await h.runner.list(h.scope(root, store), false), 'path-refused');
   assert.equal(h.calls.length, 0, 'nothing was started');
   assert.equal(existsSync(h.runsDir), false, 'nothing was created');
+});
+
+test('a status reply for another change than the one asked for is unusable', { skip: skipWindows }, async () => {
+  const { h, scope } = await hostile((args, reply) => (args[0] === 'status' ? JSON.parse(JSON.stringify(reply).replaceAll('add-export', 'trim-notes')) : reply));
+  failedWith(await h.runner.status(scope, 'add-export'), 'reply-unusable');
+  const { h: h2, scope: scope2 } = await hostile((args, reply) => reply);
+  assert.equal(ok(await h2.runner.status(scope2, 'add-export')).name, 'add-export');
 });
 
 test('only an exact tested release is used: other patches, minors, majors and non-versions fall back with the reason', { skip: skipWindows }, async () => {
@@ -1042,7 +1051,7 @@ interface WinSetup {
 function windows(options: {
   env?: Record<string, string | undefined>; lstat?: (file: string) => Promise<{ kind: 'file' | 'directory' | 'link' | 'other'; reparse: boolean } | null>;
   pid?: number | undefined; command?: (args: string[], child: FakeChild) => void; killer?: (child: FakeChild, calls: number) => void; resolved?: ResolvedCommand;
-  limits?: Partial<RunnerLimits>; searchPath?: string;
+  limits?: Partial<RunnerLimits>; searchPath?: string; reader?: ConfinedReader;
 } = {}): WinSetup {
   const calls: WinSetup['calls'] = [];
   const children: FakeChild[] = [];
@@ -1051,7 +1060,7 @@ function windows(options: {
   const releases: boolean[] = [];
   const env = { SystemRoot: 'C:\\Windows', Path: options.searchPath ?? 'C:\\Program Files\\nodejs;C:\\Windows\\System32;relative', PATHEXT: '.COM;.EXE;.BAT;.CMD', ...options.env } as NodeJS.ProcessEnv;
   const runner = createCommandRunner({
-    platform: 'windows', env, resolver: fakeResolver(options.resolved ?? WIN_RESOLVED), reader: fakeReader(), runFolders: fakeFolders(releases, WIN_RUN, [`${WIN_RUN}\\openspec`]),
+    platform: 'windows', env, resolver: fakeResolver(options.resolved ?? WIN_RESOLVED), reader: options.reader ?? fakeReader(), runFolders: fakeFolders(releases, WIN_RUN, [`${WIN_RUN}\\openspec`]),
     resolvePath: async file => file, limits: { deadlineMs: 80, graceMs: 20, taskkillDeadlineMs: 80, slotBackstopMs: 150, ...options.limits },
     observe: event => events.push(event),
     stopFs: { lstat: options.lstat ?? (async file => (file === TASKKILL ? { kind: 'file', reparse: false } : null)) },
@@ -1215,6 +1224,18 @@ test('Windows: a taskkill on the search path or in the working directory is neve
   assert.equal(setup.calls.filter(call => call.program === TASKKILL).length, 1);
 });
 
+test('Windows: the common checkout named by a linked worktree with backslashes is left out of the child search path', async () => {
+  const reader: ConfinedReader = {
+    ...fakeReader(),
+    readBounded: async () => ({ state: 'read', bytes: new TextEncoder().encode('gitdir: C:\\Program Files\\nodejs\\.git\\worktrees\\wt\n') }) as never,
+  };
+  const setup = windows({ reader, command: (args, child) => child.reply(JSON.stringify({ changes: [], root: { path: WIN_RUN, source: 'nearest' } })) });
+  ok(await setup.runner.list(winScope(), false));
+  await setup.runner.drain();
+  assert.ok(setup.calls.length >= 1);
+  for (const call of setup.calls) assert.equal(call.options.env.Path, 'C:\\Windows\\System32');
+});
+
 test('Windows: files reported under the link and under the real folder, in either letter case, read alike', async () => {
   const entry = (name: string, prefix: string, tasks: string) => ({
     changeName: name, schemaName: 'spec-driven', changeRoot: `${prefix}\\changes\\${name}`, applyRequires: ['tasks'],
@@ -1241,6 +1262,31 @@ test('Windows: files reported under the link and under the real folder, in eithe
 // ---------------------------------------------------------------------------------------------
 // POSIX stop details
 // ---------------------------------------------------------------------------------------------
+
+test('POSIX: a child without a usable process id is ended itself and no group is signalled', async () => {
+  for (const pid of [undefined, 0, -5, 1.5, Number.NaN]) {
+    const killed: [number, string][] = [];
+    const children: FakeChild[] = [];
+    const runner = createCommandRunner({
+      platform: 'posix', env: { PATH: '/usr/bin' }, resolver: fakeResolver(), reader: fakeReader(), runFolders: fakeFolders(), resolvePath: async file => file,
+      limits: { deadlineMs: 40, graceMs: 20, slotBackstopMs: 150 }, killGroup: (id, signal) => { killed.push([id, signal]); },
+      spawn: (program, args) => {
+        const child = new FakeChild();
+        child.pid = pid;
+        children.push(child);
+        if (args.includes('version')) child.reply('{"version":"2.2.0"}');
+        return asChild(child);
+      },
+    });
+    // The version report answers at once; the list command then hangs and is stopped at its deadline.
+    failedWith(await runner.list({ root: fakeRoot('/work/proj'), store: null, signal: new AbortController().signal }, false), 'command-timed-out');
+    await sleep(100);
+    assert.deepEqual(killed, [], `no group is signalled for the id ${String(pid)}`);
+    assert.ok(children[1]!.killed.length >= 1, 'the child itself was signalled');
+    for (const child of children) child.finish(1);
+    await runner.drain();
+  }
+});
 
 test('POSIX: the process group is asked to end and then forced; a leader that exited while a member holds the pipe is still reached', async () => {
   const killed: [number, string][] = [];
