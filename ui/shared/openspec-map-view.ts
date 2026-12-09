@@ -244,6 +244,11 @@ export type ChangeMapReading =
 export function changeMap(reading: ChangeReading, completeness: Completeness, language: InterfaceLanguage, placement: Placement, scopeKey: string = JSON.stringify(reading.identity), ids: ChangeCardIds = new ChangeCardIds(scopeKey)): ChangeMapReading {
   const projection = projectArtifacts(reading, completeness);
   if (!projection.known) return { known: false, text: unknownText(projection.reason, language) };
+  // Every prerequisite (and anything a card waits for) must be an artifact of this reading. One that is not cannot be
+  // drawn, and dropping its arrow would show a card waiting on nothing: the artifacts are then not known.
+  const listed = new Set(projection.cards.map(card => card.id));
+  const resolves = (names: readonly string[]) => names.every(name => listed.has(name));
+  if (![...projection.cards, projection.apply].every(card => resolves(card.requires) && resolves(card.waitingOn))) return { known: false, text: unknownText(null, language) };
   const { cards, current } = changeMapCards(projection, language, ids);
   const artifacts = projection.cards.length;
   const copy: ChangeMapCopy = {

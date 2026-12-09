@@ -228,6 +228,17 @@ test('unknown artifacts: a schema that could not be read says so and why; any ot
   assert.equal(unknownText(null, 'zh-CN'), '工件未知：无法读取。');
 });
 
+test('a prerequisite that is not an artifact of the reading makes the artifacts not known, never a map with its arrow dropped', () => {
+  const unread = 'The artifacts are not known: they could not be read.';
+  const listed = [art('proposal', [], 'done'), art('design', ['proposal'], 'ready')];
+  assert.ok(changeMap(reading('whole', listed, ['design'], notWritten), complete, 'en', 'rail').known, 'every prerequisite listed: drawn');
+  // The apply step waits on an artifact the reading does not list: a waiting Apply card with no arrow in.
+  assert.deepEqual(changeMap(reading('apply-unlisted', listed, ['design', 'notes'], notWritten), complete, 'en', 'rail'), { known: false, text: unread });
+  // An artifact needs one the reading does not list.
+  const needs = [...listed, art('tasks', ['design', 'notes'], 'blocked', ['design', 'notes'])];
+  assert.deepEqual(changeMap(reading('artifact-unlisted', needs, ['tasks'], notWritten), complete, 'en', 'rail'), { known: false, text: unread });
+});
+
 // --- plan maps keep their own presentation, and Work Status keeps no map code -------------------------------------
 
 test('the three-line title is scoped to change cards: every three-line clamp needs a change card, and the plan paint never marks one', () => {
