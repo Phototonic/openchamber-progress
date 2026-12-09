@@ -121,7 +121,9 @@ export interface StopFileSystem {
 
 export type RunnerEvent =
   | { kind: 'stop'; how: 'group' | 'tree' | 'process'; cause: 'deadline' | 'output' | 'request' }
-  | { kind: 'release'; removed: boolean; diagnostic: string | null };
+  | { kind: 'release'; removed: boolean; diagnostic: string | null }
+  /** A command that could not be ended before the slot backstop; its folder stays until the exit is reported. */
+  | { kind: 'stuck' };
 
 export interface RunnerOptions {
   /** Creates and removes the folders commands start in. */
@@ -176,10 +178,10 @@ export interface ReportedFolders {
  */
 export function relativeBelowOpenSpec(folders: ReportedFolders, reported: unknown): string | null {
   if (typeof reported !== 'string' || reported.length === 0 || reported.length > OPENSPEC_LIMITS.directoryChars + OPENSPEC_LIMITS.relativePathChars) return null;
-  const text = comparable(folders.flavor, reported);
   for (const known of [...folders.linkSpellings, folders.confinementBase]) {
     if (known.length === 0 || reported.length <= known.length) continue;
-    if (!text.startsWith(comparable(folders.flavor, known)) || !isSeparator(folders.flavor, reported[known.length])) continue;
+    // The head is cut by the raw length of the known spelling before folding, so a fold that changes a length cannot shift the cut.
+    if (comparable(folders.flavor, reported.slice(0, known.length)) !== comparable(folders.flavor, known) || !isSeparator(folders.flavor, reported[known.length])) continue;
     const rest = reported.slice(known.length + 1);
     const relative = folders.flavor === 'win32' ? rest.replaceAll('\\', '/') : rest;
     return isRelativePath(relative) ? relative : null;
@@ -269,7 +271,7 @@ function mapArtifacts(context: MappingContext, entry: Json, name: string): Comma
     const artifact = asObject(value);
     const id = asString(artifact.id, TEXT_CAPS.artifactId);
     const status = (ARTIFACT_STATUSES as readonly unknown[]).includes(artifact.status) ? artifact.status as CommandArtifact['status'] : unusable();
-    const reported = paths[id] === undefined ? null : asObject(paths[id]);
+    const reported = !Object.hasOwn(paths, id) || paths[id] === undefined ? null : asObject(paths[id]);
     const existing = reported === null || reported.existingOutputPaths === undefined ? [] : asArray(reported.existingOutputPaths);
     return {
       id, requires: asIds(artifact.requires), status, missing: artifact.missingDeps === undefined ? [] : asIds(artifact.missingDeps),
@@ -321,13 +323,14 @@ export async function mapApplyReply(context: MappingContext, reply: unknown, exp
   if (typeof body.taskTrackingConfigured !== 'boolean') return unusable();
   const state = (APPLY_STATES as readonly unknown[]).includes(body.state) ? body.state as ApplyState : unusable();
 
-  const kept = asArray(body.tasks).slice(0, OPENSPEC_LIMITS.tasksPerChange);
+  const kept = asArray(body.tasks);
+  if (kept.length > OPENSPEC_LIMITS.tasksPerChange) return unusable('bound-reached');
   const tasks = kept.map((value, index) => {
     const task = asObject(value);
     if (typeof task.description !== 'string' || typeof task.done !== 'boolean') return unusable();
     if (typeof task.line !== 'number' || !Number.isSafeInteger(task.line) || task.line < 1) return unusable();
     const number = typeof task.id === 'string' && /^\d{1,9}$/.test(task.id) ? Number(task.id) : index + 1;
-    return { number, text: task.description, checked: task.done, file: mapFile(context, task.sourcePath, expectedName), line: task.line };
+    return { number, text: capText(task.description, TEXT_CAPS.taskText).text, checked: task.done, file: mapFile(context, task.sourcePath, expectedName), line: task.line };
   });
 
   const unavailable = body.unavailableTrackingFiles === undefined ? [] : asArray(body.unavailableTrackingFiles)
@@ -349,15 +352,23 @@ export async function mapApplyReply(context: MappingContext, reply: unknown, exp
 /**
  * The task counts an apply reply gives, in the shapes the file route uses. `progress` counts every checkbox, empty ones
  * included, and is never derived from the listed tasks.
- *  - no tracking configured: `none` with total 0 (the file route has no such case; this shape is not confirmed against it);
+ *  - no tracking configured: `none` with no total (the file route has no such case; this shape is not confirmed against it);
  *  - a tracked file that could not be read: `{ tracking: 'tracked', checked: 0, total: null, exact: false }`, as the file route says;
- *  - tracking configured, blocked, and no tracked file reported: the file is not written yet.
+ *  - tracking configured, blocked, no tracked file reported, and the status reply shows that none of the artifacts the
+ *    change needs for applying has an output: the file is not written yet. An existing `tasks.md` that lists nothing is
+ *    also blocked with no tracked file, so without that evidence the counts are the unread lower bound.
  * (Only the facade can say `unknown` for an unresolved schema, from the status reply's null schema.)
  */
-export function taskCountsOf(apply: CommandApply): TaskCounts {
-  if (!apply.taskTrackingConfigured) return { tracking: 'none', checked: 0, total: 0, exact: true };
+export function taskCountsOf(apply: CommandApply, status?: Pick<CommandStatus, 'artifacts' | 'applyRequires'>): TaskCounts {
+  if (!apply.taskTrackingConfigured) return { tracking: 'none', checked: 0, total: null, exact: true };
   if (apply.unavailableFiles.length > 0) return { tracking: 'tracked', checked: 0, total: null, exact: false };
-  if (apply.state === 'blocked' && apply.trackedFiles.length === 0) return { tracking: 'not-written', checked: 0, total: null, exact: true };
+  if (apply.state === 'blocked' && apply.trackedFiles.length === 0) {
+    const needed = status?.applyRequires ?? [];
+    const rows = needed.map(id => status!.artifacts.find(artifact => artifact.id === id));
+    const known = needed.length > 0 && rows.every(row => row !== undefined);
+    if (known && rows.every(row => row!.files.length === 0)) return { tracking: 'not-written', checked: 0, total: null, exact: true };
+    return { tracking: 'tracked', checked: 0, total: null, exact: false };
+  }
   return { tracking: 'tracked', checked: apply.progress.complete, total: apply.progress.total, exact: true };
 }
 
@@ -434,7 +445,8 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   const spawn = options.spawn ?? systemSpawn;
   const killGroup = options.killGroup ?? ((pid: number, signal: NodeJS.Signals) => { process.kill(-pid, signal); });
   const limits: RunnerLimits = { ...DEFAULT_LIMITS, ...options.limits };
-  const observe = options.observe ?? (() => undefined);
+  // An observer that throws can never take a slot or a folder with it.
+  const observe = (event: RunnerEvent): void => { try { options.observe?.(event); } catch { /* ignored */ } };
   const stopFs: StopFileSystem = options.stopFs ?? nodeDialect();
   const resolvePath = options.resolvePath ?? ((file: string) => new Promise<string>((resolve, reject) => realpathCallback.native(file, (error, resolved) => (error ? reject(error) : resolve(resolved)))));
   const background = new Set<Promise<void>>();
@@ -492,6 +504,9 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
     // Whatever the resolver found, a launcher is never started and the program must be a full path.
     const refusedForm: Outcome = { kind: 'unsupported', reason: 'form-not-supported' };
     if (!P.isAbsolute(resolved.program) || (flavor === 'win32' && !/\.exe$/i.test(resolved.program))) return { ok: false, outcome: refusedForm };
+    const base = P.basename(resolved.program);
+    const stem = flavor === 'win32' ? base.replace(/\.exe$/i, '').toLowerCase() : base;
+    if (stem !== 'node' && stem !== 'openspec') return { ok: false, outcome: refusedForm };
     if (resolved.leadingArguments.length > 1 || resolved.leadingArguments.some(arg => !P.isAbsolute(arg) || !/\.(?:js|mjs|cjs)$/i.test(arg))) return { ok: false, outcome: refusedForm };
     const filtered = await filterSearchPath(flavor, searchPath, excluded, resolvePath);
     return { ok: true, value: { program: resolved.program, leading: [...resolved.leadingArguments], env: buildEnvironment(flavor, env, filtered), resolved } };
@@ -592,6 +607,8 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
       } catch { observe({ kind: 'release', removed: false, diagnostic: 'link-not-removed' }); }
     };
     const finishWith = async (result: Outcome): Promise<Outcome> => { await release(); freeOnce(); return result; };
+    // The request may have ended while the slot or the folder was being obtained: nothing is started then.
+    if (spec.signal?.aborted) return finishWith({ kind: 'failed', reason: 'request-timed-out' });
 
     let child: ChildLike;
     try {
@@ -617,6 +634,7 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
       const onAbort = (): void => finish({ kind: 'stop', cause: 'request' });
       const timer = setTimeout(() => finish({ kind: 'stop', cause: 'deadline' }), limits.deadlineMs);
       spec.signal?.addEventListener('abort', onAbort, { once: true });
+      if (spec.signal?.aborted) finish({ kind: 'stop', cause: 'request' });
       child.stdout?.on('data', chunk => {
         if (done) return;
         bytes += chunk.length;
@@ -640,7 +658,8 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
         await waitForExit(live, limits.slotBackstopMs);
         if (!live.exited) {
           // The folder stays until the exit is reported, however late that is; the slot does not wait for it.
-          live.exitWaiters.push(() => { void release(); });
+          observe({ kind: 'stuck' });
+          track(new Promise<void>(resolve => { live.exitWaiters.push(() => { release().then(resolve, resolve); }); }));
           freeOnce();
           return;
         }
@@ -684,23 +703,49 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
     return { state: 'ok', version };
   }
 
+  type VersionResult = { ok: true; known: Cached } | { ok: false; outcome: Outcome };
+  const versionFlights = new Map<string, Promise<VersionResult>>();
+  const timedOut: VersionResult = { ok: false, outcome: { kind: 'failed', reason: 'request-timed-out' } };
+
+  /** One version report per executable file at a time; every waiter shares it and each ends on its own request's end. */
+  function versionOf(value: Prepared, root: ConfinedRoot, signal?: AbortSignal): Promise<VersionResult> {
+    const key = value.resolved.fingerprint;
+    const cached = cache.get(key);
+    if (cached !== undefined) return Promise.resolve({ ok: true, known: cached });
+    if (signal?.aborted) return Promise.resolve(timedOut);
+    let flight = versionFlights.get(key);
+    if (flight === undefined) {
+      const started: Promise<VersionResult> = (async (): Promise<VersionResult> => {
+        const outcome = await execute({ prepared: value, args: COMMANDS.version(), link: null, readFor: root, map: async reply => reply });
+        if (outcome.kind !== 'ok') return { ok: false, outcome };
+        const reply = outcome.value;
+        if (!isObject(reply) || typeof reply.version !== 'string') return { ok: false, outcome: { kind: 'failed', reason: 'reply-unusable' } };
+        const known = judge(reply.version, value.resolved.manifestVersion);
+        // Only a verdict about the file is remembered; a timeout, a failed command or a mistyped reply never reaches this line.
+        if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+        cache.set(key, known);
+        return { ok: true, known };
+      })().catch((): VersionResult => ({ ok: false, outcome: { kind: 'failed', reason: 'command-failed' } })).finally(() => { versionFlights.delete(key); });
+      versionFlights.set(key, started);
+      flight = started;
+    }
+    if (signal === undefined) return flight;
+    const shared = flight;
+    return new Promise<VersionResult>(resolve => {
+      const onAbort = (): void => resolve(timedOut);
+      signal.addEventListener('abort', onAbort, { once: true });
+      void shared.then(result => { signal.removeEventListener('abort', onAbort); resolve(result); });
+    });
+  }
+
   type Ensured = { ok: true; prepared: Prepared; version: string } | { ok: false; outcome: Outcome; version?: string };
   async function ensure(root: ConfinedRoot, signal?: AbortSignal): Promise<Ensured> {
     const prepared = await prepare(root);
     if (!prepared.ok) return prepared;
     const { value } = prepared;
-    const key = value.resolved.fingerprint;
-    let known = cache.get(key);
-    if (known === undefined) {
-      const outcome = await execute({ prepared: value, args: COMMANDS.version(), link: null, readFor: root, signal, map: async reply => reply });
-      if (outcome.kind !== 'ok') return { ok: false, outcome };
-      const reply = outcome.value;
-      if (!isObject(reply) || reply.version === undefined) return { ok: false, outcome: { kind: 'failed', reason: 'reply-unusable' } };
-      known = judge(reply.version, value.resolved.manifestVersion);
-      // Only a verdict about the file is remembered; a timeout or a failed command never reaches this line.
-      if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
-      cache.set(key, known);
-    }
+    const result = await versionOf(value, root, signal);
+    if (!result.ok) return { ok: false, outcome: result.outcome };
+    const known = result.known;
     if (known.state === 'unsupported') return { ok: false, outcome: { kind: 'unsupported', reason: known.reason }, ...(known.version === undefined ? {} : { version: known.version }) };
     return { ok: true, prepared: value, version: known.version };
   }

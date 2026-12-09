@@ -16,7 +16,7 @@ import {
 import { createConfinedReader } from '../../service/openspec-root.ts';
 import { createRunFolders, type ServiceRunFolders } from '../../service/openspec-runfolder.ts';
 import {
-  OPENSPEC_LIMITS, TESTED_RELEASES, type CommandApply, type CommandListRow, type CommandResolver, type CommandResult, type CommandStatus,
+  OPENSPEC_LIMITS, TESTED_RELEASES, TEXT_CAPS, type CommandApply, type CommandListRow, type CommandResolver, type CommandResult, type CommandStatus,
   type ConfinedReader, type ConfinedRoot, type ReadScope, type ResolvedCommand, type RouteReason, type ServiceOnlyStore,
 } from '../../shared/openspec.ts';
 import {
@@ -986,8 +986,19 @@ test('task counts follow the file route\'s shapes', () => {
   const apply = (patch: Partial<CommandApply>): CommandApply => ({ name: 'x', taskTrackingConfigured: true, state: 'ready', progress: { total: 3, complete: 1 }, trackedFiles: ['tasks.md'], unavailableFiles: [], tasks: [], ...patch });
   // Empty checkboxes count toward the total: the reported counts are used, never the listed tasks.
   assert.deepEqual(taskCountsOf(apply({ progress: { total: 12, complete: 5 }, tasks: [] })), { tracking: 'tracked', checked: 5, total: 12, exact: true });
-  assert.deepEqual(taskCountsOf(apply({ taskTrackingConfigured: false, progress: { total: 0, complete: 0 }, trackedFiles: [] })), { tracking: 'none', checked: 0, total: 0, exact: true });
-  assert.deepEqual(taskCountsOf(apply({ state: 'blocked', progress: { total: 0, complete: 0 }, trackedFiles: [] })), { tracking: 'not-written', checked: 0, total: null, exact: true });
+  assert.deepEqual(taskCountsOf(apply({ taskTrackingConfigured: false, progress: { total: 0, complete: 0 }, trackedFiles: [] })), { tracking: 'none', checked: 0, total: null, exact: true });
+  // Blocked with no tracked file is "not written" only when the status shows that nothing the change needs for applying has an output.
+  const artifact = (id: string, files: string[]) => ({ id, requires: [], status: 'ready' as const, missing: [], outputPattern: `${id}.md`, files });
+  const blocked = apply({ state: 'blocked', progress: { total: 0, complete: 0 }, trackedFiles: [] });
+  const lowerBound = { tracking: 'tracked', checked: 0, total: null, exact: false };
+  assert.deepEqual(taskCountsOf(blocked, { applyRequires: ['tasks'], artifacts: [artifact('proposal', ['proposal.md']), artifact('tasks', [])] }), { tracking: 'not-written', checked: 0, total: null, exact: true });
+  // An existing tasks.md that lists nothing is blocked as well, and is not "not written".
+  assert.deepEqual(taskCountsOf(blocked, { applyRequires: ['tasks'], artifacts: [artifact('tasks', ['tasks.md'])] }), lowerBound);
+  assert.deepEqual(taskCountsOf(blocked, { applyRequires: ['specs', 'tasks'], artifacts: [artifact('specs', []), artifact('tasks', ['tasks.md'])] }), lowerBound);
+  // Without the status, or with a status that does not name what it requires, nothing is claimed.
+  assert.deepEqual(taskCountsOf(blocked), lowerBound);
+  assert.deepEqual(taskCountsOf(blocked, { applyRequires: [], artifacts: [] }), lowerBound);
+  assert.deepEqual(taskCountsOf(blocked, { applyRequires: ['tasks'], artifacts: [artifact('other', [])] }), lowerBound);
   assert.deepEqual(taskCountsOf(apply({ unavailableFiles: ['tasks/02.md'], trackedFiles: ['tasks/01.md', 'tasks/02.md'] })), { tracking: 'tracked', checked: 0, total: null, exact: false });
   assert.deepEqual(taskCountsOf(apply({ state: 'blocked', trackedFiles: ['tasks.md'] })), { tracking: 'tracked', checked: 1, total: 3, exact: true });
 });
@@ -1353,4 +1364,139 @@ test('the limits of the contract are the ones the runner uses', () => {
   assert.equal(OPENSPEC_LIMITS.concurrentCommands, 2);
   assert.equal(OPENSPEC_LIMITS.commandDeadlineMs, 10_000);
   assert.equal(OPENSPEC_LIMITS.commandOutputBytes, 4 * 1024 * 1024);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Bounds, ends of requests, observers and the shape of the program
+// ---------------------------------------------------------------------------------------------
+
+test('more tasks than the bound make the apply reply unusable instead of silently shortening it', { skip: skipWindows }, async () => {
+  const many = (count: number) => (args: string[], reply: any, ctx: { cwd: string; real: string; openspec: string; link: string }) => (args[0] === 'instructions'
+    ? { ...reply, progress: { total: count, complete: 0 }, tasks: Array.from({ length: count }, (_, i) => ({ id: String(i + 1), description: `task ${i + 1}`, done: false, sourcePath: `${ctx.real}/openspec/changes/add-export/tasks.md`, line: i + 1 })) }
+    : reply);
+  const over = await hostile(many(OPENSPEC_LIMITS.tasksPerChange + 1));
+  failedWith(await over.h.runner.apply(over.scope, 'add-export'), 'bound-reached');
+  const exact = await hostile(many(OPENSPEC_LIMITS.tasksPerChange));
+  assert.equal(ok(await exact.h.runner.apply(exact.scope, 'add-export')).tasks.length, OPENSPEC_LIMITS.tasksPerChange);
+});
+
+test('task text is capped and an artifact id that only the prototype knows has no files', { skip: skipWindows }, async () => {
+  const long = await hostile((args, reply) => (args[0] === 'instructions' ? { ...reply, tasks: reply.tasks.map((task: any) => ({ ...task, description: 'x'.repeat(5000) })) } : reply));
+  const tasks = ok(await long.h.runner.apply(long.scope, 'add-export')).tasks;
+  assert.ok(tasks.length > 0 && tasks.every(task => task.text.length <= TEXT_CAPS.taskText));
+  const inherited = await hostile((args, reply) => (args[0] === 'status' ? { ...reply, artifacts: [...reply.artifacts, { id: 'toString', outputPath: 'x.md', status: 'ready', requires: [] }] } : reply));
+  const status = ok(await inherited.h.runner.status(inherited.scope, 'add-export'));
+  assert.deepEqual(status.artifacts.find(artifact => artifact.id === 'toString')?.files, []);
+});
+
+function fakeRun(options: { acquired?: () => void; releases?: boolean[]; events?: RunnerEvent[]; observe?: (event: RunnerEvent) => void; limits?: Partial<RunnerLimits>; spawned?: string[][]; versions?: string[]; resolver?: CommandResolver }) {
+  const releases = options.releases ?? [];
+  const folders = fakeFolders(releases);
+  const spawned = options.spawned ?? [];
+  const children: FakeChild[] = [];
+  const runner = createCommandRunner({
+    platform: 'posix', env: { PATH: '/usr/bin' }, resolver: options.resolver ?? fakeResolver(), reader: fakeReader(), resolvePath: async file => file,
+    runFolders: { ...folders, acquire: async arg => { options.acquired?.(); return folders.acquire(arg); } },
+    limits: { deadlineMs: 80, graceMs: 20, slotBackstopMs: 150, ...options.limits }, killGroup: () => undefined,
+    observe: event => { options.events?.push(event); options.observe?.(event); },
+    spawn: (program, args) => {
+      spawned.push([...args]);
+      const child = new FakeChild(8000 + children.length);
+      children.push(child);
+      if (args.includes('version')) child.reply(options.versions?.shift() ?? '{"version":"2.2.0"}');
+      return asChild(child);
+    },
+  });
+  return { runner, releases, spawned, children };
+}
+
+test('a request that ends while its run folder is being made starts nothing, and the folder and slot go back', async () => {
+  const aborting = new AbortController();
+  let armed = false;
+  const run = fakeRun({ acquired: () => { if (armed) aborting.abort(); }, limits: { concurrent: 1 } });
+  const root = fakeRoot('/work/proj');
+  ok(await run.runner.probe(root));
+  const before = run.spawned.length;
+  run.releases.length = 0;
+  armed = true;
+  failedWith(await run.runner.list({ root, store: null, signal: aborting.signal }, false), 'request-timed-out');
+  assert.equal(run.spawned.length, before, 'nothing was started after the request ended');
+  assert.deepEqual(run.releases, [true], 'the folder that had been made was released');
+  // The only slot is free again: the next command runs.
+  armed = false;
+  failedWith(await run.runner.list({ root, store: null, signal: new AbortController().signal }, false), 'command-timed-out');
+  assert.equal(run.spawned.length, before + 1);
+});
+
+test('a version report of the wrong type is unusable and is not remembered', async () => {
+  const run = fakeRun({ versions: ['{"version":5}', '{"version":2.2}', '{"version":"2.2.0"}'] });
+  const root = fakeRoot('/work/proj');
+  failedWith(await run.runner.probe(root), 'reply-unusable');
+  failedWith(await run.runner.probe(root), 'reply-unusable');
+  assert.equal(ok(await run.runner.probe(root)).version, '2.2.0');
+  assert.equal(run.spawned.length, 3, 'each mistyped report was asked for again');
+  ok(await run.runner.probe(root));
+  assert.equal(run.spawned.length, 3, 'a verdict is remembered');
+});
+
+test('concurrent first reads share one version report, and each ends on its own request', async () => {
+  const root = fakeRoot('/work/proj');
+  const run = fakeRun({});
+  const results = await Promise.all([run.runner.probe(root), run.runner.probe(root), run.runner.probe(root)]);
+  for (const result of results) assert.equal(ok(result).version, '2.2.0');
+  assert.equal(run.spawned.length, 1, 'one version command for three readers');
+  // A reader whose request ends is released at once, while the shared report goes on for the others.
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 20);
+  const holder = createCommandRunner({
+    platform: 'posix', env: { PATH: '/usr/bin' }, resolver: fakeResolver(), reader: fakeReader(), runFolders: fakeFolders(), resolvePath: async file => file, killGroup: () => undefined,
+    limits: { deadlineMs: 300, graceMs: 20, slotBackstopMs: 100 },
+    spawn: (program, args) => { const child = new FakeChild(); if (args.includes('version')) child.reply('{"version":"2.2.0"}', 0, 200); return asChild(child); },
+  });
+  const started = Date.now();
+  const other = holder.probe(root);
+  const ended = await holder.list({ root, store: null, signal: controller.signal }, false);
+  failedWith(ended, 'request-timed-out');
+  assert.ok(Date.now() - started < 150, 'the reader whose request ended did not wait for the report');
+  assert.equal(ok(await other).version, '2.2.0');
+});
+
+test('a command that cannot be ended is reported as stuck, and drain waits for its late release', async () => {
+  const events: RunnerEvent[] = [];
+  const run = fakeRun({ events, limits: { deadlineMs: 40, slotBackstopMs: 80 } });
+  const root = fakeRoot('/work/proj');
+  failedWith(await run.runner.list({ root, store: null, signal: new AbortController().signal }, false), 'command-timed-out');
+  await sleep(250);
+  assert.ok(events.some(event => event.kind === 'stuck'), 'the backstop was reported');
+  assert.deepEqual(run.releases, [true], 'only the version report has been released so far');
+  let drained = false;
+  const waiting = run.runner.drain().then(() => { drained = true; });
+  await sleep(50);
+  assert.equal(drained, false, 'drain waits for the late release');
+  run.children[1]!.finish(0);
+  await waiting;
+  assert.deepEqual(run.releases, [true, true]);
+});
+
+test('an observer that throws cannot leak a slot or a folder', async () => {
+  const run = fakeRun({ observe: () => { throw new Error('observer failed'); }, limits: { concurrent: 1, deadlineMs: 40, slotBackstopMs: 80 } });
+  const root = fakeRoot('/work/proj');
+  failedWith(await run.runner.list({ root, store: null, signal: new AbortController().signal }, false), 'command-timed-out');
+  run.children[1]!.finish(0);
+  await run.runner.drain();
+  assert.deepEqual(run.releases, [true, true], 'both folders were released');
+  ok(await run.runner.probe(fakeRoot('/work/other')));
+});
+
+test('a program that is neither node nor openspec is refused whatever the resolver says', async () => {
+  const resolved = (program: string, leading: string[] = []): CommandResolver => fakeResolver({ ok: true, form: leading.length > 0 ? 'node-script' : 'native', program, leadingArguments: leading, manifestVersion: null, fingerprint: program });
+  for (const program of ['/opt/tools/sh', '/usr/bin/env', '/opt/bin/openspec-helper', '/opt/bin/node.sh']) {
+    const run = fakeRun({ resolver: resolved(program, program.endsWith('node.sh') ? ['/opt/x/openspec.js'] : []) });
+    unsupportedWith(await run.runner.probe(fakeRoot('/work/proj')), 'form-not-supported');
+    assert.equal(run.spawned.length, 0);
+  }
+  for (const [program, leading] of [['/opt/bin/openspec', []], ['/usr/bin/node', ['/opt/x/bin/openspec.js']]] as [string, string[]][]) {
+    const run = fakeRun({ resolver: resolved(program, leading) });
+    ok(await run.runner.probe(fakeRoot('/work/proj')));
+  }
 });

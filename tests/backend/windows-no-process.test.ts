@@ -71,17 +71,17 @@ for(const [stage,rollbackAt,replacement] of [
 
 test('no product source starts a process or imports child_process, except the one OpenSpec command module',()=>{
   // The runtime's own spawn interface counts too: the Bun and Deno entry points and a direct binding.
-  const processInterface=/(?:from\s*|import\s*\(\s*|require\s*\(\s*)['"](?:node:)?child_process['"]|\bBun\s*\.\s*(?:(?:spawn|spawnSync)\b|\$)|\bDeno\s*\.\s*Command\b|process\s*\.\s*binding\s*\(\s*['"](?:spawn_sync|process_wrap)['"]/;
+  const processInterface=/['"](?:node:)?child_process['"]|\bgetBuiltinModule\b|\bcreateRequire\b|\bBun\s*\.\s*(?:(?:spawn|spawnSync)\b|\$)|\bDeno\s*\.\s*Command\b|process\s*\.\s*binding\s*\(\s*['"](?:spawn_sync|process_wrap)['"]/;
   const offenders:string[]=[];
   const visit=(dir:string)=>{
     for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
       const file=path.join(dir,entry.name);
       if(entry.isDirectory())visit(file);
-      else if(/\.(?:ts|mjs|js)$/.test(entry.name)&&processInterface.test(fs.readFileSync(file,'utf8')))offenders.push(path.relative(process.cwd(),file).split(path.sep).join('/'));
+      else if(/\.(?:ts|mts|cts|js|mjs|cjs)$/.test(entry.name)&&processInterface.test(fs.readFileSync(file,'utf8')))offenders.push(path.relative(process.cwd(),file).split(path.sep).join('/'));
     }
   };
   // Each form of the pattern is shown to catch what it names, and to leave ordinary text alone.
-  for(const text of ["import { spawn } from 'node:child_process'","const cp = require('child_process')",'await import("node:child_process")','Bun.spawn(["x"])','Bun.spawnSync(x)','Bun.$`ls`','Bun . $("x")','new Deno.Command("x")',"process.binding('spawn_sync')"])assert.equal(processInterface.test(text),true,text);
+  for(const text of ["import { spawn } from 'node:child_process'","const cp = require('child_process')",'await import("node:child_process")','Bun.spawn(["x"])','Bun.spawnSync(x)','Bun.$`ls`','Bun . $("x")','new Deno.Command("x")',"process.binding('spawn_sync')","process.getBuiltinModule('node:child_process')","createRequire(import.meta.url)('child_process')","const m = 'child_process'"])assert.equal(processInterface.test(text),true,text);
   for(const text of ['const spawned = 1','Bun.sleep(5)','/spawn/.exec(x)','processInterface','Bun.spawnLike','child_processes'])assert.equal(processInterface.test(text),false,text);
   for(const dir of ['plugin','service','setup','shared'])visit(path.resolve(dir));
   // Exactly this module may refer to a process-starting interface; no other one, and not none either.
