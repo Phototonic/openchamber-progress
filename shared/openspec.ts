@@ -87,7 +87,8 @@ export const isAbsolutePathText = (value: string): boolean => /^(?:[\\/]|[A-Za-z
 
 /** A path below a confinement base: `/` separated, no `..`, `.` or empty segment, nothing
  * absolute, no NUL, no backslash or drive colon (ambiguous on Windows). Never touches the
- * file system. */
+ * file system. A folder whose name holds `:` or a backslash is therefore listed (its entry name is
+ * valid) but its files are refused as `path-refused`; that is deliberate and not relaxed on POSIX. */
 export function isRelativePath(value: unknown, maxChars: number = OPENSPEC_LIMITS.relativePathChars): value is string {
   if (typeof value !== 'string' || value.length === 0 || value.length > maxChars) return false;
   if (/[\0\\:]/.test(value) || value.startsWith('/')) return false;
@@ -235,8 +236,22 @@ export function cleanLabel(name: string, cap: number = TEXT_CAPS.label): CappedT
 // ---------------------------------------------------------------------------------------------
 
 export type RouteKind = 'command' | 'file';
-/** The route and its reason. `reason` is set only on the file route. `version` only on the command route. */
+/**
+ * The route and why. `reason` is set only on the file route. `version` is the plain version the command reported
+ * and is never other text: it is set on the command route, and on the file route only when the reason is
+ * `version-not-tested` or `version-mismatch`; otherwise null. A command that was used and failed is still
+ * `kind: 'command'` (reason null): the failure is in `completeness`, and `limitedToDefaultSchema` is true when file
+ * facts are shown beside it, so the route line can say that the command failed.
+ */
 export interface RouteInfo { kind: RouteKind; reason: RouteReason | null; version: string | null; limitedToDefaultSchema: boolean }
+/** The rules above, as a check for the service's own replies and the interface's adapter. */
+export function isValidRouteInfo(route: RouteInfo): boolean {
+  if (route.version !== null && parsePlainVersion(route.version) === null) return false;
+  if (route.kind === 'command') return route.reason === null && route.version !== null;
+  if (route.reason === null || !(ROUTE_REASONS as readonly string[]).includes(route.reason)) return false;
+  const reported = route.reason === 'version-not-tested' || route.reason === 'version-mismatch';
+  return reported || route.version === null;
+}
 
 export type ArtifactStatus = 'done' | 'ready' | 'blocked' | 'skipped';
 export interface Artifact { id: string; requires: string[]; status: ArtifactStatus; missing: string[] }
@@ -252,7 +267,8 @@ export interface TaskFile { file: string; state: 'read' | 'not-written' | 'not-r
 
 export type DocumentKind = 'proposal' | 'design' | 'spec' | 'tasks' | 'artifact';
 /** `id` is opaque and resolved by the service against the change's own list. */
-export interface DocumentEntry { id: string; path: string; kind: DocumentKind; capability: string | null; state: 'listed' | 'not-written' | 'not-read'; reason?: IncompleteReason }
+/** `capability` names a spec delta's capability; `artifact` is the artifact id for `kind: 'artifact'` (custom schemas list documents by artifact), null otherwise. */
+export interface DocumentEntry { id: string; path: string; kind: DocumentKind; capability: string | null; artifact: string | null; state: 'listed' | 'not-written' | 'not-read'; reason?: IncompleteReason }
 
 export interface ChangeSummary {
   identity: ChangeIdentity;
@@ -303,12 +319,15 @@ export interface DocumentReply { id: string; path: string; text: string; next: s
 export interface EvidenceRequest extends ChangeRequest { storeId: string; binding: Envelope['sourceBinding'] }
 
 export interface PlanRef { source: string; plan: string }
-export interface LinkedPlan { plan: PlanRef; title: string; lifecycle: Lifecycle; archived: boolean; movedWithArchive: boolean }
+/** `reportedAt` is the plan's last report time, as `PlanSummary.reportedAt`. */
+export interface LinkedPlan { plan: PlanRef; title: string; lifecycle: Lifecycle; reportedAt: string; archived: boolean; movedWithArchive: boolean }
 export interface UnattachedPlan { plan: PlanRef; title: string; reason: 'recorded-path-ambiguous' }
 export interface TaskRef { file: string; line: number }
 /** Reported facts for one matched task. They never change a checkbox, a count or a stage. */
 export interface TaskEvidence {
   task: TaskRef; plan: PlanRef; status: Status;
+  /** The reporting session, for "who reported it and when". */
+  reporter: string | null;
   since: { at: string; exact: boolean } | null; assignee: string | null;
   blocker: { reason: string | null; reportedAt: string } | null;
 }
@@ -404,7 +423,11 @@ export type BoundedRead =
   | { state: 'refused'; reason: IncompleteReason };
 export type Inspected = { kind: 'file' | 'directory' | 'link' | 'other' | 'missing'; size: number | null; changedMs: number | null };
 
-/** The confined reader (service/openspec-root.ts): the only code that opens a file for reading. */
+/**
+ * The confined reader (service/openspec-root.ts): the only code that opens a file for reading. Resolving a path
+ * (`realpath`) and looking at an entry (`lstat`) open nothing, so the resolution and runner modules may call them
+ * themselves, outside the reader; they still read file content only through `readBounded`.
+ */
 export interface ConfinedReader {
   /** Validate a named directory and require a real `openspec` folder directly inside it. */
   open(directory: string): Promise<OpenRoot>;
@@ -461,7 +484,11 @@ export const RUN_FOLDER_CLEAR_AFTER_MS = OPENSPEC_LIMITS.requestDeadlineMs + RUN
 export const isRunFolderName = (value: unknown): value is string => typeof value === 'string' && RUNTIME_FOLDER.namePattern.test(value);
 
 /** The environment run folders are placed from (injected, so tests use a temporary state base). */
-export interface RuntimeEnvironment { platform: 'posix' | 'windows'; xdgStateHome?: string; home?: string; localAppData?: string }
+export interface RuntimeEnvironment {
+  platform: 'posix' | 'windows'; xdgStateHome?: string; home?: string; localAppData?: string;
+  /** Resolved folders the runtime folder must lie outside of: the managed binding folder and the progress store. */
+  protectedFolders: readonly string[];
+}
 export interface RunFolder {
   /** Service-only: the resolved run folder, the command's working directory. */
   readonly directory: string;
@@ -475,17 +502,35 @@ export type RunFolderAcquire =
   | { ok: false; reason: Extract<RouteReason, 'runtime-folder-unusable' | 'runtime-folder-in-root' | 'link-not-created'> };
 /** Run folders (service/openspec-runfolder.ts): the only code that creates or removes them. Starts nothing. */
 export interface RunFolders {
-  /** `target` null gives an empty run folder (version report, store list, store reads); a root gives one holding only a link to its `openspec` folder. Clears old leftovers before the first command of a service run. */
-  acquire(target: ConfinedRoot | null): Promise<RunFolderAcquire>;
+  /**
+   * `link` null gives an empty run folder (version report, store list, store reads); a root gives one holding only a link
+   * to its `openspec` folder. `readFor` is always the root the read is for (for a store read, the store's root; for a
+   * version report or store list, the worktree root of the request), so the runtime-folder-in-root check never lacks one.
+   * Clears old leftovers before the first command of a service run.
+   */
+  acquire(target: { link: ConfinedRoot | null; readFor: ConfinedRoot }): Promise<RunFolderAcquire>;
   clearLeftovers(): Promise<{ cleared: number; left: { name: string; diagnostic: RunFolderDiagnostic }[] }>;
 }
 
-/** What the runner returns: mapped, validated, with paths already reduced to the change's own. */
+/**
+ * What the runner returns: mapped, validated, with every reported path reduced to the change folder. The command reports
+ * the same files in several spellings (the run folder's link form for the planning home and edit roots, the real folder
+ * for `changeRoot`, `changeDir`, output paths, context files and task sources); the runner accepts each only by the
+ * rules for reported paths and gives back change-relative text. Fields the service does not use stay out of these types.
+ */
 export interface CommandListRow { name: string; tasks: { checked: number; total: number } | null }
-export interface CommandStatus { name: string; schema: string | null; artifacts: Artifact[]; applyRequires: string[] }
+/** An artifact with its output: `outputPattern` as the schema names it (relative, may be a glob such as `specs/**\/*.md`) and the files that exist, change-relative. */
+export interface CommandArtifact extends Artifact { outputPattern: string; files: string[] }
+export interface CommandStatus { name: string; schema: string | null; artifacts: CommandArtifact[]; applyRequires: string[] }
+/** `ready`, `blocked` and `all_done` are the values seen; any other makes the reply unusable. */
+export type ApplyState = 'ready' | 'blocked' | 'all_done';
 export interface CommandApply {
-  name: string; taskTrackingConfigured: boolean;
-  /** Files tracked but not readable, by path inside the change; their reason text is dropped (it holds an absolute path). */
+  name: string; taskTrackingConfigured: boolean; state: ApplyState;
+  /** The reported counts. They can exceed what `tasks` lists: an empty checkbox counts toward `total` but is not listed. Counts are never derived from `tasks.length`. */
+  progress: { total: number; complete: number };
+  /** Change-relative task files the reply shows as tracked: files holding listed tasks, those unavailable, and the tracked context files. */
+  trackedFiles: string[];
+  /** Tracked files that could not be read, change-relative; their reason text is dropped (it holds an absolute path). */
   unavailableFiles: string[];
   tasks: { number: number; text: string; checked: boolean; file: string; line: number }[];
 }
@@ -498,12 +543,12 @@ export interface ServiceOnlyStore { id: string; root: OpenRoot }
 export const toRegisteredStore = (store: ServiceOnlyStore): RegisteredStore => ({ id: store.id });
 /**
  * What one command read is about. For the worktree, `root` is the worktree's root and `store` is null. For a store read,
- * `store` is the store id and `root` is that store's own validated root (from `ServiceOnlyStore`), never the worktree's:
+ * `store` is the store id and `root` is that store's own validated root (from `ServiceOnlyStore`), never the worktree's (the command reports `source: store` with the store's own folder as `root.path`, not the run folder):
  * the reported-root check, heading enrichment and document reads all use it. On the wire a selected store's
  * `ChangesReply.root.token` and later `ChangeRequest.token` are that store root's token; `directory` stays the directory
  * the request named, and the service looks the store up again by id (store list) to resolve it.
  */
-export interface ReadScope { root: ConfinedRoot; store: string | null }
+export interface ReadScope { root: ConfinedRoot; store: string | null; /** Aborts when the request's own timer ends; the runner stops its command and reports `command-timed-out`. */ signal: AbortSignal }
 export type CommandResult<T> =
   | { ok: true; value: T }
   /** The command cannot be used: the file route answers, with this reason. */
@@ -514,12 +559,14 @@ export type CommandResult<T> =
 /**
  * The command runner and mapping (service/openspec-cli.ts): the one module that refers to a process-starting
  * interface. Each method runs one fixed command in a run folder of its own. It never receives an archived name.
+ * An error reported inside a JSON reply (`status` entries of severity `error`, exit code 1, as for an unknown change) is a
+ * failed command (`command-failed`), never a parse of whatever else the reply holds.
  */
 export interface CommandRoute {
-  /** Resolve, check the form and version (remembered per executable file). */
-  probe(): Promise<CommandResult<{ version: string }>>;
+  /** Resolve, check the form and version (remembered per executable file). `root` is the root being read: search-path entries inside it are excluded. */
+  probe(root: ConfinedRoot): Promise<CommandResult<{ version: string }>>;
   /** Runs the store list in an empty run folder and opens each reported root through the confined reader; a store whose id does not match the name pattern is dropped. */
-  stores(): Promise<CommandResult<ServiceOnlyStore[]>>;
+  stores(root: ConfinedRoot): Promise<CommandResult<ServiceOnlyStore[]>>;
   list(scope: ReadScope, archived: boolean): Promise<CommandResult<CommandListRow[]>>;
   statusAll(scope: ReadScope): Promise<CommandResult<CommandStatus[]>>;
   status(scope: ReadScope, name: string): Promise<CommandResult<CommandStatus>>;
@@ -528,9 +575,9 @@ export interface CommandRoute {
 
 // --- Evidence and the facade -------------------------------------------------------------------
 
-/** Evidence lookup (service/openspec-evidence.ts): existing Store reads only; nothing opened or resolved. */
+/** Evidence lookup (service/openspec-evidence.ts): existing Store reads only; nothing opened or resolved. Answers the binding and unverified-source refusals as `{ ok: false, code }`; it does not throw them. */
 export interface EvidenceLookup {
-  lookup(request: { root: ConfinedRoot; identity: ChangeIdentity; storeId: string; binding: Envelope['sourceBinding']; tasks: readonly (TaskRef & { text: string })[]; archivedNames: readonly string[]; activeNames: readonly string[] }): Promise<EvidenceReply>;
+  lookup(request: { root: ConfinedRoot; identity: ChangeIdentity; storeId: string; binding: Envelope['sourceBinding']; tasks: readonly (TaskRef & { text: string })[]; archivedNames: readonly string[]; activeNames: readonly string[] }): Promise<FacadeResult<EvidenceReply>>;
 }
 
 export type FacadeResult<T> = { ok: true; reply: T } | { ok: false; code: RefusalCode };

@@ -6,9 +6,9 @@ import {
   FORBIDDEN_REPLY_KEYS, FORBIDDEN_WIRE_KEYS, INCOMPLETE_REASONS, NAME_PATTERN, OPENSPEC_LIMITS, REASON_CODES, REFUSAL_CODES,
   ROUTE_REASONS, RUN_FOLDER_CLEAR_AFTER_MS, RUNTIME_FOLDER, STAGES, STATE_REASONS, TESTED_RELEASES, TRUNCATION_MARK,
   archiveChangeName, capText, cleanLabel, findForbiddenKeys, identityKey, isAbsolutePathText, isChangeIdentity, isEntryName,
-  isOpenSpecName, isReasonCode, isRelativePath, isRootToken, isRunFolderName, isTestedRelease, jsonBytes, parsePlainVersion,
+  isOpenSpecName, isReasonCode, isRelativePath, isRootToken, isRunFolderName, isTestedRelease, isValidRouteInfo, jsonBytes, parsePlainVersion,
   sameIdentity, stageOf, takeWithinBudget, toRegisteredStore,
-  type ChangeIdentity, type ServiceOnlyStore, type ChangeReply, type ChangesReply, type DocumentReply, type EvidenceReply, type OpenSpecReplies,
+  type ApplyState, type CommandApply, type CommandStatus, type ChangeIdentity, type ServiceOnlyStore, type ChangeReply, type ChangesReply, type DocumentReply, type EvidenceReply, type OpenSpecReplies,
   type OpenSpecRequest, type ServiceOnlyRootFacts, type StageFacts, type WireHasNoCanonicalPath,
 } from '../../shared/openspec.ts';
 
@@ -207,15 +207,15 @@ const changeReply: ChangeReply = {
     applyRequires: ['tasks'], applyMissing: [],
     taskFiles: [{ file: 'tasks.md', state: 'not-read', reason: 'file-linked' }],
     tasks: [{ number: 1, text: 'Trim notes', textTruncated: false, checked: false, file: 'tasks.md', line: 3, heading: 'Notes' }],
-    documents: [{ id: 'doc-1', path: 'proposal.md', kind: 'proposal', capability: null, state: 'listed' }],
+    documents: [{ id: 'doc-1', path: 'proposal.md', kind: 'proposal', capability: null, artifact: null, state: 'listed' }],
   },
   completeness,
 };
 const documentReply: DocumentReply = { id: 'doc-1', path: 'proposal.md', text: '# Proposal', next: null, shortened: false };
 const evidenceReply: EvidenceReply = {
   available: true, reason: null,
-  plans: [{ plan: { source: 'src', plan: 'p1' }, title: 'Add export', lifecycle: 'active', archived: false, movedWithArchive: false }],
-  matched: [{ task: { file: 'tasks.md', line: 3 }, plan: { source: 'src', plan: 'p1' }, status: 'done', since: { at: '2026-03-01T00:00:00Z', exact: false }, assignee: null, blocker: null }],
+  plans: [{ plan: { source: 'src', plan: 'p1' }, title: 'Add export', lifecycle: 'active', reportedAt: '2026-03-02T00:00:00Z', archived: false, movedWithArchive: false }],
+  matched: [{ task: { file: 'tasks.md', line: 3 }, plan: { source: 'src', plan: 'p1' }, status: 'done', reporter: 'session-1', since: { at: '2026-03-01T00:00:00Z', exact: false }, assignee: null, blocker: null }],
   unmatched: [], unattached: [{ plan: { source: 'src', plan: 'p2' }, title: 'Other', reason: 'recorded-path-ambiguous' }], completeness,
 };
 
@@ -274,12 +274,36 @@ test('reply assembly keeps what fits and counts the rest instead of refusing', (
   const all = takeWithinBudget(rows, 0, 1_000_000);
   assert.equal(all.items.length, 100);
   assert.equal(all.omitted, 0);
-  const some = takeWithinBudget(rows, 100, 100 + rowBytes * 3 + 2 + 5);
-  assert.equal(some.items.length, 3);
-  assert.equal(some.omitted, 97);
-  assert.ok(100 + jsonBytes(some.items) - 2 <= 100 + rowBytes * 3 + 2 + 5);
+  // Three rows need three bodies and two commas; one byte less keeps only two.
+  const exact = takeWithinBudget(rows, 100, 100 + 3 * rowBytes + 2);
+  assert.equal(exact.items.length, 3);
+  assert.equal(exact.omitted, 97);
+  assert.equal(takeWithinBudget(rows, 100, 100 + 3 * rowBytes + 1).items.length, 2);
+  assert.equal(takeWithinBudget(rows, 100, 100 + 3 * rowBytes + 2).items.length, 3);
   assert.deepEqual(takeWithinBudget(rows, 10, 10).items, []);
   assert.equal(takeWithinBudget([], 0).omitted, 0);
+});
+
+test('route line: the version is the reported plain version or nothing', () => {
+  const base = { limitedToDefaultSchema: false };
+  assert.equal(isValidRouteInfo({ ...base, kind: 'command', reason: null, version: '2.2.0' }), true);
+  // A command that failed is still the command route; the failure is in completeness.
+  assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'command', reason: null, version: '2.3.0' }), true);
+  assert.equal(isValidRouteInfo({ ...base, kind: 'command', reason: null, version: null }), false);
+  assert.equal(isValidRouteInfo({ ...base, kind: 'command', reason: 'command-failed' as never, version: '2.2.0' }), false);
+  // The file route shows the reported version only for the two version reasons.
+  for (const reason of ['version-not-tested', 'version-mismatch'] as const) {
+    assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason, version: '2.2.1' }), true);
+    assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason, version: null }), true);
+  }
+  assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason: 'command-not-found', version: null }), true);
+  assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason: 'command-not-found', version: '2.2.0' }), false);
+  assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason: null, version: null }), false);
+  // Never non-plain text, whatever the reason.
+  for (const version of ['2.2.0-rc.1', 'latest', '/workspace/sample', '2.2.0\n']) {
+    assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason: 'version-not-tested', version }), false, version);
+    assert.equal(isValidRouteInfo({ ...base, kind: 'command', reason: null, version }), false, version);
+  }
 });
 
 test('reason codes: the named codes exist once, and conflict is both a reason and a refusal', () => {
@@ -309,4 +333,23 @@ test('runtime folder constants: lazy product state with a random-name pattern an
 test('the date prefix of an archive entry is a calendar-shaped date and nothing more', () => {
   assert.equal(archiveChangeName('2026-13-45-add-export'), 'add-export');
   assert.equal(archiveChangeName('26-03-01-add-export'), '26-03-01-add-export');
+});
+
+test('command mapping types: change-relative files, reported counts apart from listed tasks', () => {
+  const status: CommandStatus = {
+    name: 'add-export', schema: 'notes-flow', applyRequires: ['implementation-task-lists'],
+    artifacts: [
+      { id: 'implementation-task-lists', requires: [], status: 'done', missing: [], outputPattern: 'tasks/*.md', files: ['tasks/01-core.md', 'tasks/02-interface.md'] },
+      { id: 'release-notes-draft', requires: [], status: 'ready', missing: [], outputPattern: 'release-notes.md', files: [] },
+    ],
+  };
+  const apply: CommandApply = {
+    name: 'add-export', taskTrackingConfigured: true, state: 'ready' satisfies ApplyState,
+    // Three checkboxes counted, two listed: the third is empty.
+    progress: { total: 3, complete: 1 }, trackedFiles: ['tasks/01-core.md', 'tasks/02-interface.md'], unavailableFiles: ['tasks/02-interface.md'],
+    tasks: [{ number: 1, text: 'Build the core', checked: true, file: 'tasks/01-core.md', line: 3 }, { number: 2, text: 'Test the core', checked: false, file: 'tasks/01-core.md', line: 4 }],
+  };
+  for (const file of [...status.artifacts.flatMap(a => a.files), ...apply.trackedFiles, ...apply.unavailableFiles, ...apply.tasks.map(t => t.file)]) assert.equal(isRelativePath(file), true, file);
+  assert.notEqual(apply.progress.total, apply.tasks.length);
+  assert.deepEqual(findForbiddenKeys([status, apply], FORBIDDEN_WIRE_KEYS), []);
 });
