@@ -10,7 +10,7 @@
 // listing, the read (on its own timer), a last `stillCurrent` check, then assembly within the reply budget.
 import {
   ARCHIVE_DATE_PREFIX, OPENSPEC_LIMITS, TEXT_CAPS, archiveChangeName, capText, isChangeIdentity, isEntryName,
-  isOpenSpecName, isRelativePath, isRootToken, jsonBytes, stageOf, takeWithinBudget,
+  isOpenSpecName, isRelativePath, isRootToken, isStage, isTestedRelease, jsonBytes, parsePlainVersion, stageOf, takeWithinBudget,
   type Artifact, type ArtifactCounts, type ChangeIdentity, type ChangeReading, type ChangeReply, type ChangeRequest, type ChangeSummary,
   type ChangesReply, type ChangesRequest, type CommandApply, type CommandResult, type CommandStatus, type Completeness, type ConfinedRoot,
   type DocumentEntry, type DocumentReply, type DocumentRequest, type EvidenceReply, type EvidenceRequest, type FacadeResult, type Gap,
@@ -145,6 +145,9 @@ function gapsOf(gaps: readonly Gap[]): Gap[] {
 
 const cleanText = (value: string, cap: number): { text: string; truncated: boolean } =>
   capText(value.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' '), cap);
+
+/** A command is never started once the request's own timer has ended. The caller's reply was already chosen; this only stops the work. */
+function live(signal: AbortSignal): void { if (signal.aborted) throw new Refusal('unavailable'); }
 
 class Refusal extends Error {
   readonly code: RefusalCode;
@@ -339,8 +342,9 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
   }
 
   /** Registered stores of a worktree through the command route, each with its validated root. */
-  async function storesOf(root: ConfinedRoot): Promise<{ list: ServiceOnlyStore[] } | { reason: ReasonCode }> {
+  async function storesOf(root: ConfinedRoot, signal: AbortSignal): Promise<{ list: ServiceOnlyStore[] } | { reason: ReasonCode }> {
     if (command === null) return { reason: 'stores-need-command' };
+    live(signal);
     const result = await command.stores(root);
     if (result.ok) return { list: result.value.filter(store => isOpenSpecName(store.id)) };
     if (result.outcome === 'conflict') return refuse('conflict');
@@ -348,10 +352,10 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
   }
 
   /** The root a change identity is read from: the worktree's, or a registered store's, looked up again by id. */
-  async function scopeOf(root: ConfinedRoot, identity: ChangeIdentity, token: string): Promise<Scope> {
+  async function scopeOf(root: ConfinedRoot, identity: ChangeIdentity, token: string, signal: AbortSignal): Promise<Scope> {
     const { origin } = identity;
     if (origin.kind === 'worktree') return root.matches(token) ? { root, store: null } : refuse('conflict');
-    const stores = await storesOf(root);
+    const stores = await storesOf(root, signal);
     if ('reason' in stores) return refuse('conflict');
     const entry = stores.list.find(store => store.id === origin.storeId);
     if (!entry || entry.root.state !== 'ready' || !entry.root.root.matches(token)) return refuse('conflict');
@@ -374,40 +378,84 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
   // --- route -------------------------------------------------------------------------------
 
   type RouteChoice = { use: 'command' | 'file'; route: RouteInfo };
-  async function chooseRoute(root: ConfinedRoot): Promise<RouteChoice> {
+  async function chooseRoute(root: ConfinedRoot, signal: AbortSignal): Promise<RouteChoice> {
     if (command === null) return { use: 'file', route: fileRoute('command-disabled') };
+    live(signal);
     const probed = await command.probe(root);
-    if (probed.ok) return { use: 'command', route: { kind: 'command', reason: null, version: probed.value.version, limitedToDefaultSchema: false } };
+    if (probed.ok) {
+      // The version goes into a reply: it is stated only when it is a plain version of a tested release, whatever the runner handed over.
+      const version = probed.value.version;
+      if (parsePlainVersion(version) === null) return { use: 'file', route: fileRoute('version-not-plain') };
+      if (!isTestedRelease(version)) return { use: 'file', route: { ...fileRoute('version-not-tested'), version } };
+      return { use: 'command', route: { kind: 'command', reason: null, version, limitedToDefaultSchema: false } };
+    }
     if (probed.outcome === 'conflict') return refuse('conflict');
-    // A command that was tried and failed has no version to state; the caller is told so, not given a made-up route.
+    // A probe that failed (not "cannot be used") has no version to state, and no route reason means "the command failed": the contract's
+    // reasons all say why the file route was chosen. So the read is answered `unavailable` rather than with a made-up route.
     if (probed.outcome === 'failed') return refuse('unavailable');
     return { use: 'file', route: fileRoute(probed.reason) };
   }
 
   // --- sanitising what the file route returns -----------------------------------------------
 
+  const DOCUMENT_KINDS: readonly string[] = ['proposal', 'design', 'spec', 'tasks', 'artifact'];
+  const DOCUMENT_STATES: readonly string[] = ['listed', 'not-written', 'not-read'];
+  const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+  /** The summary of a file-route listing with each field copied by name: nothing the dependency adds travels on. */
+  function cleanSummary(identity: ChangeIdentity, summary: ChangeSummary): ChangeSummary {
+    const artifacts = summary.artifacts;
+    const tasks = summary.tasks;
+    return {
+      identity, nameValid: isOpenSpecName(identity.name), stage: summary.stage === 'unknown' || isStage(summary.stage) ? summary.stage : 'unknown',
+      artifacts: artifacts !== null && isCount(artifacts.done) && isCount(artifacts.total) && isCount(artifacts.skipped)
+        ? { done: artifacts.done, total: artifacts.total, skipped: artifacts.skipped, exact: artifacts.exact === true } : null,
+      tasks: cleanCounts(tasks), gaps: gapsOf(summary.gaps),
+    };
+  }
+  function cleanCounts(counts: TaskCounts): TaskCounts {
+    const tracking = ['tracked', 'none', 'not-written', 'unknown'].includes(counts.tracking) ? counts.tracking : 'unknown';
+    return isCount(counts.checked) && (counts.total === null || isCount(counts.total))
+      ? { tracking, checked: counts.checked, total: counts.total, exact: counts.exact === true }
+      : { tracking: 'unknown', checked: 0, total: null, exact: false };
+  }
+
   function cleanReading(identity: ChangeIdentity, reading: ChangeReading, extra: readonly Gap[]): ChangeReading {
     const gaps: Gap[] = [...reading.gaps, ...extra];
     const tasks: TaskRow[] = [];
     for (const task of reading.tasks) {
-      if (!isRelativePath(task.file)) { gaps.push({ reason: 'path-refused' }); continue; }
+      if (!isRelativePath(task.file) || !isCount(task.number) || !isCount(task.line)) { gaps.push({ reason: 'path-refused' }); continue; }
       if (tasks.length >= OPENSPEC_LIMITS.tasksPerChange) { gaps.push({ reason: 'bound-reached' }); break; }
       const text = cleanText(task.text, TEXT_CAPS.taskText);
       const heading = task.heading === null ? null : cleanText(task.heading, TEXT_CAPS.heading).text;
-      tasks.push({ ...task, text: text.text, textTruncated: task.textTruncated || text.truncated, heading });
+      tasks.push({ number: task.number, text: text.text, textTruncated: task.textTruncated === true || text.truncated, checked: task.checked === true, file: task.file, line: task.line, heading });
     }
     const documents: DocumentEntry[] = [];
     for (const doc of reading.documents) {
-      if (!isRelativePath(doc.path) || !isOpaque(doc.id, 256)) { gaps.push({ reason: 'path-refused' }); continue; }
+      if (!isRelativePath(doc.path) || !isOpaque(doc.id, 256) || !DOCUMENT_KINDS.includes(doc.kind) || !DOCUMENT_STATES.includes(doc.state)) { gaps.push({ reason: 'path-refused' }); continue; }
       if (documents.length >= OPENSPEC_LIMITS.filesPerChange) { gaps.push({ reason: 'bound-reached' }); break; }
       documents.push({
-        ...doc, capability: doc.capability === null ? null : cleanText(doc.capability, TEXT_CAPS.artifactId).text,
+        id: doc.id, path: doc.path, kind: doc.kind, state: doc.state,
+        capability: doc.capability === null ? null : cleanText(doc.capability, TEXT_CAPS.artifactId).text,
         artifact: doc.artifact === null ? null : cleanText(doc.artifact, TEXT_CAPS.artifactId).text,
+        ...(doc.reason !== undefined ? { reason: doc.reason } : {}),
       });
     }
-    const taskFiles = reading.taskFiles.filter(file => isRelativePath(file.file));
-    if (taskFiles.length !== reading.taskFiles.length) gaps.push({ reason: 'path-refused' });
-    return { ...reading, identity, nameValid: isOpenSpecName(identity.name), tasks, documents, taskFiles, gaps: gapsOf(gaps) };
+    const taskFiles: TaskFile[] = [];
+    for (const file of reading.taskFiles) {
+      if (!isRelativePath(file.file)) { gaps.push({ reason: 'path-refused' }); continue; }
+      taskFiles.push(file.reason !== undefined ? { file: file.file, state: file.state, reason: file.reason } : { file: file.file, state: file.state });
+    }
+    const artifacts = reading.artifacts === null ? null : reading.artifacts.filter(a => isArtifactId(a.id)).map(a => ({ id: a.id, requires: a.requires.filter(isArtifactId), status: a.status, missing: a.missing.filter(isArtifactId) }));
+    const counts = reading.artifactCounts;
+    return {
+      identity, nameValid: isOpenSpecName(identity.name), stage: reading.stage === 'unknown' || isStage(reading.stage) ? reading.stage : 'unknown',
+      taskCounts: cleanCounts(reading.taskCounts),
+      schema: { name: reading.schema.name === null ? null : cleanText(reading.schema.name, TEXT_CAPS.schemaName).text, resolved: reading.schema.resolved === true },
+      artifacts, artifactCounts: counts !== null && isCount(counts.done) && isCount(counts.total) && isCount(counts.skipped) ? { done: counts.done, total: counts.total, skipped: counts.skipped, exact: counts.exact === true } : null,
+      applyRequires: reading.applyRequires.filter(isArtifactId), applyMissing: reading.applyMissing.filter(isArtifactId),
+      taskFiles, tasks, documents, gaps: gapsOf(gaps),
+    };
   }
 
   // --- reading one change ------------------------------------------------------------------
@@ -448,27 +496,37 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     return { ...next, stage: stageFor(next) };
   }
 
-  /** Documents are listed by the file route, which mints and resolves their ids; a command reading borrows that list. */
+  /** The reasons of a file-route reading that belong to its walk of the change's files; the schema facts of the file route do not apply to a command reading. */
+  const WALK_REASONS: readonly ReasonCode[] = ['file-linked', 'bound-reached', 'path-refused', 'file-not-text', 'file-oversized', 'file-unreadable'];
+
+  /** Documents are listed by the file route, which mints and resolves their ids; a command reading borrows that list and the gaps of its walk. */
   async function documentsOf(scope: Scope, identity: ChangeIdentity): Promise<{ documents: DocumentEntry[]; gaps: Gap[] }> {
     try {
       const facts = await files.readChange(scope.root, identity);
-      if (facts === null) return { documents: [], gaps: [] };
-      return { documents: cleanReading(identity, facts.reading, []).documents, gaps: [] };
+      // The change was listed a moment ago: it being gone now is a read that cannot be trusted, not an empty list of documents.
+      if (facts === null) return { documents: [], gaps: [{ reason: 'file-unreadable' }] };
+      const cleaned = cleanReading(identity, facts.reading, []);
+      const gaps: Gap[] = cleaned.gaps.filter(gap => WALK_REASONS.includes(gap.reason));
+      for (const reason of facts.completeness.reasons) if (WALK_REASONS.includes(reason) && !gaps.some(gap => gap.reason === reason)) gaps.push({ reason });
+      return { documents: cleaned.documents, gaps };
     } catch { return { documents: [], gaps: [{ reason: 'file-unreadable' }] }; }
   }
 
   async function loadChange(root: ConfinedRoot, scope: Scope, identity: ChangeIdentity, signal: AbortSignal, acc: { route: RouteInfo | null }): Promise<Loaded> {
     const archived = identity.archive !== null;
-    const listed = await listNames(scope.root, archived);
-    if ('unreadable' in listed) return { route: fileRoute('command-disabled'), reading: emptyReading(identity, [listed.unreadable]), completeness: completenessOf([listed.unreadable]), scope };
-    if (!listed.names.includes(archived ? identity.archive! : identity.name)) return refuse('not-found');
-    const choice = await chooseRoute(root);
+    // The route comes first, so that every early answer states the route the read really had.
+    const choice = await chooseRoute(root, signal);
     acc.route = choice.route;
     let route = choice.route;
+    const listed = await listNames(scope.root, archived);
+    if ('unreadable' in listed) return { route, reading: emptyReading(identity, [listed.unreadable]), completeness: completenessOf([listed.unreadable]), scope };
+    if (!listed.names.includes(archived ? identity.archive! : identity.name)) return refuse('not-found');
 
     if (choice.use === 'command' && !archived && isOpenSpecName(identity.name)) {
       const readScope = { root: scope.root, store: scope.store, signal };
+      live(signal);
       const status = await command!.status(readScope, identity.name);
+      if (status.ok) live(signal);
       const apply = status.ok ? await command!.apply(readScope, identity.name) : status;
       if (status.ok && apply.ok) {
         let reading = mapCommandReading(identity, status.value, apply.value);
@@ -518,11 +576,15 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     return { route: loaded.route, reading, completeness };
   }
 
-  function fitChanges(base: Omit<ChangesReply, 'changes'>, changes: ChangeSummary[]): ChangesReply {
+  /** `resumeAfter` makes a continuation from the last summary kept; only the command route's own paging can do that. */
+  function fitChanges(base: Omit<ChangesReply, 'changes'>, changes: ChangeSummary[], resumeAfter?: (last: ChangeSummary) => string): ChangesReply {
     const kept = takeWithinBudget(changes, jsonBytes({ ...base, changes: [] }) + 96, budget);
     if (kept.omitted === 0) return { ...base, changes: kept.items };
-    // What does not fit is counted, not refused; a continuation that would skip it is not offered.
-    return { ...base, changes: kept.items, next: null, completeness: completenessOf(base.completeness, ['budget-reached']) };
+    // What does not fit is counted, not refused. A file-route continuation would skip it, so none is offered; the command route's own
+    // paging continues after the last summary that was kept.
+    const last = kept.items[kept.items.length - 1];
+    const next = resumeAfter && last !== undefined ? resumeAfter(last) : null;
+    return { ...base, changes: kept.items, next, completeness: completenessOf(base.completeness, ['budget-reached']) };
   }
 
   // --- changes -----------------------------------------------------------------------------
@@ -543,7 +605,10 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       const { name, archive } = summary.identity;
       const identity: ChangeIdentity = { origin: originFor(scope), name, archive };
       if (!isChangeIdentity(identity) || !isSafeEntryName(name) || (archive !== null && !isSafeEntryName(archive)) || (archive !== null) !== archived) { reasons.push('path-refused'); continue; }
-      summaries.push({ ...summary, identity, nameValid: isOpenSpecName(name), gaps: gapsOf(summary.gaps) });
+      const clean = cleanSummary(identity, summary);
+      summaries.push(clean);
+      // A summary that is itself partial makes the page partial.
+      for (const gap of clean.gaps) reasons.push(gap.reason);
     }
     const next = !surplus && listing.next !== null && isOpaque(listing.next, 1024) ? listing.next : null;
     return { summaries, next, reasons };
@@ -555,17 +620,20 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     const parsed = parseCommandCursor(cursor);
     if (!parsed.ok) return { ok: false, badCursor: true };
     const readScope = { root: scope.root, store: scope.store, signal };
+    live(signal);
     const list = await command!.list(readScope, false);
     if (!list.ok) return { ok: false, result: list };
+    live(signal);
     const all = await command!.statusAll(readScope);
     if (!all.ok) return { ok: false, result: all };
     const onDisk = await listNames(scope.root, false);
     const reasons: ReasonCode[] = [];
-    if ('unreadable' in onDisk) reasons.push(onDisk.unreadable);
-    const known = 'names' in onDisk ? new Set(onDisk.names) : null;
+    // Without the service's own listing no name can be checked, so none of the command's names goes any further.
+    if ('unreadable' in onDisk) return { ok: true, next: null, reasons: [onDisk.unreadable, 'reply-unusable'] };
+    const known = new Set(onDisk.names);
     // Only names the service's own listing holds go on; the command's order is replaced by a fixed one so a continuation is stable.
     const rows = [...new Set(list.value.map(row => row.name))]
-      .filter(name => { const ok = isSafeEntryName(name) && (known === null || known.has(name)); if (!ok) reasons.push('reply-unusable'); return ok; })
+      .filter(name => { const ok = isSafeEntryName(name) && known.has(name); if (!ok) reasons.push('reply-unusable'); return ok; })
       .sort(byCodeUnit);
     const start = parsed.after === null ? 0 : rows.findIndex(name => name > parsed.after!);
     const slice = start < 0 ? [] : rows.slice(start, start + OPENSPEC_LIMITS.activeChangesPerPage);
@@ -577,13 +645,19 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
         // Never a command argument: this one is read through the files.
         const facts = await files.readChange(scope.root, identity);
         if (facts === null) { reasons.push('reply-unusable'); continue; }
-        out.push(summaryOf(cleanReading(identity, facts.reading, [])));
+        const summary = summaryOf(cleanReading(identity, facts.reading, []));
+        out.push(summary);
+        for (const gap of summary.gaps) reasons.push(gap.reason);
         continue;
       }
+      live(signal);
       const applied = await command!.apply(readScope, name);
       if (!applied.ok && applied.outcome === 'conflict') return { ok: false, result: applied };
       const extra: Gap[] = applied.ok ? [] : [{ reason: applied.outcome === 'failed' ? applied.reason : 'reply-unusable' }];
-      out.push(summaryOf(mapCommandReading(identity, all.value.find(status => status.name === name) ?? null, applied.ok ? applied.value : null, extra)));
+      const summary = summaryOf(mapCommandReading(identity, all.value.find(status => status.name === name) ?? null, applied.ok ? applied.value : null, extra));
+      out.push(summary);
+      // One change whose apply failed, or whose files were not all read, makes the page incomplete.
+      for (const gap of summary.gaps) reasons.push(gap.reason);
     }
     const last = slice[slice.length - 1];
     return { ok: true, next: more && last !== undefined ? commandCursor(last) : null, reasons };
@@ -603,13 +677,13 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     const cursor = request.cursor ?? null;
     const acc: { route: RouteInfo | null; stores: StoreList | null; summaries: ChangeSummary[]; scope: Scope | null } = { route: null, stores: null, summaries: [], scope: null };
     const timedOut = (): ChangesReply => fitChanges({
-      route: acc.route ?? fileRoute('command-disabled'), root: { state: 'ready', token: root.token },
+      route: acc.route ?? fileRoute('command-disabled'), root: { state: 'ready', token: acc.scope?.root.token ?? root.token },
       stores: acc.stores ?? { state: 'unavailable', reason: 'request-timed-out' }, next: null, completeness: completenessOf(['request-timed-out']),
     }, acc.summaries);
 
-    const key = JSON.stringify(['changes', request.store ?? null, archived, cursor]);
+    const key = JSON.stringify(['changes', root.token, request.store ?? null, archived, cursor]);
     const reply = await execute(root.facts.canonicalPath, key, async signal => {
-      const choice = await chooseRoute(root);
+      const choice = await chooseRoute(root, signal);
       acc.route = choice.route;
       let route = choice.route;
       let stores: StoreList = { state: 'unavailable', reason: 'stores-need-command' };
@@ -618,7 +692,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       const reasons: ReasonCode[] = [];
 
       if (choice.use === 'command') {
-        const found = await storesOf(root);
+        const found = await storesOf(root, signal);
         stores = 'list' in found ? { state: 'listed', stores: found.list.map(store => ({ id: store.id })) } : { state: 'unavailable', reason: found.reason };
         acc.stores = stores;
         if (request.store !== undefined) {
@@ -635,11 +709,12 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       acc.scope = scope;
 
       let next: string | null = null;
+      let pagedByCommand = false;
       if (choice.use === 'command' && !archived) {
         if (cursor !== null && !cursor.startsWith(COMMAND_CURSOR)) return refuse('conflict');
         const page = await commandPage(scope, cursor, signal, acc.summaries);
         if ('badCursor' in page) return refuse('conflict');
-        if (page.ok) { next = page.next; reasons.push(...page.reasons); }
+        if (page.ok) { next = page.next; reasons.push(...page.reasons); pagedByCommand = true; }
         else if (page.result.outcome === 'conflict') return refuse('conflict');
         else {
           // Became unusable mid-read: the file route answers, with that reason. Or the command was used and failed: the files are
@@ -656,7 +731,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
         acc.summaries.push(...listing.summaries); next = listing.next; reasons.push(...listing.reasons);
         if (choice.use === 'command') { route = { ...route, limitedToDefaultSchema: true }; reasons.push('archived-from-files'); }
       }
-      return fitChanges({ route, root: { state: 'ready', token: rootToken }, stores, next, completeness: completenessOf(reasons) }, acc.summaries);
+      return fitChanges({ route, root: { state: 'ready', token: rootToken }, stores, next, completeness: completenessOf(reasons) }, acc.summaries, pagedByCommand ? last => commandCursor(last.identity.name) : undefined);
     }, timedOut);
     await current(root, ...(acc.scope && acc.scope.root !== root ? [acc.scope.root] : []));
     return reply;
@@ -666,11 +741,14 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
 
   async function loadFor(request: ChangeRequest): Promise<{ root: ConfinedRoot; loaded: Loaded }> {
     const root = await openForToken(request.directory);
+    // A stale token never waits for, joins or is refused as busy by a read that holds a valid one.
+    if (request.identity.origin.kind === 'worktree' && !root.matches(request.token)) return refuse('conflict');
     const acc: { route: RouteInfo | null } = { route: null };
     // The identity decides the key, so a change read and an evidence read of the same change share one command read.
     const loaded = await execute(root.facts.canonicalPath, JSON.stringify(['change', request.identity, request.token]), async signal => {
-      const scope = await scopeOf(root, request.identity, request.token);
+      const scope = await scopeOf(root, request.identity, request.token, signal);
       return loadChange(root, scope, request.identity, signal, acc);
+    // The timer can end before a route was chosen: then the route is the one of a read that looked at no command.
     }, () => ({ route: acc.route ?? fileRoute('command-disabled'), reading: emptyReading(request.identity, ['request-timed-out']), completeness: completenessOf(['request-timed-out']), scope: null }));
     return { root, loaded };
   }
@@ -686,8 +764,9 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
 
   async function doDocument(request: DocumentRequest): Promise<DocumentReply> {
     const root = await openForToken(request.directory);
-    const run = async (): Promise<DocumentReply | null> => {
-      const scope = await scopeOf(root, request.identity, request.token);
+    if (request.identity.origin.kind === 'worktree' && !root.matches(request.token)) return refuse('conflict');
+    const run = async (signal: AbortSignal): Promise<DocumentReply | null> => {
+      const scope = await scopeOf(root, request.identity, request.token, signal);
       const archived = request.identity.archive !== null;
       const listed = await listNames(scope.root, archived);
       if ('unreadable' in listed) return refuse('unavailable');
@@ -702,7 +781,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     };
     // Documents come from files only. A store identity needs the store list first, which is a command run and holds the root's one read slot.
     const reply = request.identity.origin.kind === 'store'
-      ? await execute(root.facts.canonicalPath, JSON.stringify(['document', request.identity, request.document, request.cursor ?? null]), run, () => null)
+      ? await execute(root.facts.canonicalPath, JSON.stringify(['document', request.token, request.identity, request.document, request.cursor ?? null]), run, () => null)
       : await bounded(run, () => null);
     if (reply === null) return refuse('unavailable');
     await current(root);
@@ -712,11 +791,16 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
   // --- evidence ----------------------------------------------------------------------------
 
   async function doEvidence(request: EvidenceRequest): Promise<EvidenceReply> {
+    const unavailable = (reason: ReasonCode): EvidenceReply => ({ available: false, reason, plans: [], matched: [], unmatched: [], unattached: [], completeness: completenessOf([reason]) });
+    if (evidence === null) {
+      // Nothing can be linked, so no command is run for it; a stale token is still a conflict.
+      const opened = await openForToken(request.directory);
+      if (request.identity.origin.kind === 'worktree' && !opened.matches(request.token)) return refuse('conflict');
+      return unavailable('store-unavailable');
+    }
     const { root, loaded } = await loadFor({ directory: request.directory, token: request.token, identity: request.identity });
     const { scope, reading } = loaded;
-    const unavailable = (reason: ReasonCode): EvidenceReply => ({ available: false, reason, plans: [], matched: [], unmatched: [], unattached: [], completeness: completenessOf([reason]) });
     if (scope === null) return unavailable('request-timed-out');
-    if (evidence === null) return unavailable('store-unavailable');
 
     // The link table is only correct when the listings are complete and the task list is whole; anything less is downgraded.
     const active = await listNames(scope.root, false);
@@ -726,10 +810,13 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     const archivedComplete = 'names' in archivedEntries && archivedEntries.complete;
     if (!activeComplete) gaps.push('names' in active ? 'bound-reached' : active.unreadable);
     if (!archivedComplete) gaps.push('names' in archivedEntries ? 'bound-reached' : archivedEntries.unreadable);
-    const tasksComplete = reading.taskCounts.exact && reading.taskCounts.tracking !== 'unknown'
-      && reading.taskFiles.every(file => file.state !== 'not-read') && reading.tasks.every(task => !task.textTruncated)
-      && !reading.gaps.some(gap => ['bound-reached', 'budget-reached', 'path-refused', 'reply-unusable', 'request-timed-out'].includes(gap.reason));
-    if (!tasksComplete) gaps.push(reading.taskFiles.find(file => file.state === 'not-read')?.reason ?? 'bound-reached');
+    // The task list is whole only when the whole reading is: any gap the reading carries, whatever its reason, withholds the tasks.
+    const tasksComplete = loaded.completeness.complete && reading.taskCounts.exact && reading.taskCounts.tracking !== 'unknown'
+      && reading.taskFiles.every(file => file.state !== 'not-read') && reading.tasks.every(task => !task.textTruncated);
+    if (!tasksComplete) {
+      const cause = loaded.completeness.reasons.find(reason => !FACT_ONLY.has(reason)) ?? reading.taskFiles.find(file => file.state === 'not-read')?.reason;
+      gaps.push(cause ?? 'bound-reached');
+    }
 
     const result = await evidence.lookup({
       root: scope.root, identity: request.identity, storeId: request.storeId, binding: request.binding,

@@ -109,11 +109,12 @@ export function createProgressServer(store: Store | undefined, token: string, un
       const openspecRoute=openspecFacade?OPENSPEC_PATHS.get(url.pathname):undefined;
       if(openspecFacade&&openspecRoute){
         const refuse=(code:RefusalCode)=>answer(OPENSPEC_HTTP_STATUS[code],{error:code});
+        if(url.origin!=='http://127.0.0.1')return refuse('not-found');
         if(req.method!=='POST'){req.resume();return refuse('wrong-method');}
         // The directory is a body field, never a query: a path does not belong in a URL.
         if(url.search||req.url?.includes('#')){req.resume();return refuse('invalid');}
         let size=0;const chunks:Buffer[]=[];
-        for await(const chunk of req){const b=Buffer.from(chunk);size+=b.length;if(size>LIMITS.requestBytes){req.resume();return refuse('invalid');}chunks.push(b);}
+        for await(const chunk of req.iterator({destroyOnReturn:false})){const b=Buffer.from(chunk);size+=b.length;if(size>LIMITS.requestBytes){req.resume();return refuse('invalid');}chunks.push(b);}
         let body:unknown;try{body=JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Buffer.concat(chunks)));}catch{return refuse('invalid');}
         const request=parseOpenSpecRequest(openspecRoute,body);
         if(request===null)return refuse('invalid');

@@ -925,3 +925,243 @@ test('no reply of this file named a path', () => {
   assert.ok(seen.length > 20);
   assertNoPaths();
 });
+
+// ---------------------------------------------------------------------------------------------
+// Review fixes: partial pages, document-walk gaps, flight keys, membership, versions, timers
+// ---------------------------------------------------------------------------------------------
+
+/** The real reader, with the listing of one folder replaced. */
+function readerWithListing(override: (relative: string, listed: Awaited<ReturnType<ConfinedRoot['list']>>) => Awaited<ReturnType<ConfinedRoot['list']>>): ConfinedReader {
+  const real = createConfinedReader();
+  return {
+    ...real,
+    async open(directory) {
+      const opened = await real.open(directory);
+      if (opened.state !== 'ready') return opened;
+      const inner = opened.root;
+      const root: ConfinedRoot = {
+        token: inner.token, facts: inner.facts, matches: t => inner.matches(t), stillCurrent: () => inner.stillCurrent(),
+        read: (p, l) => inner.read(p, l), walk: (p, b) => inner.walk(p, b), list: async relative => override(relative, await inner.list(relative)),
+      };
+      return { state: 'ready', root };
+    },
+  };
+}
+
+test('one failed apply, or a partial summary, makes the whole page incomplete', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export', 'trim-notes']);
+  const command = fakeCommand(['add-export', 'trim-notes'], {
+    async apply(scope, name) { return name === 'trim-notes' ? { ok: false, outcome: 'failed', reason: 'command-failed' } : ok(applyFor(name)); },
+  });
+  await withService(depsOf({ command }), async h => {
+    const reply = await h.post('changes', { directory: dir });
+    assert.equal(reply.status, 200);
+    assert.equal(reply.body.completeness.complete, false); assert.ok(reply.body.completeness.reasons.includes('command-failed'));
+    const row = reply.body.changes.find((c: ChangeSummary) => c.identity.name === 'trim-notes');
+    assert.equal(row.stage, 'unknown'); assert.deepEqual(row.gaps.map((g: { reason: string }) => g.reason), ['command-failed']);
+  });
+  const partial = fakeFiles({ async listChanges() { return { changes: [{ ...summaryFor(worktree('add-export')), gaps: [{ reason: 'file-unreadable', file: 'changes/add-export/tasks.md' }] }], next: null, completeness: complete }; } });
+  await withService(depsOf({ files: partial }), async h => {
+    const reply = await h.post('changes', { directory: dir });
+    assert.deepEqual(reply.body.completeness, { complete: false, reasons: ['file-unreadable'] });
+  });
+});
+
+test('a command reading carries the gaps of the document walk, and a change that vanished is not an empty walk', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  let mode: 'linked' | 'gone' | 'schema' = 'linked';
+  const files = fakeFiles({
+    async readChange(root, identity) {
+      if (mode === 'gone') return null;
+      const gaps = mode === 'linked'
+        ? [{ reason: 'file-linked' as const, file: 'changes/add-export/specs/link.md' }, { reason: 'path-refused' as const }]
+        : [{ reason: 'schema-not-default' as const }];
+      return { reading: emptyReading(identity, { gaps, documents: [{ id: 'd1', path: 'proposal.md', kind: 'proposal', capability: null, artifact: null, state: 'listed' }] }), completeness: { complete: false, reasons: gaps.map(g => g.reason) } };
+    },
+  });
+  await withService(depsOf({ files, command: fakeCommand(['add-export']) }), async h => {
+    const token = await tokenOf(h, dir);
+    const id = changeBody(dir, token, worktree('add-export'));
+    const linked = await h.post('change', id);
+    assert.equal(linked.status, 200); assert.equal(linked.body.route.kind, 'command');
+    assert.equal(linked.body.completeness.complete, false);
+    assert.ok(linked.body.completeness.reasons.includes('file-linked') && linked.body.completeness.reasons.includes('path-refused'));
+    assert.deepEqual(linked.body.reading.documents.map((d: { id: string }) => d.id), ['d1']);
+    mode = 'gone';
+    const gone = await h.post('change', id);
+    assert.equal(gone.status, 200); assert.equal(gone.body.completeness.complete, false); assert.ok(gone.body.completeness.reasons.includes('file-unreadable'));
+    // The file route's schema facts do not apply to a reading the command made.
+    mode = 'schema';
+    const schema = await h.post('change', id);
+    assert.equal(schema.body.completeness.complete, true); assert.deepEqual(schema.body.reading.gaps, []);
+  });
+});
+
+test('a stale token never joins or waits on a read that holds a valid one; a replaced root never joins the old read', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const held = deferred();
+  const command = fakeCommand(['add-export']);
+  const status = command.status.bind(command);
+  let hold = false;
+  command.status = async (scope, name) => { if (hold) await held.promise; return status(scope, name); };
+  await withService(depsOf({ command }), async h => {
+    const token = await tokenOf(h, dir);
+    const body = changeBody(dir, token, worktree('add-export'));
+    hold = true;
+    const valid = h.post('change', body);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const joined = h.post('change', body);
+    const stale = await h.post('change', changeBody(dir, 'A'.repeat(43), worktree('add-export')));
+    assert.equal(stale.status, 409, 'conflict at once, not busy and not the valid read');
+    const staleDocument = await h.post('document', { ...changeBody(dir, 'A'.repeat(43), worktree('add-export')), document: 'd1' });
+    assert.equal(staleDocument.status, 409);
+    held.resolve();
+    const [a, b] = await Promise.all([valid, joined]);
+    assert.equal(a.status, 200); assert.deepEqual(a.body, b.body);
+    assert.equal(command.log.filter(entry => entry === 'status:add-export').length, 1);
+  });
+  // A list read of one folder, then the folder is replaced while the read still runs: the same request is a different read.
+  const hold2 = deferred();
+  const slow = fakeCommand(['add-export']);
+  const list = slow.list.bind(slow);
+  let block = false;
+  slow.list = async (scope, archived) => { if (block) await hold2.promise; return list(scope, archived); };
+  await withService(depsOf({ command: slow }), async h => {
+    await tokenOf(h, dir);
+    block = true;
+    const first = h.post('changes', { directory: dir });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    renameSync(dir, `${dir}-old`); mkdirSync(path.join(dir, 'openspec/changes/add-export'), { recursive: true });
+    const second = await h.post('changes', { directory: dir });
+    assert.equal(second.status, 503); assert.deepEqual(second.body, { error: 'busy' });
+    hold2.resolve(); await first;
+  });
+});
+
+test('a store document read is keyed by its token', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const storeDir = changesRoot(['trim-notes']);
+  const reader = createConfinedReader();
+  const stores = [{ id: 'shared-specs', root: await reader.open(storeDir) }] as ServiceOnlyStore[];
+  const held = deferred(); let hold = false;
+  const command = fakeCommand(['add-export'], { async stores() { if (hold) await held.promise; return ok(stores); } });
+  await withService(depsOf({ reader, command }), async h => {
+    const chosen = await h.post('changes', { directory: dir, store: 'shared-specs' });
+    const identity: ChangeIdentity = { origin: { kind: 'store', storeId: 'shared-specs' }, name: 'trim-notes', archive: null };
+    hold = true;
+    const valid = h.post('document', { ...changeBody(dir, chosen.body.root.token, identity), document: 'd1' });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const other = await h.post('document', { ...changeBody(dir, 'A'.repeat(43), identity), document: 'd1' });
+    assert.equal(other.status, 503); assert.deepEqual(other.body, { error: 'busy' });
+    held.resolve();
+    assert.equal((await valid).status, 200);
+  });
+});
+
+test('without the service\'s own listing no name of the command goes any further', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const reader = readerWithListing((relative, listed) => (relative === 'changes' ? { state: 'not-read', reason: 'file-unreadable' } : listed));
+  const command = fakeCommand(['add-export']);
+  await withService(depsOf({ reader, command }), async h => {
+    const reply = await h.post('changes', { directory: dir });
+    assert.equal(reply.status, 200); assert.deepEqual(reply.body.changes, []);
+    assert.equal(reply.body.completeness.complete, false); assert.ok(reply.body.completeness.reasons.includes('reply-unusable'));
+    assert.deepEqual(command.names, []); assert.ok(!command.log.some(entry => entry.startsWith('apply:')));
+    // A change read states the route the read really had, even when it ends early.
+    const token = reply.body.root.token;
+    const early = await h.post('change', changeBody(dir, token, worktree('add-export')));
+    assert.equal(early.status, 200);
+    assert.deepEqual(early.body.route, { kind: 'command', reason: null, version: '2.2.0', limitedToDefaultSchema: false });
+    assert.deepEqual(early.body.completeness, { complete: false, reasons: ['file-unreadable'] });
+  });
+});
+
+test('a version that is not a plain tested release is never put in a reply as the command route', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  let version = '9.9.9';
+  const command = fakeCommand(['add-export'], { async probe() { return ok({ version }); } });
+  await withService(depsOf({ command }), async h => {
+    assert.deepEqual((await h.post('changes', { directory: dir })).body.route, { kind: 'file', reason: 'version-not-tested', version: '9.9.9', limitedToDefaultSchema: true });
+    for (const odd of ['2.2.0-beta', '2.2.0\nx', '/home/someone/openspec', '2.2']) {
+      version = odd;
+      const reply = await h.post('changes', { directory: dir });
+      assert.deepEqual(reply.body.route, { kind: 'file', reason: 'version-not-plain', version: null, limitedToDefaultSchema: true }, odd);
+    }
+    assert.deepEqual(command.log, [], 'nothing was run after an unusable version');
+  });
+  assertNoPaths();
+});
+
+test('no command is started once the request\'s timer has ended', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const command = fakeCommand(['add-export'], {
+    async list(scope) { await new Promise<void>(resolve => scope.signal.addEventListener('abort', () => resolve())); return ok([{ name: 'add-export', tasks: null }]); },
+  });
+  await withService(depsOf({ command }), async h => {
+    const reply = await h.post('changes', { directory: dir });
+    assert.ok(reply.body.completeness.reasons.includes('request-timed-out'));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.ok(!command.log.some(entry => entry.startsWith('statusAll')), 'the work after the abort was not started');
+    assert.ok(!command.log.some(entry => entry.startsWith('apply')));
+  }, { facade: { requestDeadlineMs: 60 } });
+});
+
+test('a timed-out store read states the store root\'s token', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const storeDir = changesRoot(['trim-notes']);
+  const reader = createConfinedReader();
+  const stores = [{ id: 'shared-specs', root: await reader.open(storeDir) }] as ServiceOnlyStore[];
+  let hang = false;
+  const command = fakeCommand(['add-export'], {
+    async stores() { return ok(stores); },
+    async list(scope) { if (hang) await new Promise<void>(resolve => scope.signal.addEventListener('abort', () => resolve())); return ok([{ name: 'trim-notes', tasks: null }]); },
+    async statusAll() { return ok([statusFor('trim-notes')]); },
+  });
+  await withService(depsOf({ reader, command }), async h => {
+    const first = await h.post('changes', { directory: dir, store: 'shared-specs' });
+    const storeToken = first.body.root.token;
+    assert.notEqual(storeToken, (await h.post('changes', { directory: dir })).body.root.token);
+    hang = true;
+    const timed = await h.post('changes', { directory: dir, store: 'shared-specs' });
+    assert.ok(timed.body.completeness.reasons.includes('request-timed-out'));
+    assert.equal(timed.body.root.token, storeToken);
+  }, { facade: { requestDeadlineMs: 80 } });
+});
+
+test('a page trimmed to the budget continues after the last summary kept', { skip: skipWindows }, async () => {
+  const names = Array.from({ length: 8 }, (_, i) => `change-${i}`);
+  const dir = changesRoot(names);
+  const command = fakeCommand(names);
+  await withService(depsOf({ command }), async h => {
+    const first = await h.post('changes', { directory: dir });
+    assert.ok(first.body.changes.length > 0 && first.body.changes.length < 8);
+    assert.equal(first.body.completeness.complete, false); assert.ok(first.body.completeness.reasons.includes('budget-reached'));
+    assert.ok(first.body.next && first.body.next.startsWith('c1.'));
+    const second = await h.post('changes', { directory: dir, cursor: first.body.next });
+    assert.equal(second.body.changes[0].identity.name, names[first.body.changes.length]);
+    const seenNames = [...first.body.changes, ...second.body.changes].map((c: ChangeSummary) => c.identity.name);
+    assert.deepEqual(seenNames, names.slice(0, seenNames.length), 'nothing was skipped between the pages');
+  }, { facade: { replyBytes: 1500 } });
+});
+
+test('evidence: an absent lookup runs no command; any gap of the reading withholds the tasks and keeps its cause', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const command = fakeCommand(['add-export']);
+  await withService(depsOf({ command, evidence: null }), async h => {
+    const token = await tokenOf(h, dir);
+    const before = command.log.length;
+    const reply = await h.post('evidence', evidenceBody(dir, token, worktree('add-export')));
+    assert.equal(reply.body.available, false);
+    assert.equal(command.log.length, before, 'no command ran for an evidence read that cannot be answered');
+    assert.equal((await h.post('evidence', evidenceBody(dir, 'A'.repeat(43), worktree('add-export')))).status, 409);
+  });
+  const task: TaskRow = { number: 1, text: 'first', textTruncated: false, checked: false, file: 'tasks.md', line: 2, heading: null };
+  const files = fakeFiles({ async readChange(root, identity) { return { reading: emptyReading(identity, { tasks: [task], taskFiles: [{ file: 'tasks.md', state: 'read' }], gaps: [{ reason: 'schema-unresolved' }] }), completeness: { complete: false, reasons: ['schema-unresolved'] } }; } });
+  const lookup = fakeEvidence();
+  await withService(depsOf({ files, evidence: lookup }), async h => {
+    const token = await tokenOf(h, dir);
+    const reply = await h.post('evidence', evidenceBody(dir, token, worktree('add-export')));
+    assert.deepEqual(lookup.requests[0]!.tasks, []);
+    assert.equal(reply.body.completeness.complete, false); assert.ok(reply.body.completeness.reasons.includes('schema-unresolved'));
+  });
+});
