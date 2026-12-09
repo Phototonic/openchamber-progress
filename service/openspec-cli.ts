@@ -558,14 +558,28 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
     if (trusted !== null && !live.exited) {
       const finished = await new Promise<boolean>(resolve => {
         let settled = false;
+        let killer: ChildLike | undefined;
+        let killerGone = false;
+        let helperExited: () => void = () => undefined;
         const done = (ok: boolean): void => { if (!settled) { settled = true; clearTimeout(timer); resolve(ok); } };
-        const timer = setTimeout(() => done(false), limits.taskkillDeadlineMs);
+        const timer = setTimeout(() => {
+          // The helper missed its deadline: it is ended too, and its exit is awaited (bounded) by `drain()`.
+          if (killer !== undefined && !killerGone) {
+            const helper = killer;
+            track(new Promise<void>(finished => {
+              const backstop = setTimeout(finished, limits.slotBackstopMs);
+              helperExited = () => { clearTimeout(backstop); finished(); };
+              try { helper.kill(); } catch { helperExited(); }
+            }));
+          }
+          done(false);
+        }, limits.taskkillDeadlineMs);
         try {
-          const killer = spawn(trusted.tool, ['/T', '/F', '/PID', String(pid)], {
+          killer = spawn(trusted.tool, ['/T', '/F', '/PID', String(pid)], {
             cwd: trusted.folder, env: { SystemRoot: trusted.systemRoot }, shell: false, detached: false, windowsHide: true, stdio: 'ignore',
           });
-          killer.on('error', () => done(false));
-          killer.on('exit', code => done(code === 0));
+          killer.on('error', () => { killerGone = true; helperExited(); done(false); });
+          killer.on('exit', code => { killerGone = true; helperExited(); done(code === 0); });
         } catch { done(false); }
       });
       if (finished) { observe({ kind: 'stop', how: 'tree', cause }); return; }
@@ -802,9 +816,10 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
             // A store whose id does not match the name pattern is dropped; so is one named twice.
             if (typeof entry.id !== 'string' || !isOpenSpecName(entry.id) || seen.has(entry.id)) continue;
             if (!isSupportedDirectory(entry.root, flavor)) continue;
+            // Another valid store past the bound is not silently left out.
+            if (found.length >= MAX_STORES) return unusable('bound-reached');
             seen.add(entry.id);
             found.push({ id: entry.id, root: entry.root });
-            if (found.length >= MAX_STORES) break;
           }
           const opened: ServiceOnlyStore[] = [];
           for (const store of found) opened.push({ id: store.id, root: await reader.open(store.root).catch((): OpenRoot => ({ state: 'openspec-folder-unusable' })) });

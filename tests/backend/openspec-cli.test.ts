@@ -1500,3 +1500,50 @@ test('a program that is neither node nor openspec is refused whatever the resolv
     ok(await run.runner.probe(fakeRoot('/work/proj')));
   }
 });
+
+test('more valid stores than the bound fail instead of being cut short, and exactly the bound succeeds', { skip: skipWindows }, async () => {
+  const storeIds = (count: number) => Array.from({ length: count }, (_, i) => `store-${String(i).padStart(3, '0')}`);
+  const withStores = (extra: (root: unknown) => unknown[], count: number) => harness({ spawn: calls => delegating(calls, (args, reply) => (args[0] === 'store'
+    ? { ...reply, stores: [...storeIds(count).map(id => ({ id, root: reply.stores[0].root })), ...extra(reply.stores[0].root)] }
+    : reply)) });
+  const exact = withStores(() => [], 64);
+  const { root } = await exact.addRoot('basic');
+  storeRoot(exact);
+  assert.equal(ok(await exact.runner.stores(root)).length, 64);
+  await exact.runner.drain();
+  const over = withStores(() => [], 65);
+  const added = await over.addRoot('basic');
+  storeRoot(over);
+  failedWith(await over.runner.stores(added.root), 'bound-reached');
+  await over.runner.drain();
+  // A repeated or invalid id past the bound is dropped as before and does not count.
+  const noisy = withStores(shared => [{ id: 'store-000', root: shared }, { id: '../x', root: shared }], 64);
+  const again = await noisy.addRoot('basic');
+  storeRoot(noisy);
+  assert.equal(ok(await noisy.runner.stores(again.root)).length, 64);
+  await noisy.runner.drain();
+});
+
+test('Windows: a taskkill that misses its deadline is ended too, drain waits for it, and no helper is left running unbounded', async () => {
+  const setup = windows({ command: () => undefined, killer: () => undefined, limits: { taskkillDeadlineMs: 40, slotBackstopMs: 300 } });
+  failedWith(await setup.runner.list(winScope(), false), 'command-timed-out');
+  await sleep(120);
+  assert.equal(setup.taskkill.length, 1, 'one helper for the one command');
+  assert.deepEqual(setup.taskkill[0]!.killed, [undefined], 'the helper that missed its deadline was ended');
+  setup.children.at(-1)!.finish(1);
+  let drained = false;
+  const waiting = setup.runner.drain().then(() => { drained = true; });
+  await sleep(40);
+  assert.equal(drained, false, 'drain waits for the helper to be gone');
+  setup.taskkill[0]!.finish(1);
+  await waiting;
+  assert.equal(setup.taskkill.length, 1);
+  // A helper that cannot be ended does not hold drain beyond the backstop.
+  const stubborn = windows({ command: () => undefined, killer: () => undefined, limits: { taskkillDeadlineMs: 30, slotBackstopMs: 100 } });
+  failedWith(await stubborn.runner.list(winScope(), false), 'command-timed-out');
+  stubborn.children.at(-1)!.finish(1);
+  const started = Date.now();
+  await stubborn.runner.drain();
+  assert.ok(Date.now() - started < 600);
+  assert.equal(stubborn.taskkill.length, 1);
+});
