@@ -330,7 +330,7 @@ A file path returned by the command MUST NOT be opened, resolved or inspected as
 
 ### Requirement: Command output is untrusted
 
-Names and text returned by the command SHALL be validated before use. A change name SHALL be used only when the service's own listing holds it, and a task only when its file lies inside its change's folder. No absolute path SHALL reach the interface, and text SHALL be passed on as literal data within fixed caps, with shortened text marked.
+Names and text returned by the command SHALL be validated before use. A change name SHALL be used only when the service's own listing holds it, and an apply reply only when every task's file lies inside its change's folder. No absolute path SHALL reach the interface, and text SHALL be passed on as literal data within fixed caps, with shortened text marked.
 
 #### Scenario: A name the listing does not hold
 - **WHEN** a reply names a change that the service's own listing of the root does not hold
@@ -338,7 +338,7 @@ Names and text returned by the command SHALL be validated before use. A change n
 
 #### Scenario: A task names a file outside its change
 - **WHEN** an apply reply lists a task whose file lies outside that change's folder
-- **THEN** the task is dropped before any of its fields is used, and the reading is marked incomplete
+- **THEN** none of that reply's tasks or fields is used, and the reading is marked incomplete
 
 #### Scenario: Paths in a reply to the interface
 - **WHEN** a reading is returned to the interface
