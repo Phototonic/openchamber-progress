@@ -78,6 +78,7 @@ const entries = (...dirs: string[]) => dirs.map(directory => ({ directory, name:
 
 function shellFixture(options: { entry?: boolean; surface?: 'panel' | 'page'; wide?: boolean } = {}) {
   const pending: Pending[] = [];
+  const switches: Array<{ view: string; newHistory: boolean; filter: any }> = [];
   const request = (kind: Pending['kind']) => (host: { isReadCurrent: () => boolean }, _health: unknown, req: unknown) =>
     new Promise(resolve => pending.push({ kind, request: req, live: host.isReadCurrent, resolve }));
   const source = {
@@ -88,7 +89,7 @@ function shellFixture(options: { entry?: boolean; surface?: 'panel' | 'page'; wi
   const view = (name: string, tag = 'section') => (slot: unknown) => { slots[name]!.push(slot); const node = new Element(tag); node.dataset.testid = `slot-${name}`; return node; };
   const modules: Record<string, unknown> = {
     './adapter.ts': adapter, './i18n.ts': i18n, './path.ts': path, './openspec.ts': openspec,
-    './components.ts': { surfaceViewSwitch: (view: string) => { const n = new Element('div'); n.dataset.testid = 'plan-view'; n.dataset.view = view; return n; } },
+    './components.ts': { surfaceViewSwitch: (view: string, _change: unknown, _locale: string, newHistory: boolean, filter: unknown) => { switches.push({ view, newHistory, filter }); const n = new Element('div'); n.dataset.testid = 'plan-view'; n.dataset.view = view; return n; } },
     './source.ts': source,
     './openspec-board-view.ts': { boardView: { renderStageBoard: view('stage'), renderChangeHeader: view('header') }, BOARD_VIEW_CSS: '' },
     './openspec-map-view.ts': { mapView: { renderMap: view('map') }, MAP_VIEW_CSS: '' },
@@ -102,19 +103,21 @@ function shellFixture(options: { entry?: boolean; surface?: 'panel' | 'page'; wi
   runInNewContext(code, { exports, document: documentStub, Date, require: (name: string) => modules[name] ?? {} });
 
   const state = {
-    account: 'account-a' as string | null, session: 's1' as string | null, workspace: entries(DIR, OTHER),
+    account: 'account-a' as string | null, session: 's1' as string | null, directory: DIR as string | null, workspace: entries(DIR, OTHER),
     health: { openspecChanges: 1 } as { openspecChanges?: number } | null, changed: 0, composed: [] as string[], wide: options.wide ?? true,
     evidenceSource: { storeId: 'store-1', binding: { sourceId: 'src', verified: true } } as unknown,
-    compose: async (_text: string) => {}, opened: [] as unknown[], wideListeners: new Set<() => void>(),
+    compose: async (_text: string) => {}, urls: [] as string[], opened: [] as unknown[], wideListeners: new Set<() => void>(),
   };
   const surface = options.surface ?? 'panel';
   const hooks = {
     surface,
     service: (current: () => boolean) => ({ isReadCurrent: current, serviceRequest: () => Promise.reject(new Error('unused')) }),
     health: () => state.health,
-    context: () => ({ account: state.account, session: state.session, workspace: state.workspace }),
+    context: () => ({ account: state.account, session: state.session, directory: state.directory, workspace: state.workspace }),
     evidenceSource: () => state.evidenceSource,
     compose: (text: string) => { state.composed.push(text); return state.compose(text); },
+    openUrl: (url: string) => { state.urls.push(url); },
+    sessionLabel: (id: string) => `label:${id}`,
     changed: () => { state.changed++; },
     now: () => 1_000,
     ...(surface === 'page' ? { wide: { matches: () => state.wide, subscribe: (l: () => void) => { state.wideListeners.add(l); return () => state.wideListeners.delete(l); } } } : {}),
@@ -123,7 +126,7 @@ function shellFixture(options: { entry?: boolean; surface?: 'panel' | 'page'; wi
   reading.attach({ openPlan: (plan: unknown) => state.opened.push(plan) });
   const take = (kind: Pending['kind']) => pending.filter(p => p.kind === kind);
   const settle = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
-  return { exports, reading, state, pending, slots, take, settle };
+  return { exports, reading, state, pending, slots, switches, take, settle };
 }
 
 // --- the switch -----------------------------------------------------------------------------------
@@ -322,6 +325,65 @@ test('Refresh retires the read in flight; only the newest reply is used', async 
   same(f.slots.stage!.at(-1).stage.active.value.changes.map((c: any) => c.identity.name), ['newer']);
 });
 
+test('a directory-only change on the rail retires the reading and reads the new folder', async () => {
+  const f = shellFixture();
+  f.reading.show(DIR);
+  const first = f.take('changes')[0]!;
+  first.resolve(ok(listReply(['add-export'])));
+  await f.settle();
+  f.reading.chooseChange(wt('add-export'));
+  const inFlight = f.take('change')[0]!;
+  const changed = f.state.changed;
+  f.state.directory = OTHER;
+  assert.equal(f.reading.observe(), 'worktree');
+  assert.equal(inFlight.live(), false, 'what was in flight is retired');
+  assert.equal(f.reading.shown, 'stage', 'a change of folder returns to the stage board');
+  assert.ok(f.state.changed > changed);
+  same(f.take('changes')[1]!.request, { directory: OTHER });
+  inFlight.resolve(ok(changeReply('add-export')));
+  f.take('changes')[1]!.resolve(ok(listReply(['other-change'])));
+  await f.settle();
+  f.reading.render('en');
+  same(f.slots.stage!.at(-1).stage.active.value.changes.map((c: any) => c.identity.name), ['other-change']);
+  assert.equal(f.reading.observe(), null, 'the new folder is now the held one');
+});
+
+test('a directory that arrives late on the rail replaces the first listed folder the reading opened on', async () => {
+  const f = shellFixture();
+  f.state.directory = null;
+  f.reading.show(null);
+  same(f.take('changes')[0]!.request, { directory: DIR }, 'with no directory the first listed folder is read');
+  f.state.directory = OTHER;
+  assert.equal(f.reading.observe(), 'worktree');
+  same(f.take('changes')[1]!.request, { directory: OTHER });
+  assert.equal(f.take('changes')[0]!.live(), false);
+});
+
+test('a directory change on the board does not move the reader\'s own scope', () => {
+  const f = shellFixture({ surface: 'page' });
+  f.reading.show(DIR);
+  f.state.directory = OTHER;
+  assert.equal(f.reading.observe(), null);
+  assert.equal(f.take('changes').length, 1);
+});
+
+test('Refresh drops a document reply that was in flight and the next request reads again', async () => {
+  const f = await withChange(shellFixture());
+  f.reading.render('en');
+  const docs = f.slots.map!.at(-1).change.documents;
+  docs.request('proposal');
+  const old = f.take('document')[0]!;
+  f.reading.refresh();
+  old.resolve(ok({ id: 'proposal', path: 'proposal.md', text: 'old text', shortened: false, complete: true, notRead: null }));
+  await f.settle();
+  assert.equal(docs.text('proposal'), null, 'the old reply did not fill the new cache');
+  docs.request('proposal');
+  assert.equal(f.take('document').length, 2, 'the document is read again');
+  f.take('document')[1]!.resolve(ok({ id: 'proposal', path: 'proposal.md', text: 'new text', shortened: false, complete: true, notRead: null }));
+  await f.settle();
+  assert.equal(docs.text('proposal').value.text, 'new text');
+});
+
 // --- a change ---------------------------------------------------------------------------------------
 
 async function withChange(f: ReturnType<typeof shellFixture>, name = 'add-export') {
@@ -410,7 +472,7 @@ test('opening a plan leaves OpenSpec first and hands the plan to the surface', a
   same(f.state.opened, [{ source: 'src', plan: 'P-1' }]);
 });
 
-test('every slot gets the same five callbacks and nothing else that reads or writes', async () => {
+test('every slot gets the same seven callbacks and nothing else that reads or writes', async () => {
   const f = await withChange(shellFixture());
   f.reading.render('en');
   const stage = shellFixture();
@@ -418,7 +480,7 @@ test('every slot gets the same five callbacks and nothing else that reads or wri
   stage.reading.render('en');
   f.slots.stage!.push(...stage.slots.stage!);
   for (const slots of [f.slots.stage!, f.slots.header!, f.slots.map!, f.slots.drafts!]) {
-    for (const slot of slots) same(Object.keys(slot.calls).sort(), ['back', 'chooseChange', 'composeDraft', 'openPlan', 'refresh']);
+    for (const slot of slots) same(Object.keys(slot.calls).sort(), ['back', 'chooseChange', 'composeDraft', 'openPlan', 'openUrl', 'refresh', 'sessionLabel']);
   }
   const keys = (slot: object) => Object.keys(slot).sort();
   same(keys(f.slots.map!.at(-1)), ['calls', 'change', 'locale', 'placement']);
@@ -457,6 +519,35 @@ test('the view switch carries the chosen view to the right slot and a stale sett
   const changed = f.state.changed;
   setView('document');
   assert.equal(f.state.changed, changed, 'a setter of a closed reading is inert');
+});
+
+test('links and session titles go through the frame, and the list filter lives in the reading only', async () => {
+  const f = await withChange(shellFixture());
+  f.reading.render('en');
+  const calls = f.slots.map!.at(-1).calls;
+  calls.openUrl('https://example.test/issue/1');
+  same(f.state.urls, ['https://example.test/issue/1']);
+  assert.equal(calls.sessionLabel('ses_abc'), 'label:ses_abc');
+  assert.equal(f.switches.at(-1)!.filter, undefined, 'only List offers the filter');
+  f.slots.map!.at(-1).change.setView('list');
+  f.reading.render('en');
+  const filter = f.switches.at(-1)!;
+  assert.equal(filter.view, 'list');
+  assert.equal(filter.filter.unfinished, false, 'all tasks by default');
+  const changed = f.state.changed;
+  filter.filter.set(true);
+  assert.equal(f.state.changed, changed + 1);
+  f.reading.render('en');
+  assert.equal(f.switches.at(-1)!.filter.unfinished, true);
+  assert.equal(f.slots.list!.at(-1).change.unfinished, true);
+  f.slots.list!.at(-1).change.setUnfinished(true);
+  assert.equal(f.state.changed, changed + 1, 'no change, no repaint');
+  f.reading.close();
+  filter.filter.set(false);
+  assert.equal(f.state.changed, changed + 2, 'only the close repainted; a setter of a closed reading is inert');
+  await withChange(f);
+  f.reading.render('en');
+  assert.equal(f.slots.map!.at(-1).change.unfinished, false, 'another opening starts with all tasks, nothing was kept');
 });
 
 // --- placement ----------------------------------------------------------------------------------------

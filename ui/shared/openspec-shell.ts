@@ -75,6 +75,10 @@ export interface OpenSpecCalls {
   refresh(): void;
   /** Open this change (from the stage board or the header's chooser). */
   chooseChange(identity: ChangeIdentity): void;
+  /** Open a link through the host. The view decides which links are active: only http and https. */
+  openUrl(url: string): void;
+  /** A reporter session's title from the host's live list, or the short label of its id when the host has none. */
+  sessionLabel(id: string): string;
   /** Append a draft to the active chat composer. Never sends. The shell does not retry, and an uncertain result is not an answer. */
   composeDraft(text: string): Promise<DraftOutcome>;
 }
@@ -136,6 +140,9 @@ export interface ChangeReading {
   evidence: Read<EvidenceReply>;
   view: DetailView;
   setView(view: DetailView): void;
+  /** List's filter: unfinished tasks only. Held in memory for this reading, never stored. */
+  unfinished: boolean;
+  setUnfinished(unfinished: boolean): void;
   documents: DocumentAccess;
 }
 
@@ -197,12 +204,19 @@ export interface OpenSpecHooks {
   service(current: () => boolean): ServiceHost;
   /** The latest health reply; the entry exists only when it advertises OpenSpec reading. */
   health(): { readonly openspecChanges?: unknown } | null;
-  /** The frame's account, the selected session (null on the board) and the host's workspace list right now. */
-  context(): { account: string | null; session: string | null; workspace: readonly WorkspaceEntry[] };
+  /**
+   * The frame's account, the selected session (null on the board), the frame's own directory (the rail's folder, which the host
+   * can change or fill in without changing the session) and the host's workspace list right now.
+   */
+  context(): { account: string | null; session: string | null; directory: string | null; workspace: readonly WorkspaceEntry[] };
   /** The observed progress store and source binding evidence is asked under, or null while the plans are not read. */
   evidenceSource(): { storeId: string; binding: Envelope['sourceBinding'] } | null;
   /** Host compose in append mode. */
   compose(text: string): Promise<void>;
+  /** The frame's own way to open a link (the host opens it; a refusal is toasted). */
+  openUrl(url: string): void;
+  /** A session id as the live snapshot titles it, else its short label. */
+  sessionLabel(id: string): string;
   /** Something painted changed. */
   changed(): void;
   /** Whether the board is at or above the browse breakpoint. Absent on the rail. */
@@ -224,8 +238,11 @@ interface ChangeState {
   change: Read<ChangeReply>;
   evidence: Read<EvidenceReply>;
   view: DetailView;
+  unfinished: boolean;
   selectedDocument: string | null;
   documents: Map<string, Read<OpenSpecDocumentText>>;
+  /** Moves on Refresh: a document reply of an older generation is dropped. */
+  generation: number;
 }
 
 const failedRead = (read: Extract<OpenSpecRead<unknown>, { ok: false }>): Read<never> => ({ state: 'failed', reason: read.reason, failure: read.failure });
@@ -236,6 +253,8 @@ export class OpenSpecReading {
   private shownKind: Shown = 'none';
   private directory: string | null = null;
   private store: string | null = null;
+  /** The frame's directory as it was when the rail's reading began or last moved. */
+  private frameDirectory: string | null = null;
   private scopeProblem: ScopeFacts['unavailable'] = null;
   private list: ListState | null = null;
   private change: ChangeState | null = null;
@@ -278,6 +297,24 @@ export class OpenSpecReading {
    */
   observe(): RetireReason | null {
     if (this.disposed || this.shownKind === 'none') return null;
+    // The rail reads the frame's own directory: the host can move or fill it in without changing the session.
+    if (this.hooks.surface === 'panel') {
+      const now = this.hooks.context().directory;
+      if (now !== this.frameDirectory) {
+        this.frameDirectory = now;
+        this.retired.push('worktree');
+        this.drop();
+        this.directory = now ?? this.hooks.context().workspace[0]?.directory ?? null;
+        this.store = null;
+        this.scopeProblem = null;
+        this.resolveScope();
+        this.gate.observe(this.readingContext());
+        this.shownKind = 'stage';
+        if (this.scopeProblem === null) this.readList(false);
+        this.hooks.changed();
+        return 'worktree';
+      }
+    }
     const reason = this.gate.observe(this.readingContext());
     if (!reason) return null;
     this.retired.push(reason);
@@ -320,6 +357,7 @@ export class OpenSpecReading {
     if (this.disposed || !this.available) return;
     if (this.shownKind === 'change') { this.change = null; this.shownKind = 'stage'; this.hooks.changed(); return; }
     if (this.shownKind === 'stage') return;
+    this.frameDirectory = this.hooks.context().directory;
     this.directory = directory ?? this.hooks.context().workspace[0]?.directory ?? null;
     this.store = null;
     this.scopeProblem = null;
@@ -398,7 +436,7 @@ export class OpenSpecReading {
     if (this.disposed || this.directory === null || this.scopeProblem !== null || !this.list) return;
     const token = this.tokenFor(identity);
     if (token === null) return;
-    this.change = { key: changeKey(this.scope(), identity), identity, token, change: { state: 'loading' }, evidence: { state: 'loading' }, view: 'map', selectedDocument: null, documents: new Map() };
+    this.change = { key: changeKey(this.scope(), identity), identity, token, change: { state: 'loading' }, evidence: { state: 'loading' }, view: 'map', unfinished: false, selectedDocument: null, documents: new Map(), generation: 0 };
     this.shownKind = 'change';
     this.readChange(this.change);
     this.hooks.changed();
@@ -456,10 +494,11 @@ export class OpenSpecReading {
     const existing = held.documents.get(id);
     if (existing && existing.state !== 'failed') return;
     held.documents.set(id, { state: 'loading' });
+    const generation = held.generation;
     const ticket = this.gate.begin(JSON.stringify(['document', held.key, id]));
     const { token, identity } = held, directory = this.directory;
     void readOpenSpecDocumentText(this.hooks.service(ticket.live), this.hooks.health(), { directory, token, identity, document: id }).then(result => {
-      if (!this.accept(ticket) || this.change !== held) return;
+      if (!this.accept(ticket) || this.change !== held || held.generation !== generation) return;
       held.documents.set(id, result.ok ? { state: 'ready', value: result.reply, at: this.now() } : failedRead(result));
       this.hooks.changed();
     });
@@ -472,6 +511,7 @@ export class OpenSpecReading {
     if (this.shownKind === 'change' && this.change) {
       this.change.change = { state: 'loading' };
       this.change.documents = new Map();
+      this.change.generation++;
       this.readChange(this.change);
     } else {
       const archivedOpen = !!this.list?.archived;
@@ -522,6 +562,8 @@ export class OpenSpecReading {
   private calls(): OpenSpecCalls {
     return {
       openPlan: plan => { this.close(); this.openPlan?.(plan); },
+      openUrl: url => { this.hooks.openUrl(url); },
+      sessionLabel: id => this.hooks.sessionLabel(id),
       back: () => this.close(),
       refresh: () => this.refresh(),
       chooseChange: identity => this.chooseChange(identity),
@@ -559,6 +601,8 @@ export class OpenSpecReading {
     return {
       identity: held.identity, change: held.change, evidence: held.evidence, view: held.view,
       setView: view => { if (own() && held.view !== view) { held.view = view; this.hooks.changed(); } },
+      unfinished: held.unfinished,
+      setUnfinished: unfinished => { if (own() && held.unfinished !== unfinished) { held.unfinished = unfinished; this.hooks.changed(); } },
       documents: {
         selected: held.selectedDocument,
         select: id => { if (own()) { held.selectedDocument = id; this.hooks.changed(); } },
@@ -592,7 +636,7 @@ export class OpenSpecReading {
       const slot: ReadingViewSlot = { ...base, change };
       return part('change',
         boardView.renderChangeHeader({ ...base, scope, stage, change, chooser: placement !== 'board', actions: drafts.renderDrafts({ ...base, where: 'change', scope, change }) }),
-        surfaceViewSwitch(change.view, view => change.setView(view), locale),
+        surfaceViewSwitch(change.view, view => change.setView(view), locale, false, change.view === 'list' ? { unfinished: change.unfinished, set: change.setUnfinished } : undefined),
         change.view === 'map' ? mapView.renderMap(slot)
           : change.view === 'list' ? readingViews.renderList(slot)
           : change.view === 'document' ? readingViews.renderDocument(slot) : readingViews.renderHistory(slot));

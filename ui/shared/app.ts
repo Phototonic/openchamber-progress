@@ -23,7 +23,7 @@ import { applyHostReady } from '@openchamber/sdk/ui';
 import type { CleanupAction, SetupAction } from './adapter.ts';
 import { cleanupClosed, cleanupEligible, cleanupMatches, cleanupTarget, initialCleanup, runTidy, tidyConfirmation, selectionConfirmation, selectionTargets, type SelectionRequest, type CleanupPlan, type CleanupScan, type CleanupState, type CleanupTarget } from './cleanup.ts';
 import { beginInfoPaint, commitInfoPaint, el, refreshLabels, retireReadingUi, type Env } from './components.ts';
-import { LiveWorkspace, projectFor, type LiveSnapshot } from './live.ts';
+import { LiveWorkspace, projectFor, sessionLabel, type LiveSnapshot } from './live.ts';
 import { progressItem, progressTargetState, progressTargetRead, type ProgressItem, type ProgressContextState } from './session-context.ts';
 import type { DocumentBody, HealthView, HistoryEntry, PlanActivityState, PlanActivityView, PlanDetail, PlanView, ReadingState, SetupTargets, SetupView, StoreRead } from './model.ts';
 import { LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
@@ -1014,6 +1014,10 @@ export function startView<U>(spec: ViewSpec<U>) {
         isReadCurrent() ? host.serviceRequest(request) : Promise.reject(new Error('Retired read')),
     };
   };
+  /** A link the reader chose: the host opens it, and a refusal is said once in a toast. */
+  const openWebUrl = (url: string) => {
+    void host.openUrl(url).catch(() => host.toast({ kind: 'error', message: APP_COPY[language.snapshot().language].linkFailed }).catch(() => {}));
+  };
   /**
    * The OpenSpec reading, a second kind of reading beside the plan reading: built only when the entry is switched on and the
    * surface is the rail or the board. It holds no storage handle, and it is retired with the frame's caches.
@@ -1022,9 +1026,11 @@ export function startView<U>(spec: ViewSpec<U>) {
     surface: spec.surface === 'panel' ? 'panel' : 'page',
     service: current => guardedHost(current),
     health: () => health as { readonly openspecChanges?: unknown } | null,
-    context: () => ({ account: ctx?.connection?.account ?? null, session: spec.surface === 'panel' ? session?.id ?? null : null, workspace: workspaceEntries(live.snapshot) }),
+    context: () => ({ account: ctx?.connection?.account ?? null, session: spec.surface === 'panel' ? session?.id ?? null : null, directory: spec.surface === 'panel' ? directory : null, workspace: workspaceEntries(live.snapshot) }),
     evidenceSource: () => read && identity ? { storeId: read.storeId, binding: read.binding } : null,
     compose: text => host.compose({ text, mode: 'append' }),
+    openUrl: openWebUrl,
+    sessionLabel: id => sessionLabel(id, live.snapshot, language.snapshot().language),
     changed: () => bump(),
     wide: spec.surface === 'page' && typeof matchMedia === 'function' ? (() => {
       const query = matchMedia('(min-width: 820px)');
@@ -1718,9 +1724,6 @@ export function startView<U>(spec: ViewSpec<U>) {
     const partGeneration = cacheGeneration;
     const canReadPart = () => !disposed && partGeneration === cacheGeneration && currentScope() !== null && readScope === scopeKey(currentScope());
     const pinned = item.kind !== 'ordinary' ? JSON.stringify(item) : null;
-    const openWebUrl = (url: string) => {
-      void host.openUrl(url).catch(() => host.toast({ kind: 'error', message: APP_COPY[language.snapshot().language].linkFailed }).catch(() => {}));
-    };
     const inboxPanel = inbox && read && identity && readScope === scopeKey(currentScope()) ? inbox.panel() : null;
     const env: Env = {
       device: ctx?.device,
