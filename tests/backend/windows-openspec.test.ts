@@ -231,11 +231,14 @@ test('the Node-script stand-in is started through the real node.exe by full path
   assert.deepEqual(records.map(item => item.argv), [['version', '--json'], ['list', '--json']]);
   assert.deepEqual(records.map(item => item.pid), r.started.map(call => call.pid), 'the process that ran the script is the one that was started (no shell in between)');
 
-  // Its environment is the allowlist and nothing else.
+  // The environment the runner gave is the allowlist and nothing else. The system adds a few session variables of its own
+  // to a process of another logon, so those are the only ones the command may see beyond what it was given.
   const allowed = new Set([...WINDOWS_PASSED, 'Path', ...Object.keys(ENVIRONMENT_SWITCHES)].map(lower));
+  const addedBySystem = new Set(['logonserver', 'userdomain', 'username']);
+  for (const call of r.started) assert.deepEqual(Object.keys(call.options.env).filter(name => !allowed.has(lower(name))), [], 'the runner gave variables outside the allowlist');
   for (const item of records) {
-    const extra = Object.keys(item.env).filter(name => !name.startsWith('=') && !allowed.has(lower(name)));
-    assert.deepEqual(extra, [], 'variables outside the allowlist reached the command');
+    const seen = Object.keys(item.env).filter(name => !name.startsWith('=') && !allowed.has(lower(name)));
+    assert.deepEqual(seen.filter(name => !addedBySystem.has(lower(name))), [], 'variables outside the allowlist reached the command');
     assert.equal(item.env.OPENSPEC_TELEMETRY, '0');
   }
   copy.remove();
@@ -357,10 +360,14 @@ test('files reported under the junction and under the real folder read alike, wi
       // The command really saw the spelling this case is about, or the case would prove nothing.
       const cwds = readRecords(r.record).map(item => item.cwd);
       assert.equal(cwds.length, 5, `${label}: version report and four reads`);
-      for (const cwd of cwds) {
+      // The same folder the runner made, as the command saw it (the folders are gone by now, so by name).
+      const made = r.started.filter(call => isNodeProgram(call.program)).map(call => call.options.cwd);
+      assert.equal(made.length, cwds.length, label);
+      cwds.forEach((cwd, index) => {
         assert.equal(cwd.includes('~'), shortState, `${label}: the command's working directory is ${cwd}`);
-        assert.equal(lower(win.dirname(realpathSync.native(cwd))), lower(r.runsDir), `${label}: ${cwd} is a run folder`);
-      }
+        assert.equal(lower(win.basename(cwd)), lower(win.basename(made[index]!)), `${label}: ${cwd} is not the run folder ${made[index]}`);
+        assert.equal(lower(win.dirname(made[index]!)), lower(r.runsDir), `${label}: the run folder is in the dedicated parent`);
+      });
       assert.deepEqual(readdirSync(r.runsDir), [], `${label}: run folders were removed`);
       readings.push({ label, reading });
       copy.remove();
