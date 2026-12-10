@@ -249,6 +249,10 @@ function heldLink(vc: ViewContext<Ui>): PlanView | null {
 function boardPlan(vc: ViewContext<Ui>) {
   return heldOutsideList(vc) ?? derivedBoard(vc).select(vc.ui.selected);
 }
+/** Nothing is recorded here, outside a search: the loaded list is empty and no plan opened from a change is held. */
+function emptyBoard(vc: ViewContext<Ui>) {
+  return !vc.read!.plans.length && vc.ui.filters.session === ALL && !heldOutsideList(vc);
+}
 /** The plan opened from a change while the board's list does not hold it. */
 function heldOutsideList(vc: ViewContext<Ui>): PlanView | null {
   const held = heldLink(vc);
@@ -527,7 +531,7 @@ startView<Ui>({
     if (!v) selectionPlans = visiblePlans(vc);
     selection.reconcile(selectionScope(vc),
       v ? selectionSearchPlans : selectionPlans!, v ? true : !!read.truncated, v ? !!v.page.checked : true);
-    const empty = !v && !read.plans.length && ui.filters.session === ALL;
+    const empty = !v && emptyBoard(vc);
     // Location selects live in Filters: browsing applies them on choice, a search reruns with them.
     let locations: HTMLElement | null = null;
     const filters = derivedBoard(vc).filters;

@@ -258,6 +258,7 @@ try {
 
   /** A plan the board's list read leaves out, as a plan beyond the loaded plans or outside the filters would be. */
   let hideFromList: string | null = null;
+  const EVERY_PLAN = '*';
   const service = (async (q) => {
     const route = world.routes.get(currentRoute)!;
     const url = new URL(q.path, route.base);
@@ -266,7 +267,7 @@ try {
     const body = await res.text();
     if (hideFromList && q.path === '/v1/plans' && res.ok) {
       const reply = JSON.parse(body) as { data?: { id: string }[] };
-      if (Array.isArray(reply.data)) return { status: res.status, body: JSON.stringify({ ...reply, data: reply.data.filter((row) => row.id !== hideFromList) }) };
+      if (Array.isArray(reply.data)) return { status: res.status, body: JSON.stringify({ ...reply, data: reply.data.filter((row) => hideFromList !== EVERY_PLAN && row.id !== hideFromList) }) };
     }
     return { status: res.status, body };
   }) as NonNullable<Parameters<typeof startLanguageFixture>[0]>['service'];
@@ -580,6 +581,23 @@ try {
             await wait(`document.querySelectorAll('[role="option"]').length>1||d.querySelectorAll('[role="option"]').length>1`, 'the chooser lists the other plans');
           }
           checks.push(`${phase}: Open plan on a plan outside the list shows it and keeps the way to other plans`);
+        } finally { hideFromList = null; }
+
+        // The loaded list is empty altogether (a plan recorded since it was read, or an empty list adopted from cache): the plan
+        // opened from the change is shown, not "No plans recorded here".
+        await fresh(cs, { directory: main.realRoot });
+        await openEntry();
+        await openFromBoard('trim-notes');
+        await view('history');
+        await linkedPlans();
+        hideFromList = EVERY_PLAN;
+        try {
+          for (let i = 0; i < 3; i++) { await evaluate(`qa.tick(${js(surface)})`); await sleep(1200); }
+          await click(hook('openspec-linked-0-open'));
+          await wait(`/Trim plan/.test(d.querySelector('[data-testid="plan-detail"]')?.innerText||'')`, 'the plan is shown although the list is empty');
+          assert.equal(await present(hook('empty-state')), false, `${phase}: the empty state is not painted over the opened plan`);
+          assert.equal(await present(hook('openspec-change')), false, `${phase}: OpenSpec was left once the plan was open`);
+          checks.push(`${phase}: Open plan with an empty list shows the plan`);
         } finally { hideFromList = null; }
       }
     }

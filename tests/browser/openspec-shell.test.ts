@@ -1310,6 +1310,8 @@ interface LinkOptions {
   planCleanup?: number;
   /** The detail the frame has cached for the plan (`vc.detailPlan`). */
   cached?: unknown;
+  /** The board's list holds no plan at all. */
+  emptyList?: boolean;
 }
 
 /** The board's own `openPlanFromOpenSpec` and `selectedPlan`, run on stubs of what they read. */
@@ -1320,7 +1322,7 @@ function openPlanFixture(options: LinkOptions = {}) {
   const heads: unknown[] = [];
   const pickers: any[] = [];
   const key = 'src/plan-a';
-  const listed = [{ key: 'src/other' }, ...(options.listed ? [{ key }] : [])];
+  const listed = [...(options.emptyList ? [] : [{ key: 'src/other' }]), ...(options.listed ? [{ key }] : [])];
   const hit = { plan: { key }, task: null };
   const NO_FILTERS = { project: 'all', worktree: 'all', session: 'all' };
   const vc: any = {
@@ -1334,7 +1336,7 @@ function openPlanFixture(options: LinkOptions = {}) {
     detailPlan: () => options.cached ?? null,
   };
   const base: Record<string | symbol, unknown> = {
-    reveals: 0, NO_DRAFT: { d: true }, NO_FILTERS, showingInsights: () => false, opened: [], RECENT_SCOPES: 8, RECENT_OPENED: 8, linked: null, linkTurn: 0, frame: vc,
+    reveals: 0, NO_DRAFT: { d: true }, NO_FILTERS, ALL: 'all', showingInsights: () => false, opened: [], RECENT_SCOPES: 8, RECENT_OPENED: 8, linked: null, linkTurn: 0, frame: vc,
     ownerOf: () => 'owner', isSearching: () => !!options.searching,
     search: { select: (k: string | null) => { calls.push('select:' + k); }, selectedPlan: () => null, clear: () => { calls.push('clear'); } },
     searching: () => (options.searching ? { page: { hits: options.hit ? [hit] : [] }, run: 1 } : null),
@@ -1351,10 +1353,11 @@ function openPlanFixture(options: LinkOptions = {}) {
     viewReadingKey: () => 'k', readingScope: () => 's', viewChoice: { identify() {}, choose() {} },
   };
   const sandbox = new Proxy(base, { has: () => true, get: (t, k) => (k in t ? t[k] : k in globalThis ? (globalThis as any)[k] : stub), set: (t, k, v) => { t[k as string] = v; return true; } });
-  for (const name of ['openPlanFromOpenSpec', 'resolveLinkedPlan', 'heldLink', 'heldOutsideList', 'boardPlan', 'selectedPlan', 'boardChooser']) pageFunction(name, sandbox);
+  for (const name of ['openPlanFromOpenSpec', 'resolveLinkedPlan', 'heldLink', 'heldOutsideList', 'boardPlan', 'selectedPlan', 'boardChooser', 'emptyBoard']) pageFunction(name, sandbox);
   return {
     open: () => (sandbox as any).openPlanFromOpenSpec(vc, { source: 'src', plan: 'plan-a' }) as unknown,
     selected: () => (sandbox as any).selectedPlan(vc) as { key: string } | null,
+    empty: () => (sandbox as any).emptyBoard(vc) as boolean,
     chooser: () => { pickers.length = 0; (sandbox as any).boardChooser(vc, (sandbox as any).selectedPlan(vc), listed); return pickers.at(-1); },
     calls, ui, vc, heads, sandbox, NO_FILTERS,
   };
@@ -1519,6 +1522,17 @@ test('with a plan held outside the list the narrow board still has its chooser, 
   assert.equal(picker.count, 2);
   picker.onChange('src/other');
   assert.equal(f.ui.at(-1)!.selected, 'src/other');
+});
+
+test('a plan held outside an empty list is shown, not the empty state, and has no one-option chooser', async () => {
+  const f = openPlanFixture({ head: linkedHead(false), emptyList: true });
+  assert.equal(f.empty(), true, 'nothing is held: the board says there are no plans');
+  assert.equal(await f.open(), 'opened');
+  assert.equal(f.empty(), false, 'the opened plan is painted although the loaded list is empty');
+  assert.equal(f.selected()!.key, 'src/plan-a');
+  assert.equal(f.chooser(), undefined, 'there is no other plan to choose, so no chooser');
+  f.vc.ui.selected = null;
+  assert.equal(f.empty(), true, 'once the held plan is not the selection the empty state returns');
 });
 
 test('a plan read that is overtaken by another request, or by a frame that moved on, changes nothing', async () => {
