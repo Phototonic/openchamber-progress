@@ -109,10 +109,14 @@ export async function releaseJourneys(o:Parameters<typeof reportingSessionsJourn
   check('real-atomic-finish-replay',JSON.stringify(await report(finish))===JSON.stringify(receipt)&&(await get(finishPlan))?.revision===3);
   stage('release-source-wide-inbox');
   await report({op:'start',plan:'release-decisions',oid:'decisions',rev:0,title:'Source-wide review',items:['review-one','review-two','review-three'].map(id=>({id,title:id,kind:'task',status:'blocked',blocker:{category:id==='review-two'?'review':'decision',reason:'Synthetic choice required',nextAction:'Choose a synthetic format'}}))},b.id);
-  // The rail keeps its Needs you list in the footer bar's sheet; its entry opens it.
-  if(await browser.guest('panel','document.querySelector("[data-testid=needs-you-toggle]")?.getAttribute("aria-expanded")==="false"'))
-    await guestClick('panel','[data-testid="needs-you-toggle"]');
-  await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=needs-you-other-plans] button")'),Boolean,'other plans offered in the sheet');
+  // The rail keeps its Needs you list in the footer bar's sheet; its entry opens it. The entry is not painted until the
+  // rail reads the new plan, and a change of reading closes the sheet, so open it from inside each wait, never once up front.
+  const openNeedsYou=async()=>{
+    const state=await browser.guest<string|null>('panel','document.querySelector("[data-testid=needs-you-toggle]")?.getAttribute("aria-expanded")??null');
+    if(state==='false')await guestClick('panel','[data-testid="needs-you-toggle"]');
+    return state==='true';
+  };
+  await wait(async()=>await openNeedsYou()&&await browser.guest('panel','!!document.querySelector("[data-testid=needs-you-other-plans] button")'),Boolean,'other plans offered in the sheet');
   await guestClick('panel','[data-testid="needs-you-other-plans"] button');
   await wait(()=>browser.guest('panel','document.querySelector("[data-testid=needs-you-count]")?.getAttribute("data-count")'),v=>v==='3','three source-wide inbox tasks');
   check('source-wide-inbox-three-outside-current-session',true);await browser.shot('release-inbox');
@@ -128,8 +132,7 @@ export async function releaseJourneys(o:Parameters<typeof reportingSessionsJourn
   await wait(()=>evaluate('document.querySelector("[data-session-row-box][aria-current=page]")?.innerText.includes("Release inbox reviewer")'),Boolean,'inbox action opens the reported session');
   const requestedPlan='[data-testid="plan-release-decisions"]';
   await wait(()=>browser.guest('panel',`document.querySelector(${javascriptLiteral(requestedPlan)})?.dataset.source===${javascriptLiteral(binding.source.id)}&&!!document.querySelector(${javascriptLiteral(`${requestedPlan} [data-testid="item-review-one"]`)})`),Boolean,'source-qualified reviewer plan and task available');
-  if(await browser.guest('panel','document.querySelector("[data-testid=needs-you-toggle]")?.getAttribute("aria-expanded")==="false"'))
-    await guestClick('panel','[data-testid="needs-you-toggle"]');
+  await wait(openNeedsYou,Boolean,'Needs you sheet open');
   // The rail reveals the current plan's canonical task, then restores focus
   // to the expanded inbox row. Observe the actual transient reveal focus.
   await browser.guest('panel',`(()=>{delete window.fixtureTaskReveal;
