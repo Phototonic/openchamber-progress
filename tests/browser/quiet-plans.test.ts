@@ -19,7 +19,7 @@ test('the board list leaves a quiet-filter empty state to the detail pane', () =
   const tags: string[] = [];
   const globals = {
     frame: {},
-    formatCount, resolveLanguage, selectionControl: () => null, tidyControl: () => null, cleanupNotice: () => null,
+    formatCount, resolveLanguage, libraryHead: () => null, activeCount: () => '0 active', cleanupNotice: () => null,
     derivedBoard: () => derive.get({ ...input, excluded: new Set([plans[0]!.key]) }),
     copy: () => ({ plans: 'Plans', listEmpty: 'No matching plans' }),
     el: () => ({ dataset: {}, setAttribute() {}, append() {} }),

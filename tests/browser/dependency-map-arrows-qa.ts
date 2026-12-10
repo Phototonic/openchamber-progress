@@ -83,7 +83,7 @@ export async function arrowMotionQa(d: Driver, h: ArrowQaHelpers) {
   check('arrows:board:dash-offset-changes', offsets[0] !== offsets[1], undefined, offsets);
   check('arrows:board:blocked-static-with-stop-bar', await guest('page', `const ps=[...d.querySelectorAll('path[data-arrow="blocked"]')];return ps.length===2&&ps.every(p=>p.getAnimations().length===0&&d.querySelector(p.getAttribute('marker-end').slice(4,-1)+' .ap-map-stopbar'))&&!d.querySelector('path[data-arrow="working"] ~ .ap-map-stopbar')`));
   check('arrows:board:decorative-and-non-intercepting', await guest('page', `const layers=[...d.querySelectorAll('${REGION} svg.ap-map-edges')];return layers.length===2&&layers.every(s=>s.getAttribute('aria-hidden')==='true'&&s.getAttribute('focusable')==='false'&&getComputedStyle(s).pointerEvents==='none')&&[...d.querySelectorAll('.ap-map-bead')].every(b=>getComputedStyle(b).pointerEvents==='none'&&!b.hasAttribute('data-from'))`));
-  check('arrows:board:help-arrow-key', await guest('page', `const t=d.querySelector('[data-testid="map-arrow-key"]')?.textContent??'';return /Beads.*work in progress as reported/.test(t)&&/not progress made/.test(t)&&!/\\brunning\\b/i.test(t)&&/Bar: blocked/.test(t)&&/Dashed: skipped/.test(t)&&/Faint: done/.test(t)&&!!d.querySelector('[data-testid="map-arrow-key"]').closest('[data-testid="map-help"]')`));
+  check('arrows:board:help-arrow-key', await guest('page', `const t=d.querySelector('[data-testid="map-arrow-key"]')?.textContent??'';return /Beads.*work in progress as reported/.test(t)&&/not progress made/.test(t)&&!/\\brunning\\b/i.test(t)&&/Bar: blocked/.test(t)&&/Dash: skipped/.test(t)&&/Faint: done/.test(t)&&!!d.querySelector('[data-testid="map-arrow-key"]').closest('[data-testid="map-help"]')`));
   // Waiting inspector line (T8) and the skipped warning alongside it (K).
   await h.select('page', 'T8');
   check('arrows:inspector:waiting-counts', await guest('page', `return [...d.querySelectorAll('[data-testid="map-inspector"] .ap-note')].some(n=>n.textContent==='Waiting on 3 unfinished recorded prerequisites: 1 in progress, 1 blocked.')`));
@@ -158,10 +158,15 @@ export async function arrowMotionQa(d: Driver, h: ArrowQaHelpers) {
   // Hidden: revoked in place; on show, held revalidation cannot let the old DOM restart flow.
   await evaluate(`qa.visibility('page',false);true`); await frames2();
   check('arrows:hidden-revokes-motion', await guest('page', `const r=d.querySelector('${REGION}');return d.documentElement.hasAttribute('data-ap-hidden')&&r.dataset.motion!=='on'&&r.getAnimations({subtree:true}).length===0`));
-  await evaluate(`qa.holds.push({tag:'arrow-show',path:'/v1/plan-graph',frame:'page'});qa.visibility('page',true);true`);
+  // Showing the frame starts its own refresh cycle (docs/ui.md "Stops": beads resume only after the
+  // picture is revalidated), which can read the graph more than once. A hold takes only the first
+  // matching read, so hold every graph read the show can start; otherwise the first one stays held
+  // while a later one legitimately revalidates and the beads rightly resume before the check looks.
+  await evaluate(`for(let i=0;i<6;i++)qa.holds.push({tag:'arrow-show',path:'/v1/plan-graph',frame:'page'});qa.visibility('page',true);true`);
   await wait('page', `qa.held.some(h=>h.tag==='arrow-show')`, 'held revalidation after show'); await frames2();
-  check('arrows:shown-without-revalidation-stays-still', await guest('page', `const r=d.querySelector('${REGION}');return !d.documentElement.hasAttribute('data-ap-hidden')&&r.dataset.motion!=='on'&&r.getAnimations({subtree:true}).length===0`));
-  await evaluate(`qa.release('arrow-show');true`); await moving('page', 3); st = await state('page');
+  const showHolds = await evaluate<number>(`qa.held.filter(h=>h.tag==='arrow-show').length`);
+  check('arrows:shown-without-revalidation-stays-still', await guest('page', `const r=d.querySelector('${REGION}');return !d.documentElement.hasAttribute('data-ap-hidden')&&r.dataset.motion!=='on'&&r.getAnimations({subtree:true}).length===0`), undefined, { graphReadsHeld: showHolds });
+  await evaluate(`qa.holds=qa.holds.filter(h=>h.tag!=='arrow-show');qa.release('arrow-show');true`); await moving('page', 3); st = await state('page');
   check('arrows:revalidated-show-resumes-on-phase', st.phase && st.running === 3, undefined, st);
   await h.list('page'); check('arrows:left-map-no-animation', await guest('page', `return !d.querySelector('${REGION}')&&!d.getAnimations().some(a=>a.animationName==='ap-map-flow')`));
   await h.open('page'); await moving('page', 3);

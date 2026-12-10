@@ -16,7 +16,7 @@ The inbox SHALL enumerate each explicitly blocked task once across active visibl
 
 #### Scenario: No person-facing blockers
 - **WHEN** a complete verified read contains no Needs you item
-- **THEN** the board states that nothing needs the user and the rail shows no Needs you line, even if other blocked work exists
+- **THEN** the board's Needs you entry shows no number or badge and its opened list states that nothing needs the user; the rail shows no Needs you entry, even if other blocked work exists
 - **AND** a failed, unsupported or incomplete read is not presented as a verified empty result
 
 ### Requirement: Honest bounded inbox reads
@@ -108,15 +108,15 @@ A blocked task SHALL be a Needs you item only when the session that reported its
 
 ### Requirement: Compact Needs you presentation
 
-The board SHALL expose one inbox disclosure at its top-bar count; the rail SHALL retain its disclosure below Map/List. Both start collapsed without a saved choice, share the existing rows and actions, and show other blocked work only as a quiet count. The oldest known wait SHALL remain available inside the board list and on the rail count line. Positive incomplete counts carry a plus; unknown coverage MUST NOT become verified zero.
+The board SHALL expose one inbox disclosure at its top-bar count; the rail SHALL expose its inbox as the Needs you entry of its footer bar, opening a sheet. Both share the existing rows and actions, show other blocked work only as a quiet count and start closed, the board unless a choice was saved. The oldest known wait SHALL remain available inside both lists. Positive incomplete counts carry a plus; unknown coverage MUST NOT become verified zero, and zero shows no number or badge.
 
 #### Scenario: Collapsed line
 - **WHEN** two items in scope need the reader and the oldest known wait is 17 hours
-- **THEN** the board trigger names Needs you and its global count; the rail line states its scoped count and oldest wait; each trigger exposes its expanded state
+- **THEN** the board trigger names Needs you and its global count; the rail entry names Needs you and its scoped count, with the oldest wait in its accessible name and at the top of its sheet; each trigger exposes its expanded state
 
 #### Scenario: Nothing in scope on the rail
 - **WHEN** a complete successful read finds nothing in the rail scope or other plans, with nothing hidden
-- **THEN** the rail displays no Needs you line
+- **THEN** the rail footer has no Needs you entry
 
 #### Scenario: Other blocked work
 - **WHEN** four further tasks are blocked without qualifying for Needs you
@@ -125,6 +125,11 @@ The board SHALL expose one inbox disclosure at its top-bar count; the rail SHALL
 #### Scenario: Read failed
 - **WHEN** a read fails or has not found an item yet in an incomplete traversal
 - **THEN** the failure offers the existing recovery without a zero count; incomplete zero shows no number, plus badge or claim of no items
+- **AND** on the rail the failure and its retry are visible at the footer bar without opening the sheet
+
+#### Scenario: Empty board
+- **WHEN** a complete successful read finds nothing that needs the reader anywhere in the verified source
+- **THEN** the board's top-bar entry reads Needs you with no number and no badge, in every language
 
 ### Requirement: Open session and Copy reply never resolve an item
 

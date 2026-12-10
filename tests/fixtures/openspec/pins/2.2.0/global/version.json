@@ -1,0 +1,16 @@
+{
+  "args": [
+    "version",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "schemaVersion": 1,
+    "version": "2.2.0",
+    "install": {
+      "location": "<install>",
+      "packageManager": "npm",
+      "scope": "global"
+    }
+  }
+}

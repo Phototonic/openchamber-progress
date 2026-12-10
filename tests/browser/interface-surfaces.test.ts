@@ -28,32 +28,35 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
   const frameWindow = { innerWidth: 390, addEventListener() {} };
   const el = (_tag: string, _class = '', text = ''): any => ({ text, dataset: {}, classList: { add() {} }, childNodes: [], append(...children: any[]) { this.childNodes.push(...children); nodes.push(...children); }, after(...children: any[]) { nodes.push(...children); }, setAttribute() {}, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] });
   const components = { el, allDone: () => {}, ProgressShell: class {
-      activePanel: string | null = null; selected: string | null = null;
+      activePanel: string | null = null; selected: string | null = null; key = 'frame-key'; opened: unknown[][] = [];
+      panelOpener(_vc: any, kind: string, openPanel?: (kind: string) => void) { const key = this.key; return () => { this.opened.push([kind, key]); this.activePanel = kind; openPanel?.(kind); }; }
       constructor() { shells.push(this); }
       reconcile(_vc: any, plan: any) { const selected = plan?.key ?? null; if (selected !== this.selected) { this.selected = selected; this.activePanel = null; } }
       settingsButton() { return el('button'); }
       switchView() { return el('div'); }
+      documentBack() { return () => {}; }
       paint(_root: any, vc: any, plan: any) { this.reconcile(vc, plan); return !!this.activePanel; }
       reset() { this.selected = null; this.activePanel = null; }
     },
     narrowSurface: () => frameWindow.innerWidth < 320,
     planPicker: (options: any) => { const node = el('div'); node.dataset.testid = 'plan-selector'; node.options = options; nodes.push(node); return node; },
-    planDetail: (...args: any[]) => { lists.push(args); return el('article'); }, surfaceViewSwitch: () => el('div'),
+    planDetail: (...args: any[]) => { lists.push(args); return el('article'); }, documentView: () => el('div'), documentBlock: () => el('div'), surfaceViewSwitch: () => el('div'), listFilterFor: () => undefined,
     quietAge: () => null, quietCheck: () => el('label'), quietNotice: () => null,
     planStatusWord: (status: string) => ({ text: `<${status}>`, dataset: { testid: 'state-word', status } }), statusSeparator: () => ({ text: ', ' }),
     testid: (node: any, id: string) => { node.dataset ??= {}; node.dataset.testid = id; return node; },
-    emptyBlock: (_id: string, title: string, text: string) => ({ text: `${title} ${text}` }), languageBlock: () => ({ text: '' }),
+    emptyBlock: (id: string, title: string, text: string, _compact?: boolean, action?: { label: string; onClick: () => void }) => ({ text: `${title} ${text}`, dataset: { testid: id }, action, querySelector: () => null }), languageBlock: () => ({ text: '' }),
     button: (_p: any, id: string, text: string, click?: () => void) => nodes.push({ text, dataset: { testid: id }, click }), recoveredHeading: (root: any) => root.recovered ?? null, detailsBlock: () => ({ text: '' }), failureFacts: () => [],
-    failureBlock: () => ({ text: 'Read failed' }), retryRead: () => () => {}, loadingBlock: () => ({ text: 'Loading' }) };
+    failureBlock: () => ({ text: 'Read failed' }), retryRead: () => () => {}, recoveredNotice: () => () => 'Progress loaded again', deviceRecoveredNotice: () => () => 'Choices on this device are available again', loadingBlock: () => ({ text: 'Loading' }) };
   const noopController = class { beginPaint() {} claim() { return {}; } };
   const js = ts.transpileModule(readFileSync(new URL(`../../ui/${surface}/main.ts`, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports: any = {};
-  const exposed = surface === 'status' ? 'statusProgress, messages' : surface === 'page' ? 'planList, labelsFor, boardTop, currentTask, surface, footer' : 'picker';
+  const exposed = surface === 'status' ? 'statusProgress, messages' : surface === 'page' ? 'planList, labelsFor, boardTop, currentTask, surface, footer' : 'picker, railFooter';
   const historyIntent = surface === 'page' ? `exports.historyIntent = (key,stage='detail') => { pendingTask = { key, item:'I1', title:'Fixture task', stage, origin:stage==='detail'?'history':'search' }; }; exports.surfacePanel = kind => { shell.activePanel = kind; }; exports.pendingIntent = () => pendingTask; exports.boardContext = vc => { frame = vc; };` : '';
-  runInNewContext(`${js}\nObject.assign(exports, { ${exposed} });\n${historyIntent}`, { exports, document: { addEventListener() {}, getElementById: () => null }, window: frameWindow, require: (path: string) => {
+  runInNewContext(`${js}\nObject.assign(exports, { ${exposed} });\n${historyIntent}`, { exports, queueMicrotask, document: { addEventListener() {}, getElementById: () => null }, window: frameWindow, require: (path: string) => {
     if (overrides[path]) return overrides[path];
     if (childPlanProgressModules[path]) return childPlanProgressModules[path];
-    if (path.endsWith('/app.ts')) return { startView: (value: any) => { spec = value; } };
+    // Every real context has the frame's overlay owner; these contexts open none.
+    if (path.endsWith('/app.ts')) return { startView: (value: any) => { spec = { ...value, paint: (root: any, vc: any) => { vc.overlay ??= { reading: null, current: () => null, close: () => false }; return value.paint(root, vc); } }; } };
     if (path.endsWith('/i18n.ts')) return { resolveLanguage };
     if (path.endsWith('/model.ts')) return model;
     if (path.endsWith('/history-map-reading.ts')) return { restoreHistoryMapFocus() {}, historyMapReading: () => ({ historyNotice: () => null, map() {}, cancel() {} }) };
@@ -78,10 +81,10 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
     if (path.endsWith('/reporting-health-view.ts')) return { reportingHealthBlock: () => ({ text: '' }) };
     if (path.endsWith('/cleanup-view.ts')) return { cleanupNotice: () => null, cleanupBlock: () => el('div') };
     if (path.endsWith('/setup.ts')) return { setupBlock: () => ({ text: '' }), reloadNote: () => null };
-    if (path.endsWith('/census-view.ts')) return { runClaim: () => null, subagentsBlock: () => null };
+    if (path.endsWith('/census-view.ts')) return { runClaim: () => null, subagentsBlock: () => null, subagentLine: () => null, railSubagents: () => null };
     if (path.endsWith('/subagents.ts')) return { rosterFor: () => null };
     if (path.endsWith('/census.ts')) return { censusFor: () => null, planFacts: () => null };
-    if (path.endsWith('/inbox-view.ts')) return { CompactInbox, hiddenInboxAction: () => [], inboxSection: (inbox: unknown, _env: unknown, options: unknown) => ({ dataset: { testid: 'needs-you-inbox' }, inbox, options }) };
+    if (path.endsWith('/inbox-view.ts')) return { CompactInbox, hiddenInboxAction: () => [], railInbox: () => null, inboxSection: (inbox: unknown, _env: unknown, options: unknown) => ({ dataset: { testid: 'needs-you-inbox' }, inbox, options }) };
     return {};
   } });
   return { spec, nodes, exports, shells, maps, lists, window: frameWindow, rendered: () => nodes.map(n => n?.text ?? '').join(' ') };
@@ -94,9 +97,10 @@ function shellContext() {
     ctx: { connection: { account: 'fixture' } }, identity: 'fixture', session: { id: plan.ownerSessionId },
     ui: { filters: scope.NO_FILTERS, selected: plan.key, tab: 'progress', presentation: 'list', archived: false, search: null },
     read: { plans: [plan], binding: { verified: true }, captureEnabled: true }, health: { ready: true, planGraph: 1 },
-    quiet: { hide: true }, live: live.EMPTY_LIVE, env: { locale: 'en', now: 0, live: live.EMPTY_LIVE, boundSource: plan.sourceId, unverifiedSources: new Set() },
+    cleanup: { pending: false }, quiet: { hide: true }, live: live.EMPTY_LIVE, env: { locale: 'en', now: 0, live: live.EMPTY_LIVE, boundSource: plan.sourceId, unverifiedSources: new Set() },
     detailResult: () => ({ current: () => true, result: { ok: true, plan, detail: { items } } }),
     detail: () => null, detailPlan: () => null, summary: () => null, returnSummary: () => null, document: () => null,
+    overlay: { reading: null, current: () => null, close: () => false },
   };
   return { vc, plan };
 }
@@ -145,6 +149,94 @@ test('rail reconciles a previous plan panel before choosing the cached plan Map 
   assert.equal(h.maps.at(-1)[3], true, 'selected Map is active for the new plan on its first paint');
   assert.equal(h.nodes.some(n => n?.dataset?.testid === 'painted-map'), true);
   assert.equal(h.lists.length, 0, 'must not render List under a pressed Map switch');
+});
+
+test('rail: the footer bar ends every plan view after the reading, and a surface panel paints none', async () => {
+  let alerts: unknown[] = [];
+  const retried: string[] = [];
+  const alert = (id: string) => ({ dataset: { testid: `${id}-alert` }, querySelectorAll: () => [{ closest: () => ({ dataset: { testid: `${id}-retry` } }), addEventListener: () => retried.push(id) }] });
+  const part = (id: string) => ({ id, group: { text: id, dataset: { testid: `${id}-group` }, querySelector: () => ({ dataset: { testid: `${id}-entry` } }) }, alerts: alerts.filter((a: any) => a.dataset.testid === `${id}-alert`) });
+  const overrides = {
+    '../shared/census-view.ts': { runClaim: () => null, railSubagents: () => part('subagents') },
+    '../shared/inbox-view.ts': { CompactInbox, revealInboxTask() {}, railInbox: () => part('needs-you') },
+    '../shared/revision-history-reading.ts': { revisionHistory: () => ({ text: 'History', dataset: {} }) },
+  };
+  const paint = (presentation: string, panel: string | null = null, close = () => false) => {
+    const h = surfaceHarness('panel', overrides), { vc, plan } = shellContext();
+    vc.ui.presentation = presentation; vc.inbox = { model: {} };
+    vc.history = () => null; vc.requestHistory = () => {}; vc.runs = () => null; vc.live = live.EMPTY_LIVE;
+    vc.overlay = { reading: 'reading', current: () => (panel ? { id: 'subagents', kind: 'sheet' } : null), close };
+    if (panel) { h.shells[0].selected = plan.key; h.shells[0].activePanel = panel; }
+    const appended: any[] = [];
+    h.spec.paint({ dataset: {}, prepend() {}, append: (...nodes: any[]) => { appended.push(...nodes); h.nodes.push(...nodes); }, querySelector: () => null }, vc);
+    return appended;
+  };
+  for (const presentation of ['list', 'map', 'document', 'history']) {
+    const appended = paint(presentation);
+    const bar = appended.at(-1);
+    assert.equal(bar?.dataset?.testid, 'rail-footer', `${presentation}: the bar is the last node the rail paints`);
+    assert.equal(appended.filter(n => n?.dataset?.testid === 'rail-footer').length, 1);
+    const groups = bar.childNodes.at(-1).childNodes.map((n: any) => n.dataset.testid);
+    assert.deepEqual(groups, ['subagents-group', 'needs-you-group'], 'sub-agents first, then Needs you');
+  }
+  // Failed and stale lines with their retries sit at the bar, above the entries, in part order.
+  alerts = [alert('needs-you'), alert('subagents')];
+  const withAlerts = paint('list').at(-1);
+  const box = withAlerts.childNodes[0];
+  assert.equal(box.dataset.testid, 'rail-footer-alerts', 'the alerts lead the bar');
+  assert.deepEqual(box.childNodes.map((n: any) => n.dataset.testid), ['subagents-alert', 'needs-you-alert']);
+  assert.deepEqual(withAlerts.childNodes.at(-1).childNodes.map((n: any) => n.dataset.testid), ['subagents-group', 'needs-you-group']);
+  assert.deepEqual(retried.sort(), ['needs-you', 'subagents'], 'each retry hands focus to its own entry on success');
+  alerts = [];
+  for (const panel of ['sessions', 'setup', 'troubleshooting']) {
+    let closed = 0;
+    const appended = paint('list', panel, () => { closed++; return true; });
+    assert.equal(appended.some(n => n?.dataset?.testid === 'rail-footer'), false, `${panel}: no bar under a surface panel`);
+    await Promise.resolve();
+    assert.equal(closed, 1, `${panel}: an open sheet whose entry is gone closes`);
+  }
+});
+
+test('rail: an open sheet closes on the no-read and action-context paints, which have no footer bar', async () => {
+  for (const state of ['no-read', 'action-context'] as const) {
+    const h = surfaceHarness('panel'), { vc } = shellContext();
+    let closed = 0;
+    vc.overlay = { reading: 'reading', current: () => ({ id: 'needs-you', kind: 'sheet' }), close: () => { closed++; return true; } };
+    vc.failure = null; vc.retry = () => {}; vc.handoff = () => {};
+    if (state === 'no-read') vc.read = null;
+    else { vc.progressContext = 'invalid'; vc.progressAction = false; }
+    const appended: any[] = [];
+    h.spec.paint({ dataset: {}, prepend() {}, append: (...nodes: any[]) => { appended.push(...nodes); h.nodes.push(...nodes); }, querySelector: () => null }, vc);
+    assert.equal(appended.some(n => n?.dataset?.testid === 'rail-footer'), false, `${state}: no bar`);
+    await Promise.resolve();
+    assert.equal(closed, 1, `${state}: the open sheet closes after the paint`);
+  }
+});
+
+test('rail: an open sheet stays while its entry only waits for a first read, and closes when the entry is gone', async () => {
+  const h = surfaceHarness('panel');
+  for (const [pending, expected] of [[['subagents'], 0], [[], 1]] as const) {
+    let closed = 0;
+    const vc: any = { overlay: { reading: 'reading', current: () => ({ id: 'subagents', kind: 'sheet' }), close: () => { closed++; return true; } }, handoff() {} };
+    // Needs you is painted, the sub-agent part is not (a new run visit has not read yet, or nothing to show).
+    const needsYou = { id: 'needs-you', group: { dataset: {}, querySelector: () => ({ dataset: { testid: 'needs-you-toggle' } }) }, alerts: [] };
+    h.exports.railFooter(vc, [needsYou], pending);
+    await Promise.resolve();
+    assert.equal(closed, expected, pending.length ? 'a pending sub-agent sheet stays open' : 'a sheet whose entry is gone closes');
+  }
+});
+
+test('rail: a successful bar retry focuses its entry; the device-store retry says saved choices came back', () => {
+  const h = surfaceHarness('panel');
+  const handoffs: any[] = [], clicks: Record<string, () => void> = {};
+  const vc: any = { overlay: { reading: 'reading', current: () => null, close: () => false }, handoff: (h: any) => handoffs.push(h) };
+  const retry = (hook: string) => ({ querySelectorAll: () => [{ closest: () => ({ dataset: { testid: hook } }), addEventListener: (_: string, f: () => void) => { clicks[hook] = f; } }] });
+  const part = { id: 'needs-you', group: { dataset: {}, querySelector: () => ({ dataset: { testid: 'needs-you-toggle' } }) }, alerts: [retry('needs-you-retry'), retry('needs-you-device-retry')] };
+  h.exports.railFooter(vc, [part]);
+  clicks['needs-you-retry']!(); clicks['needs-you-device-retry']!();
+  const root = { querySelector: (s: string) => (s === '[data-testid="needs-you-toggle"]' ? 'entry' : null) };
+  assert.deepEqual(handoffs.map(x => x.heading(root)), ['entry', 'entry'], 'focus goes to the part\'s entry');
+  assert.deepEqual(handoffs.map(x => x.notice()), ['Progress loaded again', 'Choices on this device are available again']);
 });
 
 test('leaving History cancels a delayed current-task reveal before it can read or navigate', () => {
@@ -197,6 +289,33 @@ for (const surface of ['panel', 'status', 'page']) test(`${surface}: actual empt
   assert.match(rendered(), surface === 'page' ? /Current plans/ : /No session selected/);
   assert.doesNotMatch(rendered(), /Сессия не выбрана|Текущие планы/);
   assert.equal(vc.ui, ui);
+});
+
+// Setup not done: the rail and the board each say so and offer one Set up action that opens Setup.
+// The shell's own opener is the Settings menu's: same frame key, and Setup's status is requested (a read).
+for (const surface of ['panel', 'page']) for (const [locale, words] of Object.entries({
+  en: { title: 'Agent Progress is not set up yet', help: 'Connect it to OpenCode to start showing plans.', action: 'Set up' },
+  ru: { title: 'Agent Progress ещё не настроен', help: 'Подключите его к OpenCode, чтобы видеть планы.', action: 'Настроить' },
+  'zh-CN': { title: '尚未设置 Agent Progress', help: '连接 OpenCode 即可显示计划。', action: '开始设置' },
+})) test(`${surface}/${locale}: setup not done offers one Set up action that opens Setup and requests its status`, () => {
+  const h = surfaceHarness(surface);
+  let statusReads = 0;
+  const vc: any = { ui: { presentation: 'list', tab: 'progress', archived: false, filters: {}, search: null }, env: { locale }, quiet: { hide: true }, language: {}, session: { id: 'A' },
+    health: { ready: false }, read: null, failure: null, setup: {}, ctx: {}, identity: 'test', sessionSubscriptions: 0, requestSetup: () => { statusReads++; } };
+  const root = { prepend: (...children: any[]) => h.nodes.push(...children), append: (...children: any[]) => h.nodes.push(...children) };
+  h.spec.paint(root, vc);
+  const notices = h.nodes.filter(n => n?.dataset?.testid === 'setup-needed');
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].text, `${words.title} ${words.help}`, 'says setup is needed, with help about setup (never the plan-picker help)');
+  assert.equal(notices[0].action?.label, words.action);
+  assert.deepEqual(h.shells[0].opened, [], 'painting opens nothing');
+  notices[0].action.onClick();
+  assert.deepEqual(h.shells[0].opened, [['setup', 'frame-key']]);
+  assert.equal(statusReads, 1, 'Setup status is requested: a read, no setup mutation');
+  // Setup open: the notice stays, without a button that would do nothing.
+  h.nodes.length = 0;
+  h.spec.paint(root, vc);
+  assert.equal(h.nodes.find(n => n?.dataset?.testid === 'setup-needed').action, undefined);
 });
 
 test('panel: a pinned scope offers a localized Show current session that hands focus off before resetting', () => {

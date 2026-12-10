@@ -101,9 +101,9 @@ const zh: typeof en = {
   },
 };
 const PANEL_COPY = {
-  en: { intro: 'If something looks wrong, copy this summary into a support request; it contains no plan text or file paths.', refresh: 'Check again' },
-  ru: { intro: 'Если что-то не так, скопируйте эту сводку в обращение в поддержку; в ней нет текста плана или путей к файлам.', refresh: 'Проверить снова' },
-  'zh-CN': { intro: '如果发现问题，请将此摘要复制到支持请求中；它不包含计划文本或文件路径。', refresh: '重新检查' },
+  en: { intro: 'The summary contains no plan text or file paths.', refresh: 'Check again' },
+  ru: { intro: 'В сводке нет текста плана и путей к файлам.', refresh: 'Проверить снова' },
+  'zh-CN': { intro: '摘要不包含计划文本或文件路径。', refresh: '重新检查' },
 };
 export function reportingHealthBlock(p:ReturnType<ReportingHealth['claim']>, locale='en', facts?: HTMLElement){
   const language=resolveLanguage('auto',locale);

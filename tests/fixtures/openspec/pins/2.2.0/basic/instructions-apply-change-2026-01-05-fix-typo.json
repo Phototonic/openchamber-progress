@@ -1,0 +1,19 @@
+{
+  "args": [
+    "instructions",
+    "apply",
+    "--change",
+    "2026-01-05-fix-typo",
+    "--json"
+  ],
+  "exitCode": 1,
+  "stdout": {
+    "status": [
+      {
+        "severity": "error",
+        "code": "change_error",
+        "message": "Change '2026-01-05-fix-typo' not found. Available changes:\n  add-export\n  outline-only\n  trim-notes"
+      }
+    ]
+  }
+}

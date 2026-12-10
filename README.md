@@ -16,14 +16,14 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
 ## Why you'll like it
 
 - **At a glance, then in depth.** A map or task list sits below the plan's progress bar, followed by *Needs you* and *Sub-agents*. Expand a task for its reason, next step, prerequisites and who's on it.
-- **See who reported an update.** In a plan's **List**, open **Activity** below the tasks. Page back to earlier updates to see who reported them and which task IDs they named.
+- **See who reported an update.** In a plan's **History**, open **Activity** below the revisions. Page back to earlier updates to see who reported them and which task IDs they named.
 - **See how the work connects.** Plans with recorded prerequisites open on an interactive dependency map, with pan, zoom, keyboard navigation and a clear *Ready* / *Unlocks next* view. Blue beads travel along the arrows from a task reported working to the tasks waiting on it, and an arrow from a blocked task ends in a stop bar.
 - **Know when it's your turn.** *Needs you* shows decisions and reviews the main session asks you to handle, with **Open session**, **Copy reply** and **Hide**.
 - **Watch your sub-agents.** Running sub-agents get one line each. When your coordinator prepares several handoffs, each waiting note shows which handoff its tasks belong to.
 - **Open the right session's progress.** Choose **Open Agent Progress** in a session's menu, even while another chat is visible. The panel stays on the clicked session. Choose **Show current session** to follow the visible chat again without closing the rail; see [what happens when you reopen it](docs/ui.md#native-session-entry-and-optional-host-context).
 - **Read the saved plan.** Choose **Document** beside **Map** and **List**.
-- **Plan views and actions.** Switch between Map, List, Document and History. **Copy update** and **Handoff note** open previews; use the **Settings** gear for language, Setup and Troubleshooting.
-- **Make room for current plans.** The rail and board hide active plans that haven’t reported in seven days by default. Use **Hide quiet** by the rail plan chooser or board Filters to change that. No reports does not mean the work has stopped or finished.
+- **Plan views and actions.** Switch between Map, List, Document and History. In the rail, **More** holds **Copy update**, **Handoff note**, **Preview completions**, **Hide quiet plans** and **Settings** (language, Setup and Troubleshooting); the board has the same plan actions in its plan **More** and keeps a **Settings** gear.
+- **Make room for current plans.** The rail and board hide active plans that haven’t reported in seven days by default. Use **Hide quiet plans** in the rail's **More**, or the board's **Filters**, to change that. No reports does not mean the work has stopped or finished.
 - **Close a plan you no longer need.** Choose **More → Finish as cancelled** and confirm. History and unfinished tasks stay available; the action does not stop running agents.
 - **Honest and private.** Progress comes from what agents deliberately report, never from guesses. Everything stays in a local store on your machine.
 - **Built for everyone.** Full keyboard support, tested with the Orca screen reader, and friendly to forced colours and zoom.
@@ -36,8 +36,8 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
     <th width="50%">Work Status</th>
   </tr>
   <tr>
-    <td align="center"><img src="docs/images/readme/rail.png" alt="Right rail: plan chooser with Settings and More, Hide quiet beside small Copy update and Handoff note buttons, the plan title with two linked work chips, the progress bar, and the List view with Now, Blocked and Up next tasks" width="390"></td>
-    <td align="center"><img src="docs/images/readme/work-status.png" alt="Work Status: plan title with position picker, progress bar, running and Needs you counts, and Open progress" width="322"></td>
+    <td align="center"><img src="docs/images/readme/rail.png" alt="Right rail in dark theme: the plan title with its picker and More, the Waiting for you state word with the 3/13 bar, the Map, List, Document and History switch with its filter menu, the List with Now, Blocked and Up next tasks, and a footer bar with Nothing running now and Needs you" width="390"></td>
+    <td align="center"><img src="docs/images/readme/work-status.png" alt="Work Status: plan title with position picker, the In progress state word with the 3/8 count and bar, the running count and Open progress" width="322"></td>
   </tr>
   <tr>
     <td>The current session's plan, right beside your chat.</td>
@@ -47,7 +47,7 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
     <th colspan="2">Fullscreen board</th>
   </tr>
   <tr>
-    <td colspan="2" align="center"><img src="docs/images/readme/board-search.png" alt="Fullscreen board: a search for pages in the top bar beside Hide quiet, Filters, Needs you and Settings; the matching task is highlighted in the plan's List, under a header with linked work chips, Copy update, Handoff note and More" width="820"></td>
+    <td colspan="2" align="center"><img src="docs/images/readme/board-search.png" alt="Fullscreen board: a search for pages in the top bar beside Filters, Needs you and Settings; the matching task is highlighted in the plan's List, under a header with the Waiting for you state word, the 3/13 count and More" width="820"></td>
   </tr>
   <tr>
     <td colspan="2">Every plan across projects, worktrees and sessions, with search, filters, history and the dependency map.</td>
@@ -63,7 +63,7 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
    ```
 
 2. Review the **Add a plugin to OpenCode** disclosure and choose **Allow and enable**. The plugin runs with your account's full access inside OpenCode.
-3. In **Agent progress**, open the **Settings** gear and choose **Setup**. Review what changes on your computer, then confirm. Setup creates a private progress folder, connects it to OpenCode, turns on recording and checks that it works. No global plugin installation is needed. Agents with `agent_progress_report` receive guidance without special prompts or agent names; reporting still depends on the agent following that guidance.
+3. In **Agent progress**, open **More → Settings → Setup** (on the board, the **Settings** gear → **Setup**). Review what changes on your computer, then confirm. Setup creates a private progress folder, connects it to OpenCode, turns on recording and checks that it works. No global plugin installation is needed. Agents with `agent_progress_report` receive guidance without special prompts or agent names; reporting still depends on the agent following that guidance.
 
 No build step or dependency install is needed. Prefer a download? Each version is also published as a ZIP on [GitHub Releases](https://github.com/Phototonic/openchamber-progress/releases).
 
@@ -78,6 +78,7 @@ No build step or dependency install is needed. Prefer a download? Each version i
 - **Three interface languages.** Use **Settings → Language** to follow OpenChamber or choose English, Russian or Simplified Chinese. Progress summaries follow the choice; plan and task text is never translated.
 - **Calm, qualified counts.** A `+` means a number may be low; **Some counts may be incomplete** explains it once, with **Load more** when available. Technical limits stay in **Troubleshooting → Advanced details** and the support summary.
 - **Phone views.** Open the rail or fullscreen board on a phone, with larger touch controls and a tap/pan/pinch dependency map. Physical-phone acceptance is deferred to the live release; current checks use browser emulation.
+- **Following OpenSpec changes.** The interface reads the OpenSpec changes of a worktree and shows them read-only: a stage board (Planning, Ready, In progress, Complete, Archived), and for one change its Map, List, Document and History, with the plans your agents reported for it kept apart from the files. **Explore**, **Propose**, **Apply** and **Archive** only add a fixed draft to the active chat for you to review and send; nothing is sent, run or changed for you. Open it from **More → OpenSpec changes** on the rail, or from the **Plans** menu on the board. It runs the `openspec` command when it is installed in a form and at a release the extension has been tested with, and otherwise reads the files directly. The extension declares the programs it may start (`openspec`, `node` to run OpenSpec's own script, and `taskkill` on Windows to stop a command), so OpenChamber asks you to review the service's permissions once after updating. See [what it does](docs/ui.md#openspec-changes).
 - **Windows setup and upgrades.** New setup and migration run in short, resumable steps with visible progress rather than one long request. Windows no longer starts PowerShell for permission checks, which had blocked OpenCode while the companion loaded. See [setup and recovery limits](docs/setup.md#install-review-confirm).
 
 - **Child reports are deliberate.** Assigned children with reporting permission receive their task brief only after verified binding, on a naturally occurring context. A first-turn-only child may finish without reporting. A bare final handoff records a claim only; an explicit combined handoff can atomically report assigned task changes too. Neither means the coordinator accepted the work. Optional host agent/resource labels are context, not task authority; Workflows navigation is not offered on the current SDK.

@@ -17,7 +17,7 @@ jobs:
     # Ubuntu 22.04 lets the standalone browser sandbox use user namespaces
     # without changing Ubuntu 24.04's AppArmor policy or disabling the sandbox.
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -28,7 +28,7 @@ jobs:
           ref: ${{ inputs.ref || 'dev' }}
           persist-credentials: false
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.19.0
       - name: Set up Bun
@@ -64,6 +64,11 @@ jobs:
         run: timeout -k 5 120 node --experimental-strip-types tests/browser/quiet-plans-qa.ts --source --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS/quiet-plans"
       - name: Plan activity
         run: timeout -k 5 120 node --experimental-strip-types tests/browser/plan-activity-qa.ts --source --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS/plan-activity"
+      - name: Reading views
+        run: timeout -k 5 240 node --experimental-strip-types tests/browser/reading-views-qa.ts --source --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS/reading-views"
+      - name: OpenSpec changes
+        # The real-command rehearsal needs installed releases and is left out here; set AP_OPENSPEC_REAL_ROOT to run it locally.
+        run: timeout -k 5 480 node --experimental-strip-types tests/browser/openspec-changes-qa.ts --source --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS/openspec-changes"
       - name: Cleanup
         run: bash scripts/run-cleanup-qa.sh "$CHROMIUM_PATH" "$ARTIFACTS/cleanup"
       - name: Upload rendered driver screenshots and results

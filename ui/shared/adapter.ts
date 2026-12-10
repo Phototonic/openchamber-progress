@@ -6,6 +6,12 @@ import { PLAN_USER_CANCEL, PLAN_USER_CANCEL_MAX_BYTES, type UserCancelReceipt, t
 import { BLOCKER_LIMITS, LIMITS, REPORTED_DURATIONS_LIMITS, MANAGED_ACTION_CODES, MANAGED_ACTION_STAGES, identifier, type PlanActivityRequest, type PlanActivityRow, type PlanGraphRequest, type PlanGraphRead } from '../../shared/progress.ts';
 import { GRAPH_LIMITS, graphInteger, graphItems } from '../../shared/plan-graph.ts';
 import { PLAN_RELATIONS, readChildPlanRollup, readPlanRelations } from '../../shared/plan-relations.ts';
+import {
+  INCOMPLETE_REASONS, OPENSPEC_FLAG_REVISION, OPENSPEC_LIMITS, ROUTE_REASONS, TEXT_CAPS, identityKey, isAbsolutePathText, isChangeIdentity, isOpenSpecName, isReasonCode, isRelativePath, isRootToken, isStage, isValidRouteInfo,
+  type ArtifactCounts, type ArtifactStatus, type Artifact, type ChangeIdentity, type ChangeReading, type ChangeReply, type ChangeRequest, type ChangesReply, type ChangesRequest, type ChangeSummary, type Completeness,
+  type DocumentEntry, type DocumentKind, type DocumentReply, type DocumentRequest, type EvidenceReply, type EvidenceRequest, type Gap, type IncompleteReason, type LinkedPlan, type PlanRef,
+  type ReasonCode, type RegisteredStore, type RootState, type RouteInfo, type RouteReason, type StageOrUnknown, type StoreList, type TaskCounts, type TaskEvidence, type TaskFile, type TaskRow, type TaskTracking, type UnattachedPlan, type UnmatchedReportedTask,
+} from '../../shared/openspec.ts';
 import { parseTurnObservation } from './turn-observation.ts';
 import { parseManagedFreshStepProgress, parseManagedStepProgress } from './setup-steps.ts';
 import type { CaptureRequest, CaptureEntry, CaptureIndex, CaptureComparison, CaptureIdentity } from '../../shared/document-comparison.ts';
@@ -55,7 +61,7 @@ function versions(v: Rec) {
   }
 }
 
-export function parseHealth(body: string): HealthView & { planComposerHandoff?: 1; state?: 'starting' | 'unconfigured' | 'ready' | 'refused' } {
+export function parseHealth(body: string): HealthView & { planComposerHandoff?: 1; openspecChanges?: typeof OPENSPEC_FLAG_REVISION; state?: 'starting' | 'unconfigured' | 'ready' | 'refused' } {
   const v: unknown = JSON.parse(body);
   check(isRec(v) && v.ok === true && typeof v.ready === 'boolean', 'The progress service did not report its health.');
   versions(v);
@@ -63,7 +69,8 @@ export function parseHealth(body: string): HealthView & { planComposerHandoff?: 
   const composer = v.planComposerHandoff === 1 ? { planComposerHandoff: 1 as const } : {};
   const userCancel: Pick<HealthView, 'planUserCancel'> = v.ready && v.planUserCancel === PLAN_USER_CANCEL ? { planUserCancel: PLAN_USER_CANCEL } : {};
   const state = v.state === 'starting' || v.state === 'unconfigured' || v.state === 'ready' || v.state === 'refused' ? v.state : undefined;
-  return { ...(v.ready === true && v.historyCounts === 1 ? { historyCounts: 1 as const } : {}), ...(v.ready === true && v.taskHistory === 1 ? { taskHistory: 1 as const } : {}), ...(v.ready === true && v.planInsights === 1 ? { planInsights: 1 as const } : {}), ...composer, ...(state ? {state} : {}), ready: v.ready, sqlite: v.sqlite === true, node: optStr(runtime.node), diagnostics: Array.isArray(v.diagnostics) ? v.diagnostics.filter(isStr) : [], ...(v.planGraph === 1 ? { planGraph: 1 as const } : {}), ...(v.ready && v.planRelations === PLAN_RELATIONS ? { planRelations: PLAN_RELATIONS } : {}), ...(v.ready && v.childPlanProgress === 1 ? { childPlanProgress: 1 as const } : {}), ...(v.planCleanup === 1 ? { planCleanup: 1 as const } : {}), ...(v.planCleanupActive === 1 ? { planCleanupActive: 1 as const } : {}), ...userCancel, ...(v.planChangeDigests === 1 ? { planChangeDigests: 1 as const } : {}), ...(v.planTaskSearch === 1 ? { planTaskSearch: 1 as const } : {}), ...(v.documentCaptureComparison === 1 ? { documentCaptureComparison: 1 as const } : {}), ...(v.subagentRuns === 1 ? { subagentRuns: 1 as const } : {}), ...(supportsNeedsYou(v.needsYouInbox) ? { needsYouInbox: 1 as const } : {}), ...(supportsDelegationIntent(v.delegationIntent) ? { delegationIntent: 1 as const } : {}), ...(v.ready === true && v.labelledDelegations === LABELLED_DELEGATIONS ? { labelledDelegations: LABELLED_DELEGATIONS } : {}), ...(v.ready === true && v.reportedDurations === 1 ? { reportedDurations: 1 as const } : {}) };
+  const openspec = v.ready === true && v.openspecChanges === OPENSPEC_FLAG_REVISION ? { openspecChanges: OPENSPEC_FLAG_REVISION } : {};
+  return { ...openspec, ...(v.ready === true && v.historyCounts === 1 ? { historyCounts: 1 as const } : {}), ...(v.ready === true && v.taskHistory === 1 ? { taskHistory: 1 as const } : {}), ...(v.ready === true && v.planInsights === 1 ? { planInsights: 1 as const } : {}), ...composer, ...(state ? {state} : {}), ready: v.ready, sqlite: v.sqlite === true, node: optStr(runtime.node), diagnostics: Array.isArray(v.diagnostics) ? v.diagnostics.filter(isStr) : [], ...(v.planGraph === 1 ? { planGraph: 1 as const } : {}), ...(v.ready && v.planRelations === PLAN_RELATIONS ? { planRelations: PLAN_RELATIONS } : {}), ...(v.ready && v.childPlanProgress === 1 ? { childPlanProgress: 1 as const } : {}), ...(v.planCleanup === 1 ? { planCleanup: 1 as const } : {}), ...(v.planCleanupActive === 1 ? { planCleanupActive: 1 as const } : {}), ...userCancel, ...(v.planChangeDigests === 1 ? { planChangeDigests: 1 as const } : {}), ...(v.planTaskSearch === 1 ? { planTaskSearch: 1 as const } : {}), ...(v.documentCaptureComparison === 1 ? { documentCaptureComparison: 1 as const } : {}), ...(v.subagentRuns === 1 ? { subagentRuns: 1 as const } : {}), ...(supportsNeedsYou(v.needsYouInbox) ? { needsYouInbox: 1 as const } : {}), ...(supportsDelegationIntent(v.delegationIntent) ? { delegationIntent: 1 as const } : {}), ...(v.ready === true && v.labelledDelegations === LABELLED_DELEGATIONS ? { labelledDelegations: LABELLED_DELEGATIONS } : {}), ...(v.ready === true && v.reportedDurations === 1 ? { reportedDurations: 1 as const } : {}) };
 }
 
 /**
@@ -1056,4 +1063,395 @@ export function parsePlanGraph(body: string, r: PlanGraphRequest): PlanGraphRead
   check(v.complete === true && graphInteger(v.itemCount) && Array.isArray(v.items) && v.itemCount === v.items.length, 'Incomplete graph reply.');
   let items; try { items = graphItems(v.items, true); } catch { throw new ContractError('Invalid graph items.'); }
   return { ...(v as unknown as PlanGraphRead), sourceBinding: { ...b } as PlanGraphRead['sourceBinding'], cleanup: { ...c } as PlanGraphRead['cleanup'], items };
+}
+
+// ---------------------------------------------------------------------------------------------
+// OpenSpec change reading (shared/openspec.ts): four POST routes, one strict parser each.
+// Each parser rebuilds the reply field by field: unknown fields are ignored (never copied on),
+// a malformed or self-contradicting reply is refused whole, and every incomplete mark, gap,
+// continuation and lower bound the service sent is kept. A reply is also checked against the
+// request that asked for it, so a late or foreign reply cannot pass for this one.
+// ---------------------------------------------------------------------------------------------
+
+const OS_CURSOR_CHARS = 4096;
+const OS_DOCUMENT_ID = /^[\x21-\x7e]{1,128}$/;
+const OS_MAX_STORES = 256;
+const OS_MAX_GAPS = 256;
+const OS_MAX_PLANS = 256;
+/** Documents also list the entries that are not written or not read, so a change may list more than its file bound. */
+const OS_MAX_DOCUMENTS = OPENSPEC_LIMITS.filesPerChange * 2;
+/** The reply byte check is the real bound; these only stop an absurd list early. An artifact graph is far smaller than a task list. */
+const OS_MAX_ARTIFACTS = OPENSPEC_LIMITS.tasksPerChange;
+/** One linked plan may carry a plan's worth of tasks, and several plans may be linked. */
+const OS_MAX_EVIDENCE = OS_MAX_PLANS * LIMITS.planItems;
+const WIRE_LIFECYCLES: readonly string[] = ['active', 'finished', 'cancelled', 'failed'];
+const OS_COMPLETE_FORBIDS: readonly string[] = [...INCOMPLETE_REASONS, 'conflict'];
+
+const osText = (v: unknown, cap: number): v is string => isStr(v) && v.length <= cap && !v.includes('\0');
+const osCursor = (v: unknown): v is string => isStr(v) && v.length > 0 && v.length <= OS_CURSOR_CHARS && !v.includes('\0');
+
+export function openSpecEnabled(health: { readonly openspecChanges?: unknown } | null | undefined): boolean {
+  return health?.openspecChanges === OPENSPEC_FLAG_REVISION;
+}
+
+// --- requests ---------------------------------------------------------------------------------
+
+function osDirectory(directory: unknown): string {
+  check(isStr(directory) && directory.length > 0 && directory.length <= OPENSPEC_LIMITS.directoryChars && !directory.includes('\0') && isAbsolutePathText(directory), 'An OpenSpec request needs an absolute directory.');
+  return directory;
+}
+
+function osIdentityWire(identity: unknown): ChangeIdentity {
+  check(isChangeIdentity(identity), 'An OpenSpec request names an unusable change.');
+  return { origin: identity.origin.kind === 'store' ? { kind: 'store', storeId: identity.origin.storeId } : { kind: 'worktree' }, name: identity.name, archive: identity.archive };
+}
+
+function osSend(body: Rec): string {
+  const text = JSON.stringify(body);
+  check(new TextEncoder().encode(text).length <= LIMITS.requestBytes, 'An OpenSpec request exceeds the request limit.');
+  return text;
+}
+
+/** Bodies carry the directory, so they are POST bodies only; none of it ever reaches a query. Optional keys are omitted, never null. */
+export function openSpecChangesBody(r: ChangesRequest): string {
+  check(r.store === undefined || isOpenSpecName(r.store), 'An OpenSpec request names an unusable store.');
+  check(r.archived === undefined || typeof r.archived === 'boolean', 'An OpenSpec request has an unusable archived flag.');
+  check(r.cursor === undefined || osCursor(r.cursor), 'An OpenSpec request has an unusable continuation.');
+  return osSend({ directory: osDirectory(r.directory), ...(r.store !== undefined ? { store: r.store } : {}), ...(r.archived !== undefined ? { archived: r.archived } : {}), ...(r.cursor !== undefined ? { cursor: r.cursor } : {}) });
+}
+
+function osRootBinding(r: ChangeRequest): Rec {
+  check(isRootToken(r.token), 'An OpenSpec request needs the root token of its list.');
+  return { directory: osDirectory(r.directory), token: r.token, identity: osIdentityWire(r.identity) };
+}
+
+export const openSpecChangeBody = (r: ChangeRequest): string => osSend(osRootBinding(r));
+
+export function openSpecDocumentBody(r: DocumentRequest): string {
+  check(isStr(r.document) && OS_DOCUMENT_ID.test(r.document), 'An OpenSpec request names an unusable document.');
+  check(r.cursor === undefined || osCursor(r.cursor), 'An OpenSpec request has an unusable continuation.');
+  return osSend({ ...osRootBinding(r), document: r.document, ...(r.cursor !== undefined ? { cursor: r.cursor } : {}) });
+}
+
+export function openSpecEvidenceBody(r: EvidenceRequest): string {
+  check(identifier(r.storeId) && isRec(r.binding) && (r.binding.sourceId === null || identifier(r.binding.sourceId)) && typeof r.binding.verified === 'boolean', 'An OpenSpec evidence request needs the observed store and binding.');
+  return osSend({ ...osRootBinding(r), storeId: r.storeId, binding: { sourceId: r.binding.sourceId, verified: r.binding.verified } });
+}
+
+// --- reply parts ------------------------------------------------------------------------------
+
+function osReply(body: string, what: string): Rec {
+  check(body.length <= OPENSPEC_LIMITS.replyBytes && new TextEncoder().encode(body).length <= OPENSPEC_LIMITS.replyBytes, `The OpenSpec ${what} reply exceeds its budget.`);
+  const v: unknown = JSON.parse(body);
+  check(isRec(v), `The OpenSpec ${what} reply is not an object.`);
+  return v;
+}
+
+const osList = (v: unknown, max: number, what: string): unknown[] => { check(Array.isArray(v) && v.length <= max, `The OpenSpec reply has an unreadable ${what} list.`); return v; };
+const osBool = (v: unknown, what: string): boolean => { check(typeof v === 'boolean', `The OpenSpec reply has an unreadable ${what}.`); return v; };
+const osCount = (v: unknown, what: string): number => { check(isInt(v) && v >= 0, `The OpenSpec reply has an unreadable ${what}.`); return v; };
+const osReason = (v: unknown): ReasonCode => { check(isReasonCode(v), 'The OpenSpec reply has an unknown reason.'); return v; };
+const osIncomplete = (v: unknown): IncompleteReason => { check((INCOMPLETE_REASONS as readonly unknown[]).includes(v), 'The OpenSpec reply has an unknown reason for a missing part.'); return v as IncompleteReason; };
+
+function osCompleteness(v: unknown): Completeness {
+  check(isRec(v), 'The OpenSpec reply has no completeness.');
+  const complete = osBool(v.complete, 'completeness');
+  const reasons = osList(v.reasons, OS_MAX_GAPS, 'reason').map(osReason);
+  // Complete never rides with a reason that says something is missing; incomplete without a reason still keeps its mark.
+  check(!complete || !reasons.some(r => OS_COMPLETE_FORBIDS.includes(r)), 'The OpenSpec reply is complete yet names a missing part.');
+  return { complete, reasons };
+}
+
+function osGaps(v: unknown): Gap[] {
+  return osList(v, OS_MAX_GAPS, 'gap').map((g): Gap => {
+    check(isRec(g), 'The OpenSpec reply has an unreadable gap.');
+    const reason = osReason(g.reason);
+    if (g.file === undefined) return { reason };
+    check(isRelativePath(g.file), 'The OpenSpec reply has an unreadable gap file.');
+    return { reason, file: g.file };
+  });
+}
+
+function osRoute(v: unknown): RouteInfo {
+  check(isRec(v) && (v.kind === 'command' || v.kind === 'file') && typeof v.limitedToDefaultSchema === 'boolean', 'The OpenSpec reply has an unreadable route.');
+  check(v.reason === null || (ROUTE_REASONS as readonly unknown[]).includes(v.reason), 'The OpenSpec reply has an unknown route reason.');
+  check(v.version === null || isStr(v.version), 'The OpenSpec reply has an unreadable version.');
+  const route: RouteInfo = { kind: v.kind, reason: v.reason as RouteReason | null, version: v.version, limitedToDefaultSchema: v.limitedToDefaultSchema as boolean };
+  check(isValidRouteInfo(route), 'The OpenSpec reply has a route that contradicts itself.');
+  return route;
+}
+
+function osIdentity(v: unknown): ChangeIdentity {
+  check(isRec(v) && isRec(v.origin), 'The OpenSpec reply has an unreadable change identity.');
+  const origin: ChangeIdentity['origin'] = v.origin.kind === 'store' && isStr(v.origin.storeId) ? { kind: 'store', storeId: v.origin.storeId } : { kind: 'worktree' };
+  check(v.origin.kind === 'store' || v.origin.kind === 'worktree', 'The OpenSpec reply has an unreadable change origin.');
+  const identity = { origin, name: v.name, archive: v.archive };
+  check(isChangeIdentity(identity), 'The OpenSpec reply has an unusable change identity.');
+  return identity;
+}
+
+function osArtifactCounts(v: unknown): ArtifactCounts {
+  check(isRec(v), 'The OpenSpec reply has unreadable artifact counts.');
+  const done = osCount(v.done, 'artifact count'), total = osCount(v.total, 'artifact count'), skipped = osCount(v.skipped, 'artifact count');
+  check(done <= total, 'The OpenSpec artifact counts contradict themselves.');
+  return { done, total, skipped, exact: osBool(v.exact, 'artifact count') };
+}
+
+/**
+ * The three honest shapes keep their marks: not written is exact, unread or unknown tracking is a lower bound with
+ * no total, and only a read file has a total. A total beside `exact: false` (or a lower bound that claims exactness) is refused.
+ */
+function osTaskCounts(v: unknown): TaskCounts {
+  check(isRec(v) && (['tracked', 'none', 'not-written', 'unknown'] as readonly unknown[]).includes(v.tracking), 'The OpenSpec reply has unreadable task counts.');
+  const tracking = v.tracking as TaskTracking;
+  const checked = osCount(v.checked, 'task count'), exact = osBool(v.exact, 'task count');
+  check(v.total === null || (isInt(v.total) && v.total >= checked), 'The OpenSpec reply has an unreadable task total.');
+  const total = v.total as number | null;
+  if (tracking === 'not-written' || tracking === 'none') check(checked === 0 && total === null && exact, 'The OpenSpec task counts contradict their tracking.');
+  else check(total === null ? !exact : exact, 'The OpenSpec task counts claim exactness they cannot have.');
+  return { tracking, checked, total, exact };
+}
+
+/** What the stage may claim from the counts alone; the rule itself is the service's. */
+function osStageAgrees(identity: ChangeIdentity, stage: StageOrUnknown, tasks: TaskCounts, artifactsKnown: boolean): boolean {
+  if ((stage === 'archived') !== (identity.archive !== null)) return false;
+  if (stage === 'archived' || stage === 'unknown') return true;
+  if (!tasks.exact || tasks.tracking === 'unknown' || !artifactsKnown) return false;
+  if (stage === 'complete') return tasks.tracking === 'tracked' && tasks.total !== null && tasks.total > 0 && tasks.checked === tasks.total;
+  if (stage === 'in-progress') return tasks.checked > 0 && tasks.checked !== tasks.total;
+  if (stage === 'ready') return tasks.checked === 0;
+  return true;
+}
+
+function osSummary(v: unknown, request: ChangesRequest): ChangeSummary {
+  check(isRec(v), 'The OpenSpec reply has an unreadable change.');
+  const identity = osIdentity(v.identity);
+  const stage = v.stage as StageOrUnknown;
+  check(stage === 'unknown' || isStage(stage), 'The OpenSpec reply has an unknown stage.');
+  const artifacts = v.artifacts === null ? null : osArtifactCounts(v.artifacts);
+  const tasks = osTaskCounts(v.tasks);
+  check(v.nameValid === isOpenSpecName(identity.name), 'The OpenSpec reply misjudges a change name.');
+  check(identity.origin.kind === 'store' ? identity.origin.storeId === request.store : request.store === undefined, 'The OpenSpec reply lists a change of another origin.');
+  check((identity.archive !== null) === (request.archived === true), 'The OpenSpec reply lists a change of another archive state.');
+  check(osStageAgrees(identity, stage, tasks, artifacts !== null), 'The OpenSpec stage contradicts the counts.');
+  return { identity, nameValid: v.nameValid as boolean, stage, artifacts, tasks, gaps: osGaps(v.gaps) };
+}
+
+/**
+ * Artifacts keep the schema's order. Ids are unique, every prerequisite is another listed artifact, there is no cycle, and a
+ * status agrees with the graph: blocked names exactly the prerequisites that are neither done nor skipped, ready has none, and a skipped
+ * artifact satisfies what depends on it. `null` (schema not resolved) stays null: nothing is invented.
+ *
+ * `trimmed` is for a list the service shortened to fit its reply budget (marked `budget-reached`): the artifacts that remain
+ * may name a prerequisite that was dropped, so only what a prefix of a sound graph still guarantees is checked.
+ */
+function osArtifacts(v: unknown, trimmed = false): Artifact[] | null {
+  if (v === null) return null;
+  const rows = osList(v, OS_MAX_ARTIFACTS, 'artifact').map((a): Artifact => {
+    check(isRec(a) && osText(a.id, TEXT_CAPS.artifactId) && a.id.length > 0 && (['done', 'ready', 'blocked', 'skipped'] as readonly unknown[]).includes(a.status), 'The OpenSpec reply has an unreadable artifact.');
+    const ids = (list: unknown) => osList(list, OS_MAX_ARTIFACTS, 'prerequisite').map(x => { check(osText(x, TEXT_CAPS.artifactId) && x.length > 0, 'The OpenSpec reply has an unreadable prerequisite.'); return x; });
+    return { id: a.id, requires: ids(a.requires), status: a.status as ArtifactStatus, missing: ids(a.missing) };
+  });
+  const byId = new Map(rows.map(a => [a.id, a] as const));
+  check(byId.size === rows.length, 'The OpenSpec artifacts repeat an id.');
+  const satisfied = (id: string) => byId.get(id)!.status === 'done' || byId.get(id)!.status === 'skipped';
+  for (const a of rows) {
+    check(new Set(a.requires).size === a.requires.length && a.requires.every(r => r !== a.id && (trimmed || byId.has(r))), 'The OpenSpec artifacts name a prerequisite that is not an artifact.');
+    if (trimmed) {
+      // A blocked artifact still waits on something it requires; the rest needs the whole graph.
+      check(a.missing.every(m => a.requires.includes(m)) && (a.status === 'blocked' ? a.missing.length > 0 : a.missing.length === 0), 'A trimmed artifact names its missing prerequisites wrongly.');
+      continue;
+    }
+    const unmet = a.requires.filter(r => !satisfied(r));
+    if (a.status === 'blocked') check(unmet.length > 0 && a.missing.length === unmet.length && a.missing.every(m => unmet.includes(m)), 'A blocked artifact does not name what it waits for.');
+    else check(a.missing.length === 0, 'An artifact that is not blocked names missing prerequisites.');
+    if (a.status === 'ready') check(unmet.length === 0, 'A ready artifact still waits for a prerequisite.');
+  }
+  const state = new Map<string, 1 | 2>();
+  const visit = (id: string): void => {
+    if (state.get(id) === 2) return;
+    check(state.get(id) !== 1, 'The OpenSpec artifacts depend on each other in a circle.');
+    state.set(id, 1);
+    for (const r of byId.get(id)!.requires) if (byId.has(r)) visit(r);
+    state.set(id, 2);
+  };
+  for (const a of rows) visit(a.id);
+  return rows;
+}
+
+function osCountsMatch(graph: Artifact[], counts: ArtifactCounts): boolean {
+  const skipped = graph.filter(a => a.status === 'skipped').length;
+  return counts.skipped === skipped && counts.done === graph.filter(a => a.status === 'done').length && counts.total === graph.length - skipped;
+}
+
+function osApplyIds(v: unknown, artifacts: Artifact[] | null): string[] {
+  const ids = osList(v, OS_MAX_ARTIFACTS, 'apply').map(x => { check(osText(x, TEXT_CAPS.artifactId) && x.length > 0, 'The OpenSpec reply has an unreadable apply requirement.'); return x; });
+  check(new Set(ids).size === ids.length && (artifacts === null || ids.every(id => artifacts.some(a => a.id === id))), 'The OpenSpec apply step names something that is not an artifact.');
+  return ids;
+}
+
+function osTaskFiles(v: unknown): TaskFile[] {
+  const files = osList(v, OPENSPEC_LIMITS.filesPerChange, 'task file').map((f): TaskFile => {
+    check(isRec(f) && isRelativePath(f.file, TEXT_CAPS.filePath) && (f.state === 'read' || f.state === 'not-written' || f.state === 'not-read'), 'The OpenSpec reply has an unreadable task file.');
+    if (f.state === 'not-read') return { file: f.file, state: 'not-read', reason: osIncomplete(f.reason) };
+    check(f.reason === undefined, 'A task file that was read or is not written carries a reason.');
+    return { file: f.file, state: f.state };
+  });
+  check(new Set(files.map(f => f.file)).size === files.length, 'The OpenSpec reply repeats a task file.');
+  return files;
+}
+
+function osTaskRows(v: unknown): TaskRow[] {
+  const seen = new Set<string>();
+  return osList(v, OPENSPEC_LIMITS.tasksPerChange, 'task').map((t): TaskRow => {
+    check(isRec(t) && isInt(t.number) && t.number >= 0 && osText(t.text, TEXT_CAPS.taskText) && typeof t.textTruncated === 'boolean' && typeof t.checked === 'boolean'
+      && isRelativePath(t.file, TEXT_CAPS.filePath) && isInt(t.line) && t.line >= 1 && (t.heading === null || osText(t.heading, TEXT_CAPS.heading)), 'The OpenSpec reply has an unreadable task.');
+    // A task is placed by its file and line; two with one place would let evidence land on the wrong one.
+    const key = JSON.stringify([t.file, t.line]);
+    check(!seen.has(key), 'The OpenSpec reply repeats a task position.');
+    seen.add(key);
+    return { number: t.number, text: t.text, textTruncated: t.textTruncated as boolean, checked: t.checked as boolean, file: t.file, line: t.line, heading: t.heading as string | null };
+  });
+}
+
+function osDocuments(v: unknown): DocumentEntry[] {
+  const rows = osList(v, OS_MAX_DOCUMENTS, 'document').map((d): DocumentEntry => {
+    check(isRec(d) && isStr(d.id) && OS_DOCUMENT_ID.test(d.id) && isRelativePath(d.path, TEXT_CAPS.filePath)
+      && (['proposal', 'design', 'spec', 'tasks', 'artifact'] as readonly unknown[]).includes(d.kind) && (d.state === 'listed' || d.state === 'not-written' || d.state === 'not-read'), 'The OpenSpec reply has an unreadable document.');
+    check(d.capability === null || (d.kind === 'spec' && osText(d.capability, TEXT_CAPS.filePath)), 'A document names a capability it cannot have.');
+    check(d.kind === 'artifact' ? osText(d.artifact, TEXT_CAPS.artifactId) && (d.artifact as string).length > 0 : d.artifact === null, 'A document names an artifact it cannot have.');
+    const entry: DocumentEntry = { id: d.id, path: d.path, kind: d.kind as DocumentKind, capability: d.capability as string | null, artifact: d.artifact as string | null, state: d.state };
+    if (d.state === 'not-read') return { ...entry, reason: osIncomplete(d.reason) };
+    check(d.reason === undefined, 'A document that is not unread carries a reason.');
+    return entry;
+  });
+  check(new Set(rows.map(d => d.id)).size === rows.length, 'The OpenSpec reply repeats a document id.');
+  return rows;
+}
+
+// --- the four replies -------------------------------------------------------------------------
+
+export function parseOpenSpecChanges(body: string, request: ChangesRequest): ChangesReply {
+  const v = osReply(body, 'changes');
+  const route = osRoute(v.route);
+  const root = v.root;
+  check(isRec(root) && (['ready', 'no-openspec-folder', 'openspec-folder-unusable'] as readonly unknown[]).includes(root.state), 'The OpenSpec reply has an unreadable root.');
+  const rootState = root.state as RootState;
+  check(root.token === null || (rootState === 'ready' && isRootToken(root.token)), 'The OpenSpec root token does not match its state.');
+  const stores = v.stores;
+  check(isRec(stores), 'The OpenSpec reply has an unreadable store list.');
+  let storeList: StoreList;
+  if (stores.state === 'listed') {
+    const listed = osList(stores.stores, OS_MAX_STORES, 'store').map((s): RegisteredStore => { check(isRec(s) && isOpenSpecName(s.id), 'The OpenSpec reply has an unreadable store.'); return { id: s.id }; });
+    check(new Set(listed.map(s => s.id)).size === listed.length, 'The OpenSpec reply repeats a store.');
+    storeList = { state: 'listed', stores: listed };
+  } else {
+    check(stores.state === 'unavailable', 'The OpenSpec reply has an unreadable store list state.');
+    storeList = { state: 'unavailable', reason: osReason(stores.reason) };
+  }
+  const page = request.archived === true ? OPENSPEC_LIMITS.archivedChangesPerPage : OPENSPEC_LIMITS.activeChangesPerPage;
+  const changes = osList(v.changes, page, 'change').map(c => osSummary(c, request));
+  check(new Set(changes.map(c => JSON.stringify(c.identity))).size === changes.length, 'The OpenSpec reply repeats a change.');
+  check(rootState === 'ready' || changes.length === 0, 'The OpenSpec reply lists changes of a root it cannot read.');
+  // A ready root has a token, except when the reply names no root to bind to: a store that is not registered, not available or needs the command answers ready with no token and no changes.
+  check(root.token !== null || changes.length === 0, 'The OpenSpec reply lists changes without a root token.');
+  check(v.next === null || osCursor(v.next), 'The OpenSpec reply has an unreadable continuation.');
+  check(v.next === null || v.next !== request.cursor, 'The OpenSpec continuation does not advance.');
+  return { route, root: { state: rootState, token: root.token as string | null }, stores: storeList, changes, next: v.next as string | null, completeness: osCompleteness(v.completeness) };
+}
+
+export function parseOpenSpecChange(body: string, request: ChangeRequest): ChangeReply {
+  const v = osReply(body, 'change');
+  const route = osRoute(v.route);
+  const r = v.reading;
+  check(isRec(r), 'The OpenSpec reply has no reading.');
+  const identity = osIdentity(r.identity);
+  check(identityKey({ account: '', directory: '' }, identity) === identityKey({ account: '', directory: '' }, request.identity), 'The OpenSpec reading is for another change.');
+  const stage = r.stage as StageOrUnknown;
+  check(stage === 'unknown' || isStage(stage), 'The OpenSpec reply has an unknown stage.');
+  check(r.nameValid === isOpenSpecName(identity.name), 'The OpenSpec reply misjudges a change name.');
+  const sc = r.schema;
+  check(isRec(sc) && (sc.name === null || osText(sc.name, TEXT_CAPS.schemaName)) && typeof sc.resolved === 'boolean', 'The OpenSpec reply has an unreadable schema.');
+  const completeness = osCompleteness(v.completeness);
+  const artifactCounts = r.artifactCounts === null ? null : osArtifactCounts(r.artifactCounts);
+  // The service shortens a reply that would not fit by halving its lists, and marks it `budget-reached`; the counts and the apply facts
+  // keep the whole graph's numbers. A list that falls short of its own counts (or is empty beside apply requirements) in such a reply is
+  // taken as trimmed: it is kept, and the checks that need the whole graph are not made. Without the mark, or when the list does add up
+  // to its counts, every check is made.
+  const marked = !completeness.complete && completeness.reasons.includes('budget-reached');
+  const loose = marked ? osArtifacts(r.artifacts, true) : null;
+  const trimmed = loose !== null && artifactCounts !== null && (!osCountsMatch(loose, artifactCounts) || (loose.length === 0 && Array.isArray(r.applyRequires) && r.applyRequires.length > 0));
+  const artifacts = trimmed ? loose : osArtifacts(r.artifacts);
+  const graph = trimmed ? null : artifacts;
+  check((artifacts === null) === (artifactCounts === null), 'The OpenSpec artifacts and their counts disagree on being known.');
+  if (graph && artifactCounts) check(osCountsMatch(graph, artifactCounts), 'The OpenSpec artifact counts do not match the artifacts.');
+  const applyRequires = osApplyIds(r.applyRequires, graph), applyMissing = osApplyIds(r.applyMissing, graph);
+  check(applyMissing.every(id => applyRequires.includes(id)), 'The OpenSpec apply step misses something it does not require.');
+  if (graph) {
+    const satisfied = (id: string) => ['done', 'skipped'].includes(graph.find(a => a.id === id)!.status);
+    check(applyMissing.length === applyRequires.filter(id => !satisfied(id)).length && applyMissing.every(id => !satisfied(id)), 'The OpenSpec apply step contradicts the artifacts.');
+  }
+  const taskCounts = osTaskCounts(r.taskCounts);
+  const taskFiles = osTaskFiles(r.taskFiles);
+  check(!taskFiles.some(f => f.state === 'not-read') || !taskCounts.exact, 'The OpenSpec task counts claim exactness beside an unread task file.');
+  check(osStageAgrees(identity, stage, taskCounts, artifacts !== null), 'The OpenSpec stage contradicts the counts.');
+  if (graph && identity.archive === null && stage !== 'unknown') check((stage === 'planning') === (applyMissing.length > 0), 'The OpenSpec stage contradicts the apply step.');
+  const reading: ChangeReading = {
+    identity, nameValid: r.nameValid as boolean, stage, gaps: osGaps(r.gaps), taskCounts,
+    schema: { name: sc.name as string | null, resolved: sc.resolved as boolean },
+    artifacts, artifactCounts, applyRequires, applyMissing,
+    taskFiles, tasks: osTaskRows(r.tasks), documents: osDocuments(r.documents),
+  };
+  return { route, reading, completeness };
+}
+
+/** A page of a document. `completeness` rides only on a listed document that was not read: its text is then empty and never a page. */
+export type OpenSpecDocumentPage = DocumentReply & { completeness?: Completeness };
+
+export function parseOpenSpecDocument(body: string, request: DocumentRequest): OpenSpecDocumentPage {
+  const v = osReply(body, 'document');
+  check(v.id === request.document, 'The OpenSpec reply is for another document.');
+  check(isRelativePath(v.path, TEXT_CAPS.filePath) && osText(v.text, TEXT_CAPS.documentPage) && typeof v.shortened === 'boolean', 'The OpenSpec document page is unreadable.');
+  check(v.next === null || (osCursor(v.next) && v.next !== request.cursor), 'The OpenSpec document continuation does not advance.');
+  const page = { id: v.id as string, path: v.path, text: v.text, next: v.next as string | null, shortened: v.shortened as boolean };
+  if (v.completeness === undefined) return page;
+  // A document that was not read is never an empty complete page: the mark and its reason are kept, and nothing else rides with them.
+  const completeness = osCompleteness(v.completeness);
+  check(!completeness.complete && v.text === '' && v.next === null, 'The OpenSpec document reply marks itself not read yet carries a page.');
+  return { ...page, completeness };
+}
+
+const osPlanRef = (v: unknown): PlanRef => { check(isRec(v) && identifier(v.source) && identifier(v.plan), 'The OpenSpec evidence has an unreadable plan.'); return { source: v.source, plan: v.plan }; };
+
+export function parseOpenSpecEvidence(body: string, _request: EvidenceRequest): EvidenceReply {
+  const v = osReply(body, 'evidence');
+  const available = osBool(v.available, 'evidence');
+  check(v.reason === null ? available : !available && isReasonCode(v.reason), 'The OpenSpec evidence availability contradicts its reason.');
+  const plans = osList(v.plans, OS_MAX_PLANS, 'plan').map((p): LinkedPlan => {
+    check(isRec(p) && osText(p.title, TEXT_CAPS.heading) && WIRE_LIFECYCLES.includes(p.lifecycle as string) && isoInstant(p.reportedAt) && typeof p.archived === 'boolean' && typeof p.movedWithArchive === 'boolean', 'The OpenSpec evidence has an unreadable plan.');
+    return { plan: osPlanRef(p.plan), title: p.title, lifecycle: p.lifecycle as LinkedPlan['lifecycle'], reportedAt: p.reportedAt, archived: p.archived as boolean, movedWithArchive: p.movedWithArchive as boolean };
+  });
+  const seen = new Set<string>();
+  const matched = osList(v.matched, OS_MAX_EVIDENCE, 'evidence').map((m): TaskEvidence => {
+    check(isRec(m) && isRec(m.task) && isRelativePath(m.task.file, TEXT_CAPS.filePath) && isInt(m.task.line) && m.task.line >= 1 && osText(m.task.text, TEXT_CAPS.taskText) && (STATUSES as readonly unknown[]).includes(m.status)
+      && (m.reporter === null || identifier(m.reporter)) && (m.assignee === null || identifier(m.assignee)), 'The OpenSpec evidence has an unreadable task match.');
+    // Uniqueness is per plan: two plans may each report the same task, and neither match replaces the other.
+    const owner = osPlanRef(m.plan);
+    const key = JSON.stringify([m.task.file, m.task.line, owner.source, owner.plan]);
+    check(!seen.has(key), 'The OpenSpec evidence matches one task twice for one plan.');
+    seen.add(key);
+    const since = m.since === null ? null : (check(isRec(m.since) && isoInstant(m.since.at) && typeof m.since.exact === 'boolean', 'The OpenSpec evidence has an unreadable time.'), { at: m.since.at as string, exact: m.since.exact as boolean });
+    const blocker = m.blocker === null ? null : (check(isRec(m.blocker) && (m.blocker.reason === null || blockerText(m.blocker.reason)) && isoInstant(m.blocker.reportedAt), 'The OpenSpec evidence has an unreadable blocker.'), { reason: m.blocker.reason as string | null, reportedAt: m.blocker.reportedAt as string });
+    return { task: { file: m.task.file, line: m.task.line, text: m.task.text }, plan: osPlanRef(m.plan), status: m.status as TaskEvidence['status'], reporter: m.reporter as string | null, since, assignee: m.assignee as string | null, blocker };
+  });
+  const unmatched = osList(v.unmatched, OS_MAX_EVIDENCE, 'unmatched task').map((u): UnmatchedReportedTask => {
+    check(isRec(u) && osText(u.title, TEXT_CAPS.taskText) && (STATUSES as readonly unknown[]).includes(u.status), 'The OpenSpec evidence has an unreadable reported task.');
+    return { plan: osPlanRef(u.plan), title: u.title, status: u.status as TaskEvidence['status'] };
+  });
+  const unattached = osList(v.unattached, OS_MAX_PLANS, 'unattached plan').map((u): UnattachedPlan => {
+    check(isRec(u) && osText(u.title, TEXT_CAPS.heading) && u.reason === 'recorded-path-ambiguous', 'The OpenSpec evidence has an unreadable unattached plan.');
+    return { plan: osPlanRef(u.plan), title: u.title, reason: 'recorded-path-ambiguous' };
+  });
+  check(available || (plans.length + matched.length + unmatched.length + unattached.length === 0), 'The OpenSpec evidence is unavailable yet lists evidence.');
+  return { available, reason: v.reason as ReasonCode | null, plans, matched, unmatched, unattached, completeness: osCompleteness(v.completeness) };
 }
