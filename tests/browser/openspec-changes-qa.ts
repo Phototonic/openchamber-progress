@@ -332,8 +332,8 @@ try {
     const all = WORKSPACE.projects.map((p) => p.directory).concat(Object.values(WORKSPACE.worktrees).flat().map((w) => w.directory));
     await evaluate(`(async()=>{while(window.__previous||!window.qa||!frame(${js(surface)}))await new Promise(r=>requestAnimationFrame(r));
       document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');
-      const W=${JSON.stringify(WORKSPACE)};
-      qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:W.projects}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:'ready',worktrees:W.worktrees[q.projectId]||[]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:${JSON.stringify(all)}.map(directory=>({directory,state:'ready'})),sessions:[]};
+      const W=${js(WORKSPACE)};
+      qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:W.projects}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:'ready',worktrees:W.worktrees[q.projectId]||[]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:${js(all)}.map(directory=>({directory,state:'ready'})),sessions:[]};
       ${options.session === null ? '' : `qa.context(${js(options.session ?? SESSION)});`}${options.dark ? 'qa.dark();' : ''}
       qa.ready(undefined,{locale:${js(locale)},directory:${js(options.directory)},device:{formFactor:${js(cs.coarse ? 'phone' : 'desktop')},pointer:${js(cs.coarse ? 'coarse' : 'fine')}}});
       qa.show(${js(surface)},${cs.width});return true})()`);
