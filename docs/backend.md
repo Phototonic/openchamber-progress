@@ -890,6 +890,22 @@ start none, on any system. The portable static check allows exactly
 the runtime's own spawn interfaces), and the dynamic checks
 spy on every process entry point, including starts from worker threads, on the real service.
 
+**Retry of a quick failure.** Every command the runner starts is read-only, so
+the runner starts a command once more, as a new process, when it exited with an
+error within `quickFailMs` (two seconds) with no JSON on stdout. This was added
+for an intermittent early exit of OpenSpec 2.2.0 on Windows that left an empty
+error stream and cleared on the next start. The retry waits `retryDelayMs` (a
+tenth of a second) or the end of the request, whichever comes first, and starts
+nothing once the request's timer or the service's shutdown has begun. Deadline,
+output-limit and request stops, a start failure, a refused form and any parsed
+reply, error entries included, are never retried; the retry is never retried; and
+a successful read starts exactly its planned commands, so the launch counts above
+and in the compatibility guide are unchanged. The runner's observer gets a
+`failed` event (`exit`, `error`, `start` or `error-reply`, with exit status,
+elapsed time and output size, never output text) and a `retry` event; nothing
+reaches a reply, and the recording stand-in of `openspec-cli-real` also keeps a
+bounded excerpt of stdout and stderr of a failed command for its own message.
+
 **Ending the service.** SIGTERM and SIGINT first stop every command still running
 (its process group on POSIX, `taskkill` on Windows, by the rules of any other
 stop), start no new one and remove their run folders, then close the server. The

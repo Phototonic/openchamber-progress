@@ -634,7 +634,9 @@ by the native Windows job; the third is a limit.
      service on Linux, counted outside the product (zero for health, Setup, the
      plan list and a plan detail, with no folder created; for an OpenSpec read
      exactly the stand-in's seven invocations, through `node` and without a
-     shell), and the same quiet routes on a source copy switched to the Windows
+     shell; a command that exits with an error at once with no reply is started
+     once more, so a read that hit such a failure counts one more launch, which
+     the counted routes never produce), and the same quiet routes on a source copy switched to the Windows
      code path. `taskkill` appears only on the Windows runner and only after a
      deadline; that is proved on the runner alone with a fake spawn.
    - **Run by the native job:** the same launch counts of the real service on
