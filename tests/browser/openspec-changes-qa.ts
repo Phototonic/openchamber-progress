@@ -167,6 +167,8 @@ function seeder(store: Store) {
   let oid = 0;
   const captures = new Map<string, Capture>();
   const actors = new Map<string, Actor>();
+  /** The cleanup generation of each plan archived or restored here: each cleanup is one step. */
+  const generations = new Map<string, number>();
   const task = (id: string, title: string, status: ItemInput['status'] = 'pending'): ItemInput => ({ id, title, kind: 'task', status });
   return {
     task,
@@ -176,6 +178,14 @@ function seeder(store: Store) {
       const capture: Capture = { state: 'captured', path: recorded, canonicalPath: recorded, text: 'plan', hash: digest('plan'), checkedAt: '2026-01-01T00:00:00.000Z' };
       actors.set(plan, actor); captures.set(plan, capture);
       store.apply({ op: 'start', plan, oid: `o${++oid}`, rev: 0, title, source: recorded, items } as never, actor, capture);
+    },
+    /** Archive or restore a plan, as the board's cleanup does: the plan stays recorded and linked, but leaves Current plans. */
+    cleanup(plan: string, action: 'archive' | 'restore') {
+      const current = store.get(alpha.id, plan)!;
+      const { storeId } = (store as unknown as { metadata(): { storeId: string } }).metadata();
+      const generation = generations.get(plan) ?? 0;
+      store.cleanup(action, { storeId, source: alpha.id, plan, rev: current.revision, cleanupRev: generation, oid: `c${++oid}` });
+      generations.set(plan, generation + 1);
     },
     act(plan: string, request: Record<string, unknown>) {
       store.apply({ plan, oid: `o${++oid}`, rev: store.get(alpha.id, plan)!.revision, ...request } as never, actors.get(plan)!, captures.get(plan));
@@ -513,6 +523,30 @@ try {
       await view('history');
       assert.match((await linkedPlans()).join(' '), /Trim plan/);
       checks.push(`${phase}: stage board, two changes, archived, reopening`);
+
+      // A linked plan that has since been archived: Open plan shows it in Archived plans on the board. The rail lists only the
+      // session's current plans, so it says why and keeps the reader in the change instead of closing it with nothing opened.
+      plans.act('P-trim', { op: 'finish', outcome: 'finished' });
+      plans.cleanup('P-trim', 'archive');
+      await refreshChange();
+      await wait(`d.querySelectorAll('[data-testid^="openspec-linked-"]').length>0`, 'the archived plan is still linked');
+      assert.match((await linkedPlans()).join(' '), /Trim plan/, `${phase}: an archived plan stays linked`);
+      // The surface's own list must have moved on first, as it does at its next poll: the plan is no longer one of its current plans.
+      for (let i = 0; i < 3; i++) { await evaluate(`qa.tick(${js(surface)})`); await sleep(1200); }
+      await click(hook('openspec-linked-0-open'));
+      if (placement === 'rail') {
+        await wait(`[...d.querySelectorAll('[role="status"]')].some(n=>/not one of this session/.test(n.textContent||''))`, 'the rail says why the plan was not opened');
+        assert.ok(await present(hook('openspec-change')), `${phase}: the rail stays in the change`);
+        checks.push(`${phase}: Open plan on an archived plan stays in place and says why`);
+      } else {
+        await wait(`${by('[data-testid="cleanup-archived"] button')}?.getAttribute('aria-pressed')==='true'`, 'the board moved to Archived plans');
+        await wait(`/Trim plan/.test(d.querySelector('[data-testid="plan-detail"]')?.innerText||'')`, 'the archived plan is shown');
+        assert.equal(await present(hook('openspec-change')), false, `${phase}: OpenSpec was left once the plan was open`);
+        assert.equal(await present(hook('openspec-stage-board')), false);
+        checks.push(`${phase}: Open plan on an archived plan shows it in Archived plans`);
+      }
+      plans.cleanup('P-trim', 'restore');
+      plans.act('P-trim', { op: 'revise', title: 'Trim plan', reopen: true });
     }
 
     // The same change name in two worktrees, an inserted task, a reload, and idle traffic with a change open and closed.

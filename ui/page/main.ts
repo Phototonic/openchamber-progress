@@ -25,7 +25,8 @@ import {
 } from '../shared/scope.ts';
 import { criteriaKey, freezeLive, inPlace, queryProblem, searchable, scopeAvailability, SearchController, type SearchCriteria, type SearchViewState } from '../shared/search.ts';
 import { CleanupScan, PlanSelection, selectionCopy, tidyCopy } from '../shared/cleanup.ts';
-import { cleanupKnownReader, cleanupSearchReader, readCleanupListPage, type ServiceHost } from '../shared/source.ts';
+import { cleanupKnownReader, cleanupSearchReader, readCleanupListPage, readPlanHead, type ServiceHost } from '../shared/source.ts';
+import type { OpenPlanOutcome } from '../shared/openspec-shell.ts';
 import {
   announceSearch, boardBar, chipsBlock, NO_DRAFT, resultsBlock, scopeLine, statusLine, unavailableNote, type ChipKind, type SearchDraft,
 } from '../shared/search-view.ts';
@@ -141,6 +142,14 @@ let notices = 0;
 let text = { owner: '', q: '' };
 /** Last painted plan of the selected hit, kept across its own revision reload (same run and key only). */
 let heldPlan: { run: number; key: string; plan: PlanView } | null = null;
+/**
+ * A plan opened from an OpenSpec change that the board's list does not hold (it is archived while Current plans is shown, outside
+ * the filters or the loaded plans, or hidden as quiet): shown as the selection itself, as a search shows a plan outside the list.
+ * It counts only while it is the selection in the mode its archive state needs.
+ */
+let linked: { key: string; plan: PlanView } | null = null;
+/** The latest request to open a plan from a change; the answer to an older one is dropped. */
+let linkTurn = 0;
 /** Hit the user opened, for `aria-current` in the results. */
 let openedHit: { key: string; item: string | null } | null = null;
 let caret: [number | null, number | null] | null = null;
@@ -224,7 +233,19 @@ function showingInsights(vc: ViewContext<Ui>) {
 function selectedPlan(vc: ViewContext<Ui>) {
   if (showingInsights(vc)) return null;
   const v = searching(vc);
-  return v ? searchPlan(vc, v) : vc.read ? derivedBoard(vc).select(vc.ui.selected) : null;
+  return v ? searchPlan(vc, v) : vc.read ? boardPlan(vc) : null;
+}
+/** The plan opened from a change, while it is the selection in the mode it belongs to. The detail read, once it has one, is its current form. */
+function heldLink(vc: ViewContext<Ui>): PlanView | null {
+  if (!linked || linked.key !== vc.ui.selected) return null;
+  const plan = vc.detailPlan(linked.plan) ?? linked.plan;
+  return (plan.cleanup?.state === 'archived') === vc.ui.archived ? plan : null;
+}
+/** The browsing board's plan: the listed one, else the one opened from a change, else the first (the derivation's own fallback). */
+function boardPlan(vc: ViewContext<Ui>) {
+  const board = derivedBoard(vc);
+  const held = heldLink(vc);
+  return held && !board.plans.some(p => p.key === held.key) ? held : board.select(vc.ui.selected);
 }
 /** The board's own reading scope (filters or search run; never the host session). */
 function readingScope(vc: ViewContext<Ui>) {
@@ -408,6 +429,7 @@ startView<Ui>({
     // Using the list's own controls (mode, filters, search) is leaving the stage board for the plans.
     if (frame?.openspec?.checked && JSON.stringify([previous.archived, previous.filters, previous.search?.key ?? null, previous.insightsPage ?? null]) !== JSON.stringify([next.archived, next.filters, next.search?.key ?? null, next.insightsPage ?? null])) frame.openspec.close();
     if (previous.archived !== next.archived) resetBoard();
+    if (linked && next.selected !== linked.key) linked = null;
     const scope = (u: Ui) => JSON.stringify([u.selected,u.tab,u.archived,u.filters,u.search?.key ?? null]);
     if (scope(previous) !== scope(next)) { captures.retire(); reporting.retire(); }
   },
@@ -440,7 +462,7 @@ startView<Ui>({
   freshness: (vc) => (isSearching(vc) && search.freshKeys().length ? (service) => search.revalidate(service, vc.health?.needsYouInbox === 1 ? { demand: 'rows', mono: () => performance.now() } : undefined, vc.health?.planRelations === 1) : null),
   // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller); no hook without a shown map.
   get refreshed() { return boardMap.refreshed; },
-  retire: (reason) => { quietFocus = false; plansMenu?.close(); if (reason === 'dispose') { plansMenu?.dispose(); plansMenu = null; } insightPage = null; if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); resetBoard(); } captures.retire(); reporting.retire(); boardMap.retire(reason); if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
+  retire: (reason) => { quietFocus = false; plansMenu?.close(); if (reason === 'dispose') { plansMenu?.dispose(); plansMenu = null; } insightPage = null; if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); resetBoard(); linked = null; } captures.retire(); reporting.retire(); boardMap.retire(reason); if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
   // Search run + selection, also for plans outside the loaded list: a change retires their part reads.
   partsKey: (vc) => (isSearching(vc) ? JSON.stringify([vc.ui.search!.key, vc.ui.selected]) : null),
   // While searching, part caches hold the selection and the few results opened just before it.
@@ -540,7 +562,7 @@ startView<Ui>({
     }
 
     const visible = derivedBoard(vc).plans;
-    const plan = derivedBoard(vc).select(ui.selected);
+    const plan = boardPlan(vc);
     const b = boardFor(vc);
     // An explicit selection of a plan inside a closed Finished fold opens that fold once (never on polls).
     if (ui.reveal && ui.reveal !== b.reveal) {
@@ -549,7 +571,7 @@ startView<Ui>({
     }
     const board = el('div', `ap-board${selection.mode ? ' ap-selecting' : ''}`);
     board.dataset.retainKey = 'board';
-    const chooser = plan ? boardChooser(vc, plan, visible) : null;
+    const chooser = plan && visible.includes(plan) ? boardChooser(vc, plan, visible) : null;
     if (chooser) board.classList.add('ap-has-chooser');
     const list = planList(visible, plan, env, (key) => vc.setUi({ selected: key, reveal: ++reveals }), ui.archived, b, chooser);
     board.append(list);
@@ -946,17 +968,48 @@ function searchBoard(root: HTMLElement, vc: ViewContext<Ui>, v: SearchViewState)
 }
 
 /**
- * A plan chosen from an OpenSpec change is shown if the board lists it. During a search the plan is the search's own selection
- * when it is among the results (as opening a hit makes it); otherwise the search is left first, so Back shows the plan, not a blank pane.
+ * A plan chosen from an OpenSpec change is shown whatever the board lists. During a search it is the search's own selection when
+ * it is among the results. A plan the board's list holds is selected; any other is read first (the evidence links plans of both archive
+ * states and of any place in the verified source), and the board moves to the mode it needs, with its filters cleared and the search
+ * left, before selecting it. The answer says whether it was opened: a plan that is gone, or cannot be read, moves nothing.
  */
-function openPlanFromOpenSpec(vc: ViewContext<Ui>, ref: { source: string; plan: string }) {
+function openPlanFromOpenSpec(vc: ViewContext<Ui>, ref: { source: string; plan: string }): OpenPlanOutcome | Promise<OpenPlanOutcome> {
   const key = `${ref.source}/${ref.plan}`;
-  if (!vc.read?.plans.some(p => p.key === key)) return;
+  const turn = ++linkTurn;
   const v = searching(vc);
   const hit = v?.page.hits.find(h => h.plan.key === key);
-  if (v && hit) { openHit(vc, v, hit, null); return; }
-  if (v) { endSearch(); vc.setUi({ search: null, draft: NO_DRAFT, problem: null, selected: key, reveal: ++reveals, insightsPage: null }); return; }
-  vc.setUi({ selected: key, reveal: ++reveals, insightsPage: null });
+  if (v && hit) { linked = null; openHit(vc, v, hit, null); return 'opened'; }
+  if (vc.read && derivedBoard(vc).plans.some(p => p.key === key)) {
+    linked = null;
+    if (v) { endSearch(); vc.setUi({ search: null, draft: NO_DRAFT, problem: null, selected: key, reveal: ++reveals, insightsPage: null }); return 'opened'; }
+    vc.setUi({ selected: key, reveal: ++reveals, insightsPage: null });
+    return 'opened';
+  }
+  return resolveLinkedPlan(vc, ref, key, turn);
+}
+
+function resolveLinkedPlan(vc: ViewContext<Ui>, ref: { source: string; plan: string }, key: string, turn: number): OpenPlanOutcome | Promise<OpenPlanOutcome> {
+  const read = vc.read;
+  if (!read) return 'unread';
+  const owner = ownerOf(vc);
+  const own = () => turn === linkTurn && !!frame && ownerOf(frame) === owner && frame.read?.storeId === read.storeId;
+  return readPlanHead(vc.service(own), { sourceId: ref.source, id: ref.plan }).then((head): OpenPlanOutcome => {
+    const now = frame;
+    if (!own() || !now) return 'unread';
+    if (!head.ok) return head.status === 404 ? 'gone' : 'unread';
+    const e = head.envelope;
+    // The same store, binding and verified source the list was read from, as a plan's detail is.
+    if (e.storeId !== read.storeId || e.binding.sourceId !== read.binding.sourceId || e.binding.verified !== read.binding.verified
+      || !e.sources.some(s => s.id === ref.source && s.verified)) return 'unread';
+    const archived = head.plan.cleanup?.state === 'archived';
+    if (archived !== now.ui.archived && now.health?.ready && !now.health.planCleanup) return 'unread';
+    linked = { key, plan: head.plan };
+    if (searching(now)) endSearch();
+    const select = { insightsPage: null, selected: key, reveal: ++reveals, search: null, draft: NO_DRAFT, problem: null };
+    // Leaving Current plans for Archived plans (or back) is the list's own mode change: its filters start again.
+    now.setUi(archived === now.ui.archived ? select : { ...select, archived, filters: NO_FILTERS });
+    return 'opened';
+  }, (): OpenPlanOutcome => 'unread');
 }
 
 /** Opening a hit is read-only: select its plan; a task waits for complete current detail, then is revealed once. */
