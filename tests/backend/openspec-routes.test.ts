@@ -16,7 +16,7 @@ import { mapApplyReply, mapStatusReply, type MappingContext } from '../../servic
 import { Store } from '../../shared/store.ts';
 import {
   OPENSPEC_HEALTH_FLAG, OPENSPEC_LIMITS, OPENSPEC_ROUTES, REFUSAL_CODES, TEXT_CAPS, findForbiddenKeys, jsonBytes,
-  type ApplyState, type ChangeIdentity, type ChangeReading, type ChangeSummary, type CommandApply, type CommandListRow, type CommandRoute,
+  type ApplyState, type ChangeIdentity, type ChangeReading, type ChangeSummary, type CommandApply, type DocumentEntry, type Gap, type CommandListRow, type CommandRoute,
   type CommandStatus, type ConfinedReader, type ConfinedRoot, type EvidenceLookup, type EvidenceReply, type FileRoute, type OpenSpecDependencies,
   type ServiceOnlyStore, type TaskRow,
 } from '../../shared/openspec.ts';
@@ -603,6 +603,46 @@ test('command route: a tracked file that is not written yet differs from one tha
     assert.equal(unreadable.reading.taskCounts.exact, false); assert.equal(unreadable.reading.taskCounts.total, null);
     assert.equal(unreadable.reading.stage, 'unknown');
     assert.equal(unreadable.completeness.complete, false);
+  });
+});
+
+test('command route: files outside the default layout are documents even when the command names the default schema (an override it sees and the file route does not)', { skip: skipWindows }, async () => {
+  const dir = project({ 'changes/add-export/background.md': '# why\n', 'changes/add-export/tasks.md': '## 1\n\n- [x] one\n- [ ] two\n' });
+  const command = fakeCommand(['add-export'], {
+    async status(scope, name) {
+      return ok(statusFor(name, { artifacts: [
+        { id: 'brief', requires: [], status: 'done', missing: [], outputPattern: 'background.md', files: ['background.md'] },
+        { id: 'tasks', requires: ['brief'], status: 'done', missing: [], outputPattern: 'tasks.md', files: ['tasks.md'] },
+      ] }));
+    },
+  });
+  await withService(depsOf({ command, files: createFileRoute() }), async h => {
+    const token = await tokenOf(h, dir);
+    const read = (await h.post('change', changeBody(dir, token, worktree('add-export')))).body;
+    assert.deepEqual(read.reading.documents.map((d: DocumentEntry) => [d.path, d.kind, d.artifact, d.state]), [['tasks.md', 'tasks', null, 'listed'], ['background.md', 'artifact', 'brief', 'listed']]);
+    assert.deepEqual(read.completeness, { complete: true, reasons: [] });
+    const brief = read.reading.documents.find((d: DocumentEntry) => d.path === 'background.md');
+    const page = (await h.post('document', { ...changeBody(dir, token, worktree('add-export')), document: brief.id })).body;
+    assert.deepEqual([page.path, page.text], ['background.md', '# why\n']);
+  });
+});
+
+test('command route: a file the command reports that the change folder does not hold is a gap, with the file named', { skip: skipWindows }, async () => {
+  // The command reports background.md and tasks.md; only tasks.md is there.
+  const dir = project({ 'changes/add-export/tasks.md': '## 1\n\n- [x] one\n- [ ] two\n' });
+  const command = fakeCommand(['add-export'], {
+    async status(scope, name) {
+      return ok(statusFor(name, { schema: 'notes-flow', artifacts: [
+        { id: 'brief', requires: [], status: 'done', missing: [], outputPattern: 'background.md', files: ['background.md'] },
+        { id: 'tasks', requires: ['brief'], status: 'done', missing: [], outputPattern: 'tasks.md', files: ['tasks.md'] },
+      ] }));
+    },
+  });
+  await withService(depsOf({ command, files: createFileRoute() }), async h => {
+    const token = await tokenOf(h, dir);
+    const read = (await h.post('change', changeBody(dir, token, worktree('add-export')))).body;
+    assert.equal(read.completeness.complete, false);
+    assert.ok(read.reading.gaps.some((gap: Gap) => gap.file === 'changes/add-export/background.md'), JSON.stringify(read.reading.gaps));
   });
 });
 

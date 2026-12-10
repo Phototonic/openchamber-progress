@@ -466,12 +466,20 @@ export type DocumentRead =
   /** No such change, an id the change's own listing does not hold, or an unusable continuation. */
   | { state: 'unknown' };
 /** The file route (service/openspec-files.ts): default-schema rules, archived changes, documents. */
+/**
+ * `otherFiles`: also list the files of the change folder that the default layout does not name (as `artifact` documents, bounded
+ * and confined like the rest), for a schema the file route cannot see but the command reported. The listing then also resolves their ids.
+ * `unwritten`: artifacts the command reports without a file, each by a plain change-relative path; the ones whose file is not there are
+ * listed as `not-written` documents of that artifact.
+ */
+export interface ChangeReadOptions { otherFiles?: boolean; unwritten?: readonly { path: string; artifact: string }[] }
+
 export interface FileRoute extends TaskParser {
   listChanges(root: ConfinedRoot, options: { archived: boolean; cursor: string | null }): Promise<FileListing>;
-  readChange(root: ConfinedRoot, identity: ChangeIdentity): Promise<FileChangeFacts | null>;
-  readDocument(root: ConfinedRoot, identity: ChangeIdentity, documentId: string, cursor: string | null): Promise<DocumentPage | null>;
+  readChange(root: ConfinedRoot, identity: ChangeIdentity, options?: ChangeReadOptions): Promise<FileChangeFacts | null>;
+  readDocument(root: ConfinedRoot, identity: ChangeIdentity, documentId: string, cursor: string | null, options?: ChangeReadOptions): Promise<DocumentPage | null>;
   /** `readDocument` with the reason an unreadable, oversized or non-text document was not read. */
-  readDocumentDetailed(root: ConfinedRoot, identity: ChangeIdentity, documentId: string, cursor: string | null): Promise<DocumentRead>;
+  readDocumentDetailed(root: ConfinedRoot, identity: ChangeIdentity, documentId: string, cursor: string | null, options?: ChangeReadOptions): Promise<DocumentRead>;
 }
 
 // --- Command route -----------------------------------------------------------------------------

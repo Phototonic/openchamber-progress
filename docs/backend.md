@@ -858,7 +858,18 @@ starts nothing.
   number of listed tasks; headings come from the file route's parser applied to
   each tracked task file, read through a view of the confined reader that can
   reach only the change's own folder; the document list is the file route's (it
-  mints and resolves the ids). Exact counts are never shown beside a task file
+  mints and resolves the ids). When the command names a schema other than the
+  default (or reports a file outside the default layout), the route is asked for
+  `otherFiles`: it then also walks the change
+  folder through the confined reader (same bounds, no dot-segment name, not
+  `specs/`) and lists what the default layout does not name as `artifact`
+  documents. The facade names each by the artifact whose reported files hold it,
+  marks a tracked task file as a task file (not read when the reading could not
+  read it), lists an artifact without a file as not written, and adds a gap for any reported
+  artifact or task file the list lacks, so a custom-schema reading cannot be
+  complete with fewer documents than the command named. A document read asks
+  for the same listing (a document id is only resolved against a rebuilt
+  listing of its own change, never decoded). Exact counts are never shown beside a task file
   that could not be read, whoever found that out. An archived change, or a change
   whose name does not match the name pattern, is read through files and is never
   a command argument. A task whose text the runner cut to its cap, or whose text
