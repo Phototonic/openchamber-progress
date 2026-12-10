@@ -603,9 +603,8 @@ and the route line says why.
 
 By the owner's decision the command route also works on Windows, an exception to
 the earlier statement that no child process is part of the runtime there. It is
-verified in three tiers. The first runs on every platform; the second has a
-proven part (the runner) and a part that is designed and is proven only when the
-native Windows job runs it; the third is a limit.
+verified in three tiers. The first runs on every platform; the second is proven
+by the native Windows job; the third is a limit.
 
 1. **Portable checks, on Linux and elsewhere.** Stand-ins run the Windows
    decision logic through an injected Windows file-system dialect: lookup order
