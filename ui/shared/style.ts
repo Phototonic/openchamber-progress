@@ -71,6 +71,8 @@ button{font:inherit}
 .ap-meta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 16px;color:var(--oc-muted);font-size:11.5px}
 .ap-meta>*{position:relative;max-width:100%}
 .ap-meta>*+*::before{content:"·";position:absolute;inset-inline-start:-10px;top:50%;translate:0 -50%;line-height:1;color:var(--oc-muted);pointer-events:none}
+/* A control's own ::before would be read as part of its name ("· Refresh"): its separator gets empty alternative text. */
+.ap-meta>*+:is(button,a)::before{content:"·";content:"·"/""}
 .ap-meta>[data-line-start]::before{content:none}
 .ap-meta:empty:not([data-reserve]){display:none}
 .ap-meta[data-reserve]{min-block-size:1lh}
