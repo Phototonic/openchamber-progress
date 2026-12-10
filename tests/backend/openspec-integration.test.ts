@@ -585,6 +585,109 @@ test('a task file behind a link is not shown as complete in the listing either',
 });
 
 // ---------------------------------------------------------------------------------------------
+// A custom schema's files are documents of the change
+// ---------------------------------------------------------------------------------------------
+
+const BACKGROUND = 'background-and-motivation-for-the-whole-change';
+const SKETCH = 'detailed-interface-sketch-with-all-states';
+
+test('a custom schema read through the command lists the files it reports and the task files it tracks, and every one of them reads', { skip: skipWindows }, async () => {
+  for (const release of RELEASES) {
+    const h = await startHarness(release);
+    try {
+      const copy = h.addRoot('custom-schema', { name: 'custom-documents' });
+      const before = snapshotTree(copy.root);
+      const list = await listing(h.commands, copy.root);
+      const token = list.root.token!;
+      const read = await reading(h.commands, copy.root, token, worktree('add-export'));
+      const documents = read.reading.documents.map(doc => [doc.path, doc.kind, doc.artifact, doc.state]);
+      assert.deepEqual(documents, [
+        ['background.md', 'artifact', BACKGROUND, 'listed'],
+        ['sketch.md', 'artifact', SKETCH, 'listed'],
+        ['tasks/01-core.md', 'tasks', null, 'listed'],
+        ['tasks/02-interface.md', 'tasks', null, 'listed'],
+        ['tasks/03-docs.md', 'tasks', null, 'listed'],
+        // The artifact the command reports without a file is a document not written yet.
+        ['release-notes.md', 'artifact', 'release-notes-draft', 'not-written'],
+      ], release);
+      assert.deepEqual(read.completeness, { complete: true, reasons: [] });
+      for (const doc of read.reading.documents.filter(d => d.state === 'listed')) {
+        const page = await h.commands.post('document', { ...bodyOf(copy.root, token, worktree('add-export')), document: doc.id });
+        assert.equal(page.status, 200, doc.path);
+        assert.equal(page.body.path, doc.path);
+        assert.equal(page.body.text, readFileSync(path.join(copy.root, 'openspec', 'changes', 'add-export', doc.path), 'utf8'), doc.path);
+      }
+      unchanged(copy, before);
+    } finally { await h.close(); }
+  }
+});
+
+test('a file the command reports that the files do not show is a stated gap, never a complete reading with fewer documents', { skip: skipWindows }, async () => {
+  const h = await startHarness(RELEASES[0]!);
+  try {
+    // The command's pinned reply still names `sketch.md`; the file is gone, so the reading cannot show it.
+    const copy = h.addRoot('custom-schema', { name: 'custom-vanished' });
+    rmSync(path.join(copy.root, 'openspec', 'changes', 'add-export', 'sketch.md'));
+    const list = await listing(h.commands, copy.root);
+    const read = await reading(h.commands, copy.root, list.root.token!, worktree('add-export'));
+    assert.deepEqual(read.reading.documents.map(doc => doc.path), ['background.md', 'tasks/01-core.md', 'tasks/02-interface.md', 'tasks/03-docs.md', 'release-notes.md']);
+    assert.equal(read.completeness.complete, false);
+    assert.ok(read.reading.gaps.some(gap => gap.file === 'changes/add-export/sketch.md'), JSON.stringify(read.reading.gaps));
+  } finally { await h.close(); }
+});
+
+test('a custom schema file behind a link is listed as not read, and the reading is not complete', { skip: skipWindows }, async () => {
+  const h = await startHarness(RELEASES[0]!);
+  try {
+    const copy = h.addRoot('custom-schema', { name: 'custom-linked' });
+    const file = path.join(copy.root, 'openspec', 'changes', 'add-export', 'sketch.md');
+    rmSync(file); symlinkSync('background.md', file);
+    const list = await listing(h.commands, copy.root);
+    const token = list.root.token!;
+    const read = await reading(h.commands, copy.root, token, worktree('add-export'));
+    const sketch = read.reading.documents.find(doc => doc.path === 'sketch.md');
+    assert.deepEqual([sketch?.state, sketch?.reason], ['not-read', 'file-linked']);
+    assert.ok(read.completeness.reasons.includes('file-linked'));
+    const page = await h.commands.post('document', { ...bodyOf(copy.root, token, worktree('add-export')), document: sketch!.id });
+    assert.equal(page.status, 200);
+    assert.equal(page.body.text, '');
+    assert.deepEqual(page.body.completeness, { complete: false, reasons: ['file-linked'] });
+  } finally { await h.close(); }
+});
+
+test('a custom schema read through files alone lists only the default names and never claims to be complete', { skip: skipWindows }, async () => {
+  const h = await startHarness(RELEASES[0]!);
+  try {
+    const copy = h.addRoot('custom-schema', { name: 'custom-files' });
+    const list = await listing(h.files, copy.root);
+    const read = await reading(h.files, copy.root, list.root.token!, worktree('add-export'));
+    assert.equal(read.route.kind, 'file');
+    assert.equal(read.route.limitedToDefaultSchema, true);
+    // background.md, sketch.md and tasks/*.md exist and are outside the default layout: the reading says it cannot place them.
+    assert.deepEqual(read.reading.documents, []);
+    assert.equal(read.completeness.complete, false);
+    assert.ok(read.completeness.reasons.includes('schema-not-default'));
+    assert.equal(list.changes.find(change => change.identity.name === 'add-export')!.stage, 'unknown');
+  } finally { await h.close(); }
+});
+
+test('a tracked task file the reading could not read is listed as not read, never as a document that reads', { skip: skipWindows || !canMakeUnreadable() }, async () => {
+  const h = await startHarness(RELEASES[0]!);
+  try {
+    const copy = h.addRoot('custom-schema+unreadable');
+    const list = await listing(h.commands, copy.root);
+    const read = await reading(h.commands, copy.root, list.root.token!, worktree('add-export'));
+    const unread = read.reading.taskFiles.filter(file => file.state === 'not-read').map(file => file.file);
+    assert.ok(unread.length > 0);
+    for (const file of unread) {
+      const doc = read.reading.documents.find(d => d.path === file)!;
+      assert.deepEqual([doc.kind, doc.state, typeof doc.reason], ['tasks', 'not-read', 'string'], file);
+    }
+    assert.ok(read.reading.documents.filter(d => d.state === 'listed').every(d => !unread.includes(d.path)));
+  } finally { await h.close(); }
+});
+
+// ---------------------------------------------------------------------------------------------
 // No flag without the dependency
 // ---------------------------------------------------------------------------------------------
 

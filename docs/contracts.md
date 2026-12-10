@@ -1113,7 +1113,22 @@ reading incomplete. `command-disabled` means no command route was tried.
   whose root changed while it ran.
 - Document ids are opaque (`d` plus 22 base64url characters of a hash of the
   change folder and the path). They are never decoded: each request rebuilds the
-  change's own document list and resolves the id against it.
+  change's own document list and resolves the id against it. A document is
+  always a file below that change's folder, read through the confined reader
+  within its bounds (200 per change, one file at most 262,144 bytes).
+- **Documents of a custom schema.** The file route lists only the default
+  names. A reading through the command, where the command's schema is not the
+  default or an artifact reports a file outside the default layout (an override
+  of the default's own name, say), also lists every other file of the change
+  folder (not under `specs/`, no name with a dot segment) as an `artifact`
+  document, named by the artifact whose files the command reported
+  (`artifact`), or as a `tasks` document when the command tracks it (`not-read`
+  with its reason when the reading could not read that task file). An artifact
+  with no file yet and a plain output path is listed as `not-written`. A file the
+  command reports that the list does not hold, a linked or unreadable one, and
+  a cut walk each leave the reading incomplete with a reason
+  (`file-unreadable`, `file-linked`, `bound-reached`): a reading never claims to
+  be complete with fewer documents than the command named.
 
 ### Readings
 
@@ -1157,8 +1172,13 @@ reading incomplete. `command-disabled` means no command route was tried.
   `skip_specs` marker (exactly `true` or `false`). A schema name other than the
   default, a project schema folder that overrides the default's name, a name that
   differs only by case from a file the rules look for, or either key in a form it
-  does not recognise makes artifacts and stage unknown; documents under the
-  default names are still listed. A task is a list item with a checkbox under a
+  does not recognise makes artifacts and stage unknown (so the reading is never
+  complete); documents under the default names are still listed, and files
+  outside the default layout are not, because only the command says which files
+  a schema owns. Under the default schema a file or folder beside the default
+  layout (links and names with a dot excepted) is a `schema-unresolved` gap
+  naming it: the route cannot see an override that may own it, so it does not
+  claim to be complete. A task is a list item with a checkbox under a
   hyphen, asterisk, plus or numbered marker, whose text may wrap onto following
   lines; the rule is settled by parity with the pinned replies of every tested
   release.

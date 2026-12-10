@@ -552,16 +552,57 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
   /** The reasons of a file-route reading that belong to its walk of the change's files; the schema facts of the file route do not apply to a command reading. */
   const WALK_REASONS: readonly ReasonCode[] = ['file-linked', 'bound-reached', 'path-refused', 'file-not-text', 'file-oversized', 'file-unreadable'];
 
-  /** Documents are listed by the file route, which mints and resolves their ids; a command reading borrows that list and the gaps of its walk. */
-  async function documentsOf(scope: Scope, identity: ChangeIdentity): Promise<{ documents: DocumentEntry[]; gaps: Gap[] }> {
+  /** The schema whose layout the file route knows; any other name (or none) means the command's own files are the layout. */
+  const DEFAULT_SCHEMA = 'spec-driven';
+  /** A path the default layout names: `proposal.md`, `design.md`, `tasks.md`, or a Markdown file below `specs/`. */
+  const isDefaultLayout = (file: string): boolean => ['proposal.md', 'design.md', 'tasks.md'].includes(file) || (file.startsWith('specs/') && file.endsWith('.md'));
+  /** An output path that names one file (no pattern, no hidden segment): the only kind that can be shown as a document not written yet. */
+  const isPlainOutput = (file: string): boolean => isRelativePath(file) && !/[*?[\]{}!]/.test(file) && !file.split('/').some(part => part.startsWith('.'));
+
+  /**
+   * Documents are listed by the file route, which mints and resolves their ids; a command reading borrows that list and the gaps of its walk.
+   * Where the command names a schema other than the default, or reports a file outside the default layout, the route also lists the files
+   * the default layout does not name, still walked through the confined reader inside the change folder, and the artifacts that have no
+   * file yet. The command's own facts are carried onto them: a file an artifact reports is named by that artifact, a tracked task file is a
+   * task file (and not read when the reading could not read it), and a reported file that the list does not hold is a stated gap, never a
+   * reading that is complete with fewer documents than the command named.
+   */
+  async function documentsOf(scope: Scope, identity: ChangeIdentity, command: { status: CommandStatus; taskFiles: readonly TaskFile[] }): Promise<{ documents: DocumentEntry[]; gaps: Gap[] }> {
     try {
-      const facts = await files.readChange(scope.root, identity);
+      const tracked = new Map(command.taskFiles.map(file => [file.file, file] as const));
+      const artifactOf = new Map<string, string>();
+      for (const artifact of command.status.artifacts) for (const file of artifact.files) if (!artifactOf.has(file)) artifactOf.set(file, artifact.id);
+      const reported = new Set<string>([...artifactOf.keys(), ...tracked.keys()]);
+      const custom = command.status.schema !== DEFAULT_SCHEMA || [...reported].some(file => !isDefaultLayout(file));
+      const unwritten = custom
+        ? command.status.artifacts.filter(a => a.status !== 'skipped' && a.files.length === 0 && isPlainOutput(a.outputPattern)).map(a => ({ path: a.outputPattern, artifact: a.id }))
+        : [];
+      const facts = await files.readChange(scope.root, identity, { otherFiles: custom, unwritten });
       // The change was listed a moment ago: it being gone now is a read that cannot be trusted, not an empty list of documents.
       if (facts === null) return { documents: [], gaps: [{ reason: 'file-unreadable' }] };
       const cleaned = cleanReading(identity, facts.reading, []);
       const gaps: Gap[] = cleaned.gaps.filter(gap => WALK_REASONS.includes(gap.reason));
       for (const reason of facts.completeness.reasons) if (WALK_REASONS.includes(reason) && !gaps.some(gap => gap.reason === reason)) gaps.push({ reason });
-      return { documents: cleaned.documents, gaps };
+
+      const documents = cleaned.documents.map((doc): DocumentEntry => {
+        if (doc.kind !== 'artifact' || doc.state === 'not-written') return doc;
+        const task = tracked.get(doc.path);
+        if (task !== undefined) {
+          const unread = task.state === 'not-read' && doc.state === 'listed';
+          return { ...doc, kind: 'tasks', artifact: null, ...(unread ? { state: 'not-read' as const, reason: task.reason ?? 'file-unreadable' } : {}) };
+        }
+        const named = artifactOf.get(doc.path);
+        return named !== undefined && isArtifactId(named) ? { ...doc, artifact: named } : doc;
+      });
+      // What the command reports must be in the list. A cut list already says so, and nothing is added to a statement that is made.
+      if (custom && !gaps.some(gap => gap.reason === 'bound-reached')) {
+        const listed = new Set(documents.map(doc => doc.path));
+        const folder = folderOf(identity);
+        for (const file of [...reported].filter(f => tracked.get(f)?.state !== 'not-written').sort()) {
+          if (!listed.has(file) && isRelativePath(file) && !gaps.some(gap => gap.file === `${folder}/${file}`)) gaps.push({ reason: 'file-unreadable', file: `${folder}/${file}` });
+        }
+      }
+      return { documents, gaps };
     } catch { return { documents: [], gaps: [{ reason: 'file-unreadable' }] }; }
   }
 
@@ -584,7 +625,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       if (status.ok && apply.ok) {
         let reading = mapCommandReading(identity, status.value, apply.value);
         reading = await enrich(scope, identity, reading, apply.value.progress, signal);
-        const docs = await documentsOf(scope, identity);
+        const docs = await documentsOf(scope, identity, { status: status.value, taskFiles: reading.taskFiles });
         reading = { ...reading, documents: docs.documents, gaps: gapsOf([...reading.gaps, ...docs.gaps]) };
         return { route, reading, completeness: completenessOf(reading.gaps.map(gap => gap.reason)), scope };
       }
@@ -873,12 +914,12 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       const listed = await listNames(scope.root, archived);
       if ('unreadable' in listed) return refuse('unavailable');
       if (!listed.names.includes(archived ? request.identity.archive! : request.identity.name)) return refuse('not-found');
-      const read = await files.readDocumentDetailed(scope.root, request.identity, request.document, request.cursor ?? null);
+      const read = await files.readDocumentDetailed(scope.root, request.identity, request.document, request.cursor ?? null, { otherFiles: true });
       if (read.state === 'unknown') return refuse('not-found');
       if (read.state === 'not-read') {
         // Listed and not readable (linked, oversized, not text, unreadable): the reply says so, with the reason, and carries no text.
         if (!(INCOMPLETE_REASONS as readonly unknown[]).includes(read.reason)) return refuse('unavailable');
-        const entry = await files.readChange(scope.root, request.identity);
+        const entry = await files.readChange(scope.root, request.identity, { otherFiles: true });
         const listedAs = entry === null ? undefined : entry.reading.documents.find(doc => doc.id === request.document);
         if (listedAs === undefined || !isRelativePath(listedAs.path)) return refuse('not-found');
         await current(scope.root);

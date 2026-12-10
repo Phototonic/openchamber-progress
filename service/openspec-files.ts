@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import {
   OPENSPEC_LIMITS, TEXT_CAPS, archiveChangeName, capText, isChangeIdentity, isOpenSpecName, isRelativePath, stageOf,
   type Artifact, type ArtifactCounts, type ChangeIdentity, type ChangeReading, type ChangeSummary, type Completeness,
-  type ConfinedRoot, type DocumentEntry, type DocumentRead, type FileChangeFacts, type FileListing, type FileRoute,
+  type ChangeReadOptions, type ConfinedRoot, type DocumentEntry, type DocumentRead, type FileChangeFacts, type FileListing, type FileRoute,
   type FolderEntry, type Gap, type IncompleteReason, type ReasonCode, type TaskCounts, type TaskFile, type TaskRow,
 } from '../shared/openspec.ts';
 
@@ -449,7 +449,7 @@ function emptyReading(identity: ChangeIdentity, gaps: Gap[], stage: ChangeReadin
   };
 }
 
-async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Promise<FileChangeFacts | null> {
+async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity, options: ChangeReadOptions = {}): Promise<FileChangeFacts | null> {
   if (!isChangeIdentity(identity)) return null;
   const archived = identity.archive !== null;
   // `archive` is the folder that holds archived changes, never a change.
@@ -475,9 +475,9 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Pr
 
   // Documents under the default names, listed whatever the schema.
   const documents: DocumentEntry[] = [];
-  const addDocument = (path: string, kind: DocumentEntry['kind'], capability: string | null, state: DocumentEntry['state'], reason?: IncompleteReason): void => {
+  const addDocument = (path: string, kind: DocumentEntry['kind'], capability: string | null, state: DocumentEntry['state'], reason?: IncompleteReason, artifact: string | null = null): void => {
     if (documents.length >= OPENSPEC_LIMITS.filesPerChange) { if (!extra.includes('bound-reached')) extra.push('bound-reached'); return; }
-    const entry: DocumentEntry = { id: documentId(folder, path), path, kind, capability, artifact: null, state };
+    const entry: DocumentEntry = { id: documentId(folder, path), path, kind, capability, artifact, state };
     if (reason !== undefined) entry.reason = reason;
     documents.push(entry);
   };
@@ -503,6 +503,16 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Pr
     if (variant !== undefined) note('schema-unresolved', `${folder}/${variant}`);
   }
   if (layout.specs.variant !== null) note('schema-unresolved', `${folder}/${layout.specs.variant}`);
+  // The default layout is `proposal.md`, `design.md`, `tasks.md` and `specs/`. A file beside them is an output of some schema this route
+  // cannot see (a user-level one, say): the reading says it cannot place it, and never claims to be complete beside it.
+  if (isDefault) {
+    for (const entry of top.entries) {
+      // A link is not followed and shows nothing, as everywhere else in the reading.
+      if (entry.kind !== 'file' && entry.kind !== 'directory') continue;
+      if (entry.name.startsWith('.') || ['proposal.md', 'design.md', TASK_FILE, 'specs'].includes(entry.name)) continue;
+      note('schema-unresolved', `${folder}/${entry.name}`);
+    }
+  }
   const proposal = single('proposal.md', 'proposal', presences.proposal);
   // The design and task entries are kept a place of their own, so that many specs never push them off the list.
   const reserved = (presences.design === 'file' || presences.design === 'linked' ? 1 : 0)
@@ -565,6 +575,39 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity): Pr
   } else {
     addDocument(TASK_FILE, 'tasks', null, 'not-written');
     notWritten();
+  }
+
+  // Files the default layout does not name, only where the command has told the reading that the schema is not the default's.
+  // They are walked inside the change folder through the confined reader, within its bounds; `specs/` is the walk above, and a
+  // name with a dot segment is never an artifact output.
+  if (options.otherFiles === true) {
+    const walk = await root.walk(folder);
+    const defaults = new Set(['proposal.md', 'design.md', TASK_FILE]);
+    const prefix = `${folder}/`;
+    const inside = (file: string): string | null => {
+      if (!file.startsWith(prefix)) return null;
+      const relative = file.slice(prefix.length);
+      const parts = relative.split('/');
+      if (parts.some(part => part.startsWith('.')) || defaults.has(relative) || parts[0] === 'specs') return null;
+      return relative;
+    };
+    for (const file of [...walk.files].sort(byCodeUnit)) {
+      const relative = inside(file);
+      if (relative !== null) addDocument(relative, 'artifact', null, 'listed');
+    }
+    for (const skip of walk.skipped) {
+      const relative = inside(skip.path);
+      if (relative === null) continue;
+      // A linked or unreadable file is a document that could not be read; a folder or a path the walk could not address is only a gap.
+      if (skip.reason === 'file-linked' || skip.reason === 'file-unreadable' || skip.reason === 'file-oversized' || skip.reason === 'file-not-text') addDocument(relative, 'artifact', null, 'not-read', skip.reason);
+      note(skip.reason, skip.path);
+    }
+    if (!walk.complete) note('bound-reached');
+    // An artifact the command reports without a file is a document not written yet, unless a file of that name is there after all.
+    for (const wanted of options.unwritten ?? []) {
+      if (!isRelativePath(wanted.path) || documents.some(doc => doc.path === wanted.path)) continue;
+      addDocument(wanted.path, 'artifact', null, 'not-written', undefined, wanted.artifact);
+    }
   }
 
   // Artifacts: only for the default schema and only when every output could be looked at.
@@ -700,7 +743,7 @@ async function listChanges(root: ConfinedRoot, options: { archived: boolean; cur
 
 const PAGE_CURSOR = /^p(\d{1,9})$/;
 
-async function readDocumentDetailed(root: ConfinedRoot, identity: ChangeIdentity, id: string, cursor: string | null): Promise<DocumentRead> {
+async function readDocumentDetailed(root: ConfinedRoot, identity: ChangeIdentity, id: string, cursor: string | null, options: ChangeReadOptions = {}): Promise<DocumentRead> {
   if (typeof id !== 'string' || !DOCUMENT_ID.test(id)) return { state: 'unknown' };
   let offset = 0;
   if (cursor !== null) {
@@ -709,7 +752,7 @@ async function readDocumentDetailed(root: ConfinedRoot, identity: ChangeIdentity
     offset = Number(match[1]);
   }
   // The listing is rebuilt on every call; an id is never decoded into a path.
-  const facts = await readChangeFacts({ root, facts: null }, identity);
+  const facts = await readChangeFacts({ root, facts: null }, identity, options);
   const entry = facts?.reading.documents.find(d => d.id === id);
   if (!facts || !entry) return { state: 'unknown' };
   if (entry.state === 'not-read') return { state: 'not-read', reason: entry.reason ?? 'file-unreadable' };
@@ -734,9 +777,9 @@ export function createFileRoute(): FileRoute {
   return {
     parseTasks, headingsAt,
     listChanges,
-    readChange: (root, identity) => readChangeFacts({ root, facts: null }, identity),
-    async readDocument(root, identity, id, cursor) {
-      const read = await readDocumentDetailed(root, identity, id, cursor);
+    readChange: (root, identity, options) => readChangeFacts({ root, facts: null }, identity, options),
+    async readDocument(root, identity, id, cursor, options) {
+      const read = await readDocumentDetailed(root, identity, id, cursor, options);
       return read.state === 'page' ? read.page : null;
     },
     readDocumentDetailed,
