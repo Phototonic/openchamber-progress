@@ -372,7 +372,8 @@ export async function runTidy(host: ServiceHost, action: CleanupAction, targets:
 }
 
 const tidyEn = {
-  menu: 'Tidy', heading: (n: number) => `${plural(n, 'closed plan', 'closed plans')} here.`,
+  plansMenu: 'Plans menu', archiveClosed: 'Archive closed plans…', deleteArchived: 'Delete archived plans permanently…',
+  heading: (n: number) => `${plural(n, 'closed plan', 'closed plans')} here.`,
   empty: 'No closed plans here.', counting: 'Counting closed plans…', countFailed: 'Could not count plans. Try again.',
   matching: (n: number) => `${plural(n, 'matching closed plan', 'matching closed plans')}.`,
   limited: (n: number, matching = false) => `First ${n} ${matching ? 'matching ' : ''}closed plans; more remain.`,
@@ -397,7 +398,8 @@ const russianPlans = (n: number, closed = false) => {
     : form === 'one' ? 'план' : form === 'few' ? 'плана' : 'планов';
 };
 const tidyRu: typeof tidyEn = {
-  menu: 'Убрать', heading: n => `Здесь ${formatCount(n, 'ru')} ${russianPlans(n, true)}.`,
+  plansMenu: 'Меню планов', archiveClosed: 'Архивировать закрытые планы…', deleteArchived: 'Удалить архивные планы навсегда…',
+  heading: n => `Здесь ${formatCount(n, 'ru')} ${russianPlans(n, true)}.`,
   empty: 'Здесь нет закрытых планов.', counting: 'Считаем закрытые планы…', countFailed: 'Не удалось посчитать планы. Повторите попытку.',
   matching: n => `Подходящих закрытых планов: ${formatCount(n, 'ru')}.`,
   limited: (n, matching) => `Первые ${formatCount(n, 'ru')} ${matching ? 'подходящих ' : ''}закрытых планов; есть ещё.`,
@@ -418,7 +420,8 @@ const tidyRu: typeof tidyEn = {
   },
 };
 const tidyZh: typeof tidyEn = {
-  menu: '整理', heading: n => `此处有 ${formatCount(n, 'zh-CN')} 个已关闭的计划。`,
+  plansMenu: '计划菜单', archiveClosed: '归档已关闭的计划…', deleteArchived: '永久删除已归档计划…',
+  heading: n => `此处有 ${formatCount(n, 'zh-CN')} 个已关闭的计划。`,
   empty: '此处没有已关闭的计划。', counting: '正在统计已关闭的计划…', countFailed: '无法统计计划，请重试。',
   matching: n => `${formatCount(n, 'zh-CN')} 个匹配的已关闭计划。`,
   limited: (n, matching) => `前 ${formatCount(n, 'zh-CN')} 个${matching ? '匹配的' : ''}已关闭的计划；还有更多。`,
@@ -443,7 +446,7 @@ export function tidyCopy(locale = 'en') {
 }
 
 const selectionEn = {
-  select: 'Select', done: 'Done', all: 'Select all', clear: 'Clear',
+  select: 'Select plans', done: 'Done', all: 'Select all', clear: 'Clear',
   archive: 'Archive', restore: 'Restore', counting: 'Counting selected plans…',
   count: (n: number, more: boolean) => !n && more ? 'Matching plans selected' : `${formatCount(n, 'en')}${more ? '+' : ''} selected`,
   confirm: (n: number, action: 'archive' | 'restore') => `${action === 'archive' ? 'Archive' : 'Restore'} ${plural(n, 'plan', 'plans')}`,
@@ -451,7 +454,7 @@ const selectionEn = {
   scope: (n: number, limited?: boolean, unchecked?: boolean, active = 0, excluded = false, missed = false) => `${limited ? 'First ' : ''}${plural(n, 'selected plan', 'selected plans')}${limited ? '; more remain' : unchecked ? '; more plans weren’t checked' : missed ? '; some plans may have been missed' : ''}${active ? excluded ? `; ${plural(active, 'in-progress plan', 'in-progress plans')} left out` : `; ${active} still in progress; updates stop until restored` : ''}.`,
 };
 const selectionRu: typeof selectionEn = {
-  select: 'Выбрать', done: 'Готово', all: 'Выбрать все', clear: 'Снять выбор',
+  select: 'Выбрать планы', done: 'Готово', all: 'Выбрать все', clear: 'Снять выбор',
   archive: 'Архивировать', restore: 'Восстановить', counting: 'Считаем выбранные планы…',
   count: (n, more) => !n && more ? 'Выбраны подходящие планы' : `Выбрано: ${formatCount(n, 'ru')}${more ? '+' : ''}`,
   confirm: (n, action) => `${action === 'archive' ? 'Архивировать' : 'Восстановить'} ${formatCount(n, 'ru')} ${russianPlans(n)}`,
@@ -459,7 +462,7 @@ const selectionRu: typeof selectionEn = {
   scope: (n, limited, unchecked, active = 0, excluded = false, missed = false) => `Выбрано планов: ${formatCount(n, 'ru')}${limited ? '; есть ещё' : unchecked ? '; остальные ещё не проверены' : missed ? '; некоторые планы могли быть пропущены' : ''}${active ? excluded ? `; пропущено активных планов: ${formatCount(active, 'ru')}` : `; ещё в работе: ${formatCount(active, 'ru')}, обновления остановятся до восстановления` : ''}.`,
 };
 const selectionZh: typeof selectionEn = {
-  select: '选择', done: '完成', all: '全选', clear: '清除选择',
+  select: '选择计划', done: '完成', all: '全选', clear: '清除选择',
   archive: '归档', restore: '恢复', counting: '正在统计所选计划…',
   count: (n, more) => !n && more ? '已选择匹配的计划' : `已选 ${formatCount(n, 'zh-CN')}${more ? '+' : ''} 个`,
   confirm: (n, action) => `${action === 'archive' ? '归档' : '恢复'} ${formatCount(n, 'zh-CN')} 个计划`,

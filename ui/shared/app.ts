@@ -23,7 +23,7 @@ import { applyHostReady } from '@openchamber/sdk/ui';
 import type { CleanupAction, SetupAction } from './adapter.ts';
 import { cleanupClosed, cleanupEligible, cleanupMatches, cleanupTarget, initialCleanup, runTidy, tidyConfirmation, selectionConfirmation, selectionTargets, type SelectionRequest, type CleanupPlan, type CleanupScan, type CleanupState, type CleanupTarget } from './cleanup.ts';
 import { beginInfoPaint, commitInfoPaint, el, refreshLabels, retireReadingUi, type Env } from './components.ts';
-import { LiveWorkspace, projectFor, type LiveSnapshot } from './live.ts';
+import { LiveWorkspace, projectFor, sessionLabel, type LiveSnapshot } from './live.ts';
 import { progressItem, progressTargetState, progressTargetRead, type ProgressItem, type ProgressContextState } from './session-context.ts';
 import type { DocumentBody, HealthView, HistoryEntry, PlanActivityState, PlanActivityView, PlanDetail, PlanView, ReadingState, SetupTargets, SetupView, StoreRead } from './model.ts';
 import { LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
@@ -44,8 +44,11 @@ import { cancelCopy, cancelPin, PlanUserCancel } from './plan-user-cancel.ts';
 import { countFacts, type CountFacts } from './incomplete-counts.ts';
 import { COUNT_CSS, IncompleteCounts } from './incomplete-counts-view.ts';
 import { censusFor, type Census } from './census.ts';
+import { BOARD_CSS } from './board-style.ts';
 import { INBOX_CSS } from './inbox-style.ts';
 import { INTENT_CSS } from './intent.ts';
+import { createOverlayOwner, type OverlayOwner } from './overlay.ts';
+import { OVERLAY_CSS } from './overlay-style.ts';
 import { applyDeviceHooks } from './phone-layout.ts';
 import { describeDetailFailure, formatHandoff, formatProgressUpdate, formatSummaryOnly } from './summary.ts';
 import { CSS } from './style.ts';
@@ -53,6 +56,7 @@ import { directoryKey } from './path.ts';
 import { LanguageController, type LanguageSnapshot } from './language.ts';
 import type { InterfaceLanguage, LanguagePreference } from './i18n.ts';
 import { retireSetupSteps } from './setup.ts';
+import { incompleteZeroShown, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, settledWorkspaceEntries } from './openspec-shell.ts';
 
 const APP_EN = {
   loading: 'Loading complete plan…', copying: 'Copying…', copied: 'Markdown copied.',
@@ -136,6 +140,11 @@ export interface ViewContext<U> {
   cancelPlan: (plan: PlanView) => ReturnType<PlanUserCancel['view']> | null;
   ui: U;
   setUi: (patch: Partial<U>) => void;
+  /**
+   * The frame's one overlay owner: which painted dialog or sheet is open, keyed by the reading the
+   * shell reconciles in each paint. Open state lives here, not in the nodes the frame replaces.
+   */
+  overlay: OverlayOwner;
   /** Background data/presentation changed; preserves open pickers and active presses. */
   invalidate: () => void;
   /** Functional update against the latest UI state (safe after an await). */
@@ -203,6 +212,11 @@ export interface ViewContext<U> {
    * (spec.needsYou). Null without a current read; its controls are bound to that store/binding.
    */
   inbox: InboxPanel | null;
+  /**
+   * The OpenSpec reading of the rail and the board: null unless the entry is built in, the surface is the rail or the board
+   * and the service advertises OpenSpec reading. It is the frame's second kind of reading beside the plan reading.
+   */
+  openspec: OpenSpecReading | null;
 }
 
 /** See ViewContext.handoff. `notice` is the outcome; ", so focus moved to <heading>." is appended. */
@@ -214,8 +228,11 @@ export type Freshness = (service: ServiceHost) => Promise<FreshnessResult>;
 export type SummaryMode = 'progress' | 'handoff';
 export interface SummaryView {
   preview: { generation: number; mode: SummaryMode; text: string | null; message: string; canRetry: boolean; canSummaryOnly: boolean; copying: boolean; status: string } | null;
-  open: (mode: SummaryMode, opener?: string) => void;
+  /** False when this view is stale (its reading moved on): nothing was opened. */
+  open: (mode: SummaryMode, opener?: string) => boolean;
   close: () => void;
+  /** Drops the preview without moving focus or scheduling a paint; for a caller that already owns both. */
+  retire: () => void;
   copy: () => void;
   retry: () => void;
   summaryOnly: () => void;
@@ -543,6 +560,8 @@ export function startView<U>(spec: ViewSpec<U>) {
   let lastGoodAt: number | null = null;
   let ui = spec.initialUi();
   const versions = { data: 0, live: 0, ui: 0, ctx: 0 };
+  // Falls back to the plan heading when a dialog's opener is not painted; `commit` runs each paint.
+  const overlay = createOverlayOwner({ repaint: () => { versions.ui++; schedule(); }, root: () => mount, fallback: 'plan-title' });
   let paintedKey = '';
   let paintedFocusIdentity = '';
   let paintedUi = -1;
@@ -779,7 +798,15 @@ export function startView<U>(spec: ViewSpec<U>) {
     const status = !shown || shown.copyState === 'idle' ? '' : shown.copyState === 'copying' ? copy.copying : shown.copyState === 'copied' ? copy.copied : copy.copyFailed;
     return {
       preview: shown ? { generation: shown.generation, mode: shown.mode, text, message: shown.message, canRetry: shown.canRetry, canSummaryOnly: shown.canSummaryOnly, copying: shown.copying, status } : null,
-      open: (mode, opener) => { if (current()) { preview = freshPreview(binding, mode, opener); versions.ui++; schedule(); } },
+      open: (mode, opener) => {
+        if (!current()) return false;
+        preview = freshPreview(binding, mode, opener); versions.ui++; schedule();
+        return true;
+      },
+      retire: () => {
+        if (!active()) return;
+        preview = null; previewGeneration++;
+      },
       close: () => {
         if (!active()) return;
         previewFocus = { selection: binding.selection, hook: bound!.opener };
@@ -897,7 +924,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     for (const cache of [documents, histories]) cache.deleteWhere(entry => entry.value.state === 'loading');
   };
   const resetCaches = (sameReturnVisit = false) => {
-    cancellation?.retire(); retireParts(); details.clear(); documents.clear(); histories.clear(); memory.clear(); runs?.retire(); inbox?.retire('reset');
+    cancellation?.retire(); retireParts(); details.clear(); confirmedTokens.clear(); documents.clear(); histories.clear(); memory.clear(); runs?.retire(); inbox?.retire('reset');
     if (!sameReturnVisit) retireReturnSummary();
     spec.retire?.('reset');
   };
@@ -987,6 +1014,33 @@ export function startView<U>(spec: ViewSpec<U>) {
         isReadCurrent() ? host.serviceRequest(request) : Promise.reject(new Error('Retired read')),
     };
   };
+  /** A link the reader chose: the host opens it, and a refusal is said once in a toast. */
+  const openWebUrl = (url: string) => {
+    void host.openUrl(url).catch(() => host.toast({ kind: 'error', message: APP_COPY[language.snapshot().language].linkFailed }).catch(() => {}));
+  };
+  /**
+   * The OpenSpec reading, a second kind of reading beside the plan reading: built only when the entry is switched on and the
+   * surface is the rail or the board. It holds no storage handle, and it is retired with the frame's caches.
+   */
+  const openspec: OpenSpecReading | null = OPENSPEC_ENTRY && spec.surface !== 'status' ? new OpenSpecReading({
+    surface: spec.surface === 'panel' ? 'panel' : 'page',
+    service: current => guardedHost(current),
+    health: () => health as { readonly openspecChanges?: unknown } | null,
+    context: () => ({ account: ctx?.connection?.account ?? null, session: spec.surface === 'panel' ? session?.id ?? null : null, directory: spec.surface === 'panel' ? directory : null, workspace: settledWorkspaceEntries(live.snapshot) }),
+    evidenceSource: () => read && identity ? { storeId: read.storeId, binding: read.binding } : null,
+    compose: text => host.compose({ text, mode: 'append' }),
+    openUrl: openWebUrl,
+    sessionLabel: id => sessionLabel(id, live.snapshot, language.snapshot().language),
+    changed: () => bump(),
+    announce: text => announceStatus(() => text),
+    // A press that could not do what it names: the status line for assistive technology and a toast for everyone else.
+    notify: text => { announceStatus(() => text); void host.toast({ kind: 'error', message: text }).catch(() => {}); },
+    language: () => language.snapshot().language,
+    wide: spec.surface === 'page' && typeof matchMedia === 'function' ? (() => {
+      const query = matchMedia('(min-width: 820px)');
+      return { matches: () => query.matches, subscribe: (listener: () => void) => { query.addEventListener('change', listener); return () => query.removeEventListener('change', listener); } };
+    })() : undefined,
+  }) : null;
   /** Latest context wins: retire the read only when the list scope really changed. */
   function scopeMoved() {
     const key = scopeKey(currentScope());
@@ -1133,7 +1187,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         authorityChanged = nextIdentity !== identity;
         if (authorityChanged) { setup = null; setupSerial++; }
         // A hand-off belongs to the old store/binding: it never focuses or announces in the new one.
-        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); clearReading(); observeSwitch(); cleanup = initialCleanup(); handoff = null; handoffNote = null; live.restart(); }
+        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); clearReading(); openspec?.retire(); observeSwitch(); cleanup = initialCleanup(); handoff = null; handoffNote = null; live.restart(); }
         // A complete refreshed scope is authoritative about keys formerly in that scope.
         // Evict all remembered scopes/parts so another session cannot resurrect removed data.
         const previous = memory.get(memoryKey(key))?.read;
@@ -1322,7 +1376,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   function cancelTidy() {
     if (cleanupBusy) return;
     cleanup.tidy?.scan?.cancel();
-    askFocus(cleanup.tidy?.opener ?? 'tidy-open'); cleanup = initialCleanup(); versions.ui++; schedule();
+    askFocus(cleanup.tidy?.opener ?? 'plans-trigger'); cleanup = initialCleanup(); versions.ui++; schedule();
   }
   let tidyStopped = false;
   function deleteTidy() {
@@ -1364,7 +1418,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     // switch away and back (its Delete receipts already retired their review markers above).
     if (!mine) return;
     const same = cleanup.tidy === state && state.context === tidyContext();
-    if (same && document.activeElement?.closest('[data-testid="tidy-stop"]')) askFocus('tidy-open', 'tidy-stop');
+    if (same && document.activeElement?.closest('[data-testid="tidy-stop"]')) askFocus('plans-trigger', 'tidy-stop');
     // Reconcile once, including uncertain requests; never retry a refused plan automatically.
     const receipts = new Map(result.succeeded.map(t => [t.key, t.request.cleanupRev] as const));
     // Undo of an archive puts plans back in view; every other successful receipt takes them out.
@@ -1415,6 +1469,19 @@ export function startView<U>(spec: ViewSpec<U>) {
   }
 
   const headReads = new Map<string, { reading: string; queued: boolean; current: () => boolean }>();
+  /**
+   * The overlay token a first-page head last confirmed for an open plan (Waiting delegation notes). The service puts
+   * `delegationToken` on the list only, so a full detail read stores a plan without one and the next head would
+   * "adopt" the same token and repaint an unchanged frame. A detail whose overlay carries exactly the token this
+   * identity's head already confirmed at the same revision matches that head, so it is stored with it. A token no head
+   * has confirmed (the first read of a plan, or a new declaration) is stored without one until a head confirms it.
+   */
+  const confirmedTokens = new Map<string, { identity: string; revision: number; cleanup: number; token: string }>();
+  const withConfirmedToken = (key: string, result: DetailResult): DetailResult => {
+    const confirmed = confirmedTokens.get(key), token = result.ok ? result.detail.intent?.token : undefined;
+    return result.ok && confirmed && token != null && confirmed.identity === identity && confirmed.token === token && confirmed.revision === result.detail.revision &&
+      confirmed.cleanup === (result.plan.cleanup?.revision ?? 0) && result.plan.delegationToken !== token ? { ...result, plan: { ...result.plan, delegationToken: token } } : result;
+  };
   const wantsRelations = () => spec.surface !== 'status' && health?.planRelations === 1;
   const headPlans = (relations: boolean) => {
     const vc = context();
@@ -1452,12 +1519,28 @@ export function startView<U>(spec: ViewSpec<U>) {
           if (cached && (result.plan.revision < Math.max(cached.revision, cached.requested) ||
             (cached !== before && cached.value.state === 'error') ||
             (result.plan.cleanup?.revision ?? 0) < Math.max(cached.cleanup, cached.requestedCleanup))) return;
+          // Every current head that asks for the overlay is the latest word on this plan's token, whatever it
+          // does to the cached detail below: remember it (or forget it when the overlay is gone) before any early return.
+          if (intent) {
+            const headToken = result.plan.delegationToken;
+            if (headToken != null) confirmedTokens.set(p.key, { identity, revision: result.plan.revision, cleanup: result.plan.cleanup?.revision ?? 0, token: headToken });
+            else confirmedTokens.delete(p.key);
+          }
           // At the same revision, a head can still retire a declaration. Search polls do not
           // refresh the list token. Adopt only the overlay, never the head's partial task page;
           // keep complete detail/timing, and never overwrite a detail read that overtook us.
           if ((intent || relations) && cached?.value.state === 'ready' && cached.result?.ok &&
             result.plan.revision === cached.revision && (result.plan.cleanup?.revision ?? 0) === cached.cleanup) {
-            if (cached !== before || cached.refreshing) return;
+            if (cached !== before || cached.refreshing) {
+              // That detail may have been stored under a token this head has since replaced (it landed after this head was
+              // sent). Never leave it showing as current: drop the stored token so it reads stale until a head matches it.
+              const stored = cached.result.plan.delegationToken;
+              if (intent && stored != null && stored !== result.plan.delegationToken) {
+                cached.result = { ...cached.result, plan: { ...cached.result.plan, delegationToken: undefined } };
+                bump();
+              }
+              return;
+            }
             const token = intent ? result.plan.delegationToken : cached.result.plan.delegationToken;
             const listed = read?.plans.find(n => n.key === p.key);
             if (read && listed && listed.revision === result.plan.revision && (listed.cleanup?.revision ?? 0) === cached.cleanup && listed.delegationToken !== token) {
@@ -1546,7 +1629,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         // A capture toggle can overtake a queued/held detail read at the same plan revision.
         if (captureEnabled !== read?.captureEnabled) { details.delete(p.key); bump(); return; }
         if (result.snapshot && !matchesSnapshot(result.snapshot, p)) result = { ok: false, snapshot: null, cause: { kind: 'identity-contract' }, failure: { kind: 'invalid', code: 'CONTRACT', message: 'The detail reading identity was refused.' } };
-        result = withFreshRelations(result, pending.fresherRelations);
+        result = withConfirmedToken(p.key, withFreshRelations(result, pending.fresherRelations));
         const common = { requested: p.revision, requestedCleanup: cleanupRev, captureEnabled, generation, result, historical, requestedToken: token };
         details.set(p.key, result.ok ? { ...common, revision: result.detail.revision, cleanup: result.plan.cleanup?.revision ?? 0, value: { state: 'ready', value: result.detail } } : { ...common, revision: p.revision, cleanup: cleanupRev, value: { state: 'error', failure: result.failure }, listRead: listReads });
         bump();
@@ -1570,7 +1653,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (!own()) return;
       if (captureEnabled !== read?.captureEnabled) { details.delete(p.key); bump(); return; }
       if (result.snapshot && !matchesSnapshot(result.snapshot, p)) result = { ok: false, snapshot: null, cause: { kind: 'identity-contract' }, failure: { kind: 'invalid', code: 'CONTRACT', message: 'The detail reading identity was refused.' } };
-      result = withFreshRelations(result, pending.fresherRelations);
+      result = withConfirmedToken(p.key, withFreshRelations(result, pending.fresherRelations));
       if (result.ok) details.set(p.key, { requested: p.revision, requestedCleanup: pending.requestedCleanup, captureEnabled, generation, result, historical: pending.historical, requestedToken: token, revision: result.detail.revision, cleanup: result.plan.cleanup?.revision ?? 0, value: { state: 'ready', value: result.detail } });
       else details.set(p.key, { ...pending, refreshing: undefined, tokenRead: listReads });
       bump();
@@ -1645,9 +1728,6 @@ export function startView<U>(spec: ViewSpec<U>) {
     const partGeneration = cacheGeneration;
     const canReadPart = () => !disposed && partGeneration === cacheGeneration && currentScope() !== null && readScope === scopeKey(currentScope());
     const pinned = item.kind !== 'ordinary' ? JSON.stringify(item) : null;
-    const openWebUrl = (url: string) => {
-      void host.openUrl(url).catch(() => host.toast({ kind: 'error', message: APP_COPY[language.snapshot().language].linkFailed }).catch(() => {}));
-    };
     const inboxPanel = inbox && read && identity && readScope === scopeKey(currentScope()) ? inbox.panel() : null;
     const env: Env = {
       device: ctx?.device,
@@ -1686,6 +1766,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         localLanguageAction = false;
       } },
       setUi: (patch) => applyUi(patch),
+      overlay,
       invalidate: bump,
       updateUi: (fn) => applyUi(fn(ui)),
       retry, sessionSubscriptions: live.sessionSubscriptionCount,
@@ -1853,6 +1934,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         return paintedRuns;
       },
       inbox: inboxPanel,
+      openspec,
     };
     return view;
   }
@@ -1970,15 +2052,26 @@ export function startView<U>(spec: ViewSpec<U>) {
     beginInfoPaint(root);
     paintedRuns = null; paintedCensus = null; paintedRunScope = '';
     activityClaimed = false;
+    // A change of account, session, worktree, store or the host's workspace list retires the OpenSpec reading before it paints.
+    openspec?.observe();
     spec.paint(root, vc);
     if (!activityClaimed) activity = null;
-    if (spec.surface !== 'status' && !root.querySelector('.ap-surface-panel')) {
-      incomplete.paint(root, {
-        facts: vc.countFacts, store: vc.read?.storeId ?? '',
-        surface: spec.surface, device: deviceView, runs: paintedRuns, inbox: vc.inbox, locale: vc.env.locale,
-        lastGoodAt: vc.lastGoodAt,
-        refresh: vc.refreshSerial,
-      });
+    // The indicator is absent beside the stage board and a change, except for an incomplete zero; with the existing panels it is absent too.
+    if (spec.surface !== 'status' && (openspec?.checked ? incompleteZeroShown(root, vc.inbox, !!vc.read?.truncated) : !root.querySelector('.ap-surface-panel'))) {
+      // The rail's footer bar is surface chrome, not reading content: the indicator stays last in
+      // the content, directly above the bar (docs/ui.md, Surfaces › Rail footer bar).
+      const footer = root.querySelector<HTMLElement>(':scope > [data-testid="rail-footer"]');
+      footer?.remove();
+      try {
+        incomplete.paint(root, {
+          facts: vc.countFacts, store: vc.read?.storeId ?? '',
+          surface: spec.surface, device: deviceView, runs: paintedRuns, inbox: vc.inbox, locale: vc.env.locale,
+          lastGoodAt: vc.lastGoodAt,
+          refresh: vc.refreshSerial,
+        });
+      } finally {
+        if (footer) root.append(footer);
+      }
       root.dataset.countScope = JSON.stringify([identity, vc.session?.id, scopeKey(currentScope()), paintedRunScope]);
     }
     document.documentElement.lang = vc.env.locale;
@@ -2099,6 +2192,8 @@ export function startView<U>(spec: ViewSpec<U>) {
       // every paint, also while its target is absent: a person who moved on keeps focus, whatever appears later.
       else if (cleanupFocusFrom !== undefined && !activeEmpty && !(cleanupFocusFrom && activeId === cleanupFocusFrom)) askFocus(null);
       else if (target) { if (target.tagName !== 'BUTTON') target.tabIndex = -1; target.focus({ preventScroll: true }); askFocus(null); }
+      // The Plans menu trigger exists whenever the service offers cleanup; a settled read without it will not bring it back by itself.
+      else if (cleanupFocus === 'plans-trigger' && vc.read && !vc.failure && !vc.cleanup.pending) askFocus(null);
     }
     const nextText = root.querySelector<HTMLTextAreaElement>('[data-testid="summary-text"]');
     const nextSupport = root.querySelector<HTMLTextAreaElement>('[data-testid="reporting-support-preview"]');
@@ -2131,6 +2226,9 @@ export function startView<U>(spec: ViewSpec<U>) {
     const keep = spec.retainParts?.(vc);
     if (keep) retainParts(keep);
     spec.afterPaint?.(root, vc);
+    openspec?.afterPaint(root);
+    // Last: it only fills in what the frame's own focus restoration above did not carry across.
+    overlay.commit(root);
     paintedReading = reading;
     for (const then of readingFollowUps) then(root);
     planLabels();
@@ -2263,7 +2361,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     applyHostReady(next, document.documentElement);
     applyDeviceHooks(document.documentElement, next.device);
     if (!document.getElementById('ap-style')) {
-      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS);
+      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + (openspec ? OPENSPEC_CSS : ''));
       style.id = 'ap-style';
       document.head.append(style);
     }
@@ -2370,6 +2468,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     returnSummary?.dispose();
     runs?.retire();
     incomplete.dispose();
+    openspec?.dispose();
     inbox?.retire('dispose');
     spec.retire?.('dispose');
     html.dataset.apHidden = '';
@@ -2380,6 +2479,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     memory.clear();
     clearReading();
     preview = null; previewFocus = null; previewGeneration++;
+    overlay.dispose();
   });
 }
 

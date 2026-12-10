@@ -148,13 +148,17 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
       await wait(()=>guest('page',`!document.querySelector("[data-testid=state-loading],[data-testid=detail-loading]")&&!!document.querySelector(${literal(expectedState)})?.checkVisibility()`),Boolean,'board initial read settled');
     };
     const moreItem=async(surface:'panel'|'page',item:string)=>{
-      const trigger=item==='sessions'?'more-trigger':'settings-trigger';
+      // The rail has no Settings gear: its Settings rows live behind More, then its Settings row.
+      const rail=surface==='panel'&&item!=='sessions';
+      const trigger=item==='sessions'||rail?'more-trigger':'settings-trigger';
       await guestClick(surface,`[data-testid="more-${item}"]`,async()=>{
         // The shell can replace the transient menu when live progress repaints.
         // Open only a known closed menu before looking for its actionable row.
         const selector=`[data-testid="${trigger}"]`;
         if(await guest(surface,`document.querySelector(${literal(selector)})?.getAttribute('aria-expanded')==='false'`))
           await guestClick(surface,selector);
+        if(rail&&!await guest(surface,`!!document.querySelector("[data-testid=more-${item}]")?.checkVisibility()`)&&await guest(surface,'!!document.querySelector("[data-testid=more-settings]")?.checkVisibility()'))
+          await guestClick(surface,'[data-testid="more-settings"]');
       });
     };
     const language=async(surface:'panel'|'page',value:'en'|'ru'|'zh-CN')=>{

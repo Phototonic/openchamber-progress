@@ -11,6 +11,7 @@ import * as cleanup from '../../ui/shared/cleanup.ts';
 import * as refresh from '../../ui/shared/refresh.ts';
 import * as language from '../../ui/shared/language.ts';
 import * as path from '../../ui/shared/path.ts';
+import * as overlay from '../../ui/shared/overlay.ts';
 import * as sessionContext from '../../ui/shared/session-context.ts';
 import * as checkpoints from '../../ui/shared/change-digest-checkpoint.ts';
 import * as liveModule from '../../ui/shared/live.ts';
@@ -126,7 +127,7 @@ function frame(surface: 'page' | 'panel', scan = false, active = false, activeCa
     require: (name: string) => ({
       ...appCountsModules,
       '@openchamber/sdk': { connectHost: () => host }, '@openchamber/sdk/ui': { applyHostReady() {} },
-       './source.ts': source, './cleanup.ts': cleanup, './refresh.ts': refresh, './language.ts': language, './session-context.ts': sessionContext, './path.ts': path,
+       './source.ts': source, './cleanup.ts': cleanup, './refresh.ts': refresh, './language.ts': language, './session-context.ts': sessionContext, './path.ts': path, './overlay.ts': overlay,
        './change-digest-checkpoint.ts': checkpoints,
       './phone-layout.ts': { applyDeviceHooks() {} }, './setup.ts': { retireSetupSteps() {} },
       './components.ts': { el: () => new Node(), refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} },
@@ -468,7 +469,7 @@ test('a run keeps its own result when its reconciliation reshapes the effective 
 
 test('only receipt-confirmed plans leave a selection held across a truncated library', async () => {
   const selection = new cleanup.PlanSelection();
-  const globals = { selection, captures: { retire() {} }, reporting: { retire() {} }, search: { select() {} } };
+  const globals = { selection, linked: null, captures: { retire() {} }, reporting: { retire() {} }, search: { select() {} } };
   const f = frame('page', false, false, true, { forgetPlans: pageHook('forgetPlans', globals) });
   try {
     await until(() => !!f.vc?.read);
@@ -829,7 +830,7 @@ test('ending Select mode without cleanup support keeps the finished archive resu
 
 test('Undo of a Select all archive puts plans back under the rule, keeping explicit exclusions', async () => {
   const selection = new cleanup.PlanSelection();
-  const globals = { selection, captures: { retire() {} }, reporting: { retire() {} }, search: { select() {} } };
+  const globals = { selection, linked: null, captures: { retire() {} }, reporting: { retire() {} }, search: { select() {} } };
   const f = frame('page', false, false, true, { forgetPlans: pageHook('forgetPlans', globals) });
   try {
     await until(() => !!f.vc?.read);
@@ -907,7 +908,7 @@ test('a held count finishing after focus left the frame does not take focus back
 
 test('retrying a partial Undo returns the restored plans to the Select all rule', async () => {
   const selection = new cleanup.PlanSelection();
-  const globals = { selection, captures: { retire() {} }, reporting: { retire() {} }, search: { select() {} } };
+  const globals = { selection, linked: null, captures: { retire() {} }, reporting: { retire() {} }, search: { select() {} } };
   const f = frame('page', false, false, true, { forgetPlans: pageHook('forgetPlans', globals) });
   try {
     await until(() => !!f.vc?.read);
@@ -1414,6 +1415,45 @@ for (const hold of ['press', 'picker'] as const) test(`a hold that lasts past th
   } finally { f.stop(); }
 });
 
+test('cancelling Tidy moves focus to the Plans menu trigger, not to a Tidy button', async () => {
+  const f = frame('page');
+  try {
+    await until(() => !!f.vc?.read);
+    const trigger = f.focusable('plans-trigger'), retired = f.focusable('tidy-open');
+    f.vc.requestTidy(); await drain();
+    assert.equal(trigger.focused, 0, 'opening Tidy sends focus to its own Cancel, not back to the menu');
+    f.vc.cancelTidy(); await drain();
+    assert.equal(trigger.focused, 1);
+    assert.equal(retired.focused, 0);
+  } finally { f.stop(); }
+});
+
+test('a queued move to the Plans menu trigger is dropped when a settled paint has no trigger', async () => {
+  const f = frame('page');
+  try {
+    await until(() => !!f.vc?.read);
+    f.vc.requestTidy(); await drain();
+    f.vc.cancelTidy(); await drain();   // no trigger mounted: the request has nowhere to land
+    f.vc.invalidate(); await drain();
+    const late = f.focusable('plans-trigger');
+    f.vc.invalidate(); await drain();
+    assert.equal(late.focused, 0, 'a trigger that appears later is not focused by a stale request');
+  } finally { f.stop(); }
+});
+
+test('cancelling a selection action still returns to the action that opened it', async () => {
+  const f = frame('page');
+  try {
+    await until(() => !!f.vc?.read);
+    const trigger = f.focusable('plans-trigger'), archive = f.focusable('selection-archive');
+    f.vc.requestSelection('archive', { all: false, plans: f.vc.read!.plans.slice(0, 1), includes: () => true });
+    await until(() => !!f.vc.cleanup.tidy?.confirmation);
+    f.vc.cancelTidy(); await drain();
+    assert.equal(archive.focused, 1);
+    assert.equal(trigger.focused, 0);
+  } finally { f.stop(); }
+});
+
 /** A run whose last receipt arrives while focus is on Stop and whose reconciliation read is held, so Tidy is absent. */
 async function endedOnStop(f: Held) {
   await until(() => !!f.vc?.read);
@@ -1426,35 +1466,35 @@ async function endedOnStop(f: Held) {
 }
 const finishRead = async (f: Held) => { f.releaseHealth(); await until(() => !!f.vc.read); await drain(); };
 
-test('focus left on Stop moves to the Tidy button when it reappears', async () => {
+test('focus left on Stop moves to the Plans menu trigger when the menu reappears', async () => {
   const f = frame('page');
   try {
     await endedOnStop(f);
     f.focusAt(null); // the removed Stop took focus with it
-    const tidy = f.focusable('tidy-open');
+    const tidy = f.focusable('plans-trigger');
     await finishRead(f);
     assert.equal(tidy.focused, 1);
   } finally { f.stop(); }
 });
 
-test('focus moved elsewhere before the Tidy button returns stays there', async () => {
+test('focus moved elsewhere before the Plans menu trigger returns stays there', async () => {
   const f = frame('page');
   try {
     await endedOnStop(f);
     f.focusAt(control('search'));
-    const tidy = f.focusable('tidy-open');
+    const tidy = f.focusable('plans-trigger');
     await finishRead(f);
     f.vc.invalidate(); await drain();
     assert.equal(tidy.focused, 0, 'neither the paint that brings the button back nor a later one takes focus');
   } finally { f.stop(); }
 });
 
-test('focus moved to Undo before the Tidy button returns stays there, also after the result expires', async () => {
+test('focus moved to Undo before the Plans menu trigger returns stays there, also after the result expires', async () => {
   const f = frame('page');
   try {
     await endedOnStop(f);
     f.focusAt(control('tidy-undo')); // inside the cleanup panel, but not the control the move was queued from
-    const tidy = f.focusable('tidy-open');
+    const tidy = f.focusable('plans-trigger');
     await finishRead(f);
     assert.equal(tidy.focused, 0);
     f.vc.retry(); await drain();

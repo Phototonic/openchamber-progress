@@ -14,8 +14,8 @@ import { parsePlanPage, parsePlansPage, parseRunRead, parseDismissLossReply } fr
 import { participantIndex, type PlanDetail, type PlanView } from '../../ui/shared/model.ts';
 import { refreshLabels } from '../../ui/shared/components.ts';
 import { RunsController, type RunsPanel } from '../../ui/shared/runs.ts';
-import { EARLIER_STEP, ExecutionBaselines, rosterFor, ranOf, type RosterInput } from '../../ui/shared/subagents.ts';
-import { earlierPager, separateNote } from '../../ui/shared/census-view.ts';
+import { EARLIER_STEP, ExecutionBaselines, entryChip, hostRan, rosterFor, ranOf, type RosterInput } from '../../ui/shared/subagents.ts';
+import { earlierPager, inSubagentGroup, separateNote, subagentCards } from '../../ui/shared/census-view.ts';
 import type { DismissLossReply, DismissLossRequest, RunRead, RunRequest, RunRow } from '../../shared/subagent-runs.ts';
 import { seedRunReadFixture } from '../fixtures/subagent-activity-runs.ts';
 import { at, planPage, plansPage, summary } from './fixtures.ts';
@@ -330,7 +330,7 @@ test('defect A: no plan in scope means no roster at all, even with running child
 
 test('ran: real host times and justified durations; failed/interrupted/historical stay distinct from finished', () => {
   const ok = ranOf(run('succeeded'), null);
-  assert.deepEqual([ok.kind, ok.label, ok.time, ok.duration], ['finished', 'Finished', { at: T0 + 125_000, prefix: '' }, { ms: 124_900, fromDispatch: false }]);
+  assert.deepEqual([ok.kind, ok.label, ok.time, ok.duration], ['finished', 'Finished', { at: T0 + 125_000, prefix: '', kind: 'end' }, { ms: 124_900, fromDispatch: false }]);
   assert.equal(ranOf(run('failed', { ran: { errorType: 'SyntheticFailure' } }), null).label, 'Failed: SyntheticFailure');
   assert.equal(ranOf(run('failed', { ran: { errorType: 'unknown' } }), null).label, 'Failed');
   for (const [reason, words] of [['user', 'stopped by the user'], ['shutdown', 'the host shut down'], ['superseded', 'replaced by a newer run'], ['inactivity', 'inactive too long'], [null, 'reason not recorded']] as const)
@@ -338,8 +338,8 @@ test('ran: real host times and justified durations; failed/interrupted/historica
   // Only a dispatch time: duration says so; no start at all: no duration.
   assert.deepEqual(ranOf(run('succeeded', { ran: { startedAt: null } }), null).duration, { ms: 125_000, fromDispatch: true });
   const hist = ranOf(run('unknown', { kind: 'historical-session', dispatch: null, planContext: null, ran: { dispatchState: 'historical', provenance: 'native-session', startedAt: null, updatedAt: T0 - 2 * 86_400_000 } }), null);
-  assert.deepEqual([hist.label, hist.time], ['Outcome unknown', { at: T0 - 2 * 86_400_000, prefix: 'last updated ' }], 'a two-day-old session reads as two days old, never just now');
-  assert.deepEqual([ranOf(run('running'), null).label, ranOf(run('running'), null).time], ['Running', { at: T0 + 100, prefix: 'started ' }]);
+  assert.deepEqual([hist.label, hist.time], ['Outcome unknown', { at: T0 - 2 * 86_400_000, prefix: 'last updated ', kind: 'update' }], 'a two-day-old session reads as two days old, never just now');
+  assert.deepEqual([ranOf(run('running'), null).label, ranOf(run('running'), null).time], ['Running', { at: T0 + 100, prefix: 'started ', kind: 'start' }]);
   // A host waiting report refines an open run's words without inventing an end or success.
   const host = (activity: LiveSession['activity'], outcome: LiveSession['outcome'] = null) => ({ id: 'K', parentId: 'A', depth: 1, title: 'K', activity, outcome, archived: false });
   assert.equal(ranOf(run('running'), host('waiting-question')).kind, 'waiting');
@@ -1247,6 +1247,9 @@ test('latest run per child: the service\'s latestForChild decides, also when the
   const rows = k0(both);
   assert.ok(rows.find((e) => e.runId === newer.id)!.accepted, 'tasks on the latest row once loaded');
   assert.equal(rows.find((e) => e.runId === page1[0].id)!.accepted, null);
+  // Presentation only: the older run says its task facts live elsewhere, so the card shows no no-link line.
+  assert.deepEqual([rows.find((e) => e.runId === page1[0].id)!.tasksElsewhere, rows.find((e) => e.runId === newer.id)!.tasksElsewhere], [true, false]);
+  assert.ok(k0(first).every((e) => e.tasksElsewhere === true), 'with the latest row unloaded, no loaded row can tell');
 });
 
 test('latest run per child: a payload without latestForChild withholds per-child refinements instead of guessing', () => {
@@ -1261,4 +1264,95 @@ test('latest run per child: a payload without latestForChild withholds per-child
   const a = run('running', { childSessionId: 'J', latestForChild: true, accepted: tasks }), b = run('succeeded', { childSessionId: 'J', latestForChild: true, accepted: tasks });
   const rj = rosterFor(input({ census: censusFor('A', alpha.directory, snap([rec('A', null), rec('J', 'A', { activity: 'waiting-question' })])), runs: panel(readOf([a, b])) }))!;
   assert.ok([...rj.featured, ...rj.earlier].filter((x) => x.sessionId === 'J').every((x) => x.accepted === null && x.ran.kind !== 'waiting'));
+});
+
+// Sub-agent cards (docs/ui.md, Sub-agents): one presentation chip per row, the quiet group follows the
+// count, card order by chip, and the collapsed time word by the time's source.
+test('chip: one per row kind, language-neutral, without changing words, counts or the featured set', () => {
+  const host = (activity: LiveSession['activity'], outcome: LiveSession['outcome'] = null) => ({ id: 'K', parentId: 'A', depth: 1, title: 'K', activity, outcome, archived: false });
+  const launch = (dispatchState: RunRow['ran']['dispatchState']) => run('unknown', { childSessionId: null, ran: { dispatchState, startedAt: null, provenance: 'dispatch', eventId: null, sequence: null } });
+  const historical = run('unknown', { kind: 'historical-session', dispatch: null, planContext: null, ran: { dispatchState: 'historical', provenance: 'native-session', startedAt: null } });
+  const cases: [string, ReturnType<typeof ranOf>, string][] = [
+    ['waiting on a question', ranOf(run('running'), host('waiting-question')), 'waiting'],
+    ['waiting for permission', ranOf(run('running'), host('waiting-permission')), 'waiting'],
+    ['running', ranOf(run('running'), null), 'running'],
+    ['retrying an open launch', ranOf(run('unknown', { ran: { startedAt: null } }), host('retrying')), 'running'],
+    ['failed', ranOf(run('failed', { ran: { errorType: 'SyntheticFailure' } }), null), 'failed'],
+    ['interrupted', ranOf(run('interrupted', { ran: { interruptionReason: 'user' } }), null), 'interrupted'],
+    ['finished', ranOf(run('succeeded'), null), 'finished'],
+    ['idle with no outcome', ranOf(run('running'), host('idle', 'completed'), { idleAfterStart: true }), 'idle'],
+    ['launch requested', ranOf(launch('pending'), null), 'unconfirmed'],
+    ['not confirmed by the host', ranOf(launch('unconfirmed'), null), 'unconfirmed'],
+    ['launch request failed', ranOf(launch('failed-unconfirmed'), null), 'unconfirmed'],
+    ['outcome unknown', ranOf(run('unknown', { ran: { dispatchState: 'returned' } }), null), 'unknown'],
+    ['session history without an outcome', ranOf(historical, null), 'unknown'],
+    ['host-only running', hostRan(host('running')), 'running'],
+    ['host-only retrying', hostRan(host('retrying')), 'running'],
+    ['host-only waiting', hostRan(host('waiting-question')), 'waiting'],
+    ['host-only turn ended', hostRan(host('idle', 'completed')), 'idle'],
+    ['host-only turn failed', hostRan(host('idle', 'failed')), 'idle'],
+    ['host-only idle', hostRan(host('idle')), 'idle'],
+    ['host-only state unknown', hostRan(host('unknown')), 'unknown'],
+  ];
+  for (const [label, ran, chip] of cases) assert.equal(ran.chip, chip, label);
+  // The exact existing words stay; the chip is the same in every language.
+  assert.equal(ranOf(launch('failed-unconfirmed'), null).label, 'Launch request failed before a run was confirmed');
+  assert.equal(hostRan(host('idle', 'failed')).label, 'Turn failed');
+  for (const language of ['ru', 'zh-CN'] as const) assert.equal(ranOf(launch('pending'), null, {}, language).chip, 'unconfirmed');
+  // Current activity unavailable on a task-linked host-only child: Unknown.
+  const d = detail([items[0], items[1], items[2]]);
+  const gated = censusFor('A', alpha.directory, snap([rec('A', null), rec('C1', 'A', { activity: 'running' })], {}, [{ directory: alpha.directory, state: 'loading' }]));
+  const c1 = rosterFor(input({ census: gated, facts: planFacts(plan, { state: 'ready', value: d }, plan.sourceId), runs: panel(readOf([])) }))!.featured.find((e) => e.sessionId === 'C1')!;
+  assert.deepEqual([c1.ran.label, entryChip(c1)], ['Current activity unavailable', 'unknown']);
+});
+
+test('time kind: start, launch request, recorded end and last update, as the words already said', () => {
+  assert.deepEqual(ranOf(run('running'), null).time, { at: T0 + 100, prefix: 'started ', kind: 'start' });
+  assert.deepEqual(ranOf(run('unknown', { ran: { dispatchState: 'pending', startedAt: null } }), null).time, { at: T0, prefix: 'request sent ', kind: 'request' });
+  assert.deepEqual(ranOf(run('succeeded'), null).time, { at: T0 + 125_000, prefix: '', kind: 'end' });
+  const history = run('unknown', { kind: 'historical-session', dispatch: null, planContext: null, ran: { dispatchState: 'historical', provenance: 'native-session', startedAt: null, updatedAt: T0 - 86_400_000 } });
+  assert.deepEqual(ranOf(history, null, {}, 'ru').time, { at: T0 - 86_400_000, prefix: 'обновлён ', kind: 'update' });
+  assert.deepEqual(ranOf(run('succeeded', { ran: { endedAt: null } }), null).time?.kind, 'update', 'an ended run without an end time says when it was last updated');
+});
+
+test('cards: a finished run running or waiting again is a card outside the group, counted exactly as before', async () => {
+  const { ws, emit, roster } = await oneSubscription();
+  const done = run('succeeded', { childSessionId: 'K1' });
+  emit('running'); roster([done]); emit('idle', 'completed'); roster([done]);
+  const shown = (r: ReturnType<typeof roster>) => [...r.featured, ...r.earlier].find((e) => e.runId === done.id)!;
+  let r = roster([done]);
+  assert.equal(inSubagentGroup(shown(r)), true, 'finished: in the group');
+  emit('running'); r = roster([done]);
+  assert.deepEqual([entryChip(shown(r)), inSubagentGroup(shown(r)), shown(r).ran.label], ['running', false, 'Finished'], 'running again: a Running card, recorded run unchanged');
+  assert.deepEqual(r.summary.map((s) => s.text), ['1 running', '1 finished'], 'counted as before');
+  emit('waiting-question'); r = roster([done]);
+  assert.deepEqual([entryChip(shown(r)), inSubagentGroup(shown(r))], ['waiting', false]);
+  assert.deepEqual(r.summary.map((s) => s.text), ['1 waiting for you', '1 finished']);
+  ws.dispose();
+});
+
+test('cards: group membership follows the count; order is waiting, failed, running, idle, interrupted, host-only unknown', () => {
+  const d = detail([items[0], items[1], items[2]]);
+  const facts = planFacts(plan, { state: 'ready', value: d }, plan.sourceId);
+  const rows = [
+    run('succeeded', { id: 'fin' }), run('interrupted', { id: 'int' }), run('failed', { id: 'fail' }),
+    run('unknown', { id: 'pending', childSessionId: null, ran: { dispatchState: 'pending', startedAt: null } }),
+    run('unknown', { id: 'lost', childSessionId: null, ran: { dispatchState: 'failed-unconfirmed', startedAt: null } }),
+    run('unknown', { id: 'unk', ran: { dispatchState: 'returned' } }),
+    run('running', { id: 'live', childSessionId: 'C1' }),
+    run('succeeded', { id: 'blocked', childSessionId: 'C2', accepted: { plan: plan.id, revision: 3, items: [{ id: 'task-3', status: 'blocked' }], omittedItems: 0 } }),
+  ];
+  const waiting = snap([rec('A', null), rec('C1', 'A', { activity: 'running' }), rec('C2', 'A', { createdAt: 3 }), rec('W1', 'A', { activity: 'waiting-question', createdAt: 4 })]);
+  const r = rosterFor(input({ facts, census: censusFor('A', alpha.directory, waiting), runs: panel(readOf(rows)) }))!;
+  const all = [...r.featured, ...r.earlier];
+  const group = all.filter(inSubagentGroup).map((e) => e.key).sort();
+  assert.deepEqual(group, ['blocked', 'fin', 'lost', 'pending', 'unk'], 'finished (a blocked task too), unknown and not-confirmed launches; nothing else');
+  // The group holds exactly the rows its summary counts.
+  const counted = r.summary.filter((s) => s.kind === 'finished' || s.kind === 'unknown').reduce((n, s) => n + s.count, 0);
+  assert.equal(counted, group.length);
+  assert.deepEqual(subagentCards(all).map((e) => `${e.key}:${entryChip(e)}`), ['host-W1:waiting', 'fail:failed', 'live:running', 'int:interrupted'], 'state order, not the count line order');
+  // Within a state the existing order holds; idle sits after running; host-only unknown comes last.
+  const e = (key: string, chip: string, runId: string | null = key) => ({ ...all[0], key, runId, now: null, ran: { ...all[0].ran, chip, kind: chip === 'running' ? 'active' : chip } }) as typeof all[number];
+  assert.deepEqual(subagentCards([e('u', 'unknown', null), e('i2', 'interrupted'), e('r1', 'running'), e('id', 'idle'), e('r2', 'running'), e('f', 'failed'), e('w', 'waiting', null)]).map((x) => x.key),
+    ['w', 'f', 'r1', 'r2', 'id', 'i2', 'u']);
 });

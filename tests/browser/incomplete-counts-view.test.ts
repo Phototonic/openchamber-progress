@@ -6,7 +6,7 @@ import ts from 'typescript';
 import * as counts from '../../ui/shared/incomplete-counts.ts';
 import * as i18n from '../../ui/shared/i18n.ts';
 import * as format from '../../ui/shared/format.ts';
-import { EARLIER_STEP } from '../../ui/shared/subagents.ts';
+import { EARLIER_STEP, entryChip } from '../../ui/shared/subagents.ts';
 import { DeviceViewState } from '../../ui/shared/device-view-state.ts';
 import { scopeInbox } from '../../ui/shared/inbox.ts';
 import type { LanguageStorageValue } from '../../ui/shared/language.ts';
@@ -52,8 +52,8 @@ function load(file: string, extra = '', overrides: Record<string, unknown> = {})
   const exports: any = {};
   const imports: Record<string, unknown> = {
     './components.ts': components, './i18n.ts': i18n, './incomplete-counts.ts': counts,
-    './subagents.ts': { EARLIER_STEP }, './format.ts': { ...format, absoluteTime: () => 'a known time' },
-    './inbox.ts': { scopeInbox }, ...overrides,
+    './subagents.ts': { EARLIER_STEP, entryChip }, './format.ts': { ...format, absoluteTime: () => 'a known time' },
+    './inbox.ts': { scopeInbox }, './primitives.ts': { icon: () => new Node('span') }, ...overrides,
   };
   const code = ts.transpileModule(readFileSync(new URL(`../../ui/shared/${file}.ts`, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -85,24 +85,24 @@ test('Retry targets the failed source, independently of normal Load more priorit
 });
 
 test('Work Status keeps a failed-page explanation beside its working pagination action', () => {
-  const { recordsNode } = load('census-view', '\nexports.recordsNode = recordsNode;');
+  const { groupNode } = load('census-view', '\nexports.groupNode = groupNode;');
   let retries = 0;
   const roster = { earlier: [], earlierTotal: 1, canPage: true, recorded: true, notes: [], featured: [] };
   const runs = { pageError: true, continuation: true, showMore: () => retries++ };
-  const status = recordsNode(roster, { surface: 'status', env: { locale: 'en' }, runs }, []);
+  const status = groupNode(roster, { surface: 'status', env: { locale: 'en' }, runs }, []);
   assert.match(status.textContent, /Couldn’t load more sub-agents; try again/, 'a failed page is not silent on the indicator-free surface');
   status.hook('subagent-more').handlers.get('click')();
   assert.equal(retries, 1);
-  const panel = recordsNode(roster, { surface: 'panel', env: { locale: 'en' }, runs }, []);
+  const panel = groupNode(roster, { surface: 'panel', env: { locale: 'en' }, runs }, []);
   assert.doesNotMatch(panel.textContent, /Couldn’t load more sub-agents; try again/, 'rail uses its separate indicator retry line');
 });
 
-test('an empty records disclosure with a continuation never labels zero with a plus', () => {
-  const { recordsNode } = load('census-view', '\nexports.recordsNode = recordsNode;');
+test('an empty finished and unknown group with a continuation never labels zero with a plus', () => {
+  const { groupNode } = load('census-view', '\nexports.groupNode = groupNode;');
   for (const locale of ['en', 'ru', 'zh-CN']) {
     const roster = { earlier: [], earlierTotal: 0, canPage: true, recorded: true, notes: [{ kind: 'history-partial' }], featured: [] };
     const runs = { continuation: true, showMore() {} };
-    const node = recordsNode(roster, { surface: 'panel', env: { locale }, runs }, []);
+    const node = groupNode(roster, { surface: 'panel', env: { locale }, runs }, []);
     assert.ok(node);
     assert.doesNotMatch(node.textContent, /\b0\+/);
   }
@@ -112,14 +112,14 @@ test('a section of idle-only rows still leads with the nothing-running words, on
   // Task-linked host children that are idle (complete coverage) or whose current activity is
   // unavailable (incomplete coverage), with no recorded runs: rows but no count part at all.
   const idle = { key: 'C1', depth: 1, sessionId: 'C1', title: 'Title C1', agent: 'general', openable: false,
-    ran: { kind: 'idle', label: 'Idle', time: null, duration: null }, now: null };
-  const unavailable = { ...idle, ran: { ...idle.ran, kind: 'unknown', label: 'Current activity unavailable' } };
+    ran: { kind: 'idle', chip: 'idle', label: 'Idle', time: null, duration: null }, now: null };
+  const unavailable = { ...idle, ran: { ...idle.ran, kind: 'unknown', chip: 'unknown', label: 'Current activity unavailable' } };
   for (const [row, livePartial, words] of [[idle, false, 'Nothing running now'], [unavailable, true, 'None seen running']] as const)
     for (const surface of ['panel', 'page'] as const) {
       const roster = { featured: [row], earlier: [], earlierTotal: 0, summary: [], livePartial, recorded: false, soFar: false,
         hostTruncated: false, notes: [], canPage: false };
       const { subagentsBlock } = load('census-view', '', {
-        './subagents.ts': { EARLIER_STEP, rosterFor: () => roster },
+        './subagents.ts': { EARLIER_STEP, entryChip, rosterFor: () => roster },
         './components.ts': { ...components, info: () => new Node('span'), age: () => new Node('time') },
         './primitives.ts': { icon: () => new Node('span') },
       });
@@ -130,8 +130,9 @@ test('a section of idle-only rows still leads with the nothing-running words, on
       const line = head?.hook('subagent-count');
       assert.ok(line, `${label}: the lead line exists`);
       assert.deepEqual(line.children.map((n: Node) => [n.dataset.kind, n.textContent]), [['none', words]], label);
-      assert.ok(section.hook('observed-more')?.hook('subagent-row-C1'), `${label}: the idle row stays in Show more`);
-      assert.equal(section.hook('subagent-count-more'), null, `${label}: no empty tucked line`);
+      assert.ok(section.hook('subagent-row-C1'), `${label}: the idle row is a card`);
+      assert.equal(section.hook('observed-more'), null, `${label}: a host-listed child is never in the finished and unknown group`);
+      assert.equal(section.hook('subagent-count-more'), null, `${label}: no empty group summary`);
     }
 });
 
@@ -173,18 +174,30 @@ test('collapsed board inbox retains its count and region and rebuilds cards from
   assert.equal(view.box.hook('needs-you-open-First request'), null);
 });
 
-test('retained other-blocked rows with no count-authoritative rows keep access, not a zero count', () => {
+// The rail entry and its retained other-blocked rows: rail-footer.test.ts.
+test('board Needs you entry shows no number or badge for a zero, complete or incomplete, and keeps positive states', () => {
   const { inboxSection, CompactInbox } = load('inbox-view');
+  const row = (title: string) => ({ rowKey: title, planKey: 'p', plan: 'p', planTitle: 'Plan',
+    task: { id: title, title }, blocker: { state: 'absent' }, revision: 1 });
+  const paint = (surface: 'page' | 'panel', rows: any[], complete: boolean, locale = 'en') => {
+    const triggerMount = new Node();
+    const panel = { model: { availability: 'ready', needsYou: rows, alsoBlocked: [], counts: { needsYou: rows.length, alsoBlocked: 0 }, complete }, storeId: 'example' };
+    const box = inboxSection(panel, { locale }, { surface, state: new CompactInbox(), identity: 'reading', stale: null,
+      keys: new Set(['p']), scopeComplete: true, plans: [], triggerMount, changed() {} });
+    return { box, mount: triggerMount, count: triggerMount.hook('needs-you-count') };
+  };
   for (const locale of ['en', 'ru', 'zh-CN']) {
-    const state = new CompactInbox(); state.expanded = true;
-    const panel = { model: { availability: 'ready', needsYou: [], alsoBlocked: [{ planKey: 'other' }],
-      counts: { needsYou: 0, alsoBlocked: 0 }, complete: false }, storeId: 'example' };
-    const node = inboxSection(panel, { locale }, { state, surface: 'panel', keys: new Set(['other']), scopeComplete: true,
-      identity: 'example', stale: null, changed() {}, plans: [] });
-    assert.equal(node.hook('needs-you-count'), null);
-    assert.ok(node.hook('also-blocked'), 'retained blocked work stays reachable');
-    assert.doesNotMatch(node.textContent, /\b0\+/);
+    for (const complete of [true, false]) {
+      const view = paint('page', [], complete, locale);
+      assert.equal(view.count, null, `board ${locale} ${complete ? 'complete' : 'incomplete'} zero has no badge`);
+      assert.doesNotMatch(view.mount.textContent, /\b0\+?/);
+      assert.ok(view.mount.hook('needs-you-toggle'), 'the entry itself stays reachable');
+    }
   }
+  const exact = paint('page', [row('First request')], true).count!;
+  assert.equal(exact.textContent, '1'); assert.equal(exact.dataset.exact, 'true');
+  const plus = paint('page', [row('First request')], false).count!;
+  assert.equal(plus.textContent, '1+'); assert.equal(plus.dataset.exact, 'false');
 });
 
 test('removed count controls capture scope from the painted main, not its mount', () => {

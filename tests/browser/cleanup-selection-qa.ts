@@ -54,6 +54,12 @@ try {
     } else for (const type of ['mousePressed', 'mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
     await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   };
+  /** Select plans lives in the Plans menu; choosing it turns the mode on and Done appears. */
+  const enterSelect = async () => {
+    await click('plans-trigger');
+    await wait(`!d.querySelector('[data-testid="plans-popup"]').hidden`);
+    await click('plans-select');
+  };
   const key = async (key: string) => {
     const codes: Record<string, number> = { Tab: 9, Enter: 13, Escape: 27, ' ': 32, Home: 36, ArrowDown: 40 };
     const data = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: codes[key] ?? 0 };
@@ -72,7 +78,7 @@ try {
   };
   const reload = async (locale = 'en') => {
     await evaluate(`frame('page').contentWindow.__oldSelectionFrame=true;qa.seed(undefined);qa.ready('page',{locale:${js(locale)}});qa.reload('page');true`);
-    await wait(`!w.__oldSelectionFrame && !!d.querySelector('[data-testid="selection-mode"] button') && d.documentElement.lang===${js(locale)}`);
+    await wait(`!w.__oldSelectionFrame && !!d.querySelector('[data-testid="plans-trigger"]') && d.documentElement.lang===${js(locale)}`);
   };
   const shot = async (name: string) => {
     const png = await c.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width, height: 844, scale: 1 } });
@@ -84,7 +90,7 @@ try {
     await wait(`!d.querySelector('[data-testid="board-filters"]').hidden`);
     const id = archived ? 'cleanup-archived' : 'cleanup-visible';
     await click(id);
-    await wait(`d.querySelector(${js(control(id))})?.getAttribute('aria-pressed')==='true' && !!d.querySelector('[data-testid="selection-mode"] button')`);
+    await wait(`d.querySelector(${js(control(id))})?.getAttribute('aria-pressed')==='true' && !!d.querySelector('[data-testid="plans-trigger"]')`);
   };
   await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture.port}/` });
   await evaluate(`document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');qa.context('M');qa.show('page',1280);true`);
@@ -100,8 +106,9 @@ try {
     await evaluate(`qa.ready('page',{theme:${js(theme)}});true`);
     await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
     const name = `${width}-${locale}-${dark ? 'dark' : 'light'}`;
-    await click('selection-mode');
+    await enterSelect();
     await wait(`!!d.querySelector('button[data-testid="plan-row-P-active"]')`);
+    check(name + '-done-visible-while-selecting', await guest(`const b=d.querySelector('[data-testid="selection-mode"] button'),r=b.getBoundingClientRect();return r.width>0&&r.height>0&&r.right<=d.documentElement.clientWidth+1&&b.textContent===${js(selectionCopy(locale).done)}`));
     const rowMetrics = await guest(`const n=d.querySelector('button[data-testid="plan-row-P-active"]'),r=n.getBoundingClientRect();return {height:r.height,width:r.width,board:n.closest('.ap-board')?.className,section:w.getComputedStyle(n.closest('.ap-board-project')).display}`);
     check(name + '-rows-visible ' + JSON.stringify(rowMetrics), rowMetrics.height >= 44 && rowMetrics.width > 0);
     await click('plan-row-P-active');
@@ -136,13 +143,37 @@ try {
     await wait(`d.querySelectorAll('button[data-testid^="plan-row-"][aria-pressed="true"]').length===0`);
     check(name + '-clear', await selected() === 0);
     await click('selection-mode');
+    await wait(`!d.querySelector('[data-testid="selection-bar"]')`);
+    check(name + '-done-returns-focus-to-plans-menu', await guest(`return d.activeElement===d.querySelector('[data-testid="plans-trigger"]')`));
   }
   width = 1280;
   await c.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
   await c.send('Emulation.setTouchEmulationEnabled', { enabled: false });
   await evaluate(`qa.show('page',1280);true`); await reload();
-  check('visible-active-no-per-plan-cleanup', await guest(`return !d.querySelector('[data-testid="cleanup-archive"],[data-testid="cleanup-delete"]')`));
+  // The same from the keyboard: Done removes the bar it sits in, and focus must not fall to the page.
+  await enterSelect();
+  await guest(`d.querySelector('[data-testid="selection-mode"] button').focus();return true`);
+  await key('Enter');
+  await wait(`!d.querySelector('[data-testid="selection-bar"]')`);
+  check('keyboard-done-returns-focus-to-plans-menu', await guest(`return d.activeElement===d.querySelector('[data-testid="plans-trigger"]')`));
+  // A selection kept while Insights opens: Archive leaves Insights first, so its confirmation is painted and focused.
+  await enterSelect();
+  await click('plan-row-P-active');
+  await wait(`d.querySelector('button[data-testid="plan-row-P-active"]')?.getAttribute('aria-pressed')==='true'`);
+  await click('plans-trigger');
+  await wait(`!d.querySelector('[data-testid="plans-popup"]').hidden`);
+  check('insights-entry-offered-while-selecting', await guest(`return !!d.querySelector('[data-testid="board-insights"]')`));
+  await click('board-insights');
+  await wait(`!!d.querySelector('[data-testid="insights-page"]') && !!d.querySelector('[data-testid="selection-archive"]')`);
+  await click('selection-archive');
+  await wait(`!!d.querySelector('[data-testid="tidy-confirm"]')`);
+  check('selection-action-from-insights-leaves-insights', await guest(`return !d.querySelector('[data-testid="insights-page"]') && !!d.activeElement?.closest('[data-testid="tidy-cancel"]')`));
+  await key('Escape');
+  await wait(`!d.querySelector('[data-testid="tidy-confirm"]')`);
   await click('selection-mode');
+  await wait(`!d.querySelector('[data-testid="selection-bar"]')`);
+  check('visible-active-no-per-plan-cleanup', await guest(`return !d.querySelector('[data-testid="cleanup-archive"],[data-testid="cleanup-delete"]')`));
+  await enterSelect();
   await guest(`w.focus();d.querySelector('button[data-testid="plan-row-P-active"]').focus();w.__announcements=0;const n=d.querySelector('[data-testid="selection-count"]');new w.MutationObserver(()=>w.__announcements++).observe(n,{childList:true,subtree:true,characterData:true});return true`);
   await key(' ');
   await wait(`d.querySelector('button[data-testid="plan-row-P-active"]')?.getAttribute('aria-pressed')==='true'`);
@@ -178,7 +209,7 @@ try {
   await c.send('Input.insertText', { text: 'P-active' }); await key('Enter');
   await wait(`!!d.querySelector('[data-testid="search-results"]')`);
   check('search-clears-selection', await guest(`return !d.querySelector('[data-testid="selection-count"]')`));
-  await click('selection-mode');
+  await enterSelect();
   await click('search-plan-source-fixture/P-active');
   await wait(`d.querySelector('[data-testid="search-plan-source-fixture/P-active"]')?.getAttribute('aria-pressed')==='true'`);
   check('search-plan-result-toggle', await count() === '1 selected');
@@ -186,7 +217,7 @@ try {
   await click('selection-archive');
   await wait(`!!d.querySelector('[data-testid="tidy-confirm"]')`);
   check('matching-search-scan', await guest(`return d.querySelector('#tidy-heading').textContent.startsWith('1 selected plan;')`));
-  await key('Escape'); await reload(); await click('selection-mode');
+  await key('Escape'); await reload(); await enterSelect();
   await click('plan-row-P-active');
   await click('board-filters-trigger');
   await click('filter-session');
@@ -195,7 +226,7 @@ try {
   await key('Home'); for (let n = 0; n < index; n++) await key('ArrowDown'); await key('Enter');
   await wait(`!d.querySelector('[data-testid="selection-count"]')`);
   check('filter-clears-selection', true);
-  await reload(); await click('selection-mode');
+  await reload(); await enterSelect();
   // Select all includes closed folds and both recorded sources.
   await click('selection-all');
   check('all-includes-closed-folds', await count() === '6 selected');
@@ -213,30 +244,30 @@ try {
   const resumed = service.store.apply(report('report-restored'), service.actor, service.capture());
   check('production-report-restored-accepted', resumed.rev === 2);
   check('undo-never-acknowledges', (await posts()).slice(6).every(q => !('active' in q.body)));
-  await reload(); await click('selection-mode'); await click('plan-row-P-active'); await click('selection-archive');
+  await reload(); await enterSelect(); await click('plan-row-P-active'); await click('selection-archive');
   service.store.apply(report('report-before-request'), service.actor, service.capture());
   await click('tidy-confirm-archive');
   await wait(`d.querySelector('[data-testid="tidy-result"]')?.textContent.includes('1 skipped')`);
   check('changed-active-target-skipped', service.store.detail(service.source.id, 'P-active').plan.cleanup?.state === 'visible');
   // Restore a selected archived in-progress plan without using Undo.
-  await reload(); await click('selection-mode'); await click('plan-row-P-active'); await click('selection-archive'); await click('tidy-confirm-archive');
+  await reload(); await enterSelect(); await click('plan-row-P-active'); await click('selection-archive'); await click('tidy-confirm-archive');
   await wait(`!!d.querySelector('[data-testid="tidy-undo"]')`);
   await changeView(true);
-  await wait(`!!d.querySelector('[data-testid="selection-mode"] button')`);
+  await wait(`!!d.querySelector('[data-testid="plans-trigger"]')`);
   check('view-change-clears-selection', await guest(`return !d.querySelector('[data-testid="selection-count"]')`));
   check('archived-active-per-plan-actions', await guest(`return !!d.querySelector('[data-testid="cleanup-restore"] button:not(:disabled)') && !!d.querySelector('[data-testid="cleanup-delete"] button:not(:disabled)')`));
-  await click('selection-mode'); await click('plan-row-P-active'); await click('selection-restore'); await click('tidy-confirm-archive');
+  await enterSelect(); await click('plan-row-P-active'); await click('selection-restore'); await click('tidy-confirm-archive');
   await wait(`d.querySelector('[data-testid="tidy-result"]')?.textContent.includes('restored')`);
   check('selection-restore-never-acknowledges', (await posts()).filter(q => q.path.endsWith('/restore')).every(q => !('active' in q.body)));
   await changeView(false);
   old = true; await reload();
-  await click('selection-mode'); await click('selection-all'); await click('selection-archive');
+  await enterSelect(); await click('selection-all'); await click('selection-archive');
   await wait(`!!d.querySelector('[data-testid="tidy-confirm"]')`);
   check('capability-absent-wording', await guest(`return d.querySelector('#tidy-heading').textContent.includes('1 in-progress plan left out')`));
   await shot('capability-absent');
   await key('Escape');
   old = false; await reload();
-  await click('selection-mode'); await click('plan-row-P-active'); await click('plan-row-P-failed'); await click('selection-delete');
+  await enterSelect(); await click('plan-row-P-active'); await click('plan-row-P-failed'); await click('selection-delete');
   await wait(`!!d.querySelector('[data-testid="tidy-confirm-delete"]')`);
   check('mixed-delete-initial-focus-cancel', await guest(`return !!d.activeElement?.closest('[data-testid="tidy-cancel"]')`));
   check('delete-warning-and-finality', await guest(`const t=d.querySelector('#tidy-heading').textContent;return t.includes('cannot be undone')&&t.includes('1 still in progress')`));

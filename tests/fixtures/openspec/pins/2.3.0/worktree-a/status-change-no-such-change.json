@@ -1,0 +1,18 @@
+{
+  "args": [
+    "status",
+    "--change",
+    "no-such-change",
+    "--json"
+  ],
+  "exitCode": 1,
+  "stdout": {
+    "status": [
+      {
+        "severity": "error",
+        "code": "change_error",
+        "message": "Change 'no-such-change' not found. Available changes:\n  add-export"
+      }
+    ]
+  }
+}

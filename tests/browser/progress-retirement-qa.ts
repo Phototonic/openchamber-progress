@@ -9,12 +9,23 @@ interface Driver extends ProgressDriver {
   stores: [string, string];
 }
 
-/** Reading-owned state must survive a benign repaint, but never A→B→A or authority changes. */
+/**
+ * Reading-owned state must survive a benign repaint, but never A→B→A or authority changes.
+ * The shipped shell mounts three kinds of it: an open ⓘ explanation inside an expanded task row, the List's
+ * Show all / Unfinished choice (docs/ui.md, Task view › Reading identity) and the Sessions panel opened from
+ * More (ui/shared/components.ts, reading-keyed; docs/ui.md, plan header Settings and More). The Task view, order,
+ * participant filter, expand/collapse and per-task Copy details are no longer mounted (docs/ui.md, Progress list ›
+ * Secondary controls), so they have no state left to retire.
+ */
 export async function progressRetirementQa(d: Driver) {
   const ui = progressInput(d);
   const boardUi = boardInput(d);
   const state = (kind: string) => kind === 'info' ? '[data-info] [data-testid="info-trigger"][aria-expanded="true"]'
-    : kind === 'copy' ? '[data-testid^="task-copy-preview-"]' : kind === 'task-view' ? '[data-testid="focus-controls"]' : `[data-testid="plan-panel-${kind}"]`;
+    : kind === 'sessions' ? '[data-testid="surface-panel-sessions"]'
+    : '[data-testid="list-filter-unfinished"][aria-pressed="true"]';
+  // Choosing a plan and switching to List both close a Sessions panel, so look for a surviving panel after the choice and
+  // before the List switch; a survivor is remembered for the iteration's no-resurrection check.
+  let panelSurvivedSelect = false;
   const select = async (surface: string, plan: string) => {
     if (surface === 'page') {
       // These source-qualified fixtures can be outside the loaded 500-plan list.
@@ -26,6 +37,7 @@ export async function progressRetirementQa(d: Driver) {
       await d.wait(surface, `d.querySelector('[role="option"][id$="source-alpha/${plan}"]')`);
       await d.click(surface, `[role="option"][id$="source-alpha/${plan}"]`);
     }
+    if (await d.guest(surface, `return !!d.querySelector('[data-testid="surface-panel-sessions"]')`)) panelSurvivedSelect = true;
     await ui.list(surface,{id:plan,source:'source-alpha'});
     await d.wait(surface, `d.querySelector('article[data-source="source-alpha"][data-testid="plan-${plan}"] .ap-tasks[data-complete]')`);
   };
@@ -36,7 +48,10 @@ export async function progressRetirementQa(d: Driver) {
     await d.wait(surface, `parent.qa.replies.slice(${mark}).some(r=>r.frame==='${surface}'&&r.path==='/v1/plans'&&r.storeId===${JSON.stringify(expected)})`, 'new store list received');
     // A first page's reply precedes acceptance of the complete paged list. Do not
     // submit the next search against the previous authority still painted on screen.
-    await d.wait(surface, `d.querySelector('[data-testid="details"]')?.textContent.includes(${JSON.stringify(expected)})`, 'new store accepted by the frame');
+    // The shipped shell no longer prints the store identity outside Troubleshooting, so acceptance is the
+    // frame's own traffic going quiet (no new request or reply for five frames after the new store's list reply).
+    const frameTraffic = `parent.qa.requests.filter(r=>r.frame==='${surface}').length+':'+parent.qa.replies.slice(${mark}).filter(r=>r.frame==='${surface}').length`;
+    await d.wait(surface, `(()=>{const k=${frameTraffic};w.__quiet=w.__quiet?.k===k?{k,n:w.__quiet.n+1}:{k,n:0};return w.__quiet.n>=5})()`, 'new store accepted by the frame');
     if(surface==='page') await d.wait(surface, `!d.querySelector('[data-testid="search-results"]')&&d.querySelector('[data-testid="plan-list-heading"]')&&d.querySelector('[data-testid="progress-root"][aria-busy="false"]')`, 'new authority browsing paint ready');
     await d.guest(surface, `return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r)))`);
   };
@@ -45,12 +60,19 @@ export async function progressRetirementQa(d: Driver) {
     await d.show([surface], surface === 'page' ? 1100 : 360);
     await d.evaluate(`qa.context('${session}');true`);
     if (surface === 'panel') await d.wait(surface, `d.querySelector('[data-testid="plan-selector"] button')?.getAttribute('aria-label')?.includes('of 2:')`, 'linked session list accepted');
-    for (const kind of ['info', 'task-view', 'sessions', ...(surface === 'panel' ? ['document'] : []), 'copy']) {
+    for (const kind of ['info', 'filter', 'sessions']) {
       for (const boundary of ['plan', 'session', 'store']) {
         await select(surface, 'P-export');
-        if (kind === 'info') await d.click(surface, '[data-info] [data-testid="info-trigger"]');
-        else if (kind === 'copy') { await ui.expand(surface, 'T-csv'); await d.click(surface, '[data-testid="task-copy-T-csv"]'); }
-        else await ui.action(surface, kind);
+        panelSurvivedSelect = false;
+        if (kind === 'info') { await ui.expand(surface, 'T-csv'); await d.click(surface, 'li[data-testid="item-T-csv"] [data-info] [data-testid="info-trigger"]'); }
+        else if (kind === 'sessions') {
+          await d.wait(surface, `d.querySelector('[data-testid="more-trigger"]')`, 'More available');
+          await d.click(surface, '[data-testid="more-trigger"]');
+          await d.wait(surface, `d.querySelector('[data-testid="more-sessions"]')`, 'Sessions item in More');
+          await d.click(surface, '[data-testid="more-sessions"]');
+        } else {
+          await d.click(surface, '[data-testid="list-filter-unfinished"]');
+        }
         const selector = state(kind);
         await d.wait(surface, `d.querySelector('${selector}')`, `${kind} open`);
         if (boundary === 'plan') {
@@ -91,34 +113,14 @@ export async function progressRetirementQa(d: Driver) {
           await switchStore(surface, 0);
           await select(surface, 'P-export');
         }
-        d.check(`reading:${surface}:${kind}:${boundary}:no-resurrection`, await d.guest(surface, `return !d.querySelector('${selector}')`));
+        // A retired reading starts collapsed: open the row again so a surviving explanation could show.
+        if (kind === 'info') await ui.expand(surface, 'T-csv');
+        d.check(`reading:${surface}:${kind}:${boundary}:no-resurrection`, !(kind === 'sessions' && panelSurvivedSelect) && await d.guest(surface, `return !d.querySelector('${selector}')`), { panelSurvivedSelect });
+        // The retired filter reading is back on its default choice, not merely collapsed.
+        if (kind === 'filter') d.check(`reading:${surface}:${kind}:${boundary}:back-to-show-all`, await d.guest(surface, `return d.querySelector('[data-testid="list-filter-unfinished"]')?.getAttribute('aria-pressed')==='false'`));
         await d.evaluate(`qa.theme('light');true`);
       }
     }
-    // A completed write belongs to the old preview, not an equal-ID replacement reading.
-    await select(surface, 'P-export');
-    await ui.expand(surface, 'T-csv');
-    await d.guest(surface, `w.__taskClipboardDescriptor=Object.getOwnPropertyDescriptor(w.navigator,'clipboard');Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:()=>new Promise(resolve=>{w.__finishOldTaskCopy=resolve})}});return true`);
-    await d.click(surface, '[data-testid="task-copy-T-csv"]');
-    await d.click(surface, '[data-testid="task-copy-confirm-T-csv"] button');
-    await d.wait(surface, `typeof w.__finishOldTaskCopy==='function'`, 'old task-copy write held');
-    if (surface === 'panel') {
-      await d.evaluate(`qa.context(null);true`);
-      await d.wait(surface, `d.querySelector('[data-testid="unscoped-state"]')`);
-      await d.evaluate(`qa.context('${session}');true`);
-    } else {
-      await switchStore(surface, 1);
-      d.check('reading:page:held-copy-preview-retired-on-store-change', await d.guest(surface, `return !d.querySelector('[data-testid="task-copy-preview-T-csv"]')`));
-      await switchStore(surface, 0);
-    }
-    await select(surface, 'P-export');
-    await ui.expand(surface, 'T-csv');
-    await d.click(surface, '[data-testid="task-copy-T-csv"]');
-    await d.wait(surface, `d.activeElement?.dataset.testid==='task-copy-text-T-csv'`, 'replacement task preview');
-    await d.guest(surface, `w.__finishOldTaskCopy();return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r)))`);
-    d.check(`reading:${surface}:retired-copy-completion-inert`, await d.guest(surface, `return d.activeElement?.dataset.testid==='task-copy-text-T-csv'&&d.querySelector('[data-testid="task-copy-status-T-csv"]').textContent.startsWith('Review before sharing:')`));
-    await d.click(surface, '[data-testid="task-copy-close-T-csv"] button');
-    await d.guest(surface, `if(w.__taskClipboardDescriptor)Object.defineProperty(w.navigator,'clipboard',w.__taskClipboardDescriptor);else delete w.navigator.clipboard;delete w.__finishOldTaskCopy;delete w.__taskClipboardDescriptor;return true`);
   }
   await d.evaluate(`qa.context(null);true`);
   await d.show(['page'], 1100);

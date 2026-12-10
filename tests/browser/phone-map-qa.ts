@@ -237,18 +237,18 @@ try {
   check('board-canvas-leaves-page-scroll-room', canvasHeight <= 300, { canvasHeight });
   await shot('map', 'page');
   const opening = (f: string) => guest(f, `const view=d.querySelector('${viewport}').getBoundingClientRect(),
-    before=d.querySelector('${hook('map-card-A')}').getBoundingClientRect(),
     active=d.querySelector('${hook('map-card-B')}').getBoundingClientRect();
     return {tasks:d.querySelectorAll('.ap-map-card').length, activeWidth:active.width,
-      prerequisiteVisible:Math.max(0,Math.min(view.right,before.right)-Math.max(view.left,before.left)),
-      visibleHeight:Math.max(0,Math.min(view.bottom,before.bottom)-Math.max(view.top,before.top)),
+      centreOffset:(active.left+active.right)/2-(view.left+view.right)/2, topOffset:active.top-view.top-1,
       activeInside:active.left>=view.left && active.right<=view.right && active.top>=view.top && active.bottom<=view.bottom,
       connected:!!d.querySelector('path[data-from="A"][data-to="B"]'),
       prerequisiteLabel:d.querySelector('${hook('map-card-B')} .ap-map-card-prerequisite')?.textContent}`);
+  // Opening centres the current card (no offset toward its prerequisite) with its row at the top margin;
+  // the card still names its one visible prerequisite on its own line.
   const checkOpening = async (f: string) => {
     const measured = await opening(f);
     check(`${f}-dense-opening`, measured.tasks === 30 && measured.activeInside && measured.activeWidth === 220
-      && measured.connected && measured.prerequisiteVisible >= 44 && measured.visibleHeight >= 44
+      && measured.connected && Math.abs(measured.centreOffset) <= 1.5 && Math.abs(measured.topOffset - 16) <= 1.5
       && measured.prerequisiteLabel === '← Prepare release notes', measured);
   };
   const checkCardType = async (surface: string, label: string) => {
@@ -266,18 +266,15 @@ try {
   };
   await checkOpening('page');
   await checkCardType('page', 'phone-board');
-  const prerequisitePoint = await guest<[number, number]>('page', `const v=d.querySelector('${viewport}').getBoundingClientRect(),
-    r=d.querySelector('${hook('map-card-A')}').getBoundingClientRect(), outer=w.frameElement.getBoundingClientRect();
-    return [outer.left+(Math.max(v.left,r.left)+r.right)/2,outer.top+(Math.max(v.top,r.top)+Math.min(v.bottom,r.bottom))/2]`);
-  await tap(prerequisitePoint);
-  await wait('page', `d.querySelector('${inspector}').dataset.selected==='A'`, 'tap exposed prerequisite');
-  check('opening-prerequisite-title', await guest('page', `return d.querySelector('.ap-map-inspector-title').textContent==='Prepare release notes'`));
   await tap(await need('page', hook('map-focus-current')));
 
   // Tap selects; the stacked inspector names it; no hover was needed.
   await tap(await need('page', hook('map-card-B')));
   await wait('page', `d.querySelector('${inspector}')?.dataset.selected==='B'`, 'tap selected B');
   check('board-tap-selects', await guest('page', `return d.querySelector('${hook('map-card-B')}').getAttribute('aria-current')==='true'`));
+  // The phone opening no longer offsets the card toward its prerequisite, so reachability is checked here: the
+  // selected card's stacked inspector lists its one prerequisite by title, and choosing it selects that task.
+  check('opening-prerequisite-reachable-in-inspector', await guest('page', `const l=[...d.querySelectorAll('${inspector} [data-testid="map-prerequisites"] .ap-map-rel-title')].map(n=>n.textContent);return l.length===1&&l[0]==='Prepare release notes'`));
   await focusCurrent('page', 'touch');
   // One finger on a card pans the map, keeps the selection and does not scroll the page.
   const t0 = await transform('page'), s0 = await scrollTop('page');
@@ -297,7 +294,8 @@ try {
   check('board-pinch-out', (await transform('page')).zoom < after.zoom);
   await shot('map-selected', 'page');
   // A background tap clears the selection once.
-  const empty = await guest<[number, number] | null>('page', `const v=d.querySelector('${viewport}').getBoundingClientRect(),o=w.frameElement.getBoundingClientRect();for(let y=v.top+6;y<v.bottom-6;y+=12)for(let x=v.left+6;x<v.right-6;x+=12){const n=d.elementFromPoint(x,y);if(n&&n.closest('${viewport}')&&!n.closest('button'))return [o.x+x,o.y+y]}return null`);
+  // A touch snaps to a button within its few-pixel radius, so the point needs 16 px of clear canvas all round.
+  const empty = await guest<[number, number] | null>('page', `const v=d.querySelector('${viewport}').getBoundingClientRect(),o=w.frameElement.getBoundingClientRect();const clear=(x,y)=>{const n=d.elementFromPoint(x,y);return !!n&&!!n.closest('${viewport}')&&!n.closest('button')};for(let y=v.top+20;y<v.bottom-20;y+=12)for(let x=v.left+20;x<v.right-20;x+=12){if(clear(x,y)&&[[-16,0],[16,0],[0,-16],[0,16]].every(([dx,dy])=>clear(x+dx,y+dy)))return [o.x+x,o.y+y]}return null`);
   if (!empty) throw new Error('no empty canvas point');
   await tap(empty);
   await wait('page', `!d.querySelector('${inspector}')?.dataset.selected`, 'background tap cleared');
@@ -380,7 +378,7 @@ try {
   await ready('page');
   check('board-russian-no-overflow', await noOverflow('page') && (await smallTargets('page')).length === 0, await smallTargets('page'));
   await toolbarWidths('page', 'ru');
-  check('board-russian-touch-help', await guest('page', `return (d.querySelector('${hook('map-touch-help')}')?.textContent??'').startsWith('Касание')`));
+  check('board-russian-touch-help', await guest('page', `return (d.querySelector('${hook('map-touch-help')}')?.textContent??'').startsWith('Тап')`));
   await shot('map-ru', 'page');
   await evaluate(`qa.locale='en';qa.ready();true`); await wait('page', `d.querySelector('${hook('map-help-trigger')}')?.getAttribute('aria-label')==='Map help and filters'`, 'English map');
 

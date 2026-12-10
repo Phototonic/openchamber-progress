@@ -17,15 +17,16 @@ import { elapsedText, formatCount, plural } from '../shared/format.ts';
 import { childRollupText } from '../shared/child-plan-progress.ts';
 import { coverageFor, liveLabel, planProject } from '../shared/live.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
-import { runClaim, subagentsBlock } from '../shared/census-view.ts';
+import { runClaim, subagentLine } from '../shared/census-view.ts';
 import { lifecycleLabel, summarize, type PlanView, type SearchHitView } from '../shared/model.ts';
 import { resolveLanguage, type InterfaceLanguage } from '../shared/i18n.ts';
 import {
   ALL, BoardDerivation, coverageGap, NO_FILTERS, pageListScope, placeOf, projectsFor, searchFilterOptions, type Filters, type Option, type Place,
 } from '../shared/scope.ts';
 import { criteriaKey, freezeLive, inPlace, queryProblem, searchable, scopeAvailability, SearchController, type SearchCriteria, type SearchViewState } from '../shared/search.ts';
-import { CleanupScan, PlanSelection, tidyCopy } from '../shared/cleanup.ts';
-import { cleanupKnownReader, cleanupSearchReader, readCleanupListPage, type ServiceHost } from '../shared/source.ts';
+import { CleanupScan, PlanSelection, selectionCopy, tidyCopy } from '../shared/cleanup.ts';
+import { cleanupKnownReader, cleanupSearchReader, readCleanupListPage, readPlanHead, type ServiceHost } from '../shared/source.ts';
+import type { OpenPlanOutcome } from '../shared/openspec-shell.ts';
 import {
   announceSearch, boardBar, chipsBlock, NO_DRAFT, resultsBlock, scopeLine, statusLine, unavailableNote, type ChipKind, type SearchDraft,
 } from '../shared/search-view.ts';
@@ -35,11 +36,11 @@ import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
 import { createMapFrame, missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-view.ts';
 import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView } from '../shared/default-view.ts';
-import { icon, segmentedBar, statusMark, warningLine, type MarkStatus } from '../shared/primitives.ts';
+import { icon, moreMenu, segmentedBar, statusMark, warningLine, type MarkStatus, type MoreMenuItem } from '../shared/primitives.ts';
 import { CompactInbox, inboxCopy, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
 import { InboxPartition, partitionInbox, planInboxComplete, scopeInbox } from '../shared/inbox.ts';
-import { quietAge, quietCheck, quietEmpty, quietNotice } from '../shared/components.ts';
+import { listFilterFor, quietAge, quietCheck, quietEmpty, quietNotice } from '../shared/components.ts';
 import { admitsQuiet, quietCopy, quietDays, quietLabel } from '../shared/quiet-plans.ts';
 
 type Tab = 'progress' | 'document' | 'history' | 'map';
@@ -49,14 +50,14 @@ const messages = {
     missing: (n: number) => n === 1 ? 'Live status is unavailable for 1 plan: its session is not in the current workspace coverage, so it can’t be opened from here.' : `Live status is unavailable for ${n} plans: their sessions are not in the current workspace coverage, so they can’t be opened from here.`,
     otherSource: (n: number) => `${plural(n, 'plan comes', 'plans come')} from another OpenCode setup, so ${n === 1 ? 'it' : 'they'} can be read but not opened from here.`,
     capped: (n: number) => `Live status is limited to the first projects; ${plural(n, 'project is', 'projects are')} not watched.`,
-    regrouped: 'The plan moved to Finished, so focus moved to this project’s Finished toggle.', emptyQuery: 'Enter words to search, or choose a plan or task status.', removed: 'Filter removed', ended: 'Search ended. The board shows plans with the remaining filters.', cleared: 'Search cleared', clearedAll: (archived: boolean) => `Search and filters cleared. Showing all ${archived ? 'archived' : 'current'} plans.`, search: 'Search', filter: 'Filter plans', updated: 'Results updated', resumed: 'Search resumed', pick: 'Open a result to read it here', pickHelp: 'Opening a plan or task shows its current plan. It never starts, assigns or completes work.', progress: 'Progress', document: 'Document', history: 'History', map: 'Map', project: 'Project', worktree: 'Worktree', session: 'Session', setup: 'Setup', loaded: 'Plans loaded', watched: 'Live sessions watched', inProgress: 'In progress', active: 'Active', unverified: 'Unverified setup', other: 'Other setup', fromOther: 'from another OpenCode setup', plans: 'Plans', listEmpty: 'No plans match.',
+    regrouped: 'The plan moved to Finished, so focus moved to this project’s Finished toggle.', emptyQuery: 'Enter words to search, or choose a plan or task status.', removed: 'Filter removed', ended: 'Search ended. The board shows plans with the remaining filters.', cleared: 'Search cleared', clearedAll: (archived: boolean) => `Search and filters cleared. Showing all ${archived ? 'archived' : 'current'} plans.`, search: 'Search', filter: 'Filter plans', updated: 'Results updated', resumed: 'Search resumed', pick: 'Open a result to read it here', chooseOther: 'Choose another plan', progress: 'Progress', document: 'Document', history: 'History', map: 'Map', project: 'Project', worktree: 'Worktree', session: 'Session', setup: 'Agent Progress is not set up yet', setupHelp: 'Connect it to OpenCode to start showing plans.', setUp: 'Set up', loaded: 'Plans loaded', watched: 'Live sessions watched', inProgress: 'In progress', active: 'Active', unverified: 'Unverified setup', other: 'Other setup', fromOther: 'from another OpenCode setup', plans: 'Plans', listEmpty: 'No plans match.',
     plansIn: (name: string) => `Plans in ${name}`, finishedIn: (name: string) => `Finished and cancelled plans in ${name}`, finished: (n: number, incomplete = false) => `Finished · ${n}${incomplete ? '+' : ''}`, finishedHelp: (n: number) => `${plural(n, 'finished or cancelled plan', 'finished or cancelled plans')} loaded here. Search finds them too.`,
     searchTask: (title: string) => `Search result: ${title}`, historyTask: (title: string) => `Current task from History: ${title}`, opening: (title: string) => `Opening the current task “${title}”…`, taskFailed: 'The current task list couldn’t be loaded, so the task can’t be shown. Nothing was changed.', taskHistoryFailed: 'The current task list couldn’t be loaded, so the task can’t be shown. Its recorded changes stay here.', taskMoved: (title: string, archived: boolean) => `“${title}” can’t be shown here: its plan moved ${archived ? 'out of Archived plans' : 'to Archived plans'}.`, taskGone: (title: string) => `“${title}” is no longer in the current plan, so it can’t be shown. The plan stays open to read.`, historyGone: (title: string) => `“${title}” is no longer in the current plan, so it can’t be shown there. Its recorded changes stay here.`,
   },
   ru: {
     heading: 'Прогресс агента', current: 'Текущие планы', archived: 'Архивные планы', cleanupOff: 'Очистка планов недоступна в этой версии сервиса.', noArchived: 'Архивных планов нет', noPlans: 'Здесь пока нет записанных планов', archivedHelp: 'Здесь появятся завершённые планы, которые вы архивируете. Их история останется доступной.', plansHelp: 'Здесь появляются новые отчёты. Завершённая работа может находиться в архивных планах.', clear: 'Очистить поиск и фильтры', detail: 'Подробности плана', noMatch: 'Нет планов по этим фильтрам', chooseLocation: 'Выберите другой проект, рабочую копию или сессию.', truncated: 'Некоторые старые планы не загружены.', truncatedSearch: 'Некоторые старые планы не загружены здесь. Поиск проверяет все записанные планы.',
     missing: (n: number) => `Планов без живого статуса: ${n}. Их сессии не входят в охват текущего рабочего пространства, поэтому открыть их отсюда нельзя.`, otherSource: (n: number) => `Планов из другой установки OpenCode: ${n}. Их можно читать, но нельзя открыть отсюда.`, capped: (n: number) => `Живой статус ограничен первыми проектами; не отслеживается проектов: ${n}.`,
-    regrouped: 'План перемещён в завершённые, поэтому фокус перенесён на переключатель завершённых планов этого проекта.', emptyQuery: 'Введите слова для поиска или выберите статус плана или задачи.', removed: 'Фильтр удалён', ended: 'Поиск завершён. Показаны планы с оставшимися фильтрами.', cleared: 'Поиск очищен', clearedAll: (archived: boolean) => `Поиск и фильтры очищены. Показаны все ${archived ? 'архивные' : 'текущие'} планы.`, search: 'Поиск', filter: 'Фильтрация планов', updated: 'Результаты обновлены', resumed: 'Поиск возобновлён', pick: 'Откройте результат, чтобы прочитать его здесь', pickHelp: 'Открытие плана или задачи показывает текущий план. Это не запускает, не назначает и не завершает работу.', progress: 'Прогресс', document: 'Документ', history: 'История', map: 'Карта', project: 'Проект', worktree: 'Рабочая копия', session: 'Сессия', setup: 'Настройка', loaded: 'Загружено планов', watched: 'Отслеживаемые живые сессии', inProgress: 'В работе', active: 'Активен', unverified: 'Непроверенная установка', other: 'Другая установка', fromOther: 'из другой установки OpenCode', plans: 'Планы', listEmpty: 'Подходящих планов нет.',
+    regrouped: 'План перемещён в завершённые, поэтому фокус перенесён на переключатель завершённых планов этого проекта.', emptyQuery: 'Введите слова для поиска или выберите статус плана или задачи.', removed: 'Фильтр удалён', ended: 'Поиск завершён. Показаны планы с оставшимися фильтрами.', cleared: 'Поиск очищен', clearedAll: (archived: boolean) => `Поиск и фильтры очищены. Показаны все ${archived ? 'архивные' : 'текущие'} планы.`, search: 'Поиск', filter: 'Фильтрация планов', updated: 'Результаты обновлены', resumed: 'Поиск возобновлён', pick: 'Откройте результат, чтобы прочитать его здесь', chooseOther: 'Выбрать другой план', progress: 'Прогресс', document: 'Документ', history: 'История', map: 'Карта', project: 'Проект', worktree: 'Рабочая копия', session: 'Сессия', setup: 'Agent Progress ещё не настроен', setupHelp: 'Подключите его к OpenCode, чтобы видеть планы.', setUp: 'Настроить', loaded: 'Загружено планов', watched: 'Отслеживаемые живые сессии', inProgress: 'В работе', active: 'Активен', unverified: 'Непроверенная установка', other: 'Другая установка', fromOther: 'из другой установки OpenCode', plans: 'Планы', listEmpty: 'Подходящих планов нет.',
     plansIn: (name: string) => `Планы проекта ${name}`, finishedIn: (name: string) => `Завершённые и отменённые планы проекта ${name}`, finished: (n: number, incomplete = false) => `Завершённые · ${n}${incomplete ? '+' : ''}`, finishedHelp: (n: number) => `Загружено завершённых или отменённых планов: ${n}. Поиск также находит их.`,
     searchTask: (title: string) => `Результат поиска: ${title}`, historyTask: (title: string) => `Текущая задача из истории: ${title}`, opening: (title: string) => `Открываем текущую задачу «${title}»…`, taskFailed: 'Не удалось загрузить текущие задачи, поэтому показать задачу нельзя. Ничего не изменено.', taskHistoryFailed: 'Не удалось загрузить текущие задачи, поэтому показать задачу нельзя. Её записанные изменения остаются здесь.', taskMoved: (title: string, archived: boolean) => `Нельзя показать «${title}»: её план ${archived ? 'восстановлен из архива' : 'перемещён в архив'}.`, taskGone: (title: string) => `Задачи «${title}» больше нет в текущем плане, поэтому показать её нельзя. План остаётся открытым для чтения.`, historyGone: (title: string) => `Задачи «${title}» больше нет в текущем плане, поэтому показать её там нельзя. Её записанные изменения остаются здесь.`,
   },
@@ -65,7 +66,7 @@ const messages = {
     missing: (n: number) => n === 1 ? '有 1 个计划的实时状态不可用：其会话不在当前工作区覆盖范围内，因此无法从此处打开。' : `有 ${n} 个计划的实时状态不可用：其会话不在当前工作区覆盖范围内，因此无法从此处打开。`,
     otherSource: (n: number) => `${n} 个计划来自其他 OpenCode 配置，可以阅读，但无法从此处打开。`,
     capped: (n: number) => `实时状态仅覆盖最前面的部分项目；有 ${n} 个项目未被观察。`,
-    regrouped: '计划已移到已结束分组，焦点已移到该项目的已结束折叠按钮。', emptyQuery: '请输入搜索词，或选择计划状态、任务状态。', removed: '已移除筛选条件', ended: '搜索已结束，看板显示符合剩余筛选条件的计划。', cleared: '已清除搜索', clearedAll: (archived: boolean) => `已清除搜索和筛选，正在显示所有${archived ? '已归档' : '当前'}计划。`, search: '搜索', filter: '筛选计划', updated: '已更新结果', resumed: '已恢复搜索', pick: '打开一条结果，在此查看', pickHelp: '打开计划或任务只会显示其当前计划，不会启动、分配或完成工作。', progress: '进度', document: '文档', history: '历史', map: '依赖图', project: '项目', worktree: '工作树', session: '会话', setup: '设置', loaded: '已加载计划', watched: '正在观察的实时会话', inProgress: '进行中', active: '活跃', unverified: '配置未经验证', other: '其他配置', fromOther: '来自其他 OpenCode 配置', plans: '计划', listEmpty: '没有匹配的计划。',
+    regrouped: '计划已移到已结束分组，焦点已移到该项目的已结束折叠按钮。', emptyQuery: '请输入搜索词，或选择计划状态、任务状态。', removed: '已移除筛选条件', ended: '搜索已结束，看板显示符合剩余筛选条件的计划。', cleared: '已清除搜索', clearedAll: (archived: boolean) => `已清除搜索和筛选，正在显示所有${archived ? '已归档' : '当前'}计划。`, search: '搜索', filter: '筛选计划', updated: '已更新结果', resumed: '已恢复搜索', pick: '打开一条结果，在此查看', chooseOther: '选择其他计划', progress: '进度', document: '文档', history: '历史', map: '依赖图', project: '项目', worktree: '工作树', session: '会话', setup: '尚未设置 Agent Progress', setupHelp: '连接 OpenCode 即可显示计划。', setUp: '开始设置', loaded: '已加载计划', watched: '正在观察的实时会话', inProgress: '进行中', active: '活跃', unverified: '配置未经验证', other: '其他配置', fromOther: '来自其他 OpenCode 配置', plans: '计划', listEmpty: '没有匹配的计划。',
     plansIn: (name: string) => `${name} 中的计划`, finishedIn: (name: string) => `${name} 中已结束和已取消的计划`, finished: (n: number, incomplete = false) => `已结束 · ${n}${incomplete ? '+' : ''}`, finishedHelp: (n: number) => `此处已加载 ${n} 个已结束或已取消的计划，也可通过搜索找到。`,
     searchTask: (title: string) => `搜索结果：${title}`, historyTask: (title: string) => `来自历史记录的当前任务：${title}`, opening: (title: string) => `正在打开当前任务“${title}”…`, taskFailed: '无法加载当前任务列表，因此无法显示任务，未进行任何更改。', taskHistoryFailed: '无法加载当前任务列表，因此无法显示任务；已记录的变更仍保留在此处。', taskMoved: (title: string, archived: boolean) => `无法在此显示“${title}”：其计划已${archived ? '移出已归档计划' : '移入已归档计划'}。`, taskGone: (title: string) => `“${title}”已不在当前计划中，无法显示；计划保持打开，仍可阅读。`, historyGone: (title: string) => `“${title}”已不在当前计划中，无法在那里显示；已记录的变更仍保留在此处。`,
   },
@@ -141,6 +142,15 @@ let notices = 0;
 let text = { owner: '', q: '' };
 /** Last painted plan of the selected hit, kept across its own revision reload (same run and key only). */
 let heldPlan: { run: number; key: string; plan: PlanView } | null = null;
+/**
+ * A plan opened from an OpenSpec change that the board's list does not hold (it is archived while Current plans is shown, outside
+ * the filters or the loaded plans, or hidden as quiet): shown as the selection itself, as a search shows a plan outside the list.
+ * It counts only while it is the selection in the mode its archive state needs, in the account, store and binding it was read from;
+ * a cache eviction of that same reading (another plan archived or deleted) leaves it, the plan's own removal ends it.
+ */
+let linked: { key: string; plan: PlanView; owner: string } | null = null;
+/** The latest request to open a plan from a change; the answer to an older one is dropped. */
+let linkTurn = 0;
 /** Hit the user opened, for `aria-current` in the results. */
 let openedHit: { key: string; item: string | null } | null = null;
 let caret: [number | null, number | null] | null = null;
@@ -191,9 +201,14 @@ function scopeAdmits(scope: Pick<SearchCriteria, 'project' | 'worktree'>, search
   return (!searching || scopeAvailability(scope, live) === 'ok')
     && inPlace(scope, { ownerSessionId: plan.ownerSessionId ?? '', directory: plan.directory ?? '', sourceId: plan.sourceId }, live, bound);
 }
-/** Without cleanup support the selection bar is gone: leave Select mode, also with no read. The controller retires pending counts; a finished result keeps its scope. */
+/**
+ * Without cleanup support or a usable scope (a retained search must be refreshed first) the selection bar is gone:
+ * leave Select mode, so no mode lingers without its Done control. A null read does not end it: the read is
+ * empty after every bulk run and uncached scope move, and the mode survives both. The controller retires pending
+ * counts; a finished result keeps its scope.
+ */
 function endSelectionWithoutCleanup(vc: ViewContext<Ui>) {
-  if (vc.health?.planCleanup === 1 || !selection.mode) return;
+  if (!selection.mode || (vc.health?.planCleanup === 1 && bulkCleanupAvailable(vc))) return;
   selection.clear(); selection.mode = false;
 }
 /** The submitted search of this frame identity, when the controller still runs it. */
@@ -219,7 +234,30 @@ function showingInsights(vc: ViewContext<Ui>) {
 function selectedPlan(vc: ViewContext<Ui>) {
   if (showingInsights(vc)) return null;
   const v = searching(vc);
-  return v ? searchPlan(vc, v) : vc.read ? derivedBoard(vc).select(vc.ui.selected) : null;
+  return v ? searchPlan(vc, v) : vc.read ? boardPlan(vc) : null;
+}
+/** The plan opened from a change, while it is the selection in the mode it belongs to. The detail read, once it has one, is its current form. */
+function heldLink(vc: ViewContext<Ui>): PlanView | null {
+  if (!linked || linked.key !== vc.ui.selected || linked.owner !== ownerOf(vc)) return null;
+  // The cached detail is the plan's current form only when it is at least as new as the head that was read to open it: a
+  // detail cached before the plan was archived (or revised) must not replace what the head said.
+  const cached = vc.detailPlan(linked.plan);
+  const head = linked.plan;
+  const plan = cached && cached.revision >= head.revision && (cached.cleanup?.revision ?? 0) >= (head.cleanup?.revision ?? 0) ? cached : head;
+  return (plan.cleanup?.state === 'archived') === vc.ui.archived ? plan : null;
+}
+/** The browsing board's plan: the listed one, else the one opened from a change, else the first (the derivation's own fallback). */
+function boardPlan(vc: ViewContext<Ui>) {
+  return heldOutsideList(vc) ?? derivedBoard(vc).select(vc.ui.selected);
+}
+/** Nothing is recorded here, outside a search: the loaded list is empty and no plan opened from a change is held. */
+function emptyBoard(vc: ViewContext<Ui>) {
+  return !vc.read!.plans.length && vc.ui.filters.session === ALL && !heldOutsideList(vc);
+}
+/** The plan opened from a change while the board's list does not hold it. */
+function heldOutsideList(vc: ViewContext<Ui>): PlanView | null {
+  const held = heldLink(vc);
+  return held && !derivedBoard(vc).plans.some(p => p.key === held.key) ? held : null;
 }
 /** The board's own reading scope (filters or search run; never the host session). */
 function readingScope(vc: ViewContext<Ui>) {
@@ -296,9 +334,9 @@ type Insight = Awaited<ReturnType<typeof readPlanInsights>>;
 let insightPage: { key: string; invalidate: () => void; rows?: (Insight | null)[] } | null = null;
 let insightBatchPending = false;
 const insightLabels = {
-  en: { title: 'Insights', plan: 'Plan', span: 'Reported span', blocked: 'Blocked task time', covered: 'Covered revisions only', coverage: 'Revision coverage', unknown: 'Unknown', previous: 'Previous', next: 'Next', empty: 'No closed plans in this view.', note: 'Overlapping waits count once per blocked task.', limits: 'Historical session outcomes and reporting reliability are unavailable.', partial: 'Only the loaded plans are shown.', zero: '0 min', failed: 'Couldn’t load measurements.', retry: 'Retry measurements' },
-  ru: { title: 'Аналитика', plan: 'План', span: 'Длительность по отчётам', blocked: 'Время блокировки задач', covered: 'Только охваченные версии', coverage: 'Охваченные версии', unknown: 'Неизвестно', previous: 'Назад', next: 'Далее', empty: 'В этом списке нет закрытых планов.', note: 'Одновременные ожидания учитываются для каждой задачи.', limits: 'История исходов сессий и надёжности отчётов недоступна.', partial: 'Показаны только загруженные планы.', zero: '0 мин', failed: 'Не удалось загрузить показатели.', retry: 'Повторить загрузку' },
-  'zh-CN': { title: '分析', plan: '计划', span: '报告时长', blocked: '任务受阻时间', covered: '仅限已覆盖的修订', coverage: '修订覆盖范围', unknown: '未知', previous: '上一页', next: '下一页', empty: '此视图中没有已关闭的计划。', note: '重叠等待按各受阻任务分别计算。', limits: '没有可用的历史会话结果和报告可靠性数据。', partial: '仅显示已加载的计划。', zero: '0 分钟', failed: '无法加载指标。', retry: '重新加载指标' },
+  en: { title: 'Insights', plan: 'Plan', span: 'Reported span', blocked: 'Blocked task time', covered: 'Covered revisions only', coverage: 'Revision coverage', unknown: 'Unknown', previous: 'Previous', next: 'Next', empty: 'No closed plans in this view.', partial: 'Only the loaded plans are shown.', zero: '0 min', failed: 'Couldn’t load measurements.', retry: 'Retry measurements' },
+  ru: { title: 'Аналитика', plan: 'План', span: 'Длительность по отчётам', blocked: 'Время блокировки задач', covered: 'Только охваченные версии', coverage: 'Охваченные версии', unknown: 'Неизвестно', previous: 'Назад', next: 'Далее', empty: 'В этом списке нет закрытых планов.', partial: 'Показаны только загруженные планы.', zero: '0 мин', failed: 'Не удалось загрузить показатели.', retry: 'Повторить загрузку' },
+  'zh-CN': { title: '分析', plan: '计划', span: '报告时长', blocked: '任务受阻时间', covered: '仅限已覆盖的修订', coverage: '修订覆盖范围', unknown: '未知', previous: '上一页', next: '下一页', empty: '此视图中没有已关闭的计划。', partial: '仅显示已加载的计划。', zero: '0 分钟', failed: '无法加载指标。', retry: '重新加载指标' },
 };
 // Fullscreen board: every plan in the connected store, filtered by project/worktree/session.
 startView<Ui>({
@@ -391,6 +429,7 @@ startView<Ui>({
     && scopeAdmits(isSearching(vc) ? vc.ui.search!.criteria : tidyFilters ?? NO_FILTERS, isSearching(vc), vc.live, vc.env.boundSource ?? null,
       { ownerSessionId: t.where?.owner ?? '', directory: t.where?.directory ?? '', sourceId: t.request.source }),
   forgetPlans: (keys, ui, _vc, confirmed, returned) => {
+    if (linked && keys.has(linked.key)) linked = null;
     // A receipt, not a failed or unsent target, removes a plan from a selection held across a partial list;
     // an Undo receipt puts it back under a Select all rule (it need not be in the loaded list).
     if (confirmed?.size) selection.forget(confirmed);
@@ -400,7 +439,10 @@ startView<Ui>({
   },
   beforeUiChange: (previous, next) => {
     if (JSON.stringify([previous.filters, previous.search?.key]) !== JSON.stringify([next.filters, next.search?.key])) boardEpoch++;
+    // Using the list's own controls (mode, filters, search) is leaving the stage board for the plans.
+    if (frame?.openspec?.checked && JSON.stringify([previous.archived, previous.filters, previous.search?.key ?? null, previous.insightsPage ?? null]) !== JSON.stringify([next.archived, next.filters, next.search?.key ?? null, next.insightsPage ?? null])) frame.openspec.close();
     if (previous.archived !== next.archived) resetBoard();
+    if (linked && next.selected !== linked.key) linked = null;
     const scope = (u: Ui) => JSON.stringify([u.selected,u.tab,u.archived,u.filters,u.search?.key ?? null]);
     if (scope(previous) !== scope(next)) { captures.retire(); reporting.retire(); }
   },
@@ -421,7 +463,10 @@ startView<Ui>({
   refreshDetails: (vc) => {
     // Search-state has no delegation token: revalidate the open plan on this same cadence.
     const selected = isSearching(vc) && (vc.health?.delegationIntent === 1 || vc.health?.labelledDelegations === 1) ? search.selectedPlan() : null;
-    return selected && selected.key === vc.ui.selected ? [selected] : [];
+    if (selected) return selected.key === vc.ui.selected ? [selected] : [];
+    // A plan opened from a change that the list does not hold is not refreshed by the list: its head is read on the same cadence.
+    const held = !isSearching(vc) && vc.read ? heldOutsideList(vc) : null;
+    return held ? [held] : [];
   },
   // Task reading follows the board's own scope and selection (never the host session); the
   // Progress/Document/History/Map tabs of one selection share it. A search run is its own scope.
@@ -433,7 +478,7 @@ startView<Ui>({
   freshness: (vc) => (isSearching(vc) && search.freshKeys().length ? (service) => search.revalidate(service, vc.health?.needsYouInbox === 1 ? { demand: 'rows', mono: () => performance.now() } : undefined, vc.health?.planRelations === 1) : null),
   // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller); no hook without a shown map.
   get refreshed() { return boardMap.refreshed; },
-  retire: (reason) => { insightPage = null; if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); resetBoard(); } captures.retire(); reporting.retire(); boardMap.retire(reason); if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
+  retire: (reason) => { quietFocus = false; plansMenu?.close(); if (reason === 'dispose') { plansMenu?.dispose(); plansMenu = null; } insightPage = null; if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); resetBoard(); if (reason === 'dispose') linked = null; } captures.retire(); reporting.retire(); boardMap.retire(reason); if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
   // Search run + selection, also for plans outside the loaded list: a change retires their part reads.
   partsKey: (vc) => (isSearching(vc) ? JSON.stringify([vc.ui.search!.key, vc.ui.selected]) : null),
   // While searching, part caches hold the selection and the few results opened just before it.
@@ -453,8 +498,13 @@ startView<Ui>({
     if (!ui.search && search.active) search.clear();
     // The map belongs to the selected plan's reading; graph work runs only while Map is the shown tab.
     const mapPlan = read ? selectedPlan(vc) : null;
-    shell.reconcile(vc, mapPlan, { board: true, scope: readingScope(vc) });
-    boardMap.sync(vc, mapPlan, readingScope(vc), ui.tab === 'map' && !!mapPlan && !shell.activePanel);
+    // A plan opened from the OpenSpec reading is the board's selection when the list holds it.
+    vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref), back: () => vc.handoff({ to: 'plans-trigger' }) });
+    // While the stage board or a change is shown no plan is painted, so the shell's reading is the board's own (no plan): reconciling with the
+    // plan here and with none in the footer would flip its key twice a paint and dispose the Settings menu just mounted.
+    const openspecShown = !!(vc.openspec?.available && vc.openspec.checked);
+    shell.reconcile(vc, openspecShown ? null : mapPlan, { board: true, scope: readingScope(vc) });
+    boardMap.sync(vc, mapPlan, readingScope(vc), ui.tab === 'map' && !!mapPlan && !shell.activePanel && !vc.openspec?.checked);
     const modes = testid(el('div', 'ap-row'), 'cleanup-modes');
     const mode = (archived: boolean) => { endSearch(); vc.setUi({ archived, insightsPage: null, selected: null, filters: NO_FILTERS, reveal: 0, search: null, draft: NO_DRAFT, problem: null }); };
     button(modes, 'cleanup-visible', t.current, () => mode(false), ui.archived ? 'ghost' : 'outline');
@@ -466,7 +516,7 @@ startView<Ui>({
       root.append(boardTop(vc, null, modes, null, false));
       root.append(cleanupNotice(vc));
       if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale));
-      else if (vc.health && !vc.health.ready) root.append(emptyBlock('setup-needed', t.setup, t.pickHelp));
+      else if (vc.health && !vc.health.ready) root.append(setupNeeded(vc, t));
       else if (!(ui.archived && vc.health?.ready && !vc.health.planCleanup)) root.append(loadingBlock(env.locale));
       footer(root, vc, null);
       return;
@@ -483,7 +533,7 @@ startView<Ui>({
     if (!v) selectionPlans = visiblePlans(vc);
     selection.reconcile(selectionScope(vc),
       v ? selectionSearchPlans : selectionPlans!, v ? true : !!read.truncated, v ? !!v.page.checked : true);
-    const empty = !v && !read.plans.length && ui.filters.session === ALL;
+    const empty = !v && emptyBoard(vc);
     // Location selects live in Filters: browsing applies them on choice, a search reruns with them.
     let locations: HTMLElement | null = null;
     const filters = derivedBoard(vc).filters;
@@ -509,13 +559,15 @@ startView<Ui>({
       p.dataset.reason = note.reason;
       root.append(p);
     }
+    // The OpenSpec stage board replaces the browse list, a shown search included; nothing of either is touched.
+    const openspec = vc.openspec?.available && vc.openspec.checked ? vc.openspec.render(resolveLanguage('auto', env.locale)) : null;
+    if (openspec) { openSpecBoard(root, vc, openspec); footer(root, vc, null); return; }
     if (v) { root.append(searchStrip(v)); searchBoard(root, vc, v); footer(root, vc, selectedPlan(vc)); return; }
     if (insights) { root.append(insightsPage(vc)); footer(root, vc, null); return; }
     if (empty) {
-      const select = selectionControl(vc); if (select) root.append(select);
-      root.append(emptyBlock('empty-state', ui.archived ? t.noArchived : t.noPlans, ui.archived ? t.archivedHelp : t.plansHelp));
-      const tidy = tidyControl(vc); if (tidy) root.append(tidy);
+      const head = libraryHead(vc); if (head) root.append(head);
       root.append(cleanupNotice(vc));
+      root.append(emptyBlock('empty-state', ui.archived ? t.noArchived : t.noPlans, ui.archived ? t.archivedHelp : t.plansHelp));
       footer(root, vc, null);
       return;
     }
@@ -526,7 +578,7 @@ startView<Ui>({
     }
 
     const visible = derivedBoard(vc).plans;
-    const plan = derivedBoard(vc).select(ui.selected);
+    const plan = boardPlan(vc);
     const b = boardFor(vc);
     // An explicit selection of a plan inside a closed Finished fold opens that fold once (never on polls).
     if (ui.reveal && ui.reveal !== b.reveal) {
@@ -535,7 +587,9 @@ startView<Ui>({
     }
     const board = el('div', `ap-board${selection.mode ? ' ap-selecting' : ''}`);
     board.dataset.retainKey = 'board';
-    const list = planList(visible, plan, env, (key) => vc.setUi({ selected: key, reveal: ++reveals }), ui.archived, b);
+    const chooser = plan ? boardChooser(vc, plan, visible) : null;
+    if (chooser) board.classList.add('ap-has-chooser');
+    const list = planList(visible, plan, env, (key) => vc.setUi({ selected: key, reveal: ++reveals }), ui.archived, b, chooser);
     board.append(list);
     const detail = testid(el('section', 'ap-detail'), 'plan-detail');
     detail.setAttribute('aria-label', t.detail);
@@ -549,6 +603,8 @@ startView<Ui>({
   // An explicit selection reveals its detail once; later paints (polls, task jumps) never scroll back to it.
   afterPaint(root, vc) {
     shell.afterPaint(root);
+    if (plansMenu && !root.contains(plansMenu.root)) { plansMenu.dispose(); plansMenu = null; }
+    plansMenu?.refresh();
     restoreHistoryMapFocus(root, vc.reading);
     captures.endPaint();
     const input = root.querySelector<HTMLInputElement>('#ap-search-q');
@@ -572,7 +628,7 @@ startView<Ui>({
     root.querySelector('[data-testid="plan-detail"]')?.scrollIntoView({ block: 'start' });
   },
   missingFocus: missingMapPreviewFocus,
-  preserveFocus: (previous, next) => { preserveMapFocus(previous, next); preserveLiveSelects(previous, next); focusRegroupedPlan(previous, next); },
+  preserveFocus: (previous, next) => { preserveMapFocus(previous, next); preserveLiveSelects(previous, next); focusRegroupedPlan(previous, next); preserveQuietSwitch(previous, next); },
   reconcilePaint: retainBoardList,
 });
 
@@ -719,12 +775,6 @@ function boardTop(vc: ViewContext<Ui>, v: SearchViewState | null, modes: HTMLEle
   };
   const area = testid(el('section', 'ap-search-area'), capable ? 'search' : 'board-bar');
   const trailing = el('div', 'ap-library-actions');
-  if (vc.read && vc.health?.planInsights === 1 && !vc.ui.search) {
-    const active = showingInsights(vc);
-    const toggle = button(trailing, 'board-insights', insightLabels[vc.env.locale].title,
-      () => vc.setUi({ insightsPage: active ? null : 0 }), active ? 'outline' : 'ghost');
-    toggle.querySelector('button')?.setAttribute('aria-pressed', String(active));
-  }
   const inbox = vc.inbox ? compactInboxSection(vc, trailing) : null;
   trailing.append(shell.settingsButton(vc, kind => {
     if (kind === 'setup') vc.requestSetup();
@@ -735,7 +785,7 @@ function boardTop(vc: ViewContext<Ui>, v: SearchViewState | null, modes: HTMLEle
     current: () => area.isConnected && board.filtersKey === filtersKey && boardEpoch === epoch,
     modes, locations, active, open: b.filtersOpen, setOpen,
     title: el('h1', 'ap-library-title', copy(vc.env.locale).heading), quiet: quietCheck(vc), trailing,
-    scope: capable ? scopeLine(submitted, vc.ui.archived, vc.env.locale) : null,
+    scope: submitted ? scopeLine(submitted, vc.ui.archived, vc.env.locale) : null,
     search: capable ? {
       text: () => draftText(vc), setText: (q) => setText(vc, q),
       draft, setDraft: (patch) => { if (area.isConnected && board.filtersKey === filtersKey && boardEpoch === epoch) vc.updateUi((u) => ({ draft: { ...u.draft, ...patch } })); },
@@ -758,21 +808,125 @@ function boardTop(vc: ViewContext<Ui>, v: SearchViewState | null, modes: HTMLEle
   return area;
 }
 
+/**
+ * Hide quiet sits inside Filters. Toggling it saves and repaints the board, and the switch is
+ * disabled while the save is in flight, which drops focus. Focus returns to the fresh switch once
+ * it is enabled again, unless the person moved elsewhere or out of this frame meanwhile; Filters stays open.
+ */
+let quietFocus = false;
+function preserveQuietSwitch(previous: HTMLElement, next: HTMLElement) {
+  const doc = previous.ownerDocument, active = doc.activeElement;
+  if (active instanceof HTMLElement && active.dataset.testid === 'quiet-plan-filter' && previous.contains(active)) quietFocus = true;
+  else if (!quietFocus || (active && active !== doc.body)) { quietFocus = false; return; }
+  const fresh = next.querySelector<HTMLInputElement>('[data-testid="quiet-plan-filter"]');
+  if (!fresh) { quietFocus = false; return; }
+  // Never pull focus out of the host or a sibling frame.
+  if (!(document.hasFocus?.() ?? true)) { quietFocus = false; return; }
+  if (!fresh.disabled) { fresh.focus({ preventScroll: true }); quietFocus = false; }
+}
+
+/** Insights paints neither the plan rows nor the cleanup panel, so actions that need them return to the list first. */
+function leaveInsights(vc: ViewContext<Ui>) {
+  if (showingInsights(vc)) vc.setUi({ insightsPage: null });
+}
+
+/** Select mode's bar (Done, Select all, count, actions); none until the mode starts from the Plans menu. */
 function selectionControl(vc: ViewContext<Ui>) {
   if (vc.health?.planCleanup !== 1 || !vc.read || !bulkCleanupAvailable(vc)) return null;
   const scope = selectionScope(vc), epoch = boardEpoch;
   return selectionBar(selection, vc.env.locale, vc.ui.archived,
     () => { if (boardEpoch === epoch) selectionChanged(); },
-    action => { if (boardEpoch === epoch) vc.requestSelection(action, { ...selection.snapshot(), scope }); },
-    vc.cleanup.pending || !!vc.failure);
+    action => {
+      if (boardEpoch !== epoch) return;
+      leaveInsights(vc);
+      vc.requestSelection(action, { ...selection.snapshot(), scope });
+    },
+    vc.cleanup.pending || !!vc.failure,
+    // Done removes the bar it sits in: hand focus to the Plans menu trigger, with or without an opened plan.
+    () => vc.handoff({ to: 'plans-trigger' }));
 }
 
-function tidyControl(vc: ViewContext<Ui>) {
-  if (vc.health?.planCleanup !== 1 || !vc.read || !bulkCleanupAvailable(vc)) return null;
-  const row = el('div', 'ap-library-tidy'), epoch = boardEpoch;
-  button(row, 'tidy-open', tidyCopy(vc.env.locale).menu,
-    () => { if (row.isConnected && boardEpoch === epoch) vc.requestTidy(); }, 'outline', vc.cleanup.pending || !!vc.failure);
-  return row;
+/**
+ * The count the list header states: plans that are active now, with a plus while older plans are
+ * not loaded. The narrow chooser's accessible name uses this same text, never a position.
+ */
+function activeCount(plans: PlanView[], env: Env) {
+  const language = resolveLanguage('auto', env.locale);
+  const n = plans.filter(p => p.lifecycle === 'active').length;
+  const number = `${formatCount(n, language)}${frame?.read?.truncated ? '+' : ''}`;
+  return { en: `${number} active`, ru: `Активных: ${number}`, 'zh-CN': `${number} 个活跃计划` }[language];
+}
+
+/**
+ * The Plans menu: Select plans, the Tidy entry and Insights. One instance outlives repaints, so a
+ * poll never closes it. Each entry keeps the eligibility, scope and effect of the button it replaced;
+ * the Tidy entry needs the cleanup capability only and is disabled, not hidden, while a run is pending, a failure shows or a
+ * submitted search must be refreshed; with nothing eligible it stays enabled and its panel says so.
+ */
+let plansMenu: ReturnType<typeof moreMenu> | null = null;
+function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
+  const tidy = tidyCopy(vc.env.locale);
+  const cleanup = vc.health?.planCleanup === 1 && !!vc.read;
+  const insights = !!vc.read && vc.health?.planInsights === 1 && !vc.ui.search;
+  const items: MoreMenuItem[] = [], runs = new Map<string, () => void>();
+  const epoch = boardEpoch, busy = vc.cleanup.pending || !!vc.failure;
+  // Select plans and Tidy act on the list and its panel, which the Insights page does not paint: they leave it first.
+  const add = (id: string, label: string, run: () => void, extra: Partial<MoreMenuItem> = {}) => {
+    items.push({ id, label, ...extra });
+    runs.set(id, () => { if (boardEpoch === epoch) run(); });
+  };
+  if (cleanup && bulkCleanupAvailable(vc) && !selection.mode) {
+    add('select', selectionCopy(vc.env.locale).select, () => { leaveInsights(vc); selection.clear(); selection.mode = true; selectionChanged(); }, { testId: 'plans-select', disabled: busy });
+  }
+  if (cleanup) {
+    add('tidy', vc.ui.archived ? tidy.deleteArchived : tidy.archiveClosed, () => { leaveInsights(vc); vc.requestTidy(); }, { testId: 'tidy-open', disabled: busy || !bulkCleanupAvailable(vc) });
+  }
+  if (insights) {
+    const active = showingInsights(vc);
+    add('insights', insightLabels[vc.env.locale].title, () => vc.setUi({ insightsPage: active ? null : 0 }), { testId: 'board-insights', checked: active });
+  }
+  // Last, a checked entry like Insights; with the entry advertised the menu exists even when nothing else is in it.
+  const openspec = vc.openspec?.available ? vc.openspec : null;
+  if (openspec) {
+    const text = openspec.entryText(vc.env.locale);
+    add('openspec', text.entry, () => { if (openspec.checked) openspec.close(); else openspec.show(openspec.defaultDirectory(vc.directory)); }, { testId: 'board-openspec', checked: openspec.checked, description: text.hint });
+  }
+  if (!items.length) { plansMenu?.dispose(); plansMenu = null; return false; }
+  const options = { label: tidy.plansMenu, identity: 'plans', items, onSelect: (id: string) => runs.get(id)?.() };
+  plansMenu ??= moreMenu(options);
+  plansMenu.setOptions(options);
+  plansMenu.mount(parent);
+  return true;
+}
+
+/**
+ * The stage board in the board's place. Wide: it takes the list column and a change (or a neutral empty state) takes the detail
+ * column. Narrow: it takes the detail column, and the list column is not painted. The search, filters and selection are not
+ * touched, so Back to plans finds them as they were left.
+ */
+function openSpecBoard(root: HTMLElement, vc: ViewContext<Ui>, parts: { column: HTMLElement | null; detail: HTMLElement }) {
+  const board = el('div', 'ap-board ap-openspec-board');
+  board.dataset.retainKey = 'board';
+  if (parts.column) {
+    const column = el('section', 'ap-plan-list ap-openspec-column');
+    column.setAttribute('aria-label', vc.openspec!.entryText(vc.env.locale).entry);
+    column.append(parts.column);
+    board.append(column);
+  }
+  const detail = testid(el('section', 'ap-detail'), 'openspec-detail');
+  detail.setAttribute('aria-label', copy(vc.env.locale).detail);
+  detail.append(parts.detail);
+  board.append(detail);
+  root.append(board);
+}
+
+/** The library's header row: its heading (and chooser), Select mode's bar and the Plans menu. */
+function libraryHead(vc: ViewContext<Ui>, ...lead: HTMLElement[]) {
+  const row = el('div', 'ap-row ap-plan-list-head');
+  row.append(...lead);
+  const bar = selectionControl(vc); if (bar) row.append(bar);
+  plansMenuMount(vc, row);
+  return row.childElementCount ? row : null;
 }
 
 /** While searching: the removable constraint chips and the last explicit outcome, outside Filters. */
@@ -809,9 +963,12 @@ function searchBoard(root: HTMLElement, vc: ViewContext<Ui>, v: SearchViewState)
     removeLocation: (part) => removeChip(part),
     clearAll,
   });
-  const select = selectionControl(vc); if (select) results.prepend(select);
-  const tidy = tidyControl(vc); if (tidy) results.append(tidy);
-  results.append(cleanupNotice(vc));
+  // The results heading, Select mode's bar and the Plans menu share one header row.
+  const heading = results.querySelector<HTMLElement>('[data-testid="search-results-heading"]');
+  const head = libraryHead(vc, ...(heading ? [heading] : []));
+  if (head) results.prepend(head);
+  head?.after(cleanupNotice(vc));
+  if (!head) results.append(cleanupNotice(vc));
   board.append(results);
   const detail = testid(el('section', 'ap-detail'), 'plan-detail');
   detail.setAttribute('aria-label', copy(env.locale).detail);
@@ -821,9 +978,57 @@ function searchBoard(root: HTMLElement, vc: ViewContext<Ui>, v: SearchViewState)
   else if (request && request.key === ui.selected) {
     const d = vc.detail(request);
     detail.append(partState('detail-loading', PLAN_NOUN[resolveLanguage('auto', env.locale)], d?.state === 'error' ? d : null, vc.retry, env.locale));
-  } else detail.append(emptyBlock('search-pick', copy(env.locale).pick, copy(env.locale).pickHelp));
+  } else detail.append(emptyBlock('search-pick', copy(env.locale).pick, ''));
   board.append(detail);
   root.append(board);
+}
+
+/**
+ * A plan chosen from an OpenSpec change is shown whatever the board lists. During a search it is the search's own selection when
+ * it is among the results. A plan the board's list holds is selected; any other is read first (the evidence links plans of both archive
+ * states and of any place in the verified source), and the board moves to the mode it needs, with its filters cleared and the search
+ * left, before selecting it. The answer says whether it was opened: a plan that is gone, or cannot be read, moves nothing.
+ */
+function openPlanFromOpenSpec(vc: ViewContext<Ui>, ref: { source: string; plan: string }): OpenPlanOutcome | Promise<OpenPlanOutcome> {
+  const key = `${ref.source}/${ref.plan}`;
+  const turn = ++linkTurn;
+  const v = searching(vc);
+  const hit = v?.page.hits.find(h => h.plan.key === key);
+  if (v && hit) { linked = null; openHit(vc, v, hit, null); return 'opened'; }
+  if (vc.read && derivedBoard(vc).plans.some(p => p.key === key)) {
+    linked = null;
+    if (v) { endSearch(); vc.setUi({ search: null, draft: NO_DRAFT, problem: null, selected: key, reveal: ++reveals, insightsPage: null }); return 'opened'; }
+    vc.setUi({ selected: key, reveal: ++reveals, insightsPage: null });
+    return 'opened';
+  }
+  return resolveLinkedPlan(vc, ref, key, turn);
+}
+
+function resolveLinkedPlan(vc: ViewContext<Ui>, ref: { source: string; plan: string }, key: string, turn: number): OpenPlanOutcome | Promise<OpenPlanOutcome> {
+  const read = vc.read;
+  if (!read || !vc.openspec?.checked) return 'unread';
+  // The reading the reader pressed Open plan in. Closing it retires this move for good, even if OpenSpec is opened again.
+  const epoch = vc.openspec.epoch;
+  const owner = ownerOf(vc);
+  const own = () => turn === linkTurn && !!frame && ownerOf(frame) === owner && frame.read?.storeId === read.storeId;
+  return readPlanHead(vc.service(own), { sourceId: ref.source, id: ref.plan }).then((head): OpenPlanOutcome => {
+    const now = frame;
+    // The reader may have left OpenSpec (Back to plans) while the plan was read: nothing moves then.
+    if (!own() || !now?.openspec?.checked || now.openspec.epoch !== epoch) return 'unread';
+    if (!head.ok) return head.status === 404 ? 'gone' : 'unread';
+    const e = head.envelope;
+    // The same store, binding and verified source the list was read from, as a plan's detail is.
+    if (e.storeId !== read.storeId || e.binding.sourceId !== read.binding.sourceId || e.binding.verified !== read.binding.verified
+      || !e.sources.some(s => s.id === ref.source && s.verified)) return 'unread';
+    const archived = head.plan.cleanup?.state === 'archived';
+    if (archived !== now.ui.archived && now.health?.ready && !now.health.planCleanup) return 'unread';
+    linked = { key, plan: head.plan, owner };
+    if (searching(now)) endSearch();
+    const select = { insightsPage: null, selected: key, reveal: ++reveals, search: null, draft: NO_DRAFT, problem: null };
+    // Leaving Current plans for Archived plans (or back) is the list's own mode change: its filters start again.
+    now.setUi(archived === now.ui.archived ? select : { ...select, archived, filters: NO_FILTERS });
+    return 'opened';
+  }, (): OpenPlanOutcome => 'unread');
 }
 
 /** Opening a hit is read-only: select its plan; a task waits for complete current detail, then is revealed once. */
@@ -863,7 +1068,8 @@ function insightsPage(vc: ViewContext<Ui>) {
     });
   }
   const section = testid(el('section', 'ap-section ap-insights'), 'insights-page');
-  section.append(el('h2', '', words.title), el('p', 'ap-note', words.note));
+  const head = libraryHead(vc, el('h2', '', words.title));
+  if (head) section.append(head); else section.append(el('h2', '', words.title));
   if (read.truncated) section.append(el('p', 'ap-note', words.partial));
   if (!page.length) section.append(el('p', 'ap-note', words.empty));
   else if (!insightPage.rows) section.append(loadingBlock(vc.env.locale));
@@ -922,15 +1128,13 @@ function insightsPage(vc: ViewContext<Ui>) {
   if (insightPage.rows?.includes(null)) button(controls, 'insights-retry', words.retry, () => { insightPage = null; vc.invalidate(); }, 'outline');
   if (offset) button(controls, 'insights-previous', words.previous, () => vc.setUi({ insightsPage: offset - 6 }), 'outline');
   if (offset + 6 < plans.length) button(controls, 'insights-next', words.next, () => vc.setUi({ insightsPage: offset + 6 }), 'outline');
-  section.append(controls, el('p', 'ap-note', words.limits));
+  section.append(controls);
   return section;
 }
 
 /** Progress / Document / History of one selected plan (board browsing and search alike). */
 function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, compareSession: string | null) {
   const { env, ui } = vc;
-  // Layout hook only: the Map tab uses the full detail column, the text tabs a reading width.
-  detail.dataset.tab = ui.tab;
   // Keep count observations current even when a surface panel replaces the ordinary DOM.
   const runRequest = vc.read && (ui.tab === 'progress' || ui.tab === 'map') ? runClaim(vc.read, plan.ownerSessionId, plan) : null;
   const census = trusted(plan, env) ? censusFor(plan.ownerSessionId, plan.directory, vc.live) : null;
@@ -945,12 +1149,13 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     chooseTab(vc, mode === 'list' ? 'progress' : mode);
   };
   const retrospective = taskHistoryReading(vc, plan, () => chooseTab(vc, 'history'), navigation?.link);
-  const viewSwitch = shell.switchView(ui.tab === 'progress' ? 'list' : ui.tab, change, env.locale);
+  const viewSwitch = shell.switchView(ui.tab === 'progress' ? 'list' : ui.tab, change, env.locale, listFilterFor(vc.reading, plan, vc.detail(plan), viewChoice.current.pending));
   if (ui.tab !== 'map') detail.append(viewSwitch);
   detail.dataset.readingMode = ui.tab;
   const docHooks = { get: () => vc.document(plan), request: () => vc.requestDocument(plan) };
   // One run visit for this plan's verified coordinator, shared by the separate roster and map cards.
-  const roster = () => (census && vc.read ? subagentsBlock({
+  // One line under the plan that expands in place; a failed run read stays visible beside it.
+  const roster = () => (census && vc.read ? subagentLine({
     surface: 'page', plan, census, facts: planFacts(plan, vc.detail(plan), env.boundSource),
     runs, verified: true, currentSession: null, liveSeq: vc.live.seq, env,
   }) : null);
@@ -992,8 +1197,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     // D8 wiring (S2-H): pass `pending: true` while this reading's default view is undecided, so
     // only the loading placeholder paints (no complete rows) until Progress or Map is settled.
     const article = planDetail(plan, env, {
-      detail: vc.detail(plan), summary: vc.summary(plan), retryDetail: vc.retry, document: docHooks,
-      activity: vc.planActivity(plan),
+      detail: vc.detail(plan), retryDetail: vc.retry, document: docHooks,
       taskHistory: retrospective.open,
     }, { document: 'omit', compareSession, reading: vc.reading, pending: viewChoice.current.pending, shell: true });
     // An explicit task focus/reveal or pointer selection here is what the Map tab opens on.
@@ -1065,6 +1269,13 @@ function currentTask(root: HTMLElement, vc: ViewContext<Ui>) {
   revealCurrentTask(article, plan, intent.item, intent.origin === 'search' ? copy(vc.env.locale).searchTask(intent.title) : copy(vc.env.locale).historyTask(intent.title));
 }
 
+/** Setup not done: say so and offer one Set up action that opens Setup, a status read only (no setup mutation).
+ * Hidden while Setup is already open, so the board never shows a button that does nothing. */
+function setupNeeded(vc: ViewContext<Ui>, t: ReturnType<typeof copy>) {
+  const open = shell.panelOpener(vc, 'setup', () => vc.requestSetup());
+  return emptyBlock('setup-needed', t.setup, t.setupHelp, false, shell.activePanel === 'setup' ? undefined : { label: t.setUp, onClick: open });
+}
+
 /** Footer zone: collapsed Setup and Details, after the progress story. */
 function footer(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null) {
   if (!plan) surface(root, vc, null);
@@ -1073,16 +1284,32 @@ function footer(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null) {
 function reportingClaim(vc: ViewContext<Ui>, plan: PlanView | null) {
   return reporting.claim({ key: JSON.stringify([ownerOf(vc), vc.read?.captureEnabled, !!vc.failure, plan?.key, plan?.revision]), read: vc.read, plan, stale: !!vc.failure, counts: vc.countFacts });
 }
-function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null) {
+/**
+ * The narrow board's plan chooser. It sits in the list's header row beside the Plans menu and shows the
+ * selected plan's title. Its accessible name states the title and the list header's own active count
+ * (nothing in Archived, which has none), never a position: the options also list closed plans, so a
+ * position could exceed that count.
+ */
+function boardChooser(vc: ViewContext<Ui>, plan: PlanView, listed: PlanView[]) {
+  // A plan opened from a change that the list does not hold is a choice of its own, first, so the narrow board (which hides the rows) can still leave it.
+  const plans = listed.includes(plan) ? listed : [plan, ...listed];
+  if (isSearching(vc) || plans.length < 2) return null;
   const t = copy(vc.env.locale);
-  const plans = visiblePlans(vc);
-  const picker = plan && !isSearching(vc) && plans.length > 1 ? planPicker({ title: plan.title, index: plans.indexOf(plan) + 1, count: plans.length, incomplete: vc.read?.truncated, value: plan.key, locale: vc.env.locale, options: plans.map(p => {
+  const picker = planPicker({ title: plan.title, index: plans.indexOf(plan) + 1, count: plans.length, incomplete: vc.read?.truncated, value: plan.key, locale: vc.env.locale, options: plans.map(p => {
     const days = quietDays(p, vc.env.now);
     return { id: p.key, label: p.title, ...(days === null ? {} : { hint: quietLabel(days, vc.env.locale) }) };
-  }), onChange: selected => vc.setUi({ selected, reveal: ++reveals }) }) : null;
-  if (picker) picker.classList.add('ap-board-picker');
+  }), onChange: selected => vc.setUi({ selected, reveal: ++reveals }) });
+  picker.classList.add('ap-board-picker');
+  const zh = resolveLanguage('auto', vc.env.locale) === 'zh-CN';
+  const name = [plan.title, vc.ui.archived ? '' : activeCount(listed, vc.env)].filter(Boolean).join(zh ? '，' : ', ');
+  picker.querySelector('.oc-sdk-trigger')?.setAttribute('aria-label', `${name}${zh ? '。' : '. '}${t.chooseOther}`);
+  return picker;
+}
+
+function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null) {
+  const t = copy(vc.env.locale);
   return shell.paint(root, vc, plan, {
-    board: true, scope: readingScope(vc), picker, archived: vc.ui.archived,
+    board: true, scope: readingScope(vc), picker: null, archived: vc.ui.archived,
     // While searching, the list is not re-read: only the selection's freshness row is current.
     ...(isSearching(vc) ? { turn: plan ? search.selectedTurn(plan.key) : null } : {}),
     closePanel: kind => { if (kind === 'setup') retireSetupSteps(); },
@@ -1238,22 +1465,20 @@ function paintRowAttention(row: HTMLElement, plan: PlanView, locale: string) {
  * "Finished · N" disclosure (D7; failed plans stay prominent); Archived plans shows every row.
  * Folds belong to this board reading; collapsing never deselects, archives or filters.
  */
-function planList(plans: PlanView[], selected: PlanView | null, env: Env, onSelect: (key: string) => void, archived: boolean, b: typeof board) {
+function planList(plans: PlanView[], selected: PlanView | null, env: Env, onSelect: (key: string) => void, archived: boolean, b: typeof board, chooser: HTMLElement | null) {
   const t = copy(env.locale);
   const wrap = testid(el('nav', 'ap-plan-list'), 'plan-list');
   wrap.dataset.retainKey = 'plan-list';
   wrap.setAttribute('aria-label', t.plans);
   wrap.dataset.scrollKey = 'plan-list';
   // Owning heading of the list region (focus target after Clear all and similar; never a Tab stop).
-  const n = plans.filter(p => p.lifecycle === 'active').length;
-  const number = `${formatCount(n, resolveLanguage('auto', env.locale))}${frame?.read?.truncated ? '+' : ''}`;
-  const active = { en: `${number} active`, ru: `Активных: ${number}`, 'zh-CN': `${number} 个活跃计划` }[resolveLanguage('auto', env.locale)];
-  const header = el('div', 'ap-row ap-plan-list-head');
-  const heading = testid(el('h2', 'ap-region-h', archived ? t.plans : `${t.plans} · ${active}`), 'plan-list-heading');
+  // One heading, "Plans · N active"; beside the narrow chooser only the count stays visible.
+  const heading = testid(el('h2', 'ap-region-h'), 'plan-list-heading');
+  heading.append(el('span', 'ap-list-name', t.plans));
+  if (!archived) heading.append(el('span', 'ap-list-sep', ' · '), el('span', 'ap-list-count', activeCount(plans, env)));
   heading.tabIndex = -1;
-  header.append(heading);
-  const select = frame && selectionControl(frame); if (select) header.append(select);
-  wrap.append(header);
+  const header = frame && libraryHead(frame, ...(chooser ? [chooser] : []), heading);
+  if (header) { wrap.append(header); wrap.append(cleanupNotice(frame!)); }
   const { groups, quietExcluded } = derivedBoard(frame!);
   const boardKey = b.key;
   wrap.dataset.boardReading = boardKey;
@@ -1296,8 +1521,6 @@ function planList(plans: PlanView[], selected: PlanView | null, env: Env, onSele
     wrap.append(section);
   }
   if (!plans.length && !quietExcluded) wrap.append(testid(el('p', 'ap-note', t.listEmpty), 'list-empty'));
-  const tidy = frame && tidyControl(frame); if (tidy) wrap.append(tidy);
-  if (frame) wrap.append(cleanupNotice(frame));
   return wrap;
 }
 

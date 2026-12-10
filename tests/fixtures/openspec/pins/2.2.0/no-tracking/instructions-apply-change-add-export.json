@@ -1,0 +1,33 @@
+{
+  "args": [
+    "instructions",
+    "apply",
+    "--change",
+    "add-export",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changeName": "add-export",
+    "changeDir": "/workspace/sample/openspec/changes/add-export",
+    "schemaName": "plain-notes",
+    "contextFiles": {
+      "notes": [
+        "/workspace/sample/openspec/changes/add-export/notes.md"
+      ]
+    },
+    "progress": {
+      "total": 0,
+      "complete": 0,
+      "remaining": 0
+    },
+    "tasks": [],
+    "taskTrackingConfigured": false,
+    "state": "ready",
+    "instruction": "All required artifacts complete. Proceed with implementation.",
+    "root": {
+      "path": "<run>",
+      "source": "nearest"
+    }
+  }
+}

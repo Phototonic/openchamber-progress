@@ -606,7 +606,7 @@ try {
     check('Q5:page-board-session-filter-not-inferred', (await part('page'))?.key === 'all', await part('page'));
     await progressUi.expand('page','W'); await progressUi.expand('page','R');
     await progressUi.action('page','sessions');
-    check('Q5:bound-plan-keeps-host-titles', await guest<boolean>('page', `const a=d.querySelector('${art}');return /Review session/.test(a.querySelector('[data-testid="task-assignee-W"]')?.textContent??'')&&/Task reported by Planner session for Session C/.test(a.querySelector('[data-testid="item-R"] [data-report="parent-relay"]')?.textContent??'')&&/Review session/.test(a.querySelector('[data-testid="plan-panel-sessions"]').textContent)`));
+    check('Q5:bound-plan-keeps-host-titles', await guest<boolean>('page', `const a=d.querySelector('${art}');return /Review session/.test(a.querySelector('[data-testid="task-assignee-W"]')?.textContent??'')&&/Planner session, relayed for Session C/.test(a.querySelector('[data-testid="item-R"] [data-report="parent-relay"]')?.textContent??'')&&/Review session/.test(a.querySelector('[data-testid="plan-panel-sessions"]').textContent)`));
     await progressUi.controls('page');
     await pickPart('page', 'Review session', 's:B');
     check('Q5:page-B-membership', same(await matched('page'), ['D', 'W', 'L', 'R']), await matched('page'));
@@ -633,7 +633,7 @@ try {
     await progressUi.action('page','sessions');
     const foreignFacts = await guest<Record<string, any>>('page', `const a=d.querySelector('${foreignArt}'),t=s=>a.querySelector(s)?.textContent??'';return {all:a.textContent,chipW:t('[data-testid="task-assignee-W"]'),relay:t('[data-testid="item-R"] [data-report="parent-relay"]'),now:t('li[data-testid="item-W"] [data-testid="task-assignee-W"]'),people:t('[data-testid="plan-panel-sessions"]'),open:a.querySelectorAll('[data-testid^="open-session"]').length}`);
     check('Q5:foreign-existing-surfaces-plain-labels', !/Review session|Planner session|Idle/.test(foreignFacts.all) && /Session B/.test(foreignFacts.chipW) && /from another OpenCode setup/.test(foreignFacts.chipW)
-      && /Task reported by Session A for Session C/.test(foreignFacts.relay) && /Session B/.test(foreignFacts.now) && /Session A/.test(foreignFacts.people) && /Session B/.test(foreignFacts.people) && foreignFacts.open === 0, { ...foreignFacts, all: undefined });
+      && /Session A, relayed for Session C/.test(foreignFacts.relay) && /Session B/.test(foreignFacts.now) && /Session A/.test(foreignFacts.people) && /Session B/.test(foreignFacts.people) && foreignFacts.open === 0, { ...foreignFacts, all: undefined });
     await progressUi.controls('page');
     check('Q5:foreign-reasons-no-host-names', await guest<boolean>('page', `return ![...d.querySelectorAll('${foreignArt} [data-testid^="reasons-"], ${foreignArt} [data-testid="focus-summary"], ${foreignArt} [data-testid="focus-participant"]')].some(n=>/Review session|Planner session/.test(n.textContent))`));
     // A different, independent plan: a new reading with its own options.
@@ -686,7 +686,7 @@ try {
     await pickPart('panel', 'Session C', 's:C');
     check('Q5:rail-C-membership', same(await matched('panel'), ['B1', 'R']) && same(await reasons('panel'), { B1: 'assigned', R: 'relayed-for' }), await reasons('panel'));
     await progressUi.expand('panel','R');
-    check('Q5:relay-line-kept', /Task reported by Planner session for Session C/.test(await guest<string>('panel', `return d.querySelector('${art} [data-testid="item-R"] [data-report="parent-relay"]')?.textContent??''`)) && /Reported for this session/.test(await reasonText('panel', 'R')));
+    check('Q5:relay-line-kept', /Planner session, relayed for Session C/.test(await guest<string>('panel', `return d.querySelector('${art} [data-testid="item-R"] [data-report="parent-relay"]')?.textContent??''`)) && /Reported for this session/.test(await reasonText('panel', 'R')));
     await shot('panel', 'participant-relay');
     // A, the owner: only the relayed report, never every owner task.
     await pickPart('panel', 'Planner session', 's:A');
@@ -1137,7 +1137,7 @@ try {
     await progressUi.expand('page','TP');
     const foreignParent = await relayFacts('page', relayArt('source-focus-other'));
     visual.taskParentForeign = foreignParent;
-    check('Q5:task-parent-relay-foreign-source-safe', foreignParent.open && foreignParent.count === 1 && foreignParent.inFacts && foreignParent.visible && foreignParent.relay === 'Task reported by Session A for Session C'
+    check('Q5:task-parent-relay-foreign-source-safe', foreignParent.open && foreignParent.count === 1 && foreignParent.inFacts && foreignParent.visible && foreignParent.relay === 'Session A, relayed for Session C'
       && /Session B/.test(foreignParent.chip) && /from another OpenCode setup/.test(foreignParent.chip) && !/Planner session|Review session/.test(foreignParent.summary), foreignParent);
     await show('panel', 280);
     await context('C');
@@ -1151,7 +1151,7 @@ try {
     await progressUi.expand('panel','TP');
     const boundParent = await relayFacts('panel', relayArt('source-focus'));
     visual.taskParentBound = boundParent;
-    check('Q5:task-parent-relay-bound-in-expanded-facts', boundParent.open && boundParent.count === 1 && boundParent.inFacts && boundParent.visible && boundParent.relay === 'Task reported by Planner session for Session C' && /Review session/.test(boundParent.chip), boundParent);
+    check('Q5:task-parent-relay-bound-in-expanded-facts', boundParent.open && boundParent.count === 1 && boundParent.inFacts && boundParent.visible && boundParent.relay === 'Planner session, relayed for Session C' && /Review session/.test(boundParent.chip), boundParent);
     await shot('panel', 'task-parent-relay-280-dark', `${relayArt('source-focus')} [data-testid="focus-controls"]`);
     await context('A');
     await prepareProgress('panel');

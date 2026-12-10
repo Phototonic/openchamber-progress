@@ -1,0 +1,71 @@
+{
+  "args": [
+    "instructions",
+    "apply",
+    "--change",
+    "add-export",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changeName": "add-export",
+    "changeDir": "/workspace/sample/openspec/changes/add-export",
+    "schemaName": "spec-driven",
+    "contextFiles": {
+      "proposal": [
+        "/workspace/sample/openspec/changes/add-export/proposal.md"
+      ],
+      "specs": [
+        "/workspace/sample/openspec/changes/add-export/specs/export/spec.md"
+      ],
+      "design": [
+        "/workspace/sample/openspec/changes/add-export/design.md"
+      ],
+      "tasks": [
+        "/workspace/sample/openspec/changes/add-export/tasks.md"
+      ]
+    },
+    "progress": {
+      "total": 4,
+      "complete": 2,
+      "remaining": 2
+    },
+    "tasks": [
+      {
+        "id": "1",
+        "description": "1.1 Add the export command",
+        "done": true,
+        "sourcePath": "/workspace/sample/openspec/changes/add-export/tasks.md",
+        "line": 3
+      },
+      {
+        "id": "2",
+        "description": "1.2 Write the output file",
+        "done": true,
+        "sourcePath": "/workspace/sample/openspec/changes/add-export/tasks.md",
+        "line": 4
+      },
+      {
+        "id": "3",
+        "description": "1.3 Report errors",
+        "done": false,
+        "sourcePath": "/workspace/sample/openspec/changes/add-export/tasks.md",
+        "line": 5
+      },
+      {
+        "id": "4",
+        "description": "2.1 Document the command",
+        "done": false,
+        "sourcePath": "/workspace/sample/openspec/changes/add-export/tasks.md",
+        "line": 9
+      }
+    ],
+    "taskTrackingConfigured": true,
+    "state": "ready",
+    "instruction": "Read context files, work through pending tasks, mark complete as you go.\nPause if you hit blockers or need clarification.",
+    "root": {
+      "path": "<run>",
+      "source": "nearest"
+    }
+  }
+}

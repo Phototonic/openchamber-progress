@@ -1,0 +1,216 @@
+{
+  "args": [
+    "status",
+    "--all",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changes": [
+      {
+        "changeName": "add-export",
+        "schemaName": "spec-driven",
+        "planningHome": {
+          "kind": "repo",
+          "root": "<run>",
+          "changesDir": "<run>/openspec/changes",
+          "defaultSchema": "spec-driven"
+        },
+        "changeRoot": "/workspace/sample/openspec/changes/add-export",
+        "artifactPaths": {
+          "proposal": {
+            "outputPath": "proposal.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/add-export/proposal.md",
+            "existingOutputPaths": [
+              "/workspace/sample/openspec/changes/add-export/proposal.md"
+            ]
+          },
+          "specs": {
+            "outputPath": "specs/**/*.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/add-export/specs/**/*.md",
+            "existingOutputPaths": [
+              "/workspace/sample/openspec/changes/add-export/specs/export/spec.md"
+            ]
+          },
+          "design": {
+            "outputPath": "design.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/add-export/design.md",
+            "existingOutputPaths": [
+              "/workspace/sample/openspec/changes/add-export/design.md"
+            ]
+          },
+          "tasks": {
+            "outputPath": "tasks.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/add-export/tasks.md",
+            "existingOutputPaths": [
+              "/workspace/sample/openspec/changes/add-export/tasks.md"
+            ]
+          }
+        },
+        "isPlanningComplete": true,
+        "isComplete": true,
+        "applyRequires": [
+          "tasks"
+        ],
+        "nextSteps": [
+          "All planning artifacts are complete. Run openspec instructions apply --change \"add-export\" --json to inspect implementation progress."
+        ],
+        "actionContext": {
+          "mode": "repo-local",
+          "sourceOfTruth": "repo",
+          "planningArtifacts": [
+            "proposal",
+            "specs",
+            "design",
+            "tasks"
+          ],
+          "linkedContext": [],
+          "allowedEditRoots": [
+            "<run>"
+          ],
+          "requiresAffectedAreaSelection": false,
+          "constraints": [
+            "Repo-local change artifacts and implementation edits are scoped to this project."
+          ]
+        },
+        "artifacts": [
+          {
+            "id": "proposal",
+            "outputPath": "proposal.md",
+            "status": "done",
+            "requires": []
+          },
+          {
+            "id": "specs",
+            "outputPath": "specs/**/*.md",
+            "status": "done",
+            "requires": [
+              "proposal"
+            ]
+          },
+          {
+            "id": "design",
+            "outputPath": "design.md",
+            "status": "done",
+            "requires": [
+              "proposal"
+            ]
+          },
+          {
+            "id": "tasks",
+            "outputPath": "tasks.md",
+            "status": "done",
+            "requires": [
+              "specs",
+              "design"
+            ]
+          }
+        ]
+      },
+      {
+        "changeName": "Notes_Cleanup",
+        "schemaName": "spec-driven",
+        "planningHome": {
+          "kind": "repo",
+          "root": "<run>",
+          "changesDir": "<run>/openspec/changes",
+          "defaultSchema": "spec-driven"
+        },
+        "changeRoot": "/workspace/sample/openspec/changes/Notes_Cleanup",
+        "artifactPaths": {
+          "proposal": {
+            "outputPath": "proposal.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/Notes_Cleanup/proposal.md",
+            "existingOutputPaths": [
+              "/workspace/sample/openspec/changes/Notes_Cleanup/proposal.md"
+            ]
+          },
+          "specs": {
+            "outputPath": "specs/**/*.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/Notes_Cleanup/specs/**/*.md",
+            "existingOutputPaths": [
+              "/workspace/sample/openspec/changes/Notes_Cleanup/specs/notes/spec.md"
+            ]
+          },
+          "design": {
+            "outputPath": "design.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/Notes_Cleanup/design.md",
+            "existingOutputPaths": [
+              "/workspace/sample/openspec/changes/Notes_Cleanup/design.md"
+            ]
+          },
+          "tasks": {
+            "outputPath": "tasks.md",
+            "resolvedOutputPath": "/workspace/sample/openspec/changes/Notes_Cleanup/tasks.md",
+            "existingOutputPaths": [
+              "/workspace/sample/openspec/changes/Notes_Cleanup/tasks.md"
+            ]
+          }
+        },
+        "isPlanningComplete": true,
+        "isComplete": true,
+        "applyRequires": [
+          "tasks"
+        ],
+        "nextSteps": [
+          "All planning artifacts are complete. Run openspec instructions apply --change \"Notes_Cleanup\" --json to inspect implementation progress."
+        ],
+        "actionContext": {
+          "mode": "repo-local",
+          "sourceOfTruth": "repo",
+          "planningArtifacts": [
+            "proposal",
+            "specs",
+            "design",
+            "tasks"
+          ],
+          "linkedContext": [],
+          "allowedEditRoots": [
+            "<run>"
+          ],
+          "requiresAffectedAreaSelection": false,
+          "constraints": [
+            "Repo-local change artifacts and implementation edits are scoped to this project."
+          ]
+        },
+        "artifacts": [
+          {
+            "id": "proposal",
+            "outputPath": "proposal.md",
+            "status": "done",
+            "requires": []
+          },
+          {
+            "id": "specs",
+            "outputPath": "specs/**/*.md",
+            "status": "done",
+            "requires": [
+              "proposal"
+            ]
+          },
+          {
+            "id": "design",
+            "outputPath": "design.md",
+            "status": "done",
+            "requires": [
+              "proposal"
+            ]
+          },
+          {
+            "id": "tasks",
+            "outputPath": "tasks.md",
+            "status": "done",
+            "requires": [
+              "specs",
+              "design"
+            ]
+          }
+        ]
+      }
+    ],
+    "root": {
+      "path": "<run>",
+      "source": "nearest"
+    }
+  }
+}

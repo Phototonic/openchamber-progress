@@ -5,7 +5,10 @@ import type { Store } from '../shared/store.ts';
 // In particular, never retain a Store across SetupController refresh/close.
 export const TIMING_LIMITS = { revisions: 128, bytes: 8 * 1024 * 1024 } as const;
 
-export function taskTiming(store: Store, detail: Envelope & PlanRead, now = new Date()): PlanTiming {
+/** Optional out-parameter: why a timing is approximate or missing. `bound` means some entry is a lower bound because the walk stopped at its limit; `failed` means a history read or check failed and no start claim was made. */
+export interface TimingDiagnostics { bound: boolean; failed: boolean }
+
+export function taskTiming(store: Store, detail: Envelope & PlanRead, now = new Date(), diagnostics?: TimingDiagnostics): PlanTiming {
   const result: PlanTiming = { readAt: now.toISOString(), items: {} };
   const { plan } = detail;
   if (plan.lifecycle !== 'active' || !plan.working.length) return result;
@@ -51,11 +54,12 @@ export function taskTiming(store: Store, detail: Envelope & PlanRead, now = new 
     // Exhaustion before revision 1 is a gap, not a capped interval.
     if (pending.size && scanned < TIMING_LIMITS.revisions && bytes <= TIMING_LIMITS.bytes) throw new Error('gap');
     if (!scanned) throw new Error('missing-current');
-    for (const [id, since] of pending) derived[id] = { since, kind: 'lower-bound' };
+    for (const [id, since] of pending) { derived[id] = { since, kind: 'lower-bound' }; if (diagnostics) diagnostics.bound = true; }
     store.db.exec('COMMIT'); began = false;
     result.items = derived;
   } catch {
     // Optional timing must never turn incomplete/corrupt history into a start claim.
+    if (diagnostics) diagnostics.failed = true;
     if (began) try { store.db.exec('ROLLBACK'); } catch { /* preserve detail */ }
   }
   return result;

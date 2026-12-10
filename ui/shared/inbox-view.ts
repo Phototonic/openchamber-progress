@@ -10,6 +10,7 @@ import { canOpen, coverageFor } from './live.ts';
 import { elapsedAt, itemNeedsYou, type BlockerCategory, type InboxRowView, type InboxTaskTarget, type ItemView, type PlanDetail, type PlanView } from './model.ts';
 import type { Loadable, ReadingView } from './app.ts';
 import { icon, warningLine } from './primitives.ts';
+import { bindOverlayEntry, sheetPanel, type OverlayOwner } from './overlay.ts';
 
 /** Needs you rows shown before "Show N more" (loaded rows only; more plans load explicitly). */
 export const INBOX_COMPACT = 3;
@@ -32,7 +33,6 @@ export const INBOX_COPY = {
     noneShort: 'Nothing needs you',
     noneYet: 'Nothing found yet that needs you',
     partial: 'Only some plans have been checked so far, so more may need you.',
-    partialNone: 'Nothing found yet. Not every plan has been checked.',
     gapped: 'Some plans couldn’t be read, so this list may be incomplete.',
     capture: 'Recording is off; new progress isn’t saved.',
     stale: (time: string) => `Not updated since ${time}; try again.`,
@@ -41,11 +41,10 @@ export const INBOX_COPY = {
     invalid: 'Couldn’t check what needs you; try again.',
     listLabel: 'Tasks that need you',
     alsoListLabel: 'Other blocked tasks',
-    more: 'Check more plans', moreLoading: 'Checking more plans…', moreFailed: 'More plans couldn’t be checked right now.', retry: 'Try again',
+    more: 'Check more plans', moreFailed: 'More plans couldn’t be checked right now.', retry: 'Try again',
     restarted: 'The list changed while loading, so it started again from the top.',
     rechecking: 'Rechecking loaded plans. Later rows may be out of date; counts include only the first checked window until this finishes.',
-    recheckWaiting: 'Waiting for the next refresh to recheck loaded plans. Later rows may be out of date; counts include only the first checked window.',
-    showMore: (n: number) => `Show ${n} more`, showFewer: 'Show fewer',
+    showMore: (n: number) => `Show ${n} more`,
     also: (n: number, exact: boolean) => `${n}${exact ? '' : '+'} more blocked on other work`,
     alsoNote: 'Other blocked work, including sub-agent requests to their parent.',
     open: (task: string, plan: string) => `Open ${task} in ${plan}`,
@@ -85,7 +84,6 @@ export const INBOX_COPY = {
     noneShort: 'Ничего не требует вашего участия',
     noneYet: 'Пока не найдено задач, где нужно ваше участие',
     partial: 'Пока проверена только часть планов, поэтому ваше участие может понадобиться ещё где-то.',
-    partialNone: 'Пока ничего не найдено. Проверены не все планы.',
     gapped: 'Некоторые планы не удалось прочитать, поэтому список может быть неполным.',
     capture: 'Запись выключена; новый прогресс не сохраняется.',
     stale: (time: string) => `Не обновлялось с ${time}; попробуйте снова.`,
@@ -94,11 +92,10 @@ export const INBOX_COPY = {
     invalid: 'Не удалось проверить, где нужно ваше участие; попробуйте снова.',
     listLabel: 'Задачи, где нужно ваше участие',
     alsoListLabel: 'Другие заблокированные задачи',
-    more: 'Проверить другие планы', moreLoading: 'Проверяем другие планы…', moreFailed: 'Сейчас не удалось проверить другие планы.', retry: 'Попробовать снова',
+    more: 'Проверить другие планы', moreFailed: 'Сейчас не удалось проверить другие планы.', retry: 'Попробовать снова',
     restarted: 'Список изменился во время загрузки, поэтому он начат заново.',
     rechecking: 'Повторно проверяем загруженные планы. Дальние строки могут быть устаревшими; до завершения счётчики учитывают только первое проверенное окно.',
-    recheckWaiting: 'Ждём следующего обновления, чтобы повторно проверить загруженные планы. Дальние строки могут быть устаревшими; счётчики учитывают только первое проверенное окно.',
-    showMore: (n: number) => `Показать ещё ${num(n, 'ru')}`, showFewer: 'Свернуть',
+    showMore: (n: number) => `Показать ещё ${num(n, 'ru')}`,
     also: (n: number, exact: boolean) => `Ещё заблокировано другой работой: ${num(n, 'ru')}${exact ? '' : '+'}`,
     alsoNote: 'Другие заблокированные задачи, включая запросы субагентов к родительской сессии.',
     open: (task: string, plan: string) => `Открыть «${task}» в плане «${plan}»`,
@@ -136,7 +133,6 @@ export const INBOX_COPY = {
     summaryAtLeast: (n: number) => `${num(n, 'zh-CN')}+ 个任务需要你处理`,
     none: '目前没有需要你处理的事项。', noneShort: '没有需要你处理的事项', noneYet: '尚未找到需要你处理的事项',
     partial: '目前只检查了部分计划，可能还有其他事项需要你处理。',
-    partialNone: '尚未找到事项。并非所有计划都已检查。',
     gapped: '部分计划无法读取，此列表可能不完整。',
     capture: '记录已关闭，新进度不会保存。',
     stale: (time: string) => `自 ${time} 起尚未更新，请重试。`,
@@ -144,11 +140,10 @@ export const INBOX_COPY = {
     unverified: '请在设置中检查 OpenCode 连接。',
     invalid: '无法检查需要你处理的事项，请重试。',
     listLabel: '需要你处理的任务', alsoListLabel: '其他受阻任务',
-    more: '检查更多计划', moreLoading: '正在检查更多计划…', moreFailed: '暂时无法检查更多计划。', retry: '重试',
+    more: '检查更多计划', moreFailed: '暂时无法检查更多计划。', retry: '重试',
     restarted: '加载期间列表发生变化，已从头开始读取。',
     rechecking: '正在重新检查已加载的计划。后续行可能已过期；完成前计数仅涵盖首个已检查窗口。',
-    recheckWaiting: '等待下次刷新以重新检查已加载的计划。后续行可能已过期；计数仅涵盖首个已检查窗口。',
-    showMore: (n: number) => `再显示 ${num(n, 'zh-CN')} 项`, showFewer: '收起',
+    showMore: (n: number) => `再显示 ${num(n, 'zh-CN')} 项`,
     also: (n: number, exact: boolean) => `${num(n, 'zh-CN')}${exact ? '' : '+'} 项因其他工作受阻`,
     alsoNote: '其他受阻任务，包括子智能体向父会话提出的请求。',
     open: (task: string, plan: string) => `打开“${plan}”中的“${task}”`,
@@ -372,60 +367,51 @@ export interface CompactInboxOptions {
   /** Board owns the opener in its top bar, above the one inline reading. */
   triggerMount?: HTMLElement;
 }
-/** One disclosure, scoped rows and one in-place reading. No task or host composer writes. */
-export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxOptions) {
-  const { state, surface } = options, device = panel.device;
-  state.reconcile(options.identity, surface === 'page');
-  if (surface === 'page' && !options.shownPlan) state.all = true;
+/**
+ * The board's one disclosure (its trigger mounts in the top bar), scoped rows and one in-place
+ * reading. The rail uses `railInbox`, its footer entry and sheet. No task or host composer writes.
+ */
+export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxOptions & { triggerMount: HTMLElement }) {
+  const { state } = options, device = panel.device, surface = 'page' as const;
+  state.reconcile(options.identity, true);
+  if (!options.shownPlan) state.all = true;
   const t = inboxCopy(env.locale), c = compactInboxCopy(env.locale);
   const isHidden = (row: InboxRowView) => device?.hidden(hiddenItemKey(panel.storeId ?? '', row)) ?? false;
   const scoped = scopeInbox(panel.model, state.all ? null : options.keys, options.stale === null && (state.all || options.scopeComplete), device, panel.storeId);
-  const { model: m, other } = scoped;
-  const countModel = surface === 'page' && !state.all ? scopeInbox(panel.model, null, options.stale === null, device, panel.storeId).model : m;
+  const { model: m } = scoped;
+  const countModel = !state.all ? scopeInbox(panel.model, null, options.stale === null, device, panel.storeId).model : m;
   const hidden = panel.model.needsYou.filter(isHidden);
   if (state.opened && !m.needsYou.some(row => row.rowKey === state.opened)) state.opened = null;
   if (state.undo && !device?.hidden(state.undo)) state.undo = null;
   const expanded = state.expanded ?? device?.expanded(surface) ?? false;
   const box = testid(el('section', 'ap-inbox ap-inbox-compact'), ATTENTION_HOOKS.inbox);
   box.dataset.availability = m.availability;
-  if (surface === 'panel' && m.availability === 'ready' && m.complete && !m.counts.needsYou && !other && !hidden.length && options.stale === null && !device?.error) box.hidden = true;
   box.setAttribute('aria-labelledby', 'ap-inbox-h');
   const toggle = testid(el('button', 'ap-inbox-toggle'), 'needs-you-toggle');
   toggle.type = 'button'; toggle.id = 'ap-inbox-h';
   toggle.setAttribute('aria-expanded', String(expanded)); toggle.setAttribute('aria-controls', 'ap-inbox-content');
   toggle.append(el('span', '', t.heading));
-  const oldestWait = () => {
-    const oldest = m.needsYou.reduce<InboxRowView | null>((old, row) => row.wait && (!old?.wait || elapsedAt(row.wait, env.mono) > elapsedAt(old.wait, env.mono)) ? row : old, null);
-    if (!oldest?.wait) return null;
-    const row = !m.complete ? { ...oldest, wait: { ...oldest.wait, kind: 'lower-bound' as const } } : oldest;
-    return waitLabel(row, m, env);
-  };
-  if (countModel.availability === 'ready' && (countModel.counts.needsYou > 0 || surface === 'page' && countModel.complete)) {
+  const oldestWait = () => oldestWaitOf(m, env);
+  if (countModel.availability === 'ready' && countModel.counts.needsYou > 0) {
     const n = countModel.counts.needsYou;
     const count = testid(el('span', 'ap-inbox-count', `${n}${countModel.complete ? '' : '+'}`), ATTENTION_HOOKS.count);
     Object.assign(count.dataset, { count: String(n), exact: String(countModel.complete) });
-    if (n) count.dataset.tone = 'attention';
+    count.dataset.tone = 'attention';
     if (countModel.loadingMore || countModel.rechecking) count.setAttribute('aria-busy', 'true');
     toggle.append(count);
-    const wait = surface === 'panel' ? oldestWait() : null;
-    if (wait) { wait.classList.add('ap-inbox-oldest'); toggle.append(wait); }
   }
   toggle.addEventListener('click', () => {
-    if (!expanded && surface === 'page') { state.all = true; state.opened = null; }
+    if (!expanded) { state.all = true; state.opened = null; }
     if (device && device.error !== 'read') void device.setExpanded(surface, !expanded).then(ok => { if (ok && state.matches(options.identity)) { state.expanded = null; options.changed(); } }); else state.expanded = !expanded;
     options.changed();
   });
-  if (options.triggerMount) {
-    options.triggerMount.append(toggle);
-    toggle.setAttribute('aria-controls', 'ap-inbox-reading');
-    box.id = 'ap-inbox-reading';
-    box.hidden = !expanded;
-    // Keep the board trigger and its controlled region mounted. Build cards from the
-    // latest reading when the user opens it. The rail keeps its inline disclosure.
-    if (surface === 'page' && !expanded) return box;
-  } else {
-    const h = testid(el('h2', 'ap-inbox-title'), 'needs-you-heading'); h.append(toggle); box.append(h);
-  }
+  options.triggerMount.append(toggle);
+  toggle.setAttribute('aria-controls', 'ap-inbox-reading');
+  box.id = 'ap-inbox-reading';
+  box.hidden = !expanded;
+  // Keep the board trigger and its controlled region mounted. Build cards from the
+  // latest reading when the user opens it.
+  if (!expanded) return box;
   if (m.availability !== 'ready') {
     box.append(testid(warningLine(m.availability === 'unsupported' ? t.unsupported : m.availability === 'unverified' ? t.unverified : t.invalid, 'info', 'p'), 'needs-you-unavailable'));
     if (options.retry) button(box, 'needs-you-retry', t.retry, options.retry, 'ghost');
@@ -436,9 +422,47 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
     if (options.retry) button(box, 'needs-you-retry', t.retry, options.retry, 'ghost');
   }
   // Recording state belongs to the surface's one non-dismissible recording line.
-  if (surface === 'panel' && !m.counts.needsYou && !state.all && other) button(box, 'needs-you-other-plans', c.other(`${other}${panel.model.complete && options.stale === null ? '' : '+'}`), () => { state.all = true; state.expanded = true; void device?.setExpanded(surface, true); options.changed(); }, 'ghost');
-  const body = testid(el('div', 'ap-inbox-content'), 'needs-you-content'); body.id = 'ap-inbox-content'; body.hidden = !expanded;
+  const wait = oldestWait();
+  const body = inboxContent({ panel, env, options, state, m, hidden, surface, lead: wait && longestWaitLine(wait, env.locale) });
+  body.hidden = !expanded;
   box.append(body);
+  if (device?.error) {
+    box.append(testid(warningLine(device.error === 'read' ? c.readFailed : c.savedFailed, 'warning', 'p'), 'needs-you-device-error'));
+    button(box, 'needs-you-device-retry', t.retry, () => { void device.refresh(true); }, 'ghost');
+  }
+  return box;
+}
+
+const LONGEST_WAIT = { en: 'Longest known wait: ', ru: 'Самое долгое известное ожидание: ', 'zh-CN': '最长已知等待时间：' } satisfies Record<InterfaceLanguage, string>;
+function longestWaitLine(wait: HTMLElement, locale: string) {
+  const line = testid(el('p', 'ap-note ap-inbox-longest', LONGEST_WAIT[resolveLanguage('auto', locale)]), 'needs-you-longest');
+  line.append(wait);
+  return line;
+}
+
+/** The oldest known wait among the shown rows, a lower bound while the read is incomplete. */
+function oldestWaitOf(m: InboxModel, env: Env) {
+  const oldest = m.needsYou.reduce<InboxRowView | null>((old, row) => row.wait && (!old?.wait || elapsedAt(row.wait, env.mono) > elapsedAt(old.wait, env.mono)) ? row : old, null);
+  if (!oldest?.wait) return null;
+  const row = !m.complete ? { ...oldest, wait: { ...oldest.wait, kind: 'lower-bound' as const } } : oldest;
+  return waitLabel(row, m, env);
+}
+
+interface InboxContent {
+  panel: InboxPanel;
+  env: Env;
+  options: Pick<CompactInboxOptions, 'open' | 'focus' | 'changed' | 'plans' | 'shownPlan' | 'identity'>;
+  state: CompactInbox;
+  m: InboxModel;
+  hidden: InboxRowView[];
+  surface: ViewSurface;
+  /** Shown right after the scope choice (the board's longest known wait). */
+  lead?: Node | null;
+}
+/** The list itself (scope choice, rows with their actions, Undo, hidden items, other blocked work), shared by the board disclosure and the rail sheet. */
+function inboxContent({ panel, env, options, state, m, hidden, surface, lead }: InboxContent) {
+  const t = inboxCopy(env.locale), c = compactInboxCopy(env.locale), device = panel.device;
+  const body = testid(el('div', 'ap-inbox-content'), 'needs-you-content'); body.id = 'ap-inbox-content';
   const scopes = testid(el('div', 'ap-row ap-inbox-scopes'), 'needs-you-scope');
   const scopesBySurface = surface === 'page' ? [[true, c.all], [false, c.plan]] as const : [[false, c.session], [true, c.all]] as const;
   for (const [all, label] of scopesBySurface) {
@@ -447,15 +471,7 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
     b.querySelector('button')!.setAttribute('aria-pressed', String(state.all === all));
   }
   body.append(scopes);
-  const wait = surface === 'page' && expanded ? oldestWait() : null;
-  if (wait) {
-    const label = { en: 'Longest known wait: ', ru: 'Самое долгое известное ожидание: ', 'zh-CN': '最长已知等待时间：' }[resolveLanguage('auto', env.locale)];
-    const line = el('p', 'ap-note', label); line.append(wait); body.append(line);
-  }
-  if (device?.error) {
-    box.append(testid(warningLine(device.error === 'read' ? c.readFailed : c.savedFailed, 'warning', 'p'), 'needs-you-device-error'));
-    button(box, 'needs-you-device-retry', t.retry, () => { void device.refresh(true); }, 'ghost');
-  }
+  if (lead) body.append(lead);
   if (!m.needsYou.length) body.append(testid(el('p', 'ap-inbox-empty', m.complete ? t.none : t.noneYet), 'needs-you-empty'));
   const list = el('ul', 'ap-inbox-list'); list.setAttribute('aria-label', t.listLabel); body.append(list);
   for (const row of m.needsYou) {
@@ -521,7 +537,8 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
     }, 'outline', copy?.pending ?? false);
     if (device?.canHide) button(actions, 'needs-you-hide', c.hide, () => {
       const key = hiddenItemKey(panel.storeId ?? '', row);
-      options.focus('needs-you-toggle');
+      // The rail keeps focus in its open sheet, where Undo appears; the board returns it to its opener.
+      options.focus(surface === 'panel' ? 'needs-you-heading' : 'needs-you-toggle');
       void device.hide(key).then(ok => { if (ok && state.matches(options.identity)) { state.undo = key; state.opened = null; options.changed(); } });
     }, 'ghost');
     facts.append(actions, status, fallback); li.append(facts); list.append(li);
@@ -549,7 +566,91 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
     else { also.dataset.testid = ATTENTION_HOOKS.alsoBlocked; also.textContent = label; }
     body.append(also);
   }
-  return box;
+  return body;
+}
+
+/** One part of the rail footer: the group that holds its entry (and its sheet while open) and the failed or stale lines the bar keeps visible. */
+export interface FooterPart {
+  /** Overlay ID of the part's sheet. */
+  id: string;
+  group: HTMLElement;
+  /** Undismissable failed-read and stale lines with their retries, shown at the bar with the sheet closed. */
+  alerts: HTMLElement[];
+}
+export const NEEDS_YOU_SHEET = 'needs-you';
+export const FOOTER_CLOSE = { en: 'Close', ru: 'Закрыть', 'zh-CN': '关闭' } satisfies Record<InterfaceLanguage, string>;
+const ENTRY_WAIT = { en: ', longest known wait ', ru: ', самое долгое известное ожидание ', 'zh-CN': '，最长已知等待时间 ' } satisfies Record<InterfaceLanguage, string>;
+const UNAVAILABLE_NOTE = { en: 'The list isn’t available right now; see the line below.', ru: 'Список сейчас недоступен; см. строку ниже.', 'zh-CN': '列表暂时不可用；请看下方的说明。' } satisfies Record<InterfaceLanguage, string>;
+
+export interface RailInboxOptions extends Omit<CompactInboxOptions, 'surface' | 'triggerMount'> { overlay: OverlayOwner }
+/**
+ * The rail's Needs you entry for the footer bar, or null under the inbox's rail rule (a complete,
+ * successful read with nothing in scope, nothing in other plans, nothing hidden, no stale read and
+ * no device error). The entry opens the same list in a painted sheet owned by the frame's overlay
+ * owner; nothing about it is read from or written to device storage.
+ */
+export function railInbox(panel: InboxPanel, env: Env, options: RailInboxOptions): FooterPart | null {
+  const { state, overlay } = options, device = panel.device, surface = 'panel' as const;
+  state.reconcile(options.identity);
+  const language = resolveLanguage('auto', env.locale), t = inboxCopy(env.locale), c = compactInboxCopy(env.locale);
+  const isHidden = (row: InboxRowView) => device?.hidden(hiddenItemKey(panel.storeId ?? '', row)) ?? false;
+  const { model: m, other } = scopeInbox(panel.model, state.all ? null : options.keys, options.stale === null && (state.all || options.scopeComplete), device, panel.storeId);
+  const hidden = panel.model.needsYou.filter(isHidden);
+  if (state.opened && !m.needsYou.some(row => row.rowKey === state.opened)) state.opened = null;
+  if (state.undo && !device?.hidden(state.undo)) state.undo = null;
+  if (m.availability === 'ready' && m.complete && !m.counts.needsYou && !other && !hidden.length && options.stale === null && !device?.error) return null;
+  const group = testid(el('div', 'ap-footer-part ap-inbox-part'), ATTENTION_HOOKS.inbox);
+  group.dataset.availability = m.availability;
+  const entry = testid(el('button', 'ap-footer-entry ap-inbox-entry'), 'needs-you-toggle');
+  entry.type = 'button';
+  entry.append(el('span', 'ap-footer-label', t.heading));
+  // A focus handoff notice names the entry, not its count.
+  entry.dataset.handoffName = t.heading;
+  if (m.availability === 'ready' && m.counts.needsYou > 0) {
+    const n = m.counts.needsYou;
+    // Keeps the name "Needs you 2" rather than "Needs you2" where a reader joins inline text.
+    entry.append(el('span', 'ap-sr', ' '));
+    const count = testid(el('span', 'ap-inbox-count', `${n}${m.complete ? '' : '+'}`), ATTENTION_HOOKS.count);
+    Object.assign(count.dataset, { count: String(n), exact: String(m.complete), tone: 'attention' });
+    if (m.loadingMore || m.rechecking) count.setAttribute('aria-busy', 'true');
+    entry.append(count);
+    // The oldest wait leaves the collapsed line: it stays in the entry's name and atop the sheet.
+    const wait = oldestWaitOf(m, env);
+    if (wait) { const name = el('span', 'ap-sr', ENTRY_WAIT[language]); name.append(wait); entry.append(name); }
+  }
+  bindOverlayEntry(overlay, entry, { id: NEEDS_YOU_SHEET, kind: 'sheet' });
+  group.append(entry);
+  const alerts: HTMLElement[] = [];
+  const alert = (line: HTMLElement, retryHook: string, retry: (() => void) | undefined) => {
+    const box = el('div', 'ap-footer-alert');
+    box.append(line);
+    if (retry) button(box, retryHook, t.retry, retry, 'ghost');
+    alerts.push(box);
+  };
+  if (m.availability !== 'ready') alert(testid(warningLine(m.availability === 'unsupported' ? t.unsupported : m.availability === 'unverified' ? t.unverified : t.invalid, 'info', 'p'), 'needs-you-unavailable'), 'needs-you-retry', options.retry);
+  else if (options.stale !== null) alert(testid(warningLine(t.stale(clockTime(options.stale, env.locale)), 'warning', 'p'), 'needs-you-stale'), 'needs-you-retry', options.retry);
+  if (device?.error) alert(testid(warningLine(device.error === 'read' ? c.readFailed : c.savedFailed, 'warning', 'p'), 'needs-you-device-error'), 'needs-you-device-retry', () => { void device.refresh(true); });
+  if (overlay.isOpen(NEEDS_YOU_SHEET)) {
+    const body: Node[] = [];
+    if (m.availability !== 'ready') body.push(el('p', 'ap-note', UNAVAILABLE_NOTE[language]));
+    else {
+      const wait = oldestWaitOf(m, env);
+      if (wait) body.push(longestWaitLine(wait, env.locale));
+      if (!m.counts.needsYou && !state.all && other) {
+        const wrap = el('div');
+        button(wrap, 'needs-you-other-plans', c.other(`${other}${panel.model.complete && options.stale === null ? '' : '+'}`), () => { state.all = true; state.opened = null; options.changed(); }, 'ghost');
+        body.push(wrap);
+      }
+      body.push(inboxContent({ panel, env, options, state, m, hidden, surface }));
+    }
+    const sheet = sheetPanel(overlay, {
+      id: NEEDS_YOU_SHEET, title: t.heading, closeLabel: FOOTER_CLOSE[language], body, level: 2,
+      testIds: { root: 'needs-you-sheet', heading: 'needs-you-heading', close: 'needs-you-close', body: 'needs-you-sheet-body' },
+      className: 'ap-footer-sheet ap-inbox-compact',
+    });
+    if (sheet) group.append(sheet);
+  }
+  return { id: NEEDS_YOU_SHEET, group, alerts };
 }
 
 /**

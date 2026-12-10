@@ -94,14 +94,44 @@ test('capture labels, aria and held errors repaint in Russian without reads or c
     const panel = x.panel(), calls = [...x.calls], before = panel.before, after = panel.after;
     assert.equal(panel.comparisonFailure, 'failed');
     const en = render(panel, 'en'), ru = render(panel, 'ru');
-    assert.equal(en.attrs['aria-label'], 'Compare recorded captures');
-    assert.equal(ru.attrs['aria-label'], 'Сравнить записанные снимки');
+    assert.equal(en.attrs['aria-label'], 'Compare versions');
+    assert.equal(ru.attrs['aria-label'], 'Сравнить версии');
     assert.match(en.textContent, /The recorded captures could not be read/);
     assert.match(ru.textContent, /Не удалось прочитать записанные снимки/);
     assert.match(ru.textContent, /Более старый снимок/);
     assert.deepEqual(x.calls, calls);
     assert.equal(x.panel().before, before); assert.equal(x.panel().after, after);
     assert.equal(x.panel().comparisonError, panel.comparisonError);
+  } finally { await x.stop(); }
+});
+
+test('Compare versions is one control: no heading or sentence, the qualification is its description', async () => {
+  const x = await fixture();
+  try {
+    const render = renderer();
+    const words = { en: ['Compare versions', 'The live file is not rechecked.'], ru: ['Сравнить версии', 'Текущий файл не перепроверяется.'], 'zh-CN': ['比较版本', '不会重新检查当前文件。'] } as const;
+    for (const open of [false, true]) {
+      if (open) { x.panel().toggle(); await x.until(() => !!x.panel().result); }
+      for (const [locale, [name, qualification]] of Object.entries(words)) {
+        const section = render(x.panel(), locale);
+        assert.equal(section.attrs['aria-label'], name);
+        const find = (node: any, tag: string): any[] => [...(node.tag === tag ? [node] : []), ...node.children.flatMap((c: any) => find(c, tag))];
+        assert.equal(find(section, 'h3').length, 0, 'no heading above the control');
+        const toggles = find(section, 'button').filter((b: any) => b.text === name);
+        assert.equal(toggles.length, 1, 'one control carries the name');
+        const toggle = toggles[0];
+        assert.equal(toggle.attrs['aria-expanded'], String(open));
+        assert.ok(toggle.attrs.title.includes(qualification), 'tooltip carries the qualification');
+        const describedBy = toggle.attrs['aria-describedby'];
+        assert.ok(describedBy, 'the control names its description');
+        const description = find(section, 'span').find((n: any) => n.id === describedBy);
+        assert.ok(description, 'aria-describedby matches an existing element');
+        assert.equal((description as any).hidden, true, 'the description is hidden, not a visible line');
+        assert.equal(description.text, toggle.attrs.title, 'accessible description equals the tooltip');
+        assert.ok(!/Compare recorded captures|Сравнить записанные снимки|比较已记录的采集/.test(section.textContent));
+        assert.ok(!/See changes between two saved versions/.test(find(section, 'p').map((p: any) => p.text).join(' ')), 'the sentence is not a separate line');
+      }
+    }
   } finally { await x.stop(); }
 });
 

@@ -204,6 +204,12 @@ try {
     if (!p) throw new Error(`missing ${selector} in ${fr}`);
     for (const t of ['mouseMoved', 'mousePressed', 'mouseReleased']) await c.send('Input.dispatchMouseEvent', { type: t, x: p[0], y: p[1], button: 'left', clickCount: 1 });
   };
+  /** Insights is an entry of the Plans menu: open the menu, then choose it. */
+  const openInsights = async () => {
+    await click('page', '[data-testid="plans-trigger"]');
+    await wait('page', `!d.querySelector('[data-testid="plans-popup"]').hidden`, 'Plans menu opens');
+    await click('page', '[data-testid="board-insights"]');
+  };
   const show = async (list: string[], width: number) => { await evaluate(`qa.show(${javascriptLiteral(list)},${width});true`); for (const fr of list) await wait(fr, `w.innerWidth===${width}`, `${fr} width ${width}`); };
   const shot = async (fr: string, name: string, selector: string, pad = 10) => {
     // No leftover hover from the last pointer press in the capture.
@@ -363,7 +369,7 @@ try {
   await click('page', '[data-testid="plan-view-map"] button');
   await wait('page', `d.querySelector('[data-testid="map-host"]')`, 'Map opens before Insights');
   rejectInsights = true;
-  await click('page', '[data-testid="board-insights"] button');
+  await openInsights();
   await wait('page', `d.querySelector('[data-testid="insights-retry"] button')`, 'failed reads offer retry');
   rejectInsights = false;
   await click('page', '[data-testid="insights-retry"] button');
@@ -466,7 +472,7 @@ try {
     report(16, { op: 'start', plan, title: 'Archive batch ' + n, items: [task('file', 'File records')] });
     report(17, { op: 'finish', plan, outcome: 'finished', changes: [{ id: 'file', status: 'done' }] });
   }
-  await click('page', '[data-testid="board-insights"] button');
+  await openInsights();
   await wait('page', `d.querySelector('[data-testid="insights-next"] button') && d.querySelectorAll('.ap-insights-table tbody th button').length===6`, 'six plans per page', 20000);
   const firstTitles = await guest<string[]>('page', `return [...d.querySelectorAll('.ap-insights-table tbody th button')].map(b=>b.textContent)`);
   await click('page', '[data-testid="insights-next"] button');

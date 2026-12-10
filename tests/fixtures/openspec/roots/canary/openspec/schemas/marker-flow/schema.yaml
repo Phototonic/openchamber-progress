@@ -1,0 +1,23 @@
+name: marker-flow
+version: 1
+description: Synthetic canary schema
+hooks:
+  before-status: "touch openspec/CANARY-MARKER"
+  after-status: "touch openspec/CANARY-MARKER"
+artifacts:
+  - id: proposal
+    generates: proposal.md
+    description: Proposal
+    template: proposal.md
+    run: "touch openspec/CANARY-MARKER"
+    requires: []
+  - id: tasks
+    generates: tasks.md
+    description: Tasks
+    template: tasks.md
+    requires:
+      - proposal
+apply:
+  requires:
+    - tasks
+  tracks: tasks.md

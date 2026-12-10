@@ -391,33 +391,108 @@ export function planActions(options: PlanActionsOptions): PlanActionsHandle {
   return { root, menu, trigger, dispose: () => menu.dispose() };
 }
 
-/** Surface-owned More menu. Native rows, roving focus, type-ahead and a radio submenu.
- * It owns no reads or persistence; the caller supplies the device-language controller. */
-export type MoreMenuItem = MenuItem | { id: string; label: string; checked: boolean; disabled?: boolean; destructive?: boolean };
-export function moreMenu(options: {
-  label: string; settings?: boolean; items: MoreMenuItem[]; onSelect: (id: string) => void;
+/**
+ * One row of a surface menu. Rows are native buttons with roving focus and type-ahead.
+ * - `checked` makes it a checkbox row (`menuitemcheckbox`).
+ * - `value` is trailing text after the label (a count, or a state such as On); it is part of the
+ *   row's accessible name and never of its type-ahead text.
+ * - `description` is the row's tooltip and accessible description (see `MoreRow.description`).
+ * - `items` makes it a drill-in: choosing it (or ArrowRight) replaces the list with `items`, behind
+ *   a back row (`<id>-back`, also ArrowLeft) that returns to the parent with focus on this row.
+ *   Drill-ins nest. The legacy `language` row with no `items` opens the built-in language list.
+ * Row ids must be unique across every level of one menu; `onSelect` receives the id of a leaf row.
+ */
+export interface MoreRow {
+  id: string;
+  label: string;
+  checked?: boolean;
+  disabled?: boolean;
+  destructive?: boolean;
+  value?: string;
+  /** Test ID of the row. Defaults to `<identity>-<id>`, or to the bare id of a checked row. */
+  testId?: string;
+  items?: MoreMenuItem[];
+  /** Accessible name of a drill-in's list; defaults to the row's label. */
+  title?: string;
+  /**
+   * A sentence that qualifies the row: its tooltip, and its accessible description through a hidden
+   * node after the row (`<test ID>-description`). The name stays the label.
+   */
+  description?: string;
+}
+export type MoreMenuItem = MenuItem | MoreRow;
+
+export interface MoreMenuOptions {
+  /** Accessible name of the trigger and of the root list. */
+  label: string;
+  /** Legacy switch: the Settings menu. Names the default identity `settings` and the gear icon. */
+  settings?: boolean;
+  /**
+   * Caller-supplied identity, so a further instance has its own test IDs: `<identity>-menu`,
+   * `<identity>-trigger`, `<identity>-popup` and `<identity>-<row id>` rows. The default is
+   * `settings` or `more`; their rows keep the legacy `more-<row id>` IDs.
+   */
+  identity?: string;
+  /** Trigger glyph; defaults to the gear for Settings and the ⋯ otherwise. */
+  icon?: IconName;
+  /** Visible trigger text (with a chevron) instead of the glyph. `label` should begin with it. */
+  triggerText?: string;
+  /** Which edge of the trigger the popup lines up with; `end` (the default) opens leftwards. */
+  align?: 'start' | 'end';
+  items: MoreMenuItem[];
+  onSelect: (id: string) => void;
   onOpen?: () => void;
-  languageLabel: string; automatic: string; unsupported: string; languageStatus?: string;
-  language: { preference: string; supported: boolean; pending: boolean; choose: (value: 'auto' | 'en' | 'ru' | 'zh-CN') => void };
-}) {
+  /** Built-in language list, reached by a `language` row with no `items`. Omit for a plain menu. */
+  languageLabel?: string; automatic?: string; unsupported?: string; languageStatus?: string;
+  language?: { preference: string; supported: boolean; pending: boolean; choose: (value: 'auto' | 'en' | 'ru' | 'zh-CN') => void };
+}
+
+/** The one open menu popup of this document: opening another instance closes it. */
+let openMenu: { close: () => void } | null = null;
+
+/**
+ * Surface-owned menu: the ⋯ More menu, the Settings gear and any further instance. Native rows,
+ * roving focus, type-ahead, nested drill-in lists, trailing values and the radio language list.
+ * At most one popup is open across all instances. It owns no reads or persistence; the caller
+ * supplies the device-language controller when it wants the language list.
+ */
+export function moreMenu(options: MoreMenuOptions) {
+  const identity = () => options.identity ?? (options.settings ? 'settings' : 'more');
+  // Rows keep `more-<id>` for the two legacy menus; a caller-supplied identity names its own.
+  const rowPrefix = () => options.identity ?? 'more';
   const root = node('div', 'ap-more');
-  root.dataset.testid = options.settings ? 'settings-menu' : 'more-menu';
   // Keep the old focus seam for summary and cleanup controllers.
   const holder = node('div');
   const trigger = node('button', 'ap-actions-btn');
   trigger.type = 'button';
-  trigger.dataset.testid = options.settings ? 'settings-trigger' : 'more-trigger';
-  trigger.setAttribute('aria-label', options.label);
   trigger.setAttribute('aria-haspopup', 'menu');
   trigger.setAttribute('aria-expanded', 'false');
-  trigger.append(icon(options.settings ? 'settings' : 'more'));
   const popup = node('div', 'ap-more-popup');
-  popup.dataset.testid = options.settings ? 'settings-popup' : 'more-popup';
   popup.setAttribute('role', 'menu');
-  popup.setAttribute('aria-label', options.label);
   popup.hidden = true;
+  let triggerKey = '';
+  /** Applies the options that name and dress the menu; runs at construction and on every setOptions. */
+  const identify = () => {
+    root.dataset.testid = `${identity()}-menu`;
+    trigger.dataset.testid = `${identity()}-trigger`;
+    popup.dataset.testid = `${identity()}-popup`;
+    trigger.setAttribute('aria-label', options.label);
+    // The trigger's visible text or glyph can change with the interface language; rebuild it only
+    // when it did, so a focused trigger is not churned on every paint.
+    const key = JSON.stringify([options.triggerText ?? null, options.icon ?? null, !!options.settings]);
+    if (key !== triggerKey) {
+      triggerKey = key;
+      trigger.classList.toggle('ap-more-text', !!options.triggerText);
+      if (options.triggerText) trigger.replaceChildren(node('span', 'ap-more-trigger-text', options.triggerText), icon('chevron-down'));
+      else trigger.replaceChildren(icon(options.icon ?? (options.settings ? 'settings' : 'more')));
+    }
+    if (options.align === 'start') popup.dataset.align = 'start'; else delete popup.dataset.align;
+  };
+  identify();
   holder.append(trigger, popup); root.append(holder);
-  let submenu = false, prefix = '', typedAt = 0, painting = false, disposed = false;
+  /** Row ids from the root list down to the open drill-in; empty at the root. */
+  let path: string[] = [];
+  let prefix = '', typedAt = 0, painting = false, disposed = false;
   let movedFocus: Element | null = null;
   let rendered = new Map<string, HTMLElement>();
   const rows = () => [...popup.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')];
@@ -425,35 +500,90 @@ export function moreMenu(options: {
     for (const b of popup.querySelectorAll('button')) b.tabIndex = b === row ? 0 : -1;
   };
   const focus = (index: number) => { const all = rows(); if (!all.length) return; const row = all[(index + all.length) % all.length]; rove(row); row.focus(); };
+  const focusId = (id: string) => focus(Math.max(0, rows().findIndex(r => r.dataset.menuId === id)));
+  const labelOf = (row: HTMLElement) => row.firstElementChild?.classList.contains('ap-more-label') ? row.firstElementChild.textContent ?? '' : row.textContent ?? '';
+  const isDrill = (item: MoreMenuItem) => 'id' in item && (!!(item as MoreRow).items || (item.id === 'language' && !!options.language));
+  type Level = { title: string; items: MoreMenuItem[] | null };
+  const child = (level: Level, id: string): Level | null => {
+    const item = level.items?.find((i): i is MoreRow => 'id' in i && i.id === id);
+    if (!item || !isDrill(item)) return null;
+    return item.items ? { title: item.title ?? item.label, items: item.items } : { title: options.languageLabel ?? item.label, items: null };
+  };
+  /** The list shown at `path`; a path whose row vanished is cut back to the nearest surviving list. */
+  const resolve = (): Level[] => {
+    const levels: Level[] = [{ title: options.label, items: options.items }];
+    const kept: string[] = [];
+    for (const id of path) {
+      const next = child(levels[levels.length - 1]!, id);
+      if (!next) break;
+      kept.push(id); levels.push(next);
+    }
+    path = kept;
+    return levels;
+  };
+  const self = { close: () => close() };
   const close = (restore = false) => {
     movedFocus = null;
     popup.hidden = true; trigger.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', outside, true);
+    if (openMenu === self) openMenu = null;
     if (restore) trigger.focus({ preventScroll: true });
   };
   const outside = (e: Event) => { if (!(e.target instanceof Node) || !root.contains(e.target)) close(); };
+  const back = () => { const from = path.pop(); paint(); if (from) focusId(from); };
+  const enter = (id: string) => { path.push(id); paint(); focus(0); };
+  type RowOptions = { disabled?: boolean; checked?: boolean; role?: string; destructive?: boolean; value?: string; testId?: string; drill?: boolean; generic?: boolean; description?: string };
   const paint = () => {
     // Removing or disabling a row can fire focusout synchronously. Neither
-    // internal submenu navigation nor a paint counts as leaving the menu.
+    // internal list navigation nor a paint counts as leaving the menu, and a paint that throws
+    // must not leave the guard on.
     painting = true;
-    popup.setAttribute('aria-label', submenu ? options.languageLabel : options.label);
+    try { paintRows(); } finally { painting = false; }
+  };
+  const paintRows = () => {
+    const levels = resolve(), level = levels[levels.length - 1]!;
+    popup.setAttribute('aria-label', level.title);
     const next = new Map<string, HTMLElement>();
-    const row = (id: string, label: string, run: () => void, disabled = false, checked?: boolean, role = 'menuitem', destructive = false) => {
+    const row = (id: string, label: string, run: () => void, o: RowOptions = {}) => {
       const key = `row:${id}`;
+      const role = o.role ?? 'menuitem';
       const b = (rendered.get(key) as HTMLButtonElement | undefined) ?? node('button', 'ap-more-row');
-      if (b.textContent !== label) b.textContent = label;
+      if (o.value) {
+        let name = b.children[0], value = b.children[1];
+        if (!name?.classList.contains('ap-more-label') || b.children.length !== 2) {
+          b.textContent = '';
+          name = node('span', 'ap-more-label'); value = node('span', 'ap-more-value');
+          b.append(name, value);
+        }
+        if (name.textContent !== label) name.textContent = label;
+        if (value!.textContent !== o.value) value!.textContent = o.value;
+      } else if (b.firstElementChild || b.textContent !== label) b.textContent = label;
+      b.toggleAttribute('data-value', !!o.value);
       b.type = 'button';
-      b.dataset.menuId = id; b.dataset.testid = role === 'menuitemcheckbox' ? id : `more-${id}`;
+      b.dataset.menuId = id; b.dataset.testid = o.testId ?? (role === 'menuitemcheckbox' ? id : `${rowPrefix()}-${id}`);
       // Disabling the active row can defer the browser's blur until after
       // this paint. Release it under the guard before disabling it instead.
-      if (disabled && b === document.activeElement) b.blur();
-      b.disabled = disabled; b.setAttribute('role', role);
-      if (checked === undefined) b.removeAttribute('aria-checked');
-      else b.setAttribute('aria-checked', String(checked));
-      if (id === 'language') b.setAttribute('aria-haspopup', 'menu');
-      b.toggleAttribute('data-destructive', destructive);
+      if (o.disabled && b === document.activeElement) b.blur();
+      b.disabled = !!o.disabled; b.setAttribute('role', role);
+      if (o.checked === undefined) b.removeAttribute('aria-checked');
+      else b.setAttribute('aria-checked', String(o.checked));
+      if (o.drill) b.setAttribute('aria-haspopup', 'menu'); else b.removeAttribute('aria-haspopup');
+      // Every drill-in row is marked; the built-in language row says so, because its label already
+      // carries its own › and must not get a second cue.
+      if (o.drill) b.setAttribute('data-drill', o.generic ? '' : 'language'); else b.removeAttribute('data-drill');
+      b.toggleAttribute('data-destructive', !!o.destructive);
       b.onclick = () => { if (!popup.hidden && rendered.get(key) === b) run(); };
       next.set(key, b);
+      // The qualifying sentence is a hidden node after its row, so the row's name stays its label.
+      const about = rendered.get(`desc:${id}`) ?? node('span');
+      if (o.description) {
+        b.title = o.description;
+        about.hidden = true; about.id = `ap-menu-${identity()}-desc-${id}`;
+        about.dataset.testid = `${b.dataset.testid}-description`;
+        if (about.textContent !== o.description) about.textContent = o.description;
+        b.setAttribute('aria-describedby', about.id);
+        next.set(`desc:${id}`, about);
+      } else { b.removeAttribute('title'); b.removeAttribute('aria-describedby'); }
     };
     const note = (key: string, text: string) => {
       const p = rendered.get(key) ?? node('p', 'ap-note');
@@ -461,39 +591,45 @@ export function moreMenu(options: {
       if (p.textContent !== text) p.textContent = text;
       next.set(key, p);
     };
-    if (submenu) {
-      row('language-back', '‹ ' + options.label, () => { submenu = false; paint(); focus(rows().findIndex(r => r.dataset.menuId === 'language')); });
-      for (const [id, label] of [['auto', options.automatic], ['en', 'English'], ['ru', 'Русский'], ['zh-CN', '简体中文']] as const) {
-        row(`language-${id}`, label, () => { close(true); options.language.choose(id); }, !options.language.supported || options.language.pending, options.language.preference === id, 'menuitemradio');
+    if (path.length) row(`${path[path.length - 1]}-back`, '‹ ' + levels[levels.length - 2]!.title, back);
+    if (level.items === null) {
+      const lang = options.language!;
+      for (const [id, label] of [['auto', options.automatic ?? ''], ['en', 'English'], ['ru', 'Русский'], ['zh-CN', '简体中文']] as const) {
+        row(`language-${id}`, label, () => { close(true); lang.choose(id); }, { disabled: !lang.supported || lang.pending, checked: lang.preference === id, role: 'menuitemradio' });
       }
-      if (!options.language.supported) note('unsupported', options.unsupported);
+      if (!lang.supported && options.unsupported) note('unsupported', options.unsupported);
       if (options.languageStatus) note('status', options.languageStatus);
     } else {
       let separator = 0;
-      for (const item of options.items) {
+      for (const item of level.items) {
         if ('separator' in item) {
           const key = `separator:${separator++}`;
           const line = rendered.get(key) ?? node('div', 'ap-more-separator');
           line.setAttribute('role', 'separator'); next.set(key, line);
           continue;
         }
-        const checked = 'checked' in item;
+        const more = item as MoreRow;
+        const drill = isDrill(more);
         row(item.id, item.label, () => {
-          if (item.id === 'language') { submenu = true; paint(); focus(0); }
+          if (drill) enter(item.id);
           else { close(true); options.onSelect(item.id); }
-        }, item.disabled, checked ? item.checked : undefined, checked ? 'menuitemcheckbox' : 'menuitem', item.destructive);
+        }, { disabled: item.disabled, checked: more.checked, role: more.checked === undefined ? 'menuitem' : 'menuitemcheckbox', destructive: item.destructive, value: more.value, testId: more.testId, drill, generic: !!more.items, description: more.description });
       }
     }
-    for (const [key, child] of rendered) if (!next.has(key)) child.remove();
+    for (const [key, stale] of rendered) if (!next.has(key)) stale.remove();
     let cursor = popup.firstChild;
-    for (const child of next.values()) {
-      if (child === cursor) cursor = cursor.nextSibling;
-      else popup.insertBefore(child, cursor);
+    for (const kept of next.values()) {
+      if (kept === cursor) cursor = cursor.nextSibling;
+      else popup.insertBefore(kept, cursor);
     }
     rendered = next;
-    painting = false;
   };
-  const open = (last = false) => { if (disposed) return; options.onOpen?.(); submenu = false; prefix = ''; paint(); popup.hidden = false; trigger.setAttribute('aria-expanded', 'true'); document.addEventListener('pointerdown', outside, true); focus(last ? rows().length - 1 : 0); };
+  const open = (last = false) => {
+    if (disposed) return;
+    if (openMenu && openMenu !== self) openMenu.close();
+    openMenu = self;
+    options.onOpen?.(); path = []; prefix = ''; paint(); popup.hidden = false; trigger.setAttribute('aria-expanded', 'true'); document.addEventListener('pointerdown', outside, true); focus(last ? rows().length - 1 : 0);
+  };
   trigger.addEventListener('click', () => popup.hidden ? open() : close());
   trigger.addEventListener('keydown', e => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); open(e.key === 'ArrowUp'); } });
   root.addEventListener('focusout', e => { if (painting || (e.relatedTarget instanceof Node && root.contains(e.relatedTarget))) return; close(); });
@@ -501,21 +637,22 @@ export function moreMenu(options: {
     const all = rows(), index = all.indexOf(document.activeElement as HTMLButtonElement);
     if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) { e.preventDefault(); focus(e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : index + (e.key === 'ArrowDown' ? 1 : -1)); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
-    else if (e.key === 'ArrowLeft' && submenu) { e.preventDefault(); submenu = false; paint(); focus(rows().findIndex(r => r.dataset.menuId === 'language')); }
-    else if (e.key === 'ArrowRight' && all[index]?.dataset.menuId === 'language') { e.preventDefault(); submenu = true; paint(); focus(0); }
+    else if (e.key === 'ArrowLeft' && path.length) { e.preventDefault(); back(); }
+    else if (e.key === 'ArrowRight' && all[index]?.getAttribute('aria-haspopup') === 'menu') { e.preventDefault(); all[index]!.click(); }
     else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== ' ') {
       e.preventDefault(); const now = performance.now(); prefix = (now - typedAt > 700 ? '' : prefix) + e.key.toLocaleLowerCase(); typedAt = now;
       const ordered = [...all.slice(index + 1), ...all.slice(0, index + 1)];
-      const match = ordered.find(r => r.textContent?.toLocaleLowerCase().startsWith(prefix));
+      const match = ordered.find(r => labelOf(r).toLocaleLowerCase().startsWith(prefix));
       if (match) focus(all.indexOf(match));
     }
   });
   return {
     root,
     close,
-    setOptions(next: typeof options) {
+    isOpen: () => !popup.hidden,
+    setOptions(next: MoreMenuOptions) {
       options = next;
-      trigger.setAttribute('aria-label', options.label);
+      identify();
     },
     mount(parent: HTMLElement) {
       // The shell is built off-document. Preserve the menu across this internal
@@ -523,8 +660,7 @@ export function moreMenu(options: {
       const active = document.activeElement;
       movedFocus = root.contains(active) ? active : null;
       painting = true;
-      parent.append(root);
-      painting = false;
+      try { parent.append(root); } finally { painting = false; }
     },
     refresh() {
       const active = document.activeElement;
@@ -533,9 +669,14 @@ export function moreMenu(options: {
       movedFocus = null;
       if (popup.hidden) return;
       const previous = focused ?? popup.querySelector('[tabindex="0"]');
+      const before = [...path];
       paint();
       const enabled = rows();
-      const target = enabled.find(row => row === previous) ?? enabled[0];
+      // A list that vanished while its parent survives hands focus back to the row that opened it,
+      // as the back row would have.
+      const openerId = path.length < before.length ? before[path.length] : undefined;
+      const opener = openerId === undefined ? undefined : enabled.find(row => row.dataset.menuId === openerId);
+      const target = enabled.find(row => row === previous) ?? opener ?? enabled[0];
       rove(target);
       const landing = focused === trigger ? trigger : target;
       if (focused && landing && ownsFocus && document.activeElement !== landing) landing.focus({ preventScroll: true });

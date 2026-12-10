@@ -16,6 +16,11 @@ import {
   NEEDS_YOU_ROUTE, needsYouListQuery, needsYouQuery, parseNeedsYouWindow, delegationQuery, delegationVersion, durationsQuery,
 } from './adapter.ts';
 import { NEEDS_YOU_LIMITS, type NeedsYouRequest } from '../../shared/needs-you.ts';
+import {
+  openSpecEnabled, openSpecChangesBody, openSpecChangeBody, openSpecDocumentBody, openSpecEvidenceBody,
+  parseOpenSpecChanges, parseOpenSpecChange, parseOpenSpecDocument, parseOpenSpecEvidence, type OpenSpecDocumentPage,
+} from './adapter.ts';
+import { OPENSPEC_LIMITS, OPENSPEC_ROUTES, TEXT_CAPS, type ChangeReply, type ChangeRequest, type ChangesReply, type ChangesRequest, type Completeness, type DocumentRequest, type EvidenceReply, type EvidenceRequest } from '../../shared/openspec.ts';
 import { SEARCH_LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
 import type { InboxWindowView } from './model.ts';
 import type { DigestRequest, DigestView, ContributionView, DocumentBody, HealthView, HistoryEntry, ItemView, PlanDetail, PlanView, SearchKeyView, SearchRequest, SearchStateView, SearchWindowView, SetupTargets, SetupView, StoreRead } from './model.ts';
@@ -736,4 +741,120 @@ export async function readPlanGraph(host: ServiceHost, health: { readonly planGr
     const failure = classify(error);
     return { ok: false, reason: status === 409 ? 'conflict' : status === 404 ? 'not-found' : error instanceof ContractError || failure.kind === 'invalid' || failure.kind === 'incompatible' ? 'invalid' : 'read-failed', failure, status };
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// OpenSpec change reading (shared/openspec.ts). Four authenticated POST reads through the same
+// host proxy as every other request. A directory travels only in the POST body, never in a query.
+// There is no timer and no retry here: a read happens when the reader opens a list or a change or
+// asks to refresh, and a busy service is reported, not retried.
+// ---------------------------------------------------------------------------------------------
+
+export type OpenSpecFailureReason =
+  /** The service does not advertise OpenSpec reading: nothing was sent, and nothing may say the worktree has no changes. */
+  | 'unsupported'
+  /** The frame retired this read (session, worktree, store, account or workspace list changed): its reply was dropped. */
+  | 'retired'
+  /** 409 `conflict`: a stale root token or a root that changed during the read. */
+  | 'conflict'
+  /** The evidence route's own 409 refusals: the progress store or its source binding, not the OpenSpec root. */
+  | 'binding' | 'source-unverified'
+  | 'not-found' | 'invalid' | 'busy'
+  /** A reply that is not valid JSON or breaks the contract; nothing of it is kept. */
+  | 'malformed'
+  | 'failed';
+export type OpenSpecRead<T> = { ok: true; reply: T } | { ok: false; reason: OpenSpecFailureReason; failure: ReadFailure; status: number | null };
+/** A conflict returns the reader to the stage board: the list is read once more and handed back with the refusal. `list` is null when the read was retired first. */
+export type OpenSpecConflictRead = Extract<OpenSpecRead<never>, { ok: false }> & { reason: 'conflict'; list: OpenSpecRead<ChangesReply> | null };
+export type OpenSpecChecked<T> = { ok: true; reply: T } | (Extract<OpenSpecRead<never>, { ok: false }> & { list?: undefined }) | OpenSpecConflictRead;
+
+const unsupportedRead = (): Extract<OpenSpecRead<never>, { ok: false }> =>
+  ({ ok: false, reason: 'unsupported', failure: { kind: 'unavailable', code: 'OPENSPEC_UNAVAILABLE', message: 'OpenSpec reading is unavailable.' }, status: null });
+const retiredRead = (): Extract<OpenSpecRead<never>, { ok: false }> =>
+  ({ ok: false, reason: 'retired', failure: { kind: 'unavailable', code: 'RETIRED', message: 'The OpenSpec reading was retired.' }, status: null });
+
+function openSpecReason(error: unknown): OpenSpecFailureReason {
+  if (error instanceof HttpError) {
+    if (error.status === 409 && error.code === 'conflict') return 'conflict';
+    if (error.status === 409 && error.code === 'binding') return 'binding';
+    if (error.status === 409 && error.code === 'source-unverified') return 'source-unverified';
+    if (error.status === 404 && error.code === 'not-found') return 'not-found';
+    if (error.status === 400 && error.code === 'invalid') return 'invalid';
+    if (error.busy) return 'busy';
+    return 'failed';
+  }
+  return error instanceof ContractError || error instanceof SyntaxError ? 'malformed' : 'failed';
+}
+
+async function openSpecCall<T>(host: ServiceHost, health: { readonly openspecChanges?: unknown } | null | undefined, path: string, build: () => string, parse: (body: string) => T): Promise<OpenSpecRead<T>> {
+  if (!openSpecEnabled(health)) return unsupportedRead();
+  if (host.isReadCurrent?.() === false) return retiredRead();
+  try {
+    const body = build();
+    const reply = await call(host, path, undefined, 'POST', body);
+    // A reply that lands after the frame retired the read is dropped before it is even parsed.
+    if (host.isReadCurrent?.() === false) return retiredRead();
+    return { ok: true, reply: parse(reply) };
+  } catch (error) {
+    // A refusal that lands after retirement is as late as a reply: dropped, not acted on (no re-read of the list).
+    if (host.isReadCurrent?.() === false) return retiredRead();
+    return { ok: false, reason: openSpecReason(error), failure: classify(error), status: error instanceof HttpError ? error.status : null };
+  }
+}
+
+export const readOpenSpecChanges = (host: ServiceHost, health: { readonly openspecChanges?: unknown } | null | undefined, request: ChangesRequest): Promise<OpenSpecRead<ChangesReply>> =>
+  openSpecCall(host, health, OPENSPEC_ROUTES.changes, () => openSpecChangesBody(request), body => parseOpenSpecChanges(body, request));
+
+/** The list a conflict falls back to: the same directory and store, first page of the active changes. */
+function relistRequest(request: ChangeRequest): ChangesRequest {
+  return { directory: request.directory, ...(request.identity.origin.kind === 'store' ? { store: request.identity.origin.storeId } : {}) };
+}
+
+async function checkedRead<R extends ChangeRequest, T>(host: ServiceHost, health: { readonly openspecChanges?: unknown } | null | undefined, request: R, read: () => Promise<OpenSpecRead<T>>): Promise<OpenSpecChecked<T>> {
+  const result = await read();
+  if (result.ok || result.reason !== 'conflict') return result;
+  // The root changed or its token is stale: one re-read of the list, never a retry of the change.
+  const list = host.isReadCurrent?.() === false ? null : await readOpenSpecChanges(host, health, relistRequest(request));
+  return { ...result, reason: 'conflict', list };
+}
+
+export const readOpenSpecChange = (host: ServiceHost, health: { readonly openspecChanges?: unknown } | null | undefined, request: ChangeRequest): Promise<OpenSpecChecked<ChangeReply>> =>
+  checkedRead(host, health, request, () => openSpecCall(host, health, OPENSPEC_ROUTES.change, () => openSpecChangeBody(request), body => parseOpenSpecChange(body, request)));
+
+/** One page of one document. */
+export const readOpenSpecDocumentPage = (host: ServiceHost, health: { readonly openspecChanges?: unknown } | null | undefined, request: DocumentRequest): Promise<OpenSpecChecked<OpenSpecDocumentPage>> =>
+  checkedRead(host, health, request, () => openSpecCall(host, health, OPENSPEC_ROUTES.document, () => openSpecDocumentBody(request), body => parseOpenSpecDocument(body, request)));
+
+/** Evidence is its own read: a refusal here (binding, unverified source) never hides the change's own facts. */
+export const readOpenSpecEvidence = (host: ServiceHost, health: { readonly openspecChanges?: unknown } | null | undefined, request: EvidenceRequest): Promise<OpenSpecChecked<EvidenceReply>> =>
+  checkedRead(host, health, request, () => openSpecCall(host, health, OPENSPEC_ROUTES.evidence, () => openSpecEvidenceBody(request), body => parseOpenSpecEvidence(body, request)));
+
+/** Pages to follow for one document: the document limit over the smallest page, with room for a short last page. */
+export const MAX_OPENSPEC_DOCUMENT_PAGES = Math.ceil(OPENSPEC_LIMITS.documentBytes / TEXT_CAPS.documentPage) * 2;
+export interface OpenSpecDocumentText {
+  id: string; path: string; text: string;
+  /** The service shortened a page. */
+  shortened: boolean;
+  /** False when a bound ended the read before the last page, or the document was not read. */
+  complete: boolean;
+  /** Set when the document was listed but could not be read: the text is then empty and this is never an empty complete document. */
+  notRead: Completeness | null;
+}
+
+/** A whole document for the existing reader: the pages are followed in order, bounded, and joined. Any failed page fails the read; nothing partial is returned. A page that says the document was not read ends the read as not read, with its reason. */
+export async function readOpenSpecDocumentText(host: ServiceHost, health: { readonly openspecChanges?: unknown } | null | undefined, request: Omit<DocumentRequest, 'cursor'>): Promise<OpenSpecChecked<OpenSpecDocumentText>> {
+  let cursor: string | undefined;
+  const seen = new Set<string>();
+  let text = '', shortened = false, path = '';
+  for (let pages = 0; pages < MAX_OPENSPEC_DOCUMENT_PAGES; pages++) {
+    const page = await readOpenSpecDocumentPage(host, health, { ...request, ...(cursor !== undefined ? { cursor } : {}) });
+    if (!page.ok) return page;
+    if (page.reply.completeness) return { ok: true, reply: { id: page.reply.id, path: page.reply.path, text: '', shortened: false, complete: false, notRead: page.reply.completeness } };
+    if (pages > 0 && page.reply.path !== path) return { ok: false, reason: 'malformed', failure: classify(new ContractError('The OpenSpec document changed between pages.')), status: null };
+    path = page.reply.path; text += page.reply.text; shortened ||= page.reply.shortened;
+    if (page.reply.next === null) return { ok: true, reply: { id: page.reply.id, path, text, shortened, complete: true, notRead: null } };
+    if (seen.has(page.reply.next)) return { ok: false, reason: 'malformed', failure: classify(new ContractError('The OpenSpec document continuation repeats.')), status: null };
+    seen.add(page.reply.next); cursor = page.reply.next;
+  }
+  return { ok: true, reply: { id: request.document, path, text, shortened, complete: false, notRead: null } };
 }

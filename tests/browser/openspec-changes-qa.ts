@@ -1,0 +1,1020 @@
+// Rendered proof of the OpenSpec change views: the stage board, the change header, Map, List, Document and History on the
+// rail and the board, in English, Russian and Simplified Chinese, over the synthetic fixture corpus and over this
+// repository's own `openspec/changes`.
+//
+//   flow       the fixture corpus through the recording stand-in command and through the file route: two changes at once,
+//              the same change name in two worktrees, an inserted task, an archived change with unfinished work, a plan
+//              finished and reopened, a reload, and idle traffic with a change open and closed.
+//   fit        measured fit at 390, 375 and 320 CSS pixels (stage board, header, Map with long artifact names), keyboard
+//              order, accessible names, the plain-wording rule, coarse-pointer targets, forced colours, reduced motion.
+//   rehearsal  this repository's own changes through the file route, and (opt-in) through each tested release installed
+//              from its lock folder; the repository's files must be unchanged afterwards and no run folder left behind.
+//
+// Synthetic SDK host + the service as the entry wires it + fresh Chromium, all on disposable folders and a disposable
+// state base. No native host, live profile or model. Nothing here writes to the repository.
+//
+// Usage: node --experimental-strip-types tests/browser/openspec-changes-qa.ts --artifacts <dir> --chromium <path>
+//          [--source] [--only flow|fit|rehearsal]
+// Opt-in: AP_OPENSPEC_REAL_ROOT=<folder holding one lock-installed prefix per tested release, named by the release>
+// adds the real command to the rehearsal (for each release that has a prefix there; none may be missing).
+import type nodeAssert from 'node:assert/strict';
+import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Server } from 'node:http';
+import { createProgressServer } from '../../service/server.ts';
+import { createConfinedReader } from '../../service/openspec-root.ts';
+import { createFileRoute } from '../../service/openspec-files.ts';
+import { createEvidenceLookup } from '../../service/openspec-evidence.ts';
+import { createCommandRunner, type CommandRunner } from '../../service/openspec-cli.ts';
+import { createRunFolders, runtimeEnvironmentFromProcess } from '../../service/openspec-runfolder.ts';
+import { protectedFolders } from '../../service/openspec-protected.ts';
+import { digest, Store } from '../../shared/store.ts';
+import type { Actor, Capture, ItemInput } from '../../shared/progress.ts';
+import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
+import { countedAssertions } from './counted-assert.ts';
+import { internalCopy } from './interface-copy.ts';
+import { startLanguageFixture } from './interface-language-fixture.ts';
+import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import {
+  copyRoot, disposableEnv, installStandin, prefixLayout, readRecords, realSearchPath, snapshotTree, testedReleases,
+  type RootCopy, type StandinInstall,
+} from '../backend/openspec-fixture.ts';
+
+const option = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
+const artifacts = option('--artifacts') ?? '';
+if (!artifacts) throw Error('Pass --artifacts <dir>');
+mkdirSync(artifacts, { recursive: true });
+const only = option('--only');
+if (only !== undefined && !['flow', 'fit', 'rehearsal'].includes(only)) throw Error('--only takes flow, fit or rehearsal');
+const wants = (part: string) => only === undefined || only === part;
+if (process.platform === 'win32') throw Error('This driver runs on Linux and macOS: the stand-in command is a script behind a link.');
+
+const counted = countedAssertions();
+const assert: typeof nodeAssert = counted.assert;
+const count = counted.count;
+// The wording scan must be able to fail: it finds internal words in English, Russian and Chinese.
+assert.ok(internalCopy('Reported by the sources').length > 0 && internalCopy('Автор по отчёту').length > 0 && internalCopy('采集来源').length > 0, 'the wording scan finds internal words');
+const repoRoot = realpathSync(fileURLToPath(new URL('../../', import.meta.url)));
+const realInstalls = process.env.AP_OPENSPEC_REAL_ROOT;
+
+type Locale = 'en' | 'ru' | 'zh-CN';
+type Placement = 'rail' | 'board' | 'board-narrow';
+interface Case { placement: Placement; width: number; coarse: boolean }
+const surfaceOf = (placement: Placement) => (placement === 'rail' ? 'panel' : 'page');
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+// ---------------------------------------------------------------------------------------------
+// The backend: the confined reader, the file route, the evidence lookup and (per route) a command runner, wired as the
+// service entry wires them, on a temporary state base. Several services share one Store; a route is chosen per case.
+// ---------------------------------------------------------------------------------------------
+
+const TOKEN = 'fixture-only';
+const alpha = { id: 'source-alpha', configRoot: '/fixture/alpha/config', dataRoot: '/fixture/alpha/data', verified: true };
+const RELEASES = testedReleases();
+const LATEST = RELEASES.at(-1)!;
+
+interface RouteService { key: string; base: string; server: Server; command: CommandRunner | null; stateBase: string | null }
+
+async function startBackend() {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'openspec-qa-')));
+  const store = new Store(join(scratch, 'progress.sqlite'), { create: true });
+  store.registerSource(alpha); store.bindReads(alpha.id, true);
+  const reader = createConfinedReader();
+  const evidence = createEvidenceLookup({ store: () => store });
+  const routes = new Map<string, RouteService>();
+  const installs: StandinInstall[] = [];
+  const roots: RootCopy[] = [];
+  let envCount = 0;
+
+  async function serve(key: string, command: CommandRunner | null, stateBase: string | null) {
+    const server = createProgressServer(store, TOKEN, undefined, undefined, undefined, undefined, { reader, files: createFileRoute(), command, evidence });
+    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    routes.set(key, { key, base: `http://127.0.0.1:${(server.address() as { port: number }).port}`, server, command, stateBase });
+  }
+  /** A disposable environment (home, configuration, data, state) and a runner whose run folders sit under its state folder. */
+  function runner(searchDirs: readonly string[], wiring: 'plain' | 'entry' = 'plain') {
+    const env = disposableEnv(join(scratch, `env-${++envCount}`), searchDirs);
+    const environment = wiring === 'entry'
+      ? { ...runtimeEnvironmentFromProcess([], env), get protectedFolders() { return protectedFolders(env); } }
+      : { platform: 'posix' as const, xdgStateHome: env.XDG_STATE_HOME, home: env.HOME, protectedFolders: [] };
+    return { command: createCommandRunner({ runFolders: createRunFolders({ environment }), env, reader }), stateBase: env.XDG_STATE_HOME! };
+  }
+  function standin(key: string, release: string, reportedVersion?: string) {
+    const record = join(scratch, `${key}-record.jsonl`);
+    const install = installStandin({ prefix: join(scratch, `prefix-${key}`), record, release, reportedVersion, packageVersion: reportedVersion });
+    installs.push(install);
+    return { install, record };
+  }
+  const nodeDir = dirname(process.execPath);
+
+  await serve('files', null, null);
+  const main = standin('standin', LATEST);
+  const mainRunner = runner([main.install.searchDir, nodeDir]);
+  await serve('standin', mainRunner.command, mainRunner.stateBase);
+  // A command that is not on the search path, and one whose release is not tested: the route line says why files were read.
+  const missing = runner([nodeDir]);
+  await serve('notfound', missing.command, missing.stateBase);
+  const untested = standin('untested', LATEST, '2.9.0');
+  const untestedRunner = runner([untested.install.searchDir, nodeDir]);
+  await serve('untested', untestedRunner.command, untestedRunner.stateBase);
+
+  const realReleases: string[] = [];
+  if (realInstalls !== undefined) {
+    for (const release of RELEASES) {
+      const layout = prefixLayout(join(realInstalls, release));
+      if (!existsSync(layout.command)) throw Error(`AP_OPENSPEC_REAL_ROOT has no installation for ${release}`);
+      const real = runner(realSearchPath(layout), 'entry');
+      await serve(`real-${release}`, real.command, real.stateBase);
+      realReleases.push(release);
+    }
+  }
+
+  const registerRoot = (copy: RootCopy, set: string) => {
+    for (const install of installs) {
+      const config = JSON.parse(readFileSync(install.configPath, 'utf8')) as { roots: Record<string, string> };
+      config.roots[copy.realRoot] = set;
+      writeFileSync(install.configPath, `${JSON.stringify(config)}\n`);
+    }
+  };
+  return {
+    scratch, store, routes, realReleases, standinRecord: main.record, mainRunner,
+    addRoot(source: string, name: string, set = source): RootCopy {
+      const copy = copyRoot(source, join(scratch, 'roots'), [], name);
+      roots.push(copy); registerRoot(copy, set);
+      return copy;
+    },
+    /** Which pinned replies the stand-in plays for a copied root (the files under it are the caller's to keep in step). */
+    pinSet: registerRoot,
+    invocations: () => readRecords(main.record).length,
+    async stop() {
+      for (const route of routes.values()) { await route.command?.shutdown(); route.server.close(); }
+      store.close();
+      rmSync(scratch, { recursive: true, force: true });
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Seeded plans: reports whose recorded document is a change's task file, so that History and the agents' lines have evidence.
+// ---------------------------------------------------------------------------------------------
+
+function seeder(store: Store) {
+  let oid = 0;
+  const captures = new Map<string, Capture>();
+  const actors = new Map<string, Actor>();
+  /** The cleanup generation of each plan archived or restored here: each cleanup is one step. */
+  const generations = new Map<string, number>();
+  const task = (id: string, title: string, status: ItemInput['status'] = 'pending'): ItemInput => ({ id, title, kind: 'task', status });
+  return {
+    task,
+    start(plan: string, session: string, root: RootCopy, change: string, title: string, items: ItemInput[], file = 'tasks.md') {
+      const actor: Actor = { sourceId: alpha.id, sessionId: session, agent: 'build', directory: root.realRoot, projectId: 'project-sample', parentId: null, ancestry: [], verifiedSource: true };
+      const recorded = join(root.realRoot, 'openspec', 'changes', change, file);
+      const capture: Capture = { state: 'captured', path: recorded, canonicalPath: recorded, text: 'plan', hash: digest('plan'), checkedAt: '2026-01-01T00:00:00.000Z' };
+      actors.set(plan, actor); captures.set(plan, capture);
+      store.apply({ op: 'start', plan, oid: `o${++oid}`, rev: 0, title, source: recorded, items } as never, actor, capture);
+    },
+    /** Archive or restore a plan, as the board's cleanup does: the plan stays recorded and linked, but leaves Current plans. */
+    cleanup(plan: string, action: 'archive' | 'restore') {
+      const current = store.get(alpha.id, plan)!;
+      const { storeId } = (store as unknown as { metadata(): { storeId: string } }).metadata();
+      const generation = generations.get(plan) ?? 0;
+      store.cleanup(action, { storeId, source: alpha.id, plan, rev: current.revision, cleanupRev: generation, oid: `c${++oid}` });
+      generations.set(plan, generation + 1);
+    },
+    act(plan: string, request: Record<string, unknown>) {
+      store.apply({ plan, oid: `o${++oid}`, rev: store.get(alpha.id, plan)!.revision, ...request } as never, actors.get(plan)!, captures.get(plan));
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Facts read from disk at run time (the weekly run targets a branch where changes come and go).
+// ---------------------------------------------------------------------------------------------
+
+const taskCounts = (file: string) => {
+  const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n') : [];
+  const boxes = lines.filter((line) => /^\s*- \[[ xX]\]/.test(line));
+  return { total: boxes.length, checked: boxes.filter((line) => /^\s*- \[[xX]\]/.test(line)).length };
+};
+const hasMarkdown = (dir: string): boolean => existsSync(dir) && readdirSync(dir, { withFileTypes: true }).some((entry) => (entry.isDirectory() ? hasMarkdown(join(dir, entry.name)) : entry.name.endsWith('.md')));
+const artifactsPresent = (change: string) => ['proposal.md', 'design.md', 'tasks.md'].filter((name) => existsSync(join(change, name))).length + (hasMarkdown(join(change, 'specs')) ? 1 : 0);
+const changeNames = (root: string) => {
+  const dir = join(root, 'openspec', 'changes');
+  return existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== 'archive' && !e.name.startsWith('.')).map((e) => e.name).sort() : [];
+};
+const archivedNames = (root: string) => {
+  const dir = join(root, 'openspec', 'changes', 'archive');
+  return existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort() : [];
+};
+
+// ---------------------------------------------------------------------------------------------
+
+const checks: string[] = [];
+const measurements: Record<string, unknown>[] = [];
+const timings: Record<string, unknown>[] = [];
+let phase = 'startup';
+let backend: Awaited<ReturnType<typeof startBackend>> | undefined;
+let shell: Awaited<ReturnType<typeof startLanguageFixture>> | undefined;
+let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
+let currentRoute = 'files';
+let repoBefore: { tree: Map<string, string>; status: string } | undefined;
+const repoStatus = () => {
+  const result = spawnSync('git', ['status', '--porcelain'], { cwd: repoRoot, encoding: 'utf8', timeout: 30_000 });
+  return result.error || result.status !== 0 ? 'git-unavailable' : result.stdout;
+};
+const repoSnapshot = () => ({ tree: snapshotTree(join(repoRoot, 'openspec')), status: repoStatus() });
+
+try {
+  backend = await startBackend();
+  const world = backend;
+  const plans = seeder(world.store);
+
+  // ---- corpus roots and the plans reported against them
+  const main = world.addRoot('basic', 'sample-main');
+  const wtA = world.addRoot('worktree-a', 'tree-a');
+  const wtB = world.addRoot('worktree-b', 'tree-b');
+  const inserted = world.addRoot('insert-before', 'tree-inserted');
+  const longNames = world.addRoot('basic', 'tree-long', 'basic');
+  const custom = world.addRoot('custom-schema', 'tree-custom');
+  const LONG_CHANGES = ['export-every-report-to-a-shared-folder-and-keep-the-history', 'rewrite-the-onboarding-guide-for-the-new-contributors-in-three-steps'];
+  for (const name of LONG_CHANGES) {
+    const folder = join(longNames.root, 'openspec', 'changes', name);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'proposal.md'), '## Why\n\nA synthetic change with a long name.\n');
+    writeFileSync(join(folder, 'tasks.md'), '## 1. Work\n\n- [x] 1.1 A step with a rather long description that has to wrap in a narrow column without being cut\n- [ ] 1.2 Another step\n');
+  }
+  const SESSION = 'session-main';
+  plans.start('P-export', SESSION, main, 'add-export', 'Export plan', [plans.task('a', 'Add the export command', 'done'), plans.task('b', 'Write the output file', 'working'), plans.task('c', 'Report errors'), plans.task('d', 'A task the change does not have')]);
+  plans.start('P-trim', SESSION, main, 'trim-notes', 'Trim plan', [plans.task('a', 'Trim trailing spaces', 'done'), plans.task('b', 'Keep blank lines', 'done')]);
+  plans.start('P-tree-a', SESSION, wtA, 'add-export', 'Plan in tree A', [plans.task('a', 'Alpha tree step', 'working')]);
+  plans.start('P-tree-b', SESSION, wtB, 'add-export', 'Plan in tree B', [plans.task('a', 'Beta tree step', 'working')]);
+  plans.start('P-inserted', SESSION, inserted, 'add-export', 'Plan with a moving task', [plans.task('a', 'Third step', 'working')]);
+
+  /** A plan the board's list read leaves out, as a plan beyond the loaded plans or outside the filters would be. */
+  let hideFromList: string | null = null;
+  const EVERY_PLAN = '*';
+  const service = (async (q) => {
+    const route = world.routes.get(currentRoute)!;
+    const url = new URL(q.path, route.base);
+    if (q.query) url.search = new URLSearchParams(q.query).toString();
+    const res = await fetch(url, { method: q.method, body: q.method === 'GET' ? undefined : q.body, headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(60_000) });
+    const body = await res.text();
+    if (hideFromList && q.path === '/v1/plans' && res.ok) {
+      const reply = JSON.parse(body) as { data?: { id: string }[] };
+      if (Array.isArray(reply.data)) return { status: res.status, body: JSON.stringify({ ...reply, data: reply.data.filter((row) => hideFromList !== EVERY_PLAN && row.id !== hideFromList) }) };
+    }
+    return { status: res.status, body };
+  }) as NonNullable<Parameters<typeof startLanguageFixture>[0]>['service'];
+  shell = await startLanguageFixture({ source: process.argv.includes('--source'), service });
+  browser = await launchChromium(chromiumPath(option('--chromium')));
+  const c = browser.page;
+  await c.send('Runtime.enable'); await c.send('Page.enable'); await c.send('Accessibility.enable');
+  await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+
+  // ---- driving the page
+  async function evaluate<T = unknown>(expression: string): Promise<T> {
+    const r = await c.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw Error(`${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text} in ${expression.replace(/\s+/g, ' ').slice(0, 200)}`);
+    return r.result.value as T;
+  }
+  let surface = 'panel', placement = 'rail' as Placement, touch = false, locale = 'en' as Locale;
+  const guest = <T = unknown>(body: string) => evaluate<T>(`(()=>{const w=frame(${js(surface)}).contentWindow,d=w.document;${body}})()`);
+  const hook = (id: string) => `[data-testid="${id}"]`;
+  const by = (selector: string) => `d.querySelector(${js(selector)})`;
+  let LONG_WAIT = 25_000;
+  async function holds(condition: string, ms: number) {
+    return evaluate<boolean>(`(async()=>{const end=performance.now()+${ms};while(performance.now()<end){try{const w=frame(${js(surface)}).contentWindow,d=w.document;if(${condition})return true}catch{}await new Promise(r=>setTimeout(r,25))}return false})()`);
+  }
+  async function wait(condition: string, what = condition, ms = LONG_WAIT) {
+    const ok = await holds(condition, ms);
+    assert.ok(ok, `${phase}: ${what}${ok ? '' : ` · ${await evaluate(`(()=>{try{return JSON.stringify(frame(${js(surface)}).contentDocument.body.innerText.slice(0,300))}catch(e){return String(e)}})()`)}`}`);
+  }
+  const exists = (selector: string, ms = LONG_WAIT) => wait(`!!${by(selector)}`, `${selector} is there`, ms);
+  const gone = (selector: string) => wait(`!${by(selector)}`, `${selector} is gone`);
+  const text = (selector: string) => guest<string | null>(`return ${by(selector)}?.innerText??null`);
+  const present = (selector: string) => guest<boolean>(`return !!${by(selector)}`);
+  const KEYS: Record<string, { key: string; code: string; vk: number; text?: string }> = {
+    Enter: { key: 'Enter', code: 'Enter', vk: 13, text: '\r' }, Tab: { key: 'Tab', code: 'Tab', vk: 9 }, Escape: { key: 'Escape', code: 'Escape', vk: 27 },
+    ArrowDown: { key: 'ArrowDown', code: 'ArrowDown', vk: 40 }, Home: { key: 'Home', code: 'Home', vk: 36 }, Space: { key: ' ', code: 'Space', vk: 32 },
+  };
+  async function press(name: keyof typeof KEYS, times = 1, shift = false) {
+    const k = KEYS[name];
+    for (let i = 0; i < times; i++) {
+      const down = { key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, modifiers: shift ? 8 : 0, ...(k.text ? { text: k.text } : {}) };
+      await c.send('Input.dispatchKeyEvent', { type: 'keyDown', ...down });
+      await c.send('Input.dispatchKeyEvent', { type: 'keyUp', ...down, text: undefined });
+    }
+  }
+  async function point(selector: string): Promise<[number, number]> {
+    await exists(selector);
+    return guest<[number, number]>(`const n=${by(selector)};n.scrollIntoView({block:'center'});const r=n.getBoundingClientRect(),o=w.frameElement.getBoundingClientRect();return [o.x+r.x+r.width/2,o.y+r.y+r.height/2]`);
+  }
+  /** A press that lands while the frame repaints can be lost: with `until`, it is repeated until its effect shows. */
+  async function click(selector: string, until?: string) {
+    for (let attempt = 0; attempt < (until ? 4 : 1); attempt++) {
+      const [x, y] = await point(selector);
+      if (touch) {
+        await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      } else for (const type of ['mousePressed', 'mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+      if (!until || await holds(until, 2500)) return;
+    }
+    throw Error(`${phase}: ${selector} did not respond`);
+  }
+  /** Choose an option of an SDK select by a part of its text. */
+  async function pick(holder: string, part: string) {
+    await click(`${holder} button`);
+    await exists('.oc-sdk-popup [role="listbox"]');
+    const index = await guest<number>(`return [...d.querySelectorAll('.oc-sdk-popup [role="option"]')].findIndex(o=>o.textContent.includes(${js(part)}))`);
+    assert.ok(index >= 0, `${phase}: option "${part}" in ${holder}`);
+    await press('Home'); await press('ArrowDown', index); await press('Enter');
+    await gone('.oc-sdk-popup [role="listbox"]');
+  }
+  const requests = () => evaluate<{ method: string; path: string; surface: string }[]>(`qa.requests.map(q=>({method:q.method,path:q.path,surface:q.surface}))`);
+  const openspecRequests = async (from = 0) => (await requests()).slice(from).filter((q) => q.path.startsWith('/v1/openspec/'));
+
+  const WORKSPACE: { projects: { id: string; name: string; directory: string }[]; worktrees: Record<string, { directory: string; name: string; branch: string; status: 'ready' }[]> } = { projects: [], worktrees: {} };
+  /** A fresh page on a surface: the synthetic host lists these folders, the session is at `directory`. */
+  async function fresh(cs: Case, options: { locale?: Locale; directory: string; dark?: boolean; session?: string | null } ) {
+    placement = cs.placement; surface = surfaceOf(cs.placement); touch = cs.coarse; locale = options.locale ?? 'en';
+    await c.send('Emulation.setDeviceMetricsOverride', { width: cs.width, height: 844, deviceScaleFactor: 1, mobile: cs.coarse });
+    await c.send('Emulation.setTouchEmulationEnabled', { enabled: cs.coarse });
+    await evaluate(`window.__previous=true`);
+    await c.send('Page.navigate', { url: `http://127.0.0.1:${shell!.port}/` });
+    const all = WORKSPACE.projects.map((p) => p.directory).concat(Object.values(WORKSPACE.worktrees).flat().map((w) => w.directory));
+    await evaluate(`(async()=>{while(window.__previous||!window.qa||!frame(${js(surface)}))await new Promise(r=>requestAnimationFrame(r));
+      document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');
+      const W=${js(WORKSPACE)};
+      qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:W.projects}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:'ready',worktrees:W.worktrees[q.projectId]||[]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:${js(all)}.map(directory=>({directory,state:'ready'})),sessions:[]};
+      ${options.session === null ? '' : `qa.context(${js(options.session ?? SESSION)});`}${options.dark ? 'qa.dark();' : ''}
+      qa.ready(undefined,{locale:${js(locale)},directory:${js(options.directory)},device:{formFactor:${js(cs.coarse ? 'phone' : 'desktop')},pointer:${js(cs.coarse ? 'coarse' : 'fine')}}});
+      qa.show(${js(surface)},${cs.width});return true})()`);
+    await exists(hook(placement === 'rail' ? 'more-trigger' : 'plans-trigger'));
+  }
+  /** Switch the shown folder: the rail follows its session's folder, the board its scope choice. */
+  async function moveTo(directory: string, boardLabel: string, name: string) {
+    if (placement === 'rail') await evaluate(`qa.ready('panel',{directory:${js(directory)}})`);
+    else await pick(hook('openspec-scope'), boardLabel);
+    await wait(`!!${by(hook('openspec-stage-board'))}&&((${by(hook('openspec-scope-line'))}?.innerText||'')+(${by(hook('openspec-scope'))}?.innerText||'')).includes(${js(name)})&&${stageReady}`, `${name} was read`);
+  }
+
+  // ---- OpenSpec parts
+  const stageReady = `(!!${by(hook('openspec-change-row'))}||!!${by(hook('openspec-empty'))}||!!${by(hook('openspec-failed'))}||!!${by(hook('openspec-unavailable'))})`;
+  async function openEntry() {
+    const begin = Date.now();
+    if (placement === 'rail') { await click(hook('more-trigger'), `!!${by(hook('more-openspec'))}`); await click(hook('more-openspec')); }
+    else { await click(hook('plans-trigger'), `!!${by(hook('board-openspec'))}`); await click(hook('board-openspec')); }
+    await exists(hook('openspec-stage-board'));
+    await wait(stageReady, 'the stage board was read');
+    return Date.now() - begin;
+  }
+  const rows = () => guest<{ name: string; text: string; current: boolean }[]>(`return [...d.querySelectorAll('[data-testid="openspec-change-row"]')].map(n=>({name:n.getAttribute('aria-label')||'',text:n.innerText.replace(/\\s+/g,' ').trim(),current:n.getAttribute('aria-current')==='true'}))`);
+  const rowFor = async (name: string) => { const row = (await rows()).find((r) => r.text.startsWith(name)); assert.ok(row, `${phase}: a row for ${name} in ${JSON.stringify((await rows()).map((r) => r.text))}`); return row!; };
+  const header = () => guest<{ name: string; chip: string; counts: string; route: string }>(`const t=s=>(d.querySelector('[data-testid="'+s+'"]')?.innerText??'').replace(/\\s+/g,' ').trim();
+    return {name:t('openspec-change-name'),chip:t('openspec-stage-chip'),counts:t('openspec-change-counts'),route:t('openspec-change-route-text')}`);
+  const stageRoute = () => text(hook('openspec-stage-route-text'));
+  async function openFromBoard(name: string) {
+    const index = (await rows()).findIndex((r) => r.text.startsWith(name));
+    assert.ok(index >= 0, `${phase}: a row for ${name} in ${JSON.stringify((await rows()).map((r) => r.text))}`);
+    await guest(`d.querySelectorAll('[data-testid="openspec-change-row"]')[${index}].scrollIntoView({block:'center'})`);
+    const [x, y] = await guest<[number, number]>(`const r=d.querySelectorAll('[data-testid="openspec-change-row"]')[${index}].getBoundingClientRect(),o=w.frameElement.getBoundingClientRect();return [o.x+r.x+r.width/2,o.y+r.y+r.height/2]`);
+    if (touch) { await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
+    else for (const type of ['mousePressed', 'mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    await wait(`(${by(hook('openspec-change-name'))}?.innerText||'').startsWith(${js(name)})`, `${name} is open`);
+    await wait(`!${by(hook('openspec-change-loading'))}`, `${name} was read`);
+  }
+  /** Another change of the same worktree: a row beside the wide board's stage board, the header chooser elsewhere. */
+  async function chooseChange(name: string) {
+    if (placement === 'board') await openFromBoard(name);
+    else {
+      await pick(hook('openspec-chooser'), name);
+      await wait(`(${by(hook('openspec-change-name'))}?.innerText||'').startsWith(${js(name)})`, `${name} is chosen`);
+      await wait(`!${by(hook('openspec-change-loading'))}`, `${name} was read`);
+    }
+  }
+  async function view(name: 'map' | 'list' | 'document' | 'history') {
+    await click(`${hook(`plan-view-${name}`)} button`, `!!${by(`${hook(`plan-view-${name}`)} button[aria-pressed="true"]`)}`);
+    await exists(hook(`openspec-${name === 'map' ? 'map' : name}`));
+  }
+  /** Back to the stage board from a change: the rail and the narrow board leave and choose the entry again; the wide board shows it beside the change. */
+  async function backToStageBoard() {
+    if (placement === 'board') return;
+    await leave();
+    await openEntry();
+  }
+  async function leave() {
+    if (placement === 'rail') await click(`${hook('surface-panel-back')} button`, `!${by(hook('surface-panel-openspec'))}`);
+    else await click(`${hook('openspec-back')} button`, `!${by(hook('openspec-stage-board'))}`);
+    await gone(hook('openspec-stage-board'));
+    await gone(hook('openspec-change'));
+  }
+  const refreshChange = async () => {
+    await click(hook('openspec-change-refresh'));
+    await sleep(150);
+    await wait(`${by(hook('openspec-change-refresh'))}?.getAttribute('aria-busy')!=='true'&&!${by(hook('openspec-change-loading'))}`, 'the change was read again');
+  };
+  const listRows = async () => {
+    await wait(`d.querySelectorAll('[data-testid^="openspec-task-"]').length>0||!!${by('[data-testid^="openspec-no-tasks-"]')}`, 'the task list is painted');
+    return guest<string[]>(`return [...d.querySelectorAll('[data-testid^="openspec-task-"]')].map(n=>n.innerText.replace(/\\s+/g,' ').trim())`);
+  };
+  const agentLines = () => guest<string[]>(`return [...d.querySelectorAll('[data-testid="openspec-agent-line"]')].map(n=>n.innerText.replace(/\\s+/g,' ').trim())`);
+  const linkedPlans = async () => {
+    await wait(`!${by(hook('openspec-evidence-loading'))}`, 'the agents’ reports were read');
+    return guest<string[]>(`return [...d.querySelectorAll('[data-testid^="openspec-linked-"]:not([data-testid$="-open"]):not([data-testid="openspec-linked-plans"])')].map(n=>n.innerText.replace(/\\s+/g,' ').trim())`);
+  };
+
+  // ============================== flow ==============================
+  const FLOW_CASES: Case[] = [
+    { placement: 'rail', width: 390, coarse: false },
+    { placement: 'board', width: 1280, coarse: false },
+    { placement: 'board-narrow', width: 375, coarse: true },
+  ];
+  WORKSPACE.projects = [{ id: 'sample', name: 'Sample', directory: main.realRoot }];
+  WORKSPACE.worktrees = {};
+
+  if (wants('flow')) {
+    for (const route of ['files', 'standin'] as const) for (const cs of FLOW_CASES) {
+      const label = `${route === 'files' ? 'files' : 'command'} ${cs.placement} ${cs.width}`;
+      phase = `flow ${label}`;
+      if (option('--case') && !label.includes(option('--case')!)) continue;
+      currentRoute = route;
+      const before = world.invocations();
+      await fresh(cs, { directory: main.realRoot });
+      const entryAt = (await requests()).length;
+
+      // The stage board: two changes at once, in stage order, each row its own counts, and the route proven by the line and by the stand-in.
+      const ms = await openEntry();
+      timings.push({ phase, stageBoardMs: ms });
+      const stage = await guest<string[]>(`return [...d.querySelectorAll('[data-testid^="openspec-stage-"]')].map(n=>n.dataset.testid).filter(id=>/^openspec-stage-(planning|ready|in-progress|complete|archived|unknown)$/.test(id))`);
+      assert.deepEqual(stage, ['openspec-stage-planning', 'openspec-stage-in-progress', 'openspec-stage-complete', 'openspec-stage-archived'], `${phase}: stage order`);
+      const addExport = await rowFor('add-export'), trim = await rowFor('trim-notes'), outline = await rowFor('outline-only');
+      assert.match(addExport.text, /4\/4 artifacts.*2\/4 tasks/); assert.match(trim.text, /3\/4 artifacts.*2\/2 tasks/); assert.match(outline.text, /1\/4 artifacts.*no tasks yet/);
+      assert.equal(await text(hook('openspec-stage-route-text')), route === 'files' ? 'Files read directly, standard layout only' : `Read by openspec ${LATEST}`, `${phase}: route line`);
+      assert.equal(world.invocations() > before, route === 'standin', `${phase}: the stand-in ${route === 'standin' ? 'ran' : 'did not run'}`);
+      if (cs.placement === 'board') assert.equal(await text(hook('openspec-detail-empty')), 'Choose a change');
+      assert.equal((await openspecRequests(entryAt)).every((q) => q.method === 'POST'), true);
+
+      // Archived: closed until opened, then read once; the change with unfinished work says so, from its files on either route.
+      const beforeArchive = world.invocations();
+      assert.equal(await present(hook('openspec-archived-more')), false);
+      await click(hook('openspec-archived-toggle'), `!!${by(hook('openspec-archived-toggle'))}&&${by(hook('openspec-archived-toggle'))}.closest('details').open===true`);
+      await wait(`d.querySelectorAll('[data-testid="openspec-stage-archived"] [data-testid="openspec-change-row"]').length>=2`, 'archived rows');
+      const archivedRows = await guest<string[]>(`return [...d.querySelectorAll('[data-testid="openspec-stage-archived"] [data-testid="openspec-change-row"]')].map(n=>n.innerText.replace(/\\s+/g,' ').trim())`);
+      const retire = archivedRows.find((r) => r.includes('retire-old-format'))!, typo = archivedRows.find((r) => r.includes('fix-typo'))!;
+      assert.match(retire, /2 tasks unchecked/); assert.doesNotMatch(typo, /unchecked/);
+      const listed = readRecords(world.standinRecord).slice(beforeArchive).map((r) => r.argv.join(' '));
+      assert.ok(listed.every((a) => /^(store list|list)\b/.test(a)), `${phase}: the archived list asks only for lists: ${JSON.stringify(listed)}`);
+      const afterList = world.invocations();
+      await openFromBoard('2026-01-10-retire-old-format');
+      await exists(hook('openspec-change-route-text'));
+      const archivedHeader = await header();
+      assert.equal(archivedHeader.chip, 'Archived'); assert.match(archivedHeader.counts, /1\/3 tasks/);
+      // On the command route the archived entry's line says its files were read on purpose; the file route never tried the command.
+      assert.equal(archivedHeader.route, route === 'standin' ? 'Archived change: its files read directly, standard layout only' : 'Files read directly, standard layout only');
+      assert.equal(await present(hook('openspec-draft-apply')) || await present(hook('openspec-draft-archive')), false, `${phase}: no Apply or Archive for an archived change`);
+      await view('list');
+      assert.equal((await listRows()).length, 3);
+      assert.equal(world.invocations(), afterList, `${phase}: opening an archived change starts nothing`);
+
+      // Two changes open one after the other, each with its own reading and its own agents.
+      await backToStageBoard();
+      await openFromBoard('add-export');
+      await view('list');
+      const first = await listRows();
+      assert.equal(first.length, 4, `${phase}: add-export lists its four tasks ${JSON.stringify(first)}`);
+      assert.match((await header()).counts, /4\/4 artifacts.*2\/4 tasks/);
+      assert.equal((await header()).chip, 'In progress');
+      await wait(`d.querySelectorAll('[data-testid="openspec-agent-line"]').length>=3`, 'the agents’ lines are painted');
+      assert.ok((await agentLines()).length >= 3, `${phase}: the agents' lines under the matching tasks ${JSON.stringify(await agentLines())}`);
+      await view('history');
+      const exportPlans = await linkedPlans();
+      assert.equal(exportPlans.length, 1); assert.match(exportPlans[0], /Export plan/);
+      assert.match(await text(hook('openspec-unmatched')) ?? '', /A task the change does not have/, `${phase}: the unmatched report is kept apart`);
+      await chooseChange('trim-notes');
+      await view('list');
+      assert.equal((await listRows()).length, 2);
+      await view('history');
+      const trimPlans = await linkedPlans();
+      assert.equal(trimPlans.length, 1); assert.match(trimPlans[0], /Trim plan/);
+      assert.doesNotMatch(trimPlans.join(' '), /Export plan/, `${phase}: each change sees only its own plan`);
+      await chooseChange('add-export');
+      await view('history');
+      assert.match((await linkedPlans()).join(' '), /Export plan/);
+      assert.doesNotMatch((await linkedPlans()).join(' '), /Trim plan/);
+
+      // A plan finished and reopened: History stays on the right change.
+      await chooseChange('trim-notes');
+      await view('history');
+      const stateBefore = (await linkedPlans())[0];
+      plans.act('P-trim', { op: 'finish', outcome: 'finished' });
+      await refreshChange();
+      await wait(`d.querySelector('[data-testid="openspec-linked-0"]')?.innerText.replace(/\\s+/g,' ')!==${js(stateBefore)}`, 'the finished plan reads differently');
+      const finished = (await linkedPlans())[0];
+      assert.notEqual(finished, stateBefore);
+      plans.act('P-trim', { op: 'revise', title: 'Trim plan', reopen: true });
+      await refreshChange();
+      await sleep(1500);
+      await wait(`d.querySelector('[data-testid="openspec-linked-0"]')?.innerText.replace(/\\s+/g,' ')===${js(stateBefore)}`, 'the reopened plan reads as before');
+      await chooseChange('add-export');
+      await view('history');
+      assert.doesNotMatch((await linkedPlans()).join(' '), /Trim plan/, `${phase}: the reopened plan did not move to another change`);
+      // Leaving and coming back: the same plan under the same change.
+      await leave();
+      await openEntry();
+      await openFromBoard('trim-notes');
+      await view('history');
+      assert.match((await linkedPlans()).join(' '), /Trim plan/);
+      checks.push(`${phase}: stage board, two changes, archived, reopening`);
+
+      // A linked plan that has since been archived: Open plan shows it in Archived plans on the board. The rail lists only the
+      // session's current plans, so it says why and keeps the reader in the change instead of closing it with nothing opened.
+      plans.act('P-trim', { op: 'finish', outcome: 'finished' });
+      plans.cleanup('P-trim', 'archive');
+      await refreshChange();
+      await wait(`d.querySelectorAll('[data-testid^="openspec-linked-"]').length>0`, 'the archived plan is still linked');
+      assert.match((await linkedPlans()).join(' '), /Trim plan/, `${phase}: an archived plan stays linked`);
+      // The surface's own list must have moved on first, as it does at its next poll: the plan is no longer one of its current plans.
+      for (let i = 0; i < 3; i++) { await evaluate(`qa.tick(${js(surface)})`); await sleep(1200); }
+      await click(hook('openspec-linked-0-open'));
+      if (placement === 'rail') {
+        await wait(`[...d.querySelectorAll('[role="status"]')].some(n=>/not among this session/.test(n.textContent||''))`, 'the rail says why the plan was not opened');
+        assert.ok(await present(hook('openspec-change')), `${phase}: the rail stays in the change`);
+        checks.push(`${phase}: Open plan on an archived plan stays in place and says why`);
+      } else {
+        await wait(`${by('[data-testid="cleanup-archived"] button')}?.getAttribute('aria-pressed')==='true'`, 'the board moved to Archived plans');
+        await wait(`/Trim plan/.test(d.querySelector('[data-testid="plan-detail"]')?.innerText||'')`, 'the archived plan is shown');
+        assert.equal(await present(hook('openspec-change')), false, `${phase}: OpenSpec was left once the plan was open`);
+        assert.equal(await present(hook('openspec-stage-board')), false);
+        checks.push(`${phase}: Open plan on an archived plan shows it in Archived plans`);
+      }
+      plans.cleanup('P-trim', 'restore');
+      plans.act('P-trim', { op: 'revise', title: 'Trim plan', reopen: true });
+
+      // A plan the list does not hold, in the mode it is in: it is shown as the selection, and the narrow board (whose rows are
+      // hidden) keeps a chooser that lists it and the other plans, so the reader can still pick another.
+      if (placement !== 'rail') {
+        await fresh(cs, { directory: main.realRoot });
+        await openEntry();
+        await openFromBoard('trim-notes');
+        await view('history');
+        await linkedPlans();
+        hideFromList = 'P-trim';
+        try {
+          for (let i = 0; i < 3; i++) { await evaluate(`qa.tick(${js(surface)})`); await sleep(1200); }
+          await click(hook('openspec-linked-0-open'));
+          await wait(`/Trim plan/.test(d.querySelector('[data-testid="plan-detail"]')?.innerText||'')`, 'the plan outside the list is shown');
+          assert.equal(await present(hook('openspec-change')), false, `${phase}: OpenSpec was left once the plan was open`);
+          assert.equal(await guest<string>(`return d.querySelector('[data-testid="cleanup-visible"] button')?.getAttribute('aria-pressed')`), 'true', `${phase}: the mode is unchanged`);
+          assert.equal(await guest<boolean>(`return !!d.querySelector('[data-testid="plan-row-P-trim"]')`), false, `${phase}: the list does not hold it`);
+          const chooser = await guest<{ visible: boolean; label: string } | null>(`const n=d.querySelector('.ap-board-picker .oc-sdk-trigger');return n?{visible:!!n.offsetParent,label:n.getAttribute('aria-label')||''}:null`);
+          if (placement === 'board-narrow') {
+            assert.ok(chooser?.visible, `${phase}: the narrow board offers its chooser ${JSON.stringify(chooser)}`);
+            assert.match(chooser!.label, /Trim plan/);
+            assert.equal(await guest<boolean>(`const r=d.querySelector('[data-testid="board-project"]');return !r||getComputedStyle(r).display==='none'`), true, `${phase}: the rows are hidden, so the chooser is the way to another plan`);
+            await click('.ap-board-picker .oc-sdk-trigger');
+            await wait(`document.querySelectorAll('[role="option"]').length>1||d.querySelectorAll('[role="option"]').length>1`, 'the chooser lists the other plans');
+          }
+          checks.push(`${phase}: Open plan on a plan outside the list shows it and keeps the way to other plans`);
+        } finally { hideFromList = null; }
+
+        // The loaded list is empty altogether (a plan recorded since it was read, or an empty list adopted from cache): the plan
+        // opened from the change is shown, not "No plans recorded here".
+        await fresh(cs, { directory: main.realRoot });
+        await openEntry();
+        await openFromBoard('trim-notes');
+        await view('history');
+        await linkedPlans();
+        hideFromList = EVERY_PLAN;
+        try {
+          for (let i = 0; i < 3; i++) { await evaluate(`qa.tick(${js(surface)})`); await sleep(1200); }
+          await click(hook('openspec-linked-0-open'));
+          await wait(`/Trim plan/.test(d.querySelector('[data-testid="plan-detail"]')?.innerText||'')`, 'the plan is shown although the list is empty');
+          assert.equal(await present(hook('empty-state')), false, `${phase}: the empty state is not painted over the opened plan`);
+          assert.equal(await present(hook('openspec-change')), false, `${phase}: OpenSpec was left once the plan was open`);
+          checks.push(`${phase}: Open plan with an empty list shows the plan`);
+        } finally { hideFromList = null; }
+      }
+    }
+
+    // The same change name in two worktrees, an inserted task, a reload, and idle traffic with a change open and closed.
+    const ALLOWED_IDLE = new Set(['GET /health', 'GET /v1/plans', 'GET /v1/plan', 'GET /v1/setup']);
+    async function idleWindow(): Promise<string[]> {
+      await sleep(1500);
+      const mark = (await requests()).length;
+      for (let i = 0; i < 3; i++) { await evaluate(`qa.tick(${js(surface)})`); await sleep(1200); }
+      const seen = (await requests()).slice(mark).filter((q) => q.surface === surface);
+      assert.equal(seen.filter((q) => q.path.startsWith('/v1/openspec/')).length, 0, `${phase}: an idle window reads no OpenSpec route`);
+      assert.deepEqual(seen.map((q) => `${q.method} ${q.path}`).filter((s) => !ALLOWED_IDLE.has(s)), [], `${phase}: only the existing polling`);
+      return [...new Set(seen.map((q) => `${q.method} ${q.path}`))].sort();
+    }
+    for (const route of ['files', 'standin'] as const) for (const cs of FLOW_CASES) {
+      const label = `${route === 'files' ? 'files' : 'command'} ${cs.placement} ${cs.width}`;
+      if (option('--case') && !label.includes(option('--case')!)) continue;
+      currentRoute = route;
+
+      phase = `worktrees ${label}`;
+      WORKSPACE.projects = [{ id: 'sample', name: 'Tree A', directory: wtA.realRoot }];
+      WORKSPACE.worktrees = { sample: [{ directory: wtB.realRoot, name: 'Tree B', branch: 'tree-b', status: 'ready' }] };
+      await fresh(cs, { directory: wtA.realRoot });
+      const closed = await idleWindow();
+      await openEntry();
+      assert.match((await rowFor('add-export')).text, /1\/2 tasks/);
+      await openFromBoard('add-export');
+      await view('list');
+      assert.equal((await listRows()).length, 2);
+      await view('map');
+      await exists(hook('map-card-apply'));
+      const cardWords = () => guest<string[]>(`return [...d.querySelectorAll('[data-testid^="map-card-artifact-"]')].map(n=>n.innerText.replace(/\\s+/g,' ').trim())`);
+      const wordsA = await cardWords();
+      await guest(`${by(hook('map-card-apply'))}.click()`);
+      await wait(`d.querySelectorAll('[data-testid^="map-card-"][data-related]').length>0`, 'a selected card marks what it needs');
+      const selectedA = await guest<number>(`return d.querySelectorAll('[data-testid^="map-card-"][data-related]').length`);
+      await view('history');
+      assert.match((await linkedPlans()).join(' '), /Plan in tree A/);
+      assert.doesNotMatch((await linkedPlans()).join(' '), /Plan in tree B/);
+      const openA = await idleWindow();
+      assert.deepEqual(openA.filter((s) => !closed.includes(s)), [], `${phase}: a change open adds no request kind to the idle window`);
+      await backToStageBoard();
+      await moveTo(wtB.realRoot, 'Tree B', 'Tree B');
+      assert.match((await rowFor('add-export')).text, /3\/4 artifacts.*0\/1 task\b/, `${phase}: the same name in another worktree is its own change`);
+      await openFromBoard('add-export');
+      await view('list');
+      assert.equal((await listRows()).length, 1);
+      await view('map');
+      await exists(hook('map-card-apply'));
+      assert.equal(await guest<number>(`return d.querySelectorAll('[data-testid^="map-card-"][data-related]').length`), 0, `${phase}: the other worktree starts with nothing selected (the first had ${selectedA} marked)`);
+      assert.notDeepEqual(await cardWords(), wordsA, `${phase}: the other worktree has its own artifacts`);
+      await view('history');
+      assert.match((await linkedPlans()).join(' '), /Plan in tree B/);
+      assert.doesNotMatch((await linkedPlans()).join(' '), /Plan in tree A/);
+      checks.push(`${phase}: same name in two worktrees`);
+
+      phase = `inserted task ${label}`;
+      WORKSPACE.projects = [{ id: 'sample', name: 'Tree I', directory: inserted.realRoot }];
+      WORKSPACE.worktrees = {};
+      world.pinSet(inserted, 'insert-before');
+      await fresh(cs, { directory: inserted.realRoot });
+      await openEntry();
+      await openFromBoard('add-export');
+      await view('list');
+      const taskBox = () => guest<{ text: string; agent: boolean }[]>(`return [...d.querySelectorAll('[data-testid^="openspec-task-"]')].map(n=>({text:n.querySelector('.ap-trow-line').innerText.replace(/\\s+/g,' ').trim(),agent:!!n.querySelector('[data-testid="openspec-agent-line"]')}))`);
+      await wait(`d.querySelectorAll('[data-testid="openspec-agent-line"]').length===1`, 'the report attaches to its task');
+      const beforeInsert = await taskBox();
+      assert.equal(beforeInsert.length, 3);
+      assert.deepEqual(beforeInsert.filter((t) => t.agent).map((t) => /Third step/.test(t.text)), [true]);
+      const filesNow = join(inserted.root, 'openspec', 'changes', 'add-export', 'tasks.md');
+      writeFileSync(filesNow, readFileSync(join(repoRoot, 'tests', 'fixtures', 'openspec', 'roots', 'insert-after', 'openspec', 'changes', 'add-export', 'tasks.md'), 'utf8'));
+      world.pinSet(inserted, 'insert-after');
+      await refreshChange();
+      await wait(`d.querySelectorAll('[data-testid^="openspec-task-"]').length===4`, 'the inserted task is listed');
+      const afterInsert = await taskBox();
+      assert.deepEqual(afterInsert.filter((t) => t.agent).map((t) => /Third step/.test(t.text)), [true], `${phase}: the report stays on its own task, not on the inserted one`);
+      assert.match(afterInsert[1].text, /Inserted step/); assert.equal(afterInsert[1].agent, false);
+      assert.notEqual(afterInsert[3].text, beforeInsert[2].text, `${phase}: the numbers moved`);
+      assert.match(afterInsert[3].text, /Third step/);
+      writeFileSync(filesNow, readFileSync(join(repoRoot, 'tests', 'fixtures', 'openspec', 'roots', 'insert-before', 'openspec', 'changes', 'add-export', 'tasks.md'), 'utf8'));
+      world.pinSet(inserted, 'insert-before');
+      checks.push(`${phase}: task inserted before a checked task`);
+
+      phase = `reload ${label}`;
+      WORKSPACE.projects = [{ id: 'sample', name: 'Sample', directory: main.realRoot }];
+      WORKSPACE.worktrees = {};
+      await fresh(cs, { directory: main.realRoot });
+      await openEntry();
+      await openFromBoard('add-export');
+      await view('list');
+      const mark = (await requests()).length;
+      await evaluate(`qa.reload(${js(surface)})`);
+      await sleep(800);
+      await exists(hook(placement === 'rail' ? 'more-trigger' : 'plans-trigger'));
+      await sleep(1500);
+      assert.equal(await present(hook('openspec-stage-board')) || await present(hook('openspec-change')), false, `${phase}: a reload ends the reading`);
+      assert.equal((await openspecRequests(mark)).length, 0, `${phase}: nothing is read until the entry is chosen`);
+      const stored = await evaluate<string>(`JSON.stringify(qa.storageLog.filter(l=>l.op==='set'))`);
+      assert.doesNotMatch(stored, /openspec/i, `${phase}: nothing about OpenSpec is stored on the device`);
+      await openEntry();
+      await openFromBoard('add-export');
+      assert.ok(await present(hook('openspec-map')), `${phase}: a change opens in Map again`);
+      await idleWindow();
+      checks.push(`${phase}: reload`);
+    }
+  }
+
+  // ============================== fit ==============================
+  // Everything the readers see is measured: no box leaves the frame, no text is cut inside its own box, no page-wide sideways scroll.
+  const fitOf = (selector: string, inside = true) => guest<{ page: boolean; clipped: string[] }>(`const out=[],vw=w.innerWidth;
+    for(const n of d.querySelectorAll(${js(selector)})){const r=n.getBoundingClientRect();if(r.width<=1||r.height<=1)continue;const cs=w.getComputedStyle(n);if(cs.visibility==='hidden'||cs.display==='none')continue;
+      const id=String(n.dataset.testid||n.className||n.tagName).slice(0,48);
+      if(${inside}&&(r.right>vw+1||r.left<-1))out.push(id+' outside '+Math.round(r.left)+'..'+Math.round(r.right)+' of '+vw);
+      if(/(hidden|clip)/.test(cs.overflowX)&&n.clientWidth>0&&n.scrollWidth>n.clientWidth+1&&cs.textOverflow!=='ellipsis')out.push(id+' cut '+n.scrollWidth+'>'+n.clientWidth);
+      if(n.clientHeight>0&&n.scrollHeight>n.clientHeight+1&&/(hidden|clip)/.test(cs.overflowY))out.push(id+' cut-y '+n.scrollHeight+'>'+n.clientHeight)}
+    return {page:d.documentElement.scrollWidth<=vw+1&&d.body.scrollWidth<=vw+1,clipped:out}`);
+  const linesOf = (selector: string) => guest<number[]>(`return [...d.querySelectorAll(${js(selector)})].filter(n=>n.getClientRects().length).map(n=>{const tops=new Set(),walk=d.createTreeWalker(n,4);for(let t=walk.nextNode();t;t=walk.nextNode()){const r=d.createRange();r.selectNodeContents(t);for(const q of r.getClientRects())if(q.width>0)tops.add(Math.round(q.top))}return tops.size})`);
+  const STAGE_SELECTORS = '.ap-os-stage, .ap-os-stage *, .ap-os-stages *, [data-testid="openspec-drafts-stage"] *, [data-testid="openspec-scope"] *, .ap-os-route, .ap-os-route *, .ap-os-scope-line';
+  const HEADER_SELECTORS = '[data-testid="openspec-change-header"], [data-testid="openspec-change-header"] *, [data-testid="plan-view-row"], [data-testid="plan-view-row"] *, [data-testid="openspec-drafts-change"] *';
+  const settled = async () => { await wait(`!${by(hook('openspec-change-loading'))}`, 'the change was read'); await sleep(250); };
+
+  /** The words of the OpenSpec parts of the page that belong to the extension: no document body, and the reader's own names are passed as literals. */
+  const wordsShown = () => guest<string>(`const root=d.querySelector('[data-testid="openspec-stage"],[data-testid="openspec-change"],[data-testid="surface-panel-openspec"]')||d.body;
+    const skip=[...root.querySelectorAll('[data-testid="openspec-document-body"]')];const parts=[];const walk=d.createTreeWalker(root,4);
+    for(let t=walk.nextNode();t;t=walk.nextNode())if(!skip.some(s=>s.contains(t)))parts.push(t.textContent);
+    return parts.join(' ')`);
+  const literalsOf = (): string[] => {
+    const out = new Set<string>(['openspec', 'OpenSpec', 'tasks.md', 'proposal.md', 'design.md', 'Notes_Cleanup']);
+    for (const root of [main, wtA, wtB, inserted, longNames, custom]) {
+      for (const name of [...changeNames(root.root), ...archivedNames(root.root)]) {
+        out.add(name);
+        const tasks = join(root.root, 'openspec', 'changes', name, 'tasks.md');
+        if (existsSync(tasks)) for (const line of readFileSync(tasks, 'utf8').split('\n')) { const m = line.match(/^\s*- \[[ xX]\] (?:\d+(?:\.\d+)* )?(.*)$/); if (m) out.add(m[1]); else if (line.startsWith('## ')) out.add(line.slice(3)); }
+      }
+    }
+    for (const m of readFileSync(join(custom.root, 'openspec', 'schemas', 'notes-flow', 'schema.yaml'), 'utf8').matchAll(/- id: (\S+)/g)) out.add(m[1]);
+    for (const title of ['Export plan', 'Trim plan', 'Plan in tree A', 'Plan in tree B', 'Plan with a moving task', 'Add the export command', 'Write the output file', 'Report errors', 'A task the change does not have', 'Sample', 'Tree long', 'Tree custom', 'Tree A', 'Tree B']) out.add(title);
+    return [...out];
+  };
+  const copyChecked: string[] = [];
+  async function copyScan(what: string) {
+    const found = internalCopy(await wordsShown(), literalsOf());
+    assert.deepEqual(found, [], `${phase}: plain wording in ${what}`);
+    copyChecked.push(`${phase} ${what}`);
+  }
+
+  const FIT_CASES: Case[] = [
+    { placement: 'rail', width: 390, coarse: false }, { placement: 'rail', width: 375, coarse: true },
+    { placement: 'rail', width: 320, coarse: false }, { placement: 'rail', width: 320, coarse: true },
+    { placement: 'board', width: 1280, coarse: false }, { placement: 'board-narrow', width: 390, coarse: true },
+    { placement: 'board-narrow', width: 375, coarse: true }, { placement: 'board-narrow', width: 320, coarse: true },
+  ];
+  /** Interactive parts that a coarse pointer must be able to hit: 44 CSS pixels each way. */
+  const targetsOf = () => guest<{ id: string; w: number; h: number }[]>(`const root=d.querySelector('[data-testid="surface-panel-openspec"],[data-testid="openspec-stage"],[data-testid="openspec-change"],[data-testid="openspec-detail"]')||d.body;
+    const sel='button,summary,a[href],select,[role="button"],[role="combobox"],input:not([disabled]):not([type="hidden"])';
+    return [...d.querySelectorAll('[data-testid="surface-panel-openspec"] :is('+sel+'),[data-testid="openspec-stage"] :is('+sel+'),[data-testid="openspec-change"] :is('+sel+')')]
+      .filter(n=>n.getClientRects().length&&!n.closest('[hidden]')&&!n.closest('[data-testid^="map-"]:not([data-testid="map-toolbar"]):not([data-testid^="map-zoom"]):not([data-testid="map-fit-all"]):not([data-testid="map-focus-current"]):not([data-testid="map-help"])')&&!n.closest('.ap-map-viewport'))
+      .map(n=>{const r=n.getBoundingClientRect();return {id:(n.closest('[data-testid]')?.dataset.testid||n.tagName)+(n.textContent?':'+n.textContent.trim().slice(0,20):''),w:Math.round(r.width),h:Math.round(r.height)}})`);
+
+  if (wants('fit')) {
+    const fitGroup: Record<string, unknown> = {};
+    WORKSPACE.projects = [{ id: 'sample', name: 'Tree long', directory: longNames.realRoot }];
+    WORKSPACE.worktrees = { sample: [{ directory: custom.realRoot, name: 'Tree custom', branch: 'tree-custom', status: 'ready' }] };
+    for (const cs of FIT_CASES) for (const loc of ['en', 'ru', 'zh-CN'] as const) {
+      phase = `fit ${cs.placement} ${cs.width}${cs.coarse ? ' touch' : ''} ${loc}`;
+      if (option('--case') && !phase.includes(option('--case')!)) continue;
+      currentRoute = 'files';
+      await fresh(cs, { directory: longNames.realRoot, locale: loc });
+      await openEntry();
+      // Stage board: long names, three stages, Archived closed then opened.
+      assert.deepEqual(await fitOf(STAGE_SELECTORS), { page: true, clipped: [] }, `${phase}: stage board fits`);
+      await copyScan('the stage board');
+      await click(hook('openspec-archived-toggle'), `${by(hook('openspec-archived-toggle'))}.closest('details').open===true`);
+      await wait(`d.querySelectorAll('[data-testid="openspec-stage-archived"] [data-testid="openspec-change-row"]').length>=2`, 'archived rows');
+      assert.deepEqual(await fitOf(STAGE_SELECTORS), { page: true, clipped: [] }, `${phase}: stage board with Archived fits`);
+      await copyScan('the stage board with Archived');
+      const rowHeights = await guest<number[]>(`return [...d.querySelectorAll('[data-testid="openspec-change-row"]')].map(n=>Math.round(n.getBoundingClientRect().height))`);
+      // A header: the long name is cut for the eye and whole in the tooltip and the accessible name.
+      await openFromBoard(LONG_CHANGES[0]);
+      await settled();
+      const headerFit = await fitOf(HEADER_SELECTORS);
+      assert.deepEqual(headerFit, { page: true, clipped: [] }, `${phase}: header fits`);
+      await copyScan('the header');
+      const title = cs.placement === 'board' ? await guest<string>(`return ${by(hook('openspec-change-name'))}.title||${by(hook('openspec-change-name'))}.innerText`) : await guest<string>(`return ${by(`${hook('openspec-chooser')} button`)}.getAttribute('aria-label')`);
+      assert.ok(title.includes(LONG_CHANGES[0]), `${phase}: the whole name is in the tooltip or accessible name: ${title}`);
+      await view('list'); await listRows();
+      assert.deepEqual(await fitOf('[data-testid="openspec-list"], [data-testid="openspec-list"] *'), { page: true, clipped: [] }, `${phase}: List fits`);
+      await copyScan('List');
+      await view('history'); await linkedPlans();
+      assert.deepEqual(await fitOf('[data-testid="openspec-history"], [data-testid="openspec-history"] *'), { page: true, clipped: [] }, `${phase}: History fits`);
+      await copyScan('History');
+      await view('document');
+      await wait(`!!${by(hook('openspec-document-body'))}||!!${by(hook('openspec-document-state'))}||!!${by(hook('openspec-document-failed'))}`, 'a document is shown');
+      assert.deepEqual(await fitOf('[data-testid="openspec-document"] :not([data-testid="openspec-document-body"]):not([data-testid="openspec-document-body"] *)'), { page: true, clipped: [] }, `${phase}: Document fits`);
+      await copyScan('Document');
+
+      // Map: long artifact names on a worktree read through the command (a custom schema), cards keep their text inside.
+      currentRoute = 'standin';
+      await backToStageBoard();
+      await moveTo(custom.realRoot, 'Tree custom', 'Tree custom');
+      await openFromBoard('add-export');
+      await settled();
+      await view('map');
+      await exists(hook('map-card-apply'));
+      const mapHeader = await fitOf(HEADER_SELECTORS);
+      assert.deepEqual(mapHeader, { page: true, clipped: [] }, `${phase}: header over a long-named change fits`);
+      const cards = await fitOf('.ap-map-card, .ap-map-card *', false);
+      assert.deepEqual(cards, { page: true, clipped: [] }, `${phase}: Map cards keep their text`);
+      const titleLines = await linesOf('.ap-map-card-title');
+      assert.ok(titleLines.length === 5 && titleLines.every((n) => n >= 1 && n <= 3), `${phase}: card titles on at most three lines ${JSON.stringify(titleLines)}`);
+      assert.deepEqual(await fitOf('[data-testid="map-toolbar"], [data-testid="map-toolbar"] *, [data-testid="openspec-map-unlock"], [data-testid="openspec-map-unlock"] *'), { page: true, clipped: [] }, `${phase}: Map toolbar and unlock line fit`);
+      await copyScan('Map');
+      if (cs.coarse) {
+        assert.deepEqual((await targetsOf()).filter((t) => t.w < 44 || t.h < 44), [], `${phase}: coarse-pointer targets of 44 px or more`);
+      }
+      measurements.push({ phase, rowHeights, titleLines, header: headerFit.clipped.length, cards: cards.clipped.length });
+      checks.push(`${phase}: fit`);
+    }
+
+    // Keyboard order and accessible names, and the colour and motion settings, on the corpus through the command.
+    WORKSPACE.projects = [{ id: 'sample', name: 'Sample', directory: main.realRoot }];
+    WORKSPACE.worktrees = {};
+    const focusOrder = async (start: string, steps: number) => {
+      await guest(`${by(start)}.focus()`);
+      const seen: string[] = [];
+      for (let i = 0; i < steps; i++) {
+        await press('Tab');
+        seen.push(await guest<string>(`const a=d.activeElement;const h=a?.closest('[data-testid]');return a&&a!==d.body?(h?.dataset.testid||a.tagName)+(h?.dataset.testid==='openspec-change-row'?':'+a.innerText.trim().split('\\n')[0]:''):'body'`));
+      }
+      return seen;
+    };
+    const axNames = async () => {
+      const frames = await c.send('Page.getFrameTree');
+      const frameId = frames.frameTree.childFrames.find((entry: { frame: { url: string; id: string } }) => entry.frame.url.endsWith(`/ui/${surface}/index.html`)).frame.id;
+      const nodes = (await c.send('Accessibility.getFullAXTree', { frameId })).nodes as { ignored?: boolean; role?: { value: string }; name?: { value: string } }[];
+      const named = nodes.filter((n) => !n.ignored).map((n) => ({ role: n.role?.value ?? '', name: String(n.name?.value ?? '') }));
+      // A drawn separator is decoration: it is never part of a control's name.
+      assert.deepEqual(named.filter((n) => NAMED.has(n.role) && /^\s*[·•]/.test(n.name)), [], `${phase}: no control's name starts with a drawn separator`);
+      return named;
+    };
+    const NAMED = new Set(['button', 'link', 'combobox', 'checkbox', 'textbox', 'listbox', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio']);
+    for (const cs of FLOW_CASES) {
+      phase = `keyboard ${cs.placement} ${cs.width}`;
+      if (option('--case') && !phase.includes(option('--case')!)) continue;
+      currentRoute = 'standin';
+      await fresh(cs, { directory: main.realRoot });
+      await openEntry();
+      // Stage board: the drafts, the route line's Refresh, each change in stage order, then Archived.
+      const stageOrder = await focusOrder(placement === 'rail' ? hook('surface-panel-heading') : `${hook('openspec-back')} button`, placement === 'rail' ? 7 : 8);
+      const expectedStage = ['openspec-draft-explore', 'openspec-draft-propose', 'openspec-stage-refresh', 'openspec-change-row:outline-only', 'openspec-change-row:add-export', 'openspec-change-row:trim-notes', 'openspec-archived-toggle'];
+      const tail = placement === 'rail' ? stageOrder : stageOrder.slice(1);
+      assert.deepEqual(placement === 'rail' ? tail : tail.filter((s) => s !== 'openspec-scope'), expectedStage, `${phase}: stage board order ${JSON.stringify(stageOrder)}`);
+      let names = await axNames();
+      for (const [role, pattern] of [['button', /^Explore$/], ['button', /^Propose$/], ['button', /^Refresh$/], ['button', /^add-export.*2\/4 tasks/], ['button', /^outline-only.*no tasks yet/], ['button', /^Back/]] as const) {
+        assert.ok(names.some((n) => n.role === role && pattern.test(n.name.replace(/\s+/g, ' '))), `${phase}: a ${role} named ${pattern} in ${JSON.stringify(names.filter((n) => n.role === 'button').map((n) => n.name))}`);
+      }
+      assert.deepEqual(names.filter((n) => NAMED.has(n.role) && n.name.trim() === ''), [], `${phase}: every control has a name`);
+      // Change: chooser first (rail and narrow board), then Refresh, Apply, Archive and the view switch, in that order, then Map.
+      await openFromBoard('add-export');
+      await settled();
+      await exists(hook('map-card-apply'));
+      const start = placement === 'board' ? `${hook('openspec-back')} button` : placement === 'rail' ? hook('surface-panel-heading') : `${hook('openspec-back')} button`;
+      const changeOrder = await focusOrder(start, placement === 'board' ? 20 : 14);
+      const at = (id: string) => changeOrder.findIndex((s) => s === id || s.startsWith(`${id}:`));
+      const sequence = [...(placement === 'board' ? [] : ['openspec-chooser']), 'openspec-change-refresh', 'openspec-draft-apply', 'openspec-draft-archive', 'plan-view-map', 'plan-view-list', 'plan-view-document', 'plan-view-history'];
+      const indexes = sequence.map(at);
+      assert.ok(indexes.every((v, i) => v >= 0 && (i === 0 || v > indexes[i - 1])), `${phase}: change order ${JSON.stringify(changeOrder)} → ${JSON.stringify(indexes)}`);
+      names = await axNames();
+      for (const [role, pattern] of [['button', /^Apply$/], ['button', /^Archive$/], ['button', /^Map$/], ['button', /^History$/], ['button', /^(proposal|specs|design|tasks)\. /], ['button', /^Apply tasks\./], ...(placement === 'board' ? [] : [['button', /^Change add-export, In progress\. Choose another change$/] as const])] as const) {
+        assert.ok(names.some((n) => n.role === role && pattern.test(n.name.replace(/\s+/g, ' '))), `${phase}: a ${role} named ${pattern} in ${JSON.stringify(names.filter((n) => n.role === 'button').map((n) => n.name))}`);
+      }
+      assert.deepEqual(names.filter((n) => NAMED.has(n.role) && n.name.trim() === ''), [], `${phase}: every control of a change has a name`);
+      checks.push(`${phase}: keyboard order and names`);
+    }
+
+    // Forced colours and reduced motion.
+    for (const cs of FLOW_CASES.filter((entry) => entry.placement !== 'board-narrow')) {
+      phase = `colours and motion ${cs.placement} ${cs.width}`;
+      if (option('--case') && !phase.includes(option('--case')!)) continue;
+      currentRoute = 'standin';
+      await fresh(cs, { directory: main.realRoot });
+      await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
+      try {
+        await openEntry();
+        await openFromBoard('add-export');
+        await settled();
+        const media = await guest<{ forced: boolean; reduced: boolean }>(`return {forced:w.matchMedia('(forced-colors: active)').matches,reduced:w.matchMedia('(prefers-reduced-motion: reduce)').matches}`);
+        assert.deepEqual(media, { forced: true, reduced: true });
+        const look = await guest<any>(`const cs=n=>w.getComputedStyle(n);const chip=d.querySelector('[data-testid="openspec-stage-chip"]');const card=d.querySelector('[data-testid="map-card-apply"]');
+          return {chip:{style:cs(chip).borderTopStyle,width:parseFloat(cs(chip).borderTopWidth)},card:{style:cs(card).borderTopStyle,width:parseFloat(cs(card).borderTopWidth)},
+            running:d.getAnimations().filter(a=>a.playState==='running').length,
+            durations:[...d.querySelectorAll('[data-testid="openspec-change"] button,[data-testid="surface-panel-openspec"] button,.ap-map-card')].map(n=>cs(n).transitionDuration+'/'+cs(n).animationName).filter((v,i,a)=>a.indexOf(v)===i)}`);
+        assert.ok(look.chip.style !== 'none' && look.chip.width >= 1, `${phase}: the stage chip keeps a border in forced colours ${JSON.stringify(look)}`);
+        assert.ok(look.card.style !== 'none' && look.card.width >= 1, `${phase}: a Map card keeps a border in forced colours ${JSON.stringify(look)}`);
+        assert.equal(look.running, 0, `${phase}: nothing animates with reduced motion`);
+        assert.ok(look.durations.every((v: string) => /^0s\/none$/.test(v)), `${phase}: no transition or animation ${JSON.stringify(look.durations)}`);
+        // The change in focus is visible: Tab to a stage row on the board that shows one, and a card by keyboard.
+        await guest(`${by(hook('map-card-apply'))}.focus()`);
+        const ring = await guest<{ style: string; width: number }>(`const n=${by(hook('map-card-apply'))};const s=w.getComputedStyle(n);return {style:s.outlineStyle,width:parseFloat(s.outlineWidth)}`);
+        assert.ok(ring.style !== 'none' || ring.width > 0, `${phase}: the focused card has an outline ${JSON.stringify(ring)}`);
+        if (cs.placement === 'board') {
+          const current = await guest<{ style: string; width: number }>(`const n=d.querySelector('[data-testid="openspec-change-row"][aria-current="true"]');const s=w.getComputedStyle(n);return {style:s.outlineStyle,width:parseFloat(s.outlineWidth)}`);
+          assert.ok(current.style !== 'none' && current.width >= 2, `${phase}: the open change keeps a visible mark ${JSON.stringify(current)}`);
+        }
+        measurements.push({ phase, look });
+        checks.push(`${phase}: forced colours, reduced motion`);
+      } finally {
+        await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'none' }, { name: 'prefers-reduced-motion', value: 'no-preference' }] });
+      }
+    }
+  }
+
+  // ============================== rehearsal ==============================
+  // This repository's own changes, read as the service reads a worktree: through the file route always, and (opt-in) through each
+  // tested release installed from its lock folder. Nothing may change in the repository, and no run folder may stay behind.
+  const runFoldersLeft = (stateBase: string): string[] => {
+    const found: string[] = [];
+    const visit = (dir: string) => {
+      if (!existsSync(dir)) return;
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (/^[0-9a-f]{32}$/.test(entry.name)) found.push(relative(stateBase, join(dir, entry.name)).split(sep).join('/'));
+        else if (entry.isDirectory()) visit(join(dir, entry.name));
+      }
+    };
+    visit(stateBase);
+    return found;
+  };
+  const rehearsal: Record<string, unknown>[] = [];
+  if (wants('rehearsal')) {
+    repoBefore = repoSnapshot();
+    const treeHash = (tree: Map<string, string>) => createHash('sha256').update(JSON.stringify([...tree])).digest('hex');
+    WORKSPACE.projects = [{ id: 'sample-repo', name: 'sample-repo', directory: repoRoot }];
+    WORKSPACE.worktrees = {};
+    const active = changeNames(repoRoot), archived = archivedNames(repoRoot);
+    const perPage = { active: 8, archived: 50 };
+    const routes = ['files', ...world.realReleases.map((release) => `real-${release}`)];
+    for (const route of routes) for (const cs of [FLOW_CASES[0], FLOW_CASES[1]]) {
+      const label = `${route === 'files' ? 'files' : `openspec ${route.slice(5)}`} ${cs.placement} ${cs.width}`;
+      phase = `rehearsal ${label}`;
+      if (option('--case') && !label.includes(option('--case')!)) continue;
+      currentRoute = route;
+      LONG_WAIT = route === 'files' ? 25_000 : 120_000;
+      await fresh(cs, { directory: repoRoot });
+      const ms = await openEntry();
+      timings.push({ phase, stageBoardMs: ms, activeChanges: active.length });
+      const expectedRoute = route === 'files' ? 'Files read directly, standard layout only' : `Read by openspec ${route.slice(5)}`;
+      assert.equal(await stageRoute(), expectedRoute, `${phase}: route line`);
+      const shown = await rows();
+      if (active.length === 0) {
+        assert.equal(await text(hook('openspec-empty')), 'This worktree has an OpenSpec folder but no changes yet.');
+      } else {
+        const stageRows = await guest<string[]>(`return [...d.querySelectorAll('[data-testid="openspec-stages"] [data-testid="openspec-change-row"]')].filter(n=>!n.closest('[data-testid="openspec-stage-archived"]')).map(n=>n.innerText.replace(/\\s+/g,' ').trim())`);
+        assert.equal(stageRows.length, Math.min(perPage.active, active.length), `${phase}: one row for each active change (${stageRows.length} of ${active.length})`);
+        for (const rowText of stageRows) {
+          const name = active.find((n) => rowText.startsWith(`${n} `) || rowText === n);
+          assert.ok(name, `${phase}: the row names an active change: ${rowText}`);
+          const dir = join(repoRoot, 'openspec', 'changes', name!);
+          const tasks = taskCounts(join(dir, 'tasks.md'));
+          assert.match(rowText, new RegExp(`${artifactsPresent(dir)}/\\d+ artifacts?`), `${phase}: ${name} artifacts: ${rowText}`);
+          assert.ok(tasks.total === 0 ? /no tasks yet|no task list/.test(rowText) : rowText.includes(`${tasks.checked}/${tasks.total} task`), `${phase}: ${name} tasks ${tasks.checked}/${tasks.total}: ${rowText}`);
+        }
+      }
+      if (archived.length) {
+        await click(hook('openspec-archived-toggle'), `${by(hook('openspec-archived-toggle'))}.closest('details').open===true`);
+        await wait(`d.querySelectorAll('[data-testid="openspec-stage-archived"] [data-testid="openspec-change-row"]').length>0`, 'archived rows', LONG_WAIT);
+        const count = await guest<number>(`return d.querySelectorAll('[data-testid="openspec-stage-archived"] [data-testid="openspec-change-row"]').length`);
+        assert.equal(count, Math.min(perPage.archived, archived.length), `${phase}: one row for each archived change (page of ${perPage.archived})`);
+      }
+      if (active.length) {
+        const target = active.includes('follow-openspec-changes') ? 'follow-openspec-changes' : active[0];
+        await openFromBoard(target);
+        await settled();
+        const dir = join(repoRoot, 'openspec', 'changes', target);
+        for (const bad of ['openspec-change-failed', 'openspec-returned', 'openspec-failed']) assert.equal(await present(hook(bad)), false, `${phase}: no ${bad}`);
+        await view('map');
+        await exists(hook('map-card-apply'));
+        assert.equal(await present(hook('openspec-map-unknown')), false, `${phase}: the Map knows its artifacts`);
+        assert.equal(await guest<number>(`return d.querySelectorAll('[data-testid^="map-card-"]').length`), 5, `${phase}: four artifacts and the apply step`);
+        await view('list');
+        const tasks = taskCounts(join(dir, 'tasks.md'));
+        if (tasks.total > 0) assert.equal((await listRows()).length, Math.min(1000, tasks.total), `${phase}: every task of ${target} is listed`);
+        await view('document');
+        await wait(`(!${by(hook('openspec-document-loading'))}&&(${by(hook('openspec-document-body'))}?.innerText||'').length>20)||!!${by(hook('openspec-document-failed'))}`, 'a document is read', LONG_WAIT);
+        assert.equal(await present(hook('openspec-document-failed')), false, `${phase}: the document was read`);
+        // A run of plain words from the proposal's own text: the preview shows the file, not a summary of it.
+        const proposal = readFileSync(join(dir, 'proposal.md'), 'utf8').split('\n').filter((line) => /^[A-Za-z]/.test(line)).map((line) => line.match(/\b[A-Za-z]{4,} [a-z]{3,} [a-z]{3,}\b/)?.[0]).find(Boolean);
+        if (proposal) assert.ok((await text(hook('openspec-document-body')) ?? '').replace(/\s+/g, ' ').includes(proposal), `${phase}: the proposal's own text is shown (${proposal})`);
+        await view('history');
+        await wait(`!${by(hook('openspec-evidence-loading'))}`, 'the reports were read', LONG_WAIT);
+        assert.equal(await present(hook('openspec-evidence-unavailable')), false, `${phase}: the reports were readable`);
+      }
+      rehearsal.push({ phase, stageBoardMs: ms, active: active.length, archived: archived.length });
+      checks.push(`${phase}: this repository's changes`);
+    }
+    LONG_WAIT = 25_000;
+    // Afterwards: nothing in the repository moved, and every command folder is gone.
+    for (const route of world.routes.values()) await route.command?.shutdown();
+    const left = [...world.routes.values()].flatMap((r) => (r.stateBase ? runFoldersLeft(r.stateBase) : []));
+    assert.deepEqual(left, [], 'no run folder is left behind');
+    const repoAfter = repoSnapshot();
+    assert.deepEqual([...repoAfter.tree], [...repoBefore.tree], 'the repository\'s OpenSpec files keep their bytes, sizes and times');
+    assert.equal(repoAfter.status, repoBefore.status, 'git status is as it was');
+    measurements.push({ phase: 'rehearsal', openspecFilesHash: treeHash(repoAfter.tree).slice(0, 16), gitStatusWasClean: repoBefore.status === '', releases: world.realReleases });
+    checks.push('rehearsal: repository unchanged, no run folder left');
+  }
+
+  writeFileSync(join(artifacts, 'openspec-changes-results.json'), `${JSON.stringify({
+    chromium: browser.version, assertions: count(), checks, timings, measurements, rehearsal,
+    plainWording: copyChecked.length, realCommand: world.realReleases.length ? world.realReleases : 'not run (AP_OPENSPEC_REAL_ROOT not set)',
+  }, null, 2)}\n`);
+  console.log(`OpenSpec changes rendered QA passed (${checks.length} cases, ${count()} assertions${world.realReleases.length ? `, real command ${world.realReleases.join(' and ')}` : ', real command not run'}).`);
+} catch (error) {
+  console.error(`OpenSpec rendered QA phase: ${phase}`);
+  throw error;
+} finally {
+  await browser?.stop();
+  await shell?.stop();
+  await backend?.stop();
+}

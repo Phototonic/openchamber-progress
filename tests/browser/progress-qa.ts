@@ -77,8 +77,14 @@ export function progressInput(d: ProgressDriver) {
     await d.wait(surface, `[...d.querySelectorAll('details[data-testid^="item-toggle-"]')].every(n=>n.open&&n.querySelector(':scope > .ap-trow-body')?.childElementCount>0)`, 'All task facts built');
   };
   const records = async (surface: string) => {
+    // The rail keeps the roster in its footer sheet; the board in its one sub-agent line.
+    if (await d.guest<boolean>(surface, `return !!d.querySelector('[data-testid="subagent-entry"][aria-expanded="false"]')`)) {
+      await d.click(surface, '[data-testid="subagent-entry"]');
+      await d.wait(surface, `d.querySelector('[data-testid="subagent-sheet"]')`, 'Sub-agent sheet open');
+    }
+    if (await d.guest<boolean>(surface, `return !!d.querySelector('[data-testid="subagent-line"]:not([open])')`)) await d.click(surface, '[data-testid="subagent-line"] > summary');
     if (await d.guest<boolean>(surface, `return !!d.querySelector('[data-testid="observed-more"]:not([open])')`)) await d.click(surface, '[data-testid="observed-more"] > summary');
-    const hooks = await d.guest<string[]>(surface, `return [...d.querySelectorAll('[data-testid="subagent-activity"] details[data-testid]:not([open])')].map(n=>n.dataset.testid).filter(id=>id!=='observed-more')`);
+    const hooks = await d.guest<string[]>(surface, `return [...d.querySelectorAll('[data-testid="subagent-activity"] details[data-testid]:not([open])')].map(n=>n.dataset.testid).filter(id=>id!=='observed-more'&&id!=='subagent-line')`);
     for (const hook of hooks) await d.click(surface, `[data-testid="${hook}"] > summary`);
   };
   return { menu, action, view, list, controls, planOrder, expand, expandAll, records };
