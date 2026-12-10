@@ -1582,3 +1582,137 @@ test('a task description cut to its cap is flagged as cut, and one that fits car
   const mapped = await mapApplyReply(context, reply, 'add-export');
   assert.deepEqual(mapped.tasks.map(t => [t.text.length, t.textTruncated]), [[TEXT_CAPS.taskText, true], [TEXT_CAPS.taskText, undefined], [5, undefined]]);
 });
+
+// ---------------------------------------------------------------------------------------------
+// One retry of a read that failed fast with no usable reply
+// ---------------------------------------------------------------------------------------------
+
+const EMPTY_LIST = '{"changes":[],"root":{"path":"/state/runs/abcdef"}}';
+type Step = { stdout?: string; code?: number; delayMs?: number; hang?: true };
+
+/** Every command except the version report plays the next step of its script; past the script it answers normally. */
+function retryRig(script: Step[], options: { limits?: Partial<RunnerLimits>; resolver?: CommandResolver; spawnThrows?: boolean } = {}) {
+  const releases: boolean[] = [];
+  const events: RunnerEvent[] = [];
+  const launches: string[][] = [];
+  const children: FakeChild[] = [];
+  const runner = createCommandRunner({
+    platform: 'posix', env: { PATH: '/usr/bin' }, resolver: options.resolver ?? fakeResolver(), reader: fakeReader(), runFolders: fakeFolders(releases), resolvePath: async file => file,
+    limits: { deadlineMs: 400, graceMs: 20, slotBackstopMs: 200, retryDelayMs: 5, concurrent: 1, ...options.limits }, killGroup: () => undefined,
+    observe: event => events.push(event),
+    spawn: (program, args) => {
+      launches.push([...args]);
+      if (options.spawnThrows) throw Object.assign(new Error('nope'), { code: 'ENOENT' });
+      const child = new FakeChild(9000 + children.length);
+      children.push(child);
+      if (args.includes('version')) { child.reply('{"version":"2.2.0"}'); return asChild(child); }
+      const step = script.shift() ?? { stdout: EMPTY_LIST };
+      if (step.hang) return asChild(child);
+      child.reply(step.stdout ?? '', step.code ?? 0, step.delayMs ?? 0);
+      return asChild(child);
+    },
+  });
+  const root = fakeRoot('/work/proj');
+  const scope = (signal: AbortSignal = new AbortController().signal) => ({ root, store: null, signal });
+  const reads = () => launches.filter(args => args[0] === 'list').length;
+  return { runner, releases, events, launches, children, scope, root, reads };
+}
+
+test('a read that exits non-zero at once with nothing on stdout is started once more, and the second answer is used', async () => {
+  const rig = retryRig([{ code: 1 }]);
+  assert.deepEqual(ok(await rig.runner.list(rig.scope(), false)), []);
+  assert.equal(rig.reads(), 2, 'one retry');
+  assert.equal(rig.launches.length, 3, 'the version report and two list launches');
+  await rig.runner.drain();
+  assert.deepEqual(rig.releases, [true, true, true], 'every run folder was removed');
+  assert.deepEqual(rig.events.filter(event => event.kind === 'retry').length, 1);
+  const failed = rig.events.filter(event => event.kind === 'failed');
+  assert.equal(failed.length, 1);
+  assert.deepEqual({ ...failed[0], elapsedMs: 0 }, { kind: 'failed', detail: 'exit', exitCode: 1, elapsedMs: 0, stdoutBytes: 0 });
+});
+
+test('the retry also covers the version report, and text that is not JSON counts as no usable reply', async () => {
+  const flaky = retryRig([{ code: 1, stdout: 'Error: EBUSY' }]);
+  let first = true;
+  const probeRig = createCommandRunner({
+    platform: 'posix', env: { PATH: '/usr/bin' }, resolver: fakeResolver(), reader: fakeReader(), runFolders: fakeFolders(), resolvePath: async file => file,
+    limits: { retryDelayMs: 5 }, killGroup: () => undefined,
+    spawn: () => {
+      const child = new FakeChild();
+      if (first) { first = false; child.reply('', 1); } else child.reply('{"version":"2.2.0"}');
+      return asChild(child);
+    },
+  });
+  assert.deepEqual(ok(await probeRig.probe(flaky.root)), { version: '2.2.0' });
+  assert.deepEqual(ok(await flaky.runner.list(flaky.scope(), false)), []);
+  assert.equal(flaky.reads(), 2);
+});
+
+test('a read that fails fast twice fails as command-failed after exactly two launches', async () => {
+  const rig = retryRig([{ code: 1 }, { code: 1 }]);
+  failedWith(await rig.runner.list(rig.scope(), false), 'command-failed');
+  assert.equal(rig.reads(), 2, 'never a third launch');
+  await rig.runner.drain();
+  assert.deepEqual(rig.releases, [true, true, true]);
+  assert.equal(rig.events.filter(event => event.kind === 'retry').length, 1);
+  // The next read is a read of its own with its own single retry.
+  assert.deepEqual(ok(await rig.runner.list(rig.scope(), false)), []);
+  assert.equal(rig.reads(), 3);
+});
+
+test('no retry after a deadline stop, an output stop, a request that ended, or a start failure', async () => {
+  const hung = retryRig([{ hang: true }], { limits: { deadlineMs: 40 } });
+  failedWith(await hung.runner.list(hung.scope(), false), 'command-timed-out');
+  assert.equal(hung.reads(), 1);
+  for (const child of hung.children) child.finish(1);
+  await hung.runner.drain();
+
+  const big = retryRig([{ code: 1, stdout: 'x'.repeat(200) }], { limits: { outputBytes: 50 } });
+  failedWith(await big.runner.list(big.scope(), false), 'output-too-large');
+  assert.equal(big.reads(), 1);
+
+  const ended = new AbortController();
+  const aborted = retryRig([{ hang: true }]);
+  const pending = aborted.runner.list(aborted.scope(ended.signal), false);
+  await until(() => aborted.reads() === 1);
+  ended.abort();
+  failedWith(await pending, 'command-timed-out');
+  assert.equal(aborted.reads(), 1);
+  for (const child of aborted.children) child.finish(1);
+  await aborted.runner.drain();
+
+  const thrown = retryRig([], { spawnThrows: true });
+  failedWith(await thrown.runner.list(thrown.scope(), false), 'command-failed');
+  assert.equal(thrown.launches.length, 1, 'the version report could not start, and nothing was repeated');
+});
+
+test('a request that ends during the pause before the retry starts nothing more', async () => {
+  const ended = new AbortController();
+  const rig = retryRig([{ code: 1 }], { limits: { retryDelayMs: 200 } });
+  const pending = rig.runner.list(rig.scope(ended.signal), false);
+  await until(() => rig.reads() === 1);
+  await sleep(40);
+  ended.abort();
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.equal(rig.reads(), 1);
+  await rig.runner.drain();
+});
+
+test('no retry for a refused form, a reply that parsed (an error reply or a plain list) or a failure that was not quick', async () => {
+  for (const reason of ['form-not-supported', 'command-not-found'] as const) {
+    const rig = retryRig([], { resolver: fakeResolver({ ok: false, reason }) });
+    assert.equal((await rig.runner.list(rig.scope(), false)).ok, false);
+    assert.deepEqual(rig.launches, [], reason);
+  }
+  const errorReply = retryRig([{ code: 1, stdout: '{"error":"boom"}' }]);
+  failedWith(await errorReply.runner.list(errorReply.scope(), false), 'command-failed');
+  assert.equal(errorReply.reads(), 1, 'an exit with a JSON reply is not retried');
+  const errorEntry = retryRig([{ code: 0, stdout: '{"changes":[],"status":[{"severity":"error","code":"x","message":"boom"}]}' }]);
+  failedWith(await errorEntry.runner.list(errorEntry.scope(), false), 'command-failed');
+  assert.equal(errorEntry.reads(), 1, 'an error entry in a reply is not retried');
+  const slow = retryRig([{ code: 1, delayMs: 80 }], { limits: { quickFailMs: 30 } });
+  failedWith(await slow.runner.list(slow.scope(), false), 'command-failed');
+  assert.equal(slow.reads(), 1, 'a failure that took long is not retried');
+  await slow.runner.drain();
+});

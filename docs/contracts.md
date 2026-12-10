@@ -1380,6 +1380,21 @@ exits with an error, or whose JSON reports an error entry, is `command-failed`;
 text that is not usable JSON is `reply-unusable`. At most two commands run at
 once across all roots; others wait within their request budget.
 
+**One retry.** Every command the runner starts only reads (`version`, `store list`,
+`list`, `status`, `instructions apply`), so a command that exits with an error
+within two seconds of starting, with nothing on stdout that parses as JSON, is
+started once more as a new process after a pause of a tenth of a second. A
+deadline, output or request stop, a start failure, a refused form, and any reply
+that parsed (an error entry or error object included) are final and never
+retried, and the second start is never retried. The retry runs inside the same
+per-command deadline, output limit and request timer (an ended request starts
+nothing), and the first attempt's output is already gone, so the reply budget is
+unchanged. A read therefore starts exactly the commands of its plan when nothing
+fails; a failure that persists is `command-failed` after two starts of that one
+command. The public reply is the same either way. The reason behind a
+`command-failed` (exit status, time taken, size of the output, never its text) is
+reported only to the runner's observer.
+
 - On Linux and macOS the command runs in its own process group, which is asked to
   end (`SIGTERM`) and killed after one second.
 - On Windows the service ends the process tree with `taskkill`, by full path:
