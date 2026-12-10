@@ -645,8 +645,9 @@ try {
     // Race: R2 is removed after the digest target, while the current-detail read is held.
     await view('page', 'history');
     await settled('page', 'P-removal');
-    // The paint that offers the newer digest can already request current detail.
-    await evaluate(`qa.holds.push({tag:'race',frame:'page',path:'/v1/plan',plan:'P-removal',before:true});true`);
+    // The paint that offers the newer digest can already request current detail. Hold the detail read
+    // itself (the one that asks for reported durations), not the first-page head poll that races it.
+    await evaluate(`qa.holds.push({tag:'race',frame:'page',path:'/v1/plan',plan:'P-removal',has:'reportedDurations',before:true});true`);
     fx.removeSurvivor();
     await wait('page', `!!d.querySelector('${H('P-removal', 'digest-newer')}')`, 'list observed the removal revision', 8000);
     await click('page', H('P-removal', 'digest-view-R2'));
