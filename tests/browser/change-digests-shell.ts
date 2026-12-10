@@ -31,7 +31,7 @@ qa.theme=mode=>{theme.mode=mode;Object.assign(theme.tokens,mode==='dark'?dark:li
 qa.release=tag=>{const out=qa.held.filter(h=>!tag||h.tag===tag);qa.held=qa.held.filter(h=>!out.includes(h));qa.holds=qa.holds.filter(h=>tag&&h.tag!==tag);out.forEach(h=>h.go());return out.length};
 qa.deviceKeys=ns=>[...(qa.devices[ns]??new Map()).keys()].sort();
 qa.deviceValues=ns=>[...(qa.devices[ns]??new Map()).values()];
-const matches=(h,f,q)=>(!h.frame||h.frame===f)&&h.path===q.path&&(h.plan===undefined||q.query?.plan===h.plan);
+const matches=(h,f,q)=>(!h.frame||h.frame===f)&&h.path===q.path&&(h.plan===undefined||q.query?.plan===h.plan)&&(h.has===undefined||(q.query!=null&&h.has in q.query));
 addEventListener('message',async e=>{
  const el=[...document.querySelectorAll('iframe')].find(x=>x.contentWindow===e.source),m=e.data;if(!el||m.channel!=='openchamber.sdk')return;const f=el.dataset.frame;
  const result=payload=>send(f,{type:'result',id:m.id,ok:true,payload});

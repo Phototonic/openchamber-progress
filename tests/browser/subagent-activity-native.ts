@@ -3,6 +3,7 @@ import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { startActivityHost } from './subagent-activity-host.ts';
+import { EARLIER_STEP } from '../../ui/shared/subagents.ts';
 import { nativeActions, partialCapture, readyRosterSnapshot, rosterSnapshot, runtimeFailure, screenshotFrame, screenshotSection, stableScreenshot, type RosterIds } from './subagent-activity-harness.ts';
 
 export async function nativeProductionViews(root: string, env: Record<string, string>, ids: RosterIds, evidence: any, activity: { start(): Promise<void>; stop(): Promise<void> }) {
@@ -34,7 +35,10 @@ export async function nativeProductionViews(root: string, env: Record<string, st
     assert.ok(!r.rows.some(x => x.session === ids.a), `${surface}: no root row for the session itself`);
     assert.ok(!r.rows.some(x => x.session === ids.b), `${surface}: the unrelated session never joins`);
     assert.ok(!r.rows.some(x => x.session === ids.n1), `${surface}: an idle child without a run or task is not listed`);
-    assert.ok(featured.length <= cap, `${surface}: featured rows bounded to ${cap}`);
+    // Before paging a surface shows the service's featured rows (at most `cap`) and the first pager
+    // step of the other records, as cards or quiet-group rows; nothing else is listed.
+    const step = EARLIER_STEP[surface.startsWith('page') ? 'page' : 'panel'];
+    assert.ok(r.rows.length <= cap + step, `${surface}: rows before paging bounded to ${cap} featured + ${step}`);
     const bound = r.rows.filter(x => x.session === ids.bound);
     assert.equal(bound.filter(x => x.facts.includes('accepted')).length, 1, `${surface}: the linked child's task facts appear once, on its latest run`);
     assert.ok(bound.some(x => !x.featured && x.recorded && x.ran === 'finished'), `${surface}: linked child's recorded finished run is folded, not running or done`);
@@ -54,10 +58,10 @@ export async function nativeProductionViews(root: string, env: Record<string, st
     evidence.panelRoster = sanitize(facts);
     evidence.stage = 'panel-roster';
     assertRoster(facts, 'rail', 6);
-    // Earlier list: the child's own handoff (Claimed) and distinct failed/interrupted native runs.
+    // Quiet group open: the child's own handoff (Says) and distinct failed/interrupted native runs.
     await evaluate(`(()=>{const d=document.querySelector('${census} [data-testid="observed-more"]');if(d)d.open=true;return !!d})()`, panel);
     const earlier = await snapshot(panel);
-    assert.ok(earlier.rows.some(x => !x.featured && x.facts.includes('claimed')), 'rail: registered child handoff shown as Claimed');
+    assert.ok(earlier.rows.some(x => x.facts.includes('claimed')), 'rail: registered child handoff shown as Says');
     assert.ok(earlier.rows.some(x => x.ran === 'failed') && earlier.rows.some(x => x.ran === 'interrupted'), 'rail: failed and interrupted runs stay distinct');
     evidence.panelEarlier = sanitize(earlier);
     evidence.panel = { roster: true, threeLayers: true, linkedOnce: true, noClutter: true, noCanary: true, noHorizontalOverflow: true };

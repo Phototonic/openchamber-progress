@@ -184,7 +184,7 @@ try {
   const guest = <T = any>(code: string) => evaluate<T>(`(()=>{const f=window.frame?.(${js(surface)}),w=f?.contentWindow,d=f?.contentDocument,n=d?.querySelector(${js(body)});${code}})()`);
   const wait = (condition: string, label: string) => until(() => guest(`return !!d && (${condition})`), `${surface}: ${label}`);
   const has = (selector: string) => `d.querySelector(${js(selector)})`;
-  diagnose = () => guest(`return {buttons:[...d.querySelectorAll('button')].slice(0,24).map(el=>({id:el.dataset.testid,text:el.textContent.trim().slice(0,80)})),calls:qa.requests.slice(-12).map(q=>[q.frame,q.path])}`);
+  diagnose = () => guest(`return {buttons:[...d.querySelectorAll('button')].slice(0,24).map(el=>({id:el.dataset.testid,text:el.textContent.trim().slice(0,80)})),calls:qa.requests.slice(-12).map(q=>[q.frame,q.path]),reading:n?{top:n.scrollTop,height:n.scrollHeight,client:n.clientHeight,windowY:w.scrollY,focused:d.activeElement===n,active:d.activeElement?.tagName+':'+(d.activeElement?.dataset?.testid??''),text:n.textContent.slice(0,40)}:null}`);
   const click = async (selector: string, index = 0) => {
     const xy = await until(() => guest<[number, number] | null>(`const el=d?.querySelectorAll(${js(selector)})[${index}];if(!el?.getClientRects().length)return null;
       f.scrollIntoView({block:'start',behavior:'instant'});el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
@@ -197,6 +197,24 @@ try {
     for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: k, code: k, windowsVirtualKeyCode: codes[k], ...(type === 'keyDown' && k === 'Enter' ? { text: '\r' } : {}) });
   };
   const focus = (selector: string) => guest(`const el=${has(selector)};el.focus();return el===d.activeElement`);
+  /**
+   * Presses End on the focused Document body and waits for it to reach the end. The Document view keeps
+   * the reading position across repaints (docs/ui.md, "Document"), but a repaint that lands between the
+   * key and the browser's scroll replaces the focused body, and the key then scrolls a node that has just
+   * left the page. Mark the node that receives the key: if the body was replaced before it scrolled,
+   * press again on the new one; if the same body never scrolls, that is a real failure.
+   */
+  const scrollDocumentToEnd = async (label: string) => {
+    const atEnd = 'n?.scrollTop>0&&n.scrollHeight-n.clientHeight-n.scrollTop<2';
+    for (let attempt = 0; ; attempt++) {
+      assert(await focus(body));
+      await guest(`n.dataset.keyTarget='1';return true`);
+      await key('End');
+      const outcome = await until(() => guest<string | null>(`return ${atEnd}?'scrolled':n&&!n.dataset.keyTarget?'replaced':null`), `${surface}: ${label}`);
+      if (outcome === 'scrolled') return;
+      assert(attempt < 5, `${surface}: ${label}: the Document body was replaced on every press`);
+    }
+  };
   const doc = (id: string) => `[data-testid="document-${id}"]`;
   const opened = () => evaluate<{ frame: string; url: string }[]>('qa.opened');
   const reads = (id: string) => evaluate<number>(`qa.requests.filter(q=>q.frame===${js(surface)}&&q.path==='/v1/document'&&q.query?.plan===${js(id)}).length`);
@@ -263,7 +281,7 @@ try {
     signatures.push(headings);
     const formatted = JSON.stringify(headings) === JSON.stringify(['H1:Sample plan', 'H2:Next steps', 'STRONG:Note:']);
     claim('uppercase .MD has formatted headings and emphasis', formatted, headings);
-    claim('preview is recorded, not the edited bound file', await guest(`return n.textContent.includes('Review the sample only.')&&!n.textContent.includes(${js(live.trim())})&&${has(doc('markdown'))}.textContent.includes(${js(comparisonBaseline ? 'The current file has not been rechecked since this capture.' : 'Current file not rechecked')})`));
+    claim('preview is recorded, not the edited bound file', await guest(`return n.textContent.includes('Review the sample only.')&&!n.textContent.includes(${js(live.trim())})&&${has(doc('markdown'))}.textContent.includes(${js('The current file has not been rechecked since this capture.')})`));
     claim('body remains focusable and scroll-keyed', await guest(`return n.tabIndex===0&&n.dataset.scrollKey?.startsWith('doc-')`));
     if (formatted) {
       const states = await markState();
@@ -511,7 +529,7 @@ try {
     const old = f.store.get(fx.source, 'find')!;
     const same = await captureDocument(file('find.md'), f.root, async () => {}, old.document);
     f.store.apply({ op: 'change', plan: 'find', oid: oid('find'), rev: old.revision, changes: [{ id: 'T', status: 'working' }] }, { ...f.actor, sessionId: 'find' }, same);
-    await wait(`!!${has('[data-testid="progress-legend"]')}?.textContent.includes('1 in progress')&&!!n&&!!${has(field)}&&!${has('[data-qa-old]')}`, 'reader repainted after an unrelated revision');
+    await wait(`!!${has('[data-testid="plan-progress"] [data-testid="progress-bar"]')}?.getAttribute('aria-label').includes('1 in progress')&&!!n&&!!${has(field)}&&!${has('[data-qa-old]')}`, 'reader repainted after an unrelated revision');
     await settle();
     s = await findState();
     check('board: repaint keeps query, caret, current match and reading position', s.value === 'review the draft' && s.count === '2/2' && s.focus === 'doc-find-field' && Math.abs(s.top - topBefore) <= 2 && await guest(`const fl=${has(field)};return fl.selectionStart===3&&fl.selectionEnd===7`), { ...s, topBefore });
@@ -635,7 +653,7 @@ try {
     const fits = await guest<{ page: boolean; bar: boolean; targets: number[] }>(`const bar=${has(findBar)}.getBoundingClientRect();
       return {page:d.documentElement.scrollWidth<=w.innerWidth+1,bar:bar.left>=0&&bar.right<=w.innerWidth+1,targets:[...d.querySelectorAll('.ap-find-toggle,.ap-find-step')].map(b=>Math.round(Math.min(b.offsetWidth,b.offsetHeight)))}`);
     check('rail 390: tap Next reveals the far match; controls fit with 44px targets', s.count === '2/2' && s.visible && s.focus === 'doc-find-next' && fits.page && fits.bar && fits.targets.every(x => x >= 44), { s, fits });
-    check('rail 390: capture qualifications stay visible with Find open', await guest(`return ${has(doc('find'))}.textContent.includes('Current file not rechecked')`));
+    check('rail 390: capture qualifications stay visible with Find open', await guest(`const nr=${has(doc('find'))}.querySelector('[data-testid="document-not-rechecked"]');return nr?.querySelector('[aria-hidden="true"]')?.textContent==='not rechecked'&&nr.querySelector('.ap-sr')?.textContent==='The current file has not been rechecked since this capture.'&&nr.getBoundingClientRect().width>0`));
     await shotHere('find-phone-active');
     await tap('[data-testid="doc-find-next"]'); await settle();
     const railWrap = await findState();
@@ -698,25 +716,22 @@ try {
       await wait(`!!${has('.ap-tasks[data-complete]')}&&Math.abs(w.scrollY-${savedList})<=2`, 'List resumes the lower reading');
       check(`${s}: List restores the same lower reading after visiting Map`, true, { savedList });
       await click(documentButton); await wait('!!n', 'same capture opened again');
-      assert(await focus(body)); await key('End');
-      await wait('n?.scrollTop>0&&n.scrollHeight-n.clientHeight-n.scrollTop<2', 'end of the saved capture');
+      await scrollDocumentToEnd('end of the saved capture');
       const savedDocument = await guest<number>('return n.scrollTop');
       const old = f.store.get(fx.source, id)!;
       const unchanged = await captureDocument(file(captureName), f.root, async () => {}, old.document);
       f.store.apply({ op: 'change', plan: id, oid: oid(id), rev: old.revision, changes: [{ id: 'T0', status: 'working' }] }, actor, unchanged);
       assert.equal(f.store.get(fx.source, id)!.document.captureId, old.document.captureId, 'fixture revision keeps the same capture');
-      await wait(`!!${has('[data-testid="progress-legend"]')}?.textContent.includes('1 in progress')&&n?.scrollTop>=${savedDocument - 2}`, 'unrelated revision with retained Document position');
+      await wait(`!!${has('[data-testid="plan-progress"] [data-testid="progress-bar"]')}?.getAttribute('aria-label').includes('1 in progress')&&n?.scrollTop>=${savedDocument - 2}`, 'unrelated revision with retained Document position');
       check(`${s}: same capture retains offset on progress-only revision`, true, { savedDocument });
       await report(id, captureName, '# Replacement capture\n\n' + longText);
       await wait(`n?.textContent.startsWith('Replacement capture')&&n.scrollTop===0`, 'new capture resets position');
       check(`${s}: new capture retires the old reading position`, true);
-      assert(await focus(body)); await key('End');
-      await wait('n?.scrollTop>0&&n.scrollHeight-n.clientHeight-n.scrollTop<2', 'replacement capture scrolled');
+      await scrollDocumentToEnd('replacement capture scrolled');
       await leave(); await open('literal-txt'); await leave(); await open(id);
       await wait(`n?.textContent.startsWith('Replacement capture')&&n.scrollTop===0`, 'A → B → A starts at capture top');
       check(`${s}: plan round trip does not restore a previous reading`, true);
-      assert(await focus(body)); await key('End');
-      await wait('n?.scrollTop>0&&n.scrollHeight-n.clientHeight-n.scrollTop<2', 'capture scrolled before reload');
+      await scrollDocumentToEnd('capture scrolled before reload');
       const load = await evaluate<number>(`qa.reload(${js(s)})`);
       await wait(`qa.loaded[${js(s)}]===${load}&&!!${has(documentButton)}`, 'guest fixture reloaded');
       await open(id);

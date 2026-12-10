@@ -1,0 +1,32 @@
+{
+  "args": [
+    "list",
+    "--archived",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changes": [
+      {
+        "name": "2026-01-05-fix-typo",
+        "completedTasks": 1,
+        "totalTasks": 1,
+        "lastModified": "2026-01-01T00:00:00.000Z",
+        "status": "complete",
+        "archived": true
+      },
+      {
+        "name": "2026-01-10-retire-old-format",
+        "completedTasks": 1,
+        "totalTasks": 3,
+        "lastModified": "2026-01-01T00:00:00.000Z",
+        "status": "in-progress",
+        "archived": true
+      }
+    ],
+    "root": {
+      "path": "<run>",
+      "source": "nearest"
+    }
+  }
+}

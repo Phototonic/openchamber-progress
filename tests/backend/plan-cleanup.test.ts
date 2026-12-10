@@ -10,7 +10,15 @@ import { cleanupFixture, documentText } from '../fixtures/cleanup.ts';
 
 const code=(expected:string)=>(e:any)=>e.code===expected;
 const rows=(s:Store,table:string,source='source-fixture',plan='P-done')=>s.db.prepare(`SELECT * FROM ${table} WHERE source=? AND ${table==='plans'?'id':'plan'}=?`).all(source,plan);
-function message(child:ChildProcess){return once(child,'message',{signal:AbortSignal.timeout(10000)}).then(([v])=>v as any);}
+// A worker is a cold node process: under a saturated runner its start-up alone can pass ten seconds, so the wait is
+// generous, and a worker that ends without replying says so instead of surfacing as an anonymous timeout.
+function message(child:ChildProcess){
+  const stop=new AbortController();let late:NodeJS.Timeout|undefined;
+  const reply=once(child,'message',{signal:stop.signal}).then(([v])=>v as any);
+  const ended=once(child,'exit',{signal:stop.signal}).then(([code,signal])=>{throw new Error(`worker ended without a reply (exit ${code}, signal ${signal})`);});
+  const silent=new Promise<never>((_,reject)=>{late=setTimeout(()=>reject(new Error('worker sent no reply within 60 s')),60000);});
+  return Promise.race([reply,ended,silent]).finally(()=>{clearTimeout(late);stop.abort();});
+}
 function worker(f:ReturnType<typeof cleanupFixture>,mode:string,input:unknown){return fork(new URL('../fixtures/cleanup-worker.ts',import.meta.url),[f.store.file,mode,JSON.stringify(input),JSON.stringify(f.actor),JSON.stringify(f.capture())],{stdio:['ignore','ignore','ignore','ipc']});}
 async function kill(child:ChildProcess){const exit=once(child,'exit');child.kill('SIGKILL');await exit;}
 function healthy(s:Store){assert.equal(s.db.prepare('PRAGMA integrity_check').get()!.integrity_check,'ok');assert.deepEqual(s.db.prepare('PRAGMA foreign_key_check').all(),[]);}

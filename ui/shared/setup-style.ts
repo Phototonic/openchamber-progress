@@ -28,6 +28,8 @@ export const SETUP_CSS = `
 .ap-setup-status-details>:not(summary){max-inline-size:72ch;overflow-wrap:anywhere}
 .ap-setup-status-details[open]>p+p,.ap-setup-status-details[open]>p+.ap-setup-disclose{margin-block-start:6px}
 .ap-setup .ap-setup-guidance{font-size:13px;max-inline-size:66ch}
+.ap-setup-guide-link{display:inline-flex;align-items:center;align-self:flex-start;min-block-size:24px;font-size:12px;text-align:start}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-setup-guide-link{min-block-size:44px}}
 .ap-setup-recording{color:var(--oc-fg);font-weight:600}
 .ap-setup-folder-default{overflow-wrap:anywhere;margin-block-start:4px}
 [data-testid="setup-folder-hint"]:not(:empty){margin-block-start:6px}

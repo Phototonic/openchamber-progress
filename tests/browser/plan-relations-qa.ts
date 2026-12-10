@@ -190,7 +190,8 @@ try {
   await click('panel',`${hook('item-toggle-ship')} summary`);
   await wait('panel',`d.querySelector('${hook('task-facts-ship')} [data-dep-state="unknown"]')?.textContent.includes('source-alpha/api/verify')`,'unknown List stub');
   assert.equal(await evaluate('qa.repaintedReady'),false,'overtaken response must not restore Ready');
-  await click('panel',`${hook('summary-open-handoff')} button`);
+  await click('panel',hook('more-trigger'));
+  await click('panel',hook('more-summary-handoff'));
   await wait('panel',`d.querySelector('${hook('summary-text')}')?.value.includes('No ready next step is recorded')`,'unknown Handoff has no ready suggestion');
   checks.push('At narrow width, deletion replaces readiness with unknown; delayed done cannot restore Ready; Handoff has no suggestion');
   await click('panel',hook('summary-close'));

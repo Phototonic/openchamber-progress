@@ -20,7 +20,13 @@ await checkReadingSurfaces(fx => {
     fx.reportMap('P-map', { op: 'revise', items: items.map(i => i.id === 'I' ? { ...i, title: 'documentation'.repeat(12) } : i) });
     await run("qa.show(['panel'],360)");
   }
+  // Preview completions is a row of More; List shows the toggle only while the preview is open, as its close control.
   const toggle = hook('preview-toggle') + ' button';
+  const previewFromMore = async () => {
+    await click(hook('more-trigger'));
+    await click(hook('more-preview-completions'));
+    await wait(node(list) + "?.getAttribute('aria-pressed') === 'true'");
+  };
   const option = node(hook('preview-item-C'));
   await click(hook('plan-view-list') + ' button');
   if (frame === 'panel') await wait(node(hook('item-I')) + "?.textContent.includes('documentationdocumentation')");
@@ -70,9 +76,10 @@ await checkReadingSurfaces(fx => {
   await guest(card('C') + '.focus()');
   await key('Escape');
   await wait('!' + node(hook('map-preview')) + ' && ' + node(start));
-  await wait(node(hook('map-arrow-key')) + "?.textContent.includes('Dashed: skipped')");
-  await click(list);
-  await click(toggle);
+  await wait(node(hook('map-arrow-key')) + "?.textContent.includes('Dash: skipped')");
+  // Chosen from the dependency map: More switches to List with the preview open.
+  await previewFromMore();
+  await wait(node(toggle) + "?.getAttribute('aria-expanded') === 'true'");
   await click(hook('preview-item-B'));
   const result = node('.ap-completion-preview [role=status]');
   await wait(result + "?.textContent.includes('None')");
@@ -92,7 +99,7 @@ await checkReadingSurfaces(fx => {
   if (frame === 'page') fx.reportMap('external-review', { op: 'change', changes: [{ id: 'check', status: 'done' }] });
   else fx.reportMap('P-map', { op: 'change', changes: [{ id: 'C', status: 'working' }] });
   await wait('!' + option);
-  await wait('d.activeElement === ' + node(toggle));
+  await wait('!' + node(toggle) + " && d.activeElement.matches('.ap-tasks-h')");
   // Start again from the current map. A change in another plan can invalidate the
   // result without changing this plan's revision. A local revision must do so too.
   await click(map);
@@ -109,13 +116,30 @@ await checkReadingSurfaces(fx => {
   await wait("d.activeElement.matches('.ap-map-card') && d.activeElement.tabIndex === 0 || d.activeElement.closest('[data-testid=plan-view-map]')");
   if (frame === 'page') await wait(node(hook('map-region')) + '.dataset.revision === ' + JSON.stringify(mapRevision));
   await click(list);
-  if (frame === 'panel') {
-    await click(toggle);
+  await wait('!' + node(toggle));
+  // List's toggle is the close control: it closes the preview and focus stays on a real control.
+  await previewFromMore();
+  await wait(node(hook('preview-item-C')));
+  // Close it the way a keyboard user does: the toggle holds focus, so when it leaves, the frame's
+  // fallback moves focus to the Tasks heading (a scripted click would leave focus on More).
+  await guest(node(toggle) + '.focus()');
+  await wait('d.activeElement === ' + node(toggle));
+  await key('Enter');
+  await wait('!' + node(toggle) + ' && !' + node(hook('preview-item-C')));
+  await wait("d.activeElement.matches('.ap-tasks-h')");
+  {
+    await previewFromMore();
     await guest(option + '.focus()');
-    await run("qa.partialPreviewRelations='panel'");
+    await run('qa.partialPreviewRelations=' + JSON.stringify(frame));
     fx.reportMap('P-map', { op: 'change', changes: [{ id: 'C', status: 'done' }] });
     await wait(node(hook('preview-unavailable')));
     await wait('!' + node(toggle) + ' && !' + result);
     await wait("d.activeElement.matches('.ap-tasks-h')");
+    // With incomplete coverage More still offers the preview and List answers with the unavailable note.
+    await previewFromMore();
+    await wait(node(hook('preview-unavailable')) + ' && !' + node(toggle));
+    // The fixture is shared with the next surface: put the recorded state back.
+    await run('qa.partialPreviewRelations=null');
+    if (frame === 'page') fx.reportMap('P-map', { op: 'change', changes: [{ id: 'C', status: 'pending' }] });
   }
 });

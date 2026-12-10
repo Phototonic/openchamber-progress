@@ -1,0 +1,14 @@
+{
+  "args": [
+    "list",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changes": [],
+    "root": {
+      "path": "<run>",
+      "source": "nearest"
+    }
+  }
+}

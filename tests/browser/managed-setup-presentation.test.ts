@@ -55,7 +55,7 @@ function render(progress?:ManagedFreshStepProgress,locale='en',diagnostics:strin
   const nodes=(node:any):any[]=>[node,...node.children.flatMap((child:any)=>typeof child==='string'?[{text:child,dataset:{}}]:nodes(child))];
   const all=nodes(root);
   const node=(id:string)=>all.find(n=>n.dataset.testid===id);
-  return {all,nodes,node,text:all.map(n=>n.text).join(' '),has:(id:string)=>!!node(id),paint,sent,field,statusReads:()=>statusReads};
+  return {exports,all,nodes,node,text:all.map(n=>n.text).join(' '),has:(id:string)=>!!node(id),paint,sent,field,statusReads:()=>statusReads};
 }
 
 const defaultStoreRoot='/example/opencode/openchamber-progress';
@@ -134,7 +134,9 @@ for(const locale of ['en','ru','zh-CN'])test(`managed ${locale}: verification an
     const lead=shown.all.slice(1,shown.all.indexOf(disclosure)).map(n=>n.text);
     assert.equal(lead[0],status);
     assert.ok(lead.includes(next),'recovery or recording is visible');
-    for (const fact of [words.configured,words.complete,words.unknown,words.observation,words.privilege,words.lifecycle,words.reach]) assert.ok(facts.includes(fact));
+    const tail=shown.exports.setupStatusTail({mode:'unknown',observation:'unknown'},locale);
+    for (const fact of [words.configured,words.complete,words.unknown,tail.fullAccess,tail.restart!,tail.reload!]) assert.ok(facts.includes(fact));
+    for (const gone of [words.observation,words.privilege,words.lifecycle,words.reach]) assert.ok(!facts.includes(gone),'the long paragraphs leave a configured store\'s details');
     assert.ok(!facts.includes(next),'no duplicate lead guidance');
     if (state==='verified') assert.ok(shown.all.indexOf(shown.node('setup-disable'))<shown.all.indexOf(disclosure));
   }

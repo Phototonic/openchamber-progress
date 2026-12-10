@@ -1,6 +1,6 @@
 {
   "name": "openchamber-agent-progress-probe",
-  "version": "1.11.1",
+  "version": "1.12.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -25,7 +25,7 @@
       "marks": true,
       "attach": false,
       "capabilities": ["sessions"],
-      "service": { "entry": "build/service/main.js", "runtime": "host", "permissions": {} },
+      "service": { "entry": "build/service/main.js", "runtime": "host", "permissions": { "exec": ["openspec", "node", "taskkill"] } },
       "sessionEvents": { "events": ["turn-finished", "turn-failed", "turn-started"] }
     }
   },

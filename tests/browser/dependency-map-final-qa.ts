@@ -251,7 +251,10 @@ export async function productionMapQa(d: Driver) {
       }
       const mark=await evaluate<number>('qa.replies.length'),stable=await positions(s);await polls(s);
       const idle=await evaluate<any[]>(`qa.replies.slice(${mark}).filter(r=>r.frame==='${s}')`);
-      check(`${name}:unchanged-polls-no-detail-graph`,!idle.some(r=>['/v1/plan','/v1/plan-graph'].includes(r.path))&&JSON.stringify(stable)===JSON.stringify(await positions(s)));
+      // An unchanged poll may re-read only the selected plan's first-page head (docs/ui.md, Waiting delegation notes): at most
+      // one head per completed poll for the one plan with ready detail; never a detail read or a graph.
+      const completedPolls=idle.filter(r=>r.path==='/v1/plans'&&r.status===200).length,heads=idle.filter(r=>r.path==='/v1/plan'&&r.head).length;
+      check(`${name}:unchanged-polls-no-detail-graph`,!idle.some(r=>r.path==='/v1/plan'&&!r.head||r.path==='/v1/plan-graph')&&heads<=completedPolls&&JSON.stringify(stable)===JSON.stringify(await positions(s)),undefined,{completedPolls,heads});
       const peer=s==='page'?'panel':'page';
       await evaluate(`qa.holds.push({tag:'hidden-large',path:'/v1/plan',frame:'${s}',cursor:true});true`);await reload(s);
       await wait(s,`qa.held.some(h=>h.tag==='hidden-large')`,'held paged detail');
