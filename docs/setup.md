@@ -13,7 +13,8 @@ the existing report tool, inline skill and native guidance.
 Approval includes **Add a plugin to OpenCode** and **Allow and enable**. Plugin
 code runs inside OpenCode with the account's full access, like the extension's
 service. Declining approval or a host policy refusal is not bypassed. Installation
-approval alone does not authorize selecting existing progress data.
+approval alone does not authorize selecting existing progress data. Reports are
+explicit, and tool access still depends on host policy.
 
 Open **Agent progress → Setup**. Leave **Progress folder** empty to use the
 recommended private folder shown below the field (`openchamber-progress` inside
@@ -39,12 +40,19 @@ canonical `XDG_DATA_HOME` plus `opencode`, or HOME/homedir plus
 `.local/share/opencode` **only when XDG data is absent**. An invalid explicit XDG
 value is an error, not permission to fall back. `XDG_STATE_HOME`,
 `AGENT_PROGRESS_BINDING`, package siblings and project folders are not production
-managed discovery selectors. No root scanning or automatic legacy adoption occurs.
+managed discovery selectors (`XDG_STATE_HOME` still places the OpenSpec runtime
+folder described [below](#openspec-changes-command-permission-and-runtime-folder),
+which is not a binding, marker or store and selects none). No root scanning or
+automatic legacy adoption occurs.
 
 Opening Setup, inspecting status or loading an unconfigured companion creates no
 binding directory, marker, descriptor or store. Confirmed configuration creates
 product state (0700 directories and 0600 files on Linux and macOS; ordinary
 per-user folders with the profile's default inherited permissions on Windows). Mutable state never lives in the extension code folder.
+The one other folder the product makes, the OpenSpec runtime folder, is created
+only by an OpenSpec read that starts the `openspec` command, never by opening
+Setup, inspecting status, loading a companion or reading changes through files,
+so these statements stay true as written.
 After configuration, the next eligible native context/report boundary can activate
 a previously dormant companion; no global install or automatic restart is needed.
 
@@ -86,19 +94,35 @@ unchanged. This is presentation only: step requests, journal, deadlines, budgets
 and platform checks are unchanged.
 
 Setup leads with the current status and what to do next. Recording status and
-recovery actions stay visible. A collapsed, keyboard-operable **Details** contains
-installation and load observations, internal steps, and explanations of account
-access, delivery, lifecycle and managed coverage. A differing loaded version or
-fingerprint still gives a visible warning. Fresh review retains **What Setup
-changes on this computer** and its visible consent line, whether or not that
-disclosure was opened.
-The **Settings** gear opens **Setup** without leaving the current session,
-even when there is no readable plan. **Back** returns focus to the gear.
+recovery actions stay visible. A collapsed, keyboard-operable **Details** of a
+configured Setup contains the installation and load status lines, one sentence on
+full account access, and two conditional lines: that stopping or changing
+recording may need an OpenCode restart (shown unless delivery is known to be a
+watched managed file), and that the current version may need a reload or an
+OpenCode restart to load (shown unless the loaded observation matches). It ends
+with a **How setup works** link to this guide. The longer explanations of load
+observation, delivery, lifecycle and managed coverage live here, in the sections
+below, and not in the panel. A differing loaded version or fingerprint still
+gives a visible warning. Fresh review and the confirmation steps retain **What
+Setup changes on this computer**, the full account-access, lifecycle and coverage
+wording and the visible consent line, whether or not Details was opened. A Setup
+that is not yet configured, or whose store is invalid, keeps the full
+explanations in its Details.
+
+The guide link is the only fixed outbound address in the UI:
+`https://github.com/Phototonic/openchamber-progress/blob/main/docs/setup.md`.
+Nothing is requested before the link is activated. Activating it asks the host
+once to open that address, through the same host opener as other external links;
+the UI never opens it itself, and the link is withheld when the host offers no
+opener. A refusal shows a short failure notice.
+On the rail, **More → Settings → Setup** opens **Setup** without leaving the current
+session, even when there is no readable plan; the board's **Settings** gear does the
+same. **Back** returns focus to the control that opened it.
 Language follows **Settings → Language**, including before setup is complete; changing it never confirms a
 Setup action. Troubleshooting's Advanced details and copied support summary
 retain the diagnostic vocabulary needed for support.
 
-![Fresh Setup with the recording state, optional progress folder and collapsed technical disclosure (synthetic example)](images/setup-fresh.png)
+![Fresh Setup at phone width in dark theme: the recording state, the optional progress folder with the recommended folder, Review configuration and a collapsed Details disclosure (synthetic example)](images/setup-fresh.png)
 
 Each request has a 17-second work deadline and an 18-second response deadline
 below the host's 20-second limit, and no step starts a process. Health remains
@@ -119,8 +143,9 @@ becomes evidence of absent state or permission to write.
 | External local/remote server, terminal OpenCode, isolated spaces, VS Code | Not delivered or captured by this extension-managed path. Shared directories do not extend its reach. |
 | Legacy plugin or explicit host **Add to global config** entry | Independent of the extension and can outlive its disable/removal. Deliberately remove that separate entry; the extension never silently edits user configuration. Do not add one for normal setup. |
 
-The service currently reports delivery mode as unknown, so Setup and reporting
-health explain these alternatives rather than claiming to know the live mode.
+The service currently reports delivery mode as unknown, so Setup shows its
+restart line and reporting health explains these alternatives rather than
+claiming to know the live mode.
 Closing a progress view does not disable capture. Disable/removal retains the
 store, binding, expected metadata and history. Reinstallation validates retained
 state; it does not reset it. An in-flight report held at read permission cannot
@@ -413,7 +438,10 @@ was additionally checked through an explicit updater-module call, not a UI offer
 When an update requests an added capability, the host opens its approval dialog.
 **Not now does not roll back the package**: in the tested host the new files/version
 were already installed, while the new capability remained ungranted and its use
-was refused. **Review permissions → Allow and enable** grants it later.
+was refused. **Review permissions → Allow and enable** grants it later. The
+release that adds OpenSpec reading is such an update: it widens the declared
+programs, so it needs the one review described in
+[OpenSpec changes](#openspec-changes-command-permission-and-runtime-folder).
 
 Agent Progress no longer fetches version metadata or displays an official-main
 notice. For at least one release, authenticated `GET /v1/extension-update` remains
@@ -465,6 +493,140 @@ not chmod host-installed code or promise private payload permissions. Inspected
 Git updates use two renames, and ZIP replacement also has an absent-path interval:
 neither is a gap-free atomic exchange. Ownership-manifest release selection and
 hash-attested payload descriptions apply only to retained legacy installations.
+
+## OpenSpec changes: command, permission and runtime folder
+
+Agent Progress can show a worktree's OpenSpec changes in its views. It only
+reads: nothing is ever written to a project, an OpenSpec store or OpenSpec's own
+registry. It uses the `openspec` command when that can be done safely and
+otherwise reads the change files itself, with the default schema's rules, and says
+which it did and why.
+
+### Permission review
+
+The release that adds OpenSpec reading declares the programs the service may
+start: `openspec`, `node` and `taskkill`. OpenChamber shows all three in its
+approval dialog under **Run a local service**. Because the host compares the
+approved scope as a whole, an installation approved for an earlier release must
+choose **Review permissions → Allow and enable** once after updating. Until it
+does, the host refuses the service and the progress views show their ordinary
+service-unavailable state, not an empty library; **Not now** does not roll the
+package back. The extension asks for no approval of its own, and no other host
+capability is added.
+
+What is actually started, and the only thing, is:
+
+- the `openspec` command, directly when it is a native program;
+- `node`, only to run OpenSpec's own entry script when `openspec` is installed as
+  an npm Node script, and never for anything else;
+- on Windows `taskkill`, the system's own tool, only to stop a command the
+  service started (a deadline or the output limit). It is listed on every system
+  because the host lists programs by name, but it runs on Windows only.
+
+These start only while the service answers an OpenSpec read. Health, Setup, every
+permission check, capture control, reporting, the companion, every progress read
+and every OpenSpec read answered through files start no process, on any system,
+Windows included. That makes the OpenSpec read the one exception to the earlier
+statement that the runtime starts no process; the project owner approved it. No
+shell, command interpreter or launcher script (`.cmd`, `.bat`) is ever started.
+The host shows the list but does not confine what a service starts, so the
+service confines itself: it resolves the program itself from the folders on its
+search path that lie outside the project being read, starts only a fixed list of
+read-only commands with a fixed environment, never starts the command inside a
+project, and stops it when it takes too long. The exact rules are in the
+[contract guide](contracts.md#command-route-permission-and-enforcement).
+
+### Which installations use the command
+
+The command is used only for a release in the tested list, currently **2.2.0** and
+**2.3.0** (an exact list, not a range; an untested patch release such as 2.3.1 is
+not in it), and only in a form the service can start safely:
+
+- a native `openspec` program; or
+- OpenSpec's own npm package (`@fission-ai/openspec`) installed globally, whose
+  entry script the service starts with a native `node` found on the same search
+  path.
+
+Everything else is read through files, and the route line says why: the command
+was not found; this way of installing it is not supported (a wrapper script, a
+script for another interpreter, a version manager's shim folder, another package
+manager's layout, a `.bat`, a `.cmd` that is not an npm launcher, a local `.bin`
+launcher on Windows, a version that is not a plain number); its version is not
+supported yet (naming the version, for a release outside the tested list or a
+reported version that differs from the installed package's); or the command
+cannot be used for this folder (the service's runtime folder or the link in it
+could not be used). Reading through files covers the default schema only, says so
+("standard layout only"), and cannot list registered stores. A newer upstream
+release reads through files until a release of this extension has tested it.
+
+On Debian and Ubuntu, Node may be installed as `nodejs`. The service starts only a
+program still named `node` after links are resolved: if only `nodejs` is on the
+search path the command is reported as not found, and if `node` is a link to
+`nodejs` the installation form is reported as not supported. Either way the
+change files are read directly. This affects an `openspec` installed as an npm
+Node script only; a native `openspec` needs no `node`. The command becomes
+usable when the first `node` on the search path is a real program named `node`
+(the Node installation's own folder placed first, for example).
+
+On Windows the command is allowed too, by the same owner decision. The service
+looks `openspec` up through `PATH` and `PATHEXT`; a native `openspec.exe` is
+started as is, and the launcher `openspec.cmd` of a global npm installation is
+neither read nor run: the service finds OpenSpec's package in the fixed place
+beside it (`node_modules\@fission-ai\openspec`) and starts its entry script with
+`node.exe`. A `node.cmd`, a `.bat` and any other launcher are refused. How this is
+verified, and what is not, is in the
+[compatibility guide](compatibility.md#openspec-change-reading).
+
+### The service runtime folder
+
+Every command is started in a short-lived folder of the service's own, never in a
+project, so that start-up configuration files in a repository are never loaded and
+code they name never runs. These folders live in the **service runtime folder**,
+`agent-progress-runtime`, under your state folder: `XDG_STATE_HOME` when it is set
+to an absolute path, otherwise `.local/state` in your home folder on Linux and
+macOS, and `%LOCALAPPDATA%` on Windows. A relative or otherwise unusable explicit
+`XDG_STATE_HOME` is an error, not a reason to use another folder. It is separate
+from the managed binding folder, the progress store and the extension's code
+folder.
+
+- It is created by the first OpenSpec read that starts the command, and by nothing
+  else. Opening Setup, status, health, inspection and reading changes through
+  files create and touch nothing there, so the statements above that these create
+  nothing stay true. On Linux and macOS that read may also create `.local` and
+  `.local/state` if they are missing; on Windows `%LOCALAPPDATA%` must already
+  exist.
+- Its permissions follow the rule for product state: 0700 directories on Linux and
+  macOS, where the service also refuses to use a folder that is a link, belongs to
+  someone else or is writable by group or others, and ordinary per-user folders
+  with the profile's default inherited permissions on Windows, where it only
+  checks that the folders are real directories on a local drive path (no
+  ownership or access-list check is made, as for the rest of the product on
+  Windows).
+- Inside is one `runs` folder, and in it a folder with a random 32-character name
+  for each command, holding either nothing or one link named `openspec` (a symbolic
+  link, or a junction on Windows) to the project's real `openspec` folder. Each is
+  removed when its command has exited: the link first, as a link, then the empty
+  folder. The service never deletes recursively. Folders that could not be removed
+  stay until the service clears them before its first command of a later run (only
+  those older than about 75 seconds, with exactly that shape) or until you remove
+  them.
+- Nothing in it is needed after the service stops. Disabling or removing the
+  extension leaves it in place.
+
+To remove it, stop the service first (disable the extension), then check inside
+`runs` before deleting anything. A run folder may hold a link that points **into a
+project's real `openspec` folder**. Remove such a link as a link, and the empty
+folder after it. Do not delete the runtime folder with a recursive delete, a
+synchronisation or clean-up tool, or any tool that follows junctions or symbolic
+links: such a tool could delete the project's OpenSpec files through the link. If
+you are not sure a tool removes a link itself and not what it points to, remove
+the links one by one by hand. Removing the folder loses no history and affects no
+plan; the service creates it again when needed.
+
+If the extension is reverted to a release without OpenSpec reading, the folder
+and its leftovers remain and can be removed the same way. A later release without
+the declaration asks the host for one more permission review, because the
+comparison is an equality.
 
 ## Data, failure and rollback
 
@@ -580,7 +742,12 @@ guide. Historical companion-update confirmations are not the managed update path
 Native filesystem protection uses existing JavaScript and ordinary Node
 filesystem calls only. No process is started for any permission check, no ACL is
 queried, applied or repaired, and no native helper, compiler or module is part of
-the runtime. State lives under the user's profile and relies on its default
+the runtime. The runtime's one process exception, owner-approved and the same on
+every system, is the OpenSpec read: only while answering it may the service start
+the `openspec` command, `node` when that command is a Node script, and `taskkill`
+to stop a command it started
+([below](#openspec-changes-command-permission-and-runtime-folder)); health,
+Setup and every permission check start nothing. State lives under the user's profile and relies on its default
 per-user permissions, like other per-user applications. This was a maintainer
 decision ([#172](https://github.com/Phototonic/openchamber-progress/issues/172)):
 starting Windows PowerShell synchronously for each check (one to two seconds each)
@@ -616,7 +783,8 @@ at tag `v2.7.1`). Migration and fresh setup run as separate inspection pages and
 confirmed steps. The 17-second work and 18-second response deadlines sit below the
 host limit; the undelayed runner gates each request at eight seconds. The native
 suite also exercises pause/reopen/resume, and an independent observer asserts
-that the service starts no process. Failed-worker and late-worker cases are
+that the service starts no process for health and Setup (an OpenSpec read is the
+one stated exception, proven separately). Failed-worker and late-worker cases are
 portable-only. Native results remain
 pending CI; these are acceptance budgets, not a latency guarantee for every
 machine.

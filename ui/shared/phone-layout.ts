@@ -69,8 +69,8 @@ const COARSE_RULES = `
 .ap-info-btn{width:${T};height:${T}}
 .ap-rfacts-term .ap-info-btn{width:${T};height:${T}}
 .ap-link:not(.ap-map *){display:inline-flex;align-items:center;min-height:${T};min-width:${T}}
-.ap-trow>summary.ap-trow-line,.ap-obs-x>summary.ap-obs-line,.ap-fold>summary,.ap-group>summary{min-height:${T}}
-:is(.ap-details,.ap-doc,.ap-health-details,.ap-obs-more,.ap-digest-entry)>summary{min-height:${T};min-width:${T};padding-top:13px;padding-bottom:13px;line-height:18px}
+.ap-trow>summary.ap-trow-line,.ap-fold>summary,.ap-group>summary{min-height:${T}}
+:is(.ap-details,.ap-doc,.ap-health-details,.ap-digest-entry)>summary{min-height:${T};min-width:${T};padding-top:13px;padding-bottom:13px;line-height:18px}
 .ap-chip>b{white-space:normal;overflow-wrap:anywhere}
 `;
 const scoped = (prefix: string) => COARSE_RULES.trim().split('\n').map((rule) => {

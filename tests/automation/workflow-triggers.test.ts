@@ -197,8 +197,12 @@ test('Windows selects fast PR/push checks and full release, weekly and manual jo
   const windows = source.split('\n  windows-native:\n')[1].split('\n  publish:\n')[0];
   assert.ok(windows.includes("AP_WINDOWS_FULL: ${{ needs.gate.outputs.windows_full == 'true' && '1' || '0' }}"));
   assert.match(windows, /name: Fetch released Windows migration fixture\n        if: env.AP_WINDOWS_FULL == '1'\n        run: git fetch --no-tags origin tag v1\.1\.1/);
-  assert.match(windows, /\$runs = @\('windows-platform', 'windows-service'\)/);
+  assert.match(windows, /\$runs = @\('windows-platform', 'windows-service', 'windows-openspec', 'openspec-cli-real'\)/);
   assert.match(windows, /--test-concurrency=1 tests\/backend\/\$\(\$run\.File\)\.test\.ts/);
+  // The tested OpenSpec releases are installed from their lock files with scripts off, after the dependency install and before the tests.
+  assert.ok(windows.includes('AP_OPENSPEC_REAL_ROOT: ${{ github.workspace }}\\.temp\\openspec-real'));
+  assert.match(windows, /name: Install the tested OpenSpec releases\n[\s\S]*installRelease\(\{ version, prefix: join\(root, version\)[^\n]*\n[\s\S]*- name: Test Windows setup, storage and capture/);
+  assert.ok(windows.indexOf('run: bun install --frozen-lockfile') < windows.indexOf('name: Install the tested OpenSpec releases'));
   // Each file runs under Start-Process -Wait, which waits for the whole process tree, inside its own thread job.
   assert.match(windows, /Start-ThreadJob[^\n]*-ScriptBlock \{/);
   assert.match(windows, /-WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput \$run\.Output -RedirectStandardError \$run\.Errors -ErrorAction Stop/);

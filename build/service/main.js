@@ -292,7 +292,7 @@ var SURFACE_CONTROLLERS = ["none", "agent", "user"];
 var CONTROLLERS = new Set(SURFACE_CONTROLLERS);
 // service/server.ts
 import http from "node:http";
-import path19 from "node:path";
+import path20 from "node:path";
 
 // service/mentions.ts
 import { setImmediate } from "node:timers/promises";
@@ -430,15 +430,15 @@ function parseRequest(value) {
 function parseReportRequest(value) {
   validRequest(value && typeof value === "object" && !Array.isArray(value), "request");
   if (value.op === "handoff") {
-    const r2 = value;
-    requireProgress(Object.keys(r2).every((k) => ["op", "oid", "summary", "outcome", "taskUpdate"].includes(k)) && identifier(r2.oid) && typeof r2.summary === "string" && r2.summary.trim().length > 0 && r2.summary.length <= 200 && !/[\u0000\r\n\u2028\u2029]/.test(r2.summary) && ["done", "partial", "blocked"].includes(r2.outcome) && Buffer.byteLength(JSON.stringify(r2)) <= LIMITS.requestBytes);
-    if (Object.hasOwn(r2, "taskUpdate")) {
-      const t = r2.taskUpdate;
+    const r = value;
+    requireProgress(Object.keys(r).every((k) => ["op", "oid", "summary", "outcome", "taskUpdate"].includes(k)) && identifier(r.oid) && typeof r.summary === "string" && r.summary.trim().length > 0 && r.summary.length <= 200 && !/[\u0000\r\n\u2028\u2029]/.test(r.summary) && ["done", "partial", "blocked"].includes(r.outcome) && Buffer.byteLength(JSON.stringify(r)) <= LIMITS.requestBytes);
+    if (Object.hasOwn(r, "taskUpdate")) {
+      const t = r.taskUpdate;
       requireProgress(t && typeof t === "object" && !Array.isArray(t) && Object.keys(t).every((k) => ["plan", "rev", "changes"].includes(k)));
-      const change = parseRequest({ op: "change", oid: r2.oid, ...t });
+      const change = parseRequest({ op: "change", oid: r.oid, ...t });
       requireProgress(new Set(change.changes.map((c) => c.id)).size === change.changes.length);
     }
-    return JSON.parse(JSON.stringify(r2));
+    return JSON.parse(JSON.stringify(r));
   }
   const r = value;
   const fields = {
@@ -828,7 +828,7 @@ function parseStepRequest(value, version) {
   const text = (v, max) => typeof v === "string" && v.length > 0 && !v.includes("\x00") && new TextEncoder().encode(v).length <= max;
   const uuid = (v) => typeof v === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
   const digest = (v) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
-  const integer2 = (v) => Number.isSafeInteger(v) && v >= 0;
+  const integer = (v) => Number.isSafeInteger(v) && v >= 0;
   if (r.version !== version)
     return;
   if (r.action === "inspect") {
@@ -846,7 +846,7 @@ function parseStepRequest(value, version) {
     if (!keys(["version", "action", "operationId"]) || Object.hasOwn(r, "operationId") && !uuid(r.operationId))
       return;
   } else if (["advance", "pause", "resume", "abandon"].includes(r.action)) {
-    if (!keys(["version", "action", "operationId", "expectedSequence", ...r.action === "advance" ? ["step"] : r.action === "resume" ? ["review"] : []]) || !uuid(r.operationId) || !integer2(r.expectedSequence))
+    if (!keys(["version", "action", "operationId", "expectedSequence", ...r.action === "advance" ? ["step"] : r.action === "resume" ? ["review"] : []]) || !uuid(r.operationId) || !integer(r.expectedSequence))
       return;
     if (r.action === "resume" && Object.hasOwn(r, "review")) {
       const review = r.review;
@@ -861,7 +861,7 @@ function parseStepRequest(value, version) {
       if (!s || typeof s !== "object" || Array.isArray(s))
         return;
       const step = s;
-      if (!Object.keys(step).every((k) => ["name", "batch"].includes(k)) || !(version === 1 ? MANAGED_MIGRATION_STEPS : MANAGED_FRESH_STEPS).includes(step.name) || !integer2(step.batch) || !["remove-selector", "remove-discovery"].includes(step.name) && step.batch !== 0)
+      if (!Object.keys(step).every((k) => ["name", "batch"].includes(k)) || !(version === 1 ? MANAGED_MIGRATION_STEPS : MANAGED_FRESH_STEPS).includes(step.name) || !integer(step.batch) || !["remove-selector", "remove-discovery"].includes(step.name) && step.batch !== 0)
         return;
     }
   } else
@@ -1013,8 +1013,8 @@ function withOptionalSqliteSidecar(database, file, inspect, absent) {
     return inspect();
   } catch (error) {
     const e = error;
-    const exact2 = e?.path === file || windows && typeof e?.path === "string" && path.normalize(e.path).toLowerCase() === path.normalize(file).toLowerCase();
-    if (e?.code !== "ENOENT" || !exact2 || !isSqliteSidecar(database, file) || lstatSync(file, { throwIfNoEntry: false }))
+    const exact = e?.path === file || windows && typeof e?.path === "string" && path.normalize(e.path).toLowerCase() === path.normalize(file).toLowerCase();
+    if (e?.code !== "ENOENT" || !exact || !isSqliteSidecar(database, file) || lstatSync(file, { throwIfNoEntry: false }))
       throw error;
     return absent();
   }
@@ -1049,21 +1049,21 @@ function privateDirectory(file, recursive = false, creation) {
     if (recursive || creation.exclusive !== true || typeof creation.validate !== "function")
       throw new PlatformError("managed-step-conflict");
     creation.validate();
-    const target2 = windows ? windowsPath(file, true) : file, parent = path.dirname(target2);
-    if (!path.isAbsolute(target2) || path.resolve(target2) !== target2 || !lstatSync(parent).isDirectory() || !windows && realpathSync(parent) !== parent || lstatSync(target2, { throwIfNoEntry: false }))
+    const target = windows ? windowsPath(file, true) : file, parent = path.dirname(target);
+    if (!path.isAbsolute(target) || path.resolve(target) !== target || !lstatSync(parent).isDirectory() || !windows && realpathSync(parent) !== parent || lstatSync(target, { throwIfNoEntry: false }))
       throw new PlatformError("path-unverified");
     requirePlatformWriteBoundary(STEP_HEADROOM_MS);
     try {
       if (windows)
-        mkdirSync(target2);
+        mkdirSync(target);
       else
-        mkdirSync(target2, { mode: 448 });
+        mkdirSync(target, { mode: 448 });
     } catch (error) {
       if (windows && error.code === "EEXIST")
         throw new PlatformError("path-unverified");
       throw error;
     }
-    syncDirectory(path.dirname(target2));
+    syncDirectory(path.dirname(target));
     return;
   }
   if (!windows) {
@@ -1425,12 +1425,12 @@ function searchWindow(db, binding, options = {}) {
       advance(source, id);
       continue;
     }
-    const tasks2 = matches.length ? matches : [null];
+    const tasks = matches.length ? matches : [null];
     const sourceVerified = Boolean(db.prepare("SELECT verified FROM sources WHERE id=?").get(source)?.verified);
     const plan = { id, sourceId: source, title: p.title, sessionId: p.sessionId, revision, structuralRevision: p.structuralRevision, lifecycle: p.lifecycle, reportedAt: p.reportedAt, directory: p.directory, ...p.projectId === undefined ? {} : { projectId: p.projectId }, counts: countItems(p.items), cleanup: state, sourceVerified };
-    requireProgress(pos.offset < tasks2.length);
-    while (pos.offset < tasks2.length && r.hits.length < limit) {
-      const task = tasks2[pos.offset];
+    requireProgress(pos.offset < tasks.length);
+    while (pos.offset < tasks.length && r.hits.length < limit) {
+      const task = tasks[pos.offset];
       const hit = { plan, planMatched, task: task ? { id: task.id, title: task.title, status: task.status } : null, ...task ? context(p, task) : { ancestors: [], omittedAncestors: 0 }, continued: pos.counted, classified: pos.counted ? null : { matchedPlans: 1, matchingTasks: matches.length } };
       const size = Buffer.byteLength(JSON.stringify(hit)) + 1;
       if (hitBytes + size > SEARCH_LIMITS.responseBytes - 16 * 1024)
@@ -1444,7 +1444,7 @@ function searchWindow(db, binding, options = {}) {
       r.hits.push(hit);
       pos.offset++;
     }
-    if (pos.offset < tasks2.length) {
+    if (pos.offset < tasks.length) {
       c.pending = pos;
       break;
     }
@@ -1515,11 +1515,11 @@ function inspect(items) {
   }
   return { state: "valid", byId, order };
 }
-function singleUnmet(status, facts2) {
+function singleUnmet(status, facts) {
   if (status !== "pending")
     return;
   let only;
-  for (const fact of facts2) {
+  for (const fact of facts) {
     if (fact.kind !== "task")
       return;
     if (fact.status === "done")
@@ -1538,7 +1538,7 @@ function deriveDependencies(items, relations) {
   const graph = inspect(items);
   if (graph.state === "invalid")
     return graph;
-  const tasks2 = new Map;
+  const tasks = new Map;
   const prerequisites = new Map;
   const dependents = new Map;
   const external = new Map;
@@ -1567,7 +1567,7 @@ function deriveDependencies(items, relations) {
     if (item.kind !== "task")
       continue;
     const edges = prerequisites.get(item.id);
-    const facts2 = (item.dependencies ?? []).map((id) => {
+    const facts = (item.dependencies ?? []).map((id) => {
       const target = graph.byId.get(id);
       if (!target)
         return { kind: "unresolved", id };
@@ -1577,32 +1577,32 @@ function deriveDependencies(items, relations) {
       dependents.get(id).add(item.id);
       return { kind: "task", id, status: target.status };
     });
-    facts2.push(...external.get(item.id) ?? []);
-    const incomplete = partial || facts2.some((p) => p.kind !== "task");
-    const group = item.status === "blocked" ? "blocked" : item.status !== "pending" ? null : facts2.some((p) => p.kind === "task" && p.status === "skipped") ? "skipped" : !incomplete && facts2.every((p) => p.kind === "task" && p.status === "done") ? "ready" : "waiting";
-    tasks2.set(item.id, {
+    facts.push(...external.get(item.id) ?? []);
+    const incomplete = partial || facts.some((p) => p.kind !== "task");
+    const group = item.status === "blocked" ? "blocked" : item.status !== "pending" ? null : facts.some((p) => p.kind === "task" && p.status === "skipped") ? "skipped" : !incomplete && facts.every((p) => p.kind === "task" && p.status === "done") ? "ready" : "waiting";
+    tasks.set(item.id, {
       status: item.status,
       group,
-      prerequisites: facts2,
+      prerequisites: facts,
       incomplete,
       depth: incomplete ? null : 0,
       unlocksNext: new Set,
       ...reverse.has(item.id) ? { externalUnlocks: reverse.get(item.id) } : {}
     });
   }
-  for (const [id, task] of tasks2) {
+  for (const [id, task] of tasks) {
     if (task.incomplete)
       continue;
     const only = singleUnmet(task.status, task.prerequisites);
     if (only?.kind === "task" && only.plan === undefined)
-      tasks2.get(only.id).unlocksNext.add(id);
+      tasks.get(only.id).unlocksNext.add(id);
   }
   for (const id of graph.order) {
-    const task = tasks2.get(id);
+    const task = tasks.get(id);
     if (!task || task.incomplete)
       continue;
     for (const dep of prerequisites.get(id)) {
-      const depth = tasks2.get(dep).depth;
+      const depth = tasks.get(dep).depth;
       if (depth === null) {
         task.depth = null;
         break;
@@ -1626,7 +1626,7 @@ function deriveDependencies(items, relations) {
     seen.delete(id);
     return seen;
   }
-  return { state: "valid", tasks: tasks2, upstream: (id) => closure(id, prerequisites), downstream: (id) => closure(id, dependents) };
+  return { state: "valid", tasks, upstream: (id) => closure(id, prerequisites), downstream: (id) => closure(id, dependents) };
 }
 
 // shared/summary.ts
@@ -1907,10 +1907,10 @@ function full(result, handoff, language, composer) {
   if (!s || s.plan.key !== result.detail.key || s.plan.revision !== result.detail.revision || s.plan.key !== result.plan.key || s.plan.revision !== result.plan.revision)
     return null;
   const p = s.plan, d = result.detail;
-  const tasks2 = d.items.filter((i) => i.kind === "task");
-  const working = tasks2.filter((i) => i.status === "working");
-  const blocked = tasks2.filter((i) => i.status === "blocked");
-  const pending = tasks2.filter((i) => i.status === "pending");
+  const tasks = d.items.filter((i) => i.kind === "task");
+  const working = tasks.filter((i) => i.status === "working");
+  const blocked = tasks.filter((i) => i.status === "blocked");
+  const pending = tasks.filter((i) => i.status === "pending");
   if (composer && (!matching(result) || !Number.isSafeInteger(composer.otherPlans ?? 0) || (composer.otherPlans ?? 0) < 0 || !Number.isFinite(Date.parse(s.plan.reportedAt))))
     return null;
   const lines = header(s, language);
@@ -1930,18 +1930,18 @@ function full(result, handoff, language, composer) {
   const byId = new Map(d.items.map((i) => [i.id, i]));
   const relationCoverage = d.relations === null || d.relations?.coverage === "partial";
   const prerequisites = (item) => {
-    const facts2 = (item.dependencies ?? []).map((id) => {
+    const facts = (item.dependencies ?? []).map((id) => {
       const target = byId.get(id);
       return !target ? t.unavailablePrerequisite : target.kind !== "task" ? t.groupPrerequisite(markdownLiteral(target.title)) : `${markdownLiteral(target.title)} (${t.status[target.status]}${target.status === "skipped" ? t.skipped : ""})`;
     });
     for (const r of d.relations?.requires ?? [])
       if (r.item === item.id) {
         const label = markdownLiteral(`${d.relations.source}/${r.target.plan}/${r.target.item}`);
-        facts2.push(`${label} (${r.observed ? t.status[r.observed.status] : t.unavailablePrerequisite})`);
+        facts.push(`${label} (${r.observed ? t.status[r.observed.status] : t.unavailablePrerequisite})`);
       }
     if (relationCoverage)
-      facts2.push(t.unavailablePrerequisite);
-    return facts2.length ? t.prerequisites(facts2.join("; ")) : t.noPrerequisites;
+      facts.push(t.unavailablePrerequisite);
+    return facts.length ? t.prerequisites(facts.join("; ")) : t.noPrerequisites;
   };
   const sections = [];
   const section = (title, items, empty, isBlocked = false) => {
@@ -1959,20 +1959,20 @@ function full(result, handoff, language, composer) {
   if (handoff) {
     if (!composer && pending.length > 10)
       sections.at(-1).rows.push(t.showing(pending.length));
-    const direct = d.contributions.filter((c2) => c2.mode === "direct").length;
-    const relayed = d.contributions.filter((c2) => c2.mode === "parent-relay").length;
+    const direct = d.contributions.filter((c) => c.mode === "direct").length;
+    const relayed = d.contributions.filter((c) => c.mode === "parent-relay").length;
     tail.push("", t.reports(direct, relayed));
     const next = suggestedTask(result);
     suggestion.push("", `## ${t.next}`, next ? markdownLiteral(next.title) : t.noNext);
   }
   const warningLines = warningSection(s, language);
   if (!composer)
-    return [...lines, ...sections.flatMap((s2) => [...s2.heading, ...s2.rows]), ...tail, ...suggestion, ...warningLines].join(`
+    return [...lines, ...sections.flatMap((s) => [...s.heading, ...s.rows]), ...tail, ...suggestion, ...warningLines].join(`
 `) + `
 `;
   const eligible = working.length + blocked.length + (handoff ? pending.length : 0);
   const footer = (n) => c.omitted(n);
-  const fixed = [...lines, ...sections.flatMap((s2) => s2.heading), ...tail, ...warningLines];
+  const fixed = [...lines, ...sections.flatMap((s) => s.heading), ...tail, ...warningLines];
   const reserve = eligible ? `
 
 ${footer(eligible)}`.length : 0;
@@ -1982,9 +1982,9 @@ ${footer(eligible)}`.length : 0;
     return null;
   let included = 0;
   const body = [...lines];
-  for (const section2 of sections) {
-    body.push(...section2.heading);
-    for (const row of section2.rows) {
+  for (const section of sections) {
+    body.push(...section.heading);
+    for (const row of section.rows) {
       if (row.length + 1 > budget)
         continue;
       body.push(row);
@@ -2004,8 +2004,8 @@ ${footer(eligible)}`.length : 0;
   return body.join(`
 `).trim();
 }
-function formatComposerSummary(result, format = "handoff", language = "en", context2 = {}) {
-  return full(result, format === "handoff", language, context2);
+function formatComposerSummary(result, format = "handoff", language = "en", context = {}) {
+  return full(result, format === "handoff", language, context);
 }
 
 // service/mentions.ts
@@ -2062,7 +2062,7 @@ async function resolveFrom(store, key, alive) {
   for (let restart = 0;restart <= 3; restart++) {
     check();
     const first = store.mentionDetail(source, id);
-    const identity = (p2) => JSON.stringify([p2.storeId, p2.sourceBinding, p2.plan.sourceId, p2.plan.id, p2.sources.find((s) => s.id === source)?.verified]);
+    const identity = (p) => JSON.stringify([p.storeId, p.sourceBinding, p.plan.sourceId, p.plan.id, p.sources.find((s) => s.id === source)?.verified]);
     requireProgress(first.plan.sourceId === source && first.plan.id === id, "conflict");
     const pin = identity(first);
     if (pinned !== undefined)
@@ -2087,8 +2087,8 @@ async function resolveFrom(store, key, alive) {
       if (contribNext) {
         requireProgress(page.assembly, "conflict");
         contributions.push(...page.contributions.data);
-        for (const revision2 of page.assembly.userCancelRevisions)
-          userCancelRevisions.add(revision2);
+        for (const revision of page.assembly.userCancelRevisions)
+          userCancelRevisions.add(revision);
       }
       requireProgress(items.length <= 1000, "storage");
       const itemCursor = itemNext ? page.items.nextCursor : null, contribCursor = contribNext ? page.contributions.nextCursor : null;
@@ -2294,8 +2294,8 @@ epochless.runs_capture_epoch = epochless.runs_capture_epoch.replace(" UPDATE run
 function validateRuns(db, expected, version, epochs = true) {
   const rows = db.prepare("SELECT name,sql FROM sqlite_master WHERE name GLOB 'runs_*'").all();
   requireProgress(rows.length === Object.keys(expected).length, "schema");
-  for (const r2 of rows)
-    requireProgress(typeof r2.name === "string" && expected[r2.name] !== undefined && normalized2(String(r2.sql)) === normalized2(expected[r2.name]), "schema");
+  for (const r of rows)
+    requireProgress(typeof r.name === "string" && expected[r.name] !== undefined && normalized2(String(r.sql)) === normalized2(expected[r.name]), "schema");
   const f = db.prepare("SELECT * FROM runs_format").all();
   requireProgress(f.length === 1 && f[0].singleton === 1 && f[0].version === version && integer2(f[0].revision) && integer2(f[0].generation) && [0, 1].includes(Number(f[0].loss)), "schema");
   const r = f[0];
@@ -2616,8 +2616,8 @@ function labelledFenceReason(d, generation, cleanupRev) {
 function intentDisposition(db, i, state, reason, dispatch, receipt) {
   const run = dispatch ? db.prepare("SELECT message,call,child FROM runs_rows WHERE id=? AND source=? AND parent=?").get(dispatch, i.caller.sourceId, i.caller.sessionId) : undefined;
   const declaration = { oid: i.request.oid, coordinatorSessionId: i.caller.sessionId, declaredRevision: i.request.rev, taskIds: [...i.request.assign], dispatch: run ? { tool: "subagent", messageId: String(run.message), callId: String(run.call) } : null };
-  const fields2 = { state, memoryOnly: false, lostOnRestart: false, sourceId: i.caller.sourceId, declaration, ...dispatch ? { dispatchId: dispatch } : {}, ...reason ? { reason } : {}, ...state === "retired" && reason !== "cancelled" ? { recovery: "redeclare-or-link" } : {}, ...receipt ? { receipt, childSessionId: run?.child } : {} };
-  const reply = { plan: i.request.plan, rev: i.request.rev, ...i.request.label === undefined ? { delegation: { ...fields2, requires: "supported-next-delegation" } } : { labelledDelegation: { ...fields2, requires: "matching-labelled-dispatch", label: i.request.label, generation: i.generation, cleanupRev: i.cleanupRev } } };
+  const fields = { state, memoryOnly: false, lostOnRestart: false, sourceId: i.caller.sourceId, declaration, ...dispatch ? { dispatchId: dispatch } : {}, ...reason ? { reason } : {}, ...state === "retired" && reason !== "cancelled" ? { recovery: "redeclare-or-link" } : {}, ...receipt ? { receipt, childSessionId: run?.child } : {} };
+  const reply = { plan: i.request.plan, rev: i.request.rev, ...i.request.label === undefined ? { delegation: { ...fields, requires: "supported-next-delegation" } } : { labelledDelegation: { ...fields, requires: "matching-labelled-dispatch", label: i.request.label, generation: i.generation, cleanupRev: i.cleanupRev } } };
   db.prepare("UPDATE receipts SET receipt=? WHERE source=? AND plan=? AND oid=?").run(JSON.stringify(reply), i.caller.sourceId, i.request.plan, i.request.oid);
   return reply;
 }
@@ -2642,21 +2642,21 @@ function declareIntent(db, r, actor, validate) {
   const c = runControl(db);
   requireProgress(c.enabled, "disabled");
   const payloadHash = hash2([r, actor.sourceId, actor.sessionId]);
-  const cleanup2 = cleanupInstalled(db) ? cleanupState(db, actor.sourceId, r.plan) : undefined;
-  requireProgress(cleanup2?.state !== "deleted", "not-found");
-  requireProgress(cleanup2?.state !== "archived", "closed");
+  const cleanup = cleanupInstalled(db) ? cleanupState(db, actor.sourceId, r.plan) : undefined;
+  requireProgress(cleanup?.state !== "deleted", "not-found");
+  requireProgress(cleanup?.state !== "archived", "closed");
   const old = db.prepare("SELECT payload_hash,receipt FROM receipts WHERE source=? AND plan=? AND oid=?").get(actor.sourceId, r.plan, r.oid);
   if (old) {
     requireProgress(old.payload_hash === payloadHash, "operation-reused");
     const receipt = JSON.parse(String(old.receipt));
-    const labelled2 = receipt.labelledDelegation;
-    if (r.label !== undefined && ["pending", "reserved"].includes(labelled2?.state)) {
-      const reason = labelledFenceReason(labelled2, c.generation, Number(cleanup2?.generation ?? 0));
+    const labelled = receipt.labelledDelegation;
+    if (r.label !== undefined && ["pending", "reserved"].includes(labelled?.state)) {
+      const reason = labelledFenceReason(labelled, c.generation, Number(cleanup?.generation ?? 0));
       const intent = activeIntent(db, actor.sourceId, actor.sessionId, r.label);
       if (reason || intent?.request.plan !== r.plan || intent.request.oid !== r.oid)
-        return { ...receipt, labelledDelegation: { ...labelled2, state: "retired", reason: reason ?? "missing-proof", recovery: "redeclare-or-link" } };
+        return { ...receipt, labelledDelegation: { ...labelled, state: "retired", reason: reason ?? "missing-proof", recovery: "redeclare-or-link" } };
     }
-    if (cleanup2?.state === "visible" && ["pending", "reserved"].includes(receipt.delegation?.state)) {
+    if (cleanup?.state === "visible" && ["pending", "reserved"].includes(receipt.delegation?.state)) {
       const intent = activeIntent(db, actor.sourceId, actor.sessionId);
       if (intent?.request.plan !== r.plan || intent.request.oid !== r.oid)
         return { ...receipt, delegation: { ...receipt.delegation, state: "retired", reason: "closed", recovery: "redeclare-or-link" } };
@@ -2686,7 +2686,7 @@ function declareIntent(db, r, actor, validate) {
     intentDisposition(db, current, "retired", "cancelled", current.dispatch ?? undefined);
     deleteIntent(db, current);
   }
-  const i = { request: r, caller: { sourceId: actor.sourceId, sessionId: actor.sessionId }, generation: c.generation, bindOid: `binding-${randomUUID2()}`, dispatch: null, ...r.label === undefined ? {} : { cleanupRev: Number(cleanup2?.generation ?? 0) } };
+  const i = { request: r, caller: { sourceId: actor.sourceId, sessionId: actor.sessionId }, generation: c.generation, bindOid: `binding-${randomUUID2()}`, dispatch: null, ...r.label === undefined ? {} : { cleanupRev: Number(cleanup?.generation ?? 0) } };
   db.prepare("INSERT INTO receipts VALUES(?,?,?,?,?)").run(actor.sourceId, r.plan, r.oid, payloadHash, "{}");
   if (r.assign.length) {
     if (r.label === undefined)
@@ -2705,8 +2705,8 @@ function reservedById(db, source, parent, dispatch) {
   const found = readIntent(db.prepare("SELECT dispatch,payload FROM delegation_labels WHERE source=? AND parent=? AND dispatch=?").get(source, parent, dispatch));
   if (!found)
     return null;
-  const cleanup2 = cleanupInstalled(db) ? cleanupState(db, source, found.request.plan) : undefined;
-  return found.cleanupRev === Number(cleanup2?.generation ?? 0) ? found : null;
+  const cleanup = cleanupInstalled(db) ? cleanupState(db, source, found.request.plan) : undefined;
+  return found.cleanupRev === Number(cleanup?.generation ?? 0) ? found : null;
 }
 function reservedIntent(db, k) {
   return reservedById(db, k.source, k.parent, keyId(k));
@@ -2760,23 +2760,23 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
   result.complete = rows.length <= DELEGATION_VIEW_LIMITS.receipts;
   let bytes = 0;
   const seen = new Set, unreadablePlans = new Set;
-  for (const row2 of rows.slice(0, DELEGATION_VIEW_LIMITS.receipts)) {
-    bytes += Number(row2.bytes);
+  for (const row of rows.slice(0, DELEGATION_VIEW_LIMITS.receipts)) {
+    bytes += Number(row.bytes);
     if (bytes > DELEGATION_VIEW_LIMITS.inputBytes) {
       result.complete = false;
       break;
     }
-    if (typeof row2.receipt !== "string") {
+    if (typeof row.receipt !== "string") {
       result.complete = false;
-      unreadablePlans.add(String(row2.plan));
+      unreadablePlans.add(String(row.plan));
       continue;
     }
     let r;
     try {
-      r = JSON.parse(row2.receipt);
+      r = JSON.parse(row.receipt);
     } catch {
       result.complete = false;
-      unreadablePlans.add(String(row2.plan));
+      unreadablePlans.add(String(row.plan));
       continue;
     }
     const d = r?.labelledDelegation ?? r?.delegation;
@@ -2785,11 +2785,11 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
     const label = r?.labelledDelegation ? d.label : undefined;
     if (r?.labelledDelegation && !identifier(label)) {
       result.complete = false;
-      unreadablePlans.add(String(row2.plan));
+      unreadablePlans.add(String(row.plan));
       continue;
     }
-    const key = label === undefined ? String(row2.plan) : JSON.stringify([row2.plan, label]);
-    if (seen.has(key) || unreadablePlans.has(String(row2.plan)))
+    const key = label === undefined ? String(row.plan) : JSON.stringify([row.plan, label]);
+    if (seen.has(key) || unreadablePlans.has(String(row.plan)))
       continue;
     const a = d.declaration;
     if (!a) {
@@ -2800,12 +2800,12 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
     if (d.sourceId !== sourceId || a.coordinatorSessionId !== sessionId)
       continue;
     seen.add(key);
-    if (!identifier(row2.plan) || r.plan !== row2.plan || a.oid !== row2.oid || !identifier(a.oid) || !Number.isSafeInteger(a.declaredRevision) || a.declaredRevision < 1 || r.rev !== a.declaredRevision || !Array.isArray(a.taskIds) || a.taskIds.length > DELEGATION_VIEW_LIMITS.tasks || !a.taskIds.every(identifier) || new Set(a.taskIds).size !== a.taskIds.length || a.dispatch !== null && (!a.dispatch || a.dispatch.tool !== "subagent" || !identifier(a.dispatch.messageId) || !identifier(a.dispatch.callId))) {
+    if (!identifier(row.plan) || r.plan !== row.plan || a.oid !== row.oid || !identifier(a.oid) || !Number.isSafeInteger(a.declaredRevision) || a.declaredRevision < 1 || r.rev !== a.declaredRevision || !Array.isArray(a.taskIds) || a.taskIds.length > DELEGATION_VIEW_LIMITS.tasks || !a.taskIds.every(identifier) || new Set(a.taskIds).size !== a.taskIds.length || a.dispatch !== null && (!a.dispatch || a.dispatch.tool !== "subagent" || !identifier(a.dispatch.messageId) || !identifier(a.dispatch.callId))) {
       result.complete = false;
       continue;
     }
-    const cleanup2 = cleanupInstalled(db) ? cleanupState(db, sourceId, r.plan) : undefined;
-    if (cleanup2?.state === "archived" || cleanup2?.state === "deleted")
+    const cleanup = cleanupInstalled(db) ? cleanupState(db, sourceId, r.plan) : undefined;
+    if (cleanup?.state === "archived" || cleanup?.state === "deleted")
       continue;
     if (["pending", "reserved"].includes(d.state) && (d.state === "reserved" !== (a.dispatch !== null) || !a.taskIds.length)) {
       result.complete = false;
@@ -2813,9 +2813,9 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
     }
     const pending = ["pending", "reserved"].includes(d.state);
     const current = pending ? activeIntent(db, sourceId, sessionId, label) : null;
-    const orphaned = pending && (!current || current.request.plan !== r.plan || current.request.oid !== row2.oid);
-    const fence = pending && label !== undefined ? labelledFenceReason(d, control.generation, Number(cleanup2?.generation ?? 0)) : null;
-    if (fence === "invalid" || orphaned && !fence && label === undefined && cleanup2?.state !== "visible") {
+    const orphaned = pending && (!current || current.request.plan !== r.plan || current.request.oid !== row.oid);
+    const fence = pending && label !== undefined ? labelledFenceReason(d, control.generation, Number(cleanup?.generation ?? 0)) : null;
+    if (fence === "invalid" || orphaned && !fence && label === undefined && cleanup?.state !== "visible") {
       result.complete = false;
       continue;
     }
@@ -2859,13 +2859,13 @@ function attachClaim(db, r) {
   if (!r.childSessionId || r.ran.startedAt === null || r.claimed)
     return;
   const claims = db.prepare("SELECT * FROM runs_claims WHERE source=? AND child=? LIMIT 2").all(r.source, r.childSessionId);
-  const matching2 = claims.filter((c) => {
-    const { claim: claim2, epochs: epochs2 } = stagedClaim(String(c.payload));
-    return claimFits(db, r, claim2, epochs2) && (Number(c.execution) === 0 || Number(c.execution) <= Number(r.ran.sequence));
+  const matching = claims.filter((c) => {
+    const { claim, epochs } = stagedClaim(String(c.payload));
+    return claimFits(db, r, claim, epochs) && (Number(c.execution) === 0 || Number(c.execution) <= Number(r.ran.sequence));
   });
-  if (matching2.length !== 1)
+  if (matching.length !== 1)
     return;
-  const { claim, epochs } = stagedClaim(String(matching2[0].payload)), owners = claimOwners(db, r.source, r.childSessionId, claim, epochs);
+  const { claim, epochs } = stagedClaim(String(matching[0].payload)), owners = claimOwners(db, r.source, r.childSessionId, claim, epochs);
   if (owners.length !== 1 || owners[0].id !== r.id)
     return;
   r.claimed = { ...claim, association: "execution" };
@@ -2873,7 +2873,7 @@ function attachClaim(db, r) {
     r.claimed = null;
     return;
   }
-  db.prepare("DELETE FROM runs_claims WHERE source=? AND child=? AND execution=?").run(r.source, r.childSessionId, matching2[0].execution);
+  db.prepare("DELETE FROM runs_claims WHERE source=? AND child=? AND execution=?").run(r.source, r.childSessionId, matching[0].execution);
 }
 function reassociateClaims(db, source, child) {
   for (const staged of db.prepare("SELECT payload FROM runs_claims WHERE source=? AND child=? LIMIT ?").all(source, child, RUN_LIMITS.claims)) {
@@ -2892,10 +2892,10 @@ function handoff(db, r, actor, now, epoch = observationEpoch(db)) {
   requireProgress(db.prepare("SELECT verified FROM sources WHERE id=?").get(actor.sourceId)?.verified === 1, "source-unverified");
   const existing = db.prepare("SELECT payload FROM runs_rows WHERE source=? AND child=? AND json_extract(payload,'$.claimed.oid')=? LIMIT 1").get(actor.sourceId, actor.sessionId, r.oid);
   if (existing) {
-    const owner = row(existing.payload), claim2 = owner.claimed;
-    requireProgress(hash2([claim2.outcome, claim2.summary]) === claimHash(r), "operation-reused");
-    if (claimFits(db, owner, claim2))
-      return { handoff: claim2 };
+    const owner = row(existing.payload), claim = owner.claimed;
+    requireProgress(hash2([claim.outcome, claim.summary]) === claimHash(r), "operation-reused");
+    if (claimFits(db, owner, claim))
+      return { handoff: claim };
     loss(db);
     if (!saveFacts(db, owner, provenStart(db, owner)))
       return { error: "busy" };
@@ -2973,10 +2973,10 @@ function beforeRun(db, k, actor, tool, input, at, epoch = observationEpoch(db)) 
   const label = tool === "subagent" ? dispatchLabel(i.description) : null;
   let intent = tool === "subagent" ? activeIntent(db, k.source, k.parent) ?? (label === null ? null : activeIntent(db, k.source, k.parent, label)) : null;
   if (intent?.request.label !== undefined) {
-    const cleanup2 = cleanupInstalled(db) ? cleanupState(db, k.source, intent.request.plan) : undefined;
+    const cleanup = cleanupInstalled(db) ? cleanupState(db, k.source, intent.request.plan) : undefined;
     const replay = db.prepare(`SELECT 1 FROM receipts WHERE source=? AND json_type(receipt,'$.labelledDelegation.dispatchId')='text'
       AND json_extract(receipt,'$.labelledDelegation.dispatchId')=? LIMIT 1`).get(k.source, id);
-    if (intent.request.label !== label || labelledFenceReason(intent, control.generation, Number(cleanup2?.generation ?? 0)) || replay)
+    if (intent.request.label !== label || labelledFenceReason(intent, control.generation, Number(cleanup?.generation ?? 0)) || replay)
       intent = null;
   }
   const r = { id, kind: "dispatch", source: k.source, parentSessionId: k.parent, childSessionId: null, tool, agent: metadataString(i.agent, 80), description: metadataString(i.description ?? i.title, 200), dispatch: { messageId: k.message, callId: k.call, at }, planContext: intent && !intent.dispatch ? { plan: intent.request.plan, revision: intent.request.rev, observedAt: at } : associatedPlan(db, actor, at), ran: { state: "unknown", dispatchState: "pending", startedAt: null, endedAt: null, updatedAt: at, provenance: "dispatch", eventId: null, sequence: null, errorType: null, interruptionReason: null }, claimed: null, accepted: null };
@@ -3360,8 +3360,8 @@ function observeExecution(db, e, epoch = observationEpoch(db)) {
     db.prepare("DELETE FROM runs_candidates WHERE source=? AND child=?").run(victim.source, victim.child);
   }
   const project = (v) => v ? { source: e.source, child: e.child, id: v.id, sequence: v.sequence, at: v.at, state: v.state, errorType: v.state === "failed" ? safeErrorType(v.errorType) : null, interruptionReason: v.state === "interrupted" && ["user", "shutdown", "superseded", "inactivity"].includes(String(v.interruptionReason)) ? v.interruptionReason : v.state === "interrupted" ? "unknown" : null } : null;
-  const safe2 = { start: project(c.start), end: project(c.end), startEpochs: c.start ? eventEpochs(c, "start") : undefined, endEpochs: c.end ? eventEpochs(c, "end") : undefined, startEvidence: c.startEvidence ? Object.fromEntries(Object.entries(c.startEvidence).map(([id, s]) => [id, { event: project(s.event), epochs: epochList(s.epochs), ambiguous: s.ambiguous ?? false }])) : undefined, ambiguous: c.ambiguous ?? false };
-  if (!saveCandidate(db, e.source, e.child, safe2, control.generation))
+  const safe = { start: project(c.start), end: project(c.end), startEpochs: c.start ? eventEpochs(c, "start") : undefined, endEpochs: c.end ? eventEpochs(c, "end") : undefined, startEvidence: c.startEvidence ? Object.fromEntries(Object.entries(c.startEvidence).map(([id, s]) => [id, { event: project(s.event), epochs: epochList(s.epochs), ambiguous: s.ambiguous ?? false }])) : undefined, ambiguous: c.ambiguous ?? false };
+  if (!saveCandidate(db, e.source, e.child, safe, control.generation))
     return observationEpoch(db);
   if (refine) {
     const start = provenStart(db, refine);
@@ -3522,8 +3522,8 @@ function readRuns(db, binding, r, now = Date.now()) {
       if (!linked)
         continue;
       requireProgress(Array.isArray(linked.itemIds) && linked.itemIds.length <= 1000, "corrupt");
-      const facts2 = p.items.filter((i) => i.kind === "task" && i.assigneeSessionId === run.childSessionId && linked.itemIds.includes(i.id)).map((i) => ({ id: i.id, status: i.status }));
-      run.accepted = { plan: r.plan, revision: p.revision, items: facts2.slice(0, 50), omittedItems: Math.max(0, facts2.length - 50) };
+      const facts = p.items.filter((i) => i.kind === "task" && i.assigneeSessionId === run.childSessionId && linked.itemIds.includes(i.id)).map((i) => ({ id: i.id, status: i.status }));
+      run.accepted = { plan: r.plan, revision: p.revision, items: facts.slice(0, 50), omittedItems: Math.max(0, facts.length - 50) };
     }
   }
   for (const run of out.data)
@@ -3641,11 +3641,11 @@ function recoveryMaintenance(db, source, directory, producer, now) {
 function pendingRecoveryAt(db, source, directory, after, held) {
   if (!runControl(db).enabled)
     return null;
-  const row2 = db.prepare(`SELECT root,request_id,rowid FROM runs_jobs WHERE source=? AND state='pending'
+  const row = db.prepare(`SELECT root,request_id,rowid FROM runs_jobs WHERE source=? AND state='pending'
     AND root IN(SELECT id FROM sessions WHERE source=? AND json_extract(actor,'$.directory')=?)
     AND root NOT IN(SELECT value FROM json_each(?))
     ORDER BY (rowid<=?),rowid LIMIT 1`).get(source, source, directory, JSON.stringify(held), after);
-  return row2 ? { root: String(row2.root), requestId: String(row2.request_id), position: Number(row2.rowid) } : null;
+  return row ? { root: String(row.root), requestId: String(row.request_id), position: Number(row.rowid) } : null;
 }
 function claimRecovery(db, source, root, requestId) {
   const c = runControl(db);
@@ -3670,7 +3670,7 @@ function publishHistory(db, j, s) {
   requireProgress(identifier(s.id) && identifier(s.parent) && integer2(s.createdAt) && integer2(s.updatedAt) && (s.idleAt === null || integer2(s.idleAt)));
   const recorded = db.prepare("SELECT payload FROM runs_rows WHERE source=? AND child=? AND message IS NOT NULL ORDER BY at DESC LIMIT 2").all(j.source, s.id).map((v) => row(v.payload));
   if (recorded.length) {
-    if (s.idleAt === null || s.outcome === null || recorded.some((r2) => r2.ran.endedAt === s.idleAt && r2.ran.state === s.outcome))
+    if (s.idleAt === null || s.outcome === null || recorded.some((r) => r.ran.endedAt === s.idleAt && r.ran.state === s.outcome))
       return;
   }
   const id = hash2(["history", j.source, s.id]), existing = db.prepare("SELECT at,payload FROM runs_rows WHERE id=?").get(id);
@@ -3773,16 +3773,16 @@ function compareCaptureText(before, after) {
       for (let k = -d;k <= d; k += 2) {
         if (++steps > CAPTURE_LIMITS.steps)
           return { state: "limited", reason: "work" };
-        let x2 = k === -d || k !== d && (v.get(k - 1) ?? -1) < (v.get(k + 1) ?? -1) ? v.get(k + 1) ?? 0 : (v.get(k - 1) ?? 0) + 1;
-        let y2 = x2 - k;
-        while (x2 < n && y2 < m && aa[x2] === bb[y2]) {
-          x2++;
-          y2++;
+        let x = k === -d || k !== d && (v.get(k - 1) ?? -1) < (v.get(k + 1) ?? -1) ? v.get(k + 1) ?? 0 : (v.get(k - 1) ?? 0) + 1;
+        let y = x - k;
+        while (x < n && y < m && aa[x] === bb[y]) {
+          x++;
+          y++;
           if (++steps > CAPTURE_LIMITS.steps)
             return { state: "limited", reason: "work" };
         }
-        v.set(k, x2);
-        if (x2 >= n && y2 >= m) {
+        v.set(k, x);
+        if (x >= n && y >= m) {
           found = d;
           break outer;
         }
@@ -3866,22 +3866,22 @@ function head(db, binding, r) {
   requireProgress(r.binding && same(binding, r.binding), "conflict");
   const meta = db.prepare("SELECT CASE WHEN length(store_id)<=80 THEN store_id END AS store_id,enabled FROM meta WHERE singleton=1").get();
   requireProgress(meta.store_id === r.storeId, "conflict");
-  const row2 = db.prepare(`SELECT revision, length(CAST(snapshot AS BLOB)) AS bytes,
+  const row = db.prepare(`SELECT revision, length(CAST(snapshot AS BLOB)) AS bytes,
     CASE WHEN length(CAST(snapshot AS BLOB))<=? AND json_type(snapshot,'$.id')='text' THEN substr(json_extract(snapshot,'$.id'),1,81) END AS snapshot_id,
     CASE WHEN length(CAST(snapshot AS BLOB))<=? AND json_type(snapshot,'$.sourceId')='text' THEN substr(json_extract(snapshot,'$.sourceId'),1,81) END AS snapshot_source,
     CASE WHEN length(CAST(snapshot AS BLOB))<=? AND json_type(snapshot,'$.revision')='integer' THEN json_extract(snapshot,'$.revision') END AS snapshot_revision,
     CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN
       CASE WHEN length(CAST(json_extract(snapshot,'$.document') AS BLOB))<=32768 THEN json_extract(snapshot,'$.document') END
     END AS document FROM plans WHERE source=? AND id=?`).get(CAPTURE_LIMITS.snapshotBytes, CAPTURE_LIMITS.snapshotBytes, CAPTURE_LIMITS.snapshotBytes, CAPTURE_LIMITS.snapshotBytes, r.source, r.plan);
-  requireProgress(row2, "not-found");
-  requireProgress(integer3(row2.revision, 1) && Number(row2.bytes) <= CAPTURE_LIMITS.snapshotBytes, "corrupt");
-  requireProgress(row2.snapshot_id === r.plan && row2.snapshot_source === r.source && row2.snapshot_revision === row2.revision, "corrupt");
-  const cleanup2 = (cleanupInstalled(db) ? cleanupState(db, r.source, r.plan) : undefined) ?? { generation: 0, state: "visible" };
-  requireProgress(Number(cleanup2.generation) === r.cleanupRev && cleanup2.state !== "deleted", "conflict");
-  requireProgress(typeof row2.document === "string", "corrupt");
+  requireProgress(row, "not-found");
+  requireProgress(integer3(row.revision, 1) && Number(row.bytes) <= CAPTURE_LIMITS.snapshotBytes, "corrupt");
+  requireProgress(row.snapshot_id === r.plan && row.snapshot_source === r.source && row.snapshot_revision === row.revision, "corrupt");
+  const cleanup = (cleanupInstalled(db) ? cleanupState(db, r.source, r.plan) : undefined) ?? { generation: 0, state: "visible" };
+  requireProgress(Number(cleanup.generation) === r.cleanupRev && cleanup.state !== "deleted", "conflict");
+  requireProgress(typeof row.document === "string", "corrupt");
   let doc;
   try {
-    doc = JSON.parse(row2.document);
+    doc = JSON.parse(row.document);
   } catch {
     requireProgress(false, "corrupt");
   }
@@ -3892,7 +3892,7 @@ function head(db, binding, r) {
   requireProgress(doc.checkedAt === undefined || validTime(doc.checkedAt), "corrupt");
   return {
     identity: { ...r, binding: { ...binding }, protocolVersion: 2, schemaVersion: 2, documentCaptureComparison: 1, sourceBinding: { ...binding } },
-    current: { revision: Number(row2.revision), captureId: doc.captureId ?? null, state: String(doc.state), checklistSynchronized: doc.checklistSynchronized, checkedAt: doc.checkedAt ?? null, path: doc.path ?? null, currentFile: "not-rechecked", captureEnabled: Boolean(meta.enabled) }
+    current: { revision: Number(row.revision), captureId: doc.captureId ?? null, state: String(doc.state), checklistSynchronized: doc.checklistSynchronized, checkedAt: doc.checkedAt ?? null, path: doc.path ?? null, currentFile: "not-rechecked", captureEnabled: Boolean(meta.enabled) }
   };
 }
 var projection = `id, revision,
@@ -3901,9 +3901,9 @@ var projection = `id, revision,
  CASE WHEN length(CAST(hash AS BLOB))=64 THEN hash END AS hash,
  CASE WHEN length(CAST(captured_at AS BLOB))<=40 THEN captured_at END AS captured_at,
  CASE WHEN length(CAST(canonical_path AS BLOB))<=16384 THEN substr(canonical_path,1,4097) END AS canonical_path`;
-function entry(row2) {
-  requireProgress(integer3(row2.id, 1) && integer3(row2.revision, 1) && identifier(row2.source) && identifier(row2.plan) && typeof row2.hash === "string" && /^[a-f0-9]{64}$/.test(row2.hash) && validTime(row2.captured_at) && typeof row2.canonical_path === "string" && row2.canonical_path.length <= 4096 && !row2.canonical_path.includes("\x00"), "corrupt");
-  return { id: row2.id, revision: row2.revision, hash: row2.hash, capturedAt: row2.captured_at, path: row2.canonical_path };
+function entry(row) {
+  requireProgress(integer3(row.id, 1) && integer3(row.revision, 1) && identifier(row.source) && identifier(row.plan) && typeof row.hash === "string" && /^[a-f0-9]{64}$/.test(row.hash) && validTime(row.captured_at) && typeof row.canonical_path === "string" && row.canonical_path.length <= 4096 && !row.canonical_path.includes("\x00"), "corrupt");
+  return { id: row.id, revision: row.revision, hash: row.hash, capturedAt: row.captured_at, path: row.canonical_path };
 }
 function decodeCursor(raw, r) {
   requireProgress(Buffer.byteLength(raw) <= CAPTURE_LIMITS.cursorBytes && /^[A-Za-z0-9_-]+$/.test(raw));
@@ -3927,9 +3927,9 @@ function captureIndex(db, binding, r, cursor) {
   const rows = db.prepare(`SELECT ${projection} FROM captures WHERE id<? AND id<=? ORDER BY id DESC LIMIT ?`).all(c.before, c.ceiling, CAPTURE_LIMITS.rows);
   const out = { ...h.identity, data: [], nextCursor: null, exhausted: false, scanned: 0, revision: c.revision, limit: null };
   let before = c.before;
-  for (const row2 of rows) {
-    const e = entry(row2);
-    const qualifies = row2.source === r.source && row2.plan === r.plan && e.revision <= c.revision;
+  for (const row of rows) {
+    const e = entry(row);
+    const qualifies = row.source === r.source && row.plan === r.plan && e.revision <= c.revision;
     if (qualifies) {
       if (out.data.length === CAPTURE_LIMITS.entries) {
         out.limit = "entries";
@@ -3956,9 +3956,9 @@ function captureComparison(db, binding, r, before, after) {
   requireProgress(integer3(before, 1) && integer3(after, 1) && before <= after);
   const h = head(db, binding, r);
   const read = (id) => {
-    const row2 = db.prepare(`SELECT ${projection},length(CAST(text AS BLOB)) AS bytes FROM captures WHERE id=? AND source=? AND plan=?`).get(id, r.source, r.plan);
-    requireProgress(row2, "not-found");
-    return { entry: entry(row2), bytes: Number(row2.bytes) };
+    const row = db.prepare(`SELECT ${projection},length(CAST(text AS BLOB)) AS bytes FROM captures WHERE id=? AND source=? AND plan=?`).get(id, r.source, r.plan);
+    requireProgress(row, "not-found");
+    return { entry: entry(row), bytes: Number(row.bytes) };
   };
   const a = read(before), b = before === after ? a : read(after);
   const out = { ...h.identity, before: a.entry, after: b.entry, current: h.current, result: { state: "limited", reason: "bytes" } };
@@ -3992,7 +3992,7 @@ function parseUserCancel(v) {
 }
 
 // service/server.ts
-import { timingSafeEqual } from "node:crypto";
+import { timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 
 // shared/store.ts
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
@@ -4053,8 +4053,8 @@ function discoveryOrigins(db, source, plan, ids) {
   if (!ids.length || !installed(db))
     return origins;
   const rows = db.prepare("SELECT task,origin FROM task_discovery_origins WHERE source=? AND plan=? AND task IN (SELECT value FROM json_each(?))").all(source, plan, JSON.stringify(ids));
-  for (const row2 of rows)
-    origins.set(String(row2.task), String(row2.origin));
+  for (const row of rows)
+    origins.set(String(row.task), String(row.origin));
   return origins;
 }
 
@@ -4086,8 +4086,8 @@ function installed2(db) {
   const rows = db.prepare("SELECT name,sql FROM sqlite_master WHERE name GLOB 'plan_relation_*'").all();
   if (!rows.length)
     return false;
-  const schema2 = definitions4;
-  requireProgress(rows.length === Object.keys(schema2).length && rows.every((r) => typeof r.name === "string" && Object.hasOwn(schema2, r.name) && normalize3(String(r.sql)) === normalize3(schema2[r.name])), "schema");
+  const schema = definitions4;
+  requireProgress(rows.length === Object.keys(schema).length && rows.every((r) => typeof r.name === "string" && Object.hasOwn(schema, r.name) && normalize3(String(r.sql)) === normalize3(schema[r.name])), "schema");
   return true;
 }
 var unknown = Symbol("unknown relation snapshot");
@@ -4157,10 +4157,10 @@ class RelationGraph {
         ORDER BY item,target_plan,target_item LIMIT ?`).all(this.source, e.plan, RELATION_LIMITS.edges + 1);
       if (rows.length > RELATION_LIMITS.edges)
         this.limited = true;
-      for (const row2 of rows) {
-        const edges = cached.get(row2.item) ?? [];
-        edges.push(row2);
-        cached.set(row2.item, edges);
+      for (const row of rows) {
+        const edges = cached.get(row.item) ?? [];
+        edges.push(row);
+        cached.set(row.item, edges);
       }
       this.outgoing.set(e.plan, cached);
     }
@@ -4214,13 +4214,13 @@ class RelationGraph {
     const i = p.items.get(edge.item);
     if (i?.kind !== "task" || i.status !== "pending")
       return false;
-    const facts2 = i.dependencies.map((id) => {
+    const facts = i.dependencies.map((id) => {
       const task = p.items.get(id);
       return { kind: "task", id, status: task.status };
     });
     for (const r of this.edges(dependent(edge)))
-      facts2.push(externalPrerequisite({ item: r.item, target: target(r), observed: r.live ? this.observe(target(r)) : null }));
-    const only = singleUnmet(i.status, facts2);
+      facts.push(externalPrerequisite({ item: r.item, target: target(r), observed: r.live ? this.observe(target(r)) : null }));
+    const only = singleUnmet(i.status, facts);
     return only?.kind === "task" && only.id === edge.target_item && only.plan === edge.target_plan;
   }
 }
@@ -4263,16 +4263,16 @@ function editPlanRelation(db, local, r, child) {
 }
 function childObserver(db, source) {
   const graph = new RelationGraph(db, source);
-  const facts2 = new Map;
+  const facts = new Map;
   return (plan, live) => {
     if (!live)
       return null;
-    if (!facts2.has(plan)) {
+    if (!facts.has(plan)) {
       const p = graph.snapshot(plan);
       if (p && p !== unknown && p.visible) {
         const items = [...p.items.values()];
         const { done, total } = countItems(items);
-        facts2.set(plan, {
+        facts.set(plan, {
           revision: p.revision,
           cleanupRev: p.cleanupRev,
           done,
@@ -4280,9 +4280,9 @@ function childObserver(db, source) {
           blocked: p.active && items.some((i) => i.kind === "task" && i.status === "blocked")
         });
       } else
-        facts2.set(plan, null);
+        facts.set(plan, null);
     }
-    return facts2.get(plan) ?? null;
+    return facts.get(plan) ?? null;
   };
 }
 function readChildTasks(db, source, plan) {
@@ -4346,8 +4346,8 @@ function projectPlanRelations(db, pin) {
         r.unlocks = false;
     }
   }
-  const facts2 = { version: PLAN_RELATIONS, ...pin, coverage, requires, requiredBy, ...children ? { children } : {} };
-  return { ...facts2, token: createHash5("sha256").update(JSON.stringify(facts2)).digest("hex") };
+  const facts = { version: PLAN_RELATIONS, ...pin, coverage, requires, requiredBy, ...children ? { children } : {} };
+  return { ...facts, token: createHash5("sha256").update(JSON.stringify(facts)).digest("hex") };
 }
 
 // shared/assignment-binding.ts
@@ -4373,9 +4373,9 @@ function plan(value, source, id, revision, owner) {
   for (const link of p.links) {
     requireProgress(link && identifier(link.sessionId) && link.sessionId !== owner && !sessions.has(link.sessionId) && Array.isArray(link.itemIds) && link.itemIds.length > 0 && link.itemIds.length <= 1000, "conflict");
     sessions.add(link.sessionId);
-    for (const id2 of link.itemIds) {
-      requireProgress(identifier(id2) && !assigned.has(id2) && items.get(id2)?.kind === "task" && items.get(id2)?.assigneeSessionId === link.sessionId, "conflict");
-      assigned.set(id2, link.sessionId);
+    for (const id of link.itemIds) {
+      requireProgress(identifier(id) && !assigned.has(id) && items.get(id)?.kind === "task" && items.get(id)?.assigneeSessionId === link.sessionId, "conflict");
+      assigned.set(id, link.sessionId);
     }
   }
   for (const item of p.items)
@@ -4448,9 +4448,9 @@ function delegationRevision(db, binding, intent, budget) {
   requireProgress(binding.verified && binding.sourceId === source && db.prepare("SELECT verified FROM sources WHERE id=?").get(source)?.verified === 1, "source-unverified");
   const control = runControl(db);
   requireProgress(control.enabled && control.generation === intent.generation, "disabled");
-  const cleanup2 = cleanupInstalled(db) ? cleanupState(db, source, r.plan) : undefined;
-  requireProgress(cleanup2?.state !== "deleted", "not-found");
-  requireProgress(cleanup2?.state !== "archived", "closed");
+  const cleanup = cleanupInstalled(db) ? cleanupState(db, source, r.plan) : undefined;
+  requireProgress(cleanup?.state !== "deleted", "not-found");
+  requireProgress(cleanup?.state !== "archived", "closed");
   let bytes = 0;
   const admit = (text) => {
     requireProgress(typeof text === "string", "conflict");
@@ -4526,9 +4526,9 @@ function validPlan2(value, source, id, revision) {
   for (const link of p.links) {
     requireProgress(link && identifier(link.sessionId) && !sessions.has(link.sessionId) && link.sessionId !== p.sessionId && Array.isArray(link.itemIds) && link.itemIds.length <= 1000, "corrupt");
     sessions.add(link.sessionId);
-    for (const id2 of link.itemIds) {
-      requireProgress(identifier(id2) && !assigned.has(id2) && items.get(id2)?.kind === "task" && items.get(id2)?.assigneeSessionId === link.sessionId, "corrupt");
-      assigned.set(id2, link.sessionId);
+    for (const id of link.itemIds) {
+      requireProgress(identifier(id) && !assigned.has(id) && items.get(id)?.kind === "task" && items.get(id)?.assigneeSessionId === link.sessionId, "corrupt");
+      assigned.set(id, link.sessionId);
     }
   }
   for (const item of p.items)
@@ -4546,7 +4546,7 @@ function resumeSelection(db, binding, r, now = () => performance.now()) {
   if (meta.store_id !== r.storeId || meta.enabled !== 1 || source?.verified !== 1)
     return null;
   requireProgress(Number(db.prepare("PRAGMA busy_timeout").get().timeout) <= 1000, "binding");
-  const installed3 = cleanupInstalled(db);
+  const installed = cleanupInstalled(db);
   const result = { storeId: r.storeId, sourceId: r.sourceId, sessionId: r.sessionId, candidates: [], omitted: false, incomplete: false, limit: null, work: { planSlots: 0, snapshots: 0, inputBytes: 0 } };
   const start = now();
   let last = start;
@@ -4566,37 +4566,37 @@ function resumeSelection(db, binding, r, now = () => performance.now()) {
   while (result.work.planSlots < RESUME_LIMITS.planSlots) {
     if (expired())
       return stop("time");
-    const row2 = db.prepare("SELECT id,revision,length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot ELSE NULL END AS snapshot FROM plans WHERE source=?" + (after === null ? "" : " AND id>?") + " ORDER BY id LIMIT 1").get(Math.min(RESUME_LIMITS.snapshotBytes, RESUME_LIMITS.inputBytes - result.work.inputBytes), r.sourceId, ...after === null ? [] : [after]);
+    const row = db.prepare("SELECT id,revision,length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot ELSE NULL END AS snapshot FROM plans WHERE source=?" + (after === null ? "" : " AND id>?") + " ORDER BY id LIMIT 1").get(Math.min(RESUME_LIMITS.snapshotBytes, RESUME_LIMITS.inputBytes - result.work.inputBytes), r.sourceId, ...after === null ? [] : [after]);
     result.work.planSlots++;
-    if (!row2)
+    if (!row)
       return result;
-    requireProgress(identifier(row2.id) && Number.isSafeInteger(row2.revision) && Number(row2.revision) > 0 && Number.isSafeInteger(row2.bytes) && Number(row2.bytes) > 0, "corrupt");
-    after = row2.id;
-    requireProgress(Number(row2.bytes) <= RESUME_LIMITS.snapshotBytes, "corrupt");
-    if (Number(row2.bytes) > RESUME_LIMITS.inputBytes - result.work.inputBytes)
+    requireProgress(identifier(row.id) && Number.isSafeInteger(row.revision) && Number(row.revision) > 0 && Number.isSafeInteger(row.bytes) && Number(row.bytes) > 0, "corrupt");
+    after = row.id;
+    requireProgress(Number(row.bytes) <= RESUME_LIMITS.snapshotBytes, "corrupt");
+    if (Number(row.bytes) > RESUME_LIMITS.inputBytes - result.work.inputBytes)
       return stop("bytes");
-    result.work.inputBytes += Number(row2.bytes);
+    result.work.inputBytes += Number(row.bytes);
     result.work.snapshots++;
     let value;
     try {
-      value = JSON.parse(String(row2.snapshot));
+      value = JSON.parse(String(row.snapshot));
     } catch {
       throw new ProgressError("corrupt");
     }
-    const p = validPlan2(value, r.sourceId, row2.id, Number(row2.revision));
-    const cleanup2 = installed3 ? db.prepare("SELECT state,generation FROM cleanup_state WHERE source=? AND plan=?").get(r.sourceId, row2.id) : undefined;
-    if (cleanup2)
-      requireProgress(["visible", "archived", "deleted"].includes(String(cleanup2.state)) && Number.isSafeInteger(cleanup2.generation) && Number(cleanup2.generation) > 0 && cleanup2.state !== "deleted", "corrupt");
+    const p = validPlan2(value, r.sourceId, row.id, Number(row.revision));
+    const cleanup = installed ? db.prepare("SELECT state,generation FROM cleanup_state WHERE source=? AND plan=?").get(r.sourceId, row.id) : undefined;
+    if (cleanup)
+      requireProgress(["visible", "archived", "deleted"].includes(String(cleanup.state)) && Number.isSafeInteger(cleanup.generation) && Number(cleanup.generation) > 0 && cleanup.state !== "deleted", "corrupt");
     if (expired())
       return stop("time");
-    if (cleanup2?.state === "archived" || p.lifecycle !== "active")
+    if (cleanup?.state === "archived" || p.lifecycle !== "active")
       continue;
     const pointer = { sourceId: r.sourceId, plan: p.id, title: p.title, revision: p.revision };
-    let candidate2;
+    let candidate;
     if (r.parentId === null) {
       if (p.sessionId !== r.sessionId)
         continue;
-      candidate2 = { ...pointer, scope: "coordinator" };
+      candidate = { ...pointer, scope: "coordinator" };
     } else {
       const link = p.links.find((l) => l.sessionId === r.sessionId);
       if (!r.ancestry.includes(p.sessionId) || !link?.itemIds.length)
@@ -4605,13 +4605,13 @@ function resumeSelection(db, binding, r, now = () => performance.now()) {
         result.omitted = true;
         continue;
       }
-      candidate2 = { ...pointer, scope: "assigned", itemIds: [...link.itemIds] };
+      candidate = { ...pointer, scope: "assigned", itemIds: [...link.itemIds] };
     }
     if (result.candidates.length === RESUME_LIMITS.candidates) {
       result.omitted = true;
       return stop("candidates");
     }
-    result.candidates.push(candidate2);
+    result.candidates.push(candidate);
   }
   return stop("slots");
 }
@@ -4664,9 +4664,9 @@ function needsStoreObject(stat, directory) {
   requireProgress((directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1n) && (!windows || stat.ino !== 0n) && (windows || stat.uid === BigInt(process.getuid?.() ?? -1) && (stat.mode & 0o777n) === (directory ? 0o700n : 0o600n)), "binding");
 }
 function windowsStoreIdentity(file, stat, optional = false) {
-  const canonical2 = windowsPath(file, optional);
-  if (optional || canonical2 !== file) {
-    const fresh = lstatSync3(canonical2, { bigint: true });
+  const canonical = windowsPath(file, optional);
+  if (optional || canonical !== file) {
+    const fresh = lstatSync3(canonical, { bigint: true });
     if (optional)
       needsStoreObject(fresh, false);
     requireProgress(storeObject(fresh) === storeObject(stat), "binding");
@@ -4696,18 +4696,18 @@ function admitStoreFilesystem(file, allowMissing = false) {
     if (!database)
       return { file, identity: null };
     needsStoreObject(database, false);
-    const identity2 = storeObject(database);
-    const fd = openSync3(file, "r"), head2 = Buffer.alloc(16);
+    const identity = storeObject(database);
+    const fd = openSync3(file, "r"), head = Buffer.alloc(16);
     try {
       const opened = fstatSync(fd, { bigint: true });
       needsStoreObject(opened, false);
-      requireProgress(storeObject(opened) === identity2, "binding");
-      readSync(fd, head2, 0, head2.length, 0);
+      requireProgress(storeObject(opened) === identity, "binding");
+      readSync(fd, head, 0, head.length, 0);
     } finally {
       closeSync3(fd);
     }
-    requireProgress(head2.toString("binary") === "SQLite format 3\x00", "corrupt");
-    return { file, identity: `${storeObject(parent)}/${identity2}` };
+    requireProgress(head.toString("binary") === "SQLite format 3\x00", "corrupt");
+    return { file, identity: `${storeObject(parent)}/${identity}` };
   } catch (e) {
     throw e instanceof PlatformError ? e : storageError(e);
   }
@@ -4887,12 +4887,12 @@ class Store {
   delegationRefusals(sourceId, sessionId) {
     return this.transaction(false, () => delegationRefusals(this.db, this.readBinding, sourceId, sessionId));
   }
-  assertReportable(sourceId, plan2, handoff2 = false) {
-    if (handoff2)
+  assertReportable(sourceId, plan, handoff = false) {
+    if (handoff)
       requireProgress(this.readBinding.verified && this.readBinding.sourceId === sourceId, "source-unverified");
     this.transaction(false, () => {
       requireProgress(Boolean(this.db.prepare("SELECT enabled FROM meta WHERE singleton=1").get().enabled), "disabled");
-      const state = cleanupInstalled(this.db) ? cleanupState(this.db, sourceId, plan2) : undefined;
+      const state = cleanupInstalled(this.db) ? cleanupState(this.db, sourceId, plan) : undefined;
       requireProgress(state?.state !== "deleted", "not-found");
       requireProgress(state?.state !== "archived", "closed");
     });
@@ -4904,23 +4904,23 @@ class Store {
     const result = this.transaction(true, () => {
       requireProgress(runControl(this.db).enabled, "disabled");
       if (r.taskUpdate) {
-        const cleanup2 = cleanupInstalled(this.db) ? cleanupState(this.db, actor.sourceId, r.taskUpdate.plan) : undefined;
-        requireProgress(cleanup2?.state !== "deleted", "not-found");
-        requireProgress(cleanup2?.state !== "archived", "closed");
+        const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, actor.sourceId, r.taskUpdate.plan) : undefined;
+        requireProgress(cleanup?.state !== "deleted", "not-found");
+        requireProgress(cleanup?.state !== "archived", "closed");
       }
       const old = this.db.prepare("SELECT plan,payload_hash,receipt FROM receipts WHERE source=? AND oid=? AND json_extract(receipt,'$._handoffChild')=? LIMIT 1").get(actor.sourceId, r.oid, actor.sessionId);
-      const hash3 = digest(canonical({ request: r, session: actor.sessionId, source: actor.sourceId }));
+      const hash = digest(canonical({ request: r, session: actor.sessionId, source: actor.sourceId }));
       if (old) {
-        requireProgress(old.payload_hash === hash3, "operation-reused");
-        const cleanup2 = cleanupInstalled(this.db) ? cleanupState(this.db, actor.sourceId, String(old.plan)) : undefined;
-        requireProgress(cleanup2?.state !== "deleted", "not-found");
-        requireProgress(cleanup2?.state !== "archived", "closed");
+        requireProgress(old.payload_hash === hash, "operation-reused");
+        const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, actor.sourceId, String(old.plan)) : undefined;
+        requireProgress(cleanup?.state !== "deleted", "not-found");
+        requireProgress(cleanup?.state !== "archived", "closed");
         requireProgress(knownHandoff(this.db, actor.sourceId, actor.sessionId, r.oid), "not-found");
-        const claim2 = handoff(this.db, r, actor, now, epoch);
-        if ("error" in claim2)
-          return claim2;
-        const { _handoffChild, ...receipt2 } = JSON.parse(String(old.receipt));
-        return receipt2;
+        const claim = handoff(this.db, r, actor, now, epoch);
+        if ("error" in claim)
+          return claim;
+        const { _handoffChild, ...receipt } = JSON.parse(String(old.receipt));
+        return receipt;
       }
       if (!r.taskUpdate)
         return handoff(this.db, r, actor, now, epoch);
@@ -4935,7 +4935,7 @@ class Store {
       if ("error" in claim)
         requireProgress(false, claim.error);
       const receipt = { ...claim, taskReceipt };
-      this.db.prepare("UPDATE receipts SET payload_hash=?,receipt=? WHERE source=? AND plan=? AND oid=?").run(hash3, JSON.stringify({ ...receipt, _handoffChild: actor.sessionId }), actor.sourceId, t.plan, r.oid);
+      this.db.prepare("UPDATE receipts SET payload_hash=?,receipt=? WHERE source=? AND plan=? AND oid=?").run(hash, JSON.stringify({ ...receipt, _handoffChild: actor.sessionId }), actor.sourceId, t.plan, r.oid);
       return receipt;
     });
     if ("error" in result)
@@ -4998,8 +4998,8 @@ class Store {
       const state = searchState(this.db, this.readBinding, storeId, keys);
       if (!relations)
         return state;
-      const row2 = state.data[0];
-      return { ...state, planRelations: row2.exists && row2.revision !== null ? this.relationsAt({ source: row2.source, plan: row2.plan, revision: row2.revision, cleanupRev: row2.cleanup.revision }) : null };
+      const row = state.data[0];
+      return { ...state, planRelations: row.exists && row.revision !== null ? this.relationsAt({ source: row.source, plan: row.plan, revision: row.revision, cleanupRev: row.cleanup.revision }) : null };
     });
   }
   mentionCandidates(directory, alive = () => true) {
@@ -5015,32 +5015,32 @@ class Store {
         }
         return true;
       };
-      const normalized3 = directoryFilter(directory ?? undefined), projects = new Set;
+      const normalized = directoryFilter(directory ?? undefined), projects = new Set;
       let sessionsComplete = false, projectUnknown = false;
-      if (normalized3 !== undefined && this.readBinding.verified && this.readBinding.sourceId) {
+      if (normalized !== undefined && this.readBinding.verified && this.readBinding.sourceId) {
         let after = "";
-        const next2 = this.db.prepare("SELECT id,length(CAST(actor AS BLOB)) AS bytes,CASE WHEN length(CAST(actor AS BLOB))<=16384 THEN actor END AS actor FROM sessions WHERE source=? AND id>? ORDER BY id LIMIT 1");
+        const next = this.db.prepare("SELECT id,length(CAST(actor AS BLOB)) AS bytes,CASE WHEN length(CAST(actor AS BLOB))<=16384 THEN actor END AS actor FROM sessions WHERE source=? AND id>? ORDER BY id LIMIT 1");
         while (r.work.sessionSlots < 512 && checkpoint()) {
-          const row2 = next2.get(this.readBinding.sourceId, after);
-          if (!row2) {
+          const row = next.get(this.readBinding.sourceId, after);
+          if (!row) {
             sessionsComplete = true;
             break;
           }
           r.work.sessionSlots++;
-          after = String(row2.id);
-          if (typeof row2.actor !== "string" || r.work.inputBytes + Number(row2.bytes) > 16 * 1024 * 1024) {
+          after = String(row.id);
+          if (typeof row.actor !== "string" || r.work.inputBytes + Number(row.bytes) > 16 * 1024 * 1024) {
             r.limited = true;
             break;
           }
-          r.work.inputBytes += Number(row2.bytes);
+          r.work.inputBytes += Number(row.bytes);
           let a;
           try {
-            a = JSON.parse(row2.actor);
+            a = JSON.parse(row.actor);
           } catch {
             throw new ProgressError("corrupt");
           }
-          requireProgress(a.sourceId === this.readBinding.sourceId && a.sessionId === row2.id && typeof a.directory === "string", "corrupt");
-          if (directoryFilter(a.directory) === normalized3) {
+          requireProgress(a.sourceId === this.readBinding.sourceId && a.sessionId === row.id && typeof a.directory === "string", "corrupt");
+          if (directoryFilter(a.directory) === normalized) {
             if (typeof a.projectId === "string" && a.projectId.length > 0 && a.projectId.length <= 4096)
               projects.add(a.projectId);
             else
@@ -5052,24 +5052,24 @@ class Store {
       }
       const project = sessionsComplete && !projectUnknown && projects.size === 1 ? [...projects][0] : undefined;
       let source = "", id = "";
-      const installed3 = cleanupInstalled(this.db);
+      const installed = cleanupInstalled(this.db);
       const next = this.db.prepare("SELECT source,id,revision,length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE (source,id)>(?,?) ORDER BY source,id LIMIT 1");
       const snapshot = this.db.prepare("SELECT CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM plans WHERE source=? AND id=?");
       let exhausted = false;
       while (r.work.planSlots < 512 && checkpoint()) {
-        const row2 = next.get(source, id);
-        if (!row2) {
+        const row = next.get(source, id);
+        if (!row) {
           exhausted = true;
           break;
         }
         r.work.planSlots++;
-        source = String(row2.source);
-        id = String(row2.id);
+        source = String(row.source);
+        id = String(row.id);
         requireProgress(identifier(source) && identifier(id), "corrupt");
-        const state = installed3 ? cleanupState(this.db, source, id) : undefined;
+        const state = installed ? cleanupState(this.db, source, id) : undefined;
         if (state && state.state !== "visible")
           continue;
-        const bytes = Number(row2.bytes);
+        const bytes = Number(row.bytes);
         if (bytes > 1024 * 1024) {
           r.limited = true;
           continue;
@@ -5087,12 +5087,12 @@ class Store {
         } catch {
           throw new ProgressError("corrupt");
         }
-        if (!validateDigestSnapshot(p, source, id, Number(row2.revision)) || typeof p.title !== "string" || !p.title.trim() || p.title.length > 256 || typeof p.directory !== "string" || p.directory.length > 4096 || !Array.isArray(p.links) || p.links.length > 64) {
+        if (!validateDigestSnapshot(p, source, id, Number(row.revision)) || typeof p.title !== "string" || !p.title.trim() || p.title.length > 256 || typeof p.directory !== "string" || p.directory.length > 4096 || !Array.isArray(p.links) || p.links.length > 64) {
           r.limited = true;
           continue;
         }
         const verified = this.db.prepare("SELECT verified FROM sources WHERE id=?").get(source)?.verified === 1;
-        const locality = normalized3 !== undefined && directoryFilter(p.directory) === normalized3 ? 0 : project && verified && source === this.readBinding.sourceId && p.projectId === project ? 1 : 2;
+        const locality = normalized !== undefined && directoryFilter(p.directory) === normalized ? 0 : project && verified && source === this.readBinding.sourceId && p.projectId === project ? 1 : 2;
         r.candidates.push({ plan: this.summary(p), verified, locality });
       }
       r.limited ||= !exhausted;
@@ -5112,8 +5112,8 @@ class Store {
     return this.transaction(false, () => {
       if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='loaded_activation'").get())
         return null;
-      const row2 = this.db.prepare("SELECT fingerprint FROM loaded_activation WHERE source=? AND install_id=?").get(source, installId);
-      return row2 ? String(row2.fingerprint) : null;
+      const row = this.db.prepare("SELECT fingerprint FROM loaded_activation WHERE source=? AND install_id=?").get(source, installId);
+      return row ? String(row.fingerprint) : null;
     });
   }
   bindReads(sourceId, verified) {
@@ -5172,8 +5172,8 @@ class Store {
       BEGIN UPDATE delegation_control SET generation=generation+1 WHERE singleton=1; END;`));
   }
   delegationControl() {
-    const row2 = this.db.prepare("SELECT enabled,generation FROM meta JOIN delegation_control USING(singleton)").get();
-    return { enabled: row2.enabled === 1, generation: Number(row2.generation) };
+    const row = this.db.prepare("SELECT enabled,generation FROM meta JOIN delegation_control USING(singleton)").get();
+    return { enabled: row.enabled === 1, generation: Number(row.generation) };
   }
   validateDeclaration(value, actor) {
     const r = parseRequest(value);
@@ -5197,11 +5197,11 @@ class Store {
     return this.delegationControl().generation;
   }
   raw(source, id) {
-    const row2 = this.db.prepare("SELECT snapshot FROM plans WHERE source=? AND id=?").get(source, id);
+    const row = this.db.prepare("SELECT snapshot FROM plans WHERE source=? AND id=?").get(source, id);
     try {
-      if (!row2)
+      if (!row)
         return;
-      const p = JSON.parse(String(row2.snapshot));
+      const p = JSON.parse(String(row.snapshot));
       requireProgress(p.sourceId === source && p.id === id && Array.isArray(p.items) && Array.isArray(p.links), "corrupt");
       for (const item of p.items)
         if (!currentBinding(item.assignmentBinding, p, item.id))
@@ -5218,17 +5218,17 @@ class Store {
     return this.transaction(false, () => {
       requireProgress(identifier(r.source) && identifier(r.plan) && graphInteger(r.revision, 1) && graphInteger(r.cleanupRev));
       requireProgress(this.matchesReadBinding(r.binding) && this.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id === r.storeId, "conflict");
-      const row2 = this.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(r.source, r.plan);
+      const row = this.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(r.source, r.plan);
       const state = cleanupInstalled(this.db) ? cleanupState(this.db, r.source, r.plan) : undefined;
-      requireProgress(row2 && state?.state !== "deleted", "not-found");
-      requireProgress(row2.revision === r.revision && (state?.generation ?? 0) === r.cleanupRev, "conflict");
+      requireProgress(row && state?.state !== "deleted", "not-found");
+      requireProgress(row.revision === r.revision && (state?.generation ?? 0) === r.cleanupRev, "conflict");
       return this.relationsAt(r);
     });
   }
-  relationsAt({ source, plan: plan2, revision, cleanupRev }) {
+  relationsAt({ source, plan, revision, cleanupRev }) {
     if (!this.readBinding.verified || this.db.prepare("SELECT verified FROM sources WHERE id=?").get(source)?.verified !== 1)
       return null;
-    return projectPlanRelations(this.db, { source, plan: plan2, revision, cleanupRev });
+    return projectPlanRelations(this.db, { source, plan, revision, cleanupRev });
   }
   planGraph(r) {
     return this.transaction(false, () => {
@@ -5238,16 +5238,16 @@ class Store {
       requireProgress(meta?.store_id === r.storeId, "conflict");
       const state = cleanupInstalled(this.db) ? cleanupState(this.db, r.source, r.plan) : undefined;
       requireProgress(state?.state !== "deleted", "not-found");
-      const row2 = this.db.prepare("SELECT revision, CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM plans WHERE source=? AND id=?").get(GRAPH_LIMITS.inputBytes, r.source, r.plan);
-      requireProgress(row2, "not-found");
-      graphCheck(typeof row2.snapshot === "string");
+      const row = this.db.prepare("SELECT revision, CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM plans WHERE source=? AND id=?").get(GRAPH_LIMITS.inputBytes, r.source, r.plan);
+      requireProgress(row, "not-found");
+      graphCheck(typeof row.snapshot === "string");
       let p;
       try {
-        p = JSON.parse(row2.snapshot);
+        p = JSON.parse(row.snapshot);
       } catch {
         throw new ProgressError("corrupt");
       }
-      graphCheck(graphRecord(p) && p.id === r.plan && p.sourceId === r.source && p.revision === row2.revision);
+      graphCheck(graphRecord(p) && p.id === r.plan && p.sourceId === r.source && p.revision === row.revision);
       graphCheck(graphInteger(p.revision, 1) && graphInteger(p.structuralRevision, 1) && p.structuralRevision <= p.revision);
       const generation = state?.generation ?? 0;
       graphCheck(graphInteger(generation) && (!state || state.state === "visible" || state.state === "archived"));
@@ -5285,9 +5285,9 @@ class Store {
     }
   }
   mainSessionKind(source, session) {
-    const row2 = this.db.prepare("SELECT CASE WHEN length(CAST(actor AS BLOB))<=16384 THEN actor END AS actor FROM sessions WHERE source=? AND id=?").get(source, session);
+    const row = this.db.prepare("SELECT CASE WHEN length(CAST(actor AS BLOB))<=16384 THEN actor END AS actor FROM sessions WHERE source=? AND id=?").get(source, session);
     try {
-      const a = JSON.parse(String(row2?.actor));
+      const a = JSON.parse(String(row?.actor));
       if (!a || a.sourceId !== source || a.sessionId !== session)
         return "unknown";
       if (a.parentId === null)
@@ -5312,8 +5312,8 @@ class Store {
       const limit = options.limit ?? LIMITS.pageSize;
       const cursor = options.cursor ?? 0;
       requireProgress(options.archived === undefined || options.archived === "exclude" || options.archived === "only");
-      const installed3 = cleanupInstalled(this.db);
-      const cleanupWhere = installed3 ? ` AND ${options.archived === "only" ? "" : "NOT "}EXISTS(SELECT 1 FROM cleanup_state cs WHERE cs.source=plans.source AND cs.plan=plans.id AND cs.state='archived')` : options.archived === "only" ? " AND 0" : "";
+      const installed = cleanupInstalled(this.db);
+      const cleanupWhere = installed ? ` AND ${options.archived === "only" ? "" : "NOT "}EXISTS(SELECT 1 FROM cleanup_state cs WHERE cs.source=plans.source AND cs.plan=plans.id AND cs.state='archived')` : options.archived === "only" ? " AND 0" : "";
       requireProgress(Number.isSafeInteger(cursor) && cursor >= 0 && Number.isInteger(limit) && limit > 0 && limit <= LIMITS.maxPageSize);
       const where = ["(? IS NULL OR source=?)", `(? IS NULL OR json_extract(snapshot,'$.sessionId')=? OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=?) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=?))`, `(? IS NULL OR ${directoryExpression("json_extract(snapshot,'$.directory')")}=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.source=plans.source AND ${directoryExpression("json_extract(s.actor,'$.directory')")}=? AND (s.id=json_extract(plans.snapshot,'$.sessionId') OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=s.id) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=s.id))))`].join(" AND ");
       const directory = directoryFilter(options.directory) ?? null;
@@ -5321,9 +5321,9 @@ class Store {
       const binding = this.readBinding;
       const childRollup = options.childPlans && binding.verified && binding.sourceId && this.db.prepare("SELECT verified FROM sources WHERE id=?").get(binding.sourceId)?.verified === 1 ? childPlanRollups(this.db, binding.sourceId) : null;
       const data = rows.slice(0, limit).map((r) => {
-        const plan2 = this.summary(JSON.parse(String(r.snapshot)));
-        const childPlans = plan2.sourceId === binding.sourceId ? childRollup?.(plan2.id) : undefined;
-        return childPlans ? { ...plan2, childPlans } : plan2;
+        const plan = this.summary(JSON.parse(String(r.snapshot)));
+        const childPlans = plan.sourceId === binding.sourceId ? childRollup?.(plan.id) : undefined;
+        return childPlans ? { ...plan, childPlans } : plan;
       });
       return { ...this.metadata(), data, nextCursor: rows.length > limit ? String(cursor + limit) : null };
     });
@@ -5337,9 +5337,9 @@ class Store {
   detailPage(source, id, page, snapshotBytes, relations = false) {
     return this.transaction(false, () => {
       if (snapshotBytes !== undefined) {
-        const row2 = this.db.prepare("SELECT length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id=?").get(source, id);
-        requireProgress(row2, "not-found");
-        requireProgress(Number(row2.bytes) <= snapshotBytes, "storage");
+        const row = this.db.prepare("SELECT length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id=?").get(source, id);
+        requireProgress(row, "not-found");
+        requireProgress(Number(row.bytes) <= snapshotBytes, "storage");
       }
       requireProgress(Number.isSafeInteger(page) && page >= 0);
       const p = this.raw(source, id);
@@ -5368,15 +5368,15 @@ class Store {
         else
           contributions.push(JSON.parse(String(r.payload)));
       }
-      const plan2 = this.summary(p);
+      const plan = this.summary(p);
       const pageItems = p.items.slice(start, start + LIMITS.pageSize);
       const origins = snapshotBytes === undefined ? discoveryOrigins(this.db, source, id, pageItems.map((i) => i.id)) : new Map;
       return {
         ...this.metadata(),
         ...snapshotBytes === undefined ? {} : { assembly: { itemCount: p.items.length, userCancelRevisions } },
-        plan: plan2,
+        plan,
         links: p.links,
-        ...relations && page === 0 ? { planRelations: this.relationsAt({ source, plan: id, revision: p.revision, cleanupRev: plan2.cleanup?.revision ?? 0 }) } : {},
+        ...relations && page === 0 ? { planRelations: this.relationsAt({ source, plan: id, revision: p.revision, cleanupRev: plan.cleanup?.revision ?? 0 }) } : {},
         items: { data: pageItems.map((i) => {
           const { blocker, ...base } = i;
           const origin = origins.get(i.id);
@@ -5421,15 +5421,15 @@ class Store {
       }), nextCursor: rows.length > limit ? String(cursor + limit) : null };
     });
   }
-  planActivity(source, plan2, through) {
-    requireProgress(identifier(source) && identifier(plan2) && Number.isSafeInteger(through) && through > 0);
-    return this.transaction(false, () => this.activityRows(source, plan2, through));
+  planActivity(source, plan, through) {
+    requireProgress(identifier(source) && identifier(plan) && Number.isSafeInteger(through) && through > 0);
+    return this.transaction(false, () => this.activityRows(source, plan, through));
   }
-  activityRows(source, plan2, through, first) {
-    const live = this.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(source, plan2);
-    const cleanup2 = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan2) : undefined;
-    requireProgress(live && cleanup2?.state !== "deleted", "not-found");
-    const cleanupRev = cleanup2?.generation ?? 0;
+  activityRows(source, plan, through, first) {
+    const live = this.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(source, plan);
+    const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
+    requireProgress(live && cleanup?.state !== "deleted", "not-found");
+    const cleanupRev = cleanup?.generation ?? 0;
     requireProgress(graphInteger(live.revision, 1) && graphInteger(cleanupRev), "corrupt");
     requireProgress(through <= live.revision);
     const oldest = first ?? Math.max(1, through - LIMITS.pageSize + 1);
@@ -5447,7 +5447,7 @@ class Store {
       FROM revisions r LEFT JOIN contributions c ON c.source=r.source AND c.plan=r.plan AND c.revision=r.revision
       WHERE r.source=? AND r.plan=? AND r.revision BETWEEN ? AND ?
       ORDER BY r.revision DESC
-    `).all(userCancelActor, LIMITS.requestBytes, source, plan2, oldest, through);
+    `).all(userCancelActor, LIMITS.requestBytes, source, plan, oldest, through);
     requireProgress(revisions.length === through - oldest + 1, "corrupt");
     const rows = revisions.map((r, i) => {
       const revision = through - i;
@@ -5478,27 +5478,27 @@ class Store {
       storeId,
       sourceBinding: { ...this.readBinding },
       source,
-      plan: plan2,
+      plan,
       cleanupRev,
       rows,
       nextThrough: oldest === 1 ? null : oldest - 1
     };
   }
-  taskReportHistory(source, plan2, item, revision, cursor) {
-    requireProgress(identifier(source) && identifier(plan2) && identifier(item) && Number.isSafeInteger(revision) && revision > 0);
+  taskReportHistory(source, plan, item, revision, cursor) {
+    requireProgress(identifier(source) && identifier(plan) && identifier(item) && Number.isSafeInteger(revision) && revision > 0);
     return this.transaction(false, () => {
-      const live = this.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(source, plan2);
+      const live = this.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(source, plan);
       requireProgress(live, "not-found");
       requireProgress(live.revision === revision, "conflict");
       const storeId = this.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id;
       requireProgress(identifier(storeId), "corrupt");
-      const cleanup2 = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan2) : undefined;
-      requireProgress(cleanup2?.state !== "deleted", "not-found");
-      const cleanupRev = cleanup2?.generation ?? 0;
-      const cursorFor = (from2, seed2 = "") => {
-        const fields2 = [storeId, this.readBinding, cleanupRev, source, plan2, item, revision, from2, seed2];
-        const signature = createHmac("sha256", taskCursorKey).update(JSON.stringify(fields2)).digest("hex");
-        return [from2, signature, ...seed2 ? [seed2] : []].join(".");
+      const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
+      requireProgress(cleanup?.state !== "deleted", "not-found");
+      const cleanupRev = cleanup?.generation ?? 0;
+      const cursorFor = (from, seed = "") => {
+        const fields = [storeId, this.readBinding, cleanupRev, source, plan, item, revision, from, seed];
+        const signature = createHmac("sha256", taskCursorKey).update(JSON.stringify(fields)).digest("hex");
+        return [from, signature, ...seed ? [seed] : []].join(".");
       };
       const [position, , seed = ""] = cursor?.split(".") ?? [];
       const from = cursor === undefined ? revision : Number(position);
@@ -5512,29 +5512,29 @@ class Store {
       let itemIndex = -1;
       if (seed) {
         const prefix = "$.items[" + seed + "]";
-        const row2 = this.db.prepare(`SELECT json_extract(snapshot, ?) AS id, json_extract(snapshot, ?) AS kind,
+        const row = this.db.prepare(`SELECT json_extract(snapshot, ?) AS id, json_extract(snapshot, ?) AS kind,
           json_extract(snapshot, ?) AS status,
           CASE WHEN json_type(snapshot, ?) = 'object' AND length(CAST(json_extract(snapshot, ?) AS BLOB)) <= 8192
             THEN json_extract(snapshot, ?) END AS blocker FROM revisions
-          WHERE source=? AND plan=? AND revision=?`).get(prefix + ".id", prefix + ".kind", prefix + ".status", prefix + ".blocker", prefix + ".blocker", prefix + ".blocker", source, plan2, from);
-        requireProgress(row2 && row2.id === item && row2.kind === "task" && ["pending", "working", "blocked", "done", "skipped"].includes(String(row2.status)), "corrupt");
-        const blocker = typeof row2.blocker === "string" ? JSON.parse(row2.blocker) : null;
-        const reason = row2.status === "blocked" && validBlockerAnnotation(blocker, from) ? blocker.reason : undefined;
-        samples.push({ revision: from, status: row2.status, ...reason ? { reason } : {} });
+          WHERE source=? AND plan=? AND revision=?`).get(prefix + ".id", prefix + ".kind", prefix + ".status", prefix + ".blocker", prefix + ".blocker", prefix + ".blocker", source, plan, from);
+        requireProgress(row && row.id === item && row.kind === "task" && ["pending", "working", "blocked", "done", "skipped"].includes(String(row.status)), "corrupt");
+        const blocker = typeof row.blocker === "string" ? JSON.parse(row.blocker) : null;
+        const reason = row.status === "blocked" && validBlockerAnnotation(blocker, from) ? blocker.reason : undefined;
+        samples.push({ revision: from, status: row.status, ...reason ? { reason } : {} });
       }
       let budgetBoundary = false;
       for (let rev = from - samples.length;rev >= 1 && samples.length <= LIMITS.pageSize; rev--) {
-        const row2 = lookup.get(budget, source, plan2, rev);
-        if (!row2 || typeof row2.snapshot !== "string") {
-          budgetBoundary = !!row2 && Number(row2.bytes) > budget && Number(row2.bytes) <= DIGEST_LIMITS.bytes;
+        const row = lookup.get(budget, source, plan, rev);
+        if (!row || typeof row.snapshot !== "string") {
+          budgetBoundary = !!row && Number(row.bytes) > budget && Number(row.bytes) <= DIGEST_LIMITS.bytes;
           break;
         }
-        budget -= Number(row2.bytes);
+        budget -= Number(row.bytes);
         let snapshot;
         let raw;
         try {
-          raw = JSON.parse(row2.snapshot);
-          snapshot = validateDigestSnapshot(raw, source, plan2, rev);
+          raw = JSON.parse(row.snapshot);
+          snapshot = validateDigestSnapshot(raw, source, plan, rev);
         } catch {
           break;
         }
@@ -5554,7 +5554,7 @@ class Store {
           complete = true;
       }
       requireProgress(samples.length, "corrupt");
-      const identity2 = {
+      const identity = {
         protocolVersion: VERSION,
         schemaVersion: VERSION,
         taskHistory: 1,
@@ -5562,21 +5562,21 @@ class Store {
         sourceBinding: { ...this.readBinding },
         cleanupRev,
         source,
-        plan: plan2,
+        plan,
         item,
         revision,
         from
       };
       if (budgetBoundary && samples.length === 1) {
         const resume = cursorFor(from, String(itemIndex));
-        return { ...identity2, oldest: from, complete: false, rows: [], missingAttribution: false, nextCursor: null, resume };
+        return { ...identity, oldest: from, complete: false, rows: [], missingAttribution: false, nextCursor: null, resume };
       }
       const page = budgetBoundary ? samples.slice(0, -1) : samples.slice(0, LIMITS.pageSize);
       const oldest = page[page.length - 1].revision;
       const nextCursor = samples.length > page.length ? cursorFor(oldest - 1) : null;
       if (nextCursor)
         complete = false;
-      const activity = this.activityRows(source, plan2, from, oldest);
+      const activity = this.activityRows(source, plan, from, oldest);
       const rows = page.flatMap((sample, i) => {
         const event = activity.rows[i];
         const report = event.kind === "report" && event.itemIds.includes(item) ? { mode: event.mode, reporterSessionId: event.reporterSessionId, attributedSessionId: event.attributedSessionId } : null;
@@ -5586,19 +5586,19 @@ class Store {
           return [];
         return [{ ...sample, before, added, report, reportedAt: event.reportedAt }];
       });
-      return { ...identity2, oldest, nextCursor, complete, rows, missingAttribution: activity.rows.some((row2) => row2.kind === "unavailable") };
+      return { ...identity, oldest, nextCursor, complete, rows, missingAttribution: activity.rows.some((row) => row.kind === "unavailable") };
     });
   }
-  closedPlanInsights(source, plan2, revision) {
-    requireProgress(identifier(source) && identifier(plan2) && Number.isSafeInteger(revision) && revision > 0);
+  closedPlanInsights(source, plan, revision) {
+    requireProgress(identifier(source) && identifier(plan) && Number.isSafeInteger(revision) && revision > 0);
     return this.transaction(false, () => {
-      const live = this.db.prepare("SELECT revision,json_extract(snapshot,'$.lifecycle') AS lifecycle,json_extract(snapshot,'$.id') AS id,json_extract(snapshot,'$.sourceId') AS source,json_extract(snapshot,'$.revision') AS head FROM plans WHERE source=? AND id=?").get(source, plan2);
+      const live = this.db.prepare("SELECT revision,json_extract(snapshot,'$.lifecycle') AS lifecycle,json_extract(snapshot,'$.id') AS id,json_extract(snapshot,'$.sourceId') AS source,json_extract(snapshot,'$.revision') AS head FROM plans WHERE source=? AND id=?").get(source, plan);
       requireProgress(live, "not-found");
-      requireProgress(live.id === plan2 && live.source === source && live.head === live.revision, "corrupt");
+      requireProgress(live.id === plan && live.source === source && live.head === live.revision, "corrupt");
       requireProgress(live.revision === revision && live.lifecycle !== "active", "conflict");
       requireProgress(["finished", "failed", "cancelled"].includes(String(live.lifecycle)), "corrupt");
-      const cleanup2 = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan2) : undefined;
-      requireProgress(cleanup2?.state !== "deleted", "not-found");
+      const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
+      requireProgress(cleanup?.state !== "deleted", "not-found");
       const storeId = this.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id;
       requireProgress(identifier(storeId), "corrupt");
       const lookup = this.db.prepare(`SELECT actor=? AS user_cancel,
@@ -5610,19 +5610,19 @@ class Store {
       let blockedMs = 0, measuredInterval = false;
       const now = Date.now();
       for (let r = revision;r > 0 && revision - r < DIGEST_LIMITS.snapshots; r--) {
-        const row2 = lookup.get(userCancelActor, budget, source, plan2, r);
-        if (typeof row2?.snapshot !== "string")
+        const row = lookup.get(userCancelActor, budget, source, plan, r);
+        if (typeof row?.snapshot !== "string")
           break;
-        budget -= Buffer.byteLength(row2.snapshot);
+        budget -= Buffer.byteLength(row.snapshot);
         let current;
         try {
-          current = validateDigestSnapshot(JSON.parse(row2.snapshot), source, plan2, r);
+          current = validateDigestSnapshot(JSON.parse(row.snapshot), source, plan, r);
         } catch {
           break;
         }
         if (!current || r === revision && current.lifecycle !== live.lifecycle)
           break;
-        const report = row2.user_cancel !== 1;
+        const report = row.user_cancel !== 1;
         if (!report && current.lifecycle !== "cancelled")
           break;
         const time = Date.parse(current.reportedAt);
@@ -5649,9 +5649,9 @@ class Store {
         storeId,
         sourceBinding: { ...this.readBinding },
         source,
-        plan: plan2,
+        plan,
         revision,
-        cleanupRev: cleanup2?.generation ?? 0,
+        cleanupRev: cleanup?.generation ?? 0,
         oldest,
         spanMs: span !== null && span > 0 && Number.isSafeInteger(span) ? span : null,
         blockedMs: measuredInterval && Number.isSafeInteger(blockedMs) ? blockedMs : null
@@ -5659,18 +5659,18 @@ class Store {
     });
   }
   changeDigest(request) {
-    const { source, plan: plan2, to, after, cleanupRev } = request;
+    const { source, plan, to, after, cleanupRev } = request;
     requireProgress(Number.isSafeInteger(to) && to > 0 && (after === undefined || Number.isSafeInteger(after) && after > 0 && after <= to) && Number.isSafeInteger(cleanupRev) && cleanupRev >= 0);
     return this.transaction(false, () => {
       const storeId = String(this.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get().store_id);
       requireProgress(storeId === request.storeId, "conflict");
-      const live = this.db.prepare("SELECT revision,json_extract(snapshot,'$.lifecycle') AS lifecycle,json_extract(snapshot,'$.id') AS id,json_extract(snapshot,'$.sourceId') AS sourceId,json_extract(snapshot,'$.revision') AS snapshotRevision FROM plans WHERE source=? AND id=?").get(source, plan2);
+      const live = this.db.prepare("SELECT revision,json_extract(snapshot,'$.lifecycle') AS lifecycle,json_extract(snapshot,'$.id') AS id,json_extract(snapshot,'$.sourceId') AS sourceId,json_extract(snapshot,'$.revision') AS snapshotRevision FROM plans WHERE source=? AND id=?").get(source, plan);
       requireProgress(live, "not-found");
-      requireProgress(live.id === plan2 && live.sourceId === source && live.snapshotRevision === live.revision && Number.isSafeInteger(live.revision) && Number(live.revision) > 0 && ["active", "finished", "cancelled", "failed"].includes(String(live.lifecycle)), "corrupt");
-      const state = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan2) : undefined;
+      requireProgress(live.id === plan && live.sourceId === source && live.snapshotRevision === live.revision && Number.isSafeInteger(live.revision) && Number(live.revision) > 0 && ["active", "finished", "cancelled", "failed"].includes(String(live.lifecycle)), "corrupt");
+      const state = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
       requireProgress(state?.state !== "deleted", "not-found");
-      const cleanup2 = { state: state?.state ?? "visible", revision: Number(state?.generation ?? 0) };
-      requireProgress(cleanup2.revision === cleanupRev, "conflict");
+      const cleanup = { state: state?.state ?? "visible", revision: Number(state?.generation ?? 0) };
+      requireProgress(cleanup.revision === cleanupRev, "conflict");
       requireProgress(to <= Number(live.revision));
       const result = {
         protocolVersion: 2,
@@ -5678,8 +5678,8 @@ class Store {
         storeId,
         sourceBinding: { ...this.readBinding },
         source,
-        plan: plan2,
-        cleanup: cleanup2,
+        plan,
+        cleanup,
         interval: { after: after ?? null, to, targetLifecycle: null, targetReportedAt: null, latestRevision: Number(live.revision), currentLifecycle: live.lifecycle, coverageStart: null, coverageEnd: null, coverageStartReportedAt: null, coverageEndReportedAt: null },
         availability: "target-unavailable",
         complete: false,
@@ -5695,49 +5695,49 @@ class Store {
         if (!result.reasons.includes(r))
           result.reasons.push(r);
       };
-      const load = (revision, baseline2 = false) => {
-        if (baseline2)
+      const load = (revision, baseline = false) => {
+        if (baseline)
           result.work.baselineLookups++;
         else
           result.work.intervalSnapshots++;
         const remaining = DIGEST_LIMITS.bytes - result.work.inputBytes;
-        const row2 = this.db.prepare("SELECT length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot ELSE NULL END AS snapshot FROM revisions WHERE source=? AND plan=? AND revision=?").get(remaining, source, plan2, revision);
-        if (!row2) {
+        const row = this.db.prepare("SELECT length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot ELSE NULL END AS snapshot FROM revisions WHERE source=? AND plan=? AND revision=?").get(remaining, source, plan, revision);
+        if (!row) {
           reason("missing-snapshot");
           return null;
         }
-        if (Number(row2.bytes) > remaining) {
+        if (Number(row.bytes) > remaining) {
           reason("byte-bound");
           return null;
         }
-        result.work.inputBytes += Number(row2.bytes);
+        result.work.inputBytes += Number(row.bytes);
         let p = null;
         try {
-          p = validateDigestSnapshot(JSON.parse(String(row2.snapshot)), source, plan2, revision);
+          p = validateDigestSnapshot(JSON.parse(String(row.snapshot)), source, plan, revision);
         } catch {}
         if (!p)
           reason("invalid-snapshot");
         return p;
       };
-      const target2 = load(to);
-      if (!target2)
+      const target = load(to);
+      if (!target)
         return result;
       result.validTarget = true;
-      result.interval.targetLifecycle = target2.lifecycle;
-      result.interval.targetReportedAt = target2.reportedAt;
+      result.interval.targetLifecycle = target.lifecycle;
+      result.interval.targetReportedAt = target.reportedAt;
       result.interval.coverageStart = result.interval.coverageEnd = to;
-      result.interval.coverageStartReportedAt = result.interval.coverageEndReportedAt = target2.reportedAt;
-      result.counts.after = countItems(target2.items);
+      result.interval.coverageStartReportedAt = result.interval.coverageEndReportedAt = target.reportedAt;
+      result.counts.after = countItems(target.items);
       if (after === undefined) {
         result.availability = "initial";
         result.complete = true;
         return result;
       }
-      const baseline = after === to ? target2 : load(after, true);
+      const baseline = after === to ? target : load(after, true);
       result.availability = baseline ? "comparison" : "baseline-unavailable";
       if (baseline)
-        result.counts = endpointCounts(baseline, target2);
-      let newer = target2;
+        result.counts = endpointCounts(baseline, target);
+      let newer = target;
       while (newer.revision > after) {
         if (result.work.intervalSnapshots >= DIGEST_LIMITS.snapshots) {
           reason("revision-bound");
@@ -5759,7 +5759,7 @@ class Store {
           reason("invalid-snapshot");
           break;
         }
-        aggregatePair(result, older, newer, target2);
+        aggregatePair(result, older, newer, target);
         newer = older;
         result.interval.coverageStart = older.revision;
         result.interval.coverageStartReportedAt = older.reportedAt;
@@ -5771,7 +5771,7 @@ class Store {
   cancelPlan(value) {
     requireProgress(!this.readOnly, "storage");
     const r = parseUserCancel(value);
-    const hash3 = digest(canonical(["plan-user-cancel-v1", r]));
+    const hash = digest(canonical(["plan-user-cancel-v1", r]));
     return this.transaction(true, () => {
       const meta = this.db.prepare("SELECT store_id,enabled FROM meta WHERE singleton=1").get();
       requireProgress(meta, "corrupt");
@@ -5779,9 +5779,9 @@ class Store {
       requireProgress(meta.store_id === r.storeId && sourceBinding.sourceId === r.binding.sourceId && sourceBinding.verified === r.binding.verified, "binding");
       requireProgress(sourceBinding.verified && r.source === sourceBinding.sourceId && this.db.prepare("SELECT verified FROM sources WHERE id=?").get(r.source)?.verified === 1, "source-unverified");
       requireProgress(meta.enabled === 1, "disabled");
-      const cleanup2 = cleanupInstalled(this.db) ? cleanupState(this.db, r.source, r.plan) : undefined;
-      requireProgress(cleanup2?.state !== "deleted", "not-found");
-      requireProgress(cleanup2?.state !== "archived", "closed");
+      const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, r.source, r.plan) : undefined;
+      requireProgress(cleanup?.state !== "deleted", "not-found");
+      requireProgress(cleanup?.state !== "archived", "closed");
       const p = this.raw(r.source, r.plan);
       requireProgress(p, "not-found");
       const replay = this.db.prepare("SELECT payload_hash,CASE WHEN length(CAST(receipt AS BLOB))<=? THEN receipt END AS receipt FROM receipts WHERE source=? AND plan=? AND oid=?").get(PLAN_USER_CANCEL_MAX_BYTES, r.source, r.plan, r.oid);
@@ -5798,7 +5798,7 @@ class Store {
         reportedAt
       });
       if (replay) {
-        requireProgress(replay.payload_hash === hash3, "operation-reused");
+        requireProgress(replay.payload_hash === hash, "operation-reused");
         requireProgress(typeof replay.receipt === "string", "corrupt");
         let saved;
         try {
@@ -5807,11 +5807,11 @@ class Store {
           throw new ProgressError("corrupt");
         }
         requireProgress(saved && saved.rev === r.rev + 1 && Number.isSafeInteger(saved.rev) && typeof saved.structuralRev === "number" && Number.isSafeInteger(saved.structuralRev) && saved.structuralRev >= 1 && saved.structuralRev <= r.rev && typeof saved.reportedAt === "string" && Number.isFinite(Date.parse(saved.reportedAt)) && new Date(saved.reportedAt).toISOString() === saved.reportedAt, "corrupt");
-        const receipt2 = receiptFor(saved.rev, saved.structuralRev, saved.reportedAt);
-        requireProgress(canonical(saved) === canonical(receipt2), "corrupt");
-        return receipt2;
+        const receipt = receiptFor(saved.rev, saved.structuralRev, saved.reportedAt);
+        requireProgress(canonical(saved) === canonical(receipt), "corrupt");
+        return receipt;
       }
-      requireProgress((cleanup2?.generation ?? 0) === r.cleanupRev && p.revision === r.rev, "conflict", p.revision);
+      requireProgress((cleanup?.generation ?? 0) === r.cleanupRev && p.revision === r.rev, "conflict", p.revision);
       requireProgress(["active", "finished", "failed", "cancelled"].includes(p.lifecycle), "corrupt");
       requireProgress(p.lifecycle === "active", "closed");
       requireProgress(p.revision < Number.MAX_SAFE_INTEGER && Number.isSafeInteger(p.structuralRevision) && p.structuralRevision >= 1 && p.structuralRevision <= p.revision, "corrupt");
@@ -5828,7 +5828,7 @@ class Store {
       requireProgress(updated.changes === 1, "corrupt");
       this.db.prepare("INSERT INTO revisions VALUES(?,?,?,?,?)").run(r.source, r.plan, p.revision, snapshot, userCancelActor);
       const receipt = receiptFor(p.revision, p.structuralRevision, p.reportedAt);
-      this.db.prepare("INSERT INTO receipts VALUES(?,?,?,?,?)").run(r.source, r.plan, r.oid, hash3, JSON.stringify(receipt));
+      this.db.prepare("INSERT INTO receipts VALUES(?,?,?,?,?)").run(r.source, r.plan, r.oid, hash, JSON.stringify(receipt));
       return receipt;
     });
   }
@@ -5838,7 +5838,7 @@ class Store {
   applyMutation(value, actor, capture, child, binding) {
     const r = parseRequest(value);
     requireProgress(r.op !== "read" && r.op !== "delegate");
-    const hash3 = digest(canonical({ request: r, session: actor.sessionId, source: actor.sourceId, ...binding ? { binding } : {} }));
+    const hash = digest(canonical({ request: r, session: actor.sessionId, source: actor.sourceId, ...binding ? { binding } : {} }));
     const receiptStatement = this.db.prepare("INSERT INTO receipts VALUES(?,?,?,?,?)");
     return (() => {
       requireProgress(Boolean(this.db.prepare("SELECT enabled FROM meta WHERE singleton=1").get().enabled), "disabled");
@@ -5847,16 +5847,16 @@ class Store {
         requireProgress(this.readBinding.verified && this.readBinding.sourceId === actor.sourceId, "source-unverified");
         requireProgress(child?.parentId === actor.sessionId && child.ancestry !== null && child.directory === actor.directory && child.projectId === actor.projectId, "assignment");
       }
-      const cleanup2 = cleanupInstalled(this.db) ? cleanupState(this.db, actor.sourceId, r.plan) : undefined;
-      requireProgress(cleanup2?.state !== "deleted", "not-found");
-      requireProgress(cleanup2?.state !== "archived", "closed");
+      const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, actor.sourceId, r.plan) : undefined;
+      requireProgress(cleanup?.state !== "deleted", "not-found");
+      requireProgress(cleanup?.state !== "archived", "closed");
       const source = this.db.prepare("SELECT verified FROM sources WHERE id=?").get(actor.sourceId);
       requireProgress(source, "binding");
       if (r.op === "relate")
         requireProgress(actor.verifiedSource && source.verified === 1 && this.readBinding.verified && this.readBinding.sourceId === actor.sourceId, "source-unverified");
       const replay = this.db.prepare("SELECT * FROM receipts WHERE source=? AND plan=? AND oid=?").get(actor.sourceId, r.plan, r.oid);
       if (replay) {
-        requireProgress(replay.payload_hash === hash3, "operation-reused");
+        requireProgress(replay.payload_hash === hash, "operation-reused");
         return JSON.parse(String(replay.receipt));
       }
       const previous = this.raw(actor.sourceId, r.plan);
@@ -5921,9 +5921,9 @@ class Store {
           requireProgress(items.length <= LIMITS.planItems);
           const old = new Map(p.items.map((i) => [i.id, i]));
           p.items = items.map((i) => {
-            const { blocker, ...fields2 } = i;
+            const { blocker, ...fields } = i;
             const retained = old.get(i.id);
-            const item = { ...fields2, status: i.status ?? retained?.status ?? "pending", assigneeSessionId: i.kind === "task" ? retained?.assigneeSessionId : undefined, reporterSessionId: i.status !== undefined || !old.has(i.id) ? actor.sessionId : retained?.reporterSessionId };
+            const item = { ...fields, status: i.status ?? retained?.status ?? "pending", assigneeSessionId: i.kind === "task" ? retained?.assigneeSessionId : undefined, reporterSessionId: i.status !== undefined || !old.has(i.id) ? actor.sessionId : retained?.reporterSessionId };
             if (retained?.kind === "task" && retained.status === "blocked" && item.kind === "task" && item.status === "blocked" && retained.blocker)
               item.blocker = retained.blocker;
             if (retained?.kind === "task" && item.kind === "task" && retained.assignmentBinding)
@@ -6040,11 +6040,11 @@ class Store {
       this.db.prepare("INSERT INTO contributions VALUES(?,?,?,?)").run(actor.sourceId, r.plan, p.revision, JSON.stringify(contribution));
       return saveReceipt({ plan: r.plan, rev: p.revision, structuralRev: p.structuralRevision, ...changed ? { changed } : {} });
       function saveReceipt(receipt) {
-        save2(receipt);
+        save(receipt);
         return receipt;
       }
-      function save2(receipt) {
-        receiptStatement.run(actor.sourceId, r.plan, r.oid, hash3, JSON.stringify(receipt));
+      function save(receipt) {
+        receiptStatement.run(actor.sourceId, r.plan, r.oid, hash, JSON.stringify(receipt));
       }
     })();
   }
@@ -6132,9 +6132,9 @@ function managedPath(value, missing = false) {
 function managedSourceRoots(env = process.env) {
   need(!env.OPENCODE_DB && !env.OPENCODE_CONFIG_DIR, "managed-scope-unsupported");
   if (windows) {
-    const home2 = env.HOME ?? homedir();
-    const config = env.XDG_CONFIG_HOME ?? path5.join(home2, ".config"), data = env.XDG_DATA_HOME ?? path5.join(home2, ".local/share");
-    const inputs = [...env.XDG_CONFIG_HOME === undefined || env.XDG_DATA_HOME === undefined ? [home2] : [], config, data];
+    const home = env.HOME ?? homedir();
+    const config = env.XDG_CONFIG_HOME ?? path5.join(home, ".config"), data = env.XDG_DATA_HOME ?? path5.join(home, ".local/share");
+    const inputs = [...env.XDG_CONFIG_HOME === undefined || env.XDG_DATA_HOME === undefined ? [home] : [], config, data];
     const roots = windowsPaths([...inputs, path5.join(config, "opencode"), path5.join(data, "opencode")], true);
     return { configRoot: roots[inputs.length], dataRoot: roots[inputs.length + 1] };
   }
@@ -6274,8 +6274,8 @@ function publishPrivateJson(file, value, replace = false, initialJournal = false
   }
 }
 function managedExpectationFile(binding) {
-  const identity2 = createHash8("sha256").update(JSON.stringify([binding.source.id, binding.installId])).digest("hex");
-  return path5.join(path5.dirname(binding.database), `managed-expectation-${identity2}.json`);
+  const identity = createHash8("sha256").update(JSON.stringify([binding.source.id, binding.installId])).digest("hex");
+  return path5.join(path5.dirname(binding.database), `managed-expectation-${identity}.json`);
 }
 function readManagedExpectation(binding) {
   const file = managedExpectationFile(binding);
@@ -6382,18 +6382,18 @@ function migrationOwnership(bytes) {
     throw new SetupError("managed-journal-unsupported");
   };
   const object = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-  const exact2 = (v, names) => Object.keys(v).length === names.length && names.every((n) => Object.hasOwn(v, n));
-  const hashes = (v, names) => object(v) && exact2(v, names) && Object.values(v).every((h) => typeof h === "string" && /^[a-f0-9]{64}$/.test(h));
+  const exact = (v, names) => Object.keys(v).length === names.length && names.every((n) => Object.hasOwn(v, n));
+  const hashes = (v, names) => object(v) && exact(v, names) && Object.values(v).every((h) => typeof h === "string" && /^[a-f0-9]{64}$/.test(h));
   let m;
   try {
     m = JSON.parse(bytes);
   } catch {
     return invalid();
   }
-  if (!object(m) || !exact2(m, ["product", "installId", "active", "files", "releases"]) || m.product !== "openchamber-agent-progress" || typeof m.installId !== "string" || !m.installId || m.installId.length > 256 || m.installId.includes("\x00") || typeof m.active !== "string" || !/^[a-f0-9]{64}$/.test(m.active) || !object(m.releases) || !Object.hasOwn(m.releases, m.active) || !hashes(m.files, ["SKILL.md", "index.js", "package.json", "progress-binding.json", "remove.js"]))
+  if (!object(m) || !exact(m, ["product", "installId", "active", "files", "releases"]) || m.product !== "openchamber-agent-progress" || typeof m.installId !== "string" || !m.installId || m.installId.length > 256 || m.installId.includes("\x00") || typeof m.active !== "string" || !/^[a-f0-9]{64}$/.test(m.active) || !object(m.releases) || !Object.hasOwn(m.releases, m.active) || !hashes(m.files, ["SKILL.md", "index.js", "package.json", "progress-binding.json", "remove.js"]))
     return invalid();
   for (const [id, r] of Object.entries(m.releases)) {
-    if (!/^[a-f0-9]{64}$/.test(id) || !object(r) || !exact2(r, ["version", "files"]) || typeof r.version !== "string" || !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(r.version) || !hashes(r.files, ["SKILL.md", "index.js", "progress-binding.json"]))
+    if (!/^[a-f0-9]{64}$/.test(id) || !object(r) || !exact(r, ["version", "files"]) || typeof r.version !== "string" || !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(r.version) || !hashes(r.files, ["SKILL.md", "index.js", "progress-binding.json"]))
       return invalid();
   }
   return m;
@@ -6440,15 +6440,15 @@ function atomic(file, content, stagingRoot) {
 }
 function writeFiles(root, files) {
   privateDirectory(root);
-  for (const [name2, body] of Object.entries(files)) {
-    need2(/^[A-Za-z0-9_.-]+$/.test(name2), "payload-invalid");
-    writeFileSync2(path7.join(root, name2), body, { mode: 384, flag: "wx" });
-    syncFile(path7.join(root, name2));
+  for (const [name, body] of Object.entries(files)) {
+    need2(/^[A-Za-z0-9_.-]+$/.test(name), "payload-invalid");
+    writeFileSync2(path7.join(root, name), body, { mode: 384, flag: "wx" });
+    syncFile(path7.join(root, name));
   }
   fsyncDir(root);
 }
 function hashes(files) {
-  return Object.fromEntries(Object.entries(files).map(([name2, body]) => [name2, digest(body)]));
+  return Object.fromEntries(Object.entries(files).map(([name, body]) => [name, digest(body)]));
 }
 function releasePayload(binding, payload) {
   const files = { "index.js": payload.plugin, "SKILL.md": payload.guidance, "progress-binding.json": JSON.stringify({ ...binding, version: payload.version }) };
@@ -6499,19 +6499,19 @@ function verifyFiles(root, expected, extras = []) {
   if (!windows)
     safe2(root);
   need2(lstatSync6(root).isDirectory(), "collision");
-  need2(readdirSync(root).every((name2) => Object.hasOwn(expected, name2) || extras.includes(name2)), "foreign-files");
-  const files = Object.keys(expected).map((name2) => path7.join(root, name2));
+  need2(readdirSync(root).every((name) => Object.hasOwn(expected, name) || extras.includes(name)), "foreign-files");
+  const files = Object.keys(expected).map((name) => path7.join(root, name));
   if (windows) {
-    const extraFiles = extras.map((name2) => path7.join(root, name2)).filter(existsSync2), all = [root, ...files, ...extraFiles];
+    const extraFiles = extras.map((name) => path7.join(root, name)).filter(existsSync2), all = [root, ...files, ...extraFiles];
     need2(windowsPaths(all).every((v, i) => sameWindowsObject(v, all[i])) && privatePaths(all) && extraFiles.every((p) => lstatSync6(p).isFile()), "modified-owned-files");
   }
-  for (const [name2, hash3] of Object.entries(expected)) {
-    const file = path7.join(root, name2);
+  for (const [name, hash] of Object.entries(expected)) {
+    const file = path7.join(root, name);
     need2(existsSync2(file), "modified-owned-files");
     if (!windows)
       safe2(file);
     const st = lstatSync6(file);
-    need2(st.isFile() && (windows || st.uid === process.getuid?.() && (st.mode & 511) === 384) && digest(readFileSync3(file)) === hash3, "modified-owned-files");
+    need2(st.isFile() && (windows || st.uid === process.getuid?.() && (st.mode & 511) === 384) && digest(readFileSync3(file)) === hash, "modified-owned-files");
   }
 }
 function inspect2(targets) {
@@ -6576,8 +6576,8 @@ function owned(targets) {
   return { root: info.packageRoot, manifest: m, binding: b, staged };
 }
 function removableSelectors(o) {
-  return o.staged.map((name2) => {
-    const file = path7.join(o.root, name2);
+  return o.staged.map((name) => {
+    const file = path7.join(o.root, name);
     let m;
     try {
       m = JSON.parse(readFileSync3(file, "utf8"));
@@ -6631,12 +6631,12 @@ function migrationOwnedPaths(targets, m, selectors) {
     targets.storeRoot,
     root,
     payload,
-    ...Object.keys(m.files).sort().map((name2) => path7.join(root, name2)),
+    ...Object.keys(m.files).sort().map((name) => path7.join(root, name)),
     path7.join(root, ".ownership.json"),
     ...selectors,
     ...Object.entries(m.releases).sort(([a], [b]) => a.localeCompare(b)).flatMap(([id, r]) => [
       path7.join(payload, id),
-      ...Object.keys(r.files).sort().map((name2) => path7.join(payload, id, name2))
+      ...Object.keys(r.files).sort().map((name) => path7.join(payload, id, name))
     ])
   ])];
 }
@@ -6701,7 +6701,7 @@ function removalLayout(journal) {
   need2(manifest.installId === m.legacyInstallId && digest(m.legacy.ownership) === m.legacy.ownershipDigest, "managed-migration-conflict");
   const selectors = m.legacy.claims.filter((c) => path7.dirname(c.path) === root && /^\.agent-progress-activation-[a-f0-9-]{36}$/.test(path7.basename(c.path))).map((c) => c.path).sort();
   need2(windows || selectors.length === 0, "staged-activation-retained");
-  const discovery = [...Object.keys(manifest.files).sort().map((name2) => path7.join(root, name2)), path7.join(root, ".ownership.json")];
+  const discovery = [...Object.keys(manifest.files).sort().map((name) => path7.join(root, name)), path7.join(root, ".ownership.json")];
   const paths = migrationOwnedPaths(targets, manifest, selectors), claims = new Map(m.legacy.claims.map((c) => [c.path, c]));
   need2(claims.size === m.legacy.claims.length && canonical(paths) === canonical(m.legacy.claims.map((c) => c.path)) && canonical(m.plan) === canonical(migrationRemovalPlan(selectors.length)), "managed-migration-conflict");
   if (paths.length > MANAGED_STEP_LIMITS.claimPaths)
@@ -6748,18 +6748,18 @@ function validateMigrationRemoval(journal, read = unavailableVolume) {
       need2(digest(readFileSync3(claim.path)) === claim.digest && migrationStatKey(s) === migrationSnapshot(claim.path), "modified-owned-files");
     }
   }
-  for (const [name2, hash3] of Object.entries(manifest.files))
-    need2(claims.get(path7.join(root, name2))?.digest === hash3, "ownership-invalid");
+  for (const [name, hash] of Object.entries(manifest.files))
+    need2(claims.get(path7.join(root, name))?.digest === hash, "ownership-invalid");
   need2(claims.get(path7.join(root, ".ownership.json"))?.digest === m.legacy.ownershipDigest, "ownership-invalid");
   for (const [id, release] of Object.entries(manifest.releases)) {
     const releaseRoot = path7.join(targets.storeRoot, "payloads", id);
     need2(canonical(readdirSync(releaseRoot).sort()) === canonical(Object.keys(release.files).sort()), "foreign-files");
-    for (const [name2, hash3] of Object.entries(release.files))
-      need2(claims.get(path7.join(releaseRoot, name2))?.digest === hash3, "ownership-invalid");
+    for (const [name, hash] of Object.entries(release.files))
+      need2(claims.get(path7.join(releaseRoot, name))?.digest === hash, "ownership-invalid");
   }
   if (lstatSync6(root, { throwIfNoEntry: false })) {
     const allowed = new Set([...layout.discovery, ...selectors].filter((p) => !removed.has(p) && lstatSync6(p, { throwIfNoEntry: false })).map((p) => path7.basename(p)));
-    need2(readdirSync(root).every((name2) => allowed.has(name2)), "foreign-files");
+    need2(readdirSync(root).every((name) => allowed.has(name)), "foreign-files");
   }
   const binding = readBinding(path7.join(targets.storeRoot, "payloads", manifest.active, "progress-binding.json"));
   need2(binding.installId === m.legacyInstallId && binding.database === database && binding.storeId === journal.storeId && canonical(binding.source) === canonical(journal.source), "ownership-invalid");
@@ -6961,19 +6961,19 @@ function lifecycleInner(action, targets, payload, testBoundary) {
   targets = info.targets;
   if (action === "inspect" || action === "dry-run") {
     const o = info.installed ? owned(targets) : undefined;
-    const payloadRoot2 = path7.join(targets.storeRoot, "payloads");
-    const unreferenced = existsSync2(payloadRoot2) && readdirSync(payloadRoot2).some((id) => {
+    const payloadRoot = path7.join(targets.storeRoot, "payloads");
+    const unreferenced = existsSync2(payloadRoot) && readdirSync(payloadRoot).some((id) => {
       if (!/^[a-f0-9]{64}$/.test(id) || o?.manifest.releases[id])
         return false;
       try {
-        safe2(path7.join(payloadRoot2, id));
-        const b = readBinding(path7.join(payloadRoot2, id, "progress-binding.json"));
+        safe2(path7.join(payloadRoot, id));
+        const b = readBinding(path7.join(payloadRoot, id, "progress-binding.json"));
         return b.source.configRoot === targets.configRoot && b.source.dataRoot === targets.dataRoot;
       } catch {
         return !!o;
       }
     });
-    const active = o ? path7.join(payloadRoot2, o.manifest.active) : undefined;
+    const active = o ? path7.join(payloadRoot, o.manifest.active) : undefined;
     const fingerprint = active ? activationFingerprint(readBinding(path7.join(active, "progress-binding.json")), readFileSync3(path7.join(active, "index.js")), readFileSync3(path7.join(active, "SKILL.md"))) : null;
     return { ...info, fingerprint, version: o ? o.manifest.releases[o.manifest.active].version : null, ...o && targets.confirmed && o.binding.source.verified && payload ? { update: updatePreview(o, payload) } : {}, action, writes: false, diagnostics: [...!targets.confirmed ? ["targets-unverified"] : [], ...o && Object.keys(o.manifest.releases).length > 1 ? ["rollback-payloads-retained"] : [], ...unreferenced ? ["unreferenced-payloads-retained"] : [], ...info.recovery.stagedPackages || info.recovery.stagedActivations || info.recovery.stagedReleases ? ["staged-payloads-present"] : []] };
   }
@@ -6981,33 +6981,33 @@ function lifecycleInner(action, targets, payload, testBoundary) {
   if (action === "disable" || action === "enable" || action === "remove-capture") {
     const file = path7.join(targets.storeRoot, "progress.sqlite");
     need2(existsSync2(file), "not-installed");
-    const store2 = new Store(file);
+    const store = new Store(file);
     try {
       if (action === "remove-capture") {
         const controlBinding = readBinding(path7.join(info.packageRoot, "progress-binding.json"));
         need2(windows ? sameWindowsObject(controlBinding.database, file) && sameWindowsDirectory(controlBinding.source.configRoot, targets.configRoot) && sameWindowsDirectory(controlBinding.source.dataRoot, targets.dataRoot) : controlBinding.database === file && controlBinding.source.configRoot === targets.configRoot && controlBinding.source.dataRoot === targets.dataRoot, "ownership-invalid");
-        verifyStore(store2, controlBinding);
-        store2.setEnabled(false);
+        verifyStore(store, controlBinding);
+        store.setEnabled(false);
         const o = owned(targets);
-        verifyStore(store2, o.binding);
+        verifyStore(store, o.binding);
         const selectors = removableSelectors(o);
-        for (const file2 of selectors)
-          rmSync(file2);
-        for (const name2 of Object.keys(o.manifest.files))
-          rmSync(path7.join(o.root, name2));
+        for (const file of selectors)
+          rmSync(file);
+        for (const name of Object.keys(o.manifest.files))
+          rmSync(path7.join(o.root, name));
         rmSync(path7.join(o.root, ".ownership.json"));
         rmdirSync(o.root);
         fsyncDir(path7.dirname(o.root));
         history(targets, { action, at: new Date().toISOString(), installId: o.manifest.installId });
       } else {
         const o = owned(targets);
-        verifyStore(store2, o.binding);
-        store2.setEnabled(action === "enable");
+        verifyStore(store, o.binding);
+        store.setEnabled(action === "enable");
         history(targets, { action, at: new Date().toISOString(), installId: o.manifest.installId });
       }
       return { ...info, action, writes: true, captureEnabled: action === "enable", activation: action === "remove-capture" ? "removed-reload-may-be-required" : "control-applies-to-loaded-instances", historyRetained: true };
     } finally {
-      store2.close();
+      store.close();
     }
   }
   need2(action === "install" || action === "update", "action-invalid");
@@ -7079,14 +7079,14 @@ function lifecycleInner(action, targets, payload, testBoundary) {
 
 // service/task-timing.ts
 var TIMING_LIMITS = { revisions: 128, bytes: 8 * 1024 * 1024 };
-function taskTiming(store, detail, now = new Date) {
+function taskTiming(store, detail, now = new Date, diagnostics) {
   const result = { readAt: now.toISOString(), items: {} };
-  const { plan: plan2 } = detail;
-  if (plan2.lifecycle !== "active" || !plan2.working.length)
+  const { plan } = detail;
+  if (plan.lifecycle !== "active" || !plan.working.length)
     return result;
-  const pending = new Map(plan2.working.map((id) => [id, ""]));
+  const pending = new Map(plan.working.map((id) => [id, ""]));
   const derived = {};
-  let expected = plan2.revision, newer = now.getTime(), bytes = 0, scanned = 0;
+  let expected = plan.revision, newer = now.getTime(), bytes = 0, scanned = 0;
   let began = false;
   try {
     store.db.exec("BEGIN");
@@ -7095,19 +7095,19 @@ function taskTiming(store, detail, now = new Date) {
       throw new Error("identity");
     const rows = store.db.prepare("SELECT revision,length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot ELSE NULL END AS snapshot FROM revisions WHERE source=? AND plan=? AND revision=?");
     for (let visits = 0;visits < TIMING_LIMITS.revisions; visits++) {
-      const row2 = rows.get(TIMING_LIMITS.bytes - bytes, plan2.sourceId, plan2.id, expected);
-      if (!row2)
+      const row = rows.get(TIMING_LIMITS.bytes - bytes, plan.sourceId, plan.id, expected);
+      if (!row)
         break;
-      bytes += Number(row2.bytes);
+      bytes += Number(row.bytes);
       if (bytes > TIMING_LIMITS.bytes)
         break;
-      const text = String(row2.snapshot);
+      const text = String(row.snapshot);
       const p = JSON.parse(text);
       const time = typeof p.reportedAt === "string" ? Date.parse(p.reportedAt) : NaN;
-      if (row2.revision !== expected || p.revision !== expected || p.sourceId !== plan2.sourceId || p.id !== plan2.id || !Number.isFinite(time) || new Date(time).toISOString() !== p.reportedAt || time > newer || !["active", "finished", "cancelled", "failed"].includes(p.lifecycle) || !Array.isArray(p.items) || p.items.length > LIMITS.planItems || new Set(p.items.map((i) => i.id)).size !== p.items.length || p.items.some((i) => !i || typeof i.id !== "string" || !["task", "group"].includes(i.kind) || !["pending", "working", "blocked", "done", "skipped"].includes(i.status)))
+      if (row.revision !== expected || p.revision !== expected || p.sourceId !== plan.sourceId || p.id !== plan.id || !Number.isFinite(time) || new Date(time).toISOString() !== p.reportedAt || time > newer || !["active", "finished", "cancelled", "failed"].includes(p.lifecycle) || !Array.isArray(p.items) || p.items.length > LIMITS.planItems || new Set(p.items.map((i) => i.id)).size !== p.items.length || p.items.some((i) => !i || typeof i.id !== "string" || !["task", "group"].includes(i.kind) || !["pending", "working", "blocked", "done", "skipped"].includes(i.status)))
         throw new Error("history");
       const working = new Set(p.items.filter((i) => i.kind === "task" && i.status === "working").map((i) => i.id));
-      if (!scanned && (p.lifecycle !== plan2.lifecycle || p.reportedAt !== plan2.reportedAt || working.size !== pending.size || [...pending.keys()].some((id) => !working.has(id)) || detail.items.data.some((i) => {
+      if (!scanned && (p.lifecycle !== plan.lifecycle || p.reportedAt !== plan.reportedAt || working.size !== pending.size || [...pending.keys()].some((id) => !working.has(id)) || detail.items.data.some((i) => {
         const historical = p.items.find((h) => h.id === i.id);
         return !historical || historical.kind !== i.kind || historical.status !== i.status;
       })))
@@ -7136,12 +7136,17 @@ function taskTiming(store, detail, now = new Date) {
       throw new Error("gap");
     if (!scanned)
       throw new Error("missing-current");
-    for (const [id, since] of pending)
+    for (const [id, since] of pending) {
       derived[id] = { since, kind: "lower-bound" };
+      if (diagnostics)
+        diagnostics.bound = true;
+    }
     store.db.exec("COMMIT");
     began = false;
     result.items = derived;
   } catch {
+    if (diagnostics)
+      diagnostics.failed = true;
     if (began)
       try {
         store.db.exec("ROLLBACK");
@@ -7174,9 +7179,9 @@ function reportedDurationWalk(detail, now) {
     get needsHistory() {
       return needsPredecessor || pending.size > 0;
     },
-    observe(current, revision, lifecycle2, time, userCancel, items) {
+    observe(current, revision, lifecycle, time, userCancel, items) {
       if (current) {
-        needsPredecessor = userCancel && lifecycle2 === "cancelled" && revision > 1 && Number.isFinite(firstReport);
+        needsPredecessor = userCancel && lifecycle === "cancelled" && revision > 1 && Number.isFinite(firstReport);
         if (!userCancel && revision > 1)
           result.planMs = span(firstReport, time);
         for (const [id, item] of items) {
@@ -7186,7 +7191,7 @@ function reportedDurationWalk(detail, now) {
       } else {
         if (needsPredecessor) {
           needsPredecessor = false;
-          if (!userCancel && lifecycle2 === "active" && revision > 1)
+          if (!userCancel && lifecycle === "active" && revision > 1)
             result.planMs = span(firstReport, time);
         }
         for (const [id, attempt] of pending) {
@@ -7197,7 +7202,7 @@ function reportedDurationWalk(detail, now) {
             continue;
           }
           attempt.inDone = false;
-          if (lifecycle2 !== "active" || status === undefined || status === "done" || status === "skipped") {
+          if (lifecycle !== "active" || status === undefined || status === "done" || status === "skipped") {
             resolve(id, attempt);
           } else if (status === "working") {
             attempt.working = time;
@@ -7221,8 +7226,8 @@ function blockedAndReportedTiming(store, detail, now = new Date) {
 }
 function scan(store, detail, now, options, durationDetail) {
   const result = { readAt: now.toISOString(), items: {} };
-  const { plan: plan2 } = detail;
-  const active = plan2.lifecycle === "active";
+  const { plan } = detail;
+  const active = plan.lifecycle === "active";
   if (!active && !durationDetail)
     return { blockedTiming: result };
   let began = false;
@@ -7235,18 +7240,18 @@ function scan(store, detail, now, options, durationDetail) {
       throw new Error("identity");
     if (durationDetail && !store.matchesReadBinding(durationDetail.sourceBinding))
       throw new Error("binding");
-    const live = store.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(plan2.sourceId, plan2.id);
-    if (!live || Number(live.revision) < plan2.revision)
+    const live = store.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(plan.sourceId, plan.id);
+    if (!live || Number(live.revision) < plan.revision)
       throw new Error("identity");
-    const state = cleanupInstalled(store.db) ? cleanupState(store.db, plan2.sourceId, plan2.id) : undefined;
-    if ((state?.state ?? "visible") !== (plan2.cleanup?.state ?? "visible") || Number(state?.generation ?? 0) !== (plan2.cleanup?.revision ?? 0))
+    const state = cleanupInstalled(store.db) ? cleanupState(store.db, plan.sourceId, plan.id) : undefined;
+    if ((state?.state ?? "visible") !== (plan.cleanup?.state ?? "visible") || Number(state?.generation ?? 0) !== (plan.cleanup?.revision ?? 0))
       throw new Error("cleanup");
     const pending = new Map;
     const derived = {};
     const duration = durationDetail && reportedDurationWalk(durationDetail, now.getTime());
     const limits = duration ? REPORTED_DURATIONS_LIMITS : BLOCKER_LIMITS;
     let blockedSettled = !active, damaged = false;
-    let expected = plan2.revision, newerTime = now.getTime(), newerStructural, bytes = 0, accepted = 0;
+    let expected = plan.revision, newerTime = now.getTime(), newerStructural, bytes = 0, accepted = 0;
     const load = store.db.prepare(`SELECT length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot ELSE NULL END AS snapshot${duration ? ",actor=? AS user_cancel" : ""} FROM revisions WHERE source=? AND plan=? AND revision=?`);
     for (let visits = 0;visits < limits.snapshotVisits; visits++) {
       if (options.budget && options.budget.snapshotVisits <= 0)
@@ -7254,20 +7259,20 @@ function scan(store, detail, now, options, durationDetail) {
       const remaining = Math.min(limits.inputBytes - bytes, options.budget?.inputBytes ?? limits.inputBytes);
       if (options.budget)
         options.budget.snapshotVisits--;
-      const key = [plan2.sourceId, plan2.id, expected];
-      const row2 = duration ? load.get(remaining, userCancelActor2, ...key) : load.get(remaining, ...key);
-      if (!row2) {
+      const key = [plan.sourceId, plan.id, expected];
+      const row = duration ? load.get(remaining, userCancelActor2, ...key) : load.get(remaining, ...key);
+      if (!row) {
         damaged = true;
         break;
       }
-      if (Number(row2.bytes) > remaining)
+      if (Number(row.bytes) > remaining)
         break;
-      bytes += Number(row2.bytes);
+      bytes += Number(row.bytes);
       if (options.budget)
-        options.budget.inputBytes -= Number(row2.bytes);
+        options.budget.inputBytes -= Number(row.bytes);
       let p;
       try {
-        p = validateDigestSnapshot(JSON.parse(String(row2.snapshot)), plan2.sourceId, plan2.id, expected);
+        p = validateDigestSnapshot(JSON.parse(String(row.snapshot)), plan.sourceId, plan.id, expected);
       } catch {
         p = null;
       }
@@ -7282,7 +7287,7 @@ function scan(store, detail, now, options, durationDetail) {
       }
       const items = new Map(p.items.map((i) => [i.id, i]));
       if (!accepted) {
-        if (p.lifecycle !== plan2.lifecycle || p.reportedAt !== plan2.reportedAt || p.structuralRevision !== plan2.structuralRevision || JSON.stringify(countItems(p.items)) !== JSON.stringify(plan2.counts) || detail.items.data.some((i) => {
+        if (p.lifecycle !== plan.lifecycle || p.reportedAt !== plan.reportedAt || p.structuralRevision !== plan.structuralRevision || JSON.stringify(countItems(p.items)) !== JSON.stringify(plan.counts) || detail.items.data.some((i) => {
           const h = items.get(i.id);
           return !h || h.kind !== i.kind || h.status !== i.status || h.title !== i.title || h.parentId !== i.parentId || JSON.stringify(h.dependencies ?? []) !== JSON.stringify(i.dependencies ?? []);
         }))
@@ -7293,7 +7298,7 @@ function scan(store, detail, now, options, durationDetail) {
               pending.set(id, "");
           }
       }
-      duration?.observe(!accepted, expected, p.lifecycle, time, row2.user_cancel === 1, items);
+      duration?.observe(!accepted, expected, p.lifecycle, time, row.user_cancel === 1, items);
       accepted++;
       expected--;
       newerTime = time;
@@ -7319,6 +7324,10 @@ function scan(store, detail, now, options, durationDetail) {
     }
     if (!accepted)
       throw new Error("missing-current");
+    if (options.diagnostics && pending.size && !damaged)
+      options.diagnostics.bound = true;
+    if (options.diagnostics && damaged && !blockedSettled)
+      options.diagnostics.failed = true;
     for (const [id, since] of pending)
       derived[id] = { since, kind: "lower-bound" };
     if (began) {
@@ -7329,6 +7338,8 @@ function scan(store, detail, now, options, durationDetail) {
       result.items = derived;
     return { blockedTiming: result, reportedDurations: duration?.result };
   } catch {
+    if (options.diagnostics)
+      options.diagnostics.failed = true;
     if (began)
       try {
         store.db.exec("ROLLBACK");
@@ -7338,7 +7349,7 @@ function scan(store, detail, now, options, durationDetail) {
 }
 
 // shared/release.ts
-var RELEASE = "1.11.1";
+var RELEASE = "1.12.0";
 
 // service/request-worker.ts
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
@@ -7366,7 +7377,7 @@ function record3(value) {
 }
 function keys(value, names) {
   record3(value);
-  need3(Object.keys(value).length === names.length && names.every((name2) => Object.hasOwn(value, name2)));
+  need3(Object.keys(value).length === names.length && names.every((name) => Object.hasOwn(value, name)));
 }
 function reviewKeys(value, names) {
   record3(value);
@@ -7381,20 +7392,20 @@ function pathname(value) {
   const dialect = /^[a-z]:[\\/]/i.test(value) ? path8.win32 : path8.posix;
   need3(dialect.isAbsolute(value) && dialect.normalize(value) === value);
 }
-function volumeIdentity(facts2, binding, manifestClaims = []) {
-  if (!Object.hasOwn(facts2, "volumeIdentity"))
+function volumeIdentity(facts, binding, manifestClaims = []) {
+  if (!Object.hasOwn(facts, "volumeIdentity"))
     return;
-  const value = facts2.volumeIdentity;
+  const value = facts.volumeIdentity;
   keys(value, ["version", "paths"]);
   need3(value.version === 1 && Array.isArray(value.paths) && value.paths.length > 0);
   if (value.paths.length > MANAGED_STEP_LIMITS.claimPaths)
     throw new SetupError("managed-step-limit");
   const allowed = new Set([...managedVolumeFixedPaths(binding), ...manifestClaims.map((c) => c.path)]), seen = new Set;
-  for (const entry2 of value.paths) {
-    keys(entry2, ["path", "fingerprint"]);
-    pathname(entry2.path);
-    need3(allowed.has(entry2.path) && !seen.has(entry2.path) && hash3(entry2.fingerprint));
-    seen.add(entry2.path);
+  for (const entry of value.paths) {
+    keys(entry, ["path", "fingerprint"]);
+    pathname(entry.path);
+    need3(allowed.has(entry.path) && !seen.has(entry.path) && hash3(entry.fingerprint));
+    seen.add(entry.path);
   }
 }
 function capture(value) {
@@ -7454,13 +7465,13 @@ function intent(value, known, fresh = false) {
   need3(value.captureReviewSequence === null || integer5(value.captureReviewSequence) && value.captureReviewSequence > 0 && value.captureReviewSequence <= value.expectedSequence && ["enable", "disable"].includes(value.step.name));
 }
 function managedJournalBinding(journal) {
-  const { protocolVersion, schemaVersion, installId, version: version2, database, storeId, source } = journal;
-  return { protocolVersion, schemaVersion, installId, version: version2, database, storeId, source: { ...source } };
+  const { protocolVersion, schemaVersion, installId, version, database, storeId, source } = journal;
+  return { protocolVersion, schemaVersion, installId, version, database, storeId, source: { ...source } };
 }
 function managedTargetDigest(journal) {
   if (journal.migration.format === 3) {
-    const { planKind, fresh, expectation: expectation2 } = journal.migration;
-    return digest(canonical({ binding: managedJournalBinding(journal), planKind, fresh, expectation: expectation2 }));
+    const { planKind, fresh, expectation } = journal.migration;
+    return digest(canonical({ binding: managedJournalBinding(journal), planKind, fresh, expectation }));
   }
   const { legacyInstallId, legacy, expectation } = journal.migration;
   return digest(canonical({ binding: managedJournalBinding(journal), legacyInstallId, legacy, expectation }));
@@ -7528,34 +7539,34 @@ function parseManagedFreshStepJournal(bytes) {
   claims([f.directory, f.selection, f.journal, f.legacy], known);
   claims([f.database], known, false, true);
   claims(f.sidecars, known, false, true);
-  const facts2 = f;
-  need3(facts2.directory.path === root && facts2.database.path === raw.database && facts2.directory.kind !== "file");
-  need3(facts2.sidecars.length === 3 && facts2.sidecars.every((c, i) => c.path === raw.database + ["-journal", "-wal", "-shm"][i] && c.kind !== "directory"));
+  const facts = f;
+  need3(facts.directory.path === root && facts.database.path === raw.database && facts.directory.kind !== "file");
+  need3(facts.sidecars.length === 3 && facts.sidecars.every((c, i) => c.path === raw.database + ["-journal", "-wal", "-shm"][i] && c.kind !== "directory"));
   const managed = dialect.join(raw.source.dataRoot, "agent-progress-managed");
-  need3(facts2.selection.path === dialect.join(managed, "progress-binding.json") && facts2.selection.kind === "absent" && facts2.journal.path === dialect.join(managed, "migration.json") && facts2.journal.kind === "absent" && facts2.legacy.path === dialect.join(raw.source.configRoot, "plugins", "agent-progress") && facts2.legacy.kind === "absent");
-  if (facts2.storeMode === "create") {
-    need3(facts2.database.kind === "absent" && facts2.sidecars.every((c) => c.kind === "absent") && facts2.sourceMode === "create" && facts2.capture === "unknown");
+  need3(facts.selection.path === dialect.join(managed, "progress-binding.json") && facts.selection.kind === "absent" && facts.journal.path === dialect.join(managed, "migration.json") && facts.journal.kind === "absent" && facts.legacy.path === dialect.join(raw.source.configRoot, "plugins", "agent-progress") && facts.legacy.kind === "absent");
+  if (facts.storeMode === "create") {
+    need3(facts.database.kind === "absent" && facts.sidecars.every((c) => c.kind === "absent") && facts.sourceMode === "create" && facts.capture === "unknown");
   } else
-    need3(facts2.directory.kind === "directory" && facts2.database.kind === "file" && ["on", "off"].includes(facts2.capture));
-  if (facts2.sourceMode === "reuse") {
+    need3(facts.directory.kind === "directory" && facts.database.kind === "file" && ["on", "off"].includes(facts.capture));
+  if (facts.sourceMode === "reuse") {
     keys(f.source, ["id", "configRoot", "dataRoot", "verified"]);
     need3(canonical(f.source) === canonical(raw.source));
   } else
     need3(f.source === null);
-  const plan2 = managedFreshPlan(facts2.storeMode, facts2.directory.kind === "absent", facts2.sourceMode);
-  need3(canonical(m.plan) === canonical(plan2) && digest(canonical(plan2)) === m.consent.planDigest);
+  const plan = managedFreshPlan(facts.storeMode, facts.directory.kind === "absent", facts.sourceMode);
+  need3(canonical(m.plan) === canonical(plan) && digest(canonical(plan)) === m.consent.planDigest);
   step(m.lastCompleted, true);
-  const completed = plan2.findIndex((s) => sameManagedStep(s, m.lastCompleted));
+  const completed = plan.findIndex((s) => sameManagedStep(s, m.lastCompleted));
   need3(completed >= 0);
   if (m.state === "complete")
-    need3(m.step === null && completed === plan2.length - 1 && m.phase === "complete" && m.intent === null && m.diagnostic === null && m.sequence >= plan2.length);
+    need3(m.step === null && completed === plan.length - 1 && m.phase === "complete" && m.intent === null && m.diagnostic === null && m.sequence >= plan.length);
   else {
     step(m.step, true);
-    need3(sameManagedStep(plan2[completed + 1] ?? null, m.step) && m.sequence >= completed + 1 && m.phase === "pending");
+    need3(sameManagedStep(plan[completed + 1] ?? null, m.step) && m.sequence >= completed + 1 && m.phase === "pending");
   }
   keys(m.created, ["directory", "database"]);
-  for (const [key, name2, kind] of [["directory", "store-directory", "directory"], ["database", "create-store", "file"]]) {
-    const checkpoint = m.created[key], index = plan2.findIndex((s) => s.name === name2), required = index >= 0 && completed >= index;
+  for (const [key, name, kind] of [["directory", "store-directory", "directory"], ["database", "create-store", "file"]]) {
+    const checkpoint = m.created[key], index = plan.findIndex((s) => s.name === name), required = index >= 0 && completed >= index;
     need3(checkpoint !== null === required);
     if (checkpoint !== null) {
       claims([checkpoint], known, false, true);
@@ -7597,7 +7608,7 @@ function parseManagedFreshStepJournal(bytes) {
     need3(hash3(renewal.reviewDigest) && integer5(renewal.sequence) && renewal.sequence > previous && renewal.sequence <= m.sequence);
     intent(renewal.priorIntent, known, true);
     const i = renewal.priorIntent;
-    need3(i.step.name === "enable" && i.expectedSequence < renewal.sequence && plan2.findIndex((s) => sameManagedStep(s, i.step)) <= completed + 1 && facts2.storeMode === "create");
+    need3(i.step.name === "enable" && i.expectedSequence < renewal.sequence && plan.findIndex((s) => sameManagedStep(s, i.step)) <= completed + 1 && facts.storeMode === "create");
     renewed(i);
     previous = renewal.sequence;
     seen.set(previous, i);
@@ -7621,10 +7632,10 @@ function validateManagedFreshCreationChange(prior, next) {
   }, a = prior.migration, b = next.migration;
   if (canonical(managedJournalBinding(prior)) !== canonical(managedJournalBinding(next)) || canonical(a.fresh) !== canonical(b.fresh) || canonical(a.consent) !== canonical(b.consent) || canonical(a.expectation) !== canonical(b.expectation) || canonical(a.plan) !== canonical(b.plan) || a.operationId !== b.operationId)
     fail();
-  for (const [key, name2] of [["directory", "store-directory"], ["database", "create-store"]]) {
+  for (const [key, name] of [["directory", "store-directory"], ["database", "create-store"]]) {
     if (canonical(a.created[key]) === canonical(b.created[key]))
       continue;
-    if (a.created[key] !== null || b.created[key] === null || a.state !== "running" || a.intent?.step.name !== name2 || a.step?.name !== name2 || b.sequence !== a.sequence + 1 || b.intent !== null || b.lastCompleted?.name !== name2 || b.state !== "pending" || b.receipt?.outcome !== "applied" || b.receipt.expectedSequence !== a.sequence || b.receipt.sequence !== b.sequence || a.intent.expectedSequence === a.sequence && b.receipt.requestDigest !== a.intent.requestDigest)
+    if (a.created[key] !== null || b.created[key] === null || a.state !== "running" || a.intent?.step.name !== name || a.step?.name !== name || b.sequence !== a.sequence + 1 || b.intent !== null || b.lastCompleted?.name !== name || b.state !== "pending" || b.receipt?.outcome !== "applied" || b.receipt.expectedSequence !== a.sequence || b.receipt.sequence !== b.sequence || a.intent.expectedSequence === a.sequence && b.receipt.requestDigest !== a.intent.requestDigest)
       fail();
   }
 }
@@ -7699,8 +7710,8 @@ function parseManagedStepJournal(bytes) {
     need3(legacy.kind === "removal-receipt" && legacy.ownership === null && legacy.ownershipDigest === null);
     keys(legacy.receipt, ["history", "entry"]);
     claims([legacy.receipt.history], known);
-    const history2 = legacy.receipt.history;
-    need3(history2.kind === "file");
+    const history = legacy.receipt.history;
+    need3(history.kind === "file");
     need3(text(legacy.receipt.entry, MANAGED_STEP_LIMITS.journalBytes) && !/[\r\n]/.test(legacy.receipt.entry));
     let event;
     try {
@@ -7716,35 +7727,35 @@ function parseManagedStepJournal(bytes) {
   if (m.plan.length > MANAGED_STEP_LIMITS.claimPaths + 8)
     throw new SetupError("managed-step-limit");
   m.plan.forEach((value) => step(value));
-  const plan2 = m.plan;
+  const plan = m.plan;
   let index = 0;
-  const take = (name2) => {
-    need3(sameManagedStep(plan2[index++] ?? null, { name: name2, batch: 0 }));
+  const take = (name) => {
+    need3(sameManagedStep(plan[index++] ?? null, { name, batch: 0 }));
   };
   take("prepare");
   take("expectation");
   if (legacy.kind === "manifest") {
     take("disable");
-    for (let batch = 0;plan2[index]?.name === "remove-selector"; batch++)
-      need3(plan2[index++].batch === batch);
+    for (let batch = 0;plan[index]?.name === "remove-selector"; batch++)
+      need3(plan[index++].batch === batch);
     for (let batch = 0;batch < 6; batch++)
-      need3(sameManagedStep(plan2[index++] ?? null, { name: "remove-discovery", batch }));
+      need3(sameManagedStep(plan[index++] ?? null, { name: "remove-discovery", batch }));
     take("record-removal");
   }
   take("publish-binding");
   take("enable");
   take("reconcile");
-  need3(index === plan2.length);
-  need3(digest(canonical(plan2)) === m.consent.planDigest);
+  need3(index === plan.length);
+  need3(digest(canonical(plan)) === m.consent.planDigest);
   step(m.lastCompleted);
-  const completed = plan2.findIndex((s) => sameManagedStep(s, m.lastCompleted));
+  const completed = plan.findIndex((s) => sameManagedStep(s, m.lastCompleted));
   need3(completed >= 0);
   if (m.state === "complete") {
-    need3(m.step === null && completed === plan2.length - 1 && m.phase === "complete" && m.intent === null && m.diagnostic === null && m.sequence >= plan2.length);
+    need3(m.step === null && completed === plan.length - 1 && m.phase === "complete" && m.intent === null && m.diagnostic === null && m.sequence >= plan.length);
   } else {
     step(m.step);
-    need3(sameManagedStep(plan2[completed + 1] ?? null, m.step) && m.sequence >= completed + 1);
-    need3(m.phase === (legacy.kind === "removal-receipt" || completed >= plan2.findIndex((s) => s.name === "record-removal") ? "removed" : "pending"));
+    need3(sameManagedStep(plan[completed + 1] ?? null, m.step) && m.sequence >= completed + 1);
+    need3(m.phase === (legacy.kind === "removal-receipt" || completed >= plan.findIndex((s) => s.name === "record-removal") ? "removed" : "pending"));
   }
   if (m.intent !== null) {
     intent(m.intent, known);
@@ -7781,7 +7792,7 @@ function parseManagedStepJournal(bytes) {
     intent(renewal.priorIntent, known);
     need3(["enable", "disable"].includes(renewal.priorIntent.step.name) && renewal.priorIntent.expectedSequence < renewal.sequence);
     const priorIntent = renewal.priorIntent;
-    const decision = plan2.findIndex((s) => sameManagedStep(s, priorIntent.step));
+    const decision = plan.findIndex((s) => sameManagedStep(s, priorIntent.step));
     need3(decision >= 0 && decision <= completed + 1);
     renewed(renewal.priorIntent);
     previous = renewal.sequence;
@@ -7835,8 +7846,8 @@ function readMigration(env) {
   const m = raw.migration, roots = managedSourceRoots(env);
   if (!m || m.format !== 1 || m.product !== "openchamber-agent-progress-managed" || !["pending", "removed", "complete"].includes(m.phase) || typeof m.legacyInstallId !== "string" || !m.legacyInstallId || m.legacyInstallId === raw.installId || raw.source.configRoot !== roots.configRoot || raw.source.dataRoot !== roots.dataRoot || !raw.source.verified || [roots.configRoot, roots.dataRoot, path9.dirname(file)].includes(path9.dirname(raw.database)) || ![roots.configRoot, roots.dataRoot].every((root) => lstatSync7(root).isDirectory() && isOwned(root)))
     throw new SetupError("managed-migration-conflict");
-  const { protocolVersion, schemaVersion, installId, version: version2, database, storeId, source } = raw;
-  const binding = { protocolVersion, schemaVersion, installId, version: version2, database, storeId, source };
+  const { protocolVersion, schemaVersion, installId, version, database, storeId, source } = raw;
+  const binding = { protocolVersion, schemaVersion, installId, version, database, storeId, source };
   const store = new Store(database, { readOnly: true });
   try {
     verifyStore(store, binding);
@@ -7846,11 +7857,11 @@ function readMigration(env) {
   }
   return { binding, phase: m.phase, legacyInstallId: m.legacyInstallId };
 }
-function writeMigration(env, record4) {
+function writeMigration(env, record) {
   const { prior, file } = { prior: readMigration(env), file: migrationFile(env) };
-  if (prior && (canonical(prior.binding) !== canonical(record4.binding) || prior.legacyInstallId !== record4.legacyInstallId))
+  if (prior && (canonical(prior.binding) !== canonical(record.binding) || prior.legacyInstallId !== record.legacyInstallId))
     throw new SetupError("managed-migration-conflict");
-  publishPrivateJson(file, { ...record4.binding, migration: { format: 1, product: "openchamber-agent-progress-managed", phase: record4.phase, legacyInstallId: record4.legacyInstallId } }, !!prior);
+  publishPrivateJson(file, { ...record.binding, migration: { format: 1, product: "openchamber-agent-progress-managed", phase: record.phase, legacyInstallId: record.legacyInstallId } }, !!prior);
 }
 function sameMigrationTarget(a, b) {
   return a.database === b.database && a.storeId === b.storeId && canonical(a.source) === canonical(b.source);
@@ -7874,8 +7885,8 @@ function legacyMigration(env) {
     throw migrationError(e);
   }
 }
-function removalRecorded(record4) {
-  const file = path9.join(path9.dirname(record4.binding.database), "installation-history.jsonl");
+function removalRecorded(record) {
+  const file = path9.join(path9.dirname(record.binding.database), "installation-history.jsonl");
   managedPath(file);
   const s = lstatSync7(file);
   if (!s.isFile() || s.isSymbolicLink() || !privatePaths([path9.dirname(file), file]))
@@ -7884,24 +7895,24 @@ function removalRecorded(record4) {
 `).some((line) => {
     try {
       const e = JSON.parse(line);
-      return e.action === "remove-capture" && e.installId === record4.legacyInstallId;
+      return e.action === "remove-capture" && e.installId === record.legacyInstallId;
     } catch {
       return false;
     }
   });
 }
-function readRemovalReceipt(record4, retained, evidence, read = () => ({ kind: "unavailable" })) {
-  const b = record4.binding;
+function readRemovalReceipt(record, retained, evidence, read = () => ({ kind: "unavailable" })) {
+  const b = record.binding;
   const conflict = () => {
     throw new SetupError("managed-migration-conflict");
   };
-  const observation = (path10, kind, s) => ({
-    path: path10,
+  const observation = (path, kind, s) => ({
+    path,
     kind,
     object: { device: String(s.dev), inode: String(s.ino), birthNs: String(s.birthtimeNs) }
   });
-  const placement = (live2) => requireSameManagedVolume(compareManagedVolumePlacement(live2, evidence, read));
-  if (!b.source.verified || !record4.legacyInstallId || record4.legacyInstallId === b.installId)
+  const placement = (live) => requireSameManagedVolume(compareManagedVolumePlacement(live, evidence, read));
+  if (!b.source.verified || !record.legacyInstallId || record.legacyInstallId === b.installId)
     conflict();
   for (const root of [b.source.configRoot, b.source.dataRoot, path9.dirname(b.database)]) {
     managedPath(root);
@@ -7914,26 +7925,26 @@ function readRemovalReceipt(record4, retained, evidence, read = () => ({ kind: "
   if (lstatSync7(legacy, { throwIfNoEntry: false }))
     conflict();
   placement({ path: legacy, kind: "absent", object: null });
-  const absent = (file2) => {
-    if (evidence?.paths.some((p) => p.path === file2)) {
-      managedPath(file2, true);
-      placement({ path: file2, kind: "absent", object: null });
+  const absent = (file) => {
+    if (evidence?.paths.some((p) => p.path === file)) {
+      managedPath(file, true);
+      placement({ path: file, kind: "absent", object: null });
     }
   };
-  for (const file2 of [b.database, ...SQLITE_SIDECAR_SUFFIXES.map((suffix) => b.database + suffix)])
-    withOptionalSqliteSidecar(b.database, file2, () => {
-      const stat = lstatSync7(file2, { bigint: true, throwIfNoEntry: false });
+  for (const file of [b.database, ...SQLITE_SIDECAR_SUFFIXES.map((suffix) => b.database + suffix)])
+    withOptionalSqliteSidecar(b.database, file, () => {
+      const stat = lstatSync7(file, { bigint: true, throwIfNoEntry: false });
       if (!stat) {
-        absent(file2);
+        absent(file);
         return;
       }
-      managedPath(file2, isSqliteSidecar(b.database, file2));
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || !privatePaths([file2]))
+      managedPath(file, isSqliteSidecar(b.database, file));
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || !privatePaths([file]))
         conflict();
-      placement(observation(file2, "file", stat));
+      placement(observation(file, "file", stat));
     }, () => {
-      managedPath(path9.dirname(file2));
-      absent(file2);
+      managedPath(path9.dirname(file));
+      absent(file);
     });
   const store = new Store(b.database, { readOnly: true });
   try {
@@ -7956,31 +7967,31 @@ function readRemovalReceipt(record4, retained, evidence, read = () => ({ kind: "
   const bytes = readFileSync4(file), after = lstatSync7(file, { bigint: true });
   if ([before.dev, before.ino, before.birthtimeNs, before.size, before.mtimeNs, before.ctimeNs, before.nlink].join(":") !== [after.dev, after.ino, after.birthtimeNs, after.size, after.mtimeNs, after.ctimeNs, after.nlink].join(":"))
     conflict();
-  let text2;
+  let text;
   try {
-    text2 = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
     throw new SetupError("managed-migration-conflict");
   }
-  let entry2;
-  for (const line of text2.split(`
+  let entry;
+  for (const line of text.split(`
 `)) {
     if (retained && line !== retained.entry)
       continue;
     try {
       const event = JSON.parse(line);
-      if (event?.action === "remove-capture" && event.installId === record4.legacyInstallId) {
-        entry2 = line;
+      if (event?.action === "remove-capture" && event.installId === record.legacyInstallId) {
+        entry = line;
         break;
       }
     } catch {}
   }
-  if (!entry2) {
+  if (!entry) {
     if (retained)
       conflict();
     return;
   }
-  return { history: { ...live, digest: digest(bytes) }, entry: entry2 };
+  return { history: { ...live, digest: digest(bytes) }, entry };
 }
 function journalSnapshot(file) {
   const s = lstatSync7(file, { bigint: true });
@@ -8061,7 +8072,7 @@ function readManagedStepJournal(env) {
   const names = readdirSync2(root);
   if (names.includes(".configuration-lock"))
     throw new SetupError("managed-configuration-busy");
-  if (names.some((name2) => name2.startsWith("migration.json.stage-")))
+  if (names.some((name) => name.startsWith("migration.json.stage-")))
     throw new SetupError("managed-migration-conflict");
   const stat = lstatSync7(file, { throwIfNoEntry: false });
   if (!stat)
@@ -8156,7 +8167,7 @@ function validateInitialManagedCheckpoint(journal) {
   if (m.sequence !== 1 || m.state !== "pending" || m.intent !== null || m.captureRenewals.length || !sameManagedStep(m.lastCompleted, { name: "prepare", batch: 0 }) || !m.receipt || m.receipt.expectedSequence !== 0 || m.receipt.outcome !== "applied" || !sameManagedStep(m.receipt.step, m.lastCompleted))
     throw new SetupError("managed-step-conflict");
 }
-function observeInitialJournalSave(env, version2) {
+function observeInitialJournalSave(env, version) {
   const file = migrationFile(env), root = path9.dirname(file), stat = lstatSync7(file, { throwIfNoEntry: false });
   if (!stat?.isFile() || stat.nlink === 1)
     return;
@@ -8176,8 +8187,8 @@ function observeInitialJournalSave(env, version2) {
   const names = new Set([".ownership.json", "migration.json", path9.basename(pair.stage), "progress-binding.json"]);
   const dir = opendirSync(root, { bufferSize: 4 });
   try {
-    for (let entry2 = dir.readSync();entry2; entry2 = dir.readSync()) {
-      if (!names.delete(entry2.name))
+    for (let entry = dir.readSync();entry; entry = dir.readSync()) {
+      if (!names.delete(entry.name))
         throw new SetupError("managed-migration-conflict");
     }
   } finally {
@@ -8191,7 +8202,7 @@ function observeInitialJournalSave(env, version2) {
   } catch {
     throw new SetupError("managed-journal-unsupported");
   }
-  const journal = family === 3 && version2 !== 1 ? parseManagedFreshStepJournal(pair.bytes) : family === 2 && version2 !== 2 ? parseManagedStepJournal(pair.bytes) : undefined;
+  const journal = family === 3 && version !== 1 ? parseManagedFreshStepJournal(pair.bytes) : family === 2 && version !== 2 ? parseManagedStepJournal(pair.bytes) : undefined;
   if (!journal)
     throw new SetupError("managed-journal-unsupported");
   if (!pair.bytes.equals(Buffer.from(JSON.stringify(journal))))
@@ -8242,17 +8253,17 @@ function upgradeManagedStepJournal(env, next, expected, validate, read) {
   const file = (() => {
     if (windows)
       windowsPaths(managedJournalPaths(checked), true, checked.database);
-    const file2 = migrationFile(env), root = path9.dirname(file2), names = readdirSync2(root);
+    const file = migrationFile(env), root = path9.dirname(file), names = readdirSync2(root);
     if (names.includes(".configuration-lock"))
       throw new SetupError("managed-configuration-busy");
-    if (names.some((name2) => name2.startsWith("migration.json.stage-")))
+    if (names.some((name) => name.startsWith("migration.json.stage-")))
       throw new SetupError("managed-migration-conflict");
-    if (![file2, path9.join(root, ".ownership.json")].every((p) => {
+    if (![file, path9.join(root, ".ownership.json")].every((p) => {
       const s = lstatSync7(p);
       return s.isFile() && !s.isSymbolicLink() && s.nlink === 1;
     }))
       throw new SetupError("managed-binding-invalid");
-    if (lstatSync7(file2).size > MANAGED_STEP_LIMITS.journalBytes)
+    if (lstatSync7(file).size > MANAGED_STEP_LIMITS.journalBytes)
       throw new SetupError("managed-step-limit");
     const prior = readMigration(env), selected = readManagedBinding(env);
     if (!prior || canonical(prior) !== canonical(expected) || selected && canonical(selected) !== canonical(expected.binding))
@@ -8265,7 +8276,7 @@ function upgradeManagedStepJournal(env, next, expected, validate, read) {
         throw new SetupError("managed-migration-conflict");
     }
     validate?.();
-    return file2;
+    return file;
   })();
   requirePlatformWriteBoundary();
   publishPrivateJson(file, checked, true);
@@ -8291,14 +8302,14 @@ function publishManagedJournal(env, next, expected, validate) {
       validateManagedJournalChange(current, checked);
     else
       validateInitialManagedCheckpoint(checked);
-    const file2 = migrationFile(env), root = path9.dirname(file2);
+    const file = migrationFile(env), root = path9.dirname(file);
     if (!lstatSync7(root, { throwIfNoEntry: false })?.isDirectory() || !privatePaths([root]))
       throw new SetupError("managed-binding-invalid");
     const roots = managedSourceRoots(env);
     if (checked.source.configRoot !== roots.configRoot || checked.source.dataRoot !== roots.dataRoot || [roots.configRoot, roots.dataRoot, root].includes(path9.dirname(checked.database)))
       throw new SetupError("managed-migration-conflict");
     validate?.();
-    return file2;
+    return file;
   })();
   requirePlatformWriteBoundary();
   publishPrivateJson(file, checked, !!expected, !expected);
@@ -8308,8 +8319,8 @@ function publishManagedJournal(env, next, expected, validate) {
 import { lstatSync as lstatSync8, realpathSync as realpathSync7 } from "node:fs";
 import path10 from "node:path";
 import { homedir as homedir2 } from "node:os";
-function setupSuggestions(context2) {
-  const host = context2 ?? { platform: process.platform, env: { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, XDG_DATA_HOME: process.env.XDG_DATA_HOME }, uid: process.getuid?.() };
+function setupSuggestions(context) {
+  const host = context ?? { platform: process.platform, env: { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, XDG_DATA_HOME: process.env.XDG_DATA_HOME }, uid: process.getuid?.() };
   if (host.platform !== "linux" && host.platform !== "win32")
     return;
   const nativeWindows = host.platform === "win32" && process.platform === "win32";
@@ -8677,10 +8688,10 @@ class SetupController {
       if (action === "managed-migrate")
         this.migrationStage = "managed-state-create";
       try {
-        const result2 = this.runManaged(action, body);
+        const result = this.runManaged(action, body);
         this.lastAction = undefined;
-        delete result2.lastAction;
-        return result2;
+        delete result.lastAction;
+        return result;
       } catch (e) {
         if (action === "managed-migrate")
           this.lastAction = { stage: this.migrationStage, code: migrationActionCode(e) };
@@ -8745,11 +8756,11 @@ class SetupController {
           verifyStore(control, b);
           control.disableCaptureIfSupported();
           disabled = true;
-        } catch (e2) {
-          if (e2 instanceof ProgressError && e2.code === "schema") {
+        } catch (e) {
+          if (e instanceof ProgressError && e.code === "schema") {
             this.close();
-            this.recordError(e2);
-            throw e2;
+            this.recordError(e);
+            throw e;
           }
         } finally {
           control?.close();
@@ -8800,21 +8811,21 @@ class SetupController {
     this.migrationDiagnostic = undefined;
     const observed = (state, captureEnabled = null) => ({ state, captureEnabled });
     try {
-      const record4 = readMigration(this.managedEnv), legacy = legacyMigration(this.managedEnv);
-      if (record4) {
-        if (record4.phase === "complete" && (!this.binding || legacy))
+      const record = readMigration(this.managedEnv), legacy = legacyMigration(this.managedEnv);
+      if (record) {
+        if (record.phase === "complete" && (!this.binding || legacy))
           return observed("conflict");
-        if (this.binding && canonical(this.binding) !== canonical(record4.binding))
+        if (this.binding && canonical(this.binding) !== canonical(record.binding))
           return observed("conflict");
-        if (legacy && !sameMigrationTarget(legacy.binding, record4.binding))
+        if (legacy && !sameMigrationTarget(legacy.binding, record.binding))
           return observed("conflict");
-        if (record4.phase === "complete" && !legacy)
+        if (record.phase === "complete" && !legacy)
           return observed("complete");
         if (!this.store) {
-          const probe = new Store(record4.binding.database, { readOnly: true });
+          const probe = new Store(record.binding.database, { readOnly: true });
           let enabled;
           try {
-            verifyStore(probe, record4.binding);
+            verifyStore(probe, record.binding);
             probe.subagentRunStorage();
             enabled = probe.list({ limit: 1 }).captureEnabled;
           } finally {
@@ -8925,18 +8936,18 @@ class SetupController {
     if (freshOnly)
       refuseMigrationPresence(roots.configRoot, file, freshOnly);
     const b = readManagedBinding(env);
-    const record4 = readMigration(env), legacy = legacyMigration(env);
-    if (record4 && (b ? canonical(record4.binding) !== canonical(b) : record4.phase === "complete") || legacy && b && !sameMigrationTarget(legacy.binding, b) || legacy && record4 && !sameMigrationTarget(legacy.binding, record4.binding))
+    const record = readMigration(env), legacy = legacyMigration(env);
+    if (record && (b ? canonical(record.binding) !== canonical(b) : record.phase === "complete") || legacy && b && !sameMigrationTarget(legacy.binding, b) || legacy && record && !sameMigrationTarget(legacy.binding, record.binding))
       throw new SetupError("managed-migration-conflict");
     if (this.expectedDescriptor !== null && (!b || digest(readFileSync5(file)) !== this.expectedDescriptor))
       throw new ManagedBindingError("managed-binding-modified");
-    const retained = b ?? record4?.binding ?? legacy?.binding;
+    const retained = b ?? record?.binding ?? legacy?.binding;
     const selected = managedPath(storeRoot ?? (retained ? path12.dirname(retained.database) : managedDefaultStoreRoot(roots.dataRoot)), true);
     if ([roots.configRoot, roots.dataRoot, path12.dirname(file)].includes(selected))
       throw new SetupError("managed-selection-conflict");
     const targets = { ...roots, storeRoot: selected, confirmed: true };
     if (retained && path12.dirname(retained.database) !== selected)
-      throw new SetupError(legacy || record4 ? "managed-migration-conflict" : "managed-selection-conflict");
+      throw new SetupError(legacy || record ? "managed-migration-conflict" : "managed-selection-conflict");
     if (!legacy)
       lifecycle("inspect", targets);
     if (lstatSync10(selected, { throwIfNoEntry: false }) && !isOwned(selected))
@@ -8962,7 +8973,7 @@ class SetupController {
       }
     } else if (b)
       throw new ProgressError("storage");
-    const identity2 = (p) => {
+    const identity = (p) => {
       const s = lstatSync10(p, { throwIfNoEntry: false });
       return s ? [s.dev, s.ino, s.mode, s.uid] : null;
     };
@@ -8970,17 +8981,17 @@ class SetupController {
       nonce: this.reviewNonce,
       targets,
       descriptor: b ? digest(readFileSync5(file)) : null,
-      descriptorObject: identity2(file),
-      storeObject: identity2(database),
-      rootObject: identity2(selected),
+      descriptorObject: identity(file),
+      storeObject: identity(database),
+      rootObject: identity(selected),
       storeId,
       sourceId,
       sources,
       enabled,
-      migration: record4 ?? null,
+      migration: record ?? null,
       legacy: legacy ? { fingerprint: legacy.fingerprint, ownership: legacy.ownership } : null
     }));
-    return { review: { expected, targets: { ...roots, storeRoot: selected }, storeId, sourceId }, binding: b, targets, record: record4, legacy };
+    return { review: { expected, targets: { ...roots, storeRoot: selected }, storeId, sourceId }, binding: b, targets, record, legacy };
   }
   runManaged(action, body, freshOnly = false) {
     if (!body || typeof body !== "object" || Array.isArray(body))
@@ -8988,24 +8999,24 @@ class SetupController {
     const r = body;
     if (!Object.keys(r).every((k) => ["storeRoot", "confirmed", "expected"].includes(k)) || r.storeRoot !== undefined && (typeof r.storeRoot !== "string" || !r.storeRoot.length || r.storeRoot.length > 4096) || r.confirmed !== undefined && typeof r.confirmed !== "boolean" || r.expected !== undefined && (typeof r.expected !== "string" || !/^[a-f0-9]{64}$/.test(r.expected)))
       throw new ProgressError("invalid");
-    const candidate2 = freshOnly ? this.managedFullCandidate(r.storeRoot, action === "managed-inspect" ? "inspect" : "configure") : action === "managed-inspect" || action === "managed-disable" ? this.managedCandidate(r.storeRoot) : this.managedFullCandidate(r.storeRoot);
+    const candidate = freshOnly ? this.managedFullCandidate(r.storeRoot, action === "managed-inspect" ? "inspect" : "configure") : action === "managed-inspect" || action === "managed-disable" ? this.managedCandidate(r.storeRoot) : this.managedFullCandidate(r.storeRoot);
     if (action === "managed-inspect") {
       if (r.confirmed !== undefined || r.expected !== undefined)
         throw new ProgressError("invalid");
       const status = this.managedStatus();
-      status.delivery.review = candidate2.review;
+      status.delivery.review = candidate.review;
       return { ...status, action };
     }
     if (r.confirmed !== true)
       throw new SetupError("confirmation-required");
-    if (r.expected !== candidate2.review.expected)
+    if (r.expected !== candidate.review.expected)
       throw new SetupError("managed-review-stale");
-    requirePlatformStoreFence(path12.join(candidate2.targets.storeRoot, "progress.sqlite"));
+    requirePlatformStoreFence(path12.join(candidate.targets.storeRoot, "progress.sqlite"));
     if (action === "managed-migrate")
-      return this.migrate(candidate2);
+      return this.migrate(candidate);
     if (!["managed-configure", "managed-enable", "managed-disable"].includes(action))
       throw new ProgressError("invalid");
-    if (action !== "managed-disable" && !["none", "complete"].includes(this.managedMigration(candidate2.targets)))
+    if (action !== "managed-disable" && !["none", "complete"].includes(this.managedMigration(candidate.targets)))
       throw new SetupError("managed-migration-required");
     if (action === "managed-enable" || action === "managed-disable") {
       this.refresh();
@@ -9014,7 +9025,7 @@ class SetupController {
       this.store.setEnabled(action === "managed-enable");
       return { ...this.managedStatus(), action };
     }
-    if (candidate2.binding)
+    if (candidate.binding)
       return { ...this.managedStatus(), action };
     const file = createManagedBindingDirectory(this.managedEnv);
     const lock = path12.join(path12.dirname(file), ".configuration-lock");
@@ -9031,9 +9042,9 @@ class SetupController {
       if (readManagedBinding(this.managedEnv))
         throw new SetupError("managed-review-stale");
       const latest = freshOnly ? this.managedFullCandidate(r.storeRoot, "configure") : this.managedCandidate(r.storeRoot);
-      if (latest.review.expected !== candidate2.review.expected)
+      if (latest.review.expected !== candidate.review.expected)
         throw new SetupError("managed-review-stale");
-      const { targets } = candidate2;
+      const { targets } = candidate;
       if (!lstatSync10(targets.storeRoot, { throwIfNoEntry: false }))
         privateDirectory(targets.storeRoot, true);
       if (!isOwned(targets.storeRoot) || !privatePaths([targets.storeRoot]))
@@ -9043,7 +9054,7 @@ class SetupController {
       try {
         store.subagentRunStorage();
         const e = store.list({ limit: 1 });
-        const source = e.sources.find((s) => s.id === candidate2.review.sourceId) ?? { id: randomUUID6(), ...managedSourceRoots(this.managedEnv), verified: true };
+        const source = e.sources.find((s) => s.id === candidate.review.sourceId) ?? { id: randomUUID6(), ...managedSourceRoots(this.managedEnv), verified: true };
         b = { protocolVersion: 2, schemaVersion: 2, installId: `managed-${digest(JSON.stringify([e.storeId, source]))}`, version: this.readonlyPayload().version, database: store.file, storeId: e.storeId, source };
         this.establishExpectation(b);
         store.registerSource(source);
@@ -9075,9 +9086,9 @@ class SetupController {
         }
     }
   }
-  migrate(candidate2) {
+  migrate(candidate) {
     const env = this.managedEnv;
-    const { record: prior, legacy } = candidate2;
+    const { record: prior, legacy } = candidate;
     if (prior?.phase === "complete" && legacy)
       throw new SetupError("managed-migration-conflict");
     if (prior?.phase === "complete" && !legacy)
@@ -9085,9 +9096,9 @@ class SetupController {
     if (!prior && !legacy)
       throw new SetupError("managed-migration-required");
     const retained = prior?.binding ?? legacy.binding;
-    if (legacy && candidate2.binding?.installId === legacy.binding.installId)
+    if (legacy && candidate.binding?.installId === legacy.binding.installId)
       throw new SetupError("managed-migration-conflict");
-    if (candidate2.binding && !sameMigrationTarget(candidate2.binding, retained) || path12.dirname(retained.database) !== candidate2.targets.storeRoot)
+    if (candidate.binding && !sameMigrationTarget(candidate.binding, retained) || path12.dirname(retained.database) !== candidate.targets.storeRoot)
       throw new SetupError("managed-migration-conflict");
     if (legacy && (!sameMigrationTarget(legacy.binding, retained) || prior && legacy.binding.installId !== prior.legacyInstallId))
       throw new SetupError("managed-migration-conflict");
@@ -9106,7 +9117,7 @@ class SetupController {
           throw new SetupError("managed-configuration-busy");
         throw e;
       }
-      if (this.managedFullCandidate(candidate2.targets.storeRoot).review.expected !== candidate2.review.expected)
+      if (this.managedFullCandidate(candidate.targets.storeRoot).review.expected !== candidate.review.expected)
         throw new SetupError("managed-review-stale");
       this.migrationStage = "expectation-publication";
       const store = new Store(retained.database);
@@ -9114,24 +9125,24 @@ class SetupController {
       try {
         verifyStore(store, retained);
         store.subagentRunStorage();
-        const binding = prior?.binding ?? candidate2.binding ?? { ...retained, installId: `managed-${digest(JSON.stringify([retained.storeId, retained.source]))}`, version: this.readonlyPayload().version };
-        const record4 = prior ?? { binding, phase: "pending", legacyInstallId: legacy.binding.installId };
+        const binding = prior?.binding ?? candidate.binding ?? { ...retained, installId: `managed-${digest(JSON.stringify([retained.storeId, retained.source]))}`, version: this.readonlyPayload().version };
+        const record = prior ?? { binding, phase: "pending", legacyInstallId: legacy.binding.installId };
         this.establishExpectation(binding);
         this.migrationStage = "migration-record";
-        writeMigration(env, record4);
+        writeMigration(env, record);
         store.setEnabled(false);
         this.migrationStage = "legacy-removal";
         if (legacy)
-          lifecycle("remove-capture", candidate2.targets);
+          lifecycle("remove-capture", candidate.targets);
         this.migrationStage = "migration-record";
-        record4.phase = "removed";
-        writeMigration(env, record4);
+        record.phase = "removed";
+        writeMigration(env, record);
         this.migrationStage = "binding-publication";
-        if (!candidate2.binding)
+        if (!candidate.binding)
           publishPrivateJson(file, binding);
         this.migrationStage = "migration-record";
-        record4.phase = "complete";
-        writeMigration(env, record4);
+        record.phase = "complete";
+        writeMigration(env, record);
         this.migrationStage = "capture-enable";
         store.setEnabled(true);
       } catch (e) {
@@ -9189,12 +9200,12 @@ class SetupController {
   persist(b) {
     this.validateDescriptor();
     const file = `${this.bindingFile}.stage-${randomUUID6()}`;
-    const text2 = JSON.stringify(b);
-    writeFileSync3(file, text2, { mode: 384, flag: "wx" });
+    const text = JSON.stringify(b);
+    writeFileSync3(file, text, { mode: 384, flag: "wx" });
     syncFile(file);
     renameSync3(file, this.bindingFile);
     syncDirectory(path12.dirname(file));
-    this.expectedDescriptor = digest(text2);
+    this.expectedDescriptor = digest(text);
   }
 }
 function migrationActionCode(e) {
@@ -9323,21 +9334,21 @@ class Probe {
     }
   }
   attr(file) {
-    const text2 = this.text(file);
-    need4(text2.endsWith(`
-`) && !text2.slice(0, -1).includes(`
+    const text = this.text(file);
+    need4(text.endsWith(`
+`) && !text.slice(0, -1).includes(`
 `));
-    return text2.slice(0, -1);
+    return text.slice(0, -1);
   }
   *entries(dir, limit) {
     const handle = this.io(() => fs.opendirSync(dir, { bufferSize: 16 }));
     try {
       for (let i = 0;; i++) {
-        const entry2 = this.io(() => handle.readSync());
-        if (!entry2)
+        const entry = this.io(() => handle.readSync());
+        if (!entry)
           return;
         need4(i < limit);
-        yield entry2;
+        yield entry;
       }
     } finally {
       handle.closeSync();
@@ -9369,32 +9380,32 @@ class Probe {
     return id[1];
   }
 }
-function targetMount(probe, id, target2) {
+function targetMount(probe, id, target) {
   probe.rule = "mountinfo-read";
-  const text2 = probe.text(MOUNTINFO, MAX_MOUNT_BYTES);
+  const text = probe.text(MOUNTINFO, MAX_MOUNT_BYTES);
   probe.rule = "mountinfo-format";
-  need4(text2.endsWith(`
+  need4(text.endsWith(`
 `));
   const seen = new Set, mounts = [];
   let selected;
-  for (const line of text2.slice(0, -1).split(`
+  for (const line of text.slice(0, -1).split(`
 `)) {
     probe.check();
     need4(seen.size < MAX_MOUNTS);
-    const fields2 = line.split(" "), separator = fields2.indexOf("-", 6);
-    need4(separator >= 6 && fields2.length === separator + 4 && /^[1-9][0-9]{0,19}$/.test(fields2[0]) && !seen.has(fields2[0]));
-    seen.add(fields2[0]);
-    const point = decode(fields2[4]);
+    const fields = line.split(" "), separator = fields.indexOf("-", 6);
+    need4(separator >= 6 && fields.length === separator + 4 && /^[1-9][0-9]{0,19}$/.test(fields[0]) && !seen.has(fields[0]));
+    seen.add(fields[0]);
+    const point = decode(fields[4]);
     need4(absolute(point));
-    if (!within(point, target2))
+    if (!within(point, target))
       continue;
     const mount = {
-      id: fields2[0],
-      root: decode(fields2[3]),
+      id: fields[0],
+      root: decode(fields[3]),
       point,
-      type: fields2[separator + 1],
-      source: decode(fields2[separator + 2]),
-      options: fields2[separator + 3],
+      type: fields[separator + 1],
+      source: decode(fields[separator + 2]),
+      options: fields[separator + 3],
       line
     };
     if (mount.id === id)
@@ -9416,8 +9427,8 @@ function subvolume(mount) {
   const names = options.filter((opt) => opt.startsWith("subvol="));
   need4(ids.length === 1 && names.length === 1 && !options.some((opt) => opt === "subvolid" || opt === "subvol" || opt === "degraded" || opt.startsWith("degraded=")));
   const id = ids[0].slice("subvolid=".length), n = unsigned(id);
-  const name2 = decode(names[0].slice("subvol=".length), true);
-  need4((n === 5n || n >= 256n) && absolute(name2) && mount.root === name2);
+  const name = decode(names[0].slice("subvol=".length), true);
+  need4((n === 5n || n >= 256n) && absolute(name) && mount.root === name);
   return id;
 }
 function blockNumber(rdev) {
@@ -9429,8 +9440,8 @@ function mountBlock(probe, source) {
   probe.rule = "block-source";
   need4(absolute(source) && source.startsWith("/dev/"));
   const node = probe.realpath(source);
-  const name2 = path13.basename(node);
-  need4(blockNamePattern.test(name2) && node === `/dev/${name2}`);
+  const name = path13.basename(node);
+  need4(blockNamePattern.test(name) && node === `/dev/${name}`);
   const stat = probe.lstat(node);
   need4(stat && stat.isBlockDevice());
   const number = blockNumber(stat.rdev);
@@ -9438,8 +9449,8 @@ function mountBlock(probe, source) {
   const sys = probe.realpath(`/sys/dev/block/${number}`);
   need4(sys.startsWith("/sys/devices/") && !sys.startsWith("/sys/devices/virtual/"));
   probe.rule = "block-sysfs-number";
-  need4(path13.basename(sys) === name2 && probe.attr(`${sys}/dev`) === number);
-  return { node, name: name2, sys, number };
+  need4(path13.basename(sys) === name && probe.attr(`${sys}/dev`) === number);
+  return { node, name, sys, number };
 }
 function singleMember(probe, uuid, block) {
   const root = `${BTRFS_SYS}/${uuid}`;
@@ -9482,8 +9493,8 @@ function partition(probe, sys) {
   return { number, extent: ["partition", start, size] };
 }
 function exactDiskLink(probe, file, block) {
-  const target2 = probe.io(() => fs.readlinkSync(file));
-  return (target2 === `../../${block.name}` || target2 === block.node) && probe.realpath(file) === block.node;
+  const target = probe.io(() => fs.readlinkSync(file));
+  return (target === `../../${block.name}` || target === block.node) && probe.realpath(file) === block.node;
 }
 function backing(probe, mount) {
   const block = mountBlock(probe, mount.source);
@@ -9492,24 +9503,24 @@ function backing(probe, mount) {
   need4([...probe.entries(`${part.number ? path13.dirname(block.sys) : block.sys}/slaves`, 0)].length === 0);
   let uuid;
   probe.rule = "btrfs-filesystem-lookup";
-  for (const entry2 of probe.entries(BTRFS_SYS, MAX_FILESYSTEMS)) {
-    if (!entry2.isDirectory() || !uuidPattern.test(entry2.name))
+  for (const entry of probe.entries(BTRFS_SYS, MAX_FILESYSTEMS)) {
+    if (!entry.isDirectory() || !uuidPattern.test(entry.name))
       continue;
-    const member = `${BTRFS_SYS}/${entry2.name}/devices/${block.name}`;
+    const member = `${BTRFS_SYS}/${entry.name}/devices/${block.name}`;
     if (!probe.lstat(member))
       continue;
-    need4(!uuid && singleMember(probe, entry2.name, block));
-    uuid = entry2.name;
+    need4(!uuid && singleMember(probe, entry.name, block));
+    uuid = entry.name;
     probe.rule = "btrfs-filesystem-lookup";
   }
   need4(uuid);
   let wwn, link;
   probe.rule = "wwn-link-lookup";
-  for (const entry2 of probe.entries(BY_ID, MAX_DEVICE_LINKS)) {
-    const match = wwnPattern.exec(entry2.name);
-    if (!match || !entry2.isSymbolicLink())
+  for (const entry of probe.entries(BY_ID, MAX_DEVICE_LINKS)) {
+    const match = wwnPattern.exec(entry.name);
+    if (!match || !entry.isSymbolicLink())
       continue;
-    const file = `${BY_ID}/${entry2.name}`;
+    const file = `${BY_ID}/${entry.name}`;
     if (!exactDiskLink(probe, file, block))
       continue;
     probe.rule = "wwn-link-unique";
@@ -9526,21 +9537,21 @@ function backing(probe, mount) {
   need4(current.sys === block.sys && current.number === block.number && current.node === block.node && currentPart.number === part.number && currentPart.extent.join() === part.extent.join() && exactDiskLink(probe, link, block) && singleMember(probe, uuid, block));
   return { uuid, wwn, extent: part.extent };
 }
-function targetStat(probe, target2) {
-  const stat = probe.lstat(target2.path), claim = target2.object;
-  if (target2.kind === "absent") {
+function targetStat(probe, target) {
+  const stat = probe.lstat(target.path), claim = target.object;
+  if (target.kind === "absent") {
     need4(claim === null && !stat);
     return;
   }
-  need4(stat && claim && (target2.kind === "directory" ? stat.isDirectory() : target2.kind === "file" && stat.isFile()) && String(stat.dev) === claim.device && String(stat.ino) === claim.inode && String(stat.birthtimeNs) === claim.birthNs);
+  need4(stat && claim && (target.kind === "directory" ? stat.isDirectory() : target.kind === "file" && stat.isFile()) && String(stat.dev) === claim.device && String(stat.ino) === claim.inode && String(stat.birthtimeNs) === claim.birthNs);
   return stat;
 }
-function observe(target2, probe) {
-  need4(absolute(target2.path) && target2.path.split("/").length <= MAX_COMPONENTS + 1);
-  const stat = targetStat(probe, target2);
-  let anchor = target2.path, anchorStat = stat;
+function observe(target, probe) {
+  need4(absolute(target.path) && target.path.split("/").length <= MAX_COMPONENTS + 1);
+  const stat = targetStat(probe, target);
+  let anchor = target.path, anchorStat = stat;
   while (!anchorStat?.isDirectory()) {
-    need4(!anchorStat || anchor === target2.path && target2.kind === "file");
+    need4(!anchorStat || anchor === target.path && target.kind === "file");
     need4(anchor !== "/");
     anchor = path13.dirname(anchor);
     anchorStat = probe.lstat(anchor);
@@ -9551,7 +9562,7 @@ function observe(target2, probe) {
   const type = probe.io(() => fs.statfsSync(anchor, { bigint: true })).type;
   need4(type === BTRFS_MAGIC || type === BigInt.asIntN(32, BTRFS_MAGIC));
   return probe.withDirectory(anchor, (fd) => {
-    const id = probe.directoryMount(fd, dir), mount = targetMount(probe, id, target2.path);
+    const id = probe.directoryMount(fd, dir), mount = targetMount(probe, id, target.path);
     probe.rule = "mount-subvolume";
     const subvolid = subvolume(mount);
     need4(within(mount.point, anchor));
@@ -9570,8 +9581,8 @@ function observe(target2, probe) {
         chain.set(current, s);
       }
       need4(same2(chain.get(anchor), dir) && (!stat || stat.dev === root.dev));
-      const identity2 = backing(probe, mount);
-      const mountAgain = targetMount(probe, id, target2.path);
+      const identity = backing(probe, mount);
+      const mountAgain = targetMount(probe, id, target.path);
       probe.rule = "mount-recheck";
       need4(mountAgain.line === mount.line);
       probe.rule = "target-recheck";
@@ -9579,21 +9590,21 @@ function observe(target2, probe) {
         const fresh = probe.lstat(file);
         need4(fresh?.isDirectory() && same2(fresh, previous));
       }
-      targetStat(probe, target2);
+      targetStat(probe, target);
       if (!stat)
-        for (let current = path13.dirname(target2.path);current !== anchor; current = path13.dirname(current)) {
+        for (let current = path13.dirname(target.path);current !== anchor; current = path13.dirname(current)) {
           need4(!probe.lstat(current));
         }
       probe.check();
-      return createHash9("sha256").update(JSON.stringify(["linux-btrfs-v1", identity2.uuid, subvolid, identity2.wwn, ...identity2.extent])).digest("hex");
+      return createHash9("sha256").update(JSON.stringify(["linux-btrfs-v1", identity.uuid, subvolid, identity.wwn, ...identity.extent])).digest("hex");
     });
   });
 }
-var readLinuxManagedVolumeIdentity = (target2) => {
+var readLinuxManagedVolumeIdentity = (target) => {
   if (process.platform !== "linux")
     return { kind: "unavailable" };
   try {
-    return { kind: "verified", fingerprint: observe(target2, new Probe) };
+    return { kind: "verified", fingerprint: observe(target, new Probe) };
   } catch {
     return { kind: "unavailable" };
   }
@@ -9622,9 +9633,9 @@ function claim(file) {
   need5(s.isFile() && !s.isSymbolicLink() && s.nlink === 1n && privatePaths([path14.dirname(file), file]), "managed-migration-conflict");
   if (s.size > BigInt(MANAGED_STEP_LIMITS.journalBytes))
     throw new SetupError("managed-step-limit");
-  const before = snapshot(file), hash4 = digest(readFileSync6(file));
+  const before = snapshot(file), hash = digest(readFileSync6(file));
   need5(before === snapshot(file));
-  return { path: file, kind: "file", object: { device: String(s.dev), inode: String(s.ino), birthNs: String(s.birthtimeNs) }, digest: hash4 };
+  return { path: file, kind: "file", object: { device: String(s.dev), inode: String(s.ino), birthNs: String(s.birthtimeNs) }, digest: hash };
 }
 function basePaths(roots) {
   const root = path14.join(roots.dataRoot, "agent-progress-managed");
@@ -9671,15 +9682,15 @@ function enrollVolumeIdentity(binding, read, manifest = []) {
   for (const file of managedVolumeFixedPaths(binding)) {
     if (targets.has(file))
       continue;
-    const target2 = volumeTarget(binding, file);
-    if (target2)
-      targets.set(file, target2);
+    const target = volumeTarget(binding, file);
+    if (target)
+      targets.set(file, target);
   }
   const paths = [];
-  for (const target2 of targets.values()) {
-    const proof = read(target2);
+  for (const target of targets.values()) {
+    const proof = read(target);
     if (proof.kind === "verified")
-      paths.push({ path: target2.path, fingerprint: proof.fingerprint });
+      paths.push({ path: target.path, fingerprint: proof.fingerprint });
   }
   if (paths.length > MANAGED_STEP_LIMITS.claimPaths)
     throw new SetupError("managed-step-limit");
@@ -9712,8 +9723,8 @@ function validateManagedFailurePlacement(journal, read) {
     return;
   const paths = new Map(managedVolumeFixedPaths(journal).map((file) => [file, undefined]));
   if (m.format === 2 && m.legacy.kind === "manifest") {
-    for (const claim2 of managedRemovalPlacementClaims(journal))
-      paths.set(claim2.path, claim2.kind);
+    for (const claim of managedRemovalPlacementClaims(journal))
+      paths.set(claim.path, claim.kind);
   }
   for (const { path: file } of volume.paths) {
     if (!paths.has(file))
@@ -9760,14 +9771,14 @@ function expectation(binding, payload) {
   return { version: payload.version, fingerprint: activationFingerprint({ ...managedJournalBinding(binding), version: payload.version }, Buffer.from(payload.plugin), Buffer.from(payload.guidance)) };
 }
 function validateCandidate(session, payload, read) {
-  const candidate2 = session.candidate;
-  need5(canonical(candidate2.migration.expectation) === canonical(expectation(candidate2, payload)));
-  validateManagedFixedPlacement(candidate2, read);
-  const { legacy, legacyInstallId } = candidate2.migration;
+  const candidate = session.candidate;
+  need5(canonical(candidate.migration.expectation) === canonical(expectation(candidate, payload)));
+  validateManagedFixedPlacement(candidate, read);
+  const { legacy, legacyInstallId } = candidate.migration;
   if (legacy.kind === "manifest")
-    return validateMigrationRemoval(candidate2, read).capture;
-  need5(!!readRemovalReceipt({ binding: managedJournalBinding(candidate2), phase: "removed", legacyInstallId }, legacy.receipt, legacy.volumeIdentity, read));
-  return capture2(candidate2);
+    return validateMigrationRemoval(candidate, read).capture;
+  need5(!!readRemovalReceipt({ binding: managedJournalBinding(candidate), phase: "removed", legacyInstallId }, legacy.receipt, legacy.volumeIdentity, read));
+  return capture2(candidate);
 }
 function reviewFor(session, observed) {
   const journal = session.candidate;
@@ -9890,7 +9901,7 @@ function inspectManagedStep(env, payload, prior, storeRoot, read = readLinuxMana
           claims: [{ path: path14.join(session.roots.configRoot, "plugins", "agent-progress"), kind: "absent", object: null, digest: null }],
           receipt
         };
-        const plan2 = evidence?.plan ?? ["prepare", "expectation", "publish-binding", "enable", "reconcile"].map((name2) => ({ name: name2, batch: 0 }));
+        const plan = evidence?.plan ?? ["prepare", "expectation", "publish-binding", "enable", "reconcile"].map((name) => ({ name, batch: 0 }));
         session.candidate = { ...binding, migration: {
           format: 2,
           product: "openchamber-agent-progress-managed",
@@ -9899,11 +9910,11 @@ function inspectManagedStep(env, payload, prior, storeRoot, read = readLinuxMana
           operationId: session.nonce,
           sequence: 1,
           state: "pending",
-          step: plan2[1],
-          lastCompleted: plan2[0],
-          consent: { reviewDigest: "0".repeat(64), targetDigest: "0".repeat(64), planDigest: digest(canonical(plan2)) },
+          step: plan[1],
+          lastCompleted: plan[0],
+          consent: { reviewDigest: "0".repeat(64), targetDigest: "0".repeat(64), planDigest: digest(canonical(plan)) },
           expectation: expectation(binding, payload),
-          plan: plan2,
+          plan,
           legacy,
           captureRenewals: [],
           intent: null,
@@ -9913,9 +9924,9 @@ function inspectManagedStep(env, payload, prior, storeRoot, read = readLinuxMana
         } };
         if (new Set(paths(session)).size > MANAGED_STEP_LIMITS.claimPaths)
           throw new SetupError("managed-step-limit");
-        const volumeIdentity2 = enrollVolumeIdentity(binding, read, evidence?.legacy.claims);
-        if (volumeIdentity2)
-          session.candidate.migration.legacy.volumeIdentity = volumeIdentity2;
+        const volumeIdentity = enrollVolumeIdentity(binding, read, evidence?.legacy.claims);
+        if (volumeIdentity)
+          session.candidate.migration.legacy.volumeIdentity = volumeIdentity;
         session.candidate.migration.consent.targetDigest = managedTargetDigest(session.candidate);
       }
     } else if (stage === "store") {
@@ -10011,16 +10022,16 @@ function observeManagedFreshStore(j, mode = "strict", read = readLinuxManagedVol
     store.subagentRunStorage();
     const e = store.list({ limit: 1 });
     need5(e.storeId === j.storeId, "managed-source-conflict");
-    const matching2 = e.sources.filter((s) => s.id === j.source.id || s.configRoot === j.source.configRoot && s.dataRoot === j.source.dataRoot);
-    need5(matching2.length <= 1 && matching2.every((s) => canonical(s) === canonical(j.source)), "managed-source-conflict");
+    const matching = e.sources.filter((s) => s.id === j.source.id || s.configRoot === j.source.configRoot && s.dataRoot === j.source.dataRoot);
+    need5(matching.length <= 1 && matching.every((s) => canonical(s) === canonical(j.source)), "managed-source-conflict");
     const completed = m.plan.findIndex((s) => s.name === "register-source"), last = m.plan.findIndex((s) => canonical(s) === canonical(m.lastCompleted));
     const registered = f.sourceMode === "reuse" || completed >= 0 && last >= completed;
     if (registered)
-      need5(matching2.length === 1, "managed-source-conflict");
-    else if (matching2.length)
+      need5(matching.length === 1, "managed-source-conflict");
+    else if (matching.length)
       need5(m.intent?.step.name === "register-source", "managed-source-conflict");
     if (f.storeMode === "create" && m.state !== "complete") {
-      need5(e.sources.length === matching2.length, "managed-source-conflict");
+      need5(e.sources.length === matching.length, "managed-source-conflict");
       if (initialized)
         need5(e.sources.length === 0 && !e.captureEnabled, "managed-migration-conflict");
     }
@@ -10072,11 +10083,11 @@ function inspectManagedFreshStep(env, payload, prior, storeRoot, read = readLinu
   if (!prior) {
     const roots = managedSourceRoots(env), selected = storeRoot ?? managedDefaultStoreRoot(roots.dataRoot);
     batch([...basePaths(roots), selected]);
-    const target2 = managedPath(selected, true);
-    need5(![roots.configRoot, roots.dataRoot, path14.join(roots.dataRoot, "agent-progress-managed")].includes(target2), "managed-selection-conflict");
+    const target = managedPath(selected, true);
+    need5(![roots.configRoot, roots.dataRoot, path14.join(roots.dataRoot, "agent-progress-managed")].includes(target), "managed-selection-conflict");
     for (const root of Object.values(roots))
       need5(lstatSync11(root).isDirectory() && isOwned(root), "path-unverified");
-    s = { family: 2, nonce: randomUUID7(), cursor: randomUUID7(), stage: 1, roots, storeRoot: target2, ...storeRoot !== undefined ? { explicitStoreRoot: true } : {}, selection: claim(container(env)), record: claim(migrationFile(env)) };
+    s = { family: 2, nonce: randomUUID7(), cursor: randomUUID7(), stage: 1, roots, storeRoot: target, ...storeRoot !== undefined ? { explicitStoreRoot: true } : {}, selection: claim(container(env)), record: claim(migrationFile(env)) };
     return { session: s, progress: null, inspection: { state: "incomplete", stage: "roots", cursor: s.cursor } };
   }
   s = structuredClone(prior);
@@ -10101,7 +10112,7 @@ function inspectManagedFreshStep(env, payload, prior, storeRoot, read = readLinu
     if (!s.operation) {
       const database = path14.join(s.storeRoot, "progress.sqlite"), directory = managedFreshObjectClaim(s.storeRoot, true), db = managedFreshObjectClaim(database);
       const sidecars = SQLITE_SIDECAR_SUFFIXES.map((x) => freshSidecarClaim(database, database + x));
-      let storeId = randomUUID7(), source = { id: randomUUID7(), ...s.roots, verified: true }, sourceMode = "create", captureState2 = "unknown";
+      let storeId = randomUUID7(), source = { id: randomUUID7(), ...s.roots, verified: true }, sourceMode = "create", captureState = "unknown";
       if (db.kind === "absent") {
         need5(sidecars.every((c) => c.kind === "absent"), "managed-migration-conflict");
         if (directory.kind === "directory")
@@ -10114,7 +10125,7 @@ function inspectManagedFreshStep(env, payload, prior, storeRoot, read = readLinu
           store.subagentRunStorage();
           const e = store.list({ limit: 1 });
           storeId = e.storeId;
-          captureState2 = e.captureEnabled ? "on" : "off";
+          captureState = e.captureEnabled ? "on" : "off";
           const matches = e.sources.filter((x) => x.configRoot === s.roots.configRoot && x.dataRoot === s.roots.dataRoot);
           need5(matches.length <= 1 && matches.every((x) => x.verified), "managed-source-conflict");
           if (matches[0]) {
@@ -10126,7 +10137,7 @@ function inspectManagedFreshStep(env, payload, prior, storeRoot, read = readLinu
           store.close();
         }
       }
-      const storeMode = db.kind === "absent" ? "create" : "retain", plan2 = managedFreshPlan(storeMode, directory.kind === "absent", sourceMode);
+      const storeMode = db.kind === "absent" ? "create" : "retain", plan = managedFreshPlan(storeMode, directory.kind === "absent", sourceMode);
       const binding = { protocolVersion: 2, schemaVersion: 2, installId: `managed-${digest(JSON.stringify([storeId, source]))}`, version: payload.version, database, storeId, source };
       s.candidate = { ...binding, migration: {
         format: 3,
@@ -10136,11 +10147,11 @@ function inspectManagedFreshStep(env, payload, prior, storeRoot, read = readLinu
         operationId: s.nonce,
         sequence: 1,
         state: "pending",
-        step: plan2[1],
-        lastCompleted: plan2[0],
-        consent: { reviewDigest: "0".repeat(64), targetDigest: "0".repeat(64), planDigest: digest(canonical(plan2)) },
+        step: plan[1],
+        lastCompleted: plan[0],
+        consent: { reviewDigest: "0".repeat(64), targetDigest: "0".repeat(64), planDigest: digest(canonical(plan)) },
         expectation: expectation(binding, payload),
-        plan: plan2,
+        plan,
         fresh: {
           storeMode,
           sourceMode,
@@ -10149,7 +10160,7 @@ function inspectManagedFreshStep(env, payload, prior, storeRoot, read = readLinu
           database: db,
           sidecars,
           source: sourceMode === "reuse" ? source : null,
-          capture: captureState2,
+          capture: captureState,
           selection: s.selection,
           journal: s.record,
           legacy: { path: path14.join(s.roots.configRoot, "plugins", "agent-progress"), kind: "absent", object: null, digest: null }
@@ -10161,9 +10172,9 @@ function inspectManagedFreshStep(env, payload, prior, storeRoot, read = readLinu
         capture: { state: "unknown", observedAt: null },
         diagnostic: null
       } };
-      const volumeIdentity2 = enrollVolumeIdentity(binding, read);
-      if (volumeIdentity2)
-        s.candidate.migration.fresh.volumeIdentity = volumeIdentity2;
+      const volumeIdentity = enrollVolumeIdentity(binding, read);
+      if (volumeIdentity)
+        s.candidate.migration.fresh.volumeIdentity = volumeIdentity;
       s.candidate.migration.consent.targetDigest = managedTargetDigest(s.candidate);
     }
     observeManagedFreshStore(s.candidate, "strict", read);
@@ -10207,15 +10218,15 @@ function fileClaim(file) {
     return { path: file, kind: "absent", object: null, digest: null };
   need6(s.isFile() && !s.isSymbolicLink() && s.nlink === 1n && privatePaths([path15.dirname(file), file]), "managed-migration-conflict");
   need6(s.size <= BigInt(MANAGED_STEP_LIMITS.journalBytes), "managed-step-limit");
-  const before = [s.dev, s.ino, s.birthtimeNs, s.size, s.mtimeNs, s.ctimeNs, s.mode, s.nlink].join(":"), hash4 = digest(readFileSync7(file));
+  const before = [s.dev, s.ino, s.birthtimeNs, s.size, s.mtimeNs, s.ctimeNs, s.mode, s.nlink].join(":"), hash = digest(readFileSync7(file));
   need6(before === snapshot2(file), "managed-migration-conflict");
-  return { path: file, kind: "file", object: { device: String(s.dev), inode: String(s.ino), birthNs: String(s.birthtimeNs) }, digest: hash4 };
+  return { path: file, kind: "file", object: { device: String(s.dev), inode: String(s.ino), birthNs: String(s.birthtimeNs) }, digest: hash };
 }
 function expectation2(journal) {
   return { format: 1, storeId: journal.storeId, sourceId: journal.source.id, installId: journal.installId, ...journal.migration.expectation };
 }
-function completed(journal, name2) {
-  const m = journal.migration, index = m.plan.findIndex((s) => s.name === name2);
+function completed(journal, name) {
+  const m = journal.migration, index = m.plan.findIndex((s) => s.name === name);
   return index >= 0 && index <= m.plan.findIndex((s) => canonical(s) === canonical(m.lastCompleted));
 }
 function observeCapture(journal) {
@@ -10235,10 +10246,10 @@ function createdObject(file, directory = false) {
 }
 function freshCapture(journal, created, read, initialPair) {
   const j = structuredClone(journal), m = j.migration;
-  for (const [key, name2] of [["directory", "store-directory"], ["database", "create-store"]]) {
+  for (const [key, name] of [["directory", "store-directory"], ["database", "create-store"]]) {
     if (!created?.[key])
       continue;
-    need6(m.state === "running" && m.intent?.step.name === name2 && m.step?.name === name2 && m.created[key] === null);
+    need6(m.state === "running" && m.intent?.step.name === name && m.step?.name === name && m.created[key] === null);
     m.created[key] = created[key];
   }
   return observeManagedFreshStore(j, "strict", read, { createdNow: created, initialPair });
@@ -10265,15 +10276,15 @@ function validateManagedStepTargetFacts(env, payload, journal, created, read = r
     need6(expected && canonical(expected) === canonical(expectation2(journal)), "managed-review-stale");
   if (completed(journal, "publish-binding"))
     need6(selected, "managed-migration-conflict");
-  let capture3;
+  let capture;
   if (m.format === 3) {
     need6(!lstatSync12(m.fresh.legacy.path, { throwIfNoEntry: false }), "managed-migration-conflict");
-    capture3 = freshCapture(journal, created, read, initialPair);
+    capture = freshCapture(journal, created, read, initialPair);
     if (m.fresh.storeMode === "create" && lstatSync12(path15.dirname(journal.database), { throwIfNoEntry: false })) {
       const allowed = new Set([path15.basename(journal.database), ...["-journal", "-wal", "-shm"].map((s) => path15.basename(journal.database) + s), path15.basename(expectedFile)]);
       need6(readdirSync4(path15.dirname(journal.database)).every((n) => allowed.has(n)), "foreign-files");
       if (!completed(journal, "enable") && m.step?.name !== "enable")
-        need6(capture3.state !== "on", "managed-step-unsettled");
+        need6(capture.state !== "on", "managed-step-unsettled");
     }
     const reconnect = m.fresh.storeMode === "retain" && m.fresh.sourceMode === "reuse" && !completed(journal, "expectation");
     if (expected && !reconnect)
@@ -10283,15 +10294,15 @@ function validateManagedStepTargetFacts(env, payload, journal, created, read = r
   } else {
     validateManagedFixedPlacement(journal, read, initialPair);
     if (m.legacy.kind === "manifest") {
-      capture3 = validateMigrationRemoval(journal, read).capture;
+      capture = validateMigrationRemoval(journal, read).capture;
       if (completed(journal, "record-removal"))
         need6(migrationRemovalComplete(journal, read), "managed-migration-conflict");
     } else {
       need6(readRemovalReceipt({ binding, phase: "removed", legacyInstallId: m.legacyInstallId }, m.legacy.receipt, m.legacy.volumeIdentity, read), "managed-migration-conflict");
-      capture3 = observeCapture(journal);
+      capture = observeCapture(journal);
     }
   }
-  return capture3;
+  return capture;
 }
 function managedStepEffectClaims(env, payload, journal, read = readLinuxManagedVolumeIdentity) {
   const captureBefore = validateManagedStepTarget(env, payload, journal, undefined, read), m = journal.migration;
@@ -10302,8 +10313,8 @@ function managedStepEffectClaims(env, payload, journal, read = readLinuxManagedV
     return { before: [before], after: [{ path: before.path, kind: directory ? "directory" : "file", object: null, digest: null }], captureBefore };
   }
   if (m.step.name === "record-removal") {
-    const claims2 = migrationRemovalRecordClaims(journal, read);
-    return { before: claims2.before, after: claims2.after, captureBefore: claims2.capture };
+    const claims = migrationRemovalRecordClaims(journal, read);
+    return { before: claims.before, after: claims.after, captureBefore: claims.capture };
   }
   if (["remove-selector", "remove-discovery"].includes(m.step.name)) {
     const layout = validateMigrationRemoval(journal, read), file = layout.file(m.step);
@@ -10319,14 +10330,14 @@ function managedStepEffectClaims(env, payload, journal, read = readLinuxManagedV
   return { before: [], after: [], captureBefore };
 }
 function publication(journal, env, read) {
-  const m = journal.migration, intent2 = m.intent;
+  const m = journal.migration, intent = m.intent;
   need6(m.step?.name === "expectation" || m.step?.name === "publish-binding");
   const isExpectation = m.step.name === "expectation", file = isExpectation ? managedExpectationFile(journal) : managedBindingFile(env);
   const value = isExpectation ? expectation2(journal) : managedJournalBinding(journal), actual = fileClaim(file);
-  need6(intent2.before.length === 1 && intent2.after.length === 1 && intent2.before[0].path === file && intent2.after[0].path === file);
-  const after = intent2.after[0];
-  if (!isExpectation && intent2.before[0].kind === "file")
-    need6(canonical(after) === canonical(intent2.before[0]));
+  need6(intent.before.length === 1 && intent.after.length === 1 && intent.before[0].path === file && intent.after[0].path === file);
+  const after = intent.after[0];
+  if (!isExpectation && intent.before[0].kind === "file")
+    need6(canonical(after) === canonical(intent.before[0]));
   else
     need6(after.kind === "file" && after.object === null && after.digest === digest(JSON.stringify(value)));
   const volume = m.format === 3 ? m.fresh.volumeIdentity : m.legacy.volumeIdentity;
@@ -10341,11 +10352,11 @@ function publication(journal, env, read) {
   };
   const committed = after.object === null ? actual.kind === "file" && actual.digest === after.digest : sameObject(after);
   if (!committed)
-    need6(sameObject(intent2.before[0]), "managed-migration-conflict");
+    need6(sameObject(intent.before[0]), "managed-migration-conflict");
   return { file, value, committed, replace: isExpectation && actual.kind === "file" };
 }
 function managedStepEffectCommitted(env, payload, journal, created, read = readLinuxManagedVolumeIdentity) {
-  const capture3 = validateManagedStepTarget(env, payload, journal, created, read), m = journal.migration;
+  const capture = validateManagedStepTarget(env, payload, journal, created, read), m = journal.migration;
   need6(m.intent && m.step);
   const evidence = structuredClone(journal);
   evidence.migration.state = "running";
@@ -10357,7 +10368,7 @@ function managedStepEffectCommitted(env, payload, journal, created, read = readL
   else if (m.format === 3 && ["store-directory", "create-store"].includes(m.step.name)) {
     const directory = m.step.name === "store-directory", file = directory ? path15.dirname(journal.database) : journal.database;
     need6(canonical(m.intent.before) === canonical([{ path: file, kind: "absent", object: null, digest: null }]) && canonical(m.intent.after) === canonical([{ path: file, kind: directory ? "directory" : "file", object: null, digest: null }]));
-    committed = directory ? !!created?.directory : capture3.state === "off";
+    committed = directory ? !!created?.directory : capture.state === "off";
   } else if (m.format === 3 && m.step.name === "register-source") {
     need6(m.intent.before.length === 0 && m.intent.after.length === 0);
     const store = new Store(journal.database, { readOnly: true });
@@ -10374,11 +10385,11 @@ function managedStepEffectCommitted(env, payload, journal, created, read = readL
     committed = !lstatSync12(file, { throwIfNoEntry: false });
   } else {
     need6(m.intent.before.length === 0 && m.intent.after.length === 0);
-    committed = m.step.name === "reconcile" || capture3.state === (m.step.name === "enable" ? "on" : "off");
+    committed = m.step.name === "reconcile" || capture.state === (m.step.name === "enable" ? "on" : "off");
   }
-  return { committed, capture: capture3 };
+  return { committed, capture };
 }
-function applyManagedStepEffect(env, payload, journal, freshCapture2 = false, read = readLinuxManagedVolumeIdentity) {
+function applyManagedStepEffect(env, payload, journal, freshCapture = false, read = readLinuxManagedVolumeIdentity) {
   requirePlatformWriteBoundary();
   requirePlatformStoreFence(journal.database);
   const m = journal.migration;
@@ -10431,7 +10442,7 @@ function applyManagedStepEffect(env, payload, journal, freshCapture2 = false, re
         need6(store.list({ limit: 1 }).storeId === journal.storeId, "managed-source-conflict");
         return;
       }
-      need6(freshCapture2 && ["enable", "disable"].includes(m.step?.name ?? ""), "managed-step-unsettled");
+      need6(freshCapture && ["enable", "disable"].includes(m.step?.name ?? ""), "managed-step-unsettled");
       need6(result.capture.state === m.intent.captureBefore.state, "managed-step-unsettled");
       store = new Store(journal.database);
       verifyStore(store, journal);
@@ -10453,7 +10464,7 @@ function applyManagedStepEffect(env, payload, journal, freshCapture2 = false, re
 }
 
 // setup/managed-step-engine.ts
-function readOperation(env, version2, observeInitial = false) {
+function readOperation(env, version, observeInitial = false) {
   const roots = managedSourceRoots(env), root = path16.join(roots.dataRoot, "agent-progress-managed");
   if (windows)
     windowsPaths([
@@ -10464,19 +10475,19 @@ function readOperation(env, version2, observeInitial = false) {
       path16.join(root, "migration.json"),
       path16.join(root, "progress-binding.json")
     ], true);
-  return (observeInitial ? observeInitialJournalSave(env, version2)?.journal : undefined) ?? (version2 === 2 ? readManagedFreshStepJournal(env) : readManagedStepJournal(env));
+  return (observeInitial ? observeInitialJournalSave(env, version)?.journal : undefined) ?? (version === 2 ? readManagedFreshStepJournal(env) : readManagedStepJournal(env));
 }
-function observeManagedStep(env, operationId, version2 = 1) {
-  const journal = readOperation(env, version2, true);
+function observeManagedStep(env, operationId, version = 1) {
+  const journal = readOperation(env, version, true);
   if (operationId && journal?.migration.operationId !== operationId)
     throw new SetupError("not-found");
   return journal;
 }
-function managedSetupJournalProgress(journal, capture3) {
-  return journal.migration.format === 3 ? managedFreshJournalProgress(journal, capture3) : managedJournalProgress(journal, capture3);
+function managedSetupJournalProgress(journal, capture) {
+  return journal.migration.format === 3 ? managedFreshJournalProgress(journal, capture) : managedJournalProgress(journal, capture);
 }
-function parseJournal(journal, version2) {
-  return version2 === 2 ? parseManagedFreshStepJournal(JSON.stringify(journal)) : parseManagedStepJournal(JSON.stringify(journal));
+function parseJournal(journal, version) {
+  return version === 2 ? parseManagedFreshStepJournal(JSON.stringify(journal)) : parseManagedStepJournal(JSON.stringify(journal));
 }
 function validateReview(env, payload, session, read) {
   return "family" in session ? validateManagedFreshInspectionReview(env, payload, session, read) : validateManagedInspectionReview(env, payload, session, read);
@@ -10549,9 +10560,9 @@ function need7(value, code = "managed-step-conflict") {
 }
 function loadOperation(env, request, hint) {
   if (!hint || hint.migration.format === 3 !== (request.version === 2)) {
-    const current2 = readOperation(env, request.version);
-    need7(current2 && current2.migration.operationId === request.operationId, "not-found");
-    return current2;
+    const current = readOperation(env, request.version);
+    need7(current && current.migration.operationId === request.operationId, "not-found");
+    return current;
   }
   const known = parseJournal(hint, request.version);
   if (windows)
@@ -10560,33 +10571,33 @@ function loadOperation(env, request, hint) {
   need7(current && current.migration.operationId === request.operationId, "not-found");
   return current;
 }
-function recoverInitial(env, payload, budget, save2, read) {
-  settleInitialJournalSave(env, save2, (journal) => {
+function recoverInitial(env, payload, budget, save, read) {
+  settleInitialJournalSave(env, save, (journal) => {
     validateManagedStepTargetFacts(env, payload, journal, undefined, read, true);
     budget.require(STEP_HEADROOM_MS);
   });
 }
 function recoverInitialForMutation(env, payload, request, budget, remember, read) {
-  const save2 = observeInitialJournalSave(env, request.version);
-  if (!save2)
+  const save = observeInitialJournalSave(env, request.version);
+  if (!save)
     return;
-  const m = save2.journal.migration;
+  const m = save.journal.migration;
   need7(m.operationId === request.operationId, "not-found");
-  remember(save2.journal);
+  remember(save.journal);
   need7(request.expectedSequence === m.sequence);
   if (request.action === "advance")
     need7(sameManagedStep(request.step, m.step));
   if (request.action === "resume" && request.review)
     throw new SetupError("managed-review-stale");
-  recoverInitial(env, payload, budget, save2, read);
+  recoverInitial(env, payload, budget, save, read);
 }
 function renewalFor(request, journal) {
   if (request.action !== "advance")
     return;
   return journal.migration.captureRenewals.findLast((r) => r.sequence <= request.expectedSequence && sameManagedStep(r.priorIntent.step, request.step));
 }
-function result(journal, disposition, capture3 = unknownCapture, error = null) {
-  return { journal, disposition, progress: managedSetupJournalProgress(journal, capture3), error };
+function result(journal, disposition, capture = unknownCapture, error = null) {
+  return { journal, disposition, progress: managedSetupJournalProgress(journal, capture), error };
 }
 function replay(request, journal) {
   const receipt = journal.migration.receipt;
@@ -10613,20 +10624,20 @@ function advanceManagedStep(env, payload, request, budget, hint, read = readLinu
 function advance(env, payload, request, budget, hint, remember, read) {
   requirePlatformWriteBoundary();
   recoverInitialForMutation(env, payload, request, budget, remember, read);
-  let capture3 = unknownCapture;
-  let claims2, evidence;
+  let capture = unknownCapture;
+  let claims, evidence;
   const prior = (() => {
     const journal = loadOperation(env, request, hint);
     remember(journal);
     if (!replay(request, journal)) {
-      const m2 = journal.migration;
-      need7(request.expectedSequence === m2.sequence && sameManagedStep(request.step, m2.step) && ["pending", "running"].includes(m2.state));
-      if (m2.intent) {
+      const m = journal.migration;
+      need7(request.expectedSequence === m.sequence && sameManagedStep(request.step, m.step) && ["pending", "running"].includes(m.state));
+      if (m.intent) {
         evidence = managedStepEffectCommitted(env, payload, journal, undefined, read);
-        capture3 = evidence.capture;
+        capture = evidence.capture;
       } else {
-        claims2 = managedStepEffectClaims(env, payload, journal, read);
-        capture3 = claims2.captureBefore;
+        claims = managedStepEffectClaims(env, payload, journal, read);
+        capture = claims.captureBefore;
       }
     }
     return journal;
@@ -10640,7 +10651,7 @@ function advance(env, payload, request, budget, hint, remember, read) {
   const renewal = renewalFor(request, prior), requestDigest = managedRequestDigest(request, prior, renewal);
   if (m.state === "running")
     need7(m.intent && (m.intent.expectedSequence < m.sequence || m.intent.requestDigest === requestDigest));
-  let running = structuredClone(prior), freshCapture2 = false, published = false;
+  let running = structuredClone(prior), freshCapture = false, published = false;
   try {
     if (m.intent) {
       if (["enable", "disable"].includes(m.step.name) && !evidence.committed) {
@@ -10652,18 +10663,18 @@ function advance(env, payload, request, budget, hint, remember, read) {
           effect: "intent",
           before: [],
           after: [],
-          captureBefore: capture3,
+          captureBefore: capture,
           captureReviewSequence: renewal.sequence
         };
-        freshCapture2 = true;
+        freshCapture = true;
       }
     } else {
-      running.migration.intent = { requestDigest, expectedSequence: m.sequence, step: m.step, effect: "intent", ...claims2, captureReviewSequence: null };
-      freshCapture2 = ["enable", "disable"].includes(m.step.name);
+      running.migration.intent = { requestDigest, expectedSequence: m.sequence, step: m.step, effect: "intent", ...claims, captureReviewSequence: null };
+      freshCapture = ["enable", "disable"].includes(m.step.name);
     }
     running.migration.state = "running";
     running.migration.diagnostic = null;
-    running.migration.capture = capture3;
+    running.migration.capture = capture;
     budget.require(STEP_HEADROOM_MS);
     if (canonical(running) !== canonical(prior)) {
       try {
@@ -10691,7 +10702,7 @@ function advance(env, payload, request, budget, hint, remember, read) {
       }
     }
     published = true;
-    const created = applyManagedStepEffect(env, payload, running, freshCapture2, read);
+    const created = applyManagedStepEffect(env, payload, running, freshCapture, read);
     const next = structuredClone(running), n = next.migration, index = n.plan.findIndex((s) => sameManagedStep(s, n.step));
     n.sequence++;
     n.lastCompleted = n.step;
@@ -10712,11 +10723,11 @@ function advance(env, payload, request, budget, hint, remember, read) {
     n.capture = unknownCapture;
     n.receipt = { requestDigest, expectedSequence: m.sequence, sequence: n.sequence, step: n.lastCompleted, outcome: "applied" };
     writeManagedStepJournal(env, next, running, () => {
-      const evidence2 = managedStepEffectCommitted(env, payload, running, created, read);
-      need7(evidence2.committed, "managed-step-unsettled");
-      capture3 = evidence2.capture;
+      const evidence = managedStepEffectCommitted(env, payload, running, created, read);
+      need7(evidence.committed, "managed-step-unsettled");
+      capture = evidence.capture;
     });
-    return result(next, "applied", capture3);
+    return result(next, "applied", capture);
   } catch (error) {
     const failure = diagnostic(error, running, published);
     if (!published)
@@ -10757,7 +10768,7 @@ function control(env, payload, request, budget, hint, session, remember, read) {
     return { journal, capture: replay(request, journal) ? unknownCapture : validateManagedStepTarget(env, payload, journal, undefined, read) };
   })();
   const prior = admitted.journal;
-  let capture3 = admitted.capture;
+  let capture = admitted.capture;
   const repeated = replay(request, prior);
   if (repeated)
     return repeated;
@@ -10776,15 +10787,15 @@ function control(env, payload, request, budget, hint, session, remember, read) {
     return checked.capture;
   };
   if (review)
-    capture3 = validateCaptureReview();
+    capture = validateCaptureReview();
   else if (request.action === "resume" && captureIntent) {
     const renewal = m.captureRenewals.at(-1), authorized = renewal && canonical(renewal.priorIntent) === canonical(m.intent);
-    need7(authorized || capture3.state === (m.intent.step.name === "enable" ? "on" : "off"), "managed-step-unsettled");
+    need7(authorized || capture.state === (m.intent.step.name === "enable" ? "on" : "off"), "managed-step-unsettled");
   }
   const next = structuredClone(prior), n = next.migration;
   n.sequence++;
   n.state = request.action === "resume" ? "pending" : request.action === "pause" ? "paused" : "abandoned";
-  n.capture = capture3;
+  n.capture = capture;
   n.diagnostic = null;
   if (review) {
     if (n.format === 3)
@@ -10799,7 +10810,7 @@ function control(env, payload, request, budget, hint, session, remember, read) {
     if (review)
       validateCaptureReview();
   });
-  return result(next, "applied", capture3);
+  return result(next, "applied", capture);
 }
 
 // setup/managed-observation.ts
@@ -10850,9 +10861,9 @@ function selection(env, expectedDescriptor, family) {
         journal = readManagedStepJournal(env);
       } else if (format === 3) {
         family?.(true);
-        const claims2 = parseManagedFreshStepJournal(readFileSync8(file));
+        const claims = parseManagedFreshStepJournal(readFileSync8(file));
         if (windows)
-          windowsPaths(managedJournalPaths(claims2), true, claims2.database);
+          windowsPaths(managedJournalPaths(claims), true, claims.database);
         journal = readManagedFreshStepJournal(env);
       } else if (format === 1) {
         family?.(false);
@@ -10936,7 +10947,7 @@ function readSetup(env, expectedDescriptor, read, family) {
   }
   if (!retained)
     return { status: base, descriptor, journal, subagentRuns: false };
-  const unavailable2 = structuredClone(base);
+  const unavailable = structuredClone(base);
   try {
     if (journal?.migration.format === 3) {
       if (windows)
@@ -10954,11 +10965,11 @@ function readSetup(env, expectedDescriptor, read, family) {
       const runs = store.subagentRunStorage();
       base.captureEnabled = store.list({ limit: 1 }).captureEnabled;
       if (journal) {
-        const capture3 = { state: base.captureEnabled ? "on" : "off", observedAt: new Date().toISOString() };
+        const capture = { state: base.captureEnabled ? "on" : "off", observedAt: new Date().toISOString() };
         if (journal.migration.format === 3)
-          base.delivery.freshProgress = managedFreshJournalProgress(journal, capture3);
+          base.delivery.freshProgress = managedFreshJournalProgress(journal, capture);
         else
-          base.delivery.migrationProgress = managedJournalProgress(journal, capture3);
+          base.delivery.migrationProgress = managedJournalProgress(journal, capture);
       }
       if (b) {
         base.verified = b.source.verified;
@@ -10976,12 +10987,12 @@ function readSetup(env, expectedDescriptor, read, family) {
       store.close();
     }
   } catch (error) {
-    unavailable2.diagnostics = [observationDiagnostic(error)];
+    unavailable.diagnostics = [observationDiagnostic(error)];
     if (journal?.migration.format === 3 && journal.migration.created.database === null && journal.migration.state !== "complete") {
-      unavailable2.delivery.migration = "unavailable";
-      delete unavailable2.delivery.freshProgress;
+      unavailable.delivery.migration = "unavailable";
+      delete unavailable.delivery.freshProgress;
     }
-    return { status: unavailable2, descriptor, journal, subagentRuns: false };
+    return { status: unavailable, descriptor, journal, subagentRuns: false };
   }
 }
 function controlManagedCapture(env, enabled, expectedDescriptor) {
@@ -11043,10 +11054,10 @@ function correlatedManagedReply(request, value) {
     return false;
   }
 }
-function stepResponse(version2, fields2) {
-  if (fields2.progress && "planKind" in fields2.progress !== (version2 === 2))
+function stepResponse(version, fields) {
+  if (fields.progress && "planKind" in fields.progress !== (version === 2))
     throw Object.assign(new Error("family"), { code: "managed-step-unsupported" });
-  return { version: version2, ...fields2 };
+  return { version, ...fields };
 }
 function runSetupRequestWorker() {
   if (!isSetupRequestWorker() || !parentPort)
@@ -11173,11 +11184,11 @@ function runSetupRequestWorker() {
     }
   }
   const accounting = { securitySpawns: budget.securitySpawns, elapsedMs: budget.elapsedMs };
-  const result2 = code ? { ok: false, code, accounting, ...refusal ? { refusal: { ...refusal, accounting } } : {} } : { ok: true, value, accounting, ...health ? { health } : {}, ...descriptor !== undefined ? { descriptor } : {} };
-  if (Buffer.byteLength(JSON.stringify(result2)) > MANAGED_STEP_LIMITS.responseBytes || inspection && Buffer.byteLength(JSON.stringify(inspection)) > MANAGED_STEP_LIMITS.journalBytes || journal && Buffer.byteLength(JSON.stringify(journal)) > MANAGED_STEP_LIMITS.journalBytes)
+  const result = code ? { ok: false, code, accounting, ...refusal ? { refusal: { ...refusal, accounting } } : {} } : { ok: true, value, accounting, ...health ? { health } : {}, ...descriptor !== undefined ? { descriptor } : {} };
+  if (Buffer.byteLength(JSON.stringify(result)) > MANAGED_STEP_LIMITS.responseBytes || inspection && Buffer.byteLength(JSON.stringify(inspection)) > MANAGED_STEP_LIMITS.journalBytes || journal && Buffer.byteLength(JSON.stringify(journal)) > MANAGED_STEP_LIMITS.journalBytes)
     parentPort.postMessage({ requestId: input.requestId, result: { ok: false, code: "managed-step-limit", accounting } });
   else
-    parentPort.postMessage({ requestId: input.requestId, result: result2, ...!code && inspection ? { inspection } : {}, ...!code && journal ? { journal } : {} });
+    parentPort.postMessage({ requestId: input.requestId, result, ...!code && inspection ? { inspection } : {}, ...!code && journal ? { journal } : {} });
   parentPort.close();
 }
 
@@ -11187,8 +11198,8 @@ class SetupRequestWorker {
   entry;
   inspection;
   journal;
-  constructor(entry2) {
-    this.entry = entry2;
+  constructor(entry) {
+    this.entry = entry;
   }
   get busy() {
     return this.active;
@@ -11207,8 +11218,8 @@ class SetupRequestWorker {
       return Promise.resolve(refused(diagnostic2(error)));
     }
     this.active = true;
-    const scope = digest(canonical(env)), context2 = digest(canonical({ env, payload: payload ?? null })), requestId = randomUUID8();
-    const saved = this.inspection?.context === context2 ? this.inspection.session : undefined;
+    const scope = digest(canonical(env)), context = digest(canonical({ env, payload: payload ?? null })), requestId = randomUUID8();
+    const saved = this.inspection?.context === context ? this.inspection.session : undefined;
     const journal = this.journal?.context === scope ? this.journal.value : undefined;
     let targets;
     try {
@@ -11218,11 +11229,11 @@ class SetupRequestWorker {
       return Promise.resolve(refused(diagnostic2(error)));
     }
     const consumesInspection = request.action === "managed-step" && managedSetupStepRequest(request.body)?.action !== "status";
-    if (this.inspection?.scope !== scope || payload !== undefined && this.inspection?.context !== context2 || consumesInspection)
+    if (this.inspection?.scope !== scope || payload !== undefined && this.inspection?.context !== context || consumesInspection)
       this.inspection = undefined;
     this.journal = undefined;
     const pending = new Promise((resolve) => {
-      let settled = false, result2;
+      let settled = false, result;
       let nextInspection;
       let nextJournal;
       const finish = (reply) => {
@@ -11237,8 +11248,8 @@ class SetupRequestWorker {
       const timer = setTimeout(() => finish(refused("managed-step-deadline")), remaining);
       const fence = { targets };
       acquireWriterSlots(targets, undefined, () => {
-        result2 = refused("managed-step-unsettled");
-        finish(result2);
+        result = refused("managed-step-unsettled");
+        finish(result);
       }).then((unlock) => {
         const release = (reply) => {
           unlock().then(() => {
@@ -11270,42 +11281,42 @@ class SetupRequestWorker {
           return;
         }
         worker.on("message", (message) => {
-          if (!message || message.requestId !== requestId || result2 || !message.result || typeof message.result.ok !== "boolean") {
-            result2 = refused("managed-step-unsettled");
+          if (!message || message.requestId !== requestId || result || !message.result || typeof message.result.ok !== "boolean") {
+            result = refused("managed-step-unsettled");
             nextInspection = undefined;
             nextJournal = undefined;
             return;
           }
-          result2 = message.result;
+          result = message.result;
           nextInspection = message.inspection;
           nextJournal = message.journal;
-          if (result2.ok && request.action === "managed-step") {
+          if (result.ok && request.action === "managed-step") {
             const parsed = managedSetupStepRequest(request.body);
-            if (!parsed || !correlatedManagedReply(parsed, result2.value)) {
-              result2 = refused("managed-step-unsettled");
+            if (!parsed || !correlatedManagedReply(parsed, result.value)) {
+              result = refused("managed-step-unsettled");
               nextInspection = undefined;
               nextJournal = undefined;
             }
           }
         });
         worker.once("error", () => {
-          result2 = refused("managed-step-unsettled");
+          result = refused("managed-step-unsettled");
         });
         worker.once("exit", (exitCode) => {
-          if (exitCode !== 0 || !result2)
+          if (exitCode !== 0 || !result)
             release(refused("managed-step-unsettled"));
           else if (budget.elapsedMs >= MANAGED_STEP_LIMITS.responseMs)
             release(refused("managed-step-deadline"));
           else {
-            if (!settled && result2.ok && nextInspection && request.action === "managed-step")
-              this.inspection = { scope, context: context2, session: nextInspection };
-            if (!settled && result2.ok && nextJournal && (request.action === "managed-step" || request.action === "status"))
+            if (!settled && result.ok && nextInspection && request.action === "managed-step")
+              this.inspection = { scope, context, session: nextInspection };
+            if (!settled && result.ok && nextJournal && (request.action === "managed-step" || request.action === "status"))
               this.journal = { context: scope, value: nextJournal };
             const accounting = { securitySpawns: budget.securitySpawns, elapsedMs: budget.elapsedMs };
             release({
-              ...result2,
-              ...result2.ok && request.action === "managed-step" ? { value: { ...result2.value, accounting } } : {},
-              ...!result2.ok && result2.refusal ? { refusal: { ...result2.refusal, accounting } } : {},
+              ...result,
+              ...result.ok && request.action === "managed-step" ? { value: { ...result.value, accounting } } : {},
+              ...!result.ok && result.refusal ? { refusal: { ...result.refusal, accounting } } : {},
               accounting
             });
           }
@@ -11345,12 +11356,12 @@ function isNeedsYou(category, reporterSessionId, mainSessionId, mainSessionKind)
 // service/needs-you.ts
 var hash4 = (v) => createHash10("sha256").update(JSON.stringify(v)).digest("hex");
 var safe3 = (v, min = 0) => Number.isSafeInteger(v) && Number(v) >= min;
-var fields2 = (v, keys2) => Object.keys(v).length === keys2.length && Object.keys(v).every((k) => keys2.includes(k));
-function cursor(text2) {
-  requireProgress(typeof text2 === "string" && Buffer.byteLength(text2) <= NEEDS_YOU_LIMITS.cursorBytes && /^[A-Za-z0-9_-]+$/.test(text2));
+var fields2 = (v, keys) => Object.keys(v).length === keys.length && Object.keys(v).every((k) => keys.includes(k));
+function cursor(text) {
+  requireProgress(typeof text === "string" && Buffer.byteLength(text) <= NEEDS_YOU_LIMITS.cursorBytes && /^[A-Za-z0-9_-]+$/.test(text));
   let c;
   try {
-    c = JSON.parse(Buffer.from(text2, "base64url").toString("utf8"));
+    c = JSON.parse(Buffer.from(text, "base64url").toString("utf8"));
   } catch {
     requireProgress(false);
   }
@@ -11389,15 +11400,15 @@ function needsYou(store, request, now = new Date) {
   const observed = store.searchState(request.storeId, [{ source: request.source, plan: "inbox-identity" }]);
   const binding = observed.sourceBinding;
   requireProgress(binding.verified && binding.sourceId === request.source && request.binding.verified === true && request.binding.sourceId === binding.sourceId, "conflict");
-  const identity2 = hash4([request.storeId, binding, request.source, limit, request.timing ?? false]);
-  const c = request.cursor === undefined ? { v: 1, identity: identity2, after: "", pending: null, counts: { needsYou: 0, alsoBlocked: 0 }, skipped: 0, reasons: [] } : cursor(request.cursor);
-  requireProgress(c.identity === identity2, "conflict");
+  const identity = hash4([request.storeId, binding, request.source, limit, request.timing ?? false]);
+  const c = request.cursor === undefined ? { v: 1, identity, after: "", pending: null, counts: { needsYou: 0, alsoBlocked: 0 }, skipped: 0, reasons: [] } : cursor(request.cursor);
+  requireProgress(c.identity === identity, "conflict");
   const db = store.db;
   db.exec("BEGIN");
   try {
     const meta = db.prepare("SELECT store_id,enabled FROM meta WHERE singleton=1").get();
     requireProgress(meta.store_id === request.storeId && db.prepare("SELECT verified FROM sources WHERE id=?").get(request.source)?.verified === 1, "conflict");
-    const installed3 = cleanupInstalled(db);
+    const installed = cleanupInstalled(db);
     const r = {
       protocolVersion: 2,
       schemaVersion: 2,
@@ -11414,7 +11425,7 @@ function needsYou(store, request, now = new Date) {
     };
     let rowBytes = 0;
     const timingPlans = new Map;
-    const advance2 = (id) => {
+    const advance = (id) => {
       c.after = id;
       c.pending = null;
     };
@@ -11427,55 +11438,55 @@ function needsYou(store, request, now = new Date) {
     };
     while (r.work.planSlots < NEEDS_YOU_LIMITS.plans && r.rows.length < limit) {
       const pending = c.pending;
-      const row2 = pending ? db.prepare("SELECT id,revision,length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id=?").get(request.source, pending.plan) : db.prepare("SELECT id,revision,length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id>? ORDER BY id LIMIT 1").get(request.source, c.after);
+      const row = pending ? db.prepare("SELECT id,revision,length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id=?").get(request.source, pending.plan) : db.prepare("SELECT id,revision,length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id>? ORDER BY id LIMIT 1").get(request.source, c.after);
       r.work.planSlots++;
-      if (!row2) {
+      if (!row) {
         requireProgress(!pending, "conflict");
         r.coverage.exhausted = true;
         break;
       }
-      const id = String(row2.id), revision = Number(row2.revision), cleanup2 = installed3 ? cleanupState(db, request.source, id) : undefined;
-      const generation = Number(cleanup2?.generation ?? 0), visible = (cleanup2?.state ?? "visible") === "visible";
+      const id = String(row.id), revision = Number(row.revision), cleanup = installed ? cleanupState(db, request.source, id) : undefined;
+      const generation = Number(cleanup?.generation ?? 0), visible = (cleanup?.state ?? "visible") === "visible";
       requireProgress(identifier(id), "corrupt");
       if (pending)
         requireProgress(revision === pending.revision && generation === pending.cleanup && visible, "conflict");
       if (!visible) {
-        advance2(id);
+        advance(id);
         continue;
       }
-      const bytes = Number(row2.bytes);
+      const bytes = Number(row.bytes);
       if (bytes > NEEDS_YOU_LIMITS.inputBytes) {
         gap("oversized-snapshot");
-        advance2(id);
+        advance(id);
         continue;
       }
       if (r.work.inputBytes + bytes > NEEDS_YOU_LIMITS.inputBytes)
         break;
-      const text2 = db.prepare("SELECT snapshot FROM plans WHERE source=? AND id=?").get(request.source, id).snapshot;
+      const text = db.prepare("SELECT snapshot FROM plans WHERE source=? AND id=?").get(request.source, id).snapshot;
       r.work.inputBytes += bytes;
       let p;
       try {
-        const value = JSON.parse(String(text2));
+        const value = JSON.parse(String(text));
         if (validateDigestSnapshot(value, request.source, id, revision) && typeof value.title === "string" && value.title.trim() && value.title.length <= 256 && identifier(value.sessionId))
           p = value;
       } catch {}
       if (!p) {
         gap("invalid-snapshot");
-        advance2(id);
+        advance(id);
         continue;
       }
       r.work.inspectedItems += p.items.length;
       if (p.lifecycle !== "active") {
         requireProgress(!pending, "conflict");
-        advance2(id);
+        advance(id);
         continue;
       }
-      const tasks3 = p.items.filter((i) => i.kind === "task" && i.status === "blocked");
+      const tasks = p.items.filter((i) => i.kind === "task" && i.status === "blocked");
       const mainSessionKind = store.mainSessionKind(request.source, p.sessionId);
       const pos = pending ?? { plan: id, revision, cleanup: generation, offset: 0 };
-      requireProgress(!pending || pos.offset < tasks3.length, "conflict");
-      while (pos.offset < tasks3.length && r.rows.length < limit) {
-        const item = tasks3[pos.offset], annotation = blocker(item, revision);
+      requireProgress(!pending || pos.offset < tasks.length, "conflict");
+      while (pos.offset < tasks.length && r.rows.length < limit) {
+        const item = tasks[pos.offset], annotation = blocker(item, revision);
         const primary = annotation.state === "reported" && ["decision", "review"].includes(annotation.annotation.category ?? "");
         const hit = {
           source: request.source,
@@ -11501,11 +11512,11 @@ function needsYou(store, request, now = new Date) {
         if (request.timing)
           timingPlans.set(id, p);
       }
-      if (pos.offset < tasks3.length) {
+      if (pos.offset < tasks.length) {
         c.pending = pos;
         break;
       }
-      advance2(id);
+      advance(id);
     }
     r.coverage.complete = r.coverage.exhausted && !r.coverage.gapped;
     requireProgress(safe3(c.counts.needsYou) && safe3(c.counts.alsoBlocked) && safe3(c.skipped));
@@ -11513,15 +11524,15 @@ function needsYou(store, request, now = new Date) {
     requireProgress(r.nextCursor === null || Buffer.byteLength(r.nextCursor) <= NEEDS_YOU_LIMITS.cursorBytes);
     const budget = { snapshotVisits: NEEDS_YOU_LIMITS.timingSnapshotVisits, inputBytes: NEEDS_YOU_LIMITS.timingInputBytes };
     for (const [id, p] of timingPlans) {
-      const rows = r.rows.filter((row2) => row2.plan === id);
+      const rows = r.rows.filter((row) => row.plan === id);
       const timing = blockedTiming(store, {
         storeId: request.storeId,
         plan: { ...p, counts: countItems(p.items), working: p.items.filter((i) => i.kind === "task" && i.status === "working").map((i) => i.id), cleanup: rows[0].cleanup },
         items: { data: p.items, nextCursor: null }
       }, now, { budget, transaction: "caller" });
-      for (const row2 of rows)
-        if (timing.items[row2.task.id])
-          row2.timing = { readAt: timing.readAt, ...timing.items[row2.task.id] };
+      for (const row of rows)
+        if (timing.items[row.task.id])
+          row.timing = { readAt: timing.readAt, ...timing.items[row.task.id] };
     }
     for (let i = 0;i < 3; i++)
       r.work.outputBytes = Buffer.byteLength(JSON.stringify(r));
@@ -11552,84 +11563,84 @@ function declaration(value, oid, owner, revision) {
     dispatch: value.dispatch === null ? null : { tool: value.dispatch.tool, messageId: value.dispatch.messageId, callId: value.dispatch.callId }
   };
 }
-function delegationView(store, envelope, plan2, now = new Date, plural = false) {
-  const identity2 = [envelope.storeId, envelope.sourceBinding, plan2.sourceId, plan2.id, plan2.sessionId, plan2.revision, plan2.structuralRevision, plan2.cleanup ?? { state: "visible", revision: 0 }];
-  if (!envelope.sourceBinding.verified || envelope.sourceBinding.sourceId !== plan2.sourceId)
-    return { token: hash5([identity2, "unverified"]) };
+function delegationView(store, envelope, plan, now = new Date, plural = false) {
+  const identity = [envelope.storeId, envelope.sourceBinding, plan.sourceId, plan.id, plan.sessionId, plan.revision, plan.structuralRevision, plan.cleanup ?? { state: "visible", revision: 0 }];
+  if (!envelope.sourceBinding.verified || envelope.sourceBinding.sourceId !== plan.sourceId)
+    return { token: hash5([identity, "unverified"]) };
   const db = store.db;
   db.exec("BEGIN");
   try {
     requireProgress(Number(db.prepare("PRAGMA user_version").get().user_version) === 2, "schema");
     const meta = db.prepare("SELECT store_id,enabled FROM meta WHERE singleton=1").get();
-    requireProgress(meta.store_id === envelope.storeId && Boolean(meta.enabled) === envelope.captureEnabled && db.prepare("SELECT verified FROM sources WHERE id=?").get(plan2.sourceId)?.verified === 1, "conflict");
-    const live = db.prepare("SELECT revision,json_extract(snapshot,'$.structuralRevision') AS structural,json_extract(snapshot,'$.sessionId') AS owner FROM plans WHERE source=? AND id=?").get(plan2.sourceId, plan2.id);
-    const cleanup2 = cleanupInstalled(db) ? cleanupState(db, plan2.sourceId, plan2.id) : undefined;
-    requireProgress(live && live.revision === plan2.revision && live.structural === plan2.structuralRevision && live.owner === plan2.sessionId && (cleanup2?.state ?? "visible") === (plan2.cleanup?.state ?? "visible") && Number(cleanup2?.generation ?? 0) === (plan2.cleanup?.revision ?? 0), "conflict");
+    requireProgress(meta.store_id === envelope.storeId && Boolean(meta.enabled) === envelope.captureEnabled && db.prepare("SELECT verified FROM sources WHERE id=?").get(plan.sourceId)?.verified === 1, "conflict");
+    const live = db.prepare("SELECT revision,json_extract(snapshot,'$.structuralRevision') AS structural,json_extract(snapshot,'$.sessionId') AS owner FROM plans WHERE source=? AND id=?").get(plan.sourceId, plan.id);
+    const cleanup = cleanupInstalled(db) ? cleanupState(db, plan.sourceId, plan.id) : undefined;
+    requireProgress(live && live.revision === plan.revision && live.structural === plan.structuralRevision && live.owner === plan.sessionId && (cleanup?.state ?? "visible") === (plan.cleanup?.state ?? "visible") && Number(cleanup?.generation ?? 0) === (plan.cleanup?.revision ?? 0), "conflict");
     const storage = runStorageCompatibility(db);
-    const control2 = storage === "current" ? db.prepare("SELECT generation,loss,loss_sequence FROM runs_format WHERE singleton=1").get() : undefined;
-    const facts2 = [identity2, envelope.captureEnabled, storage, control2];
-    const unavailable2 = (reason) => ({ availability: "unavailable", complete: false, reason });
+    const control = storage === "current" ? db.prepare("SELECT generation,loss,loss_sequence FROM runs_format WHERE singleton=1").get() : undefined;
+    const facts = [identity, envelope.captureEnabled, storage, control];
+    const unavailable = (reason) => ({ availability: "unavailable", complete: false, reason });
     const ready = (disposition) => ({ availability: "ready", complete: true, disposition });
-    let result2 = unavailable2("legacy");
-    let labelledResult = result2;
-    if (control2 && meta.enabled) {
-      const intentRow = db.prepare("SELECT plan,oid,dispatch,length(CAST(payload AS BLOB)) AS bytes,CASE WHEN length(CAST(payload AS BLOB))<=16384 THEN payload END AS payload FROM runs_intents WHERE source=? AND parent=?").get(plan2.sourceId, plan2.sessionId);
-      facts2.push(intentRow);
-      const labelCount = labelledIntentCount(db, plan2.sourceId, plan2.sessionId);
-      const rows = db.prepare("SELECT rowid,oid,length(CAST(receipt AS BLOB)) AS bytes,CASE WHEN length(CAST(receipt AS BLOB))<=16384 THEN receipt END AS receipt FROM receipts WHERE source=? AND plan=? ORDER BY rowid DESC LIMIT ?").all(plan2.sourceId, plan2.id, DELEGATION_VIEW_LIMITS.receipts + 1);
-      facts2.push(rows);
-      const budget = { remaining: DELEGATION_VIEW_LIMITS.inputBytes - rows.reduce((n, row2) => n + Number(row2.bytes), 0) };
+    let result = unavailable("legacy");
+    let labelledResult = result;
+    if (control && meta.enabled) {
+      const intentRow = db.prepare("SELECT plan,oid,dispatch,length(CAST(payload AS BLOB)) AS bytes,CASE WHEN length(CAST(payload AS BLOB))<=16384 THEN payload END AS payload FROM runs_intents WHERE source=? AND parent=?").get(plan.sourceId, plan.sessionId);
+      facts.push(intentRow);
+      const labelCount = labelledIntentCount(db, plan.sourceId, plan.sessionId);
+      const rows = db.prepare("SELECT rowid,oid,length(CAST(receipt AS BLOB)) AS bytes,CASE WHEN length(CAST(receipt AS BLOB))<=16384 THEN receipt END AS receipt FROM receipts WHERE source=? AND plan=? ORDER BY rowid DESC LIMIT ?").all(plan.sourceId, plan.id, DELEGATION_VIEW_LIMITS.receipts + 1);
+      facts.push(rows);
+      const budget = { remaining: DELEGATION_VIEW_LIMITS.inputBytes - rows.reduce((n, row) => n + Number(row.bytes), 0) };
       const evaluate = (r, d, oid, label) => {
-        const a = declaration(d.declaration, oid, plan2.sessionId, plan2.revision);
+        const a = declaration(d.declaration, oid, plan.sessionId, plan.revision);
         if (!a)
-          return unavailable2(d.declaration ? "invalid" : "legacy");
-        if (d.sourceId !== plan2.sourceId || r.plan !== plan2.id || r.rev !== a.declaredRevision)
-          return unavailable2("invalid");
+          return unavailable(d.declaration ? "invalid" : "legacy");
+        if (d.sourceId !== plan.sourceId || r.plan !== plan.id || r.rev !== a.declaredRevision)
+          return unavailable("invalid");
         const refused = (reason) => {
-          const recovery = delegationAssignmentRecovery(db, plan2.sourceId, plan2.id, plan2.sessionId, a, plural ? budget.remaining : DELEGATION_VIEW_LIMITS.inputBytes);
+          const recovery = delegationAssignmentRecovery(db, plan.sourceId, plan.id, plan.sessionId, a, plural ? budget.remaining : DELEGATION_VIEW_LIMITS.inputBytes);
           if (plural) {
             budget.remaining -= recovery.bytes;
             if (!recovery.complete)
-              return unavailable2("budget");
+              return unavailable("budget");
           }
-          facts2.push(recovery);
+          facts.push(recovery);
           return ready(recovery.recovered ? { state: "none" } : { state: "refused", declaration: a, reason: refusalReason(reason), recovery: "redeclare-or-link" });
         };
         const disabled = () => ready({ state: "invalidated", declaration: a, reason: "capture-disabled" });
         if (d.state === "pending" || d.state === "reserved") {
           if (!a.taskIds.length || d.state === "pending" !== (a.dispatch === null))
-            return unavailable2("invalid");
+            return unavailable("invalid");
           if (label !== undefined) {
-            const fence = labelledFenceReason(d, Number(control2.generation), Number(cleanup2?.generation ?? 0));
+            const fence = labelledFenceReason(d, Number(control.generation), Number(cleanup?.generation ?? 0));
             if (fence === "invalid")
-              return unavailable2("invalid");
+              return unavailable("invalid");
             if (fence === "capture-disabled")
               return disabled();
             if (fence === "closed")
               return refused(fence);
-          } else if (!intentRow || intentRow.plan !== plan2.id || intentRow.oid !== a.oid) {
-            return cleanup2?.state === "visible" ? refused("closed") : unavailable2("invalid");
+          } else if (!intentRow || intentRow.plan !== plan.id || intentRow.oid !== a.oid) {
+            return cleanup?.state === "visible" ? refused("closed") : unavailable("invalid");
           } else if (typeof intentRow.payload !== "string")
-            return unavailable2("invalid");
+            return unavailable("invalid");
           try {
-            const intent2 = activeIntent(db, plan2.sourceId, plan2.sessionId, label);
-            if (!intent2 || intent2.request.oid !== a.oid)
-              return label !== undefined && a.dispatch && identifier(d.dispatchId) ? refused("missing-proof") : unavailable2("invalid");
-            requireProgress(intent2.caller.sourceId === plan2.sourceId && intent2.caller.sessionId === plan2.sessionId && intent2.request.plan === plan2.id && intent2.request.rev === a.declaredRevision && intent2.request.label === label && JSON.stringify(intent2.request.assign) === JSON.stringify(a.taskIds) && intent2.dispatch === null === (a.dispatch === null), "conflict");
+            const intent = activeIntent(db, plan.sourceId, plan.sessionId, label);
+            if (!intent || intent.request.oid !== a.oid)
+              return label !== undefined && a.dispatch && identifier(d.dispatchId) ? refused("missing-proof") : unavailable("invalid");
+            requireProgress(intent.caller.sourceId === plan.sourceId && intent.caller.sessionId === plan.sessionId && intent.request.plan === plan.id && intent.request.rev === a.declaredRevision && intent.request.label === label && JSON.stringify(intent.request.assign) === JSON.stringify(a.taskIds) && intent.dispatch === null === (a.dispatch === null), "conflict");
             if (a.dispatch) {
-              requireProgress(d.dispatchId === intent2.dispatch, "binding");
-              const dispatch = reservationObservation(db, intent2);
+              requireProgress(d.dispatchId === intent.dispatch, "binding");
+              const dispatch = reservationObservation(db, intent);
               requireProgress(dispatch?.message === a.dispatch.messageId && dispatch.call === a.dispatch.callId && (label === undefined || dispatch.state === "pending"), "binding");
             }
-            delegationRevision(db, envelope.sourceBinding, intent2, plural ? budget : undefined);
+            delegationRevision(db, envelope.sourceBinding, intent, plural ? budget : undefined);
             return ready({ state: d.state, eligible: true, declaration: a });
           } catch (error) {
             if (!(error instanceof ProgressError))
-              return unavailable2("invalid");
+              return unavailable("invalid");
             if (error.code === "disabled")
               return disabled();
             if (plural && budget.remaining < 0)
-              return unavailable2("budget");
+              return unavailable("budget");
             return refused(error.code);
           }
         }
@@ -11638,35 +11649,35 @@ function delegationView(store, envelope, plan2, now = new Date, plural = false) 
             return ready({ state: "cancelled", declaration: a, reason: "cancelled" });
           if (d.reason === "disabled" || d.reason === "capture-disabled")
             return disabled();
-          return a.taskIds.length ? refused(d.reason) : unavailable2("invalid");
+          return a.taskIds.length ? refused(d.reason) : unavailable("invalid");
         }
-        if (d.state === "bound" && a.taskIds.length && a.dispatch && id(d.childSessionId) && d.receipt?.plan === plan2.id && integer6(d.receipt.rev, a.declaredRevision) && d.receipt.rev <= plan2.revision)
+        if (d.state === "bound" && a.taskIds.length && a.dispatch && id(d.childSessionId) && d.receipt?.plan === plan.id && integer6(d.receipt.rev, a.declaredRevision) && d.receipt.rev <= plan.revision)
           return ready({ state: "bound", declaration: a, childSessionId: d.childSessionId, boundRevision: d.receipt.rev });
-        return unavailable2("invalid");
+        return unavailable("invalid");
       };
-      result2 = ready({ state: "none" });
+      result = ready({ state: "none" });
       const entries = [];
       const seen = new Set;
       let complete = rows.length <= DELEGATION_VIEW_LIMITS.receipts, sawMode = false, sawLegacy = false;
-      for (const row2 of rows.slice(0, DELEGATION_VIEW_LIMITS.receipts)) {
-        if (typeof row2.receipt !== "string" || plural && budget.remaining < 0) {
+      for (const row of rows.slice(0, DELEGATION_VIEW_LIMITS.receipts)) {
+        if (typeof row.receipt !== "string" || plural && budget.remaining < 0) {
           if (!sawMode)
-            result2 = unavailable2("budget");
+            result = unavailable("budget");
           complete = false;
           break;
         }
         let r;
         try {
-          r = JSON.parse(row2.receipt);
+          r = JSON.parse(row.receipt);
         } catch {
           if (!sawMode)
-            result2 = unavailable2("invalid");
+            result = unavailable("invalid");
           complete = false;
           break;
         }
         if (!r || typeof r !== "object" || Array.isArray(r)) {
           if (!sawMode)
-            result2 = unavailable2("invalid");
+            result = unavailable("invalid");
           complete = false;
           break;
         }
@@ -11676,17 +11687,17 @@ function delegationView(store, envelope, plan2, now = new Date, plural = false) 
           if (labelled) {
             complete = false;
             if (!sawMode)
-              result2 = unavailable2("invalid");
+              result = unavailable("invalid");
             break;
           }
           continue;
         }
-        if (d.declaration?.coordinatorSessionId && d.declaration.coordinatorSessionId !== plan2.sessionId)
+        if (d.declaration?.coordinatorSessionId && d.declaration.coordinatorSessionId !== plan.sessionId)
           continue;
         const first = !sawMode;
         sawMode = true;
         if (!plural) {
-          result2 = labelled || labelCount ? unavailable2("labelled") : evaluate(r, d, String(row2.oid));
+          result = labelled || labelCount ? unavailable("labelled") : evaluate(r, d, String(row.oid));
           break;
         }
         let label;
@@ -11701,51 +11712,2613 @@ function delegationView(store, envelope, plan2, now = new Date, plural = false) 
           seen.add(seenLabel);
           label = seenLabel;
         } else {
-          if (sawLegacy || labelCount || !first && intentRow?.oid !== row2.oid)
+          if (sawLegacy || labelCount || !first && intentRow?.oid !== row.oid)
             continue;
           sawLegacy = true;
         }
-        const projected = evaluate(r, d, String(row2.oid), label);
+        const projected = evaluate(r, d, String(row.oid), label);
         if (projected.availability !== "ready")
           complete = false;
         else if (projected.disposition.state !== "none")
           entries.push({ label: label ?? null, disposition: projected.disposition });
       }
       if (labelCount)
-        result2 = unavailable2("labelled");
-      else if (!sawMode && (rows.length > DELEGATION_VIEW_LIMITS.receipts || intentRow?.plan === plan2.id) && result2.availability === "ready")
-        result2 = unavailable2("budget");
-      if (labelCount && seen.size < labelledIntentCount(db, plan2.sourceId, plan2.sessionId, plan2.id) || intentRow?.plan === plan2.id && !sawLegacy)
+        result = unavailable("labelled");
+      else if (!sawMode && (rows.length > DELEGATION_VIEW_LIMITS.receipts || intentRow?.plan === plan.id) && result.availability === "ready")
+        result = unavailable("budget");
+      if (labelCount && seen.size < labelledIntentCount(db, plan.sourceId, plan.sessionId, plan.id) || intentRow?.plan === plan.id && !sawLegacy)
         complete = false;
       while (Buffer.byteLength(JSON.stringify(entries)) > DELEGATION_VIEW_LIMITS.responseBytes / 2) {
         entries.pop();
         complete = false;
       }
       labelledResult = { availability: "ready", complete, entries };
-    } else if (control2)
-      result2 = labelledResult = unavailable2("capture-unavailable");
-    const token = hash5([facts2, plural ? labelledResult : result2]);
+    } else if (control)
+      result = labelledResult = unavailable("capture-unavailable");
+    const token = hash5([facts, plural ? labelledResult : result]);
     const body = {
       protocolVersion: 2,
       schemaVersion: 2,
       storeId: envelope.storeId,
-      sourceBinding: { sourceId: plan2.sourceId, verified: true },
-      source: plan2.sourceId,
-      plan: plan2.id,
-      revision: plan2.revision,
-      structuralRevision: plan2.structuralRevision,
-      cleanup: { state: "visible", revision: plan2.cleanup?.revision ?? 0 },
+      sourceBinding: { sourceId: plan.sourceId, verified: true },
+      source: plan.sourceId,
+      plan: plan.id,
+      revision: plan.revision,
+      structuralRevision: plan.structuralRevision,
+      cleanup: { state: "visible", revision: plan.cleanup?.revision ?? 0 },
       token,
       readAt: now.toISOString()
     };
     db.exec("COMMIT");
-    if ((plan2.cleanup?.state ?? "visible") !== "visible")
+    if ((plan.cleanup?.state ?? "visible") !== "visible")
       return { token };
-    return plural ? { token, labelledView: { ...body, labelledDelegations: LABELLED_DELEGATIONS, result: labelledResult } } : { token, view: { ...body, delegationIntent: 1, result: result2 } };
+    return plural ? { token, labelledView: { ...body, labelledDelegations: LABELLED_DELEGATIONS, result: labelledResult } } : { token, view: { ...body, delegationIntent: 1, result } };
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
+}
+
+// shared/openspec.ts
+var OPENSPEC_LIMITS = {
+  replyBytes: 512 * 1024,
+  activeChangesPerPage: 8,
+  archivedChangesPerPage: 50,
+  filesPerChange: 200,
+  tasksPerChange: 1000,
+  walkEntries: 2000,
+  walkDepth: 8,
+  documentBytes: LIMITS.documentBytes,
+  directoryChars: 4096,
+  relativePathChars: 1024,
+  entryNameChars: 255,
+  commandDeadlineMs: 1e4,
+  requestDeadlineMs: 15000,
+  commandOutputBytes: 4 * 1024 * 1024,
+  concurrentCommands: 2,
+  manifestBytes: 64 * 1024,
+  scriptHeadBytes: 256,
+  executableHeadBytes: 64,
+  manifestSearchFolders: 3,
+  busyRetries: 3
+};
+if (OPENSPEC_LIMITS.replyBytes >= LIMITS.responseBytes)
+  throw new Error("OpenSpec reply budget must stay below the service reply limit");
+var TRUNCATION_MARK = "…";
+var TEXT_CAPS = {
+  label: 80,
+  artifactId: 128,
+  heading: 256,
+  taskText: 1024,
+  filePath: OPENSPEC_LIMITS.relativePathChars,
+  documentPage: 32 * 1024,
+  schemaName: 128
+};
+function capText(value, cap) {
+  if (!Number.isSafeInteger(cap) || cap < 1)
+    throw new RangeError("cap");
+  if (value.length <= cap)
+    return { text: value, truncated: false };
+  let end = cap - TRUNCATION_MARK.length;
+  if (end > 0 && /[\ud800-\udbff]/.test(value[end - 1]))
+    end -= 1;
+  return { text: value.slice(0, Math.max(0, end)) + TRUNCATION_MARK, truncated: true };
+}
+var encoder = new TextEncoder;
+var jsonBytes = (value) => encoder.encode(JSON.stringify(value)).length;
+function takeWithinBudget(items, baseBytes, limit = OPENSPEC_LIMITS.replyBytes) {
+  let used = baseBytes;
+  const kept = [];
+  for (const item of items) {
+    const next = jsonBytes(item) + (kept.length ? 1 : 0);
+    if (used + next > limit)
+      break;
+    used += next;
+    kept.push(item);
+  }
+  return { items: kept, omitted: items.length - kept.length };
+}
+var NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+var isOpenSpecName = (value) => typeof value === "string" && NAME_PATTERN.test(value);
+function isEntryName(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= OPENSPEC_LIMITS.entryNameChars && value !== "." && value !== ".." && !/[\0/\\]/.test(value);
+}
+function isRelativePath(value, maxChars = OPENSPEC_LIMITS.relativePathChars) {
+  if (typeof value !== "string" || value.length === 0 || value.length > maxChars)
+    return false;
+  if (/[\0\\:]/.test(value) || value.startsWith("/"))
+    return false;
+  return value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+}
+var PLAIN_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
+function parsePlainVersion(value) {
+  if (typeof value !== "string" || !PLAIN_VERSION_PATTERN.test(value))
+    return null;
+  const [major, minor, patch] = value.split(".").map(Number);
+  return [major, minor, patch].every(Number.isSafeInteger) ? { major, minor, patch } : null;
+}
+var TESTED_RELEASES = ["2.2.0", "2.3.0"];
+function isTestedRelease(value) {
+  return parsePlainVersion(value) !== null && TESTED_RELEASES.includes(value);
+}
+var ROUTE_REASONS = [
+  "command-not-found",
+  "command-disabled",
+  "form-not-supported",
+  "version-not-tested",
+  "version-not-plain",
+  "version-mismatch",
+  "link-not-created",
+  "runtime-folder-unusable",
+  "runtime-folder-in-root"
+];
+var INCOMPLETE_REASONS = [
+  "command-failed",
+  "command-timed-out",
+  "output-too-large",
+  "reply-unusable",
+  "request-timed-out",
+  "file-unreadable",
+  "file-oversized",
+  "file-not-text",
+  "file-linked",
+  "path-refused",
+  "schema-unresolved",
+  "schema-not-default",
+  "bound-reached",
+  "budget-reached"
+];
+var STATE_REASONS = [
+  "no-openspec-folder",
+  "openspec-folder-unusable",
+  "store-not-registered",
+  "stores-need-command",
+  "archived-from-files",
+  "recorded-path-ambiguous",
+  "moved-with-archive",
+  "source-unverified",
+  "store-unavailable"
+];
+var REASON_CODES = [...ROUTE_REASONS, ...INCOMPLETE_REASONS, ...STATE_REASONS, "conflict"];
+var STAGES = ["planning", "ready", "in-progress", "complete", "archived"];
+var isStage = (value) => STAGES.includes(value);
+function stageOf(facts) {
+  if (facts.archived)
+    return "archived";
+  const counts = [facts.tasksTotal, facts.tasksChecked];
+  if (!facts.known || !counts.every((n) => Number.isSafeInteger(n) && n >= 0) || facts.tasksChecked > facts.tasksTotal)
+    return "unknown";
+  if (facts.requiredArtifactMissing)
+    return "planning";
+  if (facts.tasksTotal > 0 && facts.tasksChecked === facts.tasksTotal)
+    return "complete";
+  if (facts.tasksChecked > 0)
+    return "in-progress";
+  return "ready";
+}
+var ROOT_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
+var isRootToken = (value) => typeof value === "string" && ROOT_TOKEN_PATTERN.test(value);
+var ARCHIVE_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}-/;
+function archiveChangeName(entry) {
+  const name = entry.replace(ARCHIVE_DATE_PREFIX, "");
+  return name.length > 0 ? name : null;
+}
+function isChangeIdentity(value) {
+  if (!value || typeof value !== "object")
+    return false;
+  const { origin, name, archive } = value;
+  const originOk = !!origin && typeof origin === "object" && (origin.kind === "worktree" || origin.kind === "store" && isOpenSpecName(origin.storeId));
+  if (!originOk || !isEntryName(name))
+    return false;
+  if (archive === null)
+    return true;
+  return isEntryName(archive) && archiveChangeName(archive) === name;
+}
+var OPENSPEC_ROUTES = {
+  changes: "/v1/openspec/changes",
+  change: "/v1/openspec/change",
+  document: "/v1/openspec/document",
+  evidence: "/v1/openspec/evidence"
+};
+var OPENSPEC_HEALTH_FLAG = "openspecChanges";
+var OPENSPEC_FLAG_REVISION = 1;
+var FORBIDDEN_WIRE_KEYS = ["canonicalPath", "realPath", "resolvedPath", "absolutePath", "confinementBase", "rootPath", "runFolder", "linkPath", "linkSpellings"];
+var FORBIDDEN_REPLY_KEYS = [...FORBIDDEN_WIRE_KEYS, "directory"];
+var RUNTIME_FOLDER = {
+  name: "agent-progress-runtime",
+  runsName: "runs",
+  linkName: "openspec",
+  namePattern: /^[0-9a-f]{32}$/,
+  nameBytes: 16,
+  clearMarginMs: 60000
+};
+var RUN_FOLDER_CLEAR_AFTER_MS = OPENSPEC_LIMITS.requestDeadlineMs + RUNTIME_FOLDER.clearMarginMs;
+var isRunFolderName = (value) => typeof value === "string" && RUNTIME_FOLDER.namePattern.test(value);
+
+// service/openspec-files.ts
+import { createHash as createHash12 } from "node:crypto";
+var WHITESPACE = /\s/;
+var isSpace = (ch) => ch !== undefined && WHITESPACE.test(ch);
+function skipSpace(line, from) {
+  let i = from;
+  while (i < line.length && WHITESPACE.test(line[i]))
+    i++;
+  return i;
+}
+var isTextEnd = (ch) => ch === "\r" || ch === "\u2028" || ch === "\u2029";
+function matchTaskLine(line) {
+  let i = skipSpace(line, 0);
+  const first = line[i];
+  if (first === "-" || first === "*" || first === "+")
+    i += 1;
+  else {
+    let digits = 0;
+    while (line[i + digits] !== undefined && line[i + digits] >= "0" && line[i + digits] <= "9")
+      digits++;
+    const after = line[i + digits];
+    if (digits < 1 || digits > 9 || after !== "." && after !== ")")
+      return null;
+    i += digits + 1;
+  }
+  i = skipSpace(line, i);
+  if (line[i] !== "[")
+    return null;
+  i += 1;
+  let mark = "";
+  let end = -1;
+  let j = skipSpace(line, i);
+  if (j < line.length && line[j] !== "]" && !isSpace(line[j])) {
+    mark = line[j];
+    j += 1;
+    j = skipSpace(line, j);
+  }
+  if (line[j] === "]" && line[j + 1] !== "(" && line[j + 1] !== "[")
+    end = j + 1;
+  else {
+    mark = "";
+    const k = skipSpace(line, i);
+    if (k > i && line[k] === "]")
+      end = k + 1;
+  }
+  if (end < 0)
+    return null;
+  const start = skipSpace(line, end);
+  let stop = start;
+  while (stop < line.length && !isTextEnd(line[stop]))
+    stop++;
+  return { checked: mark.toLowerCase() === "x", text: line.slice(start, stop).trim() };
+}
+function endsTaskText(line) {
+  const t = line.trim();
+  if (t === "")
+    return true;
+  if (/^#{1,6}(?:\s|$)/.test(t))
+    return true;
+  if (t.startsWith("```") || t.startsWith("~~~") || t[0] === ">" || /^<[!?]/.test(t))
+    return true;
+  if (/^=+$/.test(t) || /^-+$/.test(t))
+    return true;
+  const c = t[0];
+  if (c === "-" || c === "*" || c === "_") {
+    let count = 0, only = true;
+    for (const ch of t) {
+      if (ch === c)
+        count++;
+      else if (!isSpace(ch)) {
+        only = false;
+        break;
+      }
+    }
+    if (only && count >= 3)
+      return true;
+  }
+  return /^(?:[-*+]|\d{1,9}[.)])(?:\s|$)/.test(t);
+}
+function dropHardBreak(text) {
+  let n = 0;
+  while (n < text.length && text[text.length - 1 - n] === "\\")
+    n++;
+  return n % 2 === 1 ? text.slice(0, -1).trimEnd() : text;
+}
+function parseTaskItems(text) {
+  const items = [];
+  let current;
+  let fragments = [];
+  const close = () => {
+    if (current)
+      current.text = fragments.join(" ");
+    current = undefined;
+  };
+  const lines = text.split(`
+`);
+  for (let index = 0;index < lines.length; index++) {
+    const line = lines[index];
+    const match = matchTaskLine(line);
+    if (match) {
+      close();
+      current = { checked: match.checked, text: match.text, line: index + 1 };
+      fragments = [match.text];
+      items.push(current);
+    } else if (current && !endsTaskText(line)) {
+      const head = dropHardBreak(fragments[fragments.length - 1]);
+      if (head)
+        fragments[fragments.length - 1] = head;
+      else
+        fragments.pop();
+      fragments.push(line.trim());
+    } else
+      close();
+  }
+  close();
+  return items;
+}
+function parseTaskFile(text, file, firstNumber = 1) {
+  if (!Number.isSafeInteger(firstNumber) || firstNumber < 1)
+    throw new RangeError("firstNumber");
+  const items = parseTaskItems(text);
+  const listed = items.filter((item) => item.text !== "");
+  const room = Math.max(0, OPENSPEC_LIMITS.tasksPerChange - (firstNumber - 1));
+  const kept = listed.slice(0, room);
+  const headings = headingsAt(text, kept.map((item) => item.line));
+  const tasks = kept.map((item, index) => {
+    const capped = capText(item.text, TEXT_CAPS.taskText);
+    return { number: firstNumber + index, text: capped.text, textTruncated: capped.truncated, checked: item.checked, file, line: item.line, heading: headings[index] ?? null };
+  });
+  return { tasks, total: items.length, checked: items.filter((item) => item.checked).length, complete: kept.length === listed.length };
+}
+function parseTasks(text, file, firstNumber = 1) {
+  const { tasks, complete } = parseTaskFile(text, file, firstNumber);
+  return { tasks, complete };
+}
+function headingText(raw) {
+  let content = raw.trim();
+  let end = content.length;
+  while (end > 0 && content[end - 1] === "#")
+    end--;
+  if (end === 0)
+    content = "";
+  else if (end < content.length && (content[end - 1] === " " || content[end - 1] === "\t"))
+    content = content.slice(0, end).trimEnd();
+  const cleaned = content.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim();
+  return cleaned === "" ? null : capText(cleaned, TEXT_CAPS.heading).text;
+}
+function headingsAt(text, lines) {
+  const all = text.split(`
+`);
+  const before = new Array(all.length + 1).fill(null);
+  let current = null;
+  let fence = null;
+  for (let n = 1;n <= all.length; n++) {
+    before[n] = current;
+    const line = all[n - 1].endsWith("\r") ? all[n - 1].slice(0, -1) : all[n - 1];
+    let indent = 0;
+    while (indent < line.length && line[indent] === " ")
+      indent++;
+    if (indent > 3)
+      continue;
+    const rest = line.slice(indent);
+    const mark = rest[0];
+    if (mark === "`" || mark === "~") {
+      let run = 0;
+      while (rest[run] === mark)
+        run++;
+      if (run >= 3) {
+        const info = rest.slice(run);
+        if (fence === null) {
+          if (mark === "~" || !info.includes("`"))
+            fence = { char: mark, length: run };
+        } else if (fence.char === mark && run >= fence.length && info.trim() === "")
+          fence = null;
+        continue;
+      }
+    }
+    if (fence !== null || mark !== "#")
+      continue;
+    let hashes = 0;
+    while (rest[hashes] === "#")
+      hashes++;
+    if (hashes > 6)
+      continue;
+    const next = rest[hashes];
+    if (next !== undefined && next !== " " && next !== "\t")
+      continue;
+    const heading = headingText(rest.slice(hashes));
+    if (heading !== null)
+      current = heading;
+  }
+  return lines.map((n) => Number.isInteger(n) && n >= 1 && n <= all.length ? before[n] : null);
+}
+var DEFAULT_SCHEMA = "spec-driven";
+var KEY_LINE = /^([A-Za-z0-9_][A-Za-z0-9_.-]*):(?:[ \t]+([^\n]*))?$/;
+var BARE_VALUE = /^([A-Za-z0-9._-]+)(?:[ \t]+#[^\n]*)?$/;
+var QUOTED_VALUE = /^(["'])([A-Za-z0-9._-]+)\1(?:[ \t]+#[^\n]*)?$/;
+function scanTopLevelKeys(text, wanted) {
+  const keys = new Map;
+  let structured = true;
+  let significant = 0;
+  let entry = false;
+  let open = null;
+  for (const raw of text.split(`
+`)) {
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    if (line.trim() === "" || line[0] === "#")
+      continue;
+    if (line[0] === " " || line[0] === "\t") {
+      if (!entry && !line.trim().startsWith("#"))
+        structured = false;
+      if (open !== null && !line.trim().startsWith("#"))
+        keys.set(open, "unrecognised");
+      continue;
+    }
+    open = null;
+    significant++;
+    if (line === "---" || line.startsWith("--- ") && line.slice(4).trim() === "") {
+      if (significant !== 1)
+        structured = false;
+      continue;
+    }
+    entry = true;
+    if (line.startsWith("- ") || line === "-")
+      continue;
+    const match = KEY_LINE.exec(line);
+    if (!match) {
+      structured = false;
+      continue;
+    }
+    const key = match[1];
+    if (!wanted.includes(key))
+      continue;
+    if (keys.has(key)) {
+      keys.set(key, "unrecognised");
+      continue;
+    }
+    const rest = (match[2] ?? "").trim();
+    const bare = BARE_VALUE.exec(rest);
+    const quoted = bare ? null : QUOTED_VALUE.exec(rest);
+    keys.set(key, bare ? { value: bare[1], quoted: false } : quoted ? { value: quoted[2], quoted: true } : "unrecognised");
+    open = key;
+  }
+  if (!structured)
+    for (const key of wanted)
+      keys.set(key, "unrecognised");
+  return keys;
+}
+async function loadRootSchemaFacts(root) {
+  let config = { state: "none" };
+  let found = false;
+  for (const file of ["config.yaml", "config.yml"]) {
+    const read = await root.read(file);
+    if (read.state === "missing")
+      continue;
+    found = true;
+    if (read.state === "not-read")
+      config = { state: "unresolved", reason: read.reason, file };
+    else {
+      const schema = scanTopLevelKeys(read.text, ["schema"]).get("schema");
+      config = schema === undefined ? { state: "none" } : schema === "unrecognised" ? { state: "unresolved", reason: "schema-unresolved", file } : { state: "named", name: schema.value };
+    }
+    break;
+  }
+  if (!found) {
+    const top = await root.list("");
+    if (top.state === "listed") {
+      const variant = caseVariantOf(top.entries.map((e) => e.name), "config.yaml") ?? caseVariantOf(top.entries.map((e) => e.name), "config.yml");
+      if (variant !== undefined)
+        config = { state: "unresolved", reason: "schema-unresolved", file: variant };
+    }
+  }
+  let override = { state: "none" };
+  const schemas = await root.list("schemas");
+  if (schemas.state === "not-read")
+    override = { state: "unresolved", reason: schemas.reason };
+  else if (schemas.state === "listed") {
+    const named = schemas.entries.some((entry) => entry.name === DEFAULT_SCHEMA && (entry.kind === "directory" || entry.kind === "link"));
+    const variant = schemas.entries.some((entry) => entry.name !== DEFAULT_SCHEMA && entry.name.toLowerCase() === DEFAULT_SCHEMA && (entry.kind === "directory" || entry.kind === "link"));
+    override = named ? { state: "present" } : variant ? { state: "unresolved", reason: "schema-unresolved" } : schemas.complete ? { state: "none" } : { state: "unresolved", reason: "bound-reached" };
+  }
+  return { config, override };
+}
+async function resolveSchema(root, folder, facts, names) {
+  const metaFile = `${folder}/.openspec.yaml`;
+  const meta = await root.read(metaFile);
+  if (meta.state === "missing") {
+    const variant = caseVariantOf(names, ".openspec.yaml");
+    if (variant !== undefined)
+      return { kind: "other", name: null, reason: "schema-unresolved", file: `${folder}/${variant}` };
+  }
+  let skipSpecs = false;
+  let metaName = null;
+  if (meta.state === "not-read")
+    return { kind: "other", name: null, reason: meta.reason, file: metaFile };
+  if (meta.state === "read") {
+    const keys = scanTopLevelKeys(meta.text, ["schema", "skip_specs"]);
+    const schema = keys.get("schema");
+    if (schema === undefined || schema === "unrecognised")
+      return { kind: "other", name: null, reason: "schema-unresolved", file: metaFile };
+    metaName = schema.value;
+    const skip = keys.get("skip_specs");
+    if (skip === "unrecognised" || skip !== undefined && (skip.quoted || skip.value !== "true" && skip.value !== "false")) {
+      return { kind: "other", name: capText(metaName, TEXT_CAPS.schemaName).text, reason: "schema-unresolved", file: metaFile };
+    }
+    skipSpecs = skip?.value === "true";
+  }
+  if (facts.config.state === "unresolved")
+    return { kind: "other", name: null, reason: facts.config.reason, file: facts.config.file };
+  const named = [metaName, facts.config.state === "named" ? facts.config.name : null].filter((n) => n !== null);
+  const other = named.find((n) => n !== DEFAULT_SCHEMA);
+  if (other !== undefined)
+    return { kind: "other", name: capText(other, TEXT_CAPS.schemaName).text, reason: "schema-not-default" };
+  if (facts.override.state === "present")
+    return { kind: "other", name: DEFAULT_SCHEMA, reason: "schema-not-default", file: `schemas/${DEFAULT_SCHEMA}` };
+  if (facts.override.state === "unresolved")
+    return { kind: "other", name: DEFAULT_SCHEMA, reason: facts.override.reason, file: "schemas" };
+  return { kind: "default", skipSpecs };
+}
+var ARTIFACTS = [
+  { id: "proposal", requires: [] },
+  { id: "specs", requires: ["proposal"] },
+  { id: "design", requires: ["proposal"] },
+  { id: "tasks", requires: ["specs", "design"] }
+];
+var APPLY_REQUIRES = ["tasks"];
+var TASK_FILE = "tasks.md";
+var gapOf = (reason, file) => isRelativePath(file) ? { reason, file } : { reason };
+function completenessOf(gaps, extra = []) {
+  const reasons = [...new Set([...gaps.map((g) => g.reason), ...extra])];
+  return { complete: reasons.length === 0, reasons };
+}
+var folderOf = (identity) => identity.archive === null ? `changes/${identity.name}` : `changes/archive/${identity.archive}`;
+function documentId(folder, path) {
+  return `d${createHash12("sha256").update(`${folder}\x00${path}`).digest("base64url").slice(0, 22)}`;
+}
+var DOCUMENT_ID = /^d[A-Za-z0-9_-]{22}$/;
+function caseVariantOf(names, name) {
+  const lower = name.toLowerCase();
+  for (const candidate of names)
+    if (candidate !== name && candidate.toLowerCase() === lower)
+      return candidate;
+  return;
+}
+var isSpecMarkdown = (relative) => {
+  const parts = relative.split("/");
+  return parts.every((part) => !part.startsWith(".")) && parts[parts.length - 1].endsWith(".md");
+};
+async function readLayout(root, folder, top) {
+  const entries = new Map(top.entries.map((e) => [e.name, e.kind]));
+  const specs = { files: [], blocked: [], complete: true, linked: false, variant: null };
+  const kind = entries.get("specs");
+  if (kind === undefined)
+    specs.variant = caseVariantOf(entries.keys(), "specs") ?? null;
+  if (kind === "link")
+    specs.linked = true;
+  else if (kind === "file" || kind === "other")
+    specs.blocked.push({ reason: "file-unreadable", path: `${folder}/specs` });
+  else if (kind === "directory") {
+    const walk = await root.walk(`${folder}/specs`);
+    const prefix = `${folder}/specs/`;
+    for (const file of walk.files)
+      if (file.startsWith(prefix) && isSpecMarkdown(file.slice(prefix.length)))
+        specs.files.push(file.slice(folder.length + 1));
+    for (const skip of walk.skipped) {
+      const inside = skip.path.startsWith(prefix) ? skip.path.slice(prefix.length) : "";
+      if (inside === "" || !inside.split("/").some((part) => part.startsWith(".")))
+        specs.blocked.push({ reason: skip.reason, path: skip.path });
+    }
+    specs.complete = walk.complete;
+  }
+  return { entries, complete: top.complete, specs };
+}
+function presenceOf(layout, name) {
+  const kind = layout.entries.get(name);
+  if (kind === undefined && caseVariantOf(layout.entries.keys(), name) !== undefined)
+    return "variant";
+  return kind === "file" ? "file" : kind === "link" ? "linked" : "absent";
+}
+function capabilityOf(path) {
+  const parts = path.split("/").slice(1, -1);
+  return parts.length === 0 ? null : parts.join("/");
+}
+var rootFacts = (ctx) => ctx.facts ??= loadRootSchemaFacts(ctx.root);
+function emptyReading(identity, gaps, stage) {
+  return {
+    identity,
+    nameValid: isOpenSpecName(identity.name),
+    stage,
+    gaps,
+    taskCounts: { tracking: "unknown", checked: 0, total: null, exact: false },
+    schema: { name: null, resolved: false },
+    artifacts: null,
+    artifactCounts: null,
+    applyRequires: [],
+    applyMissing: [],
+    taskFiles: [],
+    tasks: [],
+    documents: []
+  };
+}
+async function readChangeFacts(ctx, identity, options = {}) {
+  if (!isChangeIdentity(identity))
+    return null;
+  const archived = identity.archive !== null;
+  if (!archived && identity.name === "archive")
+    return null;
+  const { root } = ctx;
+  const folder = folderOf(identity);
+  const top = await root.list(folder);
+  if (top.state === "missing")
+    return null;
+  if (top.state === "not-read") {
+    const gaps = [gapOf(top.reason, folder)];
+    return { reading: emptyReading(identity, gaps, archived ? "archived" : "unknown"), completeness: completenessOf(gaps) };
+  }
+  const gaps = [];
+  const note = (reason, file) => {
+    const gap = file === undefined ? { reason } : gapOf(reason, file);
+    if (!gaps.some((g) => g.reason === gap.reason && g.file === gap.file))
+      gaps.push(gap);
+  };
+  const extra = [];
+  const layout = await readLayout(root, folder, top);
+  const schema = await resolveSchema(root, folder, await rootFacts(ctx), top.entries.map((e) => e.name));
+  const isDefault = schema.kind === "default";
+  if (schema.kind === "other")
+    note(schema.reason, schema.file);
+  const documents = [];
+  const addDocument = (path, kind, capability, state, reason, artifact = null) => {
+    if (documents.length >= OPENSPEC_LIMITS.filesPerChange) {
+      if (!extra.includes("bound-reached"))
+        extra.push("bound-reached");
+      return;
+    }
+    const entry = { id: documentId(folder, path), path, kind, capability, artifact, state };
+    if (reason !== undefined)
+      entry.reason = reason;
+    documents.push(entry);
+  };
+  const resolved = new Set;
+  const presenceFor = async (name) => {
+    const presence = presenceOf(layout, name);
+    if (presence !== "absent" || layout.complete)
+      return presence;
+    const direct = await root.read(`${folder}/${name}`);
+    if (direct.state === "missing") {
+      resolved.add(name);
+      return "absent";
+    }
+    if (direct.state === "not-read" && direct.reason === "file-linked")
+      return "linked";
+    return "file";
+  };
+  const presences = { proposal: await presenceFor("proposal.md"), design: await presenceFor("design.md"), tasks: await presenceFor(TASK_FILE) };
+  const single = (path, kind, presence) => {
+    if (presence === "file")
+      addDocument(path, kind, null, "listed");
+    else if (presence === "linked") {
+      addDocument(path, kind, null, "not-read", "file-linked");
+      note("file-linked", `${folder}/${path}`);
+    }
+    return presence;
+  };
+  for (const [name, presence] of [["proposal.md", presences.proposal], ["design.md", presences.design], [TASK_FILE, presences.tasks]]) {
+    const variant = presence === "variant" ? caseVariantOf(layout.entries.keys(), name) : undefined;
+    if (variant !== undefined)
+      note("schema-unresolved", `${folder}/${variant}`);
+  }
+  if (layout.specs.variant !== null)
+    note("schema-unresolved", `${folder}/${layout.specs.variant}`);
+  if (isDefault) {
+    for (const entry of top.entries) {
+      if (entry.kind !== "file" && entry.kind !== "directory")
+        continue;
+      if (entry.name.startsWith(".") || ["proposal.md", "design.md", TASK_FILE, "specs"].includes(entry.name))
+        continue;
+      note("schema-unresolved", `${folder}/${entry.name}`);
+    }
+  }
+  const proposal = single("proposal.md", "proposal", presences.proposal);
+  const reserved = (presences.design === "file" || presences.design === "linked" ? 1 : 0) + (schema.kind === "default" || presences.tasks === "file" || presences.tasks === "linked" ? 1 : 0);
+  const addSpec = (path, capability, state, reason) => {
+    if (documents.length >= OPENSPEC_LIMITS.filesPerChange - reserved) {
+      if (!extra.includes("bound-reached"))
+        extra.push("bound-reached");
+      return;
+    }
+    addDocument(path, "spec", capability, state, reason);
+  };
+  for (const path of layout.specs.files)
+    addSpec(path, capabilityOf(path), "listed");
+  for (const blocked of layout.specs.blocked) {
+    const path = blocked.path.slice(folder.length + 1);
+    if (blocked.reason !== "bound-reached" && path.startsWith("specs/") && isSpecMarkdown(path.slice("specs/".length)))
+      addSpec(path, capabilityOf(path), "not-read", blocked.reason);
+    note(blocked.reason, blocked.path);
+  }
+  if (layout.specs.linked) {
+    addSpec("specs", null, "not-read", "file-linked");
+    note("file-linked", `${folder}/specs`);
+  }
+  if (!layout.specs.complete)
+    note("bound-reached");
+  if (!layout.complete)
+    note("bound-reached");
+  const design = single("design.md", "design", presences.design);
+  const tasksPresence = presences.tasks;
+  let taskCounts = { tracking: "unknown", checked: 0, total: null, exact: false };
+  const taskFiles = [];
+  let tasks = [];
+  const notWritten = () => {
+    taskFiles.push({ file: TASK_FILE, state: "not-written" });
+    taskCounts = { tracking: "not-written", checked: 0, total: null, exact: true };
+  };
+  const unread = (reason) => {
+    taskFiles.push({ file: TASK_FILE, state: "not-read", reason });
+    taskCounts = { tracking: "tracked", checked: 0, total: null, exact: false };
+  };
+  if (tasksPresence === "variant") {} else if (tasksPresence === "linked") {
+    addDocument(TASK_FILE, "tasks", null, "not-read", "file-linked");
+    if (isDefault)
+      unread("file-linked");
+    note("file-linked", `${folder}/${TASK_FILE}`);
+  } else if (!isDefault) {
+    if (tasksPresence === "file")
+      addDocument(TASK_FILE, "tasks", null, "listed");
+  } else if (tasksPresence === "file") {
+    const read = await root.read(`${folder}/${TASK_FILE}`);
+    if (read.state === "read") {
+      addDocument(TASK_FILE, "tasks", null, "listed");
+      const parsed = parseTaskFile(read.text, TASK_FILE);
+      tasks = parsed.tasks;
+      taskFiles.push({ file: TASK_FILE, state: "read" });
+      taskCounts = { tracking: "tracked", checked: parsed.checked, total: parsed.total, exact: true };
+      if (!parsed.complete)
+        extra.push("bound-reached");
+    } else if (read.state === "not-read") {
+      addDocument(TASK_FILE, "tasks", null, "not-read", read.reason);
+      unread(read.reason);
+      note(read.reason, `${folder}/${TASK_FILE}`);
+    } else {
+      addDocument(TASK_FILE, "tasks", null, "not-read", "file-unreadable");
+      unread("file-unreadable");
+      note("file-unreadable", `${folder}/${TASK_FILE}`);
+    }
+  } else {
+    addDocument(TASK_FILE, "tasks", null, "not-written");
+    notWritten();
+  }
+  if (options.otherFiles === true) {
+    const walk = await root.walk(folder);
+    const defaults = new Set(["proposal.md", "design.md", TASK_FILE]);
+    const prefix = `${folder}/`;
+    const inside = (file) => {
+      if (!file.startsWith(prefix))
+        return null;
+      const relative = file.slice(prefix.length);
+      const parts = relative.split("/");
+      if (parts.some((part) => part.startsWith(".")) || defaults.has(relative) || parts[0] === "specs")
+        return null;
+      return relative;
+    };
+    for (const file of [...walk.files].sort(byCodeUnit)) {
+      const relative = inside(file);
+      if (relative !== null)
+        addDocument(relative, "artifact", null, "listed");
+    }
+    for (const skip of walk.skipped) {
+      const relative = inside(skip.path);
+      if (relative === null)
+        continue;
+      if (skip.reason === "file-linked" || skip.reason === "file-unreadable" || skip.reason === "file-oversized" || skip.reason === "file-not-text")
+        addDocument(relative, "artifact", null, "not-read", skip.reason);
+      note(skip.reason, skip.path);
+    }
+    if (!walk.complete)
+      note("bound-reached");
+    for (const wanted of options.unwritten ?? []) {
+      if (!isRelativePath(wanted.path) || documents.some((doc) => doc.path === wanted.path))
+        continue;
+      addDocument(wanted.path, "artifact", null, "not-written", undefined, wanted.artifact);
+    }
+  }
+  let artifacts = null;
+  let artifactCounts = null;
+  let applyMissing = [];
+  let artifactsKnown = false;
+  if (isDefault) {
+    let undecided = false;
+    const exists = (presence, name) => {
+      if (presence === "file")
+        return true;
+      if (presence === "linked" || presence === "variant")
+        return null;
+      if (!layout.complete && !resolved.has(name)) {
+        undecided = true;
+        return null;
+      }
+      return false;
+    };
+    const specsFound = layout.specs.files.length > 0;
+    const specsKind = layout.entries.get("specs");
+    let specs;
+    if (specsFound)
+      specs = true;
+    else if (layout.specs.linked || layout.specs.blocked.length > 0 || !layout.specs.complete || layout.specs.variant !== null)
+      specs = null;
+    else if (specsKind === undefined && !layout.complete) {
+      undecided = true;
+      specs = null;
+    } else
+      specs = false;
+    const outputs = { proposal: exists(proposal, "proposal.md"), specs, design: exists(design, "design.md"), tasks: exists(tasksPresence, TASK_FILE) };
+    if (undecided)
+      note("bound-reached");
+    artifactsKnown = Object.values(outputs).every((v) => v !== null);
+    if (artifactsKnown) {
+      const skipped = new Set;
+      if (schema.kind === "default" && schema.skipSpecs && outputs.specs === false)
+        skipped.add("specs");
+      const satisfied = (id) => outputs[id] === true || skipped.has(id);
+      artifacts = ARTIFACTS.map((a) => {
+        const missing = a.requires.filter((r) => !satisfied(r));
+        const status = skipped.has(a.id) ? "skipped" : outputs[a.id] === true ? "done" : missing.length === 0 ? "ready" : "blocked";
+        return { id: a.id, requires: [...a.requires], status, missing: status === "blocked" ? missing : [] };
+      });
+      const skippedCount = artifacts.filter((a) => a.status === "skipped").length;
+      artifactCounts = { done: artifacts.filter((a) => a.status === "done").length, total: artifacts.length - skippedCount, skipped: skippedCount, exact: true };
+      applyMissing = APPLY_REQUIRES.filter((id) => !satisfied(id));
+    }
+  }
+  const tasksKnown = isDefault && (taskCounts.tracking === "not-written" || taskCounts.tracking === "tracked" && taskCounts.exact);
+  const stage = stageOf({
+    archived,
+    known: artifactsKnown && tasksKnown,
+    requiredArtifactMissing: applyMissing.length > 0,
+    tasksTotal: taskCounts.total ?? 0,
+    tasksChecked: taskCounts.checked
+  });
+  const reading = {
+    identity,
+    nameValid: isOpenSpecName(identity.name),
+    stage,
+    gaps,
+    taskCounts,
+    schema: isDefault ? { name: DEFAULT_SCHEMA, resolved: true } : { name: schema.kind === "other" ? schema.name : null, resolved: false },
+    artifacts,
+    artifactCounts,
+    applyRequires: isDefault ? [...APPLY_REQUIRES] : [],
+    applyMissing,
+    taskFiles,
+    tasks,
+    documents
+  };
+  return { reading, completeness: completenessOf(gaps, extra) };
+}
+var CURSOR_NAME_MAX = Math.ceil(OPENSPEC_LIMITS.entryNameChars * 3 * 4 / 3);
+var CURSOR = new RegExp(`^[ac]:[A-Za-z0-9_-]{1,${CURSOR_NAME_MAX}}$`);
+function encodeCursor(archived, afterName) {
+  return `${archived ? "a" : "c"}:${Buffer.from(afterName, "utf8").toString("base64url")}`;
+}
+function decodeCursor2(cursor, archived) {
+  if (!CURSOR.test(cursor) || cursor[0] !== (archived ? "a" : "c"))
+    return null;
+  const name = Buffer.from(cursor.slice(2), "base64url").toString("utf8");
+  return encodeCursor(archived, name) === cursor && name.length > 0 && name.length <= OPENSPEC_LIMITS.entryNameChars ? name : null;
+}
+var isListCursor = (value) => typeof value === "string" && CURSOR.test(value) && decodeCursor2(value, value[0] === "a") !== null;
+var byCodeUnit = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+function summaryOf(reading) {
+  return { identity: reading.identity, nameValid: reading.nameValid, stage: reading.stage, artifacts: reading.artifactCounts, tasks: reading.taskCounts, gaps: reading.gaps };
+}
+async function listChanges(root, options) {
+  const archived = options.archived;
+  const parent = archived ? "changes/archive" : "changes";
+  let after = null;
+  if (options.cursor !== null) {
+    after = decodeCursor2(options.cursor, archived);
+    if (after === null)
+      return { changes: [], next: null, completeness: { complete: false, reasons: ["bound-reached"] } };
+  }
+  const listing = await root.list(parent);
+  if (listing.state === "missing")
+    return { changes: [], next: null, completeness: { complete: true, reasons: [] } };
+  if (listing.state === "not-read")
+    return { changes: [], next: null, completeness: { complete: false, reasons: [listing.reason] } };
+  const reasons = [];
+  if (!listing.complete)
+    reasons.push("bound-reached");
+  const candidates = [];
+  for (const entry of listing.entries) {
+    if (!archived && entry.name === "archive")
+      continue;
+    if (archived && entry.name.startsWith("."))
+      continue;
+    if (entry.kind === "link") {
+      if (!reasons.includes("file-linked"))
+        reasons.push("file-linked");
+      continue;
+    }
+    if (entry.kind !== "directory")
+      continue;
+    const name = archived ? archiveChangeName(entry.name) : entry.name;
+    if (name === null) {
+      if (!reasons.includes("path-refused"))
+        reasons.push("path-refused");
+      continue;
+    }
+    candidates.push({ entry: entry.name, name });
+  }
+  candidates.sort((a, b) => byCodeUnit(a.entry, b.entry));
+  const rest = after === null ? candidates : candidates.filter((c) => byCodeUnit(c.entry, after) > 0);
+  const size = archived ? OPENSPEC_LIMITS.archivedChangesPerPage : OPENSPEC_LIMITS.activeChangesPerPage;
+  const page = rest.slice(0, size);
+  const ctx = { root, facts: null };
+  const changes = [];
+  for (const { entry, name } of page) {
+    const identity = { origin: { kind: "worktree" }, name, archive: archived ? entry : null };
+    const facts = await readChangeFacts(ctx, identity);
+    if (facts !== null)
+      changes.push(summaryOf(facts.reading));
+    else if (!reasons.includes("path-refused"))
+      reasons.push("path-refused");
+  }
+  const last = page[page.length - 1];
+  const next = rest.length > page.length && last !== undefined ? encodeCursor(archived, last.entry) : null;
+  return { changes, next, completeness: { complete: reasons.length === 0, reasons } };
+}
+var PAGE_CURSOR = /^p(\d{1,9})$/;
+async function readDocumentDetailed(root, identity, id, cursor, options = {}) {
+  if (typeof id !== "string" || !DOCUMENT_ID.test(id))
+    return { state: "unknown" };
+  let offset = 0;
+  if (cursor !== null) {
+    const match = typeof cursor === "string" ? PAGE_CURSOR.exec(cursor) : null;
+    if (!match)
+      return { state: "unknown" };
+    offset = Number(match[1]);
+  }
+  const facts = await readChangeFacts({ root, facts: null }, identity, options);
+  const entry = facts?.reading.documents.find((d) => d.id === id);
+  if (!facts || !entry)
+    return { state: "unknown" };
+  if (entry.state === "not-read")
+    return { state: "not-read", reason: entry.reason ?? "file-unreadable" };
+  if (entry.state !== "listed")
+    return { state: "unknown" };
+  const read = await root.read(`${folderOf(identity)}/${entry.path}`);
+  if (read.state === "missing")
+    return { state: "unknown" };
+  if (read.state === "not-read")
+    return { state: "not-read", reason: read.reason };
+  const text = read.text;
+  const splitsPair = (i) => i > 0 && i < text.length && text.charCodeAt(i) >= 56320 && text.charCodeAt(i) <= 57343 && text.charCodeAt(i - 1) >= 55296 && text.charCodeAt(i - 1) <= 56319;
+  let start = Math.min(offset, text.length);
+  if (splitsPair(start))
+    start -= 1;
+  let end = Math.min(text.length, start + TEXT_CAPS.documentPage);
+  if (end < text.length && splitsPair(end))
+    end -= 1;
+  return { state: "page", page: { id, path: entry.path, text: text.slice(start, end), next: end < text.length ? `p${end}` : null, shortened: false } };
+}
+function createFileRoute() {
+  return {
+    parseTasks,
+    headingsAt,
+    listChanges,
+    readChange: (root, identity, options) => readChangeFacts({ root, facts: null }, identity, options),
+    async readDocument(root, identity, id, cursor, options) {
+      const read = await readDocumentDetailed(root, identity, id, cursor, options);
+      return read.state === "page" ? read.page : null;
+    },
+    readDocumentDetailed
+  };
+}
+var fileRoute = createFileRoute();
+
+// service/openspec-root.ts
+import { createHmac as createHmac2, randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
+import { constants as constants3, promises as fsp, realpath as realpathCallback } from "node:fs";
+import path19 from "node:path";
+var codeOf = (error) => typeof error === "object" && error !== null && typeof error.code === "string" ? error.code : "";
+function toStat(s) {
+  return {
+    kind: s.isSymbolicLink() ? "link" : s.isFile() ? "file" : s.isDirectory() ? "directory" : "other",
+    dev: s.dev,
+    ino: s.ino,
+    nlink: s.nlink,
+    size: Number(s.size),
+    birthtimeNs: s.birthtimeNs,
+    ctimeNs: s.ctimeNs,
+    changedMs: Number(s.ctimeMs),
+    reparse: false
+  };
+}
+function nodeDialect() {
+  const win = process.platform === "win32";
+  return {
+    flavor: win ? "win32" : "posix",
+    async lstat(file) {
+      try {
+        return toStat(await fsp.lstat(file, { bigint: true }));
+      } catch (error) {
+        if (["ENOENT", "ENOTDIR"].includes(codeOf(error)))
+          return null;
+        throw error;
+      }
+    },
+    realpath: (file) => new Promise((resolve, reject) => realpathCallback.native(file, (error, resolved) => error ? reject(error) : resolve(resolved))),
+    async open(file) {
+      let flags = constants3.O_RDONLY;
+      if (!win) {
+        if (constants3.O_NOFOLLOW === undefined || constants3.O_NONBLOCK === undefined)
+          throw Object.assign(new Error("unsupported"), { code: "ENOSYS" });
+        flags |= constants3.O_NOFOLLOW | constants3.O_NONBLOCK | (constants3.O_NOCTTY ?? 0);
+      }
+      const handle = await fsp.open(file, flags);
+      return {
+        async stat() {
+          return toStat(await handle.stat({ bigint: true }));
+        },
+        async read(buffer, position) {
+          return (await handle.read(buffer, 0, buffer.length, position)).bytesRead;
+        },
+        async path() {
+          if (process.platform !== "linux")
+            return null;
+          try {
+            return await fsp.readlink(`/proc/self/fd/${handle.fd}`);
+          } catch (error) {
+            if (codeOf(error) === "ENOENT")
+              return null;
+            throw error;
+          }
+        },
+        async close() {
+          await handle.close().catch(() => {
+            return;
+          });
+        }
+      };
+    },
+    async* entries(directory, before) {
+      let handle;
+      let dir;
+      try {
+        if (process.platform === "linux") {
+          const flags = constants3.O_RDONLY | (constants3.O_DIRECTORY ?? 0) | (constants3.O_NOFOLLOW ?? 0);
+          if (constants3.O_DIRECTORY === undefined || constants3.O_NOFOLLOW === undefined)
+            throw Object.assign(new Error("unsupported"), { code: "ENOSYS" });
+          try {
+            handle = await fsp.open(directory, flags);
+          } catch (error) {
+            throw ["ELOOP", "ENOTDIR"].includes(codeOf(error)) ? Object.assign(new Error("changed"), { code: "ESTALE" }) : error;
+          }
+          const opened = toStat(await handle.stat({ bigint: true }));
+          const through = `/proc/self/fd/${handle.fd}`;
+          let named = null;
+          try {
+            named = await fsp.readlink(through);
+          } catch (error) {
+            if (codeOf(error) !== "ENOENT")
+              throw error;
+          }
+          if (named === null)
+            dir = await fsp.opendir(directory);
+          else {
+            if (opened.kind !== "directory" || opened.dev !== before.dev || opened.ino !== before.ino || named !== directory)
+              throw Object.assign(new Error("changed"), { code: "ESTALE" });
+            dir = await fsp.opendir(through);
+          }
+        } else
+          dir = await fsp.opendir(directory);
+      } catch (error) {
+        await handle?.close().catch(() => {
+          return;
+        });
+        throw error;
+      }
+      try {
+        for await (const e of dir) {
+          yield { name: e.name, kind: e.isSymbolicLink() ? "link" : e.isFile() ? "file" : e.isDirectory() ? "directory" : e.isFIFO() || e.isSocket() || e.isBlockDevice() || e.isCharacterDevice() ? "other" : "unknown" };
+        }
+      } finally {
+        await dir.close().catch(() => {
+          return;
+        });
+        await handle?.close().catch(() => {
+          return;
+        });
+      }
+    }
+  };
+}
+var WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i;
+var windowsNameOk = (part) => part !== "" && part !== "." && part !== ".." && !/[<>:"|?*\x00-\x1f]/.test(part) && !/[. ]$/.test(part) && !WINDOWS_RESERVED.test(part);
+function isSupportedDirectory(value, flavor) {
+  if (typeof value !== "string" || value.length === 0 || value.length > OPENSPEC_LIMITS.directoryChars || value.includes("\x00"))
+    return false;
+  if (flavor === "win32") {
+    if (!/^[A-Za-z]:[\\/]/.test(value))
+      return false;
+    const parts = value.slice(3).split(/[\\/]/);
+    if (parts[parts.length - 1] === "")
+      parts.pop();
+    return parts.every(windowsNameOk);
+  }
+  if (!value.startsWith("/") || value.startsWith("//"))
+    return false;
+  const parts = value.slice(1).split("/");
+  if (parts[parts.length - 1] === "")
+    parts.pop();
+  return parts.every((part) => part !== "" && part !== "." && part !== "..");
+}
+var isRelativeFor = (flavor, value) => isRelativePath(value) && (flavor !== "win32" || value.split("/").every(windowsNameOk));
+function localCanonical(flavor, resolved) {
+  if (flavor === "posix")
+    return resolved.startsWith("/") ? resolved : null;
+  const plain = resolved.startsWith("\\\\?\\") ? resolved.slice(4) : resolved;
+  return /^[A-Za-z]:[\\/]/.test(plain) ? plain : null;
+}
+var pathOf = (flavor) => flavor === "win32" ? path19.win32 : path19.posix;
+var samePath = (flavor, a, b) => flavor === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+var byCodeUnit2 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+var failureOf = (error) => {
+  const code = codeOf(error);
+  return ["ENOENT", "ENOTDIR"].includes(code) ? { missing: true } : code === "ELOOP" ? { reason: "file-linked" } : { reason: "file-unreadable" };
+};
+async function locate(d, base, parts, finalKind) {
+  const P = pathOf(d.flavor);
+  const stats = [];
+  let current = base;
+  try {
+    for (let i = 0;i < parts.length; i++) {
+      current = P.join(current, parts[i]);
+      const s = await d.lstat(current);
+      if (s === null)
+        return { ok: false, failure: { missing: true } };
+      if (s.kind === "link" || s.reparse)
+        return { ok: false, failure: { reason: "file-linked" } };
+      const last = i === parts.length - 1;
+      if (!last && s.kind !== "directory")
+        return { ok: false, failure: { missing: true } };
+      if (last && finalKind !== null && s.kind !== finalKind)
+        return { ok: false, failure: { reason: "file-unreadable" } };
+      stats.push(s);
+    }
+  } catch (error) {
+    return { ok: false, failure: failureOf(error) };
+  }
+  return { ok: true, target: current, stats };
+}
+var sameFile2 = (a, b) => a.ino !== 0n && a.dev === b.dev && a.ino === b.ino;
+async function readConfined(d, base, parts, limit, mode) {
+  const found = await locate(d, base, parts, "file");
+  if (!found.ok)
+    return "missing" in found.failure ? { state: "missing" } : { state: "refused", reason: found.failure.reason };
+  const looked = found.stats[found.stats.length - 1];
+  let handle;
+  try {
+    handle = await d.open(found.target);
+  } catch (error) {
+    const f = failureOf(error);
+    return "missing" in f ? { state: "missing" } : { state: "refused", reason: f.reason };
+  }
+  try {
+    const opened = await handle.stat();
+    if (opened.kind !== "file")
+      return { state: "refused", reason: "file-unreadable" };
+    if (!sameFile2(opened, looked))
+      return { state: "refused", reason: "file-unreadable" };
+    if (opened.nlink > 1n)
+      return { state: "refused", reason: "file-unreadable" };
+    const named = await handle.path();
+    if (named !== null) {
+      if (named !== found.target)
+        return { state: "refused", reason: "file-unreadable" };
+    } else {
+      const again = await locate(d, base, parts, "file");
+      if (!again.ok || again.stats.length !== found.stats.length || again.stats.some((s, i) => !sameFile2(s, found.stats[i])))
+        return { state: "refused", reason: "file-unreadable" };
+    }
+    const buffer = new Uint8Array(limit + 1);
+    let n = 0;
+    while (n < buffer.length) {
+      const got = await handle.read(buffer.subarray(n), n);
+      if (got <= 0)
+        break;
+      n += got;
+    }
+    if (n > limit)
+      return mode === "whole" ? { state: "refused", reason: "file-oversized" } : { state: "read", bytes: buffer.slice(0, limit), truncated: true };
+    return { state: "read", bytes: buffer.slice(0, n), truncated: false };
+  } catch (error) {
+    const f = failureOf(error);
+    return "missing" in f ? { state: "missing" } : { state: "refused", reason: f.reason };
+  } finally {
+    await handle.close();
+  }
+}
+var textDecoder = new TextDecoder("utf-8", { fatal: true });
+function decodeText(bytes) {
+  if (bytes.includes(0))
+    return null;
+  try {
+    return textDecoder.decode(bytes);
+  } catch {
+    return null;
+  }
+}
+var clampLimit = (value, fallback) => {
+  if (value === undefined)
+    return fallback;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? Math.min(value, OPENSPEC_LIMITS.documentBytes) : null;
+};
+var unsafeName = (name) => name.length > OPENSPEC_LIMITS.entryNameChars || /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(name);
+async function listFolder(d, folder, before, cap) {
+  const P = pathOf(d.flavor);
+  const raw = [];
+  let complete = true;
+  try {
+    for await (const entry of d.entries(folder, before)) {
+      if (raw.length >= cap) {
+        complete = false;
+        break;
+      }
+      raw.push(entry);
+    }
+    const after = await d.lstat(folder);
+    if (after === null || after.kind !== "directory" || after.reparse || !sameFile2(after, before))
+      return { ok: false, failure: { reason: "file-unreadable" } };
+    const entries = [];
+    let unsafeNames = 0;
+    for (const e of raw) {
+      if (unsafeName(e.name)) {
+        unsafeNames++;
+        continue;
+      }
+      let kind;
+      if (e.kind !== "unknown")
+        kind = e.kind;
+      else {
+        const s = await d.lstat(P.join(folder, e.name)).catch(() => null);
+        kind = s ? s.kind : "other";
+      }
+      entries.push({ name: e.name, kind });
+    }
+    entries.sort((a, b) => byCodeUnit2(a.name, b.name));
+    return { ok: true, entries, complete, unsafeNames };
+  } catch (error) {
+    return { ok: false, failure: failureOf(error) };
+  }
+}
+async function walkFolder(d, base, relative, bounds) {
+  const entryCap = Math.min(bounds?.entries ?? OPENSPEC_LIMITS.walkEntries, OPENSPEC_LIMITS.walkEntries);
+  const depthCap = Math.min(bounds?.depth ?? OPENSPEC_LIMITS.walkDepth, OPENSPEC_LIMITS.walkDepth);
+  const result = { files: [], skipped: [], complete: true };
+  if (!Number.isSafeInteger(entryCap) || !Number.isSafeInteger(depthCap) || entryCap < 0 || depthCap < 0)
+    return { files: [], skipped: [], complete: false };
+  const P = pathOf(d.flavor);
+  const startParts = relative === "" ? [] : relative.split("/");
+  let startStat;
+  if (startParts.length === 0) {
+    const s = await d.lstat(base).catch(() => null);
+    if (s === null || s.kind !== "directory")
+      return { files: [], skipped: [], complete: s === null };
+    startStat = s;
+  } else {
+    const found = await locate(d, base, startParts, "directory");
+    if (!found.ok)
+      return "missing" in found.failure ? result : { files: [], skipped: [{ path: relative, reason: found.failure.reason }], complete: false };
+    startStat = found.stats[found.stats.length - 1];
+  }
+  let visited = 0;
+  const stack = [{ rel: relative, depth: 0, stat: startStat }];
+  while (stack.length > 0) {
+    const { rel, depth, stat } = stack.pop();
+    const listed = await listFolder(d, rel === "" ? base : P.join(base, ...rel.split("/")), stat, entryCap - visited);
+    if (!listed.ok) {
+      result.skipped.push({ path: rel, reason: "missing" in listed.failure ? "file-unreadable" : listed.failure.reason });
+      result.complete = false;
+      continue;
+    }
+    visited += listed.entries.length + listed.unsafeNames;
+    if (!listed.complete) {
+      result.complete = false;
+    }
+    const refuseFolder = () => {
+      if (!result.skipped.some((x) => x.path === rel && x.reason === "path-refused"))
+        result.skipped.push({ path: rel, reason: "path-refused" });
+    };
+    if (listed.unsafeNames > 0)
+      refuseFolder();
+    const folders = [];
+    for (const entry of listed.entries) {
+      const child = rel === "" ? entry.name : `${rel}/${entry.name}`;
+      if (child.length > OPENSPEC_LIMITS.relativePathChars) {
+        refuseFolder();
+      } else if (entry.kind === "file") {
+        if (isRelativeFor(d.flavor, entry.name))
+          result.files.push(child);
+        else
+          result.skipped.push({ path: child, reason: "path-refused" });
+      } else if (entry.kind === "link")
+        result.skipped.push({ path: child, reason: "file-linked" });
+      else if (entry.kind === "other")
+        result.skipped.push({ path: child, reason: isRelativeFor(d.flavor, entry.name) ? "file-unreadable" : "path-refused" });
+      else if (!isRelativeFor(d.flavor, entry.name))
+        result.skipped.push({ path: child, reason: "path-refused" });
+      else if (depth + 1 > depthCap) {
+        result.complete = false;
+        result.skipped.push({ path: child, reason: "bound-reached" });
+      } else {
+        const s = await d.lstat(P.join(base, ...child.split("/"))).catch(() => null);
+        if (s === null || s.kind !== "directory" || s.reparse)
+          result.skipped.push({ path: child, reason: s && (s.kind === "link" || s.reparse) ? "file-linked" : "file-unreadable" });
+        else
+          folders.push({ rel: child, depth: depth + 1, stat: s });
+      }
+    }
+    for (let i = folders.length - 1;i >= 0; i--)
+      stack.push(folders[i]);
+    if (!listed.complete)
+      break;
+  }
+  result.files.sort(byCodeUnit2);
+  return result;
+}
+var identityOf = (s) => [
+  s.dev.toString(),
+  s.ino.toString(),
+  s.birthtimeNs > 0n ? `b${s.birthtimeNs}` : `c${s.ctimeNs}`
+];
+function tokenFor(key, flavor, canonical, root, base) {
+  const text = flavor === "win32" ? canonical.toLowerCase() : canonical;
+  return createHmac2("sha256", key).update(JSON.stringify(["openspec-root", 1, text, identityOf(root), identityOf(base)])).digest("base64url");
+}
+async function resolveRoot(d, key, named) {
+  if (!isSupportedDirectory(named, d.flavor))
+    return { state: "invalid" };
+  const P = pathOf(d.flavor);
+  let canonical;
+  try {
+    const resolved = localCanonical(d.flavor, await d.realpath(named));
+    if (resolved === null)
+      return { state: "invalid" };
+    canonical = resolved;
+  } catch (error) {
+    return { state: ["ENOENT", "ENOTDIR"].includes(codeOf(error)) ? "no-openspec-folder" : "openspec-folder-unusable" };
+  }
+  try {
+    const root = await d.lstat(canonical);
+    if (root === null || root.kind !== "directory")
+      return { state: "no-openspec-folder" };
+    const base = P.join(canonical, "openspec");
+    const entry = await d.lstat(base);
+    if (entry === null)
+      return { state: "no-openspec-folder" };
+    if (entry.kind !== "directory" || entry.reparse)
+      return { state: "openspec-folder-unusable" };
+    const resolvedBase = localCanonical(d.flavor, await d.realpath(base));
+    if (resolvedBase === null || !samePath(d.flavor, resolvedBase, base))
+      return { state: "openspec-folder-unusable" };
+    return { state: "ready", facts: { canonical, base, baseStat: entry, token: tokenFor(key, d.flavor, canonical, root, entry) } };
+  } catch (error) {
+    return { state: ["ENOENT", "ENOTDIR"].includes(codeOf(error)) ? "no-openspec-folder" : "openspec-folder-unusable" };
+  }
+}
+var refusedFile = { state: "not-read", reason: "path-refused" };
+function makeRoot(d, key, named, facts) {
+  const confinementBase = facts.base;
+  const now = async () => {
+    const again = await resolveRoot(d, key, named);
+    return again.state === "ready" ? again.facts.token : null;
+  };
+  const baseFailure = async () => {
+    try {
+      const s = await d.lstat(confinementBase);
+      if (s === null)
+        return "file-unreadable";
+      if (s.kind === "link" || s.reparse)
+        return "file-linked";
+      return s.kind === "directory" && sameFile2(s, facts.baseStat) ? null : "file-unreadable";
+    } catch (error) {
+      const f = failureOf(error);
+      return "missing" in f ? "file-unreadable" : f.reason;
+    }
+  };
+  const root = {
+    token: facts.token,
+    facts: { canonicalPath: facts.canonical, confinementBase },
+    matches(token) {
+      if (!isRootToken(token))
+        return false;
+      const a = Buffer.from(facts.token), b = Buffer.from(token);
+      return a.length === b.length && timingSafeEqual(a, b);
+    },
+    async stillCurrent() {
+      return await now().catch(() => null) === facts.token;
+    },
+    async read(relative, limitBytes) {
+      if (!isRelativeFor(d.flavor, relative))
+        return refusedFile;
+      const limit = clampLimit(limitBytes, OPENSPEC_LIMITS.documentBytes);
+      if (limit === null)
+        return refusedFile;
+      try {
+        const stale = await baseFailure();
+        if (stale !== null)
+          return { state: "not-read", reason: stale };
+        const got = await readConfined(d, confinementBase, relative.split("/"), limit, "whole");
+        if (got.state === "missing")
+          return { state: "missing" };
+        if (got.state === "refused")
+          return { state: "not-read", reason: got.reason };
+        const text = decodeText(got.bytes);
+        return text === null ? { state: "not-read", reason: "file-not-text" } : { state: "read", text, bytes: got.bytes.length };
+      } catch {
+        return { state: "not-read", reason: "file-unreadable" };
+      }
+    },
+    async list(relative) {
+      if (relative !== "" && !isRelativeFor(d.flavor, relative))
+        return { state: "not-read", reason: "path-refused" };
+      try {
+        const stale = await baseFailure();
+        if (stale !== null)
+          return { state: "not-read", reason: stale };
+        const parts = relative === "" ? [] : relative.split("/");
+        let before;
+        if (parts.length === 0) {
+          const s = await d.lstat(confinementBase);
+          if (s === null)
+            return { state: "missing" };
+          if (s.kind !== "directory" || s.reparse)
+            return { state: "not-read", reason: "file-linked" };
+          before = s;
+        } else {
+          const found = await locate(d, confinementBase, parts, "directory");
+          if (!found.ok)
+            return "missing" in found.failure ? { state: "missing" } : { state: "not-read", reason: found.failure.reason };
+          before = found.stats[found.stats.length - 1];
+        }
+        const listed = await listFolder(d, parts.length === 0 ? confinementBase : pathOf(d.flavor).join(confinementBase, ...parts), before, OPENSPEC_LIMITS.walkEntries);
+        if (!listed.ok)
+          return "missing" in listed.failure ? { state: "missing" } : { state: "not-read", reason: listed.failure.reason };
+        return { state: "listed", entries: listed.entries, complete: listed.complete && listed.unsafeNames === 0 };
+      } catch {
+        return { state: "not-read", reason: "file-unreadable" };
+      }
+    },
+    async walk(relative, bounds) {
+      if (relative !== "" && !isRelativeFor(d.flavor, relative))
+        return { files: [], skipped: [{ path: "", reason: "path-refused" }], complete: false };
+      try {
+        const stale = await baseFailure();
+        if (stale !== null)
+          return { files: [], skipped: [{ path: "", reason: stale }], complete: false };
+        return await walkFolder(d, confinementBase, relative, bounds);
+      } catch {
+        return { files: [], skipped: [], complete: false };
+      }
+    }
+  };
+  return root;
+}
+function confineToFolder(root, folder) {
+  const valid = isRelativePath(folder);
+  const inside = (relative) => valid && (relative === folder || relative.startsWith(`${folder}/`));
+  return {
+    token: root.token,
+    facts: root.facts,
+    matches: (token) => root.matches(token),
+    stillCurrent: () => root.stillCurrent(),
+    read: async (relative, limitBytes) => inside(relative) ? root.read(relative, limitBytes) : refusedFile,
+    list: async (relative) => inside(relative) ? root.list(relative) : { state: "not-read", reason: "path-refused" },
+    walk: async (relative, bounds) => inside(relative) ? root.walk(relative, bounds) : { files: [], skipped: [{ path: "", reason: "path-refused" }], complete: false }
+  };
+}
+async function canonicalBase(d, base) {
+  if (!isSupportedDirectory(base, d.flavor))
+    return { ok: false, failure: { reason: "path-refused" } };
+  try {
+    const resolved = localCanonical(d.flavor, await d.realpath(base));
+    if (resolved === null)
+      return { ok: false, failure: { reason: "path-refused" } };
+    const s = await d.lstat(resolved);
+    if (s === null || s.kind !== "directory")
+      return { ok: false, failure: { missing: true } };
+    return { ok: true, base: resolved };
+  } catch (error) {
+    return { ok: false, failure: failureOf(error) };
+  }
+}
+function createConfinedReader(options = {}) {
+  const d = options.dialect ?? nodeDialect();
+  const key = options.key ?? randomBytes2(32);
+  if (key.length < 16)
+    throw new RangeError("key");
+  return {
+    async open(directory) {
+      try {
+        const resolved = await resolveRoot(d, key, directory);
+        return resolved.state === "ready" ? { state: "ready", root: makeRoot(d, key, directory, resolved.facts) } : { state: resolved.state };
+      } catch {
+        return { state: "openspec-folder-unusable" };
+      }
+    },
+    async readBounded(request) {
+      try {
+        if (typeof request !== "object" || request === null || request.mode !== "whole" && request.mode !== "head")
+          return { state: "refused", reason: "path-refused" };
+        if (!isRelativeFor(d.flavor, request.relative))
+          return { state: "refused", reason: "path-refused" };
+        const limit = clampLimit(request.limitBytes, -1);
+        if (limit === null || limit < 0)
+          return { state: "refused", reason: "bound-reached" };
+        const base = await canonicalBase(d, request.base);
+        if (!base.ok)
+          return "missing" in base.failure ? { state: "missing" } : { state: "refused", reason: base.failure.reason };
+        return await readConfined(d, base.base, request.relative.split("/"), limit, request.mode);
+      } catch {
+        return { state: "refused", reason: "file-unreadable" };
+      }
+    },
+    async inspect(base, relative) {
+      const missing = { kind: "missing", size: null, changedMs: null };
+      try {
+        if (relative !== "" && !isRelativeFor(d.flavor, relative))
+          return missing;
+        const b = await canonicalBase(d, base);
+        if (!b.ok)
+          return missing;
+        const found = await locate(d, b.base, relative === "" ? [] : relative.split("/"), null);
+        if (!found.ok)
+          return "missing" in found.failure ? missing : found.failure.reason === "file-linked" ? { kind: "link", size: null, changedMs: null } : missing;
+        const s = found.stats[found.stats.length - 1] ?? await d.lstat(b.base);
+        if (s === null)
+          return missing;
+        return { kind: s.kind === "file" && s.nlink > 1n ? "other" : s.kind, size: s.size, changedMs: s.changedMs };
+      } catch {
+        return missing;
+      }
+    }
+  };
+}
+var confinedReader = createConfinedReader();
+
+// service/openspec-read.ts
+var UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+var isSafeEntryName = (value) => isEntryName(value) && !UNSAFE_TEXT.test(value);
+var isArtifactId = (value) => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);
+var isOpaque = (value, max) => typeof value === "string" && value.length >= 1 && value.length <= max && !UNSAFE_TEXT.test(value);
+var isPlain = (value) => typeof value === "object" && value !== null && !Array.isArray(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value));
+var hasKeys = (value, required, optional = []) => {
+  const keys = Object.keys(value);
+  return required.every((key) => keys.includes(key)) && keys.every((key) => required.includes(key) || optional.includes(key));
+};
+var isDirectoryText = (value) => typeof value === "string" && value.length >= 1 && value.length <= OPENSPEC_LIMITS.directoryChars;
+function parseIdentity(value) {
+  if (!isPlain(value) || !hasKeys(value, ["origin", "name", "archive"]))
+    return null;
+  const origin = value.origin;
+  if (!isPlain(origin))
+    return null;
+  if (origin.kind === "worktree" ? !hasKeys(origin, ["kind"]) : !(origin.kind === "store" && hasKeys(origin, ["kind", "storeId"])))
+    return null;
+  if (!isChangeIdentity(value))
+    return null;
+  if (!isSafeEntryName(value.name) || value.archive !== null && !isSafeEntryName(value.archive))
+    return null;
+  return value.origin.kind === "store" ? { origin: { kind: "store", storeId: value.origin.storeId }, name: value.name, archive: value.archive } : { origin: { kind: "worktree" }, name: value.name, archive: value.archive };
+}
+var parseCursor2 = (value) => value === undefined ? null : isOpaque(value, CURSOR_MAX) ? value : undefined;
+function parseOpenSpecRequest(route, body) {
+  if (!isPlain(body) || !isDirectoryText(body.directory))
+    return null;
+  const directory = body.directory;
+  if (route === "changes") {
+    if (!hasKeys(body, ["directory"], ["store", "archived", "cursor"]))
+      return null;
+    if ("store" in body && !isOpenSpecName(body.store))
+      return null;
+    if ("archived" in body && typeof body.archived !== "boolean")
+      return null;
+    const cursor = "cursor" in body ? parseCursor2(body.cursor) : null;
+    if (cursor === undefined)
+      return null;
+    return {
+      directory,
+      ..."store" in body ? { store: body.store } : {},
+      ..."archived" in body ? { archived: body.archived } : {},
+      ...cursor !== null ? { cursor } : {}
+    };
+  }
+  const shape = route === "change" ? { required: ["directory", "token", "identity"], optional: [] } : route === "document" ? { required: ["directory", "token", "identity", "document"], optional: ["cursor"] } : { required: ["directory", "token", "identity", "storeId", "binding"], optional: [] };
+  if (!hasKeys(body, shape.required, shape.optional) || !isRootToken(body.token))
+    return null;
+  const identity = parseIdentity(body.identity);
+  if (identity === null)
+    return null;
+  const base = { directory, token: body.token, identity };
+  if (route === "change")
+    return base;
+  if (route === "document") {
+    if (!isOpaque(body.document, 256))
+      return null;
+    const cursor = "cursor" in body ? parseCursor2(body.cursor) : null;
+    if (cursor === undefined)
+      return null;
+    return { ...base, document: body.document, ...cursor !== null ? { cursor } : {} };
+  }
+  const binding = body.binding;
+  if (!identifier(body.storeId) || !isPlain(binding) || !hasKeys(binding, ["sourceId", "verified"]))
+    return null;
+  if (!(binding.sourceId === null || identifier(binding.sourceId)) || typeof binding.verified !== "boolean")
+    return null;
+  return { ...base, storeId: body.storeId, binding: { sourceId: binding.sourceId, verified: binding.verified } };
+}
+var FACT_ONLY = new Set(["archived-from-files", "moved-with-archive", "stores-need-command", "recorded-path-ambiguous", "source-unverified"]);
+function completenessOf2(...parts) {
+  const reasons = [];
+  let complete = true;
+  for (const part of parts) {
+    const list = Array.isArray(part) ? part : part.reasons;
+    if (!Array.isArray(part) && !part.complete)
+      complete = false;
+    for (const reason of list)
+      if (!reasons.includes(reason))
+        reasons.push(reason);
+  }
+  if (reasons.some((reason) => !FACT_ONLY.has(reason)))
+    complete = false;
+  return { complete, reasons };
+}
+var fileRoute2 = (reason) => ({ kind: "file", reason, version: null, limitedToDefaultSchema: true });
+var MAX_GAPS = 4;
+function gapsOf(gaps) {
+  const seen = new Set;
+  const out = [];
+  for (const gap of gaps) {
+    const file = gap.file !== undefined && isRelativePath(gap.file) ? gap.file : undefined;
+    const key = `${gap.reason}\x00${file ?? ""}`;
+    if (seen.has(key))
+      continue;
+    seen.add(key);
+    out.push(file === undefined ? { reason: gap.reason } : { reason: gap.reason, file });
+  }
+  return out.length > MAX_GAPS ? [...out.slice(0, MAX_GAPS - 1), { reason: "bound-reached" }] : out;
+}
+var UNSAFE_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+function cleanText(value, cap) {
+  const cleaned = value.replace(UNSAFE_CHARS, " ");
+  return { ...capText(cleaned, cap), altered: cleaned !== value };
+}
+function live(signal) {
+  if (signal.aborted)
+    throw new Refusal("unavailable");
+}
+
+class Refusal extends Error {
+  code;
+  constructor(code) {
+    super(code);
+    this.code = code;
+  }
+}
+var refuse = (code) => {
+  throw new Refusal(code);
+};
+var folderOf2 = (identity) => identity.archive === null ? `changes/${identity.name}` : `changes/archive/${identity.archive}`;
+function emptyReading2(identity, reasons) {
+  return {
+    identity,
+    nameValid: isOpenSpecName(identity.name),
+    stage: identity.archive === null ? "unknown" : "archived",
+    taskCounts: { tracking: "unknown", checked: 0, total: null, exact: false },
+    schema: { name: null, resolved: false },
+    artifacts: null,
+    artifactCounts: null,
+    applyRequires: [],
+    applyMissing: [],
+    taskFiles: [],
+    tasks: [],
+    documents: [],
+    gaps: gapsOf(reasons.map((reason) => ({ reason })))
+  };
+}
+var summaryOf2 = (reading) => ({
+  identity: reading.identity,
+  nameValid: reading.nameValid,
+  stage: reading.stage,
+  artifacts: reading.artifactCounts,
+  tasks: reading.taskCounts,
+  gaps: gapsOf(reading.gaps)
+});
+var ARTIFACT_STATUSES = ["done", "ready", "blocked", "skipped"];
+function mapArtifacts(status) {
+  const ids = new Set;
+  const artifacts = [];
+  for (const a of status.artifacts) {
+    if (!isArtifactId(a.id) || ids.has(a.id) || !ARTIFACT_STATUSES.includes(a.status))
+      return null;
+    if (![...a.requires, ...a.missing].every(isArtifactId))
+      return null;
+    ids.add(a.id);
+    artifacts.push({ id: a.id, requires: [...a.requires], status: a.status, missing: [...a.missing] });
+  }
+  if (!status.applyRequires.every(isArtifactId))
+    return null;
+  const skipped = artifacts.filter((a) => a.status === "skipped").length;
+  const counts = { done: artifacts.filter((a) => a.status === "done").length, total: artifacts.length - skipped, skipped, exact: true };
+  const applyRequires = [...status.applyRequires];
+  const applyMissing = applyRequires.filter((id) => !artifacts.some((a) => a.id === id && (a.status === "done" || a.status === "skipped")));
+  return { artifacts, counts, applyRequires, applyMissing };
+}
+function mapTasks(apply, folder, status) {
+  const gaps = [];
+  const files = [];
+  const unavailable = new Set(apply.unavailableFiles.filter((file) => isRelativePath(file)));
+  for (const file of [...new Set([...apply.trackedFiles, ...unavailable])]) {
+    if (!isRelativePath(file)) {
+      gaps.push({ reason: "path-refused" });
+      continue;
+    }
+    if (unavailable.has(file)) {
+      files.push({ file, state: "not-read", reason: "file-unreadable" });
+      gaps.push({ reason: "file-unreadable", file: `${folder}/${file}` });
+    } else
+      files.push({ file, state: "read" });
+  }
+  const rows = [];
+  for (const t of apply.tasks) {
+    if (!isRelativePath(t.file) || !Number.isSafeInteger(t.line) || t.line < 1 || !Number.isSafeInteger(t.number)) {
+      gaps.push({ reason: "path-refused" });
+      continue;
+    }
+    if (rows.length >= OPENSPEC_LIMITS.tasksPerChange) {
+      gaps.push({ reason: "bound-reached" });
+      break;
+    }
+    const text = cleanText(t.text, TEXT_CAPS.taskText);
+    rows.push({ number: t.number, text: text.text, textTruncated: text.truncated || text.altered || t.textTruncated === true, checked: t.checked === true, file: t.file, line: t.line, heading: null });
+  }
+  const { total, complete } = apply.progress;
+  const countsOk = Number.isSafeInteger(total) && Number.isSafeInteger(complete) && total >= 0 && complete >= 0 && complete <= total;
+  const unread = files.some((f) => f.state !== "read");
+  let counts;
+  if (!apply.taskTrackingConfigured)
+    counts = { tracking: "none", checked: 0, total: null, exact: true };
+  else if (!countsOk) {
+    counts = { tracking: "unknown", checked: 0, total: null, exact: false };
+    gaps.push({ reason: "reply-unusable" });
+  } else if (unread)
+    counts = { tracking: "tracked", checked: complete, total: null, exact: false };
+  else if (apply.state === "blocked" && apply.trackedFiles.length === 0) {
+    const needed = status === null ? [] : status.applyRequires;
+    const rows = needed.map((id) => status.artifacts.find((artifact) => artifact.id === id));
+    counts = needed.length > 0 && rows.every((row) => row !== undefined && row.files.length === 0) ? { tracking: "not-written", checked: 0, total: null, exact: true } : { tracking: "tracked", checked: 0, total: null, exact: false };
+  } else
+    counts = { tracking: "tracked", checked: complete, total, exact: true };
+  return { counts, files, gaps, rows };
+}
+function stageFor(reading) {
+  const counts = reading.taskCounts;
+  return stageOf({
+    archived: reading.archived === true,
+    known: reading.schema.resolved && reading.artifacts !== null && counts.tracking !== "unknown" && counts.exact,
+    requiredArtifactMissing: reading.applyMissing.length > 0,
+    tasksTotal: counts.total ?? 0,
+    tasksChecked: counts.checked
+  });
+}
+function mapCommandReading(identity, status, apply, extra = []) {
+  const gaps = [...extra];
+  const artifacts = status === null ? null : mapArtifacts(status);
+  if (artifacts === null && status !== null)
+    gaps.push({ reason: "reply-unusable" });
+  if (status === null && extra.length === 0)
+    gaps.push({ reason: "reply-unusable" });
+  const tasks = apply === null ? null : mapTasks(apply, folderOf2(identity), status);
+  if (tasks)
+    gaps.push(...tasks.gaps);
+  const schemaResolved = status !== null && status.schema != null && isArtifactId(status.schema);
+  if (status !== null && !schemaResolved)
+    gaps.push({ reason: "schema-unresolved" });
+  const partial = {
+    archived: identity.archive !== null,
+    schema: { name: schemaResolved ? status.schema : null, resolved: schemaResolved },
+    artifacts: artifacts?.artifacts ?? null,
+    applyMissing: artifacts?.applyMissing ?? [],
+    taskCounts: tasks?.counts ?? { tracking: "unknown", checked: 0, total: null, exact: false }
+  };
+  return {
+    identity,
+    nameValid: isOpenSpecName(identity.name),
+    stage: stageFor(partial),
+    taskCounts: partial.taskCounts,
+    schema: partial.schema,
+    artifacts: partial.artifacts,
+    artifactCounts: artifacts?.counts ?? null,
+    applyRequires: artifacts?.applyRequires ?? [],
+    applyMissing: partial.applyMissing,
+    taskFiles: tasks?.files ?? [],
+    tasks: tasks?.rows ?? [],
+    documents: [],
+    gaps
+  };
+}
+var COMMAND_CURSOR = "c1.";
+var NAME_CURSOR_CHARS = Math.ceil(OPENSPEC_LIMITS.entryNameChars * 3 * 4 / 3);
+var COMMAND_CURSOR_MAX = COMMAND_CURSOR.length + NAME_CURSOR_CHARS;
+var commandCursor = (lastName) => COMMAND_CURSOR + Buffer.from(lastName, "utf8").toString("base64url");
+function parseCommandCursor(cursor) {
+  if (cursor === null)
+    return { ok: true, after: null };
+  if (!cursor.startsWith(COMMAND_CURSOR) || cursor.length > COMMAND_CURSOR_MAX)
+    return { ok: false };
+  const encoded = cursor.slice(COMMAND_CURSOR.length);
+  if (!/^[A-Za-z0-9_-]+$/.test(encoded))
+    return { ok: false };
+  const name = Buffer.from(encoded, "base64url").toString("utf8");
+  return isSafeEntryName(name) && commandCursor(name) === cursor ? { ok: true, after: name } : { ok: false };
+}
+var FALLBACK_CURSOR = "f1.";
+var fallbackCursor = (reason, inner) => `${FALLBACK_CURSOR}${reason}.${inner}`;
+var CURSOR_MAX = FALLBACK_CURSOR.length + Math.max(...ROUTE_REASONS.map((reason) => reason.length)) + 1 + 2 + NAME_CURSOR_CHARS;
+function parseFallbackCursor(cursor) {
+  if (!cursor.startsWith(FALLBACK_CURSOR))
+    return null;
+  const rest = cursor.slice(FALLBACK_CURSOR.length);
+  const dot = rest.indexOf(".");
+  if (dot < 1)
+    return null;
+  const reason = rest.slice(0, dot);
+  return ROUTE_REASONS.includes(reason) ? { reason, inner: rest.slice(dot + 1) } : null;
+}
+var byCodeUnit3 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+function createReadingFacade(deps, options = {}) {
+  const deadlineMs = options.requestDeadlineMs ?? OPENSPEC_LIMITS.requestDeadlineMs;
+  const budget = options.replyBytes ?? OPENSPEC_LIMITS.replyBytes;
+  const { reader, files, command, evidence } = deps;
+  const flights = new Map;
+  function bounded(work, onTimeout, ms = deadlineMs) {
+    const controller = new AbortController;
+    let timer;
+    const ended = new Promise((resolve, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        try {
+          resolve(onTimeout());
+        } catch (error) {
+          reject(error);
+        }
+      }, ms);
+    });
+    const running = work(controller.signal);
+    running.catch(() => {
+      return;
+    });
+    return Promise.race([running, ended]).finally(() => clearTimeout(timer));
+  }
+  function execute(rootId, key, work, onTimeout) {
+    if (command === null)
+      return bounded(work, onTimeout);
+    const held = flights.get(rootId);
+    if (held)
+      return held.key === key ? held.promise : Promise.reject(new Refusal("busy"));
+    const entry = { key, promise: undefined };
+    entry.promise = bounded(work, onTimeout).finally(() => {
+      if (flights.get(rootId) === entry)
+        flights.delete(rootId);
+    });
+    flights.set(rootId, entry);
+    return entry.promise;
+  }
+  async function guard(run) {
+    try {
+      return { ok: true, reply: await run() };
+    } catch (error) {
+      return { ok: false, code: error instanceof Refusal ? error.code : "unavailable" };
+    }
+  }
+  async function open(directory) {
+    const opened = await reader.open(directory);
+    if (opened.state === "invalid")
+      return refuse("invalid");
+    return opened.state === "ready" ? { state: "ready", root: opened.root } : { state: opened.state };
+  }
+  async function openForToken(directory) {
+    const opened = await open(directory);
+    return opened.state === "ready" ? opened.root : refuse("conflict");
+  }
+  async function current(...roots) {
+    for (const root of roots)
+      if (!await root.stillCurrent())
+        refuse("conflict");
+  }
+  async function storesOf(root, signal) {
+    if (command === null)
+      return { reason: "stores-need-command" };
+    live(signal);
+    const result = await command.stores(root, signal);
+    if (result.ok)
+      return { list: result.value.filter((store) => isOpenSpecName(store.id)) };
+    if (result.outcome === "conflict")
+      return refuse("conflict");
+    return { reason: result.outcome === "failed" ? result.reason : "stores-need-command" };
+  }
+  async function scopeOf(root, identity, token, signal) {
+    const { origin } = identity;
+    if (origin.kind === "worktree")
+      return root.matches(token) ? { root, store: null } : refuse("conflict");
+    const stores = await storesOf(root, signal);
+    if ("reason" in stores)
+      return refuse("conflict");
+    const entry = stores.list.find((store) => store.id === origin.storeId);
+    if (!entry || entry.root.state !== "ready" || !entry.root.root.matches(token))
+      return refuse("conflict");
+    return { root: entry.root.root, store: origin.storeId };
+  }
+  async function listNames(root, archived) {
+    const listed = await root.list(archived ? "changes/archive" : "changes");
+    if (listed.state === "missing")
+      return { names: [], complete: true };
+    if (listed.state === "not-read")
+      return { unreadable: listed.reason };
+    const names = listed.entries.filter((entry) => entry.kind === "directory" && isSafeEntryName(entry.name) && (archived || entry.name !== "archive")).map((entry) => entry.name);
+    return { names, complete: listed.complete };
+  }
+  async function chooseRoute(root, signal) {
+    if (command === null)
+      return { use: "file", route: fileRoute2("command-disabled") };
+    live(signal);
+    const probed = await command.probe(root, signal);
+    if (probed.ok) {
+      const version = probed.value.version;
+      if (parsePlainVersion(version) === null)
+        return { use: "file", route: fileRoute2("version-not-plain") };
+      if (!isTestedRelease(version))
+        return { use: "file", route: { ...fileRoute2("version-not-tested"), version } };
+      return { use: "command", route: { kind: "command", reason: null, version, limitedToDefaultSchema: false } };
+    }
+    if (probed.outcome === "conflict")
+      return refuse("conflict");
+    if (probed.outcome === "failed")
+      return refuse("unavailable");
+    return { use: "file", route: fileRoute2(probed.reason) };
+  }
+  const DOCUMENT_KINDS = ["proposal", "design", "spec", "tasks", "artifact"];
+  const DOCUMENT_STATES = ["listed", "not-written", "not-read"];
+  const isCount = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  function cleanSummary(identity, summary) {
+    const artifacts = summary.artifacts;
+    const tasks = summary.tasks;
+    return {
+      identity,
+      nameValid: isOpenSpecName(identity.name),
+      stage: summary.stage === "unknown" || isStage(summary.stage) ? summary.stage : "unknown",
+      artifacts: artifacts !== null && isCount(artifacts.done) && isCount(artifacts.total) && isCount(artifacts.skipped) ? { done: artifacts.done, total: artifacts.total, skipped: artifacts.skipped, exact: artifacts.exact === true } : null,
+      tasks: cleanCounts(tasks),
+      gaps: gapsOf(summary.gaps)
+    };
+  }
+  function cleanCounts(counts) {
+    const unknown = { tracking: "unknown", checked: 0, total: null, exact: false };
+    if (!["tracked", "none", "not-written", "unknown"].includes(counts.tracking))
+      return unknown;
+    if (!isCount(counts.checked) || !(counts.total === null || isCount(counts.total)))
+      return unknown;
+    const exact = counts.exact === true && (counts.total !== null || counts.tracking === "not-written" || counts.tracking === "none");
+    return { tracking: counts.tracking, checked: counts.checked, total: counts.total, exact };
+  }
+  function cleanReading(identity, reading, extra) {
+    const gaps = [...reading.gaps, ...extra];
+    const tasks = [];
+    for (const task of reading.tasks) {
+      if (!isRelativePath(task.file) || !isCount(task.number) || !isCount(task.line)) {
+        gaps.push({ reason: "path-refused" });
+        continue;
+      }
+      if (tasks.length >= OPENSPEC_LIMITS.tasksPerChange) {
+        gaps.push({ reason: "bound-reached" });
+        break;
+      }
+      const text = cleanText(task.text, TEXT_CAPS.taskText);
+      const heading = task.heading === null ? null : cleanText(task.heading, TEXT_CAPS.heading).text;
+      tasks.push({ number: task.number, text: text.text, textTruncated: task.textTruncated === true || text.truncated || text.altered, checked: task.checked === true, file: task.file, line: task.line, heading });
+    }
+    const documents = [];
+    for (const doc of reading.documents) {
+      if (!isRelativePath(doc.path) || !isOpaque(doc.id, 256) || !DOCUMENT_KINDS.includes(doc.kind) || !DOCUMENT_STATES.includes(doc.state)) {
+        gaps.push({ reason: "path-refused" });
+        continue;
+      }
+      if (documents.length >= OPENSPEC_LIMITS.filesPerChange) {
+        gaps.push({ reason: "bound-reached" });
+        break;
+      }
+      documents.push({
+        id: doc.id,
+        path: doc.path,
+        kind: doc.kind,
+        state: doc.state,
+        capability: doc.capability === null ? null : cleanText(doc.capability, TEXT_CAPS.artifactId).text,
+        artifact: doc.artifact === null ? null : cleanText(doc.artifact, TEXT_CAPS.artifactId).text,
+        ...doc.reason !== undefined ? { reason: doc.reason } : {}
+      });
+    }
+    const taskFiles = [];
+    for (const file of reading.taskFiles) {
+      if (!isRelativePath(file.file)) {
+        gaps.push({ reason: "path-refused" });
+        continue;
+      }
+      taskFiles.push(file.reason !== undefined ? { file: file.file, state: file.state, reason: file.reason } : { file: file.file, state: file.state });
+    }
+    const artifacts = reading.artifacts === null ? null : reading.artifacts.filter((a) => isArtifactId(a.id)).map((a) => ({ id: a.id, requires: a.requires.filter(isArtifactId), status: a.status, missing: a.missing.filter(isArtifactId) }));
+    const counts = reading.artifactCounts;
+    return {
+      identity,
+      nameValid: isOpenSpecName(identity.name),
+      stage: reading.stage === "unknown" || isStage(reading.stage) ? reading.stage : "unknown",
+      taskCounts: cleanCounts(reading.taskCounts),
+      schema: { name: reading.schema.name === null ? null : cleanText(reading.schema.name, TEXT_CAPS.schemaName).text, resolved: reading.schema.resolved === true },
+      artifacts,
+      artifactCounts: counts !== null && isCount(counts.done) && isCount(counts.total) && isCount(counts.skipped) ? { done: counts.done, total: counts.total, skipped: counts.skipped, exact: counts.exact === true } : null,
+      applyRequires: reading.applyRequires.filter(isArtifactId),
+      applyMissing: reading.applyMissing.filter(isArtifactId),
+      taskFiles,
+      tasks,
+      documents,
+      gaps: gapsOf(gaps)
+    };
+  }
+  async function enrich(scope, identity, reading, progress, signal) {
+    const folder = folderOf2(identity);
+    const view = confineToFolder(scope.root, folder);
+    const taskFiles = [];
+    const gaps = reading.gaps.filter((gap) => !(gap.reason === "file-unreadable" && gap.file !== undefined));
+    const tasks = reading.tasks.map((task) => ({ ...task }));
+    const allNames = [...new Set([...reading.taskFiles.map((file) => file.file), ...tasks.map((task) => task.file)])];
+    const names = allNames.slice(0, OPENSPEC_LIMITS.filesPerChange);
+    const beyond = allNames.slice(OPENSPEC_LIMITS.filesPerChange);
+    if (beyond.length > 0)
+      gaps.push({ reason: "bound-reached" });
+    const unreadBeyond = beyond.some((file) => reading.taskFiles.some((f) => f.file === file && f.state === "not-read"));
+    let cut = false;
+    for (const file of names) {
+      if (signal.aborted) {
+        gaps.push({ reason: "request-timed-out" });
+        cut = true;
+        break;
+      }
+      const reported = reading.taskFiles.find((f) => f.file === file);
+      const read = await view.read(`${folder}/${file}`);
+      if (read.state === "read") {
+        const rows = tasks.filter((task) => task.file === file);
+        const headings = files.headingsAt(read.text, rows.map((task) => task.line));
+        rows.forEach((row, index) => {
+          const h = headings[index];
+          row.heading = typeof h === "string" ? cleanText(h, TEXT_CAPS.heading).text : null;
+        });
+        if (reported?.state === "not-read") {
+          taskFiles.push({ file, state: "not-read", reason: reported.reason ?? "file-unreadable" });
+          gaps.push({ reason: "file-unreadable", file: `${folder}/${file}` });
+        } else
+          taskFiles.push({ file, state: "read" });
+      } else if (read.state === "missing") {
+        taskFiles.push({ file, state: "not-written" });
+      } else {
+        taskFiles.push({ file, state: "not-read", reason: read.reason });
+        gaps.push({ reason: read.reason, file: `${folder}/${file}` });
+      }
+    }
+    let taskCounts = reading.taskCounts;
+    if (taskCounts.tracking === "tracked" && !taskCounts.exact && !unreadBeyond && taskFiles.length > 0 && taskFiles.every((file) => file.state !== "not-read")) {
+      taskCounts = taskFiles.every((file) => file.state === "not-written") ? { tracking: "not-written", checked: 0, total: null, exact: true } : { tracking: "tracked", checked: progress.complete, total: progress.total, exact: true };
+    }
+    if (taskCounts.tracking === "tracked" && taskFiles.some((file) => file.state === "not-read")) {
+      taskCounts = { tracking: "tracked", checked: taskCounts.checked, total: null, exact: false };
+    }
+    if (cut && taskCounts.tracking === "tracked")
+      taskCounts = { tracking: "tracked", checked: taskCounts.checked, total: null, exact: false };
+    const next = { ...reading, taskFiles, tasks, taskCounts, gaps: gapsOf(gaps) };
+    return { ...next, stage: stageFor({ ...next, archived: reading.identity.archive !== null }) };
+  }
+  const WALK_REASONS = ["file-linked", "bound-reached", "path-refused", "file-not-text", "file-oversized", "file-unreadable"];
+  const DEFAULT_SCHEMA = "spec-driven";
+  const isDefaultLayout = (file) => ["proposal.md", "design.md", "tasks.md"].includes(file) || file.startsWith("specs/") && file.endsWith(".md");
+  const isPlainOutput = (file) => isRelativePath(file) && !/[*?[\]{}!]/.test(file) && !file.split("/").some((part) => part.startsWith("."));
+  async function documentsOf(scope, identity, command) {
+    try {
+      const tracked = new Map(command.taskFiles.map((file) => [file.file, file]));
+      const artifactOf = new Map;
+      for (const artifact of command.status.artifacts)
+        for (const file of artifact.files)
+          if (!artifactOf.has(file))
+            artifactOf.set(file, artifact.id);
+      const reported = new Set([...artifactOf.keys(), ...tracked.keys()]);
+      const custom = command.status.schema !== DEFAULT_SCHEMA || [...reported].some((file) => !isDefaultLayout(file));
+      const unwritten = custom ? command.status.artifacts.filter((a) => a.status !== "skipped" && a.files.length === 0 && isPlainOutput(a.outputPattern)).map((a) => ({ path: a.outputPattern, artifact: a.id })) : [];
+      const facts = await files.readChange(scope.root, identity, { otherFiles: custom, unwritten });
+      if (facts === null)
+        return { documents: [], gaps: [{ reason: "file-unreadable" }] };
+      const cleaned = cleanReading(identity, facts.reading, []);
+      const gaps = cleaned.gaps.filter((gap) => WALK_REASONS.includes(gap.reason));
+      for (const reason of facts.completeness.reasons)
+        if (WALK_REASONS.includes(reason) && !gaps.some((gap) => gap.reason === reason))
+          gaps.push({ reason });
+      const documents = cleaned.documents.map((doc) => {
+        if (doc.kind !== "artifact" || doc.state === "not-written")
+          return doc;
+        const task = tracked.get(doc.path);
+        if (task !== undefined) {
+          const unread = task.state === "not-read" && doc.state === "listed";
+          return { ...doc, kind: "tasks", artifact: null, ...unread ? { state: "not-read", reason: task.reason ?? "file-unreadable" } : {} };
+        }
+        const named = artifactOf.get(doc.path);
+        return named !== undefined && isArtifactId(named) ? { ...doc, artifact: named } : doc;
+      });
+      if (custom && !gaps.some((gap) => gap.reason === "bound-reached")) {
+        const listed = new Set(documents.map((doc) => doc.path));
+        const folder = folderOf2(identity);
+        for (const file of [...reported].filter((f) => tracked.get(f)?.state !== "not-written").sort()) {
+          if (!listed.has(file) && isRelativePath(file) && !gaps.some((gap) => gap.file === `${folder}/${file}`))
+            gaps.push({ reason: "file-unreadable", file: `${folder}/${file}` });
+        }
+      }
+      return { documents, gaps };
+    } catch {
+      return { documents: [], gaps: [{ reason: "file-unreadable" }] };
+    }
+  }
+  async function loadChange(root, scope, identity, signal, acc) {
+    const archived = identity.archive !== null;
+    const choice = await chooseRoute(root, signal);
+    acc.route = choice.route;
+    let route = choice.route;
+    const listed = await listNames(scope.root, archived);
+    if ("unreadable" in listed)
+      return { route, reading: emptyReading2(identity, [listed.unreadable]), completeness: completenessOf2([listed.unreadable]), scope };
+    if (!listed.names.includes(archived ? identity.archive : identity.name))
+      return refuse("not-found");
+    if (choice.use === "command" && !archived && isOpenSpecName(identity.name)) {
+      const readScope = { root: scope.root, store: scope.store, signal };
+      live(signal);
+      const status = await command.status(readScope, identity.name);
+      if (status.ok)
+        live(signal);
+      const apply = status.ok ? await command.apply(readScope, identity.name) : status;
+      if (status.ok && apply.ok) {
+        let reading = mapCommandReading(identity, status.value, apply.value);
+        reading = await enrich(scope, identity, reading, apply.value.progress, signal);
+        const docs = await documentsOf(scope, identity, { status: status.value, taskFiles: reading.taskFiles });
+        reading = { ...reading, documents: docs.documents, gaps: gapsOf([...reading.gaps, ...docs.gaps]) };
+        return { route, reading, completeness: completenessOf2(reading.gaps.map((gap) => gap.reason)), scope };
+      }
+      const failure = status.ok ? apply : status;
+      if (failure.outcome === "conflict")
+        return refuse("conflict");
+      if (failure.outcome === "unsupported")
+        route = fileRoute2(failure.reason);
+      else {
+        route = { ...route, limitedToDefaultSchema: true };
+        const facts = await files.readChange(scope.root, identity);
+        if (facts === null)
+          return refuse("not-found");
+        const reading = cleanReading(identity, facts.reading, [{ reason: failure.reason }]);
+        return { route, reading, completeness: completenessOf2(facts.completeness, [failure.reason]), scope };
+      }
+    }
+    const facts = await files.readChange(scope.root, identity);
+    if (facts === null)
+      return refuse("not-found");
+    const extra = [];
+    if (route.kind === "command") {
+      route = { ...route, limitedToDefaultSchema: true };
+      if (archived)
+        extra.push("archived-from-files");
+    }
+    const reading = cleanReading(identity, facts.reading, []);
+    return { route, reading, completeness: completenessOf2(facts.completeness, extra, reading.gaps.map((gap) => gap.reason)), scope };
+  }
+  function fitChange(loaded) {
+    const slack = 96;
+    const probe = completenessOf2(loaded.completeness, ["budget-reached"]);
+    const fits = (reading, completeness) => jsonBytes({ route: loaded.route, reading, completeness }) <= budget;
+    let head = { ...loaded.reading, tasks: [], documents: [] };
+    let trimmed = false;
+    const shellBytes = (reading) => jsonBytes({ route: loaded.route, reading, completeness: probe }) + slack;
+    const lists = ["applyRequires", "applyMissing", "taskFiles", "artifacts"];
+    while (shellBytes(head) > budget) {
+      let largest = null;
+      let largestBytes = 0;
+      for (const key of lists) {
+        const list = head[key];
+        if (list === null || list.length === 0)
+          continue;
+        const bytes = jsonBytes(list);
+        if (bytes > largestBytes) {
+          largest = key;
+          largestBytes = bytes;
+        }
+      }
+      if (largest === null)
+        break;
+      const list = head[largest];
+      head = { ...head, [largest]: list.slice(0, Math.floor(list.length / 2)) };
+      trimmed = true;
+    }
+    const docs = takeWithinBudget(loaded.reading.documents, shellBytes(head), budget);
+    const rest = takeWithinBudget(loaded.reading.tasks, shellBytes(head) + jsonBytes(docs.items), budget);
+    const omitted = docs.omitted + rest.omitted;
+    let completeness = omitted > 0 || trimmed ? probe : loaded.completeness;
+    let reading = { ...head, tasks: rest.items, documents: docs.items };
+    if (!fits(reading, completeness)) {
+      reading = { ...loaded.reading, tasks: [], documents: [], artifacts: loaded.reading.artifacts === null ? null : [], taskFiles: [], applyRequires: [], applyMissing: [], gaps: gapsOf(loaded.reading.gaps).slice(0, 1) };
+      completeness = probe;
+    }
+    return { route: loaded.route, reading, completeness };
+  }
+  function fitChanges(base, changes, resumeAfter) {
+    let head = base;
+    let storesCut = false;
+    if (head.stores.state === "listed") {
+      const kept = takeWithinBudget(head.stores.stores, jsonBytes({ ...head, stores: { state: "listed", stores: [] }, changes: [] }) + 96, Math.floor(budget / 2));
+      if (kept.omitted > 0) {
+        head = { ...head, stores: { state: "listed", stores: kept.items } };
+        storesCut = true;
+      }
+    }
+    const withMark = (part, marked) => marked ? { ...part, completeness: completenessOf2(part.completeness, ["budget-reached"]) } : part;
+    const kept = takeWithinBudget(changes, jsonBytes({ ...withMark(head, storesCut), changes: [] }) + 96, budget);
+    const last = kept.items[kept.items.length - 1];
+    const next = kept.omitted === 0 ? head.next : resumeAfter && last !== undefined ? resumeAfter(last) : null;
+    let reply = { ...withMark(head, storesCut || kept.omitted > 0), next, changes: kept.items };
+    if (jsonBytes(reply) > budget)
+      reply = { ...reply, changes: [], next: null, completeness: completenessOf2(reply.completeness, ["budget-reached"]) };
+    if (jsonBytes(reply) > budget && reply.stores.state === "listed")
+      reply = { ...reply, stores: { state: "listed", stores: [] } };
+    return reply;
+  }
+  const originFor = (scope) => scope.store === null ? { kind: "worktree" } : { kind: "store", storeId: scope.store };
+  async function fileSummaries(scope, archived, cursor) {
+    if (cursor !== null && (!isListCursor(cursor) || cursor[0] !== (archived ? "a" : "c")))
+      return refuse("invalid");
+    const listing = await files.listChanges(scope.root, { archived, cursor });
+    const reasons = [...listing.completeness.reasons];
+    if (!listing.completeness.complete && reasons.length === 0)
+      reasons.push("bound-reached");
+    const summaries = [];
+    const cap = archived ? OPENSPEC_LIMITS.archivedChangesPerPage : OPENSPEC_LIMITS.activeChangesPerPage;
+    const surplus = listing.changes.length > cap;
+    if (surplus)
+      reasons.push("bound-reached");
+    for (const summary of surplus ? listing.changes.slice(0, cap) : listing.changes) {
+      const { name, archive } = summary.identity;
+      const identity = { origin: originFor(scope), name, archive };
+      if (!isChangeIdentity(identity) || !isSafeEntryName(name) || archive !== null && !isSafeEntryName(archive) || archive !== null !== archived) {
+        reasons.push("path-refused");
+        continue;
+      }
+      const clean = cleanSummary(identity, summary);
+      summaries.push(clean);
+      for (const gap of clean.gaps)
+        reasons.push(gap.reason);
+    }
+    const next = !surplus && listing.next !== null && isOpaque(listing.next, 1024) ? listing.next : null;
+    return { summaries, next, reasons };
+  }
+  async function commandPage(scope, cursor, signal, out) {
+    const parsed = parseCommandCursor(cursor);
+    if (!parsed.ok)
+      return { ok: false, badCursor: true };
+    const readScope = { root: scope.root, store: scope.store, signal };
+    live(signal);
+    const list = await command.list(readScope, false);
+    if (!list.ok)
+      return { ok: false, result: list };
+    live(signal);
+    const all = await command.statusAll(readScope);
+    if (!all.ok)
+      return { ok: false, result: all };
+    const onDisk = await listNames(scope.root, false);
+    const reasons = [];
+    if ("unreadable" in onDisk)
+      return { ok: true, next: null, reasons: [onDisk.unreadable, "reply-unusable"] };
+    if (!onDisk.complete)
+      reasons.push("bound-reached");
+    const known = new Set(onDisk.names);
+    const rows = [...new Set(list.value.map((row) => row.name))].filter((name) => {
+      const ok = isSafeEntryName(name) && known.has(name);
+      if (!ok)
+        reasons.push("reply-unusable");
+      return ok;
+    }).sort(byCodeUnit3);
+    const start = parsed.after === null ? 0 : rows.findIndex((name) => name > parsed.after);
+    const slice = start < 0 ? [] : rows.slice(start, start + OPENSPEC_LIMITS.activeChangesPerPage);
+    const more = start >= 0 && start + slice.length < rows.length;
+    for (const name of slice) {
+      if (signal.aborted) {
+        reasons.push("request-timed-out");
+        break;
+      }
+      const identity = { origin: originFor(scope), name, archive: null };
+      if (!isOpenSpecName(name)) {
+        const facts = await files.readChange(scope.root, identity);
+        if (facts === null) {
+          reasons.push("reply-unusable");
+          continue;
+        }
+        const summary = summaryOf2(cleanReading(identity, facts.reading, []));
+        out.push(summary);
+        for (const gap of summary.gaps)
+          reasons.push(gap.reason);
+        continue;
+      }
+      live(signal);
+      const applied = await command.apply(readScope, name);
+      if (!applied.ok && applied.outcome === "conflict")
+        return { ok: false, result: applied };
+      const extra = applied.ok ? [] : [{ reason: applied.outcome === "failed" ? applied.reason : "reply-unusable" }];
+      let mapped = mapCommandReading(identity, all.value.find((status) => status.name === name) ?? null, applied.ok ? applied.value : null, extra);
+      if (applied.ok)
+        mapped = await enrich(scope, identity, mapped, applied.value.progress, signal);
+      const summary = summaryOf2(mapped);
+      out.push(summary);
+      for (const gap of summary.gaps)
+        reasons.push(gap.reason);
+    }
+    const last = slice[slice.length - 1];
+    return { ok: true, next: more && last !== undefined ? commandCursor(last) : null, reasons };
+  }
+  async function doChanges(request) {
+    const opened = await open(request.directory);
+    if (opened.state !== "ready") {
+      const reason = opened.state;
+      return {
+        route: fileRoute2("command-disabled"),
+        root: { state: opened.state, token: null },
+        stores: { state: "unavailable", reason },
+        changes: [],
+        next: null,
+        completeness: completenessOf2([reason])
+      };
+    }
+    const root = opened.root;
+    const archived = request.archived === true;
+    const cursor = request.cursor ?? null;
+    const acc = { route: null, stores: null, summaries: [], scope: null };
+    const timedOut = () => fitChanges({
+      route: acc.route ?? fileRoute2("command-disabled"),
+      root: { state: "ready", token: acc.scope?.root.token ?? root.token },
+      stores: acc.stores ?? { state: "unavailable", reason: "request-timed-out" },
+      next: null,
+      completeness: completenessOf2(["request-timed-out"])
+    }, acc.summaries);
+    const key = JSON.stringify(["changes", root.token, request.store ?? null, archived, cursor]);
+    const run = async (signal) => {
+      const choice = await chooseRoute(root, signal);
+      acc.route = choice.route;
+      let route = choice.route;
+      let stores = { state: "unavailable", reason: "stores-need-command" };
+      let scope = { root, store: null };
+      let rootToken = root.token;
+      const reasons = [];
+      if (choice.use === "command") {
+        const found = await storesOf(root, signal);
+        stores = "list" in found ? { state: "listed", stores: found.list.map((store) => ({ id: store.id })) } : { state: "unavailable", reason: found.reason };
+        acc.stores = stores;
+        if (request.store !== undefined) {
+          const entry = "list" in found ? found.list.find((store) => store.id === request.store) : undefined;
+          if (!entry)
+            return fitChanges({ route, root: { state: "ready", token: null }, stores, next: null, completeness: completenessOf2(["list" in found ? "store-not-registered" : "store-unavailable"]) }, []);
+          if (entry.root.state !== "ready")
+            return fitChanges({ route, root: { state: entry.root.state === "invalid" ? "openspec-folder-unusable" : entry.root.state, token: null }, stores, next: null, completeness: completenessOf2(["store-unavailable"]) }, []);
+          scope = { root: entry.root.root, store: entry.id };
+          rootToken = scope.root.token;
+        }
+      } else {
+        acc.stores = stores;
+        if (request.store !== undefined)
+          return fitChanges({ route, root: { state: "ready", token: null }, stores, next: null, completeness: completenessOf2(["stores-need-command"]) }, []);
+      }
+      acc.scope = scope;
+      let next = null;
+      let pagedByCommand = false;
+      const resumed = cursor !== null ? parseFallbackCursor(cursor) : null;
+      if (cursor !== null && cursor.startsWith(FALLBACK_CURSOR) && resumed === null)
+        return refuse("invalid");
+      if (resumed !== null) {
+        route = fileRoute2(resumed.reason);
+        const listing = await fileSummaries(scope, archived, resumed.inner);
+        acc.summaries.push(...listing.summaries);
+        reasons.push(...listing.reasons);
+        next = listing.next === null ? null : fallbackCursor(resumed.reason, listing.next);
+      } else if (choice.use === "command" && !archived) {
+        if (cursor !== null && !cursor.startsWith(COMMAND_CURSOR))
+          return refuse("conflict");
+        const page = await commandPage(scope, cursor, signal, acc.summaries);
+        if ("badCursor" in page)
+          return refuse("conflict");
+        if (page.ok) {
+          next = page.next;
+          reasons.push(...page.reasons);
+          pagedByCommand = true;
+        } else if (page.result.outcome === "conflict")
+          return refuse("conflict");
+        else {
+          acc.summaries.length = 0;
+          const fallback = await fileSummaries(scope, false, null);
+          acc.summaries.push(...fallback.summaries);
+          reasons.push(...fallback.reasons);
+          if (page.result.outcome === "unsupported") {
+            route = fileRoute2(page.result.reason);
+            next = fallback.next === null ? null : fallbackCursor(page.result.reason, fallback.next);
+          } else {
+            route = { ...route, limitedToDefaultSchema: true };
+            reasons.push(page.result.reason);
+            if (fallback.next !== null)
+              reasons.push("bound-reached");
+          }
+        }
+      } else {
+        if (cursor !== null && cursor.startsWith(COMMAND_CURSOR))
+          return refuse("conflict");
+        const listing = await fileSummaries(scope, archived, cursor);
+        acc.summaries.push(...listing.summaries);
+        next = listing.next;
+        reasons.push(...listing.reasons);
+        if (choice.use === "command") {
+          route = { ...route, limitedToDefaultSchema: true };
+          reasons.push("archived-from-files");
+        }
+      }
+      return fitChanges({ route, root: { state: "ready", token: rootToken }, stores, next, completeness: completenessOf2(reasons) }, acc.summaries, pagedByCommand ? (last) => commandCursor(last.identity.name) : undefined);
+    };
+    const shared = await execute(root.facts.canonicalPath, key, async (signal) => {
+      const reply = await run(signal);
+      return { reply, scope: acc.scope };
+    }, () => ({ reply: timedOut(), scope: acc.scope }));
+    await current(root, ...shared.scope && shared.scope.root !== root ? [shared.scope.root] : []);
+    return shared.reply;
+  }
+  async function loadFor(request) {
+    const root = await openForToken(request.directory);
+    if (request.identity.origin.kind === "worktree" && !root.matches(request.token))
+      return refuse("conflict");
+    const acc = { route: null };
+    const loaded = await execute(root.facts.canonicalPath, JSON.stringify(["change", request.identity, request.token]), async (signal) => {
+      const scope = await scopeOf(root, request.identity, request.token, signal);
+      return loadChange(root, scope, request.identity, signal, acc);
+    }, () => ({ route: acc.route ?? fileRoute2("command-disabled"), reading: emptyReading2(request.identity, ["request-timed-out"]), completeness: completenessOf2(["request-timed-out"]), scope: null }));
+    return { root, loaded };
+  }
+  async function doChange(request) {
+    const { root, loaded } = await loadFor(request);
+    const reply = fitChange(loaded);
+    await current(root, ...loaded.scope && loaded.scope.root !== root ? [loaded.scope.root] : []);
+    return reply;
+  }
+  async function doDocument(request) {
+    const root = await openForToken(request.directory);
+    if (request.identity.origin.kind === "worktree" && !root.matches(request.token))
+      return refuse("conflict");
+    const run = async (signal) => {
+      const scope = await scopeOf(root, request.identity, request.token, signal);
+      const archived = request.identity.archive !== null;
+      const listed = await listNames(scope.root, archived);
+      if ("unreadable" in listed)
+        return refuse("unavailable");
+      if (!listed.names.includes(archived ? request.identity.archive : request.identity.name))
+        return refuse("not-found");
+      const read = await files.readDocumentDetailed(scope.root, request.identity, request.document, request.cursor ?? null, { otherFiles: true });
+      if (read.state === "unknown")
+        return refuse("not-found");
+      if (read.state === "not-read") {
+        if (!INCOMPLETE_REASONS.includes(read.reason))
+          return refuse("unavailable");
+        const entry = await files.readChange(scope.root, request.identity, { otherFiles: true });
+        const listedAs = entry === null ? undefined : entry.reading.documents.find((doc) => doc.id === request.document);
+        if (listedAs === undefined || !isRelativePath(listedAs.path))
+          return refuse("not-found");
+        await current(scope.root);
+        return { id: request.document, path: listedAs.path, text: "", next: null, shortened: false, completeness: completenessOf2([read.reason]) };
+      }
+      if (read.state !== "page")
+        return refuse("unavailable");
+      const page = read.page;
+      if (!isRelativePath(page.path) || !isOpaque(page.id, 256))
+        return refuse("unavailable");
+      const text = page.text.length > TEXT_CAPS.documentPage ? capText(page.text, TEXT_CAPS.documentPage) : { text: page.text, truncated: false };
+      const next = page.next !== null && isOpaque(page.next, 1024) ? page.next : null;
+      await current(scope.root);
+      return { id: page.id, path: page.path, text: text.text, next, shortened: page.shortened || text.truncated };
+    };
+    const reply = request.identity.origin.kind === "store" ? await execute(root.facts.canonicalPath, JSON.stringify(["document", request.token, request.identity, request.document, request.cursor ?? null]), run, () => null) : await bounded(run, () => null);
+    if (reply === null)
+      return refuse("unavailable");
+    await current(root);
+    return reply;
+  }
+  async function doEvidence(request) {
+    const unavailable = (reason) => ({ available: false, reason, plans: [], matched: [], unmatched: [], unattached: [], completeness: completenessOf2([reason]) });
+    if (evidence === null) {
+      const opened = await openForToken(request.directory);
+      if (request.identity.origin.kind === "worktree" && !opened.matches(request.token))
+        return refuse("conflict");
+      return unavailable("store-unavailable");
+    }
+    const startedAt = Date.now();
+    const { root, loaded } = await loadFor({ directory: request.directory, token: request.token, identity: request.identity });
+    const { scope, reading } = loaded;
+    if (scope === null)
+      return unavailable("request-timed-out");
+    const remaining = deadlineMs - (Date.now() - startedAt);
+    if (remaining <= 0)
+      return unavailable("request-timed-out");
+    return bounded(async (signal) => {
+      const active = await listNames(scope.root, false);
+      const archivedEntries = await listNames(scope.root, true);
+      const gaps = [];
+      const activeComplete = "names" in active && active.complete;
+      const archivedComplete = "names" in archivedEntries && archivedEntries.complete;
+      if (!activeComplete)
+        gaps.push("names" in active ? "bound-reached" : active.unreadable);
+      if (!archivedComplete)
+        gaps.push("names" in archivedEntries ? "bound-reached" : archivedEntries.unreadable);
+      const tasksComplete = loaded.completeness.complete && reading.taskCounts.exact && reading.taskCounts.tracking !== "unknown" && reading.taskFiles.every((file) => file.state !== "not-read") && reading.tasks.every((task) => !task.textTruncated);
+      if (!tasksComplete) {
+        const cause = loaded.completeness.reasons.find((reason) => !FACT_ONLY.has(reason)) ?? reading.taskFiles.find((file) => file.state === "not-read")?.reason;
+        gaps.push(cause ?? "bound-reached");
+      }
+      if (signal.aborted)
+        return unavailable("request-timed-out");
+      const result = await evidence.lookup({
+        root: scope.root,
+        identity: request.identity,
+        storeId: request.storeId,
+        binding: request.binding,
+        tasks: tasksComplete ? reading.tasks.map((task) => ({ file: task.file, line: task.line, text: task.text })) : [],
+        activeNames: "names" in active ? active.names : [],
+        archivedNames: "names" in archivedEntries ? archivedEntries.names.filter((name) => ARCHIVE_DATE_PREFIX.test(name) && archiveChangeName(name) !== null) : []
+      });
+      if (!result.ok)
+        return refuse(result.code);
+      let reply = result.reply;
+      if (gaps.length > 0) {
+        const dropped = new Set;
+        const key = (plan) => `${plan.source}\x00${plan.plan}`;
+        const plans = reply.plans.filter((link) => {
+          const inferred = link.movedWithArchive && !(activeComplete && archivedComplete) || request.identity.archive === null && !archivedComplete;
+          if (inferred)
+            dropped.add(key(link.plan));
+          return !inferred;
+        });
+        reply = {
+          ...reply,
+          plans,
+          matched: reply.matched.filter((match) => !dropped.has(key(match.plan))),
+          unmatched: reply.unmatched.filter((row) => !dropped.has(key(row.plan)))
+        };
+      }
+      reply = {
+        ...reply,
+        matched: reply.matched.map((match) => ({ ...match, task: { file: match.task.file, line: match.task.line, text: cleanText(typeof match.task.text === "string" ? match.task.text : "", TEXT_CAPS.taskText).text } })),
+        completeness: completenessOf2(reply.completeness, gaps)
+      };
+      if (jsonBytes(reply) > budget) {
+        const unmatched = takeWithinBudget(reply.unmatched, jsonBytes({ ...reply, unmatched: [] }) + 96, budget);
+        reply = { ...reply, unmatched: unmatched.items, completeness: completenessOf2(reply.completeness, ["budget-reached"]) };
+      }
+      await current(root, ...scope.root !== root ? [scope.root] : []);
+      return reply;
+    }, () => unavailable("request-timed-out"), remaining);
+  }
+  return {
+    changes: (request) => guard(() => doChanges(request)),
+    change: (request) => guard(() => doChange(request)),
+    document: (request) => guard(() => doDocument(request)),
+    evidence: (request) => guard(() => doEvidence(request))
+  };
 }
 
 // service/server.ts
@@ -11780,12 +14353,15 @@ var SETUP_HTTP_STATUS = new Map([
     "source-unverified"
   ].map((code) => [code, 409])
 ]);
+var OPENSPEC_PATHS = new Map(Object.entries(OPENSPEC_ROUTES).map(([name, route]) => [route, name]));
+var OPENSPEC_HTTP_STATUS = { invalid: 400, unauthorized: 401, "not-found": 404, "wrong-method": 405, conflict: 409, binding: 409, "source-unverified": 409, busy: 503, unavailable: 503 };
 function managedStepHttpStatus(code) {
   return SETUP_HTTP_STATUS.get(code) ?? 503;
 }
-function createProgressServer(store, token, unavailableCode, setup, onTurnEvent, turnObservations) {
+function createProgressServer(store, token, unavailableCode, setup, onTurnEvent, turnObservations, openspec, openspecOptions) {
   if (!token)
     throw new ProgressError("binding");
+  const openspecFacade = openspec ? createReadingFacade(openspec, openspecOptions) : undefined;
   const expected = Buffer.from(`Bearer ${token}`);
   let standaloneRuns = false, standaloneError = unavailableCode;
   if (!setup && store)
@@ -11796,21 +14372,21 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
     }
   const server = http.createServer({ maxHeaderSize: 32 * 1024 }, async (req, res) => {
     function answer(status, body, ...fallbacks) {
-      let text2 = JSON.stringify(body);
+      let text = JSON.stringify(body);
       for (const fallback of fallbacks) {
-        if (Buffer.byteLength(text2) <= LIMITS.responseBytes)
+        if (Buffer.byteLength(text) <= LIMITS.responseBytes)
           break;
-        text2 = JSON.stringify(fallback);
+        text = JSON.stringify(fallback);
       }
-      if (Buffer.byteLength(text2) > LIMITS.responseBytes) {
+      if (Buffer.byteLength(text) > LIMITS.responseBytes) {
         status = 413;
-        text2 = JSON.stringify({ error: "response-too-large" });
+        text = JSON.stringify({ error: "response-too-large" });
       }
       res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
-      res.end(text2);
+      res.end(text);
     }
     const supplied = Buffer.from(req.headers.authorization ?? "");
-    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
+    if (supplied.length !== expected.length || !timingSafeEqual2(supplied, expected))
       return answer(401, { error: "unauthorized" });
     const admittedAt = process.hrtime.bigint();
     let stepRoute = false, stepVersion = 1, stepStage = "journal";
@@ -11850,6 +14426,47 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         }
         return answer(200, { ok: true });
       }
+      const openspecRoute = openspecFacade ? OPENSPEC_PATHS.get(url.pathname) : undefined;
+      if (openspecFacade && openspecRoute) {
+        const refuse = (code) => answer(OPENSPEC_HTTP_STATUS[code], { error: code });
+        if (url.origin !== "http://127.0.0.1")
+          return refuse("not-found");
+        if (req.method !== "POST") {
+          req.resume();
+          return refuse("wrong-method");
+        }
+        if (url.search || req.url?.includes("#")) {
+          req.resume();
+          return refuse("invalid");
+        }
+        let size = 0;
+        const chunks = [];
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+          const b = Buffer.from(chunk);
+          size += b.length;
+          if (size > LIMITS.requestBytes) {
+            req.resume();
+            return refuse("invalid");
+          }
+          chunks.push(b);
+        }
+        let body;
+        try {
+          body = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks)));
+        } catch {
+          return refuse("invalid");
+        }
+        const request = parseOpenSpecRequest(openspecRoute, body);
+        if (request === null)
+          return refuse("invalid");
+        let result;
+        try {
+          result = await (openspecRoute === "changes" ? openspecFacade.changes(request) : openspecRoute === "change" ? openspecFacade.change(request) : openspecRoute === "document" ? openspecFacade.document(request) : openspecFacade.evidence(request));
+        } catch {
+          return refuse("unavailable");
+        }
+        return result.ok ? answer(200, result.reply) : refuse(result.code);
+      }
       delegationRoute = url.searchParams.has("delegationIntent");
       mentionRoute = url.pathname === MENTIONS_SEARCH_PATH || url.pathname === MENTIONS_RESOLVE_PATH;
       if (mentionRoute) {
@@ -11870,18 +14487,18 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           }
           chunks.push(b);
         }
-        let text3;
+        let text;
         try {
-          text3 = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+          text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
         } catch {
           throw new ProgressError("invalid");
         }
-        const search = url.pathname === MENTIONS_SEARCH_PATH, body = mentionBody(text3, search ? "search" : "resolve");
-        const active2 = setup ? await setup.currentForRequest() : { store, error: unavailableCode };
-        if (!active2.store)
-          return answer(503, { error: active2.error ?? "storage" });
+        const search = url.pathname === MENTIONS_SEARCH_PATH, body = mentionBody(text, search ? "search" : "resolve");
+        const active = setup ? await setup.currentForRequest() : { store, error: unavailableCode };
+        if (!active.store)
+          return answer(503, { error: active.error ?? "storage" });
         const alive = () => !req.aborted && !req.socket.destroyed && !res.destroyed;
-        let held = active2.store;
+        let held = active.store;
         const acquire = () => {
           const s = held ?? (setup ? setup.current().store : store);
           held = undefined;
@@ -11889,7 +14506,7 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
             throw new ProgressError("storage");
           return s;
         };
-        return answer(200, search ? searchMentions(active2.store, body.query, body.directory, alive) : await resolveMention(acquire, body.id, alive));
+        return answer(200, search ? searchMentions(active.store, body.query, body.directory, alive) : await resolveMention(acquire, body.id, alive));
       }
       graphRoute = url.pathname === "/v1/plan-graph";
       inboxRoute = url.pathname === "/v1/needs-you" || url.searchParams.has("needsYou");
@@ -11899,9 +14516,9 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
       if (runsRoute) {
         if (url.origin !== "http://127.0.0.1")
           return answer(404, { error: "not-found" });
-        const active2 = setup ? await setup.currentForRequest() : { store, error: unavailableCode };
-        if (!active2.store)
-          return answer(503, { error: active2.error ?? "storage" });
+        const active = setup ? await setup.currentForRequest() : { store, error: unavailableCode };
+        if (!active.store)
+          return answer(503, { error: active.error ?? "storage" });
         if (url.pathname !== "/v1/subagent-runs") {
           if (req.method !== "POST")
             return answer(405, { error: "method-not-allowed" });
@@ -11918,20 +14535,20 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
             }
             chunks.push(b);
           }
-          let text3;
+          let text;
           try {
-            text3 = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+            text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
           } catch {
             throw new ProgressError("invalid");
           }
-          return answer(200, url.pathname.endsWith("/dismiss-loss") ? active2.store.dismissRunLoss(parseDismissLossBody(text3)) : active2.store.requestRunReconciliation(parseReconcileBody(text3)));
+          return answer(200, url.pathname.endsWith("/dismiss-loss") ? active.store.dismissRunLoss(parseDismissLossBody(text)) : active.store.requestRunReconciliation(parseReconcileBody(text)));
         }
         if (req.method !== "GET")
           return answer(405, { error: "method-not-allowed" });
         if (req.headers["content-length"] && req.headers["content-length"] !== "0" || req.headers["transfer-encoding"])
           return answer(400, { error: "body-not-allowed" });
-        const allowed2 = ["storeId", "binding", "source", "root", "plan", "cleanupRev", "view", "cursor"];
-        if ([...url.searchParams.keys()].some((k) => !allowed2.includes(k) || url.searchParams.getAll(k).length !== 1))
+        const allowed = ["storeId", "binding", "source", "root", "plan", "cleanupRev", "view", "cursor"];
+        if ([...url.searchParams.keys()].some((k) => !allowed.includes(k) || url.searchParams.getAll(k).length !== 1))
           return answer(404, { error: "not-found" });
         if (Buffer.byteLength(url.search) > RUN_LIMITS.queryBytes)
           throw new ProgressError("invalid");
@@ -11943,7 +14560,7 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
             throw new ProgressError("invalid");
           r.cleanupRev = Number(v);
         }
-        return answer(200, active2.store.subagentRuns(r));
+        return answer(200, active.store.subagentRuns(r));
       }
       comparisonRoute = ["/v1/document-captures", "/v1/document-comparison"].includes(url.pathname);
       if (comparisonRoute && req.method !== "GET")
@@ -11976,10 +14593,10 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
             throw new ProgressError("invalid");
           }
           const request = parseUserCancel(body);
-          const active2 = setup ? await setup.currentForRequest() : { store, error: unavailableCode };
-          if (!active2.store)
-            return answer(503, { error: cancelStorageCode(active2.error) });
-          return answer(200, active2.store.cancelPlan(request));
+          const active = setup ? await setup.currentForRequest() : { store, error: unavailableCode };
+          if (!active.store)
+            return answer(503, { error: cancelStorageCode(active.error) });
+          return answer(200, active.store.cancelPlan(request));
         } catch (e) {
           const { code } = storageError(e);
           if (code === "invalid")
@@ -11988,8 +14605,8 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
             return answer(404, { error: code });
           if (["binding", "conflict", "closed", "disabled", "source-unverified", "operation-reused"].includes(code))
             return answer(409, { error: code });
-          const diagnostic3 = managedDiagnostic(e);
-          return answer(503, { error: cancelStorageCode(diagnostic3 === "managed-step-port-busy" ? "busy" : code) });
+          const diagnostic = managedDiagnostic(e);
+          return answer(503, { error: cancelStorageCode(diagnostic === "managed-step-port-busy" ? "busy" : code) });
         }
       }
       if (searchRoute && req.method !== "GET")
@@ -12019,10 +14636,10 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         }
         const action = url.pathname.endsWith("/archive") ? "archive" : url.pathname.endsWith("/restore") ? "restore" : "delete";
         const request = parseCleanup(action, body);
-        const active2 = setup ? await setup.currentForRequest() : { store, error: unavailableCode };
-        if (!active2.store)
-          return answer(503, { error: active2.error ?? "storage" });
-        return answer(200, active2.store.cleanup(action, request));
+        const active = setup ? await setup.currentForRequest() : { store, error: unavailableCode };
+        if (!active.store)
+          return answer(503, { error: active.error ?? "storage" });
+        return answer(200, active.store.cleanup(action, request));
       }
       if (url.pathname === "/v1/extension-update") {
         if (req.method !== "GET")
@@ -12080,8 +14697,8 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         }
         let body;
         try {
-          const text3 = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
-          body = text3 ? JSON.parse(text3) : {};
+          const text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+          body = text ? JSON.parse(text) : {};
         } catch {
           throw new ProgressError("invalid");
         }
@@ -12115,13 +14732,13 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           return answer(404, { error: "not-found" });
         if (!setup && (!store || standaloneError))
           return answer(503, { error: standaloneError ?? "storage" });
-        const snapshot3 = setup ? setup.health() : { state: "ready", ready: true, sqlite: true, diagnostics: [], subagentRuns: standaloneRuns };
-        const { subagentRuns, ...health } = snapshot3;
+        const snapshot = setup ? setup.health() : { state: "ready", ready: true, sqlite: true, diagnostics: [], subagentRuns: standaloneRuns };
+        const { subagentRuns, ...health } = snapshot;
         return answer(200, {
           ok: true,
           ...health,
           ...setup?.managed ? { managedMigrationSteps: 1, managedFreshSteps: 1 } : {},
-          ...health.ready ? { planComposerHandoff: 1, planInsights: 1, taskHistory: 1, historyCounts: 1, planGraph: 1, planRelations: PLAN_RELATIONS, childPlanProgress: 1, planCleanup: 1, planCleanupActive: 1, planUserCancel: PLAN_USER_CANCEL, planChangeDigests: 1, planTaskSearch: 1, needsYouInbox: 1, delegationIntent: 1, labelledDelegations: 1, documentCaptureComparison: 1, reportedDurations: 1, ...subagentRuns ? { subagentRuns: 1 } : {} } : {},
+          ...health.ready ? { planComposerHandoff: 1, planInsights: 1, taskHistory: 1, historyCounts: 1, planGraph: 1, planRelations: PLAN_RELATIONS, childPlanProgress: 1, planCleanup: 1, planCleanupActive: 1, planUserCancel: PLAN_USER_CANCEL, planChangeDigests: 1, planTaskSearch: 1, needsYouInbox: 1, delegationIntent: 1, labelledDelegations: 1, documentCaptureComparison: 1, reportedDurations: 1, ...openspecFacade ? { [OPENSPEC_HEALTH_FLAG]: OPENSPEC_FLAG_REVISION } : {}, ...subagentRuns ? { subagentRuns: 1 } : {} } : {},
           protocolVersion: VERSION,
           schemaVersion: VERSION,
           runtime: { node: process.versions.node, bun: process.versions.bun ?? null }
@@ -12138,15 +14755,15 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           return reply.ok ? answer(200, reply.value) : answer(managedStepHttpStatus(reply.code), { error: reply.code });
         }
         return await withSetupWriter(() => {
-          const active2 = setup ? setup.current() : { store, error: unavailableCode };
-          if (!active2.store)
-            return answer(503, { error: active2.error ?? "storage" });
+          const active = setup ? setup.current() : { store, error: unavailableCode };
+          if (!active.store)
+            return answer(503, { error: active.error ?? "storage" });
           if (setup && enabled)
             setup.enableCapture();
           else
-            active2.store.setEnabled(enabled);
+            active.store.setEnabled(enabled);
           return answer(200, { ok: true, captureEnabled: enabled });
-        }, setup ? setup.writerTargets() : store ? [writerTarget("store", path19.dirname(store.file))] : []);
+        }, setup ? setup.writerTargets() : store ? [writerTarget("store", path20.dirname(store.file))] : []);
       }
       const active = setup ? await setup.currentForRequest() : { store, error: unavailableCode };
       const currentStore = active.store;
@@ -12192,7 +14809,7 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           throw new ProgressError("invalid");
         return Number(v);
       };
-      const text2 = (key, required = false) => {
+      const text = (key, required = false) => {
         const v = url.searchParams.get(key) ?? undefined;
         if (required && !v || v !== undefined && (key === "directory" ? v.length > 4096 || v.includes("\x00") : !identifier(v)))
           throw new ProgressError("invalid");
@@ -12201,7 +14818,7 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
       if (!currentStore)
         return answer(503, { error: active.error ?? "storage" });
       if (url.pathname === "/v1/needs-you") {
-        const r = { storeId: text2("storeId", true), binding: parseCaptureBinding(url.searchParams.get("binding")), source: text2("source", true) };
+        const r = { storeId: text("storeId", true), binding: parseCaptureBinding(url.searchParams.get("binding")), source: text("source", true) };
         if (url.searchParams.has("cursor"))
           r.cursor = url.searchParams.get("cursor");
         if (url.searchParams.has("limit"))
@@ -12228,16 +14845,16 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         return answer(200, currentStore.search(options));
       }
       if (url.pathname === "/v1/search-state") {
-        let keys2;
+        let keys;
         try {
-          keys2 = JSON.parse(url.searchParams.get("keys") ?? "null");
+          keys = JSON.parse(url.searchParams.get("keys") ?? "null");
         } catch {
           throw new ProgressError("invalid");
         }
         const relations = url.searchParams.get("planRelations");
         if (relations !== null && relations !== String(PLAN_RELATIONS))
           throw new ProgressError("invalid");
-        const state = currentStore.searchState(text2("storeId", true), keys2, relations !== null);
+        const state = currentStore.searchState(text("storeId", true), keys, relations !== null);
         const body = { ...state, ...summary(state) };
         const data = turnObservations?.annotate(currentStore, state, state.data);
         return data && data !== state.data ? answer(200, { ...body, data }, body) : answer(200, body);
@@ -12246,23 +14863,23 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         const archived = url.searchParams.get("archived") ?? "exclude";
         if (archived !== "exclude" && archived !== "only")
           throw new ProgressError("invalid");
-        const cursor2 = number("cursor", 0);
-        if (url.searchParams.has("needsYou") && cursor2 !== 0)
+        const cursor = number("cursor", 0);
+        if (url.searchParams.has("needsYou") && cursor !== 0)
           throw new ProgressError("invalid");
         const children = url.searchParams.get("childPlanProgress");
         if (children !== null && children !== "1")
           throw new ProgressError("invalid");
-        const list = currentStore.list({ cursor: cursor2, limit: number("limit", 20), source: text2("source"), session: text2("session"), directory: text2("directory"), archived, childPlans: children !== null });
-        const data = delegationVersion ? list.data.map((plan3) => ({ ...plan3, delegationToken: delegationView(currentStore, list, plan3, undefined, delegationVersion === "2").token })) : list.data;
+        const list = currentStore.list({ cursor, limit: number("limit", 20), source: text("source"), session: text("session"), directory: text("directory"), archived, childPlans: children !== null });
+        const data = delegationVersion ? list.data.map((plan) => ({ ...plan, delegationToken: delegationView(currentStore, list, plan, undefined, delegationVersion === "2").token })) : list.data;
         const body = { ...list, data, ...summary(list) };
         const observed = turnObservations?.annotate(currentStore, list, list.data);
         if (!observed || observed === list.data)
           return answer(200, body);
-        const annotated = observed.map((plan3, index) => plan3.turnObservation ? { ...data[index], turnObservation: plan3.turnObservation } : data[index]);
+        const annotated = observed.map((plan, index) => plan.turnObservation ? { ...data[index], turnObservation: plan.turnObservation } : data[index]);
         return answer(200, { ...body, data: annotated }, body);
       }
-      const source = text2("source", true);
-      const plan2 = text2("plan", true);
+      const source = text("source", true);
+      const plan = text("plan", true);
       if (graphRoute) {
         const pin = (key, min) => {
           const v = url.searchParams.get(key);
@@ -12270,17 +14887,17 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
             throw new ProgressError("invalid");
           return Number(v);
         };
-        return answer(200, currentStore.planGraph({ storeId: text2("storeId", true), binding: parseCaptureBinding(url.searchParams.get("binding")), source, plan: plan2, revision: pin("revision", 1), cleanupRev: pin("cleanupRev", 0) }));
+        return answer(200, currentStore.planGraph({ storeId: text("storeId", true), binding: parseCaptureBinding(url.searchParams.get("binding")), source, plan, revision: pin("revision", 1), cleanupRev: pin("cleanupRev", 0) }));
       }
       if (comparisonRoute) {
-        const integer7 = (key, min) => {
+        const integer = (key, min) => {
           const value = url.searchParams.get(key);
           if (value === null || !/^\d{1,16}$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < min)
             throw new ProgressError("invalid");
           return Number(value);
         };
-        const r = { storeId: text2("storeId", true), binding: parseCaptureBinding(url.searchParams.get("binding")), source, plan: plan2, cleanupRev: integer7("cleanupRev", 0) };
-        return answer(200, url.pathname === "/v1/document-captures" ? currentStore.documentCaptures(r, url.searchParams.get("cursor") ?? undefined) : currentStore.documentComparison(r, integer7("before", 1), integer7("after", 1)));
+        const r = { storeId: text("storeId", true), binding: parseCaptureBinding(url.searchParams.get("binding")), source, plan, cleanupRev: integer("cleanupRev", 0) };
+        return answer(200, url.pathname === "/v1/document-captures" ? currentStore.documentCaptures(r, url.searchParams.get("cursor") ?? undefined) : currentStore.documentComparison(r, integer("before", 1), integer("after", 1)));
       }
       if (digestRoute) {
         const revision = (key, minimum) => {
@@ -12289,27 +14906,27 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
             throw new ProgressError("invalid");
           return Number(v);
         };
-        return answer(200, currentStore.changeDigest({ storeId: text2("storeId", true), source, plan: plan2, to: revision("to", 1), cleanupRev: revision("cleanupRev", 0), ...url.searchParams.has("after") ? { after: revision("after", 1) } : {} }));
+        return answer(200, currentStore.changeDigest({ storeId: text("storeId", true), source, plan, to: revision("to", 1), cleanupRev: revision("cleanupRev", 0), ...url.searchParams.has("after") ? { after: revision("after", 1) } : {} }));
       }
       if (url.pathname === "/v1/plan") {
-        const cursor2 = number("cursor", 0);
+        const cursor = number("cursor", 0);
         const relations = url.searchParams.get("planRelations");
         if (relations !== null && relations !== String(PLAN_RELATIONS))
           throw new ProgressError("invalid");
-        if ((delegationVersion !== null || wantsDurations || relations !== null) && cursor2 !== 0)
+        if ((delegationVersion !== null || wantsDurations || relations !== null) && cursor !== 0)
           throw new ProgressError("invalid");
-        const detail = currentStore.detail(source, plan2, cursor2, relations !== null);
+        const detail = currentStore.detail(source, plan, cursor, relations !== null);
         const overlay = delegationVersion ? delegationView(currentStore, detail, detail.plan, undefined, delegationVersion === "2") : undefined;
         const timing = taskTiming(currentStore, detail);
         const projections = wantsDurations ? blockedAndReportedTiming(currentStore, detail) : { blockedTiming: blockedTiming(currentStore, detail) };
         const body = { ...detail, timing, blockedTiming: projections.blockedTiming, ...overlay?.view ? { delegationIntent: overlay.view } : {}, ...overlay?.labelledView ? { labelledDelegations: overlay.labelledView } : {} };
         const duration = "reportedDurations" in projections && projections.reportedDurations;
         const base = duration ? { ...body, reportedDurations: duration } : body;
-        const observed = cursor2 === 0 ? turnObservations?.annotate(currentStore, detail, [detail.plan])[0] : undefined;
+        const observed = cursor === 0 ? turnObservations?.annotate(currentStore, detail, [detail.plan])[0] : undefined;
         return observed?.turnObservation ? answer(200, { ...base, plan: observed }, base, body) : answer(200, base, body);
       }
       if (url.pathname === "/v1/document")
-        return answer(200, currentStore.document(source, plan2, number("cursor", 0), url.searchParams.has("capture") ? number("capture", 0) : undefined));
+        return answer(200, currentStore.document(source, plan, number("cursor", 0), url.searchParams.has("capture") ? number("capture", 0) : undefined));
       if (activity) {
         const value = url.searchParams.get("through");
         const through = Number(value);
@@ -12319,22 +14936,22 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           historyProjection = true;
           if (url.searchParams.get("insights") !== "1" || url.searchParams.has("item") || url.searchParams.has("older"))
             throw new ProgressError("invalid");
-          return answer(200, currentStore.closedPlanInsights(source, plan2, through));
+          return answer(200, currentStore.closedPlanInsights(source, plan, through));
         }
         if (url.searchParams.has("item")) {
           historyProjection = true;
-          return answer(200, currentStore.taskReportHistory(source, plan2, text2("item", true), through, url.searchParams.get("older") ?? undefined));
+          return answer(200, currentStore.taskReportHistory(source, plan, text("item", true), through, url.searchParams.get("older") ?? undefined));
         }
         if (url.searchParams.has("older"))
           throw new ProgressError("invalid");
-        return answer(200, currentStore.planActivity(source, plan2, through));
+        return answer(200, currentStore.planActivity(source, plan, through));
       }
       const scopeCounts = url.searchParams.get("scopeCounts");
       if (url.searchParams.has("afterRevision") && (url.searchParams.has("cursor") || scopeCounts !== "1"))
         throw new ProgressError("invalid");
       if (scopeCounts !== null && scopeCounts !== "1")
         throw new ProgressError("invalid");
-      return answer(200, currentStore.history(source, plan2, number("cursor", 0), number("limit", 20), scopeCounts === "1", url.searchParams.has("afterRevision") ? number("afterRevision", 0) : undefined));
+      return answer(200, currentStore.history(source, plan, number("cursor", 0), number("limit", 20), scopeCounts === "1", url.searchParams.has("afterRevision") ? number("afterRevision", 0) : undefined));
     } catch (e) {
       if (stepRoute)
         return stepRefusal(managedDiagnostic(e));
@@ -12361,8 +14978,8 @@ function cancelStorageCode(code) {
 }
 
 // service/turn-observations.ts
-import { closeSync as closeSync7, constants as constants3, fstatSync as fstatSync4, lstatSync as lstatSync15, openSync as openSync7, readSync as readSync4, realpathSync as realpathSync9 } from "node:fs";
-import path20 from "node:path";
+import { closeSync as closeSync7, constants as constants4, fstatSync as fstatSync4, lstatSync as lstatSync15, openSync as openSync7, readSync as readSync4, realpathSync as realpathSync9 } from "node:fs";
+import path21 from "node:path";
 
 // service/turn-observation-evidence.ts
 import { lstatSync as lstatSync14 } from "node:fs";
@@ -12374,9 +14991,9 @@ var stamp = (v) => typeof v === "string" && v.length === 24 && Number.isFinite(D
 function readTurnFacts(store, action) {
   store.db.exec("BEGIN");
   try {
-    const result2 = action();
+    const result = action();
     store.db.exec("COMMIT");
-    return result2;
+    return result;
   } catch (error) {
     try {
       store.db.exec("ROLLBACK");
@@ -12384,16 +15001,16 @@ function readTurnFacts(store, action) {
     throw error;
   }
 }
-function turnScope(store, identity2) {
+function turnScope(store, identity) {
   const source = store.verifiedReadSource();
-  if (!identifier(source) || identity2 && (!identity2.captureEnabled || !identity2.sourceBinding.verified || identity2.sourceBinding.sourceId !== source))
+  if (!identifier(source) || identity && (!identity.captureEnabled || !identity.sourceBinding.verified || identity.sourceBinding.sourceId !== source))
     return;
   const db = store.db;
   if (db.prepare("PRAGMA user_version").get()?.user_version !== 2)
     return;
   const meta = db.prepare("SELECT enabled,store_id FROM meta WHERE singleton=1").get();
-  const row2 = db.prepare("SELECT verified,config_root,data_root FROM sources WHERE id=?").get(source);
-  if (meta?.enabled !== 1 || !identifier(meta.store_id) || row2?.verified !== 1 || !directory(row2.config_root) || !directory(row2.data_root) || identity2 && identity2.storeId !== meta.store_id)
+  const row = db.prepare("SELECT verified,config_root,data_root FROM sources WHERE id=?").get(source);
+  if (meta?.enabled !== 1 || !identifier(meta.store_id) || row?.verified !== 1 || !directory(row.config_root) || !directory(row.data_root) || identity && identity.storeId !== meta.store_id)
     return;
   const formats = runStorageCompatibility(db);
   let proof;
@@ -12402,11 +15019,11 @@ function turnScope(store, identity2) {
     if (integer7(generation))
       proof = ["runs", generation];
   } else {
-    const sql = (name2, type) => String(db.prepare("SELECT sql FROM sqlite_master WHERE name=? AND type=?").get(name2, type)?.sql).trim().replace(/\s+/g, " ");
+    const sql = (name, type) => String(db.prepare("SELECT sql FROM sqlite_master WHERE name=? AND type=?").get(name, type)?.sql).trim().replace(/\s+/g, " ");
     if (sql("delegation_control", "table") === "CREATE TABLE delegation_control(singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation INTEGER NOT NULL)" && sql("delegation_capture_epoch", "trigger") === "CREATE TRIGGER delegation_capture_epoch AFTER UPDATE OF enabled ON meta WHEN NEW.enabled != OLD.enabled BEGIN UPDATE delegation_control SET generation=generation+1 WHERE singleton=1; END") {
-      const control2 = store.delegationControl();
-      if (control2.enabled && integer7(control2.generation))
-        proof = ["delegation", control2.generation];
+      const control = store.delegationControl();
+      if (control.enabled && integer7(control.generation))
+        proof = ["delegation", control.generation];
     }
   }
   if (!proof)
@@ -12414,17 +15031,17 @@ function turnScope(store, identity2) {
   const object = lstatSync14(store.file, { bigint: true });
   if (!object.isFile() || object.isSymbolicLink() || windows && object.ino === 0n)
     return;
-  return { source, storeId: meta.store_id, key: digest(JSON.stringify([store.file, `${object.dev}:${object.ino}`, meta.store_id, source, row2.config_root, row2.data_root, proof])) };
+  return { source, storeId: meta.store_id, key: digest(JSON.stringify([store.file, `${object.dev}:${object.ino}`, meta.store_id, source, row.config_root, row.data_root, proof])) };
 }
 function actorRow(db, source, session, budget) {
-  const row2 = db.prepare("SELECT CASE WHEN length(CAST(actor AS BLOB))<=? THEN actor END AS actor FROM sessions WHERE source=? AND id=?").get(Math.min(16384, budget?.remaining ?? 16384), source, session);
-  if (!row2)
+  const row = db.prepare("SELECT CASE WHEN length(CAST(actor AS BLOB))<=? THEN actor END AS actor FROM sessions WHERE source=? AND id=?").get(Math.min(16384, budget?.remaining ?? 16384), source, session);
+  if (!row)
     return;
-  if (typeof row2.actor !== "string")
+  if (typeof row.actor !== "string")
     return null;
   if (budget)
-    budget.remaining -= Buffer.byteLength(row2.actor);
-  const a = JSON.parse(row2.actor);
+    budget.remaining -= Buffer.byteLength(row.actor);
+  const a = JSON.parse(row.actor);
   return record4(a) && a.sourceId === source && a.sessionId === session && directory(a.directory) && (a.projectId === undefined || directory(a.projectId)) && (a.parentId === null ? Array.isArray(a.ancestry) && a.ancestry.length === 0 : identifier(a.parentId) && Array.isArray(a.ancestry) && a.ancestry[0] === a.parentId && a.ancestry.length <= 32 && a.ancestry.every(identifier) && !a.ancestry.includes(session) && new Set(a.ancestry).size === a.ancestry.length) ? a : null;
 }
 function turnActor(db, source, session, budget) {
@@ -12446,8 +15063,8 @@ function turnActor(db, source, session, budget) {
   return actor;
 }
 function actorProof(actor, owner = actor) {
-  const facts2 = (a) => [a.sessionId, a.parentId, recordedDirectorySpelling(a.directory), a.projectId, a.ancestry];
-  return digest(JSON.stringify([facts2(actor), facts2(owner)]));
+  const facts = (a) => [a.sessionId, a.parentId, recordedDirectorySpelling(a.directory), a.projectId, a.ancestry];
+  return digest(JSON.stringify([facts(actor), facts(owner)]));
 }
 function fitsEvent(actor, event) {
   return actor.parentId === event.parentId && recordedDirectorySpelling(actor.directory) === recordedDirectorySpelling(event.directory);
@@ -12456,8 +15073,8 @@ function childOf(child, owner) {
   const a = child.ancestry;
   return child.parentId !== null && Array.isArray(a) && a.length <= 32 && a[0] === child.parentId && a.every(identifier) && !a.includes(child.sessionId) && new Set(a).size === a.length && a.includes(owner);
 }
-function cleanupPin(db, installed3, source, plan2) {
-  const state = installed3 ? cleanupState(db, source, plan2) : undefined;
+function cleanupPin(db, installed, source, plan) {
+  const state = installed ? cleanupState(db, source, plan) : undefined;
   if (!state)
     return 0;
   return state.state === "visible" && integer7(state.generation) ? state.generation : undefined;
@@ -12476,10 +15093,10 @@ function taskCount(p, actor, role) {
     if (!record4(l) || !identifier(l.sessionId) || l.sessionId === p.sessionId || children.has(l.sessionId) || !Array.isArray(l.itemIds) || l.itemIds.length > LIMITS.planItems)
       return 0;
     children.add(l.sessionId);
-    for (const id2 of l.itemIds) {
-      if (!identifier(id2) || assigned.has(id2) || items.get(id2)?.kind !== "task" || items.get(id2)?.assigneeSessionId !== l.sessionId)
+    for (const id of l.itemIds) {
+      if (!identifier(id) || assigned.has(id) || items.get(id)?.kind !== "task" || items.get(id)?.assigneeSessionId !== l.sessionId)
         return 0;
-      assigned.set(id2, l.sessionId);
+      assigned.set(id, l.sessionId);
     }
   }
   let count = 0;
@@ -12493,29 +15110,29 @@ function taskCount(p, actor, role) {
 }
 function matchedTurnPlans(db, scope, actor, event, budget) {
   const matches = [];
-  const installed3 = cleanupInstalled(db);
+  const installed = cleanupInstalled(db);
   const next = db.prepare("SELECT id,revision,length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id>? ORDER BY id LIMIT 1");
-  const snapshot3 = db.prepare("SELECT CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS value FROM plans WHERE source=? AND id=?");
+  const snapshot = db.prepare("SELECT CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS value FROM plans WHERE source=? AND id=?");
   const contribution = db.prepare("SELECT CASE WHEN length(CAST(payload AS BLOB))<=? THEN payload END AS value FROM contributions WHERE source=? AND plan=? AND revision=?");
   let after = "";
   for (let slot = 0;slot < TURN_OBSERVATION_LIMITS.slots; slot++) {
-    const row2 = next.get(scope.source, after);
-    if (!row2 || !identifier(row2.id) || !integer7(row2.revision, 1) || !integer7(row2.bytes, 1))
+    const row = next.get(scope.source, after);
+    if (!row || !identifier(row.id) || !integer7(row.revision, 1) || !integer7(row.bytes, 1))
       break;
-    const plan2 = after = row2.id, revision = row2.revision;
-    if (row2.bytes > TURN_OBSERVATION_LIMITS.snapshotBytes)
+    const plan = after = row.id, revision = row.revision;
+    if (row.bytes > TURN_OBSERVATION_LIMITS.snapshotBytes)
       continue;
-    if (row2.bytes > budget.remaining)
+    if (row.bytes > budget.remaining)
       break;
-    const cleanupRev = cleanupPin(db, installed3, scope.source, plan2);
+    const cleanupRev = cleanupPin(db, installed, scope.source, plan);
     if (cleanupRev === undefined)
       continue;
-    budget.remaining -= row2.bytes;
-    const text2 = snapshot3.get(row2.bytes, scope.source, plan2)?.value;
-    if (typeof text2 !== "string")
+    budget.remaining -= row.bytes;
+    const text = snapshot.get(row.bytes, scope.source, plan)?.value;
+    if (typeof text !== "string")
       continue;
-    const p = JSON.parse(text2);
-    if (!record4(p) || p.id !== plan2 || p.sourceId !== scope.source || p.revision !== revision || p.lifecycle !== "active" || !identifier(p.sessionId) || !(stamp(p.reportedAt) < event.at))
+    const p = JSON.parse(text);
+    if (!record4(p) || p.id !== plan || p.sourceId !== scope.source || p.revision !== revision || p.lifecycle !== "active" || !identifier(p.sessionId) || !(stamp(p.reportedAt) < event.at))
       continue;
     const role = p.sessionId === actor.sessionId ? "main" : "subagent";
     if (role === "subagent" && !childOf(actor, p.sessionId))
@@ -12526,7 +15143,7 @@ function matchedTurnPlans(db, scope, actor, event, budget) {
     const owner = role === "main" ? actor : actorRow(db, scope.source, p.sessionId, budget);
     if (owner?.verifiedSource !== true)
       continue;
-    const payload = contribution.get(Math.min(65536, budget.remaining), scope.source, plan2, revision)?.value;
+    const payload = contribution.get(Math.min(65536, budget.remaining), scope.source, plan, revision)?.value;
     if (typeof payload !== "string")
       continue;
     budget.remaining -= Buffer.byteLength(payload);
@@ -12534,18 +15151,18 @@ function matchedTurnPlans(db, scope, actor, event, budget) {
     if (!record4(c) || c.revision !== revision || !(stamp(c.reportedAt) < event.at))
       continue;
     matches.push({
-      observation: { storeId: scope.storeId, source: scope.source, plan: plan2, revision, cleanupRev, kind: event.kind, role, workingTaskCount },
+      observation: { storeId: scope.storeId, source: scope.source, plan, revision, cleanupRev, kind: event.kind, role, workingTaskCount },
       owner: owner.sessionId,
       proof: actorProof(actor, owner)
     });
   }
   return matches;
 }
-function liveTurnPin(db, installed3, observation, session, owner, proof, actor) {
+function liveTurnPin(db, installed, observation, session, owner, proof, actor) {
   if (!actor || (observation.role === "main" ? owner !== session : !childOf(actor, owner)))
     return false;
   const coordinator = owner === session ? actor : actorRow(db, observation.source, owner);
-  return coordinator?.verifiedSource === true && actorProof(actor, coordinator) === proof && cleanupPin(db, installed3, observation.source, observation.plan) === observation.cleanupRev && db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(observation.source, observation.plan)?.revision === observation.revision;
+  return coordinator?.verifiedSource === true && actorProof(actor, coordinator) === proof && cleanupPin(db, installed, observation.source, observation.plan) === observation.cleanupRev && db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(observation.source, observation.plan)?.revision === observation.revision;
 }
 
 // service/turn-observations.ts
@@ -12566,8 +15183,8 @@ function entries(v, valid) {
   }
   return out;
 }
-function observation(value, plan2) {
-  return record4(value) && identifier(value.storeId) && identifier(value.source) && value.plan === plan2 && integer7(value.revision, 1) && integer7(value.cleanupRev) && (value.kind === "turn-finished" || value.kind === "turn-failed") && (value.role === "main" || value.role === "subagent") && integer7(value.workingTaskCount, 1) && value.workingTaskCount <= LIMITS.planItems;
+function observation(value, plan) {
+  return record4(value) && identifier(value.storeId) && identifier(value.source) && value.plan === plan && integer7(value.revision, 1) && integer7(value.cleanupRev) && (value.kind === "turn-finished" || value.kind === "turn-failed") && (value.role === "main" || value.role === "subagent") && integer7(value.workingTaskCount, 1) && value.workingTaskCount <= LIMITS.planItems;
 }
 function parseCache(bytes) {
   let v;
@@ -12579,17 +15196,17 @@ function parseCache(bytes) {
   if (!record4(v) || v.version !== 1 || !(v.scope === null || hash6(v.scope)) || !time(v.cutoff, 0))
     return null;
   const events = entries(v.events, (e) => record4(e) && mark(e) && hash6(e.proof));
-  const sessions = entries(v.sessions, (entry2) => time(entry2));
-  const plans = entries(v.plans, (p, id2) => record4(p) && mark(p) && (!("observation" in p) || identifier(p.owner) && hash6(p.proof) && observation(p.observation, id2) && (p.observation.role === "main" ? p.owner === p.session : p.owner !== p.session)));
+  const sessions = entries(v.sessions, (entry) => time(entry));
+  const plans = entries(v.plans, (p, id) => record4(p) && mark(p) && (!("observation" in p) || identifier(p.owner) && hash6(p.proof) && observation(p.observation, id) && (p.observation.role === "main" ? p.owner === p.session : p.owner !== p.session)));
   const cutoff = v.cutoff;
   if (!events || !sessions || !plans || [...events.values()].some((e) => e.at > cutoff && (sessions.get(e.session) ?? 0) < e.at) || [...plans.values()].some((p) => hasPin(p) && (sessions.get(p.session) ?? 0) < p.at))
     return null;
   return { scope: v.scope, cutoff, events, sessions, plans };
 }
 function cacheLocation(dir) {
-  if (!path20.isAbsolute(dir) || path20.resolve(dir) !== dir || (windows ? windowsPath(dir) !== dir : realpathSync9(dir) !== dir) || !lstatSync15(dir).isDirectory() || !privatePaths([dir]))
+  if (!path21.isAbsolute(dir) || path21.resolve(dir) !== dir || (windows ? windowsPath(dir) !== dir : realpathSync9(dir) !== dir) || !lstatSync15(dir).isDirectory() || !privatePaths([dir]))
     throw new Error("turn-cache-unavailable");
-  return path20.join(dir, FILE);
+  return path21.join(dir, FILE);
 }
 function load(file) {
   const stat = lstatSync15(file, { bigint: true, throwIfNoEntry: false });
@@ -12599,7 +15216,7 @@ function load(file) {
     throw new Error("turn-cache-unavailable");
   if (stat.size > BigInt(TURN_OBSERVATION_LIMITS.cacheBytes))
     return null;
-  const fd = openSync7(file, constants3.O_RDONLY | (windows ? 0 : constants3.O_NOFOLLOW | constants3.O_NONBLOCK));
+  const fd = openSync7(file, constants4.O_RDONLY | (windows ? 0 : constants4.O_NOFOLLOW | constants4.O_NONBLOCK));
   try {
     const opened = fstatSync4(fd, { bigint: true });
     if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino || opened.size !== stat.size)
@@ -12624,9 +15241,9 @@ function save2(file, state) {
   publishPrivateJson(file, payload, !!lstatSync15(file, { throwIfNoEntry: false }));
 }
 function retire(state, session, at) {
-  for (const [plan2, p] of state.plans) {
+  for (const [plan, p] of state.plans) {
     if (p.session === session && p.at <= at)
-      state.plans.set(plan2, { session, at });
+      state.plans.set(plan, { session, at });
   }
 }
 function bound(map, atOf, evict) {
@@ -12659,13 +15276,13 @@ function ordered(state, event) {
     return "ignore";
   state.events.set(eventId, { at, session, proof });
   state.sessions.set(session, at);
-  const floor = (_, at2) => {
-    state.cutoff = Math.max(state.cutoff, at2);
+  const floor = (_, at) => {
+    state.cutoff = Math.max(state.cutoff, at);
   };
   bound(state.events, (m) => m.at, floor);
-  bound(state.sessions, (at2) => at2, (key, at2) => {
-    floor(key, at2);
-    retire(state, key, at2);
+  bound(state.sessions, (at) => at, (key, at) => {
+    floor(key, at);
+    retire(state, key, at);
   });
   if (kind === "turn-started" || at === latest || at <= state.cutoff) {
     retire(state, session, at);
@@ -12679,8 +15296,8 @@ class TurnObservations {
   hadCache = false;
   directory;
   now;
-  constructor(directory2, now = Date.now) {
-    this.directory = directory2;
+  constructor(directory, now = Date.now) {
+    this.directory = directory;
     this.now = now;
   }
   observe(store, event) {
@@ -12707,12 +15324,12 @@ class TurnObservations {
       if (decision === "retired" || event.kind === "turn-started")
         return;
       for (const match of matchedTurnPlans(store.db, scope, actor, { ...event, kind: event.kind }, budget)) {
-        const plan2 = match.observation.plan;
-        const held = state.plans.get(plan2);
+        const plan = match.observation.plan;
+        const held = state.plans.get(plan);
         if (held && held.at > event.at)
           continue;
-        const mark2 = { session: event.sessionId, at: event.at };
-        state.plans.set(plan2, held?.at === event.at ? mark2 : { ...mark2, ...match });
+        const mark = { session: event.sessionId, at: event.at };
+        state.plans.set(plan, held?.at === event.at ? mark : { ...mark, ...match });
       }
       bound(state.plans, (p) => p.at, (_, at) => {
         state.cutoff = Math.max(state.cutoff, at);
@@ -12721,7 +15338,7 @@ class TurnObservations {
     if (changed)
       this.save(file, changed);
   }
-  annotate(store, identity2, rows) {
+  annotate(store, identity, rows) {
     if (!this.directory)
       return rows;
     try {
@@ -12730,42 +15347,42 @@ class TurnObservations {
       if (disk === undefined)
         return rows;
       let changed;
-      const result2 = readTurnFacts(store, () => {
-        const scope = turnScope(store, identity2);
+      const result = readTurnFacts(store, () => {
+        const scope = turnScope(store, identity);
         const state = this.scoped(disk, scope?.key ?? null);
         if (state !== disk)
           changed = state;
         if (!scope || !state.plans.size)
           return rows;
-        const installed3 = cleanupInstalled(store.db);
+        const installed = cleanupInstalled(store.db);
         const actors = new Map;
         let annotated = false;
-        const data = rows.map((row2) => {
-          const summary = "sourceId" in row2;
-          const source = summary ? row2.sourceId : row2.source;
-          const id2 = summary ? row2.id : row2.plan;
-          const p = source === scope.source ? state.plans.get(id2) : undefined;
+        const data = rows.map((row) => {
+          const summary = "sourceId" in row;
+          const source = summary ? row.sourceId : row.source;
+          const id = summary ? row.id : row.plan;
+          const p = source === scope.source ? state.plans.get(id) : undefined;
           if (!p || !hasPin(p))
-            return row2;
+            return row;
           const o = p.observation;
           if (!actors.has(p.session))
             actors.set(p.session, turnActor(store.db, scope.source, p.session));
-          if (o.source !== source || o.storeId !== identity2.storeId || p.at > this.now() || !liveTurnPin(store.db, installed3, o, p.session, p.owner, p.proof, actors.get(p.session))) {
-            state.plans.set(id2, { session: p.session, at: p.at });
+          if (o.source !== source || o.storeId !== identity.storeId || p.at > this.now() || !liveTurnPin(store.db, installed, o, p.session, p.owner, p.proof, actors.get(p.session))) {
+            state.plans.set(id, { session: p.session, at: p.at });
             changed = state;
-            return row2;
+            return row;
           }
-          if ((summary ? row2.lifecycle !== "active" : !row2.exists) || (row2.cleanup?.state ?? "visible") !== "visible" || row2.revision !== o.revision || (row2.cleanup?.revision ?? 0) !== o.cleanupRev)
-            return row2;
-          const { storeId, source: pinnedSource, plan: plan2, revision, cleanupRev, kind, role, workingTaskCount } = o;
+          if ((summary ? row.lifecycle !== "active" : !row.exists) || (row.cleanup?.state ?? "visible") !== "visible" || row.revision !== o.revision || (row.cleanup?.revision ?? 0) !== o.cleanupRev)
+            return row;
+          const { storeId, source: pinnedSource, plan, revision, cleanupRev, kind, role, workingTaskCount } = o;
           annotated = true;
-          return { ...row2, turnObservation: { storeId, source: pinnedSource, plan: plan2, revision, cleanupRev, kind, role, workingTaskCount } };
+          return { ...row, turnObservation: { storeId, source: pinnedSource, plan, revision, cleanupRev, kind, role, workingTaskCount } };
         });
         return annotated ? data : rows;
       });
       if (changed)
         this.save(file, changed);
-      return result2;
+      return result;
     } catch {
       return rows;
     }
@@ -12831,8 +15448,8 @@ function sessionPlanMarkPayload({ state, counts }, language = "en") {
   const copy = COPY[language];
   const done = count(counts.done);
   const total = count(counts.total);
-  const text2 = total && done !== null && done <= total ? copy.state[state] + copy.join + copy.counts(done, total) : copy.state[state];
-  return { icon, tone, text: text2 };
+  const text = total && done !== null && done <= total ? copy.state[state] + copy.join + copy.counts(done, total) : copy.state[state];
+  return { icon, tone, text };
 }
 
 // service/session-plan-marks-contract.ts
@@ -12895,33 +15512,33 @@ class SessionPlanMarkPublisher {
       return;
     this.active = true;
     try {
-      const snapshot3 = this.source.read();
+      const snapshot = this.source.read();
       const desired = new Map;
-      if (snapshot3.scope) {
-        for (const { target: target2, state, counts } of snapshot3.marks.slice(0, SESSION_PLAN_MARK_LIMITS.targets)) {
-          desired.set(target2.sessionId, sessionPlanMarkPayload({ state, counts }));
+      if (snapshot.scope) {
+        for (const { target, state, counts } of snapshot.marks.slice(0, SESSION_PLAN_MARK_LIMITS.targets)) {
+          desired.set(target.sessionId, sessionPlanMarkPayload({ state, counts }));
         }
       }
-      const same3 = sameScope(this.scope, snapshot3.scope);
+      const same = sameScope(this.scope, snapshot.scope);
       for (const sessionId of this.held.keys()) {
-        if ((!same3 || !desired.has(sessionId)) && !await this.send(sessionId, null))
+        if ((!same || !desired.has(sessionId)) && !await this.send(sessionId, null))
           return;
       }
       if (this.stopped)
         return;
-      this.scope = snapshot3.scope;
-      for (const [sessionId, mark2] of desired) {
+      this.scope = snapshot.scope;
+      for (const [sessionId, mark] of desired) {
         const current = this.held.get(sessionId);
-        if (current?.icon === mark2.icon && current.tone === mark2.tone && current.text === mark2.text)
+        if (current?.icon === mark.icon && current.tone === mark.tone && current.text === mark.text)
           continue;
-        if (!await this.send(sessionId, mark2))
+        if (!await this.send(sessionId, mark))
           return;
       }
     } catch {} finally {
       this.active = false;
     }
   }
-  async send(sessionId, mark2) {
+  async send(sessionId, mark) {
     if (this.stopped)
       return false;
     const now = this.clock();
@@ -12931,7 +15548,7 @@ class SessionPlanMarkPublisher {
       return false;
     let saved;
     try {
-      saved = (await this.host.setMark({ sessionId }, mark2)).saved === true;
+      saved = (await this.host.setMark({ sessionId }, mark)).saved === true;
     } catch (error) {
       if (this.stopped)
         return false;
@@ -12955,8 +15572,8 @@ class SessionPlanMarkPublisher {
       this.retryAt = this.clock() + MARK_CHECK_MS;
       return false;
     }
-    if (mark2)
-      this.held.set(sessionId, mark2);
+    if (mark)
+      this.held.set(sessionId, mark);
     else
       this.held.delete(sessionId);
     return true;
@@ -12971,13 +15588,13 @@ import { channel } from "node:diagnostics_channel";
 var coverage = channel("agent-progress.session-plan-marks.coverage");
 var unbound = Object.freeze({ scope: null, marks: Object.freeze([]) });
 function readMarks(store, scope, now) {
-  const db = store.db, source = scope.sourceId, installed3 = cleanupInstalled(db);
+  const db = store.db, source = scope.sourceId, installed = cleanupInstalled(db);
   const cutoff = new Date(now - SESSION_PLAN_MARK_LIMITS.quietMs);
   const cutoffText = Number.isFinite(cutoff.getTime()) ? cutoff.toISOString() : "";
   const reportedAt = "json_extract(p.snapshot,'$.reportedAt')";
   const owner = "json_extract(p.snapshot,'$.sessionId')";
   const eligible = `CASE
-      ${installed3 ? "WHEN EXISTS(SELECT 1 FROM cleanup_state c WHERE c.source=p.source AND c.plan=p.id AND c.state<>'visible') THEN 0" : ""}
+      ${installed ? "WHEN EXISTS(SELECT 1 FROM cleanup_state c WHERE c.source=p.source AND c.plan=p.id AND c.state<>'visible') THEN 0" : ""}
       WHEN json_extract(p.snapshot,'$.lifecycle') IS NOT 'active' THEN 0
       WHEN ? IS NOT NULL AND length(${reportedAt})=24 AND ${reportedAt}<=? THEN 0
       ELSE 1 END`;
@@ -12999,11 +15616,11 @@ function readMarks(store, scope, now) {
   const kinds = new Map;
   function verifiedOwner(session) {
     if (!kinds.has(session)) {
-      const text2 = actor.get(source, session)?.actor;
+      const text = actor.get(source, session)?.actor;
       let kind = null;
-      if (typeof text2 === "string") {
+      if (typeof text === "string") {
         try {
-          const a = JSON.parse(text2);
+          const a = JSON.parse(text);
           if (a?.sourceId === source && a.sessionId === session && a.verifiedSource === true)
             kind = a.parentId === null ? "top-level" : identifier(a.parentId) ? "subagent" : "unknown";
         } catch {}
@@ -13014,46 +15631,46 @@ function readMarks(store, scope, now) {
   }
   const winners = new Map, incomplete = new Set;
   let bytesLeft = SESSION_PLAN_MARK_LIMITS.inputBytes;
-  for (const row2 of candidates) {
-    if (!identifier(row2.id) || !identifier(row2.owner) || incomplete.has(row2.owner))
+  for (const row of candidates) {
+    if (!identifier(row.id) || !identifier(row.owner) || incomplete.has(row.owner))
       continue;
-    const sessionId = row2.owner;
+    const sessionId = row.owner;
     const kind = verifiedOwner(sessionId);
     if (!kind)
       continue;
-    requireProgress(typeof row2.bytes === "number" && row2.bytes > 0, "corrupt");
-    if (row2.bytes > bytesLeft) {
+    requireProgress(typeof row.bytes === "number" && row.bytes > 0, "corrupt");
+    if (row.bytes > bytesLeft) {
       incomplete.add(sessionId);
       winners.delete(sessionId);
       continue;
     }
-    const text2 = body.get(bytesLeft, source, row2.id)?.snapshot;
-    requireProgress(typeof text2 === "string", "corrupt");
-    bytesLeft -= row2.bytes;
-    let plan2;
+    const text = body.get(bytesLeft, source, row.id)?.snapshot;
+    requireProgress(typeof text === "string", "corrupt");
+    bytesLeft -= row.bytes;
+    let plan;
     try {
-      plan2 = JSON.parse(text2);
+      plan = JSON.parse(text);
     } catch {
       continue;
     }
-    if (!validateDigestSnapshot(plan2, source, row2.id, Number(row2.revision)) || plan2.sessionId !== sessionId || plan2.lifecycle !== "active" || typeof plan2.title !== "string" || !plan2.title.trim() || plan2.title.length > 256)
+    if (!validateDigestSnapshot(plan, source, row.id, Number(row.revision)) || plan.sessionId !== sessionId || plan.lifecycle !== "active" || typeof plan.title !== "string" || !plan.title.trim() || plan.title.length > 256)
       continue;
-    const reportedAtMs = Date.parse(plan2.reportedAt);
+    const reportedAtMs = Date.parse(plan.reportedAt);
     if (now - reportedAtMs >= SESSION_PLAN_MARK_LIMITS.quietMs)
       continue;
-    const { done, total, remaining } = countItems(plan2.items);
-    const blocked = plan2.items.filter((item) => item.kind === "task" && item.status === "blocked");
-    const needsYou2 = blocked.some(({ blocker: blocker2 }) => validBlockerAnnotation(blocker2, plan2.revision) && isNeedsYou(blocker2.category, blocker2.reporterSessionId, sessionId, kind));
-    const mark2 = {
+    const { done, total, remaining } = countItems(plan.items);
+    const blocked = plan.items.filter((item) => item.kind === "task" && item.status === "blocked");
+    const needsYou = blocked.some(({ blocker }) => validBlockerAnnotation(blocker, plan.revision) && isNeedsYou(blocker.category, blocker.reporterSessionId, sessionId, kind));
+    const mark = {
       target: { sessionId },
-      planId: plan2.id,
+      planId: plan.id,
       reportedAtMs,
-      state: needsYou2 ? "needs-you" : remaining > 0 && blocked.length === remaining ? "blocked" : "in-progress",
+      state: needsYou ? "needs-you" : remaining > 0 && blocked.length === remaining ? "blocked" : "in-progress",
       counts: { done, total }
     };
     const previous = winners.get(sessionId);
-    if (!previous || compareSessionPlanMarks(mark2, previous) < 0)
-      winners.set(sessionId, mark2);
+    if (!previous || compareSessionPlanMarks(mark, previous) < 0)
+      winners.set(sessionId, mark);
   }
   return {
     marks: [...winners.values()].sort(compareSessionPlanMarks).slice(0, SESSION_PLAN_MARK_LIMITS.targets),
@@ -13066,7 +15683,7 @@ function projectSessionPlanMarks(store, bindingGeneration, now = Date.now()) {
     return unbound;
   requireProgress(Number.isSafeInteger(bindingGeneration) && bindingGeneration >= 0 && Number.isFinite(new Date(now).getTime()));
   const db = store.db;
-  let snapshot3 = unbound, gap;
+  let snapshot = unbound, gap;
   try {
     db.exec("BEGIN");
   } catch (error) {
@@ -13079,7 +15696,7 @@ function projectSessionPlanMarks(store, bindingGeneration, now = Date.now()) {
       requireProgress(identifier(storeId), "corrupt");
       const scope = { storeId, sourceId, bindingGeneration };
       const read = readMarks(store, scope, now);
-      snapshot3 = { scope, marks: read.marks };
+      snapshot = { scope, marks: read.marks };
       gap = read.gap;
     }
     db.exec("COMMIT");
@@ -13091,14 +15708,14 @@ function projectSessionPlanMarks(store, bindingGeneration, now = Date.now()) {
   }
   if (gap)
     coverage.publish({ reason: gap });
-  return snapshot3;
+  return snapshot;
 }
 
 // service/session-plan-mark-source.ts
 var unbound2 = { scope: null, marks: [] };
 var MAX_PROJECTION_AGE_MS = 30000;
-function descriptorKey(path21) {
-  const s = lstatSync16(path21, { bigint: true });
+function descriptorKey(path) {
+  const s = lstatSync16(path, { bigint: true });
   return [s.dev, s.ino, s.birthtimeNs, s.mode, s.uid, s.size, s.mtimeNs, s.ctimeNs].join(":");
 }
 
@@ -13118,19 +15735,19 @@ class SessionPlanMarkSource {
     this.now = now;
   }
   read() {
-    let selection2;
+    let selection;
     try {
-      selection2 = this.select();
+      selection = this.select();
     } catch (error) {
       if (!(error instanceof ManagedBindingError || error instanceof ProgressError || error instanceof PlatformError))
         throw error;
     }
-    if (!selection2?.binding.source.verified) {
+    if (!selection?.binding.source.verified) {
       this.close();
       return unbound2;
     }
     try {
-      const { binding, file, descriptor } = selection2, database = binding.database;
+      const { binding, file, descriptor } = selection, database = binding.database;
       const old = this.input;
       let next;
       try {
@@ -13146,24 +15763,24 @@ class SessionPlanMarkSource {
         this.input = next;
         this.generation++;
       }
-      const now = this.now(), version2 = this.dataVersion();
-      if (!this.snapshot || this.version !== version2 || now < this.readAt || now >= this.nextProjection) {
+      const now = this.now(), version = this.dataVersion();
+      if (!this.snapshot || this.version !== version || now < this.readAt || now >= this.nextProjection) {
         const store = this.store;
         store.subagentRunStorage();
-        const row2 = store.db.prepare(`SELECT m.store_id, s.verified, s.config_root, s.data_root
+        const row = store.db.prepare(`SELECT m.store_id, s.verified, s.config_root, s.data_root
           FROM meta m LEFT JOIN sources s ON s.id=? WHERE m.singleton=1`).get(binding.source.id);
-        requireProgress(row2, "corrupt");
-        const verified = row2.store_id === binding.storeId && row2.verified === 1 && row2.config_root === binding.source.configRoot && row2.data_root === binding.source.dataRoot;
+        requireProgress(row, "corrupt");
+        const verified = row.store_id === binding.storeId && row.verified === 1 && row.config_root === binding.source.configRoot && row.data_root === binding.source.dataRoot;
         if (verified && !store.verifiedReadSource())
           store.bindReads(binding.source.id, true);
-        const snapshot3 = verified ? projectSessionPlanMarks(store, this.generation, now) : unbound2;
-        if (this.wasVerified && !snapshot3.scope)
+        const snapshot = verified ? projectSessionPlanMarks(store, this.generation, now) : unbound2;
+        if (this.wasVerified && !snapshot.scope)
           this.generation++;
-        this.wasVerified = !!snapshot3.scope;
-        this.snapshot = snapshot3;
-        this.version = version2;
+        this.wasVerified = !!snapshot.scope;
+        this.snapshot = snapshot;
+        this.version = version;
         this.readAt = now;
-        this.nextProjection = snapshot3.marks.reduce((next2, mark2) => Math.min(next2, mark2.reportedAtMs + SESSION_PLAN_MARK_LIMITS.quietMs), now + MAX_PROJECTION_AGE_MS);
+        this.nextProjection = snapshot.marks.reduce((next, mark) => Math.min(next, mark.reportedAtMs + SESSION_PLAN_MARK_LIMITS.quietMs), now + MAX_PROJECTION_AGE_MS);
       }
       return this.snapshot;
     } catch (error) {
@@ -13192,7 +15809,2011 @@ class SessionPlanMarkSource {
   }
 }
 
+// service/openspec-evidence.ts
+var EVIDENCE_LIMITS = {
+  pageSize: LIMITS.maxPageSize,
+  firstPassPages: 4,
+  secondPassPages: 10,
+  linkedPlans: 20,
+  unattachedPlans: 20,
+  replyBytes: OPENSPEC_LIMITS.replyBytes
+};
+function spelled(text) {
+  if (typeof text !== "string" || text.length === 0 || text.includes("\x00"))
+    return null;
+  if (/^[A-Za-z]:[\\/]/.test(text) || text.startsWith("\\\\"))
+    return text.replaceAll("\\", "/").replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+  return text.startsWith("/") ? text : null;
+}
+function recordedTarget(recorded, rootPath) {
+  const base = spelled(rootPath);
+  const path = spelled(recorded);
+  if (base === null || path === null)
+    return null;
+  const prefix = `${base.endsWith("/") ? base : `${base}/`}openspec/changes/`;
+  if (!path.startsWith(prefix))
+    return null;
+  const segments = path.slice(prefix.length).split("/");
+  if (segments.some((segment) => segment === "" || segment === "." || segment === ".."))
+    return null;
+  if (segments[0] === "archive")
+    return segments.length >= 3 ? { kind: "archive", entry: segments[1] } : null;
+  return segments.length >= 2 ? { kind: "active", name: segments[0] } : null;
+}
+function classifyTarget(target, identity, activeNames, archiveEntries) {
+  if (target.kind === "archive")
+    return identity.archive === target.entry ? "linked" : "none";
+  const name = target.name;
+  const entries = new Set(archiveEntries);
+  if (identity.archive !== null)
+    entries.add(identity.archive);
+  const twins = [...entries].filter((entry) => archiveChangeName(entry) === name);
+  const present = activeNames.includes(name) || identity.archive === null && identity.name === name;
+  const asked = identity.name === name;
+  if (present) {
+    if (twins.length === 0)
+      return identity.archive === null && asked ? "linked" : "none";
+    return asked && (identity.archive === null || twins.includes(identity.archive)) ? "ambiguous" : "none";
+  }
+  if (twins.length === 1)
+    return identity.archive === twins[0] ? "moved" : "none";
+  if (twins.length >= 2)
+    return identity.archive !== null && twins.includes(identity.archive) ? "ambiguous" : "none";
+  return "none";
+}
+function normaliseTaskText(text) {
+  const folded = text.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+  return folded.replace(/^(?:\d+(?:\.\d+)+\.?|\d+[.)])\s+/, "").trim();
+}
+var unavailable2 = () => ({ ok: true, reply: { available: false, reason: "store-unavailable", plans: [], matched: [], unmatched: [], unattached: [], completeness: { complete: false, reasons: ["store-unavailable"] } } });
+var failure = (error) => error?.code === "conflict" ? "conflict" : "store-unavailable";
+var refuse2 = (code) => ({ ok: false, code });
+function createEvidenceLookup(options) {
+  const limits = { ...EVIDENCE_LIMITS, ...options.limits };
+  const clock = options.now ?? (() => new Date);
+  return {
+    async lookup(request) {
+      let store;
+      try {
+        store = await options.store();
+      } catch {
+        store = null;
+      }
+      if (!store)
+        return unavailable2();
+      try {
+        return read(store, request, limits, clock);
+      } catch {
+        return unavailable2();
+      }
+    }
+  };
+}
+function read(store, request, limits, clock) {
+  const { binding, storeId, identity } = request;
+  const rootPath = request.root.facts.canonicalPath;
+  if (!store.matchesReadBinding(binding))
+    return refuse2("binding");
+  if (!binding.verified || binding.sourceId === null || store.verifiedReadSource() !== binding.sourceId)
+    return refuse2("source-unverified");
+  const sourceId = binding.sourceId;
+  const reasons = new Set;
+  const seen = new Set;
+  const linked = [];
+  const ambiguous = [];
+  let refusal = null;
+  let gated = false;
+  const consider = (plan) => {
+    if (plan.sourceId !== sourceId || seen.has(plan.id))
+      return;
+    seen.add(plan.id);
+    const recorded = plan.document?.canonicalPath;
+    if (typeof recorded !== "string")
+      return;
+    const target = recordedTarget(recorded, rootPath);
+    if (!target)
+      return;
+    const verdict = classifyTarget(target, identity, request.activeNames, request.archivedNames);
+    if (verdict === "linked" || verdict === "moved")
+      linked.push({ summary: plan, moved: verdict === "moved" });
+    else if (verdict === "ambiguous")
+      ambiguous.push(plan);
+  };
+  const sweep = (directory, archived, pages) => {
+    let cursor = 0;
+    for (let page = 0;page < pages; page++) {
+      let list;
+      try {
+        list = store.list({ cursor, limit: limits.pageSize, source: sourceId, archived, ...directory === undefined ? {} : { directory } });
+      } catch {
+        return "failed";
+      }
+      if (!gated) {
+        if (list.storeId !== storeId) {
+          refusal = "binding";
+          return "refused";
+        }
+        if (!list.sources.some((source) => source.id === sourceId && source.verified)) {
+          refusal = "source-unverified";
+          return "refused";
+        }
+        gated = true;
+      }
+      for (const plan of list.data)
+        consider(plan);
+      if (list.nextCursor === null)
+        return "done";
+      cursor = Number(list.nextCursor);
+      if (!Number.isSafeInteger(cursor))
+        return "failed";
+    }
+    return "bound";
+  };
+  for (const archived of ["exclude", "only"]) {
+    const outcome = sweep(rootPath, archived, limits.firstPassPages);
+    if (outcome === "refused")
+      return refuse2(refusal);
+    if (outcome === "failed") {
+      if (!gated)
+        return unavailable2();
+      reasons.add("store-unavailable");
+    }
+  }
+  for (const archived of ["exclude", "only"]) {
+    const outcome = sweep(undefined, archived, limits.secondPassPages);
+    if (outcome === "refused")
+      return refuse2(refusal);
+    if (outcome === "bound")
+      reasons.add("bound-reached");
+    else if (outcome === "failed")
+      reasons.add("store-unavailable");
+  }
+  linked.sort((a, b) => b.summary.reportedAt.localeCompare(a.summary.reportedAt) || a.summary.id.localeCompare(b.summary.id));
+  ambiguous.sort((a, b) => a.id.localeCompare(b.id));
+  const readable = linked.slice(0, limits.linkedPlans);
+  if (linked.length > readable.length || ambiguous.length > limits.unattachedPlans)
+    reasons.add("bound-reached");
+  const ref = (plan) => ({ source: plan.sourceId, plan: plan.id });
+  const plans = readable.map(({ summary, moved }) => ({
+    plan: ref(summary),
+    title: capText(summary.title, TEXT_CAPS.heading).text,
+    lifecycle: summary.lifecycle,
+    reportedAt: summary.reportedAt,
+    archived: summary.cleanup?.state === "archived",
+    movedWithArchive: moved
+  }));
+  const unattached = ambiguous.slice(0, limits.unattachedPlans).map((plan) => ({ plan: ref(plan), title: capText(plan.title, TEXT_CAPS.heading).text, reason: "recorded-path-ambiguous" }));
+  const sourceByText = new Map;
+  for (const task of request.tasks) {
+    const key = normaliseTaskText(task.text);
+    if (key)
+      sourceByText.set(key, [...sourceByText.get(key) ?? [], task]);
+  }
+  const matched = [];
+  const unmatched = [];
+  for (const { summary } of readable) {
+    let full;
+    try {
+      full = store.get(summary.sourceId, summary.id);
+    } catch (error) {
+      reasons.add(failure(error));
+      continue;
+    }
+    if (!full || full.revision !== summary.revision) {
+      reasons.add("conflict");
+      continue;
+    }
+    const reported = full.items.filter((item) => item.kind === "task");
+    const perText = new Map;
+    for (const item of reported) {
+      const key = normaliseTaskText(item.title);
+      perText.set(key, (perText.get(key) ?? 0) + 1);
+    }
+    const pairs = [];
+    for (const item of reported) {
+      const key = normaliseTaskText(item.title);
+      const candidates = key ? sourceByText.get(key) : undefined;
+      if (key && perText.get(key) === 1 && candidates?.length === 1)
+        pairs.push({ item, task: { file: candidates[0].file, line: candidates[0].line, text: capText(candidates[0].text, TEXT_CAPS.taskText).text } });
+      else
+        unmatched.push({ plan: ref(summary), title: capText(item.title, TEXT_CAPS.taskText).text, status: item.status });
+    }
+    if (!pairs.length)
+      continue;
+    const active = full.lifecycle === "active";
+    let working = {};
+    let blocked = {};
+    const workingWhy = { bound: false, failed: false };
+    const blockedWhy = { bound: false, failed: false };
+    if (active && pairs.some((p) => p.item.status === "working" || p.item.status === "blocked")) {
+      try {
+        const detail = store.detail(summary.sourceId, summary.id, 0);
+        if (detail.plan.revision === summary.revision) {
+          const now = clock();
+          working = taskTiming(store, detail, now, workingWhy).items;
+          blocked = blockedTiming(store, detail, now, { diagnostics: blockedWhy }).items;
+        } else
+          reasons.add("conflict");
+      } catch (error) {
+        reasons.add(failure(error));
+      }
+    }
+    let done;
+    for (const { item, task } of pairs) {
+      let since = null;
+      const table = item.status === "working" ? working : item.status === "blocked" ? blocked : null;
+      const timed = table && Object.hasOwn(table, item.id) ? table[item.id] : undefined;
+      const why = item.status === "working" ? workingWhy : item.status === "blocked" ? blockedWhy : null;
+      if (timed) {
+        since = { at: timed.since, exact: timed.kind === "exact" };
+        if (timed.kind === "lower-bound" && why?.bound)
+          reasons.add("bound-reached");
+      } else if (why?.failed)
+        reasons.add("store-unavailable");
+      if (!timed && item.status === "done") {
+        if (done === undefined) {
+          try {
+            done = doneDates(store, storeId, summary);
+            if (done === null)
+              reasons.add("store-unavailable");
+            else
+              for (const reason of done.reasons)
+                reasons.add(reason);
+          } catch (error) {
+            done = null;
+            reasons.add(failure(error));
+          }
+        }
+        since = done ? done.at(item.id) : null;
+      }
+      const note = item.blocker;
+      const blocker = active && item.status === "blocked" && validBlockerAnnotation(note, full.revision) ? { reason: note.reason ?? null, reportedAt: note.reportedAt } : null;
+      matched.push({ task, plan: ref(summary), status: item.status, reporter: item.reporterSessionId ?? null, since, assignee: item.assigneeSessionId ?? null, blocker });
+    }
+  }
+  const kept = { plans, unattached, matched, unmatched };
+  let used = jsonBytes({ available: true, reason: null, plans: [], matched: [], unmatched: [], unattached: [], completeness: { complete: false, reasons: [...reasons, "budget-reached"] } });
+  for (const key of ["plans", "unattached", "matched", "unmatched"]) {
+    if (key === "matched" || key === "unmatched") {
+      const listed = new Set(kept.plans.map((p) => p.plan.plan));
+      kept[key] = kept[key].filter((entry) => listed.has(entry.plan.plan));
+    }
+    const taken = takeWithinBudget(kept[key], used, limits.replyBytes);
+    if (taken.omitted)
+      reasons.add("budget-reached");
+    kept[key] = taken.items;
+    used += jsonBytes(taken.items);
+  }
+  const list = [...reasons];
+  return { ok: true, reply: {
+    available: true,
+    reason: null,
+    plans: kept.plans,
+    matched: kept.matched,
+    unmatched: kept.unmatched,
+    unattached: kept.unattached,
+    completeness: { complete: list.length === 0, reasons: list }
+  } };
+}
+function doneDates(store, storeId, summary) {
+  const digest = store.changeDigest({ storeId, source: summary.sourceId, plan: summary.id, to: summary.revision, after: 1, cleanupRev: summary.cleanup?.revision ?? 0 });
+  const start = digest.interval.coverageStartReportedAt;
+  const target = digest.interval.targetReportedAt;
+  if (!digest.validTarget || !start || !target)
+    return null;
+  const rows = new Map(digest.tasks.map((task) => [task.id, task]));
+  const reasons = [];
+  if (!digest.complete) {
+    if (digest.reasons.length === 0 || digest.reasons.some((r) => r === "revision-bound" || r === "byte-bound"))
+      reasons.push("bound-reached");
+    if (digest.reasons.some((r) => r === "gap" || r === "missing-snapshot" || r === "invalid-snapshot"))
+      reasons.push("store-unavailable");
+  }
+  const at = (id) => {
+    const row = rows.get(id);
+    if (!row)
+      return digest.details.omittedTasks ? { at: target, exact: false } : { at: start, exact: digest.complete };
+    const move = row.references.find((reference) => reference.after?.status === "done" && (reference.before === null || reference.before.status !== "done"));
+    if (move)
+      return { at: move.reportedAt, exact: true };
+    const oldest = row.references[row.references.length - 1];
+    if (row.omittedReferences > 0 && oldest)
+      return { at: oldest.reportedAt, exact: false };
+    return { at: start, exact: digest.complete };
+  };
+  return { at, reasons };
+}
+
+// service/openspec-cli.ts
+import { spawn as nodeSpawn } from "node:child_process";
+import { realpath as realpathCallback2 } from "node:fs";
+import path23 from "node:path";
+
+// service/openspec-resolve.ts
+import { createHash as createHash13 } from "node:crypto";
+import { constants as constants5, promises as fsp2 } from "node:fs";
+import path22 from "node:path";
+var PACKAGE_NAME = "@fission-ai/openspec";
+var NODE_SHEBANG = "#!/usr/bin/env node";
+var MAX_SEARCH_ENTRIES = 256;
+var SHIM_FOLDER = "shims";
+function nativeFormat(head, platform) {
+  if (platform === "windows")
+    return head.length >= 2 && head[0] === 77 && head[1] === 90 ? "pe" : null;
+  if (head.length < 4)
+    return null;
+  const word = (head[0] << 24 | head[1] << 16 | head[2] << 8 | head[3]) >>> 0;
+  if (word === 2135247942)
+    return "elf";
+  if ([4277009102, 4277009103, 3472551422, 3489328638].includes(word))
+    return "macho";
+  if (word === 3405691582 || word === 3405691583) {
+    if (head.length < 8)
+      return null;
+    const count = (head[4] << 24 | head[5] << 16 | head[6] << 8 | head[7]) >>> 0;
+    return count >= 1 && count <= 30 ? "macho" : null;
+  }
+  return null;
+}
+var pathOf2 = (flavor) => flavor === "win32" ? path22.win32 : path22.posix;
+function localForm(flavor, resolved) {
+  if (typeof resolved !== "string" || resolved.length === 0 || resolved.length > OPENSPEC_LIMITS.directoryChars || resolved.includes("\x00"))
+    return null;
+  if (flavor === "posix")
+    return resolved.startsWith("/") && !resolved.startsWith("//") ? resolved : null;
+  const plain = resolved.startsWith("\\\\?\\") ? resolved.slice(4) : resolved;
+  return /^[A-Za-z]:[\\/]/.test(plain) ? plain : null;
+}
+function absoluteEntry(flavor, entry) {
+  if (entry.length === 0 || entry.length > OPENSPEC_LIMITS.directoryChars || entry.includes("\x00"))
+    return false;
+  return flavor === "win32" ? /^[A-Za-z]:[\\/]/.test(entry) : entry.startsWith("/") && !entry.startsWith("//");
+}
+function comparable(flavor, value) {
+  if (flavor === "win32") {
+    const s = value.replaceAll("/", "\\").toLowerCase();
+    return /^[a-z]:\\$/.test(s) ? s : s.replace(/\\+$/, "");
+  }
+  return value === "/" ? value : value.replace(/\/+$/, "");
+}
+var separatorOf = (flavor) => flavor === "win32" ? "\\" : "/";
+function isInside(flavor, value, root) {
+  const v = comparable(flavor, value);
+  const r = comparable(flavor, root);
+  return v === r || v.startsWith(r.endsWith(separatorOf(flavor)) ? r : r + separatorOf(flavor));
+}
+var sameText = (flavor, a, b) => comparable(flavor, a) === comparable(flavor, b);
+function packageEntry(value) {
+  if (typeof value !== "string")
+    return null;
+  const entry = value.startsWith("./") ? value.slice(2) : value;
+  if (!isRelativePath(entry))
+    return null;
+  if (!/\.(?:js|mjs|cjs)$/.test(entry))
+    return null;
+  return entry;
+}
+function systemResolverDialect() {
+  return {
+    ...nodeDialect(),
+    async executable(file) {
+      try {
+        await fsp2.access(file, constants5.X_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  };
+}
+
+class Refused extends Error {
+  reason;
+  constructor(reason) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+var refuse3 = (reason = "form-not-supported") => {
+  throw new Refused(reason);
+};
+function createCommandResolver(options = {}) {
+  const dialect = options.dialect ?? systemResolverDialect();
+  const reader = options.reader ?? (options.dialect === undefined ? confinedReader : undefined);
+  if (reader === undefined)
+    throw new TypeError("a custom dialect needs the reader that uses it");
+  return {
+    async resolve(input) {
+      try {
+        return await resolveWith(dialect, reader, input);
+      } catch (error) {
+        return { ok: false, reason: error instanceof Refused ? error.reason : "form-not-supported" };
+      }
+    }
+  };
+}
+var commandResolver = createCommandResolver();
+async function resolveWith(d, reader, input) {
+  if (typeof input !== "object" || input === null || input.platform !== "posix" && input.platform !== "windows")
+    return refuse3();
+  const windows = input.platform === "windows";
+  const flavor = windows ? "win32" : "posix";
+  if (d.flavor !== flavor)
+    return refuse3();
+  const P = pathOf2(flavor);
+  const code = (error) => typeof error === "object" && error !== null && typeof error.code === "string" ? error.code : "";
+  const canonical = async (file) => {
+    try {
+      return localForm(flavor, await d.realpath(file));
+    } catch (error) {
+      if (["ENOENT", "ENOTDIR", "EACCES", "ELOOP", "EPERM", "ENAMETOOLONG"].includes(code(error)))
+        return null;
+      throw error;
+    }
+  };
+  const excluded = [];
+  if (!Array.isArray(input.excludedRoots))
+    return refuse3();
+  for (const given of input.excludedRoots) {
+    if (typeof given !== "string" || !absoluteEntry(flavor, given))
+      return refuse3();
+    excluded.push(given);
+    const resolved = await canonical(given);
+    if (resolved !== null)
+      excluded.push(resolved);
+  }
+  const insideRoot = (value) => excluded.some((root) => isInside(flavor, value, root));
+  const readIn = async (dir, name, limitBytes, mode) => {
+    const before = await canonical(dir);
+    if (before === null || !sameText(flavor, before, dir))
+      return { state: "refused", reason: "path-refused" };
+    const read = await reader.readBounded({ base: before, relative: name, limitBytes, mode });
+    if (read.state !== "read")
+      return read;
+    const after = await canonical(before);
+    if (after === null || !sameText(flavor, after, before))
+      return { state: "refused", reason: "file-unreadable" };
+    return read;
+  };
+  if (typeof input.searchPath !== "string")
+    return refuse3("command-not-found");
+  const extensions = windows ? (Array.isArray(input.extensions) ? input.extensions : []).filter((e) => typeof e === "string" && /^\.[^\\/:*?"<>|\u0000-\u001f. ]+$/.test(e)).map((e) => e.toLowerCase()) : [];
+  const directories = [];
+  const seen = new Set;
+  for (const raw of input.searchPath.split(windows ? ";" : ":").slice(0, MAX_SEARCH_ENTRIES)) {
+    if (!absoluteEntry(flavor, raw))
+      continue;
+    if (insideRoot(P.normalize(raw)))
+      continue;
+    const resolved = await canonical(raw);
+    if (resolved === null || insideRoot(resolved))
+      continue;
+    const key = comparable(flavor, resolved);
+    if (seen.has(key))
+      continue;
+    seen.add(key);
+    directories.push(resolved);
+  }
+  const findFirst = async (name) => {
+    const candidates = windows ? extensions.map((e) => ({ file: name + e, extension: e })) : [{ file: name, extension: "" }];
+    for (const dir of directories) {
+      for (const candidate of candidates) {
+        const file = P.join(dir, candidate.file);
+        let stat;
+        try {
+          stat = await d.lstat(file);
+        } catch {
+          continue;
+        }
+        if (stat === null || stat.kind !== "file" && stat.kind !== "link")
+          continue;
+        let named = file;
+        if (stat.kind === "link") {
+          const resolved = await canonical(file);
+          const leads = resolved === null ? null : await d.lstat(resolved).catch(() => null);
+          if (resolved === null || leads === null || leads.kind !== "file")
+            continue;
+          named = resolved;
+        }
+        if (!windows && !await d.executable(named).catch(() => false))
+          continue;
+        return { dir, file, extension: candidate.extension, stat };
+      }
+    }
+    return null;
+  };
+  const target = async (match) => {
+    const file = await canonical(match.file);
+    if (file === null || insideRoot(file))
+      return refuse3();
+    const stat = await d.lstat(file);
+    if (stat === null || stat.kind !== "file" || stat.reparse)
+      return refuse3();
+    return { file, stat };
+  };
+  const outsideShims = (...files) => {
+    for (const file of files)
+      if (P.dirname(file).split(/[\\/]/).some((part) => part.toLowerCase() === SHIM_FOLDER))
+        refuse3();
+  };
+  const hasName = (file, name) => comparable(flavor, P.basename(file)) === comparable(flavor, windows ? `${name}.exe` : name);
+  const head = async (file, limit) => {
+    const read = await readIn(P.dirname(file), P.basename(file), limit, "head");
+    return read.state === "read" ? read.bytes : refuse3();
+  };
+  const resolveNode = async () => {
+    const match = await findFirst("node");
+    if (match === null)
+      return refuse3("command-not-found");
+    if (windows && match.extension !== ".exe")
+      return refuse3();
+    const program = await target(match);
+    outsideShims(match.file, program.file);
+    if (!hasName(program.file, "node"))
+      return refuse3();
+    if (nativeFormat(await head(program.file, OPENSPEC_LIMITS.executableHeadBytes), input.platform) === null)
+      return refuse3();
+    return program;
+  };
+  const first = await findFirst("openspec");
+  if (first === null)
+    return refuse3("command-not-found");
+  const fingerprintOf = async (files, extra) => {
+    const hash = createHash13("sha256");
+    hash.update(extra);
+    for (const file of files) {
+      const s = await d.lstat(file).catch(() => null);
+      hash.update(`
+${file}
+${s === null ? "gone" : [s.kind, s.dev, s.ino, s.size, s.ctimeNs, s.birthtimeNs, s.changedMs].join(":")}`);
+    }
+    return hash.digest("hex");
+  };
+  const checkManifest = async (dir) => {
+    const read = await readIn(dir, "package.json", OPENSPEC_LIMITS.manifestBytes, "whole");
+    if (read.state === "missing")
+      return "missing";
+    if (read.state !== "read")
+      return refuse3();
+    let manifest;
+    try {
+      manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(read.bytes));
+    } catch {
+      return refuse3();
+    }
+    if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest))
+      return refuse3();
+    const m = manifest;
+    if (m.name !== PACKAGE_NAME)
+      return refuse3();
+    if (parsePlainVersion(m.version) === null)
+      return refuse3("version-not-plain");
+    if (!isTestedRelease(m.version))
+      return refuse3("version-not-tested");
+    const bin = m.bin;
+    const named = typeof bin === "string" ? bin : typeof bin === "object" && bin !== null && !Array.isArray(bin) && Object.hasOwn(bin, "openspec") ? bin.openspec : undefined;
+    const entry = packageEntry(named);
+    if (entry === null)
+      return refuse3();
+    return { version: m.version, entry };
+  };
+  const checkEntry = async (packageDir, entry) => {
+    const found = await reader.inspect(packageDir, entry);
+    if (found.kind !== "file")
+      return refuse3();
+    const script = P.join(packageDir, ...entry.split("/"));
+    if (insideRoot(script))
+      return refuse3();
+    return script;
+  };
+  if (windows) {
+    if (first.extension === ".exe") {
+      const program = await target(first);
+      outsideShims(first.file, program.file);
+      if (!hasName(program.file, "openspec"))
+        return refuse3();
+      if (nativeFormat(await head(program.file, OPENSPEC_LIMITS.executableHeadBytes), "windows") === null)
+        return refuse3();
+      return { ok: true, form: "native", program: program.file, leadingArguments: [], manifestVersion: null, fingerprint: await fingerprintOf([program.file], "native") };
+    }
+    if (first.extension !== ".cmd" || first.stat.kind !== "file" || first.stat.reparse)
+      return refuse3();
+    if (P.basename(first.dir).toLowerCase() === ".bin")
+      return refuse3();
+    outsideShims(first.file);
+    const packageDir = P.join(first.dir, "node_modules", "@fission-ai", "openspec");
+    const manifest = await checkManifest(packageDir);
+    if (manifest === "missing")
+      return refuse3();
+    const script = await checkEntry(packageDir, manifest.entry);
+    const node = await resolveNode();
+    return {
+      ok: true,
+      form: "node-script",
+      program: node.file,
+      leadingArguments: [script],
+      manifestVersion: manifest.version,
+      fingerprint: await fingerprintOf([node.file, script, P.join(packageDir, "package.json")], "node-script")
+    };
+  }
+  const program = await target(first);
+  outsideShims(first.file, program.file);
+  const lead = await head(program.file, OPENSPEC_LIMITS.scriptHeadBytes);
+  if (nativeFormat(lead, "posix") !== null) {
+    if (!hasName(program.file, "openspec"))
+      return refuse3();
+    return { ok: true, form: "native", program: program.file, leadingArguments: [], manifestVersion: null, fingerprint: await fingerprintOf([program.file], "native") };
+  }
+  const newline = lead.indexOf(10);
+  if (newline < 0 && lead.length >= OPENSPEC_LIMITS.scriptHeadBytes)
+    return refuse3();
+  const firstLine = new TextDecoder("latin1").decode(newline < 0 ? lead : lead.subarray(0, newline)).replace(/[ \t\r]+$/, "");
+  if (firstLine !== NODE_SHEBANG)
+    return refuse3();
+  let packageDir = null;
+  let manifest = null;
+  for (let dir = P.dirname(program.file), n = 0;n < OPENSPEC_LIMITS.manifestSearchFolders; n++, dir = P.dirname(dir)) {
+    const found = await checkManifest(dir);
+    if (found !== "missing") {
+      packageDir = dir;
+      manifest = found;
+      break;
+    }
+    if (P.dirname(dir) === dir)
+      break;
+  }
+  if (packageDir === null || manifest === null)
+    return refuse3();
+  const script = await checkEntry(packageDir, manifest.entry);
+  if (!sameText(flavor, script, program.file))
+    return refuse3();
+  const node = await resolveNode();
+  return {
+    ok: true,
+    form: "node-script",
+    program: node.file,
+    leadingArguments: [program.file],
+    manifestVersion: manifest.version,
+    fingerprint: await fingerprintOf([node.file, program.file, P.join(packageDir, "package.json")], "node-script")
+  };
+}
+
+// service/openspec-cli.ts
+var pathOf3 = (flavor) => flavor === "win32" ? path23.win32 : path23.posix;
+function storeArguments(store) {
+  return store === null ? [] : ["--store", store];
+}
+var COMMANDS = {
+  version: () => ["version", "--json"],
+  storeList: () => ["store", "list", "--json"],
+  list: (archived, store) => ["list", ...archived ? ["--archived"] : [], "--json", ...storeArguments(store)],
+  statusAll: (store) => ["status", "--all", "--json", ...storeArguments(store)],
+  status: (name, store) => ["status", "--change", name, "--json", ...storeArguments(store)],
+  apply: (name, store) => ["instructions", "apply", "--change", name, "--json", ...storeArguments(store)]
+};
+var ENVIRONMENT_SWITCHES = {
+  OPENSPEC_TELEMETRY: "0",
+  DO_NOT_TRACK: "1",
+  OPENSPEC_NO_UPDATE_CHECK: "1",
+  OPENSPEC_NO_COMPLETIONS: "1",
+  NO_COLOR: "1"
+};
+var POSIX_PASSED = ["HOME", "TMPDIR", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LC_COLLATE", "LC_NUMERIC", "LC_TIME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
+var WINDOWS_PASSED = ["USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "SystemRoot", "SystemDrive", "windir", "LANG", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
+var DEFAULT_WINDOWS_EXTENSIONS = [".com", ".exe", ".bat", ".cmd"];
+var DEFAULT_LIMITS = {
+  deadlineMs: OPENSPEC_LIMITS.commandDeadlineMs,
+  outputBytes: OPENSPEC_LIMITS.commandOutputBytes,
+  concurrent: OPENSPEC_LIMITS.concurrentCommands,
+  graceMs: 1000,
+  taskkillDeadlineMs: 3000,
+  slotBackstopMs: 1e4,
+  quickFailMs: 2000,
+  retryDelayMs: 100
+};
+var MAX_STORES = 64;
+var GIT_FILE_BYTES = 4096;
+var CACHE_LIMIT = 32;
+var systemSpawn = (program, args, options) => nodeSpawn(program, [...args], options);
+var comparable2 = (flavor, value) => flavor === "win32" ? value.replaceAll("/", "\\").toLowerCase() : value;
+var isSeparator = (flavor, ch) => ch === "/" || flavor === "win32" && ch === "\\";
+function relativeBelowOpenSpec(folders, reported) {
+  if (typeof reported !== "string" || reported.length === 0 || reported.length > OPENSPEC_LIMITS.directoryChars + OPENSPEC_LIMITS.relativePathChars)
+    return null;
+  for (const known of [...folders.linkSpellings, folders.confinementBase]) {
+    if (known.length === 0 || reported.length <= known.length)
+      continue;
+    if (comparable2(folders.flavor, reported.slice(0, known.length)) !== comparable2(folders.flavor, known) || !isSeparator(folders.flavor, reported[known.length]))
+      continue;
+    const rest = reported.slice(known.length + 1);
+    const relative = folders.flavor === "win32" ? rest.replaceAll("\\", "/") : rest;
+    return isRelativePath(relative) ? relative : null;
+  }
+  return null;
+}
+function insideChange(relative, name) {
+  if (relative === null)
+    return null;
+  const prefix = `changes/${name}/`;
+  return relative.startsWith(prefix) && relative.length > prefix.length ? relative.slice(prefix.length) : null;
+}
+var isChangeFolder = (relative, name) => relative === `changes/${name}`;
+async function reportedRootMatches(flavor, reported, expected, resolvePath) {
+  if (!isSupportedDirectory(reported, flavor))
+    return false;
+  const trim = (value) => value.length > 3 ? value.replace(/[\\/]+$/, "") : value;
+  if (comparable2(flavor, trim(reported)) === comparable2(flavor, trim(expected)))
+    return true;
+  let resolved;
+  try {
+    resolved = localForm(flavor, await resolvePath(reported));
+  } catch {
+    return false;
+  }
+  return resolved !== null && comparable2(flavor, trim(resolved)) === comparable2(flavor, trim(expected));
+}
+var byCodeUnit4 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+
+class Unusable extends Error {
+  reason;
+  constructor(reason = "reply-unusable") {
+    super(reason);
+    this.reason = reason;
+  }
+}
+var unusable = (reason = "reply-unusable") => {
+  throw new Unusable(reason);
+};
+var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isCount = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+var asObject = (value) => isObject(value) ? value : unusable();
+var asArray = (value) => Array.isArray(value) ? value : unusable();
+var asString = (value, cap = TEXT_CAPS.heading) => typeof value === "string" && value.length > 0 && value.length <= cap ? value : unusable();
+var asIds = (value) => asArray(value).map((item) => asString(item, TEXT_CAPS.artifactId));
+function reportsError(reply) {
+  const status = reply.status;
+  return Array.isArray(status) && status.some((entry) => isObject(entry) && entry.severity === "error");
+}
+async function checkRoot(context, reply) {
+  const root = asObject(reply.root);
+  if (!await reportedRootMatches(context.flavor, root.path, context.expectedRoot, context.resolvePath))
+    unusable();
+}
+var mapFile = (context, reported, name) => insideChange(relativeBelowOpenSpec(context.folders, reported), name) ?? unusable();
+function mapListReply(reply) {
+  const changes = asArray(asObject(reply).changes);
+  if (changes.length > OPENSPEC_LIMITS.walkEntries)
+    return unusable("bound-reached");
+  return changes.map((entry) => {
+    const row = asObject(entry);
+    const name = typeof row.name === "string" && isEntryName(row.name) ? row.name : unusable();
+    const { completedTasks: checked, totalTasks: total } = row;
+    return { name, tasks: isCount(checked) && isCount(total) && checked <= total ? { checked, total } : null };
+  }).sort((a, b) => byCodeUnit4(a.name, b.name));
+}
+var ARTIFACT_STATUSES2 = ["done", "ready", "blocked", "skipped"];
+function mapArtifacts2(context, entry, name) {
+  const paths = entry.artifactPaths === undefined ? {} : asObject(entry.artifactPaths);
+  return asArray(entry.artifacts).map((value) => {
+    const artifact = asObject(value);
+    const id = asString(artifact.id, TEXT_CAPS.artifactId);
+    const status = ARTIFACT_STATUSES2.includes(artifact.status) ? artifact.status : unusable();
+    const reported = !Object.hasOwn(paths, id) || paths[id] === undefined ? null : asObject(paths[id]);
+    const existing = reported === null || reported.existingOutputPaths === undefined ? [] : asArray(reported.existingOutputPaths);
+    return {
+      id,
+      requires: asIds(artifact.requires),
+      status,
+      missing: artifact.missingDeps === undefined ? [] : asIds(artifact.missingDeps),
+      outputPattern: asString(artifact.outputPath, TEXT_CAPS.filePath),
+      files: existing.map((file) => mapFile(context, file, name)).sort(byCodeUnit4)
+    };
+  });
+}
+function mapStatusEntry(context, value, expectedName) {
+  const entry = asObject(value);
+  const name = typeof entry.changeName === "string" && isEntryName(entry.changeName) ? entry.changeName : unusable();
+  if (expectedName !== null && name !== expectedName)
+    return unusable();
+  if (!isChangeFolder(relativeBelowOpenSpec(context.folders, entry.changeRoot), name))
+    return unusable();
+  const schema = entry.schemaName === undefined || entry.schemaName === null ? null : capText(asString(entry.schemaName, 4096), TEXT_CAPS.schemaName).text;
+  return { name, schema, artifacts: mapArtifacts2(context, entry, name), applyRequires: asIds(entry.applyRequires) };
+}
+async function mapStatusAllReply(context, reply) {
+  const body = asObject(reply);
+  await checkRoot(context, body);
+  const changes = asArray(body.changes);
+  if (changes.length > OPENSPEC_LIMITS.walkEntries)
+    return unusable("bound-reached");
+  return changes.map((entry) => mapStatusEntry(context, entry, null)).sort((a, b) => byCodeUnit4(a.name, b.name));
+}
+async function mapStatusReply(context, reply, name) {
+  const body = asObject(reply);
+  await checkRoot(context, body);
+  return mapStatusEntry(context, body, name);
+}
+var APPLY_STATES = ["ready", "blocked", "all_done"];
+async function mapApplyReply(context, reply, expectedName) {
+  const body = asObject(reply);
+  await checkRoot(context, body);
+  if (body.changeName !== expectedName)
+    return unusable();
+  if (!isChangeFolder(relativeBelowOpenSpec(context.folders, body.changeDir), expectedName))
+    return unusable();
+  const progress = asObject(body.progress);
+  if (!isCount(progress.total) || !isCount(progress.complete) || progress.complete > progress.total)
+    return unusable();
+  if (typeof body.taskTrackingConfigured !== "boolean")
+    return unusable();
+  const state = APPLY_STATES.includes(body.state) ? body.state : unusable();
+  const kept = asArray(body.tasks);
+  if (kept.length > OPENSPEC_LIMITS.tasksPerChange)
+    return unusable("bound-reached");
+  const tasks = kept.map((value, index) => {
+    const task = asObject(value);
+    if (typeof task.description !== "string" || typeof task.done !== "boolean")
+      return unusable();
+    if (typeof task.line !== "number" || !Number.isSafeInteger(task.line) || task.line < 1)
+      return unusable();
+    const number = typeof task.id === "string" && /^\d{1,9}$/.test(task.id) ? Number(task.id) : index + 1;
+    const text = capText(task.description, TEXT_CAPS.taskText);
+    return { number, text: text.text, checked: task.done, file: mapFile(context, task.sourcePath, expectedName), line: task.line, ...text.truncated ? { textTruncated: true } : {} };
+  });
+  const unavailable = body.unavailableTrackingFiles === undefined ? [] : asArray(body.unavailableTrackingFiles).map((value) => mapFile(context, asObject(value).path, expectedName));
+  const tracked = new Set([...tasks.map((task) => task.file), ...unavailable]);
+  if (body.contextFiles !== undefined) {
+    for (const group of Object.values(asObject(body.contextFiles))) {
+      const files = asArray(group).map((file) => mapFile(context, file, expectedName));
+      if (files.some((file) => tracked.has(file)))
+        for (const file of files)
+          tracked.add(file);
+    }
+  }
+  return {
+    name: expectedName,
+    taskTrackingConfigured: body.taskTrackingConfigured,
+    state,
+    progress: { total: progress.total, complete: progress.complete },
+    trackedFiles: [...tracked].sort(byCodeUnit4),
+    unavailableFiles: [...new Set(unavailable)].sort(byCodeUnit4),
+    tasks
+  };
+}
+var lookup = (env, flavor, name) => {
+  if (flavor === "posix")
+    return env[name];
+  const key = Object.keys(env).find((candidate) => candidate.toLowerCase() === name.toLowerCase());
+  return key === undefined ? undefined : env[key];
+};
+var plainText = (value) => typeof value === "string" && value.length > 0 && value.length <= 32768 && !value.includes("\x00");
+async function filterSearchPath(flavor, searchPath, excluded, resolvePath) {
+  const P = pathOf3(flavor);
+  const sep = flavor === "win32" ? "\\" : "/";
+  const strip = (value) => comparable2(flavor, flavor === "win32" ? value.replaceAll("/", "\\") : value).replace(/[\\/]+$/, "");
+  const inside = (value) => excluded.some((root) => {
+    const v = strip(value);
+    const r = strip(root);
+    return v === r || v.startsWith(r + sep);
+  });
+  const kept = [];
+  for (const entry of searchPath.split(flavor === "win32" ? ";" : ":").slice(0, 256)) {
+    if (!isSupportedDirectory(entry, flavor))
+      continue;
+    if (inside(P.normalize(entry)))
+      continue;
+    let resolved;
+    try {
+      resolved = localForm(flavor, await resolvePath(entry));
+    } catch {
+      continue;
+    }
+    if (resolved === null || inside(resolved))
+      continue;
+    kept.push(entry);
+  }
+  return kept;
+}
+function buildEnvironment(flavor, source, searchPath) {
+  const env = {};
+  for (const name of flavor === "win32" ? WINDOWS_PASSED : POSIX_PASSED) {
+    const value = lookup(source, flavor, name);
+    if (plainText(value))
+      env[name] = value;
+  }
+  env[flavor === "win32" ? "Path" : "PATH"] = searchPath.join(flavor === "win32" ? ";" : ":");
+  return { ...env, ...ENVIRONMENT_SWITCHES };
+}
+function parsesAsJson(chunks) {
+  try {
+    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function createCommandRunner(options) {
+  const platform = options.platform ?? (process.platform === "win32" ? "windows" : "posix");
+  const flavor = platform === "windows" ? "win32" : "posix";
+  const P = pathOf3(flavor);
+  const resolver = options.resolver ?? commandResolver;
+  const reader = options.reader ?? confinedReader;
+  const env = options.env ?? process.env;
+  const spawn = options.spawn ?? systemSpawn;
+  const killGroup = options.killGroup ?? ((pid, signal) => {
+    process.kill(-pid, signal);
+  });
+  const limits = { ...DEFAULT_LIMITS, ...options.limits };
+  const observe = (event) => {
+    try {
+      options.observe?.(event);
+    } catch {}
+  };
+  const stopFs = options.stopFs ?? nodeDialect();
+  const resolvePath = options.resolvePath ?? ((file) => new Promise((resolve, reject) => realpathCallback2.native(file, (error, resolved) => error ? reject(error) : resolve(resolved))));
+  const background = new Set;
+  const cache = new Map;
+  const running = new Set;
+  const inflight = new Set;
+  let closing = false;
+  let active = 0;
+  const waiting = [];
+  const acquireSlot = (signal) => new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve(null);
+      return;
+    }
+    let released = false;
+    const free = () => {
+      if (released)
+        return;
+      released = true;
+      active--;
+      for (let next = waiting.shift();next !== undefined; next = waiting.shift()) {
+        if (!next.cancelled) {
+          next.grant();
+          break;
+        }
+      }
+    };
+    const onAbort = () => {
+      entry.cancelled = true;
+      resolve(null);
+    };
+    const entry = { cancelled: false, grant: () => {
+      signal?.removeEventListener("abort", onAbort);
+      active++;
+      resolve(free);
+    } };
+    if (active < limits.concurrent && waiting.length === 0) {
+      entry.grant();
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    waiting.push(entry);
+  });
+  const track = (work) => {
+    const done = work.catch(() => {
+      return;
+    }).finally(() => {
+      background.delete(done);
+    });
+    background.add(done);
+  };
+  async function commonCheckout(root) {
+    const read = await reader.readBounded({ base: root.facts.canonicalPath, relative: ".git", limitBytes: GIT_FILE_BYTES, mode: "whole" }).catch(() => null);
+    if (read === null || read.state !== "read")
+      return null;
+    const match = /^gitdir:\s*(.+?)\s*$/m.exec(new TextDecoder().decode(read.bytes));
+    if (match === null)
+      return null;
+    const text = flavor === "win32" ? match[1].replaceAll("\\", "/") : match[1];
+    const at = text.lastIndexOf("/.git/worktrees/");
+    if (at < 0)
+      return null;
+    const folder = text.slice(0, at);
+    const absolute = P.isAbsolute(folder) ? folder : P.resolve(root.facts.canonicalPath, folder);
+    return isSupportedDirectory(absolute, flavor) ? absolute : null;
+  }
+  async function prepare(root) {
+    const excluded = [root.facts.canonicalPath];
+    const common = await commonCheckout(root);
+    if (common !== null)
+      excluded.push(common);
+    const searchPath = lookup(env, flavor, "PATH") ?? "";
+    const pathext = lookup(env, flavor, "PATHEXT");
+    const extensions = flavor === "win32" ? plainText(pathext) ? pathext.split(";").filter(Boolean) : [...DEFAULT_WINDOWS_EXTENSIONS] : [];
+    const resolved = await resolver.resolve({ platform, searchPath, extensions, excludedRoots: excluded });
+    if (!resolved.ok)
+      return { ok: false, outcome: { kind: "unsupported", reason: resolved.reason } };
+    const refusedForm = { kind: "unsupported", reason: "form-not-supported" };
+    if (!P.isAbsolute(resolved.program) || flavor === "win32" && !/\.exe$/i.test(resolved.program))
+      return { ok: false, outcome: refusedForm };
+    const base = P.basename(resolved.program);
+    const stem = flavor === "win32" ? base.replace(/\.exe$/i, "").toLowerCase() : base;
+    if (stem !== "node" && stem !== "openspec")
+      return { ok: false, outcome: refusedForm };
+    if (resolved.leadingArguments.length > 1 || resolved.leadingArguments.some((arg) => !P.isAbsolute(arg) || !/\.(?:js|mjs|cjs)$/i.test(arg)))
+      return { ok: false, outcome: refusedForm };
+    const filtered = await filterSearchPath(flavor, searchPath, excluded, resolvePath);
+    return { ok: true, value: { program: resolved.program, leading: [...resolved.leadingArguments], env: buildEnvironment(flavor, env, filtered), resolved } };
+  }
+  async function taskkillPath() {
+    const systemRoot = lookup(env, flavor, "SystemRoot");
+    if (!isSupportedDirectory(systemRoot, "win32"))
+      return null;
+    const folder = path23.win32.join(systemRoot, "System32");
+    const tool = path23.win32.join(folder, "taskkill.exe");
+    let found;
+    try {
+      found = await stopFs.lstat(tool);
+    } catch {
+      return null;
+    }
+    return found !== null && found.kind === "file" && !found.reparse ? { tool, folder, systemRoot } : null;
+  }
+  const waitForExit = (live, ms) => new Promise((resolve) => {
+    if (live.exited) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(resolve, ms);
+    live.exitWaiters.push(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+  async function stop(live, cause) {
+    if (live.stopping)
+      return;
+    live.stopping = true;
+    const { child } = live;
+    const pid = child.pid;
+    const membersMayLive = !live.exited || !live.stdoutEnded;
+    try {
+      child.stdout?.destroy();
+    } catch {}
+    if (flavor === "posix") {
+      const signal = (name) => {
+        try {
+          if (typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0)
+            killGroup(pid, name);
+          else
+            child.kill(name);
+        } catch {}
+      };
+      if (!membersMayLive)
+        return;
+      observe({ kind: "stop", how: "group", cause });
+      signal("SIGTERM");
+      await waitForExit(live, limits.graceMs);
+      signal("SIGKILL");
+      return;
+    }
+    if (live.exited)
+      return;
+    const trusted = typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? await taskkillPath() : null;
+    if (trusted !== null && !live.exited) {
+      const finished = await new Promise((resolve) => {
+        let settled = false;
+        let killer;
+        let killerGone = false;
+        let helperExited = () => {
+          return;
+        };
+        const done = (ok) => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve(ok);
+          }
+        };
+        const timer = setTimeout(() => {
+          if (killer !== undefined && !killerGone) {
+            const helper = killer;
+            track(new Promise((finished) => {
+              const backstop = setTimeout(finished, limits.slotBackstopMs);
+              helperExited = () => {
+                clearTimeout(backstop);
+                finished();
+              };
+              try {
+                helper.kill();
+              } catch {
+                helperExited();
+              }
+            }));
+          }
+          done(false);
+        }, limits.taskkillDeadlineMs);
+        try {
+          killer = spawn(trusted.tool, ["/T", "/F", "/PID", String(pid)], {
+            cwd: trusted.folder,
+            env: { SystemRoot: trusted.systemRoot },
+            shell: false,
+            detached: false,
+            windowsHide: true,
+            stdio: "ignore"
+          });
+          killer.on("error", () => {
+            killerGone = true;
+            helperExited();
+            done(false);
+          });
+          killer.on("exit", (code) => {
+            killerGone = true;
+            helperExited();
+            done(code === 0);
+          });
+        } catch {
+          done(false);
+        }
+      });
+      if (finished) {
+        observe({ kind: "stop", how: "tree", cause });
+        return;
+      }
+    }
+    if (!live.exited) {
+      observe({ kind: "stop", how: "process", cause });
+      try {
+        child.kill();
+      } catch {}
+    }
+  }
+  async function execute(spec) {
+    if (closing)
+      return { kind: "failed", reason: "command-failed" };
+    const work = attempts(spec);
+    inflight.add(work);
+    try {
+      return await work;
+    } finally {
+      inflight.delete(work);
+    }
+  }
+  const pause = (ms, signal) => new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+  async function attempts(spec) {
+    const first = { retryable: false };
+    const outcome = await start(spec, first);
+    if (!first.retryable || closing || spec.signal?.aborted)
+      return outcome;
+    await pause(limits.retryDelayMs, spec.signal);
+    if (closing || spec.signal?.aborted)
+      return outcome;
+    observe({ kind: "retry" });
+    return start(spec, { retryable: false });
+  }
+  async function start(spec, attempt) {
+    if (spec.signal?.aborted)
+      return { kind: "failed", reason: "request-timed-out" };
+    const free = await acquireSlot(spec.signal);
+    if (free === null)
+      return { kind: "failed", reason: "request-timed-out" };
+    let slotFreed = false;
+    const freeOnce = () => {
+      if (!slotFreed) {
+        slotFreed = true;
+        free();
+      }
+    };
+    let run;
+    try {
+      const acquired = await options.runFolders.acquire({ link: spec.link, readFor: spec.readFor });
+      if (!acquired.ok) {
+        freeOnce();
+        return { kind: "unsupported", reason: acquired.reason };
+      }
+      run = acquired.run;
+    } catch {
+      freeOnce();
+      return { kind: "unsupported", reason: "runtime-folder-unusable" };
+    }
+    const release = async () => {
+      try {
+        const result = await run.release(true);
+        observe({ kind: "release", removed: result.removed, diagnostic: result.diagnostic });
+      } catch {
+        observe({ kind: "release", removed: false, diagnostic: "link-not-removed" });
+      }
+    };
+    let tracked = null;
+    const untrack = () => {
+      if (tracked !== null)
+        running.delete(tracked);
+    };
+    const finishWith = async (result) => {
+      await release();
+      untrack();
+      freeOnce();
+      return result;
+    };
+    if (spec.signal?.aborted)
+      return finishWith({ kind: "failed", reason: "request-timed-out" });
+    if (closing)
+      return finishWith({ kind: "failed", reason: "command-failed" });
+    let child;
+    const startedAt = Date.now();
+    try {
+      child = spawn(spec.prepared.program, [...spec.prepared.leading, ...spec.args], {
+        cwd: run.directory,
+        env: spec.prepared.env,
+        shell: false,
+        detached: flavor === "posix",
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "ignore"]
+      });
+    } catch {
+      observe({ kind: "failed", detail: "start", exitCode: null, elapsedMs: Date.now() - startedAt, stdoutBytes: 0 });
+      return finishWith({ kind: "failed", reason: "command-failed" });
+    }
+    const live = { child, exited: false, stdoutEnded: false, exitWaiters: [], stopping: false };
+    running.add(live);
+    tracked = live;
+    const markExited = () => {
+      live.exited = true;
+      for (const waiter of live.exitWaiters.splice(0))
+        waiter();
+    };
+    const chunks = [];
+    let bytes = 0;
+    const verdict = await new Promise((resolve) => {
+      let done = false;
+      let exitCode = null;
+      const finish = (value) => {
+        if (done)
+          return;
+        done = true;
+        clearTimeout(timer);
+        spec.signal?.removeEventListener("abort", onAbort);
+        resolve(value);
+      };
+      const onAbort = () => finish({ kind: "stop", cause: "request" });
+      const timer = setTimeout(() => finish({ kind: "stop", cause: "deadline" }), limits.deadlineMs);
+      spec.signal?.addEventListener("abort", onAbort, { once: true });
+      if (spec.signal?.aborted)
+        finish({ kind: "stop", cause: "request" });
+      child.stdout?.on("data", (chunk) => {
+        if (done)
+          return;
+        bytes += chunk.length;
+        if (bytes > limits.outputBytes) {
+          chunks.length = 0;
+          finish({ kind: "stop", cause: "output" });
+          return;
+        }
+        chunks.push(chunk);
+      });
+      child.stdout?.on("end", () => {
+        live.stdoutEnded = true;
+      });
+      child.stdout?.on("error", () => {
+        return;
+      });
+      child.on("exit", (code) => {
+        exitCode = code;
+        markExited();
+      });
+      child.on("error", () => {
+        if (child.pid === undefined)
+          markExited();
+        finish({ kind: "error" });
+      });
+      child.on("close", () => {
+        markExited();
+        finish({ kind: "closed", code: exitCode });
+      });
+      if (child.stdout === null)
+        finish({ kind: "error" });
+    });
+    const settleAfter = async (stopCause) => {
+      if (stopCause !== null)
+        await stop(live, stopCause);
+      else if (!live.exited)
+        await stop(live, "request");
+      if (!live.exited) {
+        await waitForExit(live, limits.slotBackstopMs);
+        if (!live.exited) {
+          observe({ kind: "stuck" });
+          track(new Promise((resolve) => {
+            live.exitWaiters.push(() => {
+              release().then(resolve, resolve);
+              untrack();
+            });
+          }));
+          freeOnce();
+          return;
+        }
+      }
+      await release();
+      untrack();
+      freeOnce();
+    };
+    if (verdict.kind === "stop") {
+      track(settleAfter(verdict.cause));
+      return { kind: "failed", reason: verdict.cause === "output" ? "output-too-large" : "command-timed-out" };
+    }
+    if (verdict.kind === "error" || verdict.code !== 0) {
+      track(settleAfter(null));
+      const elapsedMs = Date.now() - startedAt;
+      observe({ kind: "failed", detail: verdict.kind === "error" ? "error" : "exit", exitCode: verdict.kind === "error" ? null : verdict.code, elapsedMs, stdoutBytes: bytes });
+      attempt.retryable = verdict.kind === "closed" && typeof verdict.code === "number" && elapsedMs <= limits.quickFailMs && !parsesAsJson(chunks);
+      return { kind: "failed", reason: "command-failed" };
+    }
+    let outcome;
+    try {
+      if (!await run.unchanged())
+        outcome = { kind: "conflict" };
+      else {
+        let reply;
+        try {
+          reply = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+        } catch {
+          return finishWith({ kind: "failed", reason: "reply-unusable" });
+        }
+        if (isObject(reply) && reportsError(reply)) {
+          observe({ kind: "failed", detail: "error-reply", exitCode: 0, elapsedMs: Date.now() - startedAt, stdoutBytes: bytes });
+          return finishWith({ kind: "failed", reason: "command-failed" });
+        }
+        outcome = { kind: "ok", value: await spec.map(reply, { directory: run.directory, linkSpellings: run.linkSpellings }) };
+      }
+    } catch (error) {
+      outcome = { kind: "failed", reason: error instanceof Unusable ? error.reason : "reply-unusable" };
+    }
+    return finishWith(outcome);
+  }
+  function judge(version, manifestVersion) {
+    if (typeof version !== "string" || parsePlainVersion(version) === null)
+      return { state: "unsupported", reason: "version-not-plain" };
+    if (!isTestedRelease(version))
+      return { state: "unsupported", reason: "version-not-tested", version };
+    if (manifestVersion !== null && manifestVersion !== version)
+      return { state: "unsupported", reason: "version-mismatch", version };
+    return { state: "ok", version };
+  }
+  const versionFlights = new Map;
+  const timedOut = { ok: false, outcome: { kind: "failed", reason: "request-timed-out" } };
+  function versionOf(value, root, signal) {
+    const key = value.resolved.fingerprint;
+    const cached = cache.get(key);
+    if (cached !== undefined)
+      return Promise.resolve({ ok: true, known: cached });
+    if (signal?.aborted)
+      return Promise.resolve(timedOut);
+    let flight = versionFlights.get(key);
+    if (flight === undefined) {
+      const started = (async () => {
+        const outcome = await execute({ prepared: value, args: COMMANDS.version(), link: null, readFor: root, map: async (reply) => reply });
+        if (outcome.kind !== "ok")
+          return { ok: false, outcome };
+        const reply = outcome.value;
+        if (!isObject(reply) || typeof reply.version !== "string")
+          return { ok: false, outcome: { kind: "failed", reason: "reply-unusable" } };
+        const known = judge(reply.version, value.resolved.manifestVersion);
+        if (cache.size >= CACHE_LIMIT)
+          cache.delete(cache.keys().next().value);
+        cache.set(key, known);
+        return { ok: true, known };
+      })().catch(() => ({ ok: false, outcome: { kind: "failed", reason: "command-failed" } })).finally(() => {
+        versionFlights.delete(key);
+      });
+      versionFlights.set(key, started);
+      flight = started;
+    }
+    if (signal === undefined)
+      return flight;
+    const shared = flight;
+    return new Promise((resolve) => {
+      const onAbort = () => resolve(timedOut);
+      signal.addEventListener("abort", onAbort, { once: true });
+      shared.then((result) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(result);
+      });
+    });
+  }
+  async function ensure(root, signal) {
+    const prepared = await prepare(root);
+    if (!prepared.ok)
+      return prepared;
+    const { value } = prepared;
+    const result = await versionOf(value, root, signal);
+    if (!result.ok)
+      return { ok: false, outcome: result.outcome };
+    const known = result.known;
+    if (known.state === "unsupported")
+      return { ok: false, outcome: { kind: "unsupported", reason: known.reason }, ...known.version === undefined ? {} : { version: known.version } };
+    return { ok: true, prepared: value, version: known.version };
+  }
+  function toResult(outcome, version) {
+    switch (outcome.kind) {
+      case "ok":
+        return { ok: true, value: outcome.value };
+      case "unsupported":
+        return { ok: false, outcome: "unsupported", reason: outcome.reason, ...version === undefined ? {} : { version } };
+      case "failed":
+        return { ok: false, outcome: "failed", reason: outcome.reason };
+      case "conflict":
+        return { ok: false, outcome: "conflict" };
+    }
+  }
+  function contextFor(scope, run) {
+    return {
+      flavor,
+      resolvePath,
+      expectedRoot: scope.store === null ? run.directory : scope.root.facts.canonicalPath,
+      folders: { flavor, linkSpellings: scope.store === null ? run.linkSpellings : [], confinementBase: scope.root.facts.confinementBase }
+    };
+  }
+  async function read(scope, args, map) {
+    if (scope.store !== null && !isOpenSpecName(scope.store))
+      return { ok: false, outcome: "failed", reason: "path-refused" };
+    const checked = await ensure(scope.root, scope.signal);
+    if (!checked.ok)
+      return toResult(checked.outcome, checked.version);
+    const outcome = await execute({
+      prepared: checked.prepared,
+      args,
+      link: scope.store === null ? scope.root : null,
+      readFor: scope.root,
+      signal: scope.signal,
+      map: (reply, run) => map(reply, contextFor(scope, run))
+    });
+    return toResult(outcome);
+  }
+  const refusedName = { ok: false, outcome: "failed", reason: "path-refused" };
+  return {
+    async probe(root, signal) {
+      const checked = await ensure(root, signal);
+      return checked.ok ? { ok: true, value: { version: checked.version } } : toResult(checked.outcome, checked.version);
+    },
+    async stores(root, signal) {
+      const checked = await ensure(root, signal);
+      if (!checked.ok)
+        return toResult(checked.outcome);
+      const outcome = await execute({
+        prepared: checked.prepared,
+        args: COMMANDS.storeList(),
+        link: null,
+        readFor: root,
+        signal,
+        map: async (reply) => {
+          const seen = new Set;
+          const found = [];
+          for (const value of asArray(asObject(reply).stores)) {
+            const entry = asObject(value);
+            if (typeof entry.id !== "string" || !isOpenSpecName(entry.id) || seen.has(entry.id))
+              continue;
+            if (!isSupportedDirectory(entry.root, flavor))
+              continue;
+            if (found.length >= MAX_STORES)
+              return unusable("bound-reached");
+            seen.add(entry.id);
+            found.push({ id: entry.id, root: entry.root });
+          }
+          const opened = [];
+          for (const store of found)
+            opened.push({ id: store.id, root: await reader.open(store.root).catch(() => ({ state: "openspec-folder-unusable" })) });
+          return opened;
+        }
+      });
+      return toResult(outcome);
+    },
+    list: (scope, archived) => read(scope, COMMANDS.list(archived, scope.store), async (reply, context) => {
+      await checkRoot(context, asObject(reply));
+      return mapListReply(reply);
+    }),
+    statusAll: (scope) => read(scope, COMMANDS.statusAll(scope.store), (reply, context) => mapStatusAllReply(context, reply)),
+    status: async (scope, name) => typeof name === "string" && isOpenSpecName(name) ? read(scope, COMMANDS.status(name, scope.store), (reply, context) => mapStatusReply(context, reply, name)) : refusedName,
+    apply: async (scope, name) => typeof name === "string" && isOpenSpecName(name) ? read(scope, COMMANDS.apply(name, scope.store), (reply, context) => mapApplyReply(context, reply, name)) : refusedName,
+    async drain() {
+      while (background.size > 0)
+        await Promise.all([...background]);
+    },
+    async shutdown() {
+      closing = true;
+      await Promise.all([...running].map((live) => stop(live, "request")));
+      await Promise.allSettled([...inflight]);
+      while (background.size > 0)
+        await Promise.all([...background]);
+    }
+  };
+}
+
+// service/openspec-runfolder.ts
+import { randomBytes as randomBytes3 } from "node:crypto";
+import { homedir as homedir5 } from "node:os";
+import { promises as fsp3, realpath as realpathCallback3 } from "node:fs";
+import path24 from "node:path";
+var codeOf2 = (error) => typeof error === "object" && error !== null && typeof error.code === "string" ? error.code : "";
+function nodeRunFs() {
+  const win = process.platform === "win32";
+  return {
+    flavor: win ? "win32" : "posix",
+    uid: typeof process.getuid === "function" ? process.getuid() : null,
+    async lstat(file) {
+      try {
+        const s = await fsp3.lstat(file, { bigint: true });
+        return {
+          kind: s.isSymbolicLink() ? "link" : s.isFile() ? "file" : s.isDirectory() ? "directory" : "other",
+          uid: Number(s.uid),
+          mode: Number(s.mode),
+          dev: s.dev,
+          ino: s.ino,
+          mtimeMs: Number(s.mtimeMs),
+          birthtimeNs: s.birthtimeNs,
+          reparse: false
+        };
+      } catch (error) {
+        if (["ENOENT", "ENOTDIR"].includes(codeOf2(error)))
+          return null;
+        throw error;
+      }
+    },
+    realpath: (file) => new Promise((resolve, reject) => realpathCallback3.native(file, (error, resolved) => error ? reject(error) : resolve(resolved))),
+    realpathPlain: (file) => fsp3.realpath(file),
+    readlink: (file) => fsp3.readlink(file),
+    mkdir: async (file, mode) => {
+      await fsp3.mkdir(file, { mode });
+    },
+    makeLink: (target, file) => fsp3.symlink(target, file, win ? "junction" : "dir"),
+    unlink: (file) => fsp3.unlink(file),
+    rmdir: (file) => fsp3.rmdir(file),
+    readdir: (directory) => fsp3.readdir(directory)
+  };
+}
+var CLEAR_BUDGET_MS = 2000;
+function runtimeEnvironmentFromProcess(protectedFolders, env = process.env, platform = process.platform) {
+  const result = { platform: platform === "win32" ? "windows" : "posix", protectedFolders };
+  if (env.XDG_STATE_HOME !== undefined)
+    result.xdgStateHome = env.XDG_STATE_HOME;
+  const home = env.HOME ?? (platform === "win32" ? undefined : homedir5());
+  if (home !== undefined)
+    result.home = home;
+  if (env.LOCALAPPDATA !== undefined)
+    result.localAppData = env.LOCALAPPDATA;
+  return result;
+}
+var pathOf4 = (flavor) => flavor === "win32" ? path24.win32 : path24.posix;
+var foldCase = (flavor, value) => flavor === "win32" ? value.toLowerCase() : value;
+var samePath2 = (flavor, a, b) => foldCase(flavor, a) === foldCase(flavor, b);
+function localForm2(flavor, resolved) {
+  if (flavor === "posix")
+    return resolved.startsWith("/") ? resolved : null;
+  const plain = resolved.startsWith("\\\\?\\") ? resolved.slice(4) : resolved;
+  return /^[A-Za-z]:[\\/]/.test(plain) ? plain : null;
+}
+function isInside2(flavor, child, parent) {
+  const sep = pathOf4(flavor).sep;
+  const c = foldCase(flavor, child), p = foldCase(flavor, parent);
+  const base = p.endsWith(sep) ? p : p + sep;
+  return c === p || c.startsWith(base);
+}
+var busyCodes = (flavor) => flavor === "win32" ? ["EBUSY", "EPERM", "EACCES"] : ["EBUSY"];
+var sameEntry = (a, b) => a.dev === b.dev && a.ino === b.ino && a.birthtimeNs === b.birthtimeNs;
+function targetKey(flavor, value) {
+  const plain = flavor === "win32" ? value.replace(/^\\\\[?]\\|^\\[?][?]\\/, "").replace(/\//g, "\\") : value;
+  return foldCase(flavor, plain.length > 3 ? plain.replace(/[\\/]+$/, "") : plain);
+}
+var MAX_LEFTOVERS_EXAMINED = 1000;
+function createRunFolders(options) {
+  const fs = options.fs ?? nodeRunFs();
+  const env = options.environment;
+  if (env.platform === "windows" !== (fs.flavor === "win32"))
+    throw new RangeError("platform");
+  const flavor = fs.flavor;
+  const P = pathOf4(flavor);
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const random = options.random ?? ((bytes) => randomBytes3(bytes));
+  const requested = options.removalAttempts ?? 4;
+  const attempts = Number.isFinite(requested) ? Math.max(1, Math.min(10, Math.floor(requested))) : 4;
+  const budget = options.clearBudgetMs !== undefined && Number.isFinite(options.clearBudgetMs) ? Math.max(0, options.clearBudgetMs) : CLEAR_BUDGET_MS;
+  const linkName = RUNTIME_FOLDER.linkName;
+  let clearedOnce = null;
+  let clearWaitSpent = false;
+  const trimmed = (value) => value.length > 3 ? value.replace(/[\\/]+$/, "") : value;
+  function baseChain() {
+    if (env.platform === "windows") {
+      const local = env.localAppData;
+      return local !== undefined && isSupportedDirectory(local, "win32") ? [trimmed(local)] : null;
+    }
+    const xdg = env.xdgStateHome;
+    if (xdg !== undefined && xdg !== "") {
+      if (!isSupportedDirectory(xdg, "posix"))
+        return null;
+      const explicit = trimmed(xdg);
+      return [P.dirname(explicit), explicit];
+    }
+    const home = env.home;
+    if (home === undefined || !isSupportedDirectory(home, "posix"))
+      return null;
+    const h = trimmed(home);
+    return [h, P.join(h, ".local"), P.join(h, ".local", "state")];
+  }
+  async function resolveProspective(file) {
+    const tail = [];
+    let current = file;
+    for (let depth = 0;depth < 64; depth++) {
+      try {
+        const real = await fs.realpath(current);
+        return tail.length === 0 ? real : P.join(real, ...tail.reverse());
+      } catch (error) {
+        if (!["ENOENT", "ENOTDIR"].includes(codeOf2(error)))
+          throw error;
+        const parent = P.dirname(current);
+        if (parent === current)
+          throw error;
+        tail.push(P.basename(current));
+        current = parent;
+      }
+    }
+    throw new RangeError("depth");
+  }
+  async function protectedForms() {
+    const forms = [];
+    for (const folder of env.protectedFolders) {
+      forms.push(folder);
+      try {
+        forms.push(await resolveProspective(folder));
+      } catch {}
+    }
+    return forms;
+  }
+  async function locationRefusal(runs, roots) {
+    for (const root of roots)
+      if (isInside2(flavor, runs, root.facts.canonicalPath))
+        return "runtime-folder-in-root";
+    for (const folder of await protectedForms())
+      if (isInside2(flavor, runs, folder))
+        return "runtime-folder-unusable";
+    return null;
+  }
+  async function usableDirectory(directory) {
+    const s = await fs.lstat(directory);
+    if (s === null || s.kind !== "directory" || s.reparse)
+      return false;
+    if (flavor === "posix") {
+      if (fs.uid === null || s.uid !== fs.uid || (s.mode & 18) !== 0)
+        return false;
+    } else if (!isSupportedDirectory(directory, "win32"))
+      return false;
+    const real = localForm2(flavor, await fs.realpath(directory));
+    return real !== null && samePath2(flavor, real, directory);
+  }
+  async function makeFolder(directory) {
+    try {
+      await fs.mkdir(directory, 448);
+      return true;
+    } catch (error) {
+      if (codeOf2(error) === "EEXIST")
+        return false;
+      throw error;
+    }
+  }
+  async function prepare(create, roots) {
+    const unusable = { state: "refused", reason: "runtime-folder-unusable" };
+    const chain = baseChain();
+    if (chain === null)
+      return unusable;
+    const last = chain[chain.length - 1];
+    const prospectiveBase = localForm2(flavor, await resolveProspective(last));
+    if (prospectiveBase === null)
+      return unusable;
+    const prospectiveRuns = P.join(prospectiveBase, RUNTIME_FOLDER.name, RUNTIME_FOLDER.runsName);
+    const early = await locationRefusal(prospectiveRuns, roots);
+    if (early !== null)
+      return { state: "refused", reason: early };
+    if (await fs.lstat(chain[0]) === null)
+      return unusable;
+    for (const element of chain.slice(1)) {
+      if (await fs.lstat(element) !== null)
+        continue;
+      if (!create)
+        return { state: "absent" };
+      try {
+        await makeFolder(element);
+      } catch {
+        return unusable;
+      }
+    }
+    const baseReal = localForm2(flavor, await fs.realpath(last));
+    if (baseReal === null)
+      return unusable;
+    const baseStat = await fs.lstat(baseReal);
+    if (baseStat === null || baseStat.kind !== "directory" || baseStat.reparse)
+      return unusable;
+    if (flavor === "win32" && !isSupportedDirectory(baseReal, "win32"))
+      return unusable;
+    const runtime = P.join(baseReal, RUNTIME_FOLDER.name);
+    const runs = P.join(runtime, RUNTIME_FOLDER.runsName);
+    for (const folder of [runtime, runs]) {
+      if (await fs.lstat(folder) === null) {
+        if (!create)
+          return { state: "absent" };
+        try {
+          await makeFolder(folder);
+        } catch {
+          return unusable;
+        }
+      }
+      if (!await usableDirectory(folder))
+        return unusable;
+    }
+    const late = await locationRefusal(runs, roots);
+    if (late !== null)
+      return { state: "refused", reason: late };
+    return { state: "ready", runs, spelledRuns: P.join(last, RUNTIME_FOLDER.name, RUNTIME_FOLDER.runsName) };
+  }
+  async function attempt(step, otherwise) {
+    const busy = busyCodes(flavor);
+    for (let n = 1;; n++) {
+      try {
+        await step();
+        return null;
+      } catch (error) {
+        const code = codeOf2(error);
+        if (code === "ENOENT")
+          return null;
+        if (busy.includes(code)) {
+          if (n >= attempts)
+            return "entry-busy";
+          await sleep(25 * n);
+          continue;
+        }
+        return ["ENOTEMPTY", "EEXIST"].includes(code) ? "extra-entries" : otherwise;
+      }
+    }
+  }
+  async function dismantle(directory, own) {
+    const left = (diagnostic) => ({ removed: false, diagnostic });
+    const folder = await fs.lstat(directory);
+    if (folder === null)
+      return { removed: true, diagnostic: null };
+    if (folder.kind !== "directory" || folder.reparse)
+      return left("entry-not-run-link");
+    if (own !== null && !sameEntry(folder, own.folder))
+      return left("entry-not-run-link");
+    let names;
+    try {
+      names = await fs.readdir(directory);
+    } catch {
+      return left("link-not-removed");
+    }
+    if (names.some((name) => name !== linkName))
+      return left("extra-entries");
+    const hasEntry = names.includes(linkName);
+    if (own !== null && !own.link && hasEntry)
+      return left("entry-not-run-link");
+    if (hasEntry) {
+      const entryPath = P.join(directory, linkName);
+      const entry = await fs.lstat(entryPath);
+      if (entry !== null) {
+        if (entry.kind !== "link" || entry.reparse)
+          return left("entry-not-run-link");
+        if (own?.link && !sameEntry(entry, own.link))
+          return left("entry-not-run-link");
+        if (own?.target != null) {
+          let pointsTo;
+          try {
+            pointsTo = await fs.readlink(entryPath);
+          } catch {
+            return left("entry-not-run-link");
+          }
+          if (targetKey(flavor, pointsTo) !== targetKey(flavor, own.target))
+            return left("entry-not-run-link");
+        }
+        const failed = await attempt(() => flavor === "win32" ? fs.rmdir(entryPath) : fs.unlink(entryPath), "link-not-removed");
+        if (failed !== null)
+          return left(failed);
+      }
+    }
+    const failed = await attempt(() => fs.rmdir(directory), "link-not-removed");
+    return failed === null ? { removed: true, diagnostic: null } : left(failed);
+  }
+  async function clearIn(runs) {
+    return (await clearPass(runs)).result;
+  }
+  async function clearPass(runs) {
+    const result = { cleared: 0, left: [] };
+    let names;
+    try {
+      names = (await fs.readdir(runs)).sort().slice(0, MAX_LEFTOVERS_EXAMINED);
+    } catch {
+      return { result, listed: false };
+    }
+    for (const name of names) {
+      try {
+        const directory = P.join(runs, name);
+        const s = await fs.lstat(directory);
+        if (s === null)
+          continue;
+        if (!(now() - s.mtimeMs > RUN_FOLDER_CLEAR_AFTER_MS))
+          continue;
+        if (!isRunFolderName(name)) {
+          result.left.push({ name, diagnostic: "name-not-pattern" });
+          continue;
+        }
+        const removal = await dismantle(directory, null);
+        if (removal.removed)
+          result.cleared++;
+        else if (removal.diagnostic !== null)
+          result.left.push({ name, diagnostic: removal.diagnostic });
+      } catch {
+        result.left.push({ name, diagnostic: "link-not-removed" });
+      }
+    }
+    return { result, listed: true };
+  }
+  async function acquire(target) {
+    const watched = target.link !== null && target.link !== target.readFor ? [target.readFor, target.link] : [target.readFor];
+    let prepared;
+    try {
+      prepared = await prepare(true, watched);
+    } catch {
+      return { ok: false, reason: "runtime-folder-unusable" };
+    }
+    if (prepared.state === "refused")
+      return { ok: false, reason: prepared.reason };
+    if (prepared.state === "absent")
+      return { ok: false, reason: "runtime-folder-unusable" };
+    if (clearedOnce === null) {
+      const forget = (pass) => {
+        if (clearedOnce === pass)
+          clearedOnce = null;
+      };
+      const pass = clearPass(prepared.runs).then(({ result, listed }) => {
+        if (!listed)
+          forget(pass);
+        return result;
+      }, () => {
+        forget(pass);
+        return { cleared: 0, left: [] };
+      });
+      clearedOnce = pass;
+    }
+    if (!clearWaitSpent) {
+      const pass = clearedOnce;
+      let timer;
+      const outOfTime = new Promise((resolve) => {
+        timer = setTimeout(() => resolve("late"), budget);
+      });
+      const outcome = await Promise.race([pass.then(() => "done"), outOfTime]);
+      clearTimeout(timer);
+      if (outcome === "late")
+        clearWaitSpent = true;
+    }
+    let name = "";
+    let directory = "";
+    let folder = null;
+    try {
+      for (let tries = 0;tries < 8 && folder === null; tries++) {
+        name = Buffer.from(random(RUNTIME_FOLDER.nameBytes)).toString("hex");
+        if (!isRunFolderName(name))
+          return { ok: false, reason: "runtime-folder-unusable" };
+        directory = P.join(prepared.runs, name);
+        if (await makeFolder(directory))
+          folder = await fs.lstat(directory);
+      }
+    } catch {
+      return { ok: false, reason: "runtime-folder-unusable" };
+    }
+    if (folder === null)
+      return { ok: false, reason: "runtime-folder-unusable" };
+    const created = folder;
+    if (created.kind !== "directory" || flavor === "posix" && (fs.uid === null || created.uid !== fs.uid || (created.mode & 18) !== 0)) {
+      await dismantle(directory, { folder: created, link: null, target: null }).catch(() => {
+        return;
+      });
+      return { ok: false, reason: "runtime-folder-unusable" };
+    }
+    let resolved = null;
+    let plain = null;
+    try {
+      resolved = localForm2(flavor, await fs.realpath(directory));
+      plain = localForm2(flavor, await fs.realpathPlain(directory));
+    } catch {}
+    if (resolved === null || !samePath2(flavor, resolved, directory)) {
+      await dismantle(directory, { folder: created, link: null, target: null }).catch(() => {
+        return;
+      });
+      return { ok: false, reason: "runtime-folder-unusable" };
+    }
+    let linkStat = null;
+    const spellings = [];
+    if (target.link !== null) {
+      const linkPath = P.join(directory, linkName);
+      try {
+        await fs.makeLink(target.link.facts.confinementBase, linkPath);
+        linkStat = await fs.lstat(linkPath);
+      } catch {
+        linkStat = null;
+      }
+      if (linkStat === null || linkStat.kind !== "link") {
+        await dismantle(directory, { folder: created, link: null, target: null }).catch(() => {
+          return;
+        });
+        return { ok: false, reason: "link-not-created" };
+      }
+      for (const candidate of [P.join(prepared.spelledRuns, name, linkName), P.join(resolved, linkName), ...plain === null ? [] : [P.join(plain, linkName)]]) {
+        if (!spellings.some((known) => samePath2(flavor, known, candidate)))
+          spellings.push(candidate);
+      }
+    }
+    let outcome = null;
+    let releasing = null;
+    const run = {
+      directory: resolved,
+      linkSpellings: spellings,
+      async release(commandExited) {
+        if (outcome !== null)
+          return outcome;
+        if (commandExited !== true)
+          return { removed: false, diagnostic: "not-exited" };
+        releasing ??= dismantle(directory, { folder: created, link: linkStat, target: target.link?.facts.confinementBase ?? null }).catch(() => ({ removed: false, diagnostic: "link-not-removed" }));
+        const result = await releasing;
+        if (result.removed)
+          outcome = result;
+        else
+          releasing = null;
+        return result;
+      },
+      async unchanged() {
+        for (const root of watched)
+          if (!await root.stillCurrent())
+            return false;
+        return true;
+      }
+    };
+    return { ok: true, run };
+  }
+  async function clearLeftovers() {
+    let prepared;
+    try {
+      prepared = await prepare(false, []);
+    } catch {
+      return { cleared: 0, left: [] };
+    }
+    return prepared.state === "ready" ? clearIn(prepared.runs) : { cleared: 0, left: [] };
+  }
+  return { acquire, clearLeftovers };
+}
+
+// service/openspec-protected.ts
+import path25 from "node:path";
+var PROTECTED_FOLDERS_UNAVAILABLE = "agent-progress-protected-folders-unavailable";
+var printed = false;
+var printOnce = (code) => {
+  if (printed)
+    return;
+  printed = true;
+  console.error(code);
+};
+function protectedFolders(env = process.env, report = printOnce) {
+  try {
+    const binding = readManagedBinding(env);
+    return [path25.dirname(managedBindingFile(env)), managedDefaultStoreRoot(managedSourceRoots(env).dataRoot), ...binding ? [path25.dirname(binding.database)] : []];
+  } catch (error) {
+    report(error instanceof ManagedBindingError || error instanceof PlatformError ? error.code : PROTECTED_FOLDERS_UNAVAILABLE);
+    throw error;
+  }
+}
+
 // service/main.ts
+var COMMAND_SHUTDOWN_BOUND_MS = 2500;
+var SHUTDOWN_BOUND_MS = 4000;
 if (isSetupRequestWorker()) {
   runSetupRequestWorker();
 } else {
@@ -13204,6 +17825,9 @@ if (isSetupRequestWorker()) {
     if (!Number.isInteger(port) || port < 1 || port > 65535 || !token)
       throw new Error;
     setup = new SetupController({ env: process.env }, () => ({ plugin: readFileSync9(new URL("../companion/index.js", import.meta.url), "utf8"), guidance: readFileSync9(new URL("../companion/SKILL.md", import.meta.url), "utf8"), removal: readFileSync9(new URL("../setup/main.js", import.meta.url), "utf8"), version: RELEASE }), undefined, undefined, new URL(import.meta.url));
+    const command = createCommandRunner({ runFolders: createRunFolders({ environment: { ...runtimeEnvironmentFromProcess([]), get protectedFolders() {
+      return protectedFolders(process.env);
+    } } }) });
     const observations = new TurnObservations(process.env.OPENCHAMBER_SERVICE_DATA_DIR);
     const admittedSetup = setup;
     const server = createProgressServer(undefined, token, undefined, setup, async (event) => {
@@ -13212,7 +17836,12 @@ if (isSetupRequestWorker()) {
         observations.observe(active.store, event);
       else if (active.configured)
         throw new Error("session-event-unavailable");
-    }, observations);
+    }, observations, {
+      reader: confinedReader,
+      files: fileRoute,
+      command,
+      evidence: createEvidenceLookup({ store: async () => (await admittedSetup.currentForRequest()).store ?? null })
+    });
     if (process.env[OPENCHAMBER_HOST_CALLBACK_URL_ENV])
       marks = new SessionPlanMarkPublisher(new SessionPlanMarkSource(() => admittedSetup.readManagedSelection()), createServiceHost({ env: process.env }));
     server.on("error", () => {
@@ -13221,13 +17850,24 @@ if (isSetupRequestWorker()) {
       process.exitCode = 1;
     });
     server.listen(port, "127.0.0.1", () => marks?.start());
-    process.on("SIGTERM", () => {
+    let ending = false;
+    const end = () => {
+      if (ending)
+        return;
+      ending = true;
       marks?.stop();
-      server.close(() => {
+      const finish = () => {
         setup?.close();
         process.exit(0);
+      };
+      setTimeout(finish, SHUTDOWN_BOUND_MS).unref();
+      Promise.race([command.shutdown(), new Promise((resolve) => setTimeout(resolve, COMMAND_SHUTDOWN_BOUND_MS))]).finally(() => {
+        server.close(finish);
+        server.closeIdleConnections();
       });
-    });
+    };
+    process.on("SIGTERM", end);
+    process.on("SIGINT", end);
   } catch (e) {
     marks?.stop();
     setup?.close();

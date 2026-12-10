@@ -182,10 +182,7 @@ try {
   const text = (f: string, selector: string) => guest<string>(f, `return d.querySelector(${javascriptLiteral(selector)})?.textContent??''`);
   const focusNotice = () => text('page', '[data-testid="focus-notice"]');
   const onlyUnfinished = async () => {
-    if (!(await guest<boolean>('page', `return d.querySelector('[data-testid="list-help-filters"]')?.open`))) {
-      await click('page', '[data-testid="list-help-filters"] > summary');
-    }
-    await click('page', '[data-testid="list-filter-unfinished"] button');
+    await click('page', '[data-testid="list-filter-unfinished"]');
   };
   const select = async (f: string, plan: string, tab: 'history' | 'progress' = 'history') => {
     if (await guest(f, `return !!d.querySelector('${history}')`)) await view(f, 'progress');
@@ -521,6 +518,8 @@ try {
     check('S1:initial-not-zero', s1?.state === 'initial' && s1.after === undefined && cov1.includes('Mark reviewed to compare future changes with this plan.') && !/No summarized|0 changes|nothing changed/i.test(await text('page', D('P-digest'))), ['Initial view explains how to start comparing; no invented interval or zero-change claim'], { s1, cov1 });
     check('S1:no-write-before-activation', (await counts()).deviceSet === 0 && (await deviceKeys()).length === 0, ['Mounting the digest wrote nothing']);
     await shot('page', 'initial-view', history);
+    const scope1 = await guest<{ title: string | null; described: string; hidden: boolean; note: boolean }>('page', `const b=d.querySelector('${H('P-digest', 'digest-mark-reviewed')}'),ids=(b.getAttribute('aria-describedby')||'').split(' ').filter(Boolean),t=d.getElementById('ap-digest-review-scope');return {title:b.getAttribute('title'),described:ids.map(i=>d.getElementById(i)?.textContent??'').join(' '),hidden:!!t&&t.hidden,note:!!d.querySelector('${H('P-digest', 'digest-review-note')}')}`);
+    check('S1:mark-reviewed-scope-on-control', /^Marks revision \d+ reviewed in this browser profile and account only\. Nothing in the plan changes\.$/.test(scope1.title ?? '') && scope1.described === scope1.title && scope1.hidden && !scope1.note, ['Scope statement is the control tooltip and accessible description (hidden span, aria-describedby kept); no separate visible note in the initial state'], scope1);
     // Keyboard: Tab from the History heading to Mark reviewed, then Enter.
     await guest('page', `d.querySelector('${historyHeading}').focus();return true`);
     let tabs = 0;
@@ -621,7 +620,7 @@ try {
       const requests = await evaluate(`qa.requests.slice(${revealRequests}).filter(q=>q.frame==='page').map(q=>q.path)`);
       throw Error(`${String(error)}: ${JSON.stringify({ ...state, requests })}`);
     }
-    const r1 = await guest<{ list: boolean; all: boolean; visible: boolean; notice: string }>('page', `return {list:!!d.querySelector('.ap-tasks[data-complete]'),all:d.querySelector('[data-testid="list-filter-all"] button')?.getAttribute('aria-pressed')==='true',visible:!!d.querySelector('[data-testid="item-R1"]')?.getClientRects().length,notice:d.querySelector('[data-testid="focus-notice"]')?.textContent??''}`);
+    const r1 = await guest<{ list: boolean; all: boolean; visible: boolean; notice: string }>('page', `return {list:!!d.querySelector('.ap-tasks[data-complete]'),all:d.querySelector('[data-testid="list-filter-unfinished"]')?.getAttribute('aria-pressed')==='false',visible:!!d.querySelector('[data-testid="item-R1"]')?.getClientRects().length,notice:d.querySelector('[data-testid="focus-notice"]')?.textContent??''}`);
     check('S3:surviving-link-reveals-canonical-row', r1.list && r1.all && r1.visible && /Current task from History: Archive old builds/.test(r1.notice), ['List view, filters cleared, canonical row visible and focused'], r1);
     check('S3:history-reveal-note-once', r1.notice === 'Showing all tasks so this task is visible. Current task from History: Archive old builds', undefined, r1.notice);
     const setLocale = async (locale: string) => {
@@ -646,8 +645,9 @@ try {
     // Race: R2 is removed after the digest target, while the current-detail read is held.
     await view('page', 'history');
     await settled('page', 'P-removal');
-    // The paint that offers the newer digest can already request current detail.
-    await evaluate(`qa.holds.push({tag:'race',frame:'page',path:'/v1/plan',plan:'P-removal',before:true});true`);
+    // The paint that offers the newer digest can already request current detail. Hold the detail read
+    // itself (the one that asks for reported durations), not the first-page head poll that races it.
+    await evaluate(`qa.holds.push({tag:'race',frame:'page',path:'/v1/plan',plan:'P-removal',has:'reportedDurations',before:true});true`);
     fx.removeSurvivor();
     await wait('page', `!!d.querySelector('${H('P-removal', 'digest-newer')}')`, 'list observed the removal revision', 8000);
     await click('page', H('P-removal', 'digest-view-R2'));
@@ -759,10 +759,10 @@ try {
     fx.many(140);
     const capTarget = fx.revision('P-gap');
     await wait('page', `d.querySelector('${row('P-gap')}')?.dataset.revision==='${capTarget}'&&!!d.querySelector('${H('P-gap', 'digest-newer')}')`, 'cap newer offered', 8000);
-    // This plan has no working IDs at the capped revision. Its blocked/pending legend
-    // appears only when current detail finishes loading, moving the History panel below it.
-    // Wait for that paint before click() measures the Refresh button.
-    await wait('page', `!!d.querySelector('[data-testid="plan-detail"] [data-testid="progress-legend"]')?.textContent?.trim()`, 'current plan legend before capped refresh');
+    // This plan has no working IDs at the capped revision. Its blocked and not-started counts
+    // reach the bar's label only when current detail finishes loading; wait for that paint
+    // before click() measures the Refresh button.
+    await wait('page', `/not started|blocked/.test(d.querySelector('[data-testid="plan-detail"] [data-testid="plan-progress"] [data-testid="progress-bar"]')?.getAttribute('aria-label') ?? '')`, 'current plan detail before capped refresh');
     await click('page', H('P-gap', 'digest-refresh'));
     await wait('page', `d.querySelector('${D('P-gap')}')?.dataset.to==='${capTarget}'`, 'digest at capped target', 15_000);
     const cap = await guest<{ complete?: string; reasons?: string; text: string }>('page', `const n=d.querySelector('${H('P-gap', 'digest-coverage')}');return {complete:n?.dataset.complete,reasons:n?.dataset.reasons,text:n?.textContent??''}`);

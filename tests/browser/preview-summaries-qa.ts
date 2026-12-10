@@ -99,7 +99,7 @@ try {
   };
   const frames = () => evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   const key = async (k: string, times = 1, modifiers = 0) => {
-    const codes: Record<string, number> = { Enter: 13, Tab: 9, ' ': 32, Escape: 27, ArrowDown: 40, Home: 36, a: 65 };
+    const codes: Record<string, number> = { Enter: 13, Tab: 9, ' ': 32, Escape: 27, ArrowDown: 40, ArrowUp: 38, Home: 36, a: 65 };
     const code = k === ' ' ? 'Space' : k === 'a' ? 'KeyA' : k;
     for (let i = 0; i < times; i++) {
       const text = modifiers ? {} : k === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : k === ' ' ? { text: ' ', unmodifiedText: ' ' } : {};
@@ -115,9 +115,16 @@ try {
   const show = async (s: string, width: number) => { await evaluate(`qa.show('${s}',${width});true`); await wait(s, `w.innerWidth===${width}`, `${s} width ${width}`); };
   const theme = async (mode: 'light' | 'dark') => { await evaluate(`qa.theme('${mode}');true`); await frames(); };
   const context = (id: string | null) => evaluate(`qa.context(${javascriptLiteral(id)});true`);
-  const action = (id: string) => `[data-testid="${id.replace(/^summary-/, 'summary-open-')}"] button`;
+  // Copy update and Handoff note are rows of the plan's More menu; other plan actions keep their own control.
+  const action = (id: string) => id.startsWith('summary-') ? `[data-testid="more-${id}"]` : `[data-testid="${id}"] button`;
+  const moreTrigger = (s: string) => `${scope(s)}[data-testid="more-trigger"]`;
   const progressUi = {
     async action(s: string, id: string) {
+      if (id.startsWith('summary-')) {
+        await wait(s, `!!d.querySelector('${moreTrigger(s)}')?.getClientRects().length`, 'More');
+        await click(s, moreTrigger(s));
+        await wait(s, `!!d.querySelector('[data-testid="more-popup"]:not([hidden])')`, 'More opens');
+      }
       await wait(s, `!!d.querySelector('${action(id)}')?.getClientRects().length`, `Plan action: ${id}`);
       await click(s, action(id));
     },
@@ -133,7 +140,7 @@ try {
   };
   const scope = (s: string) => (s === 'page' ? '[data-testid="plan-detail"] ' : '');
   const hook = (s: string, id: string) => `${scope(s)}[data-testid="${id}"]`;
-  const has = (s: string, id: string) => `!!d.querySelector('${hook(s, id === 'plan-actions' ? 'summary-open-progress' : id)}')`;
+  const has = (s: string, id: string) => `!!d.querySelector('${hook(s, id === 'plan-actions' ? 'more-trigger' : id)}')`;
   const text = (s: string) => guest<string | null>(s, `return d.querySelector('${hook(s, 'summary-text')}')?.value??null`);
   const status = (s: string) => guest<string>(s, `return d.querySelector('${hook(s, 'summary-preview')}')?.textContent??''`);
   const copyEnabled = (s: string) => `d.querySelector('${hook(s, 'summary-copy')}')?.disabled===false`;
@@ -256,18 +263,25 @@ try {
     const active = () => guest<string>('panel', `return d.activeElement?.closest('[data-testid]')?.dataset.testid??d.activeElement?.tagName??''`);
     await guest('panel', `w.focus();d.activeElement?.blur?.();d.querySelector('article.ap-plan').scrollIntoView({block:'start'});return true`);
     let steps = 0;
-    while ((await active()) !== 'summary-open-progress' && steps < 40) { await key('Tab'); steps++; }
-    check('S3:tab-reaches-actions', (await active()) === 'summary-open-progress', ['Reached Copy update by Tab']);
+    while ((await active()) !== 'more-trigger' && steps < 40) { await key('Tab'); steps++; }
+    check('S3:tab-reaches-more', (await active()) === 'more-trigger', ['Reached More by Tab']);
     const ring = () => guest<boolean>('panel', `const n=d.activeElement,cs=getComputedStyle(n);return n.matches(':focus-visible')&&(cs.boxShadow!=='none'||cs.outlineStyle!=='none')`);
-    check('S3:focus-visible-progress', await ring());
-    await key('Tab');
-    check('S3:tab-reaches-handoff', (await active()) === 'summary-open-handoff');
-    await key('Tab', 1, 8);
+    check('S3:focus-visible-more', await ring());
+    await key('Enter');
+    await wait('panel', `d.activeElement?.dataset?.testid==='more-summary-progress'`, 'Enter opens More on its first row', 5000);
+    check('S3:more-first-row-copy-update', (await active()) === 'more-summary-progress', ['More opens on Copy update']);
+    check('S3:focus-visible-row', await ring());
+    await key('ArrowDown');
+    check('S3:arrow-reaches-handoff', (await active()) === 'more-summary-handoff');
+    await key('ArrowUp');
     await key('Enter');
     const expected = (await fx.expected('P-summary', 'progress'))!;
     await wait('panel', showsText('panel', expected), 'Enter opens progress preview');
-    check('S3:enter-opens-progress', (await active()) === 'summary-open-progress');
-    for (let n=0;n<40&&(await active())!=='summary-text';n++) await key('Tab');
+    check('S3:enter-opens-progress', (await active()) === 'summary-heading', ['Focus lands on the dialog heading once, on the explicit open']);
+    check('S3:dialog-is-labelled', await guest<boolean>('panel', `const n=d.querySelector('[data-testid="summary-preview"]');return n.getAttribute('role')==='dialog'&&d.getElementById(n.getAttribute('aria-labelledby')).textContent==='Progress update'`));
+    await key('Tab');
+    check('S3:tab-reaches-close', (await active()) === 'summary-close');
+    await key('Tab');
     check('S3:tab-reaches-text', (await active()) === 'summary-text');
     await key('Tab');
     check('S3:tab-reaches-copy', (await active()) === 'summary-copy');
@@ -281,14 +295,19 @@ try {
     const wrap = await guest('panel', `const t=d.querySelector('${hook('panel', 'summary-text')}'),cs=getComputedStyle(t);return {wraps:cs.whiteSpace!=='pre'&&cs.whiteSpace!=='nowrap'&&t.scrollWidth<=t.clientWidth+1,width:d.documentElement.clientWidth}`);
     check('S3:narrow-wraps-no-overflow', wrap.wraps && wrap.width === 280 && await noOverflow('panel'), ['280px: preview text wraps, no horizontal overflow, controls inside width'], wrap);
     await shot('panel', 'preview-narrow-keyboard', '.ap-summary');
-    await key('Tab');
-    check('S3:tab-reaches-close', (await active()) === 'summary-close');
-    await key('Enter');
-    await wait('panel', `!${has('panel', 'summary-preview')}&&!!d.activeElement?.closest('[data-testid="summary-open-progress"]')`, 'Close returns focus');
-    results.push({ id: 'S3:close-returns-focus', pass: true, facts: ['Enter on Close returns focus to Copy update'] });
-    await key('Tab'); await key(' ');
+    await key('Escape');
+    await wait('panel', `!${has('panel', 'summary-preview')}&&d.activeElement?.dataset?.testid==='more-trigger'`, 'Escape returns focus to More', 5000);
+    check('S3:escape-returns-focus-to-more', (await active()) === 'more-trigger', ['Escape closes the dialog and returns focus to More']);
     const handoffText = (await fx.expected('P-summary', 'handoff'))!;
-    await wait('panel', showsText('panel', handoffText), 'Space opens handoff preview');
+    const openHandoff = async () => {
+      await key('Enter'); await key('ArrowDown'); await key(' ');
+      await wait('panel', showsText('panel', handoffText), 'Space opens handoff preview');
+    };
+    await openHandoff();
+    await key('Tab'); await key('Enter');
+    await wait('panel', `!${has('panel', 'summary-preview')}&&d.activeElement?.dataset?.testid==='more-trigger'`, 'Close returns focus to More', 5000);
+    results.push({ id: 'S3:close-returns-focus', pass: true, facts: ['Enter on Close returns focus to More'] });
+    await openHandoff();
     for (let n=0;n<40&&(await active())!=='summary-text';n++) await key('Tab');
     await key('a', 1, 2);
     check('S3:narrow-text-selectable', await guest<boolean>('panel', `const t=d.activeElement;return t?.dataset?.testid==='summary-text'&&t.selectionStart===0&&t.selectionEnd===t.value.length`));

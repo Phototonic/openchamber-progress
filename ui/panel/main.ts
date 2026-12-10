@@ -3,10 +3,10 @@ import { taskHistoryReading } from '../shared/task-history-reading.ts';
 import { revisionHistory } from '../shared/revision-history-reading.ts';
 import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
 import { RecentMemory } from '../shared/refresh.ts';
-import { advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, peopleBlock, planDetail, planPicker, ProgressShell, quietCheck, quietNotice, recoveredHeading, retryRead, staleBlock, testid } from '../shared/components.ts';
+import { advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, peopleBlock, planDetail, planPicker, ProgressShell, quietNotice, deviceRecoveredNotice, recoveredHeading, recoveredNotice, retryRead, staleBlock, testid } from '../shared/components.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
-import { CompactInbox, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';
+import { CompactInbox, railInbox, revealInboxTask, type FooterPart } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
 import { lifecycleLabel, summarize, type PlanView } from '../shared/model.ts';
 import { resolveLanguage, type InterfaceLanguage } from '../shared/i18n.ts';
@@ -14,20 +14,21 @@ import { contextListScope, contextScope, projectsFor } from '../shared/scope.ts'
 import { initialSetupUi, reloadNote, retireSetupSteps, setupBlock, type SetupUi } from '../shared/setup.ts';
 import { cleanupBlock, cleanupNotice } from '../shared/cleanup-view.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
-import { runClaim, subagentsBlock } from '../shared/census-view.ts';
+import { railSubagents, runClaim, SUBAGENT_SHEET } from '../shared/census-view.ts';
 import { planProject, sessionLabel } from '../shared/live.ts';
 import { createMapFrame, missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-view.ts';
 import { warningLine } from '../shared/primitives.ts';
 import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView } from '../shared/default-view.ts';
 import { automaticPlanForChoices, railPlanKey as storeKey } from '../shared/plan-selection.ts';
 import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
-import { quietEmpty } from '../shared/components.ts';
+import { listFilterFor, quietEmpty } from '../shared/components.ts';
 import { returnSummaryBlock } from '../shared/return-summary-view.ts';
+import type { OpenPlanOutcome } from '../shared/openspec-shell.ts';
 
 const messages = {
-  en: { heading: 'Agent progress', noSession: 'No session selected', openProgress: 'Open a session to see its progress.', setup: 'Agent Progress is not set up yet', connect: 'Connect it to OpenCode to start showing plans.', capture: 'Recording is off; new progress isn’t saved.', openPlan: 'Open a session to see its plan.', noPlan: 'No plan yet', appears: 'When an agent in this session shares its plan, it shows up here.', about: 'About this plan', contribution: (name: string) => `Helps with ${name}’s plan`, details: 'Details', truncated: 'Some counts may be incomplete.', watched: 'Live sessions watched', helping: 'helping · ' },
-  ru: { heading: 'Прогресс агента', noSession: 'Сессия не выбрана', openProgress: 'Откройте сессию, чтобы увидеть её прогресс.', setup: 'Agent Progress ещё не настроен', connect: 'Подключите его к OpenCode, чтобы видеть планы.', capture: 'Запись выключена; новый прогресс не сохраняется.', openPlan: 'Откройте сессию, чтобы увидеть её план.', noPlan: 'Плана пока нет', appears: 'Когда агент этой сессии поделится планом, он появится здесь.', about: 'Об этом плане', contribution: (name: string) => `Помогает с планом сессии ${name}`, details: 'Подробности', truncated: 'Некоторые числа могут быть неполными.', watched: 'Отслеживаемые живые сессии', helping: 'участие · ' },
-  'zh-CN': { heading: '智能体进度', noSession: '未选择会话', openProgress: '打开会话以查看进度。', setup: '尚未设置 Agent Progress', connect: '连接 OpenCode 即可显示计划。', capture: '记录已关闭，新进度不会保存。', openPlan: '打开会话以查看计划。', noPlan: '还没有计划', appears: '此会话中的智能体分享计划后，就会显示在这里。', about: '关于此计划', contribution: (name: string) => `协助 ${name} 的计划`, details: '详情', truncated: '部分数量可能不完整。', watched: '正在查看的实时会话', helping: '协助 · ' },
+  en: { heading: 'Agent progress', noSession: 'No session selected', openProgress: 'Open a session to see its progress.', setup: 'Agent Progress is not set up yet', connect: 'Connect it to OpenCode to start showing plans.', setUp: 'Set up', capture: 'Recording is off; new progress isn’t saved.', openPlan: 'Open a session to see its plan.', noPlan: 'No plan yet', appears: 'When an agent in this session shares its plan, it shows up here.', about: 'About this plan', contribution: (name: string) => `Helps with ${name}’s plan`, details: 'Details', truncated: 'Some counts may be incomplete.', watched: 'Live sessions watched', helping: 'helping · ' },
+  ru: { heading: 'Прогресс агента', noSession: 'Сессия не выбрана', openProgress: 'Откройте сессию, чтобы увидеть её прогресс.', setup: 'Agent Progress ещё не настроен', connect: 'Подключите его к OpenCode, чтобы видеть планы.', setUp: 'Настроить', capture: 'Запись выключена; новый прогресс не сохраняется.', openPlan: 'Откройте сессию, чтобы увидеть её план.', noPlan: 'Плана пока нет', appears: 'Когда агент этой сессии поделится планом, он появится здесь.', about: 'Об этом плане', contribution: (name: string) => `Помогает с планом сессии ${name}`, details: 'Подробности', truncated: 'Некоторые числа могут быть неполными.', watched: 'Отслеживаемые живые сессии', helping: 'участие · ' },
+  'zh-CN': { heading: '智能体进度', noSession: '未选择会话', openProgress: '打开会话以查看进度。', setup: '尚未设置 Agent Progress', connect: '连接 OpenCode 即可显示计划。', setUp: '开始设置', capture: '记录已关闭，新进度不会保存。', openPlan: '打开会话以查看计划。', noPlan: '还没有计划', appears: '此会话中的智能体分享计划后，就会显示在这里。', about: '关于此计划', contribution: (name: string) => `协助 ${name} 的计划`, details: '详情', truncated: '部分数量可能不完整。', watched: '正在查看的实时会话', helping: '协助 · ' },
 } satisfies Record<InterfaceLanguage, Record<string, string | ((name: string) => string)>>;
 
 /** One-off text of a session action whose context is being checked. */
@@ -68,24 +69,26 @@ let frame: ViewContext<Ui> | null = null;
 const reporting = new ReportingHealth({ service: current => frame!.service(current), visible: () => document.visibilityState !== 'hidden', changed: () => frame?.invalidate(), copy: async text => { await navigator.clipboard.writeText(text); } });
 function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, pick?: HTMLElement | null) {
   const claim = () => reporting.claim({ key: JSON.stringify([vc.identity, vc.session?.id, plan?.key, plan?.revision, vc.read?.captureEnabled, !!vc.failure]), read: vc.read, plan, stale: !!vc.failure, counts: vc.countFacts });
+  // The chooser line: the plan chooser and the shell's one More menu, which holds the plan's
+  // actions, Hide quiet plans and Settings and stays with or without a plan.
   const bar = el('div', 'ap-rail-bar');
   const chooser = el('div', 'ap-rail-chooser');
   if (pick) chooser.append(pick);
-  chooser.append(shell.settingsButton(vc, kind => {
-    if (kind === 'setup') vc.requestSetup();
-    if (kind === 'troubleshooting') { const p = claim(); if (!p.open) p.toggle(); else p.refresh(); }
-  }));
-  // Hide quiet on the start side; the plan's Copy update and Handoff note join it at the end.
-  const tools = el('div', 'ap-rail-tools');
-  tools.append(quietCheck(vc));
-  bar.append(chooser, tools);
+  bar.append(chooser);
   root.prepend(bar);
   const notice = quietNotice(vc); if (notice) bar.after(notice);
+  // A plan opened from the OpenSpec reading is the rail's selection when this session lists it.
+  vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref) });
   return shell.paint(root, vc, plan, {
-    railActions: chooser, railSummaries: tools,
-    closePanel: kind => { if (kind === 'setup') retireSetupSteps(); },
+    railActions: chooser,
+    openPanel: kind => {
+      if (kind === 'setup') vc.requestSetup();
+      if (kind === 'troubleshooting') { const p = claim(); if (!p.open) p.toggle(); else p.refresh(); }
+    },
+    closePanel: kind => { if (kind === 'setup') retireSetupSteps(); if (kind === 'openspec') vc.openspec?.close(); },
     renderPanel: kind => {
       if (kind === 'setup') return setupBlock(vc);
+      if (kind === 'openspec') return vc.openspec?.render(resolveLanguage('auto', vc.env.locale))?.detail ?? el('div');
       if (kind === 'troubleshooting') {
         const p = claim(); if (!p.open) p.toggle();
         const content = advancedDetails(vc, plan, [[messages[resolveLanguage('auto', vc.env.locale)].watched, String(vc.sessionSubscriptions)], ...failureFacts(vc.failure, vc.env.locale)]);
@@ -95,6 +98,109 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
       return plan ? peopleBlock(plan, detail?.state === 'ready' ? detail.value : null, vc.env) : el('div');
     },
   });
+}
+/** Setup not done: say so and offer one Set up action that opens Setup, a status read only (no setup mutation).
+ * Hidden while Setup is already open, so the rail never shows a button that does nothing. */
+function setupNeeded(vc: ViewContext<Ui>, t: (typeof messages)[InterfaceLanguage]) {
+  const open = shell.panelOpener(vc, 'setup', () => vc.requestSetup());
+  return emptyBlock('setup-needed', t.setup, t.connect, true, shell.activePanel === 'setup' ? undefined : { label: t.setUp, onClick: open });
+}
+/**
+ * The painted bar's height as `--ap-rail-footer-height` on the document, so an open sheet above it
+ * never reaches past the top of the rail (a tall bar: alerts, wrapped entries, the keyboard up), and
+ * the open sheet's as `--ap-rail-sheet-height`, so a revealed task or a focused control is scrolled
+ * into the space above the sheet rather than behind it.
+ */
+const FOOTER_VARS = { bar: '--ap-rail-footer-height', sheet: '--ap-rail-sheet-height' } as const;
+const footerHeight = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver((entries) => {
+  // A replaced bar or sheet reports 0 as it leaves; track the ones now shown instead.
+  if (!trackedFooter.bar?.isConnected || (trackedFooter.sheet && !trackedFooter.sheet.isConnected)) { trackFooter(); return; }
+  for (const kind of ['bar', 'sheet'] as const) {
+    const node = trackedFooter[kind], box = node && entries.find(e => e.target === node);
+    if (!node || !box) continue;
+    const height = Math.ceil(box.borderBoxSize?.[0]?.blockSize ?? node.offsetHeight);
+    // 0 only while the frame is hidden: keep the last real height (or the stylesheet's estimate).
+    if (height > 0) document.documentElement.style.setProperty(FOOTER_VARS[kind], `${height}px`);
+  }
+});
+let trackedFooter: { bar: HTMLElement | null; sheet: HTMLElement | null } = { bar: null, sheet: null };
+let footerWatch = false;
+/** Observe the bar and open sheet that are actually in the document (border box: the bar's bottom padding holds the safe area). */
+function trackFooter() {
+  if (!footerHeight) return;
+  const bar = document.querySelector<HTMLElement>('main > [data-testid="rail-footer"]');
+  const sheet = bar?.querySelector<HTMLElement>('.ap-footer-sheet') ?? null;
+  if (bar === trackedFooter.bar && sheet === trackedFooter.sheet) return;
+  footerHeight.disconnect();
+  trackedFooter = { bar, sheet };
+  const root = document.documentElement.style;
+  if (bar) footerHeight.observe(bar, { box: 'border-box' }); else root.removeProperty(FOOTER_VARS.bar);
+  if (sheet) footerHeight.observe(sheet, { box: 'border-box' }); else root.removeProperty(FOOTER_VARS.sheet);
+}
+/** After the paint is attached (a microtask; a frame later as well, in case it was attached later). */
+function watchFooter() {
+  if (!footerHeight || footerWatch) return;
+  footerWatch = true;
+  queueMicrotask(() => { footerWatch = false; trackFooter(); });
+  requestAnimationFrame(trackFooter);
+}
+/**
+ * Tab and Shift+Tab scroll the page before focus lands. The bar and its sheet are sticky and always
+ * on screen, but they sit inside the page's bottom scroll padding (kept for the reading), so the
+ * browser would scroll the reading on every step. Focus that lands in the bar puts the page back
+ * where the key found it; the sheet body's own scroll still reveals its row. Programmatic focus
+ * already passes preventScroll.
+ */
+if (typeof document !== 'undefined') {
+  let tabScroll: number | null = null;
+  document.addEventListener('keydown', (e) => { if (e.key === 'Tab') tabScroll = document.scrollingElement?.scrollTop ?? null; }, true);
+  document.addEventListener('keyup', (e) => { if (e.key === 'Tab') tabScroll = null; }, true);
+  document.addEventListener('focusin', (e) => {
+    const page = document.scrollingElement, from = tabScroll;
+    if (from === null || !page || !(e.target instanceof Element) || !e.target.closest('.ap-rail-footer')) return;
+    if (page.scrollTop !== from) page.scrollTop = from;
+  }, true);
+}
+/**
+ * The rail footer bar, or null when neither entry has anything to show or reach. Failed and stale
+ * lines with their retries sit above the entries, outside any sheet. A sheet whose entry is not
+ * painted closes: a surface panel is open, there is no read, or the entry's presence rule says
+ * there is nothing to show. `pending` names sheets whose entry is only waiting for a first read in
+ * the same reading (a new run visit); those stay open. Nothing about a sheet is stored.
+ */
+function railFooter(vc: ViewContext<Ui>, parts: FooterPart[], pending: readonly string[] = []) {
+  watchFooter();
+  const open = vc.overlay.current();
+  if (open?.kind === 'sheet' && !parts.some(p => p.id === open.id) && !pending.includes(open.id)) {
+    const id = open.id;
+    // After this paint: the owner repaints, and focus that was inside goes back to the entry or its fallback.
+    queueMicrotask(() => { if (vc.overlay.current()?.id === id) vc.overlay.close(id, true); });
+  }
+  if (!parts.length) return null;
+  const bar = testid(el('footer', 'ap-rail-footer'), 'rail-footer');
+  // A Retry at the bar that succeeds removes its line: focus goes to that part's entry, with the
+  // same announcement as Try again on a failed read. A failed retry keeps the line and its focus.
+  for (const part of parts) {
+    const entry = part.group.querySelector<HTMLElement>('.ap-footer-entry')?.dataset.testid;
+    if (!entry) continue;
+    for (const alert of part.alerts) for (const retry of alert.querySelectorAll('button')) {
+      // The device-store retry brings back saved choices, not progress: it says so.
+      const notice = retry.closest<HTMLElement>('[data-testid]')?.dataset.testid === 'needs-you-device-retry' ? deviceRecoveredNotice(vc) : recoveredNotice(vc);
+      retry.addEventListener('click', () => vc.handoff({
+        heading: root => root.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(root), notice,
+      }), { capture: true });
+    }
+  }
+  const alerts = parts.flatMap(p => p.alerts);
+  if (alerts.length) {
+    const box = testid(el('div', 'ap-footer-alerts'), 'rail-footer-alerts');
+    box.append(...alerts);
+    bar.append(box);
+  }
+  const entries = el('div', 'ap-footer-entries');
+  entries.append(...parts.map(p => p.group));
+  bar.append(entries);
+  return bar;
 }
 const listSwitch = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="plan-view-list"] button');
 const openInbox = (vc: ViewContext<Ui>, row: InboxRowView) => {
@@ -189,19 +295,22 @@ startView<Ui>({
       const state = testid(el('p', 'ap-note', text[vc.progressContext]), 'session-action-context');
       state.setAttribute('role', 'status');
       root.append(state);
-      if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale));
+      if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale, true));
       surface(root, vc, null);
+      railFooter(vc, []);
       return;
     }
     const notice = cleanupNotice(vc); if (notice) root.append(notice);
     if (!read) {
       if (vc.progressAction && failure?.code === 'ACTION_CONTEXT') root.append(testid(el('p', 'ap-note', ACTION_READ_REFUSED[language]), 'session-action-read-refused'));
       if (!vc.session?.id) root.append(emptyBlock('unscoped-state', t.noSession, t.openProgress));
-      if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale));
+      if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale, true));
       else if (vc.health && !vc.health.ready) {
-        root.append(emptyBlock('setup-needed', t.setup, t.connect, true));
+        root.append(setupNeeded(vc, t));
       } else if (vc.session?.id) root.append(loadingBlock(env.locale));
       surface(root, vc, null);
+      // No read, no entries: an open sheet closes rather than staying open unpainted.
+      railFooter(vc, []);
       return;
     }
     if (failure && vc.lastGoodAt) root.append(staleBlock(failure, vc.lastGoodAt, env.locale, retryRead(vc)));
@@ -213,10 +322,10 @@ startView<Ui>({
     const runRequest = shown && session ? runClaim(read, session, shown) : null;
     const runs = runRequest && verified ? vc.runs(runRequest) : null;
     if (scope.kind === 'none') {
-      if (surface(root, vc, null)) return;
+      if (surface(root, vc, null)) { railFooter(vc, []); return; }
       root.append(emptyBlock('unscoped-state', t.noSession, t.openPlan));
     } else if (!choices.length) {
-      if (surface(root, vc, null)) return;
+      if (surface(root, vc, null)) { railFooter(vc, []); return; }
       root.append(scope.plans.length ? quietEmpty(vc) : emptyBlock('empty-state', t.noPlan, t.appears));
     } else {
       const generation = selectionGeneration;
@@ -231,7 +340,7 @@ startView<Ui>({
       // Plan view: List / Map, first (also with one plan), like the board's tabs above its detail.
       // D8 wiring (S2-H): the pressed view comes from the frame's default-view decision, and this
       // activation records the explicit choice (including re-pressing the provisional List).
-      if (surface(root, vc, plan, choose?.(true) ?? null)) { if (plan) root.append(cleanupBlock(vc, plan)); return; }
+      if (surface(root, vc, plan, choose?.(true) ?? null)) { if (plan) root.append(cleanupBlock(vc, plan)); railFooter(vc, []); return; }
       const summary = vc.returnSummary(choices);
       const returnBlock = summary && returnSummaryBlock(summary, {
         language, handoff: vc.handoff, fallback: root => root.querySelector('[data-testid="plan-title"]'),
@@ -247,7 +356,7 @@ startView<Ui>({
         chooseView(vc, mode);
       };
       const retrospective = plan && taskHistoryReading(vc, plan, () => chooseView(vc, 'history'), navigation?.link);
-      const viewSwitch = plan && session ? shell.switchView(vc.ui.presentation, change, language) : undefined;
+      const viewSwitch = plan && session ? shell.switchView(vc.ui.presentation, change, language, listFilterFor(vc.reading, plan, vc.detail(plan), viewChoice.current.pending)) : undefined;
       if (viewSwitch && !mapShown) root.append(viewSwitch);
       if (plan && mapShown && session) {
         // The map keeps its own header and title; the compact picker stays above it.
@@ -259,7 +368,6 @@ startView<Ui>({
       } else if (plan && vc.ui.presentation === 'document') {
         const docHooks = { get: () => vc.document(plan), request: () => vc.requestDocument(plan) };
         root.append(documentView(root, env.locale, shell.documentBack(change), documentBlock(plan, env, 'inline', docHooks)), cleanupBlock(vc, plan));
-        return;
       } else if (plan && vc.ui.presentation === 'history') {
         const notice = navigation?.historyNotice();
         if (notice) root.append(notice);
@@ -271,7 +379,7 @@ startView<Ui>({
       } else if (plan) {
         // D8 wiring (S2-H): pass `pending: true` while this reading's default view is undecided, so
         // only the loading placeholder paints (no complete rows) until List or Map is settled.
-        const article = planDetail(plan, env, { ...hooks(vc, plan), activity: vc.planActivity(plan), taskHistory: retrospective?.open }, {
+        const article = planDetail(plan, env, { ...hooks(vc, plan), taskHistory: retrospective?.open }, {
           document: 'omit', compareSession: scope.kind === 'session' ? scope.sessionId : null, reading: vc.reading, shell: true,
           pending: viewChoice.current.pending,
         });
@@ -280,22 +388,28 @@ startView<Ui>({
         root.append(article, cleanupBlock(vc, plan));
       }
     }
-    // Needs-you owner replaces this mount with scoped, compact rows; no placement ownership.
-    if (vc.inbox) root.append(inboxSection(vc.inbox, env, {
-      open: row => openInbox(vc, row), stale: failure && vc.lastGoodAt ? vc.lastGoodAt : null,
-      state: compactInbox, surface: 'panel', keys: new Set(session ? read.plans.map(p => p.key) : []), scopeComplete: !read.truncated,
-      identity: JSON.stringify([vc.identity, session]), plans: read.plans, shownPlan: shown?.key, changed: () => vc.setUi({}), retry: vc.retry,
-      focus: hook => vc.handoff({ to: hook }),
-    }));
-    // Sub-agents of the selected session, only with a plan in scope, kept apart from the plan above.
+    // The footer bar: sub-agents of the selected session (only with a plan in scope) and the
+    // session-scoped Needs you, each opening its list in a sheet. Surface chrome, not reading content:
+    // the frame mounts the incomplete-count indicator before it (app.ts).
+    const parts: FooterPart[] = [];
     if (shown && session && verified) {
-      const census = subagentsBlock({
+      const sub = railSubagents({
         surface: 'panel', plan: shown, census: censusFor(session, vc.directory, vc.live), facts: planFacts(shown, vc.detail(shown), env.boundSource),
         runs, verified: true, currentSession: session, liveSeq: vc.live.seq, env,
-      });
-      if (census) root.append(census);
+      }, vc.overlay);
+      if (sub) parts.push(sub);
     }
-    // Incomplete-count indicator owner mounts after the sub-agents line.
+    // Needs-you owner: scoped, compact rows. Its state belongs to this reading: a change of plan,
+    // session or account starts it again and retires replies still in flight.
+    const inbox = vc.inbox && railInbox(vc.inbox, env, {
+      open: row => openInbox(vc, row), stale: failure && vc.lastGoodAt ? vc.lastGoodAt : null,
+      state: compactInbox, keys: new Set(session ? read.plans.map(p => p.key) : []), scopeComplete: !read.truncated,
+      identity: vc.overlay.reading ?? JSON.stringify([vc.identity, session]), plans: read.plans, shownPlan: shown?.key, changed: () => vc.setUi({}), retry: vc.retry,
+      focus: hook => vc.handoff({ to: hook }), overlay: vc.overlay,
+    });
+    if (inbox) parts.push(inbox);
+    const bar = railFooter(vc, parts, runs?.state === 'loading' ? [SUBAGENT_SHEET] : []);
+    if (bar) root.append(bar);
   },
 });
 
@@ -328,6 +442,20 @@ const visibleChoices = (plans: PlanView[], vc: ViewContext<Ui>) =>
 const shownPlan = (choices: PlanView[], selected: Ui['selected']) =>
   choices.find(p => p.key === selected) ?? automaticPlanForChoices(choices);
 
+/**
+ * A plan chosen from an OpenSpec change is the rail's selection when the rail lists it for this session. The rail shows the
+ * selected session's own plans and never widens that (another session's plan, or an archived one, is the board's to show), so any
+ * other plan is not opened and the answer says why, which keeps the reader in the change.
+ */
+function openPlanFromOpenSpec(vc: ViewContext<Ui>, ref: { source: string; plan: string }): OpenPlanOutcome {
+  if (!vc.read) return 'unread';
+  const key = `${ref.source}/${ref.plan}`;
+  const scope = contextScope(vc.read.plans, vc.session?.id, vc.directory);
+  if (scope.kind === 'none') return 'elsewhere';
+  if (visibleChoices(scope.plans, vc).some(p => p.key === key)) { vc.setUi({ selected: key, presentation: 'list' }); return 'opened'; }
+  return scope.plans.some(p => p.key === key) ? 'hidden' : 'elsewhere';
+}
+
 function current(vc: ViewContext<Ui>) {
   if (!vc.read) return null;
   const scope = contextScope(vc.read.plans, vc.session?.id, vc.directory);
@@ -337,7 +465,6 @@ function current(vc: ViewContext<Ui>) {
 function hooks(vc: ViewContext<Ui>, plan: PlanView) {
   return {
     detail: vc.detail(plan),
-    summary: vc.summary(plan),
     retryDetail: vc.retry,
     document: { get: () => vc.document(plan), request: () => vc.requestDocument(plan) },
   };

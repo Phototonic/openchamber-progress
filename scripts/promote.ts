@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { buildAll, outputHashes, compareOutputs, outputs } from './build-all.ts';
 import { trackedOutputs, revisionKind } from './revision-kind.ts';
 import { verifyCompanionEntry } from './companion-entry.ts';
+import { requirePinnedBun } from './toolchain.ts';
 
 const git = (cwd: string, args: string[]) => {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
@@ -20,6 +21,8 @@ const root = process.cwd();
 const [mainRef, devRef, branch, ...extra] = process.argv.slice(2);
 if (!mainRef || !devRef || !branch || extra.length || ['main', 'dev'].includes(branch))
   throw new Error('Usage: promote.ts <main-revision> <dev-revision> <new-branch-not-main-or-dev>');
+// Two builds with the same Bun always agree, so only the version itself proves CI can reproduce the bytes.
+requirePinnedBun(root);
 git(root, ['check-ref-format', '--branch', branch]);
 if (git(root, ['status', '--porcelain'])) throw new Error('Promotion requires a clean working tree');
 if (spawnSync('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).status !== 1)

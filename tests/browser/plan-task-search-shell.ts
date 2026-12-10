@@ -71,7 +71,7 @@ qa.release=tag=>{const out=qa.held.filter(h=>!tag||h.tag===tag);qa.held=qa.held.
 const record=(f,q,reply,ms)=>{if(!q.path.startsWith('/v1/search')&&!['/v1/plan','/v1/plan-graph','/v1/subagent-runs','/health','/v1/plans'].includes(q.path))return;const e={frame:f,traffic:'guest',path:q.path,status:reply.status,bytes:new TextEncoder().encode(reply.body).length,ms,at:performance.now()};
  if(q.path==='/v1/search')e.cursor=!!q.query?.cursor;
  if(q.path==='/v1/search-state')e.keys=JSON.parse(q.query?.keys??'[]').length;
- if(q.path==='/v1/plan')e.continuation=!!q.query?.cursor;
+ if(q.path==='/v1/plan'){e.continuation=!!q.query?.cursor;e.head=!q.query?.cursor&&q.query?.reportedDurations===undefined}
   if(reply.status===200){try{const b=JSON.parse(reply.body);if(b.storeId)e.storeId=b.storeId;if(b.work)e.work=b.work;if(b.hits)e.hits=b.hits.length;if(b.coverage)e.gapped=b.coverage.gapped;if(b.plan){e.revision=b.plan.revision;e.itemCount=b.items?.data?.length;e.nextPage=!!b.items?.nextCursor}else if(q.path==='/v1/plan-graph'){e.revision=b.revision;e.itemCount=b.itemCount}}catch{}}qa.replies.push(e)};
 addEventListener('message',async e=>{
  const el=[...document.querySelectorAll('iframe')].find(x=>x.contentWindow===e.source),m=e.data;if(!el)return;const f=el.dataset.frame;

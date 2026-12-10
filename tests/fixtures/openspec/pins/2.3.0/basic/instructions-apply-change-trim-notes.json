@@ -1,0 +1,57 @@
+{
+  "args": [
+    "instructions",
+    "apply",
+    "--change",
+    "trim-notes",
+    "--json"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "changeName": "trim-notes",
+    "changeDir": "/workspace/sample/openspec/changes/trim-notes",
+    "schemaName": "spec-driven",
+    "contextFiles": {
+      "proposal": [
+        "/workspace/sample/openspec/changes/trim-notes/proposal.md"
+      ],
+      "specs": [
+        "/workspace/sample/openspec/changes/trim-notes/specs/notes/spec.md"
+      ],
+      "tasks": [
+        "/workspace/sample/openspec/changes/trim-notes/tasks.md"
+      ]
+    },
+    "progress": {
+      "total": 2,
+      "complete": 2,
+      "remaining": 0
+    },
+    "tasks": [
+      {
+        "id": "1",
+        "description": "1.1 Trim trailing spaces",
+        "done": true,
+        "sourcePath": "/workspace/sample/openspec/changes/trim-notes/tasks.md",
+        "line": 3
+      },
+      {
+        "id": "2",
+        "description": "1.2 Keep blank lines",
+        "done": true,
+        "sourcePath": "/workspace/sample/openspec/changes/trim-notes/tasks.md",
+        "line": 4
+      }
+    ],
+    "taskTrackingConfigured": true,
+    "state": "all_done",
+    "missingPrerequisites": [
+      "design"
+    ],
+    "instruction": "All tracked tasks are complete.\nReview or verify the change as appropriate before archiving.",
+    "root": {
+      "path": "<run>",
+      "source": "nearest"
+    }
+  }
+}

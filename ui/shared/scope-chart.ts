@@ -12,6 +12,31 @@ export function revisionCounts(entry: HistoryEntry, locale: InterfaceLanguage) {
   return entry.counts ? `${scope} · ${entry.counts.total} / ${done} · ${entry.counts.done}` : '';
 }
 
+// What changed from the previous retained row, as a signed figure each (no word changes with the number).
+const change = {
+  en: (counted: string, done: string) => [`${counted} counted`, `${done} completed`],
+  ru: (counted: string, done: string) => [`учтено ${counted}`, `выполнено ${done}`],
+  'zh-CN': (counted: string, done: string) => [`计入 ${counted}`, `完成 ${done}`],
+} as const;
+const signed = (n: number) => (n > 0 ? '+' : '\u2212') + Math.abs(n);
+
+/**
+ * How one revision row shows its counts. The totals are shown in full on the oldest shown row and on
+ * a row with no comparable earlier one (a missing revision between them, or no counts before it);
+ * otherwise only what changed, and nothing when neither count did. `full` is every row's totals, which
+ * assistive technology reads whichever way the row looks. `index` is a position in ascending order.
+ */
+export function revisionCountText(entries: readonly HistoryEntry[], index: number, locale: InterfaceLanguage) {
+  const entry = entries[index], previous = entries[index - 1];
+  const full = revisionCounts(entry, locale);
+  if (!entry.counts) return { mode: 'none' as const, full, visible: '' };
+  if (!previous?.counts || previous.revision + 1 !== entry.revision) return { mode: 'full' as const, full, visible: full };
+  const counted = entry.counts.total - previous.counts.total, done = entry.counts.done - previous.counts.done;
+  if (!counted && !done) return { mode: 'unchanged' as const, full, visible: '' };
+  const parts = change[locale](signed(counted), signed(done));
+  return { mode: 'changed' as const, full, visible: [counted ? parts[0] : '', done ? parts[1] : ''].filter(Boolean).join(' · ') };
+}
+
 /** Text equivalents are the revision rows directly below the plot. */
 export function scopeChart(entries: readonly HistoryEntry[], locale: InterfaceLanguage, inspect?: (revision: number) => void) {
   const first = entries[0], last = entries.at(-1);

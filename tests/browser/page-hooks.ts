@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { admitsQuiet } from '../../ui/shared/quiet-plans.ts';
 
 const file = ts.createSourceFile('page.ts', readFileSync(new URL('../../ui/page/main.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
+const panelFile = ts.createSourceFile('panel.ts', readFileSync(new URL('../../ui/panel/main.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
 export function pageHook(name: string, globals: Record<string, unknown>) {
   let expression = '';
   const visit = (node: ts.Node) => {
@@ -28,6 +29,17 @@ export function pageFunction(name: string, globals: Record<string, unknown>) {
   assert.ok(node, name);
   createContext(globals);
   runInContext(ts.transpileModule(node.getText(file), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, globals);
+}
+
+/** Defines a module-level function of the rail's guest (`ui/panel/main.ts`) in the globals' context. */
+export function panelFunction(name: string, globals: Record<string, unknown>) {
+  // A function declaration, or a `const` arrow function (declared in the globals' context as a global).
+  const node = panelFile.statements.find(n => (ts.isFunctionDeclaration(n) && n.name?.text === name)
+    || (ts.isVariableStatement(n) && n.declarationList.declarations.some(d => d.name.getText(panelFile) === name)));
+  assert.ok(node, name);
+  createContext(globals);
+  const source = ts.isVariableStatement(node) ? node.getText(panelFile).replace(/^const\s/, 'var ') : node.getText(panelFile);
+  runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, globals);
 }
 
 /** Supply the same filter to extracted page hooks as the production module uses. */

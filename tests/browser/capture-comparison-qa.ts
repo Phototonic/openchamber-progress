@@ -54,6 +54,7 @@ try{
   await send('Page.navigate',{url:`http://127.0.0.1:${fx.port}/`});await wait(`!!d.querySelector('[data-testid="plan-row-${plan}"]')`,'board');await evaluate(`qa.show(['page'],1100);true`);
   await click(`[data-testid="plan-row-${plan}"]`);await progressUi.view('page','document');
   await wait(`!!d.querySelector('[data-testid="capture-toggle"]')`,'comparison action');check('no-automatic-comparison',await count()===0);
+  check('one-compare-versions-control',await guest(`const s=d.querySelector('[data-testid="capture-comparison"]'),b=s.querySelector('[data-testid="capture-toggle"] button'),ids=(b.getAttribute('aria-describedby')||'').split(' ').filter(Boolean);return s.getAttribute('aria-label')==='Compare versions'&&b.textContent==='Compare versions'&&b.getAttribute('aria-expanded')==='false'&&!s.querySelector('h3,p')&&s.querySelectorAll('button').length===1&&!!b.title&&ids.length===1&&d.getElementById(ids[0])?.textContent===b.title`));
   await focus('[data-testid="capture-toggle"] button');await key('Enter');await waitDiff();check('keyboard-opens-default-pair',await guest(`return d.querySelector('[data-testid="capture-before"]').textContent.includes('#${first}')&&d.querySelector('[data-testid="capture-after"]').textContent.includes('#${second}')`));
   await noteClear('wide-document');
   check('hostile-text-is-literal',await guest(`return d.querySelector('[data-testid="capture-diff"]').textContent.includes('<script>')&&!d.querySelector('[data-testid="capture-diff"] img')&&!d.querySelector('[data-testid="capture-diff"] script')&&!w.bad`));
@@ -69,7 +70,7 @@ try{
     await evaluate(`qa.show(['page'],360);true`);await wait('w.innerWidth===360','narrow frame');check(mode+'-narrow-reflow',await guest('return d.documentElement.scrollWidth<=w.innerWidth+1'));await shot(mode+'-narrow');
   }
   // Narrow Select shows the whole list while the Document stays mounted but hidden.
-  await click('[data-testid="selection-mode"] button');await wait(`!!d.querySelector('.ap-board.ap-selecting')`,'narrow Select');
+  await click('[data-testid="plans-trigger"]');await wait(`!d.querySelector('[data-testid="plans-popup"]').hidden`,'Plans menu');await click('[data-testid="plans-select"]');await wait(`!!d.querySelector('.ap-board.ap-selecting')`,'narrow Select');
   await noteClear('narrow-select');
   await click('[data-testid="selection-mode"] button');await wait(`!d.querySelector('.ap-board.ap-selecting')&&!!d.querySelector('[data-testid="capture-diff"]')`,'Select left');
   await evaluate(`qa.show(['page'],720);true`);await wait('w.innerWidth===720','zoom fixture');

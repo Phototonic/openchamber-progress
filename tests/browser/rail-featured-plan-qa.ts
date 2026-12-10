@@ -66,7 +66,7 @@ try {
   const titles = async () => ({
     rail: await guest<string | null>('panel', `return d.querySelector(${js(railTitle)})?.textContent??null`),
     status: await guest<string | null>('status', `return d.querySelector(${js(statusTitle)})?.textContent??null`),
-    picker: await guest<string | null>('panel', `return d.querySelector('[data-testid="plan-selector"] .ap-title-picker-hint')?.textContent??null`),
+    picker: await guest<string | null>('panel', `return d.querySelector('[data-testid="plan-selector"] .oc-sdk-trigger')?.getAttribute('aria-label')??null`),
   });
   const settled = () => Promise.all([
     wait('panel', `d.querySelector(${js(railTitle)})&&d.querySelector('[data-testid="plan-selector"]')`),

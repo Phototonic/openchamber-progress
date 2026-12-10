@@ -6,10 +6,10 @@ import type { SetupAction } from './adapter.ts';
 import type { ViewContext } from './app.ts';
 import { button, el, partState, testid } from './components.ts';
 import type { CompanionUpdateView, SetupSuggestions, SetupTargets, SetupView } from './model.ts';
-import { resolveLanguage } from './i18n.ts';
+import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { freshFolderCopy, freshFolderRefusalText, managedCopy, managedErrorText, managedFamilyStepCopy, managedFreshCopy } from './managed-copy.ts';
 import { MANAGED_MIGRATION_STEPS, type ManagedFreshStepProgress, type ManagedFreshStepRef, type ManagedSetupStepProgress, type ManagedSetupStepRequest } from '../../shared/managed-steps.ts';
-import type { ManagedFreshReview } from '../../shared/progress.ts';
+import type { ManagedDelivery, ManagedFreshReview } from '../../shared/progress.ts';
 import { StepDriver, canAbandon, type SetupStepDriver, currentProgress, freshStepGroups, isFreshProgress, isFreshReview, managedStepCall, nextAction, progressFamily, type StepAction, type StepFamily, type StepStop } from './setup-steps.ts';
 import { ensureSetupStyle } from './setup-style.ts';
 
@@ -814,6 +814,69 @@ function legacyReloadNote<U>(vc: Host<U>) {
   return out.childNodes.length ? out : null;
 }
 
+/**
+ * The setup guide's fixed published address. This is the interface's only fixed outbound address:
+ * it is handed to the host opener on an explicit activation of the guide link and is never
+ * requested, prefetched or navigated to any other way.
+ */
+export const SETUP_GUIDE_URL = 'https://github.com/Phototonic/openchamber-progress/blob/main/docs/setup.md';
+
+/**
+ * Setup-only wording for a configured store's status details. The shared managed copy that the review
+ * and confirmation steps, Troubleshooting's Advanced details and Reporting health reuse is untouched;
+ * the full-access sentence is the first sentence of that copy's `privilege` paragraph, word for word.
+ */
+const STATUS_TAIL = {
+  en: {
+    fullAccess: 'Plugin code and the progress service run with your full account access.',
+    restart: 'Stopping or changing recording may need an OpenCode restart, so it may not stop at once.',
+    reload: 'The current version may need a reload or an OpenCode restart to load. Not every session does.',
+    guide: 'How setup works',
+  },
+  ru: {
+    fullAccess: 'Код плагина и сервис прогресса работают с полными правами вашей учётной записи.',
+    restart: 'Для остановки или изменения записи может потребоваться перезапуск OpenCode, поэтому она может остановиться не сразу.',
+    reload: 'Для загрузки текущей версии может понадобиться перезагрузка или перезапуск OpenCode. Не каждой сессии это нужно.',
+    guide: 'Как работает настройка',
+  },
+  'zh-CN': {
+    fullAccess: '插件代码和进度服务以你的完整账户权限运行。',
+    restart: '停止或更改记录可能需要重启 OpenCode，因此可能不会立即停止。',
+    reload: '加载当前版本可能需要重新加载或重启 OpenCode，并非每个会话都需要。',
+    guide: '设置的工作方式',
+  },
+} as const satisfies Record<InterfaceLanguage, { fullAccess: string; restart: string; reload: string; guide: string }>;
+
+/**
+ * The lines that follow a configured store's status lines. Pure, so each delivery mode and observation
+ * state can be checked without a renderer. The restart line fails closed: only a delivery mode
+ * positively known to be a watched managed file omits it (the service reports every mode as unknown
+ * today, so it is always shown); the reload line shows for any observation other than a match.
+ */
+export function setupStatusTail(input: { mode: ManagedDelivery['mode'] | 'watched'; observation: ManagedDelivery['observation'] }, locale = 'en') {
+  const words = STATUS_TAIL[resolveLanguage('auto', locale)];
+  return {
+    fullAccess: words.fullAccess,
+    restart: input.mode === 'watched' ? null : words.restart,
+    reload: input.observation === 'matching' ? null : words.reload,
+    guide: words.guide,
+  };
+}
+
+/**
+ * The guide link: a button, not an anchor, so nothing is navigated or fetched. Activation asks the
+ * host opener once and nothing else; the app's opener reports a refusal with its localized toast and
+ * never falls back to direct navigation. Without an opener there is no control.
+ */
+function setupGuideLink<U>(vc: Host<U>, label: string) {
+  const open = vc.env.openLinkedWorkUrl;
+  if (!open) return null;
+  const link = testid(el('button', 'ap-link ap-setup-guide-link', label), 'setup-guide-link');
+  link.type = 'button';
+  link.addEventListener('click', () => open(SETUP_GUIDE_URL));
+  return link;
+}
+
 let managedRequestSerial = 0;
 /** A past attempt is separate from current admission and migration diagnostics. */
 export function lastMigrationText(action: NonNullable<SetupView['lastAction']>, locale='en') {
@@ -990,7 +1053,9 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
     // The visible warning already labels this observation; keep its stable hook on that warning.
     load.append(warning);wrap.append(load);
   } else details.append(testid(el('p','ap-note',observation),'managed-load-observation'));
-  details.append(el('p','ap-note',text.observation));
+  // A configured store gets the short tail below; the full paragraphs stay for every other state.
+  const slim = d.configuration === 'configured';
+  if (!slim) details.append(el('p','ap-note',text.observation));
   // A step card owns recording state while unfinished and after fresh completion.
   if (!unfinished && !isFreshProgress(progress)) wrap.append(testid(el('p','ap-note ap-setup-recording',info.captureEnabled === true ? text.on : info.captureEnabled === false ? text.off : text.controlUnknown),'managed-capture-control'));
   for (const diagnostic of diagnostics) if (diagnostic !== guidance && diagnostic !== configuration) {
@@ -1072,7 +1137,12 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
   if (d.migration === 'unavailable') button(row,'setup-retry',text.retry,vc.requestSetup,'outline',s.busy);
   if (row.childElementCount) wrap.append(row);
   const disclosure=testid(el('div','ap-setup-disclose'),'setup-disclosure');
-  for (const body of [text.privilege,text.lifecycle,text.reach]) disclosure.append(el('p','ap-note',body));
+  if (slim) {
+    const tail = setupStatusTail({mode:d.mode,observation:unresolved ? 'unknown' : d.observation},locale);
+    for (const body of [tail.fullAccess,tail.restart,tail.reload]) if (body) disclosure.append(el('p','ap-note',body));
+    const guide = setupGuideLink(vc,tail.guide);
+    if (guide) disclosure.append(guide);
+  } else for (const body of [text.privilege,text.lifecycle,text.reach]) disclosure.append(el('p','ap-note',body));
   details.append(disclosure);
   wrap.append(details);
   return wrap;
