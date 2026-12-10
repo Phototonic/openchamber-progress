@@ -535,7 +535,7 @@ try {
       for (let i = 0; i < 3; i++) { await evaluate(`qa.tick(${js(surface)})`); await sleep(1200); }
       await click(hook('openspec-linked-0-open'));
       if (placement === 'rail') {
-        await wait(`[...d.querySelectorAll('[role="status"]')].some(n=>/not one of this session/.test(n.textContent||''))`, 'the rail says why the plan was not opened');
+        await wait(`[...d.querySelectorAll('[role="status"]')].some(n=>/not among this session/.test(n.textContent||''))`, 'the rail says why the plan was not opened');
         assert.ok(await present(hook('openspec-change')), `${phase}: the rail stays in the change`);
         checks.push(`${phase}: Open plan on an archived plan stays in place and says why`);
       } else {

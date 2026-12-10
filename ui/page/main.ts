@@ -243,9 +243,12 @@ function heldLink(vc: ViewContext<Ui>): PlanView | null {
 }
 /** The browsing board's plan: the listed one, else the one opened from a change, else the first (the derivation's own fallback). */
 function boardPlan(vc: ViewContext<Ui>) {
-  const board = derivedBoard(vc);
+  return heldOutsideList(vc) ?? derivedBoard(vc).select(vc.ui.selected);
+}
+/** The plan opened from a change while the board's list does not hold it. */
+function heldOutsideList(vc: ViewContext<Ui>): PlanView | null {
   const held = heldLink(vc);
-  return held && !board.plans.some(p => p.key === held.key) ? held : board.select(vc.ui.selected);
+  return held && !derivedBoard(vc).plans.some(p => p.key === held.key) ? held : null;
 }
 /** The board's own reading scope (filters or search run; never the host session). */
 function readingScope(vc: ViewContext<Ui>) {
@@ -450,7 +453,10 @@ startView<Ui>({
   refreshDetails: (vc) => {
     // Search-state has no delegation token: revalidate the open plan on this same cadence.
     const selected = isSearching(vc) && (vc.health?.delegationIntent === 1 || vc.health?.labelledDelegations === 1) ? search.selectedPlan() : null;
-    return selected && selected.key === vc.ui.selected ? [selected] : [];
+    if (selected) return selected.key === vc.ui.selected ? [selected] : [];
+    // A plan opened from a change that the list does not hold is not refreshed by the list: its head is read on the same cadence.
+    const held = !isSearching(vc) && vc.read ? heldOutsideList(vc) : null;
+    return held ? [held] : [];
   },
   // Task reading follows the board's own scope and selection (never the host session); the
   // Progress/Document/History/Map tabs of one selection share it. A search run is its own scope.
@@ -995,7 +1001,8 @@ function resolveLinkedPlan(vc: ViewContext<Ui>, ref: { source: string; plan: str
   const own = () => turn === linkTurn && !!frame && ownerOf(frame) === owner && frame.read?.storeId === read.storeId;
   return readPlanHead(vc.service(own), { sourceId: ref.source, id: ref.plan }).then((head): OpenPlanOutcome => {
     const now = frame;
-    if (!own() || !now) return 'unread';
+    // The reader may have left OpenSpec (Back to plans) while the plan was read: nothing moves then.
+    if (!own() || !now?.openspec?.checked) return 'unread';
     if (!head.ok) return head.status === 404 ? 'gone' : 'unread';
     const e = head.envelope;
     // The same store, binding and verified source the list was read from, as a plan's detail is.

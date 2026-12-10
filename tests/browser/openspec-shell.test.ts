@@ -583,7 +583,7 @@ test('opening a plan hands it to the surface, and the reading closes once the su
 for (const [outcome, en, ru, zh] of [
   ['gone', 'That plan is no longer recorded, so it cannot be opened.', 'Этот план больше не записан, поэтому открыть его нельзя.', '该计划已不在记录中，无法打开。'],
   ['unread', 'That plan could not be read, so it was not opened. Try again.', 'Не удалось прочитать этот план, поэтому он не открыт. Повторите попытку.', '无法读取该计划，因此未打开。请重试。'],
-  ['elsewhere', 'This plan is not one of this session’s plans. Open it on the board.', 'Этого плана нет среди планов этой сессии. Откройте его на доске.', '此计划不属于当前会话。请在看板中打开。'],
+  ['elsewhere', 'This plan is not among this session’s current plans. Open it on the board.', 'Этого плана нет среди текущих планов этой сессии. Откройте его на доске.', '此计划不在本会话的当前计划中。请在看板中打开。'],
   ['hidden', 'This plan is hidden because it has had no reports for 7 days. Turn off “Hide plans with no reports for 7 days” to open it.', 'Этот план скрыт: по нему нет отчётов 7 дней. Выключите «Скрывать планы без отчётов 7 дней», чтобы открыть его.', '此计划已 7 天没有报告而被隐藏。关闭“隐藏 7 天没有报告的计划”后即可打开。'],
 ] as const) {
   test(`a plan the surface cannot open (${outcome}) keeps the reading in place and says why once, in the reader's language`, async () => {
@@ -1312,13 +1312,14 @@ function openPlanFixture(options: LinkOptions = {}) {
     read: { ...BOARD_STORE, plans: listed },
     ui: { archived: !!options.archivedMode, selected: null, filters: { project: 'p', worktree: 'all', session: 'all' } },
     health: { ready: true, planCleanup: options.planCleanup ?? 1 },
+    openspec: { checked: true },
     setUi: (patch: Record<string, unknown>) => { ui.push(patch); Object.assign(vc.ui, patch); },
     service: () => ({ marker: 'service' }),
     detailPlan: () => null,
   };
   const base: Record<string | symbol, unknown> = {
     reveals: 0, NO_DRAFT: { d: true }, NO_FILTERS, showingInsights: () => false, opened: [], RECENT_SCOPES: 8, RECENT_OPENED: 8, linked: null, linkTurn: 0, frame: vc,
-    ownerOf: () => 'owner',
+    ownerOf: () => 'owner', isSearching: () => !!options.searching,
     search: { select: (k: string | null) => { calls.push('select:' + k); }, selectedPlan: () => null, clear: () => { calls.push('clear'); } },
     searching: () => (options.searching ? { page: { hits: options.hit ? [hit] : [] }, run: 1 } : null),
     endSearch: () => { calls.push('endSearch'); options.searching = false; },
@@ -1333,7 +1334,7 @@ function openPlanFixture(options: LinkOptions = {}) {
     viewReadingKey: () => 'k', readingScope: () => 's', viewChoice: { identify() {}, choose() {} },
   };
   const sandbox = new Proxy(base, { has: () => true, get: (t, k) => (k in t ? t[k] : k in globalThis ? (globalThis as any)[k] : stub), set: (t, k, v) => { t[k as string] = v; return true; } });
-  for (const name of ['openPlanFromOpenSpec', 'resolveLinkedPlan', 'heldLink', 'boardPlan', 'selectedPlan']) pageFunction(name, sandbox);
+  for (const name of ['openPlanFromOpenSpec', 'resolveLinkedPlan', 'heldLink', 'heldOutsideList', 'boardPlan', 'selectedPlan']) pageFunction(name, sandbox);
   return {
     open: () => (sandbox as any).openPlanFromOpenSpec(vc, { source: 'src', plan: 'plan-a' }) as unknown,
     selected: () => (sandbox as any).selectedPlan(vc) as { key: string } | null,
@@ -1437,6 +1438,28 @@ test('a plan that could not be read, from another store, or in a mode the servic
   const noCleanup = openPlanFixture({ head: linkedHead(true), planCleanup: 0 });
   assert.equal(await noCleanup.open(), 'unread');
   same(noCleanup.ui, []);
+});
+
+test('leaving OpenSpec while the plan is being read stops the move', async () => {
+  let release!: (v: unknown) => void;
+  const f = openPlanFixture({ head: () => new Promise(resolve => { release = resolve; }) });
+  const answer = f.open() as Promise<string>;
+  f.vc.openspec.checked = false;
+  release(linkedHead(true));
+  assert.equal(await answer, 'unread');
+  same(f.ui, [], 'the mode, the filters and the selection stay as the reader left them');
+});
+
+test('a plan held outside the list is read again on the list\'s own cadence, and a listed one is not', async () => {
+  const f = openPlanFixture({ head: linkedHead(false) });
+  await f.open();
+  const refresh = pageHook('refreshDetails', f.sandbox) as (vc: unknown) => { key: string }[];
+  same(refresh(f.vc).map(p => p.key), ['src/plan-a']);
+  const listedRow = { key: 'src/plan-a' };
+  (f.sandbox as any).derivedBoard = () => ({ plans: [listedRow], select: () => listedRow });
+  same(refresh(f.vc), [], 'the list carries it now');
+  f.vc.ui.selected = 'src/other';
+  same(refresh(f.vc), [], 'another selection');
 });
 
 test('a plan read that is overtaken by another request, or by a frame that moved on, changes nothing', async () => {

@@ -58,7 +58,7 @@ export type OpenPlanOutcome =
   | 'gone'
   /** The plan could not be read now (the service did not answer, or answered for another store or source). */
   | 'unread'
-  /** The surface does not list this plan and may not widen what it lists (the rail: another session's plan, or an archived one). */
+  /** The surface does not list this plan and may not widen what it lists (the rail: another session's plan, or an archived one: it lists only the session's current plans). */
   | 'elsewhere'
   /** The surface lists it, but the reader's quiet-plans filter hides it. */
   | 'hidden';
@@ -67,19 +67,19 @@ const OPEN_FAILED = {
   en: {
     gone: 'That plan is no longer recorded, so it cannot be opened.',
     unread: 'That plan could not be read, so it was not opened. Try again.',
-    elsewhere: 'This plan is not one of this session’s plans. Open it on the board.',
+    elsewhere: 'This plan is not among this session’s current plans. Open it on the board.',
     hidden: 'This plan is hidden because it has had no reports for 7 days. Turn off “Hide plans with no reports for 7 days” to open it.',
   },
   ru: {
     gone: 'Этот план больше не записан, поэтому открыть его нельзя.',
     unread: 'Не удалось прочитать этот план, поэтому он не открыт. Повторите попытку.',
-    elsewhere: 'Этого плана нет среди планов этой сессии. Откройте его на доске.',
+    elsewhere: 'Этого плана нет среди текущих планов этой сессии. Откройте его на доске.',
     hidden: 'Этот план скрыт: по нему нет отчётов 7 дней. Выключите «Скрывать планы без отчётов 7 дней», чтобы открыть его.',
   },
   'zh-CN': {
     gone: '该计划已不在记录中，无法打开。',
     unread: '无法读取该计划，因此未打开。请重试。',
-    elsewhere: '此计划不属于当前会话。请在看板中打开。',
+    elsewhere: '此计划不在本会话的当前计划中。请在看板中打开。',
     hidden: '此计划已 7 天没有报告而被隐藏。关闭“隐藏 7 天没有报告的计划”后即可打开。',
   },
 } satisfies Record<InterfaceLanguage, Record<Exclude<OpenPlanOutcome, 'opened'>, string>>;
