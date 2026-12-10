@@ -858,7 +858,18 @@ starts nothing.
   number of listed tasks; headings come from the file route's parser applied to
   each tracked task file, read through a view of the confined reader that can
   reach only the change's own folder; the document list is the file route's (it
-  mints and resolves the ids). Exact counts are never shown beside a task file
+  mints and resolves the ids). When the command names a schema other than the
+  default (or reports a file outside the default layout), the route is asked for
+  `otherFiles`: it then also walks the change
+  folder through the confined reader (same bounds, no dot-segment name, not
+  `specs/`) and lists what the default layout does not name as `artifact`
+  documents. The facade names each by the artifact whose reported files hold it,
+  marks a tracked task file as a task file (not read when the reading could not
+  read it), lists an artifact without a file as not written, and adds a gap for any reported
+  artifact or task file the list lacks, so a custom-schema reading cannot be
+  complete with fewer documents than the command named. A document read asks
+  for the same listing (a document id is only resolved against a rebuilt
+  listing of its own change, never decoded). Exact counts are never shown beside a task file
   that could not be read, whoever found that out. An archived change, or a change
   whose name does not match the name pattern, is read through files and is never
   a command argument. A task whose text the runner cut to its cap, or whose text
@@ -889,6 +900,22 @@ start none, on any system. The portable static check allows exactly
 `service/openspec-cli.ts` to refer to a process-starting interface (including
 the runtime's own spawn interfaces), and the dynamic checks
 spy on every process entry point, including starts from worker threads, on the real service.
+
+**Retry of a quick failure.** Every command the runner starts is read-only, so
+the runner starts a command once more, as a new process, when it exited with an
+error within `quickFailMs` (two seconds) with no JSON on stdout. This was added
+for an intermittent early exit of OpenSpec 2.2.0 on Windows that left an empty
+error stream and cleared on the next start. The retry waits `retryDelayMs` (a
+tenth of a second) or the end of the request, whichever comes first, and starts
+nothing once the request's timer or the service's shutdown has begun. Deadline,
+output-limit and request stops, a start failure, a refused form and any parsed
+reply, error entries included, are never retried; the retry is never retried; and
+a successful read starts exactly its planned commands, so the launch counts above
+and in the compatibility guide are unchanged. The runner's observer gets a
+`failed` event (`exit`, `error`, `start` or `error-reply`, with exit status,
+elapsed time and output size, never output text) and a `retry` event; nothing
+reaches a reply, and the recording stand-in of `openspec-cli-real` also keeps a
+bounded excerpt of stdout and stderr of a failed command for its own message.
 
 **Ending the service.** SIGTERM and SIGINT first stop every command still running
 (its process group on POSIX, `taskkill` on Windows, by the rules of any other

@@ -76,10 +76,14 @@ export interface RunnerLimits {
   taskkillDeadlineMs: number;
   /** A process that cannot be ended frees its slot (never its folder) after this long. */
   slotBackstopMs: number;
+  /** A command that exits with an error no later than this after it started, with no JSON on stdout, is started once more. */
+  quickFailMs: number;
+  /** The pause before that second start. */
+  retryDelayMs: number;
 }
 export const DEFAULT_LIMITS: RunnerLimits = {
   deadlineMs: OPENSPEC_LIMITS.commandDeadlineMs, outputBytes: OPENSPEC_LIMITS.commandOutputBytes, concurrent: OPENSPEC_LIMITS.concurrentCommands,
-  graceMs: 1000, taskkillDeadlineMs: 3000, slotBackstopMs: 10_000,
+  graceMs: 1000, taskkillDeadlineMs: 3000, slotBackstopMs: 10_000, quickFailMs: 2000, retryDelayMs: 100,
 };
 const MAX_STORES = 64;
 const GIT_FILE_BYTES = 4096;
@@ -123,7 +127,11 @@ export type RunnerEvent =
   | { kind: 'stop'; how: 'group' | 'tree' | 'process'; cause: 'deadline' | 'output' | 'request' }
   | { kind: 'release'; removed: boolean; diagnostic: string | null }
   /** A command that could not be ended before the slot backstop; its folder stays until the exit is reported. */
-  | { kind: 'stuck' };
+  | { kind: 'stuck' }
+  /** Why a command ended in `command-failed`: for logs and tests only, never part of a reply. Carries no output text. */
+  | { kind: 'failed'; detail: 'exit' | 'error' | 'start' | 'error-reply'; exitCode: number | null; elapsedMs: number; stdoutBytes: number }
+  /** The one second start of a read-only command that failed fast with no usable reply. */
+  | { kind: 'retry' };
 
 export interface RunnerOptions {
   /** Creates and removes the folders commands start in. */
@@ -434,12 +442,20 @@ interface Prepared { program: string; leading: string[]; env: Record<string, str
 type Cached = { state: 'ok'; version: string } | { state: 'unsupported'; reason: RouteReason; version?: string };
 type Verdict = { kind: 'closed'; code: number | null } | { kind: 'stop'; cause: 'deadline' | 'output' | 'request' } | { kind: 'error' };
 
+/** Set by an attempt that ended in a failure that may be tried again. */
+interface Attempt { retryable: boolean }
+
 interface Live {
   child: ChildLike;
   exited: boolean;
   stdoutEnded: boolean;
   exitWaiters: (() => void)[];
   stopping: boolean;
+}
+
+/** Whether the collected stdout is a JSON document: a command that printed one has answered, whatever its exit code. */
+function parsesAsJson(chunks: readonly Uint8Array[]): boolean {
+  try { JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); return true; } catch { return false; }
 }
 
 export function createCommandRunner(options: RunnerOptions): CommandRunner {
@@ -614,12 +630,38 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   /** While the service is ending nothing new starts; a read in progress is tracked so that the end can wait for it. */
   async function execute(spec: Spec): Promise<Outcome> {
     if (closing) return { kind: 'failed', reason: 'command-failed' };
-    const work = start(spec);
+    const work = attempts(spec);
     inflight.add(work);
     try { return await work; } finally { inflight.delete(work); }
   }
 
-  async function start(spec: Spec): Promise<Outcome> {
+  /** Waits `ms`, or less when the request ends; resolves either way. */
+  const pause = (ms: number, signal: AbortSignal | undefined): Promise<void> => new Promise(resolve => {
+    if (signal?.aborted) { resolve(); return; }
+    const done = (): void => { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+
+  /**
+   * Every command this runner starts only reads (`version`, `store list`, `list`, `status`, `instructions apply`), so one that
+   * exits with an error soon after it started and said no JSON is started once more as a fresh process: an early failure that
+   * leaves no reply cannot have changed anything and is not an answer. A stop (deadline, output limit, request), a start failure,
+   * and any reply that parsed (an error reply included) are final. The second attempt is never retried. It runs inside the
+   * request's own timer (an ended request starts nothing), under the same per-command deadline and output limit, and the first
+   * attempt's output is already gone, so the reply budget is untouched.
+   */
+  async function attempts(spec: Spec): Promise<Outcome> {
+    const first: Attempt = { retryable: false };
+    const outcome = await start(spec, first);
+    if (!first.retryable || closing || spec.signal?.aborted) return outcome;
+    await pause(limits.retryDelayMs, spec.signal);
+    if (closing || spec.signal?.aborted) return outcome;
+    observe({ kind: 'retry' });
+    return start(spec, { retryable: false });
+  }
+
+  async function start(spec: Spec, attempt: Attempt): Promise<Outcome> {
     if (spec.signal?.aborted) return { kind: 'failed', reason: 'request-timed-out' };
     const free = await acquireSlot(spec.signal);
     if (free === null) return { kind: 'failed', reason: 'request-timed-out' };
@@ -647,12 +689,14 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
     if (closing) return finishWith({ kind: 'failed', reason: 'command-failed' });
 
     let child: ChildLike;
+    const startedAt = Date.now();
     try {
       child = spawn(spec.prepared.program, [...spec.prepared.leading, ...spec.args], {
         cwd: run.directory, env: spec.prepared.env, shell: false, detached: flavor === 'posix', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
       });
     } catch {
       // Nothing was started, so nothing can still be using the folder.
+      observe({ kind: 'failed', detail: 'start', exitCode: null, elapsedMs: Date.now() - startedAt, stdoutBytes: 0 });
       return finishWith({ kind: 'failed', reason: 'command-failed' });
     }
     const live: Live = { child, exited: false, stdoutEnded: false, exitWaiters: [], stopping: false };
@@ -713,6 +757,10 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
     }
     if (verdict.kind === 'error' || verdict.code !== 0) {
       track(settleAfter(null));
+      const elapsedMs = Date.now() - startedAt;
+      observe({ kind: 'failed', detail: verdict.kind === 'error' ? 'error' : 'exit', exitCode: verdict.kind === 'error' ? null : verdict.code, elapsedMs, stdoutBytes: bytes });
+      // Only an exit with a number, soon after the start, with nothing on stdout that parses as JSON, may be tried once more.
+      attempt.retryable = verdict.kind === 'closed' && typeof verdict.code === 'number' && elapsedMs <= limits.quickFailMs && !parsesAsJson(chunks);
       return { kind: 'failed', reason: 'command-failed' };
     }
 
@@ -723,7 +771,10 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
       else {
         let reply: unknown;
         try { reply = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); } catch { return finishWith({ kind: 'failed', reason: 'reply-unusable' }); }
-        if (isObject(reply) && reportsError(reply)) return finishWith({ kind: 'failed', reason: 'command-failed' });
+        if (isObject(reply) && reportsError(reply)) {
+          observe({ kind: 'failed', detail: 'error-reply', exitCode: 0, elapsedMs: Date.now() - startedAt, stdoutBytes: bytes });
+          return finishWith({ kind: 'failed', reason: 'command-failed' });
+        }
         outcome = { kind: 'ok', value: await spec.map(reply, { directory: run.directory, linkSpellings: run.linkSpellings }) };
       }
     } catch (error) {

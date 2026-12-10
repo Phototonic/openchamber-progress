@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn as nodeSpawn } from 'node:child_process';
-import { createCommandRunner, type ChildLike, type SpawnFunction } from '../../service/openspec-cli.ts';
+import { createCommandRunner, type ChildLike, type RunnerEvent, type SpawnFunction } from '../../service/openspec-cli.ts';
 import { createConfinedReader } from '../../service/openspec-root.ts';
 import { createRunFolders } from '../../service/openspec-runfolder.ts';
 import { TESTED_RELEASES, isTestedRelease, type CommandApply, type CommandListRow, type CommandStatus, type ConfinedRoot } from '../../shared/openspec.ts';
@@ -85,21 +85,32 @@ function expectedApply(stdout: any): CommandApply {
 }
 // The runner reports only `command-failed` for a start error, a non-zero exit or an error reply, so a flaky failure on a
 // shared runner says nothing about which. The command is started through this wrapper, which hands the runner the very same
-// child and keeps what it learned (how it ended, what it said on stderr) for the failure message; nothing else differs
-// except that stderr is read instead of discarded.
+// child and keeps what it learned (how it ended, what it said on stdout and stderr) for the failure message; nothing else
+// differs except that stderr is read instead of discarded. The runner starts a command that failed fast with no reply once
+// more, which would hide the failure from a passing run: its events are kept too, and a retry is printed as a diagnostic.
 const spawnTrail: string[] = [];
+const retried: string[] = [];
+const keep = (line: string): void => { spawnTrail.push(line); if (spawnTrail.length > 12) spawnTrail.shift(); };
 const recordingSpawn: SpawnFunction = (program, args, options) => {
   const started = Date.now();
   const child = nodeSpawn(program, [...args], { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
   let said = '';
+  let printed = '';
   child.stderr?.on('data', (chunk: Buffer) => { if (said.length < 1500) said += chunk.toString('utf8'); });
-  const note = (what: string): void => {
-    spawnTrail.push(`${path.basename(program)} ${args.join(' ')}: ${what} after ${Date.now() - started} ms${said === '' ? '' : `; stderr: ${said.slice(0, 1500)}`}`);
-    if (spawnTrail.length > 8) spawnTrail.shift();
+  child.stdout?.on('data', (chunk: Buffer) => { if (printed.length < 1500) printed += chunk.toString('utf8'); });
+  const note = (what: string, failed: boolean): void => {
+    // The stdout of a command that succeeded is its whole reply: only a failed one is quoted, and only its beginning.
+    const detail = `${said === '' ? '' : `; stderr: ${said.slice(0, 1500)}`}${failed && printed !== '' ? `; stdout: ${printed.slice(0, 1500)}` : ''}`;
+    const line = `${path.basename(program)} ${args.join(' ')}: ${what} after ${Date.now() - started} ms${detail}`;
+    keep(line);
+    if (failed) retried.push(line);
   };
-  child.on('error', (error: NodeJS.ErrnoException) => note(`start error ${error.code ?? ''} ${error.message}`));
-  child.on('close', (code, signal) => note(`exit ${code}${signal === null ? '' : ` signal ${signal}`}`));
+  child.on('error', (error: NodeJS.ErrnoException) => note(`start error ${error.code ?? ''} ${error.message}`, true));
+  child.on('close', (code, signal) => note(`exit ${code}${signal === null ? '' : ` signal ${signal}`}`, code !== 0));
   return child as unknown as ChildLike;
+};
+const observeRunner = (event: RunnerEvent): void => {
+  if (event.kind === 'failed' || event.kind === 'retry') keep(`runner: ${JSON.stringify(event)}`);
 };
 const ok = <T>(result: { ok: boolean }): T => {
   assert.equal(result.ok, true, `${JSON.stringify(result)}\nlast commands:\n${spawnTrail.join('\n')}`);
@@ -116,7 +127,7 @@ function runner(label: string, searchDirs: readonly string[]) {
       ? { platform: 'windows', localAppData: state, protectedFolders: [] }
       : { platform: 'posix', xdgStateHome: state, home: path.join(home, 'home'), protectedFolders: [] },
   });
-  return { runner: createCommandRunner({ runFolders, env, spawn: recordingSpawn }), state, reader: createConfinedReader() };
+  return { runner: createCommandRunner({ runFolders, env, spawn: recordingSpawn, observe: observeRunner }), state, reader: createConfinedReader() };
 }
 
 async function open(reader: ReturnType<typeof createConfinedReader>, folder: string): Promise<ConfinedRoot> {
@@ -181,7 +192,13 @@ const runTarget = async ({ label, dirs: searchDirs, release: expectedRelease, co
 };
 
 for (const target of targets) {
-  test(`the real command, ${target.label}, npm form: replies equal the pins of its release, and the canary finds no marker`, { skip }, () => runTarget(target));
+  test(`the real command, ${target.label}, npm form: replies equal the pins of its release, and the canary finds no marker`, { skip }, async (t) => {
+    try { await runTarget(target); } finally {
+      // A command that failed once and passed on its retry still tells how it failed.
+      if (retried.length > 0) t.diagnostic(`commands that failed during ${target.label} (a retried one still passed):\n${retried.join('\n')}`);
+      retried.length = 0;
+    }
+  });
 }
 
 test('not verified here: a real standalone openspec.exe on Windows, other package managers\' layouts, and the reader\'s race on Windows between inspecting a path and opening the file', { todo: 'stated limits of the real-release proof; see the compatibility guide' });

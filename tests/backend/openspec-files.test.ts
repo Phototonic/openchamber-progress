@@ -204,6 +204,66 @@ for (const release of TESTED_RELEASES) {
   }
 }
 
+test('a file outside the default layout beside a change that resolves as default is a stated gap: the file route cannot see an override that owns it', async () => {
+  const dir = project(changeFiles('add-export', { ...CORE, 'background.md': 'x\n', 'research/notes.md': 'x\n', '.openspec.yaml': 'schema: spec-driven\n', '.scratch': 'x\n' }));
+  const { reading, completeness } = await readOf(dir, 'add-export');
+  assert.deepEqual(reading.gaps, [{ reason: 'schema-unresolved', file: 'changes/add-export/background.md' }, { reason: 'schema-unresolved', file: 'changes/add-export/research' }]);
+  assert.deepEqual(completeness, { complete: false, reasons: ['schema-unresolved'] });
+  // The default layout itself is read as before.
+  assert.deepEqual(reading.documents.map(d => d.path), ['proposal.md', 'specs/export/spec.md', 'design.md', 'tasks.md']);
+  assert.equal(reading.taskCounts.exact, true);
+  // A change with only the default layout stays complete.
+  const plain = await readOf(project(changeFiles('add-export', { ...CORE, '.openspec.yaml': 'schema: spec-driven\n' })), 'add-export');
+  assert.deepEqual(plain.completeness, { complete: true, reasons: [] });
+});
+
+test('with otherFiles the files outside the default layout are listed inside the change folder only, and each one reads through its id', async () => {
+  const dir = project({
+    'config.yaml': 'schema: notes-flow\n',
+    ...changeFiles('add-export', {
+      'proposal.md': 'x\n', 'specs/export/spec.md': 'x\n', 'background.md': 'background\n', 'tasks/02-b.md': 'two\n', 'tasks/01-a.md': 'one\n',
+      'nested/deep/notes.txt': 'notes\n', '.hidden.md': 'h\n', '.openspec.yaml': 'schema: notes-flow\n', 'tasks/.draft.md': 'd\n',
+    }),
+    ...changeFiles('other', { 'proposal.md': 'x\n', 'elsewhere.md': 'other change\n' }),
+  });
+  const root = await open(dir);
+  // The default reading of the file route does not list them, as before.
+  const plain = (await fileRoute.readChange(root, worktree('add-export')))!;
+  assert.deepEqual(plain.reading.documents.map(d => d.path), ['proposal.md', 'specs/export/spec.md']);
+  const facts = (await fileRoute.readChange(root, worktree('add-export'), { otherFiles: true }))!;
+  assert.deepEqual(facts.reading.documents.map(d => [d.path, d.kind, d.artifact, d.state]), [
+    ['proposal.md', 'proposal', null, 'listed'], ['specs/export/spec.md', 'spec', null, 'listed'],
+    ['background.md', 'artifact', null, 'listed'], ['nested/deep/notes.txt', 'artifact', null, 'listed'], ['tasks/01-a.md', 'artifact', null, 'listed'], ['tasks/02-b.md', 'artifact', null, 'listed'],
+  ]);
+  for (const doc of facts.reading.documents) {
+    const page = await fileRoute.readDocument(root, worktree('add-export'), doc.id, null, { otherFiles: true });
+    assert.equal(page!.text, readFileSync(path.join(dir, 'openspec', 'changes', 'add-export', doc.path), 'utf8'));
+    // Without the option an id of an extra file is not resolved: ids come from the listing that was asked for.
+    if (doc.kind === 'artifact') assert.equal(await fileRoute.readDocument(root, worktree('add-export'), doc.id, null), null, doc.path);
+  }
+  // Another change's file is not this change's document, whatever its id.
+  const other = (await fileRoute.readChange(root, worktree('other'), { otherFiles: true }))!.reading.documents.find(d => d.path === 'elsewhere.md')!;
+  assert.equal(await fileRoute.readDocument(root, worktree('add-export'), other.id, null, { otherFiles: true }), null);
+});
+
+test('with otherFiles a linked file is listed as not read, a cut walk says so, and the number of documents stays bounded', async () => {
+  const dir = project({ 'config.yaml': 'schema: notes-flow\n', ...changeFiles('add-export', { 'proposal.md': 'x\n', 'real.md': 'x\n', 'target.md': 'x\n' }) });
+  const folder = path.join(dir, 'openspec', 'changes', 'add-export');
+  symlinkSync(path.join(folder, 'target.md'), path.join(folder, 'linked.md'));
+  const root = await open(dir);
+  const facts = (await fileRoute.readChange(root, worktree('add-export'), { otherFiles: true }))!;
+  const linked = facts.reading.documents.find(d => d.path === 'linked.md')!;
+  assert.deepEqual([linked.kind, linked.state, linked.reason], ['artifact', 'not-read', 'file-linked']);
+  assert.ok(facts.completeness.reasons.includes('file-linked'));
+  assert.deepEqual(await fileRoute.readDocumentDetailed(root, worktree('add-export'), linked.id, null, { otherFiles: true }), { state: 'not-read', reason: 'file-linked' });
+
+  const many = project({ 'config.yaml': 'schema: notes-flow\n', ...changeFiles('add-export', { 'proposal.md': 'x\n', ...Object.fromEntries(Array.from({ length: 230 }, (_, i) => [`out/f${String(i).padStart(3, '0')}.md`, 'x\n'])) }) });
+  const big = (await fileRoute.readChange(await open(many), worktree('add-export'), { otherFiles: true }))!;
+  assert.equal(big.reading.documents.length, 200);
+  assert.equal(big.reading.documents[0]!.path, 'proposal.md');
+  assert.ok(big.completeness.reasons.includes('bound-reached'));
+});
+
 test('documents that exist under the default names are still listed for a custom schema, and tasks.md is not parsed as tracked', async () => {
   const dir = project({
     'config.yaml': 'schema: notes-flow\n',
