@@ -167,6 +167,8 @@ function seeder(store: Store) {
   let oid = 0;
   const captures = new Map<string, Capture>();
   const actors = new Map<string, Actor>();
+  /** The cleanup generation of each plan archived or restored here: each cleanup is one step. */
+  const generations = new Map<string, number>();
   const task = (id: string, title: string, status: ItemInput['status'] = 'pending'): ItemInput => ({ id, title, kind: 'task', status });
   return {
     task,
@@ -176,6 +178,14 @@ function seeder(store: Store) {
       const capture: Capture = { state: 'captured', path: recorded, canonicalPath: recorded, text: 'plan', hash: digest('plan'), checkedAt: '2026-01-01T00:00:00.000Z' };
       actors.set(plan, actor); captures.set(plan, capture);
       store.apply({ op: 'start', plan, oid: `o${++oid}`, rev: 0, title, source: recorded, items } as never, actor, capture);
+    },
+    /** Archive or restore a plan, as the board's cleanup does: the plan stays recorded and linked, but leaves Current plans. */
+    cleanup(plan: string, action: 'archive' | 'restore') {
+      const current = store.get(alpha.id, plan)!;
+      const { storeId } = (store as unknown as { metadata(): { storeId: string } }).metadata();
+      const generation = generations.get(plan) ?? 0;
+      store.cleanup(action, { storeId, source: alpha.id, plan, rev: current.revision, cleanupRev: generation, oid: `c${++oid}` });
+      generations.set(plan, generation + 1);
     },
     act(plan: string, request: Record<string, unknown>) {
       store.apply({ plan, oid: `o${++oid}`, rev: store.get(alpha.id, plan)!.revision, ...request } as never, actors.get(plan)!, captures.get(plan));
@@ -246,12 +256,20 @@ try {
   plans.start('P-tree-b', SESSION, wtB, 'add-export', 'Plan in tree B', [plans.task('a', 'Beta tree step', 'working')]);
   plans.start('P-inserted', SESSION, inserted, 'add-export', 'Plan with a moving task', [plans.task('a', 'Third step', 'working')]);
 
+  /** A plan the board's list read leaves out, as a plan beyond the loaded plans or outside the filters would be. */
+  let hideFromList: string | null = null;
+  const EVERY_PLAN = '*';
   const service = (async (q) => {
     const route = world.routes.get(currentRoute)!;
     const url = new URL(q.path, route.base);
     if (q.query) url.search = new URLSearchParams(q.query).toString();
     const res = await fetch(url, { method: q.method, body: q.method === 'GET' ? undefined : q.body, headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(60_000) });
-    return { status: res.status, body: await res.text() };
+    const body = await res.text();
+    if (hideFromList && q.path === '/v1/plans' && res.ok) {
+      const reply = JSON.parse(body) as { data?: { id: string }[] };
+      if (Array.isArray(reply.data)) return { status: res.status, body: JSON.stringify({ ...reply, data: reply.data.filter((row) => hideFromList !== EVERY_PLAN && row.id !== hideFromList) }) };
+    }
+    return { status: res.status, body };
   }) as NonNullable<Parameters<typeof startLanguageFixture>[0]>['service'];
   shell = await startLanguageFixture({ source: process.argv.includes('--source'), service });
   browser = await launchChromium(chromiumPath(option('--chromium')));
@@ -513,6 +531,75 @@ try {
       await view('history');
       assert.match((await linkedPlans()).join(' '), /Trim plan/);
       checks.push(`${phase}: stage board, two changes, archived, reopening`);
+
+      // A linked plan that has since been archived: Open plan shows it in Archived plans on the board. The rail lists only the
+      // session's current plans, so it says why and keeps the reader in the change instead of closing it with nothing opened.
+      plans.act('P-trim', { op: 'finish', outcome: 'finished' });
+      plans.cleanup('P-trim', 'archive');
+      await refreshChange();
+      await wait(`d.querySelectorAll('[data-testid^="openspec-linked-"]').length>0`, 'the archived plan is still linked');
+      assert.match((await linkedPlans()).join(' '), /Trim plan/, `${phase}: an archived plan stays linked`);
+      // The surface's own list must have moved on first, as it does at its next poll: the plan is no longer one of its current plans.
+      for (let i = 0; i < 3; i++) { await evaluate(`qa.tick(${js(surface)})`); await sleep(1200); }
+      await click(hook('openspec-linked-0-open'));
+      if (placement === 'rail') {
+        await wait(`[...d.querySelectorAll('[role="status"]')].some(n=>/not among this session/.test(n.textContent||''))`, 'the rail says why the plan was not opened');
+        assert.ok(await present(hook('openspec-change')), `${phase}: the rail stays in the change`);
+        checks.push(`${phase}: Open plan on an archived plan stays in place and says why`);
+      } else {
+        await wait(`${by('[data-testid="cleanup-archived"] button')}?.getAttribute('aria-pressed')==='true'`, 'the board moved to Archived plans');
+        await wait(`/Trim plan/.test(d.querySelector('[data-testid="plan-detail"]')?.innerText||'')`, 'the archived plan is shown');
+        assert.equal(await present(hook('openspec-change')), false, `${phase}: OpenSpec was left once the plan was open`);
+        assert.equal(await present(hook('openspec-stage-board')), false);
+        checks.push(`${phase}: Open plan on an archived plan shows it in Archived plans`);
+      }
+      plans.cleanup('P-trim', 'restore');
+      plans.act('P-trim', { op: 'revise', title: 'Trim plan', reopen: true });
+
+      // A plan the list does not hold, in the mode it is in: it is shown as the selection, and the narrow board (whose rows are
+      // hidden) keeps a chooser that lists it and the other plans, so the reader can still pick another.
+      if (placement !== 'rail') {
+        await fresh(cs, { directory: main.realRoot });
+        await openEntry();
+        await openFromBoard('trim-notes');
+        await view('history');
+        await linkedPlans();
+        hideFromList = 'P-trim';
+        try {
+          for (let i = 0; i < 3; i++) { await evaluate(`qa.tick(${js(surface)})`); await sleep(1200); }
+          await click(hook('openspec-linked-0-open'));
+          await wait(`/Trim plan/.test(d.querySelector('[data-testid="plan-detail"]')?.innerText||'')`, 'the plan outside the list is shown');
+          assert.equal(await present(hook('openspec-change')), false, `${phase}: OpenSpec was left once the plan was open`);
+          assert.equal(await guest<string>(`return d.querySelector('[data-testid="cleanup-visible"] button')?.getAttribute('aria-pressed')`), 'true', `${phase}: the mode is unchanged`);
+          assert.equal(await guest<boolean>(`return !!d.querySelector('[data-testid="plan-row-P-trim"]')`), false, `${phase}: the list does not hold it`);
+          const chooser = await guest<{ visible: boolean; label: string } | null>(`const n=d.querySelector('.ap-board-picker .oc-sdk-trigger');return n?{visible:!!n.offsetParent,label:n.getAttribute('aria-label')||''}:null`);
+          if (placement === 'board-narrow') {
+            assert.ok(chooser?.visible, `${phase}: the narrow board offers its chooser ${JSON.stringify(chooser)}`);
+            assert.match(chooser!.label, /Trim plan/);
+            assert.equal(await guest<boolean>(`const r=d.querySelector('[data-testid="board-project"]');return !r||getComputedStyle(r).display==='none'`), true, `${phase}: the rows are hidden, so the chooser is the way to another plan`);
+            await click('.ap-board-picker .oc-sdk-trigger');
+            await wait(`document.querySelectorAll('[role="option"]').length>1||d.querySelectorAll('[role="option"]').length>1`, 'the chooser lists the other plans');
+          }
+          checks.push(`${phase}: Open plan on a plan outside the list shows it and keeps the way to other plans`);
+        } finally { hideFromList = null; }
+
+        // The loaded list is empty altogether (a plan recorded since it was read, or an empty list adopted from cache): the plan
+        // opened from the change is shown, not "No plans recorded here".
+        await fresh(cs, { directory: main.realRoot });
+        await openEntry();
+        await openFromBoard('trim-notes');
+        await view('history');
+        await linkedPlans();
+        hideFromList = EVERY_PLAN;
+        try {
+          for (let i = 0; i < 3; i++) { await evaluate(`qa.tick(${js(surface)})`); await sleep(1200); }
+          await click(hook('openspec-linked-0-open'));
+          await wait(`/Trim plan/.test(d.querySelector('[data-testid="plan-detail"]')?.innerText||'')`, 'the plan is shown although the list is empty');
+          assert.equal(await present(hook('empty-state')), false, `${phase}: the empty state is not painted over the opened plan`);
+          assert.equal(await present(hook('openspec-change')), false, `${phase}: OpenSpec was left once the plan was open`);
+          checks.push(`${phase}: Open plan with an empty list shows the plan`);
+        } finally { hideFromList = null; }
+      }
     }
 
     // The same change name in two worktrees, an inserted task, a reload, and idle traffic with a change open and closed.

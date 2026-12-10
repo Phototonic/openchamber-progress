@@ -1033,6 +1033,9 @@ export function startView<U>(spec: ViewSpec<U>) {
     sessionLabel: id => sessionLabel(id, live.snapshot, language.snapshot().language),
     changed: () => bump(),
     announce: text => announceStatus(() => text),
+    // A press that could not do what it names: the status line for assistive technology and a toast for everyone else.
+    notify: text => { announceStatus(() => text); void host.toast({ kind: 'error', message: text }).catch(() => {}); },
+    language: () => language.snapshot().language,
     wide: spec.surface === 'page' && typeof matchMedia === 'function' ? (() => {
       const query = matchMedia('(min-width: 820px)');
       return { matches: () => query.matches, subscribe: (listener: () => void) => { query.addEventListener('change', listener); return () => query.removeEventListener('change', listener); } };

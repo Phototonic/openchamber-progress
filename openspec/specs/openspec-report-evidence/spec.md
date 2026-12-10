@@ -73,7 +73,17 @@ For a change, History SHALL list its linked plans with their state, last report 
 
 #### Scenario: One linked plan
 - **WHEN** one reported plan is linked to the open change
-- **THEN** History lists it with its state and last report time, and opening it shows that plan in the plan reading with its own History
+- **THEN** History lists it with its state and last report time
+- **AND** on the board, opening it shows that plan in the plan reading with its own History, also when the plan is archived or lies outside the plans the board has loaded
+- **AND** on the rail, opening it shows that plan when it is one of the session's current plans
+
+#### Scenario: A linked plan that cannot be opened
+- **WHEN** the reader opens a linked plan that is no longer recorded or cannot be read
+- **THEN** the reader stays in the change and is told once that the plan could not be opened
+
+#### Scenario: A linked plan the rail does not list
+- **WHEN** the reader opens, on the rail, a linked plan that is archived or belongs to another session
+- **THEN** the rail keeps the reader in the change and says that the plan is not among the session's current plans and is to be opened on the board
 
 #### Scenario: Nothing linked
 - **WHEN** no reported plan records a document of this change

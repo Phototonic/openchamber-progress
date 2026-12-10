@@ -113,7 +113,9 @@ function shellFixture(options: { entry?: boolean; surface?: 'panel' | 'page'; wi
     account: 'account-a' as string | null, session: 's1' as string | null, directory: DIR as string | null, workspace: entries(DIR, OTHER),
     health: { openspecChanges: 1 } as { openspecChanges?: number } | null, changed: 0, composed: [] as string[], wide: options.wide ?? true,
     evidenceSource: { storeId: 'store-1', binding: { sourceId: 'src', verified: true } } as unknown,
-    compose: async (_text: string) => {}, urls: [] as string[], announced: [] as string[], opened: [] as unknown[], wideListeners: new Set<() => void>(),
+    compose: async (_text: string) => {}, urls: [] as string[], announced: [] as string[], notified: [] as string[], opened: [] as unknown[], wideListeners: new Set<() => void>(),
+    // What the surface answers when a plan is opened from a change.
+    openOutcome: 'opened' as unknown, language: 'en',
   };
   const surface = options.surface ?? 'panel';
   const hooks = {
@@ -126,12 +128,14 @@ function shellFixture(options: { entry?: boolean; surface?: 'panel' | 'page'; wi
     openUrl: (url: string) => { state.urls.push(url); },
     sessionLabel: (id: string) => `label:${id}`,
     announce: (text: string) => { state.announced.push(text); },
+    notify: (text: string) => { state.notified.push(text); },
+    language: () => state.language,
     changed: () => { state.changed++; },
     now: () => 1_000,
     ...(surface === 'page' ? { wide: { matches: () => state.wide, subscribe: (l: () => void) => { state.wideListeners.add(l); return () => state.wideListeners.delete(l); } } } : {}),
   };
   const reading = new exports.OpenSpecReading(hooks);
-  reading.attach({ openPlan: (plan: unknown) => state.opened.push(plan) });
+  reading.attach({ openPlan: (plan: unknown) => { state.opened.push(plan); return state.openOutcome; } });
   const take = (kind: Pending['kind']) => pending.filter(p => p.kind === kind);
   const settle = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
   return { exports, reading, state, pending, slots, switches, lifecycle, take, settle };
@@ -567,12 +571,91 @@ test('Back returns to plans: everything in flight is retired and only this readi
   assert.equal(f.state.composed.length, 0);
 });
 
-test('opening a plan leaves OpenSpec first and hands the plan to the surface', async () => {
+test('opening a plan hands it to the surface, and the reading closes once the surface has opened it', async () => {
   const f = await withChange(shellFixture());
   f.reading.render('en');
   f.slots.header!.at(-1).calls.openPlan({ source: 'src', plan: 'P-1' });
   assert.equal(f.reading.shown, 'none');
   same(f.state.opened, [{ source: 'src', plan: 'P-1' }]);
+  same(f.state.notified, []);
+});
+
+for (const [outcome, en, ru, zh] of [
+  ['gone', 'That plan is no longer recorded, so it cannot be opened.', 'Этот план больше не записан, поэтому открыть его нельзя.', '该计划已不在记录中，无法打开。'],
+  ['unread', 'That plan could not be read, so it was not opened. Try again.', 'Не удалось прочитать этот план, поэтому он не открыт. Повторите попытку.', '无法读取该计划，因此未打开。请重试。'],
+  ['elsewhere', 'This plan is not among this session’s current plans. Open it on the board.', 'Этого плана нет среди текущих планов этой сессии. Откройте его на доске.', '此计划不在本会话的当前计划中。请在看板中打开。'],
+  ['hidden', 'This plan is hidden because it has had no reports for 7 days. Turn off “Hide plans with no reports for 7 days” to open it.', 'Этот план скрыт: по нему нет отчётов 7 дней. Выключите «Скрывать планы без отчётов 7 дней», чтобы открыть его.', '此计划已 7 天没有报告而被隐藏。关闭“隐藏 7 天没有报告的计划”后即可打开。'],
+] as const) {
+  test(`a plan the surface cannot open (${outcome}) keeps the reading in place and says why once, in the reader's language`, async () => {
+    const f = await withChange(shellFixture());
+    f.reading.render('en');
+    f.state.openOutcome = outcome;
+    const before = f.reading.shown;
+    f.slots.header!.at(-1).calls.openPlan({ source: 'src', plan: 'P-1' });
+    assert.equal(f.reading.shown, before, 'the change stays open');
+    same(f.state.notified, [en]);
+    f.state.language = 'ru';
+    f.slots.header!.at(-1).calls.openPlan({ source: 'src', plan: 'P-1' });
+    f.state.language = 'zh-CN';
+    f.slots.header!.at(-1).calls.openPlan({ source: 'src', plan: 'P-1' });
+    same(f.state.notified, [en, ru, zh]);
+  });
+}
+
+test('a plan the surface resolves later leaves the reading in place meanwhile, and only the latest request counts', async () => {
+  const f = await withChange(shellFixture());
+  f.reading.render('en');
+  const held: ((o: string) => void)[] = [];
+  f.state.openOutcome = new Promise<string>(resolve => { held.push(resolve); });
+  f.slots.header!.at(-1).calls.openPlan({ source: 'src', plan: 'P-1' });
+  assert.equal(f.reading.shown, 'change', 'nothing closes while the plan is being resolved');
+  // A second request supersedes the first.
+  f.state.openOutcome = new Promise<string>(resolve => { held.push(resolve); });
+  f.slots.header!.at(-1).calls.openPlan({ source: 'src', plan: 'P-2' });
+  held[0]!('gone');
+  await f.settle();
+  same(f.state.notified, [], 'a superseded request says nothing');
+  assert.equal(f.reading.shown, 'change');
+  held[1]!('gone');
+  await f.settle();
+  assert.equal(f.state.notified.length, 1);
+  assert.equal(f.reading.shown, 'change', 'a plan that is gone is not a reason to leave');
+  // A resolved plan closes the reading.
+  f.state.openOutcome = Promise.resolve('opened');
+  f.slots.header!.at(-1).calls.openPlan({ source: 'src', plan: 'P-1' });
+  await f.settle();
+  assert.equal(f.reading.shown, 'none');
+});
+
+test('the reading has an epoch that every closing moves on, so a surface can tell the reading it began in from a later one', async () => {
+  const f = await withChange(shellFixture());
+  const first = f.reading.epoch;
+  assert.equal(f.reading.epoch, first, 'it does not move while the reading stays');
+  f.reading.close();
+  assert.notEqual(f.reading.epoch, first);
+  f.reading.show(DIR);
+  const second = f.reading.epoch;
+  f.reading.close();
+  assert.notEqual(f.reading.epoch, second);
+});
+
+test('a late failure after the reader left OpenSpec, and a surface that throws, are handled without a stray word', async () => {
+  const f = await withChange(shellFixture());
+  f.reading.render('en');
+  let late!: (o: string) => void;
+  f.state.openOutcome = new Promise<string>(resolve => { late = resolve; });
+  f.slots.header!.at(-1).calls.openPlan({ source: 'src', plan: 'P-1' });
+  f.reading.close();
+  late('gone');
+  await f.settle();
+  same(f.state.notified, [], 'the reading is closed: there is no one to tell');
+  const g = await withChange(shellFixture());
+  g.reading.render('en');
+  g.state.openOutcome = Promise.reject(new Error('read failed'));
+  g.slots.header!.at(-1).calls.openPlan({ source: 'src', plan: 'P-1' });
+  await g.settle();
+  assert.equal(g.reading.shown, 'change');
+  assert.equal(g.state.notified.length, 1);
 });
 
 test('every slot gets the same eight callbacks and nothing else that reads or writes', async () => {
@@ -961,7 +1044,7 @@ test('using the list controls leaves the stage board; a selection change does no
   const ui = { archived: false, filters: { project: 'all' }, search: null, selected: null, insightsPage: null };
   const run = (change: object, checked = true) => {
     const r = reading({ checked });
-    const hook = pageHook('beforeUiChange', { boardEpoch: 0, resetBoard() {}, captures: { retire() {} }, reporting: { retire() {} }, frame: { openspec: r } }) as (a: any, b: any) => void;
+    const hook = pageHook('beforeUiChange', { boardEpoch: 0, linked: null, resetBoard() {}, captures: { retire() {} }, reporting: { retire() {} }, frame: { openspec: r } }) as (a: any, b: any) => void;
     hook(ui, { ...ui, ...change });
     return r.calls;
   };
@@ -1207,49 +1290,291 @@ test('the stage board slot names the open change, and announcements go through t
   same(f.state.announced, ['Copied'], 'a disposed reading says nothing');
 });
 
-// --- opening a plan from a change while the board is searching -------------------------------------------------
+// --- opening a plan from a change on the board ---------------------------------------------------------------
 
-function openPlanFixture(options: { hit: boolean }) {
+const BOARD_STORE = { storeId: 'store-1', binding: { sourceId: 'src', verified: true } };
+const linkedHead = (archived: boolean) => ({
+  ok: true as const,
+  envelope: { ...BOARD_STORE, sources: [{ id: 'src', verified: true }] },
+  plan: { key: 'src/plan-a', sourceId: 'src', id: 'plan-a', title: 'Plan A', revision: 5, cleanup: { state: archived ? 'archived' : 'visible', revision: archived ? 2 : 1 } },
+});
+
+interface LinkOptions {
+  /** The plan is among the plans the board lists in its current mode. */
+  listed?: boolean;
+  /** The plan is a result of the search that is shown. */
+  hit?: boolean;
+  searching?: boolean;
+  archivedMode?: boolean;
+  head?: unknown | (() => Promise<unknown>);
+  planCleanup?: number;
+  /** The detail the frame has cached for the plan (`vc.detailPlan`). */
+  cached?: unknown;
+  /** The board's list holds no plan at all. */
+  emptyList?: boolean;
+}
+
+/** The board's own `openPlanFromOpenSpec` and `selectedPlan`, run on stubs of what they read. */
+function openPlanFixture(options: LinkOptions = {}) {
   const stub: any = new Proxy(function () {}, { get: (_t, k) => (k === Symbol.toPrimitive ? () => '' : stub), apply: () => stub, construct: () => stub });
   const calls: string[] = [];
   const ui: Record<string, unknown>[] = [];
+  const heads: unknown[] = [];
+  const pickers: any[] = [];
   const key = 'src/plan-a';
+  const listed = [...(options.emptyList ? [] : [{ key: 'src/other' }]), ...(options.listed ? [{ key }] : [])];
   const hit = { plan: { key }, task: null };
+  const NO_FILTERS = { project: 'all', worktree: 'all', session: 'all' };
+  const vc: any = {
+    read: { ...BOARD_STORE, plans: listed },
+    ui: { archived: !!options.archivedMode, selected: null, filters: { project: 'p', worktree: 'all', session: 'all' } },
+    health: { ready: true, planCleanup: options.planCleanup ?? 1 },
+    openspec: { checked: true, epoch: 1 },
+    env: { locale: 'en', now: 0 },
+    setUi: (patch: Record<string, unknown>) => { ui.push(patch); Object.assign(vc.ui, patch); },
+    service: () => ({ marker: 'service' }),
+    detailPlan: () => options.cached ?? null,
+  };
   const base: Record<string | symbol, unknown> = {
-    reveals: 0, NO_DRAFT: { d: true }, opened: [], RECENT_OPENED: 8,
-    search: { select: (k: string | null) => { calls.push('select:' + k); }, selectedPlan: () => null, clear: () => { calls.push('clear'); } },
-    searching: () => (options.hit ? { page: { hits: [hit] }, run: 1 } : { page: { hits: [] }, run: 1 }),
-    endSearch: () => { calls.push('endSearch'); },
+    reveals: 0, NO_DRAFT: { d: true }, NO_FILTERS, ALL: 'all', showingInsights: () => false, opened: [], RECENT_SCOPES: 8, RECENT_OPENED: 8, linked: null, linkTurn: 0, frame: vc,
+    ownerOf: () => (base.owner as string), owner: 'owner', isSearching: () => !!options.searching,
+    search: { select: (k: string | null) => { calls.push('select:' + k); }, selectedPlan: () => null, clear: () => { calls.push('clear'); }, retire() {}, hidden() {}, dispose() {} },
+    searching: () => (options.searching ? { page: { hits: options.hit ? [hit] : [] }, run: 1 } : null),
+    endSearch: () => { calls.push('endSearch'); options.searching = false; },
     openHit: (_vc: unknown, _v: unknown, h: any) => { calls.push('openHit:' + h.plan.key); },
-    viewReadingKey: () => 'k', readingScope: () => 's', viewChoice: { identify() {}, choose() {} },
+    // The real derivation falls back to the first plan for a key it does not list.
+    derivedBoard: () => ({ plans: listed, select: (k: string | null) => listed.find(p => p.key === k) ?? listed[0] ?? null }),
+    readPlanHead: (_host: unknown, plan: unknown) => {
+      heads.push(plan);
+      const head = options.head ?? linkedHead(false);
+      return typeof head === 'function' ? (head as () => Promise<unknown>)() : Promise.resolve(head);
+    },
+    planPicker: (picker: unknown) => { pickers.push(picker); return stub; },
+    viewReadingKey: () => 'k', readingScope: () => 's', viewChoice: { identify() {}, choose() {}, reset() {} },
   };
   const sandbox = new Proxy(base, { has: () => true, get: (t, k) => (k in t ? t[k] : k in globalThis ? (globalThis as any)[k] : stub), set: (t, k, v) => { t[k as string] = v; return true; } });
-  pageFunction('openPlanFromOpenSpec', sandbox);
-  const vc = { read: { plans: [{ key }] }, setUi: (patch: Record<string, unknown>) => { ui.push(patch); } };
-  return { open: () => (sandbox as any).openPlanFromOpenSpec(vc, { source: 'src', plan: 'plan-a' }), calls, ui, vc };
+  for (const name of ['openPlanFromOpenSpec', 'resolveLinkedPlan', 'heldLink', 'heldOutsideList', 'boardPlan', 'selectedPlan', 'boardChooser', 'emptyBoard']) pageFunction(name, sandbox);
+  return {
+    open: () => (sandbox as any).openPlanFromOpenSpec(vc, { source: 'src', plan: 'plan-a' }) as unknown,
+    selected: () => (sandbox as any).selectedPlan(vc) as { key: string } | null,
+    empty: () => (sandbox as any).emptyBoard(vc) as boolean,
+    chooser: () => { pickers.length = 0; (sandbox as any).boardChooser(vc, (sandbox as any).selectedPlan(vc), listed); return pickers.at(-1); },
+    calls, ui, vc, heads, sandbox, NO_FILTERS,
+  };
 }
 
 test('a plan opened from a change during a search is the selection of the search itself when it is among the results', () => {
-  const f = openPlanFixture({ hit: true });
-  f.open();
+  const f = openPlanFixture({ searching: true, hit: true });
+  assert.equal(f.open(), 'opened');
   same(f.calls, ['openHit:src/plan-a']);
   same(f.ui, []);
+  same(f.heads, []);
 });
 
-test('a plan opened from a change during a search that does not list it leaves the search first', () => {
-  const f = openPlanFixture({ hit: false });
-  f.open();
+test('a plan opened from a change during a search that does not show it, but the board lists, leaves the search first', () => {
+  const f = openPlanFixture({ searching: true, listed: true });
+  assert.equal(f.open(), 'opened');
   same(f.calls, ['endSearch']);
   assert.equal(f.ui.length, 1);
   assert.equal(f.ui[0]!.search, null);
   assert.equal(f.ui[0]!.selected, 'src/plan-a');
+  same(f.heads, [], 'a listed plan needs no read');
 });
 
-test('outside a search the plan is selected as before, and a plan the board does not list is not opened', () => {
-  const f = openPlanFixture({ hit: false });
-  (f.vc as any).read = { plans: [] };
-  f.open();
+test('a plan the board lists is selected at once', () => {
+  const f = openPlanFixture({ listed: true });
+  assert.equal(f.open(), 'opened');
+  same(f.ui.map(u => u.selected), ['src/plan-a']);
+  assert.equal(f.ui[0]!.archived, undefined, 'the mode is not changed');
+  same(f.heads, []);
+});
+
+test('a plan of the other archive state is resolved, then opened in the mode it needs with the filters cleared', async () => {
+  const f = openPlanFixture({ head: linkedHead(true) });
+  const answer = f.open();
+  assert.ok(answer instanceof Promise, 'the answer is not known until the plan is read');
+  same(f.ui, [], 'nothing moves before the plan is resolved');
+  assert.equal(await answer, 'opened');
+  same(f.heads, [{ sourceId: 'src', id: 'plan-a' }]);
+  assert.equal(f.ui.length, 1);
+  assert.equal(f.ui[0]!.archived, true);
+  assert.equal(f.ui[0]!.selected, 'src/plan-a');
+  same(f.ui[0]!.filters, f.NO_FILTERS);
+  assert.equal(f.ui[0]!.search, null);
+  // The archived list may never hold the plan (a longer list than the board loads): the resolved plan is shown itself,
+  // not the first plan of the list the derivation falls back to.
+  assert.equal(f.selected()!.key, 'src/plan-a');
+});
+
+test('an archived plan opened while Archived plans is shown, and a current one beyond the loaded plans, keep the mode', async () => {
+  const archived = openPlanFixture({ archivedMode: true, head: linkedHead(true) });
+  assert.equal(await archived.open(), 'opened');
+  assert.equal(archived.ui[0]!.archived, undefined);
+  assert.equal(archived.selected()!.key, 'src/plan-a');
+  const beyond = openPlanFixture({ head: linkedHead(false) });
+  assert.equal(await beyond.open(), 'opened');
+  same(beyond.ui.map(u => u.selected), ['src/plan-a']);
+  assert.equal(beyond.ui[0]!.archived, undefined);
+  assert.equal(beyond.selected()!.key, 'src/plan-a');
+});
+
+test('a resolved plan leaves a search that does not show it, and a listed plan wins over the held one', async () => {
+  const f = openPlanFixture({ searching: true, head: linkedHead(false) });
+  assert.equal(await f.open(), 'opened');
+  same(f.calls, ['endSearch']);
+  assert.equal(f.ui[0]!.search, null);
+  assert.equal(f.selected()!.key, 'src/plan-a');
+  // Once the board's own list holds it, the listed row is the plan.
+  const listedRow = { key: 'src/plan-a', listed: true };
+  (f.sandbox as any).derivedBoard = () => ({ plans: [listedRow], select: () => listedRow });
+  assert.equal(f.selected(), listedRow);
+});
+
+test('the held plan is dropped when another plan is selected', async () => {
+  const f = openPlanFixture({ head: linkedHead(false) });
+  await f.open();
+  f.vc.ui.selected = 'src/other';
+  assert.equal(f.selected()!.key, 'src/other');
+});
+
+test('a plan that is gone says so and moves nothing', async () => {
+  const f = openPlanFixture({ head: { ok: false, failure: { kind: 'not-found' }, status: 404 } });
+  assert.equal(await f.open(), 'gone');
   same(f.ui, []);
+  same(f.calls, []);
+});
+
+test('a plan that could not be read, from another store, or in a mode the service cannot show says so and moves nothing', async () => {
+  const failed = openPlanFixture({ head: { ok: false, failure: { kind: 'unavailable' }, status: 503 } });
+  assert.equal(await failed.open(), 'unread');
+  same(failed.ui, []);
+  const other = linkedHead(false);
+  other.envelope.storeId = 'store-2';
+  const moved = openPlanFixture({ head: other });
+  assert.equal(await moved.open(), 'unread');
+  same(moved.ui, []);
+  const unverified = linkedHead(false);
+  unverified.envelope.sources = [{ id: 'src', verified: false }];
+  assert.equal(await openPlanFixture({ head: unverified }).open(), 'unread');
+  const noCleanup = openPlanFixture({ head: linkedHead(true), planCleanup: 0 });
+  assert.equal(await noCleanup.open(), 'unread');
+  same(noCleanup.ui, []);
+});
+
+test('leaving OpenSpec while the plan is being read stops the move', async () => {
+  let release!: (v: unknown) => void;
+  const f = openPlanFixture({ head: () => new Promise(resolve => { release = resolve; }) });
+  const answer = f.open() as Promise<string>;
+  f.vc.openspec.checked = false;
+  release(linkedHead(true));
+  assert.equal(await answer, 'unread');
+  same(f.ui, [], 'the mode, the filters and the selection stay as the reader left them');
+});
+
+test('a plan held outside the list is read again on the list\'s own cadence, and a listed one is not', async () => {
+  const f = openPlanFixture({ head: linkedHead(false) });
+  await f.open();
+  const refresh = pageHook('refreshDetails', f.sandbox) as (vc: unknown) => { key: string }[];
+  same(refresh(f.vc).map(p => p.key), ['src/plan-a']);
+  const listedRow = { key: 'src/plan-a' };
+  (f.sandbox as any).derivedBoard = () => ({ plans: [listedRow], select: () => listedRow });
+  same(refresh(f.vc), [], 'the list carries it now');
+  f.vc.ui.selected = 'src/other';
+  same(refresh(f.vc), [], 'another selection');
+});
+
+test('closing the reading retires the pending move for good: reopening OpenSpec before the read ends does not revive it', async () => {
+  let release!: (v: unknown) => void;
+  const f = openPlanFixture({ head: () => new Promise(resolve => { release = resolve; }) });
+  const answer = f.open() as Promise<string>;
+  // Back to plans, then OpenSpec again: the reading is shown once more, but it is another reading.
+  f.vc.openspec.epoch = 2;
+  f.vc.openspec.checked = true;
+  release(linkedHead(true));
+  assert.equal(await answer, 'unread');
+  same(f.ui, [], 'the old answer changes neither the mode nor the selection, so it cannot close the new reading');
+});
+
+test('a cached detail older than the resolved head never replaces it', async () => {
+  // The cache still holds the plan as it was in Current plans; the head says it has been archived since.
+  const stale = { key: 'src/plan-a', sourceId: 'src', id: 'plan-a', revision: 4, cleanup: { state: 'visible', revision: 1 } };
+  const f = openPlanFixture({ head: linkedHead(true), cached: stale });
+  assert.equal(await f.open(), 'opened');
+  const shown = f.selected() as any;
+  assert.equal(shown.key, 'src/plan-a', 'the board shows the linked plan, not another one');
+  assert.equal(shown.cleanup.state, 'archived');
+  same((pageHook('wantDetails', f.sandbox) as any)(f.vc).map((p: any) => p.key), ['src/plan-a'], 'its detail is still asked for');
+  // A detail at least as current wins.
+  const fresh = { ...stale, revision: 6, cleanup: { state: 'archived', revision: 2 } };
+  const g = openPlanFixture({ head: linkedHead(true), cached: fresh });
+  await g.open();
+  assert.equal(g.selected(), fresh);
+});
+
+test('with a plan held outside the list the narrow board still has its chooser, listing the held plan and the others', async () => {
+  const f = openPlanFixture({ head: linkedHead(false) });
+  await f.open();
+  const picker = f.chooser();
+  assert.ok(picker, 'a chooser is offered');
+  same(picker.options.map((o: any) => o.id), ['src/plan-a', 'src/other']);
+  assert.equal(picker.value, 'src/plan-a');
+  assert.equal(picker.index, 1);
+  assert.equal(picker.count, 2);
+  picker.onChange('src/other');
+  assert.equal(f.ui.at(-1)!.selected, 'src/other');
+});
+
+test('a plan held outside an empty list is shown, not the empty state, and has no one-option chooser', async () => {
+  const f = openPlanFixture({ head: linkedHead(false), emptyList: true });
+  assert.equal(f.empty(), true, 'nothing is held: the board says there are no plans');
+  assert.equal(await f.open(), 'opened');
+  assert.equal(f.empty(), false, 'the opened plan is painted although the loaded list is empty');
+  assert.equal(f.selected()!.key, 'src/plan-a');
+  assert.equal(f.chooser(), undefined, 'there is no other plan to choose, so no chooser');
+  f.vc.ui.selected = null;
+  assert.equal(f.empty(), true, 'once the held plan is not the selection the empty state returns');
+});
+
+test('a plan held outside the list survives a cache reset of the same account, store and binding, and goes with a different one', async () => {
+  const f = openPlanFixture({ head: linkedHead(false) });
+  await f.open();
+  // Another plan was archived or deleted: the list read evicts every cache and retires the view with `reset`.
+  const retire = pageHook('retire', f.sandbox) as (reason: string) => void;
+  retire('reset');
+  assert.equal(f.selected()!.key, 'src/plan-a', 'the selection still names the plan the reader opened');
+  retire('reset');
+  assert.equal(f.selected()!.key, 'src/plan-a', 'and again on the next eviction');
+  // A different account, store or binding is a different reading: the held plan is not carried over.
+  (f.sandbox as any).owner = 'other-owner';
+  assert.equal(f.selected()!.key, 'src/other');
+});
+
+test('the plan itself being removed ends the hold', async () => {
+  const f = openPlanFixture({ head: linkedHead(false) });
+  await f.open();
+  const forget = pageHook('forgetPlans', f.sandbox) as (keys: Set<string>, ui: unknown, vc: unknown) => unknown;
+  same(Object.keys((forget(new Set(['src/other']), f.vc.ui, f.vc) as object)), [], 'another plan going leaves it alone');
+  assert.equal(f.selected()!.key, 'src/plan-a');
+  forget(new Set(['src/plan-a']), f.vc.ui, f.vc);
+  f.vc.ui.selected = 'src/plan-a';
+  assert.equal(f.selected()!.key, 'src/other', 'a removed plan is not shown from the hold if it is selected again');
+});
+
+test('a plan read that is overtaken by another request, or by a frame that moved on, changes nothing', async () => {
+  let release!: (v: unknown) => void;
+  const f = openPlanFixture({ head: () => new Promise(resolve => { release = resolve; }) });
+  const first = f.open() as Promise<string>;
+  (f.sandbox as any).linkTurn++;
+  release(linkedHead(true));
+  assert.equal(await first, 'unread');
+  same(f.ui, []);
+  let later!: (v: unknown) => void;
+  const g = openPlanFixture({ head: () => new Promise(resolve => { later = resolve; }) });
+  const second = g.open() as Promise<string>;
+  g.vc.read = { ...BOARD_STORE, storeId: 'store-2', plans: [] };
+  later(linkedHead(true));
+  assert.equal(await second, 'unread');
+  same(g.ui, []);
 });
 
 // --- the view tabs at a narrow width in Russian ---------------------------------------------------------------

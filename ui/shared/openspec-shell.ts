@@ -50,6 +50,41 @@ const ENTRY = {
 } satisfies Record<InterfaceLanguage, { entry: string; hint: string; choose: string }>;
 export const openspecEntryText = (locale: string) => ENTRY[resolveLanguage('auto', locale)];
 
+/** What a surface answers when a plan is opened from a change. Anything but `opened` leaves the reading where it is. */
+export type OpenPlanOutcome =
+  /** The surface now shows the plan. */
+  | 'opened'
+  /** The plan is no longer recorded. */
+  | 'gone'
+  /** The plan could not be read now (the service did not answer, or answered for another store or source). */
+  | 'unread'
+  /** The surface does not list this plan and may not widen what it lists (the rail: another session's plan, or an archived one: it lists only the session's current plans). */
+  | 'elsewhere'
+  /** The surface lists it, but the reader's quiet-plans filter hides it. */
+  | 'hidden';
+
+const OPEN_FAILED = {
+  en: {
+    gone: 'That plan is no longer recorded, so it cannot be opened.',
+    unread: 'That plan could not be read, so it was not opened. Try again.',
+    elsewhere: 'This plan is not among this session’s current plans. Open it on the board.',
+    hidden: 'This plan is hidden because it has had no reports for 7 days. Turn off “Hide plans with no reports for 7 days” to open it.',
+  },
+  ru: {
+    gone: 'Этот план больше не записан, поэтому открыть его нельзя.',
+    unread: 'Не удалось прочитать этот план, поэтому он не открыт. Повторите попытку.',
+    elsewhere: 'Этого плана нет среди текущих планов этой сессии. Откройте его на доске.',
+    hidden: 'Этот план скрыт: по нему нет отчётов 7 дней. Выключите «Скрывать планы без отчётов 7 дней», чтобы открыть его.',
+  },
+  'zh-CN': {
+    gone: '该计划已不在记录中，无法打开。',
+    unread: '无法读取该计划，因此未打开。请重试。',
+    elsewhere: '此计划不在本会话的当前计划中。请在看板中打开。',
+    hidden: '此计划已 7 天没有报告而被隐藏。关闭“隐藏 7 天没有报告的计划”后即可打开。',
+  },
+} satisfies Record<InterfaceLanguage, Record<Exclude<OpenPlanOutcome, 'opened'>, string>>;
+export const openPlanFailureText = (language: InterfaceLanguage, outcome: Exclude<OpenPlanOutcome, 'opened'>) => OPEN_FAILED[language][outcome];
+
 // ---------------------------------------------------------------------------------------------
 // What the slots receive
 // ---------------------------------------------------------------------------------------------
@@ -67,7 +102,10 @@ export type DraftOutcome = 'added' | 'refused' | 'uncertain';
 
 /** The fixed callbacks every slot receives. No slot gets anything that reads or writes elsewhere. */
 export interface OpenSpecCalls {
-  /** Show this plan in the plan reading, leaving OpenSpec. */
+  /**
+   * Show this plan in the plan reading, leaving OpenSpec once the surface has opened it. A plan the surface cannot open
+   * leaves the reading where it is and is said once.
+   */
   openPlan(plan: PlanRef): void;
   /** Return to plans; the plan reading is as it was left. */
   back(): void;
@@ -246,6 +284,10 @@ export interface OpenSpecHooks {
   changed(): void;
   /** Say this once to assistive technology. */
   announce(text: string): void;
+  /** Say this once to everyone: in the status line and where it can be seen. Used for what a press of a button could not do. */
+  notify(text: string): void;
+  /** The interface language; English when absent. */
+  language?(): InterfaceLanguage;
   /** Whether the board is at or above the browse breakpoint. Absent on the rail. */
   wide?: { matches(): boolean; subscribe(listener: () => void): () => void };
   now?(): number;
@@ -291,7 +333,11 @@ export class OpenSpecReading {
   private scopeProblem: ScopeFacts['unavailable'] = null;
   private list: ListState | null = null;
   private change: ChangeState | null = null;
-  private openPlan: ((plan: PlanRef) => void) | null = null;
+  private openPlan: ((plan: PlanRef) => OpenPlanOutcome | Promise<OpenPlanOutcome>) | null = null;
+  /** The latest request to open a plan; an answer to an older one, or one that arrives after the reading closed, is dropped. */
+  private opening = 0;
+  /** Moves on every time the reading is dropped (closed, retired or disposed). */
+  private lifetime = 0;
   private disposed = false;
   private unsubscribe: (() => void) | null = null;
   private wasWide: boolean | null = null;
@@ -307,13 +353,37 @@ export class OpenSpecReading {
   get shown(): Shown { return this.shownKind; }
   /** What the menus' checked entry says. */
   get checked(): boolean { return this.shownKind !== 'none'; }
+  /**
+   * Which reading this is: it moves on whenever the reading is closed or retired, so a surface that began something while one
+   * reading was shown can tell, when it finishes, that the reader has since left it, even if OpenSpec was opened again.
+   */
+  get epoch(): number { return this.lifetime; }
   get changeOpen(): boolean { return this.shownKind === 'change'; }
   get placement(): Placement { return this.hooks.surface === 'panel' ? 'rail' : this.hooks.wide?.matches() === false ? 'board-narrow' : 'board'; }
   get scopeDirectory(): string | null { return this.directory; }
   entryText(locale: string) { return openspecEntryText(locale); }
 
   /** The surface says how a plan is opened from here. */
-  attach(surface: { openPlan(plan: PlanRef): void; back?(): void }): void { this.openPlan = surface.openPlan; this.onBack = surface.back ?? null; }
+  attach(surface: { openPlan(plan: PlanRef): OpenPlanOutcome | Promise<OpenPlanOutcome>; back?(): void }): void { this.openPlan = surface.openPlan; this.onBack = surface.back ?? null; }
+
+  /**
+   * The surface decides whether the plan can be shown, and may have to read it first. The reading stays open meanwhile and
+   * closes only when the plan is open: a plan that cannot be opened is said, never swallowed with the reading.
+   */
+  private openLinkedPlan(plan: PlanRef): void {
+    const surface = this.openPlan;
+    if (!surface) { this.close(); return; }
+    const turn = ++this.opening;
+    const settle = (outcome: OpenPlanOutcome) => {
+      if (turn !== this.opening || this.disposed || this.shownKind === 'none') return;
+      if (outcome === 'opened') { this.close(); return; }
+      this.hooks.notify(openPlanFailureText(this.hooks.language?.() ?? 'en', outcome));
+    };
+    let answer: OpenPlanOutcome | Promise<OpenPlanOutcome>;
+    try { answer = surface(plan); } catch { answer = 'unread'; }
+    if (typeof answer === 'string') settle(answer);
+    else answer.then(settle, () => settle('unread'));
+  }
 
   // -- context ----------------------------------------------------------------------------------
 
@@ -373,6 +443,8 @@ export class OpenSpecReading {
 
   /** Forget what was read, without changing what is shown. */
   private drop(reason: 'close' | 'retire' | 'dispose'): void {
+    this.opening++;
+    this.lifetime++;
     this.gate.retire();
     this.list = null;
     this.change = null;
@@ -660,7 +732,7 @@ export class OpenSpecReading {
 
   private calls(): OpenSpecCalls {
     return {
-      openPlan: plan => { this.close(); this.openPlan?.(plan); },
+      openPlan: plan => this.openLinkedPlan(plan),
       openUrl: url => { this.hooks.openUrl(url); },
       sessionLabel: id => this.hooks.sessionLabel(id),
       announce: text => { if (!this.disposed) this.hooks.announce(text); },

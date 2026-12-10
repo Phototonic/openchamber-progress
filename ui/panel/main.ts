@@ -23,6 +23,7 @@ import { automaticPlanForChoices, railPlanKey as storeKey } from '../shared/plan
 import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
 import { listFilterFor, quietEmpty } from '../shared/components.ts';
 import { returnSummaryBlock } from '../shared/return-summary-view.ts';
+import type { OpenPlanOutcome } from '../shared/openspec-shell.ts';
 
 const messages = {
   en: { heading: 'Agent progress', noSession: 'No session selected', openProgress: 'Open a session to see its progress.', setup: 'Agent Progress is not set up yet', connect: 'Connect it to OpenCode to start showing plans.', setUp: 'Set up', capture: 'Recording is off; new progress isn’t saved.', openPlan: 'Open a session to see its plan.', noPlan: 'No plan yet', appears: 'When an agent in this session shares its plan, it shows up here.', about: 'About this plan', contribution: (name: string) => `Helps with ${name}’s plan`, details: 'Details', truncated: 'Some counts may be incomplete.', watched: 'Live sessions watched', helping: 'helping · ' },
@@ -77,10 +78,7 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
   root.prepend(bar);
   const notice = quietNotice(vc); if (notice) bar.after(notice);
   // A plan opened from the OpenSpec reading is the rail's selection when this session lists it.
-  vc.openspec?.attach({ openPlan: ref => {
-    const key = `${ref.source}/${ref.plan}`;
-    if (vc.read?.plans.some(p => p.key === key)) vc.setUi({ selected: key, presentation: 'list' });
-  } });
+  vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref) });
   return shell.paint(root, vc, plan, {
     railActions: chooser,
     openPanel: kind => {
@@ -443,6 +441,20 @@ const visibleChoices = (plans: PlanView[], vc: ViewContext<Ui>) =>
   plans.filter(p => admitsQuiet(p, vc.quiet.hide, vc.env.now));
 const shownPlan = (choices: PlanView[], selected: Ui['selected']) =>
   choices.find(p => p.key === selected) ?? automaticPlanForChoices(choices);
+
+/**
+ * A plan chosen from an OpenSpec change is the rail's selection when the rail lists it for this session. The rail shows the
+ * selected session's own plans and never widens that (another session's plan, or an archived one, is the board's to show), so any
+ * other plan is not opened and the answer says why, which keeps the reader in the change.
+ */
+function openPlanFromOpenSpec(vc: ViewContext<Ui>, ref: { source: string; plan: string }): OpenPlanOutcome {
+  if (!vc.read) return 'unread';
+  const key = `${ref.source}/${ref.plan}`;
+  const scope = contextScope(vc.read.plans, vc.session?.id, vc.directory);
+  if (scope.kind === 'none') return 'elsewhere';
+  if (visibleChoices(scope.plans, vc).some(p => p.key === key)) { vc.setUi({ selected: key, presentation: 'list' }); return 'opened'; }
+  return scope.plans.some(p => p.key === key) ? 'hidden' : 'elsewhere';
+}
 
 function current(vc: ViewContext<Ui>) {
   if (!vc.read) return null;

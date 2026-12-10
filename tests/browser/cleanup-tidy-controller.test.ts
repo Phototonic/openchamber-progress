@@ -469,7 +469,7 @@ test('a run keeps its own result when its reconciliation reshapes the effective 
 
 test('only receipt-confirmed plans leave a selection held across a truncated library', async () => {
   const selection = new cleanup.PlanSelection();
-  const globals = { selection, captures: { retire() {} }, reporting: { retire() {} }, search: { select() {} } };
+  const globals = { selection, linked: null, captures: { retire() {} }, reporting: { retire() {} }, search: { select() {} } };
   const f = frame('page', false, false, true, { forgetPlans: pageHook('forgetPlans', globals) });
   try {
     await until(() => !!f.vc?.read);
@@ -830,7 +830,7 @@ test('ending Select mode without cleanup support keeps the finished archive resu
 
 test('Undo of a Select all archive puts plans back under the rule, keeping explicit exclusions', async () => {
   const selection = new cleanup.PlanSelection();
-  const globals = { selection, captures: { retire() {} }, reporting: { retire() {} }, search: { select() {} } };
+  const globals = { selection, linked: null, captures: { retire() {} }, reporting: { retire() {} }, search: { select() {} } };
   const f = frame('page', false, false, true, { forgetPlans: pageHook('forgetPlans', globals) });
   try {
     await until(() => !!f.vc?.read);
@@ -908,7 +908,7 @@ test('a held count finishing after focus left the frame does not take focus back
 
 test('retrying a partial Undo returns the restored plans to the Select all rule', async () => {
   const selection = new cleanup.PlanSelection();
-  const globals = { selection, captures: { retire() {} }, reporting: { retire() {} }, search: { select() {} } };
+  const globals = { selection, linked: null, captures: { retire() {} }, reporting: { retire() {} }, search: { select() {} } };
   const f = frame('page', false, false, true, { forgetPlans: pageHook('forgetPlans', globals) });
   try {
     await until(() => !!f.vc?.read);
