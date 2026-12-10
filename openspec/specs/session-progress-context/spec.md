@@ -74,11 +74,11 @@ The pinned-scope label SHALL offer a visible, keyboard-accessible localized **Sh
 
 ### Requirement: Explicit empty and multiple-plan handling
 
-The action SHALL reuse existing panel plan selection within the validated source/session result, including a valid saved choice and the normal automatic selection rule. Multiple plans SHALL remain individually selectable and visibly scoped, with the picker stating the shown plan's position among them. Failed or incomplete reads SHALL NOT be presented as an authoritative empty or complete result.
+The action SHALL reuse existing panel plan selection within the validated source/session result, including a valid saved choice and the normal automatic selection rule. Multiple plans SHALL remain individually selectable and visibly scoped. The picker SHALL show the shown plan's title and state its position among them in its accessible name and options. Failed or incomplete reads SHALL NOT be presented as an authoritative empty or complete result.
 
 #### Scenario: Multiple reported plans
 - **WHEN** the target has several eligible plans
-- **THEN** the existing picker exposes them and states the shown plan's position, without a separate chosen-or-automatic note
+- **THEN** the existing picker shows the selected plan's title, lists every eligible plan and states the shown plan's position to assistive technology, without a separate chosen-or-automatic note or a second title line
 - **AND** no combined synthetic plan or cross-source fallback is created
 
 #### Scenario: No plans or incomplete read
@@ -124,11 +124,12 @@ The host floor and permissions SHALL remain unchanged. Workflows navigation/cont
 
 ### Requirement: Main-session links beside the selected plan
 
-The board and rail SHALL show the selected plan’s verified main-session links as compact, host-labelled, read-only header chips. They MUST NOT infer numbers or resource state. Only explicit activation of a validated address may invoke the supported host opener. Discovering and presenting links SHALL use existing session snapshots, without a new permission or network call.
+The board and rail SHALL show the selected plan’s verified main-session links as compact, read-only header chips whose group and chips name the host as their source to assistive technology; no visible label is required. They MUST NOT infer numbers or resource state. Only explicit activation of a validated address may invoke the supported host opener. Discovering and presenting links SHALL use existing session snapshots, without a new permission or network call.
 
 #### Scenario: A linked issue and change
 - **WHEN** the selected plan’s verified main session supplies an issue and a change with web addresses
 - **THEN** its board and rail header show their literal titles without changing the report or implying the change shipped
+- **AND** the chip group's accessible name says the links come from the host, and each chip keeps its host-given kind and full title in its accessible name and tooltip
 - **AND** when the snapshot contains no usable links, neither surface shows a chip group, placeholder or notice
 
 #### Scenario: The visible chat is not the owner
@@ -147,5 +148,5 @@ The board and rail SHALL show the selected plan’s verified main-session links 
 
 #### Scenario: Links in a narrow rail
 - **WHEN** there are several links or a long title on a narrow rail
-- **THEN** the source label, controls and plan actions remain legible and keyboard-accessible in the existing host theme, without whole-frame horizontal scrolling or a new card, banner or multi-line notice
+- **THEN** the chips, the state label, the whole-plan count and plan actions remain legible and keyboard-accessible in the existing host theme, without whole-frame horizontal scrolling or a new card, banner or multi-line notice
 - **AND** if more links are known than represented, the compact qualification does not claim an exact total

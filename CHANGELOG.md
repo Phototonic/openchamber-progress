@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-10
+
+OpenChamber 2.8.2 remains the minimum supported version. Protocol and schema stay at version 2. This release declares a new service permission, so OpenChamber asks every existing installation to review permissions once after updating (see Added).
+
+### Added
+
+- Following OpenSpec changes, read-only. A stage board lists a worktree's changes under Planning, Ready, In progress, Complete and Archived, with the worktree or registered OpenSpec repository chosen on the board. For one change, Map draws its artifacts and apply step, List shows its tasks by file and heading, Document reads its proposal, design, spec deltas and task files, and History shows the plans agents reported for it, kept apart from what the files say. Explore, Propose, Apply and Archive add a fixed draft to the active chat and run nothing. The entry is under **More** on the rail and **Plans** on the board (#316, #320, #323-#329, #331).
+- The service reads changes through the `openspec` command when it is installed in a supported form at a tested release (2.2.0 or 2.3.0), and otherwise reads the files itself with the default schema's rules, saying that only the standard layout was read. Reading is confined to the `openspec` folder of a named directory, bounded and never writes. The command runs from private run folders without a shell, at most two at a time, and is stopped at a deadline (#306-#315, #318, #321, #322).
+- The service declares the permission `exec`: `openspec`, `node` and `taskkill`. `node` runs OpenSpec's own script when it is installed that way, and `taskkill` stops a command's process tree on Windows. Nothing else starts a process: health, Setup, plan reads and reporting still start none. Because the host compares the service's approval scope as a whole, every installation approved for an earlier release reviews permissions once after updating; until it does, the host refuses the service (#329).
+- The command route also works on Windows. The `openspec.cmd` of a global npm installation is found through its package and the launcher itself is never read or run; `.bat` files, other launchers and network paths are refused. The native Windows job runs both tested releases through the command runner. A standalone `openspec.exe` is not yet verified on Windows (#317, #319, #329).
+- Rendered driver for the stage board and change views, run weekly, and new guide illustrations of the entry, the stage board and a change (#330, #331).
+
+### Changed
+
+- Setup shows a **Set up** action on the rail and board when setup is not done, replacing unrelated board help. The board shows no Needs you badge after a complete read that finds nothing (#288, #289).
+- The plan header is one line: the plan's title sits in the chooser with its state, linked plans and count, and the separate title and counts lines are gone (#290).
+- Setup, Troubleshooting and History panels carry less explanatory text (#291).
+- Map frames its content, shows the task count in Fit and fades cut-off edges. Fullscreen plan views stay aligned, and single-row maps leave room to pan (#286, #292).
+- Menus gain nested drill-in lists, and dialogs and sheets are painted with the same primitives (#293).
+- Plan actions move into one **More** menu on the rail and board, and summaries open as a dialog (#295).
+- The board's library controls gather into one **Plans** menu, with Hide quiet under Filters and search results listed by title (#296).
+- List uses one unfinished-only toggle and shorter task rows. Activity opens collapsed under Revisions, History shows counts only where they change, and the captured document's age line is shorter (#298).
+- The rail's sub-agents and Needs you move into a footer bar that opens sheets (#299).
+- The board and rail show one card per sub-agent with a state chip and a quiet finished group (#302).
+- Reporter phrases in blocker details and Activity are shorter (#301).
+- The guide illustrations were regenerated and the summary text restyled (#304).
+
+### Fixed
+
+- Re-reading a plan's details no longer makes the next unchanged update repaint the rail or board (#303).
+
 ## [1.11.1] - 2026-12-03
 
 ### Changed
@@ -525,7 +556,8 @@ The first major release: a calmer, at-a-glance progress experience with an inter
 
 Baseline before automated releases; see the repository history.
 
-[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.11.1...HEAD
+[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.12.0...HEAD
+[1.12.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.11.1...v1.12.0
 [1.11.1]: https://github.com/Phototonic/openchamber-progress/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.9.0...v1.10.0

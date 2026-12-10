@@ -538,9 +538,12 @@ files installed and the service refused until approval. The host documents the
 list as the programs a service starts, shown for review; it does not confine the
 process, so the service enforces its own boundary and does not rely on the list.
 `taskkill` is shown on every system although it runs on Windows only. The check of
-the manifest parser and the scope comparison is made against an extracted host
-package, not in a native desktop session, and that result is not recorded here
-until it has been run.
+the manifest parser and the scope comparison (`tests/backend/openspec-grant-scope.test.ts`)
+is made against an extracted host package, not in a native desktop session. It was
+run once, not skipped, against an extracted OpenChamber 2.8.2 package: the earlier
+service approval is not effective for the manifest that declares the executables,
+every other grant it carried still is, and an approval of the new scope is
+effective. A permission review in a native desktop session is still not verified.
 
 ### Tested releases and how a release enters
 
@@ -635,9 +638,9 @@ native Windows job runs it; the third is a limit.
      shell), and the same quiet routes on a source copy switched to the Windows
      code path. `taskkill` appears only on the Windows runner and only after a
      deadline; that is proved on the runner alone with a fake spawn.
-   - **Written, not yet recorded as run:** the same launch counts of the real
-     service on native Windows (`windows-service.test.ts`). The native job runs
-     it for the first time on the pull request that turns the entry on.
+   - **Run by the native job:** the same launch counts of the real service on
+     native Windows (`windows-service.test.ts`), which the job ran and passed on
+     `dev` after the entry was turned on.
 3. **Not verified anywhere.** A real standalone `openspec.exe` on Windows; other
    package managers' layouts; the reader's remaining race on Windows (a link
    swapped in between inspection and opening); ownership and access of the
