@@ -187,7 +187,10 @@ jobs retain their PR/push coverage. See [native Windows verification](docs/compa
 
 The separate [Rendered browser drivers workflow](.github/workflows/browser-drivers.yml)
 runs preview summaries, interface language and reading, change digests (including
-prerequisites), quiet plans, plan activity and cleanup against `dev` on Tuesdays
+prerequisites), quiet plans, plan activity, reading views, OpenSpec changes (the
+stage board, change views, fit and this repository's own changes through the file
+route; the real-command rehearsal is opt-in through `AP_OPENSPEC_REAL_ROOT`) and
+cleanup against `dev` on Tuesdays
 at 04:43 UTC, not on pushes or PRs. Scheduling starts after the next promotion
 puts the workflow file on `main`. To run it manually, use **Actions → Rendered
 browser drivers → Run workflow** from `main`; the optional `ref` input defaults
