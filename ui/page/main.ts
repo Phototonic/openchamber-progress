@@ -238,7 +238,11 @@ function selectedPlan(vc: ViewContext<Ui>) {
 /** The plan opened from a change, while it is the selection in the mode it belongs to. The detail read, once it has one, is its current form. */
 function heldLink(vc: ViewContext<Ui>): PlanView | null {
   if (!linked || linked.key !== vc.ui.selected) return null;
-  const plan = vc.detailPlan(linked.plan) ?? linked.plan;
+  // The cached detail is the plan's current form only when it is at least as new as the head that was read to open it: a
+  // detail cached before the plan was archived (or revised) must not replace what the head said.
+  const cached = vc.detailPlan(linked.plan);
+  const head = linked.plan;
+  const plan = cached && cached.revision >= head.revision && (cached.cleanup?.revision ?? 0) >= (head.cleanup?.revision ?? 0) ? cached : head;
   return (plan.cleanup?.state === 'archived') === vc.ui.archived ? plan : null;
 }
 /** The browsing board's plan: the listed one, else the one opened from a change, else the first (the derivation's own fallback). */
@@ -577,7 +581,7 @@ startView<Ui>({
     }
     const board = el('div', `ap-board${selection.mode ? ' ap-selecting' : ''}`);
     board.dataset.retainKey = 'board';
-    const chooser = plan && visible.includes(plan) ? boardChooser(vc, plan, visible) : null;
+    const chooser = plan ? boardChooser(vc, plan, visible) : null;
     if (chooser) board.classList.add('ap-has-chooser');
     const list = planList(visible, plan, env, (key) => vc.setUi({ selected: key, reveal: ++reveals }), ui.archived, b, chooser);
     board.append(list);
@@ -996,13 +1000,15 @@ function openPlanFromOpenSpec(vc: ViewContext<Ui>, ref: { source: string; plan: 
 
 function resolveLinkedPlan(vc: ViewContext<Ui>, ref: { source: string; plan: string }, key: string, turn: number): OpenPlanOutcome | Promise<OpenPlanOutcome> {
   const read = vc.read;
-  if (!read) return 'unread';
+  if (!read || !vc.openspec?.checked) return 'unread';
+  // The reading the reader pressed Open plan in. Closing it retires this move for good, even if OpenSpec is opened again.
+  const epoch = vc.openspec.epoch;
   const owner = ownerOf(vc);
   const own = () => turn === linkTurn && !!frame && ownerOf(frame) === owner && frame.read?.storeId === read.storeId;
   return readPlanHead(vc.service(own), { sourceId: ref.source, id: ref.plan }).then((head): OpenPlanOutcome => {
     const now = frame;
     // The reader may have left OpenSpec (Back to plans) while the plan was read: nothing moves then.
-    if (!own() || !now?.openspec?.checked) return 'unread';
+    if (!own() || !now?.openspec?.checked || now.openspec.epoch !== epoch) return 'unread';
     if (!head.ok) return head.status === 404 ? 'gone' : 'unread';
     const e = head.envelope;
     // The same store, binding and verified source the list was read from, as a plan's detail is.
@@ -1278,7 +1284,9 @@ function reportingClaim(vc: ViewContext<Ui>, plan: PlanView | null) {
  * (nothing in Archived, which has none), never a position: the options also list closed plans, so a
  * position could exceed that count.
  */
-function boardChooser(vc: ViewContext<Ui>, plan: PlanView, plans: PlanView[]) {
+function boardChooser(vc: ViewContext<Ui>, plan: PlanView, listed: PlanView[]) {
+  // A plan opened from a change that the list does not hold is a choice of its own, first, so the narrow board (which hides the rows) can still leave it.
+  const plans = listed.includes(plan) ? listed : [plan, ...listed];
   if (isSearching(vc) || plans.length < 2) return null;
   const t = copy(vc.env.locale);
   const picker = planPicker({ title: plan.title, index: plans.indexOf(plan) + 1, count: plans.length, incomplete: vc.read?.truncated, value: plan.key, locale: vc.env.locale, options: plans.map(p => {
@@ -1287,7 +1295,7 @@ function boardChooser(vc: ViewContext<Ui>, plan: PlanView, plans: PlanView[]) {
   }), onChange: selected => vc.setUi({ selected, reveal: ++reveals }) });
   picker.classList.add('ap-board-picker');
   const zh = resolveLanguage('auto', vc.env.locale) === 'zh-CN';
-  const name = [plan.title, vc.ui.archived ? '' : activeCount(plans, vc.env)].filter(Boolean).join(zh ? '，' : ', ');
+  const name = [plan.title, vc.ui.archived ? '' : activeCount(listed, vc.env)].filter(Boolean).join(zh ? '，' : ', ');
   picker.querySelector('.oc-sdk-trigger')?.setAttribute('aria-label', `${name}${zh ? '。' : '. '}${t.chooseOther}`);
   return picker;
 }

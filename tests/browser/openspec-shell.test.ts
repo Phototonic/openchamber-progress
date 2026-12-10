@@ -627,6 +627,18 @@ test('a plan the surface resolves later leaves the reading in place meanwhile, a
   assert.equal(f.reading.shown, 'none');
 });
 
+test('the reading has an epoch that every closing moves on, so a surface can tell the reading it began in from a later one', async () => {
+  const f = await withChange(shellFixture());
+  const first = f.reading.epoch;
+  assert.equal(f.reading.epoch, first, 'it does not move while the reading stays');
+  f.reading.close();
+  assert.notEqual(f.reading.epoch, first);
+  f.reading.show(DIR);
+  const second = f.reading.epoch;
+  f.reading.close();
+  assert.notEqual(f.reading.epoch, second);
+});
+
 test('a late failure after the reader left OpenSpec, and a surface that throws, are handled without a stray word', async () => {
   const f = await withChange(shellFixture());
   f.reading.render('en');
@@ -1284,7 +1296,7 @@ const BOARD_STORE = { storeId: 'store-1', binding: { sourceId: 'src', verified: 
 const linkedHead = (archived: boolean) => ({
   ok: true as const,
   envelope: { ...BOARD_STORE, sources: [{ id: 'src', verified: true }] },
-  plan: { key: 'src/plan-a', sourceId: 'src', id: 'plan-a', title: 'Plan A', cleanup: { state: archived ? 'archived' : 'visible', revision: 1 } },
+  plan: { key: 'src/plan-a', sourceId: 'src', id: 'plan-a', title: 'Plan A', revision: 5, cleanup: { state: archived ? 'archived' : 'visible', revision: archived ? 2 : 1 } },
 });
 
 interface LinkOptions {
@@ -1296,6 +1308,8 @@ interface LinkOptions {
   archivedMode?: boolean;
   head?: unknown | (() => Promise<unknown>);
   planCleanup?: number;
+  /** The detail the frame has cached for the plan (`vc.detailPlan`). */
+  cached?: unknown;
 }
 
 /** The board's own `openPlanFromOpenSpec` and `selectedPlan`, run on stubs of what they read. */
@@ -1304,6 +1318,7 @@ function openPlanFixture(options: LinkOptions = {}) {
   const calls: string[] = [];
   const ui: Record<string, unknown>[] = [];
   const heads: unknown[] = [];
+  const pickers: any[] = [];
   const key = 'src/plan-a';
   const listed = [{ key: 'src/other' }, ...(options.listed ? [{ key }] : [])];
   const hit = { plan: { key }, task: null };
@@ -1312,10 +1327,11 @@ function openPlanFixture(options: LinkOptions = {}) {
     read: { ...BOARD_STORE, plans: listed },
     ui: { archived: !!options.archivedMode, selected: null, filters: { project: 'p', worktree: 'all', session: 'all' } },
     health: { ready: true, planCleanup: options.planCleanup ?? 1 },
-    openspec: { checked: true },
+    openspec: { checked: true, epoch: 1 },
+    env: { locale: 'en', now: 0 },
     setUi: (patch: Record<string, unknown>) => { ui.push(patch); Object.assign(vc.ui, patch); },
     service: () => ({ marker: 'service' }),
-    detailPlan: () => null,
+    detailPlan: () => options.cached ?? null,
   };
   const base: Record<string | symbol, unknown> = {
     reveals: 0, NO_DRAFT: { d: true }, NO_FILTERS, showingInsights: () => false, opened: [], RECENT_SCOPES: 8, RECENT_OPENED: 8, linked: null, linkTurn: 0, frame: vc,
@@ -1331,13 +1347,15 @@ function openPlanFixture(options: LinkOptions = {}) {
       const head = options.head ?? linkedHead(false);
       return typeof head === 'function' ? (head as () => Promise<unknown>)() : Promise.resolve(head);
     },
+    planPicker: (picker: unknown) => { pickers.push(picker); return stub; },
     viewReadingKey: () => 'k', readingScope: () => 's', viewChoice: { identify() {}, choose() {} },
   };
   const sandbox = new Proxy(base, { has: () => true, get: (t, k) => (k in t ? t[k] : k in globalThis ? (globalThis as any)[k] : stub), set: (t, k, v) => { t[k as string] = v; return true; } });
-  for (const name of ['openPlanFromOpenSpec', 'resolveLinkedPlan', 'heldLink', 'heldOutsideList', 'boardPlan', 'selectedPlan']) pageFunction(name, sandbox);
+  for (const name of ['openPlanFromOpenSpec', 'resolveLinkedPlan', 'heldLink', 'heldOutsideList', 'boardPlan', 'selectedPlan', 'boardChooser']) pageFunction(name, sandbox);
   return {
     open: () => (sandbox as any).openPlanFromOpenSpec(vc, { source: 'src', plan: 'plan-a' }) as unknown,
     selected: () => (sandbox as any).selectedPlan(vc) as { key: string } | null,
+    chooser: () => { pickers.length = 0; (sandbox as any).boardChooser(vc, (sandbox as any).selectedPlan(vc), listed); return pickers.at(-1); },
     calls, ui, vc, heads, sandbox, NO_FILTERS,
   };
 }
@@ -1460,6 +1478,47 @@ test('a plan held outside the list is read again on the list\'s own cadence, and
   same(refresh(f.vc), [], 'the list carries it now');
   f.vc.ui.selected = 'src/other';
   same(refresh(f.vc), [], 'another selection');
+});
+
+test('closing the reading retires the pending move for good: reopening OpenSpec before the read ends does not revive it', async () => {
+  let release!: (v: unknown) => void;
+  const f = openPlanFixture({ head: () => new Promise(resolve => { release = resolve; }) });
+  const answer = f.open() as Promise<string>;
+  // Back to plans, then OpenSpec again: the reading is shown once more, but it is another reading.
+  f.vc.openspec.epoch = 2;
+  f.vc.openspec.checked = true;
+  release(linkedHead(true));
+  assert.equal(await answer, 'unread');
+  same(f.ui, [], 'the old answer changes neither the mode nor the selection, so it cannot close the new reading');
+});
+
+test('a cached detail older than the resolved head never replaces it', async () => {
+  // The cache still holds the plan as it was in Current plans; the head says it has been archived since.
+  const stale = { key: 'src/plan-a', sourceId: 'src', id: 'plan-a', revision: 4, cleanup: { state: 'visible', revision: 1 } };
+  const f = openPlanFixture({ head: linkedHead(true), cached: stale });
+  assert.equal(await f.open(), 'opened');
+  const shown = f.selected() as any;
+  assert.equal(shown.key, 'src/plan-a', 'the board shows the linked plan, not another one');
+  assert.equal(shown.cleanup.state, 'archived');
+  same((pageHook('wantDetails', f.sandbox) as any)(f.vc).map((p: any) => p.key), ['src/plan-a'], 'its detail is still asked for');
+  // A detail at least as current wins.
+  const fresh = { ...stale, revision: 6, cleanup: { state: 'archived', revision: 2 } };
+  const g = openPlanFixture({ head: linkedHead(true), cached: fresh });
+  await g.open();
+  assert.equal(g.selected(), fresh);
+});
+
+test('with a plan held outside the list the narrow board still has its chooser, listing the held plan and the others', async () => {
+  const f = openPlanFixture({ head: linkedHead(false) });
+  await f.open();
+  const picker = f.chooser();
+  assert.ok(picker, 'a chooser is offered');
+  same(picker.options.map((o: any) => o.id), ['src/plan-a', 'src/other']);
+  assert.equal(picker.value, 'src/plan-a');
+  assert.equal(picker.index, 1);
+  assert.equal(picker.count, 2);
+  picker.onChange('src/other');
+  assert.equal(f.ui.at(-1)!.selected, 'src/other');
 });
 
 test('a plan read that is overtaken by another request, or by a frame that moved on, changes nothing', async () => {

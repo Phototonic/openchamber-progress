@@ -336,6 +336,8 @@ export class OpenSpecReading {
   private openPlan: ((plan: PlanRef) => OpenPlanOutcome | Promise<OpenPlanOutcome>) | null = null;
   /** The latest request to open a plan; an answer to an older one, or one that arrives after the reading closed, is dropped. */
   private opening = 0;
+  /** Moves on every time the reading is dropped (closed, retired or disposed). */
+  private lifetime = 0;
   private disposed = false;
   private unsubscribe: (() => void) | null = null;
   private wasWide: boolean | null = null;
@@ -351,6 +353,11 @@ export class OpenSpecReading {
   get shown(): Shown { return this.shownKind; }
   /** What the menus' checked entry says. */
   get checked(): boolean { return this.shownKind !== 'none'; }
+  /**
+   * Which reading this is: it moves on whenever the reading is closed or retired, so a surface that began something while one
+   * reading was shown can tell, when it finishes, that the reader has since left it, even if OpenSpec was opened again.
+   */
+  get epoch(): number { return this.lifetime; }
   get changeOpen(): boolean { return this.shownKind === 'change'; }
   get placement(): Placement { return this.hooks.surface === 'panel' ? 'rail' : this.hooks.wide?.matches() === false ? 'board-narrow' : 'board'; }
   get scopeDirectory(): string | null { return this.directory; }
@@ -437,6 +444,7 @@ export class OpenSpecReading {
   /** Forget what was read, without changing what is shown. */
   private drop(reason: 'close' | 'retire' | 'dispose'): void {
     this.opening++;
+    this.lifetime++;
     this.gate.retire();
     this.list = null;
     this.change = null;
