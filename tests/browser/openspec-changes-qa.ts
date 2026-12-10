@@ -208,7 +208,6 @@ const archivedNames = (root: string) => {
 const checks: string[] = [];
 const measurements: Record<string, unknown>[] = [];
 const timings: Record<string, unknown>[] = [];
-const defects: string[] = [];
 let phase = 'startup';
 let backend: Awaited<ReturnType<typeof startBackend>> | undefined;
 let shell: Awaited<ReturnType<typeof startLanguageFixture>> | undefined;
@@ -659,13 +658,6 @@ try {
     copyChecked.push(`${phase} ${what}`);
   }
 
-  /**
-   * Defects this driver found in the interface and left to it. A target matching one is still measured and written to the
-   * results file under `defects`, and printed; it no longer fails the run. Remove the entry when the interface is fixed.
-   */
-  const KNOWN_DEFECTS: { id: RegExp; note: string }[] = [
-    { id: /^plan-view-\w+:/, note: 'in a change, the buttons of the view switch can be narrower than 44 px with a coarse pointer (the plan views stretch the switch to equal columns)' },
-  ];
   const FIT_CASES: Case[] = [
     { placement: 'rail', width: 390, coarse: false }, { placement: 'rail', width: 375, coarse: true },
     { placement: 'rail', width: 320, coarse: false }, { placement: 'rail', width: 320, coarse: true },
@@ -733,10 +725,7 @@ try {
       assert.deepEqual(await fitOf('[data-testid="map-toolbar"], [data-testid="map-toolbar"] *, [data-testid="openspec-map-unlock"], [data-testid="openspec-map-unlock"] *'), { page: true, clipped: [] }, `${phase}: Map toolbar and unlock line fit`);
       await copyScan('Map');
       if (cs.coarse) {
-        const small = (await targetsOf()).filter((t) => t.w < 44 || t.h < 44);
-        const known = small.filter((t) => KNOWN_DEFECTS.some((k) => k.id.test(t.id))), unknown = small.filter((t) => !known.includes(t));
-        for (const t of known) defects.push(`${phase}: ${t.id} is ${t.w}x${t.h}`);
-        assert.deepEqual(unknown, [], `${phase}: coarse-pointer targets of 44 px or more`);
+        assert.deepEqual((await targetsOf()).filter((t) => t.w < 44 || t.h < 44), [], `${phase}: coarse-pointer targets of 44 px or more`);
       }
       measurements.push({ phase, rowHeights, titleLines, header: headerFit.clipped.length, cards: cards.clipped.length });
       checks.push(`${phase}: fit`);
@@ -758,12 +747,10 @@ try {
       const frames = await c.send('Page.getFrameTree');
       const frameId = frames.frameTree.childFrames.find((entry: { frame: { url: string; id: string } }) => entry.frame.url.endsWith(`/ui/${surface}/index.html`)).frame.id;
       const nodes = (await c.send('Accessibility.getFullAXTree', { frameId })).nodes as { ignored?: boolean; role?: { value: string }; name?: { value: string } }[];
-      return nodes.filter((n) => !n.ignored).map((n) => {
-        const name = String(n.name?.value ?? '');
-        // A drawn separator before a control is read as part of its name: recorded as a defect, and the name is matched without it.
-        if (n.role?.value === 'button' && /^[·•] /.test(name)) defects.push(`${phase}: the button named "${name}" carries the drawn separator in its accessible name`);
-        return { role: n.role?.value ?? '', name: name.replace(/^[·•] /, '') };
-      });
+      const named = nodes.filter((n) => !n.ignored).map((n) => ({ role: n.role?.value ?? '', name: String(n.name?.value ?? '') }));
+      // A drawn separator is decoration: it is never part of a control's name.
+      assert.deepEqual(named.filter((n) => NAMED.has(n.role) && /^\s*[·•]/.test(n.name)), [], `${phase}: no control's name starts with a drawn separator`);
+      return named;
     };
     const NAMED = new Set(['button', 'link', 'combobox', 'checkbox', 'textbox', 'listbox', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio']);
     for (const cs of FLOW_CASES) {
@@ -932,10 +919,9 @@ try {
   }
 
   writeFileSync(join(artifacts, 'openspec-changes-results.json'), `${JSON.stringify({
-    chromium: browser.version, assertions: count(), checks, defects: [...new Set(defects)], timings, measurements, rehearsal,
+    chromium: browser.version, assertions: count(), checks, timings, measurements, rehearsal,
     plainWording: copyChecked.length, realCommand: world.realReleases.length ? world.realReleases : 'not run (AP_OPENSPEC_REAL_ROOT not set)',
   }, null, 2)}\n`);
-  for (const defect of new Set(defects)) console.log(`KNOWN DEFECT ${defect}`);
   console.log(`OpenSpec changes rendered QA passed (${checks.length} cases, ${count()} assertions${world.realReleases.length ? `, real command ${world.realReleases.join(' and ')}` : ', real command not run'}).`);
 } catch (error) {
   console.error(`OpenSpec rendered QA phase: ${phase}`);
