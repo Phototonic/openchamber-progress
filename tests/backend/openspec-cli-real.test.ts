@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createCommandRunner } from '../../service/openspec-cli.ts';
+import { spawn as nodeSpawn } from 'node:child_process';
+import { createCommandRunner, type ChildLike, type SpawnFunction } from '../../service/openspec-cli.ts';
 import { createConfinedReader } from '../../service/openspec-root.ts';
 import { createRunFolders } from '../../service/openspec-runfolder.ts';
 import { TESTED_RELEASES, isTestedRelease, type CommandApply, type CommandListRow, type CommandStatus, type ConfinedRoot } from '../../shared/openspec.ts';
@@ -82,7 +83,28 @@ function expectedApply(stdout: any): CommandApply {
   }
   return { name, taskTrackingConfigured: stdout.taskTrackingConfigured, state: stdout.state, progress: { total: stdout.progress.total, complete: stdout.progress.complete }, trackedFiles: [...tracked].sort(byName), unavailableFiles: unavailable, tasks };
 }
-const ok = <T>(result: { ok: boolean }): T => { assert.equal(result.ok, true, JSON.stringify(result)); return (result as unknown as { value: T }).value; };
+// The runner reports only `command-failed` for a start error, a non-zero exit or an error reply, so a flaky failure on a
+// shared runner says nothing about which. The command is started through this wrapper, which hands the runner the very same
+// child and keeps what it learned (how it ended, what it said on stderr) for the failure message; nothing else differs
+// except that stderr is read instead of discarded.
+const spawnTrail: string[] = [];
+const recordingSpawn: SpawnFunction = (program, args, options) => {
+  const started = Date.now();
+  const child = nodeSpawn(program, [...args], { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+  let said = '';
+  child.stderr?.on('data', (chunk: Buffer) => { if (said.length < 1500) said += chunk.toString('utf8'); });
+  const note = (what: string): void => {
+    spawnTrail.push(`${path.basename(program)} ${args.join(' ')}: ${what} after ${Date.now() - started} ms${said === '' ? '' : `; stderr: ${said.slice(0, 1500)}`}`);
+    if (spawnTrail.length > 8) spawnTrail.shift();
+  };
+  child.on('error', (error: NodeJS.ErrnoException) => note(`start error ${error.code ?? ''} ${error.message}`));
+  child.on('close', (code, signal) => note(`exit ${code}${signal === null ? '' : ` signal ${signal}`}`));
+  return child as unknown as ChildLike;
+};
+const ok = <T>(result: { ok: boolean }): T => {
+  assert.equal(result.ok, true, `${JSON.stringify(result)}\nlast commands:\n${spawnTrail.join('\n')}`);
+  return (result as unknown as { value: T }).value;
+};
 
 function runner(label: string, searchDirs: readonly string[]) {
   const home = path.join(scratch, label, 'disposable');
@@ -94,7 +116,7 @@ function runner(label: string, searchDirs: readonly string[]) {
       ? { platform: 'windows', localAppData: state, protectedFolders: [] }
       : { platform: 'posix', xdgStateHome: state, home: path.join(home, 'home'), protectedFolders: [] },
   });
-  return { runner: createCommandRunner({ runFolders, env }), state, reader: createConfinedReader() };
+  return { runner: createCommandRunner({ runFolders, env, spawn: recordingSpawn }), state, reader: createConfinedReader() };
 }
 
 async function open(reader: ReturnType<typeof createConfinedReader>, folder: string): Promise<ConfinedRoot> {

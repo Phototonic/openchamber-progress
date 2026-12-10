@@ -6,6 +6,7 @@ import { join, resolve, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { outputs, compareOutputs, outputHashes } from '../../scripts/build-all.ts';
 import { revisionKind, trackedOutputs } from '../../scripts/revision-kind.ts';
+import { PINNED_BUN } from '../../scripts/toolchain.ts';
 
 const command = resolve('scripts/promote.ts');
 function fixture() {
@@ -27,6 +28,7 @@ function fixture() {
   write('source.txt', 'first\n');
   const stub = `#!${process.execPath}
 const fs=require('node:fs'),path=require('node:path');
+if(process.argv[2]==='--version'){console.log(process.env.PROMOTION_BUN_VERSION||${JSON.stringify(PINNED_BUN)});process.exit(0);}
 if(process.env.PROMOTION_BUILD_FAIL&&process.argv[2]!=='install')process.exit(3);
 const outputs=${JSON.stringify(outputs)};
 if(process.argv[2]==='install')process.exit(0);
@@ -108,4 +110,25 @@ test('promotion refuses unsafe inputs without creating a branch or moving inputs
       assert.equal(f.git('tag', '--list'), ''); assert.equal(f.git('remote', '-v'), '');
     } finally { rmSync(f.root, { recursive: true, force: true }); }
   }
+});
+
+test('promotion refuses a Bun other than the version CI builds with, before touching anything', () => {
+  const f = fixture();
+  try {
+    const refs = f.git('show-ref');
+    const result = f.promote('wrong-bun', { PROMOTION_BUN_VERSION: '9.9.9' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, new RegExp(`Bun ${PINNED_BUN.replaceAll('.', '\\.')}.*found 9\\.9\\.9`));
+    assert.equal(f.git('show-ref'), refs);
+    assert.equal(f.git('worktree', 'list', '--porcelain').match(/^worktree /gm)?.length, 1);
+    assert.equal(f.promote('right-bun').status, 0);
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('every workflow and the contributor guide name the Bun the promotion requires', () => {
+  const pins = ['ci.yml', 'browser-drivers.yml', 'setup-btrfs-identity.yml'].flatMap(name =>
+    [...readFileSync(`.github/workflows/${name}`, 'utf8').matchAll(/bun-version:\s*(\S+)/g)].map(m => `${name}:${m[1]}`));
+  assert.ok(pins.length >= 5, pins.join(' '));
+  assert.deepEqual(pins.filter(pin => !pin.endsWith(`:${PINNED_BUN}`)), []);
+  assert.ok(readFileSync('CONTRIBUTING.md', 'utf8').includes(`**Bun ${PINNED_BUN}**`));
 });

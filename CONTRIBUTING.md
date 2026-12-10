@@ -299,7 +299,10 @@ bun run promote main dev promote/<version>
 ```
 
 Both revisions are required and pinned to commits at command start. Start clean,
-with the documented Node/Bun versions available. The command freezes dependency
+with the documented Node/Bun versions available. The command refuses to start
+unless the `bun` on the search path reports exactly the pinned version: CI rebuilds
+every output with that version and fails on any byte of difference, and two builds
+with one other Bun agree with each other, so the build-twice check cannot catch it. The command freezes dependency
 installation in a disposable worktree, merges source changes, refuses any
 distribution-only change absent from `dev`, builds twice, checks version stamps
 and creates one commit on the new local branch. Its parents are the given `main`
