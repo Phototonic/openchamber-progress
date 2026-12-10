@@ -2,7 +2,7 @@
  * a promotion built with any other one would carry bundles CI cannot reproduce byte for byte. */
 import { spawnSync } from 'node:child_process';
 
-export const PINNED_BUN = '1.3.14';
+export const PINNED_BUN = '1.4.5';
 
 /** Throws unless the `bun` on the search path reports exactly the pinned version. */
 export function requirePinnedBun(cwd = process.cwd()): void {
