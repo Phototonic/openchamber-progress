@@ -145,9 +145,10 @@ let heldPlan: { run: number; key: string; plan: PlanView } | null = null;
 /**
  * A plan opened from an OpenSpec change that the board's list does not hold (it is archived while Current plans is shown, outside
  * the filters or the loaded plans, or hidden as quiet): shown as the selection itself, as a search shows a plan outside the list.
- * It counts only while it is the selection in the mode its archive state needs.
+ * It counts only while it is the selection in the mode its archive state needs, in the account, store and binding it was read from;
+ * a cache eviction of that same reading (another plan archived or deleted) leaves it, the plan's own removal ends it.
  */
-let linked: { key: string; plan: PlanView } | null = null;
+let linked: { key: string; plan: PlanView; owner: string } | null = null;
 /** The latest request to open a plan from a change; the answer to an older one is dropped. */
 let linkTurn = 0;
 /** Hit the user opened, for `aria-current` in the results. */
@@ -237,7 +238,7 @@ function selectedPlan(vc: ViewContext<Ui>) {
 }
 /** The plan opened from a change, while it is the selection in the mode it belongs to. The detail read, once it has one, is its current form. */
 function heldLink(vc: ViewContext<Ui>): PlanView | null {
-  if (!linked || linked.key !== vc.ui.selected) return null;
+  if (!linked || linked.key !== vc.ui.selected || linked.owner !== ownerOf(vc)) return null;
   // The cached detail is the plan's current form only when it is at least as new as the head that was read to open it: a
   // detail cached before the plan was archived (or revised) must not replace what the head said.
   const cached = vc.detailPlan(linked.plan);
@@ -428,6 +429,7 @@ startView<Ui>({
     && scopeAdmits(isSearching(vc) ? vc.ui.search!.criteria : tidyFilters ?? NO_FILTERS, isSearching(vc), vc.live, vc.env.boundSource ?? null,
       { ownerSessionId: t.where?.owner ?? '', directory: t.where?.directory ?? '', sourceId: t.request.source }),
   forgetPlans: (keys, ui, _vc, confirmed, returned) => {
+    if (linked && keys.has(linked.key)) linked = null;
     // A receipt, not a failed or unsent target, removes a plan from a selection held across a partial list;
     // an Undo receipt puts it back under a Select all rule (it need not be in the loaded list).
     if (confirmed?.size) selection.forget(confirmed);
@@ -476,7 +478,7 @@ startView<Ui>({
   freshness: (vc) => (isSearching(vc) && search.freshKeys().length ? (service) => search.revalidate(service, vc.health?.needsYouInbox === 1 ? { demand: 'rows', mono: () => performance.now() } : undefined, vc.health?.planRelations === 1) : null),
   // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller); no hook without a shown map.
   get refreshed() { return boardMap.refreshed; },
-  retire: (reason) => { quietFocus = false; plansMenu?.close(); if (reason === 'dispose') { plansMenu?.dispose(); plansMenu = null; } insightPage = null; if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); resetBoard(); linked = null; } captures.retire(); reporting.retire(); boardMap.retire(reason); if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
+  retire: (reason) => { quietFocus = false; plansMenu?.close(); if (reason === 'dispose') { plansMenu?.dispose(); plansMenu = null; } insightPage = null; if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); resetBoard(); if (reason === 'dispose') linked = null; } captures.retire(); reporting.retire(); boardMap.retire(reason); if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
   // Search run + selection, also for plans outside the loaded list: a change retires their part reads.
   partsKey: (vc) => (isSearching(vc) ? JSON.stringify([vc.ui.search!.key, vc.ui.selected]) : null),
   // While searching, part caches hold the selection and the few results opened just before it.
@@ -1020,7 +1022,7 @@ function resolveLinkedPlan(vc: ViewContext<Ui>, ref: { source: string; plan: str
       || !e.sources.some(s => s.id === ref.source && s.verified)) return 'unread';
     const archived = head.plan.cleanup?.state === 'archived';
     if (archived !== now.ui.archived && now.health?.ready && !now.health.planCleanup) return 'unread';
-    linked = { key, plan: head.plan };
+    linked = { key, plan: head.plan, owner };
     if (searching(now)) endSearch();
     const select = { insightsPage: null, selected: key, reveal: ++reveals, search: null, draft: NO_DRAFT, problem: null };
     // Leaving Current plans for Archived plans (or back) is the list's own mode change: its filters start again.

@@ -1337,8 +1337,8 @@ function openPlanFixture(options: LinkOptions = {}) {
   };
   const base: Record<string | symbol, unknown> = {
     reveals: 0, NO_DRAFT: { d: true }, NO_FILTERS, ALL: 'all', showingInsights: () => false, opened: [], RECENT_SCOPES: 8, RECENT_OPENED: 8, linked: null, linkTurn: 0, frame: vc,
-    ownerOf: () => 'owner', isSearching: () => !!options.searching,
-    search: { select: (k: string | null) => { calls.push('select:' + k); }, selectedPlan: () => null, clear: () => { calls.push('clear'); } },
+    ownerOf: () => (base.owner as string), owner: 'owner', isSearching: () => !!options.searching,
+    search: { select: (k: string | null) => { calls.push('select:' + k); }, selectedPlan: () => null, clear: () => { calls.push('clear'); }, retire() {}, hidden() {}, dispose() {} },
     searching: () => (options.searching ? { page: { hits: options.hit ? [hit] : [] }, run: 1 } : null),
     endSearch: () => { calls.push('endSearch'); options.searching = false; },
     openHit: (_vc: unknown, _v: unknown, h: any) => { calls.push('openHit:' + h.plan.key); },
@@ -1350,7 +1350,7 @@ function openPlanFixture(options: LinkOptions = {}) {
       return typeof head === 'function' ? (head as () => Promise<unknown>)() : Promise.resolve(head);
     },
     planPicker: (picker: unknown) => { pickers.push(picker); return stub; },
-    viewReadingKey: () => 'k', readingScope: () => 's', viewChoice: { identify() {}, choose() {} },
+    viewReadingKey: () => 'k', readingScope: () => 's', viewChoice: { identify() {}, choose() {}, reset() {} },
   };
   const sandbox = new Proxy(base, { has: () => true, get: (t, k) => (k in t ? t[k] : k in globalThis ? (globalThis as any)[k] : stub), set: (t, k, v) => { t[k as string] = v; return true; } });
   for (const name of ['openPlanFromOpenSpec', 'resolveLinkedPlan', 'heldLink', 'heldOutsideList', 'boardPlan', 'selectedPlan', 'boardChooser', 'emptyBoard']) pageFunction(name, sandbox);
@@ -1533,6 +1533,31 @@ test('a plan held outside an empty list is shown, not the empty state, and has n
   assert.equal(f.chooser(), undefined, 'there is no other plan to choose, so no chooser');
   f.vc.ui.selected = null;
   assert.equal(f.empty(), true, 'once the held plan is not the selection the empty state returns');
+});
+
+test('a plan held outside the list survives a cache reset of the same account, store and binding, and goes with a different one', async () => {
+  const f = openPlanFixture({ head: linkedHead(false) });
+  await f.open();
+  // Another plan was archived or deleted: the list read evicts every cache and retires the view with `reset`.
+  const retire = pageHook('retire', f.sandbox) as (reason: string) => void;
+  retire('reset');
+  assert.equal(f.selected()!.key, 'src/plan-a', 'the selection still names the plan the reader opened');
+  retire('reset');
+  assert.equal(f.selected()!.key, 'src/plan-a', 'and again on the next eviction');
+  // A different account, store or binding is a different reading: the held plan is not carried over.
+  (f.sandbox as any).owner = 'other-owner';
+  assert.equal(f.selected()!.key, 'src/other');
+});
+
+test('the plan itself being removed ends the hold', async () => {
+  const f = openPlanFixture({ head: linkedHead(false) });
+  await f.open();
+  const forget = pageHook('forgetPlans', f.sandbox) as (keys: Set<string>, ui: unknown, vc: unknown) => unknown;
+  same(Object.keys((forget(new Set(['src/other']), f.vc.ui, f.vc) as object)), [], 'another plan going leaves it alone');
+  assert.equal(f.selected()!.key, 'src/plan-a');
+  forget(new Set(['src/plan-a']), f.vc.ui, f.vc);
+  f.vc.ui.selected = 'src/plan-a';
+  assert.equal(f.selected()!.key, 'src/other', 'a removed plan is not shown from the hold if it is selected again');
 });
 
 test('a plan read that is overtaken by another request, or by a frame that moved on, changes nothing', async () => {
