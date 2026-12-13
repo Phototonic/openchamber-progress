@@ -15,6 +15,128 @@ const code = ts.transpileModule(file.statements.filter(node => ts.isFunctionDecl
   && /^(planRows|paintPlanMark|planOptionMeta|paintPlanOption|paintPlanMiniBar|retainBoardList|reorderBoardOptions)$/.test(node.name?.text ?? '')).map(node => node.getText(file)).join('\n'),
 { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
+test('board selections reveal the settled narrow detail once, without taking back scroll', () => {
+  // Run the board's real paint hook with only the viewport, detail read and unrelated hooks stubbed.
+  const start = file.statements.find(node => ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)
+    && node.expression.expression.getText(file) === 'startView') as ts.ExpressionStatement & { expression: ts.CallExpression };
+  const spec = start.expression.arguments[0] as ts.ObjectLiteralExpression;
+  const afterPaint = spec.properties.find(node => node.name?.getText(file) === 'afterPaint')!;
+  const local = file.statements.filter(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(
+    declaration => /^(revealed|pendingDetailReveal)$/.test(declaration.name.getText(file)),
+  ) || ts.isFunctionDeclaration(node) && node.name?.text === 'revealBoardDetail');
+  const script = ts.transpileModule(`${local.map(node => node.getText(file)).join('\n')}\nconst hooks = { ${afterPaint.getText(file)} };`,
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const paints: string[] = [];
+  const revealedPlans: string[] = [];
+  const scroller = { scrollTop: 0 };
+  let plan = { key: 'source/plan' };
+  let loadState = 'loading';
+  let mapState: string | null = null;
+  const detail = {
+    querySelector: (q: string) => q === `[data-testid="map-state"][data-state="${mapState}"]` ? {} : null,
+    scrollIntoView: () => { paints.push(loadState); revealedPlans.push(plan.key); },
+  };
+  const vc = { ui: { selected: plan.key, reveal: 1, tab: 'progress' }, read: {}, detail: () => ({ state: loadState }) };
+  const doc = { scrollingElement: scroller, hasFocus: () => true, activeElement: {} };
+  const root = { querySelector: (q: string) => q === '[data-testid="plan-detail"]' ? detail : null,
+    ownerDocument: doc };
+  let wide = false;
+  const globals = createContext({
+    root, vc, window: { matchMedia: () => ({ matches: wide }) }, shell: { afterPaint() {} }, plansMenu: null,
+    restoreHistoryMapFocus() {}, captures: { endPaint() {} }, caret: null, currentTask() {}, boardMap: { afterPaint() {} },
+    selectedPlan: () => plan, progressTab() {}, boardFocus: null, ownerOf: () => 'store', viewChoice: { current: { pending: false } },
+    isSearching: () => false, pendingTask: null,
+  });
+  runInContext(script, globals);
+  const paint = (state: string, previousFocus = doc.activeElement) => {
+    loadState = state;
+    globals.pageScroll = scroller.scrollTop;
+    globals.previousFocus = previousFocus;
+    runInContext('hooks.afterPaint(root, vc, pageScroll, previousFocus)', globals);
+  };
+  const select = (key: string, tab = 'progress') => {
+    plan = { key }; vc.ui.selected = key; vc.ui.tab = tab; vc.ui.reveal++;
+  };
+
+  paint('loading');
+  assert.deepEqual(paints, [], 'the first (loading) paint does not consume the reveal');
+  paint('ready');
+  paint('ready');
+  assert.deepEqual(paints, ['ready'], 'cold selection reveals once');
+
+  vc.ui.reveal++;
+  paint('ready');
+  paint('ready');
+  assert.deepEqual(paints, ['ready', 'ready'], 'warm selection reveals once');
+
+  vc.ui.reveal++;
+  paint('loading');
+  scroller.scrollTop = 60;
+  paint('ready');
+  paint('ready');
+  assert.equal(paints.length, 2, 'manual page scroll wins while the detail is loading');
+
+  wide = true;
+  vc.ui.reveal++;
+  paint('loading');
+  paint('ready');
+  wide = false;
+  paint('ready');
+  assert.equal(paints.length, 2, 'a side-by-side selection never requests a stacked-layout scroll');
+
+  select('source/map-plan', 'map');
+  mapState = 'loading';
+  paint('ready');
+  assert.equal(paints.length, 2, 'a ready plan is not yet revealable while the Map has no picture');
+  mapState = 'ready';
+  // The old and newly restored nodes represent the same focused control across the ready paint.
+  const mapFocus = doc.activeElement;
+  doc.activeElement = {};
+  paint('ready', mapFocus);
+  paint('ready');
+  assert.equal(paints.length, 3, 'the Map reveals once when its graph loads');
+
+  select('source/focus-plan');
+  paint('loading');
+  // A background repaint replaces the focused node, but keeps the same logical focus.
+  const previous = doc.activeElement;
+  doc.activeElement = {};
+  paint('loading', previous);
+  doc.activeElement = {}; // the reader moves to a different control before the ready paint
+  paint('ready');
+  paint('ready');
+  assert.equal(paints.length, 3, 'focus moved during the wait, so there is no late jump');
+
+  select('source/superseded');
+  paint('loading');
+  select('source/replacement');
+  paint('loading');
+  paint('ready');
+  paint('ready');
+  assert.deepEqual(revealedPlans.slice(3), ['source/replacement'], 'only the replacement selection is revealed');
+
+  select('source/failed', 'map');
+  mapState = 'loading';
+  paint('ready');
+  mapState = 'error';
+  paint('ready');
+  paint('ready');
+  assert.deepEqual(revealedPlans.slice(4), ['source/failed'], 'a map error settles the reveal exactly once');
+  select('source/detail-error');
+  paint('loading');
+  paint('error');
+  paint('ready');
+  assert.equal(paints.at(-1), 'error', 'a detail error settles the reveal; recovery does not replay it');
+
+  select('source/search-hit');
+  globals.pendingTask = { key: plan.key, origin: 'search' };
+  paint('loading');
+  paint('ready');
+  globals.pendingTask = null;
+  paint('ready');
+  assert.equal(revealedPlans.includes(plan.key), false, 'a search task hit leaves the scroll to the canonical task reveal');
+});
+
 class Element {
   dataset: Record<string, string> = {};
   private attrs = new Map<string, string>();

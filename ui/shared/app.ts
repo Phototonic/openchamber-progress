@@ -275,7 +275,8 @@ export interface ViewSpec<U> {
   paint: (root: HTMLElement, vc: ViewContext<U>) => void;
   /** Synchronous presentation decision before paint; must not start reads or change list scope. */
   prepareUi?: (vc: ViewContext<U>) => Partial<U> | null;
-  afterPaint?: (root: HTMLElement, vc: ViewContext<U>) => void;
+  /** After attaching the new DOM, with scroll and actual in-frame focus from before replacement. */
+  afterPaint?: (root: HTMLElement, vc: ViewContext<U>, previousPageScroll: number, previousFocus: Element | null) => void;
   /** Same-reading landing when a previously focused surface control disappears. */
   missingFocus?: (root: HTMLElement, id: string) => HTMLElement | null;
   /** Optional native focus continuity seam, with both old and new roots connected. */
@@ -2033,6 +2034,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     languagePaint = paintedLanguage !== null && paintedLanguageSignature !== languageSignature;
 
     const ownsFocus = document.hasFocus?.() ?? true;
+    const previousFocus = ownsFocus ? document.activeElement : null;
     const active = !ownsFocus && !retainDeferredFocus ? null : deferredFocus && emptyFocus(document.activeElement) ? deferredFocus : document.activeElement as HTMLElement | null;
     // What had focus is judged before the root is replaced: a rebuilt control is detached afterwards, and that must not read as "no focus".
     const activeEmpty = emptyFocus(active), activeId = cleanupFocusFrom ? controlId(active) : '';
@@ -2281,7 +2283,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (vc.read) loadDetails(spec.wantDetails(vc));
     const keep = spec.retainParts?.(vc);
     if (keep) retainParts(keep);
-    spec.afterPaint?.(root, vc);
+    spec.afterPaint?.(root, vc, pageScroll, previousFocus);
     openspec?.afterPaint(root);
     // Last: it only fills in what the frame's own focus restoration above did not carry across.
     overlay.commit(root);
