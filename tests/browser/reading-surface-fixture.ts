@@ -12,10 +12,11 @@ export async function checkReadingSurfaces(
     guest: (code: string) => Promise<any>; wait: (condition: string) => Promise<void>;
     click: (selector: string) => Promise<void>; hook: (id: string) => string;
     node: (selector: string) => string; label: (id: string, text: string) => string;
-    enableTouch: () => Promise<unknown>; tap: (selector: string) => Promise<void>;
+    enableTouch: (enabled?: boolean) => Promise<unknown>; tap: (selector: string) => Promise<void>;
     swipe: (selector: string, fromX: number, toX: number, y: number) => Promise<void>;
     key: (value: 'Enter' | 'Escape') => Promise<void>;
-    screenshot: (selector?: string) => Promise<Buffer>;
+    screenshot: (selector?: string | null) => Promise<Buffer>;
+    consoleErrors: readonly string[];
   }) => Promise<void>,
   display: { width: number; touch?: boolean } = { width: 650 },
 ) {
@@ -54,8 +55,10 @@ export async function checkReadingSurfaces(
     await click('[data-testid="plan-row-P-map"][data-source="source-alpha"]');
     for (frame of ['page','panel'] as const) {
       await run(`qa.show(['${frame}'],${display.width})`);
-      const screenshot = async (selector = hook('map-host')) => {
-        const clip = await guest("(()=>{const e=d.querySelector(" + javascriptLiteral(selector) + "),r=e.getBoundingClientRect(),f=w.frameElement.getBoundingClientRect();return {x:Math.max(0,r.x+f.x+w.parent.scrollX),y:Math.max(0,r.y+f.y+w.parent.scrollY),width:Math.min(r.width,f.width),height:Math.min(r.height,650),scale:1}})()");
+      const screenshot = async (selector: string | null = hook('map-host')) => {
+        const clip = await guest(selector === null
+          ? `(()=>{const f=w.frameElement.getBoundingClientRect();return {x:f.x+w.parent.scrollX,y:f.y+w.parent.scrollY,width:f.width,height:f.height,scale:1}})()`
+          : "(()=>{const e=d.querySelector(" + javascriptLiteral(selector) + "),r=e.getBoundingClientRect(),f=w.frameElement.getBoundingClientRect();return {x:Math.max(0,r.x+f.x+w.parent.scrollX),y:Math.max(0,r.y+f.y+w.parent.scrollY),width:Math.min(r.width,f.width),height:Math.min(r.height,650),scale:1}})()");
         const png = await c.send('Page.captureScreenshot', {format:'png',clip,captureBeyondViewport:true});
         return Buffer.from(png.data,'base64');
       };
@@ -65,7 +68,7 @@ export async function checkReadingSurfaces(
           ...(type === 'keyDown' && value === 'Enter' ? { text: '\r' } : {}),
         });
       };
-      const enableTouch = () => c.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      const enableTouch = (enabled = true) => c.send('Emulation.setTouchEmulationEnabled', { enabled, maxTouchPoints: 5 });
       const tap = async (selector: string) => {
         await wait(node(selector));
         const point = await guest(`(()=>{const e=${node(selector)};e.scrollIntoView({block:'center'});
@@ -85,7 +88,7 @@ export async function checkReadingSurfaces(
         }
         await c.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
       };
-      await check({ tap, swipe, enableTouch, key, frame, fx, run, guest, wait, click, hook, node, label, screenshot });
+      await check({ tap, swipe, enableTouch, key, frame, fx, run, guest, wait, click, hook, node, label, screenshot, consoleErrors: c.errors });
       console.log(frame + ' passed');
     }
   } finally { await browser.stop(); await fx.stop(); }

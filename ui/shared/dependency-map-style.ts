@@ -3,6 +3,7 @@
 // Colours come only from host tokens; the shared stylesheet's reduced-motion and hidden-frame rules
 // (!important, style.ts) still stop the one map animation, so it never sets !important itself.
 import { PHONE_LAYOUT_HOOKS } from './components.ts';
+import { MAP_PANEL } from './dependency-map-interaction.ts';
 const POINTER = PHONE_LAYOUT_HOOKS.pointer;
 export const MAP_CSS = `
 /* Dependency map (one renderer for board and rail). No transitions: viewport changes and anchoring
@@ -72,6 +73,11 @@ export const MAP_CSS = `
 /* Interactive canvas: a fixed-height clipped viewport; the world is transformed, never scrolled */
 .ap-map-viewport[data-interactive]{height:clamp(280px,60vh,600px);max-height:none;overflow:hidden;overflow:clip;border-top-left-radius:0;border-top-right-radius:0;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:contain}
 .ap-map[data-frame="rail"] .ap-map-viewport[data-interactive]{height:clamp(320px,54vh,60vh);max-height:none}
+/* The plan renderer alone supplies this minimum. It may exceed the normal height cap, but keep
+   part of the page outside the wheel-panning canvas even on a short, wide frame. */
+@container ap-map (min-width:${MAP_PANEL.minMap}px){
+  .ap-map-viewport[data-interactive]{min-height:min(var(--ap-map-plan-board-floor,0px),max(0px,100vh - 88px))}
+}
 /* Touch: the interactive canvas owns its gestures (touch-action:none): one finger pans, two pinch the
    map's own zoom (dependency-map-interaction.ts MAP_TOUCH); mouse, pen, wheel and keys are unchanged.
    The page scrolls from everything around the canvas, so on a coarse pointer the canvas is held to
