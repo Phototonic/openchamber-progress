@@ -415,7 +415,8 @@ test('a row whose text was cut never takes evidence', () => {
   const cut = [{ ...row('tasks.md', 4, 1, null), text: 'Add a test', textTruncated: true }];
   const view = evidenceByTask({ tasks: cut }, { available: true, matched: [ev('tasks.md', 4, 'Add a test')] });
   assert.equal(view.byTask.size, 0);
-  assert.deepEqual(view.stale.map(m => m.task.line), [4]);
+  assert.deepEqual(view.unconfirmed?.matches.map(m => m.task.line), [4]);
+  assert.deepEqual(view.stale, []);
   const whole = evidenceByTask({ tasks: [{ ...cut[0]!, textTruncated: false }] }, { available: true, matched: [ev('tasks.md', 4, 'Add a test')] });
   assert.equal(whole.byTask.size, 1, 'the same row with its whole text takes it');
 });
@@ -428,9 +429,11 @@ test('an omitted task file keeps the row at its actual path but cannot establish
   assert.deepEqual(list.groups, [{ file: task.file, state: 'unknown', sections: [{ heading: null, tasks: [task] }] }]);
   const match = ev(task.file, task.line, task.text);
   const evidence = { available: true, matched: [match] };
-  assert.deepEqual(evidenceByTask(reading, evidence).stale, [match]);
+  const partial = evidenceByTask(reading, evidence);
+  assert.deepEqual(partial.unconfirmed, { reason: 'budget-reached', matches: [match] });
+  assert.deepEqual(partial.stale, []);
   const cleaned = { ...row('checks/test.md', 5, 2, null), text: 'Other step', lossy: true };
-  assert.deepEqual(evidenceByTask({ tasks: [task, cleaned] }, evidence).stale, [match], 'a different lossy row still makes the source set incomplete');
+  assert.deepEqual(evidenceByTask({ tasks: [task, cleaned] }, evidence).unconfirmed, { reason: 'incomplete-tasks', matches: [match] }, 'a different lossy row still makes the source set incomplete');
   assert.equal(evidenceByTask({ tasks: [task], omittedLists: ['documents'] }, evidence, { complete: false, reasons: ['budget-reached'] }).byTask.size, 1);
 });
 

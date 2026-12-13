@@ -10,7 +10,7 @@
 // listing, the read (on its own timer), a last `stillCurrent` check, then assembly within the reply budget.
 import {
   ARCHIVE_DATE_PREFIX, BUDGETED_CHANGE_LISTS, OPENSPEC_LIMITS, TEXT_CAPS, archiveChangeName, blockedTaskCounts, capText, cleanReadingText as cleanText, isArtifactId, isChangeIdentity, isEntryName,
-  INCOMPLETE_REASONS, ROUTE_REASONS, isOpenSpecName, isRelativePath, isRootToken, isStage, isTestedRelease, jsonBytes, parsePlainVersion, stageOf, takeWithinBudget,
+  INCOMPLETE_REASONS, ROUTE_REASONS, isOpenSpecFactOnlyReason, isOpenSpecName, isRelativePath, isRootToken, isStage, isTestedRelease, jsonBytes, parsePlainVersion, stageOf, takeWithinBudget,
   type Artifact, type ArtifactCounts, type ChangeIdentity, type ChangeReading, type ChangeReply, type ChangeRequest, type ChangeSummary,
   type ChangesReply, type ChangesRequest, type CommandApply, type CommandResult, type CommandStatus, type Completeness, type ConfinedRoot,
   type DocumentEntry, type DocumentReply, type DocumentRequest, type EvidenceReply, type EvidenceRequest, type FacadeResult, type Gap,
@@ -111,8 +111,6 @@ export function parseOpenSpecRequest(route: OpenSpecRouteName, body: unknown): C
 // Completeness, readings and replies
 // ---------------------------------------------------------------------------------------------
 
-/** Reasons that state a fact beside a complete reading and do not make it incomplete. */
-const FACT_ONLY: ReadonlySet<ReasonCode> = new Set<ReasonCode>(['archived-from-files', 'moved-with-archive', 'stores-need-command', 'recorded-path-ambiguous', 'source-unverified']);
 function completenessOf(...parts: readonly (readonly ReasonCode[] | Completeness)[]): Completeness {
   const reasons: ReasonCode[] = [];
   let complete = true;
@@ -121,7 +119,7 @@ function completenessOf(...parts: readonly (readonly ReasonCode[] | Completeness
     if (!Array.isArray(part) && !(part as Completeness).complete) complete = false;
     for (const reason of list) if (!reasons.includes(reason)) reasons.push(reason);
   }
-  if (reasons.some(reason => !FACT_ONLY.has(reason))) complete = false;
+  if (reasons.some(reason => !isOpenSpecFactOnlyReason(reason))) complete = false;
   return { complete, reasons };
 }
 
@@ -966,7 +964,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       const tasksComplete = loaded.completeness.complete && reading.taskCounts.exact && reading.taskCounts.tracking !== 'unknown'
         && reading.taskFiles.every(file => file.state !== 'not-read') && reading.tasks.every(task => !task.textTruncated && !task.lossy);
       if (!tasksComplete) {
-        const cause = loaded.completeness.reasons.find(reason => !FACT_ONLY.has(reason)) ?? reading.taskFiles.find(file => file.state === 'not-read')?.reason;
+        const cause = loaded.completeness.reasons.find(reason => !isOpenSpecFactOnlyReason(reason)) ?? reading.taskFiles.find(file => file.state === 'not-read')?.reason;
         gaps.push(cause ?? 'bound-reached');
       }
 

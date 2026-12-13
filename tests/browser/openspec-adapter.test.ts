@@ -356,6 +356,19 @@ test('a cut apply-missing list can retain no blockers without contradicting a pl
   refuses(() => parseOpenSpecChange(text(withReading({ ...partial.reading, tasks: [{ ...retained, file: '../export.md' }] })), changeRequest()), 'an unsafe task path even when file metadata was omitted');
 });
 
+test('explicit artifact omission keeps a valid retained prefix, but cannot cut an unknown graph', () => {
+  const reply = changeReply(worktree('add-export'), {
+    artifacts: [art('proposal', [], 'done')], omittedLists: ['artifacts'],
+  });
+  const marked = { ...reply, completeness: { complete: false, reasons: ['budget-reached'] } };
+  const parsed = parseOpenSpecChange(text(marked), changeRequest());
+  assert.deepEqual(parsed.reading.omittedLists, ['artifacts']);
+  assert.deepEqual(parsed.reading.artifacts, [art('proposal', [], 'done')]);
+  assert.deepEqual(parsed.reading.applyRequires, ['tasks']);
+  const unknown = { ...(reply.reading as Record<string, unknown>), artifacts: null, artifactCounts: null, applyRequires: [], stage: 'unknown' };
+  refuses(() => parseOpenSpecChange(text({ ...marked, reading: unknown }), changeRequest()), 'an unknown graph cannot have omitted artifacts');
+});
+
 test('the matched task text is kept and the adapter preserves cleaning and length cuts independently', () => {
   const evidence = parseOpenSpecEvidence(text(evidenceReply()), evidenceRequest());
   assert.deepEqual(evidence.matched[0]!.task, { file: 'tasks.md', line: 4, text: 'Add a test' });

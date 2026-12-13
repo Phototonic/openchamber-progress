@@ -105,12 +105,12 @@ function reading(identity: any, over: Record<string, unknown> = {}) {
   };
 }
 let keys = 0;
-function changeSlot(o: { locale?: Language; identity?: any; over?: Record<string, unknown>; state?: 'ready' | 'loading' | 'failed'; key?: string; answer?: () => Promise<Outcome> } = {}) {
+function changeSlot(o: { locale?: Language; identity?: any; over?: Record<string, unknown>; budgetCut?: boolean; state?: 'ready' | 'loading' | 'failed'; key?: string; answer?: () => Promise<Outcome> } = {}) {
   const c = calls(o.answer);
   const identity = o.identity ?? wt('trim-notes');
   const change = o.state === 'loading' ? { state: 'loading' }
     : o.state === 'failed' ? { state: 'failed', reason: 'failed', failure: { kind: 'unavailable', code: 'X', message: 'x' } }
-    : { state: 'ready', at: 1, value: { route: COMMAND, reading: reading(identity, o.over), completeness: { complete: true, reasons: [] } } };
+    : { state: 'ready', at: 1, value: { route: COMMAND, reading: reading(identity, o.over), completeness: o.budgetCut ? { complete: false, reasons: ['budget-reached'] } : { complete: true, reasons: [] } } };
   const slot = {
     locale: o.locale ?? 'en', placement: 'rail', calls: c.calls, where: 'change', scope: scope(identity.origin.kind === 'store' ? identity.origin.storeId : null),
     change: { scopeKey: o.key ?? `change-${++keys}`, identity, change, evidence: { state: 'loading' }, view: 'list', setView() {}, unfinished: false, setUnfinished() {}, documents: {} },
@@ -295,6 +295,14 @@ test('rendered availability: Apply leaves with its reason, Archive states unchec
   assert.equal(paint(changeSlot({ identity: wt('add-export', '2026-11-30-add-export'), over: { stage: 'archived' } }).slot), null, 'an archived change offers neither');
   assert.equal(paint(changeSlot({ over: { stage: 'archived' } }).slot), null);
   drafts.retire('close');
+});
+
+test('old budget replies with a stage past planning keep Apply available when there are unchecked tasks', () => {
+  for (const stage of ['planning', 'unknown', 'in-progress']) {
+    const slot = changeSlot({ budgetCut: true, over: { stage, taskCounts: tracked(1, 2) } }).slot;
+    const box = paint(slot)!;
+    assert.deepEqual(buttonLabels(box), stage === 'in-progress' ? ['Apply', 'Archive'] : ['Archive']);
+  }
 });
 
 test('Explore and Propose depend on no change; a change not read yet offers nothing until its reading comes', () => {

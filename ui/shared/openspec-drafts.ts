@@ -232,9 +232,11 @@ function factsOf(change: ChangeReading): DraftFacts | null {
   const read = change.change;
   if (read.state === 'ready') {
     const { reading, completeness } = read.value;
+    const legacyApplyUnknown = reading.omittedLists === undefined && completeness.reasons.includes('budget-reached')
+      && (reading.stage === 'planning' || reading.stage === 'unknown');
     const facts: DraftFacts = {
       stage: reading.stage, applyMissing: reading.applyMissing, tasks: reading.taskCounts,
-      applyListsOmitted: applyListsOmitted(reading) || (reading.omittedLists === undefined && completeness.reasons.includes('budget-reached')),
+      applyListsOmitted: applyListsOmitted(reading) || legacyApplyUnknown,
     };
     lastFacts.set(change.scopeKey, facts);
     return facts;

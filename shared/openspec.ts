@@ -149,6 +149,10 @@ export type StateReason = typeof STATE_REASONS[number];
 /** `conflict` is also a refusal code: a stale root token, or a root that changed during a read. */
 export const REASON_CODES = [...ROUTE_REASONS, ...INCOMPLETE_REASONS, ...STATE_REASONS, 'conflict'] as const;
 export type ReasonCode = typeof REASON_CODES[number];
+
+/** Reasons that state a fact beside a reading without reducing its coverage. */
+const FACT_ONLY_REASONS: ReadonlySet<ReasonCode> = new Set(['archived-from-files', 'moved-with-archive', 'stores-need-command', 'recorded-path-ambiguous', 'source-unverified']);
+export const isOpenSpecFactOnlyReason = (reason: ReasonCode): boolean => FACT_ONLY_REASONS.has(reason);
 export const isReasonCode = (value: unknown): value is ReasonCode => (REASON_CODES as readonly unknown[]).includes(value);
 
 /** Fixed failure codes of the four routes; never upstream's or the system's message. `binding` and

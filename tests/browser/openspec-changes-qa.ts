@@ -492,7 +492,13 @@ try {
         await exists(hook('openspec-map-unknown'));
         assert.equal(await present(hook('map-card-apply')), false);
         await shot('partial-map');
-        checks.push(`${phase}: invalid legacy reply refuses; marked reply shows bounded List, keeps Archive and withholds Apply readiness`);
+        await view('history');
+        await exists(hook('openspec-evidence-tasks-incomplete'));
+        assert.match((await linkedPlans()).join(' '), /Export plan/);
+        assert.match(await text(hook('openspec-unmatched-0')) ?? '', /A task the change does not have/);
+        assert.equal(await present(hook('openspec-unmatched-1')), false);
+        await shot('partial-history');
+        checks.push(`${phase}: invalid legacy reply refuses; marked reply shows bounded List, keeps Archive, withholds Apply readiness and distinguishes unchecked matches from unmatched updates`);
       } finally { partialChange = null; }
     }
     for (const route of ['files', 'standin'] as const) for (const cs of FLOW_CASES) {

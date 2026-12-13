@@ -48,6 +48,8 @@ export const readingViewsStrings = {
   tryAgain: t('Try again', 'Повторить', '重试'),
 
   // Lines the table does not hold.
+  historyTasksCut: t('This change is too large to show every task. Some task matches are not shown.', 'Изменение слишком велико, чтобы показать все задачи. Некоторые совпадения не показаны.', '此变更过大，无法显示所有任务。部分任务匹配结果未显示。'),
+  historyTasksIncomplete: t('Some updates could not be checked against the tasks shown.', 'Некоторые обновления не удалось сверить с показанными задачами.', '部分更新无法与显示的任务核对。'),
   tasksUnknown: t('The tasks of this change are not known.', 'Задачи этого изменения неизвестны.', '此变更的任务未知。'),
   fileNotReadPlain: t('{path} could not be read.', 'Не удалось прочитать {path}.', '无法读取 {path}。'),
   fileNotWritten: t('{path} is not written yet.', '{path} ещё не написан.', '{path} 尚未编写。'),
@@ -381,16 +383,19 @@ function renderHistory(slot: ReadingViewSlot): HTMLElement {
   speak(slot, 'agents', 'ready', null);
   const evidence = read.value;
   const change = slot.change.change;
-  // A match this reading cannot confirm (the file changed, or its text is not unique) is listed as matching no task.
-  const stale = change.state === 'ready' ? evidenceByTask(change.value.reading, evidence, change.value.completeness).stale : [];
+  const matches = change.state === 'ready' ? evidenceByTask(change.value.reading, evidence, change.value.completeness) : null;
 
   const plans = evidence.plans.map((p, i) => planRow(slot, `openspec-linked-${i}`, p.title, p.plan, linkedNotes(p, locale)));
   if (plans.length) box.append(list('openspec-linked-plans', say('linkedPlans', locale), plans));
   else box.append(testid(el('p', 'ap-note', say('noLinkedPlans', locale)), 'openspec-no-linked-plans'));
 
-  const unmatched = [...evidence.unmatched.map(u => ({ title: u.title, status: u.status })), ...stale.map(s => ({ title: s.task.text, status: s.status }))]
+  const unmatched = [...evidence.unmatched.map(u => ({ title: u.title, status: u.status })), ...(matches?.stale ?? []).map(s => ({ title: s.task.text, status: s.status }))]
     .map((u, i) => plainRow(`openspec-unmatched-${i}`, literal(u.title), [statusLabel(u.status, locale)]));
   if (unmatched.length) box.append(list('openspec-unmatched', say('unmatched', locale), unmatched));
+  if (matches?.unconfirmed) {
+    const key = matches.unconfirmed.reason === 'budget-reached' ? 'historyTasksCut' : 'historyTasksIncomplete';
+    box.append(testid(el('p', 'ap-note', say(key, locale)), 'openspec-evidence-tasks-incomplete'));
+  }
 
   const unattached = evidence.unattached.map((p, i) => planRow(slot, `openspec-unattached-${i}`, p.title, p.plan, [say('unattachedWhy', locale)]));
   if (unattached.length) box.append(list('openspec-unattached', say('unattached', locale), unattached));

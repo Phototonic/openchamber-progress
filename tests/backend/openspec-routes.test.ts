@@ -14,6 +14,7 @@ import { createFileRoute, isListCursor } from '../../service/openspec-files.ts';
 import { PINS_DIR, applyCondition, copyRoot } from './openspec-fixture.ts';
 import { mapApplyReply, mapStatusReply, type MappingContext } from '../../service/openspec-cli.ts';
 import { Store } from '../../shared/store.ts';
+import { parseOpenSpecChange } from '../../ui/shared/adapter.ts';
 import {
   OPENSPEC_HEALTH_FLAG, OPENSPEC_LIMITS, OPENSPEC_ROUTES, REFUSAL_CODES, TEXT_CAPS, findForbiddenKeys, jsonBytes,
   type ApplyState, type ChangeIdentity, type ChangeReading, type ChangeSummary, type CommandApply, type DocumentEntry, type Gap, type CommandListRow, type CommandRoute,
@@ -1412,7 +1413,8 @@ test('budgeted apply and file lists keep consistent facts, and a row can outlive
   } });
   await withService(depsOf({ files }), async h => {
     const token = await tokenOf(h, dir);
-    const reply = await h.post('change', changeBody(dir, token, worktree('add-export')));
+    const request = changeBody(dir, token, worktree('add-export'));
+    const reply = await h.post('change', request);
     assert.equal(reply.status, 200);
     assert.ok(jsonBytes(reply.body) <= 4096);
     const { reading, completeness } = reply.body;
@@ -1424,6 +1426,8 @@ test('budgeted apply and file lists keep consistent facts, and a row can outlive
     assert.equal(reading.artifactCounts.total, ids.length);
     assert.deepEqual(reading.tasks, [row]);
     assert.ok(!reading.taskFiles.some((file: { file: string }) => file.file === row.file));
+    const parsed = parseOpenSpecChange(JSON.stringify(reply.body), request);
+    assert.deepEqual(parsed, reply.body, 'the guest accepts the actual budgeted wire reply and keeps its facts');
   }, { facade: { replyBytes: 4096 } });
 });
 

@@ -4,7 +4,7 @@
 // views: how a reading is keyed, when it is retired, how an upstream "blocked" artifact reads, how a hostile
 // name is cleaned. Nothing here is ever written to device storage.
 import {
-  STAGES, STATE_REASONS, TEXT_CAPS, cleanLabel, identityKey,
+  STAGES, STATE_REASONS, TEXT_CAPS, cleanLabel, identityKey, isOpenSpecFactOnlyReason,
   type ArtifactCounts, type ChangeIdentity, type ChangeReading, type ChangeSummary, type Completeness, type DocumentEntry, type EvidenceReply,
   type IncompleteReason, type ReasonCode, type Stage, type TaskCounts, type TaskEvidence, type TaskFile, type TaskRow,
 } from '../../shared/openspec.ts';
@@ -354,6 +354,8 @@ export interface EvidenceView {
   byTask: Map<string, TaskEvidence[]>;
   /** Matches that cannot be shown on a task of this reading: nothing at that position, other text there, or the text is not unique in the reading (the file changed between the two reads, or the reading cannot tell the task apart). They are shown on no task. */
   stale: TaskEvidence[];
+  /** Service matches the guest cannot check against an incomplete task set; not evidence of a mismatch. */
+  unconfirmed: { reason: 'budget-reached' | 'incomplete-tasks'; matches: readonly TaskEvidence[] } | null;
 }
 
 /**
@@ -371,13 +373,14 @@ export function normaliseTaskText(text: string): string {
  * position alone could land on another task after an edit: anything else goes to `stale`.
  */
 export function evidenceByTask(reading: Pick<ChangeReading, 'tasks' | 'omittedLists'>, evidence: Pick<EvidenceReply, 'available' | 'matched'>, completeness?: Completeness): EvidenceView {
-  const view: EvidenceView = { byTask: new Map(), stale: [] };
+  const view: EvidenceView = { byTask: new Map(), stale: [], unconfirmed: null };
   if (!evidence.available) return view;
   // The evidence and the displayed tasks are separate reads. A unique visible row is not proof of uniqueness in a partial source set.
+  const budgetCut = taskListsOmitted(reading) || (reading.omittedLists === undefined && completeness?.reasons.includes('budget-reached'));
   const incomplete = completeness?.complete === false
-    && (reading.omittedLists === undefined || completeness.reasons.some(r => r !== 'budget-reached' && !(STATE_REASONS as readonly ReasonCode[]).includes(r)));
-  if (incomplete || taskListsOmitted(reading) || reading.tasks.some(t => t.lossy || t.textTruncated)) {
-    view.stale.push(...evidence.matched);
+    && (reading.omittedLists === undefined || completeness.reasons.some(r => r !== 'budget-reached' && !isOpenSpecFactOnlyReason(r)));
+  if (budgetCut || incomplete || reading.tasks.some(t => t.lossy || t.textTruncated)) {
+    if (evidence.matched.length > 0) view.unconfirmed = { reason: budgetCut ? 'budget-reached' : 'incomplete-tasks', matches: evidence.matched };
     return view;
   }
   const at = new Map(reading.tasks.map(t => [taskKey(t.file, t.line), t] as const));
