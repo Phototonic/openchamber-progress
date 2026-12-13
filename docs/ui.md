@@ -565,6 +565,8 @@ Stable hooks: `surface-header`, `plan-status-line` (state word and count), `stat
 
 **Visible focus (all surfaces).** Kit buttons and triggers whose own focus mark is only the hover tint get an inset host focus-token outline: the task-view buttons, Clear task filters, Open progress, Set up, Try again in failure/stale banners and the rail plan picker (Work Status and participant pickers already had one). App controls keep their existing rings.
 
+**Button contrast.** Kit buttons take their text and fill from the new host theme on the same paint as the surrounding surface. Hover and press colors on kit buttons no longer fade; other kit controls are unchanged. In light mode only, disabled or busy rail-footer alert buttons use the host's muted text at full opacity to keep their labels readable. Dark mode keeps the kit's half-opacity treatment (2.76–4.48:1 across the initial disabled and busy style probes). In forced colors, disabled kit buttons use the system's `GrayText`. The rendered inbox check covers the selected and unselected view labels and both stale-read retry labels in light and dark.
+
 ## Phone layout
 
 The rail (`ui/panel`) and the board (`ui/page`) adapt to a phone-sized frame and a touch screen. `ui/shared/phone-layout.ts` is the one owner: it turns the host's optional device hints into document hooks and ships the phone rules inside the shared stylesheet. Work Status and the dependency map keep their own owners (the status card is excluded; map controls are covered under Dependency map).
