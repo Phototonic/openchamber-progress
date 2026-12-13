@@ -7,6 +7,7 @@
 //              finished and reopened, a reload, and idle traffic with a change open and closed.
 //   fit        measured fit at 390, 375 and 320 CSS pixels (stage board, header, Map with long artifact names), keyboard
 //              order, accessible names, the plain-wording rule, coarse-pointer targets, forced colours, reduced motion.
+//   partial    just the budget-limited reading from flow, with dark rail and light board captures.
 //   rehearsal  this repository's own changes through the file route, and (opt-in) through each tested release installed
 //              from its lock folder; the repository's files must be unchanged afterwards and no run folder left behind.
 //
@@ -14,7 +15,7 @@
 // state base. No native host, live profile or model. Nothing here writes to the repository.
 //
 // Usage: node --experimental-strip-types tests/browser/openspec-changes-qa.ts --artifacts <dir> --chromium <path>
-//          [--source] [--only flow|fit|rehearsal]
+//          [--source] [--only flow|fit|partial|rehearsal]
 // Opt-in: AP_OPENSPEC_REAL_ROOT=<folder holding one lock-installed prefix per tested release, named by the release>
 // adds the real command to the rehearsal (for each release that has a prefix there; none may be missing).
 import type nodeAssert from 'node:assert/strict';
@@ -51,7 +52,7 @@ const artifacts = option('--artifacts') ?? '';
 if (!artifacts) throw Error('Pass --artifacts <dir>');
 mkdirSync(artifacts, { recursive: true });
 const only = option('--only');
-if (only !== undefined && !['flow', 'fit', 'rehearsal'].includes(only)) throw Error('--only takes flow, fit or rehearsal');
+if (only !== undefined && !['flow', 'fit', 'partial', 'rehearsal'].includes(only)) throw Error('--only takes flow, fit, partial or rehearsal');
 const wants = (part: string) => only === undefined || only === part;
 if (process.platform === 'win32') throw Error('This driver runs on Linux and macOS: the stand-in command is a script behind a link.');
 
@@ -259,7 +260,7 @@ try {
 
   /** A plan the board's list read leaves out, as a plan beyond the loaded plans or outside the filters would be. */
   let hideFromList: string | null = null;
-  let partialChange: 'legacy' | 'marked' | null = null;
+  let partialChange = false;
   const EVERY_PLAN = '*';
   const service = (async (q) => {
     const route = world.routes.get(currentRoute)!;
@@ -272,17 +273,16 @@ try {
       const reply = JSON.parse(body) as ChangeReply;
       if (reply.reading.identity.name === 'add-export') {
         const { reading } = reply;
-        reading.stage = 'planning';
-        reading.artifacts = reading.artifacts!.map(a => a.id === 'tasks' ? { ...a, status: 'ready' } : a);
-        reading.artifactCounts = { ...reading.artifactCounts!, done: reading.artifactCounts!.done - 1 };
-        reading.applyMissing = [];
+        // Only cut lists: stage and counts remain the same as the real list and detail reads.
+        reading.artifacts = reading.artifacts!.slice(0, -1);
+        reading.applyRequires = [];
         reading.taskFiles = [];
         const [cleaned, cut] = reading.tasks;
         reading.tasks = [
           { ...cleaned!, text: 'Review export settings', lossy: true, textTruncated: false },
           { ...cut!, text: 'Verify the exported results', textTruncated: true },
         ];
-        if (partialChange === 'marked') reading.omittedLists = ['applyMissing', 'taskFiles', 'tasks'];
+        reading.omittedLists = ['artifacts', 'applyRequires', 'taskFiles', 'tasks'];
         reply.completeness = { complete: false, reasons: ['budget-reached'] };
         return { status: res.status, body: JSON.stringify(reply) };
       }
@@ -460,8 +460,8 @@ try {
   WORKSPACE.projects = [{ id: 'sample', name: 'Sample', directory: main.realRoot }];
   WORKSPACE.worktrees = {};
 
-  if (wants('flow')) {
-    if (!option('--case')) for (const cs of FLOW_CASES.slice(0, 2)) {
+  if ((wants('flow') || wants('partial')) && !option('--case')) {
+    for (const cs of FLOW_CASES.slice(0, 2)) {
       phase = `flow incomplete ${cs.placement}`;
       currentRoute = 'files';
       const theme = cs.placement === 'rail' ? 'dark' : 'light';
@@ -470,19 +470,22 @@ try {
         writeFileSync(join(artifacts, `${state}-${cs.placement}-${theme}.png`), Buffer.from(image.data, 'base64'));
       };
       try {
-        partialChange = 'legacy';
+        partialChange = true;
         await fresh(cs, { directory: main.realRoot, dark: theme === 'dark' });
         await openEntry();
+        const summary = await rowFor('add-export');
         await openFromBoard('add-export');
         await view('list');
-        await exists(hook('openspec-change-failed'));
-        await shot('unmarked');
-        partialChange = 'marked';
-        await refreshChange();
         const shown = await listRows();
         assert.deepEqual(shown.map(row => row.trim().split(/(?=Review|Verify)/).at(-1)), ['Review export settings', 'Verify the exported results…']);
         assert.match(await text(hook('openspec-change-route')) ?? '', /the list may be incomplete/);
-        assert.match((await header()).counts, /2\/4 tasks/);
+        const detail = await header();
+        assert.equal(detail.chip, 'In progress');
+        assert.match(detail.counts, /4\/4 artifacts.*2\/4 tasks/);
+        assert.match(summary.text, /4\/4 artifacts.*2\/4 tasks/, 'the summary and detail show the same full counts');
+        if (cs.placement === 'board') {
+          assert.equal(await guest<boolean>(`return [...d.querySelectorAll('[data-testid="openspec-stage-in-progress"] [data-testid="openspec-change-row"]')].some(row => row.innerText.startsWith('add-export'))`), true, 'the summary and detail show the same stage');
+        }
         assert.equal(await present(hook('openspec-draft-apply')), false);
         assert.equal(await present(hook('openspec-draft-archive')), true);
         assert.ok(await guest<boolean>(`return !!d.querySelector('[data-testid^="openspec-file-"] h3')`), 'the retained rows still name their source file');
@@ -490,6 +493,7 @@ try {
         await shot('partial-list');
         await view('map');
         await exists(hook('openspec-map-unknown'));
+        assert.equal(await text(hook('openspec-map-unknown')), 'This change is too large to draw on the Map. List shows its tasks.');
         assert.equal(await present(hook('map-card-apply')), false);
         await shot('partial-map');
         await view('history');
@@ -498,9 +502,11 @@ try {
         assert.match(await text(hook('openspec-unmatched-0')) ?? '', /A task the change does not have/);
         assert.equal(await present(hook('openspec-unmatched-1')), false);
         await shot('partial-history');
-        checks.push(`${phase}: invalid legacy reply refuses; marked reply shows bounded List, keeps Archive, withholds Apply readiness and distinguishes unchecked matches from unmatched updates`);
-      } finally { partialChange = null; }
+        checks.push(`${phase}: consistent full counts beside a bounded List, specific Map budget note, no Apply draft and no false mismatches in History`);
+      } finally { partialChange = false; }
     }
+  }
+  if (wants('flow')) {
     for (const route of ['files', 'standin'] as const) for (const cs of FLOW_CASES) {
       const label = `${route === 'files' ? 'files' : 'command'} ${cs.placement} ${cs.width}`;
       phase = `flow ${label}`;
