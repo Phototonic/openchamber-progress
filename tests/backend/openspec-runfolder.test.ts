@@ -12,7 +12,7 @@ import {
   createRunFolders, nodeRunFs, runtimeEnvironmentFromProcess, type RunFs, type RunFoldersOptions, type RunStat, type ServiceRunFolder,
 } from '../../service/openspec-runfolder.ts';
 import {
-  RUNTIME_FOLDER, RUN_FOLDER_CLEAR_AFTER_MS, isRunFolderName, type ConfinedRoot, type RuntimeEnvironment,
+  RUNTIME_FOLDER, RUN_FOLDER_CLEAR_AFTER_MS, isRunFolderName, type ConfinedRoot, type RunFolderClearResult, type RuntimeEnvironment,
 } from '../../shared/openspec.ts';
 
 // Run folders are the one place where this design could alter a worktree, so every rule has a case here that
@@ -121,7 +121,7 @@ function plant(runs: string, name: string, entries: Record<string, { link: strin
 test('nothing is created until the first command read asks for a run folder', { skip: skipWindows }, async () => {
   const base = stateBase();
   const folders = service(posixEnv(base));
-  assert.deepEqual(await folders.clearLeftovers(), { cleared: 0, left: [] });
+  assert.deepEqual(await folders.clearLeftovers(), { state: 'absent', cleared: 0, left: [] });
   assert.deepEqual(readdirSync(base), [], 'constructing and clearing create nothing');
   const root = await openRoot(project());
   await acquired(folders, null, root);
@@ -331,7 +331,7 @@ test('when the link cannot be created the reason is fixed and no directory or co
   const base = stateBase();
   const before = snapshot(dir);
   const refusing = spied({ makeLink: async () => { throw fault('EPERM'); } });
-  assert.deepEqual(await service(posixEnv(base), { fs: refusing }).acquire({ link: root, readFor: root }), { ok: false, reason: 'link-not-created' });
+  assert.deepEqual(await service(posixEnv(base), { fs: refusing }).acquire({ link: root, readFor: root }), { ok: false, reason: 'link-not-created', cause: 'EPERM' });
   assert.deepEqual(readdirSync(runsOf(base)), [], 'the run folder made for it is gone, and nothing named openspec exists');
   assert.deepEqual(refusing.calls('mkdir').filter(file => path.basename(file) === 'openspec'), []);
   assert.deepEqual(snapshot(dir), before);
@@ -584,7 +584,7 @@ test('an old, empty run folder is cleared by a plain folder removal, a young one
   const old = plant(runs, hex(1), {});
   const young = plant(runs, hex(2), {}, 1000);
   const fs = spied();
-  assert.deepEqual(await service(posixEnv(base), { fs }).clearLeftovers(), { cleared: 1, left: [] });
+  assert.deepEqual(await service(posixEnv(base), { fs }).clearLeftovers(), { state: 'examined', cleared: 1, left: [] });
   assert.throws(() => lstatSync(old), { code: 'ENOENT' });
   assert.equal(lstatSync(young).isDirectory(), true);
   assert.deepEqual(fs.calls('unlink'), []);
@@ -600,13 +600,69 @@ test('only the first command of a service run clears, even when several start at
   const fs = spied();
   const folders = service(posixEnv(base), { fs });
   const first = plant(runs, hex(1), { openspec: { link: target } });
-  const results = await Promise.all([1, 2, 3].map(() => folders.acquire({ link: null, readFor: root })));
+  const retained = plant(runs, 'unexpected-folder', {});
+  const reports: RunFolderClearResult[] = [];
+  const results = await Promise.all([1, 2, 3].map(() =>
+    folders.acquire({ link: null, readFor: root, onClear: result => reports.push(result) })));
   assert.deepEqual(results.map(r => r.ok), [true, true, true]);
   assert.throws(() => lstatSync(first), { code: 'ENOENT' });
   assert.equal(fs.calls('readdir').filter(file => file === runs).length, 1, 'the dedicated parent is listed once');
   const later = plant(runs, hex(2), { openspec: { link: target } });
   await acquired(folders, null, root);
   assert.equal(lstatSync(later).isDirectory(), true, 'a later command does not clear again');
+  assert.deepEqual(reports, [{ state: 'examined', cleared: 1, left: [{ name: path.basename(retained), diagnostic: 'name-not-pattern' }] }]);
+});
+
+test('explicit clearing distinguishes empty, refused and unlistable runs folders', { skip: skipWindows }, async () => {
+  const base = stateBase();
+  const runs = runsOf(base);
+  mkdirSync(runs, { recursive: true, mode: 0o700 });
+  const clear = (fs: RunFs) => service(posixEnv(base), { fs }).clearLeftovers();
+  const unexamined = { state: 'unexamined', cleared: 0, left: [] };
+  assert.deepEqual(await clear(spied()), { state: 'examined', cleared: 0, left: [] });
+  assert.deepEqual(await clear(spied({ readdir: () => { throw fault('EACCES'); } })), unexamined);
+  const stranger = spied({ lstat: async (file: string, stat: () => Promise<RunStat | null>) => {
+    const entry = await stat();
+    return entry !== null && file === runs ? { ...entry, uid: entry.uid! + 1 } : entry;
+  } });
+  assert.deepEqual(await clear(stranger), unexamined);
+  assert.deepEqual(stranger.calls('readdir'), []);
+  chmodSync(runs, 0o720);
+  const writable = spied();
+  assert.deepEqual(await clear(writable), unexamined);
+  assert.deepEqual(writable.calls('readdir'), []);
+});
+
+test('protected-folder discovery failure cannot be attributed to the runtime folder filesystem', { skip: skipWindows }, async () => {
+  const root = await openRoot(project());
+  const base = stateBase();
+  const folders = service({ ...posixEnv(base), get protectedFolders(): never { throw fault('EACCES'); } });
+  assert.deepEqual(await folders.acquire({ link: null, readFor: root }), { ok: false, reason: 'runtime-folder-unusable' });
+  assert.deepEqual(readdirSync(base), []);
+});
+
+test('the first pass still reports a capped scan after the command stops waiting', { skip: skipWindows, timeout: 5000 }, async () => {
+  const base = stateBase();
+  const runs = runsOf(base);
+  const root = await openRoot(project());
+  const old = plant(runs, hex(1), {});
+  const retained = plant(runs, 'unexpected-folder', {});
+  const outsideCap = plant(runs, 'z-last', {});
+  let finishListing!: (names: string[]) => void;
+  let onClear!: (result: RunFolderClearResult) => void;
+  const listing = new Promise<string[]>(resolve => { finishListing = resolve; });
+  const report = new Promise<RunFolderClearResult>(resolve => { onClear = resolve; });
+  const fs = spied({ readdir: (file: string, real: () => Promise<string[]>) => file === runs ? listing : real() });
+  const folders = service(posixEnv(base), { fs, clearBudgetMs: 10 });
+  const run = await folders.acquire({ link: null, readFor: root, onClear });
+  assert.equal(run.ok, true);
+  assert.equal(lstatSync(old).isDirectory(), true, 'the pass is still waiting to list the parent');
+  finishListing([path.basename(outsideCap), path.basename(retained), path.basename(old), ...Array.from({ length: 998 }, (_, i) => hex(i + 2))]);
+  assert.deepEqual(await report, { state: 'capped', cleared: 1, left: [{ name: path.basename(retained), diagnostic: 'name-not-pattern' }] });
+  assert.throws(() => lstatSync(old), { code: 'ENOENT' });
+  assert.equal(lstatSync(outsideCap).isDirectory(), true);
+  assert.ok(!fs.calls('lstat').includes(outsideCap), 'the extra entry was not examined');
+  await run.run.release(true);
 });
 
 test('a clearing pass that never ends does not hold commands beyond the budget', { skip: skipWindows }, async () => {
@@ -652,15 +708,22 @@ test('a clearing pass that could not list the parent is tried again by the next 
     return real();
   } });
   const folders = service(posixEnv(base), { fs: flaky });
-  const first = await acquired(folders, null, root);
+  const states: RunFolderClearResult['state'][] = [];
+  const acquire = async () => {
+    const result = await folders.acquire({ link: null, readFor: root, onClear: ({ state }) => states.push(state) });
+    assert.ok(result.ok);
+    return result.run;
+  };
+  const first = await acquire();
   const leftover = plant(runs, hex(1), { openspec: { link: target } });
   assert.equal(lstatSync(leftover).isDirectory(), true, 'the first pass proved nothing');
-  await acquired(folders, null, root);
+  await acquire();
   assert.throws(() => lstatSync(leftover), { code: 'ENOENT' });
   // Once a pass has listed the parent it is not repeated.
   const later = plant(runs, hex(2), { openspec: { link: target } });
-  await acquired(folders, null, root);
+  await acquire();
   assert.equal(lstatSync(later).isDirectory(), true);
+  assert.deepEqual(states, ['unexamined', 'examined']);
   await first.release(true);
 });
 

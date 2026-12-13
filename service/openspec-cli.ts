@@ -31,11 +31,11 @@ import {
   OPENSPEC_LIMITS, TEXT_CAPS, blockedTaskCounts, capText, cleanReadingText, isEntryName, isOpenSpecName, isRelativePath, isTestedRelease, parsePlainVersion,
   type ApplyState, type CommandApply, type CommandArtifact, type CommandListRow, type CommandResolver, type CommandResult,
   type CommandRoute, type CommandStatus, type ConfinedReader, type ConfinedRoot, type IncompleteReason, type OpenRoot, type ReadScope,
-  type ResolvedCommand, type RouteReason, type ServiceOnlyStore, type TaskCounts,
+  type ResolvedCommand, type RouteReason, type RunFolderClearResult, type RunFolderDiagnostic, type ServiceOnlyStore, type TaskCounts,
 } from '../shared/openspec.ts';
 import { commandResolver, localForm } from './openspec-resolve.ts';
 import { confinedReader, isSupportedDirectory, nodeDialect } from './openspec-root.ts';
-import type { ServiceRunFolder, ServiceRunFolders } from './openspec-runfolder.ts';
+import type { RunAcquireCause, ServiceRunAcquire, ServiceRunFolder, ServiceRunFolders } from './openspec-runfolder.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Fixed vocabulary
@@ -126,6 +126,8 @@ export interface StopFileSystem {
 export type RunnerEvent =
   | { kind: 'stop'; how: 'group' | 'tree' | 'process'; cause: 'deadline' | 'output' | 'request' }
   | { kind: 'release'; removed: boolean; diagnostic: string | null }
+  | { kind: 'run-folder-clear'; state: RunFolderClearResult['state']; cleared: number; retained: Partial<Record<RunFolderDiagnostic, number>> }
+  | { kind: 'run-folder-acquire-refused'; reason: Extract<ServiceRunAcquire, { ok: false }>['reason']; cause?: RunAcquireCause }
   /** A command that could not be ended before the slot backstop; its folder stays until the exit is reported. */
   | { kind: 'stuck' }
   /** Why a command ended in `command-failed`: for logs and tests only, never part of a reply. Carries no output text. */
@@ -466,6 +468,13 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   const limits: RunnerLimits = { ...DEFAULT_LIMITS, ...options.limits };
   // An observer that throws can never take a slot or a folder with it.
   const observe = (event: RunnerEvent): void => { try { options.observe?.(event); } catch { /* ignored */ } };
+  type AcquireRefusalEvent = Extract<RunnerEvent, { kind: 'run-folder-acquire-refused' }>;
+  let lastAcquireRefusal: AcquireRefusalEvent | null = null;
+  function observeAcquireRefusal(reason: AcquireRefusalEvent['reason'], cause?: RunAcquireCause): void {
+    if (lastAcquireRefusal?.reason === reason && lastAcquireRefusal.cause === cause) return;
+    lastAcquireRefusal = { kind: 'run-folder-acquire-refused', reason, ...(cause === undefined ? {} : { cause }) };
+    observe(lastAcquireRefusal);
+  }
   const stopFs: StopFileSystem = options.stopFs ?? nodeDialect();
   const resolvePath = options.resolvePath ?? ((file: string) => new Promise<string>((resolve, reject) => realpathCallback.native(file, (error, resolved) => (error ? reject(error) : resolve(resolved)))));
   const background = new Set<Promise<void>>();
@@ -667,10 +676,26 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
 
     let run: ServiceRunFolder;
     try {
-      const acquired = await options.runFolders.acquire({ link: spec.link, readFor: spec.readFor });
-      if (!acquired.ok) { freeOnce(); return { kind: 'unsupported', reason: acquired.reason }; }
+      const acquired = await options.runFolders.acquire({
+        link: spec.link, readFor: spec.readFor,
+        onClear: ({ state, cleared, left }) => {
+          const retained: Partial<Record<RunFolderDiagnostic, number>> = {};
+          for (const { diagnostic } of left) retained[diagnostic] = (retained[diagnostic] ?? 0) + 1;
+          observe({ kind: 'run-folder-clear', state, cleared, retained });
+        },
+      });
+      if (!acquired.ok) {
+        freeOnce();
+        observeAcquireRefusal(acquired.reason, acquired.cause);
+        return { kind: 'unsupported', reason: acquired.reason };
+      }
+      lastAcquireRefusal = null;
       run = acquired.run;
-    } catch { freeOnce(); return { kind: 'unsupported', reason: 'runtime-folder-unusable' }; }
+    } catch {
+      freeOnce();
+      observeAcquireRefusal('runtime-folder-unusable');
+      return { kind: 'unsupported', reason: 'runtime-folder-unusable' };
+    }
 
     const release = async (): Promise<void> => {
       try {

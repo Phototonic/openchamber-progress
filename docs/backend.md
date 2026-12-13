@@ -963,6 +963,17 @@ returns and discards the reply as a conflict when the root is no longer the one 
 read started with. An error while removing leaves the folder as found, records a
 fixed diagnostic and never retries recursively.
 
+The service logs the shared first-command cleanup result even if the command
+stops waiting before it finishes. A completed or 1,000-entry-capped scan logs
+the removal count and groups retained entries by fixed reason. If validation or
+listing prevents that first scan from examining the folder, the service logs
+`unexamined` once until a scan completes. An acquisition refusal logs the fixed
+reason and an allowlisted runtime-folder filesystem cause (`EACCES`, `EPERM` or
+`ELOOP`) when known. The same reason and cause are not logged again until either
+changes or an acquisition succeeds. Protected-folder discovery logs separately.
+No paths, entry names, command output or exception text enter these diagnostics,
+and replies are unchanged.
+
 **Limits stated, not hidden.** The runtime folder's owner and mode are checked on
 Linux and macOS only; on Windows only that it is a real directory, not a link, on
 a drive-qualified path. The Windows reader inspects symbolic links and junctions
