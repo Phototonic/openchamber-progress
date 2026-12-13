@@ -5,6 +5,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
+import type { BlockerItemInput } from '../../shared/progress.ts';
 import { seedArrowPlan } from '../fixtures/dependency-map-arrows.ts';
 import { startSearchShell } from './plan-task-search-shell.ts';
 import { createGuestAssets } from './source-guests.ts';
@@ -61,9 +62,10 @@ try {
       await wait(`d.querySelectorAll('.ap-map-card').length===${rows}&&d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'`);
       await settle();
       const name = `${width}-${height}-${coarse?'coarse':'fine'}-${rows}-${locale}`;
-      const frame = await guest(`const v=d.querySelector('[data-testid="map-viewport"]');return {height:v.getBoundingClientRect().height,coarse:d.querySelector('[data-testid="map-region"]').dataset.pointer==='coarse'}`);
+      const frame = await guest(`const v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect(),b=d.querySelector('[data-testid="rail-footer"]');
+        return {height:v.height,footer:!!b,coarse:d.querySelector('[data-testid="map-region"]').dataset.pointer==='coarse'}`);
       const expected = coarse ? 300 : rows === 2 || height === 500 ? 320 : rows === 4 ? 412 : 540;
-      check(`${name}:frame`, frame.height===expected&&frame.coarse===coarse, { ...frame, expected });
+      check(`${name}:frame`, frame.height === expected && frame.coarse === coarse && (height !== 500 || !frame.footer), { ...frame, expected });
       await guest(`d.querySelector('[data-testid="map-toolbar"]').scrollIntoView({block:'start'});return true`); await settle();
       await shot(`${name}-rail`);
       const tools = await guest(`return [...d.querySelectorAll('[data-testid="map-toolbar"] :is(.ap-map-tool,.ap-map-help-trigger)')].filter(n=>n.getClientRects().length).map(n=>{const r=n.getBoundingClientRect();return {id:n.dataset.testid,y:r.y,width:r.width,height:r.height}})`);
@@ -104,6 +106,122 @@ try {
   check('400%-coarse:header-and-switch-targets', zoomed.header.length===2&&zoomed.switchButtons.length===4&&[...zoomed.header,...zoomed.switchButtons].every(fits)&&zoomed.switchButtons.every((n: { y: number }, i: number) => i===0||n.y>=zoomed.switchButtons[i-1].bottom), zoomed);
   await guest(`d.querySelector('.ap-rail-chooser').scrollIntoView({block:'start'});return true`); await settle();
   await shot('400%-coarse-rail');
+
+  // These blocked tasks add a Needs you footer. Seed only after the no-bar control cases.
+  const editorial: BlockerItemInput[] = [
+    { id: 'review', kind: 'task', status: 'blocked', title: 'Review the complete publishing checklist, including sample exports and the notes for the next reviewer',
+      blocker: { category: 'review', reason: 'The first sample export is missing the captions. The second copy has the right captions, but the page breaks need another review before the checklist can be signed off.',
+        nextAction: 'Prepare a sample with captions and revised page breaks. Send the revised sample to the reviewer and record the result before continuing to publication.' } },
+    { id: 'publish', kind: 'task', title: 'Publish the revised sample', dependencies: ['review'] },
+    { id: 'draft', kind: 'task', status: 'done', title: 'Draft the outline' },
+  ];
+  seedArrowPlan(fx.reportMap, 'P-selected', 'Editorial checklist', editorial);
+  const resize = async (width: number, height: number, coarse = false) => {
+    await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: coarse });
+    await c.send('Emulation.setTouchEmulationEnabled', { enabled: coarse });
+    await evaluate(`document.querySelector('section[data-frame="panel"]').style.zoom='';qa.show(['panel'],${width});frame('panel').style.height='${height}px';true`);
+    await wait(`w.innerWidth===${width}&&w.innerHeight===${height}`);
+    await settle();
+  };
+  const openMap = async (id: string, title: string, tasks: number) => {
+    const sequence = await evaluate<number>(`qa.locale='en';qa.railPreferences={'rail-plan:M':${js(`source-alpha/${id}`)}};qa.reload('panel')`);
+    await wait(`qa.loaded.panel===${sequence}&&d.querySelector('[data-testid="plan-selector"] .oc-sdk-trigger')`);
+    await guest(`d.querySelector('[data-testid="plan-selector"] .oc-sdk-trigger').click()`);
+    await wait(`[...d.querySelectorAll('.oc-sdk-option-label')].some(n=>n.textContent===${js(title)})`);
+    await guest(`[...d.querySelectorAll('.oc-sdk-option-label')].find(n=>n.textContent===${js(title)}).closest('[role="option"]').click()`);
+    await wait(`d.querySelector('[data-testid="plan-view-map"] button')`);
+    await guest(`d.querySelector('[data-testid="plan-view-map"] button').click()`);
+    await wait(`d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'&&d.querySelectorAll('.ap-map-card').length===${tasks}&&d.querySelector('[data-testid="map-card-review"]')&&d.querySelector('[data-testid="incomplete-counts"]')&&d.querySelector('[data-testid="rail-footer"]')`);
+  };
+  await evaluate(`document.querySelector('section[data-frame="panel"] > h1').hidden=true;true`);
+  await resize(390, 1200);
+  await openMap('P-selected', 'Editorial checklist', 3);
+  const measure = async () => {
+    await guest('w.scrollTo(0,0)');
+    await settle();
+    return guest(`const box=id=>{const n=d.querySelector('[data-testid="'+id+'"]');if(!n)return null;
+      const {top,bottom,height}=n.getBoundingClientRect();return {top,bottom,height,client:n.clientHeight,scroll:n.scrollHeight}};
+      const button=d.querySelector('[data-testid="rail-footer"] .ap-footer-entry'),b=button.getBoundingClientRect();
+      return {width:w.innerWidth,height:w.innerHeight,coarse:d.querySelector('[data-testid="map-region"]').dataset.pointer==='coarse',
+        selected:d.querySelector('[data-testid="map-inspector"]').dataset.selected,viewport:box('map-viewport'),
+        inspector:box('map-inspector'),indicator:box('incomplete-counts'),footer:box('rail-footer'),unlocks:box('map-unlocks'),
+        footerUsable:button.contains(d.elementFromPoint(b.x+b.width/2,b.y+b.height/2))}`);
+  };
+  const select = async (task: string) => {
+    await activate(`map-card-${task}`);
+    await wait(`d.querySelector('[data-testid="map-inspector"]').dataset.selected===${js(task)}`);
+  };
+  const stacked = (m: Awaited<ReturnType<typeof measure>>) => m.viewport.bottom <= m.inspector.top &&
+    m.inspector.bottom <= m.indicator.top && Math.abs(m.footer.bottom - m.height) <= 1 && m.footerUsable;
+  await select('review');
+  const tall = await measure();
+  const captureSelection = async (content: string) => {
+    for (const mode of ['dark', 'light']) {
+      await evaluate(`qa.theme(${js(mode)});true`);
+      await wait(`d.documentElement.dataset.ocTheme===${js(mode)}`);
+      await settle();
+      await shot(`selected-${content}-${mode}`);
+    }
+  };
+  await captureSelection('long');
+  check('selected-tall:all-details-visible', stacked(tall) && tall.indicator.bottom <= tall.footer.top &&
+    tall.inspector.scroll <= tall.inspector.client && !!tall.unlocks && tall.unlocks.bottom <= tall.inspector.bottom, tall);
+  await select('draft');
+  const short = await measure();
+  await captureSelection('short');
+  check('selected-short:intrinsic-height', stacked(short) && short.inspector.scroll <= short.inspector.client &&
+    short.inspector.height < tall.inspector.height && Math.abs(short.viewport.height - tall.viewport.height) <= 1 &&
+    Math.abs(short.footer.top - tall.footer.top) <= 1, short);
+  await select('review');
+  await resize(390, 1000);
+  const compact = await measure();
+  check('selected-resize:uses-room-above-footer', stacked(compact) && compact.selected === 'review' &&
+    compact.inspector.height > 340 && compact.inspector.scroll > compact.inspector.client && compact.indicator.bottom <= compact.footer.top &&
+    compact.footer.top - compact.indicator.bottom <= compact.indicator.top - compact.inspector.bottom + 1, compact);
+  await activate('incomplete-counts-toggle');
+  const expanded = await measure();
+  check('selected-coverage:expanded-note-keeps-room', stacked(expanded) && expanded.indicator.bottom <= expanded.footer.top &&
+    expanded.indicator.height > compact.indicator.height && expanded.inspector.height < compact.inspector.height, expanded);
+  await activate('incomplete-counts-toggle');
+  await resize(390, 560);
+  const shrunk = await measure();
+  const reached = await guest(`const get=id=>d.querySelector('[data-testid="'+id+'"]'),i=get('map-inspector'),u=get('map-unlocks');
+    i.scrollTop=i.scrollHeight;w.scrollTo(0,d.scrollingElement.scrollHeight);
+    return {scrolled:i.scrollTop>0,unlocks:!!u&&u.getBoundingClientRect().bottom<=i.getBoundingClientRect().bottom,
+      indicator:get('incomplete-counts').getBoundingClientRect().bottom<=get('rail-footer').getBoundingClientRect().top}`);
+  check('selected-short-rail:overflow-reachable', stacked(shrunk) && shrunk.selected === 'review' &&
+    shrunk.inspector.scroll > shrunk.inspector.client && shrunk.inspector.height === 340 &&
+    reached.scrolled && reached.unlocks && reached.indicator, { ...shrunk, reached });
+  const scrollBefore = await guest(`w.__scrollInspector=d.querySelector('[data-testid="map-inspector"]');return w.__scrollInspector.scrollTop`);
+  // Resize just enough to replace the inspector, without changing its content or available cap.
+  await resize(390, 561);
+  await wait(`w.__scrollInspector!==d.querySelector('[data-testid="map-inspector"]')&&d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='review'&&d.querySelector('[data-testid="map-region"]').dataset.current==='true'`);
+  const scrollAfter = await guest(`return d.querySelector('[data-testid="map-inspector"]').scrollTop`);
+  check('selected-repaint:keeps-deep-scroll', scrollBefore > 100 && Math.abs(scrollAfter - scrollBefore) <= 1, { scrollBefore, scrollAfter });
+  await resize(390, 1200);
+  const grown = await measure();
+  check('selected-resize:space-restored', grown.selected === 'review' && stacked(grown) &&
+    grown.inspector.height === tall.inspector.height && grown.inspector.scroll <= grown.inspector.client, grown);
+  for (const [width, height] of [[320, 520], [844, 390]]) {
+    await resize(width, height, true);
+    await evaluate(`(()=>{const w=frame('panel').contentWindow;w.__beforePhonePost??=w.postMessage;w.postMessage=function(m,o){if(m?.type==='ready')m={...m,payload:{...m.payload,device:{formFactor:'phone',pointer:'coarse'}}};return w.__beforePhonePost.call(w,m,o)};qa.ready('panel');return true})()`);
+    await wait(`d.documentElement.dataset.deviceFormFactor==='phone'&&d.querySelector('[data-testid="map-region"]')?.dataset.pointer==='coarse'`);
+    const phone = await measure();
+    check(`selected-phone-${width}x${height}:unchanged-stack`, phone.selected === 'review' && phone.coarse &&
+      stacked(phone) && phone.viewport.height <= 300 && phone.inspector.height === 340 && phone.inspector.scroll > phone.inspector.client, phone);
+  }
+  seedArrowPlan(fx.reportMap, 'P-selected-large', 'Editorial checklist — 100 tasks', [
+    ...editorial, ...Array.from({ length: 97 }, (_, n) => ({ id: `sample-${n}`, kind: 'task' as const, title: `Check sample ${n + 1}` })),
+  ]);
+  await resize(390, 1080);
+  await openMap('P-selected-large', 'Editorial checklist — 100 tasks', 100);
+  await select('review');
+  const large = await measure();
+  check('selected-large-plan:retains-default-room', stacked(large) && large.viewport.height > tall.viewport.height &&
+    large.inspector.scroll > 340 && large.inspector.height >= Math.min(large.inspector.scroll, 340), large);
+  await guest('w.scrollTo(0,d.scrollingElement.scrollHeight)');
+  await settle();
+  await captureSelection('large-plan');
   check('console', browser.page.errors.length===0, browser.page.errors);
   writeFileSync(join(artifacts,'controls.json'), JSON.stringify({ evidence:'Synthetic host, source guests, disposable service; not physical phone or native host', before, checks },null,2));
   console.log(JSON.stringify({ before, checks:checks.length, failed:checks.filter(c=>!c.pass).length }));
