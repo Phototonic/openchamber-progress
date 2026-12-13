@@ -496,6 +496,11 @@ Changed-installation and invalid-payload failures map respectively to the frozen
 settle a journal due to a compare conflict is surfaced, not hidden by an earlier
 effect failure.
 
+Registering a source changes the Store, and publishing a binding writes the
+selection used by later requests. Neither step restarts the service or replaces
+its HTTP listener. A Setup request with no HTTP status failed in transport and
+is not a Setup refusal; the service exiting is one possible cause.
+
 The worker budget is the monotonic 17-second work deadline; it starts no process
 and keeps no launch counter (the wire accounting field `securitySpawns` remains and
 is always 0). The supervisor has an 18-second

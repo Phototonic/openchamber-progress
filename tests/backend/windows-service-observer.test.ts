@@ -2,7 +2,11 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {isolatedEnvironment} from '../fixtures/managed.ts';
-import {nativeService,NativeHarnessError,nativeHarnessCode,type Observation} from '../fixtures/windows-service-driver.ts';
+import {fixedRequestErrorCode,nativeService,NativeHarnessError,nativeHarnessCode,type Observation} from '../fixtures/windows-service-driver.ts';
+
+function assertTiming(elapsedMs:unknown,idleMs:unknown){
+  for(const ms of [elapsedMs,idleMs])assert.ok(typeof ms==='number'&&Number.isSafeInteger(ms)&&ms>=0,'expected a non-negative millisecond count');
+}
 
 test('native observer counts every process launch and legacy read of a worker, separately from health',{skip:process.platform==='win32',timeout:15000},async()=>{
   const root=fs.mkdtempSync('/tmp/opencode/native-observer-'),observations:Observation[]=[];
@@ -41,8 +45,11 @@ test('native trace names the failed source registration after a 200 expectation,
     const prefix='WINDOWS_MIGRATION_TRACE ';
     assert.equal(logs.length,1);
     assert.ok(logs[0].startsWith(prefix));
-    assert.deepEqual(JSON.parse(logs[0].slice(prefix.length)),{
+    const {elapsedMs,idleMs,...fields}=JSON.parse(logs[0].slice(prefix.length));
+    assertTiming(elapsedMs,idleMs);
+    assert.deepEqual(fields,{
       trace:'harness-failure',request:'fresh-register-source',checkpoint:'response-json',status:200,harnessCode:'native-harness-failed',
+      childExited:false,
     });
   }finally{await service.stop();}
 });
@@ -52,4 +59,34 @@ test('native harness failures expose fixed codes, never exception messages or pa
   assert.equal(nativeHarnessCode(new assert.AssertionError({message:'private fixture /fixture/secret'})),'native-assertion-failed');
   assert.equal(nativeHarnessCode(Object.assign(new Error('/fixture/private'),{name:'TimeoutError'})),'native-request-timeout');
   assert.equal(nativeHarnessCode(Object.assign(new Error('/fixture/private'),{code:'ENOENT'})),'native-harness-failed');
+});
+
+test('native trace keeps the fixed transport code when the socket closes before an HTTP response',{timeout:15000},async t=>{
+  const logs:string[]=[];
+  t.mock.method(console,'log',(line:string)=>logs.push(line));
+  const service=await nativeService({},()=>{},'tests/fixtures/windows-observer-probe.mjs');
+  try{
+    const route='/v1/setup/managed-step';
+    await service.request(route,{expectation:true},'fresh-expectation',{expectedStatus:200});
+    await assert.rejects(service.request(route+'?fixture=private-query',{disconnect:true},'fresh-register-source',{expectedStatus:200}),
+      {message:'native-harness-failed',code:'native-harness-failed'});
+    const prefix='WINDOWS_MIGRATION_TRACE ';
+    assert.equal(logs.length,1);
+    assert.ok(logs[0].startsWith(prefix));
+    const {requestErrorCode,elapsedMs,idleMs,...fields}=JSON.parse(logs[0].slice(prefix.length));
+    assertTiming(elapsedMs,idleMs);
+    assert.ok(['UND_ERR_SOCKET','ECONNRESET'].includes(requestErrorCode),'expected a fixed socket failure code');
+    assert.deepEqual(fields,{trace:'harness-failure',request:'fresh-register-source',checkpoint:'http',harnessCode:'native-harness-failed',childExited:false});
+  }finally{await service.stop();}
+});
+
+test('request error classifier reads only a string code on the error or its immediate Error cause',()=>{
+  const refused=Object.assign(new AggregateError([]),{code:'ECONNREFUSED'});
+  assert.equal(fixedRequestErrorCode(refused),'ECONNREFUSED');
+  assert.equal(fixedRequestErrorCode(new TypeError('private fetch failure',{cause:refused})),'ECONNREFUSED');
+  const unknown=Object.assign(new Error('ECONNRESET at /fixture/private'),{code:'ECONNRESET-private'});
+  assert.equal(fixedRequestErrorCode(new TypeError('private fetch failure',{cause:unknown})),'unrecognized-code');
+  assert.equal(fixedRequestErrorCode(new Error('wrapper',{cause:{code:'ECONNRESET'}})),undefined);
+  assert.equal(fixedRequestErrorCode(new Error('wrapper',{cause:new Error('nested',{cause:refused})})),undefined);
+  assert.equal(fixedRequestErrorCode(new DOMException('private abort reason','AbortError')),undefined);
 });
