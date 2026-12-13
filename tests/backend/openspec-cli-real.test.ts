@@ -93,28 +93,38 @@ function expectedApply(stdout: any): CommandApply {
   return { name, taskTrackingConfigured: stdout.taskTrackingConfigured, state: stdout.state, progress: { total: stdout.progress.total, complete: stdout.progress.complete }, trackedFiles: [...tracked].sort(byName), unavailableFiles: unavailable, tasks };
 }
 // The runner reports only `command-failed` for a start error, a non-zero exit or an error reply, so a flaky failure on a
-// shared runner says nothing about which. The command is started through this wrapper, which hands the runner the very same
-// child and keeps what it learned (how it ended, what it said on stdout and stderr) for the failure message; nothing else
-// differs except that stderr is read instead of discarded. The runner starts a command that failed fast with no reply once
-// more, which would hide the failure from a passing run: its events are kept too, and a retry is printed as a diagnostic.
+// shared runner says nothing about which. This wrapper hands the runner the same child, but reads stderr instead of
+// discarding it. Log only byte counts and fixed descriptions: arguments and child output may contain absolute paths.
+// The runner may start a command that failed fast with no reply once more. Print failed attempts even if the test passed.
 const spawnTrail: string[] = [];
-const retried: string[] = [];
+const failedSpawns: string[] = [];
 const keep = (line: string): void => { spawnTrail.push(line); if (spawnTrail.length > 12) spawnTrail.shift(); };
 const recordingSpawn: SpawnFunction = (program, args, options) => {
   const started = Date.now();
   const child = nodeSpawn(program, [...args], { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
-  let said = '';
-  let printed = '';
-  child.stderr?.on('data', (chunk: Buffer) => { if (said.length < 1500) said += chunk.toString('utf8'); });
-  child.stdout?.on('data', (chunk: Buffer) => { if (printed.length < 1500) printed += chunk.toString('utf8'); });
+  const stderrPrefix = Buffer.alloc(2048);
+  let stderrBytes = 0;
+  child.stderr?.on('data', (chunk: Buffer) => {
+    if (stderrBytes < stderrPrefix.length) chunk.copy(stderrPrefix, stderrBytes);
+    stderrBytes += chunk.length;
+  });
+  const executable = /^node(?:js)?(?:\.exe)?$/i.test(path.basename(program)) ? 'node' : 'openspec';
+  const commandArgs = executable === 'node' ? args.slice(1) : args;
+  let command = 'other';
+  switch (commandArgs[0]) {
+    case 'list': command = commandArgs.includes('--archived') ? 'list --archived' : 'list'; break;
+    case 'version': case 'store': case 'status': case 'instructions': command = commandArgs[0]; break;
+  }
   const note = (what: string, failed: boolean): void => {
-    // The stdout of a command that succeeded is its whole reply: only a failed one is quoted, and only its beginning.
-    const detail = `${said === '' ? '' : `; stderr: ${said.slice(0, 1500)}`}${failed && printed !== '' ? `; stdout: ${printed.slice(0, 1500)}` : ''}`;
-    const line = `${path.basename(program)} ${args.join(' ')}: ${what} after ${Date.now() - started} ms${detail}`;
+    const prefix = stderrPrefix.toString('utf8', 0, Math.min(stderrBytes, stderrPrefix.length));
+    const stderrKind = stderrBytes === 0 ? 'empty'
+      : /\b(?:EACCES|EPERM|EBUSY|ENOENT|ENOTDIR)\b/.test(prefix) ? 'filesystem'
+        : /^(?:node:internal\/|UnhandledPromiseRejection)/m.test(prefix) ? 'node-exception' : 'other';
+    const line = `${executable} ${command}: ${what} after ${Date.now() - started} ms; stderrBytes=${stderrBytes}; stderrKind=${stderrKind}`;
     keep(line);
-    if (failed) retried.push(line);
+    if (failed) failedSpawns.push(line);
   };
-  child.on('error', (error: NodeJS.ErrnoException) => note(`start error ${error.code ?? ''} ${error.message}`, true));
+  child.on('error', () => note('start error', true));
   child.on('close', (code, signal) => note(`exit ${code}${signal === null ? '' : ` signal ${signal}`}`, code !== 0));
   return child as unknown as ChildLike;
 };
@@ -214,8 +224,8 @@ for (const target of targets) {
     const violations: string[] = [];
     try { await runTarget(target, violations); } finally {
       // A command that failed once and passed on its retry still tells how it failed.
-      if (retried.length > 0) t.diagnostic(`commands that failed during ${target.label} (a retried one still passed):\n${retried.join('\n')}`);
-      retried.length = 0;
+      if (failedSpawns.length > 0) t.diagnostic(`commands that failed during ${target.label} (including any that later passed):\n${failedSpawns.join('\n')}`);
+      failedSpawns.length = 0;
       assert.deepEqual(violations, [], 'standalone process starts');
     }
   });
