@@ -6,9 +6,12 @@
 // host-ready path, and the run checks that the root data-device-pointer hook (applyDeviceHooks)
 // agrees with the map region. Touch emulation and synthetic hints are supporting evidence only, not
 // physical-phone certification.
-// Usage: node --experimental-strip-types tests/browser/phone-map-qa.ts [--source] --chromium <path> --artifacts <dir>
+// Usage: node --experimental-strip-types tests/browser/phone-map-qa.ts [--source] [--capture-before]
+//   --chromium <path> --artifacts <dir>
 //   writes results.json and screenshots into <dir>. Exits non-zero on the first failed check.
-// --capture-before records the landscape comparisons without requiring the enlarged canvas.
+// --capture-before is comparison evidence, not acceptance: it records landscape measurements
+// without asserting them, skips the landscape gesture/keyboard cases and the CDP post-pan tap
+// diagnostic, and runs the remaining checks (including portrait).
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -23,7 +26,7 @@ const POINTER_HOOK = PHONE_LAYOUT_HOOKS.pointer;
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts'), chromium = arg('--chromium') ?? process.env.CHROMIUM;
 const captureBefore = process.argv.includes('--capture-before');
-if (!artifacts || !chromium || !existsSync(chromium)) throw new Error('usage: phone-map-qa.ts [--source] --chromium <path> --artifacts <dir>');
+if (!artifacts || !chromium || !existsSync(chromium)) throw new Error('usage: phone-map-qa.ts [--source] [--capture-before] --chromium <path> --artifacts <dir>');
 mkdirSync(artifacts, { recursive: true });
 
 type Check = { id: string; pass: boolean; facts?: unknown };
@@ -509,7 +512,7 @@ try {
     const f=w.frameElement.getBoundingClientRect();
     const isBackground=(x,y)=>{const hit=d.elementFromPoint(x,y);return canvas.contains(hit)&&!hit?.closest('.ap-map-card')};
     let panAt=null;
-    for(let y=c.bottom-8;y>c.top+8&&!panAt;y-=8)
+    for(let y=c.bottom-8;y>=c.top+56&&!panAt;y-=8)
       for(let x=c.right-24;x>c.left+c.width/2;x-=16)
         if(isBackground(x,y)){panAt=[f.left+x,f.top+y];break;}
     return {top:c.top,bottom:c.bottom,height:c.height,footerTop:b.top,footerBottom:b.bottom,footerHeight:b.height,
@@ -529,8 +532,9 @@ try {
   await ready('panel');
   await wait('panel', `d.querySelector('${hook('map-title')}')?.textContent===${literal(landscapeTitle)}&&d.querySelector('${hook('rail-footer')}')`);
   await railTop();
-  for (const [width, height] of [[844,390], [812,375]]) {
+  for (const [width, height, inset] of [[844,390,47], [812,375,47], [667,375,0]]) {
     await resizeRail(width, height);
+    await withDevice('panel', { ...landscapeDevice, insets: { ...landscapeDevice.insets, left: inset } });
     for (const [theme, locale] of [['light','en'], ['dark','ru']]) {
       await evaluate(`qa.locale=${literal(locale)};qa.theme(${literal(theme)});qa.ready();true`);
       await wait('panel', `d.querySelector('${hook('map-follow-working')}').textContent===${literal(locale === 'en' ? 'Follow work' : 'Следить за работой')}`);
@@ -543,19 +547,21 @@ try {
     }
   }
   await resizeRail(844, 390);
+  await withDevice('panel', landscapeDevice);
   await evaluate(`qa.locale='en';qa.theme('light');qa.ready();true`);
   await railTop();
   if (!captureBefore) {
     const box = await railBox(), t = await transform('panel');
     if (!box.panAt) throw Error('No unobstructed landscape pan target');
-    await swipe(box.panAt, [box.panAt[0] - 48, box.panAt[1]]);
+    await swipe(box.panAt, [box.panAt[0], box.panAt[1] - 48]);
     await settle('panel');
     const moved = await transform('panel');
-    check('landscape-rail:background-swipe-pans-only', await scrollTop('panel') === 0 && Math.abs(moved.x - t.x + 48) < 2, { t, moved, box });
+    check('landscape-rail:background-swipe-pans-only', await scrollTop('panel') === box.scroll
+      && Math.abs(moved.y - t.y + 48) < 2 && moved.x === t.x && moved.zoom === t.zoom, { t, moved, box });
     const header = await need('panel', hook('progress-bar'));
     await swipe(header, [header[0], header[1] - 75]);
     await settle('panel');
-    check('landscape-rail:swipe-outside-canvas-scrolls', await scrollTop('panel') > 0 && (await transform('panel')).x === moved.x);
+    check('landscape-rail:swipe-outside-canvas-scrolls', await scrollTop('panel') > box.scroll && (await transform('panel')).y === moved.y);
     await withDevice('panel', { ...landscapeDevice, keyboard: 200 });
     await wait('panel', `d.documentElement.style.getPropertyValue('--ap-keyboard-height')==='200px'`);
     await guest('panel', `d.querySelector('${viewport}').scrollIntoView({block:'end'})`);

@@ -1011,8 +1011,8 @@ ${PHONE_CSS}
 /* Reuse the wide Map toolbar on a landscape touch rail with a footer. Keep controls in
    their existing order and let them wrap when labels or safe areas take the spare width. */
 @media (orientation:landscape){
-  @container ap-map (min-width:640px){
-    .ap[data-surface="panel"]:has(>.ap-rail-footer) .ap-map[data-pointer="coarse"] .ap-map-toolbar{padding-block:2px}
+  @container ap-map (min-width:620px){
+    .ap[data-surface="panel"]:has(>.ap-rail-footer) .ap-map[data-pointer="coarse"] .ap-map-toolbar{display:flex;padding-block:2px}
     .ap[data-surface="panel"]:has(>.ap-rail-footer) .ap-map[data-pointer="coarse"] .ap-map-toolbar>.ap-surface-view-switch{width:max-content;max-width:100%;flex:1 0 auto}
   }
 }
