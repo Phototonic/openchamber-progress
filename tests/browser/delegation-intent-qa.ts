@@ -43,6 +43,8 @@ function findChromium() {
 type Mode = 'pending' | 'reserved' | 'cancelled' | 'refused' | 'unavailable' | 'mismatch' | 'unsupported';
 let mode: Mode = 'pending';
 const REVISION = 5;
+// Keep a fixed, recent report in this run: only the delegation token changes.
+const reportedAt = new Date().toISOString();
 const ITEMS: Item[] = [
   { id: 'task-a', title: 'Write the export adapter', kind: 'task', status: 'pending' },
   { id: 'task-b', title: 'Подготовить русскую документацию к выпуску с длинным названием задачи', kind: 'task', status: 'pending' },
@@ -56,7 +58,7 @@ if (real) {
   real.declare(real.request({ assign: ['task-a', 'task-b'] }));
 }
 const plan = (): PlanSummary => ({
-  ...summary('plan-alpha', ITEMS, { title: 'Export pipeline', sessionId: S.M, revision: REVISION, structuralRevision: 2, cleanup: { state: 'visible', revision: 0 } } as Partial<PlanSummary>),
+  ...summary('plan-alpha', ITEMS, { title: 'Export pipeline', sessionId: S.M, revision: REVISION, structuralRevision: 2, reportedAt, cleanup: { state: 'visible', revision: 0 } } as Partial<PlanSummary>),
   ...(mode === 'unsupported' ? {} : { delegationToken: `token-${mode === 'mismatch' ? 'list-only' : mode}` }),
 } as PlanSummary);
 const declaration = (dispatched: boolean) => ({ oid: 'declaration-qa', coordinatorSessionId: S.M, declaredRevision: REVISION, taskIds: ['task-a', 'task-b'], dispatch: dispatched ? { tool: 'subagent', messageId: 'message-qa', callId: 'call-qa' } : null });
@@ -361,6 +363,10 @@ try {
 
   // ---------------------------------------------------------------- rail: pending (desktop width)
   await show(['panel', 'status'], 400);
+  await wait('panel', `d.querySelector('[data-testid="plan-view-list"] button')`, 'rail List entry');
+  if (!(await guest<boolean>('panel', `return d.querySelector('[data-testid="plan-view-list"] button')?.getAttribute('aria-pressed')==='true'`))) {
+    await click('panel', '[data-testid="plan-view-list"] button');
+  }
   await wait('panel', `d.querySelector('${ART} [data-testid="delegation-pending"]')`, 'pending note in the rail');
   const pending = await notes('panel');
   check('I2:rail-pending-on-declared-tasks-only', same(pending.map((n) => n.task), ['task-a', 'task-b']) && pending.every((n) => n.hook === 'delegation-pending' && n.intent === 'waiting' && n.text === 'Next sub-agent will take this'), pending);
