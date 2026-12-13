@@ -92,8 +92,30 @@ const wait = async (f: string, condition: string, ms = 20000) => {
   if (!ok) throw Error(`Timeout ${f}: ${condition}`);
 };
 const key = async (k: string, shift = false) => { for (const type of ['keyDown', 'keyUp']) await c.send('Input.dispatchKeyEvent', { type, key: k, code: k, modifiers: shift ? 8 : 0, windowsVirtualKeyCode: k === 'Tab' ? 9 : k === 'Escape' ? 27 : k === 'Home' ? 36 : k === 'ArrowDown' ? 40 : 13, ...(k === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}) }); };
-const click = async (f: string, selector: string, touch = false, duringPress?: () => Promise<void>) => {
-   const p = await evaluate<number[]>(`(async()=>{const fr=frame(${js(f)}),selector=${js(selector)};fr.contentDocument.querySelector(selector)?.scrollIntoView({block:'center'});fr.scrollIntoView();await new Promise(r=>requestAnimationFrame(r));const n=fr.contentDocument.querySelector(selector);if(!n)throw Error('Missing '+selector);const a=n.getBoundingClientRect(),b=fr.getBoundingClientRect();if(!a.width||!a.height)throw Error('Hidden '+selector);const x=a.x+b.x+Math.min(12,a.width/2),y=a.y+b.y+Math.min(12,a.height/2);if(!n.contains(fr.contentDocument.elementFromPoint(x-b.x,y-b.y)))throw Error('Obscured '+selector);return [x,y]})()`);
+const click = async (f: string, selector: string, touch = false, duringPress?: () => Promise<void>, settle = false) => {
+  const p = await evaluate<number[]>(`(async()=>{
+    const fr=frame(${js(f)}),selector=${js(selector)},doc=fr.contentDocument;
+    doc.querySelector(selector)?.scrollIntoView({block:'center'});fr.scrollIntoView();
+    let last,reason='Missing';
+    for(let i=0;i<${settle ? 30 : 1};i++){
+      await new Promise(r=>requestAnimationFrame(r));
+      const n=doc.querySelector(selector);
+      if(n){
+        const a=n.getBoundingClientRect(),b=fr.getBoundingClientRect();
+        const px=a.x+Math.min(12,a.width/2),py=a.y+Math.min(12,a.height/2),x=b.x+px,y=b.y+py;
+        if(!a.width||!a.height)reason='Hidden';
+        else if(!n.contains(doc.elementFromPoint(px,py))||document.elementFromPoint(x,y)!==fr)reason='Obscured';
+        else{
+          if(!${settle}||(last?.node===n&&last.x===x&&last.y===y))return [x,y];
+          last={node:n,x,y};
+          reason='Unstable';
+          continue;
+        }
+      }else reason='Missing';
+      last=undefined;
+    }
+    throw Error(reason+' '+selector);
+  })()`);
   if (touch) { await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: p[0], y: p[1] }] }); await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
   else for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
     await c.send('Input.dispatchMouseEvent', { type, x: p[0], y: p[1], button: 'left', clickCount: 1 });
@@ -546,8 +568,18 @@ try {
   await shot('rule-list');
   for (const surface of ['panel', 'page']) {
     await evaluate(`qa.show(${js(surface)},${surface === 'panel' ? 600 : 1200});true`);
-    // Let the board frame take its desktop width before clicking the List tab by its position.
-    if (surface === 'page') { await wait(surface, `w.innerWidth>=1100&&!d.documentElement.hasAttribute('data-device-pointer')`); await progressUi.view(surface, 'list'); }
+    if (surface === 'page') {
+      const list = '[data-testid="plan-view-list"] button';
+      // Showing the desktop frame can remeasure/repaint the retained Map. Width alone
+      // is not an input boundary. Wait for this reading, then for the actual hit target
+      // to survive layout across frames before delivering one native click.
+      await wait(surface, `w.innerWidth>=1100&&!d.documentElement.hasAttribute('data-device-pointer') &&
+        d.querySelector('[data-testid="plan-row-plan-alpha"][data-source="${SRC}"]')?.getAttribute('aria-selected')==='true' &&
+        d.querySelector('[data-testid="map-region"]')?.dataset.current==='true' &&
+        d.querySelector('[data-testid="plan-view-map"] button')?.getAttribute('aria-pressed')==='true'`);
+      await click(surface, list, false, undefined, true);
+      await wait(surface, `d.querySelector('${list}')?.getAttribute('aria-pressed')==='true'`);
+    }
     await wait(surface, `!!d.querySelector('[data-testid="item-main"]')`);
     if (surface === 'panel') await sheet();
     await click(surface, open('main'));

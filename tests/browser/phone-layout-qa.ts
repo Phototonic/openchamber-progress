@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { startPhoneShell } from './phone-layout-shell.ts';
 import { chromiumPath, launchChromium } from './phone-cdp.ts';
 import { progressInput } from './progress-qa.ts';
+import { idleRefreshTraffic, type RefreshRequest } from './refresh-traffic-qa.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -163,6 +164,8 @@ try {
     check(`${id}:no-horizontal-overflow`, o.ok, o);
     if (targets) { const small = await smallTargets(f); check(`${id}:touch-targets-44`, small.length === 0, small); }
   };
+  // The rail has no Settings gear: Settings is a row of its More menu.
+  const surfaceMenus = (f: string) => f === 'panel' ? ['more'] : ['settings', 'more'];
   const origin = `http://127.0.0.1:${fx.port}/`;
   const loaded = (url: string) => Promise.all([c.once('Page.loadEventFired'), c.send('Page.navigate', { url })]);
   const actualZoom = async () => {
@@ -182,8 +185,9 @@ try {
         await evaluate(`qa.show(${js(f)},${size.width},${size.height});true`);
         await wait(f, `d.querySelector('[data-testid="plan-view"]')&&w.innerWidth===${size.width}`, 'reading at actual browser zoom');
         await layout(f, `${f}-browser-zoom-${factor}`, false);
-        for (const owner of ['settings', 'more']) {
+        for (const owner of surfaceMenus(f)) {
           const hook = `[data-testid="${owner}-trigger"]`;
+          await wait(f, `d.querySelector(${js(hook)})`, `${owner} trigger at actual browser zoom`);
           await guest(f, `w.focus();d.querySelector(${js(hook)}).focus();return true`);
           await key('ArrowDown');
           await wait(f, `!d.querySelector('[data-testid="${owner}-popup"]').hidden&&d.activeElement.matches('[role="menuitem"]')`, 'keyboard menu at actual browser zoom');
@@ -402,9 +406,8 @@ try {
       if (f === 'panel') await listPanel(); else await boardDetail();
       await layout(f, `${f}-${label}`, false);
       await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
-      const settings = '[data-testid="settings-trigger"]', more = '[data-testid="more-trigger"]';
-      // The rail has no Settings gear: its Settings is a row of More.
-      for (const [trigger, popup] of f === 'panel' ? [[more, 'more-popup']] : [[settings, 'settings-popup'], [more, 'more-popup']]) {
+      for (const owner of surfaceMenus(f)) {
+        const trigger = `[data-testid="${owner}-trigger"]`, popup = `${owner}-popup`;
         await click(f, trigger);
         await wait(f, `!d.querySelector('[data-testid="${popup}"]').hidden`, 'open menu in forced colours');
         check(`${f}-${label}-${popup}-focus-visible`, await guest(f, `const n=d.activeElement;return n?.matches('[role="menuitem"]')&&w.getComputedStyle(n).outlineStyle==='solid'`));
@@ -434,7 +437,6 @@ try {
   // ============================================================ request and host-message invariants
   // Hidden pause (labelled visibility seam): a hidden rail sends no reads while the board completes
   // two ordinary list polls; becoming visible resumes it. Then the steady cadence has no per-task reads.
-  const mark = await evaluate<number>('qa.requests.length');
   await guest('panel', `Object.defineProperty(d,'visibilityState',{configurable:true,get:()=>'hidden'});d.dispatchEvent(new Event('visibilitychange'));return true`);
   const hiddenAt = await evaluate<number>('qa.requests.length');
   await evaluate(`new Promise((r,j)=>{const end=performance.now()+20000;const t=()=>qa.requests.slice(${hiddenAt}).filter(q=>q.frame==='page'&&q.path==='/v1/plans').length>=2?r(true):performance.now()>end?j(new Error('page polls')):setTimeout(t,100);t()})`);
@@ -443,16 +445,17 @@ try {
   await guest('panel', `delete d.visibilityState;d.dispatchEvent(new Event('visibilitychange'));return true`);
   await evaluate(`new Promise((r,j)=>{const end=performance.now()+20000;const t=()=>qa.requests.slice(${hiddenAt}).some(q=>q.frame==='panel'&&q.path==='/v1/plans')?r(true):performance.now()>end?j(new Error('resume')):setTimeout(t,100);t()})`);
   const steadyAt = await evaluate<number>('qa.requests.length');
-  await evaluate(`new Promise((r,j)=>{const end=performance.now()+20000;const t=()=>qa.requests.slice(${steadyAt}).filter(q=>q.frame==='panel'&&q.path==='/v1/plans').length>=2?r(true):performance.now()>end?j(new Error('steady polls')):setTimeout(t,100);t()})`);
-  const steady = await evaluate<any[]>(`qa.requests.slice(${steadyAt}).filter(q=>q.frame==='panel')`);
-  const times = steady.filter((q) => q.path === '/v1/plans').map((q) => q.at);
-  check('requests:steady-no-per-task-reads', steady.every((q) => ['/health', '/v1/plans'].includes(q.path)), steady.map((q) => q.path));
-  check('requests:cadence-unchanged', times.length >= 2 && times.slice(1).every((t, i) => t - times[i] >= 2500), times.slice(1).map((t, i) => Math.round(t - times[i])));
+  // Three health starts delimit two complete refresh cycles. A third, still in
+  // flight, is not counted as a completed sample.
+  await evaluate(`new Promise((r,j)=>{const end=performance.now()+20000;const t=()=>qa.requests.slice(${steadyAt}).filter(q=>q.frame==='panel'&&q.path==='/health').length>=3?r(true):performance.now()>end?j(new Error('steady polls')):setTimeout(t,100);t()})`);
+  const steady = await evaluate<RefreshRequest[]>(`qa.requests.slice(${steadyAt}).filter(q=>q.frame==='panel')`);
+  const traffic = idleRefreshTraffic(steady, { plan: 'P-phone', source: 'source-fixture' });
+  check('requests:steady-no-per-task-reads', traffic.valid && traffic.bounded && traffic.completed, traffic);
+  check('requests:cadence-unchanged', traffic.cadence, traffic.intervals);
   const all = await evaluate<any[]>('qa.requests');
   check('requests:no-writes', all.every((q) => q.method === 'GET'), all.filter((q) => q.method !== 'GET').map((q) => q.path));
   const surfaces = await evaluate<any[]>(`qa.messages.filter(m=>m.type==='open-surface').map(m=>m.payload)`);
   check('host:no-guessed-open-surface-payload', surfaces.every((p) => p && Object.keys(p).join() === 'surfaceId'), surfaces);
-  void mark;
   }
   await actualZoom();
   check('runtime:no-console-errors', c.errors.length === 0, c.errors);

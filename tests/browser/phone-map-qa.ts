@@ -103,7 +103,10 @@ try {
     if (!ok) throw new Error(`timed out waiting (${f}): ${what}`);
   };
   /** Until the guest page's scroll position holds still for 12 frames (fling momentum ends). */
-  const settle = (f: string) => evaluate(`(async()=>{const d=frame(${literal(f)}).contentDocument;let last=-1,same=0;for(let i=0;i<600&&same<12;i++){const now=d.scrollingElement.scrollTop;same=now===last?same+1:0;last=now;await new Promise(r=>requestAnimationFrame(r))}return true})()`);
+  const settle = async (f: string) => {
+    const stable = await evaluate<boolean>(`(async()=>{const d=frame(${literal(f)}).contentDocument;let last=-1,same=0;for(let i=0;i<600&&same<12;i++){const now=d.scrollingElement.scrollTop;same=now===last?same+1:0;last=now;await new Promise(r=>requestAnimationFrame(r))}return same>=12})()`);
+    if (!stable) throw Error(`Guest scroll did not settle (${f})`);
+  };
   const frames2 = () => evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   const hook = (id: string) => `[data-testid="${id}"]`;
   const region = hook('map-region'), viewport = hook('map-viewport'), inspector = hook('map-inspector');
@@ -305,25 +308,37 @@ try {
   await tap(await need('page', hook('map-zoom-in')));
   check('board-zoom-button-tap', (await transform('page')).zoom > z);
   await tap(await need('page', hook('map-fit-all')));
-  // Page scroll: a swipe outside the canvas scrolls the guest page; on the canvas it pans instead.
-  // A short host frame makes the compact map's surrounding content scrollable. Swipe the progress
-  // bar, not the Map|List toolbar: that toolbar now sits directly above the gesture-owning canvas.
+  // Compare gestures at the same height, with room to pan the map and a separately
+  // verified page-scroll control. Run the canvas gesture first so a page fling and
+  // the intervening iframe resize cannot contaminate the no-scroll measurement.
   await evaluate(`frame('page').style.height='600px';true`); await wait('page','w.innerHeight===600');
+  await guest('page', `d.querySelector('${hook('map-focus-current')}').scrollIntoView({block:'center'});return true`); await settle('page');
+  await tap(await need('page', hook('map-focus-current')));
+  await wait('page', `d.querySelector('${hook('map-zoom-level')}')?.textContent==='100%'`, 'readable canvas framing before swipe');
+  await guest('page', `d.querySelector('${viewport}').scrollIntoView({block:'center'});return true`); await settle('page');
+  const distance = 120;
+  const pan = await guest<{ start: [number, number]; end: [number, number]; hit: boolean; travel: number }>('page', `
+    const n=d.querySelector('${viewport}'),v=n.getBoundingClientRect(),f=w.frameElement.getBoundingClientRect();
+    const x=(v.left+v.right)/2,y=(v.top+v.bottom)/2,start=y+${distance}/2,end=y-${distance}/2;
+    const hits=py=>n.contains(d.elementFromPoint(x,py))&&w.parent.document.elementFromPoint(f.x+x,f.y+py)===w.frameElement;
+    const cards=[...n.querySelectorAll('.ap-map-card')].map(card=>card.getBoundingClientRect());
+    return {start:[f.x+x,f.y+start],end:[f.x+x,f.y+end],hit:hits(start)&&hits(end),travel:Math.max(...cards.map(r=>r.bottom))-v.bottom}`);
+  check('board-canvas-swipe-has-travel-and-visible-target', pan.hit && pan.travel >= distance, pan);
+  const s1 = await scrollTop('page'), tc = await transform('page');
+  await swipe(pan.start, pan.end, 10);
+  await settle('page');
+  const s2 = await scrollTop('page'), tm = await transform('page');
+  check('board-canvas-swipe-pans-not-scrolls', s2 === s1 && Math.abs(tm.y - tc.y + distance) < 2 && tm.zoom === tc.zoom, { s1, s2, tc, tm });
+
+  // Swipe the progress bar, not the view switch next to the gesture-owning canvas.
   await guest('page', `w.scrollTo(0,0);return true`); await settle('page');
   const top0 = await scrollTop('page');
   const header = await need('page', '[data-testid="progress-bar"]');
   await swipe(header, [header[0], Math.max(10,header[1] - 120)], 10);
+  await settle('page');
   const scrolled = await scrollTop('page') - top0;
   check('board-page-scrolls-outside-canvas', scrolled > 0, { top0, scrolled });
-  // A touch fling keeps scrolling after the finger lifts: let it come to rest first.
-  await settle('page');
   await evaluate(`frame('page').style.height='844px';true`); await wait('page','w.innerHeight===844');
-  await guest('page', `d.querySelector('${viewport}').scrollIntoView({block:'center'});return true`); await settle('page');
-  const s1 = await scrollTop('page'), tc = await transform('page');
-  const mid = await need('page', viewport);
-  await swipe([mid[0], mid[1] + 60], [mid[0], mid[1] - 60], 10);
-  const s2 = await scrollTop('page'), tm = await transform('page');
-  check('board-canvas-swipe-pans-not-scrolls', s2 === s1 && tm.y < tc.y - 100, { s1, s2, tc, tm });
   // CDP touch emulation can suppress the first tap after a pan, including on independent native
   // controls. Compare that boundary, without retries; first-tap product acceptance is above.
   {
