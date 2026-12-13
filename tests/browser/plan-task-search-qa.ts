@@ -2473,23 +2473,48 @@ try {
       updates.push({ id: step.id, revision: step.revision, mode: 'concurrent two-surface refresh including ordinary poll', reportMs: committedAt - start, observations });
     }
     await shot('page-after-structural', plan, 0);
+    // The final replay can invalidate the Needs you cursor even after List detail
+    // is current. Wait until both guests consume the terminal inbox window for
+    // that revision and have no continuation outstanding. This fixture has only
+    // one source plan feeding the inbox; use its revision, not a magic row count.
+    const finalRevision = replay.steps.at(-1)!.revision;
+    const idle = await evaluate<{ replyMark: number; requestMark: number; inbox: unknown[] } | null>(`(async()=>{
+      const surfaces=['panel','page'],end=performance.now()+20000;
+      while(performance.now()<end){
+        const terminal=surfaces.map(f=>qa.largeInbox.filter(r=>r.frame===f).at(-1));
+        if(terminal.every(r=>r?.consumed&&r.complete&&r.revisions.length===1&&r.revisions[0]===${finalRevision})
+          && !qa.largeInbox.some(r=>surfaces.includes(r.frame)&&!r.consumed)){
+          for(const f of surfaces){const w=frame(f).contentWindow;w.__paints.length=0;w.__paintAt.length=0}
+          return {replyMark:qa.replies.length,requestMark:qa.requests.length,inbox:terminal};
+        }
+        await new Promise(r=>requestAnimationFrame(r));
+      }
+      return null;
+    })()`);
+    if (!idle) {
+      facts.largeInbox = await evaluate(`qa.largeInbox.slice(-12)`);
+      throw Error('Timed out awaiting consumed complete inbox coverage for the final replay revision');
+    }
+    facts.largeIdleStart = idle.inbox;
     // Two actual completed ordinary polls, not a fixed sleep or an assumed poll period.
-    const idleMark = await evaluate<number>('qa.replies.length');
-    const idleRequestMark = await evaluate<number>('qa.requests.length');
-    for (const surface of ['panel', 'page']) await guest(surface, `w.__paints.length=0;w.__paintAt.length=0;return true`);
+    const { replyMark: idleMark, requestMark: idleRequestMark } = idle;
     await wait('page', `['panel','page'].every(f=>qa.replies.slice(${idleMark}).filter(r=>r.frame===f&&r.path==='/v1/plans'&&r.status===200).length>=2)`, 'two completed ordinary polls');
     // Page and rail only: Work Status never sends reportedDurations, so its detail reads would look like heads.
     const idleReplies = await evaluate<any[]>(`qa.replies.slice(${idleMark}).filter(r=>r.frame==='page'||r.frame==='panel')`);
+    const idleTraffic = await evaluate<any[]>(`qa.requests.slice(${idleRequestMark}).filter(q=>q.frame==='page'||q.frame==='panel').map(q=>({frame:q.frame,method:q.method,path:q.path,at:Math.round(q.at),plan:q.query?.plan,session:q.query?.session,continuation:!!q.query?.cursor,durations:q.query?.reportedDurations!==undefined}))`);
     const idlePaints = await Promise.all(['panel', 'page'].map(f => paints(f)));
     // At most one first-page head per completed poll per surface (one plan with ready detail each).
+    const idleDetailRequests = idleTraffic.filter(q => q.path === '/v1/plan' && (q.continuation || q.durations)).length;
     const idlePolls = idleReplies.filter(r => r.path === '/v1/plans' && r.status === 200).length, idleHeads = idleReplies.filter(r => r.path === '/v1/plan' && r.head).length;
-    const idlePass = !idleReplies.some(r => r.path === '/v1/plan' && !r.head) && idleHeads <= idlePolls && idlePaints.every(p => p.length === 0);
+    const idlePass = idleDetailRequests === 0 && !idleReplies.some(r => r.path === '/v1/plan' && !r.head) && idleHeads <= idlePolls && idlePaints.every(p => p.length === 0);
     if (!idlePass) facts.largeIdleFailure = {
-      requests: await evaluate(`qa.requests.slice(${idleRequestMark}).filter(q=>q.frame==='page'||q.frame==='panel').map(q=>({frame:q.frame,method:q.method,path:q.path,at:Math.round(q.at),plan:q.query?.plan,session:q.query?.session,continuation:!!q.query?.cursor,durations:!!q.query?.reportedDurations}))`),
+      requests: idleTraffic,
       paintAt: await Promise.all(['panel', 'page'].map(s => guest(s, `return w.__paintAt`))),
     };
-    check('large:unchanged-polls-no-detail-or-repaint', idlePass, undefined, { detail: idleReplies.filter(r => r.path === '/v1/plan' && !r.head).length, heads: idleHeads, polls: idlePolls, paints: idlePaints });
-    perf.idle = { completedPollsPerSurface: 2, detailRequests: idleReplies.filter(r => r.path === '/v1/plan' && !r.head).length, dataRepaints: idlePaints.map(p => p.length) };
+    // Retain the failed outcome but still exercise hidden continuation retirement and Work Status.
+    const idleCheck = 'large:unchanged-polls-no-detail-or-repaint';
+    results.push({ id: idleCheck, pass: idlePass, facts: [JSON.stringify({ detail: idleDetailRequests, heads: idleHeads, polls: idlePolls, paints: idlePaints })] });
+    perf.idle = { completedPollsPerSurface: 2, detailRequests: idleDetailRequests, dataRepaints: idlePaints.map(p => p.length) };
 
     await evaluate(`qa.holds.push({tag:'large-hidden',path:'/v1/plan',frame:'page',cursor:true});true`);
     await reloadGuest('page');
@@ -2516,6 +2541,7 @@ try {
     check('large:no-proxy-errors', JSON.stringify(await evaluate('qa.errors')) === '[]');
     check('large:no-guest-errors', pageErrors().length === 0);
     for (const g of gates) check(`large:budget:${g.id}`, g.pass, [g.limit], g.observed);
+    if (!idlePass) failure = `${idleCheck} failed`;
     throw new OnlyDone();
   }
 
