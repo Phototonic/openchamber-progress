@@ -290,6 +290,10 @@ async function verifyStaleControlContrast() {
 }
 
 async function verifyBusyRetryContrast(progress: string) {
+  check('busy-retry-keeps-keyboard-focus', await guest('panel', `return ${focusAt(progress)} && ${retryBusy(progress)}`));
+  // The color sampler composites flat fills, not the kit's focus gradient.
+  // Measure the actual held request at rest, then return to the same control.
+  await guest('panel', `d.activeElement.blur()`);
   await evaluate('qa.dark=false;qa.ready();true');
   await wait('panel', `d.documentElement.dataset.ocTheme==='light' && ${retryBusy(progress)}`);
   const [light] = await controlContrast([progress]);
@@ -300,6 +304,7 @@ async function verifyBusyRetryContrast(progress: string) {
   const [forced] = await controlContrast([progress]);
   check('forced-colors-busy-retry-uses-gray-text', forced.color === grayText && forced.opacity === '1', { grayText, ...forced });
   await c.send('Emulation.setEmulatedMedia', { features: [] });
+  await tabTo('panel', progress);
 }
 // Plan state word in the rail, board and Work Status: the selected plan's own report leads its
 // header with one word and the whole-plan count, apart from the session or board inbox count.
