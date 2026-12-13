@@ -796,12 +796,15 @@ when tests fail. Its JSONL contains only fixed stages, error **classes** (platfo
 filesystem, storage, setup, test or timeout), allowlisted codes, timings, process
 launch/legacy-read counts, marker/lock/expectation/record/selector booleans,
 capture-enabled and migration-phase observations. Fixed harness codes distinguish
-assertion/request/proxy-budget failures from product refusals. It contains no raw
-logs, paths, SIDs, auth, commands or database content. Expected injected failures
-and the final state are recorded. This gate is prepared for the native runner;
-Linux checks alone do **not** establish that it passes or identify a reporter's
-particular Windows syscall failure. A passing run is not Windows desktop host
-installation or managed companion-delivery certification.
+assertion/request/proxy-budget failures from product refusals. A `harness-failure`
+record gives the request's fixture phase, checkpoint and HTTP status if received,
+even when no normal observation was available. The native job checks this with a
+synthetic invalid source-registration reply after a successful expectation.
+The trace contains no raw logs, paths, SIDs, auth, commands or database content.
+Expected injected failures and the final state are recorded. This gate is
+prepared for the native runner; Linux checks alone do **not** establish that it
+passes or identify a reporter's particular Windows syscall failure. A passing
+run does not certify Windows desktop host installation or managed companion delivery.
 
 The native implementation adds no separate binary or compilation requirement for
 users. It uses the existing bundled JavaScript, ordinary Windows file identity
