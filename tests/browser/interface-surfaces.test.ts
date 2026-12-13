@@ -26,6 +26,7 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
   const nodes: any[] = [];
   const shells: any[] = [], maps: any[] = [], lists: any[] = [];
   const frameWindow = { innerWidth: 390, addEventListener() {} };
+  const document = { activeElement: undefined as unknown, body: {}, addEventListener() {}, getElementById: () => null, querySelector: () => null };
   const el = (_tag: string, _class = '', text = ''): any => ({ text, dataset: {}, classList: { add() {} }, childNodes: [], append(...children: any[]) { this.childNodes.push(...children); nodes.push(...children); }, after(...children: any[]) { nodes.push(...children); }, setAttribute() {}, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] });
   const components = { el, allDone: () => {}, ProgressShell: class {
       activePanel: string | null = null; selected: string | null = null; key = 'frame-key'; opened: unknown[][] = [];
@@ -52,7 +53,7 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
   const exports: any = {};
   const exposed = surface === 'status' ? 'statusProgress, messages' : surface === 'page' ? 'planList, labelsFor, boardTop, currentTask, surface, footer' : 'picker, railFooter';
   const historyIntent = surface === 'page' ? `exports.historyIntent = (key,stage='detail') => { pendingTask = { key, item:'I1', title:'Fixture task', stage, origin:stage==='detail'?'history':'search' }; }; exports.surfacePanel = kind => { shell.activePanel = kind; }; exports.pendingIntent = () => pendingTask; exports.boardContext = vc => { frame = vc; };` : '';
-  runInNewContext(`${js}\nObject.assign(exports, { ${exposed} });\n${historyIntent}`, { exports, queueMicrotask, document: { addEventListener() {}, getElementById: () => null }, window: frameWindow, require: (path: string) => {
+  runInNewContext(`${js}\nObject.assign(exports, { ${exposed} });\n${historyIntent}`, { exports, queueMicrotask, document, window: frameWindow, require: (path: string) => {
     if (overrides[path]) return overrides[path];
     if (childPlanProgressModules[path]) return childPlanProgressModules[path];
     // Every real context has the frame's overlay owner; these contexts open none.
@@ -70,14 +71,14 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
     if (path.endsWith('/primitives.ts')) return { segmentedBar: (_s: any, label: string) => ({ text: label }), stateChip: ({ count, label }: any) => count ? { text: `${count} ${label}` } : null, warningLine: (text: string) => ({ text }), icon: () => ({ text: '' }) };
     if (path === '@openchamber/sdk/ui') return { mountList(_holder: any, options: any) { nodes.push(...options.items.map((item: any) => ({ text: item.title }))); } };
     if (path.endsWith('/components.ts')) return components;
-    if (path.endsWith('/dependency-map-view.ts')) return { createMapFrame: () => ({ sync(...args: any[]) { maps.push(args); }, paint() { nodes.push({ dataset: { testid: 'painted-map' } }); }, listTargets() {} }) };
+    if (path.endsWith('/dependency-map-view.ts')) return { createMapFrame: () => ({ sync(...args: any[]) { maps.push(args); }, paint() { nodes.push({ dataset: { testid: 'painted-map' } }); }, listTargets() {}, retire() {} }) };
     if (path.endsWith('/default-view.ts')) return defaultView;
     if (path.endsWith('/cleanup.ts')) return cleanup;
     if (path.endsWith('/refresh.ts')) return { RecentMemory: class {} };
     if (path.endsWith('/search.ts')) return { SearchController: noopController };
     if (path.endsWith('/search-view.ts')) return { NO_DRAFT: {}, boardBar: () => el('div'), unavailableNote: () => el('div') };
     if (path.endsWith('/capture-comparison.ts')) return { CaptureController: noopController };
-    if (path.endsWith('/reporting-health.ts')) return { ReportingHealth: noopController };
+    if (path.endsWith('/reporting-health.ts')) return { ReportingHealth: class extends noopController { retire() {} } };
     if (path.endsWith('/reporting-health-view.ts')) return { reportingHealthBlock: () => ({ text: '' }) };
     if (path.endsWith('/cleanup-view.ts')) return { cleanupNotice: () => null, cleanupBlock: () => el('div') };
     if (path.endsWith('/setup.ts')) return { setupBlock: () => ({ text: '' }), reloadNote: () => null };
@@ -87,7 +88,7 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
     if (path.endsWith('/inbox-view.ts')) return { CompactInbox, hiddenInboxAction: () => [], railInbox: () => null, inboxSection: (inbox: unknown, _env: unknown, options: unknown) => ({ dataset: { testid: 'needs-you-inbox' }, inbox, options }) };
     return {};
   } });
-  return { spec, nodes, exports, shells, maps, lists, window: frameWindow, rendered: () => nodes.map(n => n?.text ?? '').join(' ') };
+  return { spec, nodes, exports, shells, maps, lists, document, window: frameWindow, rendered: () => nodes.map(n => n?.text ?? '').join(' ') };
 }
 
 function shellContext() {
@@ -153,8 +154,7 @@ test('rail reconciles a previous plan panel before choosing the cached plan Map 
 
 test('rail: the footer bar ends every plan view after the reading, and a surface panel paints none', async () => {
   let alerts: unknown[] = [];
-  const retried: string[] = [];
-  const alert = (id: string) => ({ dataset: { testid: `${id}-alert` }, querySelectorAll: () => [{ closest: () => ({ dataset: { testid: `${id}-retry` } }), addEventListener: () => retried.push(id) }] });
+  const alert = (id: string) => ({ dataset: { testid: `${id}-alert` } });
   const part = (id: string) => ({ id, group: { text: id, dataset: { testid: `${id}-group` }, querySelector: () => ({ dataset: { testid: `${id}-entry` } }) }, alerts: alerts.filter((a: any) => a.dataset.testid === `${id}-alert`) });
   const overrides = {
     '../shared/census-view.ts': { runClaim: () => null, railSubagents: () => part('subagents') },
@@ -186,7 +186,6 @@ test('rail: the footer bar ends every plan view after the reading, and a surface
   assert.equal(box.dataset.testid, 'rail-footer-alerts', 'the alerts lead the bar');
   assert.deepEqual(box.childNodes.map((n: any) => n.dataset.testid), ['subagents-alert', 'needs-you-alert']);
   assert.deepEqual(withAlerts.childNodes.at(-1).childNodes.map((n: any) => n.dataset.testid), ['subagents-group', 'needs-you-group']);
-  assert.deepEqual(retried.sort(), ['needs-you', 'subagents'], 'each retry hands focus to its own entry on success');
   alerts = [];
   for (const panel of ['sessions', 'setup', 'troubleshooting']) {
     let closed = 0;
@@ -226,17 +225,77 @@ test('rail: an open sheet stays while its entry only waits for a first read, and
   }
 });
 
-test('rail: a successful bar retry focuses its entry; the device-store retry says saved choices came back', () => {
-  const h = surfaceHarness('panel');
-  const handoffs: any[] = [], clicks: Record<string, () => void> = {};
-  const vc: any = { overlay: { reading: 'reading', current: () => null, close: () => false }, handoff: (h: any) => handoffs.push(h) };
-  const retry = (hook: string) => ({ querySelectorAll: () => [{ closest: () => ({ dataset: { testid: hook } }), addEventListener: (_: string, f: () => void) => { clicks[hook] = f; } }] });
-  const part = { id: 'needs-you', group: { dataset: {}, querySelector: () => ({ dataset: { testid: 'needs-you-toggle' } }) }, alerts: [retry('needs-you-retry'), retry('needs-you-device-retry')] };
-  h.exports.railFooter(vc, [part]);
-  clicks['needs-you-retry']!(); clicks['needs-you-device-retry']!();
+test('rail: explicit retries suppress duplicate activation and cancel failed or retired recovery handoffs', async () => {
+  let resolve!: (ok: boolean) => void;
+  let reject!: (error: Error) => void;
+  let requests = 0;
+  const handoffs: any[] = [], announcements: string[] = [], attrs = new Map<string, string>();
+  const control = {
+    click: () => {},
+    closest: () => ({ dataset: { testid: 'needs-you-device-retry' }, after() {} }),
+    addEventListener: (_: string, click: () => void) => { control.click = click; },
+    setAttribute: (key: string, value: string) => attrs.set(key, value),
+  };
+  const h = surfaceHarness('panel', { '../shared/inbox-view.ts': { CompactInbox, railInbox: (_: unknown, __: unknown, options: any) => {
+    options.retryFeedback(control, { textContent: 'Unable to read choices.' }, () => {
+      requests++;
+      return new Promise<boolean>((finish, fail) => { resolve = finish; reject = fail; });
+    });
+    return null;
+  } } });
+  const { vc } = shellContext();
+  Object.assign(vc, { inbox: {}, handoff: (x: any) => handoffs.push(x), currentContext: () => true, setUi() {},
+    announce: (text: (locale: string) => string) => announcements.push(text('en')) });
+  h.document.activeElement = control;
+  const paint = () => h.spec.paint({ dataset: {}, prepend() {}, append() {} }, vc);
+  paint(); control.click(); paint(); control.click();
+  assert.equal(attrs.get('aria-busy'), 'true');
+  assert.equal(attrs.get('aria-disabled'), 'true');
+  assert.equal(requests, 1);
+  resolve(false); await Promise.resolve();
+  assert.equal(handoffs[0].current(), false);
+  assert.deepEqual(announcements, ['Retry failed. Unable to read choices.']);
+  paint(); control.click();
+  h.spec.retire('reset'); paint();
+  assert.equal(handoffs[1].current(), true, 'a same-reading reset keeps the pending retry handoff');
+  resolve(true); await Promise.resolve();
   const root = { querySelector: (s: string) => (s === '[data-testid="needs-you-toggle"]' ? 'entry' : null) };
-  assert.deepEqual(handoffs.map(x => x.heading(root)), ['entry', 'entry'], 'focus goes to the part\'s entry');
-  assert.deepEqual(handoffs.map(x => x.notice()), ['Progress loaded again', 'Choices on this device are available again']);
+  assert.equal(handoffs[1].heading(root), 'entry');
+  assert.equal(announcements[1], 'Choices on this device are available again');
+  control.click();
+  vc.overlay.reading = 'other reading'; paint();
+  resolve(true); await Promise.resolve();
+  assert.equal(handoffs[2].current(), false);
+  assert.equal(announcements.length, 2);
+  control.click();
+  reject(new Error('Synthetic read rejection')); await Promise.resolve();
+  paint(); control.click();
+  assert.equal(requests, 5, 'a rejected read does not leave Retry stuck busy');
+  resolve(false); await Promise.resolve();
+});
+
+test('rail: a cache reset in the same reading does not retire a pending inbox Hide', () => {
+  const sheet = { id: 'needs-you', generation: 1 };
+  let compact!: CompactInbox;
+  let hideCurrent!: () => boolean;
+  const h = surfaceHarness('panel', { '../shared/inbox-view.ts': { CompactInbox, railInbox: (_: unknown, __: unknown, options: any) => {
+    compact = options.state;
+    hideCurrent = options.hideFeedback.current;
+    return null;
+  } } });
+  const { vc } = shellContext();
+  Object.assign(vc, { inbox: {}, currentContext: () => true, setUi() {} });
+  const paint = () => h.spec.paint({ dataset: {}, prepend() {}, append() {} }, vc);
+  paint();
+  const current = hideCurrent;
+  const pending = { key: 'fixture-item', sheet, failed: false };
+  compact.hideAttempt = pending;
+  h.spec.retire('reset'); paint();
+  assert.equal(current(), true, 'the completion is still owned by the same reading');
+  assert.equal(compact.hideAttempt, pending, 'the pending action survives for the in-sheet outcome');
+  h.spec.retire('hidden');
+  assert.equal(current(), false, 'hiding the guest still retires the old completion');
+  assert.equal(compact.hideAttempt, null);
 });
 
 test('leaving History cancels a delayed current-task reveal before it can read or navigate', () => {

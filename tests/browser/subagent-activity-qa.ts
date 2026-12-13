@@ -166,6 +166,58 @@ try {
   for (const s of ['panel', 'status']) await wait(s, `d.querySelector('[data-testid="unscoped-state"]')`, 'draft');
 
   if (only !== 'indicator') {
+  // Hold real run-reader callbacks, including one that settles after the host changes readings.
+  railSheet = false;
+  const retry = '[data-testid="subagent-retry-read"]', failed = '[data-testid="footer-retry-failed"]';
+  const status = '[data-testid="frame-status"]';
+  const onRetry = `d.activeElement?.matches('${retry}')`;
+  const busy = `d.querySelector('${retry}')?.matches('[aria-busy="true"][aria-disabled="true"]')`;
+  await evaluate(`qa.runReadError=true;qa.context('A');true`);
+  await show('panel', 390);
+  await wait('panel', `!!d.querySelector('${retry}')`);
+  await guest('panel', `w.retryOutcomes=[];const n=d.querySelector('${status}');new w.MutationObserver(()=>{if(n.textContent)w.retryOutcomes.push(n.textContent)}).observe(n,{childList:true});return true`);
+  let attempts = 0;
+  for (const locale of ['en', 'ru', 'zh-CN']) {
+    await evaluate(`qa.locale='${locale}';qa.holdPanelRunRetry=true;qa.light();true`);
+    await wait('panel', `d.documentElement.lang==='${locale}' && d.documentElement.dataset.ocTheme==='light'`);
+    await click('panel', retry);
+    await wait('panel', `${busy} && qa.held.length>0`);
+    await key('Enter');
+    for (const theme of ['light', 'dark']) {
+      await evaluate(`qa.${theme}();true`);
+      await wait('panel', `d.documentElement.dataset.ocTheme==='${theme}'`);
+      check(`run retry busy focus ${locale} ${theme}`, await guest('panel', `return ${onRetry} && ${busy}`));
+      await shot('panel', `run-retry-busy-${locale}-${theme}`);
+    }
+    check(`duplicate run retry stays on current request ${locale}`, await evaluate('qa.held.length===1'));
+    await evaluate(`qa.holdPanelRunRetry=false;qa.release();true`);
+    await wait('panel', `d.querySelector('${failed}') && d.querySelector('${status}')?.textContent.startsWith(d.querySelector('${failed}').textContent)`);
+    for (const theme of ['dark', 'light']) {
+      await evaluate(`qa.${theme}();true`);
+      await wait('panel', `d.documentElement.dataset.ocTheme==='${theme}'`);
+      check(`run retry failure focus ${locale} ${theme}`, await guest('panel', `return ${onRetry} && !(${busy})`));
+      await shot('panel', `run-retry-failed-${locale}-${theme}`);
+    }
+    check(`run retry announced once ${locale}`, await guest('panel', `return w.retryOutcomes.length===${++attempts}`));
+  }
+  await evaluate(`qa.locale='en';qa.light();qa.runReadError=false;true`);
+  await wait('panel', `d.documentElement.lang==='en'`);
+  await click('panel', retry);
+  await wait('panel', `!d.querySelector('${retry}') && d.activeElement?.dataset.testid==='subagent-entry' && d.querySelector('${status}')?.textContent.includes('Progress loaded again')`);
+  check('run retry recovery announces once and focuses its entry', await guest('panel', `return w.retryOutcomes.length===${++attempts}`));
+  await evaluate('qa.runReadError=true;true');
+  await wait('panel', `!!d.querySelector('${retry}')`);
+  await evaluate('qa.holdPanelRunRetry=true;true');
+  await click('panel', retry);
+  await wait('panel', `${busy} && qa.held.length>0`);
+  await evaluate(`qa.runReadError=false;qa.context('M');true`);
+  await wait('panel', `d.querySelector('article[data-testid="plan-plan-many"]') && d.querySelector('[data-testid="subagent-entry"]')`);
+  const nextFocus = '[data-testid="more-trigger"]';
+  await guest('panel', `d.querySelector('${nextFocus}').focus();return true`);
+  await evaluate('qa.holdPanelRunRetry=false;qa.release();true');
+  await guest('panel', 'return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(resolve)))');
+  check('retired run retry does not announce or take focus', await guest('panel', `return w.retryOutcomes.length===${attempts} && d.activeElement?.matches('${nextFocus}')`));
+  railSheet = true;
   // 1. Rail, plan in scope: Ran / Claimed / Accepted on featured rows only.
   await evaluate(`qa.context('A');true`);
   await show('panel');

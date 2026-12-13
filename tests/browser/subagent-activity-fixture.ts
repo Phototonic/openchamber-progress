@@ -139,6 +139,7 @@ qa.connection=(connected)=>{qa.connected=connected;for(const s of surfaces)send(
 qa.release=()=>{const h=qa.held.splice(0);h.forEach(f=>f());return h.length};
 qa.show=(s,width=360)=>{for(const n of document.querySelectorAll('section'))n.style.display=n.dataset.surface===s?'block':'none';document.querySelector('section[data-surface="'+s+'"]').style.width=width+'px';};
 qa.dark=()=>{theme.mode='dark';Object.assign(theme.tokens,{background:'#191b20',elevated:'#24272e',foreground:'#e6e8ee',muted:'#a4a9b4',subtle:'#9298a4',border:'#414650',hover:'#343944',selection:'#293d60',focus:'#90b8ff',primary:'#83aff7',mutedSurface:'#24272e',elevatedForeground:'#e6e8ee',active:'#3b4350',selectionForeground:'#e0ebff',primaryText:'#a6c7ff',successText:'#86dca3',warningText:'#e8c372',errorText:'#ff9e9e',infoText:'#a6c7ff',info:'#83aff7',warning:'#d9a13b',error:'#e06c6c',success:'#5cbf7f'});document.body.style.background='#191b20';document.body.style.color='#e6e8ee';surfaces.forEach(ready)};
+qa.light=()=>{theme.mode='light';theme.tokens=${JSON.stringify(theme.tokens)};document.body.style.background='';document.body.style.color='';surfaces.forEach(ready)};
 const storage=new Map();
 qa.storage=storage;
 const participants={A:['plan-alpha'],C1:['plan-alpha'],N1:['plan-alpha'],C2:['plan-alpha'],M:['plan-many']};
@@ -165,8 +166,10 @@ addEventListener('message',e=>{const f=[...document.querySelectorAll('iframe')].
    // Applied when the reply is released, as a write that commits late would be.
    const answer=()=>{if(qa.dismissError){result({status:503,body:JSON.stringify({error:qa.dismissError})});return;}const d=dismiss(JSON.parse(q.body));result({status:d.status,body:JSON.stringify(d.body)});};
    if(qa.holdDismiss)qa.heldDismiss.push(answer);else answer();return;}
-  const reply=()=>result({status:body?200:404,body:JSON.stringify(body||{error:'not-found'})});
-  if(qa.hold&&q.path.startsWith('/v1/subagent-runs')||qa.holdReads&&q.path==='/v1/subagent-runs')qa.held.push(reply);else reply();
+  const panelRootRead=s==='panel'&&q.path==='/v1/subagent-runs'&&q.query?.root==='A';
+  const runFailed=panelRootRead&&qa.runReadError;
+  const reply=()=>result(runFailed?{status:503,body:JSON.stringify({error:'busy'})}:{status:body?200:404,body:JSON.stringify(body||{error:'not-found'})});
+  if(qa.hold&&q.path.startsWith('/v1/subagent-runs')||qa.holdReads&&q.path==='/v1/subagent-runs'||panelRootRead&&qa.holdPanelRunRetry)qa.held.push(reply);else reply();
  }else{if(m.type==='resize'&&s==='status'&&m.payload.height>0){const drop=qa.dropResize>0;qa.resizes.push({at:Date.now(),h:m.payload.height,dropped:drop});if(drop)qa.dropResize--;else f.style.height=m.payload.height+'px';}if(m.id)result();}
 });`;
 const server = createServer((req, res) => {
