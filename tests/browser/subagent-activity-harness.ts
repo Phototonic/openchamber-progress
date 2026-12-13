@@ -1,4 +1,5 @@
 /** Test-only readiness and native coordinate-input seams. No host state injection. */
+import assert from 'node:assert/strict';
 import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 export interface NativeAdapter {
   evaluate(expression: string, frame?: string): Promise<any>;
@@ -59,7 +60,7 @@ export function screenshotFrame(href: string) {
     clientWidth: frame?.clientWidth ?? 0, clientHeight: frame?.clientHeight ?? 0 };
 }
 
-export interface RosterIds { a: string; b: string; c1: string; c2: string; bound: string; n1: string }
+export interface RosterIds { a: string; b: string; c1: string; c2: string; bound: string; n1: string; reportingChild: string }
 /**
  * Executed in the guest in one turn, so readiness and the asserted rows agree. Sub-agent runs
  * revision 1: rows by run/session with their Ran/Claimed/Accepted facts. Returns session IDs (the
@@ -94,6 +95,11 @@ export function rosterSnapshot(ids: RosterIds) {
     canary: /Synthetic fixed|regression input|provider failure/i.test(text),
     overflow: document.documentElement.scrollWidth > innerWidth,
   };
+}
+
+export function assertReportingChildHandoff({ rows }: ReturnType<typeof rosterSnapshot>, { reportingChild }: RosterIds) {
+  assert.ok(rows.some(row => row.session === reportingChild && row.recorded && row.ran === 'finished' &&
+    row.facts.includes('claimed')), 'rail: reporting child’s own finished run shows its handoff as Says');
 }
 
 export async function readyRosterSnapshot(adapter: NativeAdapter, frame: string, ids: RosterIds) {

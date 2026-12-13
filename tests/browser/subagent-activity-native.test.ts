@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
-import { actionablePoint, nativeActions, partialCapture, readyRosterSnapshot, rosterSnapshot, screenshotFrame, screenshotSection, stableScreenshot, type NativeAdapter } from './subagent-activity-harness.ts';
+import { actionablePoint, assertReportingChildHandoff, nativeActions, partialCapture, readyRosterSnapshot, rosterSnapshot, screenshotFrame, screenshotSection, stableScreenshot, type NativeAdapter } from './subagent-activity-harness.ts';
 
-const ids = { a: 'A', b: 'B', c1: 'C1', c2: 'C2', bound: 'C1', n1: 'N1' };
+const ids = { a: 'A', b: 'B', c1: 'C1', c2: 'C2', bound: 'C1', n1: 'N1', reportingChild: 'R' };
 /** The smallest guest DOM rosterSnapshot reads: section, rows with facts, summary parts, plan state. */
 function guest() {
   let rows: any[] = [], summary: string[] = [], detail = false, loading = false, state = 'ready', text = '';
@@ -14,7 +14,8 @@ function guest() {
   const populate = () => { summary = ['finished']; rows = [row('C1', 'finished', ['ran']), row('C2', 'finished', ['ran'], false)]; };
   const ready = () => { detail = true; loading = false; state = 'ready'; summary = ['finished', 'failed', 'interrupted']; rows = [row('C1', 'finished', ['ran', 'accepted'], false), row('C2', 'finished', ['ran'], false), row('R', 'finished', ['ran', 'claimed'], false)]; };
   return { evaluate: async (expression: string) => runInNewContext(expression, { document, innerWidth: 360 }), populate, ready, detail: () => { detail = true; },
-    invalidate: () => { loading = true; state = 'host-only'; }, noPlan: () => { detail = false; }, say: (t: string) => { text = t; }, wrong: () => { rows[0] = row('C1', 'finished', ['ran', 'accepted'], true, { now: 'active' }); } };
+    invalidate: () => { loading = true; state = 'host-only'; }, noPlan: () => { detail = false; }, say: (t: string) => { text = t; }, wrong: () => { rows[0] = row('C1', 'finished', ['ran', 'accepted'], true, { now: 'active' }); },
+    moveHandoffToOtherRow: () => { rows[1] = row('C2', 'finished', ['ran', 'claimed'], false); rows[2] = row('R', 'finished', ['ran'], false); } };
 }
 
 /** Controlled clock at the same bounded-predicate seam used by the native host. */
@@ -25,6 +26,16 @@ function bounded(steps: (() => void)[], limit = steps.length) {
   };
 }
 const noSend = async () => { throw new Error('unexpected dispatch'); };
+test('native handoff assertion rejects a claim on a different finished child', async () => {
+  const g = guest(); g.ready();
+  const read = () => readyRosterSnapshot({ evaluate: g.evaluate, send: noSend, wait: bounded([() => {}]) }, 'panel', ids);
+  assertReportingChildHandoff(await read(), ids);
+  g.moveHandoffToOtherRow();
+  const wrong = await read();
+  assert.equal(wrong.ready, true);
+  assert.ok(wrong.rows.some(r => r.session === 'C2' && r.facts.includes('claimed')));
+  assert.throws(() => assertReportingChildHandoff(wrong, ids), /reporting child’s own finished run/);
+});
 for (const order of ['rows-first', 'detail-first']) test(`roster ready snapshot: ${order}`, async () => {
   const g = guest();
   if (order === 'rows-first') g.populate(); else g.detail();
