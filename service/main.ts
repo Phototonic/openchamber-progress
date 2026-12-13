@@ -13,6 +13,7 @@ import { confinedReader } from './openspec-root.ts';
 import { fileRoute } from './openspec-files.ts';
 import { createEvidenceLookup } from './openspec-evidence.ts';
 import { createCommandRunner } from './openspec-cli.ts';
+import { formatOpenSpecDiagnostic } from './openspec-diagnostics.ts';
 import { createRunFolders, runtimeEnvironmentFromProcess } from './openspec-runfolder.ts';
 import { protectedFolders } from './openspec-protected.ts';
 
@@ -33,7 +34,8 @@ try {
   const command=createCommandRunner({
     runFolders:createRunFolders({environment:{...runtimeEnvironmentFromProcess([]),get protectedFolders(){return protectedFolders(process.env);}}}),
     observe:event=>{
-      if(event.kind==='run-folder-clear'||event.kind==='run-folder-acquire-refused') console.error('agent-progress-openspec',JSON.stringify(event));
+      const diagnostic=formatOpenSpecDiagnostic(event);
+      if(diagnostic!==null) console.error('agent-progress-openspec',diagnostic);
     },
   });
   const observations=new TurnObservations(process.env.OPENCHAMBER_SERVICE_DATA_DIR);

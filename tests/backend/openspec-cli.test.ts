@@ -13,6 +13,7 @@ import {
   COMMANDS, createCommandRunner, mapApplyReply, relativeBelowOpenSpec, taskCountsOf,
   type ChildLike, type CommandRunner, type RunnerEvent, type RunnerLimits, type SpawnFunction, type SpawnOptions,
 } from '../../service/openspec-cli.ts';
+import { formatOpenSpecDiagnostic } from '../../service/openspec-diagnostics.ts';
 import { createConfinedReader } from '../../service/openspec-root.ts';
 import { createRunFolders, nodeRunFs, type ServiceRunFolders } from '../../service/openspec-runfolder.ts';
 import {
@@ -664,29 +665,51 @@ test('a runtime folder that cannot be used or a link that cannot be made falls b
 });
 
 test('acquisition errors reach the observer only as fixed reasons and allowlisted codes', { skip: skipWindows }, async () => {
-  for (const code of ['EACCES', 'ELOOP', 'private-cause']) {
-    let h: Harness;
-    h = harness({ runFolders: () => {
-      const actual = nodeRunFs();
-      return {
-        clearLeftovers: async () => { throw new Error('must not run a second pass'); },
-        acquire: target => createRunFolders({
-          environment: { platform: 'posix', xdgStateHome: h.state, protectedFolders: [] },
-          fs: { ...actual, async realpath(file) {
-            if (file === h.state) throw Object.assign(new Error('private error text'), { code });
-            return actual.realpath(file);
-          } },
-        }).acquire(target),
-      };
-    } });
-    const { root } = await h.addRoot('basic');
+  let code = 'EACCES';
+  const h: Harness = harness({ runFolders: real => {
+    const actual = nodeRunFs();
+    // Build the injected folder owner lazily, after the harness has made its state folder.
+    let injected: ServiceRunFolders | undefined;
+    return {
+      ...real,
+      clearLeftovers: async () => assert.fail('must not run a second pass'),
+      acquire: target => (injected ??= createRunFolders({
+        environment: { platform: 'posix', xdgStateHome: h.state, protectedFolders: [] },
+        fs: { ...actual, async realpath(file) {
+          if (file === h.state && code) throw Object.assign(new Error('private error text'), { code });
+          return actual.realpath(file);
+        } },
+      })).acquire(target),
+    };
+  } });
+  const { root } = await h.addRoot('basic');
+  for (code of ['EACCES', 'EACCES', 'ELOOP', 'private-cause']) {
     assert.deepEqual(await h.runner.probe(root), { ok: false, outcome: 'unsupported', reason: 'runtime-folder-unusable' });
-    assert.deepEqual(h.events, [
-      { kind: 'run-folder-clear', state: 'unexamined', cleared: 0, retained: {} },
-      { kind: 'run-folder-acquire-refused', reason: 'runtime-folder-unusable', cause: code === 'private-cause' ? undefined : code },
-    ]);
-    assert.equal(readRecords(h.record).length, 0);
   }
+  assert.deepEqual(h.events, [
+    { kind: 'run-folder-clear', state: 'unexamined', cleared: 0, retained: {} },
+    { kind: 'run-folder-acquire-refused', reason: 'runtime-folder-unusable', cause: 'EACCES' },
+    { kind: 'run-folder-acquire-refused', reason: 'runtime-folder-unusable', cause: 'ELOOP' },
+    { kind: 'run-folder-acquire-refused', reason: 'runtime-folder-unusable' },
+  ]);
+  assert.equal(readRecords(h.record).length, 0);
+  code = '';
+  ok(await h.runner.probe(root));
+  code = 'private-cause';
+  unsupportedWith(await h.runner.list(h.scope(root), false), 'runtime-folder-unusable');
+  assert.deepEqual(h.events.at(-1), { kind: 'run-folder-acquire-refused', reason: 'runtime-folder-unusable' });
+  assert.equal(h.events.filter(event => event.kind === 'run-folder-acquire-refused').length, 4, 'acquisition recovery resets refusal suppression');
+});
+
+test('the service log formatter projects only reviewed OpenSpec event fields', () => {
+  const clear = {
+    kind: 'run-folder-clear', state: 'capped', cleared: 1,
+    retained: { 'entry-busy': 2, 'future-field': 3 }, futureField: 'private',
+  } as const;
+  const refusal = { kind: 'run-folder-acquire-refused', reason: 'runtime-folder-unusable', cause: 'EACCES', futureField: 'private' } as const;
+  assert.deepEqual(JSON.parse(formatOpenSpecDiagnostic(clear)!), { kind: clear.kind, state: 'capped', cleared: 1, retained: { 'entry-busy': 2 } });
+  assert.deepEqual(JSON.parse(formatOpenSpecDiagnostic(refusal)!), { kind: refusal.kind, reason: refusal.reason, cause: 'EACCES' });
+  assert.equal(formatOpenSpecDiagnostic({ kind: 'failed', detail: 'exit', exitCode: 1, elapsedMs: 1, stdoutBytes: 0 }), null);
 });
 
 // ---------------------------------------------------------------------------------------------

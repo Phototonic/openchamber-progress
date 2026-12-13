@@ -468,6 +468,13 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   const limits: RunnerLimits = { ...DEFAULT_LIMITS, ...options.limits };
   // An observer that throws can never take a slot or a folder with it.
   const observe = (event: RunnerEvent): void => { try { options.observe?.(event); } catch { /* ignored */ } };
+  type AcquireRefusalEvent = Extract<RunnerEvent, { kind: 'run-folder-acquire-refused' }>;
+  let lastAcquireRefusal: AcquireRefusalEvent | null = null;
+  function observeAcquireRefusal(reason: AcquireRefusalEvent['reason'], cause?: RunAcquireCause): void {
+    if (lastAcquireRefusal?.reason === reason && lastAcquireRefusal.cause === cause) return;
+    lastAcquireRefusal = { kind: 'run-folder-acquire-refused', reason, ...(cause === undefined ? {} : { cause }) };
+    observe(lastAcquireRefusal);
+  }
   const stopFs: StopFileSystem = options.stopFs ?? nodeDialect();
   const resolvePath = options.resolvePath ?? ((file: string) => new Promise<string>((resolve, reject) => realpathCallback.native(file, (error, resolved) => (error ? reject(error) : resolve(resolved)))));
   const background = new Set<Promise<void>>();
@@ -679,13 +686,14 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
       });
       if (!acquired.ok) {
         freeOnce();
-        observe({ kind: 'run-folder-acquire-refused', reason: acquired.reason, cause: acquired.cause });
+        observeAcquireRefusal(acquired.reason, acquired.cause);
         return { kind: 'unsupported', reason: acquired.reason };
       }
+      lastAcquireRefusal = null;
       run = acquired.run;
     } catch {
       freeOnce();
-      observe({ kind: 'run-folder-acquire-refused', reason: 'runtime-folder-unusable' });
+      observeAcquireRefusal('runtime-folder-unusable');
       return { kind: 'unsupported', reason: 'runtime-folder-unusable' };
     }
 

@@ -633,6 +633,14 @@ test('explicit clearing distinguishes empty, refused and unlistable runs folders
   assert.deepEqual(writable.calls('readdir'), []);
 });
 
+test('protected-folder discovery failure cannot be attributed to the runtime folder filesystem', { skip: skipWindows }, async () => {
+  const root = await openRoot(project());
+  const base = stateBase();
+  const folders = service({ ...posixEnv(base), get protectedFolders() { throw fault('EACCES'); } });
+  assert.deepEqual(await folders.acquire({ link: null, readFor: root }), { ok: false, reason: 'runtime-folder-unusable' });
+  assert.deepEqual(readdirSync(base), []);
+});
+
 test('the first pass still reports a capped scan after the command stops waiting', { skip: skipWindows, timeout: 5000 }, async () => {
   const base = stateBase();
   const runs = runsOf(base);
@@ -700,15 +708,22 @@ test('a clearing pass that could not list the parent is tried again by the next 
     return real();
   } });
   const folders = service(posixEnv(base), { fs: flaky });
-  const first = await acquired(folders, null, root);
+  const states: RunFolderClearResult['state'][] = [];
+  const acquire = async () => {
+    const result = await folders.acquire({ link: null, readFor: root, onClear: ({ state }) => states.push(state) });
+    assert.ok(result.ok);
+    return result.run;
+  };
+  const first = await acquire();
   const leftover = plant(runs, hex(1), { openspec: { link: target } });
   assert.equal(lstatSync(leftover).isDirectory(), true, 'the first pass proved nothing');
-  await acquired(folders, null, root);
+  await acquire();
   assert.throws(() => lstatSync(leftover), { code: 'ENOENT' });
   // Once a pass has listed the parent it is not repeated.
   const later = plant(runs, hex(2), { openspec: { link: target } });
-  await acquired(folders, null, root);
+  await acquire();
   assert.equal(lstatSync(later).isDirectory(), true);
+  assert.deepEqual(states, ['unexamined', 'examined']);
   await first.release(true);
 });
 

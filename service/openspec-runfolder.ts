@@ -219,6 +219,7 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
   const linkName = RUNTIME_FOLDER.linkName;
   let clearedOnce: Promise<void> | null = null;
   let clearWaitSpent = false;
+  let reportedUnexamined = false;
 
   // ---- Locating the runtime folder -----------------------------------------------------------
 
@@ -264,7 +265,12 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
 
   async function protectedForms(): Promise<string[]> {
     const forms: string[] = [];
-    for (const folder of env.protectedFolders) {
+    let folders: readonly string[];
+    try { folders = env.protectedFolders; } catch {
+      // Protected-folder discovery reports its own failure. Its filesystem code does not describe the runtime folder.
+      throw new Error('protected-folders-unavailable');
+    }
+    for (const folder of folders) {
       forms.push(folder);
       try { forms.push(await resolveProspective(folder)); } catch { /* the form as given still counts */ }
     }
@@ -424,7 +430,10 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
   async function acquire(target: AcquireTarget): Promise<ServiceRunAcquire> {
     const watched = target.link !== null && target.link !== target.readFor ? [target.readFor, target.link] : [target.readFor];
     const reportClear = (result: RunFolderClearResult): void => {
-      try { target.onClear?.(result); } catch { /* diagnostics must not affect acquisition */ }
+      if (target.onClear === undefined) return;
+      if (result.state === 'unexamined' && reportedUnexamined) return;
+      reportedUnexamined = result.state === 'unexamined';
+      try { target.onClear(result); } catch { /* diagnostics must not affect acquisition */ }
     };
     const refusePreparation = (reason: Refusal, error?: unknown): AcquireRefusal => {
       if (clearedOnce === null) reportClear(emptyClear('unexamined'));

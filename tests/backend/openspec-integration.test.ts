@@ -894,10 +894,7 @@ test('the service entry logs first-command cleanup and refusals without disclosi
   const copy = copyRoot('basic', path.join(fixture, 'roots'));
   const before = snapshotTree(copy.root);
   const record = path.join(fixture, 'standin-record.jsonl');
-  const install = installStandin({ prefix: path.join(fixture, 'prefix'), record, release: RELEASES[0]! });
-  const config = JSON.parse(readFileSync(install.configPath, 'utf8'));
-  config.roots[copy.realRoot] = 'basic';
-  writeFileSync(install.configPath, JSON.stringify(config));
+  const install = installStandin({ prefix: path.join(fixture, 'prefix'), record, release: RELEASES[0]!, roots: { [copy.realRoot]: 'basic' } });
 
   const runs = path.join(env.XDG_STATE_HOME!, RUNTIME_FOLDER.name, RUNTIME_FOLDER.runsName);
   mkdirSync(runs, { recursive: true, mode: 0o700 });
@@ -939,6 +936,8 @@ test('the service entry logs first-command cleanup and refusals without disclosi
     assert.ok(ready);
     const refused = await list();
     assert.deepEqual([refused.kind, refused.reason], ['file', 'runtime-folder-unusable']);
+    const refusedAgain = await list();
+    assert.deepEqual([refusedAgain.kind, refusedAgain.reason], ['file', 'runtime-folder-unusable']);
     assert.equal(existsSync(record), false);
     assert.equal(existsSync(old), true);
     chmodSync(runs, 0o700);
