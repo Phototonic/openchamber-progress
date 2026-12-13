@@ -2038,8 +2038,6 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   let canvasWidth = 0, canvasHeight = 400, mapWidth = 0;
   let lastLayout: MapLayout | null = null, lastGraph: MapPicture['graph'] | null = null, packedWidth = 0;
   let awaitingOpeningMeasurement = false;
-  // Keep the last ceiling across both root replacement and hidden-frame observer retirement.
-  let inspectorMaxHeight = '';
   let measuredCanvas: {
     viewport: HTMLElement; region: HTMLElement;
     details?: { node: HTMLElement; rail: HTMLElement; trailing: Element[]; footer: HTMLElement | null };
@@ -2059,8 +2057,8 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       const occupied = `${Math.ceil(end - node.getBoundingClientRect().height + (document.scrollingElement?.scrollTop ?? 0) + inset)}px`;
       // With no bar, the rail's bottom padding already includes the safe inset and keyboard.
       const room = footer ? railRoom(occupied, `${Math.ceil(footer.getBoundingClientRect().height)}px`) : `100dvh - ${occupied}`;
-      inspectorMaxHeight = `max(${MAP_INSPECTOR_DEFAULT_CAP}px, ${room})`;
-      if (node.style.maxHeight !== inspectorMaxHeight) node.style.maxHeight = inspectorMaxHeight;
+      const maxHeight = `max(${MAP_INSPECTOR_DEFAULT_CAP}px, ${room})`;
+      if (node.style.maxHeight !== maxHeight) node.style.maxHeight = maxHeight;
     }
     const width = viewport.clientWidth, height = viewport.clientHeight, regionWidth = region.clientWidth;
     if (!awaitingOpeningMeasurement && width === canvasWidth && height === canvasHeight && regionWidth === mapWidth) return;
@@ -2226,12 +2224,6 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
         onGroup: group => interaction.dispatch({ type: 'filters', group }), onRetry: () => { map.pause(); vc.setUi({}); vc.retry(); }, onList: () => { view.clearHelp(); interaction.leave(true); },
         motion: mapMotionPermitted(snapshot, vc.env.view, shown, document.visibilityState !== 'hidden'), coarse,
       });
-      // Seed the replacement before the frame restores same-task scroll, which would otherwise
-      // be clamped to the old default ceiling until the attached inspector is measured.
-      if (frame === 'rail' && !coarse && vc.device?.formFactor !== 'phone') {
-        const next = host.querySelector<HTMLElement>('.ap-map-inspector:not([hidden])');
-        if (next) next.style.maxHeight = inspectorMaxHeight;
-      }
       return { snapshot, selected: state.selected };
     },
     afterPaint(root, vc, plan, listFocus) {

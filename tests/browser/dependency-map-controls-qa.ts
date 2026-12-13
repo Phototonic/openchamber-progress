@@ -176,7 +176,7 @@ try {
   await resize(390, 1000);
   const compact = await measure();
   check('selected-resize:uses-room-above-footer', stacked(compact) && compact.selected === 'review' &&
-    compact.inspector.scroll > compact.inspector.client && compact.indicator.bottom <= compact.footer.top &&
+    compact.inspector.height > 340 && compact.inspector.scroll > compact.inspector.client && compact.indicator.bottom <= compact.footer.top &&
     compact.footer.top - compact.indicator.bottom <= compact.indicator.top - compact.inspector.bottom + 1, compact);
   await activate('incomplete-counts-toggle');
   const expanded = await measure();
