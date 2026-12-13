@@ -154,9 +154,11 @@ const pointerHint = (device: ViewContext<unknown>['device']): 'coarse' | 'fine' 
 };
 /** Coarse primary pointer: the host's optional `ready.device.pointer` hint wins; without a usable
  * hint, the `(pointer: coarse)` media query. Never an identity or permission signal. */
-/** Smallest rail canvas kept when the room above the footer bar is smaller still. */
+/** Keep a usable scrollable Map surface even when the rest must be reached by page scrolling. */
 const RAIL_MAP_FLOOR = 96;
 const MAP_FRAME_PADDING = 32;
+const railRoom = (occupied: string, footerFallback = '-100dvh') =>
+  `100dvh - ${occupied} - var(--ap-rail-footer-height, ${footerFallback}) - var(--ap-keyboard-height, 0px)`;
 /**
  * Height of the interactive canvas for its frame, pointer and laid-out content height (CSS length).
  * The rail has a host-sized viewport (only Work Status requests height sync). On the rail the canvas
@@ -168,7 +170,7 @@ const MAP_FRAME_PADDING = 32;
  */
 export function mapViewportHeight(frame: 'board' | 'rail', coarse: boolean, content: number): string {
   if (frame === 'board') return `min(${content}px, ${coarse ? '300px' : '64vh'})`;
-  const room = `max(${RAIL_MAP_FLOOR}px, 100dvh - var(--ap-map-top, -100dvh) - var(--ap-rail-footer-height, -100dvh) - var(--ap-keyboard-height, 0px))`;
+  const room = `max(${RAIL_MAP_FLOOR}px, ${railRoom('var(--ap-map-top, -100dvh)')})`;
   // CSS clamp's minimum wins even when 60vh is below 320px on a short rail; the room still bounds it.
   return coarse ? `min(${content}px, 300px, ${room})` : `min(clamp(320px, ${content}px, 60vh), ${room})`;
 }
@@ -2037,11 +2039,28 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   let canvasWidth = 0, canvasHeight = 400, mapWidth = 0;
   let lastLayout: MapLayout | null = null, lastGraph: MapPicture['graph'] | null = null, packedWidth = 0;
   let awaitingOpeningMeasurement = false;
-  let measuredCanvas: { viewport: HTMLElement; region: HTMLElement } | null = null;
+  let measuredCanvas: {
+    viewport: HTMLElement; region: HTMLElement;
+    details?: { node: HTMLElement; rail: HTMLElement; trailing: Element[]; footer: HTMLElement | null };
+  } | null = null;
   let measurementFrame = 0;
   const measureCanvas = () => {
     if (!measuredCanvas?.viewport.isConnected) return;
-    const { viewport, region } = measuredCanvas;
+    const { viewport, region, details } = measuredCanvas;
+    if (details && details.node.getClientRects().length) {
+      const { node, rail, trailing, footer } = details;
+      // Take the height of the inspector out of the normal flow's end position. The result
+      // includes the canvas and everything after the inspector (including an expanded counts
+      // note), but not the footer's auto margin or sticky position.
+      const end = trailing.findLast(el => el.getClientRects().length)?.getBoundingClientRect().bottom ?? region.getBoundingClientRect().bottom;
+      const css = getComputedStyle(rail);
+      const inset = parseFloat(footer ? css.rowGap : css.paddingBottom) || 0;
+      const occupied = `${Math.ceil(end - node.getBoundingClientRect().height + (document.scrollingElement?.scrollTop ?? 0) + inset)}px`;
+      // With no bar, the rail's bottom padding already includes the safe inset and keyboard.
+      const room = footer ? railRoom(occupied, `${Math.ceil(footer.getBoundingClientRect().height)}px`) : `100dvh - ${occupied}`;
+      const maxHeight = `max(${RAIL_MAP_FLOOR}px, ${room})`;
+      if (node.style.maxHeight !== maxHeight) node.style.maxHeight = maxHeight;
+    }
     const width = viewport.clientWidth, height = viewport.clientHeight, regionWidth = region.clientWidth;
     if (!awaitingOpeningMeasurement && width === canvasWidth && height === canvasHeight && regionWidth === mapWidth) return;
     awaitingOpeningMeasurement = false;
@@ -2206,6 +2225,12 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
         onGroup: group => interaction.dispatch({ type: 'filters', group }), onRetry: () => { map.pause(); vc.setUi({}); vc.retry(); }, onList: () => { view.clearHelp(); interaction.leave(true); },
         motion: mapMotionPermitted(snapshot, vc.env.view, shown, document.visibilityState !== 'hidden'), coarse,
       });
+      // Seed the replacement before the frame restores same-task scroll, which would otherwise
+      // be clamped to the old default ceiling until the attached inspector is measured.
+      if (frame === 'rail' && !coarse && vc.device?.formFactor !== 'phone') {
+        const previous = measuredCanvas?.details?.node, next = host.querySelector<HTMLElement>('.ap-map-inspector:not([hidden])');
+        if (previous && next) next.style.maxHeight = previous.style.maxHeight;
+      }
       return { snapshot, selected: state.selected };
     },
     afterPaint(root, vc, plan, listFocus) {
@@ -2217,6 +2242,18 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
         const region = root.querySelector<HTMLElement>('[data-testid="map-region"]');
         if (viewport && region) {
           measuredCanvas = { viewport, region };
+          if (frame === 'rail' && region.dataset.pointer !== 'coarse' && vc.device?.formFactor !== 'phone') {
+            const node = region.querySelector<HTMLElement>('.ap-map-inspector:not([hidden])');
+            const host = region.parentElement;
+            if (node && host?.parentElement === root) {
+              const footer = root.querySelector<HTMLElement>(':scope > .ap-rail-footer');
+              const trailing: Element[] = [];
+              for (let el = host.nextElementSibling; el && el !== footer; el = el.nextElementSibling) trailing.push(el);
+              measuredCanvas.details = { node, rail: root, trailing, footer };
+              // The note can expand in place without a repaint or a change to the canvas.
+              for (const el of trailing) canvasObserver?.observe(el);
+            }
+          }
           measureCanvas();
           canvasObserver?.observe(viewport);
           canvasObserver?.observe(region);
