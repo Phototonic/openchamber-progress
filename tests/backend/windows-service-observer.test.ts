@@ -28,6 +28,25 @@ test('observer attributes a main-thread launch to its request, not to a worker',
   }finally{await service.stop();fs.rmSync(root,{recursive:true,force:true});}
 });
 
+test('native trace names the failed source registration after a 200 expectation, without private content',{timeout:15000},async t=>{
+  const logs:string[]=[];
+  t.mock.method(console,'log',(line:string)=>logs.push(line));
+  const service=await nativeService({},()=>{},'tests/fixtures/windows-observer-probe.mjs');
+  try{
+    const route='/v1/setup/managed-step';
+    const expected=await service.request(route,{expectation:true},'fresh-expectation',{expectedStatus:200});
+    assert.equal(expected.status,200);
+    await assert.rejects(service.request(route+'?fixture=private-query',{invalidReply:'private body at /fixture/private'},'fresh-register-source',{expectedStatus:200}),
+      {message:'native-harness-failed',code:'native-harness-failed'});
+    const prefix='WINDOWS_MIGRATION_TRACE ';
+    assert.equal(logs.length,1);
+    assert.ok(logs[0].startsWith(prefix));
+    assert.deepEqual(JSON.parse(logs[0].slice(prefix.length)),{
+      request:'fresh-register-source',checkpoint:'response-json',status:200,harnessCode:'native-harness-failed',
+    });
+  }finally{await service.stop();}
+});
+
 test('native harness failures expose fixed codes, never exception messages or paths',()=>{
   for(const code of ['native-service-exited','native-observer-timeout'] as const)assert.equal(nativeHarnessCode(new NativeHarnessError(code)),code);
   assert.equal(nativeHarnessCode(new assert.AssertionError({message:'private fixture /fixture/secret'})),'native-assertion-failed');

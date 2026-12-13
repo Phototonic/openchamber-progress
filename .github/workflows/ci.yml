@@ -290,12 +290,13 @@ jobs:
             foreach ($run in $runs) {
               $run.Job = Start-ThreadJob -ArgumentList $run, $credential, $env:GITHUB_WORKSPACE, (Get-Command node).Source -ScriptBlock {
                 param($run, $credential, $workspace, $node)
+                $observerTest = if ($run.File -eq 'windows-service') { ' tests/backend/windows-service-observer.test.ts' } else { '' }
                 # The secondary logon service creates one process at a time and
                 # refuses a second request while it is busy; retry only that refusal.
                 $process = $null
                 for ($attempt = 1; -not $process; $attempt++) {
                   try {
-                    $process = Start-Process -FilePath $node -ArgumentList "--experimental-strip-types --test --test-concurrency=1 tests/backend/$($run.File).test.ts" -WorkingDirectory $workspace -Credential $credential -LoadUserProfile -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $run.Output -RedirectStandardError $run.Errors -ErrorAction Stop
+                    $process = Start-Process -FilePath $node -ArgumentList "--experimental-strip-types --test --test-concurrency=1 tests/backend/$($run.File).test.ts$observerTest" -WorkingDirectory $workspace -Credential $credential -LoadUserProfile -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $run.Output -RedirectStandardError $run.Errors -ErrorAction Stop
                   } catch {
                     if ($attempt -ge 30 -or $_.Exception.Message -notmatch 'already running') { throw }
                     Start-Sleep -Seconds 1

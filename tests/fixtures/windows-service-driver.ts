@@ -41,16 +41,23 @@ export async function nativeService(env:NodeJS.ProcessEnv,observe:(value:Observa
   }
   function cancel(kind:string,id:string){const k=key(kind,id),w=waiters.get(k);if(w){clearTimeout(w.timer);waiters.delete(k);}}
   let sequence=0;
-  async function request(route:string,body?:unknown,phase=route,options:{limitMs?:number;expectedStatus?:number;maxSpawns?:number}={}):Promise<{status:number;value:any;counts:Counts;id:string;waitForWorkerExit:()=>Promise<Message>}>{
+  // Require a fixture-owned phase, not a fallback to the URL (which may carry IDs).
+  async function request(route:string,body:unknown,phase:string,options:{limitMs?:number;expectedStatus?:number;maxSpawns?:number}={}):Promise<{status:number;value:any;counts:Counts;id:string;waitForWorkerExit:()=>Promise<Message>}>{
     const id=String(++sequence),begin=performance.now(),limit=options.limitMs??8000;
     const observed=message('request',id);
     void observed.catch(()=>{}); // IPC may fail before the HTTP response arrives.
+    let checkpoint='http',status:number|undefined;
     try{
       const response=await fetch(`http://127.0.0.1:${port}${route}`,{method:body===undefined?'GET':'POST',headers:{authorization:'Bearer fixture-only','content-type':'application/json','x-native-request':id},
         ...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(25000)});
-      const value=await response.json(),observation=await observed;
-      const result={status:response.status,value,counts:{queries:observation.queries,legacyReads:observation.legacyReads,workers:observation.workers,elapsedMs:Math.round(performance.now()-begin)} as Counts};
+      status=response.status;checkpoint='response-json';
+      const value=await response.json();
+      checkpoint='observer-ipc';
+      const observation=await observed;
+      const result={status,value,counts:{queries:observation.queries,legacyReads:observation.legacyReads,workers:observation.workers,elapsedMs:Math.round(performance.now()-begin)} as Counts};
+      checkpoint='observer-callback';
       observe({...result,phase}); // Trace BEFORE assertions, also on refusals.
+      checkpoint='assertions';
       assert.ok(result.counts.elapsedMs<=limit,`${phase}: request exceeded ${limit}ms`);
       assert.ok(result.counts.queries<=(options.maxSpawns??0),`${phase}: the service started a process`);
       if(result.value.accounting)assert.equal(result.counts.queries,result.value.accounting.securitySpawns,`${phase}: independent/engine launch counts disagree`);
@@ -61,7 +68,10 @@ export async function nativeService(env:NodeJS.ProcessEnv,observe:(value:Observa
         return exited;
       }};
     }catch(error){
-      throw new NativeHarnessError(nativeHarnessCode(error));
+      const harnessCode=nativeHarnessCode(error);
+      // This also reaches the artifact collector when no normal observation did.
+      console.log('WINDOWS_MIGRATION_TRACE '+JSON.stringify({request:phase,checkpoint,status,harnessCode}));
+      throw new NativeHarnessError(harnessCode);
     }finally{cancel('request',id);}
   }
   async function stop(){
