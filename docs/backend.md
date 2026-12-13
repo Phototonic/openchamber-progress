@@ -1377,6 +1377,13 @@ This does not replace browser/native-host or final built-artifact acceptance.
 - mode0700 dedicated store/payload/package directories,0600 DB/descriptors/files
   and SQLite journal. Corrupt/unsupported files are diagnosed and preserved.
 
+The HTTP service sends `Connection: close` if it answers a request before
+consuming its body, including on a body-limit, authorization, or origin
+refusal. It closes without waiting to drain an oversized upload. A client
+still sending a large body may see a connection reset instead of the 413
+response, especially on Windows. A validation error after consuming the
+body (for example, malformed JSON) does not by itself close the connection.
+
 These defaults are implementation bounds, not new estimates/stuck thresholds.
 Routine status targets250-token requests/100-token receipts are character-based
 tuning estimates only; see evidence/backend/token-budget.md. No extra LLM calls.
