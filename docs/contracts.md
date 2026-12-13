@@ -1515,8 +1515,8 @@ checkbox, a count, a stage or a file.
   letter; no other case is folded; dot, empty and parent segments name nothing).
   The path is never opened or resolved. A failed rebind can leave the older
   capture readable, but it cannot attach the plan to either change unless the
-  current binding is proven to refer to that same capture path. An active name that no longer exists
-  while exactly one archive entry carries it follows to that entry
+  current binding is proven to refer to that same capture path. An active name
+  that no longer exists follows to the sole archive entry carrying it
   (`moved-with-archive`); an active change that exists while an archive entry also
   has its name is attached to neither and listed as `recorded-path-ambiguous`
   under both. A finished plan that is reopened, or a change moved back, keeps its
@@ -1525,13 +1525,14 @@ checkbox, a count, a stage or a file.
 - **Task to task.** Evidence attaches to a source task only when the reported
   title and the source text are equal after normalisation (Unicode compatibility
   form, lower case, collapsed white space, and one leading outline marker
-  such as `1.` or `1.2` removed). Bare leading numbers remain content:
-  `3 retries` matches neither `5 retries` nor `retries`.
-  Each normalized text must be unique in its plan and in the change. Position, the upstream number
-  and reporter identifiers never attach anything. When the change's task list is
-  not whole (any gap, an unread tracked file, or a task whose text was shortened
-  or altered), no task is called matched or unmatched; when the active or
-  archived listing is not whole, the links that depend on it are dropped.
+  such as `1.` or a dotted number like `3.5` removed). Bare leading numbers
+  remain content: `3 retries` matches neither `5 retries` nor `retries`.
+  Each normalized text must be unique in its plan and in the change. Position,
+  the upstream number and reporter identifiers never attach anything. When the
+  change's task list is not whole (any gap, an unread tracked file, or a task
+  whose text was shortened or altered), no task is called matched or unmatched.
+  When the active or archived listing is not whole, the links that depend on
+  it are dropped.
 - **What is shown.** Per matched task: the reported status, since when (exact or
   a lower bound, as the existing timing reads give it), the assignee, the
   reporting session and a current blocker with its reason and time. History lists

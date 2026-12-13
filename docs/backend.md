@@ -896,7 +896,9 @@ starts nothing.
   of the same identity, so a change and an evidence request share one command
   read, and it answers the Store's binding and unverified-source refusals.
   The Store selects candidates in one bounded snapshot of both archive
-  states. Both the validated request spelling and the resolved worktree root
+  states. With the production rollback journal, the reader's shared lock
+  makes a concurrent writer wait to commit until the read finishes.
+  Both the validated request spelling and the resolved worktree root
   share the same priority budget; a store change uses only its own validated
   root. Candidate paths are the canonical text of saved captures supported
   by the current binding, not session directories or paths retained after a

@@ -359,6 +359,8 @@ for (const action of ['archive', 'restore'] as const) {
       f.finish(id);
       if (action === 'restore') f.store.cleanup('archive', { storeId: f.storeId, source: alpha.id, plan: id, rev: 2, cleanupRev: 0, oid: 'initial-archive' });
     }
+    // WAL lets the fixture commit mid-read. In production's rollback journal,
+    // the reader's shared lock instead makes the writer wait to commit.
     f.store.db.exec('PRAGMA journal_mode=WAL');
     const writer = new Store(f.store.file);
     try {
@@ -366,7 +368,7 @@ for (const action of ['archive', 'restore'] as const) {
       const prepare = f.store.db.prepare.bind(f.store.db);
       t.mock.method(f.store.db, 'prepare', (sql: string) => {
         const statement = prepare(sql);
-        if (sql.startsWith('SELECT plans.snapshot,') && sql.includes("cs.state='archived'") === (action === 'restore')) {
+        if (sql.startsWith('SELECT plans.id, plans.revision,') && sql.includes("cs.state='archived'") === (action === 'restore')) {
           const all = statement.all.bind(statement);
           t.mock.method(statement, 'all', (...params: Parameters<typeof all>) => {
             const rows = all(...params);
@@ -504,7 +506,7 @@ test('an unavailable Store answers a reply that says so; a failure part-way keep
   // A failing second pass: the first pass's plan stays, the result is marked.
   const prepare = f.store.db.prepare.bind(f.store.db);
   t.mock.method(f.store.db, 'prepare', (sql: string) => {
-    if (sql.startsWith('SELECT plans.snapshot,') && !sql.includes('FROM sessions s')) throw new Error('busy');
+    if (sql.startsWith('SELECT plans.id, plans.revision,') && !sql.includes('FROM sessions s')) throw new Error('busy');
     return prepare(sql);
   });
   const partial = f.reply(await f.ask());
@@ -662,6 +664,19 @@ test('cleanup generation changes suppress linked and ambiguous associations even
   assert.deepEqual([partial.plans, partial.matched, partial.unmatched, partial.completeness.reasons], [[], [], [], ['conflict']]);
   const ambiguous = f.reply(await f.ask({ archivedNames: ['2026-03-04-add-export'] }));
   assert.deepEqual([ambiguous.unattached, ambiguous.completeness.reasons], [[], ['conflict']]);
+});
+
+test('the detail read rejects a different cleanup generation even at the same plan revision', async t => {
+  const f = fixture(t);
+  f.report('P-one', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes', 'working')] });
+  const detail = f.store.detail.bind(f.store);
+  const later = t.mock.method(f.store, 'detail', (...args: Parameters<Store['detail']>) => {
+    const read = detail(...args);
+    return { ...read, plan: { ...read.plan, cleanup: { state: 'visible' as const, revision: 2 } } };
+  });
+  const result = f.reply(await f.ask({ tasks: src(['Trim notes', 3]) }));
+  assert.equal(later.mock.callCount(), 1);
+  assert.deepEqual([result.plans, result.matched, result.unmatched, result.completeness.reasons], [[], [], [], ['conflict']]);
 });
 
 test('the lookup never labels a report mismatched when the source task set is partial', async t => {

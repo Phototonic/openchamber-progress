@@ -549,21 +549,30 @@ export class Store {
             if (!pages) { if (!local) limited = true; continue; }
             const cleanupJoin = installed ? ' LEFT JOIN cleanup_state cs ON cs.source=plans.source AND cs.plan=plans.id' : '';
             const membership = installed ? archived ? " AND cs.state='archived'" : " AND (cs.state IS NULL OR cs.state='visible')" : '';
-            const statement = this.db.prepare(`SELECT plans.snapshot, ${installed ? 'cs.state, cs.generation' : 'NULL AS state, NULL AS generation'}
+            const statement = this.db.prepare(`SELECT plans.id, plans.revision,
+              json_extract(plans.snapshot,'$.title') AS title,
+              json_extract(plans.snapshot,'$.reportedAt') AS reported_at,
+              json_extract(plans.snapshot,'$.lifecycle') AS lifecycle,
+              json_extract(plans.snapshot,'$.document.canonicalPath') AS canonical_path,
+              json_extract(plans.snapshot,'$.document.captureId') AS capture_id,
+              json_extract(plans.snapshot,'$.boundCanonicalPath') AS bound_path,
+              ${installed ? 'cs.state, cs.generation' : 'NULL AS state, NULL AS generation'}
               FROM plans${cleanupJoin} WHERE plans.source=?${membership}${local ? ` AND ${directoryMatches}` : ''}
               ORDER BY plans.id LIMIT ? OFFSET ?`);
             for (let page = 0; page < pages; page++) {
               const rows = statement.all(sourceId, ...(local ? [first, second, first, second] : []), pageSize + 1, page * pageSize);
               for (const row of rows.slice(0, pageSize)) {
-                const p = JSON.parse(String(row.snapshot)) as StoredPlan;
-                if (seen.has(p.id)) continue;
+                const { id, revision, title, reported_at: reportedAt, lifecycle, canonical_path: canonicalPath } = row;
+                need(typeof id === 'string' && typeof revision === 'number', 'corrupt');
+                if (seen.has(id)) continue;
                 // A failed rebind can retain the previous capture. The private binding
                 // must positively identify its canonical path; never return that binding.
-                const canonicalPath = p.document.canonicalPath;
-                if (!p.document.captureId || typeof canonicalPath !== 'string' || !canonicalPath || p.boundCanonicalPath !== canonicalPath) continue;
-                seen.add(p.id);
+                if (!row.capture_id || typeof canonicalPath !== 'string' || !canonicalPath || row.bound_path !== canonicalPath) continue;
+                need(typeof title === 'string' && typeof reportedAt === 'string' &&
+                  (lifecycle === 'active' || lifecycle === 'finished' || lifecycle === 'failed' || lifecycle === 'cancelled'), 'corrupt');
+                seen.add(id);
                 const cleanup = row.state == null ? undefined : { state: archived ? 'archived' as const : 'visible' as const, revision: Number(row.generation) };
-                candidates.push({ id: p.id, sourceId, revision: p.revision, title: p.title, reportedAt: p.reportedAt, lifecycle: p.lifecycle, canonicalPath, cleanup });
+                candidates.push({ id, sourceId, revision, title, reportedAt, lifecycle, canonicalPath, cleanup });
               }
               readPage = true;
               if (rows.length <= pageSize) break;

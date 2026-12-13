@@ -1,21 +1,21 @@
 // Reported evidence for one OpenSpec change (service side of the evidence route).
 //
-// Reports stay separate evidence: this module only reads. It links a reported plan to a change by the
-// plan's recorded document path, compared as text with the root the service resolved (never opened,
-// `stat`ed or resolved, so it imports no file-system or path module), and it attaches a reported task to
-// a source task only by unique normalised text. Every fact comes from an existing Store read, within the
-// fixed bounds below; a bound or a failed read marks the reply incomplete. Nothing is written or cached.
+// Reports stay separate evidence. The Store returns candidates from a bounded snapshot, with paths
+// supported by their current binding. We compare those paths as text, never opening or resolving them.
+// Only a complete source task set can prove a unique text match or a mismatch. Before returning any
+// association we recheck plan and cleanup revisions; a bound, failure or conflict marks the evidence
+// incomplete. Nothing is written or cached.
 import { archiveChangeName, capText, jsonBytes, OPENSPEC_LIMITS, takeWithinBudget, TEXT_CAPS, type ChangeIdentity, type EvidenceLookup, type EvidenceReply, type FacadeResult, type LinkedPlan, type ReasonCode, type RefusalCode, type TaskEvidence, type TaskRef, type UnattachedPlan, type UnmatchedReportedTask } from '../shared/openspec.ts';
 import { validBlockerAnnotation, type Item } from '../shared/progress.ts';
 import { OPEN_SPEC_CANDIDATE_LIMITS, type OpenSpecCandidate, type Store } from '../shared/store.ts';
 import { blockedTiming } from './blocked-timing.ts';
 import { taskTiming, type TimingDiagnostics } from './task-timing.ts';
 
-/** Fixed bounds. A page is the Store's largest page; the second pass is the wider one. */
+/** Fixed bounds for both passes and the reply. */
 export interface EvidenceLimits {
-  /** Plans per Store list page. */
+  /** Plans per Store candidate page. */
   pageSize: number;
-  /** Pages of the first pass (plans recorded for the root's own directory), per archive state. */
+  /** Priority pages per archive state, shared by both spellings of the worktree directory. */
   firstPassPages: number;
   /** Pages of the second pass (the rest of the source, no directory filter), per archive state. */
   secondPassPages: number;
@@ -167,7 +167,7 @@ function read(store: Store, request: Request, limits: EvidenceLimits, clock: () 
   for (const { summary } of request.tasksComplete ? readable : []) {
     let full: Stored | undefined;
     try { full = store.get(summary.sourceId, summary.id); } catch (error) { onFailure(summary, error); continue; }
-    // A plan changed between the list and this read: attach nothing from it rather than mix revisions.
+    // If a plan changed after candidate selection, do not mix revisions.
     if (!full || full.revision !== summary.revision) { conflicts.add(summary.id); reasons.add('conflict'); continue; }
     const reported = full.items.filter((item: Item) => item.kind === 'task');
     const perText = new Map<string, number>();
