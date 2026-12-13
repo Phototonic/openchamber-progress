@@ -11,33 +11,34 @@ export async function designBoardReviewQa(q: Parameters<typeof designRefactorQa>
   // At narrow width the detail/actions sit below the open Filters panel, so
   // real pointer input can reach the menu trigger rather than its overlay.
   await show(['page'], which === 'menu' ? 360 : 1100);
-  await wait('page', `d.querySelector('[data-testid="cleanup-visible"] button')`, 'board mode control');
-  await click('page', '[data-testid="cleanup-visible"] button');
+  await input.openFilters();
+  const current = '[data-testid="cleanup-visible"] button';
+  if (!await guest<boolean>('page', `return d.querySelector('${current}')?.getAttribute('aria-pressed')==='true'`)) await click('page', current);
+  await input.closeFilters();
   await wait('page', `d.querySelector('[data-testid="plan-list-heading"]')`, 'ordinary Current board');
   if (which === 'keyboard-finished' || which === 'keyboard-cancelled') {
     await keyboardRegroup(q, which === 'keyboard-finished' ? 'finished' : 'cancelled');
     return;
   }
   if (which === 'menu') {
-    // Keep the selected Progress detail below the panel's overlay, just as when
-    // browsing an expanded project. The click must actually hit Plan actions.
-    await input.revealPlan('[data-testid="plan-row-P-release-closed-1"][data-source="source-design"]');
-    await click('page', '[data-testid="plan-row-P-calm-no-edges"][data-source="source-design"]');
-    await wait('page', `d.querySelector('[data-testid="plan-P-calm-no-edges"] .ap-tasks[data-complete]')`, 'Progress before Plan actions');
+    await input.selectPlan('[data-testid="plan-row-P-calm-no-edges"][data-source="source-design"]');
+    await wait('page', `d.querySelector('[data-testid="plan-P-calm-no-edges"] .ap-tasks[data-complete]')`, 'List before More');
     await input.openFilters();
     await guest('page', `w.__reviewMenuRoot=d.getElementById('root').firstElementChild;return true`);
-    await click('page', '[data-testid="plan-actions"] button');
+    await click('page', '[data-testid="more-trigger"]');
     await guest('page', `return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r)))`);
-    const menuState = await guest('page', `const n=d.querySelector('[data-testid="plan-actions"] button'),r=n.getBoundingClientRect(),hit=d.elementFromPoint(r.x+Math.min(16,r.width/2),r.y+Math.min(10,r.height/2));return {menu:!!d.querySelector('[role="menu"]'),hidden:d.querySelector('[data-testid="board-filters"]').hidden,sameRoot:d.getElementById('root').firstElementChild===w.__reviewMenuRoot,active:d.activeElement?.dataset.testid??d.activeElement?.getAttribute('role')??d.activeElement?.tagName,rect:[r.x,r.y,r.width,r.height],hit:hit?.closest('[data-testid]')?.dataset.testid}`);
+    const menuState = await guest('page', `const n=d.querySelector('[data-testid="more-trigger"]'),r=n.getBoundingClientRect(),hit=d.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {menu:!!d.querySelector('[data-testid="more-popup"]'),hidden:d.querySelector('[data-testid="board-filters"]').hidden,sameRoot:d.getElementById('root').firstElementChild===w.__reviewMenuRoot,active:d.activeElement?.dataset.testid,hit:hit?.closest('[data-testid]')?.dataset.testid}`);
     check('review:filters-to-plan-actions:menu-survives-dismissal', menuState.menu && menuState.hidden, [JSON.stringify(menuState)]);
-    const option = await guest<number>('page', `return [...d.querySelectorAll('[role="menuitem"]')].findIndex(n=>n.id.endsWith('-task-view'))`);
-    if (option < 0) throw Error('The surviving Plan actions menu has no Task view options item');
+    check('review:more:retired-task-view-not-mounted', await guest('page', `return !d.querySelector('[id$="-task-view"],[data-testid="focus-controls"]')`));
+    const option = await guest<number>('page', `return [...d.querySelectorAll('[data-testid="more-popup"] [role="menuitem"]')].findIndex(n=>n.dataset.testid==='more-sessions')`);
+    if (option < 0) throw Error('More has no Sessions item');
     await q.key('Home'); if (option) await q.key('ArrowDown', option); await q.key('Enter');
-    await wait('page', `d.querySelector('[data-testid="focus-controls"]')`, 'newly opened menu remains usable');
-    check('review:filters-to-plan-actions:menu-action-works', await guest('page', `return !d.querySelector('[role="menu"]')&&!!d.querySelector('[data-testid="focus-controls"]')`));
+    await wait('page', `d.querySelector('[data-testid="surface-panel-sessions"]')`, 'newly opened menu remains usable');
+    check('review:filters-to-plan-actions:menu-action-works', await guest('page', `return !d.querySelector('[data-testid="more-popup"]')&&!!d.querySelector('[data-testid="surface-panel-sessions"]')`));
     // Capture only after using the menu: screenshot setup scrolls the root, and
     // the SDK correctly dismisses an open menu on an outside scroll.
     await shot('review-filters-menu-action-used', '[data-testid="progress-root"]', 0, 2000, 'page');
+    await click('page', '[data-testid="surface-panel-back"] button');
     await input.openFilters();
     check('review:filters-to-plan-actions:trigger-reopens-after-local-dismissal', await guest('page', `return !d.querySelector('[data-testid="board-filters"]').hidden`));
     await input.closeFilters();

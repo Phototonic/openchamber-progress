@@ -36,8 +36,9 @@ const built = process.argv.includes('--built-service');
 const measure = process.argv.includes('--measure');
 const onlyDesign = arg('--only') === 'design-refactor';
 const designSlice = arg('--design-slice') ?? 'primitives';
-const captureLabel = arg('--capture-label') ?? 'after';
-if (onlyDesign && (!['primitives', 'rail', 'board', 'status'].includes(designSlice) || !['before', 'after'].includes(captureLabel))) throw Error('Invalid design slice/capture label');
+// An explicit before/after pair is for the original design comparison.
+const captureLabel = arg('--capture-label') ?? 'current';
+if (onlyDesign && (!['primitives', 'rail', 'board', 'status'].includes(designSlice) || !['before', 'after', 'current'].includes(captureLabel))) throw Error('Invalid design slice/capture label');
 /** `--only j1`: just the J1 review cases (detail retirement and retention), for iteration. */
 const onlyJ1 = arg('--only') === 'j1';
 const onlyCapture = arg('--only') === 'capture';
