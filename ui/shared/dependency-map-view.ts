@@ -658,6 +658,19 @@ export function missingMapPreviewFocus(root: HTMLElement, id: string): HTMLEleme
     ?? root.querySelector<HTMLElement>('[data-testid="plan-view-map"] button');
 }
 
+const deferredCardSpeech = new WeakMap<HTMLButtonElement, { description: string | null; label: string | null }>();
+function restoreCardSpeech(card: HTMLButtonElement) {
+  const deferred = deferredCardSpeech.get(card);
+  if (!deferred) return;
+  // Keep the entry until the once-only blur listener runs; an explicit selection
+  // can release the text before blur and another refresh may defer it again.
+  if (card.isConnected) {
+    if (deferred.description) card.setAttribute('aria-description', deferred.description);
+    if (deferred.label) card.setAttribute('aria-label', deferred.label);
+  }
+  deferred.description = deferred.label = null;
+}
+
 /** Preserve the focused card across the owner's root commit, not merely its focus key.
  * Other nodes use the ordinary paint. The card gets this paint's attributes, contents
  * and click closure, while its native focus/accessibility identity survives the move.
@@ -672,6 +685,29 @@ export function preserveMapFocus(previous: HTMLElement, next: HTMLElement) {
   const fresh = region.querySelector<HTMLButtonElement>(`.ap-map-card[data-task="${CSS.escape(active.dataset.task!)}"]`);
   const parent = fresh?.parentElement as (HTMLElement & { moveBefore?: (node: Node, before: Node | null) => void }) | null;
   if (!fresh || !parent || typeof parent.moveBefore !== 'function') return;
+  const description = fresh.getAttribute('aria-description');
+  const label = fresh.getAttribute('aria-label'), previousLabel = active.getAttribute('aria-label');
+  const ownsFocus = previous.ownerDocument.hasFocus();
+  const holdDescription = ownsFocus && !!description && description !== active.getAttribute('aria-description');
+  const holdLabel = ownsFocus && region.dataset.current === 'false' && !!label && !!previousLabel && label !== previousLabel;
+  let deferred = deferredCardSpeech.get(active);
+  if (holdDescription || holdLabel) {
+    if (!deferred) {
+      deferred = { description: null, label: null };
+      deferredCardSpeech.set(active, deferred);
+      active.addEventListener('blur', () => {
+        restoreCardSpeech(active);
+        deferredCardSpeech.delete(active);
+      }, { once: true });
+    }
+    deferred.description = holdDescription ? description : null;
+    deferred.label = holdLabel ? label : null;
+    // Don't transiently rename the focused card while a picture revalidates.
+    // Orca also voices descriptions when they return, so withdraw stale unlocks
+    // immediately and apply the newest description when the reader moves on.
+    if (holdLabel) fresh.setAttribute('aria-label', previousLabel);
+    if (holdDescription) fresh.removeAttribute('aria-description');
+  } else if (deferred) deferred.description = deferred.label = null;
   for (const a of [...active.attributes]) if (!fresh.hasAttribute(a.name)) active.removeAttribute(a.name);
   for (const a of [...fresh.attributes]) if (active.getAttribute(a.name) !== a.value) active.setAttribute(a.name, a.value);
   if (active.innerHTML !== fresh.innerHTML) active.replaceChildren(...fresh.childNodes);
@@ -762,13 +798,19 @@ export function createDependencyMapView(): DependencyMapView {
       // Only the selection description itself ("<title>. <state>. …") can be dropped.
       if (item.message?.kind === 'selection' && item.selection && item.focus === item.selection && document.hasFocus() && active?.matches('.ap-map-card') && active.dataset.task === item.selection) return;
       // A change's map words its own announcements (artifacts, not tasks): its text is final.
-      announce(item.message && !changeInput ? mapAnnouncementText(item.message, lang()) : item.text);
+      const text = item.message && !changeInput ? mapAnnouncementText(item.message, lang()) : item.text;
+      const card = item.message?.kind === 'selection' && item.selection && !changeInput
+        ? viewportNode?.querySelector<HTMLButtonElement>(`.ap-map-card[data-task="${CSS.escape(item.selection)}"]`) : null;
+      const unlock = card && (deferredCardSpeech.get(card)?.description ?? card.getAttribute('aria-description'));
+      announce(unlock ? `${text}${lang() === 'zh-CN' ? '' : ' '}${unlock}` : text);
     }, 0);
     speech = item;
   }
   /** A keyboard move focuses the card in the current DOM before the repaint: give it its fresh name first. */
   function markSelected(id: string | null) {
     const v = viewportNode; if (!v?.isConnected) return;
+    const focused = v.ownerDocument.activeElement;
+    if (id !== null && focused instanceof HTMLButtonElement && focused.dataset.task === id && v.contains(focused)) restoreCardSpeech(focused);
     for (const n of v.querySelectorAll<HTMLElement>('.ap-map-card[aria-current="true"]')) n.removeAttribute('aria-current');
     const card = id === null ? null : v.querySelector<HTMLElement>(`.ap-map-card[data-task="${CSS.escape(id)}"]`);
     const name = id === null ? undefined : baseNames.get(id);
@@ -1471,18 +1513,19 @@ export function createDependencyMapView(): DependencyMapView {
           && !assigned && !runMark && !child && prereqs === 1 && dependency && visible.has(dependency)
           ? titleOf(dependency) : null;
         if (namedPrerequisite) card.append(el('span', 'ap-map-card-prerequisite', `← ${namedPrerequisite}`));
-        // The card's name is what a screen reader speaks when a selection focuses it (the map
-        // announcer then stays quiet), so it carries title, state and direct counts in full.
+        // Native focus speaks the card name and description without a live-region message.
+        // Unlock guidance disappears while the picture is Updating; keep it out of the name
+        // so that an unchanged focused task isn't read again as the guidance drops and returns.
         const name = [
           i.title, stateWord(i, kind), previewRole && previewCopy[previewRole], child && `${child.label}: ${child.value}`, assigned ?? (runMark ? who.session ?? '' : ''), runMark ? c.sessionOnly(runMark.text) : '',
           path.length ? c.groupPath(path.join(' › ')) : '',
           c.direct(count(prereqs, 'prerequisite'), count(dependents, 'dependent')),
           namedPrerequisite && `${c.prerequisites}: ${namedPrerequisite}`,
           hiddenRel ? c.hiddenRelated(count(hiddenRel, 'related')) : '',
-          unlocks.length ? c.unlocksFor(count(unlocks.length, 'task')) : '',
         ].filter(Boolean).join(language === 'zh-CN' ? '。' : '. ');
         baseNames.set(id, name);
         card.setAttribute('aria-label', rel ? c.relative(name, rel === 'upstream' ? c.upstream : c.downstream) : name);
+        if (unlocks.length) card.setAttribute('aria-description', `${c.unlocksFor(count(unlocks.length, 'task'))}${sentenceEnd}`);
         // A click whose press moved focus onto this card has already had its name spoken.
         card.onpointerdown = () => { pointerFocused = document.activeElement === card ? null : id; };
         card.onclick = e => {
