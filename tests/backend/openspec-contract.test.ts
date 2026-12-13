@@ -5,7 +5,7 @@ import { LIMITS } from '../../shared/progress.ts';
 import {
   FORBIDDEN_REPLY_KEYS, FORBIDDEN_WIRE_KEYS, INCOMPLETE_REASONS, NAME_PATTERN, OPENSPEC_LIMITS, REASON_CODES, REFUSAL_CODES,
   ROUTE_REASONS, RUN_FOLDER_CLEAR_AFTER_MS, RUNTIME_FOLDER, STAGES, STATE_REASONS, TESTED_RELEASES, TRUNCATION_MARK,
-  archiveChangeName, capText, cleanLabel, findForbiddenKeys, identityKey, isAbsolutePathText, isChangeIdentity, isEntryName,
+  archiveChangeName, blockedTaskCounts, capText, cleanLabel, cleanReadingText, findForbiddenKeys, identityKey, isAbsolutePathText, isChangeIdentity, isEntryName,
   isOpenSpecName, isReasonCode, isRelativePath, isRootToken, isRunFolderName, isTestedRelease, isValidRouteInfo, jsonBytes, parsePlainVersion,
   sameIdentity, stageOf, takeWithinBudget, toRegisteredStore,
   type ApplyState, type CommandApply, type CommandStatus, type ChangeIdentity, type ServiceOnlyStore, type ChangeReply, type ChangesReply, type DocumentReply, type EvidenceReply, type OpenSpecReplies,
@@ -14,6 +14,24 @@ import {
 import type { DocumentRead, FileRoute } from '../../shared/openspec.ts';
 
 const facts = (over: Partial<StageFacts> = {}): StageFacts => ({ archived: false, known: true, requiredArtifactMissing: false, tasksTotal: 0, tasksChecked: 0, ...over });
+
+test('task text cleaning and length cuts are independent', () => {
+  assert.deepEqual(cleanReadingText('api\u200bdeploy', 12), { text: 'api deploy', truncated: false, altered: true });
+  assert.deepEqual(cleanReadingText('api\u0007deploy', 5), { text: 'api …', truncated: true, altered: true });
+  assert.deepEqual(cleanReadingText('api deploy', 5), { text: 'api …', truncated: true, altered: false });
+});
+
+test('blocked apply without tracked files needs evidence of no required outputs to be not written', () => {
+  const apply = { state: 'blocked', trackedFiles: [] } as const;
+  const files = (files: string[]): Pick<CommandStatus, 'applyRequires' | 'artifacts'> => ({
+    applyRequires: ['tasks'], artifacts: [{ id: 'tasks', files, outputPattern: 'tasks.md', requires: [], status: 'ready', missing: [] }],
+  });
+  assert.equal(blockedTaskCounts({ ...apply, trackedFiles: ['tasks.md'] }, files([])), null);
+  assert.equal(blockedTaskCounts({ ...apply, trackedFiles: [] }, files([]))?.tracking, 'not-written');
+  for (const status of [files(['tasks.md']), { ...files([]), artifacts: [] }, undefined]) {
+    assert.deepEqual(blockedTaskCounts({ ...apply, trackedFiles: [] }, status), { tracking: 'tracked', checked: 0, total: null, exact: false });
+  }
+});
 
 test('stage rule: every row of the table, in order', () => {
   // Row 1: archived wins over everything, including unknown facts and unchecked tasks.

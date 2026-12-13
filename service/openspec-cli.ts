@@ -28,7 +28,7 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { realpath as realpathCallback } from 'node:fs';
 import path from 'node:path';
 import {
-  OPENSPEC_LIMITS, TEXT_CAPS, capText, isEntryName, isOpenSpecName, isRelativePath, isTestedRelease, parsePlainVersion,
+  OPENSPEC_LIMITS, TEXT_CAPS, blockedTaskCounts, capText, cleanReadingText, isEntryName, isOpenSpecName, isRelativePath, isTestedRelease, parsePlainVersion,
   type ApplyState, type CommandApply, type CommandArtifact, type CommandListRow, type CommandResolver, type CommandResult,
   type CommandRoute, type CommandStatus, type ConfinedReader, type ConfinedRoot, type IncompleteReason, type OpenRoot, type ReadScope,
   type ResolvedCommand, type RouteReason, type ServiceOnlyStore, type TaskCounts,
@@ -344,8 +344,11 @@ export async function mapApplyReply(context: MappingContext, reply: unknown, exp
     if (typeof task.description !== 'string' || typeof task.done !== 'boolean') return unusable();
     if (typeof task.line !== 'number' || !Number.isSafeInteger(task.line) || task.line < 1) return unusable();
     const number = typeof task.id === 'string' && /^\d{1,9}$/.test(task.id) ? Number(task.id) : index + 1;
-    const text = capText(task.description, TEXT_CAPS.taskText);
-    return { number, text: text.text, checked: task.done, file: mapFile(context, task.sourcePath, expectedName), line: task.line, ...(text.truncated ? { textTruncated: true } : {}) };
+    const text = cleanReadingText(task.description, TEXT_CAPS.taskText);
+    return {
+      number, text: text.text, checked: task.done, file: mapFile(context, task.sourcePath, expectedName), line: task.line,
+      ...(text.truncated ? { textTruncated: true } : {}), ...(text.altered ? { lossy: true } : {}),
+    };
   });
 
   const unavailable = body.unavailableTrackingFiles === undefined ? [] : asArray(body.unavailableTrackingFiles)
@@ -377,14 +380,7 @@ export async function mapApplyReply(context: MappingContext, reply: unknown, exp
 export function taskCountsOf(apply: CommandApply, status?: Pick<CommandStatus, 'artifacts' | 'applyRequires'>): TaskCounts {
   if (!apply.taskTrackingConfigured) return { tracking: 'none', checked: 0, total: null, exact: true };
   if (apply.unavailableFiles.length > 0) return { tracking: 'tracked', checked: 0, total: null, exact: false };
-  if (apply.state === 'blocked' && apply.trackedFiles.length === 0) {
-    const needed = status?.applyRequires ?? [];
-    const rows = needed.map(id => status!.artifacts.find(artifact => artifact.id === id));
-    const known = needed.length > 0 && rows.every(row => row !== undefined);
-    if (known && rows.every(row => row!.files.length === 0)) return { tracking: 'not-written', checked: 0, total: null, exact: true };
-    return { tracking: 'tracked', checked: 0, total: null, exact: false };
-  }
-  return { tracking: 'tracked', checked: apply.progress.complete, total: apply.progress.total, exact: true };
+  return blockedTaskCounts(apply, status) ?? { tracking: 'tracked', checked: apply.progress.complete, total: apply.progress.total, exact: true };
 }
 
 // ---------------------------------------------------------------------------------------------

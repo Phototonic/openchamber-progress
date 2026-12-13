@@ -11,7 +11,7 @@
 // cases in this module's test.
 import { createHash } from 'node:crypto';
 import {
-  OPENSPEC_LIMITS, TEXT_CAPS, archiveChangeName, capText, isChangeIdentity, isOpenSpecName, isRelativePath, stageOf,
+  OPENSPEC_LIMITS, TEXT_CAPS, archiveChangeName, capText, cleanReadingText, isChangeIdentity, isOpenSpecName, isRelativePath, stageOf,
   type Artifact, type ArtifactCounts, type ChangeIdentity, type ChangeReading, type ChangeSummary, type Completeness,
   type ChangeReadOptions, type ConfinedRoot, type DocumentEntry, type DocumentRead, type FileChangeFacts, type FileListing, type FileRoute,
   type FolderEntry, type Gap, type IncompleteReason, type ReasonCode, type TaskCounts, type TaskFile, type TaskRow,
@@ -150,8 +150,11 @@ export function parseTaskFile(text: string, file: string, firstNumber = 1): Task
   const kept = listed.slice(0, room);
   const headings = headingsAt(text, kept.map(item => item.line));
   const tasks = kept.map((item, index): TaskRow => {
-    const capped = capText(item.text, TEXT_CAPS.taskText);
-    return { number: firstNumber + index, text: capped.text, textTruncated: capped.truncated, checked: item.checked, file, line: item.line, heading: headings[index] ?? null };
+    const text = cleanReadingText(item.text, TEXT_CAPS.taskText);
+    return {
+      number: firstNumber + index, text: text.text, textTruncated: text.truncated, checked: item.checked, file, line: item.line,
+      heading: headings[index] ?? null, ...(text.altered ? { lossy: true } : {}),
+    };
   });
   return { tasks, total: items.length, checked: items.filter(item => item.checked).length, complete: kept.length === listed.length };
 }

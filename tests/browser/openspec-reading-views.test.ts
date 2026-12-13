@@ -145,12 +145,12 @@ function evidence(over: Partial<EvidenceReply> = {}): EvidenceReply {
 
 type Doc = { state: 'loading' } | { state: 'ready'; value: any; at: number } | { state: 'failed'; reason: string; failure: any };
 let scopes = 0;
-function slot(o: { locale?: Locale; change?: ChangeReading | 'loading' | 'failed'; evidence?: EvidenceReply | 'loading' | { failed: string }; selected?: string | null; docs?: Record<string, Doc>; unfinished?: boolean } = {}) {
+function slot(o: { locale?: Locale; change?: ChangeReading | 'loading' | 'failed'; changeBudgetCut?: boolean; evidence?: EvidenceReply | 'loading' | { failed: string }; selected?: string | null; docs?: Record<string, Doc>; unfinished?: boolean } = {}) {
   const calls = { opened: [] as unknown[], refreshed: 0, views: [] as string[], selected: [] as string[], requested: [] as string[], urls: [] as string[], announced: [] as string[], unfinished: [] as boolean[] };
   const change: any = {
     // Each slot is its own reading, so what one test said is never remembered by the next.
     scopeKey: `scope-${++scopes}`, identity,
-    change: o.change === 'loading' ? { state: 'loading' } : o.change === 'failed' ? { state: 'failed', reason: 'unavailable', failure: { kind: 'unavailable', code: 'X', message: 'x' } } : { state: 'ready', value: { route: {}, reading: o.change ?? reading(), completeness: { complete: true, reasons: [] } }, at: 1 },
+    change: o.change === 'loading' ? { state: 'loading' } : o.change === 'failed' ? { state: 'failed', reason: 'unavailable', failure: { kind: 'unavailable', code: 'X', message: 'x' } } : { state: 'ready', value: { route: {}, reading: o.change ?? reading(), completeness: o.changeBudgetCut ? { complete: false, reasons: ['budget-reached'] } : { complete: true, reasons: [] } }, at: 1 },
     evidence: o.evidence === 'loading' ? { state: 'loading' } : o.evidence && 'failed' in o.evidence ? { state: 'failed', reason: o.evidence.failed, failure: { kind: 'unavailable', code: o.evidence.failed.toUpperCase(), message: 'private message' } } : { state: 'ready', value: o.evidence ?? evidence(), at: 1 },
     view: 'list', setView: (v: string) => calls.views.push(v),
     unfinished: o.unfinished ?? false, setUnfinished: (v: boolean) => calls.unfinished.push(v),
@@ -375,10 +375,24 @@ test('History lists the plans, the updates that match no task and the plans that
   assert.equal(root.find('openspec-evidence-incomplete'), null);
 });
 
-test('a match the reading cannot confirm is listed as matching no task, never on one', () => {
+test('a match whose task text changed is listed as matching no task, never on one', () => {
   const edited = { ...match(TASKS[2]!), task: { file: TASKS[2]!.file, line: TASKS[2]!.line, text: 'Remove old exports nightly' } };
   const root = history(slot({ evidence: evidence({ matched: [edited], unmatched: [] }) }).slot);
   assert.equal(text(root.find('openspec-unmatched-0')?.querySelector('.ap-trow-title')), 'Remove old exports nightly');
+});
+
+test('History distinguishes a budget-cut task list from a mismatched reported task', () => {
+  for (const omittedLists of [['tasks'] as const, undefined]) {
+    const change = reading({ tasks: TASKS.slice(0, 1), omittedLists: omittedLists ? [...omittedLists] : undefined });
+    const matched = [match(TASKS[0]!), match(TASKS[3]!)];
+    const s = slot({ change, changeBudgetCut: true, evidence: evidence({ matched }) }).slot;
+    const root = history(s);
+    assert.equal(text(root.find('openspec-unmatched-0')), 'Check the export on a slow networkPending', 'the genuinely unmatched update stays');
+    assert.equal(root.find('openspec-unmatched-1'), null, 'neither service match is relabelled unmatched');
+    assert.match(text(root.find('openspec-evidence-tasks-incomplete')), /too large to show every task/);
+    assert.equal(root.find('openspec-evidence-incomplete'), null, 'the evidence reply itself was complete');
+    assert.equal(list(s).find('openspec-agent-line'), null, 'the guest cannot re-check uniqueness from the partial task list');
+  }
 });
 
 test('nothing linked, unavailable, failed, loading and possibly incomplete each say so', () => {
