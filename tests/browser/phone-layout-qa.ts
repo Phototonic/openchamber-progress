@@ -205,8 +205,8 @@ try {
       const r=p.getBoundingClientRect(), b=bar.getBoundingClientRect(), body=p.querySelector('[data-testid="needs-you-sheet-body"]');
       return { top:r.top,bottom:r.bottom,body:body.clientHeight,barTop:b.top,barBottom:b.bottom,keyboardEdge:w.innerHeight-200,cap:w.innerHeight-48,
         scroll:parseFloat(w.getComputedStyle(root).scrollPaddingBottom),
-        barMeasured:parseFloat(root.style.getPropertyValue('--ap-rail-footer-height')),
-        sheetMeasured:parseFloat(root.style.getPropertyValue('--ap-rail-sheet-height')) };
+        barMeasured:root.style.getPropertyValue('--ap-rail-footer-height'),
+        sheetMeasured:root.style.getPropertyValue('--ap-rail-sheet-height') };
     `);
     const usable = (r: Awaited<ReturnType<typeof geometry>>) =>
       r.top >= -1 && r.bottom <= r.barTop && Math.abs(r.barBottom - r.keyboardEdge) <= 1 && r.body > 0;
@@ -216,17 +216,20 @@ try {
       check(`panel-landscape:sheet-close-reachable-${phase}`, focus.close && focus.top >= -1 && focus.bottom <= focus.limit + 1, focus);
     };
     const first = await geometry();
-    check('panel-landscape:sheet-usable-before-measurement', first.barMeasured === null && first.sheetMeasured === null &&
+    check('panel-landscape:sheet-usable-before-measurement', first.barMeasured === '' && first.sheetMeasured === '' &&
       usable(first) && first.scroll >= 200 && first.scroll <= first.cap, first);
     await tabToClose('before-measurement');
     await shot('needs-you-landscape-before-measurement');
     await guest('panel', 'w.qaReleaseFooter();return true');
-    await wait('panel', `parseFloat(d.documentElement.style.getPropertyValue('--ap-rail-footer-height'))>0 &&
-      parseFloat(d.documentElement.style.getPropertyValue('--ap-rail-sheet-height'))>0`, 'real footer and sheet measurements');
+    await wait('panel', `(() => {
+      const p=d.querySelector(${js(sheet)}),bar=p?.closest('[data-testid="rail-footer"]'),style=d.documentElement.style;
+      const matches=(node,prop)=>node && Math.abs(parseFloat(style.getPropertyValue(prop))-node.getBoundingClientRect().height)<=1;
+      return matches(bar,'--ap-rail-footer-height') && matches(p,'--ap-rail-sheet-height');
+    })()`, 'footer and sheet measurements match their rendered heights');
     const measured = await geometry();
     // Prove this fixture hits the cap, not just that the padding happens to be below it.
     check('panel-landscape:measured-sheet-uses-scroll-padding-cap', usable(measured) &&
-      200 + measured.barMeasured + measured.sheetMeasured + 14 > measured.cap &&
+      200 + parseFloat(measured.barMeasured) + parseFloat(measured.sheetMeasured) + 14 > measured.cap &&
       Math.abs(measured.scroll - measured.cap) <= 1, measured);
     await guest('panel', `d.querySelector(${js(heading)}).focus({preventScroll:true});return true`);
     await tabToClose('after-measurement');
@@ -234,7 +237,8 @@ try {
     await key('Enter');
     await wait('panel', `!d.querySelector(${js(sheet)}) && d.activeElement?.matches(${js(toggle)})`, 'sheet closes and returns focus');
 
-    // In portrait there is room to reach the expanded row's Hide with the keyboard.
+    // In portrait, focus Hide directly and activate it with Enter to check failure recovery.
+    // needs-you-inbox-qa.ts exercises the full keyboard path in all three languages.
     await viewport({ width: 390, height: 844, touch: true });
     await show('panel');
     await evaluate('qa.deviceStorage=true;true');
@@ -543,6 +547,8 @@ try {
   const surfaces = await evaluate<any[]>(`qa.messages.filter(m=>m.type==='open-surface').map(m=>m.payload)`);
   check('host:no-guessed-open-surface-payload', surfaces.every((p) => p && Object.keys(p).join() === 'surfaceId'), surfaces);
   await verifyNeedsYou();
+  const needsYouWrites = await evaluate<string[]>("qa.requests.filter(q=>q.method!=='GET').map(q=>q.path)");
+  check('requests:needs-you-no-service-writes', needsYouWrites.length === 0, needsYouWrites);
   }
   await actualZoom();
   check('runtime:no-console-errors', c.errors.length === 0, c.errors);

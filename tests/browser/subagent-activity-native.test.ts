@@ -15,7 +15,8 @@ function guest() {
   const ready = () => { detail = true; loading = false; state = 'ready'; summary = ['finished', 'failed', 'interrupted']; rows = [row('C1', 'finished', ['ran', 'accepted'], false), row('C2', 'finished', ['ran'], false), row('R', 'finished', ['ran', 'claimed'], false)]; };
   return { evaluate: async (expression: string) => runInNewContext(expression, { document, innerWidth: 360 }), populate, ready, detail: () => { detail = true; },
     invalidate: () => { loading = true; state = 'host-only'; }, noPlan: () => { detail = false; }, say: (t: string) => { text = t; }, wrong: () => { rows[0] = row('C1', 'finished', ['ran', 'accepted'], true, { now: 'active' }); },
-    moveHandoffToOtherRow: () => { rows[1] = row('C2', 'finished', ['ran', 'claimed'], false); rows[2] = row('R', 'finished', ['ran'], false); } };
+    moveHandoffToOtherRow: () => { rows[1] = row('C2', 'finished', ['ran', 'claimed'], false); rows[2] = row('R', 'finished', ['ran'], false); },
+    removeReportingRun: () => { delete rows[2].dataset.run; } };
 }
 
 /** Controlled clock at the same bounded-predicate seam used by the native host. */
@@ -35,6 +36,12 @@ test('native handoff assertion rejects a claim on a different finished child', a
   assert.equal(wrong.ready, true);
   assert.ok(wrong.rows.some(r => r.session === 'C2' && r.facts.includes('claimed')));
   assert.throws(() => assertReportingChildHandoff(wrong, ids), /reporting child’s own finished run/);
+});
+test('native handoff assertion rejects a reporting child row without a recorded run', async () => {
+  const g = guest(); g.ready(); g.removeReportingRun();
+  const snapshot = await readyRosterSnapshot({ evaluate: g.evaluate, send: noSend, wait: bounded([() => {}]) }, 'panel', ids);
+  assert.ok(snapshot.rows.some(r => r.session === ids.reportingChild && !r.recorded && r.facts.includes('claimed')));
+  assert.throws(() => assertReportingChildHandoff(snapshot, ids), /reporting child’s own finished run/);
 });
 for (const order of ['rows-first', 'detail-first']) test(`roster ready snapshot: ${order}`, async () => {
   const g = guest();
