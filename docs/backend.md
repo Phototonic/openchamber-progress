@@ -958,8 +958,11 @@ a successful read starts exactly its planned commands, so the launch counts abov
 and in the compatibility guide are unchanged. The runner's observer gets a
 `failed` event (`exit`, `error`, `start` or `error-reply`, with exit status,
 elapsed time and output size, never output text) and a `retry` event; nothing
-reaches a reply, and the recording stand-in of `openspec-cli-real` also keeps a
-bounded excerpt of stdout and stderr of a failed command for its own message.
+reaches a reply, and the `openspec-cli-real` recording wrapper records, for a
+failed command, only a fixed command label, exit status (or a standard start
+error code when available), elapsed time, whether stdout within the output limit
+parsed as JSON, the stderr byte count, and a fixed stderr classification. It
+never prints output text, arguments or paths.
 
 **Ending the service.** SIGTERM and SIGINT first stop every command still running
 (its process group on POSIX, `taskkill` on Windows, by the rules of any other
