@@ -1296,6 +1296,10 @@ the root, so every command starts in a folder of the service's own.
   drive-qualified local path (UNC refused); no ownership or ACL query is made, and
   that limit is stated. Health, Setup, status, inspection and file reads neither
   create nor touch them.
+- These checks have accepted local limits: on POSIX, validation checks ownership
+  and rejects group or other write access, rather than requiring exactly 0700.
+  On Windows, symbolic links and junctions are detected, but other reparse points
+  rely on the realpath and junction checks.
 - Every command gets a run folder of its own: 16 random bytes in lower-case
   hexadecimal, created under `runs`, never shared or reused. The version report,
   the store list and every read with the store selector get an empty one. A
@@ -1323,6 +1327,10 @@ seconds), whose name is 32 lower-case hexadecimal characters, and whose only
 entry (if any) is `openspec` and says it is a link or junction; a newer folder
 may belong to another running service. A command waits at most two seconds for
 that pass.
+
+The run-folder listing uses the path after `lstat`, not a no-follow directory
+handle. This and the validation limits above concern local changes requiring
+write access to the user's own private folders.
 
 **Ending the service.** On SIGTERM or SIGINT the service stops every command it
 started (the process group on POSIX, `taskkill` on Windows) and removes their run
@@ -1375,6 +1383,12 @@ the working directory first.
   that is a link, oversized, unparseable or of a package with another name.
   Nothing is ever resolved through a package runner, the worktree's dependency
   folders or the working directory, and the command interpreter is never started.
+
+Shim classification detects the folder name `shims` only, not every possible
+shim. On POSIX the resolver checks execute access on the candidate or its
+resolved link target, but that check is not an independent guarantee at launch.
+These limits concern local changes requiring write access to the user's own
+private folders.
 
 **Arguments and environment.** The command is started directly with an argument
 list built from fixed templates, never through a shell, with input closed, error
