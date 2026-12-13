@@ -578,6 +578,20 @@ export class Store {
       return { candidates, limited, failed };
     });
   }
+  /** Recheck associations after later detail/history reads, even for ambiguous plans. */
+  currentOpenSpecCandidates(candidates: readonly Pick<OpenSpecCandidate, 'sourceId' | 'id' | 'revision' | 'cleanup'>[]): Set<string> {
+    return this.transaction(false, () => {
+      const installed = cleanupInstalled(this.db);
+      const revision = this.db.prepare('SELECT revision FROM plans WHERE source=? AND id=?');
+      const current = new Set<string>();
+      for (const p of candidates) {
+        const row = revision.get(p.sourceId, p.id);
+        const cleanup = installed ? cleanupState(this.db, p.sourceId, p.id) : undefined;
+        if (row?.revision === p.revision && cleanup?.state !== 'deleted' && (cleanup?.generation ?? 0) === (p.cleanup?.revision ?? 0)) current.add(p.id);
+      }
+      return current;
+    });
+  }
   detail(source: string, id: string, page = 0, relations = false): DetailPage { return this.detailPage(source,id,page,undefined,relations); }
   /** Service-only bounded admission, sharing the unchanged legacy projection owner. */
   mentionDetail(source:string,id:string,page=0):MentionDetailPage { return this.detailPage(source,id,page,1024*1024); }

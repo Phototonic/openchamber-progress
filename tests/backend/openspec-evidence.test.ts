@@ -56,11 +56,11 @@ function fixture(t: TestContext) {
 
   const binding = { sourceId: alpha.id, verified: true };
   const lookupWith = (limits: Partial<EvidenceLimits> = {}) => createEvidenceLookup({ store: () => store, limits });
-  async function ask(over: { root?: string; identity?: ChangeIdentity; tasks?: ReturnType<typeof src>; activeNames?: string[]; archivedNames?: string[]; limits?: Partial<EvidenceLimits>; binding?: Envelope['sourceBinding']; storeId?: string } = {}) {
+  async function ask(over: { root?: string; worktreeDirectory?: string; identity?: ChangeIdentity; tasks?: ReturnType<typeof src>; tasksComplete?: boolean; activeNames?: string[]; archivedNames?: string[]; limits?: Partial<EvidenceLimits>; binding?: Envelope['sourceBinding']; storeId?: string } = {}) {
     const spy = spyRoot(over.root ?? ROOT);
     const identity = over.identity ?? active('add-export');
     const result = await lookupWith(over.limits).lookup({
-      root: spy.root, identity, storeId: over.storeId ?? storeId, binding: over.binding ?? binding, tasks: over.tasks ?? [],
+      root: spy.root, worktreeDirectory: over.worktreeDirectory, identity, storeId: over.storeId ?? storeId, binding: over.binding ?? binding, tasks: over.tasks ?? [], tasksComplete: over.tasksComplete ?? true,
       activeNames: over.activeNames ?? (identity.archive === null ? [identity.name] : []), archivedNames: over.archivedNames ?? (identity.archive === null ? [] : [identity.archive]),
     });
     assert.deepEqual(spy.counts, { read: 0, list: 0, walk: 0, stillCurrent: 0, matches: 0 }, 'the lookup never touches the root');
@@ -497,13 +497,16 @@ test('an unavailable Store answers a reply that says so; a failure part-way keep
   const f = fixture(t);
   f.report('P-one', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes')] });
   const expected = { available: false, reason: 'store-unavailable', plans: [], matched: [], unmatched: [], unattached: [], completeness: { complete: false, reasons: ['store-unavailable'] } };
-  const call = (store: () => Store | null | Promise<Store | null>) => createEvidenceLookup({ store }).lookup({ root: spyRoot(ROOT).root, identity: active('add-export'), storeId: f.storeId, binding: f.binding, tasks: [], activeNames: ['add-export'], archivedNames: [] });
+  const call = (store: () => Store | null | Promise<Store | null>) => createEvidenceLookup({ store }).lookup({ root: spyRoot(ROOT).root, identity: active('add-export'), storeId: f.storeId, binding: f.binding, tasks: [], tasksComplete: true, activeNames: ['add-export'], archivedNames: [] });
   assert.deepEqual(await call(() => null), { ok: true, reply: expected });
   assert.deepEqual(await call(() => { throw new Error('closed'); }), { ok: true, reply: expected });
   assert.deepEqual(await call(async () => { throw new Error('closed'); }), { ok: true, reply: expected });
   // A failing second pass: the first pass's plan stays, the result is marked.
-  const original = f.store.list.bind(f.store);
-  t.mock.method(f.store, 'list', ((options: Parameters<Store['list']>[0]) => { if (!options?.directory) throw new Error('busy'); return original(options); }) as Store['list']);
+  const prepare = f.store.db.prepare.bind(f.store.db);
+  t.mock.method(f.store.db, 'prepare', (sql: string) => {
+    if (sql.startsWith('SELECT plans.snapshot,') && !sql.includes('FROM sessions s')) throw new Error('busy');
+    return prepare(sql);
+  });
   const partial = f.reply(await f.ask());
   assert.deepEqual([f.ids(partial), partial.available, partial.completeness], [['P-one'], true, { complete: false, reasons: ['store-unavailable'] }]);
   t.mock.restoreAll();
@@ -621,7 +624,7 @@ test('a done-time read that fails is reported: conflict as conflict, any other f
   const tasks = src(['1.1 Trim notes', 3]);
   const digest = t.mock.method(f.store, 'changeDigest', (() => { throw new ProgressError('conflict'); }) as Store['changeDigest']);
   const lost = f.reply(await f.ask({ tasks }));
-  assert.deepEqual([lost.matched.map(m => m.since), lost.completeness], [[null], { complete: false, reasons: ['conflict'] }]);
+  assert.deepEqual([lost.plans, lost.matched, lost.completeness], [[], [], { complete: false, reasons: ['conflict'] }]);
   digest.mock.mockImplementation((() => { throw new Error('closed'); }) as Store['changeDigest']);
   const failed = f.reply(await f.ask({ tasks }));
   assert.deepEqual([failed.matched.map(m => m.since), failed.completeness], [[null], { complete: false, reasons: ['store-unavailable'] }]);
@@ -632,16 +635,40 @@ test('a done-time read that fails is reported: conflict as conflict, any other f
   assert.deepEqual([healthy.completeness, healthy.matched.map(m => m.since !== null)], [{ complete: true, reasons: [] }, [true]]);
 });
 
-test('a plan that changes between the list and the read attaches nothing and says conflict', async t => {
+test('a plan that changes between the candidate and detail reads attaches nothing and says conflict', async t => {
   const f = fixture(t);
   f.report('P-one', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes', 'done')] });
   const original = f.store.get.bind(f.store);
   t.mock.method(f.store, 'get', ((source: string, id: string) => { const plan = original(source, id); return plan && { ...plan, revision: plan.revision + 1 }; }) as Store['get']);
   const r = f.reply(await f.ask({ tasks: src(['1.1 Trim notes', 3]) }));
-  assert.deepEqual([f.ids(r), r.matched, r.unmatched, r.completeness], [['P-one'], [], [], { complete: false, reasons: ['conflict'] }]);
+  assert.deepEqual([r.plans, r.matched, r.unmatched, r.completeness], [[], [], [], { complete: false, reasons: ['conflict'] }]);
   // A read that throws a conflict is a conflict too.
   t.mock.method(f.store, 'get', () => { throw new ProgressError('conflict'); });
   assert.deepEqual(f.reply(await f.ask({ tasks: src(['1.1 Trim notes', 3]) })).completeness.reasons, ['conflict']);
+});
+
+test('cleanup generation changes suppress linked and ambiguous associations even without task reads', async t => {
+  const f = fixture(t);
+  f.report('P-one', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes', 'done')] });
+  f.finish('P-one');
+  const candidates = f.store.openSpecCandidates.bind(f.store);
+  let actions = 0;
+  t.mock.method(f.store, 'openSpecCandidates', (query: Parameters<Store['openSpecCandidates']>[0]) => {
+    const result = candidates(query);
+    f.store.cleanup(actions === 0 ? 'archive' : 'restore', { storeId: f.storeId, source: alpha.id, plan: 'P-one', rev: 2, cleanupRev: actions, oid: `cleanup-${actions++}` });
+    return result;
+  });
+  const partial = f.reply(await f.ask({ tasksComplete: false, tasks: src(['Trim notes', 3]) }));
+  assert.deepEqual([partial.plans, partial.matched, partial.unmatched, partial.completeness.reasons], [[], [], [], ['conflict']]);
+  const ambiguous = f.reply(await f.ask({ archivedNames: ['2026-03-04-add-export'] }));
+  assert.deepEqual([ambiguous.unattached, ambiguous.completeness.reasons], [[], ['conflict']]);
+});
+
+test('the lookup never labels a report mismatched when the source task set is partial', async t => {
+  const f = fixture(t);
+  f.report('P-one', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes'), item('b', 'Not in this subset')] });
+  const result = f.reply(await f.ask({ tasksComplete: false, tasks: src(['Trim notes', 3]) }));
+  assert.deepEqual([f.ids(result), result.matched, result.unmatched], [['P-one'], [], []]);
 });
 
 test('the unattached list is bounded and marked', async t => {
@@ -661,6 +688,7 @@ test('a change of a registered store links by that store\'s root, and not by a w
   f.report('P-store', { path: tasksOf(storeRoot, 'add-export'), directory: ROOT, items: [item('a', 'Trim notes', 'done')] });
   f.report('P-tree', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes', 'done')] });
   assert.deepEqual(f.ids(f.reply(await f.ask({ root: storeRoot, identity }))), ['P-store']);
+  assert.deepEqual(f.ids(f.reply(await f.ask({ root: storeRoot, worktreeDirectory: ROOT, identity, limits: { secondPassPages: 0 } }))), [], 'the worktree spelling cannot prioritize a store candidate');
   assert.deepEqual(f.ids(f.reply(await f.ask({ root: ROOT, identity: active('add-export') }))), ['P-tree']);
   assert.deepEqual(f.ids(f.reply(await f.ask({ root: ROOT, identity }))), ['P-tree'], 'the root decides, as the facade names it');
 });

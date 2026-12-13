@@ -644,7 +644,13 @@ export interface CommandRoute {
 
 /** Evidence lookup (service/openspec-evidence.ts): existing Store reads only; nothing opened or resolved. Answers the binding and unverified-source refusals as `{ ok: false, code }`; it does not throw them. */
 export interface EvidenceLookup {
-  lookup(request: { root: ConfinedRoot; identity: ChangeIdentity; storeId: string; binding: Envelope['sourceBinding']; tasks: readonly (TaskRef & { text: string })[]; archivedNames: readonly string[]; activeNames: readonly string[] }): Promise<FacadeResult<EvidenceReply>>;
+  lookup(request: {
+    root: ConfinedRoot; identity: ChangeIdentity; storeId: string; binding: Envelope['sourceBinding'];
+    /** Validated request spelling, only for worktree directory priority. */
+    worktreeDirectory?: string;
+    tasks: readonly (TaskRef & { text: string })[]; tasksComplete: boolean;
+    archivedNames: readonly string[]; activeNames: readonly string[];
+  }): Promise<FacadeResult<EvidenceReply>>;
 }
 
 export type FacadeResult<T> = { ok: true; reply: T } | { ok: false; code: RefusalCode };

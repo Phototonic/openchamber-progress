@@ -895,8 +895,19 @@ starts nothing.
   cannot be read must not hide the change's own facts. It reuses the change read
   of the same identity, so a change and an evidence request share one command
   read, and it answers the Store's binding and unverified-source refusals.
+  The Store selects candidates in one bounded snapshot of both archive
+  states. Both the validated request spelling and the resolved worktree root
+  share the same priority budget; a store change uses only its own validated
+  root. Candidate paths are the canonical text of saved captures supported
+  by the current binding, not session directories or paths retained after a
+  failed rebind. After detail and timing reads, the Store rechecks the plan
+  revisions and cleanup generations of both linked and ambiguous candidates
+  before the evidence is returned.
   Text matching needs the whole source task set, with neither cleaned nor cut
-  task text. This is checked on the source reading before reply assembly.
+  task text. This is checked on the source reading before reply assembly;
+  incomplete task lists do not prove mismatches. Normalization ignores one
+  outline marker, but preserves a bare leading number such as the `3` in
+  `3 retries`.
 
 **Processes.** The runtime starts no process except while answering an OpenSpec
 read, and then only the declared `openspec` command, `node` when `openspec` is a

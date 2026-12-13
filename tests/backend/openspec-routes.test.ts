@@ -13,7 +13,9 @@ import { createConfinedReader } from '../../service/openspec-root.ts';
 import { createFileRoute, isListCursor } from '../../service/openspec-files.ts';
 import { PINS_DIR, applyCondition, copyRoot } from './openspec-fixture.ts';
 import { mapApplyReply, mapStatusReply, type MappingContext } from '../../service/openspec-cli.ts';
-import { Store } from '../../shared/store.ts';
+import { createEvidenceLookup } from '../../service/openspec-evidence.ts';
+import { digest, Store } from '../../shared/store.ts';
+import type { Capture } from '../../shared/progress.ts';
 import { parseOpenSpecChange } from '../../ui/shared/adapter.ts';
 import {
   OPENSPEC_HEALTH_FLAG, OPENSPEC_LIMITS, OPENSPEC_ROUTES, REFUSAL_CODES, TEXT_CAPS, findForbiddenKeys, jsonBytes,
@@ -814,6 +816,85 @@ test('a request ends on its own timer, returns what it has and frees the root', 
 
 const evidenceBody = (dir: string, token: string, identity: ChangeIdentity) => ({ ...changeBody(dir, token, identity), storeId: 'store-1', binding: { sourceId: 'source-1', verified: true } });
 const link = { plan: { source: 'source-1', plan: 'p1' }, title: 'Plan', lifecycle: 'active' as const, reportedAt: '2026-01-01T00:00:00.000Z', archived: false, movedWithArchive: true };
+
+test('real evidence links an alias within the priority budget, withholds partial task matches, and rejects a retained capture after rebind', { skip: skipWindows }, async t => {
+  const rows = '- [ ] 1.2 Trim notes\n- [ ] 5 retries\n- [ ] retries\n';
+  const dir = project({ 'changes/add-export/tasks.md': rows, 'changes/trim-notes/tasks.md': rows });
+  const alias = path.join(scratch, `alias-${++counter}`);
+  symlinkSync(dir, alias, 'dir');
+  const store = new Store(path.join(scratch, `store-${++counter}.sqlite`), { create: true });
+  t.after(() => store.close());
+  const sourceId = 'source-1';
+  store.registerSource({ id: sourceId, configRoot: path.join(scratch, 'config'), dataRoot: path.join(scratch, 'data'), verified: true });
+  store.bindReads(sourceId, true);
+  const storeId = store.list().storeId;
+  const doc = (name: string) => path.join(dir, 'openspec', 'changes', name, 'tasks.md');
+  const saved = (file: string): Capture => ({ state: 'captured', path: file, canonicalPath: file, checkedAt: '2026-01-01T00:00:00.000Z', text: rows, hash: digest(rows) });
+  const report = (plan: string, directory: string, file: string) => {
+    const actor = { sourceId, sessionId: `session-${plan}`, agent: 'build', directory, projectId: 'project-fixture', parentId: null, ancestry: [], verifiedSource: true };
+    store.apply({ op: 'start', plan, oid: 'start', rev: 0, title: plan, source: file, items: [
+      { id: 'trim', kind: 'task', title: 'Trim notes' },
+      { id: 'count', kind: 'task', title: '3 retries' },
+    ] }, actor, saved(file));
+    return actor;
+  };
+  report('a-outside-priority', path.join(scratch, 'other'), path.join(dir, 'plan.md'));
+  report('b-directory-alone', alias, path.join(dir, 'unrelated.md'));
+  const actor = report('z-real-plan', alias, doc('add-export'));
+  const evidence = createEvidenceLookup({ store: () => store, limits: { pageSize: 1, firstPassPages: 2, secondPassPages: 1 } });
+  await withService(depsOf({ files: createFileRoute(), evidence }), async h => {
+    const token = await tokenOf(h, alias);
+    const change = async (name: string) => {
+      const identity = worktree(name);
+      const reply = await h.post('change', changeBody(alias, token, identity));
+      assert.equal(reply.status, 200);
+      return identity;
+    };
+    const old = await change('add-export');
+    const next = await change('trim-notes');
+    const ask = async (identity: ChangeIdentity) => {
+      const response = await h.post('evidence', { ...evidenceBody(alias, token, identity), storeId });
+      assert.equal(response.status, 200);
+      return response.body as EvidenceReply;
+    };
+    let result = await ask(old);
+    assert.deepEqual(result.plans.map(p => p.plan.plan), ['z-real-plan']);
+    assert.equal(result.matched.length, 1);
+    assert.match(result.matched[0]!.task.text, /Trim notes/);
+    assert.deepEqual(result.unmatched.map(u => u.title), ['3 retries']);
+    assert.ok(result.completeness.reasons.includes('bound-reached'), 'the wider sweep cannot reach the alias candidate');
+
+    writeFileSync(doc('add-export'), `${rows}- [ ] Clean\u202Eed\n`);
+    result = await ask(old);
+    assert.deepEqual([result.plans.map(p => p.plan.plan), result.matched, result.unmatched], [['z-real-plan'], [], []]);
+    writeFileSync(doc('add-export'), rows);
+
+    store.apply({ op: 'bind', plan: 'z-real-plan', oid: 'failed-rebind', rev: 1, source: doc('trim-notes') }, actor,
+      { state: 'denied', path: doc('trim-notes'), checkedAt: '2026-01-02T00:00:00.000Z' });
+    assert.equal(store.document(sourceId, 'z-real-plan').text, rows);
+    for (const identity of [old, next]) assert.deepEqual((await ask(identity)).plans, []);
+    store.apply({ op: 'bind', plan: 'z-real-plan', oid: 'good-rebind', rev: 2, source: doc('trim-notes') }, actor, saved(doc('trim-notes')));
+    assert.deepEqual((await ask(old)).plans, []);
+    assert.deepEqual((await ask(next)).plans.map(p => p.plan.plan), ['z-real-plan']);
+
+    const writer = new Store(store.file);
+    try {
+      const candidates = store.openSpecCandidates.bind(store);
+      const interleaved = t.mock.method(store, 'openSpecCandidates', (query: Parameters<Store['openSpecCandidates']>[0]) => {
+        const result = candidates(query);
+        writer.cleanup('archive', { storeId, source: sourceId, plan: 'z-real-plan', rev: 3, cleanupRev: 0, oid: 'archive-during-evidence', active: true });
+        return result;
+      });
+      const suppressed = await ask(next);
+      assert.deepEqual([suppressed.plans, suppressed.matched, suppressed.unmatched], [[], [], []]);
+      assert.ok(suppressed.completeness.reasons.includes('conflict'));
+      interleaved.mock.restore();
+      const fresh = await ask(next);
+      assert.deepEqual(fresh.plans.map(p => [p.plan.plan, p.archived]), [['z-real-plan', true]]);
+    } finally { writer.close(); }
+  }, { store });
+  assertNoPaths();
+});
 
 test('evidence is given complete active names, dated archived names and the full task list', { skip: skipWindows }, async () => {
   const dir = changesRoot(['add-export', 'trim-notes'], ['2026-01-05-fix-typo', 'undated-entry']);
