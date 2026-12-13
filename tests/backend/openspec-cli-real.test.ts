@@ -8,7 +8,7 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { createCommandRunner, type ChildLike, type RunnerEvent, type SpawnFunction } from '../../service/openspec-cli.ts';
 import { createConfinedReader } from '../../service/openspec-root.ts';
 import { createRunFolders } from '../../service/openspec-runfolder.ts';
-import { TESTED_RELEASES, isTestedRelease, type CommandApply, type CommandListRow, type CommandStatus, type ConfinedRoot } from '../../shared/openspec.ts';
+import { OPENSPEC_LIMITS, TESTED_RELEASES, isTestedRelease, type CommandApply, type CommandListRow, type CommandStatus, type ConfinedRoot } from '../../shared/openspec.ts';
 import { PINS_DIR, canMakeUnreadable, copyRoot, disposableEnv, prefixLayout, realSearchPath, rootPinSets, snapshotTree, testedReleases } from './openspec-fixture.ts';
 
 // Opt-in: the real installed command, through the runner only. Skipped unless the environment names where the
@@ -102,13 +102,22 @@ const keep = (line: string): void => { spawnTrail.push(line); if (spawnTrail.len
 const recordingSpawn: SpawnFunction = (program, args, options) => {
   const started = Date.now();
   const child = nodeSpawn(program, [...args], { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+  const stdoutChunks: Buffer[] = [];
+  let stdoutBytes = 0;
+  child.stdout?.on('data', (chunk: Buffer) => {
+    stdoutBytes += chunk.length;
+    if (stdoutBytes <= OPENSPEC_LIMITS.commandOutputBytes) stdoutChunks.push(chunk);
+    else stdoutChunks.length = 0;
+  });
   const stderrPrefix = Buffer.alloc(2048);
   let stderrBytes = 0;
   child.stderr?.on('data', (chunk: Buffer) => {
     if (stderrBytes < stderrPrefix.length) chunk.copy(stderrPrefix, stderrBytes);
     stderrBytes += chunk.length;
   });
-  const executable = /^node(?:js)?(?:\.exe)?$/i.test(path.basename(program)) ? 'node' : 'openspec';
+  const basename = path.basename(program);
+  const executable = /^node(?:js)?(?:\.exe)?$/i.test(basename) ? 'node'
+    : /^openspec(?:\.exe)?$/i.test(basename) ? 'openspec' : 'other';
   const commandArgs = executable === 'node' ? args.slice(1) : args;
   let command = 'other';
   switch (commandArgs[0]) {
@@ -119,12 +128,26 @@ const recordingSpawn: SpawnFunction = (program, args, options) => {
     const prefix = stderrPrefix.toString('utf8', 0, Math.min(stderrBytes, stderrPrefix.length));
     const stderrKind = stderrBytes === 0 ? 'empty'
       : /\b(?:EACCES|EPERM|EBUSY|ENOENT|ENOTDIR)\b/.test(prefix) ? 'filesystem'
-        : /^(?:node:internal\/|UnhandledPromiseRejection)/m.test(prefix) ? 'node-exception' : 'other';
-    const line = `${executable} ${command}: ${what} after ${Date.now() - started} ms; stderrBytes=${stderrBytes}; stderrKind=${stderrKind}`;
+        : /^node:internal\//m.test(prefix) ? 'node-exception'
+          : /^\s+at\s/m.test(prefix) ? 'stack-trace' : 'other';
+    const elapsed = Date.now() - started;
+    let stdoutJson = false;
+    if (failed && stdoutChunks.length > 0) {
+      try {
+        JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(stdoutChunks)));
+        stdoutJson = true;
+      } catch { /* no complete JSON reply */ }
+    }
+    stdoutChunks.length = 0;
+    const output = failed ? `; stdoutJson=${stdoutJson ? 'yes' : 'no'}` : '';
+    const line = `${executable} ${command}: ${what} after ${elapsed} ms; stderrBytes=${stderrBytes}; stderrKind=${stderrKind}${output}`;
     keep(line);
     if (failed) failedSpawns.push(line);
   };
-  child.on('error', () => note('start error', true));
+  child.on('error', (error: NodeJS.ErrnoException) => {
+    const code = typeof error.code === 'string' && /^E[A-Z]+$/.test(error.code) ? ` ${error.code}` : '';
+    note(`start error${code}`, true);
+  });
   child.on('close', (code, signal) => note(`exit ${code}${signal === null ? '' : ` signal ${signal}`}`, code !== 0));
   return child as unknown as ChildLike;
 };
