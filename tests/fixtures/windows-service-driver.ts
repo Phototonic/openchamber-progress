@@ -22,6 +22,20 @@ export function nativeHarnessCode(error:unknown):HarnessCode {
   return 'native-harness-failed';
 }
 
+const requestErrorCodes=new Set([
+  'ECONNRESET','ECONNREFUSED','ECONNABORTED','ETIMEDOUT','EPIPE',
+  'UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT',
+]);
+function fixedRequestErrorCode(error:unknown):string|undefined {
+  if(!(error instanceof Error))return;
+  // fetch can wrap the transport error. Read only the code on either error,
+  // never stringify the cause (it may include private socket metadata).
+  for(const candidate of [error,error.cause]){
+    const code=candidate instanceof Error?(candidate as NodeJS.ErrnoException).code:undefined;
+    if(typeof code==='string'&&requestErrorCodes.has(code))return code;
+  }
+}
+
 /** Authenticated real HTTP; independent preload IPC is correlated by request ID,
  * not response order. In particular a health reply cannot consume step counts.
  * `queries` counts every child-process launch the service makes: it must be 0. */
@@ -70,8 +84,9 @@ export async function nativeService(env:NodeJS.ProcessEnv,observe:(value:Observa
       }};
     }catch(error){
       const harnessCode=nativeHarnessCode(error);
+      const requestErrorCode=checkpoint==='http'||checkpoint==='response-json'?fixedRequestErrorCode(error):undefined;
       // This also reaches the artifact collector when no normal observation did.
-      console.log('WINDOWS_MIGRATION_TRACE '+JSON.stringify({trace:'harness-failure',request:phase,checkpoint,status,harnessCode}));
+      console.log('WINDOWS_MIGRATION_TRACE '+JSON.stringify({trace:'harness-failure',request:phase,checkpoint,status,harnessCode,requestErrorCode}));
       throw new NativeHarnessError(harnessCode);
     }finally{cancel('request',id);}
   }

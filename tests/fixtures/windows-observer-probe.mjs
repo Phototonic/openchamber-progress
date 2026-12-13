@@ -16,6 +16,7 @@ if(!isMainThread){
     let body='';for await(const part of req)body+=part;
     const request=JSON.parse(body||'{}');
     if(request.expectation){res.end('{"ok":true}');return;}
+    if(request.disconnect){req.socket.destroy();return;}
     if(request.invalidReply){res.end('not JSON: '+request.invalidReply);return;}
     if(request.mainThread){
       spawnSync('/nonexistent-observer-fixture/helper',[],{encoding:'utf8'});

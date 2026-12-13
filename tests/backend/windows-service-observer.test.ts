@@ -53,3 +53,37 @@ test('native harness failures expose fixed codes, never exception messages or pa
   assert.equal(nativeHarnessCode(Object.assign(new Error('/fixture/private'),{name:'TimeoutError'})),'native-request-timeout');
   assert.equal(nativeHarnessCode(Object.assign(new Error('/fixture/private'),{code:'ENOENT'})),'native-harness-failed');
 });
+
+test('native trace keeps the fixed transport code when the socket closes before an HTTP response',{timeout:15000},async t=>{
+  const logs:string[]=[];
+  t.mock.method(console,'log',(line:string)=>logs.push(line));
+  const service=await nativeService({},()=>{},'tests/fixtures/windows-observer-probe.mjs');
+  try{
+    const route='/v1/setup/managed-step';
+    await service.request(route,{expectation:true},'fresh-expectation',{expectedStatus:200});
+    await assert.rejects(service.request(route+'?fixture=private-query',{disconnect:true},'fresh-register-source',{expectedStatus:200}),
+      {message:'native-harness-failed',code:'native-harness-failed'});
+    const prefix='WINDOWS_MIGRATION_TRACE ';
+    assert.equal(logs.length,1);
+    assert.ok(logs[0].startsWith(prefix));
+    const trace=JSON.parse(logs[0].slice(prefix.length));
+    const {requestErrorCode,...fields}=trace;
+    assert.ok(['UND_ERR_SOCKET','ECONNRESET'].includes(requestErrorCode),'expected a fixed socket failure code');
+    assert.deepEqual(fields,{trace:'harness-failure',request:'fresh-register-source',checkpoint:'http',harnessCode:'native-harness-failed'});
+  }finally{await service.stop();}
+});
+
+test('native trace omits errors with unrecognized codes even when their message names a known code',{timeout:15000},async t=>{
+  const logs:string[]=[];
+  t.mock.method(console,'log',(line:string)=>logs.push(line));
+  const service=await nativeService({},()=>{},'tests/fixtures/windows-observer-probe.mjs');
+  try{
+    const cause=Object.assign(new Error('ECONNRESET at /fixture/private'),{code:'ECONNRESET-private'});
+    t.mock.method(globalThis,'fetch',async()=>{throw Object.assign(new TypeError('private fetch failure',{cause}),{code:'private-code'});});
+    await assert.rejects(service.request('/v1/setup',undefined,'fresh-complete-status',{expectedStatus:200}),
+      {message:'native-harness-failed',code:'native-harness-failed'});
+    assert.deepEqual(logs,['WINDOWS_MIGRATION_TRACE '+JSON.stringify({
+      trace:'harness-failure',request:'fresh-complete-status',checkpoint:'http',harnessCode:'native-harness-failed',
+    })]);
+  }finally{await service.stop();}
+});
