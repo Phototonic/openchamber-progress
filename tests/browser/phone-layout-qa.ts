@@ -168,6 +168,96 @@ try {
   const surfaceMenus = (f: string) => f === 'panel' ? ['more'] : ['settings', 'more'];
   const origin = `http://127.0.0.1:${fx.port}/`;
   const loaded = (url: string) => Promise.all([c.once('Page.loadEventFired'), c.send('Page.navigate', { url })]);
+  const verifyNeedsYou = async () => {
+    const toggle = '[data-testid="needs-you-toggle"]';
+    const heading = '[data-testid="needs-you-heading"]';
+    const sheet = '[data-testid="needs-you-sheet"]';
+    const close = '[data-testid="needs-you-close"]';
+    const landscape = { ...PHONE, keyboard: 200, insets: { top: 0, right: 0, bottom: 21, left: 47 } };
+    // Hold only delivery of footer/sheet geometry on a fresh load, not the UI or its layout.
+    // This exposes the first-paint fallback without racing the browser's ResizeObserver turn.
+    const { identifier } = await c.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+      if (location.pathname !== '/ui/panel/index.html') return;
+      const pending = new Map();
+      const RO = window.ResizeObserver;
+      window.ResizeObserver = class extends RO {
+        observe(node, options) {
+          if (!window.qaReleaseFooter || !node.matches('[data-testid="rail-footer"],.ap-footer-sheet')) super.observe(node, options);
+          else pending.set(node, () => super.observe(node, options));
+        }
+      };
+      window.qaReleaseFooter = () => {
+        delete window.qaReleaseFooter;
+        for (const [node, observe] of pending) if (node.isConnected) observe();
+        pending.clear();
+      };
+    })()` });
+    await viewport({ width: 844, height: 390, touch: true });
+    await loaded(origin);
+    await c.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    await show('panel');
+    await device(landscape);
+    await wait('panel', `!!d.querySelector(${js(toggle)})`, 'Needs you entry');
+    await tap('panel', toggle);
+    await wait('panel', `d.activeElement?.matches(${js(heading)})`, 'Needs you heading focused');
+    const geometry = () => guest('panel', `
+      const root=d.documentElement, p=d.querySelector(${js(sheet)}),bar=p.closest('[data-testid="rail-footer"]');
+      const r=p.getBoundingClientRect(), b=bar.getBoundingClientRect(), body=p.querySelector('[data-testid="needs-you-sheet-body"]');
+      return { top:r.top,bottom:r.bottom,body:body.clientHeight,barTop:b.top,barBottom:b.bottom,keyboardEdge:w.innerHeight-200,cap:w.innerHeight-48,
+        scroll:parseFloat(w.getComputedStyle(root).scrollPaddingBottom),
+        barMeasured:root.style.getPropertyValue('--ap-rail-footer-height'),
+        sheetMeasured:root.style.getPropertyValue('--ap-rail-sheet-height') };
+    `);
+    const usable = (r: Awaited<ReturnType<typeof geometry>>) =>
+      r.top >= -1 && r.bottom <= r.barTop && Math.abs(r.barBottom - r.keyboardEdge) <= 1 && r.body > 0;
+    const tabToClose = async (phase: string) => {
+      await key('Tab');
+      const focus = await guest('panel', `const n=d.activeElement,r=n.getBoundingClientRect();return {close:n.matches(${js(close)}),top:r.top,bottom:r.bottom,limit:w.innerHeight-200}`);
+      check(`panel-landscape:sheet-close-reachable-${phase}`, focus.close && focus.top >= -1 && focus.bottom <= focus.limit + 1, focus);
+    };
+    const first = await geometry();
+    check('panel-landscape:sheet-usable-before-measurement', first.barMeasured === '' && first.sheetMeasured === '' &&
+      usable(first) && first.scroll >= 200 && first.scroll <= first.cap, first);
+    await tabToClose('before-measurement');
+    await shot('needs-you-landscape-before-measurement');
+    await guest('panel', 'w.qaReleaseFooter();return true');
+    await wait('panel', `(() => {
+      const p=d.querySelector(${js(sheet)}),bar=p?.closest('[data-testid="rail-footer"]'),style=d.documentElement.style;
+      const matches=(node,prop)=>node && Math.abs(parseFloat(style.getPropertyValue(prop))-node.getBoundingClientRect().height)<=1;
+      return matches(bar,'--ap-rail-footer-height') && matches(p,'--ap-rail-sheet-height');
+    })()`, 'footer and sheet measurements match their rendered heights');
+    const measured = await geometry();
+    // Prove this fixture hits the cap, not just that the padding happens to be below it.
+    check('panel-landscape:measured-sheet-uses-scroll-padding-cap', usable(measured) &&
+      200 + parseFloat(measured.barMeasured) + parseFloat(measured.sheetMeasured) + 14 > measured.cap &&
+      Math.abs(measured.scroll - measured.cap) <= 1, measured);
+    await guest('panel', `d.querySelector(${js(heading)}).focus({preventScroll:true});return true`);
+    await tabToClose('after-measurement');
+    await shot('needs-you-landscape-measured');
+    await key('Enter');
+    await wait('panel', `!d.querySelector(${js(sheet)}) && d.activeElement?.matches(${js(toggle)})`, 'sheet closes and returns focus');
+
+    // In portrait, focus Hide directly and activate it with Enter to check failure recovery.
+    // needs-you-inbox-qa.ts exercises the full keyboard path in all three languages.
+    await viewport({ width: 390, height: 844, touch: true });
+    await show('panel');
+    await evaluate('qa.deviceStorage=true;true');
+    await device(PHONE);
+    await tap('panel', toggle);
+    const row = `${sheet} [data-testid="needs-you-row"][data-task="task-c"]`;
+    await wait('panel', `d.querySelector(${js(`${row} .ap-inbox-open`)})`, 'decision row');
+    await tap('panel', `${row} .ap-inbox-open`);
+    const hide = `${row} [data-testid="needs-you-hide"] button`;
+    await wait('panel', `d.querySelector(${js(hide)})?.getClientRects().length`, 'visible decision row Hide');
+    await evaluate('qa.failDeviceWrite=true;true');
+    await guest('panel', `d.querySelector(${js(hide)}).focus();return true`);
+    await key('Enter');
+    const error = `d.querySelector(${js(`${row} [data-testid="needs-you-hide-error"]`)})`;
+    await wait('panel', `${error} && d.querySelector('[data-testid="frame-status"]')?.textContent===${error}.textContent`, 'failed Hide announced');
+    check('panel:failed-hide-keeps-focus-and-row', await guest('panel', `return d.activeElement?.matches(${js(hide)}) &&
+      !d.activeElement.hasAttribute('aria-disabled') && !d.querySelector('[data-testid="needs-you-undo-hide"]')`));
+    await shot('needs-you-failed-hide');
+  };
   const actualZoom = async () => {
     // Native browser zoom, not pinch magnification, CSS zoom or a layout-size proxy.
     // The Chromium settings page belongs to our disposable profile, never a user's.
@@ -456,6 +546,9 @@ try {
   check('requests:no-writes', all.every((q) => q.method === 'GET'), all.filter((q) => q.method !== 'GET').map((q) => q.path));
   const surfaces = await evaluate<any[]>(`qa.messages.filter(m=>m.type==='open-surface').map(m=>m.payload)`);
   check('host:no-guessed-open-surface-payload', surfaces.every((p) => p && Object.keys(p).join() === 'surfaceId'), surfaces);
+  await verifyNeedsYou();
+  const needsYouWrites = await evaluate<string[]>("qa.requests.filter(q=>q.method!=='GET').map(q=>q.path)");
+  check('requests:needs-you-no-service-writes', needsYouWrites.length === 0, needsYouWrites);
   }
   await actualZoom();
   check('runtime:no-console-errors', c.errors.length === 0, c.errors);

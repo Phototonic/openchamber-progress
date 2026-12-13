@@ -177,7 +177,12 @@ try {
   await wait('panel', `!!d.querySelector('${retry}')`);
   await guest('panel', `w.retryOutcomes=[];const n=d.querySelector('${status}');new w.MutationObserver(()=>{if(n.textContent)w.retryOutcomes.push(n.textContent)}).observe(n,{childList:true});return true`);
   let attempts = 0;
-  for (const locale of ['en', 'ru', 'zh-CN']) {
+  const retryCopy = {
+    en: { busy: 'Trying again…', failed: 'Retry failed.' },
+    ru: { busy: 'Пробуем снова…', failed: 'Повторная попытка не удалась.' },
+    'zh-CN': { busy: '正在重试…', failed: '重试失败。' },
+  };
+  for (const [locale, copy] of Object.entries(retryCopy)) {
     await evaluate(`qa.locale='${locale}';qa.holdPanelRunRetry=true;qa.light();true`);
     await wait('panel', `d.documentElement.lang==='${locale}' && d.documentElement.dataset.ocTheme==='light'`);
     await click('panel', retry);
@@ -186,7 +191,7 @@ try {
     for (const theme of ['light', 'dark']) {
       await evaluate(`qa.${theme}();true`);
       await wait('panel', `d.documentElement.dataset.ocTheme==='${theme}'`);
-      check(`run retry busy focus ${locale} ${theme}`, await guest('panel', `return ${onRetry} && ${busy}`));
+      check(`run retry busy focus and label ${locale} ${theme}`, await guest('panel', `return ${onRetry} && ${busy} && d.activeElement.textContent===${javascriptLiteral(copy.busy)}`));
       await shot('panel', `run-retry-busy-${locale}-${theme}`);
     }
     check(`duplicate run retry stays on current request ${locale}`, await evaluate('qa.held.length===1'));
@@ -195,7 +200,7 @@ try {
     for (const theme of ['dark', 'light']) {
       await evaluate(`qa.${theme}();true`);
       await wait('panel', `d.documentElement.dataset.ocTheme==='${theme}'`);
-      check(`run retry failure focus ${locale} ${theme}`, await guest('panel', `return ${onRetry} && !(${busy})`));
+      check(`run retry failure focus and wording ${locale} ${theme}`, await guest('panel', `return ${onRetry} && !(${busy}) && d.querySelector('${failed}')?.textContent===${javascriptLiteral(copy.failed)}`));
       await shot('panel', `run-retry-failed-${locale}-${theme}`);
     }
     check(`run retry announced once ${locale}`, await guest('panel', `return w.retryOutcomes.length===${++attempts}`));

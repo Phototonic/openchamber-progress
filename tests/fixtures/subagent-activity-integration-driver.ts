@@ -156,8 +156,16 @@ try {
   const foreground=(await runs()).data.find((r:any)=>r.dispatch?.callId==='unassigned');assert.equal(foreground.ran.provenance,'native-event');assert.ok(foreground.ran.endedAt>=foreground.ran.startedAt);assert.equal(foreground.claimed,null);report.checks.nativeForegroundPersisted=true;
   stage='native-child-handoff';
   await prompt(a.id,[spawnCall('reported-child',{agent:'reporting-worker'})]);
-  await wait(async()=>(await runs()).data.some((r:any)=>r.dispatch?.callId==='reported-child'&&r.claimed?.outcome==='done'&&r.ran.state==='succeeded'),'native-registered-handoff');
-  assert.ok(records().some(e=>e.type==='report-reply'&&e.callID==='child-handoff'&&!e.error));report.checks.nativeRegisteredPlanFreeHandoff=true;
+  const reportingChild = childFor('reported-child');
+  assert.ok(reportingChild, 'reported-child returned its child identity');
+  labels.set(reportingChild, 'reporting-child');
+  await wait(async() => (await runs()).data.some((r: any) =>
+    r.dispatch?.callId === 'reported-child' && r.childSessionId === reportingChild &&
+    r.claimed?.sessionId === reportingChild && r.claimed.outcome === 'done' && r.ran.state === 'succeeded'),
+  'native-registered-handoff');
+  assert.ok(records().some(e => e.type === 'report-reply' && e.callID === 'child-handoff' &&
+    e.sessionID === reportingChild && e.status === 'completed' && e.handoff && !e.error));
+  report.checks.nativeRegisteredPlanFreeHandoff = true;
   stage='native-background-terminal';fs.rmSync(`${root}/release`,{force:true});
   await prompt(a.id,[spawnCall('background-finish',{agent:'slow-worker',background:true})]);
   await wait(async()=>(await runs()).data.some((r:any)=>r.dispatch?.callId==='background-finish'&&r.ran.state==='running'),'native-background-running');
@@ -177,7 +185,7 @@ try {
   assert.deepEqual(facts(await detail()),facts(initial));
    if (mode === 'builtin'&&process.env.SUBAGENT_ACTIVITY_BACKEND_ONLY!=='1') {
     stage = 'native-production-views'; report.nativeUI = {};
-    await nativeProductionViews(root, env, { a: a.id, b: b.id, c1, c2, bound, n1: n1.id }, report.nativeUI, {
+    await nativeProductionViews(root, env, { a: a.id, b: b.id, c1, c2, bound, n1: n1.id, reportingChild }, report.nativeUI, {
       start: async () => {
         fs.rmSync(`${root}/release`, { force: true });
         jobs[bound] = { generation: 'native-renewal', hold: true }; fs.writeFileSync(`${root}/jobs.json`, JSON.stringify(jobs));
