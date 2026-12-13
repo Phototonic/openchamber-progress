@@ -7,8 +7,6 @@ import { RecentMemory } from '../../ui/shared/refresh.ts';
 import { StatusSelection } from '../../ui/status/selection.ts';
 import { HEALTH, plansPage, summary } from './fixtures.ts';
 import { fieldHint, initialSetupUi, reviewVersions, setupErrorText, setupDiagnosticText, updateNotice, captureOffNote } from '../../ui/shared/setup.ts';
-import { oldUpdateModule } from '../fixtures/pre-retirement-updates.ts';
-const { officialMainText } = oldUpdateModule('official.ts');
 import { parseSetup } from '../../ui/shared/adapter.ts';
 
 const plan = parsePlansPage(JSON.stringify(plansPage([summary('finished', [], { lifecycle: 'finished' })]))).data[0];
@@ -42,13 +40,6 @@ test('setup translates fixed explanations and version facts without changing ent
   assert.equal(ru.rows[0][0],'Установленная версия');
   assert.equal(updateNotice({...result,update},'ru')?.action,'Проверить обновление');
   assert.match(captureOffNote(null,'ru').text,/не записывается/);
-});
-test('official-main instructions and stale reasons are localized without a source or updater claim', () => {
-  const notice={candidate:'1.2.4',installed:'1.2.3',stale:true,checkedAt:'2026-10-25T10:00:00Z',diagnostic:'timeout'} as const;
-  const text=officialMainText(notice,'ru',Date.parse('2026-10-25T11:00:00Z'));
-  assert.match(text.title,/1\.2\.4.*1\.2\.3/);assert.match(text.body,/превысила время ожидания/);
-  assert.match(text.body,/не может определить источник/);assert.match(text.body,/ZIP/);
-  assert.match(officialMainText(notice,'en').body,/timed out/);
 });
 test('cleanup capability and metadata are explicit and fail closed', () => {
   for (const planCleanupActive of [undefined, 0, true, '1', 2]) assert.equal(parseHealth(JSON.stringify({ ...HEALTH, planCleanupActive })).planCleanupActive, undefined);
