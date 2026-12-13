@@ -599,6 +599,12 @@ The first match on the search path decides: a later, supported match is never
 tried. Coverage lost this way is a deliberate trade for never running a launcher,
 and the route line says why.
 
+Shim classification uses the folder name `shims` only; it does not identify
+every possible shim. On POSIX the resolver checks execute access on the
+candidate or its resolved link target, but that check is not an independent
+guarantee at launch. These limits concern local changes requiring write access
+to the user's own private folders.
+
 ### Windows command route: verification tiers
 
 By the owner's decision the command route also works on Windows, an exception to
@@ -650,6 +656,13 @@ by the native Windows job; the third is a limit.
    desktop session. On Linux and macOS the native-program form cannot be imitated
    by a stand-in, so its start is exercised only by the opt-in real-command test
    and a rehearsal against an installed command.
+
+Run-folder creation requests mode 0700 on POSIX; validation checks ownership
+and rejects group or other write access, rather than requiring exactly 0700.
+On Windows, symbolic links and junctions are detected, while other reparse points
+rely on realpath and junction checks. Run-folder listing uses the path after
+`lstat`, not a no-follow directory handle. These accepted local limits require
+write access to the user's own private folders.
 
 ### Limits
 
