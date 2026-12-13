@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import fs, {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -1508,9 +1508,30 @@ test('an observer that throws cannot leak a slot or a folder', async () => {
   ok(await run.runner.probe(fakeRoot('/work/other')));
 });
 
+test('POSIX: executes the verified Node script through a node link to native nodejs', { skip: skipWindows }, async () => {
+  const bin = unique('nodebin');
+  mkdirSync(bin);
+  const nodejs = path.join(bin, 'nodejs');
+  cpSync(realpathSync(process.execPath), nodejs);
+  symlinkSync('nodejs', path.join(bin, 'node'));
+  const h = harness({ spawn: calls => delegating(calls) });
+  h.env.PATH = `${h.install.searchDir}:${bin}`;
+  const { root } = await h.addRoot('basic');
+  try {
+    const list = ok(await h.runner.list(h.scope(root), false));
+    assert.deepEqual(list, expectedList(readPin(h.release, 'basic', 'list.json').stdout));
+    assert.ok(h.calls.length > 0);
+    for (const call of h.calls) {
+      assert.equal(call.program, nodejs);
+      assert.equal(call.args[0], realpathSync(h.install.scriptPath));
+      assert.equal(call.options.shell, false);
+    }
+  } finally { await h.runner.drain(); }
+});
+
 test('a program that is neither node nor openspec is refused whatever the resolver says', async () => {
   const resolved = (program: string, leading: string[] = []): CommandResolver => fakeResolver({ ok: true, form: leading.length > 0 ? 'node-script' : 'native', program, leadingArguments: leading, manifestVersion: null, fingerprint: program });
-  for (const program of ['/opt/tools/sh', '/usr/bin/env', '/opt/bin/openspec-helper', '/opt/bin/node.sh']) {
+  for (const program of ['/opt/tools/sh', '/usr/bin/env', '/opt/bin/openspec-helper', '/opt/bin/node.sh', '/usr/bin/nodejs']) {
     const run = fakeRun({ resolver: resolved(program, program.endsWith('node.sh') ? ['/opt/x/openspec.js'] : []) });
     unsupportedWith(await run.runner.probe(fakeRoot('/work/proj')), 'form-not-supported');
     assert.equal(run.spawned.length, 0);

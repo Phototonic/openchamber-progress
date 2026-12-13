@@ -182,7 +182,13 @@ as separate processes at once, each in its own serial test runner and as the sam
 unprivileged principal, each started with `Start-Process -Wait` inside a PowerShell thread job so
 it is waited for together with everything it started, and reads both exit codes after both end; only the
 service file starts a server and request workers, which take the Setup coordination
-ports (the two OpenSpec files drive the command runner, with stand-in commands and with each tested release installed from its lock folder with scripts off as an npm global prefix, and take none). In `ci.yml`, weekly and manual runs target Windows only; the Linux
+ports. The two OpenSpec files drive the command runner and take no ports. They
+test stand-ins and both real forms of each tested release: an npm global prefix
+installed from its lock folder with scripts off, and the upstream Windows x64
+archive installed after verification against the reviewed pins in
+`tests/fixtures/openspec-windows-x64-sha256.json`. The job sets
+`AP_OPENSPEC_REAL_ROOT` and `AP_OPENSPEC_WINDOWS_STANDALONE_ROOT`; absent
+installations fail rather than skip. In `ci.yml`, weekly and manual runs target Windows only; the Linux
 jobs retain their PR/push coverage. See [native Windows verification](docs/compatibility.md#native-windows-verification).
 
 The separate [Rendered browser drivers workflow](.github/workflows/browser-drivers.yml)

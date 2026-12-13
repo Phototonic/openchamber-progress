@@ -292,7 +292,7 @@ async function resolveWith(d: ResolverDialect, reader: ConfinedReader, input: Re
     return read.state === 'read' ? read.bytes : refuse();
   };
 
-  /** `node`: the first match on the filtered path, a native program still named `node`, outside every root. */
+  /** `node`: the first match on the filtered path, a native program outside every root. */
   const resolveNode = async (): Promise<Program> => {
     const match = await findFirst('node');
     if (match === null) return refuse('command-not-found');
@@ -300,7 +300,8 @@ async function resolveWith(d: ResolverDialect, reader: ConfinedReader, input: Re
     if (windows && match.extension !== '.exe') return refuse();
     const program = await target(match);
     outsideShims(match.file, program.file);
-    if (!hasName(program.file, 'node')) return refuse();
+    // Debian's `node` may point to `nodejs`. Do not look for `nodejs` on its own.
+    if (!hasName(program.file, 'node') && (windows || !hasName(program.file, 'nodejs'))) return refuse();
     if (nativeFormat(await head(program.file, OPENSPEC_LIMITS.executableHeadBytes), input.platform) === null) return refuse();
     return program;
   };

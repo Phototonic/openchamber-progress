@@ -15,7 +15,7 @@ import { installRefusedForm, installStandin, type RefusedForm } from './openspec
 // Most cases run against an in-memory file-system dialect of either system, on any host; the cases of the
 // fixture helper's stand-in layouts run on real folders on POSIX hosts. Stated limits, not tested: a program
 // swapped for another between the resolution and the start (the resolver names a file, it cannot hold it), and
-// on Windows a real `openspec.exe` and the other package managers' layouts (the native job's concern).
+// other package managers' layouts. The native Windows job separately runs real `openspec.exe` releases.
 
 const posixHost = process.platform !== 'win32';
 const skipWindowsHost = posixHost ? false : 'the case needs a POSIX file system';
@@ -955,6 +955,14 @@ test('Windows: a program, a package or an entry script inside the root is refuse
   await refused(script, 'form-not-supported', { excludedRoots: [`${WPACKAGE}\\bin`.toLowerCase()] });
 });
 
+test('Windows: node.exe may not resolve to nodejs.exe', async () => {
+  const world = windowsWorld();
+  world.vfs.remove(`${NODE_DIR}\\node.exe`);
+  world.vfs.file(`${NODE_DIR}\\nodejs.exe`, PE);
+  world.vfs.link(`${NODE_DIR}\\node.exe`, `${NODE_DIR}\\nodejs.exe`);
+  await refused(world);
+});
+
 test('Windows: the manifest is read through the bounded reader, with the same limits', async () => {
   const names = windowsWorld();
   names.vfs.remove(`${WPACKAGE}\\package.json`);
@@ -1084,6 +1092,29 @@ test('real folders: the stand-in installation resolves to its script through a n
   assert.equal(result.manifestVersion, TESTED_RELEASES[0]);
   // The same installation, with the worktree being the package's own folder: refused.
   assert.deepEqual(await realRun([stand.searchDir, nodeDir], [realpathSync(stand.packageDir)]), { ok: false, reason: 'form-not-supported' });
+});
+
+test('real folders: only the POSIX node match may resolve to native nodejs', { skip: skipWindowsHost }, async () => {
+  const dir = fresh();
+  const stand = installStandin({ prefix: path.join(dir, 'prefix'), record: path.join(dir, 'record.jsonl') });
+  const bin = nodeFolder();
+  const node = path.join(bin, 'node');
+  const nodejs = path.join(bin, 'nodejs');
+  renameSync(node, nodejs);
+  const dirs = [stand.searchDir, bin];
+  const root = fresh();
+  assert.deepEqual(await realRun(dirs, [root]), { ok: false, reason: 'command-not-found' });
+  symlinkSync('nodejs', node);
+  const result = await realRun(dirs, [root]);
+  assert.ok(result.ok);
+  assert.equal(result.form, 'node-script');
+  assert.equal(result.program, nodejs);
+  assert.deepEqual(result.leadingArguments, [realpathSync(stand.scriptPath)]);
+  chmodSync(nodejs, 0o644);
+  assert.deepEqual(await realRun(dirs, [root]), { ok: false, reason: 'command-not-found' });
+  chmodSync(nodejs, 0o755);
+  writeFileSync(nodejs, '#!/bin/sh\n');
+  assert.deepEqual(await realRun([...dirs, nodeFolder()], [root]), { ok: false, reason: 'form-not-supported' });
 });
 
 test('real folders: every unsupported form of the fixture helper is refused for its own reason', { skip: skipWindowsHost }, async () => {

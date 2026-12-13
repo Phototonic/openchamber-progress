@@ -533,7 +533,8 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
     if (!P.isAbsolute(resolved.program) || (flavor === 'win32' && !/\.exe$/i.test(resolved.program))) return { ok: false, outcome: refusedForm };
     const base = P.basename(resolved.program);
     const stem = flavor === 'win32' ? base.replace(/\.exe$/i, '').toLowerCase() : base;
-    if (stem !== 'node' && stem !== 'openspec') return { ok: false, outcome: refusedForm };
+    const nodeAlias = flavor === 'posix' && stem === 'nodejs' && resolved.form === 'node-script' && resolved.leadingArguments.length === 1;
+    if (stem !== 'node' && stem !== 'openspec' && !nodeAlias) return { ok: false, outcome: refusedForm };
     if (resolved.leadingArguments.length > 1 || resolved.leadingArguments.some(arg => !P.isAbsolute(arg) || !/\.(?:js|mjs|cjs)$/i.test(arg))) return { ok: false, outcome: refusedForm };
     const filtered = await filterSearchPath(flavor, searchPath, excluded, resolvePath);
     return { ok: true, value: { program: resolved.program, leading: [...resolved.leadingArguments], env: buildEnvironment(flavor, env, filtered), resolved } };
