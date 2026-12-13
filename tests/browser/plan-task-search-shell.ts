@@ -76,7 +76,7 @@ const record=(f,q,reply,ms)=>{if(!q.path.startsWith('/v1/search')&&!['/v1/plan',
 addEventListener('message',async e=>{
  const el=[...document.querySelectorAll('iframe')].find(x=>x.contentWindow===e.source),m=e.data;if(!el)return;const f=el.dataset.frame;
  if(m.channel==='qa.preference-consumed'){const r=qa.preferenceReplies[m.ticket];if(r?.frame===f)r.consumed=true;return}
- if(m.channel==='qa.large-inbox-consumed'){const r=qa.largeInbox[m.ticket];if(r?.frame===f)r.consumed=true;return}
+ if(m.channel==='qa.large-inbox-consumed'){const r=qa.largeInbox[m.ticket];if(r?.frame===f){r.consumed=true;if(r.beforePaints!==undefined)r.painted=(frame(f).contentWindow.__paintAt?.length??0)>r.beforePaints}return}
  if(m.channel!=='openchamber.sdk')return;
  const result=payload=>{send(f,{type:'result',id:m.id,ok:true,payload});if(m.type==='storage'&&m.payload.op==='get'&&m.payload.key?.startsWith('rail-plan:')){const ticket=qa.preferenceReplies.length;qa.preferenceReplies.push({frame:f,key:m.payload.key,consumed:false});send(f,{channel:'qa.preference-barrier',ticket})}};
  const fail=(code,error)=>send(f,{type:'result',id:m.id,ok:false,code,error});
@@ -122,6 +122,7 @@ addEventListener('message',async e=>{
     r.complete=b.coverage?.complete===true&&b.coverage.exhausted===true&&b.coverage.gapped===false&&b.nextCursor===null;
     r.revisions=[...new Set(b.rows.map(row=>row.revision))];
     r.rows=b.rows.length;
+    r.beforePaints=frame(f).contentWindow.__paintAt?.length;
    }
    send(f,{channel:'qa.large-inbox-barrier',ticket:inboxTicket});
   };

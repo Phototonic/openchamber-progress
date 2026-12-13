@@ -2478,14 +2478,16 @@ try {
     // that revision and have no continuation outstanding. This fixture has only
     // one source plan feeding the inbox; use its revision, not a magic row count.
     const finalRevision = replay.steps.at(-1)!.revision;
-    const idle = await evaluate<{ replyMark: number; requestMark: number; inbox: unknown[] } | null>(`(async()=>{
+    const idle = await evaluate<{ replyMark: number; requestMark: number; inbox: unknown[]; firstRailTerminal: { painted?: boolean; rows: number } } | null>(`(async()=>{
       const surfaces=['panel','page'],end=performance.now()+20000;
+      const finalWindow=r=>r?.consumed&&r.complete&&r.revisions.length===1&&r.revisions[0]===${finalRevision};
       while(performance.now()<end){
         const terminal=surfaces.map(f=>qa.largeInbox.filter(r=>r.frame===f).at(-1));
-        if(terminal.every(r=>r?.consumed&&r.complete&&r.revisions.length===1&&r.revisions[0]===${finalRevision})
+        if(terminal.every(finalWindow)
           && !qa.largeInbox.some(r=>surfaces.includes(r.frame)&&!r.consumed)){
           for(const f of surfaces){const w=frame(f).contentWindow;w.__paints.length=0;w.__paintAt.length=0}
-          return {replyMark:qa.replies.length,requestMark:qa.requests.length,inbox:terminal};
+          return {replyMark:qa.replies.length,requestMark:qa.requests.length,inbox:terminal,
+            firstRailTerminal:qa.largeInbox.find(r=>r.frame==='panel'&&finalWindow(r))};
         }
         await new Promise(r=>requestAnimationFrame(r));
       }
@@ -2496,6 +2498,11 @@ try {
       throw Error('Timed out awaiting consumed complete inbox coverage for the final replay revision');
     }
     facts.largeIdleStart = idle.inbox;
+    facts.largeInboxCoverageUpdate = idle.firstRailTerminal;
+    // The terminal page changes coverage and adds real rows. Keep this as a
+    // separate check so suppressing legitimate paints cannot pass idle QA.
+    check('large:rail-inbox-coverage-update-repaints', idle.firstRailTerminal.rows > 0 && idle.firstRailTerminal.painted === true,
+      undefined, idle.firstRailTerminal);
     // Two actual completed ordinary polls, not a fixed sleep or an assumed poll period.
     const { replyMark: idleMark, requestMark: idleRequestMark } = idle;
     await wait('page', `['panel','page'].every(f=>qa.replies.slice(${idleMark}).filter(r=>r.frame===f&&r.path==='/v1/plans'&&r.status===200).length>=2)`, 'two completed ordinary polls');
