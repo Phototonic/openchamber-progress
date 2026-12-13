@@ -340,6 +340,7 @@ export interface ViewSpec<U> {
 }
 
 const FOCUSABLE = 'button,summary,[tabindex],a,input,select,textarea';
+const LIST_FILTER = 'list-filter-unfinished';
 /** Plan identity of a plan article: plan IDs and item IDs repeat across sources and plans. */
 const planScope = (n: Element | null | undefined) => {
   const article = n?.closest<HTMLElement>('article[data-testid^="plan-"]');
@@ -2193,13 +2194,15 @@ export function startView<U>(spec: ViewSpec<U>) {
       const want = logical ?? (onFallback ? reading.parked : null);
       const toTasks = () => { restored = true; const target = article.querySelector<HTMLElement>(TASKS_HEADING); if (target) restoreFocus(target); };
       if (!complete) {
-        // Loading or failed: task rows and task-view controls are absent; wait at Tasks.
+        // Loading or failed: task rows and controls are absent; the List filter is outside the article but waits at Tasks too.
         if (want) { reading.parked = want; toTasks(); }
-        else if (taskControl && focus) { reading.parkedControl = focus; toTasks(); }
+        else if (focus && (taskControl || focus.id === LIST_FILTER)) { reading.parkedControl = focus; toTasks(); }
         else if (onFallback) toTasks();
       } else if (want && list) { reading.parked = null; restored = true; restoreLogical(article, list, want, language.snapshot().language, restoreFocus); }
-      else if (onFallback && reading.parkedControl && list) { back = reading.parkedControl; reading.parkedControl = null; backFallback = article.querySelector<HTMLElement>(TASKS_HEADING); }
-      else if (want || onFallback || (taskControl && !list)) {
+      // An empty complete paint has no task list, but can still have the List filter.
+      else if (onFallback && reading.parkedControl && (list || reading.parkedControl.id === LIST_FILTER)) {
+        back = reading.parkedControl; reading.parkedControl = null; backFallback = article.querySelector<HTMLElement>(TASKS_HEADING);
+      } else if (want || onFallback || (taskControl && !list)) {
         // Complete detail without the remembered target (e.g. no task rows): nothing stays parked;
         // focus stays at the Tasks heading, the nearby fallback.
         reading.parked = null; reading.parkedControl = null; toTasks();

@@ -984,7 +984,8 @@ try {
       phase = `fit ${cs.placement} ${cs.width}${cs.coarse ? ' touch' : ''} ${loc}`;
       if (option('--case') && !phase.includes(option('--case')!)) continue;
       currentRoute = 'files';
-      await fresh(cs, { directory: longNames.realRoot, locale: loc });
+      const checkFilterFocus = cs.placement === 'rail' && cs.width === 390 && loc === 'en';
+      await fresh(cs, { directory: longNames.realRoot, locale: loc, ...(checkFilterFocus ? { session: null } : {}) });
       await openEntry();
       // Stage board: long names, three stages, Archived closed then opened.
       assert.deepEqual(await fitOf(STAGE_SELECTORS), { page: true, clipped: [] }, `${phase}: stage board fits`);
@@ -1003,6 +1004,15 @@ try {
       const title = cs.placement === 'board' ? await guest<string>(`return ${by(hook('openspec-change-name'))}.title||${by(hook('openspec-change-name'))}.innerText`) : await guest<string>(`return ${by(`${hook('openspec-chooser')} button`)}.getAttribute('aria-label')`);
       assert.ok(title.includes(LONG_CHANGES[0]), `${phase}: the whole name is in the tooltip or accessible name: ${title}`);
       await view('list'); await listRows();
+      if (checkFilterFocus) {
+        const filter = by(hook('list-filter-unfinished'));
+        await guest(`${filter}.focus()`);
+        await press('Enter');
+        await wait(`${filter}?.getAttribute('aria-pressed')==='true'`, 'Unfinished toggled by keyboard');
+        assert.ok(await guest(`return d.hasFocus() && d.activeElement === ${filter}`), 'OpenSpec List keeps focus on Unfinished without a plan in scope');
+        await press('Enter');
+        await wait(`${filter}?.getAttribute('aria-pressed')==='false'`, 'Unfinished toggled off');
+      }
       await viewLabelsFit('List');
       assert.deepEqual(await fitOf('[data-testid="openspec-list"], [data-testid="openspec-list"] *'), { page: true, clipped: [] }, `${phase}: List fits`);
       await copyScan('List');
