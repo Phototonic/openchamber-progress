@@ -17,7 +17,7 @@ import type { ReadingView, ViewContext } from './app.ts';
 import type { Census } from './census.ts';
 import type { RunsPanel } from './runs.ts';
 import type { RunRequest } from '../../shared/subagent-runs.ts';
-import { MAP_CSS } from './dependency-map-style.ts';
+import { MAP_CSS, MAP_INSPECTOR_DEFAULT_CAP } from './dependency-map-style.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { formatCount } from './format.ts';
 import { canOpen, coverageFor, EMPTY_LIVE, sessionLabel } from './live.ts';
@@ -152,9 +152,7 @@ const pointerHint = (device: ViewContext<unknown>['device']): 'coarse' | 'fine' 
   const hint: unknown = device?.pointer;
   return hint === 'coarse' || hint === 'fine' ? hint : null;
 };
-/** Coarse primary pointer: the host's optional `ready.device.pointer` hint wins; without a usable
- * hint, the `(pointer: coarse)` media query. Never an identity or permission signal. */
-/** Keep a usable scrollable Map surface even when the rest must be reached by page scrolling. */
+/** Smallest rail canvas kept when the room above the footer bar is smaller still. */
 const RAIL_MAP_FLOOR = 96;
 const MAP_FRAME_PADDING = 32;
 const railRoom = (occupied: string, footerFallback = '-100dvh') =>
@@ -174,6 +172,7 @@ export function mapViewportHeight(frame: 'board' | 'rail', coarse: boolean, cont
   // CSS clamp's minimum wins even when 60vh is below 320px on a short rail; the room still bounds it.
   return coarse ? `min(${content}px, 300px, ${room})` : `min(clamp(320px, ${content}px, 60vh), ${room})`;
 }
+/** The host's optional pointer hint wins, otherwise use the media query. Presentation only. */
 export function mapCoarsePointer(device: ViewContext<unknown>['device'], media: ((query: string) => { matches: boolean }) | undefined = globalThis.matchMedia?.bind(globalThis)): boolean {
   const hint = pointerHint(device);
   if (hint) return hint === 'coarse';
@@ -2039,6 +2038,8 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   let canvasWidth = 0, canvasHeight = 400, mapWidth = 0;
   let lastLayout: MapLayout | null = null, lastGraph: MapPicture['graph'] | null = null, packedWidth = 0;
   let awaitingOpeningMeasurement = false;
+  // Keep the last ceiling across both root replacement and hidden-frame observer retirement.
+  let inspectorMaxHeight = '';
   let measuredCanvas: {
     viewport: HTMLElement; region: HTMLElement;
     details?: { node: HTMLElement; rail: HTMLElement; trailing: Element[]; footer: HTMLElement | null };
@@ -2058,8 +2059,8 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       const occupied = `${Math.ceil(end - node.getBoundingClientRect().height + (document.scrollingElement?.scrollTop ?? 0) + inset)}px`;
       // With no bar, the rail's bottom padding already includes the safe inset and keyboard.
       const room = footer ? railRoom(occupied, `${Math.ceil(footer.getBoundingClientRect().height)}px`) : `100dvh - ${occupied}`;
-      const maxHeight = `max(${RAIL_MAP_FLOOR}px, ${room})`;
-      if (node.style.maxHeight !== maxHeight) node.style.maxHeight = maxHeight;
+      inspectorMaxHeight = `max(${MAP_INSPECTOR_DEFAULT_CAP}px, ${room})`;
+      if (node.style.maxHeight !== inspectorMaxHeight) node.style.maxHeight = inspectorMaxHeight;
     }
     const width = viewport.clientWidth, height = viewport.clientHeight, regionWidth = region.clientWidth;
     if (!awaitingOpeningMeasurement && width === canvasWidth && height === canvasHeight && regionWidth === mapWidth) return;
@@ -2228,8 +2229,8 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       // Seed the replacement before the frame restores same-task scroll, which would otherwise
       // be clamped to the old default ceiling until the attached inspector is measured.
       if (frame === 'rail' && !coarse && vc.device?.formFactor !== 'phone') {
-        const previous = measuredCanvas?.details?.node, next = host.querySelector<HTMLElement>('.ap-map-inspector:not([hidden])');
-        if (previous && next) next.style.maxHeight = previous.style.maxHeight;
+        const next = host.querySelector<HTMLElement>('.ap-map-inspector:not([hidden])');
+        if (next) next.style.maxHeight = inspectorMaxHeight;
       }
       return { snapshot, selected: state.selected };
     },

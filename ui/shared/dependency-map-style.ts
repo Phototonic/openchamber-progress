@@ -5,6 +5,8 @@
 import { PHONE_LAYOUT_HOOKS } from './components.ts';
 import { MAP_PANEL } from './dependency-map-interaction.ts';
 const POINTER = PHONE_LAYOUT_HOOKS.pointer;
+/** The default ceiling, and the smallest ceiling retained when a desktop rail runs out of room. */
+export const MAP_INSPECTOR_DEFAULT_CAP = 340;
 export const MAP_CSS = `
 /* Dependency map (one renderer for board and rail). No transitions: viewport changes and anchoring
    apply instantly. The only motion is working-arrow beads, under the map region's own reported-work
@@ -137,7 +139,7 @@ export const MAP_CSS = `
 .ap-map[data-pointer="coarse"] .ap-map-help-trigger{width:44px;height:44px;min-width:44px;padding:0}
 .ap-map[data-pointer="coarse"] .ap-map-toolbar{gap:3px}
 .ap-map[data-pointer="coarse"] .ap-map-tool-set{gap:3px}
-.ap-map-inspector{max-height:340px;overflow:auto;overscroll-behavior:contain}
+.ap-map-inspector{max-height:${MAP_INSPECTOR_DEFAULT_CAP}px;overflow:auto;overscroll-behavior:contain}
 .ap-map-inspector[hidden]{display:none}
 .ap-map-help-trigger:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
 .ap-map-help-body{display:flex;flex-direction:column;gap:4px;padding:8px 0}
