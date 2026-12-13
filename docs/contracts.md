@@ -1337,7 +1337,13 @@ only a folder older than the longest request budget plus 60 seconds (75
 seconds), whose name is 32 lower-case hexadecimal characters, and whose only
 entry (if any) is `openspec` and says it is a link or junction; a newer folder
 may belong to another running service. A command waits at most two seconds for
-that pass.
+that pass. An explicit clear never creates folders and distinguishes missing
+folders, unexamined folders (failed validation or listing), completed scans
+and scans capped at 1,000 entries. The shared first-command pass reports its
+result once, even if it finishes after the wait; no second pass is run to
+produce diagnostics. Service logs carry only counts, fixed reasons and
+allowlisted filesystem causes for acquisition refusals, never paths, entry
+names, raw exceptions or command output. Guest replies are unchanged.
 
 The run-folder listing uses the path after `lstat`, not a no-follow directory
 handle. This and the validation limits above concern local changes requiring

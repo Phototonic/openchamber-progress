@@ -2,7 +2,7 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -17,7 +17,7 @@ import { createRunFolders } from '../../service/openspec-runfolder.ts';
 import { digest, Store } from '../../shared/store.ts';
 import type { Actor, Capture, ItemInput, Source } from '../../shared/progress.ts';
 import {
-  NAME_PATTERN, OPENSPEC_FLAG_REVISION, OPENSPEC_HEALTH_FLAG, OPENSPEC_ROUTES, findForbiddenKeys,
+  NAME_PATTERN, OPENSPEC_FLAG_REVISION, OPENSPEC_HEALTH_FLAG, OPENSPEC_ROUTES, RUNTIME_FOLDER, RUN_FOLDER_CLEAR_AFTER_MS, findForbiddenKeys,
   type ChangeIdentity, type ChangeReading, type ChangeSummary, type CommandRoute, type EvidenceReply, type OpenSpecDependencies, type TaskCounts,
 } from '../../shared/openspec.ts';
 import { createFixtureBinding } from '../fixtures/managed.ts';
@@ -27,8 +27,8 @@ import {
 } from './openspec-fixture.ts';
 
 // The OpenSpec read routes proven together over real HTTP: the confined reader, the file route and the evidence lookup as the service
-// wires them, and the command route injected through the recording stand-in (the service as wired here does not carry it). The last
-// test starts the service entry itself. Synthetic names and roots only; every service runs on a temporary state base and a disposable
+// wires them, and the command route through the recording stand-in. The last route tests start the service entry itself.
+// Synthetic names and roots only; every service runs on a temporary state base and a disposable
 // data home, never a real profile.
 
 const posix = process.platform !== 'win32';
@@ -886,6 +886,82 @@ test('the service entry answers the routes over files when no command is install
     copy.remove(); rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('the service entry logs first-command cleanup and refusals without disclosing local names', { skip: skipWindows, timeout: 30_000 }, async () => {
+  mkdirSync('/tmp/opencode', { recursive: true });
+  const fixture = mkdtempSync('/tmp/opencode/openspec-observer-');
+  const { env } = createFixtureBinding(fixture);
+  const copy = copyRoot('basic', path.join(fixture, 'roots'));
+  const before = snapshotTree(copy.root);
+  const record = path.join(fixture, 'standin-record.jsonl');
+  const install = installStandin({ prefix: path.join(fixture, 'prefix'), record, release: RELEASES[0]! });
+  const config = JSON.parse(readFileSync(install.configPath, 'utf8'));
+  config.roots[copy.realRoot] = 'basic';
+  writeFileSync(install.configPath, JSON.stringify(config));
+
+  const runs = path.join(env.XDG_STATE_HOME!, RUNTIME_FOLDER.name, RUNTIME_FOLDER.runsName);
+  mkdirSync(runs, { recursive: true, mode: 0o700 });
+  const old = path.join(runs, 'a'.repeat(RUNTIME_FOLDER.nameBytes * 2));
+  const retained = path.join(runs, 'synthetic-retained-name');
+  const past = new Date(Date.now() - RUN_FOLDER_CLEAR_AFTER_MS - 60_000);
+  for (const dir of [old, retained]) { mkdirSync(dir); utimesSync(dir, past, past); }
+  chmodSync(runs, 0o720);
+
+  const port = await freePort();
+  const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', fileURLPath('../../service/main.ts')], {
+    env: {
+      ...env, PATH: [install.searchDir, path.dirname(process.execPath)].join(path.delimiter),
+      OPENCHAMBER_SERVICE_PORT: String(port), OPENCHAMBER_SERVICE_TOKEN: TOKEN,
+    },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+  const closed = once(child, 'close');
+  const request = (route: string, body?: unknown) => fetch(`http://127.0.0.1:${port}${route}`, {
+    method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(8000),
+  });
+  const list = async () => {
+    const reply = await request(OPENSPEC_ROUTES.changes, { directory: copy.root });
+    const text = await reply.text();
+    assert.equal(reply.status, 200, text);
+    assert.ok(!text.includes('run-folder-clear') && !text.includes('run-folder-acquire-refused'));
+    return JSON.parse(text).route;
+  };
+  try {
+    let ready = false;
+    for (const deadline = Date.now() + 8000; !ready && Date.now() < deadline;) {
+      assert.equal(child.exitCode, null, 'the service stayed up');
+      try { ready = (await request('/health')).ok; } catch { /* not listening yet */ }
+      if (!ready) await sleep(25);
+    }
+    assert.ok(ready);
+    const refused = await list();
+    assert.deepEqual([refused.kind, refused.reason], ['file', 'runtime-folder-unusable']);
+    assert.equal(existsSync(record), false);
+    assert.equal(existsSync(old), true);
+    chmodSync(runs, 0o700);
+    const reads = await Promise.all([list(), list()]);
+    assert.deepEqual(reads.map(route => route.kind), ['command', 'command']);
+    assert.equal(existsSync(old), false);
+    assert.equal(existsSync(retained), true);
+    assert.deepEqual(snapshotTree(copy.root), before);
+  } finally {
+    child.kill('SIGTERM');
+    const timer = setTimeout(() => child.kill('SIGKILL'), 3000);
+    try { await closed; } finally { clearTimeout(timer); rmSync(fixture, { recursive: true, force: true }); }
+  }
+  const prefix = 'agent-progress-openspec ';
+  const events = stderr.split('\n').filter(line => line.startsWith(prefix)).map(line => JSON.parse(line.slice(prefix.length)));
+  assert.deepEqual(events, [
+    { kind: 'run-folder-clear', state: 'unexamined', cleared: 0, retained: {} },
+    { kind: 'run-folder-acquire-refused', reason: 'runtime-folder-unusable' },
+    { kind: 'run-folder-clear', state: 'examined', cleared: 1, retained: { 'name-not-pattern': 1 } },
+  ]);
+  assert.ok(!stderr.includes(fixture) && !stderr.includes(path.basename(old)) && !stderr.includes(path.basename(retained)));
+});
+
 function fileURLPath(relative: string): string { return new URL(relative, import.meta.url).pathname; }
 
 // ---------------------------------------------------------------------------------------------

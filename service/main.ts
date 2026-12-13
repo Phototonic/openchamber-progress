@@ -30,7 +30,12 @@ try {
   setup=new SetupController({env:process.env},()=>({plugin:readFileSync(new URL('../companion/index.js',import.meta.url),'utf8'),guidance:readFileSync(new URL('../companion/SKILL.md',import.meta.url),'utf8'),removal:readFileSync(new URL('../setup/main.js',import.meta.url),'utf8'),version:RELEASE}),undefined,undefined,new URL(import.meta.url));
   // The run folders lie outside the managed binding folder and the progress store. Those are read when a command is about to
   // start, never at startup; when they cannot be determined the read throws and the command route is not used for it.
-  const command=createCommandRunner({runFolders:createRunFolders({environment:{...runtimeEnvironmentFromProcess([]),get protectedFolders(){return protectedFolders(process.env);}}})});
+  const command=createCommandRunner({
+    runFolders:createRunFolders({environment:{...runtimeEnvironmentFromProcess([]),get protectedFolders(){return protectedFolders(process.env);}}}),
+    observe:event=>{
+      if(event.kind==='run-folder-clear'||event.kind==='run-folder-acquire-refused') console.error('agent-progress-openspec',JSON.stringify(event));
+    },
+  });
   const observations=new TurnObservations(process.env.OPENCHAMBER_SERVICE_DATA_DIR);
   const admittedSetup=setup;
   const server=createProgressServer(undefined,token,undefined,setup,async event=>{

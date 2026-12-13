@@ -333,7 +333,7 @@ test('the run folder module on a real file system: nothing is removed before the
   // A leftover of an earlier service run: the junction goes as a link, the folder after it, the target stays.
   const left = await acquire();
   const later = createRunFolders({ environment, now: () => Date.now() + 365 * 24 * 3600 * 1000 });
-  assert.deepEqual(await later.clearLeftovers(), { cleared: 1, left: [] });
+  assert.deepEqual(await later.clearLeftovers(), { state: 'examined', cleared: 1, left: [] });
   assert.equal(existsSync(left.directory), false);
   intact('after clearing a leftover');
   assert.deepEqual(readdirSync(r.runsDir), []);

@@ -306,7 +306,7 @@ interface Started {program:string;args:string[];at:number;options:SpawnOptions}
 const fakeRoot=(canonical:string,sep:string):ConfinedRoot=>({token:'T'.repeat(24),facts:{canonicalPath:canonical,confinementBase:`${canonical}${sep}openspec`},matches:()=>true,stillCurrent:async()=>true,
   read:async()=>({state:'missing'}),list:async()=>({state:'missing'}),walk:async()=>({files:[],skipped:[],complete:true})}as unknown as ConfinedRoot);
 const emptyReader={open:async()=>({state:'no-openspec-folder'}),readBounded:async()=>({state:'missing'}),inspect:async()=>({kind:'missing',size:null,changedMs:null})}as unknown as ConfinedReader;
-const fakeRunFolders=(directory:string,link:string,releases:boolean[]=[]):ServiceRunFolders=>({clearLeftovers:async()=>({cleared:0,left:[]}),
+const fakeRunFolders=(directory:string,link:string,releases:boolean[]=[]):ServiceRunFolders=>({clearLeftovers:async()=>({state:'examined',cleared:0,left:[]}),
   acquire:async()=>({ok:true,run:{directory,linkSpellings:[link],release:async exited=>{releases.push(exited);return {removed:true,diagnostic:null};},unchanged:async()=>true}})});
 
 /** The runner on one platform over a fake spawn. A `quick` command answers; any other never does. Everything started is recorded with its time. */

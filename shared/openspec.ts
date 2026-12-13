@@ -552,6 +552,13 @@ export interface RunFolder {
 export type RunFolderAcquire =
   | { ok: true; run: RunFolder }
   | { ok: false; reason: Extract<RouteReason, 'runtime-folder-unusable' | 'runtime-folder-in-root' | 'link-not-created'> };
+export interface RunFolderClearResult {
+  /** An explicit clear never creates a missing folder. A refused location or failed listing is unexamined, not empty. */
+  state: 'absent' | 'unexamined' | 'examined' | 'capped';
+  cleared: number;
+  /** Internal entry names for the run-folder owner and its callers, not for logs or guest replies. */
+  left: { name: string; diagnostic: RunFolderDiagnostic }[];
+}
 /** Run folders (service/openspec-runfolder.ts): the only code that creates or removes them. Starts nothing. */
 export interface RunFolders {
   /**
@@ -561,7 +568,7 @@ export interface RunFolders {
    * Clears old leftovers before the first command of a service run.
    */
   acquire(target: { link: ConfinedRoot | null; readFor: ConfinedRoot }): Promise<RunFolderAcquire>;
-  clearLeftovers(): Promise<{ cleared: number; left: { name: string; diagnostic: RunFolderDiagnostic }[] }>;
+  clearLeftovers(): Promise<RunFolderClearResult>;
 }
 
 /**
