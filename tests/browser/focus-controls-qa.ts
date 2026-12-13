@@ -573,7 +573,12 @@ try {
     check('Q5:no-open-session-in-task-view', await guest<boolean>('panel', `return !d.querySelector('${art} ul.ap-items [data-testid^="open-session"]')`));
     // Unverified binding resets the List filter and removes borrowed host names.
     await setUnfinished('panel', true);
-    await evaluate(`qa.binding={sourceId:'source-focus',verified:false};true`);
+    const holdBinding = async (verified: boolean) => {
+      await evaluate(`qa.hold={surface:'panel',path:'/v1/plan',plan:'P-focus',once:true};qa.binding={sourceId:'source-focus',verified:${verified}};true`);
+      await wait('panel', `qa.held.length>0&&d.querySelector('[data-testid="detail-loading"]')&&!d.querySelector('${art} .ap-tasks[data-complete]')`, 'changed binding retires detail', 15_000);
+      await evaluate(`qa.release();true`);
+    };
+    await holdBinding(false);
     await prepareProgress('panel');
     await progressUi.expand('panel', 'L');
     await wait('panel', `d.querySelector('[data-testid="readiness-link-L"]')?.textContent.includes('Session B')`, 'unverified binding removes borrowed host name', 15_000);
@@ -584,7 +589,7 @@ try {
     await prepareProgress('panel');
     check('Q5:unverified-binding-helping-session-plain', /Session A/.test(await readSessions('panel')));
     await context('A');
-    await evaluate(`qa.binding={sourceId:'source-focus',verified:true};true`);
+    await holdBinding(true);
     await prepareProgress('panel');
     await progressUi.expand('panel', 'L');
     await wait('panel', `d.querySelector('${art} [data-testid="readiness-link-L"]')?.textContent.includes('Review session')`, 'binding verified again', 15_000);

@@ -1549,18 +1549,18 @@ try {
         const sel2 = await guest('panel', `const t=d.querySelector('[data-testid="summary-text"]'),p=w.__summaryProbe;p.restore();return {range:[t.selectionStart,t.selectionEnd],generation:t.dataset.generation,length:t.value.length,sameNode:t===p.node,sameValue:t.value===p.value,assignments:p.assignments}`);
         inventory['summary-selection-repaint'] = { sel, sel2, painted };
         await kexpect('K4', 'panel', 'summary-text:selection-survives-paint', JSON.stringify(sel.range) === JSON.stringify(sel2.range) && sel.range[1] > sel.range[0] && await focusedOn('panel', '[data-testid="summary-text"]'), [`keyboard selection ${sel.range[1] - sel.range[0]} chars; ${painted} root paint(s) during the session snapshot and poll`], { sel, sel2, painted });
-        await tabTo('panel', '[data-testid="summary-copy"]'); await key('Enter');
+        const copyState = () => guest('panel', `return {message:d.querySelector('[data-testid="summary-status"]')?.textContent,generation:d.querySelector('[data-testid="summary-text"]')?.dataset.generation,active:d.activeElement?.closest('[data-testid]')?.dataset.testid}`);
+        await tabTo('panel', '[data-testid="summary-copy"]');
+        const atClick = await copyState();
+        await key('Enter');
         await wait('panel', `w.__clip.length===1`, 'copy held');
         await key('Tab');
         const moved = await activeId('panel');
-        const copyState = () => guest('panel', `return {message:d.querySelector('[data-testid="summary-status"]')?.textContent,generation:d.querySelector('[data-testid="summary-text"]')?.dataset.generation,active:d.activeElement?.closest('[data-testid]')?.dataset.testid}`);
         const beforeRelease = await copyState();
         await guest('panel', `w.__clip[0].go();return true`);
-        try {
-          await wait('panel', `/copied/i.test(d.querySelector('[data-testid="summary-status"]')?.textContent??'')`, 'copy completed');
-        } catch (error) {
-          throw Error(`${String(error)}: ${JSON.stringify({ beforeRelease, afterRelease: await copyState() })}`);
-        }
+        const acknowledged = await wait('panel', `/copied/i.test(d.querySelector('[data-testid="summary-status"]')?.textContent??'')`, 'copy completed').then(() => true, () => false);
+        const afterRelease = await copyState();
+        await kexpect('K4', 'panel', 'copy:held-completion-announced', acknowledged, undefined, { atClick, beforeRelease, afterRelease });
         kcheck('K4', 'panel', 'copy:held-completion-keeps-new-focus', await activeId('panel') === moved && moved !== 'summary-copy', [`focus moved to ${moved} before completion and stayed`], { moved, now: await activeId('panel') });
         await tabTo('panel', '[data-testid="summary-close"]');
         await focusShot('rail-focus-light-summary-close', 'panel', 260, 60);
