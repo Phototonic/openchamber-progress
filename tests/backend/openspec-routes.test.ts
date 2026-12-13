@@ -725,7 +725,10 @@ test('command route: a failed command keeps the command route and marks the read
       if (mode === 'conflict') return { ok: false, outcome: 'conflict' };
       return mode === 'unsupported' ? { ok: false, outcome: 'unsupported', reason: 'version-mismatch' } : { ok: false, outcome: 'failed', reason: 'command-timed-out' };
     },
-    async status() { return { ok: false, outcome: 'failed', reason: 'output-too-large' }; },
+    async status() {
+      return mode === 'unsupported' ? { ok: false, outcome: 'unsupported', reason: 'version-mismatch', version: '2.3.0' }
+        : { ok: false, outcome: 'failed', reason: 'output-too-large' };
+    },
   });
   await withService(depsOf({ command, files }), async h => {
     const failed = await h.post('changes', { directory: dir });
@@ -739,6 +742,9 @@ test('command route: a failed command keeps the command route and marks the read
     mode = 'unsupported';
     const unsupported = await h.post('changes', { directory: dir });
     assert.deepEqual(unsupported.body.route, { kind: 'file', reason: 'version-mismatch', version: null, limitedToDefaultSchema: true });
+    const refusedChange = await h.post('change', changeBody(dir, token, worktree('add-export')));
+    assert.equal(refusedChange.status, 200);
+    assert.deepEqual(refusedChange.body.route, unsupported.body.route, 'a mismatch never puts a number on the wire');
     mode = 'conflict';
     assert.equal((await h.post('changes', { directory: dir })).status, 409);
     mode = 'probe-failed';
@@ -750,15 +756,27 @@ test('command route: a failed command keeps the command route and marks the read
   });
 });
 
-test('command route: an unsupported probe is a file reading with that fixed reason', { skip: skipWindows }, async () => {
+test('command route: an unsupported probe keeps its reason and safe version on the board and change', { skip: skipWindows }, async () => {
   const dir = changesRoot(['add-export']);
   const probes: string[] = [];
-  const command = fakeCommand(['add-export'], { async probe() { probes.push('probe'); return { ok: false, outcome: 'unsupported', reason: 'version-not-tested' }; } });
-  await withService(depsOf({ command }), async h => {
+  let version: string | undefined = '2.3.1';
+  const command = fakeCommand(['add-export'], { async probe() {
+    probes.push('probe');
+    return { ok: false, outcome: 'unsupported', reason: 'version-not-tested', ...(version === undefined ? {} : { version }) };
+  } });
+  await withService(depsOf({ command, files: createFileRoute() }), async h => {
     const reply = await h.post('changes', { directory: dir });
-    assert.deepEqual(reply.body.route, { kind: 'file', reason: 'version-not-tested', version: null, limitedToDefaultSchema: true });
+    assert.deepEqual(reply.body.route, { kind: 'file', reason: 'version-not-tested', version: '2.3.1', limitedToDefaultSchema: true });
     assert.deepEqual(reply.body.stores, { state: 'unavailable', reason: 'stores-need-command' });
-    assert.deepEqual(probes, ['probe']); assert.deepEqual(command.log, [], 'nothing else was run');
+    const change = await h.post('change', { directory: dir, token: reply.body.root.token, identity: reply.body.changes[0].identity });
+    assert.equal(change.status, 200);
+    assert.deepEqual(change.body.route, reply.body.route);
+    for (version of [undefined, '/synthetic/install', '0'.repeat(100) + '.2.3']) {
+      const older = await h.post('changes', { directory: dir });
+      assert.deepEqual(older.body.route, { ...reply.body.route, version: null });
+    }
+    assert.equal(probes.length, 5);
+    assert.deepEqual(command.log, [], 'nothing else was run');
   });
 });
 
@@ -1597,11 +1615,13 @@ test('a file listing that stood in for the command goes on from its continuation
   const dir = changesRoot(['add-export', 'trim-notes']);
   const pages = new Map<string | null, { names: string[]; next: string | null }>([[null, { names: ['add-export'], next: CURSOR_AFTER_ADD_EXPORT }], [CURSOR_AFTER_ADD_EXPORT, { names: ['trim-notes'], next: null }]]);
   const files = fakeFiles({ async listChanges(root, options) { const page = pages.get(options.cursor)!; return { changes: page.names.map(name => summaryFor(worktree(name))), next: page.next, completeness: complete }; } });
-  const command = fakeCommand(['add-export', 'trim-notes'], { async list() { return { ok: false, outcome: 'unsupported', reason: 'version-mismatch' }; } });
+  const command = fakeCommand(['add-export', 'trim-notes'], { async list() {
+    return { ok: false, outcome: 'unsupported', reason: 'version-not-tested', version: '2.3.1' };
+  } });
   await withService(depsOf({ files, command }), async h => {
     const first = await h.post('changes', { directory: dir });
     assert.equal(first.status, 200);
-    assert.deepEqual(first.body.route, { kind: 'file', reason: 'version-mismatch', version: null, limitedToDefaultSchema: true });
+    assert.deepEqual(first.body.route, { kind: 'file', reason: 'version-not-tested', version: '2.3.1', limitedToDefaultSchema: true });
     assert.deepEqual(first.body.changes.map((c: ChangeSummary) => c.identity.name), ['add-export']);
     assert.ok(typeof first.body.next === 'string');
     const listed = command.log.filter(entry => entry.startsWith('list:')).length;
@@ -1612,7 +1632,15 @@ test('a file listing that stood in for the command goes on from its continuation
     assert.deepEqual(second.body.route, first.body.route);
     assert.equal(command.log.filter(entry => entry.startsWith('list:')).length, listed, 'the command was not asked to list again');
     // A continuation that names no route reason, or holds no file-route text, or belongs to the archive, is invalid.
-    for (const cursor of [`f1.nonsense.${CURSOR_AFTER_ADD_EXPORT}`, 'f1.version-mismatch.garbage', 'f1.version-mismatch', 'f1.']) assert.equal((await h.post('changes', { directory: dir, cursor })).status, 400, cursor);
+    const older = await h.post('changes', { directory: dir, cursor: `f1.version-mismatch.${CURSOR_AFTER_ADD_EXPORT}` });
+    assert.equal(older.status, 200);
+    assert.deepEqual(older.body.route, { ...first.body.route, reason: 'version-mismatch', version: null });
+    for (const cursor of [`f1.nonsense.${CURSOR_AFTER_ADD_EXPORT}`, 'f1.version-mismatch.garbage', 'f1.version-mismatch', 'f1.',
+      `f1.version-check-failed.${CURSOR_AFTER_ADD_EXPORT}`, `f1.command-timed-out.2.2.0.${CURSOR_AFTER_ADD_EXPORT}`,
+      `f1.form-not-supported.2.2.0.${CURSOR_AFTER_ADD_EXPORT}`, `f1.version-mismatch.2.2.0.${CURSOR_AFTER_ADD_EXPORT}`,
+      `f1.version-not-tested.2.2.0-rc.1.${CURSOR_AFTER_ADD_EXPORT}`]) {
+      assert.equal((await h.post('changes', { directory: dir, cursor })).status, 400, cursor);
+    }
     assert.equal((await h.post('changes', { directory: dir, archived: true, cursor: first.body.next })).status, 400);
   });
 });

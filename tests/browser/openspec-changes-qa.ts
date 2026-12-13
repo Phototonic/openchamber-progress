@@ -31,7 +31,7 @@ import { createProgressServer } from '../../service/server.ts';
 import { createConfinedReader } from '../../service/openspec-root.ts';
 import { createFileRoute } from '../../service/openspec-files.ts';
 import { createEvidenceLookup } from '../../service/openspec-evidence.ts';
-import { createCommandRunner, type CommandRunner } from '../../service/openspec-cli.ts';
+import { COMMANDS, createCommandRunner, type CommandRunner } from '../../service/openspec-cli.ts';
 import { createRunFolders, runtimeEnvironmentFromProcess } from '../../service/openspec-runfolder.ts';
 import { protectedFolders } from '../../service/openspec-protected.ts';
 import { digest, Store } from '../../shared/store.ts';
@@ -106,9 +106,9 @@ async function startBackend() {
       : { platform: 'posix' as const, xdgStateHome: env.XDG_STATE_HOME, home: env.HOME, protectedFolders: [] };
     return { command: createCommandRunner({ runFolders: createRunFolders({ environment }), env, reader }), stateBase: env.XDG_STATE_HOME! };
   }
-  function standin(key: string, release: string, reportedVersion?: string, variant?: StandinVariant) {
+  function standin(key: string, release: string, reportedVersion?: string, variant?: StandinVariant, packageVersion = reportedVersion) {
     const record = join(scratch, `${key}-record.jsonl`);
-    const install = installStandin({ prefix: join(scratch, `prefix-${key}`), record, release, reportedVersion, packageVersion: reportedVersion, variant });
+    const install = installStandin({ prefix: join(scratch, `prefix-${key}`), record, release, reportedVersion, packageVersion, variant });
     installs.push(install);
     return { install, record };
   }
@@ -129,6 +129,12 @@ async function startBackend() {
   const untested = standin('untested', LATEST, '2.9.0');
   const untestedRunner = runner([untested.install.searchDir, nodeDir]);
   await serve('untested', untestedRunner.command, untestedRunner.stateBase);
+  const untestedReport = standin('untested-report', LATEST, '2.9.0', undefined, LATEST);
+  const untestedReportRunner = runner([untestedReport.install.searchDir, nodeDir]);
+  await serve('untested-report', untestedReportRunner.command, untestedReportRunner.stateBase);
+  const mismatch = standin('version-mismatch', LATEST, RELEASES[0], undefined, LATEST);
+  const mismatchRunner = runner([mismatch.install.searchDir, nodeDir]);
+  await serve('version-mismatch', mismatchRunner.command, mismatchRunner.stateBase);
 
   const realReleases: string[] = [];
   if (realInstalls !== undefined) {
@@ -150,6 +156,7 @@ async function startBackend() {
   };
   return {
     scratch, store, routes, realReleases, standinRecord: main.record, mainRunner,
+    untestedManifestRecord: untested.record, untestedReportRecord: untestedReport.record, mismatchRecord: mismatch.record,
     addRoot(source: string, name: string, set = source): RootCopy {
       const copy = copyRoot(source, join(scratch, 'roots'), [], name);
       roots.push(copy); registerRoot(copy, set);
@@ -269,13 +276,19 @@ try {
   let legacyVersionFailure = false;
   const EVERY_PLAN = '*';
   const service = (async (q) => {
-    const route = world.routes.get(currentRoute)!;
+    const route = world.routes.get(currentRoute === 'untested-legacy' ? 'untested' : currentRoute)!;
     const url = new URL(q.path, route.base);
     if (q.query) url.search = new URLSearchParams(q.query).toString();
     const res = await fetch(url, { method: q.method, body: q.method === 'GET' ? undefined : q.body, headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(60_000) });
     const body = await res.text();
     // Reproduce the old service's bare refusal for the before image, using the same root and guest.
     if (legacyVersionFailure && q.path === '/v1/openspec/changes') return { status: 503, body: '{"error":"unavailable"}' };
+    if (currentRoute === 'untested-legacy' && res.ok && ['/v1/openspec/changes', '/v1/openspec/change'].includes(q.path)) {
+      // Older services kept the reason but did not send the version number.
+      const reply = JSON.parse(body);
+      assert.equal(reply.route.reason, 'version-not-tested');
+      return { status: res.status, body: JSON.stringify({ ...reply, route: { ...reply.route, version: null } }) };
+    }
     if (partialChange && q.path === '/v1/openspec/change' && res.ok) {
       // A reduced wire fixture, not a second budget assembler. The authenticated route tests exercise actual byte cuts.
       const reply = JSON.parse(body) as ChangeReply;
@@ -467,6 +480,71 @@ try {
   ];
   WORKSPACE.projects = [{ id: 'sample', name: 'Sample', directory: main.realRoot }];
   WORKSPACE.worktrees = {};
+
+  if (wants('flow') && !option('--case')) {
+    const copy = {
+      untested: {
+        en: 'openspec 2.9.0 is not supported yet',
+        ru: 'openspec 2.9.0 пока не поддерживается',
+        'zh-CN': '暂不支持 openspec 2.9.0',
+      },
+      'version-mismatch': {
+        en: 'openspec and its package give different version numbers',
+        ru: 'openspec и его пакет указывают разные версии',
+        'zh-CN': 'openspec 报告的版本与安装包中的版本不一致',
+      },
+      'untested-legacy': {
+        en: 'this openspec version is not supported',
+        ru: 'эта версия openspec не поддерживается',
+        'zh-CN': '不支持此 openspec 版本',
+      },
+    } as const;
+    const beforeErrors = c.errors.length;
+    async function shot(name: string) {
+      const image = await c.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(artifacts, `${name}.png`), Buffer.from(image.data, 'base64'));
+    }
+    async function checkVersionLines(expected: string, railShot?: string) {
+      for (const where of ['stage', 'change']) {
+        if (where === 'change') await openFromBoard('add-export');
+        const routeLine = hook(`openspec-${where}-route-text`);
+        await exists(routeLine);
+        assert.ok((await text(routeLine))?.includes(expected), `${phase}: localized reason on ${where}`);
+        if (railShot !== undefined) {
+          await exists(hook(`openspec-${where}-refresh`));
+          await shot(`${railShot}-${where}`);
+        }
+      }
+    }
+    for (const route of ['untested', 'version-mismatch', 'untested-legacy'] as const) {
+      currentRoute = route;
+      const name = route === 'untested' ? 'unsupported-version' : route === 'untested-legacy' ? 'unsupported-version-unknown' : route;
+      for (const lang of ['en', 'ru', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) {
+        phase = `flow ${name} ${lang} ${theme}`;
+        const options = { directory: main.realRoot, locale: lang, dark: theme === 'dark' };
+        await fresh(FLOW_CASES[1]!, options);
+        await openEntry();
+        await checkVersionLines(copy[route][lang]);
+        await shot(`${name}-${lang}-${theme}`);
+        if (route === 'version-mismatch' && lang === 'ru') {
+          await fresh(FLOW_CASES[0]!, options);
+          await openEntry();
+          await checkVersionLines(copy[route][lang], `${name}-rail-${lang}-${theme}`);
+        }
+        checks.push(`${phase}: stage and change explain the refusal`);
+      }
+    }
+    assert.deepEqual(readRecords(world.untestedManifestRecord), [], 'an untested manifest never starts the command');
+    assert.deepEqual(readRecords(world.mismatchRecord).map(record => record.argv), [COMMANDS.version()], 'a mismatch starts only the version check');
+    phase = 'flow unsupported report narrow board';
+    currentRoute = 'untested-report';
+    await fresh(FLOW_CASES[2]!, { directory: main.realRoot });
+    await openEntry();
+    await checkVersionLines(copy.untested.en);
+    assert.deepEqual(readRecords(world.untestedReportRecord).map(record => record.argv), [COMMANDS.version()], 'the untested report starts only the version check');
+    assert.deepEqual(c.errors.slice(beforeErrors), [], 'no runtime exceptions or console errors in the unsupported-version cases');
+    checks.push(`${phase}: stage and change name the untested release after one probe`);
+  }
 
   if (wants('flow') && !option('--case')) {
     const copy = {

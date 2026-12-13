@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { constants, promises as fsp } from 'node:fs';
 import path from 'node:path';
 import {
-  OPENSPEC_LIMITS, isRelativePath, isTestedRelease, parsePlainVersion,
+  OPENSPEC_LIMITS, isPlainVersion, isRelativePath, isTestedRelease,
   type BoundedRead, type CommandResolver, type ConfinedReader, type ResolveInput, type ResolvedCommand, type RouteReason,
 } from '../shared/openspec.ts';
 import { confinedReader, nodeDialect, type DialectStat, type FsDialect } from './openspec-root.ts';
@@ -139,9 +139,10 @@ export interface ResolverOptions {
 /** A refusal that carries its fixed reason up to `resolve`. */
 class Refused extends Error {
   readonly reason: RouteReason;
-  constructor(reason: RouteReason) { super(reason); this.reason = reason; }
+  readonly version: string | undefined;
+  constructor(reason: RouteReason, version?: string) { super(reason); this.reason = reason; this.version = version; }
 }
-const refuse = (reason: RouteReason = 'form-not-supported'): never => { throw new Refused(reason); };
+const refuse = (reason: RouteReason = 'form-not-supported', version?: string): never => { throw new Refused(reason, version); };
 
 interface Match {
   /** The canonical search-path folder the match was found in. */
@@ -168,7 +169,8 @@ export function createCommandResolver(options: ResolverOptions = {}): CommandRes
       try {
         return await resolveWith(dialect, reader, input);
       } catch (error) {
-        return { ok: false, reason: error instanceof Refused ? error.reason : 'form-not-supported' };
+        if (!(error instanceof Refused)) return { ok: false, reason: 'form-not-supported' };
+        return { ok: false, reason: error.reason, ...(error.version === undefined ? {} : { version: error.version }) };
       }
     },
   };
@@ -332,14 +334,14 @@ async function resolveWith(d: ResolverDialect, reader: ConfinedReader, input: Re
     if (typeof manifest !== 'object' || manifest === null || Array.isArray(manifest)) return refuse();
     const m = manifest as Record<string, unknown>;
     if (m.name !== PACKAGE_NAME) return refuse();
-    if (parsePlainVersion(m.version) === null) return refuse('version-not-plain');
-    if (!isTestedRelease(m.version)) return refuse('version-not-tested');
+    if (!isPlainVersion(m.version)) return refuse('version-not-plain');
+    if (!isTestedRelease(m.version)) return refuse('version-not-tested', m.version);
     const bin = m.bin;
     const named = typeof bin === 'string' ? bin
       : typeof bin === 'object' && bin !== null && !Array.isArray(bin) && Object.hasOwn(bin, 'openspec') ? (bin as Record<string, unknown>).openspec : undefined;
     const entry = packageEntry(named);
     if (entry === null) return refuse();
-    return { version: m.version as string, entry };
+    return { version: m.version, entry };
   };
 
   /** The entry script must be a regular file inside the package with no link along the way, outside every root. */

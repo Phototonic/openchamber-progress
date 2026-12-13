@@ -10,7 +10,7 @@
 // listing, the read (on its own timer), a last `stillCurrent` check, then assembly within the reply budget.
 import {
   ARCHIVE_DATE_PREFIX, BUDGETED_CHANGE_LISTS, OPENSPEC_LIMITS, TEXT_CAPS, archiveChangeName, blockedTaskCounts, capText, cleanReadingText as cleanText, isArtifactId, isChangeIdentity, isEntryName,
-  INCOMPLETE_REASONS, ROUTE_REASONS, VERSION_CHECK_FAILURES, isOpenSpecFactOnlyReason, isOpenSpecName, isRelativePath, isRootToken, isStage, isTestedRelease, isVersionCheckFailure, jsonBytes, parsePlainVersion, stageOf, takeWithinBudget,
+  INCOMPLETE_REASONS, PLAIN_VERSION_MAX_CHARS, ROUTE_REASONS, VERSION_CHECK_FAILURES, isOpenSpecFactOnlyReason, isOpenSpecName, isPlainVersion, isRelativePath, isRootToken, isStage, isTestedRelease, isVersionCheckFailure, jsonBytes, stageOf, takeWithinBudget,
   type Artifact, type ArtifactCounts, type ChangeIdentity, type ChangeReading, type ChangeReply, type ChangeRequest, type ChangeSummary,
   type ChangesReply, type ChangesRequest, type CommandApply, type CommandResult, type CommandStatus, type Completeness, type ConfinedRoot,
   type DocumentEntry, type DocumentReply, type DocumentRequest, type EvidenceReply, type EvidenceRequest, type FacadeResult, type Gap,
@@ -124,7 +124,9 @@ function completenessOf(...parts: readonly (readonly ReasonCode[] | Completeness
 }
 
 /** The route of a read that did not look at a command: none supplied, or no usable root to run one for. */
-const fileRoute = (reason: RouteReason): RouteInfo => ({ kind: 'file', reason, version: null, limitedToDefaultSchema: true });
+const fileRoute = (reason: RouteReason, version?: unknown): RouteInfo => ({
+  kind: 'file', reason, version: reason === 'version-not-tested' && isPlainVersion(version) ? version : null, limitedToDefaultSchema: true,
+});
 
 const MAX_GAPS = 4;
 /** Distinct gaps with only relative file names, at most `MAX_GAPS`, so a page of summaries always fits the reply budget. */
@@ -276,22 +278,28 @@ function parseCommandCursor(cursor: string | null): { ok: true; after: string | 
   return isSafeEntryName(name) && commandCursor(name) === cursor ? { ok: true, after: name } : { ok: false };
 }
 /**
- * A file-route continuation handed out when the command could not list and the files answered in its place. It names the reason, so
- * following it resumes the same file listing under the same route line without asking the command again.
+ * A file continuation after a failed probe or a command refusal during listing. It holds the reason and, only for a
+ * `version-not-tested`, may include that version before the file cursor. Unversioned continuations are unchanged.
  */
 const FALLBACK_CURSOR = 'f1.';
-const fallbackCursor = (reason: RouteReason | VersionCheckFailure, inner: string): string => `${FALLBACK_CURSOR}${reason}.${inner}`;
+const fallbackCursor = (reason: RouteReason | VersionCheckFailure, inner: string, version: string | null = null): string =>
+  `${FALLBACK_CURSOR}${reason}.${version === null ? '' : `${version}.`}${inner}`;
 /** The longest continuation a request may carry: the file route's own (a longest name, `a:`/`c:` and base64url) inside the longest fallback wrapping; the command's is shorter. */
-const CURSOR_MAX = FALLBACK_CURSOR.length + Math.max(...[...ROUTE_REASONS, ...VERSION_CHECK_FAILURES].map(reason => reason.length)) + 1 + 2 + NAME_CURSOR_CHARS;
-function parseFallbackCursor(cursor: string): { reason: RouteReason | VersionCheckFailure; inner: string } | null {
+const CURSOR_MAX = FALLBACK_CURSOR.length + Math.max(...[...ROUTE_REASONS, ...VERSION_CHECK_FAILURES].map(reason => reason.length)) + 1 + PLAIN_VERSION_MAX_CHARS + 1 + 2 + NAME_CURSOR_CHARS;
+function parseFallbackCursor(cursor: string): { reason: RouteReason | VersionCheckFailure; inner: string; version: string | null } | null {
   if (!cursor.startsWith(FALLBACK_CURSOR)) return null;
   const rest = cursor.slice(FALLBACK_CURSOR.length);
   const dot = rest.indexOf('.');
   if (dot < 1) return null;
   const reason = rest.slice(0, dot);
-  if (isVersionCheckFailure(reason)) return { reason, inner: rest.slice(dot + 1) };
+  const payload = rest.slice(dot + 1);
+  if (isVersionCheckFailure(reason)) return { reason, inner: payload, version: null };
   if (reason === 'version-check-failed' || !(ROUTE_REASONS as readonly string[]).includes(reason)) return null;
-  return { reason: reason as RouteReason, inner: rest.slice(dot + 1) };
+  const separator = payload.lastIndexOf('.');
+  if (separator === -1) return { reason: reason as RouteReason, inner: payload, version: null };
+  const version = payload.slice(0, separator);
+  if (reason !== 'version-not-tested' || !isPlainVersion(version)) return null;
+  return { reason, inner: payload.slice(separator + 1), version };
 }
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -411,8 +419,8 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     if (probed.ok) {
       // The version goes into a reply: it is stated only when it is a plain version of a tested release, whatever the runner handed over.
       const version = probed.value.version;
-      if (parsePlainVersion(version) === null) return { use: 'file', route: fileRoute('version-not-plain') };
-      if (!isTestedRelease(version)) return { use: 'file', route: { ...fileRoute('version-not-tested'), version } };
+      if (!isPlainVersion(version)) return { use: 'file', route: fileRoute('version-not-plain') };
+      if (!isTestedRelease(version)) return { use: 'file', route: fileRoute('version-not-tested', version) };
       return { use: 'command', route: { kind: 'command', reason: null, version, limitedToDefaultSchema: false } };
     }
     if (probed.outcome === 'conflict') return refuse('conflict');
@@ -423,7 +431,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       live(signal);
       return failedVersionRoute(probed.reason);
     }
-    return { use: 'file', route: fileRoute(probed.reason) };
+    return { use: 'file', route: fileRoute(probed.reason, probed.version) };
   }
 
   // --- sanitising what the file route returns -----------------------------------------------
@@ -631,7 +639,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       }
       const failure = (status.ok ? apply : status) as Failed;
       if (failure.outcome === 'conflict') return refuse('conflict');
-      if (failure.outcome === 'unsupported') route = fileRoute(failure.reason);
+      if (failure.outcome === 'unsupported') route = acc.route = fileRoute(failure.reason, failure.version);
       else {
         // The command was used and failed: still the command route, never a complete file reading in its place.
         route = { ...route, limitedToDefaultSchema: true };
@@ -854,10 +862,10 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       let pagedByCommand = false;
       if (resumed !== null && !isVersionCheckFailure(resumed.reason)) {
         // The previous page was a file listing in place of the command: it goes on as one, under the route line it had.
-        route = fileRoute(resumed.reason);
+        route = acc.route = fileRoute(resumed.reason, resumed.version);
         const listing = await fileSummaries(scope, archived, resumed.inner);
         acc.summaries.push(...listing.summaries); reasons.push(...listing.reasons);
-        next = listing.next === null ? null : fallbackCursor(resumed.reason, listing.next);
+        next = listing.next === null ? null : fallbackCursor(resumed.reason, listing.next, route.version);
       } else if (choice.use === 'command' && !archived) {
         if (cursor !== null && !cursor.startsWith(COMMAND_CURSOR)) return refuse('conflict');
         const page = await commandPage(scope, cursor, signal, acc.summaries);
@@ -868,9 +876,10 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
           // Became unusable mid-read: the file route answers, with that reason. Or the command was used and failed: the files are
           // shown beside it, limited to the default schema and never as complete.
           acc.summaries.length = 0;
+          if (page.result.outcome === 'unsupported') route = acc.route = fileRoute(page.result.reason, page.result.version);
           const fallback = await fileSummaries(scope, false, null);
           acc.summaries.push(...fallback.summaries); reasons.push(...fallback.reasons);
-          if (page.result.outcome === 'unsupported') { route = fileRoute(page.result.reason); next = fallback.next === null ? null : fallbackCursor(page.result.reason, fallback.next); }
+          if (page.result.outcome === 'unsupported') { next = fallback.next === null ? null : fallbackCursor(page.result.reason, fallback.next, route.version); }
           else { route = { ...route, limitedToDefaultSchema: true }; reasons.push(page.result.reason); if (fallback.next !== null) reasons.push('bound-reached'); }
         }
       } else {

@@ -105,12 +105,15 @@ export function isRelativePath(value: unknown, maxChars: number = OPENSPEC_LIMIT
 
 /** Exactly this; prerelease and build suffixes are not plain. */
 export const PLAIN_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
+/** Three safe integers of up to 16 digits each, plus the two separators. */
+export const PLAIN_VERSION_MAX_CHARS = 50;
 export interface PlainVersion { major: number; minor: number; patch: number }
 export function parsePlainVersion(value: unknown): PlainVersion | null {
-  if (typeof value !== 'string' || !PLAIN_VERSION_PATTERN.test(value)) return null;
+  if (typeof value !== 'string' || value.length > PLAIN_VERSION_MAX_CHARS || !PLAIN_VERSION_PATTERN.test(value)) return null;
   const [major, minor, patch] = value.split('.').map(Number) as [number, number, number];
   return [major, minor, patch].every(Number.isSafeInteger) ? { major, minor, patch } : null;
 }
+export const isPlainVersion = (value: unknown): value is string => parsePlainVersion(value) !== null;
 
 /** The command route is used only for these exact releases. A release enters only after the reply
  * comparison and the canary passed against it; the lock folders of the native job and the guides name
@@ -256,7 +259,7 @@ export type RouteKind = 'command' | 'file';
 /**
  * The route and why. `reason` is set only on the file route. `version` is the plain version the command reported
  * and is never other text: it is set on the command route, and on the file route only when the reason is
- * `version-not-tested` or `version-mismatch`; otherwise null. A command that was used and failed is still
+ * `version-not-tested`; otherwise null. A command that was used and failed is still
  * `kind: 'command'` (reason null): the failure is in `completeness`, and `limitedToDefaultSchema` is true when file
  * facts are shown beside it, so the route line can say that the command failed. Before route selection,
  * `version-check-failed` instead names the limited file route and carries a version-check failure in completeness.
@@ -264,12 +267,11 @@ export type RouteKind = 'command' | 'file';
 export interface RouteInfo { kind: RouteKind; reason: RouteReason | null; version: string | null; limitedToDefaultSchema: boolean }
 /** The rules above, as a check for the service's own replies and the interface's adapter. */
 export function isValidRouteInfo(route: RouteInfo): boolean {
-  if (route.version !== null && parsePlainVersion(route.version) === null) return false;
+  if (route.version !== null && !isPlainVersion(route.version)) return false;
   if (route.kind === 'command') return route.reason === null && route.version !== null;
   if (route.reason === null || !(ROUTE_REASONS as readonly string[]).includes(route.reason)) return false;
   if (route.reason === 'version-check-failed') return route.version === null && route.limitedToDefaultSchema;
-  const reported = route.reason === 'version-not-tested' || route.reason === 'version-mismatch';
-  return reported || route.version === null;
+  return route.reason === 'version-not-tested' || route.version === null;
 }
 
 export function hasValidRouteCoverage(route: RouteInfo, completeness: Completeness): boolean {
@@ -526,9 +528,11 @@ export interface ResolveInput {
   /** Resolved root directories the command, its package and the search entries must lie outside of. */
   excludedRoots: readonly string[];
 }
+/** An optional plain version from a refused manifest or version report, never command output. */
+export interface CommandRefusal { reason: RouteReason; version?: string }
 export type ResolvedCommand =
   | { ok: true; form: ResolvedForm; /** Full path of the program to start. */ program: string; /** Leading arguments: the entry script for `node-script`. */ leadingArguments: string[]; manifestVersion: string | null; /** Changes when the file changes; the version report is remembered per fingerprint. */ fingerprint: string }
-  | { ok: false; reason: RouteReason };
+  | ({ ok: false } & CommandRefusal);
 /** Command resolution (service/openspec-resolve.ts). Starts nothing; opens files only through the confined reader. */
 export interface CommandResolver { resolve(input: ResolveInput): Promise<ResolvedCommand> }
 
@@ -637,7 +641,7 @@ export interface ReadScope { root: ConfinedRoot; store: string | null; /** Abort
 export type CommandResult<T> =
   | { ok: true; value: T }
   /** The command cannot be used: the file route answers, with this reason. */
-  | { ok: false; outcome: 'unsupported'; reason: RouteReason }
+  | ({ ok: false; outcome: 'unsupported' } & CommandRefusal)
   /** The command was used and failed: the reading is incomplete, never replaced by a file reading presented as complete. */
   | { ok: false; outcome: 'failed'; reason: IncompleteReason }
   | { ok: false; outcome: 'conflict' };

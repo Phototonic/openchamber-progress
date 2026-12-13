@@ -1118,6 +1118,23 @@ new guest still handles that as a failed read. An older guest that doesn't
 recognize `version-check-failed` rejects the new reading rather than presenting
 it as complete. Existing routes keep their shape in both consumers.
 
+A plain but untested version is a refusal, not a failed check. For example,
+when the installation manifest or the command reports an untested `2.3.1`:
+
+```json
+{"kind":"file","reason":"version-not-tested","version":"2.3.1","limitedToDefaultSchema":true}
+```
+
+If a tested report disagrees with the manifest (for example, a report of
+`2.2.0` with a manifest of `2.3.0`), the reason is `version-mismatch` and
+`version` is null. This avoids an older guest describing a tested release as
+unsupported. `version-not-tested` is the only file reason that can carry a
+version: three dot-separated safe nonnegative integers in at most 50
+characters, with no prefix or suffix. Older replies for an untested release
+may have `version:null`; the reason still applies. A continuation after a command refusal during
+listing preserves that route reason and any validated version. It doesn't
+turn the refusal into a version-check failure or a coverage gap.
+
 ### Identity, names and the root token
 
 - A change is its **origin** (the worktree, or a registered store by id), its

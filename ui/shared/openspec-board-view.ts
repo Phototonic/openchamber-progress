@@ -6,7 +6,7 @@
 // and the heading, so the slot starts with the scope. On the board the slot paints all five.
 import { mountSelect, type SelectOption } from '@openchamber/sdk/ui';
 import {
-  INCOMPLETE_REASONS, ROUTE_REASONS, isVersionCheckFailure,
+  INCOMPLETE_REASONS, ROUTE_REASONS, isPlainVersion, isVersionCheckFailure,
   type ChangeIdentity, type ChangeSummary, type Completeness, type Gap, type ReasonCode, type RouteInfo, type RouteReason, type StageOrUnknown, type VersionCheckFailure,
 } from '../../shared/openspec.ts';
 import { button, el, loadingBlock, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
@@ -60,6 +60,8 @@ export const boardViewStrings = {
   whyNotFound: t('openspec was not found', 'openspec не найден', '未找到 openspec'),
   whyForm: t('this way of installing openspec is not supported', 'такой способ установки openspec не поддерживается', '不支持这种 openspec 安装方式'),
   whyVersion: t('openspec {v} is not supported yet', 'openspec {v} пока не поддерживается', '暂不支持 openspec {v}'),
+  whyVersionUnknown: t('this openspec version is not supported', 'эта версия openspec не поддерживается', '不支持此 openspec 版本'),
+  whyVersionMismatchUnknown: t('openspec and its package give different version numbers', 'openspec и его пакет указывают разные версии', 'openspec 报告的版本与安装包中的版本不一致'),
   whyFolder: t('openspec cannot be used for this folder', 'openspec нельзя использовать для этой папки', '无法对此文件夹使用 openspec'),
   whyFailed: t('openspec stopped with an error', 'openspec завершился с ошибкой', 'openspec 运行出错'),
   whyVersionFailed: t('the openspec version check failed', 'не удалось проверить версию openspec', 'openspec 版本检查失败'),
@@ -105,17 +107,16 @@ export const stageWord = (stage: StageOrUnknown, locale: InterfaceLanguage) => s
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Each route reason maps onto one of four visible reasons, or onto none: a reply that never tried the command gives
- * the files sentence alone. A version reason without a version is never shown with an empty name; it gives the
- * sentence alone too.
+ * A reply that never tried the command gives the files sentence alone. An untested release has wording with
+ * and without the validated version number; a mismatch never shows a number.
  */
-export const ROUTE_REASON_WORDS: Record<RouteReason, 'whyNotFound' | 'whyForm' | 'whyVersion' | 'whyFolder' | 'whyVersionFailed' | null> = {
+export const ROUTE_REASON_WORDS: Record<RouteReason, Key | null> = {
   'command-not-found': 'whyNotFound',
   'command-disabled': null,
   'form-not-supported': 'whyForm',
   'version-not-plain': 'whyForm',
   'version-not-tested': 'whyVersion',
-  'version-mismatch': 'whyVersion',
+  'version-mismatch': 'whyVersionMismatchUnknown',
   'version-check-failed': 'whyVersionFailed',
   'link-not-created': 'whyFolder',
   'runtime-folder-unusable': 'whyFolder',
@@ -143,9 +144,10 @@ export function routeSentence(route: RouteInfo, locale: InterfaceLanguage, reaso
     const cause = reasons.find(isVersionCheckFailure);
     return `${files}${reasonJoin(locale)}${say(cause ? VERSION_FAILURE_WORDS[cause] : 'whyVersionFailed', locale)}`;
   }
-  const word = route.reason !== null && (ROUTE_REASONS as readonly string[]).includes(route.reason) ? ROUTE_REASON_WORDS[route.reason] : null;
-  if (word === null || (word === 'whyVersion' && route.version === null)) return files;
-  return `${files}${reasonJoin(locale)}${say(word, locale, { v: route.version ?? '' })}`;
+  let word = route.reason !== null && (ROUTE_REASONS as readonly string[]).includes(route.reason) ? ROUTE_REASON_WORDS[route.reason] : null;
+  const version = isPlainVersion(route.version) ? route.version : null;
+  if (version === null && word === 'whyVersion') word = 'whyVersionUnknown';
+  return word === null ? files : `${files}${reasonJoin(locale)}${say(word, locale, { v: version ?? '' })}`;
 }
 
 /** Reasons that say a file was not read: the line counts the file, and the change's row names it. */

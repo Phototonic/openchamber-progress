@@ -28,9 +28,9 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { realpath as realpathCallback } from 'node:fs';
 import path from 'node:path';
 import {
-  OPENSPEC_LIMITS, TEXT_CAPS, blockedTaskCounts, capText, cleanReadingText, isEntryName, isOpenSpecName, isRelativePath, isTestedRelease, isVersionCheckFailure, parsePlainVersion,
+  OPENSPEC_LIMITS, TEXT_CAPS, blockedTaskCounts, capText, cleanReadingText, isEntryName, isOpenSpecName, isPlainVersion, isRelativePath, isTestedRelease, isVersionCheckFailure,
   type ApplyState, type CommandApply, type CommandArtifact, type CommandListRow, type CommandResolver, type CommandResult,
-  type CommandRoute, type CommandStatus, type ConfinedReader, type ConfinedRoot, type IncompleteReason, type OpenRoot, type ReadScope,
+  type CommandRefusal, type CommandRoute, type CommandStatus, type ConfinedReader, type ConfinedRoot, type IncompleteReason, type OpenRoot, type ReadScope,
   type ResolvedCommand, type RouteReason, type RunFolderClearResult, type RunFolderDiagnostic, type ServiceOnlyStore, type TaskCounts, type VersionCheckFailure,
 } from '../shared/openspec.ts';
 import { commandResolver, localForm } from './openspec-resolve.ts';
@@ -155,12 +155,7 @@ export interface RunnerOptions {
   observe?: (event: RunnerEvent) => void;
 }
 
-/** An unsupported result that names the plain version found, when the reason is about the version. */
-export type VersionedUnsupported = { ok: false; outcome: 'unsupported'; reason: RouteReason; version?: string };
-export type ProbeResult = CommandResult<{ version: string }> | VersionedUnsupported;
-
 export interface CommandRunner extends CommandRoute {
-  probe(root: ConfinedRoot, signal?: AbortSignal): Promise<ProbeResult>;
   /** Resolves when every background clean-up (stopping, waiting for exit, run-folder removal) has finished. */
   drain(): Promise<void>;
   /**
@@ -434,12 +429,12 @@ export function buildEnvironment(flavor: Flavor, source: NodeJS.ProcessEnv, sear
 type RunFacts = { directory: string; linkSpellings: readonly string[] };
 type Outcome =
   | { kind: 'ok'; value: unknown }
-  | { kind: 'unsupported'; reason: RouteReason }
+  | ({ kind: 'unsupported' } & CommandRefusal)
   | { kind: 'failed'; reason: IncompleteReason }
   | { kind: 'conflict' };
 
 interface Prepared { program: string; leading: string[]; env: Record<string, string>; resolved: Extract<ResolvedCommand, { ok: true }> }
-type VersionVerdict = { state: 'ok'; version: string } | { state: 'unsupported'; reason: RouteReason; version?: string };
+type VersionVerdict = { state: 'ok'; version: string } | ({ state: 'unsupported' } & CommandRefusal);
 type Cached = VersionVerdict | { state: 'failed'; reason: VersionCheckFailure; expires: number };
 type Verdict = { kind: 'closed'; code: number | null } | { kind: 'stop'; cause: 'deadline' | 'output' | 'request' } | { kind: 'error' };
 
@@ -535,7 +530,10 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
     const pathext = lookup(env, flavor, 'PATHEXT');
     const extensions = flavor === 'win32' ? (plainText(pathext) ? pathext.split(';').filter(Boolean) : [...DEFAULT_WINDOWS_EXTENSIONS]) : [];
     const resolved = await resolver.resolve({ platform, searchPath, extensions, excludedRoots: excluded });
-    if (!resolved.ok) return { ok: false, outcome: { kind: 'unsupported', reason: resolved.reason } };
+    if (!resolved.ok) {
+      const { reason, version } = resolved;
+      return { ok: false, outcome: { kind: 'unsupported', reason, ...(version === undefined ? {} : { version }) } };
+    }
     // Whatever the resolver found, a launcher is never started and the program must be a full path.
     const refusedForm: Outcome = { kind: 'unsupported', reason: 'form-not-supported' };
     if (!P.isAbsolute(resolved.program) || (flavor === 'win32' && !/\.exe$/i.test(resolved.program))) return { ok: false, outcome: refusedForm };
@@ -812,9 +810,9 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
 
   /** Judge a reported version against the rules; the result is remembered per executable file. */
   function judge(version: unknown, manifestVersion: string | null): VersionVerdict {
-    if (typeof version !== 'string' || parsePlainVersion(version) === null) return { state: 'unsupported', reason: 'version-not-plain' };
+    if (!isPlainVersion(version)) return { state: 'unsupported', reason: 'version-not-plain' };
     if (!isTestedRelease(version)) return { state: 'unsupported', reason: 'version-not-tested', version };
-    if (manifestVersion !== null && manifestVersion !== version) return { state: 'unsupported', reason: 'version-mismatch', version };
+    if (manifestVersion !== null && manifestVersion !== version) return { state: 'unsupported', reason: 'version-mismatch' };
     return { state: 'ok', version };
   }
 
@@ -876,7 +874,7 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
     });
   }
 
-  type Ensured = { ok: true; prepared: Prepared; version: string } | { ok: false; outcome: Outcome; version?: string };
+  type Ensured = { ok: true; prepared: Prepared; version: string } | { ok: false; outcome: Outcome };
   async function ensure(root: ConfinedRoot, signal?: AbortSignal): Promise<Ensured> {
     const prepared = await prepare(root);
     if (!prepared.ok) return prepared;
@@ -884,16 +882,19 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
     const result = await versionOf(value, root, signal);
     if (!result.ok) return { ok: false, outcome: result.outcome };
     const known = result.known;
-    if (known.state === 'unsupported') return { ok: false, outcome: { kind: 'unsupported', reason: known.reason }, ...(known.version === undefined ? {} : { version: known.version }) };
+    if (known.state === 'unsupported') {
+      const { reason, version } = known;
+      return { ok: false, outcome: { kind: 'unsupported', reason, ...(version === undefined ? {} : { version }) } };
+    }
     return { ok: true, prepared: value, version: known.version };
   }
 
   // ---- The route -------------------------------------------------------------------------------
 
-  function toResult<T>(outcome: Outcome, version?: string): CommandResult<T> | VersionedUnsupported {
+  function toResult<T>(outcome: Outcome): CommandResult<T> {
     switch (outcome.kind) {
       case 'ok': return { ok: true, value: outcome.value as T };
-      case 'unsupported': return { ok: false, outcome: 'unsupported', reason: outcome.reason, ...(version === undefined ? {} : { version }) };
+      case 'unsupported': return { ok: false, outcome: 'unsupported', reason: outcome.reason, ...(outcome.version === undefined ? {} : { version: outcome.version }) };
       case 'failed': return { ok: false, outcome: 'failed', reason: outcome.reason };
       case 'conflict': return { ok: false, outcome: 'conflict' };
     }
@@ -908,10 +909,10 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   }
 
   /** A read of one root: the version first (remembered), then the one command, in a run folder of its own. */
-  async function read<T>(scope: ReadScope, args: string[], map: (reply: unknown, context: MappingContext) => Promise<T>): Promise<CommandResult<T> | VersionedUnsupported> {
+  async function read<T>(scope: ReadScope, args: string[], map: (reply: unknown, context: MappingContext) => Promise<T>): Promise<CommandResult<T>> {
     if (scope.store !== null && !isOpenSpecName(scope.store)) return { ok: false, outcome: 'failed', reason: 'path-refused' };
     const checked = await ensure(scope.root, scope.signal);
-    if (!checked.ok) return toResult<T>(checked.outcome, checked.version);
+    if (!checked.ok) return toResult<T>(checked.outcome);
     const outcome = await execute({
       prepared: checked.prepared, args, link: scope.store === null ? scope.root : null, readFor: scope.root, signal: scope.signal,
       map: (reply, run) => map(reply, contextFor(scope, run)),
@@ -924,7 +925,7 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   return {
     async probe(root, signal) {
       const checked = await ensure(root, signal);
-      return checked.ok ? { ok: true, value: { version: checked.version } } : toResult<{ version: string }>(checked.outcome, checked.version);
+      return checked.ok ? { ok: true, value: { version: checked.version } } : toResult<{ version: string }>(checked.outcome);
     },
 
     async stores(root, signal) {

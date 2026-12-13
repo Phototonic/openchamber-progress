@@ -374,22 +374,25 @@ test('every route reason maps as designed, in three languages', () => {
   const files = (reason: string, version: string | null = null) => ({ kind: 'file', reason, version, limitedToDefaultSchema: true });
   const expected: Record<string, string | null> = {
     'command-not-found': 'whyNotFound', 'command-disabled': null, 'form-not-supported': 'whyForm', 'version-not-plain': 'whyForm',
-    'version-not-tested': 'whyVersion', 'version-mismatch': 'whyVersion', 'version-check-failed': 'whyVersionFailed', 'link-not-created': 'whyFolder', 'runtime-folder-unusable': 'whyFolder', 'runtime-folder-in-root': 'whyFolder',
+    'version-not-tested': 'whyVersion', 'version-mismatch': 'whyVersionMismatchUnknown', 'version-check-failed': 'whyVersionFailed', 'link-not-created': 'whyFolder', 'runtime-folder-unusable': 'whyFolder', 'runtime-folder-in-root': 'whyFolder',
   };
   assert.deepEqual([...shared.ROUTE_REASONS].sort(), Object.keys(expected).sort(), 'every code the contract has is covered');
   assert.deepEqual(JSON.parse(JSON.stringify(ROUTE_REASON_WORDS)), expected);
   for (const l of LANGUAGES) {
     const join = l === 'zh-CN' ? '：' : ': ';
     for (const reason of shared.ROUTE_REASONS) {
-      const versioned = reason === 'version-not-tested' || reason === 'version-mismatch';
+      const versioned = reason === 'version-not-tested';
       const text = routeSentence(files(reason, versioned ? '2.4.0' : null), l);
       const word = expected[reason];
       assert.equal(text, word === null ? S.byFiles![l] : `${S.byFiles![l]}${join}${S[word]![l]!.replace('{v}', '2.4.0')}`, `${reason} ${l}`);
       if (versioned) assert.ok(text.includes('2.4.0'), 'the version found is named');
       assert.doesNotMatch(text, /\{|\}/);
     }
-    // No version ever shown for one that is not plain, and never an empty name.
-    assert.equal(routeSentence(files('version-not-tested', null), l), S.byFiles![l]);
+    // Older replies retain the reason without a number. Unsafe version text is never interpolated.
+    assert.equal(routeSentence(files('version-not-tested', null), l), `${S.byFiles![l]}${join}${S.whyVersionUnknown![l]}`);
+    assert.equal(routeSentence(files('version-mismatch', null), l), `${S.byFiles![l]}${join}${S.whyVersionMismatchUnknown![l]}`);
+    assert.equal(routeSentence(files('version-not-tested', '/synthetic/install'), l), `${S.byFiles![l]}${join}${S.whyVersionUnknown![l]}`);
+    assert.equal(routeSentence(files('version-mismatch', '2.2.0'), l), `${S.byFiles![l]}${join}${S.whyVersionMismatchUnknown![l]}`);
     assert.equal(routeSentence(COMMAND, l), S.byCommand![l]!.replace('{v}', '2.3.0'));
     // A command that was used and failed: the files sentence and the error, beside what the files gave.
     assert.equal(routeSentence({ kind: 'command', reason: null, version: '2.3.0', limitedToDefaultSchema: true }, l), `${S.byFiles![l]}${join}${S.whyFailed![l]}`);
@@ -434,7 +437,7 @@ test('the route line has the reading time, files not read, a list that may be in
   const ok = render(stageSlot({ active: ready(page(CHANGES.filter(c => !c.gaps.length)), Date.now()) }).slot).hook('openspec-stage-route')!;
   assert.deepEqual(ok.children.map(c => c.textContent), ['Read by openspec 2.3.0', 'just now', 'Refresh']);
   for (const l of LANGUAGES) for (const reason of shared.ROUTE_REASONS) {
-    const all = words(render(stageSlot({ locale: l, placement: 'board', active: ready(page(CHANGES, { reply: { ...page(CHANGES).reply, route: { kind: 'file', reason, version: reason.startsWith('version-') && reason !== 'version-not-plain' ? '2.4.0' : null, limitedToDefaultSchema: true } } })) }).slot)).join(' ');
+    const all = words(render(stageSlot({ locale: l, placement: 'board', active: ready(page(CHANGES, { reply: { ...page(CHANGES).reply, route: { kind: 'file', reason, version: reason === 'version-not-tested' ? '2.4.0' : null, limitedToDefaultSchema: true } } })) }).slot)).join(' ');
     assert.doesNotMatch(all, /default schema|схем[аы] по умолчанию|默认架构/i);
     assert.doesNotMatch(all, /approv|permission|разреш|одобр|批准|许可|授权/i);
   }
