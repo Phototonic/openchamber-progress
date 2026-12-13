@@ -402,10 +402,20 @@ export class LiveWorkspace {
   }
 }
 
-/** A short, stable label for a session id when the host has no title for it. */
-export function sessionLabel(id: string, snap: LiveSnapshot, locale: InterfaceLanguage = 'en') {
+type SessionCase = 'genitive' | 'accusative' | 'instrumental';
+export type SessionLabel = (id: string, grammar?: SessionCase) => string;
+const RU_SESSION_CASE: Record<SessionCase, string> = { genitive: 'сессии', accusative: 'сессию', instrumental: 'сессией' };
+
+export function sessionFallback(suffix: string, locale: InterfaceLanguage, grammar?: SessionCase) {
+  if (locale === 'ru' && grammar) return `${RU_SESSION_CASE[grammar]} ${suffix}`;
+  return LIVE_TEXT[locale].session(suffix);
+}
+
+/** Keep the host title verbatim. Russian inflects the session noun, not the title or ID. */
+export function sessionLabel(id: string, snap: LiveSnapshot, locale: InterfaceLanguage = 'en', grammar?: SessionCase) {
   const s = findSession(id, snap);
-  if (s?.title) return s.title;
   const short = id.length > 10 ? `…${id.slice(-6)}` : id;
-  return LIVE_TEXT[locale].session(short);
+  if (locale === 'ru' && grammar) return `${RU_SESSION_CASE[grammar]} ${s?.title || short}`;
+  if (s?.title) return s.title;
+  return sessionFallback(short, locale);
 }

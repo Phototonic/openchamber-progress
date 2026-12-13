@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import * as i18n from '../../ui/shared/i18n.ts';
 import * as format from '../../ui/shared/format.ts';
-import { EARLIER_STEP, entryChip } from '../../ui/shared/subagents.ts';
+import { EARLIER_STEP, entryChip, subagentQuantity } from '../../ui/shared/subagents.ts';
 import * as deviceView from '../../ui/shared/device-view-state.ts';
 import { DEVICE_VIEW_KEY, DeviceViewState } from '../../ui/shared/device-view-state.ts';
 import { scopeInbox } from '../../ui/shared/inbox.ts';
@@ -85,7 +85,7 @@ const shared = {
   './format.ts': { ...format, absoluteTime: () => 'a known time', clockTime: () => '10:00' },
 };
 const inboxView = run('inbox-view', { ...shared, './inbox.ts': { scopeInbox }, './device-view-state.ts': deviceView, './live.ts': { canOpen: () => false, coverageFor: () => null }, './model.ts': { elapsedAt: () => 60_000 } });
-const censusFor = (roster: unknown) => run('census-view', { ...shared, './subagents.ts': { EARLIER_STEP, entryChip, rosterFor: () => roster } });
+const censusFor = (roster: unknown) => run('census-view', { ...shared, './subagents.ts': { EARLIER_STEP, entryChip, subagentQuantity, rosterFor: () => roster } });
 
 const owner = (reading = 'reading-a') => { const o = overlay.createOverlayOwner({ focus: () => true }); o.setReading(reading); return o; };
 const row = (title: string, plan = 'plan-a') => ({ rowKey: title, planKey: `source/${plan}`, plan, source: 'source', planTitle: 'Plan', coordinatorSessionId: 'S',
@@ -116,6 +116,23 @@ test('the rail Needs you entry follows the inbox rail rule and shows no number a
   const positive = railInbox({ model: model([row('First'), row('Second')], { complete: false }), storeId: 'store' }, o)!;
   assert.equal(positive.group.hook('needs-you-count')!.textContent, '2+');
   assert.equal(positive.group.dataset.testid, 'needs-you-inbox');
+});
+
+test('the rail and board Needs you badges localize lower bounds but retain numeric attributes', () => {
+  const panel = { model: model(Array.from({ length: 1000 }, (_, i) => row(`Task ${i + 1}`)), { complete: false }), storeId: 'store' };
+  for (const [locale, shown] of [['ru', '1\u00a0000+'], ['en', '1000+']]) {
+    const o = owner();
+    const triggerMount = new Node();
+    inboxView.inboxSection(panel, { locale, mono: 0 }, {
+      open() {}, focus() {}, changed() {}, plans: [], state: new inboxView.CompactInbox(), keys: new Set(['source/plan-a']),
+      scopeComplete: true, identity: o.reading, stale: null, triggerMount,
+    });
+    for (const badge of [railInbox(panel, o, {}, locale)!.group.hook('needs-you-count'), triggerMount.hook('needs-you-count')]) {
+      assert.equal(badge?.textContent, shown);
+      assert.equal(badge?.dataset.count, '1000');
+      assert.equal(badge?.dataset.exact, 'false');
+    }
+  }
 });
 
 test('failed and stale reads keep their line and Retry at the bar while the sheet is closed', () => {
@@ -233,6 +250,7 @@ test('sub-agent entry words: noun on the first part, plural forms, plus marks an
   assert.deepEqual(words([part('running', 21)], 'ru'), ['21 субагент выполняется']);
   assert.deepEqual(words([part('failed', 2, true)], 'ru'), ['2+ субагентов с ошибкой']);
   assert.deepEqual(words([part('waiting', 1)], 'ru'), ['1 субагент ждёт вас']);
+  assert.deepEqual(words([part('waiting', 1, true)], 'ru'), ['1+ субагентов ждут вас']);
   assert.deepEqual(words([part('interrupted', 4)], 'ru'), ['4 субагента прерваны']);
   assert.deepEqual(words([part('running', 2)], 'zh-CN'), ['2 个子智能体运行中']);
   assert.deepEqual(words([part('failed', 1), part('interrupted', 1)], 'zh-CN'), ['1 个子智能体失败', '1 interrupted']);

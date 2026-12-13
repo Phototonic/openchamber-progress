@@ -7,10 +7,10 @@ import { seedMapAttribution } from '../fixtures/dependency-map-attribution.ts';
 import { createProgressServer } from '../../service/server.ts';
 import { readDetail, readPlanGraph, type ServiceHost } from '../../ui/shared/source.ts';
 import { deriveDependencies } from '../../ui/shared/dependency-derivation.ts';
-import { mapAttribution, type MapAttributionInput } from '../../ui/shared/dependency-map-attribution.ts';
+import { mapAttribution, type MapAttributionInput, type MapTaskAttribution } from '../../ui/shared/dependency-map-attribution.ts';
 import { runClaim } from '../../ui/shared/census-view.ts';
 import { censusFor, planFacts } from '../../ui/shared/census.ts';
-import { EMPTY_LIVE } from '../../ui/shared/live.ts';
+import { EMPTY_LIVE, sessionLabel, type SessionLabel } from '../../ui/shared/live.ts';
 import { ExecutionBaselines, rosterFor } from '../../ui/shared/subagents.ts';
 import { RunsController, type RunsPanel } from '../../ui/shared/runs.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
@@ -22,6 +22,22 @@ test('Russian map attribution preserves unavailable versus unassigned', () => {
   assert.match(c.assignmentNote!, /не означает, что задача никому не назначена/);
   assert.equal(c.card, null);
   assert.equal(c.live, null);
+});
+
+test('Russian map attribution uses the correct cases for an untitled session', () => {
+  const id = 'untitled-session-a1b2', label: SessionLabel = (id, grammar) => sessionLabel(id, EMPTY_LIVE, 'ru', grammar);
+  const proof: MapTaskAttribution = { assignment: null, recordedAssignee: null, links: [id], reporter: id, reports: [],
+    assignmentReason: 'no-assignee-recorded', live: { proven: false, reason: 'no-verified-assignment' } };
+  const fallback = attributionCopy(proof, true, 1, label, 'ru');
+  assert.match(fallback.card!, /^Связь с сессией …n-a1b2/);
+  assert.match(fallback.links[0]!, /^Связь с сессией …n-a1b2/);
+  assert.deepEqual(fallback.reports, ['Последний отчёт из сессии …n-a1b2 · режим отчёта недоступен']);
+  const reports = [
+    { revision: 1, mode: 'direct', reporterSessionId: id, attributedSessionId: id, itemIds: ['task'] },
+    { revision: 1, mode: 'parent-relay', reporterSessionId: id, attributedSessionId: 'untitled-session-c3d4', itemIds: ['task'] },
+  ] as const;
+  const copy = attributionCopy({ ...proof, reports: reports.map(r => ({ ...r, itemIds: [...r.itemIds] })) }, true, 1, label, 'ru');
+  assert.deepEqual(copy.reports, ['Сообщено напрямую из сессии …n-a1b2', 'Сообщено из сессии …n-a1b2 от имени сессии …n-c3d4']);
 });
 
 test('map proof: revision, delegation, latest child, scope and roster independence', async t => {

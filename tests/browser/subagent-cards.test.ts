@@ -8,6 +8,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import * as i18n from '../../ui/shared/i18n.ts';
 import * as format from '../../ui/shared/format.ts';
+import { sessionFallback } from '../../ui/shared/live.ts';
 import { EARLIER_STEP, entryChip, type Roster, type SubagentEntry, type SubagentChip } from '../../ui/shared/subagents.ts';
 
 class Node {
@@ -69,7 +70,7 @@ function load(roster: Partial<Roster> | null) {
   const full = roster && { featured: [], earlier: [], earlierTotal: 0, summary: [], livePartial: false, recorded: true, soFar: false, hostTruncated: false, notes: [], canPage: false, ...roster };
   const modules: Record<string, unknown> = {
     './components.ts': components, './primitives.ts': primitives, './i18n.ts': i18n, './format.ts': format,
-    './subagents.ts': { EARLIER_STEP, entryChip, rosterFor: () => full }, './overlay.ts': {},
+    './subagents.ts': { EARLIER_STEP, entryChip, rosterFor: () => full }, './overlay.ts': {}, './live.ts': { sessionFallback },
   };
   runInNewContext(source, { exports, document, HTMLElement: Node, Intl, Date, require: (name: string) => modules[name] ?? {} });
   return exports;
@@ -244,6 +245,30 @@ test('Run words: launch, history, running again; Says qualifier; Task status alo
   assert.equal(value(many, 'accepted'), '2 tasks: 1 done, 1 in progress');
   assert.equal(value(entry('running'), 'claimed'), null, 'no Says without a handoff, no filler');
   assert.equal(value(entry('running'), 'accepted'), null);
+});
+
+test('Russian Open session uses one inflected noun for a generated title and preserves literal titles', () => {
+  const untitled = entry('running', { sessionId: 'untitled-agent-a1b2', title: 'Сессия …t-a1b2', titleSuffix: '…t-a1b2', openable: true });
+  const named = entry('running', { title: 'Сессия проверки', openable: true });
+  const section = board({ featured: [untitled, named] }, 'ru');
+  assert.equal(section.hook(`open-observed-${untitled.sessionId}`)?.getAttribute('aria-label'), 'Открыть сессию …t-a1b2');
+  assert.equal(section.hook(`open-observed-${named.sessionId}`)?.getAttribute('aria-label'), 'Открыть сессию Сессия проверки');
+});
+
+test('generated session names are not prefixed with a second noun in English or Chinese', () => {
+  for (const [locale, title, name] of [['en', 'Session …t-a1b2', 'Open session …t-a1b2'], ['zh-CN', '会话 …t-a1b2', '打开会话 …t-a1b2']] as const) {
+    const child = entry('running', { title, titleSuffix: '…t-a1b2', openable: true });
+    assert.equal(board({ featured: [child] }, locale).hook(`open-observed-${child.sessionId}`)?.getAttribute('aria-label'), name);
+  }
+});
+
+test('Russian sub-agent lineage uses the genitive for titled and untitled parents', () => {
+  const named = entry('running', { parentTitle: 'Проверка отчёта', depth: 2 });
+  const untitled = entry('running', { parentTitle: 'Сессия …t-a1b2', parentTitleSuffix: '…t-a1b2', depth: 2 });
+  const section = board({ featured: [named, untitled] }, 'ru');
+  const parent = (child: SubagentEntry) => section.hook(`subagent-row-${child.key}`)?.querySelector('.ap-sub-from')?.textContent;
+  assert.equal(parent(named), 'из сессии Проверка отчёта');
+  assert.equal(parent(untitled), 'из сессии …t-a1b2');
 });
 
 test('no-link line only with neither a recorded association nor a reported task; the ⓘ says the rest once', () => {

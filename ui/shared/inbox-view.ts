@@ -375,7 +375,7 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
   const { state } = options, device = panel.device, surface = 'page' as const;
   state.reconcile(options.identity, true);
   if (!options.shownPlan) state.all = true;
-  const t = inboxCopy(env.locale), c = compactInboxCopy(env.locale);
+  const language = resolveLanguage('auto', env.locale), t = inboxCopy(language), c = compactInboxCopy(language);
   const isHidden = (row: InboxRowView) => device?.hidden(hiddenItemKey(panel.storeId ?? '', row)) ?? false;
   const scoped = scopeInbox(panel.model, state.all ? null : options.keys, options.stale === null && (state.all || options.scopeComplete), device, panel.storeId);
   const { model: m } = scoped;
@@ -394,7 +394,7 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
   const oldestWait = () => oldestWaitOf(m, env);
   if (countModel.availability === 'ready' && countModel.counts.needsYou > 0) {
     const n = countModel.counts.needsYou;
-    const count = testid(el('span', 'ap-inbox-count', `${n}${countModel.complete ? '' : '+'}`), ATTENTION_HOOKS.count);
+    const count = testid(el('span', 'ap-inbox-count', `${num(n, language)}${countModel.complete ? '' : '+'}`), ATTENTION_HOOKS.count);
     Object.assign(count.dataset, { count: String(n), exact: String(countModel.complete) });
     count.dataset.tone = 'attention';
     if (countModel.loadingMore || countModel.rechecking) count.setAttribute('aria-busy', 'true');
@@ -610,7 +610,7 @@ export function railInbox(panel: InboxPanel, env: Env, options: RailInboxOptions
     const n = m.counts.needsYou;
     // Keeps the name "Needs you 2" rather than "Needs you2" where a reader joins inline text.
     entry.append(el('span', 'ap-sr', ' '));
-    const count = testid(el('span', 'ap-inbox-count', `${n}${m.complete ? '' : '+'}`), ATTENTION_HOOKS.count);
+    const count = testid(el('span', 'ap-inbox-count', `${num(n, language)}${m.complete ? '' : '+'}`), ATTENTION_HOOKS.count);
     Object.assign(count.dataset, { count: String(n), exact: String(m.complete), tone: 'attention' });
     if (m.loadingMore || m.rechecking) count.setAttribute('aria-busy', 'true');
     entry.append(count);

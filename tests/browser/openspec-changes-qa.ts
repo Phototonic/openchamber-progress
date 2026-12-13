@@ -784,6 +784,15 @@ try {
       if(n.clientHeight>0&&n.scrollHeight>n.clientHeight+1&&/(hidden|clip)/.test(cs.overflowY))out.push(id+' cut-y '+n.scrollHeight+'>'+n.clientHeight)}
     return {page:d.documentElement.scrollWidth<=vw+1&&d.body.scrollWidth<=vw+1,clipped:out}`);
   const linesOf = (selector: string) => guest<number[]>(`return [...d.querySelectorAll(${js(selector)})].filter(n=>n.getClientRects().length).map(n=>{const tops=new Set(),walk=d.createTreeWalker(n,4);for(let t=walk.nextNode();t;t=walk.nextNode()){const r=d.createRange();r.selectNodeContents(t);for(const q of r.getClientRects())if(q.width>0)tops.add(Math.round(q.top))}return tops.size})`);
+  const viewButtons = '[data-testid="plan-view"] button';
+  async function viewLabelsFit(selected: string) {
+    assert.deepEqual(await linesOf(viewButtons), [1, 1, 1, 1], `${phase}: all view labels stay on one line with ${selected} selected`);
+    const clipped = await guest<string[]>(`return [...d.querySelectorAll(${js(viewButtons)})].filter(b=>{
+      const box=b.getBoundingClientRect(),range=d.createRange();range.selectNodeContents(b);
+      return box.left<-1||box.right>w.innerWidth+1||[...range.getClientRects()].some(r=>r.width>0&&(r.left<box.left-1||r.right>box.right+1));
+    }).map(b=>b.textContent)`);
+    assert.deepEqual(clipped, [], `${phase}: view labels fit their buttons with ${selected} selected`);
+  }
   const STAGE_SELECTORS = '.ap-os-stage, .ap-os-stage *, .ap-os-stages *, [data-testid="openspec-drafts-stage"] *, [data-testid="openspec-scope"] *, .ap-os-route, .ap-os-route *, .ap-os-scope-line';
   const HEADER_SELECTORS = '[data-testid="openspec-change-header"], [data-testid="openspec-change-header"] *, [data-testid="plan-view-row"], [data-testid="plan-view-row"] *, [data-testid="openspec-drafts-change"] *';
   const settled = async () => { await wait(`!${by(hook('openspec-change-loading'))}`, 'the change was read'); await sleep(250); };
@@ -853,13 +862,20 @@ try {
       const title = cs.placement === 'board' ? await guest<string>(`return ${by(hook('openspec-change-name'))}.title||${by(hook('openspec-change-name'))}.innerText`) : await guest<string>(`return ${by(`${hook('openspec-chooser')} button`)}.getAttribute('aria-label')`);
       assert.ok(title.includes(LONG_CHANGES[0]), `${phase}: the whole name is in the tooltip or accessible name: ${title}`);
       await view('list'); await listRows();
+      await viewLabelsFit('List');
       assert.deepEqual(await fitOf('[data-testid="openspec-list"], [data-testid="openspec-list"] *'), { page: true, clipped: [] }, `${phase}: List fits`);
       await copyScan('List');
       await view('history'); await linkedPlans();
+      await viewLabelsFit('History');
       assert.deepEqual(await fitOf('[data-testid="openspec-history"], [data-testid="openspec-history"] *'), { page: true, clipped: [] }, `${phase}: History fits`);
       await copyScan('History');
       await view('document');
       await wait(`!!${by(hook('openspec-document-body'))}||!!${by(hook('openspec-document-state'))}||!!${by(hook('openspec-document-failed'))}`, 'a document is shown');
+      if (cs.placement === 'rail' && cs.width === 320 && !cs.coarse) {
+        const png = await c.send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(artifacts, `document-switch-${loc}.png`), Buffer.from(png.data, 'base64'));
+      }
+      await viewLabelsFit('Document');
       assert.deepEqual(await fitOf('[data-testid="openspec-document"] :not([data-testid="openspec-document-body"]):not([data-testid="openspec-document-body"] *)'), { page: true, clipped: [] }, `${phase}: Document fits`);
       await copyScan('Document');
 
@@ -871,6 +887,7 @@ try {
       await settled();
       await view('map');
       await exists(hook('map-card-apply'));
+      await viewLabelsFit('Map');
       if (cs.placement === 'board' && loc === 'en') {
         const size = await guest<{ width: number; height: number; preferred: number }>(`
           const region = ${by(hook('map-region'))}, viewport = ${by(hook('map-viewport'))};
@@ -1083,6 +1100,7 @@ try {
     checks.push('rehearsal: repository unchanged, no run folder left');
   }
 
+  if (only === 'fit') assert.deepEqual(c.errors, [], 'no browser errors during rendered fit and interaction checks');
   writeFileSync(join(artifacts, 'openspec-changes-results.json'), `${JSON.stringify({
     chromium: browser.version, assertions: count(), checks, timings, measurements, rehearsal,
     plainWording: copyChecked.length, realCommand: world.realReleases.length ? world.realReleases : 'not run (AP_OPENSPEC_REAL_ROOT not set)',
