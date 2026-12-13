@@ -1542,18 +1542,24 @@ export function startView<U>(spec: ViewSpec<U>) {
               return;
             }
             const token = intent ? result.plan.delegationToken : cached.result.plan.delegationToken;
-            const listed = read?.plans.find(n => n.key === p.key);
-            if (read && listed && listed.revision === result.plan.revision && (listed.cleanup?.revision ?? 0) === cached.cleanup && listed.delegationToken !== token) {
+            const listed = read?.plans.find(n => n.key === p.key && n.revision === cached.revision && (n.cleanup?.revision ?? 0) === cached.cleanup);
+            if (read && listed && listed.delegationToken !== token) {
               read = { ...read, plans: read.plans.map(n => n === listed ? { ...n, delegationToken: token } : n) };
             }
             const previousRelations = cached.value.value.relations;
             const nextRelations = relations ? checkedRelations(result.relations ?? null, cached.value.value.items) : previousRelations;
-            if ((!intent || cached.result.plan.delegationToken === token && JSON.stringify(cached.value.value.intent) === JSON.stringify(result.intent)) &&
-              (previousRelations === nextRelations || previousRelations?.token && previousRelations.token === nextRelations?.token)) return;
-            const detail = { ...cached.value.value, ...(intent ? { intent: result.intent } : {}), ...(relations ? { relations: nextRelations } : {}) };
+            const sameOverlay = !intent || JSON.stringify(cached.value.value.intent) === JSON.stringify(result.intent);
+            const sameRelations = previousRelations === nextRelations || !!previousRelations?.token && previousRelations.token === nextRelations?.token;
+            const sameToken = !intent || cached.result.plan.delegationToken === token;
+            if (sameOverlay && sameRelations && sameToken) return;
+            const detail = sameOverlay && sameRelations ? cached.value.value :
+              { ...cached.value.value, ...(intent ? { intent: result.intent } : {}), ...(relations ? { relations: nextRelations } : {}) };
             details.set(p.key, { ...cached, requestedToken: cached.requestedToken === undefined ? undefined : token,
               value: { state: 'ready', value: detail }, result: { ...cached.result, plan: { ...cached.result.plan, delegationToken: token }, detail } });
-            bump();
+            // A list-backed reading already used this token to render the same overlay.
+            // Remember its confirmation without repainting; token-free readings still
+            // need to paint when the head makes an overlay usable.
+            if (!sameOverlay || !sameRelations || !listed || listed.delegationToken !== token || p.delegationToken !== token) bump();
             return;
           }
           // Unchanged heads leave the detail, its timing anchors and DOM untouched.

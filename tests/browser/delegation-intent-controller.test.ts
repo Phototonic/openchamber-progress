@@ -139,7 +139,7 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
     get plan() { return listed(); },
     get detail() { return vc.detail(listed()); },
     get detailPlan() { return vc.detailPlan(listed()); },
-    get intent() { const d = vc.detail(listed()); return d?.state === 'ready' ? currentIntent(searching ? vc.detailPlan(listed()) ?? listed() : listed(), d.value) : null; },
+    get intent() { const d = vc.detail(listed()); return d?.state === 'ready' ? currentIntent(searching && !listOwned ? vc.detailPlan(listed()) ?? listed() : listed(), d.value) : null; },
     reads: () => requests.filter((q) => q.path === '/v1/plan').length,
     stop: () => listeners.pagehide(),
     leave: () => vc.setUi({ n: vc.ui.n + 1 }),
@@ -152,13 +152,13 @@ test('an unchanged first-page head reply repaints nothing, even right after a de
   try {
     c.ready(); await settle();
     const detail = (c.detail as { value: PlanDetail }).value;
-    await c.poll(); // the first head confirms this plan's token
-    assert.equal(c.intent?.state, 'waiting');
+    assert.equal(c.intent?.state, 'waiting', 'the listed token already authorizes the matching overlay');
     for (let i = 0; i < 2; i++) {
       const paints = c.paints();
       await c.poll();
       assert.equal(c.paints() - paints, 0, `poll ${i + 1} sent an unchanged head and must not repaint`);
     }
+    assert.equal(c.intent?.state, 'waiting');
     // A capture toggle re-reads the full detail at the same revision and token. The head that follows is unchanged.
     c.state.capture = false;
     await c.poll(); await settle();
