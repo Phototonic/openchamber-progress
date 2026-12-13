@@ -86,6 +86,8 @@ await checkReadingSurfaces(fx => setRows(fx, 1), async ({ frame, fx, run, wait, 
 
   await resize(2160, 600);
   await measure('shortWide');
+  await resize(2160, 480);
+  await measure('scrollRoom');
   await resize(650, 900);
   await measure('narrow');
   await resize(2160, 900);
@@ -118,14 +120,20 @@ await checkReadingSurfaces(fx => setRows(fx, 1), async ({ frame, fx, run, wait, 
   await measure('capped');
   setRows(fx, 1);
   await ready(1);
+  await click(`${hook('plan-row-P-map-empty')}[data-source="source-alpha"]`);
+  await click(mapButton);
+  await wait(`${node(region)}?.dataset.current === 'true' && ${node(viewport)}?.hasAttribute('data-map-empty-target')`);
+  await measure('empty');
 }, { width: 2160 });
 
 console.log({ rowFloor, heights });
 for (const name of ['wide', 'shortWide', 'wideAgain', 'twoRows']) {
-  assert.ok(heights[name] >= rowFloor, `${name} needs four full-size rows, gaps and framing room`);
+  assert.ok(heights[name] >= rowFloor + 2, `${name} needs four full-size rows, gaps, framing room and canvas borders`);
 }
+assert.ok(heights.scrollRoom <= 480 - 88 && heights.scrollRoom > heights.narrow, 'the wide-board floor leaves page-scroll room on a short viewport');
 assert.ok(heights.taller > heights.wide && heights.taller < 0.64 * 1200, 'taller content grows before it hits the cap');
 assert.ok(Math.abs(heights.capped - 0.64 * 900) <= 1 && heights.taller > heights.capped, 'taller content still honours the board cap');
 assert.ok(heights.narrow < rowFloor && heights.narrow >= 100, 'narrow fine-pointer board stays content-sized');
 assert.ok(heights.coarseWide <= 300, 'wide coarse-pointer board keeps its touch cap');
 assert.ok(heights.rail >= 320 && heights.rail < rowFloor, 'fine-pointer rail keeps its own sizing');
+assert.ok(heights.empty > 0 && heights.empty <= heights.narrow, 'an empty plan keeps a compact canvas');

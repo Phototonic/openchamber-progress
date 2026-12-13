@@ -1308,7 +1308,7 @@ export function createDependencyMapView(): DependencyMapView {
         ? layout.metrics.height + 2 * 48
         : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + MAP_FRAME_PADDING);
       viewport.style.height = mapViewportHeight(v.frame, !!v.coarse, content);
-      if (v.frame === 'board' && !v.coarse) {
+      if (v.frame === 'board' && !v.coarse && layout.order.length) {
         const { height, rowGap } = layout.metrics;
         // Four full-size rows in the canvas, plus framing room and the two viewport borders.
         viewport.style.setProperty('--ap-map-plan-board-floor', `${4 * height + 3 * rowGap + MAP_FRAME_PADDING + 2}px`);

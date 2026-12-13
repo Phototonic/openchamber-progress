@@ -803,6 +803,16 @@ try {
       await settled();
       await view('map');
       await exists(hook('map-card-apply'));
+      if (cs.placement === 'board' && loc === 'en') {
+        const size = await guest<{ width: number; height: number; preferred: number }>(`
+          const region = ${by(hook('map-region'))}, viewport = ${by(hook('map-viewport'))};
+          const cards = [...region.querySelectorAll('.ap-map-card')];
+          const height = Math.max(...cards.map(card => Number(card.dataset.y) + card.offsetHeight));
+          const preferred = height === cards[0].offsetHeight ? height + 96 : Math.ceil(height * 0.8 + 32);
+          return { width: region.clientWidth, height: viewport.getBoundingClientRect().height, preferred: Math.min(preferred, w.innerHeight * 0.64) };
+        `);
+        assert.ok(size.width >= 760 && Math.abs(size.height - size.preferred) <= 1, `${phase}: wide change map stays content-sized ${JSON.stringify(size)}`);
+      }
       const mapHeader = await fitOf(HEADER_SELECTORS);
       assert.deepEqual(mapHeader, { page: true, clipped: [] }, `${phase}: header over a long-named change fits`);
       const cards = await fitOf('.ap-map-card, .ap-map-card *', false);
