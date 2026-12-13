@@ -682,13 +682,17 @@ export function startView<U>(spec: ViewSpec<U>) {
   // Created only for surfaces that show the inbox; continuation reads share the guarded proxy.
   let lastQuietHide = true;
   let quietClock = '';
-  const statusAnnouncer = el('p', 'ap-sr');
-  statusAnnouncer.dataset.testid = 'frame-status';
-  statusAnnouncer.setAttribute('role', 'status');
-  statusAnnouncer.setAttribute('aria-atomic', 'true');
-  mount.after(statusAnnouncer);
+  // The rail pre-mounts an empty status region outside the repainting root.
+  // Other surfaces only need it when an action has something to announce.
+  let statusAnnouncer = mount.nextElementSibling?.id === 'frame-status' ? mount.nextElementSibling : null;
   let statusAnnouncement = 0;
   function announceStatus(text: () => string, current = () => true) {
+    if (!statusAnnouncer) {
+      statusAnnouncer = el('p', 'ap-sr');
+      statusAnnouncer.setAttribute('role', 'status');
+      statusAnnouncer.setAttribute('aria-atomic', 'true');
+      mount!.after(statusAnnouncer);
+    }
     const node = statusAnnouncer, version = ++statusAnnouncement;
     node.textContent = '';
     requestAnimationFrame(() => { if (!disposed && version === statusAnnouncement && current() && node.isConnected) node.textContent = text(); });
