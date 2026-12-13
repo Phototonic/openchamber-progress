@@ -1593,32 +1593,29 @@ Portable CI/package checks are separate from native-host certification. The full
 subagent/desktop family outside this capsule fix. Passing focused and portable
 checks do not waive or certify that family, installation or a release.
 
-### Retired official-main compatibility route
+### Retired extension update route
 
-`GET /v1/extension-update` remains authenticated, body/query-free and no-store,
-before SetupController/store lookup. For at least the next delivered release it
-returns the existing DTO with service RELEASE, unchanged repository/ref,
-unknown/unavailable, null checkedAt, false stale and no candidate. Its finite ISO
-nextCheckAt is one hour after response construction: compatibility backoff for old
-guests, not a scheduled check. See [the contract](contracts.md#retired-official-main-compatibility-route-revision-1).
+The compatibility window that began in 1.2.0 has ended. Authenticated
+`GET /v1/extension-update` gets the normal `404` with `Cache-Control: no-store`;
+without valid authentication it gets `401`. The former URL is not a special
+case in the router. Unknown GET routes are rejected before store admission, so
+this request neither publishes a managed package expectation nor makes any
+outbound request. See [the contract](contracts.md#retired-extension-update-route).
 
-The former network checker, transport seams, cache, ETag, timeout and shutdown
-machinery are removed. Startup, reads and shutdown perform no outbound metadata
-work and no persistent write. Current guests never request this route or touch
-its former dismissal preference. The host owns source-aware discovery and explicit
-updates; Setup/Reporting health retain independent local load observations and
-legacy recovery safety boundaries. Focused source checks:
+Current guests never request the route or touch its former dismissal preference.
+The host owns source-aware discovery and explicit updates; Setup/Reporting health
+retain independent local load observations and legacy recovery safety boundaries.
+Focused source checks:
 
 ```sh
 bun run typecheck
 node --experimental-strip-types --test tests/backend/extension-updates.test.ts
 ```
 
-Tests use authenticated loopback service HTTP, synthetic stores and blocked
-outbound transports. They cover refusals, concurrent/repeated calls, unavailable
-stores, backoff and unchanged persistent bytes. Mixed-version tests load unchanged
-pre-retirement parser/notice source. These are source-level proofs, not final
-built-package or native-host/browser acceptance; those remain separate gates.
+The route test uses loopback HTTP, blocked outbound transports and a store
+admission spy. Package verification checks the same absence against the built
+service, including when the configured store is unreadable. Neither check
+certifies the native host's update or installation flow.
 
 ### Reported-working interval reader
 

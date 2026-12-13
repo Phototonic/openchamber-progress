@@ -443,12 +443,11 @@ release that adds OpenSpec reading is such an update: it widens the declared
 programs, so it needs the one review described in
 [OpenSpec changes](#openspec-changes-command-permission-and-runtime-folder).
 
-Agent Progress no longer fetches version metadata or displays an official-main
-notice. For at least one release, authenticated `GET /v1/extension-update` remains
-as a fixed, network-free unknown/unavailable compatibility reply. Its one-hour
-backoff is not a promised future check. An old notice cached in an open frame can
-remain until a successful compatibility read or a frame remount. Current guests
-never call that route; host Git traffic is separate.
+Agent Progress does not fetch version metadata or display its own update notice.
+The temporary update endpoint is no longer served. If an outdated open frame
+still shows the old notice, remount the frame and use **Settings → Extensions**.
+Existing reports and preferences do not need migration. Host Git traffic is
+separate.
 
 Package versions are independent of protocol/schema 2. A development checkout can
 share a version label with a release; labels alone do not prove identical bytes.

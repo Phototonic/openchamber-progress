@@ -2343,45 +2343,21 @@ Local execution/results and consumer launch receipt: `evidence/cleanup/backend.m
 
 ## DTO meanings
 
-### Retired official-main compatibility route (revision 1)
+### Retired extension update route
 
-`GET /v1/extension-update` requires the same service bearer, no query/body, and
-works before companion/store lookup. Wrong method405, query404, body400, auth401.
-Retained for at least the next delivered release, it returns HTTP200 even when
-the service is unconfigured or its store cannot open. It does not consult the
-store, check a remote version, fetch metadata or mutate persistent data.
-
-```ts
-interface ExtensionUpdateRead {
-  installedVersion: string; // this extension's RELEASE
-  repository: 'Phototonic/openchamber-progress';
-  ref: 'main';
-  state: 'available' | 'not-newer' | 'unknown'; // legacy vocabulary; current: unknown
-  checkedAt: string | null; // legacy success time; current: null
-  stale: boolean;
-  candidateVersion?: string; // legacy validated semver; absent in current replies
-  diagnostic: 'ok' | 'unavailable' | 'rate-limited' | 'invalid-manifest' |
-    'invalid-response' | 'redirect' | 'too-large' | 'timeout' | 'shutdown';
-  nextCheckAt: string; // finite ISO time; old-client compatibility backoff only
-}
-```
-
-The deprecated DTO retains the old vocabulary for compatibility, but current
-replies always contain the service `RELEASE`, the fixed repository/ref above,
-`state:"unknown"`, `checkedAt:null`, `stale:false`, `diagnostic:"unavailable"`,
-and no `candidateVersion`. `nextCheckAt` is one hour after response construction,
-not evidence of a successful check or a promise to check later. There is no
-transport configuration, cache, ETag, background timer or shutdown request.
-Protocol/schema remain2; later route removal requires a separate decision.
+The temporary update reply introduced in 1.2.0 has been removed.
+`GET /v1/extension-update` now follows ordinary unknown-route handling: a valid
+service bearer gets `404 {"error":"not-found"}` with `Cache-Control: no-store`;
+a missing or invalid bearer gets `401`. The request does not admit a store,
+look up a version, fetch metadata or mutate persistent data. There is no
+replacement extension endpoint. Protocol and schema remain at 2.
 
 Current guests never call this route, schedule it, read/write the obsolete
 `official-main-dismissed` preference or display an update notice on any surface.
-Existing dismissal data stays inert; no storage migration occurs. An unchanged
-old parser accepts the unavailable reply and an old guest shows no notice after
-its next successful read. A previously cached old banner can remain until that
-read or a host frame remount. New guests also make no calls against older services
-that would return available,404 or malformed data. Old guest/old service behavior
-is outside this retirement's control.
+Existing dismissal data stays inert; no storage migration occurs. Remount any
+outdated frame rather than relying on the former reply to clear a cached notice.
+Current guests do not call this URL even against an older service that still
+answers it.
 
 OpenChamber owns update discovery and explicit installation through Settings →
 Extensions. Setup and Reporting health describe local delivery/load observations,

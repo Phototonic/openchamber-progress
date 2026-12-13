@@ -1702,14 +1702,11 @@ source selection, version-based offers and permission deferral are described in
 Settings-navigation action. Managed load observations above concern local loaded
 bytes, not remote availability or a separate companion update.
 
-For at least one release the service retains authenticated
-`GET /v1/extension-update` as a fixed, network-free unknown/unavailable compatibility
-reply ([contract](contracts.md)). An unchanged old guest accepts it and shows no
-notice after its next successful read; a notice already cached in an open frame
-can remain until that read or remount. Current guests do not trigger even an older
-service's checker, regardless of whether it would reply available, 404 or malformed.
-An old service with old guests retains its old behavior; rollback to both can
-restore the former metadata traffic.
+The temporary service reply has been [retired](contracts.md#retired-extension-update-route).
+Remount an outdated frame that still shows the old notice. Current guests do not
+trigger even an older service's checker, regardless of whether it would reply
+available, 404 or malformed. Rolling back both service and guests can restore
+their former behavior.
 
 ## Controller
 
@@ -1918,7 +1915,7 @@ disposable; failures exit nonzero and retain measured evidence.
   - companion update: comparison parsing (valid, absent, malformed, contradictory), notice kinds (upgrade, rebuild, downgrade; nothing for current or unknown; independent of a pending reload), and review versions from inspect plus the snapshot (stale or missing makes no claim)
   - refresh orchestration: same-scope coalescing, latest-switch-wins with bounded overlap, stop on dispose; recent-scope memory bounds and keying; subscription cap, restart and late release
   - elapsed time: whole-minute text boundaries, optional timing parsing (absent, unreadable, bad or future entries), service-clock + monotonic anchoring regardless of browser clock, and the anchor following a revision restart
-  - update retirement: current controllers make no compatibility-route or dismissal-storage calls across readiness, refresh, session, visibility and disposal, including old-service available/404/malformed replies; the unchanged pre-retirement consumer is checked separately against the network-free reply in `tests/backend/extension-updates.test.ts`
+  - update retirement: current controllers make no former-route or dismissal-storage calls across readiness, refresh, session, visibility and disposal, even against an older service; `tests/backend/extension-updates.test.ts` checks the retired URL's authenticated and unauthenticated responses
   - blue elapsed labels (muted for an unknown start)
   - reported-progress motion: the gate (closed, stale/failed, capture off, nothing working); CSS contract (motion only under `data-motion`, `transform`/`opacity`-only keyframes, reduced motion and hidden also stopping pseudo-elements, readable text token); the map stylesheet's one gated bead animation (`stroke-dashoffset` only, whole bead spacings per 2.4 s linear cycle, no `!important`, no transitions, nothing animating blocked arrows)
 - **`reading-views-qa.ts` / `revision-count-text.test.ts`:** real Chromium checks of the reading views on the rail (390 and 320), the phone layout (375, touch) and the board, in English, Russian and Chinese, light and dark: the List toggle in the view row, chevron-free rows opened by pointer and keyboard, the short reporter line and omitted assignee line, History row counts and accessible totals, collapsed Activity under Revisions (no request while closed, none from History, no review point saved, task IDs only behind their control) and the short document age line, each asserted for fit. Run it with `--chromium <path> --artifacts <dir> [--source]`.
@@ -1977,7 +1974,7 @@ disposable; failures exit nonzero and retain measured evidence.
 - **`cleanup-selection.test.ts` / `cleanup-selection-page.test.ts` / `cleanup-selection-qa.ts`:** selection rules, exclusions, bounded all-status scans and capability-dependent acknowledgements; the page tests exercise production reconciliation when effective locations disappear and when search hits are appended in place. The rendered driver uses the same `--source --chromium <binary> --artifacts <dir>` options as Tidy. It checks translated desktop/390 px light/dark pointer/touch selection, Space and accessibility pressed state, single count announcements, focus/selection through refresh, scope changes, mixed archive/Undo/restore/delete, and absent-capability wording. Selection hooks are `selection-bar`, `selection-mode`, `selection-all`, `selection-count`, `selection-archive` / `selection-restore`, `selection-delete`, `selection-clear`; row hooks stay unchanged. A disposable real-service journey submits production reports while an in-progress plan is archived (`closed`), restored (accepted), and deleted (`not-found`). Screenshots/results are synthetic-host evidence, not native installation certification.
 - **`cleanup-fixture.ts` / `cleanup-qa.ts`:** synthetic SDK shell with two real disposable built HTTP services/SQLite stores, using the accepted backend fixture. Launch `node --experimental-strip-types tests/browser/cleanup-fixture.ts`, open loopback 47851 in isolated Chromium/CDP, then run `node --experimental-strip-types tests/browser/cleanup-qa.ts <CDP port>`. The driver resets only its disposable stores at each explicit run, uses real mouse/keyboard input, reads SQLite side effects and original-source preservation, and saves cleanup screenshots. Fault seams are labelled: stripped capability, synthetic busy/network reply, held pre-action list/detail/document/history and mutation replies. Conflict comes from a real concurrent cleanup. SIGTERM stops its owned service children and removes their roots. No native host/install claim.
 
-- **`setup-intercept.ts`:** setup interceptor on the host's service proxy (CDP `Fetch`). It logs every guest service request (method and path only), can hold `GET /v1/setup` replies (late hints), can strip `suggestions` (a service without hints), and can strip or replace `update` in setup reads (an older service, malformed metadata). It can also strip plan-detail `timing` or drop entries (an older service, an unknown start) and replace `/v1/extension-update` replies (404, malformed): labelled QA seams. It is controlled live through a JSON file.
+- **`setup-intercept.ts`:** setup interceptor on the host's service proxy (CDP `Fetch`). It logs every guest service request (method and path only), can hold `GET /v1/setup` replies (late hints), can strip `suggestions` (a service without hints), and can strip or replace `update` in setup reads (an older service, malformed metadata). It can also strip plan-detail `timing` or drop entries (an older service, an unknown start). It is controlled live through a JSON file.
 - **`motion-probe.ts`:** motion QA for an isolated host. It holds reduced-motion emulation for the whole command and reports, per guest frame:
   - the gate and the running element and pseudo-element animations;
   - status-text contrast at rest, at peak and as sampled (composited over the real backdrop);

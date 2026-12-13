@@ -20,7 +20,6 @@ import type { ManagedSetupAction } from '../shared/progress.ts';
 import type { SetupController } from './setup-controller.ts';
 import { taskTiming } from './task-timing.ts';
 import { blockedAndReportedTiming, blockedTiming } from './blocked-timing.ts';
-import { RELEASE } from '../shared/release.ts';
 import { parseCleanup } from '../shared/cleanup.ts';
 import { SEARCH_LIMITS, type SearchOptions, type SearchKey } from '../shared/progress.ts';
 import {MANAGED_STEP_ROUTE,MANAGED_STEP_LIMITS,managedSetupStepRequest,type ManagedSetupStepResponse,type ManagedStepDiagnostic,type ManagedFreshStepDiagnostic} from '../shared/managed-steps.ts';
@@ -212,14 +211,6 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(!active.store)return answer(503,{error:active.error??'storage'});
         return answer(200,active.store.cleanup(action,request));
       }
-      if(url.pathname==='/v1/extension-update') {
-        if(req.method!=='GET')return answer(405,{error:'method-not-allowed'});
-        if(url.search)return answer(404,{error:'not-found'});
-        if(req.headers['content-length']&&req.headers['content-length']!=='0'||req.headers['transfer-encoding'])return answer(400,{error:'body-not-allowed'});
-        // Compatibility backoff for old guests, not a scheduled remote check.
-        return answer(200,{installedVersion:RELEASE,repository:'Phototonic/openchamber-progress',ref:'main',
-          state:'unknown',checkedAt:null,stale:false,diagnostic:'unavailable',nextCheckAt:new Date(Date.now()+3_600_000).toISOString()});
-      }
       if(url.pathname==='/v1/setup'||url.pathname.startsWith('/v1/setup/')) {
         if(url.search)return answer(404,{error:'not-found'});
         if(!setup)return answer(503,{error:'setup-unavailable'});
@@ -285,7 +276,6 @@ export function createProgressServer(store: Store | undefined, token: string, un
           return answer(200,{ok:true,captureEnabled:enabled});
         },setup?setup.writerTargets():store?[writerTarget('store',path.dirname(store.file))]:[]);
       }
-      const active=setup?await setup.currentForRequest():{store,error:unavailableCode};const currentStore=active.store;
       if (req.method !== 'GET') return answer(405,{error:'method-not-allowed'});
       const routes: Record<string,string[]> = { '/v1/search':['q','source','session','lifecycle','status','archived','limit','cursor'], '/v1/search-state':['storeId','keys'], '/v1/change-digest':['storeId','source','plan','to','after','cleanupRev'], '/v1/plans':['cursor','limit','source','session','directory','archived'], '/v1/plan':['source','plan','cursor'], '/v1/document':['source','plan','cursor','capture'], '/v1/history':['source','plan','cursor','limit','scopeCounts','afterRevision'] };
       routes['/v1/document-captures']=['storeId','binding','source','plan','cleanupRev','cursor'];
@@ -299,6 +289,8 @@ export function createProgressServer(store: Store | undefined, token: string, un
       if (activity) routes['/v1/history'] = ['source', 'plan', 'through', 'item', 'older', 'insights'];
       const allowed = routes[url.pathname];
       if (!allowed || [...url.searchParams.keys()].some(k => !allowed.includes(k) || url.searchParams.getAll(k).length !== 1)) return answer(404,{error:'not-found'});
+      // Admit only recognized data reads: first managed admission can publish the package expectation.
+      const active=setup?await setup.currentForRequest():{store,error:unavailableCode};const currentStore=active.store;
       if(searchRoute && Buffer.byteLength(url.search)>SEARCH_LIMITS.queryBytes)throw new ProgressError('invalid');
       if(comparisonRoute && Buffer.byteLength(url.search)>CAPTURE_LIMITS.queryBytes)throw new ProgressError('invalid');
       if(graphRoute && Buffer.byteLength(url.search)>GRAPH_LIMITS.queryBytes)throw new ProgressError('invalid');

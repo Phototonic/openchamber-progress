@@ -519,18 +519,19 @@ test('QA-R current controller never asks old services for update metadata or dis
       failure = 'unavailable'; c.vc.retry(); await settle(); assert.ok(c.vc.failure);
       c.tick(8000); await settle();
       failure = 'none'; c.vc.retry(); await settle(); assert.ok(c.vc.read);
-      assert.equal(updateCalls, 0);
       assert.ok(c.languageStorage.length > 0, 'language preference remains independent');
-      assert.ok(!c.storageCalls.includes('official-main-dismissed'));
       assert.ok(!('officialMain' in c.vc));
-      results.push({ surface: board ? 'board' : 'session', oldReply: old.status === 404 ? 'missing' : typeof old.body === 'string' ? 'malformed' : 'available', updateCalls, dismissalCalls: 0 });
     } finally { c.stop(); }
+    await settle();
+    assert.equal(updateCalls, 0);
+    assert.ok(!c.storageCalls.includes('official-main-dismissed'));
+    results.push({ surface: board ? 'board' : 'session', oldReply: old.status === 404 ? 'missing' : typeof old.body === 'string' ? 'malformed' : 'available', updateCalls, dismissalCalls: 0 });
   }
   if (process.env.EVIDENCE) {
     const { mkdirSync, writeFileSync } = await import('node:fs');
     const { resolve } = await import('node:path');
     mkdirSync(process.env.EVIDENCE, { recursive: true });
-    writeFileSync(resolve(process.env.EVIDENCE, 'mixed-versions.json'), JSON.stringify({ currentController: results, oldConsumerBase: '676eea9', oldConsumerProof: 'backend/extension-updates.test.ts' }, null, 2));
+    writeFileSync(resolve(process.env.EVIDENCE, 'mixed-versions.json'), JSON.stringify({ currentController: results }, null, 2));
   }
 });
 

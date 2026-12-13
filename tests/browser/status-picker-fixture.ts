@@ -35,7 +35,6 @@ addEventListener('message',e=>{const m=e.data;if(e.source!==guest()||m.channel!=
   const q=m.payload;let body=null;
   if(q.path==='/health')body=data.health;
   if(q.path==='/v1/setup')body=data.setup;
-  if(q.path==='/v1/extension-update')body={installedVersion:'0.2.7',state:'unknown',checkedAt:null,stale:false,diagnostic:'unavailable',nextCheckAt:new Date(Date.now()+3600000).toISOString()};
   if(q.path==='/v1/plans'){qa.listReads++;body={...envelope,data:list(),nextCursor:null};}
   if(q.path==='/v1/plan'){qa.detailRequests.push(q.query.plan);const p=list().find(p=>p.id===q.query.plan);if(p)body={...envelope,plan:p,items:{data:p.lifecycle==='finished'?data.items[0].map(i=>({...i,status:'done'})):p.working.length?data.items[1]:data.items[0],nextCursor:null},contributions:{data:[],nextCursor:null},links:[]};}
   result({status:body?200:404,body:JSON.stringify(body||{error:'not-found'})});

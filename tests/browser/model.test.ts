@@ -14,12 +14,6 @@ import { ALL, applyFilters, contextListScope, contextScope, coverageGap, filterO
 import { CSS } from '../../ui/shared/style.ts';
 import { MAP_CSS } from '../../ui/shared/dependency-map-style.ts';
 import { classify, readDetail, readDocument, readHistory, readList, setupCall, type ServiceHost } from '../../ui/shared/source.ts';
-import { oldUpdateModule } from '../fixtures/pre-retirement-updates.ts';
-// Historical consumer behavior only; none of these owners ship in current guests.
-const { parseExtensionUpdate } = oldUpdateModule('adapter.ts');
-const { readExtensionUpdate } = oldUpdateModule('source.ts');
-const { OFFICIAL_MAIN_HOWTO, OfficialMainState, officialMainLine, officialMainNotice, officialMainText } = oldUpdateModule('official.ts');
-const { OFFICIAL_MAIN_URL } = oldUpdateModule('config.ts');
 import { absoluteSetupPath, applySuggestions, bundledComparison, captureOffNote, deriveStore, fieldHint, initialSetupUi, reviewVersions, setupErrorText, setupPhase, updateNotice } from '../../ui/shared/setup.ts';
 import {
   DOCUMENT_TEXT, envelope, HEALTH, HEALTH_UNCONFIGURED, NOW, OTHER_SRC, P1, P1_ITEMS, P2, P3, planPage, plansPage, RELAY, S, setupRead, SRC, summary, X1,
@@ -777,113 +771,6 @@ test('elapsed anchor follows the revision the detail was read at: a restart take
   const res = await readDetail(host, plan('P1'), () => clock++);
   assert.ok(res.ok);
   assert.deepEqual(res.ok && [res.detail.revision, res.detail.timing!.T0.elapsedAtRead, res.detail.timing!.T0.receivedAt], [5, 10 * 60_000, 101]);
-});
-
-const OFFICIAL = { installedVersion: '0.2.4', repository: 'Phototonic/openchamber-progress', ref: 'main', state: 'available', checkedAt: '2026-10-25T10:00:00.000Z', stale: false, candidateVersion: '0.2.5', diagnostic: 'ok', nextCheckAt: '2026-10-25T11:00:00.000Z' };
-
-test('official-main reply: frozen fields and consistent states only; anything else is unknown, never up to date', async () => {
-  const parse = (x: object) => parseExtensionUpdate(JSON.stringify(x));
-  const { repository: _r, ref: _f, ...view } = OFFICIAL; // validated, then fixed: the view keeps no source identity of its own
-  assert.deepEqual(parse(OFFICIAL), view);
-  assert.equal(parse({ ...OFFICIAL, state: 'not-newer', candidateVersion: undefined }).state, 'not-newer');
-  assert.deepEqual(parse({ ...OFFICIAL, state: 'unknown', checkedAt: null, candidateVersion: undefined, diagnostic: 'unavailable' }).state, 'unknown');
-  // A failed recheck keeps the known candidate as stale knowledge with its original success time.
-  assert.deepEqual([parse({ ...OFFICIAL, stale: true, diagnostic: 'timeout' }).stale, parse({ ...OFFICIAL, stale: true, diagnostic: 'timeout' }).checkedAt], [true, OFFICIAL.checkedAt]);
-  for (const bad of [
-    { ...OFFICIAL, repository: 'someone/fork' }, { ...OFFICIAL, ref: 'dev' }, { ...OFFICIAL, candidateVersion: undefined }, { ...OFFICIAL, checkedAt: null },
-    { ...OFFICIAL, state: 'unknown' }, { ...OFFICIAL, state: 'newer' }, { ...OFFICIAL, candidateVersion: 'v0.2.5' }, { ...OFFICIAL, candidateVersion: '<b>1.0.0</b>' },
-    { ...OFFICIAL, diagnostic: 'something' }, { ...OFFICIAL, nextCheckAt: 'soon' }, { ...OFFICIAL, stale: 'no' }, { ...OFFICIAL, installedVersion: 1 },
-  ]) assert.throws(() => parse(bad), JSON.stringify(bad));
-  // Through the service proxy: an older service (404), a malformed body or a failure is null (unknown).
-  assert.equal((await readExtensionUpdate(fakeHost(() => ({ status: 200, body: OFFICIAL }))))?.candidateVersion, '0.2.5');
-  for (const reply of [{ status: 404, body: { error: 'not-found' } }, { status: 200, body: 'not json' }, { status: 200, body: { ...OFFICIAL, ref: 'dev' } }, { status: 503, body: { error: 'busy' } }]) {
-    assert.equal(await readExtensionUpdate(fakeHost(() => reply)), null);
-  }
-  const host = fakeHost(() => ({ status: 200, body: OFFICIAL }));
-  await readExtensionUpdate(host);
-  assert.deepEqual(host.calls, [{ method: 'GET', path: '/v1/extension-update' }]); // no query, no body: nothing to choose a source
-});
-
-test('official-main notice: an availability only, dismissed per version; fixed link and copy, stale qualified', () => {
-  const v = parseExtensionUpdate(JSON.stringify(OFFICIAL));
-  const n = officialMainNotice(v, null)!;
-  assert.deepEqual([n.candidate, n.installed], ['0.2.5', '0.2.4']);
-  assert.equal(officialMainNotice(v, '0.2.5'), null);
-  assert.ok(officialMainNotice({ ...v, candidateVersion: '0.2.6' }, '0.2.5')); // a newer version is announced again
-  assert.equal(officialMainNotice({ ...v, state: 'not-newer' }, null), null);
-  assert.equal(officialMainNotice({ ...v, state: 'unknown', candidateVersion: undefined, checkedAt: null }, null), null);
-  assert.equal(officialMainNotice(null, null), null);
-  const text = officialMainText(n, 'en', Date.parse('2026-10-25T10:30:00Z'));
-  assert.equal(text.title, 'Official main version 0.2.5 available · This extension 0.2.4');
-  assert.equal(text.body, OFFICIAL_MAIN_HOWTO);
-  assert.match(OFFICIAL_MAIN_HOWTO, /Settings → Extensions/);
-  assert.match(OFFICIAL_MAIN_HOWTO, /can’t tell which source/);
-  const stale = officialMainText({ ...n, stale: true, diagnostic: 'rate-limited' }, 'en', Date.parse('2026-10-25T12:00:00Z'));
-  assert.match(stale.body, /^This may be out of date: the latest check was rate-limited; last confirmed 2 hours ago\. /);
-  assert.equal(OFFICIAL_MAIN_URL, 'https://github.com/Phototonic/openchamber-progress/tree/main');
-});
-
-test('compact official-main line qualifies stale knowledge and still opens progress', (t) => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: {
-    createElement: (tag: string) => {
-      assert.equal(tag, 'button');
-      return Object.assign(new EventTarget(), { dataset: {}, className: '', textContent: '', type: '', title: '' });
-    },
-  } });
-  t.after(() => { if (previous) Object.defineProperty(globalThis, 'document', previous); else Reflect.deleteProperty(globalThis, 'document'); });
-  const v = parseExtensionUpdate(JSON.stringify(OFFICIAL));
-  const hooks = { officialMain: v, officialMainDismissed: null as string | null, dismissOfficialMain: () => {}, openOfficialMain: () => {}, env: { locale: 'en' } };
-  let opened = 0;
-  const open = () => { opened++; };
-  const fresh = officialMainLine(hooks, open)!;
-  assert.equal(fresh.textContent, 'Official main 0.2.5 available');
-  assert.doesNotMatch(fresh.title, /out of date/);
-  for (const checkedAt of [v.checkedAt, null]) {
-    const stale = officialMainLine({ ...hooks, officialMain: { ...v, stale: true, diagnostic: 'timeout', checkedAt } }, open)!;
-    assert.match(stale.textContent!, /Official main 0\.2\.5 available.*check out of date/);
-    assert.match(stale.title, /may be out of date/);
-    stale.dispatchEvent(new Event('click'));
-  }
-  assert.equal(opened, 2);
-  assert.equal(officialMainLine({ ...hooks, officialMainDismissed: v.candidateVersion! }, open), null);
-  assert.equal(officialMainLine({ ...hooks, officialMain: null }, open), null);
-});
-
-test('official-main dismissal made while a check is held stays; reloads and newer versions behave', async () => {
-  const v = parseExtensionUpdate(JSON.stringify(OFFICIAL));
-  let release!: () => void;
-  const held = new Promise<void>((r) => { release = r; });
-  const heldHost: ServiceHost = { serviceRequest: async () => { await held; return { status: 200, body: JSON.stringify(OFFICIAL) }; } };
-  const state = new OfficialMainState();
-  state.apply(0, v, null); // 0.2.5 already shown
-  assert.ok(officialMainNotice(state.value, state.dismissed));
-  const pending = state.check(heldHost, { get: async () => null }); // reads storage before the dismissal lands
-  state.dismiss('0.2.5'); // the user dismisses while the reply is held
-  release();
-  const done = await pending;
-  // Pre-fix composition (the reply's stored read overwrote the local choice) would show it again:
-  assert.ok(officialMainNotice(done.next, null));
-  done.apply();
-  assert.equal(officialMainNotice(state.value, state.dismissed), null);
-  assert.equal(state.dismissed, '0.2.5');
-  // A later check that reads nothing stored yet does not clear it either.
-  (await state.check({ serviceRequest: async () => ({ status: 200, body: JSON.stringify(OFFICIAL) }) }, { get: async () => undefined })).apply();
-  assert.equal(officialMainNotice(state.value, state.dismissed), null);
-  // A reloaded frame takes the stored dismissal; a newer candidate is announced again.
-  const fresh = new OfficialMainState();
-  (await fresh.check({ serviceRequest: async () => ({ status: 200, body: JSON.stringify(OFFICIAL) }) }, { get: async () => '0.2.5' })).apply();
-  assert.equal(officialMainNotice(fresh.value, fresh.dismissed), null);
-  (await fresh.check({ serviceRequest: async () => ({ status: 200, body: JSON.stringify({ ...OFFICIAL, candidateVersion: '0.2.6' }) }) }, { get: async () => '0.2.5' })).apply();
-  assert.equal(officialMainNotice(fresh.value, fresh.dismissed)?.candidate, '0.2.6');
-  // A newer local dismissal wins over an older stored one read by a check in flight.
-  let releaseB!: () => void;
-  const heldB = new Promise<void>((r) => { releaseB = r; });
-  const pendingB = fresh.check({ serviceRequest: async () => { await heldB; return { status: 200, body: JSON.stringify({ ...OFFICIAL, candidateVersion: '0.2.6' }) }; } }, { get: async () => '0.2.5' });
-  fresh.dismiss('0.2.6');
-  releaseB();
-  (await pendingB).apply();
-  assert.equal(officialMainNotice(fresh.value, fresh.dismissed), null);
 });
 
 test('elapsed labels are blue (readable info text); an unknown start stays muted', () => {
