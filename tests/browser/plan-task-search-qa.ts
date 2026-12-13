@@ -138,7 +138,7 @@ try {
   await c.send('Runtime.enable'); await c.send('Page.enable');
   await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  await c.send('Page.navigate', { url: `${origin}/` });
+  await c.send('Page.navigate', { url: `${origin}/${onlyLarge ? '?largeList=1' : ''}` });
 
   const evaluate = async <T = any>(expression: string): Promise<T> => {
     const r = await c.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: false });
@@ -1987,7 +1987,8 @@ try {
             if (await owns('page')) await focusShot('page-focus-light-setup-after-confirm', 'page', 60, 100);
           }
         } else skip('K6', 'page', `no configured-setup action rendered: ${JSON.stringify(sids)}`);
-        kcheck('K6', 'all', 'setup:no-setup-request-forwarded', (await evaluate<any[]>('qa.replies')).every((r) => !String(r.path).startsWith('/v1/setup')) && (await reqs(`r.path.startsWith('/v1/setup')`)).length === (await evaluate<any[]>('qa.intercepted')).length, ['Every /v1/setup request was answered by the shell seam']);
+        const routing = await evaluate(`({requested:qa.requests.filter(r=>r.path.startsWith('/v1/setup')).length,intercepted:qa.intercepted.length,forwarded:qa.replies.filter(r=>r.path.startsWith('/v1/setup')).length})`);
+        kcheck('K6', 'all', 'setup:no-setup-request-forwarded', routing.forwarded === 0 && routing.requested === routing.intercepted, ['Every /v1/setup request was answered by the shell seam'], routing);
       });
       await scenario('K6-fresh-setup', ['K6'], async () => {
         await evaluate(`qa.freshSetup=true;qa.unconfigured=true;qa.show(['page'],1100);true`);
@@ -2367,11 +2368,15 @@ try {
     }
     async function openBoard() {
       await wait('page', `d.querySelector('[data-testid="plan-row-${LARGE_PLAN_ID}"]')`, 'large plan board row');
-      await click('page', `[data-testid="plan-row-${LARGE_PLAN_ID}"]`);
+      if (!await guest<boolean>('page', `return d.querySelector('[data-testid="plan-row-${LARGE_PLAN_ID}"]')?.getAttribute('aria-selected')==='true'`)) {
+        await click('page', `[data-testid="plan-row-${LARGE_PLAN_ID}"]`);
+      }
       await progressUi.list('page');
+      await wait('page', `qa.held.some(h=>h.tag==='large-list-entry')`, 'first detail held until List is explicit');
+      await evaluate(`qa.release('large-list-entry')`);
     }
     async function reloadGuest(surface: string) {
-      const sequence = await evaluate<number>(`qa.reload('${surface}')`);
+      const sequence = await evaluate<number>(`(()=>{if('${surface}'==='page')qa.holds.push({tag:'large-list-entry',path:'/v1/plan',frame:'page',cursor:false,detail:true});return qa.reload('${surface}')})()`);
       await wait(surface, `qa.loaded['${surface}']===${sequence}`, 'new guest document loaded');
       if (surface === 'panel') await progressUi.list(surface);
     }

@@ -48,6 +48,7 @@ const frames=${javascriptLiteral(FRAMES)}.filter(f=>!window.__documentMarkdown||
 const send=(f,m)=>frame(f).contentWindow.postMessage({channel:'openchamber.sdk',v:1,...m},'*');
 window.frame=frame;
 window.qa={account:'account-example',store:0,session:window.__largePlan?'M':null,stripSearch:false,stripComparison:false,projects:${javascriptLiteral(PROJECTS)},sessions:{},worktrees:{},subs:[],holds:[],held:[],fail:[],requests:[],replies:[],storage:[],preferenceReplies:[],largeInbox:[],messages:[],errors:[]};
+if(window.__largeReplay&&new URLSearchParams(location.search).get('largeList')==='1')qa.holds.push({tag:'large-list-entry',path:'/v1/plan',frame:'page',cursor:false,detail:true});
 // Keyboard-focus modes only (labelled seams): every /v1/setup read and setup action is answered here
 // from the existing synthetic setup fixture and never forwarded to a service or installation code;
 // "unconfigured" makes /health report not ready. Metadata (method/path/status) is recorded.
