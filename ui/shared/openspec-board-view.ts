@@ -6,8 +6,8 @@
 // and the heading, so the slot starts with the scope. On the board the slot paints all five.
 import { mountSelect, type SelectOption } from '@openchamber/sdk/ui';
 import {
-  INCOMPLETE_REASONS, ROUTE_REASONS,
-  type ChangeIdentity, type ChangeSummary, type Completeness, type Gap, type ReasonCode, type RouteInfo, type RouteReason, type StageOrUnknown,
+  INCOMPLETE_REASONS, ROUTE_REASONS, isVersionCheckFailure,
+  type ChangeIdentity, type ChangeSummary, type Completeness, type Gap, type ReasonCode, type RouteInfo, type RouteReason, type StageOrUnknown, type VersionCheckFailure,
 } from '../../shared/openspec.ts';
 import { button, el, loadingBlock, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
 import { absoluteTime } from './format.ts';
@@ -62,6 +62,11 @@ export const boardViewStrings = {
   whyVersion: t('openspec {v} is not supported yet', 'openspec {v} пока не поддерживается', '暂不支持 openspec {v}'),
   whyFolder: t('openspec cannot be used for this folder', 'openspec нельзя использовать для этой папки', '无法对此文件夹使用 openspec'),
   whyFailed: t('openspec stopped with an error', 'openspec завершился с ошибкой', 'openspec 运行出错'),
+  whyVersionFailed: t('the openspec version check failed', 'не удалось проверить версию openspec', 'openspec 版本检查失败'),
+  whyVersionTimedOut: t('the openspec version check timed out', 'истекло время ожидания проверки версии openspec', 'openspec 版本检查超时'),
+  whyVersionOverflow: t('the openspec version check returned too much data', 'проверка версии openspec вернула слишком много данных', 'openspec 版本检查返回的数据过多'),
+  whyVersionReply: t('the openspec version check returned an unreadable reply', 'не удалось прочитать ответ проверки версии openspec', '无法读取 openspec 版本检查的结果'),
+  readingIncomplete: t('the reading is incomplete', 'данные прочитаны не полностью', '读取结果不完整'),
   someNotRead: t('files not read: {n}', 'не прочитано файлов: {n}', '{n} 个文件未读取'),
   mayBeIncomplete: t('the list may be incomplete', 'список может быть неполным', '列表可能不完整'),
   refresh: t('Refresh', 'Обновить', '刷新'),
@@ -104,16 +109,23 @@ export const stageWord = (stage: StageOrUnknown, locale: InterfaceLanguage) => s
  * the files sentence alone. A version reason without a version is never shown with an empty name; it gives the
  * sentence alone too.
  */
-export const ROUTE_REASON_WORDS: Record<RouteReason, 'whyNotFound' | 'whyForm' | 'whyVersion' | 'whyFolder' | null> = {
+export const ROUTE_REASON_WORDS: Record<RouteReason, 'whyNotFound' | 'whyForm' | 'whyVersion' | 'whyFolder' | 'whyVersionFailed' | null> = {
   'command-not-found': 'whyNotFound',
   'command-disabled': null,
   'form-not-supported': 'whyForm',
   'version-not-plain': 'whyForm',
   'version-not-tested': 'whyVersion',
   'version-mismatch': 'whyVersion',
+  'version-check-failed': 'whyVersionFailed',
   'link-not-created': 'whyFolder',
   'runtime-folder-unusable': 'whyFolder',
   'runtime-folder-in-root': 'whyFolder',
+};
+const VERSION_FAILURE_WORDS: Record<VersionCheckFailure, Key> = {
+  'command-failed': 'whyVersionFailed',
+  'command-timed-out': 'whyVersionTimedOut',
+  'output-too-large': 'whyVersionOverflow',
+  'reply-unusable': 'whyVersionReply',
 };
 
 /**
@@ -127,6 +139,10 @@ export function routeSentence(route: RouteInfo, locale: InterfaceLanguage, reaso
   const files = say('byFiles', locale);
   // A command that was used and stopped with an error: what the files gave is shown beside it.
   if (route.kind === 'command') return `${files}${reasonJoin(locale)}${say('whyFailed', locale)}`;
+  if (route.reason === 'version-check-failed') {
+    const cause = reasons.find(isVersionCheckFailure);
+    return `${files}${reasonJoin(locale)}${say(cause ? VERSION_FAILURE_WORDS[cause] : 'whyVersionFailed', locale)}`;
+  }
   const word = route.reason !== null && (ROUTE_REASONS as readonly string[]).includes(route.reason) ? ROUTE_REASON_WORDS[route.reason] : null;
   if (word === null || (word === 'whyVersion' && route.version === null)) return files;
   return `${files}${reasonJoin(locale)}${say(word, locale, { v: route.version ?? '' })}`;
@@ -231,7 +247,8 @@ function routeLine(where: Where, key: string, facts: RouteFacts | null, locale: 
   if (facts) line.append(testid(el('span', 'ap-os-route-text', routeSentence(facts.route, locale, facts.reasons)), `openspec-${where}-route-text`));
   if (failed) line.append(testid(el('span', 'ap-os-route-failed', say(where === 'change' ? 'returnedFailed' : 'readFailed', locale)), `openspec-${where}-route-failed`));
   if (facts && facts.notRead > 0) line.append(el('span', '', say('someNotRead', locale, { n: facts.notRead })));
-  if (facts?.incomplete) line.append(el('span', '', say('mayBeIncomplete', locale)));
+  if (facts?.route.reason === 'version-check-failed') line.append(el('span', '', say('readingIncomplete', locale)));
+  else if (facts?.incomplete) line.append(el('span', '', say('mayBeIncomplete', locale)));
   if (facts) line.append(readingTime(facts.at, locale));
   const control = testid(el('button', 'ap-link ap-os-refresh', say('refresh', locale)), `openspec-${where}-refresh`);
   control.type = 'button';

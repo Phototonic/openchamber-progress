@@ -44,7 +44,7 @@ import { startLanguageFixture } from './interface-language-fixture.ts';
 import { chromiumPath, launchChromium } from './phone-cdp.ts';
 import {
   copyRoot, disposableEnv, installStandin, prefixLayout, readRecords, realSearchPath, snapshotTree, testedReleases,
-  type RootCopy, type StandinInstall,
+  type RootCopy, type StandinInstall, type StandinVariant,
 } from '../backend/openspec-fixture.ts';
 
 const option = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
@@ -106,9 +106,9 @@ async function startBackend() {
       : { platform: 'posix' as const, xdgStateHome: env.XDG_STATE_HOME, home: env.HOME, protectedFolders: [] };
     return { command: createCommandRunner({ runFolders: createRunFolders({ environment }), env, reader }), stateBase: env.XDG_STATE_HOME! };
   }
-  function standin(key: string, release: string, reportedVersion?: string) {
+  function standin(key: string, release: string, reportedVersion?: string, variant?: StandinVariant) {
     const record = join(scratch, `${key}-record.jsonl`);
-    const install = installStandin({ prefix: join(scratch, `prefix-${key}`), record, release, reportedVersion, packageVersion: reportedVersion });
+    const install = installStandin({ prefix: join(scratch, `prefix-${key}`), record, release, reportedVersion, packageVersion: reportedVersion, variant });
     installs.push(install);
     return { install, record };
   }
@@ -118,6 +118,11 @@ async function startBackend() {
   const main = standin('standin', LATEST);
   const mainRunner = runner([main.install.searchDir, nodeDir]);
   await serve('standin', mainRunner.command, mainRunner.stateBase);
+  if (wants('flow')) {
+    const failed = standin('version-failed', LATEST, undefined, 'fail');
+    const failedRunner = runner([failed.install.searchDir, nodeDir]);
+    await serve('version-failed', failedRunner.command, failedRunner.stateBase);
+  }
   // A command that is not on the search path, and one whose release is not tested: the route line says why files were read.
   const missing = runner([nodeDir]);
   await serve('notfound', missing.command, missing.stateBase);
@@ -261,6 +266,7 @@ try {
   /** A plan the board's list read leaves out, as a plan beyond the loaded plans or outside the filters would be. */
   let hideFromList: string | null = null;
   let partialChange = false;
+  let legacyVersionFailure = false;
   const EVERY_PLAN = '*';
   const service = (async (q) => {
     const route = world.routes.get(currentRoute)!;
@@ -268,6 +274,8 @@ try {
     if (q.query) url.search = new URLSearchParams(q.query).toString();
     const res = await fetch(url, { method: q.method, body: q.method === 'GET' ? undefined : q.body, headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(60_000) });
     const body = await res.text();
+    // Reproduce the old service's bare refusal for the before image, using the same root and guest.
+    if (legacyVersionFailure && q.path === '/v1/openspec/changes') return { status: 503, body: '{"error":"unavailable"}' };
     if (partialChange && q.path === '/v1/openspec/change' && res.ok) {
       // A reduced wire fixture, not a second budget assembler. The authenticated route tests exercise actual byte cuts.
       const reply = JSON.parse(body) as ChangeReply;
@@ -459,6 +467,61 @@ try {
   ];
   WORKSPACE.projects = [{ id: 'sample', name: 'Sample', directory: main.realRoot }];
   WORKSPACE.worktrees = {};
+
+  if (wants('flow') && !option('--case')) {
+    const copy = {
+      en: ['the openspec version check failed', 'the reading is incomplete', 'Refresh'],
+      ru: ['не удалось проверить версию openspec', 'данные прочитаны не полностью', 'Обновить'],
+      'zh-CN': ['openspec 版本检查失败', '读取结果不完整', '刷新'],
+    } as const;
+    const beforeErrors = c.errors.length;
+    for (const lang of ['en', 'ru', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) {
+      phase = `flow version check ${lang} ${theme}`;
+      const shot = async (state: string) => {
+        const image = await c.send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(artifacts, `version-check-${state}-${lang}-${theme}.png`), Buffer.from(image.data, 'base64'));
+      };
+      currentRoute = 'version-failed';
+      const options = { directory: main.realRoot, locale: lang, dark: theme === 'dark' };
+      try {
+        legacyVersionFailure = true;
+        await fresh(FLOW_CASES[1]!, options);
+        await openEntry();
+        await exists(hook('openspec-failed'));
+        assert.equal(await present(hook('openspec-stage-route')), false);
+        await shot('before');
+      } finally { legacyVersionFailure = false; }
+      await fresh(FLOW_CASES[1]!, options);
+      await openEntry();
+      const [reason, coverage, refresh] = copy[lang];
+      for (const where of ['stage', 'change']) {
+        if (where === 'change') await openFromBoard('add-export');
+        await exists(hook(`openspec-${where}-route-text`));
+        const line = await text(hook(`openspec-${where}-route`));
+        assert.ok(line?.includes(reason) && line.includes(coverage), `${phase}: reason and coverage on ${where}`);
+        assert.equal(await text(hook(`openspec-${where}-refresh`)), refresh);
+      }
+      await shot('after');
+      if (lang === 'en' && theme === 'light') {
+        currentRoute = 'standin';
+        for (const where of ['stage', 'change']) {
+          const expected = `Read by openspec ${LATEST}`;
+          await click(hook(`openspec-${where}-refresh`), `${by(hook(`openspec-${where}-route-text`))}?.innerText===${js(expected)}`);
+        }
+      }
+      checks.push(`${phase}: legacy refusal and limited reading, both route lines show the localized cause and Refresh`);
+    }
+    phase = 'flow version check narrow board';
+    currentRoute = 'version-failed';
+    await fresh(FLOW_CASES[2]!, { directory: main.realRoot, locale: 'ru', dark: true });
+    await openEntry();
+    await openFromBoard('add-export');
+    await exists(hook('openspec-change-route-text'));
+    assert.ok((await text(hook('openspec-change-route')))?.includes(copy.ru[0]));
+    assert.equal(await text(hook('openspec-change-refresh')), copy.ru[2]);
+    assert.deepEqual(c.errors.slice(beforeErrors), [], 'no runtime exceptions or console errors in the version-check cases');
+    checks.push(`${phase}: the reason and Refresh remain visible`);
+  }
 
   if ((wants('flow') || wants('partial')) && !option('--case')) {
     for (const cs of FLOW_CASES.slice(0, 2)) {

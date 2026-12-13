@@ -742,7 +742,11 @@ test('command route: a failed command keeps the command route and marks the read
     mode = 'conflict';
     assert.equal((await h.post('changes', { directory: dir })).status, 409);
     mode = 'probe-failed';
-    assert.equal((await h.post('changes', { directory: dir })).status, 503);
+    const fallback = await h.post('changes', { directory: dir });
+    assert.equal(fallback.status, 200);
+    assert.deepEqual(fallback.body.route, { kind: 'file', reason: 'version-check-failed', version: null, limitedToDefaultSchema: true });
+    assert.equal(fallback.body.changes[0]?.identity.name, 'add-export');
+    assert.deepEqual(fallback.body.completeness, { complete: false, reasons: ['command-failed'] });
   });
 });
 
@@ -755,6 +759,62 @@ test('command route: an unsupported probe is a file reading with that fixed reas
     assert.deepEqual(reply.body.route, { kind: 'file', reason: 'version-not-tested', version: null, limitedToDefaultSchema: true });
     assert.deepEqual(reply.body.stores, { state: 'unavailable', reason: 'stores-need-command' });
     assert.deepEqual(probes, ['probe']); assert.deepEqual(command.log, [], 'nothing else was run');
+  });
+});
+
+test('a failed version check limits the worktree, preserves file continuations and never supplies a store', { skip: skipWindows }, async () => {
+  const names = Array.from({ length: OPENSPEC_LIMITS.activeChangesPerPage + 1 }, (_, i) => `change-${i}`);
+  const dir = changesRoot(names);
+  let failed = true;
+  let probes = 0;
+  const command = fakeCommand(names, {
+    async probe() {
+      probes++;
+      return failed ? { ok: false, outcome: 'failed', reason: 'reply-unusable' } : ok({ version: '2.2.0' });
+    },
+  });
+  await withService(depsOf({ command, files: createFileRoute() }), async h => {
+    const first = await h.post('changes', { directory: dir });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.route.reason, 'version-check-failed');
+    assert.ok(first.body.next);
+    assert.deepEqual(first.body.stores, { state: 'unavailable', reason: 'reply-unusable' });
+    const identity = first.body.changes[0].identity;
+    const body = changeBody(dir, first.body.root.token, identity);
+    const detail = await h.post('change', body);
+    assert.equal(detail.status, 200);
+    assert.deepEqual(detail.body.route, first.body.route);
+    assert.equal(detail.body.completeness.complete, false);
+    assert.ok(detail.body.completeness.reasons.includes('reply-unusable'));
+    assert.equal((await h.post('change', { ...body, token: 'incorrect-root-token-0001' })).status, 409);
+    const store = await h.post('changes', { directory: dir, store: 'shared-specs' });
+    assert.equal(store.status, 200);
+    assert.equal(store.body.root.token, null);
+    assert.deepEqual(store.body.changes, []);
+    assert.deepEqual(store.body.stores, first.body.stores);
+    assert.deepEqual(command.log, []);
+
+    failed = false;
+    const before = probes;
+    const next = await h.post('changes', { directory: dir, cursor: first.body.next });
+    assert.equal(next.status, 200);
+    assert.deepEqual(next.body.route, first.body.route);
+    assert.deepEqual(next.body.changes.map((c: ChangeSummary) => c.identity.name), names.slice(-1));
+    assert.ok(next.body.completeness.reasons.includes('reply-unusable'));
+    assert.equal(probes, before, 'a file continuation does not start a probe');
+    const mixed = await h.post('changes', { directory: dir, store: 'shared-specs', cursor: first.body.next });
+    assert.equal(mixed.status, 409);
+    const doc = detail.body.reading.documents.find((entry: DocumentEntry) => entry.path === 'proposal.md');
+    const document = await h.post('document', { ...body, document: doc.id });
+    assert.equal(document.status, 200);
+    assert.match(document.body.text, /# change-/);
+    assert.equal((await h.post('document', { ...body, identity: worktree('missing'), document: doc.id })).status, 404);
+    const refreshed = await h.post('changes', { directory: dir });
+    assert.equal(refreshed.status, 200);
+    assert.equal(refreshed.body.route.kind, 'command');
+    assert.ok(refreshed.body.next);
+    failed = true;
+    assert.equal((await h.post('changes', { directory: dir, cursor: refreshed.body.next })).status, 409);
   });
 });
 
@@ -1245,6 +1305,27 @@ test('no command is started once the request\'s timer has ended', { skip: skipWi
     assert.ok(!command.log.some(entry => entry.startsWith('statusAll')), 'the work after the abort was not started');
     assert.ok(!command.log.some(entry => entry.startsWith('apply')));
   }, { facade: { requestDeadlineMs: 60 } });
+});
+
+test('the request deadline wins over a late version failure without starting a file fallback', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const finished = deferred();
+  const files = fakeFiles();
+  const command = fakeCommand([], {
+    async probe(_root, signal) {
+      await new Promise<void>(resolve => signal!.addEventListener('abort', () => resolve(), { once: true }));
+      finished.resolve();
+      return { ok: false, outcome: 'failed', reason: 'command-timed-out' };
+    },
+  });
+  await withService(depsOf({ files, command }), async h => {
+    const reply = await h.post('changes', { directory: dir });
+    await finished.promise;
+    assert.equal(reply.status, 200);
+    assert.notEqual(reply.body.route.reason, 'version-check-failed');
+    assert.deepEqual(reply.body.completeness, { complete: false, reasons: ['request-timed-out'] });
+    assert.deepEqual(files.calls, []);
+  }, { facade: { requestDeadlineMs: 80 } });
 });
 
 test('a timed-out store read states the store root\'s token', { skip: skipWindows }, async () => {

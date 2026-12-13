@@ -374,7 +374,7 @@ test('every route reason maps as designed, in three languages', () => {
   const files = (reason: string, version: string | null = null) => ({ kind: 'file', reason, version, limitedToDefaultSchema: true });
   const expected: Record<string, string | null> = {
     'command-not-found': 'whyNotFound', 'command-disabled': null, 'form-not-supported': 'whyForm', 'version-not-plain': 'whyForm',
-    'version-not-tested': 'whyVersion', 'version-mismatch': 'whyVersion', 'link-not-created': 'whyFolder', 'runtime-folder-unusable': 'whyFolder', 'runtime-folder-in-root': 'whyFolder',
+    'version-not-tested': 'whyVersion', 'version-mismatch': 'whyVersion', 'version-check-failed': 'whyVersionFailed', 'link-not-created': 'whyFolder', 'runtime-folder-unusable': 'whyFolder', 'runtime-folder-in-root': 'whyFolder',
   };
   assert.deepEqual([...shared.ROUTE_REASONS].sort(), Object.keys(expected).sort(), 'every code the contract has is covered');
   assert.deepEqual(JSON.parse(JSON.stringify(ROUTE_REASON_WORDS)), expected);
@@ -393,6 +393,10 @@ test('every route reason maps as designed, in three languages', () => {
     assert.equal(routeSentence(COMMAND, l), S.byCommand![l]!.replace('{v}', '2.3.0'));
     // A command that was used and failed: the files sentence and the error, beside what the files gave.
     assert.equal(routeSentence({ kind: 'command', reason: null, version: '2.3.0', limitedToDefaultSchema: true }, l), `${S.byFiles![l]}${join}${S.whyFailed![l]}`);
+    const failedCheck = files('version-check-failed');
+    for (const [cause, word] of [['command-failed', 'whyVersionFailed'], ['command-timed-out', 'whyVersionTimedOut'], ['output-too-large', 'whyVersionOverflow'], ['reply-unusable', 'whyVersionReply']] as const) {
+      assert.equal(routeSentence(failedCheck, l, ['schema-unresolved', cause]), `${S.byFiles![l]}${join}${S[word]![l]}`);
+    }
   }
   assert.equal(routeSentence(files('version-not-tested', '2.3.1'), 'en'), 'Files read directly, standard layout only: openspec 2.3.1 is not supported yet');
   assert.equal(routeSentence(files('form-not-supported'), 'en'), 'Files read directly, standard layout only: this way of installing openspec is not supported');

@@ -614,24 +614,37 @@ test('a manifest version that differs from the reported one is unsupported, even
   assert.deepEqual(ok(await matching.runner.probe(other)), { version: '2.3.0' });
 });
 
-test('the version is remembered per executable file, asked again when the file changes, and never remembered after a timeout', { skip: skipWindows }, async () => {
+test('a shared version timeout is cached briefly and logged once, but a changed installation is checked immediately', { skip: skipWindows }, async t => {
+  const now = Date.now.bind(Date);
+  let elapsed = 0;
+  t.mock.method(Date, 'now', () => now() + elapsed);
   const h = harness({ limits: { deadlineMs: 600, graceMs: 200 } });
   const { root } = await h.addRoot('basic');
+  const { root: other } = await h.addRoot('no-tracking');
   h.setVariant('hang');
+  const [first, joined] = await Promise.all([h.runner.probe(root), h.runner.probe(other)]);
+  failedWith(first, 'command-timed-out');
+  failedWith(joined, 'command-timed-out');
+  await h.runner.drain();
   failedWith(await h.runner.probe(root), 'command-timed-out');
+  assert.deepEqual(readRecords(h.record).map(r => r.argv[0]), ['version']);
+
+  elapsed = 31_000;
+  failedWith(await h.runner.probe(root), 'command-timed-out');
+  await h.runner.drain();
+  assert.deepEqual(readRecords(h.record).map(r => r.argv[0]), ['version', 'version']);
+  assert.deepEqual(h.events.filter(e => e.kind === 'version-check-failed').map(formatOpenSpecDiagnostic),
+    ['{"kind":"version-check-failed","reason":"command-timed-out"}']);
+
   h.setVariant('normal');
+  const script = h.install.scriptPath;
+  const content = readFileSync(script);
+  rmSync(script); writeFileSync(script, content, { mode: 0o755 });
   assert.deepEqual(ok(await h.runner.probe(root)), { version: '2.2.0' });
   assert.deepEqual(ok(await h.runner.probe(root)), { version: '2.2.0' });
   ok(await h.runner.list(h.scope(root), false));
   await h.runner.drain();
-  assert.deepEqual(readRecords(h.record).map(r => r.argv[0]), ['version', 'version', 'list']);
-  // The file changes (a new inode and time): the report is asked for again.
-  const script = h.install.scriptPath;
-  const content = readFileSync(script);
-  rmSync(script); writeFileSync(script, content, { mode: 0o755 });
-  ok(await h.runner.probe(root));
-  await h.runner.drain();
-  assert.deepEqual(readRecords(h.record).map(r => r.argv[0]), ['version', 'version', 'list', 'version']);
+  assert.deepEqual(readRecords(h.record).map(r => r.argv[0]), ['version', 'version', 'version', 'list']);
 });
 
 test('the common checkout of a linked worktree is excluded from the search', { skip: skipWindows }, async () => {
@@ -1407,9 +1420,12 @@ test('POSIX: the process group is asked to end and then forced; a leader that ex
   assert.deepEqual(killed, []);
 });
 
-test('a spawn that fails is a command failure, and its folder and slot are released', async () => {
+test('a spawn that fails is a command failure, and its folder and slot are released', async t => {
   const releases: boolean[] = [];
   let attempts = 0;
+  const now = Date.now.bind(Date);
+  let elapsed = 0;
+  t.mock.method(Date, 'now', () => now() + elapsed);
   const runner = createCommandRunner({
     platform: 'posix', env: { PATH: '/usr/bin' }, resolver: fakeResolver(), reader: fakeReader(), runFolders: fakeFolders(releases), resolvePath: async file => file,
     limits: { concurrent: 1 },
@@ -1418,6 +1434,9 @@ test('a spawn that fails is a command failure, and its folder and slot are relea
   const scope = { root: fakeRoot('/work/proj'), store: null, signal: new AbortController().signal };
   failedWith(await runner.probe(scope.root), 'command-failed');
   failedWith(await runner.list(scope, false), 'command-failed');
+  assert.equal(attempts, 1);
+  elapsed = 31_000;
+  failedWith(await runner.probe(scope.root), 'command-failed');
   assert.equal(attempts, 2);
   assert.deepEqual(releases, [true, true]);
 });
@@ -1500,15 +1519,19 @@ test('a request that ends while its run folder is being made starts nothing, and
   assert.equal(run.spawned.length, before + 1);
 });
 
-test('a version report of the wrong type is unusable and is not remembered', async () => {
-  const run = fakeRun({ versions: ['{"version":5}', '{"version":2.2}', '{"version":"2.2.0"}'] });
+test('a mistyped version report is unusable, and a new valid report is accepted after expiry', async t => {
+  const now = Date.now.bind(Date);
+  let elapsed = 0;
+  t.mock.method(Date, 'now', () => now() + elapsed);
+  const run = fakeRun({ versions: ['{"version":5}', '{"version":"2.2.0"}'] });
   const root = fakeRoot('/work/proj');
   failedWith(await run.runner.probe(root), 'reply-unusable');
   failedWith(await run.runner.probe(root), 'reply-unusable');
+  assert.equal(run.spawned.length, 1, 'the mistyped report suppresses a new start until expiry');
+  elapsed = 31_000;
   assert.equal(ok(await run.runner.probe(root)).version, '2.2.0');
-  assert.equal(run.spawned.length, 3, 'each mistyped report was asked for again');
   ok(await run.runner.probe(root));
-  assert.equal(run.spawned.length, 3, 'a verdict is remembered');
+  assert.equal(run.spawned.length, 2, 'the successful verdict is remembered');
 });
 
 test('concurrent first reads share one version report, and each ends on its own request', async () => {
