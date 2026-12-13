@@ -2354,8 +2354,9 @@ replacement extension endpoint. Protocol and schema remain at 2.
 
 Current guests never call this route, schedule it, read/write the obsolete
 `official-main-dismissed` preference or display an update notice on any surface.
-Existing dismissal data stays inert; no storage migration occurs. Remount any
-outdated frame rather than relying on the former reply to clear a cached notice.
+Existing dismissal data stays inert; no storage migration occurs. An older frame
+treats the 404 as unknown and hides its notice at its next check; remount to clear
+it at once.
 Current guests do not call this URL even against an older service that still
 answers it.
 

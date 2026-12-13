@@ -246,9 +246,10 @@ real integration/OAuth setup.
 The network-free compatibility reply introduced in 1.2.0 has been retired.
 Guests shipped from 1.2.0 onward do not call the former URL; the current service
 returns the ordinary authenticated `404` with `Cache-Control: no-store`, or
-`401` without valid authentication, without outbound traffic. Remount any
-outdated frame and use the host's update controls. No reports or preferences
-need migration. Focused service, mixed-version guest and package checks cover
+`401` without valid authentication, without outbound traffic. An older frame
+treats the 404 as unknown and hides its notice at its next check; remount to clear
+it at once. Use the host's update controls. No reports or preferences need
+migration. Focused service, mixed-version guest and package checks cover
 these boundaries separately from the historical native journey. Private
 evidence records bundle hashes, operation counts, English/Russian screenshots and
 zero remaining owned processes/listeners after cleanup. GitHub's controlled GFM

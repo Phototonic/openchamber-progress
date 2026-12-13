@@ -444,8 +444,9 @@ programs, so it needs the one review described in
 [OpenSpec changes](#openspec-changes-command-permission-and-runtime-folder).
 
 Agent Progress does not fetch version metadata or display its own update notice.
-The temporary update endpoint is no longer served. If an outdated open frame
-still shows the old notice, remount the frame and use **Settings → Extensions**.
+The temporary update endpoint is no longer served. An older frame treats the 404
+as unknown and hides its notice at its next check; remount to clear it at once.
+Use **Settings → Extensions** for updates.
 Existing reports and preferences do not need migration. Host Git traffic is
 separate.
 

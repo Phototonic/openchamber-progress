@@ -1703,7 +1703,8 @@ Settings-navigation action. Managed load observations above concern local loaded
 bytes, not remote availability or a separate companion update.
 
 The temporary service reply has been [retired](contracts.md#retired-extension-update-route).
-Remount an outdated frame that still shows the old notice. Current guests do not
+An older frame treats the 404 as unknown and hides its notice at its next check;
+remount to clear it at once. Current guests do not
 trigger even an older service's checker, regardless of whether it would reply
 available, 404 or malformed. Rolling back both service and guests can restore
 their former behavior.
