@@ -594,7 +594,8 @@ release of this extension adds it.
 | Linux and macOS: first match not executable | Skipped, as a shell skips it |
 | POSIX: first `node` resolves to native, executable `nodejs` (as on Debian) | Yes, for OpenSpec's verified Node script only, with the usual path and form checks |
 | Only `nodejs` on the path, or `node` resolves to an unsupported name | No: files (`command-not-found`, or `form-not-supported` for an unsupported target) |
-| Windows: native `openspec.exe`; the `openspec.cmd` of a global npm installation, found through the package beside it (never read or run) | Yes |
+| Windows: native `openspec.exe` | Yes, subject to the usual form and version checks. The standalone gate covers only the official x64 archives; arm64 and self-built binaries are accepted by the same checks but are not verified. |
+| Windows: `openspec.cmd` of a global npm installation, found through the package beside it (never read or run) | Yes |
 | Windows: `.bat`, any other `.cmd` file, local `.bin` launcher, `node.cmd`, network or device paths | No: files, with a reason |
 | Release outside the tested list, version not a plain number, reported version unequal to the package's | No: files, with a reason |
 
@@ -652,8 +653,10 @@ by the native Windows job; the third is a limit.
    - **Run by the native job:** the same launch counts of the real service on
      native Windows (`windows-service.test.ts`), which the job ran and passed on
      `dev` after the entry was turned on.
-3. **Outside the verification above.** Other package managers' layouts; the
-   reader's remaining race on Windows (a link
+3. **Outside the verification above.** Windows arm64 and self-built
+   `openspec.exe` binaries that pass the same form and version checks are
+   accepted, but not verified by these tests. Other limits include other package
+   managers' layouts; the reader's remaining race on Windows (a link
    swapped in between inspection and opening); ownership and access of the
    runtime folder on Windows (not queried); other kinds of reparse point (only
    symbolic links and junctions are inspected); a permission review in a native

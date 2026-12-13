@@ -1138,12 +1138,15 @@ test('Windows: the node program and the entry script start with an argument list
   assert.deepEqual(setup.releases, [true, true]);
 });
 
-test('Windows: a launcher, a batch file or a program that is not an .exe is never started', async () => {
+test('Windows: launchers and a resolved nodejs.exe are not started', async () => {
   for (const program of ['C:\\Users\\user\\AppData\\Roaming\\npm\\openspec.cmd', 'C:\\Tools\\openspec.BAT', 'C:\\Tools\\openspec', 'C:\\Tools\\node.cmd', 'relative\\node.exe', 'C:\\Windows\\System32\\cmd.exe\\..\\openspec.cmd']) {
     const setup = windows({ resolved: { ok: true, form: 'native', program, leadingArguments: [], manifestVersion: null, fingerprint: 'x' } });
     unsupportedWith(await setup.runner.probe(WIN_ROOT), 'form-not-supported');
     assert.equal(setup.calls.length, 0, program);
   }
+  const alias = windows({ resolved: { ok: true, form: 'node-script', program: 'C:\\Tools\\nodejs.exe', leadingArguments: [WIN_SCRIPT], manifestVersion: '2.2.0', fingerprint: 'x' } });
+  unsupportedWith(await alias.runner.probe(WIN_ROOT), 'form-not-supported');
+  assert.equal(alias.calls.length, 0);
   for (const leading of [['C:\\x\\openspec.cmd'], ['--eval', 'x'], ['relative.js'], ['C:\\x\\a.js', 'C:\\x\\b.js'], ['/etc/hosts']]) {
     const setup = windows({ resolved: { ok: true, form: 'node-script', program: WIN_NODE, leadingArguments: leading, manifestVersion: '2.2.0', fingerprint: 'x' } });
     unsupportedWith(await setup.runner.probe(WIN_ROOT), 'form-not-supported');

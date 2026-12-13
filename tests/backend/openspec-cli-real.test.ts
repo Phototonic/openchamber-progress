@@ -126,7 +126,7 @@ const ok = <T>(result: { ok: boolean }): T => {
   return (result as unknown as { value: T }).value;
 };
 
-function runner(label: string, searchDirs: readonly string[], standaloneProgram?: string) {
+function runner(label: string, searchDirs: readonly string[], standaloneProgram: string | undefined, violations: string[]) {
   const home = path.join(scratch, label, 'disposable');
   const env = disposableEnv(home, searchDirs) as NodeJS.ProcessEnv;
   const state = path.join(scratch, label, 'state');
@@ -137,9 +137,12 @@ function runner(label: string, searchDirs: readonly string[], standaloneProgram?
       : { platform: 'posix', xdgStateHome: state, home: path.join(home, 'home'), protectedFolders: [] },
   });
   const spawn: SpawnFunction = standaloneProgram === undefined ? recordingSpawn : (program, args, options) => {
-    assert.equal(program.toLowerCase(), standaloneProgram.toLowerCase(), 'start the pinned executable itself');
-    assert.equal(options.shell, false, 'no launcher or shell');
-    assert.ok(args[0] !== undefined && !path.isAbsolute(args[0]), 'no entry script argument before the command');
+    if (options.stdio === 'ignore' && path.basename(program).toLowerCase() === 'taskkill.exe') {
+      return nodeSpawn(program, [...args], options) as unknown as ChildLike;
+    }
+    if (program.toLowerCase() !== standaloneProgram.toLowerCase()) violations.push('Did not start the pinned executable itself');
+    if (options.shell !== false) violations.push('Started through a shell');
+    if (args[0] === undefined || path.isAbsolute(args[0])) violations.push('Did not start with an OpenSpec subcommand');
     return recordingSpawn(program, args, options);
   };
   return { runner: createCommandRunner({ runFolders, env, spawn, observe: observeRunner }), state, reader: createConfinedReader() };
@@ -151,10 +154,10 @@ async function open(reader: ReturnType<typeof createConfinedReader>, folder: str
   return (opened as { root: ConfinedRoot }).root;
 }
 
-const runTarget = async ({ label, dirs: searchDirs, release: expectedRelease, command, standalone }: Target): Promise<void> => {
+const runTarget = async ({ label, dirs: searchDirs, release: expectedRelease, command, standalone }: Target, violations: string[]): Promise<void> => {
   assert.ok(searchDirs.length > 0, 'AP_OPENSPEC_REAL_REQUIRED is set but AP_OPENSPEC_REAL_DIRS is not: the real command must not be skipped');
   if (command !== undefined) assert.ok(existsSync(command), `no installation for ${label}`);
-  const { runner: route, state, reader } = runner(label, searchDirs, standalone ? realpathSync.native(command!) : undefined);
+  const { runner: route, state, reader } = runner(label, searchDirs, standalone ? realpathSync.native(command!) : undefined, violations);
   const first = copyRoot('basic', path.join(scratch, label, 'probe'));
   const probed = await route.probe(await open(reader, first.root));
   if (!probed.ok) {
@@ -208,10 +211,12 @@ const runTarget = async ({ label, dirs: searchDirs, release: expectedRelease, co
 
 for (const target of targets) {
   test(`the real command, ${target.label}: replies equal the pins of its release, and the canary finds no marker`, { skip: target.skip }, async (t) => {
-    try { await runTarget(target); } finally {
+    const violations: string[] = [];
+    try { await runTarget(target, violations); } finally {
       // A command that failed once and passed on its retry still tells how it failed.
       if (retried.length > 0) t.diagnostic(`commands that failed during ${target.label} (a retried one still passed):\n${retried.join('\n')}`);
       retried.length = 0;
+      assert.deepEqual(violations, [], 'standalone process starts');
     }
   });
 }

@@ -1255,7 +1255,8 @@ confines itself, as below. What is actually started, and the only thing:
 
 - the `openspec` command, directly when it is a native program;
 - `node`, only to run OpenSpec's own entry script when `openspec` is installed
-  as that Node script;
+  as that Node script. On POSIX, this approved `node` entry may start a native
+  file named `nodejs` when `node` links to it, without a new declaration;
 - on Windows `taskkill`, only to stop a command the service itself started.
   The name is listed on every system, because the host's list is by program name;
   it runs on Windows only.

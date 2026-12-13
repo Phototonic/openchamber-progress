@@ -245,7 +245,7 @@ jobs:
             if ($version -cnotmatch '^\d+\.\d+\.\d+$' -or $digest -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid standalone release pin.' }
             $url = "https://github.com/Fission-AI/OpenSpec/releases/download/v$version/openspec-windows-x64.zip"
             $archive = Join-Path $env:RUNNER_TEMP "openspec-$version-windows-x64.zip"
-            Invoke-WebRequest -Uri $url -OutFile $archive -TimeoutSec 120
+            Invoke-WebRequest -Uri $url -OutFile $archive -TimeoutSec 120 -MaximumRetryCount 3 -RetryIntervalSec 5
             if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $digest) {
               throw "OpenSpec $version Windows x64 archive checksum mismatch."
             }

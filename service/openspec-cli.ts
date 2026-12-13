@@ -22,8 +22,8 @@
 //     error is a failure, never a partial reading.
 //   * After a command returns the root is identified again (`unchanged()`); a changed root is a conflict.
 //
-// A `node` that resolves to a file named `nodejs` once links are resolved (the Debian package's name) is refused by
-// the resolver, so such an installation falls back to the file route; the guides state it.
+// On POSIX only, the `node` match may resolve to a native executable named `nodejs` for the verified OpenSpec
+// entry script. The resolver still searches for `node`, never for `nodejs`.
 import { spawn as nodeSpawn } from 'node:child_process';
 import { realpath as realpathCallback } from 'node:fs';
 import path from 'node:path';
