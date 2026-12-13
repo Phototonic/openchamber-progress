@@ -73,7 +73,7 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
   if (retainConfirmedOnReset) {
     // A real store change clears this cache as well as changing identity. Disable just
     // that eviction in the VM to exercise the independent lookup guard with a leftover entry.
-    assert.ok(app.includes('confirmedTokens.clear();'));
+    assert.equal(app.split('confirmedTokens.clear();').length, 2);
     app = app.replace('confirmedTokens.clear();', '');
   }
   runInNewContext(ts.transpileModule(app, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
@@ -116,6 +116,7 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
       // Only the open plan's bounded head may update its overlay; requests remain token-free,
       // like SearchController.selectedPlan(). Rendered QA exercises the actual board.
       wantDetails: searchPlan,
+      // refreshList models the board's Plans list refresh alongside relation heads.
       freshness: () => state.refreshList ? null : async () => ({ state: 'fresh' as const, captureEnabled: state.capture }),
       refreshDetails: searchPlan,
       reading: (c: ViewContext<Ui>) => ({ plan: c.read?.plans[0]?.key ?? '', scope: `search:${c.ui.n}` }),
@@ -290,7 +291,9 @@ test('a head drops a superseded token while the same detail refresh is pending',
     c.state.token = 'intent-reserved'; // list drives a token-only refresh; the ready detail stays painted
     await c.poll();
     assert.equal(held.length, 2);
-    release(0); await settle(); // finish the earlier head with the old token
+    // The service derives the list and head tokens from the same overlay. Here the first head deliberately
+    // answers with the stored token so it survives until the second head sees the superseding overlay.
+    release(0); await settle();
     const detail = c.detail;
     assert.equal(detail?.state, 'ready');
     assert.equal(c.detailPlan?.delegationToken, 'intent-pending');
