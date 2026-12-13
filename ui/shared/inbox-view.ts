@@ -537,9 +537,10 @@ function inboxContent({ panel, env, options, state, m, hidden, surface, lead }: 
       })();
     }, 'outline', copy?.pending ?? false);
     const rail = surface === 'panel' ? options as RailInboxOptions : null;
-    const key = hiddenItemKey(panel.storeId ?? '', row), sheet = rail?.overlay.current();
+    const sheet = rail?.overlay.current();
+    const key = device && (sheet || device.canHide) ? hiddenItemKey(panel.storeId ?? '', row) : null;
     const hideAttempt = state.hideAttempt?.key === key && state.hideAttempt.sheet === sheet ? state.hideAttempt : null;
-    if (device?.canHide) {
+    if (device?.canHide && key !== null) {
       const control = button(actions, 'needs-you-hide', c.hide, () => {
         if (rail?.hideFeedback && sheet) {
           if (state.hideAttempt?.key === key && state.hideAttempt.sheet === sheet && !state.hideAttempt.failed) return;
