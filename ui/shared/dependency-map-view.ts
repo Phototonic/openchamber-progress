@@ -20,7 +20,7 @@ import type { RunRequest } from '../../shared/subagent-runs.ts';
 import { MAP_CSS } from './dependency-map-style.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { formatCount } from './format.ts';
-import { canOpen, coverageFor, EMPTY_LIVE, sessionLabel } from './live.ts';
+import { canOpen, coverageFor, EMPTY_LIVE, sessionLabel, type SessionLabel } from './live.ts';
 import { itemNeedsYou, showsLiveness, statusMatch, type BlockerView, type ItemView, type PlanView, type StatusFilter } from './model.ts';
 import { childTaskProgress, type ChildNeedsYou } from './child-plan-progress.ts';
 import type { MapTaskAttribution } from './dependency-map-attribution.ts';
@@ -51,7 +51,7 @@ export interface DependencyMapViewInput extends MapSnapshot {
   attribution?: ReadonlyMap<string, MapTaskAttribution>;
   /** Source-safe session label (`recordedLabel(plan, env)`): host titles only for the verified bound
    * source. Absent: plain recorded labels (“Session …”) for every session. */
-  label?: (sessionId: string) => string;
+  label?: SessionLabel;
   frame: 'board' | 'rail';
   /** Geometry is computed by the frame owner from the FULL picture, never by the view. */
   layout: MapLayout | null;
@@ -1194,7 +1194,7 @@ export function createDependencyMapView(): DependencyMapView {
     const unlocking = (id: string) => guidance && byId.get(id)?.status !== 'skipped' ? [...facts?.get(id)?.unlocksNext ?? []] : [];
     const externalUnlocking = (id: string) => guidance && byId.get(id)?.status !== 'skipped' ? facts?.get(id)?.externalUnlocks?.map(externalKey) ?? [] : [];
     const titleOf = (id: string) => byId.get(id)?.title ?? id;
-    const sessionName = v.label ?? ((sid: string) => sessionLabel(sid, EMPTY_LIVE, language));
+    const sessionName: SessionLabel = v.label ?? ((sid, grammar) => sessionLabel(sid, EMPTY_LIVE, language, grammar));
     const copies = new Map<string, MapAttributionCopy>();
     const attributionOf = (id: string) => {
       let c = copies.get(id);
@@ -2495,7 +2495,7 @@ const ATTRIBUTION_ZH: typeof ATTRIBUTION_EN = {
   assignmentOnly: '仅对已验证的分配显示。', runsUnavailable: '此视图的运行记录不可用。', latestUnproven: '此视图的运行记录未确认受派会话的最新运行。', inactive: '受派会话最近记录的运行当前并不活跃。',
 };
 const ATTRIBUTION: Record<InterfaceLanguage, typeof ATTRIBUTION_EN> = { en: ATTRIBUTION_EN, ru: ATTRIBUTION_RU, 'zh-CN': ATTRIBUTION_ZH };
-export function attributionCopy(a: MapTaskAttribution | undefined, current: boolean, revision: number, label: (id: string) => string, language: InterfaceLanguage = 'en'): MapAttributionCopy {
+export function attributionCopy(a: MapTaskAttribution | undefined, current: boolean, revision: number, label: SessionLabel, language: InterfaceLanguage = 'en'): MapAttributionCopy {
   const c = ATTRIBUTION[language];
   if (!a) return {
     kind: 'unavailable', card: null, session: null, assignment: c.unavailable,
@@ -2508,12 +2508,12 @@ export function attributionCopy(a: MapTaskAttribution | undefined, current: bool
   const card = kind === 'assigned' ? c.assigned(label(verified!.childSessionId))
     // Qualifier first: a truncated card line must still never read as a verified assignment.
     : kind === 'recorded' ? c.unverified(label(a.recordedAssignee!))
-    : kind === 'linked' ? c.linkedCard(label(a.links[0]), more(a.links.length)) : null;
+    : kind === 'linked' ? c.linkedCard(label(a.links[0], 'instrumental'), more(a.links.length)) : null;
   const assignment = kind === 'assigned' ? c.assigned(label(verified!.childSessionId))
     : kind === 'recorded' ? c.recorded(label(a.recordedAssignee!)) : c.noAssignee;
   const assignmentNote = kind === 'assigned' ? c.verified(verified!.validAtRevision)
     : kind === 'recorded' ? c.unverifiedNote : kind === 'linked' ? c.linksNote : null;
-  const links = a.links.map(id => verified && id === verified.childSessionId ? c.linked(label(id)) : c.unverifiedLink(label(id)));
+  const links = a.links.map(id => verified && id === verified.childSessionId ? c.linked(label(id, 'instrumental')) : c.unverifiedLink(label(id, 'instrumental')));
   // One line per distinct reporting identity (mode, reporter, attributed session); repeats by the
   // same identity are counted. Grouping uses session IDs, never display text: two sessions with the
   // same title or a colliding short-ID fallback stay separate lines.
@@ -2521,11 +2521,12 @@ export function attributionCopy(a: MapTaskAttribution | undefined, current: bool
   for (const r of a.reports) {
     const relay = r.mode === 'parent-relay';
     const key = JSON.stringify([relay ? 'relay' : 'direct', r.reporterSessionId, relay ? r.attributedSessionId : null]);
-    const text = relay ? c.relay(label(r.reporterSessionId), label(r.attributedSessionId)) : c.direct(label(r.reporterSessionId));
+    const reporter = label(r.reporterSessionId, 'genitive');
+    const text = relay ? c.relay(reporter, label(r.attributedSessionId, 'genitive')) : c.direct(reporter);
     const line = lines.get(key); if (line) line.n++; else lines.set(key, { text, n: 1 });
   }
   const reports = [...lines.values()].map(({ text, n }) => n > 1 ? c.reports(text, mapNumber(n, language)) : text);
-  if (!reports.length && a.reporter) reports.push(c.lastReporter(label(a.reporter)));
+  if (!reports.length && a.reporter) reports.push(c.lastReporter(label(a.reporter, 'genitive')));
   const proven = a.live.proven && current && !!verified ? a.live : null;
   const live = proven ? proven.kind === 'active'
     ? { kind: 'active' as const, text: c.active }

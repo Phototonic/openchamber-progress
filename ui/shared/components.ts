@@ -11,7 +11,7 @@ import { deriveDependencies, prerequisiteKey, type DerivedTask } from './depende
 import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown } from './document-markdown.ts';
 import { documentFind } from './document-find.ts';
 import { absoluteTime, baseName, clockTime, elapsedText, formatCount, relativeAge } from './format.ts';
-import { canOpen, coverageFor, EMPTY_LIVE, liveLabel, sessionLabel, type Coverage, type LiveSnapshot } from './live.ts';
+import { canOpen, coverageFor, EMPTY_LIVE, liveLabel, sessionLabel, type Coverage, type LiveSnapshot, type SessionLabel } from './live.ts';
 import { assignment, attention, blockedWait, readiness, reportsFor, type Attention, type InvalidReason, type Prerequisite, type ReadinessEntry } from './readiness.ts';
 import {
   ALL_PARTICIPANTS, documentStateText, elapsedAt, jumpTargets, lifecycleLabel, nextJump, participantIndex, participants, relationsOf, showsLiveness, statusLabel, summarize, summaryText, taskProjection,
@@ -124,11 +124,11 @@ const RUSSIAN = {
   'Linked to ': 'Связана с ', ' · {state} (no recorded assignment)': ' · {state} (назначение не записано)',
   '; linked to {names} (no recorded assignment)': '; связана с {names} (назначение не записано)',
   'the selected session': 'выбранная сессия', 'The selected session': 'Выбранная сессия',
-  'reported by {reporter} for {attributed}': 'передан сессией {reporter} за {attributed}', 'reported directly by {reporter}': 'напрямую от сессии {reporter}',
-  'via {reporter} for {attributed}': 'через сессию {reporter} за {attributed}', 'from {reporter}': 'от сессии {reporter}',
+  'reported by {reporter} for {attributed}': 'передан {reporter} за {attributed}', 'reported directly by {reporter}': 'напрямую от {reporter}',
+  'via {reporter} for {attributed}': 'через {reporter} за {attributed}', 'from {reporter}': 'от {reporter}',
   'Details and task {report}': 'Сведения и задача: {report}', 'Details {report}': 'Сведения: {report}', 'Task {report}': 'Задача: {report}',
   'Last reported by {name} · report mode unavailable': 'Последний отчёт от {name} · режим отчёта недоступен', 'Reported': 'По отчёту',
-  'Reported by': 'Автор отчёта', 'Last reported by': 'Последний отчёт от', '{reporter}, relayed for {attributed}': '{reporter}, передано за {attributed}', '{name} · report mode unavailable': '{name} · режим отчёта недоступен',
+  'Reported by': 'Автор отчёта', 'Last reported by': 'Автор последнего отчёта', '{reporter}, relayed for {attributed}': '{reporter}, передано за {attributed}', '{name} · report mode unavailable': '{name} · режим отчёта недоступен',
   'Copy details…': 'Копировать сведения…', 'Review before sharing: this is the recorded text exactly as shown.': 'Проверьте перед отправкой: это записанный текст в точности как показано.',
   'Task details (read-only)': 'Сведения о задаче (только чтение)', 'Copied.': 'Скопировано.', 'Clipboard unavailable. Select and copy the text above.': 'Буфер обмена недоступен. Выделите и скопируйте текст выше.',
   'Copy': 'Копировать', 'Close': 'Закрыть', 'kept in view': 'оставлена на виду', 'shown for context': 'показана для контекста',
@@ -314,9 +314,10 @@ const PLAIN_COPY: Partial<Record<CopyKey, MessageTranslations>> = {
 const COPY: Record<InterfaceLanguage, Record<CopyKey, string>> = {
   en: Object.fromEntries(Object.keys(RUSSIAN).map(key => [key, key])) as Record<CopyKey, string>, ru: RUSSIAN, 'zh-CN': CHINESE,
 };
+const copyTemplate = (key: CopyKey, language: InterfaceLanguage) => PLAIN_COPY[key]?.[language] ?? COPY[language][key];
 function say(key: CopyKey, locale = 'en', values: Record<string, string | number> = {}) {
   const language = resolveLanguage('auto', locale);
-  return (PLAIN_COPY[key]?.[language] ?? COPY[language][key]).replace(/\{(\w+)\}/g, (_, name: string) => typeof values[name] === 'number' ? displayCount(values[name], language) : String(values[name]));
+  return copyTemplate(key, language).replace(/\{(\w+)\}/g, (_, name: string) => typeof values[name] === 'number' ? displayCount(values[name], language) : String(values[name]));
 }
 const displayCount = (n: number, locale: InterfaceLanguage) => locale === 'en' ? String(n) : formatCount(n, locale);
 const COUNT_WORDS: Record<InterfaceLanguage, Record<'task' | 'blocked' | 'more', [string, string, string]>> = {
@@ -1173,9 +1174,9 @@ function reasonsLine(item: ItemView, who: Attribution, locale: InterfaceLanguage
  * Session names from the current host only for a plan of the verified bound source; a foreign or
  * unverified same-ID session keeps a plain recorded-session label.
  */
-export function recordedLabel(plan: PlanView, env: Env) {
+export function recordedLabel(plan: PlanView, env: Env): SessionLabel {
   const live = trustedSource(plan, env) ? env.live : EMPTY_LIVE;
-  return (id: string) => sessionLabel(id, live, env.locale);
+  return (id, grammar) => sessionLabel(id, live, env.locale, grammar);
 }
 
 const participantKey = (f: ParticipantFilter) => (f.kind === 'session' ? `s:${f.sessionId}` : f.kind);
@@ -1705,7 +1706,7 @@ interface Paint {
   assignmentLines: ReadonlyMap<string, string>;
   discoveries: ReadonlyMap<string, string[]>;
   who: Attribution | null;
-  label: (id: string) => string;
+  label: SessionLabel;
   trusted: boolean;
   /** Waiting-delegation notes of this paint (intent.ts); display only. Absent: none. */
   intent?: CurrentIntent;
@@ -2006,9 +2007,9 @@ function rowFacts(p: Paint, row: ProgressRow) {
       const dd = add(say('Assignee', locale), say('Not recorded', locale), say('Not recorded', locale), `task-assignee-${item.id}`);
       dd.dataset.assignment = 'none';
       const holder = testid(el('span', 'ap-ready-links'), `readiness-link-${item.id}`);
-      for (const id of linked) { const line = el('span', 'ap-ready-who'); line.dataset.session = id; line.append(say('Linked to ', locale), el('b', '', p.label(id)), say(' · {state} (no recorded assignment)', locale, { state: state(id) })); holder.append(line); }
+      for (const id of linked) { const line = el('span', 'ap-ready-who'); line.dataset.session = id; line.append(say('Linked to ', locale), el('b', '', p.label(id, 'instrumental')), say(' · {state} (no recorded assignment)', locale, { state: state(id) })); holder.append(line); }
       dd.append(holder);
-      text[text.length - 1][1] += say('; linked to {names} (no recorded assignment)', locale, { names: linked.map(p.label).join(', ') });
+      text[text.length - 1][1] += say('; linked to {names} (no recorded assignment)', locale, { names: linked.map(id => p.label(id, 'instrumental')).join(', ') });
     }
   } else {
     const name = who.kind === 'selected' ? say('the selected session', locale) : p.label(who.sessionId);
@@ -2019,33 +2020,36 @@ function rowFacts(p: Paint, row: ProgressRow) {
   }
   // Provenance: blocker-detail authorship and each distinct task report, joined only when the
   // recorded tuples (mode, reporter, attributed session) are the same, never by name alone.
-  const lines: { text: string; report?: string; blocker?: string }[] = [];
+  const lines: { parts: ReportParts; report?: string; blocker?: string }[] = [];
   const b = item.status === 'blocked' && item.reportedBlocker?.state === 'reported' ? item.reportedBlocker : null;
   const reports = reportsFor(item.id, p.detail.contributions);
   const describe = (mode: string, reporter: string, attributed: string) => shortReportPhrase(mode, reporter, attributed, p.label, locale);
   let joined = false;
   if (b) {
     const same = reports.find((r) => r.mode === b.mode && r.reporterSessionId === b.reporterSessionId && r.attributedSessionId === b.attributedSessionId);
-    if (same && reports.length === 1) { lines.push({ text: say('Details and task {report}', locale, { report: describe(b.mode, b.reporterSessionId, b.attributedSessionId) }), report: same.mode, blocker: b.mode }); joined = true; }
-    else lines.push({ text: say('Details {report}', locale, { report: describe(b.mode, b.reporterSessionId, b.attributedSessionId) }), blocker: b.mode });
+    if (same && reports.length === 1) { lines.push({ parts: reportParts('Details and task {report}', locale, { report: describe(b.mode, b.reporterSessionId, b.attributedSessionId) }), report: same.mode, blocker: b.mode }); joined = true; }
+    else lines.push({ parts: reportParts('Details {report}', locale, { report: describe(b.mode, b.reporterSessionId, b.attributedSessionId) }), blocker: b.mode });
   }
   // One short "Reported by" line. Only when blocker details carry their own provenance do the lines
   // keep their "Details" and "Task" prefixes, which then say which report each one is.
   const plain = !b;
-  if (!joined) for (const r of reports) lines.push({ text: plain
+  if (!joined) for (const r of reports) lines.push({ parts: plain
     ? railReport(r.mode, r.reporterSessionId, r.attributedSessionId, p.label, locale)
-    : say('Task {report}', locale, { report: describe(r.mode, r.reporterSessionId, r.attributedSessionId) }), report: r.mode });
+    : reportParts('Task {report}', locale, { report: describe(r.mode, r.reporterSessionId, r.attributedSessionId) }), report: r.mode });
   const unknownMode = !reports.length && item.reporterSessionId;
-  if (unknownMode) lines.push({ text: plain ? say('{name} · report mode unavailable', locale, { name: p.label(item.reporterSessionId!) }) : say('Last reported by {name} · report mode unavailable', locale, { name: p.label(item.reporterSessionId!) }), report: 'reporter' });
+  if (unknownMode) lines.push({ parts: reportParts(plain ? '{name} · report mode unavailable' : 'Last reported by {name} · report mode unavailable',
+    locale, { name: [reportName(p.label(unknownMode, plain ? undefined : 'genitive'))] }), report: 'reporter' });
   if (lines.length) {
     const holder = el('span', 'ap-rfacts-lines');
-    for (const l of lines) {
-      const s = el('span', '', l.text);
+    const copy = lines.map(l => {
+      const s = el('span');
+      s.append(...l.parts);
       if (l.report) s.dataset.report = l.report;
       if (l.blocker) { testid(s, `needs-you-source-${item.id}`); s.dataset.blockerReport = l.blocker; }
       holder.append(s);
-    }
-    add(say(!plain ? 'Reported' : unknownMode ? 'Last reported by' : 'Reported by', locale), holder, lines.map((l) => l.text).join('; '));
+      return s.textContent;
+    });
+    add(say(!plain ? 'Reported' : unknownMode ? 'Last reported by' : 'Reported by', locale), holder, copy.join('; '));
   }
   if (p.who && p.who.filter.kind !== 'all' && row.visibility === 'match') add(say('Participant', locale), reasonsLine(item, p.who, locale), relationsOf(p.who.index, item.id, p.who.filter).map((r) => say(RELATION_TEXT[r], locale)).join('; ') || say('No participant recorded', locale));
   return { dl, text };
@@ -2609,17 +2613,29 @@ function revisionTime(iso: string, env: Env, absolute = false) {
   return time;
 }
 function userCancellation(locale: InterfaceLanguage) { return el('span', 'ap-muted', cancelCopy(locale).history); }
+type ReportParts = (string | HTMLElement)[];
+const reportName = (name: string) => el('bdi', 'ap-report-name', name);
+/** Place name nodes in translated order; their literal text stays in textContent. */
+const reportParts = (key: CopyKey, locale: InterfaceLanguage, values: Record<string, ReportParts>): ReportParts =>
+  copyTemplate(key, locale).split(/\{(\w+)\}/g).flatMap((part, index) => index % 2 ? values[part]! : part ? [part] : []);
+
 /** The task rail's short report value: the reporting session, or "<reporter>, relayed for <credited session>" for a parent relay. Activity rows and blocker-detail lines use `shortReportPhrase` instead. */
-export function railReport(mode: string, reporter: string, attributed: string, label: (id: string) => string, locale: InterfaceLanguage) {
-  return mode === 'parent-relay' ? say('{reporter}, relayed for {attributed}', locale, { reporter: label(reporter), attributed: label(attributed) }) : label(reporter);
+function railReport(mode: string, reporter: string, attributed: string, label: SessionLabel, locale: InterfaceLanguage) {
+  const name = reportName(label(reporter));
+  return mode === 'parent-relay' ? reportParts('{reporter}, relayed for {attributed}', locale,
+    { reporter: [name], attributed: [reportName(label(attributed, 'accusative'))] }) : [name];
 }
 /** The short reporter phrase of a blocker-detail line and an Activity row: "via <reporter> for <credited session>" for a parent relay, "from <reporter>" otherwise. */
-export function shortReportPhrase(mode: string, reporter: string, attributed: string, label: (id: string) => string, locale: InterfaceLanguage) {
-  return say(mode === 'parent-relay' ? 'via {reporter} for {attributed}' : 'from {reporter}', locale, { reporter: label(reporter), attributed: label(attributed) });
+function shortReportPhrase(mode: string, reporter: string, attributed: string, label: SessionLabel, locale: InterfaceLanguage) {
+  const relay = mode === 'parent-relay';
+  return reportParts(relay ? 'via {reporter} for {attributed}' : 'from {reporter}', locale, {
+    reporter: [reportName(label(reporter, relay ? 'accusative' : 'genitive'))], attributed: relay ? [reportName(label(attributed, 'accusative'))] : [],
+  });
 }
-export function reportPhrase(mode: string, reporter: string, attributed: string, label: (id: string) => string, locale: InterfaceLanguage) {
-  return say(mode === 'parent-relay' ? 'reported by {reporter} for {attributed}' : 'reported directly by {reporter}', locale, {
-    reporter: label(reporter), attributed: label(attributed),
+export function reportPhrase(mode: string, reporter: string, attributed: string, label: SessionLabel, locale: InterfaceLanguage) {
+  const relay = mode === 'parent-relay';
+  return reportParts(relay ? 'reported by {reporter} for {attributed}' : 'reported directly by {reporter}', locale, {
+    reporter: [reportName(label(reporter, relay ? 'instrumental' : 'genitive'))], attributed: relay ? [reportName(label(attributed, 'accusative'))] : [],
   });
 }
 
@@ -2708,7 +2724,9 @@ export function planActivityBlock(plan: PlanView, view: PlanActivityView, env: E
         else if (row.kind === 'unavailable') li.append(el('span', 'ap-muted', t.unavailable));
         else {
           const who = row.reporterSessionId === plan.ownerSessionId ? t.coordinator : t.child;
-          li.append(el('span', 'ap-activity-report', `${who} · ${shortReportPhrase(row.mode, row.reporterSessionId, row.attributedSessionId, label, locale)}`));
+          const phrase = el('span', 'ap-activity-report');
+          phrase.append(`${who} · `, ...shortReportPhrase(row.mode, row.reporterSessionId, row.attributedSessionId, label, locale));
+          li.append(phrase);
           // Identifiers stay out of the row (and out of the page) until the section's one control shows them.
           if (ids) li.append(el('span', 'ap-activity-report ap-muted', row.itemIds.length ? t.taskIds(row.itemIds.join(', ')) : t.noIds));
         }
@@ -2850,7 +2868,7 @@ export function advancedDetails<U>(vc: ViewContext<U>, plan: PlanView | null, ex
       const b = item.delegation;
       add(item.title, `${label(b.coordinatorSessionId)} → ${label(b.childSessionId)} · ${say('Revision', vc.env.locale)}: ${b.boundRevision}–${b.validAtRevision}`);
     }
-    for (const link of detail.links.filter(link => link.itemIds.includes(item.id))) add(item.title, `${say('Linked to ', vc.env.locale)}${label(link.sessionId)}`);
+    for (const link of detail.links.filter(link => link.itemIds.includes(item.id))) add(item.title, `${say('Linked to ', vc.env.locale)}${label(link.sessionId, 'instrumental')}`);
     if (item.reporterSessionId) add(item.title, `${say('Reported', vc.env.locale)}: ${label(item.reporterSessionId)}`);
     const b = item.reportedBlocker;
     if (b?.state === 'reported') add(item.title, `${say('Details', vc.env.locale)}: ${label(b.reporterSessionId)} · ${b.mode} · ${label(b.attributedSessionId)}`);

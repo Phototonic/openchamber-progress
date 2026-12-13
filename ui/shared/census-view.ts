@@ -9,9 +9,10 @@ import { age, el, info, testid, type Env } from './components.ts';
 import { icon, warningLine, type WarningTone } from './primitives.ts';
 import { absoluteTime, elapsedText, formatCount, plural } from './format.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
-import { EARLIER_STEP, entryChip, rosterFor, type Ran, type Roster, type RosterInput, type RosterNote, type SubagentChip, type SubagentEntry, type SummaryPart } from './subagents.ts';
+import { EARLIER_STEP, entryChip, rosterFor, subagentQuantity, type Ran, type Roster, type RosterInput, type RosterNote, type SubagentChip, type SubagentEntry, type SummaryPart } from './subagents.ts';
 import type { RunsPanel } from './runs.ts';
 import { bindOverlayEntry, sheetPanel, type OverlayOwner } from './overlay.ts';
+import { sessionFallback } from './live.ts';
 
 export interface SubagentsView extends RosterInput { env: Env }
 
@@ -41,10 +42,10 @@ const EN = {
   acceptedMany: (n: number, parts: string, omitted: number) => `${plural(n, 'task', 'tasks')}: ${parts}${omitted ? `, ${omitted} more` : ''}`,
   /** Collapsed-line time words: a proven start, and a last update (the Run fact says "last updated"). */
   started: 'started ', updated: 'updated ',
-  from: (parent: string) => `from ${parent}`,
+  from: (parent: string, _parentTitleSuffix?: string) => `from ${parent}`,
   /** Hidden between the title, the chip and the line beneath, so a summary reads as separate parts. */
   separator: ', ',
-  unmatched: ' · not matched to one run', open: 'Open', openSession: (title: string) => `Open session ${title}`,
+  unmatched: ' · not matched to one run', open: 'Open', openSession: (title: string, suffix?: string) => `Open session ${suffix ?? title}`,
   history: 'from session history', ran: 'Run', says: 'Says', task: 'Task', noLink: 'No link to this plan recorded',
   recordedTip: 'Runs recorded for this session and its sub-agents. A finished run is not a finished task.',
   hostTip: 'Sub-agents OpenChamber lists now; no run records were available.', soFar: 'so far', unchecked: 'more not checked',
@@ -80,9 +81,10 @@ const RU: typeof EN = {
   taskLine: (status, title) => title ? `${status}: ${title}` : status,
   acceptedMany: (n, parts, omitted) => `Задачи (${formatCount(n, 'ru')}): ${parts}${omitted ? `, ещё ${formatCount(omitted, 'ru')}` : ''}`,
   started: 'начат ', updated: 'обновлён ',
-  from: parent => `из ${parent}`,
+  from: (parent, suffix) => `из ${suffix ? sessionFallback(suffix, 'ru', 'genitive') : `сессии ${parent}`}`,
   separator: ', ',
-  unmatched: ' · не сопоставлено с отдельным запуском', open: 'Открыть', openSession: title => `Открыть сессию ${title}`,
+  unmatched: ' · не сопоставлено с отдельным запуском', open: 'Открыть',
+  openSession: (title, suffix) => suffix ? `Открыть ${sessionFallback(suffix, 'ru', 'accusative')}` : `Открыть сессию ${title}`,
   history: 'из истории сессии', ran: 'Запуск', says: 'Сообщает', task: 'Задача', noLink: 'Связь с этим планом не записана',
   recordedTip: 'Запуски этой сессии и её субагентов. Завершённый запуск не означает выполненную задачу.',
   hostTip: 'Субагенты, которых сейчас показывает OpenChamber; записи запусков недоступны.', soFar: 'на данный момент', unchecked: 'остальные не проверены',
@@ -120,7 +122,7 @@ const ZH: typeof EN = {
   started: '开始于 ', updated: '上次更新于 ',
   from: parent => `来自 ${parent}`,
   separator: '，',
-  unmatched: ' · 未匹配到单次运行', open: '打开', openSession: title => `打开会话 ${title}`,
+  unmatched: ' · 未匹配到单次运行', open: '打开', openSession: (title, suffix) => suffix ? `打开${title}` : `打开会话 ${title}`,
   history: '来自会话历史', ran: '运行', says: '自述', task: '任务', noLink: '未记录与此计划的关联',
   recordedTip: '此会话及其子智能体的运行记录。运行结束不等于任务完成。',
   hostTip: 'OpenChamber 当前列出的子智能体；没有可用的运行记录。', soFar: '截至目前', unchecked: '更多未检查',
@@ -203,7 +205,7 @@ function chipNode(chip: SubagentChip, language: InterfaceLanguage, comma: boolea
 function metaNode(e: SubagentEntry, env: Env, language: InterfaceLanguage) {
   const c = COPY[language], r = e.ran;
   const items: (Node | string)[] = [];
-  if (e.parentTitle) items.push(el('span', 'ap-sub-from', c.from(e.parentTitle)));
+  if (e.parentTitle) items.push(el('span', 'ap-sub-from', c.from(e.parentTitle, e.parentTitleSuffix)));
   if (e.agent) items.push(e.agent);
   if (!e.now && r.time) {
     const word = r.time.kind === 'start' ? c.started : r.time.kind === 'update' ? c.updated : r.time.kind === 'request' ? r.time.prefix : '';
@@ -282,7 +284,7 @@ function openButton(e: SubagentEntry, env: Env) {
   if (!env.openSession || !e.openable || !e.sessionId) return null;
   const b = testid(el('button', 'ap-sub-open', c.open), `open-observed-${e.sessionId}`);
   b.type = 'button';
-  b.setAttribute('aria-label', c.openSession(e.title));
+  b.setAttribute('aria-label', c.openSession(e.title, e.titleSuffix));
   const open = env.openSession, id = e.sessionId;
   b.addEventListener('click', () => open(id));
   return b;
@@ -585,7 +587,7 @@ export function subagentEntryText(summary: SummaryPart[], livePartial: boolean, 
   if (!parts.length) return [{ kind: 'none', text: livePartial ? c.noneSeen : c.none }];
   return parts.map((s, i) => {
     if (i) return { kind: s.kind, text: s.text };
-    const number = `${language === 'en' ? String(s.count) : formatCount(s.count, language)}${s.partial ? '+' : ''}`;
+    const number = subagentQuantity(s.count, s.partial, language);
     const form: Intl.LDMLPluralRule = s.partial ? 'many' : new Intl.PluralRules(language).select(s.count);
     return { kind: s.kind, text: ENTRY[language][s.kind as keyof EntryWords](number, form) };
   });

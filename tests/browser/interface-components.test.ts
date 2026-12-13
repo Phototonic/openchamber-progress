@@ -279,7 +279,7 @@ test('actual expanded task facts keep mixed-language values and recorded provena
   assert.equal(en.text.find(([k]: string[]) => k === 'Next step')[1], item.reportedBlocker.nextAction);
   assert.doesNotMatch(en.dl.textContent, /Asks you to/, 'a generic blocked task does not imply it needs the user');
   assert.equal(ru.text.find(([k]: string[]) => k === 'Сначала нужны')[1], `Original prerequisite (${model.statusLabel('done', 'ru')})`);
-  assert.match(ru.dl.textContent, /Сведения: через сессию Original main за Original session-a/);
+  assert.match(ru.dl.textContent, /Сведения: через Original main за Original session-a/);
   assert.match(en.dl.textContent, /Discovered while working on.*Original prerequisite/);
   assert.match(en.dl.textContent, /Work discovered.*Migration follow-up/);
   assert.match(ru.dl.textContent, /Обнаружено при работе над задачей.*Original prerequisite/);
@@ -297,12 +297,12 @@ test('blocker details name their reporter in the short phrases, in three languag
       env: { locale, boundSource: null }, entries: new Map(), unlocks: null, who: null, discoveries: new Map(), byId: new Map(),
       label: (id: string) => `S-${id}`, compareSession: null, trusted: false };
     const { text } = c.rowFacts(p, { item, state: 'blocked', visibility: 'match' });
-    return Array.from(text as [string, string][]).filter(([k]) => ['Reported', 'Reported by', 'Last reported by', 'По отчёту', 'Автор отчёта', 'Последний отчёт от', '报告', '报告者', '上次报告者'].includes(k)).map(([, v]) => v);
+    return Array.from(text as [string, string][]).filter(([k]) => ['Reported', 'Reported by', 'Last reported by', 'По отчёту', 'Автор отчёта', 'Автор последнего отчёта', '报告', '报告者', '上次报告者'].includes(k)).map(([, v]) => v);
   };
   const relay = blocker('parent-relay', 'main', 'kid'), direct = blocker('direct', 'main', 'main');
   const expected = {
     en: { split: 'Details via S-main for S-kid; Task from S-other', joined: 'Details and task from S-main', relayJoined: 'Details and task via S-main for S-kid' },
-    ru: { split: 'Сведения: через сессию S-main за S-kid; Задача: от сессии S-other', joined: 'Сведения и задача: от сессии S-main', relayJoined: 'Сведения и задача: через сессию S-main за S-kid' },
+    ru: { split: 'Сведения: через S-main за S-kid; Задача: от S-other', joined: 'Сведения и задача: от S-main', relayJoined: 'Сведения и задача: через S-main за S-kid' },
     'zh-CN': { split: '详情：经 S-main 代 S-kid 报告; 任务：来自 S-other', joined: '详情与任务：来自 S-main', relayJoined: '详情与任务：经 S-main 代 S-kid 报告' },
   } as const;
   for (const locale of ['en', 'ru', 'zh-CN'] as const) {
@@ -316,6 +316,31 @@ test('blocker details name their reporter in the short phrases, in three languag
   assert.deepEqual(facts('en', null, [contribution('parent-relay', 'main', 'kid')]), ['S-main, relayed for S-kid']);
   assert.deepEqual(facts('ru', null, [contribution('direct', 'other', 'other')]), ['S-other']);
   assert.deepEqual(facts('en', relay, [], 'main'), ['Details via S-main for S-kid; Last reported by S-main · report mode unavailable']);
+});
+
+test('Russian report and link phrases inflect the session noun for titled and untitled sessions', () => {
+  const { components: c } = fixture();
+  const title = 'Сессия <Редактор>';
+  const snapshot = { ...live.EMPTY_LIVE, sessions: new Map([['project', { state: 'ready', records: [{ id: 'named', title }] }]]) };
+  const label = c.recordedLabel({ sourceId: 'source' }, { locale: 'ru', boundSource: 'source', live: snapshot });
+  const text = (mode: string, reporter: string, attributed: string) => {
+    const row = new Element();
+    row.append(...c.reportPhrase(mode, reporter, attributed, label, 'ru'));
+    return row.textContent;
+  };
+  assert.equal(text('direct', 'untitled-a1b2', 'untitled-a1b2'), 'напрямую от сессии …d-a1b2');
+  assert.equal(text('parent-relay', 'untitled-a1b2', 'untitled-c3d4'), 'передан сессией …d-a1b2 за сессию …d-c3d4');
+  assert.equal(text('direct', 'named', 'named'), `напрямую от сессии ${title}`);
+  assert.equal(text('parent-relay', 'named', 'named'), `передан сессией ${title} за сессию ${title}`);
+  const item = { id: 'a', kind: 'task', title: 'Task', status: 'pending' };
+  const p = { plan: { key: 'source/plan', sourceId: 'source', lifecycle: 'active' },
+    detail: { items: [item], links: ['named', 'untitled-a1b2'].map(sessionId => ({ sessionId, itemIds: ['a'] })), contributions: [] },
+    env: { locale: 'ru', boundSource: null }, entries: new Map(), who: null, discoveries: new Map(), byId: new Map(),
+    label, compareSession: null, trusted: false };
+  const facts = c.rowFacts(p, { item, state: 'pending', visibility: 'match' });
+  assert.ok(facts.dl.textContent.includes(`Связана с сессией ${title}`));
+  assert.ok(facts.dl.textContent.includes('Связана с сессией …d-a1b2'));
+  assert.ok(facts.text.some(([, value]: [string, string]) => value.includes(`сессией ${title}, сессией …d-a1b2`)));
 });
 
 test('restored document fills cached error without I/O; explicit reopen and retry still request', () => {

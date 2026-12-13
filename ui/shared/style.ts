@@ -758,6 +758,7 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-rfacts-term{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px}
 .ap-rfacts-term .ap-info-btn{width:20px;height:20px}
 .ap-rfacts-lines{display:flex;flex-direction:column;gap:2px}
+.ap-report-name{display:inline-block;max-inline-size:100%;vertical-align:top;overflow-wrap:anywhere}
 .ap-rfacts .ap-reasons{font-size:12px}
 @media(max-width:300px){.ap-rfacts,.ap-facts{grid-template-columns:minmax(0,1fr)}.ap-rfacts dd{margin-bottom:4px}.ap-trow-body{padding-left:0}}
 .ap-rcopy-open{display:inline-flex;align-items:center;gap:6px;width:fit-content;max-width:100%;white-space:normal;text-align:start;min-height:26px;padding:0 9px;border:1px solid var(--oc-border);border-radius:6px;background:var(--oc-bg);color:var(--oc-fg);font:inherit;font-size:12px;cursor:pointer}
@@ -990,10 +991,12 @@ ${PHONE_CSS}
 .ap-plan-top>[data-testid="surface-more"] button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-plan-top .ap-plan-title{font-size:16px;line-height:1.3}
 /* One segmented control, drawn like the kit's tracked tabs: a faint track, the chosen view raised */
-.ap-surface-view-switch .oc-sdk-btn[data-size]{position:relative;white-space:normal;min-height:28px;height:auto;max-width:100%;overflow-wrap:anywhere;border-radius:calc(var(--oc-radius,9px) - 2px);color:var(--oc-muted);font-size:12px}
+.ap-surface-view-switch .oc-sdk-btn[data-size]{position:relative;white-space:nowrap;min-height:28px;height:auto;border-radius:calc(var(--oc-radius,9px) - 2px);color:var(--oc-muted);font-size:12px}
 .ap-surface-view-switch .oc-sdk-btn:hover{color:var(--oc-fg)}
 .ap-surface-view-switch .oc-sdk-btn[aria-pressed="true"]{background:var(--oc-sdk-raised-bg,var(--oc-bg));border-color:var(--oc-border);box-shadow:var(--oc-sdk-raised-lift,none);color:var(--oc-fg);font-weight:600}
-.ap[data-surface="panel"] .ap-surface-view-switch{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%}
+.ap[data-surface="panel"] .ap-surface-view-switch{width:100%}
+/* Share spare rail width, but wrap whole buttons before squeezing any label. */
+.ap[data-surface="panel"] .ap-surface-view-switch>span{flex:1 0 auto}
 .ap[data-surface="panel"] .ap-surface-view-switch .oc-sdk-btn{width:100%;padding-inline:4px}
 .ap[data-surface="panel"] .ap-map-toolbar{flex-wrap:wrap}
 .ap[data-surface="panel"] .ap-map-toolbar>.ap-surface-view-switch{flex-basis:100%}
@@ -1073,8 +1076,6 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 @media(max-width:819px){.ap-board-picker{display:block}.ap-board>.ap-plan-list>.ap-board-project{display:none}.ap-board:has(.ap-document-view){grid-template-rows:auto minmax(0,1fr)}}
 @media(max-width:500px){.ap-board-bar .ap-search-field,.ap-library-title{flex-basis:100%}.ap-library-actions{gap:2px}.ap-more-popup{max-width:min(232px,calc(100vw - 40px))}}
 @media(max-width:320px){.ap-library-actions{justify-content:flex-end;flex:1 1 auto}.ap-board-bar .ap-search-row{gap:4px}.ap-filters-trigger{padding-inline:6px}}
-/* Two segments per row when there is room for both 44px targets and the 2px gap. */
-@media(max-width:240px){.ap[data-surface="panel"] .ap-surface-view-switch{grid-template-columns:repeat(auto-fit,minmax(min(100%,max(44px,calc((100% - 2px) / 2))),1fr))}}
 @media(pointer:coarse){.ap-more-row,.ap-more .ap-actions-btn,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-view-filter,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn{min-height:44px;min-width:44px}}
 [data-device-pointer="coarse"] :is(.ap-more-row,.ap-more .ap-actions-btn,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-view-filter,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn){min-height:44px;min-width:44px}
 @media(forced-colors:active){

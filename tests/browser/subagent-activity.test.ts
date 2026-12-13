@@ -15,7 +15,7 @@ import { participantIndex, type PlanDetail, type PlanView } from '../../ui/share
 import { refreshLabels } from '../../ui/shared/components.ts';
 import { RunsController, type RunsPanel } from '../../ui/shared/runs.ts';
 import { EARLIER_STEP, ExecutionBaselines, entryChip, hostRan, rosterFor, ranOf, type RosterInput } from '../../ui/shared/subagents.ts';
-import { earlierPager, inSubagentGroup, separateNote, subagentCards } from '../../ui/shared/census-view.ts';
+import { earlierPager, inSubagentGroup, separateNote, subagentCards, subagentEntryText } from '../../ui/shared/census-view.ts';
 import type { DismissLossReply, DismissLossRequest, RunRead, RunRequest, RunRow } from '../../shared/subagent-runs.ts';
 import { seedRunReadFixture } from '../fixtures/subagent-activity-runs.ts';
 import { at, planPage, plansPage, summary } from './fixtures.ts';
@@ -1044,6 +1044,17 @@ test('summary: a host-listed child that may be an unpaged recorded child is neve
   // Every recorded child loaded: a host-only child really is unrecorded and is counted (once).
   const extra = censusFor('A', alpha.directory, snap([rec('A', null), rec('K0', 'A', { activity: 'running' }), rec('X1', 'A', { activity: 'running' }), rec('X2', 'A', { activity: 'waiting-permission' })]));
   assert.deepEqual(texts(rosterFor(input({ census: extra, runs: panel(readOf([rows[0]])) }))), ['1 waiting for you', '2 running']);
+});
+
+test('the Russian rail entry qualifies a lower bound and groups later counts without changing them', () => {
+  const census = censusFor('A', alpha.directory, snap([rec('A', null), rec('W', 'A', { activity: 'waiting-question' })]));
+  const read = readOf([], { running: 1001, runs: 1001, children: 1001 }, { nextCursor: 'next' });
+  const r = rosterFor(input({ census, runs: panel(read) }), 'ru')!;
+  assert.deepEqual(r.summary.map(({ count, partial }) => [count, partial]), [[1, true], [1000, true]]);
+  const words = subagentEntryText(r.summary, r.livePartial, 'ru').map(s => s.text);
+  assert.match(words[0], /1\+ субагентов/);
+  assert.doesNotMatch(words[0], /ждёт/);
+  assert.match(words[1], /1\u00a0000\+/);
 });
 
 test('summary: a resumed child on an unloaded page shows as Running, so the running count never reads as nothing', () => {
