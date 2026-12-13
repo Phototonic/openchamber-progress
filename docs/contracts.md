@@ -1026,7 +1026,7 @@ the command's or the system's message, because those carry absolute paths.
 | `binding` | 409 | Evidence only: the Store identifier or source binding is not the verified one |
 | `source-unverified` | 409 | Evidence only: the source is not verified |
 | `busy` | 503 | A different read of the same root is running (an identical request joins it) |
-| `unavailable` | 503 | A document read that ran out of time, a command probe that failed, or an internal failure |
+| `unavailable` | 503 | A document read that ran out of time, or an internal failure |
 
 `changes` for a directory without a usable `openspec` folder is a 200 reply whose
 `root.state` is `no-openspec-folder` or `openspec-folder-unusable` (distinct from
@@ -1080,7 +1080,7 @@ Completeness is `{complete, reasons[]}`. A reading is complete only when its
 schema was resolved and every file it depends on was read within bounds. Reason
 codes are fixed. **Route** reasons (why the file route answered):
 `command-not-found`, `command-disabled`, `form-not-supported`,
-`version-not-tested`, `version-not-plain`, `version-mismatch`, `link-not-created`,
+`version-not-tested`, `version-not-plain`, `version-mismatch`, `version-check-failed`, `link-not-created`,
 `runtime-folder-unusable`, `runtime-folder-in-root`. **Incomplete** reasons:
 `command-failed`, `command-timed-out`, `output-too-large`, `reply-unusable`,
 `request-timed-out`, `file-unreadable`, `file-oversized`, `file-not-text`,
@@ -1092,6 +1092,31 @@ codes are fixed. **Route** reasons (why the file route answered):
 `archived-from-files`, `moved-with-archive`, `stores-need-command`,
 `recorded-path-ambiguous` and `source-unverified` state a fact and do not make a
 reading incomplete. `command-disabled` means no command route was tried.
+
+When the version check fails and the worktree is still valid, `/changes` and
+`/change` can return a 200 reading limited to the standard file layout. This
+does not claim a version or a complete reading. The matching list and detail
+route and coverage fields look like this (other fields omitted):
+
+```json
+{
+  "route": {"kind":"file","reason":"version-check-failed","version":null,"limitedToDefaultSchema":true},
+  "completeness": {"complete":false,"reasons":["command-timed-out"]}
+}
+```
+
+The specific cause is one of `command-failed`, `command-timed-out`,
+`output-too-large` or `reply-unusable`; other gaps can also be present. A
+version-check failure is not a request deadline or a failure of a command
+after route selection. Stores are unavailable; a request for a registered
+store never receives the worktree's changes. A file continuation keeps the
+original qualification, not a command cursor. Conflicts and request
+deadlines still apply.
+
+An older service returns `503 {"error":"unavailable"}` for a failed probe; a
+new guest still handles that as a failed read. An older guest that doesn't
+recognize `version-check-failed` rejects the new reading rather than presenting
+it as complete. Existing routes keep their shape in both consumers.
 
 ### Identity, names and the root token
 

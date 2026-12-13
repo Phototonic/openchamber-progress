@@ -4,10 +4,10 @@ import { readFileSync } from 'node:fs';
 import { LIMITS } from '../../shared/progress.ts';
 import {
   FORBIDDEN_REPLY_KEYS, FORBIDDEN_WIRE_KEYS, INCOMPLETE_REASONS, NAME_PATTERN, OPENSPEC_LIMITS, REASON_CODES, REFUSAL_CODES,
-  ROUTE_REASONS, RUN_FOLDER_CLEAR_AFTER_MS, RUNTIME_FOLDER, STAGES, STATE_REASONS, TESTED_RELEASES, TRUNCATION_MARK,
+  ROUTE_REASONS, RUN_FOLDER_CLEAR_AFTER_MS, RUNTIME_FOLDER, STAGES, STATE_REASONS, TESTED_RELEASES, TRUNCATION_MARK, VERSION_CHECK_FAILURES,
   archiveChangeName, blockedTaskCounts, capText, cleanLabel, cleanReadingText, findForbiddenKeys, identityKey, isAbsolutePathText, isChangeIdentity, isEntryName,
   isOpenSpecName, isReasonCode, isRelativePath, isRootToken, isRunFolderName, isTestedRelease, isValidRouteInfo, jsonBytes, parsePlainVersion,
-  sameIdentity, stageOf, takeWithinBudget, toRegisteredStore,
+  hasValidRouteCoverage, sameIdentity, stageOf, takeWithinBudget, toRegisteredStore,
   type ApplyState, type CommandApply, type CommandStatus, type ChangeIdentity, type ServiceOnlyStore, type ChangeReply, type ChangesReply, type DocumentReply, type EvidenceReply, type OpenSpecReplies,
   type OpenSpecRequest, type ServiceOnlyRootFacts, type StageFacts, type WireHasNoCanonicalPath,
 } from '../../shared/openspec.ts';
@@ -323,6 +323,19 @@ test('route line: the version is the reported plain version or nothing', () => {
     assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason: 'version-not-tested', version }), false, version);
     assert.equal(isValidRouteInfo({ ...base, kind: 'command', reason: null, version }), false, version);
   }
+});
+
+test('failed version checks name a limited file route and a fixed cause', () => {
+  const route = { kind: 'file', reason: 'version-check-failed', version: null, limitedToDefaultSchema: true } as const;
+  assert.equal(isValidRouteInfo(route), true);
+  assert.equal(isValidRouteInfo({ ...route, version: '2.2.0' }), false);
+  assert.equal(isValidRouteInfo({ ...route, kind: 'command' }), false);
+  assert.equal(isValidRouteInfo({ ...route, limitedToDefaultSchema: false }), false);
+  for (const reason of VERSION_CHECK_FAILURES) {
+    assert.equal(hasValidRouteCoverage(route, { complete: false, reasons: [reason, 'schema-unresolved'] }), true);
+  }
+  assert.equal(hasValidRouteCoverage(route, { complete: false, reasons: ['request-timed-out'] }), false);
+  assert.equal(hasValidRouteCoverage(route, { complete: true, reasons: [] }), false);
 });
 
 test('reason codes: the named codes exist once, and conflict is both a reason and a refusal', () => {
