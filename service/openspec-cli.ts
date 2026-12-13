@@ -812,7 +812,7 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   function judge(version: unknown, manifestVersion: string | null): VersionVerdict {
     if (!isPlainVersion(version)) return { state: 'unsupported', reason: 'version-not-plain' };
     if (!isTestedRelease(version)) return { state: 'unsupported', reason: 'version-not-tested', version };
-    if (manifestVersion !== null && manifestVersion !== version) return { state: 'unsupported', reason: 'version-mismatch', version };
+    if (manifestVersion !== null && manifestVersion !== version) return { state: 'unsupported', reason: 'version-mismatch' };
     return { state: 'ok', version };
   }
 

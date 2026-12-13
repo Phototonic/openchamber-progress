@@ -310,11 +310,11 @@ test('route line: the version is the reported plain version or nothing', () => {
   assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'command', reason: null, version: '2.3.0' }), true);
   assert.equal(isValidRouteInfo({ ...base, kind: 'command', reason: null, version: null }), false);
   assert.equal(isValidRouteInfo({ ...base, kind: 'command', reason: 'command-failed' as never, version: '2.2.0' }), false);
-  // The file route shows the reported version only for the two version reasons.
-  for (const reason of ['version-not-tested', 'version-mismatch'] as const) {
-    assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason, version: '2.2.1' }), true);
-    assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason, version: null }), true);
-  }
+  // Only an untested release carries a number on the file route.
+  assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason: 'version-not-tested', version: '2.2.1' }), true);
+  assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason: 'version-not-tested', version: null }), true);
+  assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason: 'version-mismatch', version: '2.2.0' }), false);
+  assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason: 'version-mismatch', version: null }), true);
   assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason: 'command-not-found', version: null }), true);
   assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason: 'command-not-found', version: '2.2.0' }), false);
   assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason: null, version: null }), false);

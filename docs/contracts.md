@@ -1127,10 +1127,11 @@ when the installation manifest or the command reports an untested `2.3.1`:
 
 If a tested report disagrees with the manifest (for example, a report of
 `2.2.0` with a manifest of `2.3.0`), the reason is `version-mismatch` and
-`version` is the reported `2.2.0`. Only those two file reasons may carry a
+`version` is null. This avoids an older guest describing a tested release as
+unsupported. `version-not-tested` is the only file reason that can carry a
 version: three dot-separated safe nonnegative integers in at most 50
-characters, with no prefix or suffix. Older replies may have `version:null`;
-the reason still applies. A continuation after a command refusal during
+characters, with no prefix or suffix. Older replies for an untested release
+may have `version:null`; the reason still applies. A continuation after a command refusal during
 listing preserves that route reason and any validated version. It doesn't
 turn the refusal into a version-check failure or a coverage gap.
 

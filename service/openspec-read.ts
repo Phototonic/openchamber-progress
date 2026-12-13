@@ -10,7 +10,7 @@
 // listing, the read (on its own timer), a last `stillCurrent` check, then assembly within the reply budget.
 import {
   ARCHIVE_DATE_PREFIX, BUDGETED_CHANGE_LISTS, OPENSPEC_LIMITS, TEXT_CAPS, archiveChangeName, blockedTaskCounts, capText, cleanReadingText as cleanText, isArtifactId, isChangeIdentity, isEntryName,
-  INCOMPLETE_REASONS, PLAIN_VERSION_MAX_CHARS, ROUTE_REASONS, VERSION_CHECK_FAILURES, isOpenSpecFactOnlyReason, isOpenSpecName, isPlainVersion, isRelativePath, isRootToken, isStage, isTestedRelease, isVersionCheckFailure, isVersionedRouteReason, jsonBytes, stageOf, takeWithinBudget,
+  INCOMPLETE_REASONS, PLAIN_VERSION_MAX_CHARS, ROUTE_REASONS, VERSION_CHECK_FAILURES, isOpenSpecFactOnlyReason, isOpenSpecName, isPlainVersion, isRelativePath, isRootToken, isStage, isTestedRelease, isVersionCheckFailure, jsonBytes, stageOf, takeWithinBudget,
   type Artifact, type ArtifactCounts, type ChangeIdentity, type ChangeReading, type ChangeReply, type ChangeRequest, type ChangeSummary,
   type ChangesReply, type ChangesRequest, type CommandApply, type CommandResult, type CommandStatus, type Completeness, type ConfinedRoot,
   type DocumentEntry, type DocumentReply, type DocumentRequest, type EvidenceReply, type EvidenceRequest, type FacadeResult, type Gap,
@@ -125,7 +125,7 @@ function completenessOf(...parts: readonly (readonly ReasonCode[] | Completeness
 
 /** The route of a read that did not look at a command: none supplied, or no usable root to run one for. */
 const fileRoute = (reason: RouteReason, version?: unknown): RouteInfo => ({
-  kind: 'file', reason, version: isVersionedRouteReason(reason) && isPlainVersion(version) ? version : null, limitedToDefaultSchema: true,
+  kind: 'file', reason, version: reason === 'version-not-tested' && isPlainVersion(version) ? version : null, limitedToDefaultSchema: true,
 });
 
 const MAX_GAPS = 4;
@@ -279,7 +279,7 @@ function parseCommandCursor(cursor: string | null): { ok: true; after: string | 
 }
 /**
  * A file continuation after a failed probe or a command refusal during listing. It holds the reason and, only for a
- * plain-version refusal, may include that version before the file cursor. Unversioned continuations are unchanged.
+ * `version-not-tested`, may include that version before the file cursor. Unversioned continuations are unchanged.
  */
 const FALLBACK_CURSOR = 'f1.';
 const fallbackCursor = (reason: RouteReason | VersionCheckFailure, inner: string, version: string | null = null): string =>
@@ -298,7 +298,7 @@ function parseFallbackCursor(cursor: string): { reason: RouteReason | VersionChe
   const separator = payload.lastIndexOf('.');
   if (separator === -1) return { reason: reason as RouteReason, inner: payload, version: null };
   const version = payload.slice(0, separator);
-  if (!isVersionedRouteReason(reason) || !isPlainVersion(version)) return null;
+  if (reason !== 'version-not-tested' || !isPlainVersion(version)) return null;
   return { reason, inner: payload.slice(separator + 1), version };
 }
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);

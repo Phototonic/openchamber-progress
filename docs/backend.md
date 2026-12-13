@@ -850,9 +850,9 @@ starts nothing.
   found, an unsupported form, an untested or mismatched version, a run folder or
   link that cannot be made) gives a file reading that names the route reason.
   An untested plain manifest version is refused without starting the command.
-  Both that refusal and a refused version report keep the validated plain
-  number, when available; a tested report that disagrees with the manifest is
-  a mismatch. No raw diagnostic text goes in the reply or the service log. A
+  A refusal for an untested release keeps the validated plain number, when
+  available. A tested report that disagrees with the manifest gives a mismatch
+  without a version number. No raw diagnostic text goes in the reply or the service log. A
   failed version check can use the worktree file route within the remaining
   request time. It reports `version-check-failed`, no version and the fixed
   cause in incomplete coverage. A continuation keeps that cause and stays on

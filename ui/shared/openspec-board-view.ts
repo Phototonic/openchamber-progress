@@ -61,7 +61,6 @@ export const boardViewStrings = {
   whyForm: t('this way of installing openspec is not supported', 'такой способ установки openspec не поддерживается', '不支持这种 openspec 安装方式'),
   whyVersion: t('openspec {v} is not supported yet', 'openspec {v} пока не поддерживается', '暂不支持 openspec {v}'),
   whyVersionUnknown: t('this openspec version is not supported', 'эта версия openspec не поддерживается', '不支持此 openspec 版本'),
-  whyVersionMismatch: t('openspec reports {v}, but its package lists a different version', 'openspec сообщает версию {v}, но в пакете указана другая', 'openspec 报告的版本为 {v}，与安装包中的版本不一致'),
   whyVersionMismatchUnknown: t('openspec and its package give different version numbers', 'openspec и его пакет указывают разные версии', 'openspec 报告的版本与安装包中的版本不一致'),
   whyFolder: t('openspec cannot be used for this folder', 'openspec нельзя использовать для этой папки', '无法对此文件夹使用 openspec'),
   whyFailed: t('openspec stopped with an error', 'openspec завершился с ошибкой', 'openspec 运行出错'),
@@ -108,8 +107,8 @@ export const stageWord = (stage: StageOrUnknown, locale: InterfaceLanguage) => s
 // ---------------------------------------------------------------------------------------------
 
 /**
- * A reply that never tried the command gives the files sentence alone. Version refusals have wording with
- * and without the validated version number.
+ * A reply that never tried the command gives the files sentence alone. An untested release has wording with
+ * and without the validated version number; a mismatch never shows a number.
  */
 export const ROUTE_REASON_WORDS: Record<RouteReason, Key | null> = {
   'command-not-found': 'whyNotFound',
@@ -117,7 +116,7 @@ export const ROUTE_REASON_WORDS: Record<RouteReason, Key | null> = {
   'form-not-supported': 'whyForm',
   'version-not-plain': 'whyForm',
   'version-not-tested': 'whyVersion',
-  'version-mismatch': 'whyVersionMismatch',
+  'version-mismatch': 'whyVersionMismatchUnknown',
   'version-check-failed': 'whyVersionFailed',
   'link-not-created': 'whyFolder',
   'runtime-folder-unusable': 'whyFolder',
@@ -148,7 +147,6 @@ export function routeSentence(route: RouteInfo, locale: InterfaceLanguage, reaso
   let word = route.reason !== null && (ROUTE_REASONS as readonly string[]).includes(route.reason) ? ROUTE_REASON_WORDS[route.reason] : null;
   const version = isPlainVersion(route.version) ? route.version : null;
   if (version === null && word === 'whyVersion') word = 'whyVersionUnknown';
-  if (version === null && word === 'whyVersionMismatch') word = 'whyVersionMismatchUnknown';
   return word === null ? files : `${files}${reasonJoin(locale)}${say(word, locale, { v: version ?? '' })}`;
 }
 

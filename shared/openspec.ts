@@ -259,22 +259,19 @@ export type RouteKind = 'command' | 'file';
 /**
  * The route and why. `reason` is set only on the file route. `version` is the plain version the command reported
  * and is never other text: it is set on the command route, and on the file route only when the reason is
- * `version-not-tested` or `version-mismatch`; otherwise null. A command that was used and failed is still
+ * `version-not-tested`; otherwise null. A command that was used and failed is still
  * `kind: 'command'` (reason null): the failure is in `completeness`, and `limitedToDefaultSchema` is true when file
  * facts are shown beside it, so the route line can say that the command failed. Before route selection,
  * `version-check-failed` instead names the limited file route and carries a version-check failure in completeness.
  */
 export interface RouteInfo { kind: RouteKind; reason: RouteReason | null; version: string | null; limitedToDefaultSchema: boolean }
-/** Only a refusal about a plain version can carry its number. */
-export const isVersionedRouteReason = (reason: unknown): reason is 'version-not-tested' | 'version-mismatch' =>
-  reason === 'version-not-tested' || reason === 'version-mismatch';
 /** The rules above, as a check for the service's own replies and the interface's adapter. */
 export function isValidRouteInfo(route: RouteInfo): boolean {
   if (route.version !== null && !isPlainVersion(route.version)) return false;
   if (route.kind === 'command') return route.reason === null && route.version !== null;
   if (route.reason === null || !(ROUTE_REASONS as readonly string[]).includes(route.reason)) return false;
   if (route.reason === 'version-check-failed') return route.version === null && route.limitedToDefaultSchema;
-  return isVersionedRouteReason(route.reason) || route.version === null;
+  return route.reason === 'version-not-tested' || route.version === null;
 }
 
 export function hasValidRouteCoverage(route: RouteInfo, completeness: Completeness): boolean {
