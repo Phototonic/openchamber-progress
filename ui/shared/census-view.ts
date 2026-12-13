@@ -11,6 +11,7 @@ import { absoluteTime, elapsedText, formatCount, plural } from './format.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { EARLIER_STEP, entryChip, rosterFor, subagentQuantity, type Ran, type Roster, type RosterInput, type RosterNote, type SubagentChip, type SubagentEntry, type SummaryPart } from './subagents.ts';
 import type { RunsPanel } from './runs.ts';
+import type { FooterRetry } from './inbox-view.ts';
 import { bindOverlayEntry, sheetPanel, type OverlayOwner } from './overlay.ts';
 import { sessionFallback } from './live.ts';
 
@@ -461,24 +462,27 @@ function groupNode(r: Roster, v: SubagentsView, rows: SubagentEntry[], later: Su
 }
 
 /** Failed reads and recording off stay separate from the dismissible count note. */
-function noteItem(n: RosterNote, tone: WarningTone, runs: RunsPanel | null, language: InterfaceLanguage) {
+function noteItem(n: RosterNote, tone: WarningTone, runs: RunsPanel | null, language: InterfaceLanguage, retryFeedback?: FooterRetry) {
   const c = COPY[language];
   const li = el('li');
-  li.append(warningLine(NOTE[language][n.kind], tone, 'span'));
+  const reason = warningLine(NOTE[language][n.kind], tone, 'span');
+  li.append(reason);
   if (n.kind === 'runs-error' && runs) {
     if (runs.read) li.append(el('time', '', absoluteTime(new Date(runs.read.readAt).toISOString(), language)));
     const retry = testid(el('button', 'ap-link', c.retry), 'subagent-retry-read');
-    retry.type = 'button'; retry.addEventListener('click', () => runs.retryRead?.()); li.append(retry);
+    retry.type = 'button'; li.append(retry);
+    if (retryFeedback) retryFeedback(retry, reason, async () => (await runs.retryRead?.()) ?? null);
+    else retry.addEventListener('click', () => { void runs.retryRead?.(); });
   }
   return li;
 }
 
 /** Non-dismissible action-changing lines on every surface. */
-function coverageNode(notes: RosterNote[], runs: RunsPanel | null, language: InterfaceLanguage) {
+function coverageNode(notes: RosterNote[], runs: RunsPanel | null, language: InterfaceLanguage, retryFeedback?: FooterRetry) {
   if (!notes.length) return null;
   const list = testid(el('ul', 'ap-sub-notes ap-warn-list'), 'subagent-coverage');
   list.dataset.notes = notes.map((n) => n.kind).join(' ');
-  for (const n of notes) list.append(noteItem(n, visibleTone(n), runs, language));
+  for (const n of notes) list.append(noteItem(n, visibleTone(n), runs, language, retryFeedback));
   return list;
 }
 
@@ -488,7 +492,7 @@ const visibleTone = (n: RosterNote): WarningTone => n.kind === 'capture-off' ? '
  * group with its counts and pager, and the separate failed-read lines. The shown rows are exactly the
  * roster's featured rows plus the earlier rows the pager has revealed so far, regrouped by state.
  */
-function rosterParts(v: SubagentsView) {
+function rosterParts(v: SubagentsView, retryFeedback?: FooterRetry) {
   const language = languageOf(v.env);
   const r = rosterFor(v, language);
   if (!r) return null;
@@ -508,7 +512,7 @@ function rosterParts(v: SubagentsView) {
     for (const e of cards) list.append(card(e, v.env, v.facts?.kind === 'complete'));
   }
   // The shell already shows recording-off once for the whole surface.
-  const notes = coverageNode(r.notes.filter(n => separateNote(n) && n.kind !== 'capture-off'), v.runs, language);
+  const notes = coverageNode(r.notes.filter(n => separateNote(n) && n.kind !== 'capture-off'), v.runs, language, retryFeedback);
   return { r, language, lead, records, list, notes };
 }
 
@@ -600,8 +604,8 @@ const SHEET_CLOSE: Record<InterfaceLanguage, string> = { en: 'Close', ru: 'За�
  * states the current counts; it opens the same cards, quiet group and pager in a painted sheet. A
  * failed run read and its Retry stay at the bar, outside the sheet.
  */
-export function railSubagents(v: SubagentsView, overlay: OverlayOwner): { id: string; group: HTMLElement; alerts: HTMLElement[] } | null {
-  const parts = rosterParts(v);
+export function railSubagents(v: SubagentsView, overlay: OverlayOwner, retryFeedback?: FooterRetry): { id: string; group: HTMLElement; alerts: HTMLElement[] } | null {
+  const parts = rosterParts(v, retryFeedback);
   if (!parts) return null;
   const { r, language, lead, records, list, notes } = parts, c = COPY[language];
   const group = testid(el('div', 'ap-footer-part ap-census-part'), 'subagent-activity');

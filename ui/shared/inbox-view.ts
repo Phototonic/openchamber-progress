@@ -8,7 +8,7 @@ import { inboxGroup, inboxRequest, inboxTarget, scopeInbox, type InboxModel, typ
 import { hiddenItemKey, type ViewSurface } from './device-view-state.ts';
 import { canOpen, coverageFor } from './live.ts';
 import { elapsedAt, itemNeedsYou, type BlockerCategory, type InboxRowView, type InboxTaskTarget, type ItemView, type PlanDetail, type PlanView } from './model.ts';
-import type { Loadable, ReadingView } from './app.ts';
+import type { Handoff, Loadable, ReadingView } from './app.ts';
 import { icon, warningLine } from './primitives.ts';
 import { bindOverlayEntry, sheetPanel, type OverlayOwner } from './overlay.ts';
 
@@ -209,10 +209,11 @@ export class CompactInbox {
   private identity = '';
   private openedRow: string | null = null;
   private copy: InboxReplyCopy | null = null;
+  hideAttempt: { key: string; sheet: object; failed: boolean } | null = null;
   all = false;
   get opened() { return this.openedRow; }
   set opened(row: string | null) {
-    if (row !== this.openedRow) this.copy = null;
+    if (row !== this.openedRow) { this.copy = null; this.hideAttempt = null; }
     this.openedRow = row;
   }
   replyCopy(row: string, text: string): InboxReplyCopy | null {
@@ -535,13 +536,43 @@ function inboxContent({ panel, env, options, state, m, hidden, surface, lead }: 
         options.changed();
       })();
     }, 'outline', copy?.pending ?? false);
-    if (device?.canHide) button(actions, 'needs-you-hide', c.hide, () => {
-      const key = hiddenItemKey(panel.storeId ?? '', row);
-      // The rail keeps focus in its open sheet, where Undo appears; the board returns it to its opener.
-      options.focus(surface === 'panel' ? 'needs-you-heading' : 'needs-you-toggle');
-      void device.hide(key).then(ok => { if (ok && state.matches(options.identity)) { state.undo = key; state.opened = null; options.changed(); } });
-    }, 'ghost');
+    const rail = surface === 'panel' ? options as RailInboxOptions : null;
+    const key = hiddenItemKey(panel.storeId ?? '', row), sheet = rail?.overlay.current();
+    const hideAttempt = state.hideAttempt?.key === key && state.hideAttempt.sheet === sheet ? state.hideAttempt : null;
+    if (device?.canHide) {
+      const control = button(actions, 'needs-you-hide', c.hide, () => {
+        if (rail?.hideFeedback && sheet) {
+          if (state.hideAttempt?.key === key && state.hideAttempt.sheet === sheet && !state.hideAttempt.failed) return;
+          const feedback = rail.hideFeedback;
+          const current = () => feedback.current() && rail.overlay.live(sheet) && state.matches(options.identity);
+          if (!current()) return;
+          const attempt: NonNullable<CompactInbox['hideAttempt']> = { key, sheet, failed: false };
+          state.hideAttempt = attempt;
+          if (control.querySelector('button') === document.activeElement) feedback.handoff({
+            current: () => current() && (!attempt.failed || !device.canHide),
+            heading: root => device.hidden(key) || !device.canHide ? root.querySelector('[data-testid="needs-you-heading"]') : null,
+          });
+          options.changed();
+          void device.hide(key).then(ok => {
+            if (!current()) return;
+            if (ok) {
+              state.undo = key;
+              if (state.opened === row.rowKey) state.opened = null;
+            } else if (state.hideAttempt === attempt) {
+              attempt.failed = true;
+              feedback.announce(locale => compactInboxCopy(locale).savedFailed, () => current() && state.hideAttempt === attempt);
+            }
+            options.changed();
+          });
+          return;
+        }
+        options.focus(surface === 'panel' ? 'needs-you-heading' : 'needs-you-toggle');
+        void device.hide(key).then(ok => { if (ok && state.matches(options.identity)) { state.undo = key; state.opened = null; options.changed(); } });
+      }, 'ghost');
+      if (hideAttempt && !hideAttempt.failed) control.querySelector('button')?.setAttribute('aria-disabled', 'true');
+    }
     facts.append(actions, status, fallback); li.append(facts); list.append(li);
+    if (hideAttempt?.failed) facts.append(testid(warningLine(c.savedFailed, 'warning', 'p'), 'needs-you-hide-error'));
   }
   if (state.undo) {
     const notice = testid(el('p', 'ap-note', hiddenNotice(env.locale)), 'needs-you-hidden-notice'); notice.setAttribute('role', 'status'); body.append(notice);
@@ -582,7 +613,15 @@ export const FOOTER_CLOSE = { en: 'Close', ru: 'Закрыть', 'zh-CN': '关�
 const ENTRY_WAIT = { en: ', longest known wait ', ru: ', самое долгое известное ожидание ', 'zh-CN': '，最长已知等待时间 ' } satisfies Record<InterfaceLanguage, string>;
 const UNAVAILABLE_NOTE = { en: 'The list isn’t available right now; see the line below.', ru: 'Список сейчас недоступен; см. строку ниже.', 'zh-CN': '列表暂时不可用；请看下方的说明。' } satisfies Record<InterfaceLanguage, string>;
 
-export interface RailInboxOptions extends Omit<CompactInboxOptions, 'surface' | 'triggerMount'> { overlay: OverlayOwner }
+export interface RailInboxOptions extends Omit<CompactInboxOptions, 'surface' | 'triggerMount'> {
+  overlay: OverlayOwner;
+  retryFeedback?: FooterRetry;
+  retryProgress?: () => Promise<boolean | null>;
+  hideFeedback?: { current: () => boolean; handoff: (h: Handoff) => void; announce: (text: (locale: InterfaceLanguage) => string, current: () => boolean) => void };
+}
+
+/** The rail binds an explicit request to its control; the underlying readers still own the IO. */
+export type FooterRetry = (control: HTMLButtonElement, reason: HTMLElement, attempt: () => Promise<boolean | null>) => void;
 /**
  * The rail's Needs you entry for the footer bar, or null under the inbox's rail rule (a complete,
  * successful read with nothing in scope, nothing in other plans, nothing hidden, no stale read and
@@ -621,15 +660,20 @@ export function railInbox(panel: InboxPanel, env: Env, options: RailInboxOptions
   bindOverlayEntry(overlay, entry, { id: NEEDS_YOU_SHEET, kind: 'sheet' });
   group.append(entry);
   const alerts: HTMLElement[] = [];
-  const alert = (line: HTMLElement, retryHook: string, retry: (() => void) | undefined) => {
+  const alert = (line: HTMLElement, retryHook: string, retry: (() => void) | undefined, attempt?: () => Promise<boolean | null>) => {
     const box = el('div', 'ap-footer-alert');
     box.append(line);
-    if (retry) button(box, retryHook, t.retry, retry, 'ghost');
+    if (retry) {
+      const control = button(box, retryHook, t.retry, options.retryFeedback && attempt ? () => {} : retry, 'ghost').querySelector('button')!;
+      if (attempt) options.retryFeedback?.(control, line, attempt);
+    }
     alerts.push(box);
   };
-  if (m.availability !== 'ready') alert(testid(warningLine(m.availability === 'unsupported' ? t.unsupported : m.availability === 'unverified' ? t.unverified : t.invalid, 'info', 'p'), 'needs-you-unavailable'), 'needs-you-retry', options.retry);
-  else if (options.stale !== null) alert(testid(warningLine(t.stale(clockTime(options.stale, env.locale)), 'warning', 'p'), 'needs-you-stale'), 'needs-you-retry', options.retry);
-  if (device?.error) alert(testid(warningLine(device.error === 'read' ? c.readFailed : c.savedFailed, 'warning', 'p'), 'needs-you-device-error'), 'needs-you-device-retry', () => { void device.refresh(true); });
+  if (m.availability !== 'ready') alert(testid(warningLine(m.availability === 'unsupported' ? t.unsupported : m.availability === 'unverified' ? t.unverified : t.invalid, 'info', 'p'), 'needs-you-unavailable'), 'needs-you-retry', options.retry, options.retryProgress);
+  else if (options.stale !== null) alert(testid(warningLine(t.stale(clockTime(options.stale, env.locale)), 'warning', 'p'), 'needs-you-stale'), 'needs-you-retry', options.retry, options.retryProgress);
+  if (device?.error && !(device.error === 'write' && state.hideAttempt?.failed && overlay.current() === state.hideAttempt.sheet)) {
+    alert(testid(warningLine(device.error === 'read' ? c.readFailed : c.savedFailed, 'warning', 'p'), 'needs-you-device-error'), 'needs-you-device-retry', () => { void device.refresh(true); }, () => device.retry());
+  }
   if (overlay.isOpen(NEEDS_YOU_SHEET)) {
     const body: Node[] = [];
     if (m.availability !== 'ready') body.push(el('p', 'ap-note', UNAVAILABLE_NOTE[language]));

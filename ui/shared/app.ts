@@ -150,6 +150,10 @@ export interface ViewContext<U> {
   /** Functional update against the latest UI state (safe after an await). */
   updateUi: (fn: (ui: U) => Partial<U>) => void;
   retry: () => void;
+  /** Retry the list on its existing coalesced refresh path and wait for that attempt, not a repaint. */
+  retryInbox: () => Promise<boolean | null>;
+  announce: (text: (locale: InterfaceLanguage) => string, current: () => boolean) => void;
+  currentContext: () => boolean;
   sessionSubscriptions: number;
   detail: (plan: PlanView) => Loadable<PlanDetail> | null;
   document: (plan: PlanView) => Loadable<DocumentBody> | null;
@@ -220,7 +224,15 @@ export interface ViewContext<U> {
 }
 
 /** See ViewContext.handoff. `notice` is the outcome; ", so focus moved to <heading>." is appended. */
-export interface Handoff { to?: string; heading?: (root: HTMLElement) => HTMLElement | null; notice?: string | ((heading: HTMLElement, locale?: InterfaceLanguage) => string) }
+export interface Handoff {
+  to?: string;
+  heading?: (root: HTMLElement) => HTMLElement | null;
+  notice?: string | ((heading: HTMLElement, locale?: InterfaceLanguage) => string);
+  /** Outcome-owned actions cancel the handoff when the attempt fails or its reading is retired. */
+  current?: () => boolean;
+  /** When the action already uses the frame's stable announcer, the handoff note is visual only. */
+  quiet?: boolean;
+}
 
 /** One poll's bounded freshness read in place of the list read; `identity` asks for the list read instead. */
 export type Freshness = (service: ServiceHost) => Promise<FreshnessResult>;
@@ -344,6 +356,11 @@ const focusKey = (root: HTMLElement, active = document.activeElement as HTMLElem
   // restoration returns only to the control with the same key, never to its first sibling.
   return { id: owner.dataset.testid!, index: owner === active ? -1 : focusables.indexOf(active), plan: picker ? null : planScope(owner), project: owner.closest<HTMLElement>('[data-project]')?.dataset.project ?? null, reading: !picker && !!active.closest(READING), state: owner.dataset.state ?? null, info: owner.closest<HTMLElement>('[data-info]')?.dataset.info ?? null, key: owner.dataset.focusKey ?? null };
 };
+const focusOwner = (root: HTMLElement, f: FocusKey) => [...root.querySelectorAll<HTMLElement>(`[data-testid="${CSS_ESCAPE(f.id)}"]`)].find(n =>
+  (f.id === 'plan-selector' || planScope(n) === f.plan)
+  && (n.closest<HTMLElement>('[data-project]')?.dataset.project ?? null) === f.project
+  && (n.dataset.state ?? null) === f.state && (n.closest<HTMLElement>('[data-info]')?.dataset.info ?? null) === f.info
+  && (n.dataset.focusKey ?? null) === f.key);
 
 /** Count controls removed by a successful read/dismissal hand focus on within the same scope only. */
 const COVERAGE_CONTROL = '[data-testid="incomplete-counts-toggle"],[data-testid="incomplete-counts-more"],[data-testid="incomplete-counts-dismiss"],[data-testid="incomplete-counts-retry"],[data-testid="incomplete-counts-reopen"]';
@@ -643,7 +660,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   let tidyReconcile = false;
   let handoff: (Handoff & { from: FocusKey }) | null = null;
   /** The hand-off's short notice, kept while focus stays on that heading (repaints rebuild the root). */
-  let handoffNote: { hook: string; notice: NonNullable<Handoff['notice']> } | null = null;
+  let handoffNote: { hook: string; notice: NonNullable<Handoff['notice']>; quiet?: boolean } | null = null;
   let digests: DigestController | null = null;
   let returnSummary: ReturnSummaryController | null = null;
   let returnScopeFresh = false;
@@ -665,15 +682,13 @@ export function startView<U>(spec: ViewSpec<U>) {
   // Created only for surfaces that show the inbox; continuation reads share the guarded proxy.
   let lastQuietHide = true;
   let quietClock = '';
-  let statusAnnouncer: HTMLElement | undefined;
+  const statusAnnouncer = el('p', 'ap-sr');
+  statusAnnouncer.dataset.testid = 'frame-status';
+  statusAnnouncer.setAttribute('role', 'status');
+  statusAnnouncer.setAttribute('aria-atomic', 'true');
+  mount.after(statusAnnouncer);
   let statusAnnouncement = 0;
   function announceStatus(text: () => string, current = () => true) {
-    if (!statusAnnouncer) {
-      statusAnnouncer = el('p', 'ap-sr');
-      statusAnnouncer.setAttribute('role', 'status');
-      statusAnnouncer.setAttribute('aria-atomic', 'true');
-      mount!.after(statusAnnouncer);
-    }
     const node = statusAnnouncer, version = ++statusAnnouncement;
     node.textContent = '';
     requestAnimationFrame(() => { if (!disposed && version === statusAnnouncement && current() && node.isConnected) node.textContent = text(); });
@@ -1082,7 +1097,21 @@ export function startView<U>(spec: ViewSpec<U>) {
     for (const cache of [documents, histories]) cache.deleteWhere((_, key) => !keep.has(key));
   }
 
-  const gate = new RefreshGate(async (generation) => {
+  type InboxRetry = { generation: number; finish?: (ok: boolean | null) => void };
+  let activeInboxRefresh: InboxRetry | null = null, queuedInboxRetry: InboxRetry | null = null;
+  const gate = new RefreshGate(async generation => {
+    const attempt: InboxRetry = { generation, finish: queuedInboxRetry?.generation === generation ? queuedInboxRetry.finish : undefined };
+    if (queuedInboxRetry?.generation !== generation) queuedInboxRetry?.finish?.(null);
+    queuedInboxRetry = null;
+    activeInboxRefresh = attempt;
+    try { await refresh(generation); }
+    finally {
+      if (activeInboxRefresh === attempt) activeInboxRefresh = null;
+      attempt.finish?.(!disposed && generation === gate.current
+        ? !failure && inbox?.panel()?.model.availability === 'ready' : null);
+    }
+  });
+  async function refresh(generation: number) {
     // Visibility can arrive before SDK ready. No consumer context or read belongs to that phase;
     // onReady requests the initial refresh once account/locale/surface authority is available.
     if (!ctx || disposed) return;
@@ -1257,7 +1286,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
     schedule();
     plan(failure ? RETRY_MS : REFRESH_MS);
-  });
+  }
 
   function plan(ms: number) {
     if (timer) clearTimeout(timer);
@@ -1266,6 +1295,18 @@ export function startView<U>(spec: ViewSpec<U>) {
     timer = setTimeout(() => gate.request(), ms);
   }
   const retry = () => { if (timer) clearTimeout(timer); gate.request(); };
+  const retryInbox = () => new Promise<boolean | null>(finish => {
+    if (disposed || document.visibilityState === 'hidden') { finish(null); return; }
+    // If the ordinary poll is already reading this scope, its observation can settle the retry.
+    if (activeInboxRefresh?.generation === gate.current) {
+      activeInboxRefresh.finish?.(null);
+      activeInboxRefresh.finish = finish;
+      return;
+    }
+    queuedInboxRetry?.finish?.(null);
+    queuedInboxRetry = { generation: gate.current, finish };
+    retry();
+  });
 
   const cleanupContext = () => JSON.stringify([ctx?.connection?.account ?? '', identity, session?.id ?? null, directory, scopeKey(currentScope())]);
   const pinContext = (vc: ViewContext<U>) => JSON.stringify([contextGeneration, cleanupContext(), vc.quiet.hide, spec.reading?.(vc)?.scope]);
@@ -1728,6 +1769,8 @@ export function startView<U>(spec: ViewSpec<U>) {
 
   function context(): ViewContext<U> {
     const actionContext = cleanupContext();
+    const generation = contextGeneration;
+    const currentContext = () => !disposed && document.visibilityState !== 'hidden' && contextGeneration === generation && actionContext === cleanupContext();
     const confirmation = cleanup.target;
     const tidyState = cleanup.tidy;
     const tidyConfirm = tidyState?.confirmation;
@@ -1775,7 +1818,8 @@ export function startView<U>(spec: ViewSpec<U>) {
       overlay,
       invalidate: bump,
       updateUi: (fn) => applyUi(fn(ui)),
-      retry, sessionSubscriptions: live.sessionSubscriptionCount,
+      retry, retryInbox, currentContext, announce: (text, current) => announceStatus(() => text(language.snapshot().language), () => currentContext() && current()),
+      sessionSubscriptions: live.sessionSubscriptionCount,
       handoff: (h) => { const from = focusKey(mount!); handoff = from ? { ...h, from } : null; },
       detail: (p) => { const c = details.get(p.key); return c ? c.value : null; },
       document: (p) => documents.read(p.key, docPin(p)) ?? null,
@@ -2160,8 +2204,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (back && !restored && !(back.reading && !sameReading)) {
       // Focus inside a plan returns only to that same plan (source + ID), never a same-ID item elsewhere.
       const f = back;
-      const candidates = [...root.querySelectorAll<HTMLElement>(`[data-testid="${CSS_ESCAPE(f.id)}"]`)];
-      const owner = candidates.find((n) => (f.id === 'plan-selector' || planScope(n) === f.plan) && (n.closest<HTMLElement>('[data-project]')?.dataset.project ?? null) === f.project && (n.dataset.state ?? null) === f.state && (n.closest<HTMLElement>('[data-info]')?.dataset.info ?? null) === f.info && (n.dataset.focusKey ?? null) === f.key);
+      const owner = focusOwner(root, f);
       const target = f.index < 0 ? owner : owner?.querySelectorAll<HTMLElement>(FOCUSABLE)[f.index];
       if (!target && sameReading && article && (f.id.startsWith('preview-item-') || f.id === 'preview-toggle')) {
         backFallback = article.querySelector<HTMLElement>('[data-testid="preview-toggle"] button') ?? article.querySelector<HTMLElement>(TASKS_HEADING);
@@ -2177,7 +2220,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         const note = document.createElement('p');
         note.className = 'ap-note ap-handoff-notice';
         note.dataset.testid = 'focus-handoff-notice';
-        note.setAttribute('role', 'status');
+        if (!handoffNote.quiet) note.setAttribute('role', 'status');
         const locale = language.snapshot().language;
         const text = typeof handoffNote.notice === 'function' ? handoffNote.notice(at, locale) : handoffNote.notice;
         const name = (at.dataset.handoffName ?? at.textContent ?? '').trim().slice(0, 120);
@@ -2249,21 +2292,22 @@ export function startView<U>(spec: ViewSpec<U>) {
    */
   function resolveHandoff(root: HTMLElement, before: FocusKey | null): HTMLElement | null {
     const h = handoff!;
+    if (h.current && !h.current()) { handoff = null; return null; }
     const owns = document.hasFocus();
     const active = document.activeElement as HTMLElement | null;
     const lost = owns && (!active || active === document.body || !active.isConnected);
     // The user moved on (another control, another frame) before the action's result painted.
-    if (!owns || (before && (before.id !== h.from.id || before.plan !== h.from.plan))) { handoff = null; return null; }
+    if (!owns || (before && (before.id !== h.from.id || before.plan !== h.from.plan || before.info !== h.from.info || before.key !== h.from.key))) { handoff = null; return null; }
     const hook = (id: string) => { const owner = root.querySelector<HTMLElement>(`[data-testid="${CSS_ESCAPE(id)}"]`); return owner?.matches(FOCUSABLE) ? owner : owner?.querySelector<HTMLElement>('button') ?? owner ?? null; };
-    const fromPainted = [...root.querySelectorAll<HTMLElement>(`[data-testid="${CSS_ESCAPE(h.from.id)}"]`)].some((n) => planScope(n) === h.from.plan);
+    const fromPainted = focusOwner(root, h.from);
     const to = h.to ? hook(h.to) : null;
-    if (to && (lost || (fromPainted && root.querySelector(`[data-testid="${CSS_ESCAPE(h.from.id)}"]`)?.contains(active)))) {
+    if (to && (lost || fromPainted?.contains(active))) {
       to.focus({ preventScroll: true }); handoff = null; return null;
     }
     if (fromPainted) {
       // Not finished, or finished without removing it (e.g. a refused action): a control that was
       // disabled while busy lost focus to body; give it back once it is usable again.
-      const again = hook(h.from.id) as HTMLButtonElement | null;
+      const again = (h.from.index < 0 ? fromPainted : fromPainted.querySelectorAll<HTMLElement>(FOCUSABLE)[h.from.index]) as HTMLButtonElement | undefined;
       if (lost && again && !again.disabled) again.focus({ preventScroll: true });
       return null;
     }
@@ -2275,7 +2319,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     // keeps focus on them; the notice is drawn by the caller's notice step.
     heading.focus({ preventScroll: true });
     const notice = typeof h.notice === 'function' ? h.notice(heading, language.snapshot().language) : h.notice;
-    handoffNote = notice && heading.dataset.testid && h.notice ? { hook: heading.dataset.testid, notice: h.notice } : null;
+    handoffNote = notice && heading.dataset.testid && h.notice ? { hook: heading.dataset.testid, notice: h.notice, quiet: h.quiet } : null;
     return heading;
   }
 
