@@ -132,6 +132,14 @@ summary:focus-visible,.ap-link:focus-visible,pre:focus-visible,.ap-tasks-h:focus
 .ap-region-h:focus{outline:none;box-shadow:inset 0 0 0 2px var(--oc-focus)}
 :is([data-testid="plan-title"],[data-testid="status-plan-title"],[data-testid="setup-status-heading"],[data-testid="setup-needed"],[data-testid="empty-state"],[data-testid="unscoped-state"]):focus{outline:none;box-shadow:0 0 0 2px var(--oc-focus);border-radius:4px}
 .ap-handoff-notice{margin:0}
+/* Apply both theme colors at once. The kit's button transition can leave light text
+   on a light surface (or dark text on a dark one) while the rest of the guest switches. */
+:root .oc-sdk-btn{transition:none}
+/* Use readable muted text for disabled or busy footer alerts in light mode only;
+   keep the kit's half opacity in dark mode. Forced colours use GrayText below. */
+@media(forced-colors:none){
+:root[data-oc-theme="light"] .ap-footer-alerts .oc-sdk-btn:is(:disabled,[aria-disabled="true"]){color:var(--oc-muted);opacity:1}
+}
 /* SDK widgets mark focus only with the hover tint (or not at all): the app adds a focus-token ring */
 .ap .oc-sdk-btn:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-plan-list [role="listbox"]:focus-visible [role="option"][data-active="true"]{box-shadow:inset 0 0 0 2px var(--oc-focus)}
@@ -1079,6 +1087,7 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 @media(pointer:coarse){.ap-more-row,.ap-more .ap-actions-btn,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-view-filter,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn{min-height:44px;min-width:44px}}
 [data-device-pointer="coarse"] :is(.ap-more-row,.ap-more .ap-actions-btn,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-view-filter,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn){min-height:44px;min-width:44px}
 @media(forced-colors:active){
+:root[data-oc-theme] .oc-sdk-btn:is(:disabled,[aria-disabled="true"]){color:GrayText;opacity:1}
 .ap-more-popup,.ap-more .ap-actions-btn,.ap-surface-view-switch .oc-sdk-btn,.ap-view-filter{border:1px solid ButtonText}
 .ap-view-filter[aria-pressed="true"],.ap-activity-button[aria-pressed="true"]{border-color:Highlight;outline:1px solid Highlight;outline-offset:-2px;forced-color-adjust:none;background:Canvas;color:Highlight}
 .ap-view-filter:focus-visible{outline:2px solid Highlight;outline-offset:2px}

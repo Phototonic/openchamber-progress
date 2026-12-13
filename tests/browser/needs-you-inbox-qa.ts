@@ -125,6 +125,44 @@ const click = async (f: string, selector: string, touch = false, duringPress?: (
 const tabTo = async (f: string, selector: string, backwards = false) => { await guest(f, 'w.focus();return true'); for (let i = 0; i < 100; i++) { if (await guest<boolean>(f, `return !!d.activeElement?.matches(${js(selector)})`)) return; await key('Tab', backwards); } throw Error(`Tab never reached ${selector}`); };
 const progressUi = progressInput({ guest, wait: (surface, condition, _label, ms) => wait(surface, condition, ms), click });
 const shot = async (name: string) => { const r = await c.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }); writeFileSync(join(artifacts, `${name}.png`), Buffer.from(r.data, 'base64')); };
+const footerRetry = '[data-testid="rail-footer"] [data-testid="needs-you-retry"] button';
+const controlSelectors = [
+  '[data-testid="plan-view-list"] button[aria-pressed="true"]',
+  '[data-testid="plan-view-map"] button[aria-pressed="false"]',
+  '[data-testid="stale-banner"] button',
+  footerRetry,
+];
+const controlContrast = (state: 'normal' | 'busy' | 'disabled') => guest<{ ratio: number; color: string; opacity: string }[]>('panel', `
+  const pixel=()=>{const c=d.createElement('canvas');c.width=c.height=1;return c.getContext('2d',{willReadFrequently:true})};
+  const x=pixel(), ink=pixel();
+  const paint=(ctx,color)=>{ctx.fillStyle=color;ctx.fillRect(0,0,1,1)};
+  const lum=rgb=>rgb.reduce((s,v,i)=>{v/=255;return s+(v<=.04045?v/12.92:((v+.055)/1.055)**2.4)*[.2126,.7152,.0722][i]},0);
+  return ${js(state === 'normal' ? controlSelectors : [footerRetry])}.map(selector=>{
+    const n=d.querySelector(selector), state=${js(state)};
+    const attrs=state==='busy'?{'aria-busy':'true','aria-disabled':'true'}:state==='disabled'?{disabled:''}:{};
+    const prior=Object.keys(attrs).map(name=>[name,n.getAttribute(name)]);
+    try {
+      // Style probes only: production retry still uses the normal label on this base.
+      for(const [name,value] of Object.entries(attrs))n.setAttribute(name,value);
+      const button=w.getComputedStyle(n), color=w.getComputedStyle(n.lastElementChild??n).color;
+      const layers=[];for(let a=n.parentElement;a;a=a.parentElement)layers.unshift(w.getComputedStyle(a).backgroundColor);
+      if(button.backgroundImage!=='none')throw Error('Measure the idle button without its hover/focus overlay: '+selector);
+      const rendered=text=>{
+        x.clearRect(0,0,1,1);ink.clearRect(0,0,1,1);
+        for(const layer of layers)paint(x,layer);
+        paint(ink,button.backgroundColor);
+        if(text)paint(ink,color);
+        x.globalAlpha=Number(button.opacity);x.drawImage(ink.canvas,0,0);x.globalAlpha=1;
+        return [...x.getImageData(0,0,1,1).data].slice(0,3);
+      };
+      const foreground=rendered(true),background=rendered(false),a=lum(foreground),b=lum(background);
+      return {selector,foreground,background,ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05),
+        color,fill:button.backgroundColor,opacity:button.opacity};
+    } finally {
+      for(const [name,value] of prior)if(value===null)n.removeAttribute(name);else n.setAttribute(name,value);
+    }
+  });
+`);
 const count = (n: number) => `d.querySelector('[data-testid="needs-you-count"]')?.dataset.count==='${n}'`;
 const row = (id: string) => `[data-testid="needs-you-row"][data-task="${id}"]`;
 const open = (id: string) => `${row(id)} .ap-inbox-open`;
@@ -425,7 +463,44 @@ try {
   check('quiet-link-explicitly-widens', true);
   await evaluate(`qa.session=${js(S.M)};qa.ready();true`); await wait('panel', count(2));
   fail = true; await wait('panel', `!!d.querySelector('[data-testid="needs-you-stale"]')`);
-  check('failed-read-not-empty', await guest('panel', `return !!d.querySelector('[data-testid="needs-you-retry"]')`)); await shot('failed-read'); fail = false;
+  check('failed-read-not-empty', await guest('panel', `return !!d.querySelector('[data-testid="needs-you-retry"]')`));
+  await progressUi.view('panel', 'list');
+  await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+  await guest('panel', `d.activeElement?.blur()`);
+  const contrast = [];
+  const showTheme = async (locale: string, theme: 'light' | 'dark') => {
+    await evaluate(`qa.locale=${js(locale)};qa.dark=${theme === 'dark'};qa.ready();true`);
+    await wait('panel', `d.documentElement.lang===${js(locale)} && d.documentElement.dataset.ocTheme===${js(theme)} && ${js(controlSelectors)}.every(s=>d.querySelector(s))`);
+  };
+  const settleControls = () => guest('panel', `return Promise.allSettled(${js(controlSelectors)}.flatMap(s=>d.querySelector(s).getAnimations().map(a=>a.finished)))`);
+  for (const locale of ['en', 'zh-CN']) {
+    // Set the language before measuring. A locale repaint can replace buttons and hide a theme tween.
+    await showTheme(locale, 'dark');
+    await settleControls();
+    for (const theme of ['light', 'dark'] as const) {
+      await showTheme(locale, theme);
+      // Sample while a color transition would still be in progress, not just after it settles.
+      await guest('panel', 'return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r)))');
+      contrast.push({ locale, theme, state: 'normal', controls: await controlContrast('normal') });
+      await shot(`stale-controls-${locale}-${theme}`);
+      await settleControls();
+      if (locale === 'en') for (const state of ['normal', 'busy', 'disabled'] as const) {
+        contrast.push({ locale, theme, state, settled: true, controls: await controlContrast(state) });
+      }
+    }
+  }
+  // WCAG exempts unavailable controls. Keep disabled or busy footer retries readable in light mode too.
+  check('stale-control-label-contrast', contrast.every(({ theme, state, controls }) =>
+    (theme === 'dark' && state !== 'normal') || controls.every(c => c.ratio >= 4.5)), contrast);
+  await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+  await wait('panel', `w.matchMedia('(forced-colors: active)').matches`);
+  const grayText = await guest<string>('panel', `const n=d.createElement('span');n.style.color='GrayText';d.body.append(n);const color=w.getComputedStyle(n).color;n.remove();return color`);
+  const [forcedBusy] = await controlContrast('busy');
+  check('forced-colors-busy-retry-uses-gray-text', forcedBusy.color === grayText && forcedBusy.opacity === '1', { grayText, ...forcedBusy });
+  await c.send('Emulation.setEmulatedMedia', { features: [] });
+  await evaluate(`qa.locale='en';qa.dark=false;qa.ready();true`);
+  await wait('panel', `d.documentElement.lang==='en' && d.documentElement.dataset.ocTheme==='light'`);
+  fail = false;
   // A successful Retry at the bar removes its line and hands focus to the entry, announcing why.
   await click('panel', '[data-testid="needs-you-retry"] button');
   await wait('panel', `!d.querySelector('[data-testid="needs-you-stale"]')`);
