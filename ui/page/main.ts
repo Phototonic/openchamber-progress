@@ -117,6 +117,7 @@ function rowAttention(p: PlanView) {
 }
 let reveals = 0;
 let revealed = 0;
+let pendingDetailReveal: { token: number; owner: string; top: number; focus: Element | null } | null = null;
 /**
  * "View current task" from the History digest or a search task hit. `detail`: wait (still on
  * History) for complete current detail of the same plan at the listed revision; a task no longer in
@@ -602,7 +603,7 @@ startView<Ui>({
     footer(root, vc, plan);
   },
   // An explicit selection reveals its detail once; later paints (polls, task jumps) never scroll back to it.
-  afterPaint(root, vc) {
+  afterPaint(root, vc, previousPageScroll, previousFocus) {
     shell.afterPaint(root);
     if (plansMenu && !root.contains(plansMenu.root)) { plansMenu.dispose(); plansMenu = null; }
     plansMenu?.refresh();
@@ -610,6 +611,7 @@ startView<Ui>({
     captures.endPaint();
     const input = root.querySelector<HTMLInputElement>('#ap-search-q');
     if (caret && input && document.activeElement === input) input.setSelectionRange(caret[0], caret[1]);
+    revealBoardDetail(root, vc, previousPageScroll, previousFocus);
     currentTask(root, vc);
     boardMap.afterPaint(root, vc, vc.read ? selectedPlan(vc) : null, progressTab);
     // Once: the Filters trigger or heading after it closed or opened, or a fold's own toggle (its
@@ -623,15 +625,42 @@ startView<Ui>({
       target?.focus({ preventScroll: true });
       if (f.to === 'fold' && f.notice && target && document.activeElement === target) say(copy(vc.env.locale)[f.notice]);
     }
-    if (!vc.ui.reveal || vc.ui.reveal === revealed) return;
-    revealed = vc.ui.reveal;
-    if (window.matchMedia('(min-width: 820px)').matches) return;
-    root.querySelector('[data-testid="plan-detail"]')?.scrollIntoView({ block: 'start' });
   },
   missingFocus: missingMapPreviewFocus,
   preserveFocus: (previous, next) => { preserveMapFocus(previous, next); preserveLiveSelects(previous, next); focusRegroupedPlan(previous, next); preserveQuietSwitch(previous, next); },
   reconcilePaint: retainBoardList,
 });
+
+/** A loading pane may fit without scrolling. Only spend the selection's reveal on a settled pane. */
+function revealBoardDetail(root: HTMLElement, vc: ViewContext<Ui>, previousPageScroll: number, previousFocus: Element | null) {
+  const { reveal, selected, tab } = vc.ui;
+  const waiting = pendingDetailReveal?.token === reveal ? pendingDetailReveal : null;
+  pendingDetailReveal = null;
+  if (!reveal || reveal === revealed) return;
+
+  const owner = ownerOf(vc);
+  const detail = root.querySelector<HTMLElement>('[data-testid="plan-detail"]');
+  // Task hits have their own canonical reveal; the pane scroll must not override it.
+  const taskHit = pendingTask?.origin === 'search' && pendingTask.key === selected;
+  const plan = selectedPlan(vc) ?? (isSearching(vc) ? search.selectedPlan() : null);
+  const canReveal = detail && plan && plan.key === selected && !shell.activePanel && !taskHit
+    && !window.matchMedia('(min-width: 820px)').matches
+    && (!waiting || waiting.owner === owner && waiting.top === previousPageScroll && waiting.focus === previousFocus);
+  if (canReveal && (tab === 'progress' || tab === 'map')) {
+    const part = vc.detail(plan);
+    const mapLoading = tab === 'map' && detail.querySelector('[data-testid="map-state"][data-state="loading"]');
+    if (!part || part.state === 'loading' || part.state === 'ready' && (viewChoice.current.pending || mapLoading)) {
+      // Compare the focus from before replacement with the focus this paint leaves behind.
+      // This treats a restored control as continuity, not as the reader moving on.
+      const doc = root.ownerDocument;
+      pendingDetailReveal = { token: reveal, owner, top: doc.scrollingElement?.scrollTop ?? 0,
+        focus: doc.hasFocus() ? doc.activeElement : null };
+      return;
+    }
+  }
+  revealed = reveal;
+  if (canReveal) detail.scrollIntoView({ block: 'start' });
+}
 
 /** A poll may move a pointer-focused active row into a closed Finished fold.
  * Preserve the user's fold choice; hand focus to its toggle once instead of
