@@ -156,6 +156,7 @@ const pointerHint = (device: ViewContext<unknown>['device']): 'coarse' | 'fine' 
  * hint, the `(pointer: coarse)` media query. Never an identity or permission signal. */
 /** Smallest rail canvas kept when the room above the footer bar is smaller still. */
 const RAIL_MAP_FLOOR = 96;
+const MAP_FRAME_PADDING = 32;
 /**
  * Height of the interactive canvas for its frame, pointer and laid-out content height (CSS length).
  * The rail has a host-sized viewport (only Work Status requests height sync). On the rail the canvas
@@ -163,7 +164,7 @@ const RAIL_MAP_FLOOR = 96;
  * document top (`--ap-map-top`, measured after each paint) and the measured bar
  * (`--ap-rail-footer-height`), never below a small floor. Without a bar, or until both are measured,
  * the room does not bind, so a short rail without a bar keeps the 320 px floor. The board is never
- * bounded by either.
+ * bounded by either. Its wide plan-only minimum is applied separately by the map container query.
  */
 export function mapViewportHeight(frame: 'board' | 'rail', coarse: boolean, content: number): string {
   if (frame === 'board') return `min(${content}px, ${coarse ? '300px' : '64vh'})`;
@@ -1305,8 +1306,13 @@ export function createDependencyMapView(): DependencyMapView {
       const paddedRow = singleRow(layout) && (v.frame === 'board' || v.coarse);
       const content = !layout.order.length ? 180 : paddedRow
         ? layout.metrics.height + 2 * 48
-        : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 32);
+        : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + MAP_FRAME_PADDING);
       viewport.style.height = mapViewportHeight(v.frame, !!v.coarse, content);
+      if (v.frame === 'board' && !v.coarse) {
+        const { height, rowGap } = layout.metrics;
+        // Four full-size rows in the canvas, plus framing room and the two viewport borders.
+        viewport.style.setProperty('--ap-map-plan-board-floor', `${4 * height + 3 * rowGap + MAP_FRAME_PADDING + 2}px`);
+      }
       if (v.frame === 'rail' && railTop !== null) viewport.style.setProperty('--ap-map-top', `${railTop}px`);
     }
     if (b) {
@@ -1809,7 +1815,7 @@ export function createDependencyMapView(): DependencyMapView {
     viewport.setAttribute('aria-label', copy.map);
     const helpId = `${uid}-help`;
     const paddedRow = singleRow(layout) && (v.frame === 'board' || v.coarse);
-    const content = paddedRow ? layout.metrics.height + 2 * 48 : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 32);
+    const content = paddedRow ? layout.metrics.height + 2 * 48 : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + MAP_FRAME_PADDING);
     viewport.style.height = mapViewportHeight(v.frame, v.coarse, content);
     if (v.frame === 'rail' && railTop !== null) viewport.style.setProperty('--ap-map-top', `${railTop}px`);
     viewport.dataset.interactive = '';
