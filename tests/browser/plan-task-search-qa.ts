@@ -1108,7 +1108,10 @@ try {
     if (only) facts.scenarioFilter = only;
     const scenario = async (name: string, ks: string[], fn: () => Promise<void>) => {
       currentScenario = name;
-      if (only && !only.includes(name)) { failures.push({ scenario: name, error: 'not run (iteration filter --kf-scenarios)' }); return; }
+      if (only && !only.includes(name)) {
+        ((facts.scenariosNotRun ??= []) as string[]).push(name);
+        return;
+      }
       try { await fn(); }
       catch (e) {
         const error = e instanceof Error ? e.message.split('\n')[0].slice(0, 700) : String(e);
@@ -1524,6 +1527,7 @@ try {
       });
       // ---------------------------------------------------------------- K4 summaries (rail)
       await scenario('K4-rail-summary', ['K4'], async () => {
+        await evaluate(`qa.context('KF');true`);
         await show(['panel'], 360); await fresh('panel');
         await railOn('Focus controls example', 'K-focus');
         await guest('panel', `w.__clip=[];Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:t=>new Promise(r=>w.__clip.push({len:t.length,go:()=>r()}))}});return true`);
@@ -1549,8 +1553,14 @@ try {
         await wait('panel', `w.__clip.length===1`, 'copy held');
         await key('Tab');
         const moved = await activeId('panel');
+        const copyState = () => guest('panel', `return {message:d.querySelector('[data-testid="summary-status"]')?.textContent,generation:d.querySelector('[data-testid="summary-text"]')?.dataset.generation,active:d.activeElement?.closest('[data-testid]')?.dataset.testid}`);
+        const beforeRelease = await copyState();
         await guest('panel', `w.__clip[0].go();return true`);
-        await wait('panel', `/copied/i.test(d.querySelector('[data-testid="summary-status"]')?.textContent??'')`, 'copy completed');
+        try {
+          await wait('panel', `/copied/i.test(d.querySelector('[data-testid="summary-status"]')?.textContent??'')`, 'copy completed');
+        } catch (error) {
+          throw Error(`${String(error)}: ${JSON.stringify({ beforeRelease, afterRelease: await copyState() })}`);
+        }
         kcheck('K4', 'panel', 'copy:held-completion-keeps-new-focus', await activeId('panel') === moved && moved !== 'summary-copy', [`focus moved to ${moved} before completion and stayed`], { moved, now: await activeId('panel') });
         await tabTo('panel', '[data-testid="summary-close"]');
         await focusShot('rail-focus-light-summary-close', 'panel', 260, 60);

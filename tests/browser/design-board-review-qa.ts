@@ -8,8 +8,6 @@ export type BoardReviewCheck = 'menu' | 'finished' | 'cancelled' | 'keyboard-fin
 export async function designBoardReviewQa(q: Parameters<typeof designRefactorQa>[0], which: BoardReviewCheck) {
   const { guest, wait, show, click, check, evaluate, shot } = q;
   const input = boardInput(q);
-  // At narrow width the detail/actions sit below the open Filters panel, so
-  // real pointer input can reach the menu trigger rather than its overlay.
   await show(['page'], which === 'menu' ? 360 : 1100);
   await input.openFilters();
   const current = '[data-testid="cleanup-visible"] button';
@@ -23,18 +21,24 @@ export async function designBoardReviewQa(q: Parameters<typeof designRefactorQa>
   if (which === 'menu') {
     await input.selectPlan('[data-testid="plan-row-P-calm-no-edges"][data-source="source-design"]');
     await wait('page', `d.querySelector('[data-testid="plan-P-calm-no-edges"] .ap-tasks[data-complete]')`, 'List before More');
+    // The current narrow chooser has replaced the tall, expanded plan list
+    // used by the original repro. Provide equivalent space so the press
+    // reaches More outside Filters, not a control inside the overlay.
+    await guest('page', `const gap=d.createElement('style');gap.id='qa-filter-menu-space';gap.textContent='.ap-board { margin-block-start: 550px; }';d.head.append(gap);return true`);
     await input.openFilters();
-    await guest('page', `w.__reviewMenuRoot=d.getElementById('root').firstElementChild;return true`);
+    await guest('page', `w.__reviewMenuRoot=d.getElementById('root').firstElementChild;d.addEventListener('pointerdown',event=>{w.__reviewPress={more:!!event.target.closest('[data-testid="more-trigger"]'),filters:!!event.target.closest('.ap-filters-owner')}},{capture:true,once:true});return true`);
     await click('page', '[data-testid="more-trigger"]');
     await guest('page', `return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r)))`);
     const menuState = await guest('page', `const n=d.querySelector('[data-testid="more-trigger"]'),r=n.getBoundingClientRect(),hit=d.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {menu:!!d.querySelector('[data-testid="more-popup"]'),hidden:d.querySelector('[data-testid="board-filters"]').hidden,sameRoot:d.getElementById('root').firstElementChild===w.__reviewMenuRoot,active:d.activeElement?.dataset.testid,hit:hit?.closest('[data-testid]')?.dataset.testid}`);
-    check('review:filters-to-plan-actions:menu-survives-dismissal', menuState.menu && menuState.hidden, [JSON.stringify(menuState)]);
+    const press = await guest<{ more: boolean; filters: boolean } | null>('page', `return w.__reviewPress??null`);
+    check('review:filters-to-plan-actions:pointer-lands-outside', press?.more === true && !press.filters, [JSON.stringify(press)]);
+    check('review:filters-to-plan-actions:menu-survives-dismissal', menuState.menu && menuState.hidden && menuState.sameRoot, [JSON.stringify(menuState)]);
     check('review:more:retired-task-view-not-mounted', await guest('page', `return !d.querySelector('[id$="-task-view"],[data-testid="focus-controls"]')`));
     const option = await guest<number>('page', `return [...d.querySelectorAll('[data-testid="more-popup"] [role="menuitem"]')].findIndex(n=>n.dataset.testid==='more-sessions')`);
     if (option < 0) throw Error('More has no Sessions item');
     await q.key('Home'); if (option) await q.key('ArrowDown', option); await q.key('Enter');
     await wait('page', `d.querySelector('[data-testid="surface-panel-sessions"]')`, 'newly opened menu remains usable');
-    check('review:filters-to-plan-actions:menu-action-works', await guest('page', `return !d.querySelector('[data-testid="more-popup"]')&&!!d.querySelector('[data-testid="surface-panel-sessions"]')`));
+    check('review:filters-to-plan-actions:menu-action-works', await guest('page', `return !d.querySelector('[data-testid="more-popup"]:not([hidden])')&&!!d.querySelector('[data-testid="surface-panel-sessions"]')`));
     // Capture only after using the menu: screenshot setup scrolls the root, and
     // the SDK correctly dismisses an open menu on an outside scroll.
     await shot('review-filters-menu-action-used', '[data-testid="progress-root"]', 0, 2000, 'page');
@@ -42,6 +46,7 @@ export async function designBoardReviewQa(q: Parameters<typeof designRefactorQa>
     await input.openFilters();
     check('review:filters-to-plan-actions:trigger-reopens-after-local-dismissal', await guest('page', `return !d.querySelector('[data-testid="board-filters"]').hidden`));
     await input.closeFilters();
+    await guest('page', `d.getElementById('qa-filter-menu-space').remove();return true`);
     return;
   }
   if (!q.seedDesignRegroup || !q.finishDesignRegroup || !q.setCapture) throw Error('Recorded regroup fixture seams required');

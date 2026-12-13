@@ -422,7 +422,12 @@ try {
   await new Promise((r) => setTimeout(r, 7_000));
   const window7 = (await requests()).slice(idle);
   const lists = window7.filter((q) => q.frame === 'panel' && q.path === '/v1/plans');
-  check('I2:cadence-reuses-list-poll', lists.length >= 1 && lists.length <= 3 && lists.every((q) => q.intent === '1') && window7.filter((q) => q.path === '/v1/plan').length === 0, window7.map((q) => `${q.frame} ${q.path} ${q.intent}`));
+  const detail = window7.filter((q) => q.path === '/v1/plan');
+  // Work Status does not request the delegation extension. Its own selected
+  // plan can finish one ordinary read at the window boundary; it cannot fan out.
+  check('I2:cadence-reuses-list-poll', lists.length >= 1 && lists.length <= 3 && lists.every((q) => q.intent === '1')
+    && detail.length <= 1 && detail.every((q) => q.frame === 'status' && q.method === 'GET' && q.intent === null && q.cursor === null && q.plan === 'plan-alpha'),
+  window7.map((q) => `${q.frame} ${q.path} ${q.intent}`));
   const sent = await evaluate<string[]>(`qa.messages.slice(${msgs}).map(m=>m.type)`);
   check('I2:no-writes-session-switch-or-surface-open', (await requests()).every((q) => q.method === 'GET') && !sent.includes('open-session') && !sent.includes('open-surface'), sent);
 

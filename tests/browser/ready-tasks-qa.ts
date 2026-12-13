@@ -417,8 +417,23 @@ try {
   await wait('panel', `d.activeElement?.dataset.testid==='item-W'`);
   await guest('panel', `window.qaOldButton=d.querySelector('li[data-testid="item-K"] [data-dep="W"] button');return true`);
   const samePlanShown = `d.querySelector('article[data-testid="plan-P-same"]')||JSON.parse(d.querySelector('[data-map-identity]')?.dataset.mapIdentity??'[]')[6]==='P-same'`;
+  const selectSamePlan = async () => {
+    // B participates in P-ready through a link, so switching to B need not
+    // deselect it. Choose B's other plan explicitly before testing restoration.
+    const picker = '[data-testid="plan-selector"] .oc-sdk-trigger';
+    await wait('panel', `d.querySelector('${picker}')`, 'rail chooser');
+    if (!await guest<boolean>('panel', `return !!(${samePlanShown})`)) {
+      await click('panel', picker);
+      const options = '.oc-sdk-popup [role="option"]';
+      await wait('panel', `d.querySelector('${options}[id$="/P-same"]')`, 'P-same offered to B');
+      const index = await guest<number>('panel', `return [...d.querySelectorAll('${options}')].findIndex(n=>n.id.endsWith('/P-same'))`);
+      if (index < 0) throw Error('P-same no longer offered');
+      await key('Home'); if (index) await key('ArrowDown', index); await key('Enter');
+    }
+    await wait('panel', samePlanShown, 'B shows P-same');
+  };
   await context('B');
-  await wait('panel', samePlanShown, 'B shows P-same');
+  await selectSamePlan();
   check('Q6:no-cross-plan-focus-restore', await guest('panel', `return !d.activeElement?.closest('[data-testid="plan-P-same"],[data-testid="map-region"]')`), await guest('panel', `return d.activeElement?.dataset.testid??d.activeElement?.tagName`));
   check('Q6:stale-button-inert', await guest('panel', `window.qaOldButton.click();return !d.activeElement?.closest('article')&&!d.querySelector('[data-testid="focus-notice"]')?.textContent`));
 
@@ -427,7 +442,7 @@ try {
   await context('E');
   await wait('panel', `qa.held.length===1&&d.querySelector('article[data-testid="plan-P-boundary"] [data-testid="detail-loading"]')&&!d.querySelector('${rd}[data-complete]')`, 'E detail held');
   await context('B');
-  await wait('panel', samePlanShown, 'B shows P-same again');
+  await selectSamePlan();
   await context(null);
   await wait('panel', `d.querySelector('[data-testid="unscoped-state"]')`);
   const mark = (await requests()).length;
@@ -475,8 +490,9 @@ try {
   await wait('panel', `d.querySelector('li[data-testid="item-R"]')`);
   await progressUi.expand('panel','R');
   check('Q6:unverified-binding-no-selected-claim', await guest('panel', `return !d.querySelector('[data-assignment="selected"]')`));
-  await evaluate(`qa.binding={sourceId:'source-ready',verified:true};true`);
-  await wait('panel', `d.querySelector('[data-testid="surface-header"]')&&!d.querySelector('[data-testid="surface-header"]').textContent.includes('OpenCode install not connected')`, 'verified binding observed', 12_000);
+  await evaluate(`qa.hold={surface:'panel',path:'/v1/plan',plan:'P-ready'};qa.binding={sourceId:'source-ready',verified:true};true`);
+  await wait('panel', `qa.held.length>0&&d.querySelector('[data-testid="detail-loading"]')&&!d.querySelector('${rd}[data-complete]')`, 'verified binding re-reads detail', 12_000);
+  await evaluate(`qa.release();true`);
   await progressUi.list('panel');
   await wait('panel', `d.querySelector('.ap-tasks[data-complete]')`);
   await progressUi.expand('panel','R');

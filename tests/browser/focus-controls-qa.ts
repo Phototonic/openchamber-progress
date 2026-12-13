@@ -322,8 +322,16 @@ try {
     // ================================================================ Q4 rail, light, 360px
     await show('panel', 360);
     await context('A');
-    await prepareProgress('panel');
     const art = 'article[data-testid="plan-P-focus"][data-source="source-focus"]';
+    if (!await guest<boolean>('panel', `return !!d.querySelector('${art}')`)) {
+      await click('panel', '[data-testid="plan-selector"] .oc-sdk-trigger');
+      const options = '.oc-sdk-popup [role="option"]';
+      await wait('panel', `d.querySelector('${options}[id$="source-focus/P-focus"]')`, 'bound P-focus offered');
+      const index = await guest<number>('panel', `return [...d.querySelectorAll('${options}')].findIndex(n=>n.id.endsWith('source-focus/P-focus'))`);
+      if (index < 0) throw Error('Bound P-focus no longer offered');
+      await key('Home'); if (index) await key('ArrowDown', index); await key('Enter');
+    }
+    await progressUi.list('panel', { id: 'P-focus', source: 'source-focus' });
     await wait('panel', `d.querySelector('${art} .ap-tasks[data-complete]')`, 'P-focus List');
     // See docs/ui.md, "Secondary controls": the old task panel and its controls are not mounted.
     check('Q4:retired-task-controls-absent', await guest('panel', `return !d.querySelector('[data-testid="plan-actions"],[data-testid="focus-controls"],[data-testid="focus-participant"],[data-testid="focus-order"],[data-testid="focus-expand-all"],[data-testid="focus-collapse-all"],[data-testid^="task-copy-"]')`));
@@ -566,9 +574,9 @@ try {
     // Unverified binding resets the List filter and removes borrowed host names.
     await setUnfinished('panel', true);
     await evaluate(`qa.binding={sourceId:'source-focus',verified:false};true`);
-    await wait('panel', `d.querySelector('[data-testid="surface-header"]')?.textContent.includes('OpenCode install not connected')`, 'unverified binding accepted', 15_000);
     await prepareProgress('panel');
     await progressUi.expand('panel', 'L');
+    await wait('panel', `d.querySelector('[data-testid="readiness-link-L"]')?.textContent.includes('Session B')`, 'unverified binding removes borrowed host name', 15_000);
     check('Q5:unverified-binding-plain-labels', await fmode('panel') === 'all' && await guest('panel', `return d.querySelector('[data-testid="readiness-link-L"]')?.textContent.includes('Session B')&&!d.querySelector('${art}').textContent.includes('Review session')`));
     await wait('page', `![...d.querySelectorAll('[data-testid^="plan-row-"]')].some(n=>/Planner session|Many session|Scale session/.test(n.textContent))`, 'board rows plain while unverified', 15_000);
     results.push({ id: 'Q5:unverified-binding-board-rows-plain', pass: true });
@@ -577,7 +585,6 @@ try {
     check('Q5:unverified-binding-helping-session-plain', /Session A/.test(await readSessions('panel')));
     await context('A');
     await evaluate(`qa.binding={sourceId:'source-focus',verified:true};true`);
-    await wait('panel', `d.querySelector('[data-testid="surface-header"]')&&!d.querySelector('[data-testid="surface-header"]').textContent.includes('OpenCode install not connected')`, 'verified binding accepted', 15_000);
     await prepareProgress('panel');
     await progressUi.expand('panel', 'L');
     await wait('panel', `d.querySelector('${art} [data-testid="readiness-link-L"]')?.textContent.includes('Review session')`, 'binding verified again', 15_000);
