@@ -282,7 +282,8 @@ const progressTab = (root: HTMLElement) => root.querySelector<HTMLElement>('[dat
  * `reveal`: the last explicit selection already given a chance to open its fold.
  */
 const board = { key: '', finished: new Map<string, boolean>(), filtersKey: '', filtersOpen: false, reveal: 0 };
-const rowCache = new Map<string, { signature: string; holder: HTMLElement }>();
+type PlanOptions = Parameters<typeof mountList>[1]['items'];
+const rowCache = new Map<string, { signature: string; holder: HTMLElement; env: Env; options?: PlanOptions; reorder?: string[] }>();
 let rowReading = '';
 let boardEpoch = 0;
 /** Where focus goes once after the next paint (the control that acted was replaced). */
@@ -1339,13 +1340,19 @@ function select(parent: Element, id: string, label: string, value: string, optio
 }
 
 /** A plan's status at a glance: one mark shape per lifecycle (and reported work), named. */
-function planMark(p: PlanView, locale: string) {
-  const t = copy(locale);
+function paintPlanMark(row: HTMLElement, p: PlanView, locale: string) {
   const kind: MarkStatus = p.lifecycle === 'completed' ? 'done' : p.lifecycle === 'cancelled' ? 'skipped' : p.lifecycle === 'failed' ? 'blocked' : p.working.length ? 'working' : 'pending';
+  const old = row.querySelector<HTMLElement>('.ap-plan-mark');
+  if (old?.dataset.status === kind && old.dataset.plan === p.lifecycle) return;
+  const t = copy(locale);
   const label = p.lifecycle === 'active' ? (p.working.length ? t.inProgress : t.active) : lifecycleLabel(p.lifecycle, resolveLanguage('auto', locale));
   const mark = statusMark(kind, { label, className: 'ap-plan-mark', locale });
   mark.dataset.plan = p.lifecycle;
-  return mark;
+  if (old) old.replaceWith(mark); else row.prepend(mark);
+}
+
+function planOptionMeta(p: PlanView) {
+  return p.counts?.total ? `${p.counts.done}/${p.counts.total}` : '—';
 }
 
 /**
@@ -1354,23 +1361,37 @@ function planMark(p: PlanView, locale: string) {
  * state are part of the row's name; a closed lifecycle, another or unverified setup stay visible
  * as badges.
  */
-function planRows(plans: PlanView[], selected: PlanView | null, env: Env, onSelect: (key: string) => void, label: string) {
+function planRows(plans: PlanView[], selected: PlanView | null, env: Env, onSelect: (key: string) => void, label: string, groupKey: string) {
   const t = copy(env.locale);
   if (rowReading !== board.key) { rowCache.clear(); rowReading = board.key; }
-  const key = `rows:${label}:${plans[0]?.key ?? ''}`;
-  const signature = JSON.stringify([plans, selected && plans.includes(selected) ? selected.key : null, env.locale, env.boundSource, [...env.unverifiedSources],
-    plans.map(p => [rowPlaces.get(p.key), trusted(p, env) ? coverageFor(p.ownerSessionId, p.directory, env.live) : null]),
-    plans.map(p => quietDays(p, env.now)), selection.mode, selection.mode ? [selection.version, frame?.cleanup.pending] : 0]);
+  const key = `rows:${groupKey}`;
+  const selectedId = selected && plans.includes(selected) ? selected.key : null;
+  const options: PlanOptions = selection.mode ? [] : plans.map((p) => {
+    const other = env.boundSource === null || p.sourceId !== env.boundSource;
+    const badge: { label: string; tone: Tone } | undefined = p.lifecycle === 'failed' ? { label: lifecycleLabel('failed', env.locale), tone: 'error' }
+      : p.lifecycle === 'cancelled' ? { label: lifecycleLabel('cancelled', env.locale), tone: 'neutral' }
+      : env.unverifiedSources.has(p.sourceId) ? { label: t.unverified, tone: 'warning' }
+      : other ? { label: t.other, tone: 'neutral' } : undefined;
+    return { id: p.key, title: p.title, meta: planOptionMeta(p), badge };
+  });
+  // A report can change recency, row details and decoration without changing
+  // selection. Patch those in place; compare only mount inputs we can't reuse.
+  const projected = options.map(({ id, title, badge }) => [id, title, badge] as const);
+  const signature = JSON.stringify([label, selectedId, env.locale,
+    selection.mode ? [plans, plans.map(p => quietDays(p, env.now)), selection.version, frame?.cleanup.pending]
+      : projected.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)]);
   const cached = rowCache.get(key);
   if (cached?.signature === signature && cached.holder.isConnected) {
+    cached.env = env;
+    cached.reorder = cached.options?.some(({ id }, i) => id !== plans[i]?.key) ? plans.map(p => p.key) : undefined;
     const placeholder = cached.holder.cloneNode(false) as HTMLElement;
     placeholder.dataset.unchangedRows = 'true';
     return placeholder;
   }
   const holder = el('div', 'ap-plan-rows');
   holder.dataset.retainKey = key;
-  rowCache.set(key, { signature, holder });
   if (selection.mode) {
+    rowCache.set(key, { signature, holder, env });
     const epoch = boardEpoch;
     holder.setAttribute('role', 'group'); holder.setAttribute('aria-label', label);
     for (const p of plans) {
@@ -1388,22 +1409,10 @@ function planRows(plans: PlanView[], selected: PlanView | null, env: Env, onSele
     }
     return holder;
   }
-  mountList(holder, {
-    ariaLabel: label,
-    // Partitions retain this scoped read's objects. A matching key from another
-    // list/read must not seed an SDK active option that this list cannot own.
-    selectedId: selected && plans.includes(selected) ? selected.key : null,
-    onSelect,
-    items: plans.map((p) => {
-      const s = summarize(p);
-      const other = env.boundSource === null || p.sourceId !== env.boundSource;
-      const badge: { label: string; tone: Tone } | undefined = p.lifecycle === 'failed' ? { label: lifecycleLabel('failed', env.locale), tone: 'error' }
-        : p.lifecycle === 'cancelled' ? { label: lifecycleLabel('cancelled', env.locale), tone: 'neutral' }
-        : env.unverifiedSources.has(p.sourceId) ? { label: t.unverified, tone: 'warning' }
-        : other ? { label: t.other, tone: 'neutral' } : undefined;
-      return { id: p.key, title: p.title, meta: s.total ? `${s.done}/${s.total}` : '—', badge };
-    }),
-  });
+  // Partitions retain the scoped read's objects; selectedId above only seeds an
+  // option belonging to this list, not a matching key from a different read.
+  mountList(holder, { ariaLabel: label, selectedId, onSelect, items: options });
+  rowCache.set(key, { signature, holder, env, options });
   const rows = holder.querySelectorAll<HTMLElement>('[role="option"]');
   plans.forEach((p, i) => {
     const row = rows[i];
@@ -1411,30 +1420,84 @@ function planRows(plans: PlanView[], selected: PlanView | null, env: Env, onSele
     row.dataset.testid = `plan-row-${p.id}`;
     row.dataset.source = p.sourceId;
     row.dataset.planKey = p.key;
-    row.dataset.revision = String(p.revision);
-    row.dataset.lifecycle = p.lifecycle;
-    row.prepend(planMark(p, env.locale));
-    paintRowAttention(row, p, env.locale);
-    const main = row.querySelector<HTMLElement>('.oc-sdk-row-main');
-    if (!main) return;
-    const quiet = quietAge(p, env); if (quiet) main.append(quiet);
-    const s = summarize(p);
-    const bar = segmentedBar(s, '');
-    if (bar) {
-      // Decorative: the row's done/total says it; no second progress-bar hook per row.
-      delete bar.dataset.testid;
-      bar.removeAttribute('role');
-      bar.removeAttribute('aria-label');
-      bar.setAttribute('aria-hidden', 'true');
-      bar.classList.add('ap-mini-bar');
-      main.append(bar);
-    }
-    const place = rowPlaces.get(p.key) ?? placeOf(p, env.live, env.boundSource, env.locale);
-    const trustedPlan = trusted(p, env);
-    const live = trustedPlan ? liveLabel(coverageFor(p.ownerSessionId, p.directory, env.live), env.locale).label : t.fromOther;
-    main.append(el('span', 'ap-sr', `, ${place.worktreeLabel}, ${recordedLabel(p, env)(p.ownerSessionId)}, ${live}`));
+    paintPlanOption(row, p, options[i], env);
   });
   return holder;
+}
+
+function reorderBoardOptions(holder: HTMLElement, options: PlanOptions, order: string[]) {
+  const list = holder.querySelector<HTMLElement & { moveBefore?: (node: Node, before: Node | null) => void }>('[role="listbox"]')!;
+  const rows = new Map([...list.querySelectorAll<HTMLElement>('[role="option"]')].map(row => [row.dataset.planKey!, row]));
+  for (let i = order.length - 1, next: HTMLElement | null = null; i >= 0; i--) {
+    const row = rows.get(order[i])!;
+    // Move the other rows around the selected option, without removing or
+    // reasserting its selection even when it changes position.
+    if (row.nextSibling !== next && row.getAttribute('aria-selected') !== 'true') {
+      if (typeof list.moveBefore === 'function') list.moveBefore(row, next);
+      // Legacy engines can detach a keyboard-active (but unselected) option;
+      // keep matching DOM/key order and the listbox's active-descendant ID.
+      else list.insertBefore(row, next);
+    }
+    next = row;
+  }
+  // SDK 2.8.2's keyboard handler reads the supplied array on each key. Keep the
+  // same array in the new DOM order; the SDK update method remounts every option.
+  const byId = new Map(options.map(option => [option.id, option]));
+  options.splice(0, options.length, ...order.map(id => byId.get(id)!));
+}
+
+function paintPlanOption(row: HTMLElement, p: PlanView, option: PlanOptions[number], env: Env) {
+  if (row.dataset.revision !== String(p.revision)) row.dataset.revision = String(p.revision);
+  if (row.dataset.lifecycle !== p.lifecycle) row.dataset.lifecycle = p.lifecycle;
+  paintPlanMark(row, p, env.locale);
+  paintRowAttention(row, p, env.locale);
+  const meta = row.querySelector<HTMLElement>('.oc-sdk-row-meta');
+  option.meta = planOptionMeta(p);
+  if (meta && meta.textContent !== option.meta) meta.textContent = option.meta;
+  const main = row.querySelector<HTMLElement>('.oc-sdk-row-main');
+  if (!main) return;
+  const place = rowPlaces.get(p.key) ?? placeOf(p, env.live, env.boundSource, env.locale);
+  const live = trusted(p, env) ? liveLabel(coverageFor(p.ownerSessionId, p.directory, env.live), env.locale).label : copy(env.locale).fromOther;
+  const context = `, ${place.worktreeLabel}, ${recordedLabel(p, env)(p.ownerSessionId)}, ${live}`;
+  const oldQuiet = main.querySelector<HTMLTimeElement>('[data-testid="quiet-plan-age"]');
+  const days = quietDays(p, env.now);
+  if (days === null) oldQuiet?.remove();
+  else {
+    const key = JSON.stringify([days, p.reportedAt, env.locale]);
+    if (oldQuiet?.dataset.rowAgeKey !== key) {
+      const quiet = quietAge(p, env)!;
+      if (oldQuiet) {
+        if (oldQuiet.textContent !== quiet.textContent) oldQuiet.textContent = quiet.textContent;
+        if (oldQuiet.dateTime !== quiet.dateTime) oldQuiet.dateTime = quiet.dateTime;
+        if (oldQuiet.title !== quiet.title) oldQuiet.title = quiet.title;
+        oldQuiet.dataset.rowAgeKey = key;
+      } else {
+        quiet.dataset.rowAgeKey = key;
+        main.insertBefore(quiet, main.querySelector('.ap-mini-bar, .ap-sr'));
+      }
+    }
+  }
+  paintPlanMiniBar(main, p);
+  const name = main.querySelector<HTMLElement>('.ap-sr');
+  if (!name) main.append(el('span', 'ap-sr', context));
+  else if (name.textContent !== context) name.textContent = context;
+}
+
+function paintPlanMiniBar(main: HTMLElement, plan: PlanView) {
+  const old = main.querySelector<HTMLElement>('.ap-mini-bar');
+  if (!plan.counts?.total) { old?.remove(); return; }
+  const counts = `${planOptionMeta(plan)}/${plan.working.length}`;
+  if (old?.dataset.counts === counts) return;
+  const bar = segmentedBar(summarize(plan), '');
+  if (!bar) return;
+  // Decorative: the row's done/total says it; no second progress-bar hook per row.
+  delete bar.dataset.testid;
+  bar.removeAttribute('role');
+  bar.removeAttribute('aria-label');
+  bar.setAttribute('aria-hidden', 'true');
+  bar.classList.add('ap-mini-bar');
+  bar.dataset.counts = counts;
+  if (old) old.replaceWith(bar); else main.insertBefore(bar, main.querySelector('.ap-sr'));
 }
 
 /** Inbox authority/busy changes do not rebuild a listbox or any unchanged row. */
@@ -1491,7 +1554,7 @@ function planList(plans: PlanView[], selected: PlanView | null, env: Env, onSele
     section.dataset.retainKey = `project:${key}`;
     section.append(el('h3', 'ap-h', g.label));
     const { current, finished } = g;
-    if (current.length) section.append(planRows(current, selected, env, onSelect, t.plansIn(g.label)));
+    if (current.length) section.append(planRows(current, selected, env, onSelect, t.plansIn(g.label), `${key}:current`));
     if (finished.length) {
       const open = b.finished.get(key) ?? false;
       const id = `ap-finished-${n}`;
@@ -1515,7 +1578,7 @@ function planList(plans: PlanView[], selected: PlanView | null, env: Env, onSele
       fold.dataset.project = key;
       fold.dataset.retainKey = `finished:${key}`;
       fold.hidden = !open;
-      fold.append(planRows(finished, selected, env, onSelect, t.finishedIn(g.label)));
+      fold.append(planRows(finished, selected, env, onSelect, t.finishedIn(g.label), `${key}:finished`));
       section.append(toggle, note, fold);
     }
     wrap.append(section);
@@ -1534,9 +1597,18 @@ function retainBoardList(previous: HTMLElement, next: HTMLElement): HTMLElement 
   if (!before?.dataset.boardReading || !after?.dataset.boardReading || before.dataset.boardReading !== after.dataset.boardReading) return next;
   const reconcile = (target: HTMLElement, template: HTMLElement) => {
     if (template.dataset.unchangedRows === 'true') {
+      const cached = rowCache.get(template.dataset.retainKey!);
+      if (cached?.options && cached.reorder) {
+        reorderBoardOptions(target, cached.options, cached.reorder);
+        cached.reorder = undefined;
+      }
+      const options = new Map(cached?.options?.map(option => [option.id, option]));
       for (const row of target.querySelectorAll<HTMLElement>('[data-plan-key]')) {
-        const plan = rowPlans.get(row.dataset.planKey!);
-        if (plan) paintRowAttention(row, plan, frame!.env.locale);
+        const id = row.dataset.planKey!;
+        const plan = rowPlans.get(id), option = options.get(id);
+        if (!plan) continue;
+        if (cached && option) paintPlanOption(row, plan, option, cached.env);
+        else paintRowAttention(row, plan, frame!.env.locale);
       }
       return;
     }
