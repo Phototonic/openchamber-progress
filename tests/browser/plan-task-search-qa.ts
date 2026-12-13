@@ -2345,6 +2345,13 @@ try {
     const plan = `[data-testid="plan-${LARGE_PLAN_ID}"]`;
     const complete = (revision: number) => `d.querySelector('${plan}[data-revision="${revision}"] .ap-tasks[data-complete][data-readiness="ready"]')`;
     const node = (id: string) => `[data-testid="${id}"]`;
+    const unfinished = node('list-filter-unfinished'), viewList = `${node('plan-view-list')} button`;
+    const done = `${node('progress-group-done')} > details`;
+    const modeIs = (on: boolean) => `d.querySelector('${unfinished}')?.getAttribute('aria-pressed')==='${on}'`;
+    const setUnfinished = async (surface: string, on: boolean) => {
+      if (!await guest<boolean>(surface, `return ${modeIs(on)}`)) await click(surface, unfinished);
+      await wait(surface, modeIs(on), 'List filter state');
+    };
     Object.assign(facts, { fixture: LARGE_PLAN_VERSION, seed: LARGE_PLAN_SEED, runtime: process.version, serviceMode: built ? 'built generated service' : 'current TypeScript service', commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), bundles: Object.fromEntries(['build/service/main.js', ...['page', 'panel', 'status'].map(f => `ui/${f}/main.js`)].map(p => [p, createHash('sha256').update(readFileSync(p)).digest('hex')])), viewport: { browser: [1280, 1100], panel: 360, page: 1100, darkPage: 360 }, checkpoint: 'S0', sampleCount: 3, warmups: 1 });
     const loadMetrics: Record<string, unknown> = {}, actionMetrics: Record<string, unknown> = {}, dom: Record<string, unknown> = {};
     Object.assign(perf, { checkpoint: 'S0', loads: loadMetrics, actions: actionMetrics, dom, interpretation: 'Synthetic host with real service; local smoke budgets, not an SLA. HTTP, core CPU, root-render CPU and report-to-visible are separate.' });
@@ -2384,10 +2391,12 @@ try {
         if (sample) { loads.push(elapsed); streams.push({ requests: reads.length, bytes: reads.reduce((n, r) => n + r.bytes, 0), httpMs: reads.reduce((n, r) => n + r.ms, 0) }); }
       }
       const load = stats(loads); loadMetrics[surface] = { ...load, streams }; budget(`${surface}:complete-ready-load`, load, 2000);
-      await progressUi.planOrder(surface);
-      const counts = await guest<any>(surface, `const a=d.querySelector('${plan}');return {tasks:a.querySelectorAll('.ap-items li[data-testid^="item-T-"]').length,groups:a.querySelectorAll('.ap-items li[data-testid^="group-G-"]').length,counts:{...a.querySelector('[data-testid="counts"]').dataset},nodes:a.querySelectorAll('*').length}`);
+      // The current List has attention groups, not a Plan order control (docs/ui.md, Secondary controls).
+      // Wire coverage still includes the structural groups (50 pages and the full graph probe).
+      const counts = await guest<any>(surface, `const a=d.querySelector('${plan}');return {tasks:a.querySelectorAll('.ap-items li[data-testid^="item-T-"]').length,counts:{...d.querySelector('[data-testid="counts"]').dataset},nodes:a.querySelectorAll('*').length}`);
       dom[surface] = counts;
-      check(`large:${surface}:complete-counts`, counts.tasks === 980 && counts.groups === 20 && counts.counts.done === '147' && counts.counts.total === '931' && counts.counts.remaining === '784' && counts.counts.skipped === '49', undefined, counts);
+      check(`large:${surface}:complete-counts`, counts.tasks === 980 && counts.counts.done === '147' && counts.counts.total === '931' && counts.counts.remaining === '784' && counts.counts.skipped === '49', undefined, counts);
+      check(`large:${surface}:retired-controls-absent`, await guest<boolean>(surface, `return !d.querySelector('[data-testid="plan-actions"],[data-testid="focus-controls"],[data-testid="focus-participant"],[data-testid="focus-order"],[data-testid="focus-expand-all"],[data-testid="focus-collapse-all"],[data-testid^="task-copy-"]')`));
       const metrics: Record<string, unknown> = {}; actionMetrics[surface] = metrics;
       async function action(label: string, setup: () => Promise<unknown>, run: () => Promise<unknown>, condition: string) {
         const values: number[] = [], renders: unknown[] = [];
@@ -2400,26 +2409,24 @@ try {
         }
         const measured = stats(values); metrics[label] = { ...measured, rootRenderCpuMs: renders }; budget(`${surface}:${label}`, measured, 500);
       }
-      const mode = (value: string) => click(surface, `${node(`focus-mode-${value}`)} button`);
-      const modeIs = (value: string) => `d.querySelector('${node(`focus-mode-${value}`)} button')?.getAttribute('aria-pressed')==='true'`;
-      await action('unfinished', () => mode('all'), () => mode('unfinished'), modeIs('unfinished'));
+      const toggle = () => click(surface, unfinished);
+      await action('unfinished', () => setUnfinished(surface, false), toggle, modeIs(true));
       check(`large:${surface}:filter-hides-completed`, await guest<boolean>(surface, `return d.querySelector('${node('item-T-00-01')}').hidden&&!d.querySelector('${node('item-T-01-00')}').hidden`));
-      await action('show-all', () => mode('unfinished'), () => mode('all'), modeIs('all'));
-      const disclosure = node('group-toggle-G-15');
-      await action('disclosure', async () => { if (!(await guest<boolean>(surface, `return d.querySelector('${disclosure}').open`))) await click(surface, `${disclosure}>summary`); }, () => click(surface, `${disclosure}>summary`), `!d.querySelector('${disclosure}').open`);
-      await click(surface, `${disclosure}>summary`);
-      await action('jump-working', async () => { await click(surface, `${node('focus-mode-all')} button`); }, () => click(surface, `${node('focus-jump-working')} button`), `d.activeElement?.dataset.testid?.startsWith('item-')&&d.activeElement.dataset.status==='working'`);
-      await action('show-task', async () => { await click(surface, `${node('focus-jump-working')} button`); await progressUi.expand(surface, 'T-02-00'); }, () => click(surface, 'li[data-testid="item-T-02-00"] [data-dep="T-01-00"] button'), `d.activeElement?.dataset.testid==='item-T-01-00'&&!d.activeElement.hidden`);
+      await action('show-all', () => setUnfinished(surface, true), toggle, modeIs(false));
+      await action('disclosure', async () => { if (!(await guest<boolean>(surface, `return d.querySelector('${done}').open`))) await click(surface, `${done}>summary`); }, () => click(surface, `${done}>summary`), `!d.querySelector('${done}').open`);
+      const reveal = 'li[data-testid="item-T-02-00"] [data-dep="T-01-00"] button';
+      await action('show-task', async () => { await progressUi.expand(surface, 'T-02-00'); }, () => click(surface, reveal), `d.activeElement?.dataset.testid==='item-T-01-00'&&!d.activeElement.hidden`);
       check(`large:${surface}:canonical-only`, await guest<boolean>(surface, `return d.querySelectorAll('li${node('item-T-01-00')}').length===1&&d.querySelectorAll('${plan} ul.ap-items').length===1&&d.querySelectorAll('${plan} li[data-testid^="item-T-"]').length===980`));
       // Real keyboard activation, independent of the pointer action timings.
-      await mode('all'); await wait(surface, modeIs('all'), 'Show all selected before keyboard activation');
-      await key('Tab');
-      check(`large:${surface}:keyboard-unfinished-start`, await guest<boolean>(surface, `return d.activeElement===d.querySelector('${node('focus-mode-unfinished')} button')&&(${modeIs('all')})&&d.querySelector('${node('focus-mode-unfinished')} button').getAttribute('aria-pressed')==='false'&&[...d.querySelectorAll('${plan} .ap-items li[data-testid^="item-T-"]')].every(n=>!n.hidden)`), ['Unfinished focused without activation; Show all remains selected and all tasks are unfiltered']);
+      await setUnfinished(surface, false);
+      await guest(surface, `w.focus();d.querySelector('${viewList}').focus();return true`);
+      for (let i = 0; i < 4 && !await guest<boolean>(surface, `return d.activeElement===d.querySelector('${unfinished}')`); i++) await key('Tab');
+      check(`large:${surface}:keyboard-unfinished-start`, await guest<boolean>(surface, `return d.activeElement===d.querySelector('${unfinished}')&&(${modeIs(false)})&&[...d.querySelectorAll('${plan} .ap-items li[data-testid^="item-T-"]')].every(n=>!n.hidden)`), ['Tab reached the unpressed Unfinished toggle without activating it']);
       await key(' ');
       const unfinishedRows = `(()=>{const rows=[...d.querySelectorAll('${plan} .ap-items li[data-testid^="item-T-"]')];return rows.length===980&&rows.filter(n=>!n.hidden).length===784&&rows.every(n=>n.hidden===(n.dataset.status==='done'||n.dataset.status==='skipped'))})()`;
-      await wait(surface, `(${modeIs('unfinished')})&&${unfinishedRows}`, 'Space selects Unfinished and filters the task list');
-      check(`large:${surface}:keyboard-unfinished-filter`, await guest<boolean>(surface, `return (${modeIs('unfinished')})&&${unfinishedRows}`), ['Space changed Show all to Unfinished; 784 unfinished tasks shown and all 196 done/skipped tasks hidden']);
-      await mode('all'); await ready(surface, 1);
+      await wait(surface, `(${modeIs(true)})&&${unfinishedRows}`, 'Space selects Unfinished and filters the task list');
+      check(`large:${surface}:keyboard-unfinished-filter`, await guest<boolean>(surface, `return (${modeIs(true)})&&${unfinishedRows}`), ['Space changed Show all to Unfinished; 784 unfinished tasks shown and all 196 done/skipped tasks hidden']);
+      await setUnfinished(surface, false); await ready(surface, 1);
       await shot(surface === 'panel' ? 'rail-ready' : 'page-ready', plan, 0, 1500, surface);
     }
     const graphSamples = [];
@@ -2431,12 +2438,12 @@ try {
     await evaluate(`document.querySelector('section[data-frame="panel"]').style.width='360px';true`);
     for (const surface of ['panel', 'page']) {
       await ready(surface, 1); await instrument(surface);
-      await click(surface, `${node('group-toggle-G-15')}>summary`);
+      if (await guest<boolean>(surface, `return d.querySelector('${done}').open`)) await click(surface, `${done}>summary`);
       await progressUi.expand(surface,'T-02-00');
       await click(surface, 'li[data-testid="item-T-02-00"] [data-dep="T-01-00"] button');
-      await wait(surface, `d.activeElement?.dataset.testid==='item-T-01-00'&&!d.querySelector('${node('group-toggle-G-15')}').open`, 'settled reading state before replay');
+      await wait(surface, `d.activeElement?.dataset.testid==='item-T-01-00'&&!d.querySelector('${done}').open`, 'settled reading state before replay');
     }
-    facts.readingBeforeReplay = await Promise.all(['panel', 'page'].map(surface => guest(surface, `return {surface:'${surface}',focus:d.activeElement?.dataset.testid,hasFocus:d.hasFocus(),collapsed:!d.querySelector('${node('group-toggle-G-15')}').open}`)));
+    facts.readingBeforeReplay = await Promise.all(['panel', 'page'].map(surface => guest(surface, `return {surface:'${surface}',focus:d.activeElement?.dataset.testid,hasFocus:d.hasFocus(),collapsed:!d.querySelector('${done}').open}`)));
     // Only one iframe can own focus. The final real click leaves the page focused;
     // both surfaces retain disclosure state, but an unfocused rail has no focus to restore.
     check('large:focused-page-before-replay', await guest<boolean>('page', `return d.hasFocus()&&d.activeElement?.dataset.testid==='item-T-01-00'`));
@@ -2450,28 +2457,38 @@ try {
         const statusChecks = step.items.filter(i => step.affectedIds.includes(i.id) && i.kind === 'task').map(i => `d.querySelector('${node(`item-${i.id}`)}')?.dataset.status===${javascriptLiteral(i.status)}`).join('&&') || 'true';
         await wait(surface, `${complete(step.revision)}&&(${statusChecks})${step.id === 'S6' ? `&&!d.querySelector('${node('item-T-19-48')}')` : ''}`, `${step.id} state observed`);
         const visibleMs = performance.now() - committedAt;
-        const observed = await guest<any>(surface, `const a=d.querySelector('${plan}');return {tasks:a.querySelectorAll('.ap-items li[data-testid^="item-T-"]').length,counts:{...a.querySelector('[data-testid="counts"]').dataset},collapsed:!a.querySelector('${node('group-toggle-G-15')}').open,focus:d.activeElement?.dataset.testid,ready:d.querySelector('${node('item-T-01-00')}')?.dataset.state,movedParent:d.querySelector('${node('item-T-10-24')}')?.parentElement.closest('[data-testid^="group-G-"]')?.dataset.testid,movedTitle:d.querySelector('${node('item-T-10-24')} .ap-trow-title')?.textContent}`);
+        const observed = await guest<any>(surface, `const a=d.querySelector('${plan}');return {tasks:a.querySelectorAll('.ap-items li[data-testid^="item-T-"]').length,counts:{...d.querySelector('[data-testid="counts"]').dataset},collapsed:!a.querySelector('${done}').open,focus:d.activeElement?.dataset.testid,ready:d.querySelector('${node('item-T-01-00')}')?.dataset.state,movedTitle:d.querySelector('${node('item-T-10-24')} .ap-trow-title')?.textContent}`);
         check(`large:${step.id}:${surface}:counts`, observed.tasks === step.itemCount - 20 && Object.entries(step.counts).every(([k,v]) => observed.counts[k] === String(v)));
         if (step.id === 'S1') check(`large:${surface}:status-reading-retained`, observed.collapsed && (surface !== 'page' || observed.focus === 'item-T-01-00'), undefined, observed);
         if (step.id === 'S2') check(`large:${surface}:readiness-unlocked`, observed.ready === 'ready');
-        if (step.id === 'S5') check(`large:${surface}:reshape`, observed.movedParent === 'group-G-11' && observed.movedTitle === 'Synthetic task moved', undefined, observed);
         const rootRenderCpuMs = await paints(surface);
         gates.push({ id: `${step.id}:${surface}:update-visible`, pass: visibleMs <= 8000, observed: visibleMs, limit: '≤8000 ms per observation' });
         return { surface, visibleMs, rootRenderCpuMs, tasks: observed.tasks, collapsed: observed.collapsed, focusedTask: observed.focus ?? null };
       }));
+      if (step.id === 'S5') for (const surface of ['panel', 'page']) {
+        await progressUi.expand(surface, 'T-10-24');
+        const group = await guest<string>(surface, `return [...d.querySelectorAll('${node('task-facts-T-10-24')} dt')].find(n=>n.textContent==='Group')?.nextElementSibling?.textContent`);
+        check(`large:${surface}:reshape`, group === 'Synthetic group 11' && await guest<string>(surface, `return d.querySelector('${node('item-T-10-24')} .ap-trow-title')?.textContent`) === 'Synthetic task moved', undefined, group);
+      }
       updates.push({ id: step.id, revision: step.revision, mode: 'concurrent two-surface refresh including ordinary poll', reportMs: committedAt - start, observations });
     }
     await shot('page-after-structural', plan, 0);
     // Two actual completed ordinary polls, not a fixed sleep or an assumed poll period.
     const idleMark = await evaluate<number>('qa.replies.length');
-    for (const surface of ['panel', 'page']) await paints(surface);
+    const idleRequestMark = await evaluate<number>('qa.requests.length');
+    for (const surface of ['panel', 'page']) await guest(surface, `w.__paints.length=0;w.__paintAt.length=0;return true`);
     await wait('page', `['panel','page'].every(f=>qa.replies.slice(${idleMark}).filter(r=>r.frame===f&&r.path==='/v1/plans'&&r.status===200).length>=2)`, 'two completed ordinary polls');
     // Page and rail only: Work Status never sends reportedDurations, so its detail reads would look like heads.
     const idleReplies = await evaluate<any[]>(`qa.replies.slice(${idleMark}).filter(r=>r.frame==='page'||r.frame==='panel')`);
     const idlePaints = await Promise.all(['panel', 'page'].map(f => paints(f)));
     // At most one first-page head per completed poll per surface (one plan with ready detail each).
     const idlePolls = idleReplies.filter(r => r.path === '/v1/plans' && r.status === 200).length, idleHeads = idleReplies.filter(r => r.path === '/v1/plan' && r.head).length;
-    check('large:unchanged-polls-no-detail-or-repaint', !idleReplies.some(r => r.path === '/v1/plan' && !r.head) && idleHeads <= idlePolls && idlePaints.every(p => p.length === 0), undefined, { detail: idleReplies.filter(r => r.path === '/v1/plan' && !r.head).length, heads: idleHeads, polls: idlePolls, paints: idlePaints });
+    const idlePass = !idleReplies.some(r => r.path === '/v1/plan' && !r.head) && idleHeads <= idlePolls && idlePaints.every(p => p.length === 0);
+    if (!idlePass) facts.largeIdleFailure = {
+      requests: await evaluate(`qa.requests.slice(${idleRequestMark}).filter(q=>q.frame==='page'||q.frame==='panel').map(q=>({frame:q.frame,method:q.method,path:q.path,at:Math.round(q.at),plan:q.query?.plan,session:q.query?.session,continuation:!!q.query?.cursor,durations:!!q.query?.reportedDurations}))`),
+      paintAt: await Promise.all(['panel', 'page'].map(s => guest(s, `return w.__paintAt`))),
+    };
+    check('large:unchanged-polls-no-detail-or-repaint', idlePass, undefined, { detail: idleReplies.filter(r => r.path === '/v1/plan' && !r.head).length, heads: idleHeads, polls: idlePolls, paints: idlePaints });
     perf.idle = { completedPollsPerSurface: 2, detailRequests: idleReplies.filter(r => r.path === '/v1/plan' && !r.head).length, dataRepaints: idlePaints.map(p => p.length) };
 
     await evaluate(`qa.holds.push({tag:'large-hidden',path:'/v1/plan',frame:'page',cursor:true});true`);
@@ -2487,10 +2504,9 @@ try {
     check('large:hidden-retired-continuation', hiddenRequests.length === 0 && hiddenPaints.length === 0, undefined, { requests: hiddenRequests.length, paints: hiddenPaints.length });
     perf.hidden = { requests: hiddenRequests.length, dataRepaints: hiddenPaints.length, observation: 'two completed visible-peer ordinary polls' };
     await evaluate(`qa.visibility('page',true);true`); await ready('page', 9);
-    await progressUi.planOrder('page');
     await show(['page'], 360); await theme('dark'); await ready('page', 9);
     check('large:dark-narrow-no-overflow', await overflow());
-    await click('page', `${node('focus-mode-unfinished')} button`); await wait('page', `d.querySelector('${node('focus-mode-unfinished')} button')?.getAttribute('aria-pressed')==='true'`, 'narrow operable control');
+    await setUnfinished('page', true);
     await shot('page-dark-narrow', `${plan} .ap-tasks`, 0, 1500);
     await show(['status'], 360);
     await wait('status', Object.entries(replay.steps.at(-1)!.counts).map(([key, value]) => `d.querySelector('[data-testid="counts"]')?.dataset.${key}==='${value}'`).join('&&'), 'Work Status authoritative counts');
