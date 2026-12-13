@@ -319,7 +319,7 @@ test('route line: the version is the reported plain version or nothing', () => {
   assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason: 'command-not-found', version: '2.2.0' }), false);
   assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason: null, version: null }), false);
   // Never non-plain text, whatever the reason.
-  for (const version of ['2.2.0-rc.1', 'latest', '/workspace/sample', '2.2.0\n']) {
+  for (const version of ['2.2.0-rc.1', 'latest', '/workspace/sample', '2.2.0\n', '0'.repeat(51) + '.2.3', '9007199254740992.0.0']) {
     assert.equal(isValidRouteInfo({ limitedToDefaultSchema: true, kind: 'file', reason: 'version-not-tested', version }), false, version);
     assert.equal(isValidRouteInfo({ ...base, kind: 'command', reason: null, version }), false, version);
   }

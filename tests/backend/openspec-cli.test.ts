@@ -597,8 +597,8 @@ test('only an exact tested release is used: other patches, minors, majors and no
     const probed = await h.runner.probe(root) as { ok: boolean; outcome?: string; reason?: string; version?: string };
     assert.deepEqual(probed, { ok: false, outcome: 'unsupported', reason, ...(version === undefined ? {} : { version }) }, reported);
     // Nothing but the version report ran: no read of the change list follows a refused version.
-    unsupportedWith(await h.runner.list(h.scope(root), false), reason);
-    unsupportedWith(await h.runner.statusAll(h.scope(root)), reason);
+    assert.deepEqual(await h.runner.list(h.scope(root), false), probed);
+    assert.deepEqual(await h.runner.statusAll(h.scope(root)), probed);
     await h.runner.drain();
     assert.deepEqual(readRecords(h.record).map(r => r.argv), [['version', '--json']], `${reported}: remembered, asked once`);
   }
@@ -608,7 +608,7 @@ test('a manifest version that differs from the reported one is unsupported, even
   const h = harness({ packageVersion: '2.3.0', reportedVersion: '2.2.0' });
   const { root } = await h.addRoot('basic');
   assert.deepEqual(await h.runner.probe(root), { ok: false, outcome: 'unsupported', reason: 'version-mismatch', version: '2.2.0' });
-  unsupportedWith(await h.runner.list(h.scope(root), false), 'version-mismatch');
+  assert.deepEqual(await h.runner.list(h.scope(root), false), { ok: false, outcome: 'unsupported', reason: 'version-mismatch', version: '2.2.0' });
   const matching = harness({ packageVersion: '2.3.0', reportedVersion: '2.3.0', release: '2.3.0' });
   const { root: other } = await matching.addRoot('basic');
   assert.deepEqual(ok(await matching.runner.probe(other)), { version: '2.3.0' });

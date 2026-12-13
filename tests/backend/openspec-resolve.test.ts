@@ -566,7 +566,7 @@ test('the manifest version must be plain and in the tested list', async () => {
     const world = posixWorld();
     world.vfs.remove(`${PACKAGE}/package.json`);
     world.vfs.file(`${PACKAGE}/package.json`, manifest({ version }));
-    await refused(world, 'version-not-tested');
+    assert.deepEqual(await run(world), { ok: false, reason: 'version-not-tested', version });
   }
   for (const version of ['2.2.0-beta.1', '2.2.0+build.5', 'v2.2.0', '2.2', '2.2.0 ', ' 2.2.0', '', 'latest', 220, null, undefined, ['2.2.0']]) {
     const world = posixWorld();
@@ -980,7 +980,7 @@ test('Windows: the manifest is read through the bounded reader, with the same li
   const version = windowsWorld();
   version.vfs.remove(`${WPACKAGE}\\package.json`);
   version.vfs.file(`${WPACKAGE}\\package.json`, manifest({ version: '2.3.1' }));
-  await refused(version, 'version-not-tested');
+  assert.deepEqual(await run(version), { ok: false, reason: 'version-not-tested', version: '2.3.1' });
   version.vfs.remove(`${WPACKAGE}\\package.json`);
   version.vfs.file(`${WPACKAGE}\\package.json`, manifest({ version: '2.3.0-rc.1' }));
   await refused(version, 'version-not-plain');
