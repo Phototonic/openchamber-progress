@@ -971,7 +971,8 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
 
       if (signal.aborted) return unavailable('request-timed-out');
       const result = await evidence.lookup({
-        root: scope.root, identity: request.identity, storeId: request.storeId, binding: request.binding,
+        root: scope.root, identity: request.identity, storeId: request.storeId, binding: request.binding, tasksComplete,
+        ...(scope.store === null ? { worktreeDirectory: request.directory } : {}),
         // With the tasks not all read, nothing is matched by text: a repeated task in an unread file would make a wrong match look unique.
         tasks: tasksComplete ? reading.tasks.map(task => ({ file: task.file, line: task.line, text: task.text })) : [],
         activeNames: 'names' in active ? active.names : [],

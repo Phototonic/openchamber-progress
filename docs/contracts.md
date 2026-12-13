@@ -1507,13 +1507,16 @@ read gives `available:false` with `store-unavailable` beside the change's own
 facts, which need no Store. Reports are separate evidence: they never change a
 checkbox, a count, a stage or a file.
 
-- **Plan to change.** A plan is a candidate when its recorded document path,
-  compared as text with the root the service resolved, names a file inside
+- **Plan to change.** A plan can link when the canonical path of a saved
+  capture is still supported by its current binding and, compared as text with
+  the root the service resolved, names a file inside
   `openspec/changes/<name>/` or `openspec/changes/archive/<entry>/` of that root
   (Windows-shaped text is compared with `/` separators and an upper-case drive
   letter; no other case is folded; dot, empty and parent segments name nothing).
-  The path is never opened or resolved. An active name that no longer exists
-  while exactly one archive entry carries it follows to that entry
+  The path is never opened or resolved. A failed rebind can leave the older
+  capture readable, but it cannot attach the plan to either change unless the
+  current binding is proven to refer to that same capture path. An active name
+  that no longer exists follows to the sole archive entry carrying it
   (`moved-with-archive`); an active change that exists while an archive entry also
   has its name is attached to neither and listed as `recorded-path-ambiguous`
   under both. A finished plan that is reopened, or a change moved back, keeps its
@@ -1521,19 +1524,27 @@ checkbox, a count, a stage or a file.
   stated as "nothing was reported".
 - **Task to task.** Evidence attaches to a source task only when the reported
   title and the source text are equal after normalisation (Unicode compatibility
-  form, lower case, collapsed white space, one leading outline number removed)
-  and each is unique in its plan and in the change. Position, the upstream number
-  and reporter identifiers never attach anything. When the change's task list is
-  not whole (any gap, an unread tracked file, or a task whose text was shortened
-  or altered), no text matching is done; when the active or archived listing is not
-  whole, the links that depend on it are dropped.
+  form, lower case, collapsed white space, and one leading outline marker
+  such as `1.` or a dotted number like `3.5` removed). Bare leading numbers
+  remain content: `3 retries` matches neither `5 retries` nor `retries`.
+  Each normalized text must be unique in its plan and in the change. Position,
+  the upstream number and reporter identifiers never attach anything. When the
+  change's task list is not whole (any gap, an unread tracked file, or a task
+  whose text was shortened or altered), no task is called matched or unmatched.
+  When the active or archived listing is not whole, the links that depend on
+  it are dropped.
 - **What is shown.** Per matched task: the reported status, since when (exact or
   a lower bound, as the existing timing reads give it), the assignee, the
   reporting session and a current blocker with its reason and time. History lists
   linked plans, unmatched reported tasks and unattached plans.
-- **Bounds.** Two passes over active and archived plans, in pages of 50: first the
-  plans recorded for the root's own directory (4 pages per archive state), then
-  the rest of the source without a directory filter (10 pages per archive state).
+- **Bounds.** Both passes and both archive states use one Store snapshot, in
+  pages of 50: first the plans recorded for the resolved root or its validated
+  worktree spelling (a shared 4 pages per archive state), then the source
+  without a directory filter (10 pages per archive state), deduplicated. For
+  registered stores, the priority pass uses only the store's resolved root.
+  Directories determine read priority, never links. A later plan revision or
+  cleanup generation change suppresses the affected association and its task
+  evidence with `conflict`.
   Twenty linked plans have their tasks read and twenty unattached plans are
   listed. A bound or a failed read marks the evidence incomplete; the reply is
   assembled within the same 512 KiB budget.
