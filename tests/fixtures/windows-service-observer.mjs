@@ -24,13 +24,14 @@ fs.readFileSync=function(file,...args){
   return read(file,...args);
 };
 if(threads.isMainThread){
-  let socketSequence=0;
+  let socketSequence=0,newestSocket;
   const sockets=new WeakMap(),recent=new Map();
   const fixedSocketCodes=new Set(['ECONNRESET','ECONNABORTED','EPIPE','ETIMEDOUT','ERR_HTTP_REQUEST_TIMEOUT',
     'HPE_INVALID_EOF_STATE','HPE_INVALID_METHOD','HPE_INVALID_HEADER_TOKEN','HPE_HEADER_OVERFLOW']);
   const socketCode=error=>error?(fixedSocketCodes.has(error.code)?error.code:'other'):undefined;
   function watch(socket){
-    const state={socketId:++socketSequence,termination:'not-observed',peerEnded:false,timedOut:false};
+    const state={socketId:++socketSequence,termination:'not-observed',peerEnded:false,timedOut:false,requestCount:0};
+    newestSocket=state;
     sockets.set(socket,state);
     socket.once('end',()=>{state.peerEnded=true;});
     socket.on('timeout',()=>{state.timedOut=true;});
@@ -41,8 +42,9 @@ if(threads.isMainThread){
     return state;
   }
   function transportRequest(req,res,id,start){
-    if(!/^[1-9]\d{0,14}$/.test(id))return;
     const socket=sockets.get(req.socket)??watch(req.socket);
+    socket.requestCount++;
+    if(!/^[1-9]\d{0,14}$/.test(id))return;
     const state={socket,requestStarted:true,bodyComplete:req.complete};
     recent.set(id,state);
     if(recent.size>32)recent.delete(recent.keys().next().value);
@@ -55,8 +57,10 @@ if(threads.isMainThread){
   }
   process.on('message',message=>{
     if(message?.kind!=='transport-snapshot'||!/^[1-9]\d{0,14}$/.test(message.id))return;
+    const {socketId,termination,httpErrorCode,requestCount}=newestSocket??{};
     send({kind:'transport-snapshot',id:message.id,
-      current:recent.get(message.id)??null,previous:recent.get(message.previousId)??null});
+      current:recent.get(message.id)??null,previous:recent.get(message.previousId)??null,
+      newestSocket:newestSocket?{socketId,termination,httpErrorCode,requestCount}:null});
   });
   const Worker=threads.Worker;
   threads.Worker=class extends Worker {

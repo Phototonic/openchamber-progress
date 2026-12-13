@@ -96,13 +96,13 @@ export async function nativeService(env:NodeJS.ProcessEnv,observe:(value:Observa
   }
   function cancel(kind:string,id:string){const k=key(kind,id),w=waiters.get(k);if(w){clearTimeout(w.timer);waiters.delete(k);}}
   async function serverTransport(id:string,previous?:RequestIdentity){
-    if(!child.connected)return;
-    const pending=message('transport-snapshot',id,500);
+    if(!child.connected)return {missing:'disconnected'};
+    const pending=message('transport-snapshot',id,2000);
     try{
       child.send({kind:'transport-snapshot',id,previousId:previous?.service===service?previous.id:undefined},()=>{});
-      const {current,previous:prior}=await pending;
-      return {current,previous:prior};
-    }catch{return undefined;}
+      const {current,previous:prior,newestSocket}=await pending;
+      return {current,previous:prior,newestSocket};
+    }catch{return {missing:child.connected?'snapshot-timeout':'disconnected'};}
     finally{cancel('transport-snapshot',id);}
   }
   let sequence=0,previousFinishedAt:number|undefined;

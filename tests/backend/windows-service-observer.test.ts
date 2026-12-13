@@ -57,6 +57,8 @@ test('native trace names the failed source registration after a 200 expectation,
     assert.equal(requestStarted,true);
     assert.equal(bodyComplete,true);
     assertTiming(bodyEndMs,responseFinishMs);
+    assert.ok(transport.server.newestSocket.socketId>=transport.server.current.socket.socketId);
+    assert.ok(Number.isSafeInteger(transport.server.newestSocket.requestCount));
     assert.doesNotMatch(logs[0],/private|127\.0\.0\.1/);
   }finally{await service.stop();}
 });
