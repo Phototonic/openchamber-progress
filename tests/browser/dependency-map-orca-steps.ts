@@ -29,7 +29,7 @@ export async function orcaAcceptance(d:Driver){
   if(![log,ready,running].every(p=>p&&resolve(p).startsWith(process.env.ORCA_PRIVATE_ROOT+'/')))throw Error('Refusing non-private Orca handshake paths');
   writeFileSync(ready,'ready');
   for(const end=Date.now()+20000;!existsSync(running);){if(Date.now()>end)throw Error('Isolated setup: Orca startup handshake');await pause(50);}
-  const quiet=async()=>{let last=text().length,stable=Date.now(),end=Date.now()+7000;while(Date.now()<end){await pause(100);const next=text().length;if(next!==last){last=next;stable=Date.now();}if(Date.now()-stable>=700)return;}throw Error('Orca log did not settle before the speech sample');};
+  const quiet=async(end=Date.now()+7000)=>{let last=text().length,stable=Date.now();while(Date.now()<end){await pause(Math.min(100,Math.max(0,end-Date.now())));const next=text().length;if(next!==last){last=next;stable=Date.now();}if(Date.now()-stable>=700&&Date.now()<=end)return;}throw Error('Orca log did not settle before the speech sample');};
   const xkey=(...keys:string[])=>execFileSync('/usr/bin/xdotool',['key','--clearmodifiers',...keys],{env:process.env});
   const transcript:{step:number;action:string;speech:string[]}[]=[];
   const dispatches:{step:number;action:string;records:string[]}[]=[];
@@ -71,6 +71,12 @@ export async function orcaAcceptance(d:Driver){
     if(!card.some(s=>s.includes('Build a deliberately long Unicode branch')))throw Error('Isolated setup: no real Orca card speech');
     if(process.argv.includes('--orca-probe')){d.check('orca:isolated-transport-probe',true);return;}
     const expect=(ok:boolean,note:string)=>{if(!ok)throw new ProductSpeechFailure('Product speech/focus failure: '+note);};
+    const revealB=async(surface:string)=>{
+      xkey('Return');
+      const label='canonical List task B focus';
+      try{await d.wait(surface,`d.activeElement?.dataset?.testid==='item-B'`,label);}
+      catch(e){if(e instanceof Error&&e.message===`timed out waiting (${surface}): ${label}`)expect(false,`${surface}: ${label} did not move to the task`);throw e;}
+    };
     const active=(surface:string)=>d.guest<string>(surface,`const n=d.activeElement;return n?.dataset?.testid??n?.tagName??'none'`);
     const selected=(surface:string)=>d.guest<string>(surface,`return d.querySelector('[data-testid="map-inspector"]')?.dataset.selected??''`);
     const ready=(surface:string,revision?:number)=>d.wait(surface,`d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'${revision?`&&d.querySelector('[data-testid="map-region"]').dataset.revision==='${revision}'`:''}`,'paired map');
@@ -87,14 +93,16 @@ export async function orcaAcceptance(d:Driver){
       const said=await action(step,`Set Orca sticky ${kind} mode`,()=>xkey(...Array.from({length:kind==='focus'?2:3},()=> 'Insert+a')));
       if(!said.some(s=>new RegExp(kind+' mode','i').test(s)))throw Error('Isolated setup: unable to select Orca '+kind+' mode');
     };
-    const readAll=async(step:number,label:string,pattern:RegExp)=>{
+    const readAll=async(step:number,label:string,pattern:RegExp,throughEnd=false)=>{
       await mode('browse',step);
       await action(step,'Move Orca reading cursor to document start',()=>xkey('ctrl+Home'));
       const said=await action(step,label,async()=>{
-        xkey('KP_Add');
         const at=text().length,end=Date.now()+25000;
-        while(!pattern.test(speech(text().slice(at)).join(' '))){if(Date.now()>end)break;await pause(100);}
-        xkey('Escape');
+        xkey('KP_Add');
+        try{
+          while(!pattern.test(speech(text().slice(at)).join(' '))){if(Date.now()>=end)return;await pause(100);}
+          if(throughEnd)await quiet(end);
+        }finally{xkey('Escape');}
       });return said;
     };
     const finish=(step:number,notes:string)=>{results[step-1]={step,status:'PASS',notes};};
@@ -143,13 +151,13 @@ export async function orcaAcceptance(d:Driver){
     finish(2,'Full card context, one Tab stop, both exits, neighbour/relation navigation and single selection speech.');
 
     currentStep=3;
-    for(const[id,pattern]of [['map-zoom-in',/zoom/i],['map-zoom-out',/zoom/i],['map-fit-all',/fit|tasks|view/i],['map-focus-current',/current work/i]] as const){
+    for(const[id,pattern]of [['map-zoom-in',/zoom/i],['map-zoom-out',/zoom/i],['map-fit-all',/fit|tasks|view/i],['map-focus-current',/focused current work/i]] as const){
       await focus('page',await button('page',id));await quiet();const said=await action(3,id,()=>xkey('Return'));expect(pattern.test(said.join(' ')),id+' outcome not spoken');expect(await active('page')!=='BODY',id+' lost focus to body');
     }
     await focus('page','[data-testid="map-card-B"]');await quiet();xkey('Return');await quiet();
     await d.click('page',helpButton);
     await d.wait('page',`d.querySelector('[data-testid="map-help"]')?.open`);
-    const filter=await action(3,'Choose Unfinished',()=>press('page','map-status-unfinished'));expect(/showing|tasks.*shown|unfinished/i.test(filter.join(' ')),'filter outcome not spoken');
+    const filter=await action(3,'Choose Unfinished',()=>press('page','map-status-unfinished'));expect(/shown\.\s+layout unchanged/i.test(filter.join(' ')),'filter outcome not spoken');
     const hidden=await action(3,'Inspect hidden done prerequisite',()=>focus('page','[data-testid="map-relation-A"]'));
     expect(/hidden/i.test(hidden.join(' '))&&/done/i.test(hidden.join(' ')),'hidden done relationship not understandable');
     const reveal=await action(3,'Reveal hidden prerequisite',()=>xkey('Return'));
@@ -171,16 +179,22 @@ export async function orcaAcceptance(d:Driver){
 
     await runStep(5,async()=>{
     await focus('page',listButton);await quiet();
-    const listSpeech=await action(5,'View as list',async()=>{xkey('Return');await d.wait('page',`d.activeElement?.dataset?.testid==='item-B'`);});
+    const listSpeech=await action(5,'View as list',()=>revealB('page'));
     expect(once(listSpeech,'Build a deliberately long Unicode branch'),'canonical List task was missing or spoken more than once');
     const index=await d.guest<number>('page',`const n=d.querySelector('[data-testid="plan-row-P-map-none"][data-source="source-alpha"]'),b=n.closest('[role="listbox"]');b.focus();return [...b.querySelectorAll('[role="option"]')].indexOf(n)`);
     xkey('Home');for(let n=0;n<index;n++)xkey('Down');xkey('Return');await d.frames2();
     await openMap();await ready('page');
-    const noDeps=await readAll(5,'Read no-prerequisites plan',/No prerequisites recorded for this plan/i);
+    expect(await selected('page')==='','previous plan selection leaked into the new map');
+    // The no-prerequisites sentence is in the header. Let Orca continue through
+    // the cards and the rest of the reading before evaluating the negative checks.
+    const noDeps=await readAll(5,'Read no-prerequisites plan',/No prerequisites recorded for this plan/i,true);
     expect(/No prerequisites recorded for this plan/i.test(noDeps.join(' ')),'no-prerequisites statement not spoken');
+    expect(/second task/i.test(noDeps.join(' ')),'Say All did not reach the no-prerequisites plan cards');
     expect(!noDeps.some(s=>s.includes('Build a deliberately long Unicode branch')),'previous plan selection leaked into no-prerequisites reading');
     expect(/recorded/i.test(noDeps.join(' '))&&!/all prerequisites are known|this task is running/i.test(noDeps.join(' ')),'false certainty/execution claim');
-    await mode('focus',5);await focus('page',helpButton);xkey('Tab');await quiet();xkey('Tab');expect(await d.guest('page',`return !d.activeElement.closest('[data-testid="map-viewport"]')&&d.activeElement!==d.body`),'no-prerequisites canvas trapped focus');
+    await mode('focus',5);await focus('page',helpButton);xkey('Tab');await quiet();
+    expect(await d.guest('page',`return !!d.activeElement?.closest('[data-testid="map-viewport"]')`),'Tab did not enter the no-prerequisites canvas');
+    xkey('Tab');expect(await d.guest('page',`return !d.activeElement.closest('[data-testid="map-viewport"]')&&d.activeElement!==d.body`),'no-prerequisites canvas trapped focus');
     finish(5,'Selected task reached once in List; no-prerequisites statement spoken without false certainty.');
     });
 
@@ -194,7 +208,7 @@ export async function orcaAcceptance(d:Driver){
     await focus('panel',`${dependent} > summary`);
     if(!await d.guest('panel',`return d.querySelector('${dependent}').open`))xkey('Return');
     await focus('panel','[data-testid="item-D"] .ap-ready-dep[data-dep="B"] button');await quiet();
-    await action(6,'Rail canonical task reveal',async()=>{xkey('Return');await d.wait('panel',`d.activeElement?.dataset?.testid==='item-B'`);});
+    await action(6,'Rail canonical task reveal',()=>revealB('panel'));
     await focus('panel',await button('panel','plan-view-map'));await quiet();
     const rail=await action(6,'Rail List to Map',async()=>{xkey('Return');await ready('panel');});
     expect(await selected('panel')==='B'&&(await active('panel'))==='map-card-B','rail handoff target/focus');
@@ -211,7 +225,7 @@ export async function orcaAcceptance(d:Driver){
       xkey('shift+Tab');await d.frames2();
     }
     await quiet();
-    const back=await action(6,'Rail View as list',async()=>{xkey('Return');await d.wait('panel',`d.activeElement?.dataset?.testid==='item-B'`);});
+    const back=await action(6,'Rail View as list',()=>revealB('panel'));
     writeFileSync(join(d.artifacts,'list-handoff-focus.json'),JSON.stringify({preparation:'native Shift Tab',nativeSteps,active:await active('panel')},null,2)+'\n');
     expect(once(back,'Build a deliberately long Unicode branch'),'rail List handoff task missing or duplicated');const listFocus=await active('panel');
     const repaint=await action(6,'Rail ordinary repaint',async()=>{const mark=await d.evaluate<number>('qa.replies.length');await d.wait('panel',`qa.replies.slice(${mark}).some(r=>r.frame==='panel'&&r.path==='/v1/plans'&&r.status===200)`);});

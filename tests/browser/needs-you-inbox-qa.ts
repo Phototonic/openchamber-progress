@@ -96,22 +96,25 @@ const click = async (f: string, selector: string, touch = false, duringPress?: (
   const p = await evaluate<number[]>(`(async()=>{
     const fr=frame(${js(f)}),selector=${js(selector)},doc=fr.contentDocument;
     doc.querySelector(selector)?.scrollIntoView({block:'center'});fr.scrollIntoView();
-    let last;
+    let last,reason='Missing';
     for(let i=0;i<${settle ? 30 : 1};i++){
       await new Promise(r=>requestAnimationFrame(r));
       const n=doc.querySelector(selector);
       if(n){
         const a=n.getBoundingClientRect(),b=fr.getBoundingClientRect();
         const px=a.x+Math.min(12,a.width/2),py=a.y+Math.min(12,a.height/2),x=b.x+px,y=b.y+py;
-        if(a.width&&a.height&&n.contains(doc.elementFromPoint(px,py))&&document.elementFromPoint(x,y)===fr){
+        if(!a.width||!a.height)reason='Hidden';
+        else if(!n.contains(doc.elementFromPoint(px,py))||document.elementFromPoint(x,y)!==fr)reason='Obscured';
+        else{
           if(!${settle}||(last?.node===n&&last.x===x&&last.y===y))return [x,y];
           last={node:n,x,y};
+          reason='Unstable';
           continue;
         }
-      }
+      }else reason='Missing';
       last=undefined;
     }
-    throw Error('No ${settle ? 'stable ' : ''}visible input target '+selector);
+    throw Error(reason+' '+selector);
   })()`);
   if (touch) { await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: p[0], y: p[1] }] }); await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
   else for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
