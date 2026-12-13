@@ -377,7 +377,7 @@ Entries `ui/{panel,status,page}/index.html` load `main.js`, the generated instal
 **Fullscreen page (`ui/page`).**
 - **Large libraries.** One board projection owns filtering, ordering, project groups and recorded/live locations. It is invalidated by list membership, session/project/worktree snapshots, binding and source trust, filters, Current/Archived, search reading and language; a progress revision alone is not its identity. Session lookup keeps cross-project/directory identifier ambiguity, and directory membership still requires the exact checkout or an unambiguous ready worktree. Unrestricted filtering builds no choice list; location choices are materialised when Filters opens.
 - **List continuity.** Background paints keep the same connected plan-list container and its ancestor chain for the same board reading. Unchanged project listboxes are reused; changed groups update inside the retained container. Native scrollbar dragging therefore does not depend on scroll-position restoration or state-preserving DOM moves. A new account, store, binding, filter, Current/Archived mode or submitted search replaces the reading immediately; there is no gesture-based freshness deferral.
-- **Row attention counts.** Visible and count-authoritative inbox rows are partitioned once per held-row, count-authority, device-hidden, store or binding change, before plan rows read their counts. Hidden rows never count; retained continuation rows remain readable but do not count during recheck. Zero gets no badge. A positive badge keeps a plus when that plan's own items cannot be established as fully read, not because unrelated older plans were omitted from the board list. Already-loaded complete current detail can establish that the authoritative visible rows account for that plan's count; this starts no additional detail read.
+- **Row attention counts.** Visible and count-authoritative inbox rows are partitioned once per held-row, count-authority, device-hidden, store or binding change, before plan rows read their counts. Hidden rows never count; retained continuation rows remain readable but do not count when a recheck has withdrawn count authority. Zero gets no badge. A positive badge keeps a plus when that plan's own items cannot be established as fully read, not because unrelated older plans were omitted from the board list. Already-loaded complete current detail can establish that the authoritative visible rows account for that plan's count; this starts no additional detail read.
 - **Listbox membership.** Each project/Current/Finished list seeds its active descendant only from a selected plan object in that exact scoped list, otherwise none. A plan moving into a closed Finished fold does not become an implicit Enter target of the still-focused Current list. Enter without an active option does nothing; explicit keyboard navigation and selection inside an expanded Finished list still work. Equal plan IDs from another source, or a same-key object from another read, are not membership.
 - **Focus when plans finish.** If a pointer-focused active plan becomes Finished or Cancelled and moves into its project's closed Finished fold during polling, focus moves once to that project's Finished toggle with one polite explanation. The fold stays closed, including when the user deliberately collapsed it. Later paints/polls do not repeat the explanation. Focus elsewhere or in another board reading is not moved.
 - **Plans by project.** Each project's rows are one keyboard listbox: a status mark (named In progress, Active, Finished, Cancelled or Failed), the title, whole-plan done/total and a decorative mini bar. Location, owner session and live state are part of the row's name; Failed, Cancelled, Unverified setup and Other setup stay visible as badges. In Current plans each project's Finished and Cancelled plans fold into one **Finished · N** button (`aria-expanded`, described as "N finished or cancelled plans loaded here. Search finds them too."); failed plans stay among the project's rows and Archived plans shows every row. Folds start closed and belong to the board reading (integration account, store/binding, Current/Archived, filters and submitted search): same-scope repaints and polls keep them, a new scope or a search starts collapsed, an explicit selection of a folded plan opens its fold once, and collapsing never deselects, archives or filters. Opened rows keep their real lifecycle. The loaded count is not a library census. The listbox region sits under the list region's heading **Plans** (`plan-list-heading`, a focus target, never a Tab stop). A focused group listbox rings its active option (or itself, with no active option) in the host focus token; selection keeps its own highlight.
@@ -1112,9 +1112,9 @@ inside the inbox or sub-agent roster.
 
 Positive counts show N only after a complete ungapped traversal (and complete session
 plan list); otherwise N+. Zero has no number or badge, complete or incomplete.
-An unchanged completed traversal retains exactness
-while being rechecked; changed, failed or retired reads withdraw it. Rechecking
-uses a busy mark, not another sentence. Complete empty rail scope with nothing
+An unchanged completed traversal is rechecked without losing exactness or showing
+a busy mark. Changed, failed or retired reads withdraw exactness. A recheck shows
+a busy mark only while exactness is withdrawn; it adds no sentence. Complete empty rail scope with nothing
 else waiting has no Needs you entry in the footer bar. An incomplete zero keeps “Nothing found yet
 that needs you” and the incomplete-count indicator rather than claiming empty.
 The selected-plan inbox conservatively keeps a plus on a positive count while
@@ -1154,8 +1154,12 @@ classifies those rows or claims empty. Explicit `unknown` is a supplied fact and
 keeps the task in Also blocked. An upgrade reclassifies existing stored blockers
 on the first read without changing the stored report. On unchanged first-window refreshes, loaded
 pages are re-traversed from its cursor, replacing at most one continuation page
-per refresh. Rows stay readable. Failed rechecks keep a failure line and qualified
-counts; automatic retries wait for the existing refresh cadence.
+per refresh. A completed traversal keeps its displayed rows, counts and waiting
+anchors while unchanged replies are checked in the background, without repainting.
+A changed or failed reply updates the view; if more pages need checking after a change,
+the later rows stay readable but no longer count until revalidated. Failed rechecks
+keep a failure line and qualified counts; automatic retries wait for the existing
+refresh cadence.
 **Try again** explicitly retries the failed continuation window, including a
 failed first continuation whose ordinary first window has not changed;
 hiding retires held reads and restarts rechecking from the first cursor. An unchanged
@@ -1735,6 +1739,7 @@ restore the former metadata traffic.
   - Streams are released on change and on dispose, including late resolutions; replacements wait for retired slots. Restart clears membership and rejects callbacks from previous subscriptions. Store/source binding changes also restart enrichment.
   - **Restarted on every session/directory notification.** The host's PluginPane clears a frame's workspace subscriptions without telling the guest when its effect re-runs (observed on session navigation), so the guest re-subscribes.
 - **Repaint.** Only when data, live state, context or UI state changed.
+   - A selected-plan head can confirm a delegation token without repainting if the matching list row and complete detail already showed that same overlay and the relations are unchanged.
    - Board background completions use `invalidate()`, not an empty explicit UI update. A same-reading board paint reconciles its connected root/list ancestor chain; listbox reuse is keyed by displayed plan, location, live label, source-trust, selection and language. Inbox badges update inside those rows without rebuilding the listbox. The map and other changed reading regions retain their existing reconstruction/focus owners.
    - A background repaint waits while a kit popup is open, but a context change paints immediately so retired content cannot remain actionable.
   - Focus, scroll, open disclosures and typed setup fields survive a repaint. Focus inside a plan article is restored only into the same plan (`plan-<id>` + `data-source`). Task disclosures, task focus and the reading position of a `data-reading` plan article follow its reading identity instead (see Task view). A repaint alone never moves focus to a heading: only task-reading restoration and an action's one-shot hand-off do (Task view › Restoration, Setup UI › Confirmation focus), never into a frame that does not own focus. The reading anchor is applied after those focus steps and their notices.
