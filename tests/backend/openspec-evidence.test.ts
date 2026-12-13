@@ -351,6 +351,88 @@ test('only the verified source is read; a cleanup-archived plan is still found a
 // The two passes and the bounds
 // ---------------------------------------------------------------------------------------------
 
+for (const action of ['archive', 'restore'] as const) {
+  test(`the candidate read keeps its page membership when another Store commits ${action}`, t => {
+    const f = fixture(t);
+    for (const id of ['P-a', 'P-b']) {
+      f.report(id, { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes', 'done')] });
+      f.finish(id);
+      if (action === 'restore') f.store.cleanup('archive', { storeId: f.storeId, source: alpha.id, plan: id, rev: 2, cleanupRev: 0, oid: 'initial-archive' });
+    }
+    f.store.db.exec('PRAGMA journal_mode=WAL');
+    const writer = new Store(f.store.file);
+    try {
+      let mutated = false;
+      const prepare = f.store.db.prepare.bind(f.store.db);
+      t.mock.method(f.store.db, 'prepare', (sql: string) => {
+        const statement = prepare(sql);
+        if (sql.startsWith('SELECT plans.snapshot,') && sql.includes("cs.state='archived'") === (action === 'restore')) {
+          const all = statement.all.bind(statement);
+          t.mock.method(statement, 'all', (...params: Parameters<typeof all>) => {
+            const rows = all(...params);
+            if (!mutated) {
+              const receipt = writer.cleanup(action, { storeId: f.storeId, source: alpha.id, plan: 'P-a', rev: 2, cleanupRev: action === 'archive' ? 0 : 1, oid: 'interleaved-cleanup' });
+              assert.equal(receipt.cleanup.state, action === 'archive' ? 'archived' : 'visible');
+              mutated = true;
+            }
+            return rows;
+          });
+        }
+        return statement;
+      });
+      const query = { storeId: f.storeId, binding: f.binding, directories: [ROOT] as const, pageSize: 1, firstPassPages: 0, secondPassPages: 2 };
+      const result = f.store.openSpecCandidates(query);
+      assert.ok(mutated, 'the writer committed inside the read');
+      assert.deepEqual(result.candidates.map(p => [p.id, p.cleanup?.revision ?? 0]), [['P-a', action === 'archive' ? 0 : 1], ['P-b', action === 'archive' ? 0 : 1]]);
+      assert.equal(result.limited || result.failed, false);
+      assert.equal(f.store.openSpecCandidates(query).candidates.find(p => p.id === 'P-a')?.cleanup?.state, action === 'archive' ? 'archived' : 'visible');
+    } finally { writer.close(); }
+  });
+}
+
+test('the candidate read shares one local budget for both directory spellings and prioritizes neither over the other', t => {
+  const f = fixture(t);
+  const alias = '/workspace/symlink-to-sample';
+  const doc = tasksOf(ROOT, 'add-export');
+  f.report('P-a-elsewhere', { path: doc, directory: '/workspace/elsewhere', items: [] });
+  f.report('P-b-alias', { path: doc, directory: alias, items: [] });
+  f.report('P-c-canonical', { path: doc, items: [] });
+  f.report('P-other-source', { path: doc, directory: alias, items: [], source: beta });
+  const query = { storeId: f.storeId, binding: f.binding, directories: [ROOT, alias] as const, pageSize: 1, firstPassPages: 1, secondPassPages: 0 };
+  const one = f.store.openSpecCandidates(query);
+  assert.deepEqual(one.candidates.map(p => p.id), ['P-b-alias']);
+  assert.equal(one.limited, true);
+  const both = f.store.openSpecCandidates({ ...query, firstPassPages: 2, secondPassPages: 3 });
+  assert.deepEqual(both.candidates.map(p => p.id), ['P-b-alias', 'P-c-canonical', 'P-a-elsewhere']);
+  assert.equal(both.limited, false);
+});
+
+test('candidate paths require proof of the current binding without removing a retained capture', t => {
+  const f = fixture(t);
+  const previous = tasksOf(ROOT, 'add-export');
+  const next = tasksOf(ROOT, 'trim-notes');
+  f.report('P-one', { path: previous, items: [item('a', 'Trim notes')] });
+  const known = f.plans.get(`${alpha.id}/P-one`)!;
+  const original = known.capture!;
+  const paths = () => f.store.openSpecCandidates({ storeId: f.storeId, binding: f.binding, directories: [ROOT], pageSize: 1, firstPassPages: 1, secondPassPages: 1 }).candidates.map(p => p.canonicalPath);
+  assert.deepEqual(paths(), [previous]);
+  known.capture = { state: 'denied', path: previous, checkedAt: original.checkedAt };
+  f.act('P-one', { op: 'revise', title: 'Same binding' });
+  assert.deepEqual(paths(), [previous]);
+  known.capture = { state: 'oversized', path: next, canonicalPath: next, checkedAt: original.checkedAt };
+  f.act('P-one', { op: 'bind', source: next });
+  assert.deepEqual(paths(), []);
+  known.capture = { state: 'denied', path: next, checkedAt: original.checkedAt };
+  f.act('P-one', { op: 'bind', source: next });
+  assert.deepEqual(paths(), []);
+  const saved = f.store.document(alpha.id, 'P-one');
+  assert.equal(saved.document.canonicalPath, previous);
+  assert.equal(saved.text, original.text);
+  known.capture = { ...original, path: next, canonicalPath: next };
+  f.act('P-one', { op: 'bind', source: next });
+  assert.deepEqual(paths(), [next]);
+});
+
 test('a plan reported from another directory is found by the second pass only', async t => {
   const f = fixture(t);
   f.report('P-here', { path: tasksOf(ROOT, 'add-export'), items: [item('a', 'Trim notes')] });
