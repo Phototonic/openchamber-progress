@@ -42,7 +42,7 @@ test('native trace names the failed source registration after a 200 expectation,
     assert.equal(logs.length,1);
     assert.ok(logs[0].startsWith(prefix));
     assert.deepEqual(JSON.parse(logs[0].slice(prefix.length)),{
-      request:'fresh-register-source',checkpoint:'response-json',status:200,harnessCode:'native-harness-failed',
+      trace:'harness-failure',request:'fresh-register-source',checkpoint:'response-json',status:200,harnessCode:'native-harness-failed',
     });
   }finally{await service.stop();}
 });

@@ -9,6 +9,7 @@ export const HEALTH_MS=1250,START_MS=12000;
 export type Counts={queries:number;legacyReads:number;elapsedMs:number;workers:number};
 export type Observation={phase:string;counts:Counts;value:any;status:number};
 type HarnessCode='native-service-exited'|'native-observer-timeout'|'native-assertion-failed'|'native-request-timeout'|'native-harness-failed';
+type RequestCheckpoint='http'|'response-json'|'observer-ipc'|'observer-callback'|'assertions';
 export class NativeHarnessError extends Error {
   readonly code:HarnessCode;
   constructor(code:HarnessCode){super(code);this.code=code;}
@@ -46,7 +47,7 @@ export async function nativeService(env:NodeJS.ProcessEnv,observe:(value:Observa
     const id=String(++sequence),begin=performance.now(),limit=options.limitMs??8000;
     const observed=message('request',id);
     void observed.catch(()=>{}); // IPC may fail before the HTTP response arrives.
-    let checkpoint='http',status:number|undefined;
+    let checkpoint:RequestCheckpoint='http',status:number|undefined;
     try{
       const response=await fetch(`http://127.0.0.1:${port}${route}`,{method:body===undefined?'GET':'POST',headers:{authorization:'Bearer fixture-only','content-type':'application/json','x-native-request':id},
         ...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(25000)});
@@ -70,7 +71,7 @@ export async function nativeService(env:NodeJS.ProcessEnv,observe:(value:Observa
     }catch(error){
       const harnessCode=nativeHarnessCode(error);
       // This also reaches the artifact collector when no normal observation did.
-      console.log('WINDOWS_MIGRATION_TRACE '+JSON.stringify({request:phase,checkpoint,status,harnessCode}));
+      console.log('WINDOWS_MIGRATION_TRACE '+JSON.stringify({trace:'harness-failure',request:phase,checkpoint,status,harnessCode}));
       throw new NativeHarnessError(harnessCode);
     }finally{cancel('request',id);}
   }

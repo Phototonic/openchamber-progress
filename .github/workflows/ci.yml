@@ -261,15 +261,14 @@ jobs:
           $name = 'progress' + [Guid]::NewGuid().ToString('N').Substring(0, 10)
           $password = ConvertTo-SecureString ('Aa1!' + [Guid]::NewGuid().ToString('N')) -AsPlainText -Force
           $trace = Join-Path $env:RUNNER_TEMP 'windows-migration-trace.jsonl'
-          # The native files run side by side, each in its own serial test
-          # runner. Only the service file starts a server and request workers,
-          # which are what take Setup coordination ports; the platform file
-          # drives the setup controller directly, and the OpenSpec files drive
-          # the command runner, with stand-in commands and with each installed real release, and take no port. Each
-          # runs under Start-Process -Wait inside a thread job, so it is waited
-          # for with everything it started, exactly as when they ran one after
-          # the other. Starting them at the same instant can be refused once, so
-          # the start is retried.
+          # The native groups run side by side in serial test runners. Only the
+          # built service requests take Setup coordination ports. The synthetic
+          # observer probe runs beside the service file in the same serial group
+          # and uses a loopback server without Setup. The platform file drives the
+          # Setup controller directly; the OpenSpec files drive the command runner
+          # with stand-ins and installed releases. Start-Process -Wait inside each
+          # thread job waits for its process tree. A busy secondary logon service
+          # can refuse a simultaneous start, so only that refusal is retried.
           $runs = @('windows-platform', 'windows-service', 'windows-openspec', 'openspec-cli-real') | ForEach-Object {
             [pscustomobject]@{
               File = $_
