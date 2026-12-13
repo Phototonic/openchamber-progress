@@ -331,12 +331,40 @@ test('long lists are bounded by the reply budget, not by a small count; a task n
   assert.deepEqual([evidence.matched.length, evidence.unmatched.length], [1500, 1500]);
 });
 
-test('the matched task text is kept, and task text cleaned for display is accepted as marked', () => {
+test('a cut apply-missing list can retain no blockers without contradicting a planning stage', () => {
+  const reply = changeReply(worktree('add-export'), {
+    stage: 'planning', artifacts: [art('tasks', [], 'ready')],
+    artifactCounts: { done: 0, total: 1, skipped: 0, exact: true },
+    applyRequires: ['tasks'], applyMissing: [], omittedLists: ['applyMissing'],
+  });
+  const marked = { ...reply, completeness: { complete: false, reasons: ['budget-reached'] } };
+  const parsed = parseOpenSpecChange(text(marked), changeRequest());
+  assert.deepEqual(parsed.reading.omittedLists, ['applyMissing']);
+  refuses(() => parseOpenSpecChange(text(reply), changeRequest()), 'unmarked omission');
+  const reading = reply.reading as ReturnType<typeof changeReading>;
+  const withReading = (over: Record<string, unknown>) => ({ ...marked, reading: { ...reading, ...over } });
+  refuses(() => parseOpenSpecChange(text(withReading({ omittedLists: ['documents'] })), changeRequest()), 'an unrelated budget cut');
+  refuses(() => parseOpenSpecChange(text(withReading({ omittedLists: ['applyMissing', 'applyMissing'] })), changeRequest()), 'a duplicate omission');
+  refuses(() => parseOpenSpecChange(text(withReading({ omittedLists: ['unknown'] })), changeRequest()), 'an unknown omission');
+  refuses(() => parseOpenSpecChange(text(withReading({ applyMissing: ['tasks', 'tasks'] })), changeRequest()), 'a repeated prerequisite');
+  refuses(() => parseOpenSpecChange(text(withReading({ applyRequires: [], applyMissing: ['tasks'] })), changeRequest()), 'a missing requirement outside the retained requires');
+  refuses(() => parseOpenSpecChange(text(withReading({ applyRequires: [] })), changeRequest()), 'an impossible omission when every requirement is known');
+  refuses(() => parseOpenSpecChange(text(withReading({ stage: 'ready' })), changeRequest()), 'readiness despite a missing prerequisite');
+  const retained = { ...reading.tasks[0]!, file: 'checks/export.md' };
+  const partial = withReading({ omittedLists: ['applyMissing', 'taskFiles'], taskFiles: [], tasks: [retained] });
+  assert.deepEqual(parseOpenSpecChange(text(partial), changeRequest()).reading.tasks, [retained]);
+  refuses(() => parseOpenSpecChange(text(withReading({ ...partial.reading, tasks: [{ ...retained, file: '../export.md' }] })), changeRequest()), 'an unsafe task path even when file metadata was omitted');
+});
+
+test('the matched task text is kept and the adapter preserves cleaning and length cuts independently', () => {
   const evidence = parseOpenSpecEvidence(text(evidenceReply()), evidenceRequest());
   assert.deepEqual(evidence.matched[0]!.task, { file: 'tasks.md', line: 4, text: 'Add a test' });
-  const cleaned = { number: 1, text: 'Write the exporter', textTruncated: true, checked: false, file: 'tasks.md', line: 3, heading: null };
-  const read = parseOpenSpecChange(text({ route, reading: changeReading(worktree('add-export'), { tasks: [cleaned] }), completeness: done }), changeRequest());
-  assert.equal(read.reading.tasks[0]!.textTruncated, true, 'cleaned text keeps its shortened mark');
+  const legacy = { number: 1, text: 'Write the exporter', textTruncated: true, checked: false, file: 'tasks.md', line: 3, heading: null };
+  const cleaned = { ...legacy, line: 4, textTruncated: false, lossy: true };
+  const both = { ...legacy, line: 5, lossy: true };
+  const parse = (tasks: unknown[]) => parseOpenSpecChange(text(changeReply(worktree('add-export'), { tasks })), changeRequest());
+  assert.deepEqual(parse([legacy, cleaned, both]).reading.tasks, [legacy, cleaned, both]);
+  refuses(() => parse([{ ...cleaned, lossy: 'true' }]), 'a nonboolean cleaning flag');
 });
 
 test('two plans may report the same task; one plan may not report it twice', () => {

@@ -872,15 +872,21 @@ starts nothing.
   listing of its own change, never decoded). Exact counts are never shown beside a task file
   that could not be read, whoever found that out. An archived change, or a change
   whose name does not match the name pattern, is read through files and is never
-  a command argument. A task whose text the runner cut to its cap, or whose text
-  cleaning altered, is marked `textTruncated`, and an apply reply that names any
-  task outside its change is refused whole (the reading is then incomplete, not
-  one that silently lacks a task). A blocked apply with no tracked file is
-  counted as not written only when the status shows every required artifact
-  without output; otherwise its counts are a lower bound. A reply that names no
-  usable schema gives a `schema-unresolved` gap and an unknown stage. The store
+  a command argument. The runner, file parser and facade preserve length cuts
+  (`textTruncated`) separately from character replacement (`lossy`). An apply
+  reply that names any task outside its change is refused whole (the reading
+  is then incomplete, not one that silently lacks a task). A blocked apply
+  with no tracked file is counted as not written only when the status shows
+  every required artifact without output; otherwise its counts are a lower
+  bound. The pure rule is shared without importing the process runner into
+  the facade. A reply that names no usable schema gives a `schema-unresolved`
+  gap and an unknown stage. The store
   list is budgeted, and every read of a store's change, a joined one included,
   is checked against both roots before its reply is returned.
+- **Reply budget.** A change that does not fit keeps the full stage and counts,
+  but names the lists it had to cut. The retained apply-missing list never
+  includes requirements dropped from the retained apply-requires list. Task
+  rows keep their own source paths even if task-file entries are omitted.
 - **Timer.** A request that runs out of time returns what it has, marked
   `request-timed-out`; a command is not started once the timer has ended. The
   request's timer is handed to the probe and the store list as an abort signal,
@@ -889,6 +895,8 @@ starts nothing.
   cannot be read must not hide the change's own facts. It reuses the change read
   of the same identity, so a change and an evidence request share one command
   read, and it answers the Store's binding and unverified-source refusals.
+  Text matching needs the whole source task set, with neither cleaned nor cut
+  task text. This is checked on the source reading before reply assembly.
 
 **Processes.** The runtime starts no process except while answering an OpenSpec
 read, and then only the declared `openspec` command, `node` when `openspec` is a

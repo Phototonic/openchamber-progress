@@ -250,6 +250,8 @@ test('a name with a line break or a direction-changing character, or any name ou
 test('availability follows the reading: blocked, all checked, unchecked, not known and archived', () => {
   const facts = (over: Record<string, unknown>) => ({ stage: 'in-progress', applyMissing: [], tasks: tracked(5, 12), ...over });
   for (const l of LANGUAGES) {
+    const partial = availability(facts({ stage: 'planning', applyMissing: [], applyListsOmitted: true }), l);
+    assert.deepEqual({ ...partial }, { apply: false, applyWhy: S.applyUnknown![l], archive: true, archiveWhy: S.archiveUnchecked![l]!.replace('{n}', '7') });
     assert.deepEqual({ ...availability(facts({ stage: 'planning', applyMissing: ['tasks'], tasks: { tracking: 'not-written', checked: 0, total: null, exact: true } }), l) },
       { apply: false, applyWhy: S.applyNeedsTasks![l], archive: true, archiveWhy: null }, 'tasks must be written first');
     assert.deepEqual({ ...availability(facts({ stage: 'complete', tasks: tracked(8, 8) }), l) }, { apply: false, applyWhy: S.applyAllChecked![l], archive: true, archiveWhy: null });

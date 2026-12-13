@@ -24,7 +24,6 @@ export const OPENSPEC_LIMITS = {
   manifestBytes: 64 * 1024, scriptHeadBytes: 256, executableHeadBytes: 64,
   /** Folders above a resolved entry script that may hold the package manifest. */
   manifestSearchFolders: 3,
-  busyRetries: 3,
 } as const;
 if (OPENSPEC_LIMITS.replyBytes >= LIMITS.responseBytes) throw new Error('OpenSpec reply budget must stay below the service reply limit');
 
@@ -50,6 +49,14 @@ export function capText(value: string, cap: number): CappedText {
   return { text: value.slice(0, Math.max(0, end)) + TRUNCATION_MARK, truncated: true };
 }
 
+const UNSAFE_READING_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+
+/** Replace unsafe display characters before capping; cleaning and cutting are independent losses. */
+export function cleanReadingText(value: string, cap: number): CappedText & { altered: boolean } {
+  const cleaned = value.replace(UNSAFE_READING_CHARS, ' ');
+  return { ...capText(cleaned, cap), altered: cleaned !== value };
+}
+
 const encoder = new TextEncoder();
 export const jsonBytes = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
 
@@ -73,6 +80,7 @@ export function takeWithinBudget<T>(items: readonly T[], baseBytes: number, limi
  * command arguments and must not be loosened. */
 export const NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const isOpenSpecName = (value: unknown): value is string => typeof value === 'string' && NAME_PATTERN.test(value);
+export const isArtifactId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);
 
 /** A folder entry name as listed on disk (a change folder, an archive entry): any such name
  * may be listed and read through files, only a matching one may reach a command or a draft. */
@@ -269,7 +277,14 @@ export type TaskTracking = 'tracked' | 'none' | 'not-written' | 'unknown';
 export interface TaskCounts { tracking: TaskTracking; checked: number; total: number | null; exact: boolean }
 
 /** Paths in a reading are relative to the change folder; a document entry's `path` too. */
-export interface TaskRow { number: number; text: string; textTruncated: boolean; checked: boolean; file: string; line: number; heading: string | null }
+export interface TaskRow {
+  number: number; text: string;
+  /** A length cut only. Older services also set this for cleaning. */
+  textTruncated: boolean;
+  /** Unsafe characters in the source text were replaced. Omitted by older services. */
+  lossy?: boolean;
+  checked: boolean; file: string; line: number; heading: string | null;
+}
 export interface TaskFile { file: string; state: 'read' | 'not-written' | 'not-read'; reason?: IncompleteReason }
 
 export type DocumentKind = 'proposal' | 'design' | 'spec' | 'tasks' | 'artifact';
@@ -287,6 +302,9 @@ export interface ChangeSummary {
   gaps: Gap[];
 }
 
+export const BUDGETED_CHANGE_LISTS = ['applyRequires', 'applyMissing', 'taskFiles', 'artifacts', 'documents', 'tasks'] as const;
+export type BudgetedChangeList = typeof BUDGETED_CHANGE_LISTS[number];
+
 export interface ChangeReading extends Omit<ChangeSummary, 'artifacts' | 'tasks'> {
   /** The counts of the summary; `tasks` below lists the rows. */
   taskCounts: TaskCounts;
@@ -294,6 +312,8 @@ export interface ChangeReading extends Omit<ChangeSummary, 'artifacts' | 'tasks'
   artifacts: Artifact[] | null; artifactCounts: ArtifactCounts | null;
   applyRequires: string[]; applyMissing: string[];
   taskFiles: TaskFile[]; tasks: TaskRow[]; documents: DocumentEntry[];
+  /** Which lists lost entries to this reply's byte budget. Only with incomplete `budget-reached` coverage. */
+  omittedLists?: BudgetedChangeList[];
 }
 
 export interface RegisteredStore { id: string }
@@ -560,8 +580,21 @@ export interface CommandApply {
   trackedFiles: string[];
   /** Tracked files that could not be read, change-relative; their reason text is dropped (it holds an absolute path). */
   unavailableFiles: string[];
-  /** `textTruncated` is set only when the mapping itself cut the task's text to its cap; the reading it becomes is then marked truncated too. */
-  tasks: { number: number; text: string; checked: boolean; file: string; line: number; textTruncated?: boolean }[];
+  tasks: (Pick<TaskRow, 'number' | 'text' | 'checked' | 'file' | 'line' | 'lossy'> & { textTruncated?: boolean })[];
+}
+
+/** A blocked apply with no tracked file can also mean a written file with no listed tasks.
+ * Only actual status evidence that every required artifact has no output proves not written. */
+export function blockedTaskCounts(
+  apply: Pick<CommandApply, 'state' | 'trackedFiles'>,
+  status?: Pick<CommandStatus, 'artifacts' | 'applyRequires'> | null,
+): TaskCounts | null {
+  if (apply.state !== 'blocked' || apply.trackedFiles.length > 0) return null;
+  if (status && status.applyRequires.length > 0 && status.applyRequires.every(id =>
+    status.artifacts.find(artifact => artifact.id === id)?.files.length === 0)) {
+    return { tracking: 'not-written', checked: 0, total: null, exact: true };
+  }
+  return { tracking: 'tracked', checked: 0, total: null, exact: false };
 }
 /**
  * A registered store as the service holds it: its id (the only part on the wire) and the root the command reported

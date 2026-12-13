@@ -34,6 +34,7 @@ import { createCommandRunner, type CommandRunner } from '../../service/openspec-
 import { createRunFolders, runtimeEnvironmentFromProcess } from '../../service/openspec-runfolder.ts';
 import { protectedFolders } from '../../service/openspec-protected.ts';
 import { digest, Store } from '../../shared/store.ts';
+import type { ChangeReply } from '../../shared/openspec.ts';
 import type { Actor, Capture, ItemInput } from '../../shared/progress.ts';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { countedAssertions } from './counted-assert.ts';
@@ -258,6 +259,7 @@ try {
 
   /** A plan the board's list read leaves out, as a plan beyond the loaded plans or outside the filters would be. */
   let hideFromList: string | null = null;
+  let partialChange: 'legacy' | 'marked' | null = null;
   const EVERY_PLAN = '*';
   const service = (async (q) => {
     const route = world.routes.get(currentRoute)!;
@@ -265,6 +267,26 @@ try {
     if (q.query) url.search = new URLSearchParams(q.query).toString();
     const res = await fetch(url, { method: q.method, body: q.method === 'GET' ? undefined : q.body, headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(60_000) });
     const body = await res.text();
+    if (partialChange && q.path === '/v1/openspec/change' && res.ok) {
+      // A reduced wire fixture, not a second budget assembler. The authenticated route tests exercise actual byte cuts.
+      const reply = JSON.parse(body) as ChangeReply;
+      if (reply.reading.identity.name === 'add-export') {
+        const { reading } = reply;
+        reading.stage = 'planning';
+        reading.artifacts = reading.artifacts!.map(a => a.id === 'tasks' ? { ...a, status: 'ready' } : a);
+        reading.artifactCounts = { ...reading.artifactCounts!, done: reading.artifactCounts!.done - 1 };
+        reading.applyMissing = [];
+        reading.taskFiles = [];
+        const [cleaned, cut] = reading.tasks;
+        reading.tasks = [
+          { ...cleaned!, text: 'Review export settings', lossy: true, textTruncated: false },
+          { ...cut!, text: 'Verify the exported results', textTruncated: true },
+        ];
+        if (partialChange === 'marked') reading.omittedLists = ['applyMissing', 'taskFiles', 'tasks'];
+        reply.completeness = { complete: false, reasons: ['budget-reached'] };
+        return { status: res.status, body: JSON.stringify(reply) };
+      }
+    }
     if (hideFromList && q.path === '/v1/plans' && res.ok) {
       const reply = JSON.parse(body) as { data?: { id: string }[] };
       if (Array.isArray(reply.data)) return { status: res.status, body: JSON.stringify({ ...reply, data: reply.data.filter((row) => hideFromList !== EVERY_PLAN && row.id !== hideFromList) }) };
@@ -439,6 +461,40 @@ try {
   WORKSPACE.worktrees = {};
 
   if (wants('flow')) {
+    if (!option('--case')) for (const cs of FLOW_CASES.slice(0, 2)) {
+      phase = `flow incomplete ${cs.placement}`;
+      currentRoute = 'files';
+      const theme = cs.placement === 'rail' ? 'dark' : 'light';
+      const shot = async (state: string) => {
+        const image = await c.send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(artifacts, `${state}-${cs.placement}-${theme}.png`), Buffer.from(image.data, 'base64'));
+      };
+      try {
+        partialChange = 'legacy';
+        await fresh(cs, { directory: main.realRoot, dark: theme === 'dark' });
+        await openEntry();
+        await openFromBoard('add-export');
+        await view('list');
+        await exists(hook('openspec-change-failed'));
+        await shot('unmarked');
+        partialChange = 'marked';
+        await refreshChange();
+        const shown = await listRows();
+        assert.deepEqual(shown.map(row => row.trim().split(/(?=Review|Verify)/).at(-1)), ['Review export settings', 'Verify the exported results…']);
+        assert.match(await text(hook('openspec-change-route')) ?? '', /the list may be incomplete/);
+        assert.match((await header()).counts, /2\/4 tasks/);
+        assert.equal(await present(hook('openspec-draft-apply')), false);
+        assert.equal(await present(hook('openspec-draft-archive')), true);
+        assert.ok(await guest<boolean>(`return !!d.querySelector('[data-testid^="openspec-file-"] h3')`), 'the retained rows still name their source file');
+        assert.equal((await agentLines()).length, 0);
+        await shot('partial-list');
+        await view('map');
+        await exists(hook('openspec-map-unknown'));
+        assert.equal(await present(hook('map-card-apply')), false);
+        await shot('partial-map');
+        checks.push(`${phase}: invalid legacy reply refuses; marked reply shows bounded List, keeps Archive and withholds Apply readiness`);
+      } finally { partialChange = null; }
+    }
     for (const route of ['files', 'standin'] as const) for (const cs of FLOW_CASES) {
       const label = `${route === 'files' ? 'files' : 'command'} ${cs.placement} ${cs.width}`;
       phase = `flow ${label}`;

@@ -1053,10 +1053,11 @@ Fixed in `shared/openspec.ts`:
 | Command | 10 s deadline, 4 MiB output, 2 at once across all roots |
 | Request | 15 s |
 
-A task's text is marked shortened (`textTruncated`) in three cases: the runner
-cut it to its cap, the facade cut it, or cleaning replaced a character in it
-(control and direction-changing characters become a space), so the text shown is
-not the text written. A cleaned text is also kept out of evidence matching.
+A task row uses `textTruncated` for a length cut and the optional boolean `lossy`
+when cleaning replaced characters such as controls or zero-width characters
+with spaces. Both can be true. Either kind of loss prevents text matching for
+the source task set. Older services omit `lossy` and may set `textTruncated`
+for cleaning as well; guests still treat those rows as unsafe to match.
 
 A reply is assembled up to the budget in a fixed order; what does not fit is
 left out, shortened text is marked, and the reply is marked incomplete with
@@ -1065,6 +1066,15 @@ refused as too large. The request ends on its own timer, not on the command's
 exit, and returns what it has with `request-timed-out`. Reads happen only when
 the reader opens a list or a change or refreshes; no timer, watcher or polling
 exists for OpenSpec and the plan views' idle traffic is unchanged.
+
+In a budget-limited `/change` reply, optional `reading.omittedLists` names the
+lists that lost entries: `artifacts`, `applyRequires`, `applyMissing`,
+`taskFiles`, `tasks` and/or `documents`. When present it is nonempty, has no
+duplicates and requires incomplete coverage with `budget-reached`. Counts and
+stage still describe the full reading, not the retained rows. A retained missing
+apply prerequisite still appears in the retained requirements. A task may name
+its actual file even when that file's entry was omitted. The mark does not
+excuse invalid entries or contradictions among known facts.
 
 Completeness is `{complete, reasons[]}`. A reading is complete only when its
 schema was resolved and every file it depends on was read within bounds. Reason

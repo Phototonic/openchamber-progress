@@ -302,6 +302,10 @@ test('a graph cut to fit the reply is not drawn as the whole graph', () => {
   // A reply cut elsewhere (tasks, documents) with the whole graph in it is still drawn, and so is a list that adds up to its counts.
   const whole = { ...reading(kept, ['a49'], []), artifactCounts: { done: 40, total: 50, skipped: 0, exact: true } };
   assert.ok(projectArtifacts(whole, budget).known);
+  assert.ok(projectArtifacts({ ...whole, omittedLists: ['tasks'] }, budget).known);
+  for (const key of ['applyRequires', 'applyMissing'] as const) {
+    assert.deepEqual(projectArtifacts({ ...whole, omittedLists: [key] }, budget), { known: false, reason: 'budget-reached' });
+  }
   assert.ok(projectArtifacts(cut, { complete: true, reasons: [] }).known, 'without the mark nothing is second-guessed');
 });
 
@@ -414,6 +418,20 @@ test('a row whose text was cut never takes evidence', () => {
   assert.deepEqual(view.stale.map(m => m.task.line), [4]);
   const whole = evidenceByTask({ tasks: [{ ...cut[0]!, textTruncated: false }] }, { available: true, matched: [ev('tasks.md', 4, 'Add a test')] });
   assert.equal(whole.byTask.size, 1, 'the same row with its whole text takes it');
+});
+
+test('an omitted task file keeps the row at its actual path but cannot establish a task match', () => {
+  const task = { ...row('checks/test.md', 4, 1, null), text: 'Add a test' };
+  const reading = { tasks: [task], taskFiles: [], taskCounts: { tracking: 'tracked' as const, checked: 0, total: 1, exact: true }, omittedLists: ['taskFiles' as const] };
+  const list = groupTasks(reading);
+  assert.equal(list.showFiles, true);
+  assert.deepEqual(list.groups, [{ file: task.file, state: 'unknown', sections: [{ heading: null, tasks: [task] }] }]);
+  const match = ev(task.file, task.line, task.text);
+  const evidence = { available: true, matched: [match] };
+  assert.deepEqual(evidenceByTask(reading, evidence).stale, [match]);
+  const cleaned = { ...row('checks/test.md', 5, 2, null), text: 'Other step', lossy: true };
+  assert.deepEqual(evidenceByTask({ tasks: [task, cleaned] }, evidence).stale, [match], 'a different lossy row still makes the source set incomplete');
+  assert.equal(evidenceByTask({ tasks: [task], omittedLists: ['documents'] }, evidence, { complete: false, reasons: ['budget-reached'] }).byTask.size, 1);
 });
 
 test('text that two rows share is not attached to either', () => {

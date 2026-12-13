@@ -228,11 +228,18 @@ function artifactListAddsUp(artifacts: ChangeReading['artifacts'] & object, coun
 
 const SCHEMA_REASONS: readonly ReasonCode[] = ['schema-unresolved', 'schema-not-default'];
 
+export const applyListsOmitted = (reading: Pick<ChangeReading, 'omittedLists'>): boolean =>
+  reading.omittedLists?.some(key => key === 'applyRequires' || key === 'applyMissing') === true;
+
+export const taskListsOmitted = (reading: Pick<ChangeReading, 'omittedLists'>): boolean =>
+  reading.omittedLists?.some(key => key === 'tasks' || key === 'taskFiles') === true;
+
 /** Draws nothing invented: an unresolved schema gives `known: false` with the reason, never a default graph. The reason is the
  * schema's own when a gap or the completeness names it, else the first reason that says a part is missing (a fact about a root or
  * a link does not explain a missing graph), else `schema-unresolved`. */
-export function projectArtifacts(reading: Pick<ChangeReading, 'artifacts' | 'applyRequires' | 'applyMissing' | 'taskCounts' | 'gaps'> & Partial<Pick<ChangeReading, 'artifactCounts'>>, completeness?: Completeness): ArtifactProjection {
+export function projectArtifacts(reading: Pick<ChangeReading, 'artifacts' | 'applyRequires' | 'applyMissing' | 'taskCounts' | 'gaps' | 'omittedLists'> & Partial<Pick<ChangeReading, 'artifactCounts'>>, completeness?: Completeness): ArtifactProjection {
   const artifacts = reading.artifacts;
+  if (applyListsOmitted(reading) || reading.omittedLists?.includes('artifacts')) return { known: false, reason: 'budget-reached' };
   // A list the service cut to fit its reply is a piece of the graph, not the graph: its cards, edges and "ready" marks would be
   // wrong (a prerequisite may be missing from it), so nothing is drawn from it.
   if (artifacts !== null && !completeness?.complete && completeness?.reasons.includes('budget-reached') && reading.artifactCounts && !artifactListAddsUp(artifacts, reading.artifactCounts)) {
@@ -272,7 +279,7 @@ export function projectArtifacts(reading: Pick<ChangeReading, 'artifacts' | 'app
 // ---------------------------------------------------------------------------------------------
 
 export interface TaskSection { heading: string | null; tasks: TaskRow[] }
-export interface TaskGroup { file: string; state: TaskFile['state']; reason?: IncompleteReason; sections: TaskSection[] }
+export interface TaskGroup { file: string; state: TaskFile['state'] | 'unknown'; reason?: IncompleteReason; sections: TaskSection[] }
 export interface TaskList {
   /** Files are shown as groups only when there is more than one. */
   showFiles: boolean;
@@ -286,9 +293,12 @@ export interface TaskList {
  * with its reason, and the other files' tasks stay. Rows are placed by file and line, never by number. With `unfinishedOnly`
  * the checked tasks and any section left empty drop out; the file groups stay.
  */
-export function groupTasks(reading: Pick<ChangeReading, 'tasks' | 'taskFiles' | 'taskCounts'>, options: { unfinishedOnly?: boolean } = {}): TaskList {
+export function groupTasks(reading: Pick<ChangeReading, 'tasks' | 'taskFiles' | 'taskCounts' | 'omittedLists'>, options: { unfinishedOnly?: boolean } = {}): TaskList {
   const order = reading.taskFiles.map(f => f.file);
-  for (const row of reading.tasks) if (!order.includes(row.file)) order.push(row.file);
+  const filesCut = reading.omittedLists?.includes('taskFiles') === true;
+  for (const row of reading.tasks) {
+    if (!order.includes(row.file) && !(filesCut && options.unfinishedOnly && row.checked)) order.push(row.file);
+  }
   const groups = order.map((file): TaskGroup => {
     const info = reading.taskFiles.find(f => f.file === file);
     const sections: TaskSection[] = [];
@@ -297,10 +307,14 @@ export function groupTasks(reading: Pick<ChangeReading, 'tasks' | 'taskFiles' | 
       const last = sections[sections.length - 1];
       if (last && last.heading === row.heading) last.tasks.push(row); else sections.push({ heading: row.heading, tasks: [row] });
     }
-    return { file, state: info?.state ?? 'read', ...(info?.reason ? { reason: info.reason } : {}), sections };
+    return { file, state: info?.state ?? (filesCut ? 'unknown' : 'read'), ...(info?.reason ? { reason: info.reason } : {}), sections };
   });
   const tracking = reading.taskCounts.tracking;
-  return { showFiles: groups.length > 1, groups, state: tracking === 'none' ? 'no-tracking' : tracking === 'not-written' ? 'not-written' : tracking === 'unknown' && groups.length === 0 ? 'unknown' : 'tasks' };
+  const noRowsKnown = groups.length === 0 && (tracking === 'unknown' || taskListsOmitted(reading));
+  return {
+    showFiles: groups.length > 1 || filesCut,
+    groups, state: tracking === 'none' ? 'no-tracking' : tracking === 'not-written' ? 'not-written' : noRowsKnown ? 'unknown' : 'tasks',
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -356,17 +370,24 @@ export function normaliseTaskText(text: string): string {
  * text (normalised as the service matches) belongs to no other row of the reading. Evidence is read separately from the change, so a
  * position alone could land on another task after an edit: anything else goes to `stale`.
  */
-export function evidenceByTask(reading: Pick<ChangeReading, 'tasks'>, evidence: Pick<EvidenceReply, 'available' | 'matched'>): EvidenceView {
+export function evidenceByTask(reading: Pick<ChangeReading, 'tasks' | 'omittedLists'>, evidence: Pick<EvidenceReply, 'available' | 'matched'>, completeness?: Completeness): EvidenceView {
+  const view: EvidenceView = { byTask: new Map(), stale: [] };
+  if (!evidence.available) return view;
+  // The evidence and the displayed tasks are separate reads. A unique visible row is not proof of uniqueness in a partial source set.
+  const incomplete = completeness?.complete === false
+    && (reading.omittedLists === undefined || completeness.reasons.some(r => r !== 'budget-reached' && !(STATE_REASONS as readonly ReasonCode[]).includes(r)));
+  if (incomplete || taskListsOmitted(reading) || reading.tasks.some(t => t.lossy || t.textTruncated)) {
+    view.stale.push(...evidence.matched);
+    return view;
+  }
   const at = new Map(reading.tasks.map(t => [taskKey(t.file, t.line), t] as const));
   const perText = new Map<string, number>();
   for (const t of reading.tasks) { const n = normaliseTaskText(t.text); perText.set(n, (perText.get(n) ?? 0) + 1); }
-  const view: EvidenceView = { byTask: new Map(), stale: [] };
-  if (!evidence.available) return view;
   for (const m of evidence.matched) {
     const key = taskKey(m.task.file, m.task.line);
     const row = at.get(key);
     const unique = row !== undefined && (() => { const n = normaliseTaskText(row.text); return n !== '' && perText.get(n) === 1; })();
-    if (!row || row.textTruncated || row.text !== m.task.text || !unique) view.stale.push(m);
+    if (!row || row.text !== m.task.text || !unique) view.stale.push(m);
     else if (view.byTask.has(key)) view.byTask.get(key)!.push(m);
     else view.byTask.set(key, [m]);
   }
