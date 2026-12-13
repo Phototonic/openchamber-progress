@@ -636,7 +636,7 @@ test('explicit clearing distinguishes empty, refused and unlistable runs folders
 test('protected-folder discovery failure cannot be attributed to the runtime folder filesystem', { skip: skipWindows }, async () => {
   const root = await openRoot(project());
   const base = stateBase();
-  const folders = service({ ...posixEnv(base), get protectedFolders() { throw fault('EACCES'); } });
+  const folders = service({ ...posixEnv(base), get protectedFolders(): never { throw fault('EACCES'); } });
   assert.deepEqual(await folders.acquire({ link: null, readFor: root }), { ok: false, reason: 'runtime-folder-unusable' });
   assert.deepEqual(readdirSync(base), []);
 });
