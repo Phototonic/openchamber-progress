@@ -208,6 +208,14 @@ repository root with those variables; keep port 47851 free for cleanup. The
 drivers use disposable profiles and synthetic fixtures, not a live host. On
 failure, CI retains screenshots and result files for seven days.
 
+For the isolated Orca speech-text check, run
+`node --experimental-strip-types tests/browser/dependency-map-orca.ts --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS"`
+after the build, with Orca, Xvfb, xdotool, AT-SPI and speech-dispatcher installed.
+Use a fresh artifact directory and check all six results in `steps.json`.
+The private display uses Orca's actual speech dispatch text, not audio perceived
+by a listener. Missing prerequisites, a setup failure or `--probe` are not a
+full speech result.
+
 Only `main` pushes can publish releases. A `dev` push runs portable checks but is never release-eligible; its publish job may appear as skipped. Accept the source on `dev` first, then prepare a promotion commit containing that source and its built outputs. Run the required host gates on the promotion checkout before its PR into `main` merges.
 
 ### Security scans and action updates
