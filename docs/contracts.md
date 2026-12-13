@@ -1222,7 +1222,8 @@ it as complete. Existing routes keep their shape in both consumers.
   change's artifacts and tasks always come from files (`archived-from-files`).
 - **Stores.** A registered store is read only through the command route: its
   store list and `--store` selector are the only supported way. Without the
-  command route stores are `unavailable` with `stores-need-command`, never none.
+  command route stores are `unavailable` with `stores-need-command` or the
+  failure cause after a failed version check, never none.
   A store's root is the path the command reports for it; it passes the same shape
   and real-directory checks and gets its own confinement base and token. A 65th
   valid store makes the store list fail with `bound-reached`. A chosen store that

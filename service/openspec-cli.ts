@@ -837,7 +837,7 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
     const cached = cache.get(key);
     if (cached !== undefined) {
       if (cached.state !== 'failed') return Promise.resolve({ ok: true, known: cached });
-      if (cached.expires > Date.now()) return Promise.resolve(failedVersion(cached.reason));
+      if (cached.expires > performance.now()) return Promise.resolve(failedVersion(cached.reason));
     }
     let flight = versionFlights.get(key);
     if (flight === undefined) {
@@ -854,7 +854,7 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
           // Command exits and stops do not reach the successful run's identity check.
           if (!await root.stillCurrent()) return { ok: false, outcome: { kind: 'conflict' } };
           if (cache.get(key)?.state !== 'failed') observe({ kind: 'version-check-failed', reason: outcome.reason });
-          rememberVersion(key, { state: 'failed', reason: outcome.reason, expires: Date.now() + FAILED_VERSION_MS });
+          rememberVersion(key, { state: 'failed', reason: outcome.reason, expires: performance.now() + FAILED_VERSION_MS });
         }
         if (outcome.kind !== 'ok') return { ok: false, outcome };
         const known = judge(outcome.value, value.resolved.manifestVersion);

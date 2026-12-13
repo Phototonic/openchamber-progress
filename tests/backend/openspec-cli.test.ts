@@ -615,9 +615,9 @@ test('a manifest version that differs from the reported one is unsupported, even
 });
 
 test('a shared version timeout is cached briefly and logged once, but a changed installation is checked immediately', { skip: skipWindows }, async t => {
-  const now = Date.now.bind(Date);
+  const now = performance.now.bind(performance);
   let elapsed = 0;
-  t.mock.method(Date, 'now', () => now() + elapsed);
+  t.mock.method(performance, 'now', () => now() + elapsed);
   const h = harness({ limits: { deadlineMs: 600, graceMs: 200 } });
   const { root } = await h.addRoot('basic');
   const { root: other } = await h.addRoot('no-tracking');
@@ -1423,9 +1423,9 @@ test('POSIX: the process group is asked to end and then forced; a leader that ex
 test('a spawn that fails is a command failure, and its folder and slot are released', async t => {
   const releases: boolean[] = [];
   let attempts = 0;
-  const now = Date.now.bind(Date);
+  const now = performance.now.bind(performance);
   let elapsed = 0;
-  t.mock.method(Date, 'now', () => now() + elapsed);
+  t.mock.method(performance, 'now', () => now() + elapsed);
   const runner = createCommandRunner({
     platform: 'posix', env: { PATH: '/usr/bin' }, resolver: fakeResolver(), reader: fakeReader(), runFolders: fakeFolders(releases), resolvePath: async file => file,
     limits: { concurrent: 1 },
@@ -1520,9 +1520,9 @@ test('a request that ends while its run folder is being made starts nothing, and
 });
 
 test('a mistyped version report is unusable, and a new valid report is accepted after expiry', async t => {
-  const now = Date.now.bind(Date);
+  const now = performance.now.bind(performance);
   let elapsed = 0;
-  t.mock.method(Date, 'now', () => now() + elapsed);
+  t.mock.method(performance, 'now', () => now() + elapsed);
   const run = fakeRun({ versions: ['{"version":5}', '{"version":"2.2.0"}'] });
   const root = fakeRoot('/work/proj');
   failedWith(await run.runner.probe(root), 'reply-unusable');
@@ -1532,6 +1532,29 @@ test('a mistyped version report is unusable, and a new valid report is accepted 
   assert.equal(ok(await run.runner.probe(root)).version, '2.2.0');
   ok(await run.runner.probe(root));
   assert.equal(run.spawned.length, 2, 'the successful verdict is remembered');
+});
+
+test('a failing version command on a replaced root is a conflict and does not leave a failure verdict', async () => {
+  let starts = 0;
+  const events: RunnerEvent[] = [];
+  const runner = createCommandRunner({
+    platform: 'posix', env: { PATH: '/usr/bin' }, resolver: fakeResolver(), reader: fakeReader(), runFolders: fakeFolders(), resolvePath: async file => file,
+    observe: event => events.push(event),
+    spawn: (_program, args) => {
+      assert.ok(args.includes('version'));
+      const child = new FakeChild();
+      if (++starts === 1) child.reply('{}', 1); // A parseable reply is not retried.
+      else child.reply('{"version":"2.2.0"}');
+      return asChild(child);
+    },
+  });
+  const root = fakeRoot('/work/proj');
+  assert.deepEqual(await runner.probe({ ...root, stillCurrent: async () => false }), { ok: false, outcome: 'conflict' });
+  assert.equal(starts, 1);
+  assert.ok(!events.some(event => event.kind === 'version-check-failed'));
+  assert.equal(ok(await runner.probe(root)).version, '2.2.0');
+  assert.equal(starts, 2, 'a fresh root starts a new check of the same installation');
+  await runner.drain();
 });
 
 test('concurrent first reads share one version report, and each ends on its own request', async () => {

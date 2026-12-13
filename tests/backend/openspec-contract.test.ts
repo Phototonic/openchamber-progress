@@ -326,6 +326,7 @@ test('route line: the version is the reported plain version or nothing', () => {
 });
 
 test('failed version checks name a limited file route and a fixed cause', () => {
+  assert.ok(VERSION_CHECK_FAILURES.every(reason => !(ROUTE_REASONS as readonly string[]).includes(reason)), 'fallback cursor reasons are unambiguous');
   const route = { kind: 'file', reason: 'version-check-failed', version: null, limitedToDefaultSchema: true } as const;
   assert.equal(isValidRouteInfo(route), true);
   assert.equal(isValidRouteInfo({ ...route, version: '2.2.0' }), false);
