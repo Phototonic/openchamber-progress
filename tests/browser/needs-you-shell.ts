@@ -48,7 +48,8 @@ addEventListener('message',async e=>{
  else if(m.type==='workspace-unsubscribe'){qa.subs=qa.subs.filter(s=>s.id!==m.payload?.subscriptionId);result()}
  else if(m.type==='storage'){const q=m.payload,k=f+':'+q.key;if(q.op==='set')qa.storage.set(k,q.value);if(q.op==='delete')qa.storage.delete(k);result({storage:true,op:q.op,found:qa.storage.has(k),value:qa.storage.get(k),...(q.op==='keys'?{keys:[]}:{})})}
  else if(m.type==='service-request'){
-  const q=m.payload,t0=performance.now(),entry={frame:f,context:qa.session,method:q.method,path:q.path,plan:q.query?.plan??null,source:q.query?.source??null,cursor:!!q.query?.cursor,session:q.query?.session??null,at:t0,status:null};qa.requests.push(entry);
+  const q=m.payload,t0=performance.now(),entry={frame:f,context:qa.session,method:q.method,path:q.path,plan:q.query?.plan??null,source:q.query?.source??null,cursor:!!q.query?.cursor,session:q.query?.session??null,
+   relations:q.query?.planRelations==='1',durations:q.query?.reportedDurations==='1',at:t0,status:null};qa.requests.push(entry);
   const failing=qa.fail.find(x=>(!x.path||x.path===q.path)&&(!x.frame||x.frame===f)&&(x.cursor===undefined||!!q.query?.cursor===x.cursor)&&(!x.plan||q.query?.plan===x.plan));
   if(failing){if(failing.once)qa.fail=qa.fail.filter(x=>x!==failing);entry.status=failing.status??503;result({status:entry.status,body:JSON.stringify({error:failing.code??'unavailable'})});return}
   const forward=async()=>{const r=await fetch('/service',{method:'POST',body:JSON.stringify({request:q,edits:qa.edits})});if(!r.ok)throw new Error('proxy');const reply=await r.json();entry.status=reply.status;return reply};

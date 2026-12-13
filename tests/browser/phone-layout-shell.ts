@@ -91,7 +91,8 @@ addEventListener('message',async e=>{
  else if(m.type==='workspace-unsubscribe'){qa.subs=qa.subs.filter(s=>s.id!==m.payload?.subscriptionId);result()}
  else if(m.type==='storage'){const q=m.payload,k=f+':'+q.key;if(q.op==='set')qa.storage.set(k,q.value);if(q.op==='delete')qa.storage.delete(k);result({storage:true,op:q.op,found:qa.storage.has(k),value:qa.storage.get(k),...(q.op==='keys'?{keys:[]}:{})})}
  else if(m.type==='service-request'){
-  const q=m.payload,entry={frame:f,method:q.method,path:q.path,plan:q.query?.plan??null,cursor:!!q.query?.cursor,at:performance.now(),status:null};qa.requests.push(entry);
+  const q=m.payload,entry={frame:f,method:q.method,path:q.path,plan:q.query?.plan??null,source:q.query?.source??null,cursor:q.query?.cursor!=null,
+   relations:q.query?.planRelations==='1',durations:q.query?.reportedDurations==='1',at:performance.now(),status:null};qa.requests.push(entry);
   try{const r=await fetch('/service',{method:'POST',body:JSON.stringify(q)});const reply=await r.json();entry.status=reply.status;result(reply)}
   catch{send(f,{type:'result',id:m.id,ok:false,code:'HOST_UNAVAILABLE',error:'Fixture proxy unavailable'})}
  }else if(m.id)result();
