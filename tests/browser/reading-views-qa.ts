@@ -63,7 +63,8 @@ try {
     { id: 'qa', status: 'blocked', blocker: { category: 'decision', reason: 'Choose the contact form wording' } }] });
   const file = join(f.root, 'plan.md');
   writeFileSync(file, '# Website refresh\n\n- [x] Draft layouts\n- [ ] Build templates\n');
-  apply({ op: 'bind', source: file, confirm: true }, actor, undefined, await captureDocument(file, f.root, async () => {}, undefined));
+  const capture = await captureDocument(file, f.root, async () => {}, undefined);
+  apply({ op: 'bind', source: file, confirm: true }, actor, undefined, capture);
   const lastRevision = rev;
 
   service.listen(0, '127.0.0.1');
@@ -391,6 +392,30 @@ try {
     checks.push(phase);
   }
   assert.ok(checks.length > 0, 'at least one reading-view case matches');
+
+  // Run once, after the History checks that depend on the fixture's original revision.
+  phase = 'List filter focus across a new revision';
+  await view('list');
+  const filter = hook('list-filter-unfinished');
+  const filterFocused = () => guest<boolean>(`return d.hasFocus() && d.activeElement === ${by(filter)}`);
+  const focusFilter = async () => {
+    await guest(`${by(filter)}.focus()`);
+    assert.ok(await filterFocused(), 'Unfinished owns focus before the poll');
+  };
+  const revisionPainted = () => `${by('article[data-reading]')}?.dataset.revision==='${rev}' && ${by(filter)}`;
+  await focusFilter();
+  apply({ op: 'change', changes: [{ id: 'launch', status: 'working' }] }, actor, undefined, capture);
+  await evaluate(`qa.tick(${js(surface)})`);
+  await wait(revisionPainted(), 'new revision and rebuilt Unfinished filter');
+  const populated = await filterFocused();
+
+  await focusFilter();
+  apply({ op: 'revise', items: [] }, actor, undefined, capture);
+  await evaluate(`qa.tick(${js(surface)})`);
+  await wait(`${revisionPainted()} && ${by('.ap-tasks[data-complete]')} && !${by('ul.ap-items')}`, 'complete empty Tasks section and rebuilt Unfinished filter');
+  assert.deepEqual({ populated, empty: await filterFocused() }, { populated: true, empty: true }, 'Unfinished keeps focus across populated and empty revision repaints');
+  checks.push(phase);
+
   assert.deepEqual(c.errors, []);
   writeFileSync(join(artifacts, 'reading-views.json'), JSON.stringify({ chromium: browser.version, checks, measurements }, null, 2) + '\n');
   console.log(`Reading views rendered QA passed (${checks.length} cases).`);
