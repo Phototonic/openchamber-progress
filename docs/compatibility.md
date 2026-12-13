@@ -798,10 +798,13 @@ launch/legacy-read counts, marker/lock/expectation/record/selector booleans,
 capture-enabled and migration-phase observations. Fixed harness codes distinguish
 assertion/request/proxy-budget failures from product refusals. A `harness-failure`
 record gives the request's fixture phase, checkpoint and HTTP status if received,
-even when no normal observation was available. If the HTTP request or response
-body read fails with an allowlisted transport code, the record also includes
-`requestErrorCode` (for example, `ECONNRESET`, `ECONNREFUSED` or `UND_ERR_SOCKET`).
-Unknown codes are omitted. The native job checks these diagnostics with both a
+even when no normal observation was available. It includes the time from fetch
+to failure, the time since the previous request finished (when there was one),
+and whether the harness had observed the service child exit. If the HTTP
+request or response body read fails with an allowlisted transport code, the
+record also includes `requestErrorCode` (for example, `ECONNRESET`,
+`ECONNREFUSED` or `UND_ERR_SOCKET`). Other string codes are recorded as
+`unrecognized-code`. The native job checks these diagnostics with both a
 synthetic invalid reply and a socket closed before the reply, after a successful
 expectation.
 The trace contains no raw logs, paths, SIDs, auth, commands or database content.

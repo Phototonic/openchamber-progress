@@ -26,14 +26,18 @@ const requestErrorCodes=new Set([
   'ECONNRESET','ECONNREFUSED','ECONNABORTED','ETIMEDOUT','EPIPE',
   'UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT',
 ]);
-function fixedRequestErrorCode(error:unknown):string|undefined {
+export function fixedRequestErrorCode(error:unknown):string|undefined {
   if(!(error instanceof Error))return;
   // fetch can wrap the transport error. Read only the code on either error,
   // never stringify the cause (it may include private socket metadata).
+  let unrecognized=false;
   for(const candidate of [error,error.cause]){
     const code=candidate instanceof Error?(candidate as NodeJS.ErrnoException).code:undefined;
-    if(typeof code==='string'&&requestErrorCodes.has(code))return code;
+    if(typeof code!=='string')continue;
+    if(requestErrorCodes.has(code))return code;
+    unrecognized=true;
   }
+  return unrecognized?'unrecognized-code':undefined;
 }
 
 /** Authenticated real HTTP; independent preload IPC is correlated by request ID,
@@ -55,13 +59,15 @@ export async function nativeService(env:NodeJS.ProcessEnv,observe:(value:Observa
     return new Promise<Message>((resolve,reject)=>{const timer=setTimeout(()=>{waiters.delete(k);reject(new NativeHarnessError('native-observer-timeout'));},ms);waiters.set(k,{resolve,reject,timer});});
   }
   function cancel(kind:string,id:string){const k=key(kind,id),w=waiters.get(k);if(w){clearTimeout(w.timer);waiters.delete(k);}}
-  let sequence=0;
+  let sequence=0,previousFinishedAt:number|undefined;
   // Require a fixture-owned phase, not a fallback to the URL (which may carry IDs).
   async function request(route:string,body:unknown,phase:string,options:{limitMs?:number;expectedStatus?:number;maxSpawns?:number}={}):Promise<{status:number;value:any;counts:Counts;id:string;waitForWorkerExit:()=>Promise<Message>}>{
     const id=String(++sequence),begin=performance.now(),limit=options.limitMs??8000;
     const observed=message('request',id);
     void observed.catch(()=>{}); // IPC may fail before the HTTP response arrives.
     let checkpoint:RequestCheckpoint='http',status:number|undefined;
+    const fetchStartedAt=performance.now();
+    const idleMs=previousFinishedAt===undefined?undefined:Math.round(fetchStartedAt-previousFinishedAt);
     try{
       const response=await fetch(`http://127.0.0.1:${port}${route}`,{method:body===undefined?'GET':'POST',headers:{authorization:'Bearer fixture-only','content-type':'application/json','x-native-request':id},
         ...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(25000)});
@@ -83,12 +89,14 @@ export async function nativeService(env:NodeJS.ProcessEnv,observe:(value:Observa
         return exited;
       }};
     }catch(error){
+      const elapsedMs=Math.round(performance.now()-fetchStartedAt);
+      const childExited=child.exitCode!==null||child.signalCode!==null;
       const harnessCode=nativeHarnessCode(error);
       const requestErrorCode=checkpoint==='http'||checkpoint==='response-json'?fixedRequestErrorCode(error):undefined;
       // This also reaches the artifact collector when no normal observation did.
-      console.log('WINDOWS_MIGRATION_TRACE '+JSON.stringify({trace:'harness-failure',request:phase,checkpoint,status,harnessCode,requestErrorCode}));
+      console.log('WINDOWS_MIGRATION_TRACE '+JSON.stringify({trace:'harness-failure',request:phase,checkpoint,status,harnessCode,requestErrorCode,elapsedMs,idleMs,childExited}));
       throw new NativeHarnessError(harnessCode);
-    }finally{cancel('request',id);}
+    }finally{cancel('request',id);previousFinishedAt=performance.now();}
   }
   async function stop(){
     if(child.exitCode===null&&child.signalCode===null){const exit=once(child,'exit');child.kill();const timer=setTimeout(()=>child.kill('SIGKILL'),3000);try{await exit;}finally{clearTimeout(timer);}}
