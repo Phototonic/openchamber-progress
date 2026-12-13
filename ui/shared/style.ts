@@ -1008,6 +1008,14 @@ ${PHONE_CSS}
 .ap[data-surface="panel"] .ap-surface-view-switch .oc-sdk-btn{width:100%;padding-inline:4px}
 .ap[data-surface="panel"] .ap-map-toolbar{flex-wrap:wrap}
 .ap[data-surface="panel"] .ap-map-toolbar>.ap-surface-view-switch{flex-basis:100%}
+/* Reuse the wide Map toolbar on a landscape touch rail with a footer. Keep controls in
+   their existing order and let them wrap when labels or safe areas take the spare width. */
+@media (orientation:landscape){
+  @container ap-map (min-width:620px){
+    .ap[data-surface="panel"]:has(>.ap-rail-footer) .ap-map[data-pointer="coarse"] .ap-map-toolbar{display:flex;padding-block:2px}
+    .ap[data-surface="panel"]:has(>.ap-rail-footer) .ap-map[data-pointer="coarse"] .ap-map-toolbar>.ap-surface-view-switch{width:max-content;max-width:100%;flex:1 0 auto}
+  }
+}
 .ap-quiet-check{display:inline-flex;align-items:center;gap:5px;min-height:32px;font-size:12px;color:var(--oc-fg);cursor:pointer}
 .ap-quiet-check:has(:focus-visible){outline:2px solid var(--oc-focus);outline-offset:2px;border-radius:4px}
 .ap-quiet-track{display:flex;align-items:center;flex:none;width:26px;height:15px;border:1px solid var(--oc-border);border-radius:999px;padding:2px;color:var(--oc-muted)}
