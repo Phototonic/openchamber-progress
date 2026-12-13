@@ -559,22 +559,21 @@ could not be used). Reading through files covers the default schema only, says s
 ("standard layout only"), and cannot list registered stores. A newer upstream
 release reads through files until a release of this extension has tested it.
 
-On Debian and Ubuntu, Node may be installed as `nodejs`. The service starts only a
-program still named `node` after links are resolved: if only `nodejs` is on the
-search path the command is reported as not found, and if `node` is a link to
-`nodejs` the installation form is reported as not supported. Either way the
-change files are read directly. This affects an `openspec` installed as an npm
-Node script only; a native `openspec` needs no `node`. The command becomes
-usable when the first `node` on the search path is a real program named `node`
-(the Node installation's own folder placed first, for example).
+On POSIX systems, the first `node` match may resolve to a native executable
+named `nodejs`, as on Debian installations that provide a `node` link. The same
+path and native-program checks apply. If only `nodejs` is on the search path,
+the service does not search for it separately and reads change files directly.
+This applies only to OpenSpec's verified Node entry script; a native `openspec`
+needs no `node`.
 
 On Windows the command is allowed too, by the same owner decision. The service
 looks `openspec` up through `PATH` and `PATHEXT`; a native `openspec.exe` is
 started as is, and the launcher `openspec.cmd` of a global npm installation is
 neither read nor run: the service finds OpenSpec's package in the fixed place
 beside it (`node_modules\@fission-ai\openspec`) and starts its entry script with
-`node.exe`. A `node.cmd`, a `.bat` and any other launcher are refused. How this is
-verified, and what is not, is in the
+`node.exe`. A `node.cmd`, a `.bat` and any other launcher are refused. The native
+verification gate covers the official Windows x64 standalone archives and the
+global npm layout separately. See the scope and limits in the
 [compatibility guide](compatibility.md#openspec-change-reading).
 
 ### The service runtime folder

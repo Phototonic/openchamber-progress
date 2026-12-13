@@ -23,28 +23,37 @@ import { PINS_DIR, canMakeUnreadable, copyRoot, disposableEnv, prefixLayout, rea
 //                              folder against that folder's prefix and the real `node` of this process, nothing may be
 //                              skipped, a lock folder without an installation fails, and the command must report
 //                              exactly the release of its folder. The native Windows job sets it.
+//   AP_OPENSPEC_WINDOWS_STANDALONE_ROOT  the CI-verified Windows x64 archives extracted as
+//                              `<root>/<release>/openspec.exe`. When set, each tested standalone release must run
+//                              directly (without Node or a launcher) and report its own release.
 //
 // It compares the runner's readings with the pinned replies of the release the command reports, and runs the canary:
 // a root whose configuration and project schema carry hook-like keys and templates that would write a marker file if
-// anything ran them must be read with no marker and with every file keeping its bytes and times. Both tested releases
-// are proven in npm form only: a native `openspec.exe` on Windows, other package managers' layouts and the reader's
-// swap race on Windows stay unverified.
+// anything ran them must be read with no marker and with every file keeping its bytes and times.
 
+const win = process.platform === 'win32';
 const dirs = (process.env.AP_OPENSPEC_REAL_DIRS ?? '').split(path.delimiter).filter(Boolean);
 const installedRoot = process.env.AP_OPENSPEC_REAL_ROOT;
+const standaloneRoot = process.env.AP_OPENSPEC_WINDOWS_STANDALONE_ROOT;
+if (standaloneRoot !== undefined) assert.ok(win && process.arch === 'x64', 'standalone fixture requires native Windows x64');
 const required = process.env.AP_OPENSPEC_REAL_REQUIRED === '1' || installedRoot !== undefined;
 const expectedRelease = process.env.AP_OPENSPEC_REAL_RELEASE;
-const skip = dirs.length === 0 && !required ? 'AP_OPENSPEC_REAL_DIRS is not set (no installed command to run)' : false;
+const skipInstalled = dirs.length === 0 && !required ? 'AP_OPENSPEC_REAL_DIRS is not set (no installed command to run)' : false;
 
-interface Target { label: string; dirs: string[]; release: string | undefined; command?: string }
+interface Target { label: string; dirs: string[]; release: string | undefined; command?: string; standalone?: boolean; skip?: string | false }
 const targets: Target[] = installedRoot !== undefined
   ? testedReleases().map((release) => {
       const layout = prefixLayout(path.join(installedRoot, release));
-      return { label: release, dirs: realSearchPath(layout), release, command: layout.command };
+      return { label: `${release} npm`, dirs: realSearchPath(layout), release, command: layout.command };
     })
-  : [{ label: 'installed command', dirs, release: expectedRelease }];
+  : [{ label: 'installed command', dirs, release: expectedRelease, skip: skipInstalled }];
+if (standaloneRoot !== undefined) {
+  for (const release of testedReleases()) {
+    const bin = path.join(standaloneRoot, release);
+    targets.push({ label: `${release} standalone Windows x64`, dirs: [bin], release, command: path.join(bin, 'openspec.exe'), standalone: true });
+  }
+}
 
-const win = process.platform === 'win32';
 // On Windows the native job runs this file as a separate unprivileged user whose temporary-folder variables still name
 // the runner account's profile, which that user cannot read: use a fresh folder under the drive root, as the other native
 // files do. Nothing is created when the file is skipped.
@@ -54,7 +63,7 @@ function makeScratch(): string {
   mkdirSync(folder);
   return realpathSync.native(folder);
 }
-const scratch = skip ? '' : makeScratch();
+const scratch = targets.every(target => target.skip) ? '' : makeScratch();
 after(() => { if (scratch) rmSync(scratch, { recursive: true, force: true }); });
 
 const readPin = (release: string, set: string, file: string): { stdout: any } => JSON.parse(readFileSync(path.join(PINS_DIR, release, set, file), 'utf8'));
@@ -117,7 +126,7 @@ const ok = <T>(result: { ok: boolean }): T => {
   return (result as unknown as { value: T }).value;
 };
 
-function runner(label: string, searchDirs: readonly string[]) {
+function runner(label: string, searchDirs: readonly string[], standaloneProgram: string | undefined, violations: string[]) {
   const home = path.join(scratch, label, 'disposable');
   const env = disposableEnv(home, searchDirs) as NodeJS.ProcessEnv;
   const state = path.join(scratch, label, 'state');
@@ -127,7 +136,16 @@ function runner(label: string, searchDirs: readonly string[]) {
       ? { platform: 'windows', localAppData: state, protectedFolders: [] }
       : { platform: 'posix', xdgStateHome: state, home: path.join(home, 'home'), protectedFolders: [] },
   });
-  return { runner: createCommandRunner({ runFolders, env, spawn: recordingSpawn, observe: observeRunner }), state, reader: createConfinedReader() };
+  const spawn: SpawnFunction = standaloneProgram === undefined ? recordingSpawn : (program, args, options) => {
+    if (options.stdio === 'ignore' && path.basename(program).toLowerCase() === 'taskkill.exe') {
+      return nodeSpawn(program, [...args], options) as unknown as ChildLike;
+    }
+    if (program.toLowerCase() !== standaloneProgram.toLowerCase()) violations.push('Did not start the pinned executable itself');
+    if (options.shell !== false) violations.push('Started through a shell');
+    if (args[0] === undefined || path.isAbsolute(args[0])) violations.push('Did not start with an OpenSpec subcommand');
+    return recordingSpawn(program, args, options);
+  };
+  return { runner: createCommandRunner({ runFolders, env, spawn, observe: observeRunner }), state, reader: createConfinedReader() };
 }
 
 async function open(reader: ReturnType<typeof createConfinedReader>, folder: string): Promise<ConfinedRoot> {
@@ -136,10 +154,10 @@ async function open(reader: ReturnType<typeof createConfinedReader>, folder: str
   return (opened as { root: ConfinedRoot }).root;
 }
 
-const runTarget = async ({ label, dirs: searchDirs, release: expectedRelease, command }: Target): Promise<void> => {
+const runTarget = async ({ label, dirs: searchDirs, release: expectedRelease, command, standalone }: Target, violations: string[]): Promise<void> => {
   assert.ok(searchDirs.length > 0, 'AP_OPENSPEC_REAL_REQUIRED is set but AP_OPENSPEC_REAL_DIRS is not: the real command must not be skipped');
-  if (command !== undefined) assert.ok(existsSync(command), `no installation for ${label}: the lock folder was not installed`);
-  const { runner: route, state, reader } = runner(label, searchDirs);
+  if (command !== undefined) assert.ok(existsSync(command), `no installation for ${label}`);
+  const { runner: route, state, reader } = runner(label, searchDirs, standalone ? realpathSync.native(command!) : undefined, violations);
   const first = copyRoot('basic', path.join(scratch, label, 'probe'));
   const probed = await route.probe(await open(reader, first.root));
   if (!probed.ok) {
@@ -192,13 +210,15 @@ const runTarget = async ({ label, dirs: searchDirs, release: expectedRelease, co
 };
 
 for (const target of targets) {
-  test(`the real command, ${target.label}, npm form: replies equal the pins of its release, and the canary finds no marker`, { skip }, async (t) => {
-    try { await runTarget(target); } finally {
+  test(`the real command, ${target.label}: replies equal the pins of its release, and the canary finds no marker`, { skip: target.skip }, async (t) => {
+    const violations: string[] = [];
+    try { await runTarget(target, violations); } finally {
       // A command that failed once and passed on its retry still tells how it failed.
       if (retried.length > 0) t.diagnostic(`commands that failed during ${target.label} (a retried one still passed):\n${retried.join('\n')}`);
       retried.length = 0;
+      assert.deepEqual(violations, [], 'standalone process starts');
     }
   });
 }
 
-test('not verified here: a real standalone openspec.exe on Windows, other package managers\' layouts, and the reader\'s race on Windows between inspecting a path and opening the file', { todo: 'stated limits of the real-release proof; see the compatibility guide' });
+test('not verified here: other package managers\' layouts and the reader\'s race on Windows between inspecting a path and opening the file', { todo: 'stated limits of the real-release proof; see the compatibility guide' });

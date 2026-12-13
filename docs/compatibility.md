@@ -569,6 +569,8 @@ A release enters the list only through these steps, in one change:
 3. The reply comparison (the runner's reading equals the pinned replies and the
    file route's reading for every default-schema fixture) and the canary pass
    against a real command of that release, on Linux and on the native Windows job.
+   On Windows, keep the npm comparison and verify the official standalone x64
+   archive separately; review and pin its SHA-256 before adding it to the job.
    The canary reads a root whose configuration and project schema carry hook-like
    keys and templates that would write a marker file if anything ran them, and
    asserts that no marker appears and that every file keeps its bytes and times.
@@ -590,8 +592,10 @@ release of this extension adds it.
 | OpenSpec's npm Node script (`@fission-ai/openspec`, found through its package manifest), with a native `node` first on the search path | Yes, as `node <script>` |
 | Script for another interpreter, wrapper script, version manager's shim folder, another package manager's layout | No: files, with a reason |
 | Linux and macOS: first match not executable | Skipped, as a shell skips it |
-| A `node` that resolves to a file not named `node` (Debian's `nodejs`), or only `nodejs` on the path | No: files (`form-not-supported`, or `command-not-found` when no `node` is found) |
-| Windows: native `openspec.exe`; the `openspec.cmd` of a global npm installation, found through the package beside it (never read or run) | Yes |
+| POSIX: first `node` resolves to native, executable `nodejs` (as on Debian) | Yes, for OpenSpec's verified Node script only, with the usual path and form checks |
+| Only `nodejs` on the path, or `node` resolves to an unsupported name | No: files (`command-not-found`, or `form-not-supported` for an unsupported target) |
+| Windows: native `openspec.exe` | Yes, subject to the usual form and version checks. The standalone gate covers only the official x64 archives; arm64 and self-built binaries are accepted by the same checks but are not verified. |
+| Windows: `openspec.cmd` of a global npm installation, found through the package beside it (never read or run) | Yes |
 | Windows: `.bat`, any other `.cmd` file, local `.bin` launcher, `node.cmd`, network or device paths | No: files, with a reason |
 | Release outside the tested list, version not a plain number, reported version unequal to the package's | No: files, with a reason |
 
@@ -629,13 +633,20 @@ by the native Windows job; the third is a limit.
      started for a command that already exited; `.bat`, foreign `.cmd`,
      `node.cmd`, network and device forms refused. The file runs as an
      unprivileged user.
-   - **Proven for each tested release (2.2.0 and 2.3.0), in npm form only**, by
+   - **Proven for each tested npm release (2.2.0 and 2.3.0)**, by
      `tests/backend/openspec-cli-real.test.ts`: each release is installed from its
      lock folder with scripts off as an npm global prefix (one `npm ci` per
      release, so the job needs the npm registry), and the real command passes the
      reply comparison and the canary through the runner. Nothing may be skipped
      there, a lock folder without an installation fails, and the command must
      report exactly its folder's release.
+   - **Separate Windows x64 standalone gate for 2.2.0 and 2.3.0.** The job
+     downloads the upstream release ZIPs and checks them against reviewed pinned
+     SHA-256 digests before extraction. The same test starts each `openspec.exe`
+     directly as an unprivileged user, with no Node entry script or shell, and
+     requires the matching release, reply comparison and no-write canary. Only a
+     passing native run establishes coverage for this form; the npm results do
+     not. This is not coverage of the Windows arm64 archive.
    - **Proven portably on the real service entry:** launch counts of the real
      service on Linux, counted outside the product (zero for health, Setup, the
      plan list and a plan detail, with no folder created; for an OpenSpec read
@@ -648,8 +659,10 @@ by the native Windows job; the third is a limit.
    - **Run by the native job:** the same launch counts of the real service on
      native Windows (`windows-service.test.ts`), which the job ran and passed on
      `dev` after the entry was turned on.
-3. **Not verified anywhere.** A real standalone `openspec.exe` on Windows; other
-   package managers' layouts; the reader's remaining race on Windows (a link
+3. **Outside the verification above.** Windows arm64 and self-built
+   `openspec.exe` binaries that pass the same form and version checks are
+   accepted, but not verified by these tests. Other limits include other package
+   managers' layouts; the reader's remaining race on Windows (a link
    swapped in between inspection and opening); ownership and access of the
    runtime folder on Windows (not queried); other kinds of reparse point (only
    symbolic links and junctions are inspected); a permission review in a native

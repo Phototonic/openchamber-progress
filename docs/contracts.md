@@ -1255,7 +1255,8 @@ confines itself, as below. What is actually started, and the only thing:
 
 - the `openspec` command, directly when it is a native program;
 - `node`, only to run OpenSpec's own entry script when `openspec` is installed
-  as that Node script;
+  as that Node script. On POSIX, this approved `node` entry may start a native
+  file named `nodejs` when `node` links to it, without a new declaration;
 - on Windows `taskkill`, only to stop a command the service itself started.
   The name is listed on every system, because the host's list is by program name;
   it runs on Windows only.
@@ -1371,11 +1372,12 @@ the working directory first.
 - `node` is resolved by the same rules: the first match on the filtered search
   path (on Windows only `node.exe`; `node.cmd`, a `.bat` and every other extension
   are refused), a native program by content, still named `node` (`node.exe`) once
-  links are resolved, outside the root and not under a `shims` folder. When only
-  `nodejs` is on the search path the route is `command-not-found`; when `node`
-  resolves to a file that is not named `node` (a link to `nodejs`, say) it is
-  `form-not-supported`. Either way the file route answers. This concerns the
-  Node-script form only: a native `openspec` needs no `node`.
+  links are resolved, outside the root and not under a `shims` folder. On POSIX,
+  the `node` match may instead resolve to a native executable named `nodejs`,
+  with the same checks. When only `nodejs` is on the search path the route is
+  `command-not-found`; any other resolved name is `form-not-supported`. Either
+  way the file route answers. This concerns the verified Node-script form only:
+  a native `openspec` needs no `node`.
 - Everything else is refused with a fixed reason and the file route is used: a
   `.bat` or other `.cmd` file, a `.cmd` with no OpenSpec package at the fixed
   place, wrapper scripts, scripts for another interpreter, shim folders, other

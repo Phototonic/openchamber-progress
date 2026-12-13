@@ -39,6 +39,14 @@ test('the native Windows job installs and runs every lock folder through the sam
   // The install step walks the lock folders (not a typed list of releases) and the real-command test is one of the native files.
   assert.match(native, /testedReleases\(\)/);
   assert.match(native, /AP_OPENSPEC_REAL_ROOT:/);
+  assert.match(native, /AP_OPENSPEC_WINDOWS_STANDALONE_ROOT:/);
+  assert.ok(native.includes('openspec-windows-x64-sha256.json'));
   assert.match(native, /\$runs = @\([^)]*'openspec-cli-real'[^)]*\)/);
   for (const release of listed) assert.ok(!native.includes(`'${release}'`) && !native.includes(`/${release}`), `the job does not type the release ${release}: it follows the lock folders`);
+});
+
+test('Windows standalone archive pins cover exactly the tested releases', () => {
+  const pins = JSON.parse(readFileSync(new URL('../fixtures/openspec-windows-x64-sha256.json', import.meta.url), 'utf8')) as Record<string, string>;
+  assert.deepEqual(Object.keys(pins).sort(compareVersions), listed);
+  for (const hash of Object.values(pins)) assert.match(hash, /^[a-f0-9]{64}$/);
 });
