@@ -811,6 +811,7 @@ record also includes `requestErrorCode` (for example, `ECONNRESET`,
 `unrecognized-code`. The native job checks these diagnostics with both a
 synthetic invalid reply and a socket closed before the reply, after a successful
 expectation.
+Only on HTTP failure, the harness adds socket reuse and idle time, server request/body/reply milestones, and the observed close classification.
 The trace contains no raw logs, paths, SIDs, auth, commands or database content.
 Expected injected failures and the final state are recorded. This gate is
 prepared for the native runner; Linux checks alone do **not** establish that it

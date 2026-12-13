@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import {isolatedEnvironment} from '../fixtures/managed.ts';
 import {fixedRequestErrorCode,nativeService,NativeHarnessError,nativeHarnessCode,type Observation} from '../fixtures/windows-service-driver.ts';
 
-function assertTiming(elapsedMs:unknown,idleMs:unknown){
-  for(const ms of [elapsedMs,idleMs])assert.ok(typeof ms==='number'&&Number.isSafeInteger(ms)&&ms>=0,'expected a non-negative millisecond count');
+function assertTiming(...timings:unknown[]){
+  for(const ms of timings)assert.ok(typeof ms==='number'&&Number.isSafeInteger(ms)&&ms>=0,'expected a non-negative millisecond count');
 }
 
 test('native observer counts every process launch and legacy read of a worker, separately from health',{skip:process.platform==='win32',timeout:15000},async()=>{
@@ -40,6 +40,7 @@ test('native trace names the failed source registration after a 200 expectation,
     const route='/v1/setup/managed-step';
     const expected=await service.request(route,{expectation:true},'fresh-expectation',{expectedStatus:200});
     assert.equal(expected.status,200);
+    assert.equal(logs.length,0,'successful requests do not emit a transport trace');
     await assert.rejects(service.request(route+'?fixture=private-query',{invalidReply:'private body at /fixture/private'},'fresh-register-source',{expectedStatus:200}),
       {message:'native-harness-failed',code:'native-harness-failed'});
     const prefix='WINDOWS_MIGRATION_TRACE ';
@@ -87,10 +88,19 @@ test('native trace keeps the fixed transport code when the socket closes before 
     assert.ok(['UND_ERR_SOCKET','ECONNRESET'].includes(requestErrorCode),'expected a fixed socket failure code');
     assert.deepEqual(fields,{trace:'harness-failure',request:'fresh-register-source',checkpoint:'http',harnessCode:'native-harness-failed',childExited:false});
     const {client,server}=transport;
-    assert.equal(client.reused,true);
-    assert.equal(client.previous.service,transport.service);
-    assertTiming(client.socketIdleMs,server.current.bodyEndMs);
-    assert.equal(server.current.socket.socketId,server.previous.socket.socketId,'both sides must agree on reuse');
+    assert.equal(typeof client.reused,'boolean');
+    assertTiming(server.current.bodyEndMs);
+    // Pool selection is not contractual; verify what the trace reports for
+    // whichever connection fetch used, without forcing a different transport.
+    if(client.reused){
+      assert.equal(client.previous.service,transport.service);
+      assertTiming(client.socketIdleMs);
+      assert.equal(server.current.socket.socketId,server.previous.socket.socketId,'both sides must agree on reuse');
+    }else{
+      assert.equal(client.previous,undefined);
+      assert.equal(client.socketIdleMs,undefined);
+      assert.equal(server.previous,null);
+    }
     assert.equal(server.current.requestStarted,true);
     assert.equal(server.current.bodyComplete,true);
     assert.equal(server.current.responseFinishMs,undefined);
