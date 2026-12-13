@@ -28,10 +28,10 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { realpath as realpathCallback } from 'node:fs';
 import path from 'node:path';
 import {
-  OPENSPEC_LIMITS, TEXT_CAPS, blockedTaskCounts, capText, cleanReadingText, isEntryName, isOpenSpecName, isRelativePath, isTestedRelease, parsePlainVersion,
+  OPENSPEC_LIMITS, TEXT_CAPS, blockedTaskCounts, capText, cleanReadingText, isEntryName, isOpenSpecName, isRelativePath, isTestedRelease, isVersionCheckFailure, parsePlainVersion,
   type ApplyState, type CommandApply, type CommandArtifact, type CommandListRow, type CommandResolver, type CommandResult,
   type CommandRoute, type CommandStatus, type ConfinedReader, type ConfinedRoot, type IncompleteReason, type OpenRoot, type ReadScope,
-  type ResolvedCommand, type RouteReason, type RunFolderClearResult, type RunFolderDiagnostic, type ServiceOnlyStore, type TaskCounts,
+  type ResolvedCommand, type RouteReason, type RunFolderClearResult, type RunFolderDiagnostic, type ServiceOnlyStore, type TaskCounts, type VersionCheckFailure,
 } from '../shared/openspec.ts';
 import { commandResolver, localForm } from './openspec-resolve.ts';
 import { confinedReader, isSupportedDirectory, nodeDialect } from './openspec-root.ts';
@@ -88,6 +88,7 @@ export const DEFAULT_LIMITS: RunnerLimits = {
 const MAX_STORES = 64;
 const GIT_FILE_BYTES = 4096;
 const CACHE_LIMIT = 32;
+const FAILED_VERSION_MS = 30_000;
 
 // ---------------------------------------------------------------------------------------------
 // Injected interfaces
@@ -124,6 +125,7 @@ export interface StopFileSystem {
 }
 
 export type RunnerEvent =
+  | { kind: 'version-check-failed'; reason: VersionCheckFailure }
   | { kind: 'stop'; how: 'group' | 'tree' | 'process'; cause: 'deadline' | 'output' | 'request' }
   | { kind: 'release'; removed: boolean; diagnostic: string | null }
   | { kind: 'run-folder-clear'; state: RunFolderClearResult['state']; cleared: number; retained: Partial<Record<RunFolderDiagnostic, number>> }
@@ -437,7 +439,8 @@ type Outcome =
   | { kind: 'conflict' };
 
 interface Prepared { program: string; leading: string[]; env: Record<string, string>; resolved: Extract<ResolvedCommand, { ok: true }> }
-type Cached = { state: 'ok'; version: string } | { state: 'unsupported'; reason: RouteReason; version?: string };
+type VersionVerdict = { state: 'ok'; version: string } | { state: 'unsupported'; reason: RouteReason; version?: string };
+type Cached = VersionVerdict | { state: 'failed'; reason: VersionCheckFailure; expires: number };
 type Verdict = { kind: 'closed'; code: number | null } | { kind: 'stop'; cause: 'deadline' | 'output' | 'request' } | { kind: 'error' };
 
 /** Set by an attempt that ended in a failure that may be tried again. */
@@ -808,45 +811,68 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   // ---- Version and the form of the command -----------------------------------------------------
 
   /** Judge a reported version against the rules; the result is remembered per executable file. */
-  function judge(version: unknown, manifestVersion: string | null): Cached {
+  function judge(version: unknown, manifestVersion: string | null): VersionVerdict {
     if (typeof version !== 'string' || parsePlainVersion(version) === null) return { state: 'unsupported', reason: 'version-not-plain' };
     if (!isTestedRelease(version)) return { state: 'unsupported', reason: 'version-not-tested', version };
     if (manifestVersion !== null && manifestVersion !== version) return { state: 'unsupported', reason: 'version-mismatch', version };
     return { state: 'ok', version };
   }
 
-  type VersionResult = { ok: true; known: Cached } | { ok: false; outcome: Outcome };
+  type VersionResult = { ok: true; known: VersionVerdict } | { ok: false; outcome: Outcome };
   const versionFlights = new Map<string, Promise<VersionResult>>();
   const timedOut: VersionResult = { ok: false, outcome: { kind: 'failed', reason: 'request-timed-out' } };
+  const failedVersion = (reason: VersionCheckFailure): VersionResult => ({ ok: false, outcome: { kind: 'failed', reason } });
+
+  function rememberVersion(key: string, verdict: Cached): void {
+    // Reuse the bounded installation cache; refreshing an expired entry shouldn't evict a different installation.
+    cache.delete(key);
+    if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+    cache.set(key, verdict);
+  }
 
   /** One version report per executable file at a time; every waiter shares it and each ends on its own request's end. */
   function versionOf(value: Prepared, root: ConfinedRoot, signal?: AbortSignal): Promise<VersionResult> {
     const key = value.resolved.fingerprint;
-    const cached = cache.get(key);
-    if (cached !== undefined) return Promise.resolve({ ok: true, known: cached });
     if (signal?.aborted) return Promise.resolve(timedOut);
+    const cached = cache.get(key);
+    if (cached !== undefined) {
+      if (cached.state !== 'failed') return Promise.resolve({ ok: true, known: cached });
+      if (cached.expires > performance.now()) return Promise.resolve(failedVersion(cached.reason));
+    }
     let flight = versionFlights.get(key);
     if (flight === undefined) {
       const started: Promise<VersionResult> = (async (): Promise<VersionResult> => {
-        const outcome = await execute({ prepared: value, args: COMMANDS.version(), link: null, readFor: root, map: async reply => reply });
+        const outcome = await execute({
+          prepared: value, args: COMMANDS.version(), link: null, readFor: root,
+          map: async reply => {
+            if (!isObject(reply) || typeof reply.version !== 'string') return unusable('reply-unusable');
+            return reply.version;
+          },
+        });
+        if (closing) return timedOut;
+        if (outcome.kind === 'failed' && isVersionCheckFailure(outcome.reason)) {
+          // Command exits and stops do not reach the successful run's identity check.
+          if (!await root.stillCurrent()) return { ok: false, outcome: { kind: 'conflict' } };
+          if (cache.get(key)?.state !== 'failed') observe({ kind: 'version-check-failed', reason: outcome.reason });
+          rememberVersion(key, { state: 'failed', reason: outcome.reason, expires: performance.now() + FAILED_VERSION_MS });
+        }
         if (outcome.kind !== 'ok') return { ok: false, outcome };
-        const reply = outcome.value;
-        if (!isObject(reply) || typeof reply.version !== 'string') return { ok: false, outcome: { kind: 'failed', reason: 'reply-unusable' } };
-        const known = judge(reply.version, value.resolved.manifestVersion);
-        // Only a verdict about the file is remembered; a timeout, a failed command or a mistyped reply never reaches this line.
-        if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
-        cache.set(key, known);
+        const known = judge(outcome.value, value.resolved.manifestVersion);
+        rememberVersion(key, known);
         return { ok: true, known };
-      })().catch((): VersionResult => ({ ok: false, outcome: { kind: 'failed', reason: 'command-failed' } })).finally(() => { versionFlights.delete(key); });
+      })().finally(() => { versionFlights.delete(key); });
       versionFlights.set(key, started);
       flight = started;
     }
     if (signal === undefined) return flight;
     const shared = flight;
-    return new Promise<VersionResult>(resolve => {
+    return new Promise<VersionResult>((resolve, reject) => {
       const onAbort = (): void => resolve(timedOut);
       signal.addEventListener('abort', onAbort, { once: true });
-      void shared.then(result => { signal.removeEventListener('abort', onAbort); resolve(result); });
+      void shared.then(
+        result => { signal.removeEventListener('abort', onAbort); resolve(result); },
+        error => { signal.removeEventListener('abort', onAbort); reject(error); },
+      );
     });
   }
 

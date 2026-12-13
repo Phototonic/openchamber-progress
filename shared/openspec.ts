@@ -130,11 +130,16 @@ export function isTestedRelease(value: unknown): value is TestedRelease {
 /** Why the file route is used instead of the command. */
 export const ROUTE_REASONS = [
   'command-not-found', 'command-disabled', 'form-not-supported', 'version-not-tested', 'version-not-plain',
-  'version-mismatch', 'link-not-created', 'runtime-folder-unusable', 'runtime-folder-in-root',
+  'version-mismatch', 'version-check-failed', 'link-not-created', 'runtime-folder-unusable', 'runtime-folder-in-root',
 ] as const;
+/** The fixed reasons a completed version probe may contribute to incomplete coverage. */
+export const VERSION_CHECK_FAILURES = ['command-failed', 'command-timed-out', 'output-too-large', 'reply-unusable'] as const;
+export type VersionCheckFailure = typeof VERSION_CHECK_FAILURES[number];
+export const isVersionCheckFailure = (value: unknown): value is VersionCheckFailure =>
+  (VERSION_CHECK_FAILURES as readonly unknown[]).includes(value);
 /** Why part of a reading is missing, unknown or lower-bounded. */
 export const INCOMPLETE_REASONS = [
-  'command-failed', 'command-timed-out', 'output-too-large', 'reply-unusable', 'request-timed-out',
+  ...VERSION_CHECK_FAILURES, 'request-timed-out',
   'file-unreadable', 'file-oversized', 'file-not-text', 'file-linked', 'path-refused',
   'schema-unresolved', 'schema-not-default', 'bound-reached', 'budget-reached',
 ] as const;
@@ -253,7 +258,8 @@ export type RouteKind = 'command' | 'file';
  * and is never other text: it is set on the command route, and on the file route only when the reason is
  * `version-not-tested` or `version-mismatch`; otherwise null. A command that was used and failed is still
  * `kind: 'command'` (reason null): the failure is in `completeness`, and `limitedToDefaultSchema` is true when file
- * facts are shown beside it, so the route line can say that the command failed.
+ * facts are shown beside it, so the route line can say that the command failed. Before route selection,
+ * `version-check-failed` instead names the limited file route and carries a version-check failure in completeness.
  */
 export interface RouteInfo { kind: RouteKind; reason: RouteReason | null; version: string | null; limitedToDefaultSchema: boolean }
 /** The rules above, as a check for the service's own replies and the interface's adapter. */
@@ -261,8 +267,14 @@ export function isValidRouteInfo(route: RouteInfo): boolean {
   if (route.version !== null && parsePlainVersion(route.version) === null) return false;
   if (route.kind === 'command') return route.reason === null && route.version !== null;
   if (route.reason === null || !(ROUTE_REASONS as readonly string[]).includes(route.reason)) return false;
+  if (route.reason === 'version-check-failed') return route.version === null && route.limitedToDefaultSchema;
   const reported = route.reason === 'version-not-tested' || route.reason === 'version-mismatch';
   return reported || route.version === null;
+}
+
+export function hasValidRouteCoverage(route: RouteInfo, completeness: Completeness): boolean {
+  return route.reason !== 'version-check-failed'
+    || (!completeness.complete && completeness.reasons.some(isVersionCheckFailure));
 }
 
 export type ArtifactStatus = 'done' | 'ready' | 'blocked' | 'skipped';

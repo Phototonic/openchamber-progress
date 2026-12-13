@@ -142,6 +142,20 @@ test('incomplete marks, gaps, lower bounds and continuations are kept as sent', 
   assert.equal(parseOpenSpecChanges(text(changesReply({ completeness: { complete: true, reasons: ['archived-from-files'] } })), changesRequest).completeness.complete, true);
 });
 
+test('a failed version check is a limited worktree reading only when its specific cause is present', () => {
+  const fallback = { kind: 'file', reason: 'version-check-failed', version: null, limitedToDefaultSchema: true };
+  const completeness = { complete: false, reasons: ['command-timed-out'] };
+  const list = changesReply({ route: fallback, stores: { state: 'unavailable', reason: 'command-timed-out' }, completeness });
+  const detail = { ...changeReply(worktree('add-export')), route: fallback, completeness };
+  assert.deepEqual(parseOpenSpecChanges(text(list), changesRequest).route, fallback);
+  assert.deepEqual(parseOpenSpecChange(text(detail), changeRequest()).completeness, completeness);
+  for (const invalid of [{ ...completeness, reasons: ['request-timed-out'] }, done]) {
+    refuses(() => parseOpenSpecChanges(text({ ...list, completeness: invalid }), changesRequest), 'list without a version failure cause');
+    refuses(() => parseOpenSpecChange(text({ ...detail, completeness: invalid }), changeRequest()), 'detail without a version failure cause');
+  }
+  refuses(() => parseOpenSpecChanges(text({ ...list, stores: { state: 'listed', stores: [] } }), changesRequest), 'failed version with enumerated stores');
+});
+
 test('a root without a usable OpenSpec folder is its own state, with no token and no changes', () => {
   for (const state of ['no-openspec-folder', 'openspec-folder-unusable'] as const) {
     const parsed = parseOpenSpecChanges(text(changesReply({ root: { state, token: null }, changes: [] })), changesRequest);

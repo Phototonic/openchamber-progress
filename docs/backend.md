@@ -849,12 +849,24 @@ starts nothing.
   runner to resolve and probe the command. A command that cannot be used (not
   found, an unsupported form, an untested or mismatched version, a run folder or
   link that cannot be made) gives a file reading that names the route reason. A
-  probe that failed (as opposed to being unusable) is answered `unavailable`
-  rather than with a made-up route. A command that was used and then failed
+  failed version check can use the worktree file route within the remaining
+  request time. It reports `version-check-failed`, no version and the fixed
+  cause in incomplete coverage. A continuation keeps that cause and stays on
+  files until a fresh read. Stores are unavailable, not an empty registry; a
+  requested store never gets the worktree's files. Document and evidence reads
+  still revalidate the root token and change identity. A command that was used and then failed
   keeps `route.kind` as `command`, marks the reading incomplete with the reason,
   and shows file facts beside it as limited to the default schema, never as a
   complete reading. Without a command route (`command-disabled`) the file route
   answers and stores are unavailable.
+- **Version probe memory.** Requests share an in-flight check of the same
+  installation. A final exit or start failure, command timeout, output
+  overflow or unusable reply is remembered for 30 seconds in the existing
+  bounded service cache; an installation fingerprint change is checked
+  immediately. Retry after expiry can recover without a restart. While a
+  fingerprint is remembered, log the first failed check once (only the event
+  and fixed reason, no output, path or fingerprint). A detached waiter, changed
+  root or run-folder refusal is not an installation failure.
 - **Concurrency.** With a command route, one read per root runs at a time: an
   identical request joins it, a different one is refused `busy`. A stale token
   never waits for a valid one. Worktree document reads are file reads and take no
@@ -894,8 +906,10 @@ starts nothing.
   rows keep their own source paths even if task-file entries are omitted.
 - **Timer.** A request that runs out of time returns what it has, marked
   `request-timed-out`; a command is not started once the timer has ended. The
-  request's timer is handed to the probe and the store list as an abort signal,
-  so a command still running when it ends is stopped and its slot freed.
+  request's timer is handed to the probe and the store list as an abort signal.
+  It detaches that request from a shared version probe without disturbing other
+  waiters; the probe keeps its own command deadline. A command owned by an
+  ended request is stopped and its slot freed.
 - **Evidence** is its own route because it depends on the Store: a Store that
   cannot be read must not hide the change's own facts. It reuses the change read
   of the same identity, so a change and an evidence request share one command

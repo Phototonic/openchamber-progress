@@ -4,6 +4,8 @@ import type { RunnerEvent } from './openspec-cli.ts';
 /** Only reviewed event kinds and fields may enter the service log. */
 export function formatOpenSpecDiagnostic(event: RunnerEvent): string | null {
   switch (event.kind) {
+    case 'version-check-failed':
+      return JSON.stringify({ kind: event.kind, reason: event.reason });
     case 'run-folder-clear': {
       const retained: Partial<Record<RunFolderDiagnostic, number>> = {};
       for (const diagnostic of RUN_FOLDER_DIAGNOSTICS) {

@@ -7,7 +7,7 @@ import { BLOCKER_LIMITS, LIMITS, REPORTED_DURATIONS_LIMITS, MANAGED_ACTION_CODES
 import { GRAPH_LIMITS, graphInteger, graphItems } from '../../shared/plan-graph.ts';
 import { PLAN_RELATIONS, readChildPlanRollup, readPlanRelations } from '../../shared/plan-relations.ts';
 import {
-  BUDGETED_CHANGE_LISTS, INCOMPLETE_REASONS, OPENSPEC_FLAG_REVISION, OPENSPEC_LIMITS, ROUTE_REASONS, TEXT_CAPS, identityKey, isAbsolutePathText, isArtifactId, isChangeIdentity, isOpenSpecName, isReasonCode, isRelativePath, isRootToken, isStage, isValidRouteInfo,
+  BUDGETED_CHANGE_LISTS, INCOMPLETE_REASONS, OPENSPEC_FLAG_REVISION, OPENSPEC_LIMITS, ROUTE_REASONS, TEXT_CAPS, hasValidRouteCoverage, identityKey, isAbsolutePathText, isArtifactId, isChangeIdentity, isOpenSpecName, isReasonCode, isRelativePath, isRootToken, isStage, isValidRouteInfo,
   type ArtifactCounts, type ArtifactStatus, type Artifact, type BudgetedChangeList, type ChangeIdentity, type ChangeReading, type ChangeReply, type ChangeRequest, type ChangesReply, type ChangesRequest, type ChangeSummary, type Completeness,
   type DocumentEntry, type DocumentKind, type DocumentReply, type DocumentRequest, type EvidenceReply, type EvidenceRequest, type Gap, type IncompleteReason, type LinkedPlan, type PlanRef,
   type ReasonCode, type RegisteredStore, type RootState, type RouteInfo, type RouteReason, type StageOrUnknown, type StoreList, type TaskCounts, type TaskEvidence, type TaskFile, type TaskRow, type TaskTracking, type UnattachedPlan, type UnmatchedReportedTask,
@@ -1367,7 +1367,13 @@ export function parseOpenSpecChanges(body: string, request: ChangesRequest): Cha
   check(root.token !== null || changes.length === 0, 'The OpenSpec reply lists changes without a root token.');
   check(v.next === null || osCursor(v.next), 'The OpenSpec reply has an unreadable continuation.');
   check(v.next === null || v.next !== request.cursor, 'The OpenSpec continuation does not advance.');
-  return { route, root: { state: rootState, token: root.token as string | null }, stores: storeList, changes, next: v.next as string | null, completeness: osCompleteness(v.completeness) };
+  const completeness = osCompleteness(v.completeness);
+  check(hasValidRouteCoverage(route, completeness), 'The OpenSpec reply does not explain why the version check failed.');
+  if (route.reason === 'version-check-failed') {
+    check(storeList.state === 'unavailable' && (request.store === undefined || (root.token === null && v.next === null)),
+      'The OpenSpec reply reports stores without a usable command.');
+  }
+  return { route, root: { state: rootState, token: root.token as string | null }, stores: storeList, changes, next: v.next as string | null, completeness };
 }
 
 export function parseOpenSpecChange(body: string, request: ChangeRequest): ChangeReply {
@@ -1383,6 +1389,8 @@ export function parseOpenSpecChange(body: string, request: ChangeRequest): Chang
   const sc = r.schema;
   check(isRec(sc) && (sc.name === null || osText(sc.name, TEXT_CAPS.schemaName)) && typeof sc.resolved === 'boolean', 'The OpenSpec reply has an unreadable schema.');
   const completeness = osCompleteness(v.completeness);
+  check(hasValidRouteCoverage(route, completeness), 'The OpenSpec reply does not explain why the version check failed.');
+  check(route.reason !== 'version-check-failed' || identity.origin.kind === 'worktree', 'The OpenSpec file reading cannot substitute for a store.');
   const artifactCounts = r.artifactCounts === null ? null : osArtifactCounts(r.artifactCounts);
   const marked = !completeness.complete && completeness.reasons.includes('budget-reached');
   const omittedLists = osOmittedLists(r.omittedLists, marked);
