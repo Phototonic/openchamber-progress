@@ -5,6 +5,7 @@
 // Usage: node --experimental-strip-types tests/browser/ready-tasks-qa.ts --artifacts <dir> [--chromium <path>]
 import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import { progressInput } from './progress-qa.ts';
+import { boardInput } from './board-qa.ts';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -97,12 +98,21 @@ try {
     }
   };
   const click = async (s: string, selector: string) => {
-    const point = await evaluate<[number, number] | null>(`(()=>{const f=frame('${s}'),n=f.contentDocument.querySelector(${javascriptLiteral(selector)});if(!n)return null;n.scrollIntoView({block:'center'});const r=n.getBoundingClientRect(),o=f.getBoundingClientRect();return [o.x+r.x+Math.min(16,r.width/2),o.y+r.y+r.height/2]})()`);
-    if (!point) throw new Error(`missing ${selector} in ${s}`);
+    const point = await guest<[number, number] | null>(s, `return (async()=>{
+      const f=w.frameElement,selector=${javascriptLiteral(selector)};
+      f.scrollIntoView({block:'nearest'});
+      d.querySelector(selector)?.scrollIntoView({block:'center',inline:'nearest'});
+      await new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r)));
+      const n=d.querySelector(selector);if(!n)return null;
+      const r=n.getBoundingClientRect(),o=f.getBoundingClientRect(),x=r.x+Math.min(16,r.width/2),y=r.y+r.height/2;
+      return n.contains(d.elementFromPoint(x,y))&&document.elementFromPoint(o.x+x,o.y+y)===f?[o.x+x,o.y+y]:null;
+    })()`);
+    if (!point) throw new Error(`missing or occluded ${selector} in ${s}`);
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, x: point[0], y: point[1], button: 'left', clickCount: 1 });
   };
   const show = async (s: string, width: number) => { await evaluate(`qa.show('${s}',${width});true`); await wait(s, `w.innerWidth===${width}`, `${s} width ${width}`); };
   const progressUi = progressInput({ guest, wait, click, key });
+  const boardUi = boardInput({ guest, wait, click, key });
   const noOverflow = (s: string) => guest<boolean>(s, `const sw=d.documentElement.scrollWidth,cw=d.documentElement.clientWidth;return sw<=cw&&[...d.querySelectorAll('.ap-tasks button')].filter(n=>n.checkVisibility()).every(b=>{const r=b.getBoundingClientRect();return r.right<=cw+0.5&&r.left>=-0.5})`);
   const shot = async (s: string, name: string, scrollTo = '.ap-tasks') => {
     check(`${name}:no-horizontal-overflow`, await noOverflow(s));
@@ -117,7 +127,7 @@ try {
   const rd = '.ap-tasks';
   /** Readiness membership by group in surface `s`, from per-entry attributes. */
   const groups = (s: string) => guest<Record<string, string[]>>(s, `const out={ready:[],waiting:[],skipped:[],blocked:[]};for(const e of d.querySelectorAll('${rd} li[data-testid^="item-"]'))if(out[e.dataset.state])out[e.dataset.state].push(e.dataset.testid.slice(5));return out`);
-  const counts = (s: string) => guest<string[]>(s, `const n=d.querySelector('article.ap-plan [data-testid="counts"]');return [n.dataset.done,n.dataset.total,n.dataset.remaining,n.dataset.skipped]`);
+  const counts = (s: string) => guest<string[]>(s, `const n=d.querySelector('[data-testid="counts"]');return [n.dataset.done,n.dataset.total,n.dataset.remaining,n.dataset.skipped]`);
   const requests = (filter = 'true') => evaluate<any[]>(`qa.requests.filter(q=>${filter})`);
   /** Session chips under the linked (W) and assigned (K) tasks in the canonical task list. */
   const taskChips = async (s: string) => {
@@ -126,6 +136,26 @@ try {
   };
   const FIXTURE_GROUPS = { ready: ['R', 'I'], waiting: ['W', 'K'], skipped: ['S'], blocked: ['B'] };
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  // List no longer mounts the bulk menu or Plan order (docs/ui.md, Secondary controls).
+  // Open each native disclosure before inspecting its lazily built facts.
+  const openTaskFacts = async (surface: string) => {
+    const ids = await guest<string[]>(surface, `return [...d.querySelectorAll('.ap-tasks li[data-testid^="item-"]')].map(n=>n.dataset.testid.slice(5))`);
+    for (const id of ids) await progressUi.expand(surface, id);
+  };
+  const openAdvanced = async () => {
+    await click('panel', '[data-testid="more-trigger"]');
+    await wait('panel', `d.querySelector('[data-testid="more-settings"]')?.checkVisibility()`);
+    await click('panel', '[data-testid="more-settings"]');
+    await wait('panel', `d.querySelector('[data-testid="more-troubleshooting"]')?.checkVisibility()`);
+    await click('panel', '[data-testid="more-troubleshooting"]');
+    await wait('panel', `d.querySelector('[data-testid="advanced-details"] > summary')`);
+    await click('panel', '[data-testid="advanced-details"] > summary');
+    await wait('panel', `d.querySelector('[data-testid="advanced-details"]').open`);
+  };
+  const closeAdvanced = async () => {
+    await click('panel', '[data-testid="surface-panel-back"] button');
+    await wait('panel', `!d.querySelector('[data-testid="surface-panel-troubleshooting"]')&&d.querySelector('${rd}[data-complete]')`);
+  };
 
   await evaluate(`new Promise(r=>{const t=()=>window.qa&&frame('page').contentDocument?.querySelector('[data-testid="progress-root"]')?r(true):setTimeout(t,50);t()})`);
   check('Q5:reduced-motion-emulated', await guest('panel', `return w.matchMedia('(prefers-reduced-motion: reduce)').matches`));
@@ -135,7 +165,8 @@ try {
   await context('A');
   await progressUi.list('panel');
   await wait('panel', `d.querySelector('${rd}[data-readiness="ready"]')`);
-  await progressUi.expandAll('panel');
+  check('Q4:retired-task-controls-absent', await guest('panel', `return !d.querySelector('[data-testid="plan-actions"],[data-testid="focus-controls"],[data-testid="focus-participant"],[data-testid="focus-order"],[data-testid="focus-expand-all"],[data-testid="focus-collapse-all"],[data-testid^="task-copy-"]')`));
+  await openTaskFacts('panel');
   check('Q4:rail-groups', same(await groups('panel'), FIXTURE_GROUPS), await groups('panel'));
   check('Q4:rail-counts-unchanged', same(await counts('panel'), ['1', '7', '6', '1']), await counts('panel'));
   const deps = await guest<Record<string, string[]>>('panel', `const o={};for(const id of ['R','I','W','K','B']){const e=d.querySelector('li[data-testid="item-'+id+'"]');o[id]=[...e.querySelectorAll('[data-dep]')].map(x=>x.dataset.dep+':'+x.dataset.depState+':'+(x.querySelector('button')?.getAttribute('aria-label')??'-')+':'+x.textContent)}return o`);
@@ -144,8 +175,9 @@ try {
     K: ['S:skipped:Show prerequisite: Optional benchmark:Optional benchmarkSkipped', 'W:pending:Show prerequisite: Write the summary:Write the summaryPending'], B: ['D:done:Show prerequisite: Prepare inputs:Prepare inputsDone'],
   }), deps);
   check('Q4:no-prerequisites-recorded-copy', await guest('panel', `return d.querySelector('li[data-testid="item-I"]').textContent.includes('No prerequisites recorded')&&!d.body.textContent.includes('No prerequisites exist')`));
-  await click('panel', '[data-testid="progress-chips"] [data-testid="info-trigger"]');
-  check('Q4:qualifier', await guest('panel', `const b=d.querySelector('[data-testid="progress-chips"] [data-testid="info-trigger"]'),n=d.getElementById(b.getAttribute('aria-controls'));return b.getAttribute('aria-expanded')==='true'&&n.textContent.includes('recorded prerequisites only')&&n.textContent.includes('Other prerequisites may not be recorded')`));
+  const prereqInfo = 'li[data-testid="item-R"] [data-info] button';
+  await click('panel', prereqInfo);
+  check('Q4:qualifier', await guest('panel', `const b=d.querySelector('${prereqInfo}'),n=d.getElementById(b.getAttribute('aria-controls'));return b.getAttribute('aria-expanded')==='true'&&n.textContent.includes('Only prerequisites an agent recorded are listed')&&n.textContent.includes('Others may not be recorded')`));
   await key('Escape');
   const attribution = await guest('panel', `const t=id=>d.querySelector('[data-testid="task-assignee-'+id+'"]');return {r:t('R').dataset.assignment,k:t('K').dataset.assignment,kText:t('K').textContent,w:t('W').dataset.assignment,reports:[...d.querySelectorAll('li[data-testid="item-K"] [data-report]')].map(x=>x.dataset.report+':'+x.textContent)}`);
   check('Q4:rail-attribution', attribution.r === 'selected' && attribution.k === 'other' && attribution.w === 'none'
@@ -160,22 +192,19 @@ try {
   check('Q4:no-canonical-testid-duplicates', await guest('panel', `const ids=[...d.querySelectorAll('li[data-testid^="item-"]')].map(n=>n.dataset.testid);return new Set(ids).size===ids.length&&ids.length===8&&d.querySelectorAll('li[data-testid="item-W"]').length===1`));
   await shot('panel', 'rail-light');
 
-  // One canonical list cannot expose K's link while its shared ancestor G is closed.
-  // Give W its own synthetic branch so the real K→W reference can reveal a hidden ancestor.
-  await evaluate(`(()=>{const reported=qa.plan('P-ready').summary.reportedAt;qa.update('P-ready',p=>{p.items.push({id:'W-branch',title:'Summary branch',kind:'group',status:'pending',parentId:'G'});p.items.find(i=>i.id==='W').parentId='W-branch'});qa.plan('P-ready').summary.reportedAt=reported;return true})()`);
-  await wait('panel', `d.querySelector('.ap-tasks[data-complete]')&&d.querySelector('[data-testid="item-W"]')?.closest('article').dataset.revision===String(qa.plan('P-ready').summary.revision)`);
-  await progressUi.planOrder('panel');
+  // K stays visible in Up next while its skipped prerequisite S is folded away.
   await progressUi.expand('panel','K');
-  const base = (await requests()).length;
-  await click('panel', '[data-testid="group-toggle-W-branch"] > summary');
-  await wait('panel', `!d.querySelector('[data-testid="group-toggle-W-branch"]').open`, 'W branch collapsed');
-  await guest('panel', `w.focus();d.querySelector('li[data-testid="item-K"] [data-dep="S"] button').focus();return true`);
+  const base = (await requests(`q.surface==='panel'`)).length;
+  const skipped = '[data-testid="progress-group-skipped"] > details';
+  await click('panel', `${skipped} > summary`);
+  await wait('panel', `!d.querySelector('${skipped}').open`, 'Skipped fold closed');
+  await guest('panel', `w.focus();d.querySelector('li[data-testid="item-K"] [data-info] button').focus();return true`);
   await key('Tab');
-  check('Q4:tab-reaches-W-blocker', await guest('panel', `return d.activeElement?.getAttribute('aria-label')==='Show prerequisite: Write the summary'&&!!d.activeElement.closest('li[data-testid="item-K"]')`), await guest('panel', `return {tag:d.activeElement?.tagName,label:d.activeElement?.getAttribute('aria-label'),hook:d.activeElement?.closest('[data-testid]')?.dataset.testid,group:d.querySelector('[data-testid="group-toggle-G"]')?.open}`));
+  check('Q4:tab-reaches-folded-prerequisite', await guest('panel', `return d.activeElement?.getAttribute('aria-label')==='Show prerequisite: Optional benchmark'&&!!d.activeElement.closest('li[data-testid="item-K"]')`));
   await key('Enter');
-  await wait('panel', `d.activeElement?.dataset.testid==='item-W'`, 'focus on canonical W');
-  const landed = await guest('panel', `const n=d.activeElement,r=n.getBoundingClientRect();return {open:d.querySelector('[data-testid="group-toggle-W-branch"]').open,inView:r.top>=0&&r.bottom<=w.innerHeight,ring:getComputedStyle(n).boxShadow!=='none',group:!!n.closest('[data-testid="group-G"]'),animations:d.getAnimations().length}`);
-  check('Q4:enter-reveals-and-focuses-W', landed.open && landed.inView && landed.ring && landed.group, landed);
+  await wait('panel', `d.activeElement?.dataset.testid==='item-S'`, 'focus on canonical S');
+  const landed = await guest('panel', `const n=d.activeElement,r=n.getBoundingClientRect();return {open:d.querySelector('${skipped}').open,inView:r.top>=0&&r.bottom<=w.innerHeight,ring:getComputedStyle(n).boxShadow!=='none',group:!!n.closest('[data-testid="progress-group-skipped"]'),animations:d.getAnimations().length}`);
+  check('Q4:enter-reveals-and-focuses-folded-prerequisite', landed.open && landed.inView && landed.ring && landed.group, landed);
   check('Q5:navigation-instant-no-animation', landed.animations === 0, landed);
   await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   {
@@ -196,9 +225,6 @@ try {
   check('Q4:navigation-sends-nothing', !after.slice(base).some((q: any) => q.method !== 'GET' || ['/v1/plan', '/v1/document', '/v1/history'].includes(q.path))
     && !(await evaluate<boolean>(`qa.messages.some(m=>m.type==='open-session')`)), after.slice(base).map((q: any) => q.path));
   check('Q4:rail-counts-after-navigation', same(await counts('panel'), ['1', '7', '6', '1']));
-  await evaluate(`(()=>{const reported=qa.plan('P-ready').summary.reportedAt;qa.update('P-ready',p=>{p.items=p.items.filter(i=>i.id!=='W-branch');p.items.find(i=>i.id==='W').parentId='G'});qa.plan('P-ready').summary.reportedAt=reported;return true})()`);
-  await wait('panel', `d.querySelector('.ap-tasks[data-complete]')&&d.querySelector('article.ap-plan').dataset.revision===String(qa.plan('P-ready').summary.revision)`);
-
   // Work Status keeps its compact view without readiness.
   await show('status', 360);
   await wait('status', `d.querySelector('[data-testid="counts"]')`);
@@ -208,13 +234,13 @@ try {
   await evaluate(`qa.theme('dark');true`);
   await show('page', 1100);
   await wait('page', `d.querySelector('[data-testid="plan-row-P-ready"][data-source="source-ready"]')`);
-  await progressUi.list('page');
+  await progressUi.view('page', 'list');
   const firstSelected = await guest<string>('page', `const a=d.querySelector('[data-testid="plan-detail"] article');return a.dataset.testid+'|'+a.dataset.source`);
   const pageMark = (await requests()).length;
   await click('page', '[data-testid="plan-row-P-ready"][data-source="source-ready"]');
   await progressUi.list('page');
   await wait('page', `d.querySelector('article[data-testid="plan-P-ready"][data-source="source-ready"] ${rd}[data-readiness="ready"]')`);
-  await progressUi.expandAll('page');
+  await openTaskFacts('page');
   check('Q4:board-groups', same(await groups('page'), FIXTURE_GROUPS), await groups('page'));
   check('Q4:board-counts-unchanged', same(await counts('page'), ['1', '7', '6', '1']));
   check('Q5:board-no-filter-neutral-assignee', await guest('page', `const r=d.querySelector('[data-testid="task-assignee-R"]');return r.dataset.assignment==='other'&&!d.querySelector('${rd}').textContent.includes('selected session')`));
@@ -231,11 +257,13 @@ try {
   check('Q6:board-detail-only-selected', [...beforeClick].every((k) => k === firstSelected) && [...afterClick].every((k) => k === 'plan-P-ready|source-ready'), { firstSelected, beforeClick: [...beforeClick], afterClick: [...afterClick] });
 
   // Explicit board session filter A: "selected" only for the verified source; host A/B/null leave it alone.
-  await click('page', '[data-testid="filter-session"] button');
-  await wait('page', `d.querySelector('[role="listbox"]')`);
+  await boardUi.openFilters();
+  await click('page', '[data-testid="filter-session"] .oc-sdk-trigger');
+  await wait('page', `d.querySelector('[data-testid="filter-session"] .oc-sdk-popup [role="listbox"]')`);
   const idx = await guest<number>('page', `return [...d.querySelectorAll('[role="listbox"] [role="option"]')].findIndex(o=>o.textContent.includes('Planner session'))`);
   check('Q4:filter-option-found', idx > 0, idx);
   await key('Home'); await key('ArrowDown', idx); await key('Enter');
+  await boardUi.closeFilters();
   await progressUi.list('page');
   await wait('page', `d.querySelector('.ap-tasks[data-complete]')`);
   await progressUi.expand('page','R');
@@ -247,7 +275,7 @@ try {
   await click('page', '[data-testid="plan-row-P-ready"][data-source="source-foreign"]');
   await progressUi.list('page');
   await wait('page', `d.querySelector('article[data-testid="plan-P-ready"][data-source="source-foreign"] ${rd}[data-readiness="ready"]')`);
-  await progressUi.expandAll('page');
+  await openTaskFacts('page');
   const foreign = await guest('page', `const r=d.querySelector('[data-testid="task-assignee-R"]');return {a:r.dataset.assignment,t:r.textContent,src:r.closest('article').dataset.source}`);
   check('Q5:foreign-source-no-borrowed-identity', foreign.a === 'other' && foreign.src === 'source-foreign' && foreign.t.includes('Session A') && !foreign.t.includes('Planner session') && foreign.t.includes('another OpenCode setup'), foreign);
   const foreignLink = await guest('page', `const e=d.querySelector('[data-testid="task-assignee-W"]');return {a:e.dataset.assignment,t:d.querySelector('[data-testid="readiness-link-W"]')?.textContent}`);
@@ -258,7 +286,7 @@ try {
   await show('panel', 280); await context('A');
   await progressUi.list('panel');
   await wait('panel', `d.querySelector('${rd}[data-readiness="ready"]')`);
-  await progressUi.expandAll('panel');
+  await openTaskFacts('panel');
   await shot('panel', 'rail-narrow-dark');
   // Link only at 280px: full wrapped text, nothing clipped or ellipsized.
   const narrowLink = await guest('panel', `const n=d.querySelector('[data-testid="readiness-link-W"]'),line=n.querySelector('.ap-ready-who'),r=n.getBoundingClientRect(),cs=getComputedStyle(line);return {t:n.textContent,right:r.right<=d.documentElement.clientWidth+0.5,lines:Math.round(r.height/parseFloat(cs.lineHeight)),clipped:line.scrollWidth>line.clientWidth+1||cs.textOverflow==='ellipsis'||n.querySelector('b').scrollWidth>n.querySelector('b').clientWidth+1}`);
@@ -279,14 +307,14 @@ try {
   await wait('panel', `d.querySelector('.ap-tasks[data-complete]')`);
   await progressUi.expand('panel','K');
   await progressUi.expand('panel','W');
-  await wait('panel', `d.querySelector('[data-testid="helping-note"]')&&d.querySelector('[data-testid="task-assignee-K"][data-assignment="selected"]')`, 'rail C');
+  await wait('panel', `d.querySelector('article[data-testid="plan-P-ready"][data-source="source-ready"] [data-testid="task-assignee-K"][data-assignment="selected"]')`, 'rail C shows the linked plan and C’s recorded assignment');
   const asC = await guest('panel', `const e=d.querySelector('[data-testid="task-assignee-W"]');return {a:e.dataset.assignment,t:e.textContent}`);
   check('Q5:link-never-selected-session', asC.a === 'none' && !asC.t.includes('selected session') && !asC.t.includes('Assigned to') && asC.t.includes('(no recorded assignment)'), asC);
   check('Q5:link-counts-unchanged', same(await counts('panel'), ['1', '7', '6', '1']));
   await context('A');
   await progressUi.list('panel');
   await wait('panel', `d.querySelector('.ap-tasks[data-complete]')`);
-  await progressUi.expandAll('panel');
+  await openTaskFacts('panel');
   await evaluate(`qa.update('P-ready',p=>{p.links=${javascriptLiteral([{ sessionId: 'C', itemIds: ['K'] }, { sessionId: 'B', itemIds: ['W'] }])}});true`);
   await wait('panel', `d.querySelector('[data-testid="readiness-link-W"]')?.textContent.includes('Review session')&&d.querySelector('[data-assignment="selected"]')`, 'links restored');
   const wrapped = await guest('panel', `const b=d.querySelector('[data-testid="item-toggle-I"] > summary .ap-trow-title'),cs=getComputedStyle(b);return {lines:Math.round(b.getBoundingClientRect().height/parseFloat(cs.lineHeight)),text:b.textContent.includes('<b>not markup</b>'),html:!!b.querySelector('b')}`);
@@ -295,7 +323,7 @@ try {
   check('Q5:focus-ring-visible-dark', await (async () => { await guest('panel', `w.focus();d.querySelector('li[data-testid="item-W"] [data-info] button').focus();return true`); await key('Tab'); return guest<boolean>('panel', `return d.activeElement.matches(':focus-visible')&&getComputedStyle(d.activeElement).boxShadow!=='none'`); })());
   await evaluate(`qa.theme('light');true`);
   await show('page', 360);
-  await click('page', '[data-testid="plan-row-P-ready"][data-source="source-ready"]');
+  await boardUi.selectPlan('[data-testid="plan-row-P-ready"][data-source="source-ready"]');
   await progressUi.list('page');
   await wait('page', `d.querySelector('article[data-source="source-ready"] ${rd}[data-readiness="ready"]')`);
   await shot('page', 'board-narrow-light');
@@ -304,7 +332,7 @@ try {
   await evaluate(`qa.update('P-ready',p=>{p.items.find(i=>i.id==='I').dependencies=['gone','G']});true`);
   await wait('panel', `d.querySelector('li[data-testid="item-I"][data-state="waiting"]')`, 'I waits on unavailable references');
   await progressUi.expand('panel','I');
-  const missing = await guest('panel', `const e=d.querySelector('li[data-testid="item-I"]');return {gone:e.querySelector('[data-dep="gone"]').textContent,group:e.querySelector('[data-dep="G"]').textContent,buttons:[...e.querySelectorAll('[data-dep] button')].length,note:d.querySelector('[data-testid="progress-qualifiers"]').textContent.includes('aren’t in this plan')}`);
+  const missing = await guest('panel', `const e=d.querySelector('li[data-testid="item-I"]');return {gone:e.querySelector('[data-dep="gone"]').textContent,group:e.querySelector('[data-dep="G"]').textContent,buttons:[...e.querySelectorAll('[data-dep] button')].length,note:e.textContent.includes('A recorded prerequisite is unavailable, so this task can’t be shown as ready')}`);
   check('Q5:missing-targets-identified-not-linked', missing.gone === 'gonePrerequisite task unavailable' && missing.group.includes('A group, not a task') && missing.buttons === 0 && missing.note, missing);
   await evaluate(`qa.update('P-ready',p=>{p.items.find(i=>i.id==='I').dependencies=[]});true`);
   await wait('panel', `d.querySelector('li[data-testid="item-I"][data-state="ready"]')?.textContent.includes('No prerequisites recorded')`, 'explicit empty list');
@@ -323,8 +351,11 @@ try {
 
   // Inconsistent snapshot (cycle): unavailable, tasks still shown as reported.
   await evaluate(`qa.update('P-ready',p=>{p.items.find(i=>i.id==='R').dependencies=['D','W']});true`);
-  await wait('panel', `d.querySelector('${rd}[data-readiness="invalid"]')&&d.querySelector('[data-testid="progress-qualifiers"][data-reason="cycle"]')`, 'cycle refused');
+  await wait('panel', `d.querySelector('${rd}[data-readiness="invalid"]')`, 'cycle refused');
   check('Q5:invalid-snapshot-no-ready-work', await guest('panel', `return !d.querySelector('li[data-state="ready"],li[data-state="waiting"]')&&!!d.querySelector('li[data-testid="item-R"][data-status="pending"]')&&![...d.querySelectorAll('.ap-pgroup-h,[data-testid="state-chip"]')].some(n=>/Needs you|ready|waiting/i.test(n.textContent))`));
+  await openAdvanced();
+  check('Q5:cycle-explained-in-advanced-details', await guest('panel', `return d.querySelector('[data-testid="advanced-details"] [data-testid="progress-qualifiers"][data-reason="cycle"] [data-testid="readiness-invalid"]')?.textContent.includes('Readiness is unavailable for this report')`));
+  await closeAdvanced();
   await evaluate(`qa.update('P-ready',p=>{p.items.find(i=>i.id==='R').dependencies=['D']});true`);
   await wait('panel', `d.querySelector('${rd}[data-readiness="ready"]')`);
 
@@ -339,18 +370,20 @@ try {
 
   // Stale refresh: retained readiness is visibly qualified.
   await evaluate(`qa.failList=true;true`);
-  await wait('panel', `d.querySelector('[data-testid="stale-banner"]')&&d.querySelector('[data-testid="progress-qualifiers"][data-stale="true"]')`, 'stale qualifier', 12_000);
-  check('Q5:stale-qualified', await guest('panel', `return d.querySelector('[data-testid="progress-qualifiers"]').textContent.includes('may be out of date')`));
+  await wait('panel', `d.querySelector('[data-testid="stale-banner"]')&&d.querySelector('${rd}[data-readiness="ready"]')`, 'readiness kept with the stale banner', 12_000);
+  check('Q5:stale-qualified', await guest('panel', `return d.querySelector('[data-testid="stale-banner"]').textContent.includes('may be out of date')&&!!d.querySelector('li[data-testid="item-R"][data-state="ready"]')`));
   await evaluate(`qa.failList=false;true`);
-  await wait('panel', `!d.querySelector('[data-testid="stale-banner"]')&&d.querySelector('${rd}[data-readiness="ready"]')&&d.querySelector('[data-testid="progress-qualifiers"]:not([data-stale])')`, 'fresh again', 12_000);
+  await wait('panel', `!d.querySelector('[data-testid="stale-banner"]')&&d.querySelector('${rd}[data-readiness="ready"]')`, 'fresh again', 12_000);
 
   // ---------------------------------------------------------------- Q5/Q6 paging: held final page, failure, corrupt
   await context(null);
   await evaluate(`qa.theme('light');true`);
   await show('page', 1100);
-  await click('page', '[data-testid="filter-session"] button');
-  await wait('page', `d.querySelector('[role="listbox"]')`);
+  await boardUi.openFilters();
+  await click('page', '[data-testid="filter-session"] .oc-sdk-trigger');
+  await wait('page', `d.querySelector('[data-testid="filter-session"] .oc-sdk-popup [role="listbox"]')`);
   await key('Home'); await key('Enter');
+  await boardUi.closeFilters();
   await wait('page', `d.querySelector('[data-testid="plan-row-P-boundary"]')`);
   await evaluate(`qa.hold={surface:'page',path:'/v1/plan',cursor:true,plan:'P-boundary'};true`);
   await click('page', '[data-testid="plan-row-P-boundary"]');
@@ -383,9 +416,10 @@ try {
   await key('Enter');
   await wait('panel', `d.activeElement?.dataset.testid==='item-W'`);
   await guest('panel', `window.qaOldButton=d.querySelector('li[data-testid="item-K"] [data-dep="W"] button');return true`);
+  const samePlanShown = `d.querySelector('article[data-testid="plan-P-same"]')||JSON.parse(d.querySelector('[data-map-identity]')?.dataset.mapIdentity??'[]')[6]==='P-same'`;
   await context('B');
-  await wait('panel', `d.querySelector('article[data-testid="plan-P-same"]')`, 'B shows P-same');
-  check('Q6:no-cross-plan-focus-restore', await guest('panel', `return !d.activeElement?.closest('[data-testid="plan-P-same"]')`), await guest('panel', `return d.activeElement?.dataset.testid??d.activeElement?.tagName`));
+  await wait('panel', samePlanShown, 'B shows P-same');
+  check('Q6:no-cross-plan-focus-restore', await guest('panel', `return !d.activeElement?.closest('[data-testid="plan-P-same"],[data-testid="map-region"]')`), await guest('panel', `return d.activeElement?.dataset.testid??d.activeElement?.tagName`));
   check('Q6:stale-button-inert', await guest('panel', `window.qaOldButton.click();return !d.activeElement?.closest('article')&&!d.querySelector('[data-testid="focus-notice"]')?.textContent`));
 
   // Held detail for E's 21-task plan; A → B → null retires it: no paint, no continuation pages.
@@ -393,7 +427,7 @@ try {
   await context('E');
   await wait('panel', `qa.held.length===1&&d.querySelector('article[data-testid="plan-P-boundary"] [data-testid="detail-loading"]')&&!d.querySelector('${rd}[data-complete]')`, 'E detail held');
   await context('B');
-  await wait('panel', `d.querySelector('article[data-testid="plan-P-same"]')`);
+  await wait('panel', samePlanShown, 'B shows P-same again');
   await context(null);
   await wait('panel', `d.querySelector('[data-testid="unscoped-state"]')`);
   const mark = (await requests()).length;
@@ -442,7 +476,7 @@ try {
   await progressUi.expand('panel','R');
   check('Q6:unverified-binding-no-selected-claim', await guest('panel', `return !d.querySelector('[data-assignment="selected"]')`));
   await evaluate(`qa.binding={sourceId:'source-ready',verified:true};true`);
-  await wait('panel', `[...d.querySelectorAll('[data-testid="details"] dt')].find(n=>n.textContent==='Bound source')?.nextElementSibling?.textContent==='source-ready (verified)'`, 'verified binding observed', 12_000);
+  await wait('panel', `d.querySelector('[data-testid="surface-header"]')&&!d.querySelector('[data-testid="surface-header"]').textContent.includes('OpenCode install not connected')`, 'verified binding observed', 12_000);
   await progressUi.list('panel');
   await wait('panel', `d.querySelector('.ap-tasks[data-complete]')`);
   await progressUi.expand('panel','R');
