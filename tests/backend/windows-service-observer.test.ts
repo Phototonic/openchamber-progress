@@ -45,12 +45,19 @@ test('native trace names the failed source registration after a 200 expectation,
     const prefix='WINDOWS_MIGRATION_TRACE ';
     assert.equal(logs.length,1);
     assert.ok(logs[0].startsWith(prefix));
-    const {elapsedMs,idleMs,...fields}=JSON.parse(logs[0].slice(prefix.length));
+    const {elapsedMs,idleMs,transport,...fields}=JSON.parse(logs[0].slice(prefix.length));
     assertTiming(elapsedMs,idleMs);
     assert.deepEqual(fields,{
       trace:'harness-failure',request:'fresh-register-source',checkpoint:'response-json',status:200,harnessCode:'native-harness-failed',
       childExited:false,
     });
+    assert.ok(transport.sendCount>=1);
+    assert.ok(Number.isSafeInteger(transport.client.socketId));
+    const {requestStarted,bodyComplete,bodyEndMs,responseFinishMs}=transport.server.current;
+    assert.equal(requestStarted,true);
+    assert.equal(bodyComplete,true);
+    assertTiming(bodyEndMs,responseFinishMs);
+    assert.doesNotMatch(logs[0],/private|127\.0\.0\.1/);
   }finally{await service.stop();}
 });
 
@@ -67,16 +74,28 @@ test('native trace keeps the fixed transport code when the socket closes before 
   const service=await nativeService({},()=>{},'tests/fixtures/windows-observer-probe.mjs');
   try{
     const route='/v1/setup/managed-step';
-    await service.request(route,{expectation:true},'fresh-expectation',{expectedStatus:200});
+    for(let i=0;i<4;i++)await service.request(route,{expectation:true},'fresh-expectation',{expectedStatus:200});
     await assert.rejects(service.request(route+'?fixture=private-query',{disconnect:true},'fresh-register-source',{expectedStatus:200}),
       {message:'native-harness-failed',code:'native-harness-failed'});
     const prefix='WINDOWS_MIGRATION_TRACE ';
     assert.equal(logs.length,1);
     assert.ok(logs[0].startsWith(prefix));
-    const {requestErrorCode,elapsedMs,idleMs,...fields}=JSON.parse(logs[0].slice(prefix.length));
+    const {requestErrorCode,elapsedMs,idleMs,transport,...fields}=JSON.parse(logs[0].slice(prefix.length));
     assertTiming(elapsedMs,idleMs);
     assert.ok(['UND_ERR_SOCKET','ECONNRESET'].includes(requestErrorCode),'expected a fixed socket failure code');
     assert.deepEqual(fields,{trace:'harness-failure',request:'fresh-register-source',checkpoint:'http',harnessCode:'native-harness-failed',childExited:false});
+    const {client,server}=transport;
+    assert.equal(client.reused,true);
+    assert.equal(client.previous.service,transport.service);
+    assertTiming(client.socketIdleMs,server.current.bodyEndMs);
+    assert.equal(server.current.socket.socketId,server.previous.socket.socketId,'both sides must agree on reuse');
+    assert.equal(server.current.requestStarted,true);
+    assert.equal(server.current.bodyComplete,true);
+    assert.equal(server.current.responseFinishMs,undefined);
+    // Snapshot may overtake the OS close event; do not mistake missing evidence
+    // for proof the socket is still open.
+    assert.ok(['not-observed','close-without-peer-end'].includes(server.current.socket.termination));
+    assert.doesNotMatch(logs[0],/private|127\.0\.0\.1/);
   }finally{await service.stop();}
 });
 
