@@ -23,7 +23,7 @@ export async function runNativeRegression() {
   assert.equal(JSON.parse(fs.readFileSync('node_modules/@opencode/plugin/package.json', 'utf8')).version, '2.1.4');
   const sdk = JSON.parse(fs.readFileSync('node_modules/@openchamber/sdk/package.json', 'utf8')).version;
   assert.equal(sdk, '2.8.2');
-  const result: any = { phase: 'regression', runtime: null, node: process.version, sdk, hashes: Object.fromEntries([binary, 'bun.lock', 'tests/fixtures/subagent-activity-regression.ts', 'tests/fixtures/subagent-activity-integration-driver.ts', 'tests/fixtures/subagent-activity-observer.ts', 'tests/browser/subagent-activity-native.ts', 'tests/browser/subagent-activity-host.ts', 'ui/shared/app.ts', 'ui/shared/live.ts', 'ui/shared/census.ts', 'ui/shared/census-view.ts'].map(file => [file === binary ? 'nativeRuntime' : file, hash(file)])), modes: [], pass: false };
+  const result: any = { phase: 'regression', runtime: null, node: process.version, sdk, hashes: Object.fromEntries([binary, 'bun.lock', 'tests/fixtures/subagent-activity-regression.ts', 'tests/fixtures/subagent-activity-integration-driver.ts', 'tests/fixtures/subagent-activity-checkpoint.ts', 'tests/fixtures/subagent-activity-observer.ts', 'tests/browser/subagent-activity-native.ts', 'tests/browser/subagent-activity-host.ts', 'ui/shared/app.ts', 'ui/shared/live.ts', 'ui/shared/census.ts', 'ui/shared/census-view.ts'].map(file => [file === binary ? 'nativeRuntime' : file, hash(file)])), modes: [], pass: false };
   const profiles = process.env.SUBAGENT_ACTIVITY_PROFILES?.split(',') ?? ['builtin', 'slim'];
   result.backendOnly=backendOnly;
   assert.ok(profiles.length && profiles.every(p => ['builtin', 'slim'].includes(p)) && new Set(profiles).size === profiles.length);
@@ -106,7 +106,12 @@ export async function runNativeRegression() {
         if (fs.existsSync(`${root}/host-pid`)) { assert.throws(() => process.kill(Number(fs.readFileSync(`${root}/host-pid`, 'utf8')), 0), (e: any) => e.code === 'ESRCH'); report.hostPidGone = true; }
         fs.mkdirSync(`${evidence}/screenshots`, { recursive: true });
         for (const name of fs.readdirSync(`${root}/screenshots`)) { assert.match(name, /^native-[\w-]+\.png$/); fs.copyFileSync(`${root}/screenshots/${name}`, `${evidence}/screenshots/${name}`); }
-      } catch (e) { report.pass = false; report.failure = e instanceof assert.AssertionError ? 'Preparation or cleanup assertion failed' : 'Preparation or cleanup unavailable'; }
+      } catch (e) {
+        report.pass = false;
+        const failure = e instanceof assert.AssertionError ? 'Preparation or cleanup assertion failed' : 'Preparation or cleanup unavailable';
+        if (report.failure) report.cleanupFailure = failure;
+        else report.failure = failure;
+      }
       finally { fs.rmSync(root, { recursive: true, force: true }); report.fixtureRemoved = !fs.existsSync(root); result.modes.push(report); }
     }
     result.pass = result.modes.every((m: any) => m.pass && m.driverExit === 0 && m.processGroupGone && m.fixtureRemoved);
