@@ -366,7 +366,6 @@ function controller(options: { surface?: 'panel' | 'status'; heads?: boolean } =
       if (name === './overlay.ts') return overlay;
       if (name === './components.ts') return { el: node, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };
       if (name === './live.ts') return { LiveWorkspace: class { snapshot: unknown = EMPTY_LIVE; sessionSubscriptionCount = 0; constructor(_h: unknown, _n: number, changed: () => void) { liveChanged = changed; liveInstance = this; } start() {} restart() {} want() {} dispose() {} } };
-      if (name === './official.ts') return { OfficialMainState: class { check = async () => ({ next: null, apply: () => false }); } };
       return {};
     },
   });

@@ -2180,7 +2180,6 @@ try {
       });
       // Coverage notes for paths this mode does not drive (never silent).
       skip('K4', 'panel+page', 'Sub-agents Earlier/Show more/About/Retry and contributor open-session controls are not rendered by this shell (no host census/runs fixture); the existing subagent-activity-qa driver covers them but was not run in this V1 baseline');
-      skip('K5', 'panel+page', 'existing update notice actions need an extension-update fixture; this shell answers 404 so none render');
       skip('K9', 'panel+page', 'structural replay is covered by --only keyboard-focus-replay');
       kcheck('K8', 'all', 'no-guest-errors', pageErrors().length === 0, undefined, pageErrors());
       kcheck('K8', 'all', 'no-proxy-errors', JSON.stringify(await evaluate('qa.errors')) === '[]');
@@ -2944,7 +2943,7 @@ try {
     const railMark = (await reqs(`r.frame==='panel'`)).length;
     await sleep(3500);
     const railNull = (await reqs(`r.frame==='panel'`)).slice(railMark).map((r: any) => r.path);
-    race('F3:rail-null-session-health-only', railNull.length > 0 && railNull.every((p: string) => ['/health', '/v1/setup', '/v1/extension-update'].includes(p)) && !(await reqs(`r.frame==='panel'`)).some((r: any) => r.path.startsWith('/v1/search')), ['With a null host session the rail polls health only and never searches'], railNull);
+    race('F3:rail-null-session-health-only', railNull.length > 0 && railNull.every((p: string) => ['/health', '/v1/setup'].includes(p)) && !(await reqs(`r.frame==='panel'`)).some((r: any) => r.path.startsWith('/v1/search')), ['With a null host session the rail polls health only and never searches'], railNull);
     // R10: held window, then account change: the board resets; the held reply cannot act.
     await evaluate(`qa.holds.push({tag:'r10',path:'/v1/search'});true`);
     await clearField(); await type('Dense match'); await key('Enter'); await sleep(150);
