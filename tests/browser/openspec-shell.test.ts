@@ -1579,13 +1579,10 @@ test('a plan read that is overtaken by another request, or by a frame that moved
 
 // --- the view tabs at a narrow width in Russian ---------------------------------------------------------------
 
-test('the shell\'s view tabs wrap as whole words and never break a word, which the plain view switch allows', async () => {
+test('plan and OpenSpec view buttons share a switch that wraps between buttons, not inside labels', async () => {
   const { OPENSPEC_SHELL_CSS } = await import('../../ui/shared/openspec-style.ts');
   const { CSS } = await import('../../ui/shared/style.ts');
-  assert.match(CSS, /\.ap-surface-view-switch \.oc-sdk-btn\[data-size\]\{[^}]*overflow-wrap:anywhere/, 'the base rule breaks mid-word, so the shell must override it');
-  const rule = /\.ap-openspec \.ap-surface-view-switch \.oc-sdk-btn\[data-size\]\{([^}]*)\}/.exec(OPENSPEC_SHELL_CSS)?.[1] ?? '';
-  assert.match(rule, /overflow-wrap:normal/);
-  assert.match(rule, /hyphens:manual/);
-  assert.match(rule, /min-width:0/, 'a tab may shrink');
-  assert.match(OPENSPEC_SHELL_CSS, /\.ap-openspec \.ap-surface-view-switch\{[^}]*flex-wrap:wrap/, 'tabs wrap as whole tabs');
+  assert.match(CSS, /\.ap-surface-view-switch \.oc-sdk-btn\[data-size\]\{[^}]*white-space:nowrap/);
+  assert.match(CSS, /\.ap-surface-view-switch\{[^}]*flex-wrap:wrap/);
+  assert.doesNotMatch(OPENSPEC_SHELL_CSS, /\.ap-surface-view-switch[^}]*white-space/, 'the shell does not replace the shared label rule');
 });

@@ -366,7 +366,6 @@ function controller(options: { surface?: 'panel' | 'status'; heads?: boolean } =
       if (name === './overlay.ts') return overlay;
       if (name === './components.ts') return { el: node, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };
       if (name === './live.ts') return { LiveWorkspace: class { snapshot: unknown = EMPTY_LIVE; sessionSubscriptionCount = 0; constructor(_h: unknown, _n: number, changed: () => void) { liveChanged = changed; liveInstance = this; } start() {} restart() {} want() {} dispose() {} } };
-      if (name === './official.ts') return { OfficialMainState: class { check = async () => ({ next: null, apply: () => false }); } };
       return {};
     },
   });
@@ -378,7 +377,22 @@ function controller(options: { surface?: 'panel' | 'status'; heads?: boolean } =
     wantProjects: () => [], wantDetails: (c) => c.read?.plans.slice(0, 1) ?? [],
     refreshDetails: options.heads ? (c) => c.read?.plans.slice(0, 1) ?? [] : undefined,
     reading: (c) => { const p = c.read?.plans[0]; return p && c.session ? { plan: p.key, scope: `rail:${c.session.id}:${c.ui.selected ?? ''}` } : null; },
-    paint: (_root, value) => { vc = value; paints++; observed.push(shownDetail(value)); },
+    paint: (root, value) => {
+      vc = value; paints++; observed.push(shownDetail(value));
+      const plan = value.read?.plans[0];
+      if (!plan) return;
+      const detail = value.detail(plan);
+      const items = detail?.state === 'ready' && detail.value.revision === plan.revision ? detail.value.items : null;
+      // Model the task-list paint's restoration boundary: loading has neither marker nor list;
+      // complete empty detail has the marker only.
+      const article = {
+        ...node(),
+        querySelector: (selector: string) => items
+          && (selector === '.ap-tasks[data-complete]' || (selector === 'ul.ap-items' && items.length)) ? node() : null,
+      };
+      const query = root.querySelector.bind(root);
+      Object.assign(root, { querySelector: (selector: string) => selector === 'article[data-reading]' ? article : query(selector) });
+    },
   };
   /** What every paint could show: a ready detail only for the plan's own revision (the surfaces' rule). */
   const observed: { listed: number | null; cached: number | null; state: string | null; readiness: string | null }[] = [];
@@ -401,6 +415,34 @@ function controller(options: { surface?: 'panel' | 'status'; heads?: boolean } =
   };
 }
 const status = (vc: ViewContext<Ui>) => vc.reading?.status ?? null;
+
+test('attention folds survive loading but reset after complete empty detail in the same reading', async t => {
+  const c = controller();
+  t.after(c.stop);
+  c.ready(SA); await settle();
+  const reading = c.vc.reading!;
+  reading.remember({ doneOpen: true, skippedOpen: true });
+  c.liveRepaint(1); await settle();
+  assert.deepEqual([reading.current()?.doneOpen, reading.current()?.skippedOpen], [true, true], 'populated repaints keep the folds open');
+  const original = c.route;
+  const hold = deferred<void>();
+  c.setRoute(async q => { await hold.promise; return original(q); });
+  c.state.items = [];
+  c.state.revision++;
+  c.poll(); await settle();
+  assert.equal(c.vc.detail(c.vc.read!.plans[0])?.state, 'loading');
+  assert.equal(reading.current()?.doneOpen, true);
+  assert.equal(reading.current()?.skippedOpen, true);
+
+  hold.resolve(); await settle();
+  assert.equal(c.observed.at(-1)?.cached, c.state.revision);
+  c.state.items = CORE_ITEMS;
+  c.state.revision++;
+  c.poll(); await settle();
+  assert.equal(c.observed.at(-1)?.cached, c.state.revision);
+  assert.ok(reading.current(), 'the reading was not replaced');
+  assert.deepEqual([c.vc.reading?.doneOpen, c.vc.reading?.skippedOpen], [false, false]);
+});
 
 test('inbox heads coalesce held refreshes and reject a retired same-plan reading', async t => {
   const settleBusy = storeBusyClock(t, settle);

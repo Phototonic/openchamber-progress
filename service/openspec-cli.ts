@@ -22,20 +22,20 @@
 //     error is a failure, never a partial reading.
 //   * After a command returns the root is identified again (`unchanged()`); a changed root is a conflict.
 //
-// A `node` that resolves to a file named `nodejs` once links are resolved (the Debian package's name) is refused by
-// the resolver, so such an installation falls back to the file route; the guides state it.
+// On POSIX only, the `node` match may resolve to a native executable named `nodejs` for the verified OpenSpec
+// entry script. The resolver still searches for `node`, never for `nodejs`.
 import { spawn as nodeSpawn } from 'node:child_process';
 import { realpath as realpathCallback } from 'node:fs';
 import path from 'node:path';
 import {
-  OPENSPEC_LIMITS, TEXT_CAPS, capText, isEntryName, isOpenSpecName, isRelativePath, isTestedRelease, parsePlainVersion,
+  OPENSPEC_LIMITS, TEXT_CAPS, blockedTaskCounts, capText, cleanReadingText, isEntryName, isOpenSpecName, isPlainVersion, isRelativePath, isTestedRelease, isVersionCheckFailure,
   type ApplyState, type CommandApply, type CommandArtifact, type CommandListRow, type CommandResolver, type CommandResult,
-  type CommandRoute, type CommandStatus, type ConfinedReader, type ConfinedRoot, type IncompleteReason, type OpenRoot, type ReadScope,
-  type ResolvedCommand, type RouteReason, type ServiceOnlyStore, type TaskCounts,
+  type CommandRefusal, type CommandRoute, type CommandStatus, type ConfinedReader, type ConfinedRoot, type IncompleteReason, type OpenRoot, type ReadScope,
+  type ResolvedCommand, type RouteReason, type RunFolderClearResult, type RunFolderDiagnostic, type ServiceOnlyStore, type TaskCounts, type VersionCheckFailure,
 } from '../shared/openspec.ts';
 import { commandResolver, localForm } from './openspec-resolve.ts';
 import { confinedReader, isSupportedDirectory, nodeDialect } from './openspec-root.ts';
-import type { ServiceRunFolder, ServiceRunFolders } from './openspec-runfolder.ts';
+import type { RunAcquireCause, ServiceRunAcquire, ServiceRunFolder, ServiceRunFolders } from './openspec-runfolder.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Fixed vocabulary
@@ -88,6 +88,7 @@ export const DEFAULT_LIMITS: RunnerLimits = {
 const MAX_STORES = 64;
 const GIT_FILE_BYTES = 4096;
 const CACHE_LIMIT = 32;
+const FAILED_VERSION_MS = 30_000;
 
 // ---------------------------------------------------------------------------------------------
 // Injected interfaces
@@ -124,8 +125,11 @@ export interface StopFileSystem {
 }
 
 export type RunnerEvent =
+  | { kind: 'version-check-failed'; reason: VersionCheckFailure }
   | { kind: 'stop'; how: 'group' | 'tree' | 'process'; cause: 'deadline' | 'output' | 'request' }
   | { kind: 'release'; removed: boolean; diagnostic: string | null }
+  | { kind: 'run-folder-clear'; state: RunFolderClearResult['state']; cleared: number; retained: Partial<Record<RunFolderDiagnostic, number>> }
+  | { kind: 'run-folder-acquire-refused'; reason: Extract<ServiceRunAcquire, { ok: false }>['reason']; cause?: RunAcquireCause }
   /** A command that could not be ended before the slot backstop; its folder stays until the exit is reported. */
   | { kind: 'stuck' }
   /** Why a command ended in `command-failed`: for logs and tests only, never part of a reply. Carries no output text. */
@@ -151,12 +155,7 @@ export interface RunnerOptions {
   observe?: (event: RunnerEvent) => void;
 }
 
-/** An unsupported result that names the plain version found, when the reason is about the version. */
-export type VersionedUnsupported = { ok: false; outcome: 'unsupported'; reason: RouteReason; version?: string };
-export type ProbeResult = CommandResult<{ version: string }> | VersionedUnsupported;
-
 export interface CommandRunner extends CommandRoute {
-  probe(root: ConfinedRoot, signal?: AbortSignal): Promise<ProbeResult>;
   /** Resolves when every background clean-up (stopping, waiting for exit, run-folder removal) has finished. */
   drain(): Promise<void>;
   /**
@@ -344,8 +343,11 @@ export async function mapApplyReply(context: MappingContext, reply: unknown, exp
     if (typeof task.description !== 'string' || typeof task.done !== 'boolean') return unusable();
     if (typeof task.line !== 'number' || !Number.isSafeInteger(task.line) || task.line < 1) return unusable();
     const number = typeof task.id === 'string' && /^\d{1,9}$/.test(task.id) ? Number(task.id) : index + 1;
-    const text = capText(task.description, TEXT_CAPS.taskText);
-    return { number, text: text.text, checked: task.done, file: mapFile(context, task.sourcePath, expectedName), line: task.line, ...(text.truncated ? { textTruncated: true } : {}) };
+    const text = cleanReadingText(task.description, TEXT_CAPS.taskText);
+    return {
+      number, text: text.text, checked: task.done, file: mapFile(context, task.sourcePath, expectedName), line: task.line,
+      ...(text.truncated ? { textTruncated: true } : {}), ...(text.altered ? { lossy: true } : {}),
+    };
   });
 
   const unavailable = body.unavailableTrackingFiles === undefined ? [] : asArray(body.unavailableTrackingFiles)
@@ -377,14 +379,7 @@ export async function mapApplyReply(context: MappingContext, reply: unknown, exp
 export function taskCountsOf(apply: CommandApply, status?: Pick<CommandStatus, 'artifacts' | 'applyRequires'>): TaskCounts {
   if (!apply.taskTrackingConfigured) return { tracking: 'none', checked: 0, total: null, exact: true };
   if (apply.unavailableFiles.length > 0) return { tracking: 'tracked', checked: 0, total: null, exact: false };
-  if (apply.state === 'blocked' && apply.trackedFiles.length === 0) {
-    const needed = status?.applyRequires ?? [];
-    const rows = needed.map(id => status!.artifacts.find(artifact => artifact.id === id));
-    const known = needed.length > 0 && rows.every(row => row !== undefined);
-    if (known && rows.every(row => row!.files.length === 0)) return { tracking: 'not-written', checked: 0, total: null, exact: true };
-    return { tracking: 'tracked', checked: 0, total: null, exact: false };
-  }
-  return { tracking: 'tracked', checked: apply.progress.complete, total: apply.progress.total, exact: true };
+  return blockedTaskCounts(apply, status) ?? { tracking: 'tracked', checked: apply.progress.complete, total: apply.progress.total, exact: true };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -434,12 +429,13 @@ export function buildEnvironment(flavor: Flavor, source: NodeJS.ProcessEnv, sear
 type RunFacts = { directory: string; linkSpellings: readonly string[] };
 type Outcome =
   | { kind: 'ok'; value: unknown }
-  | { kind: 'unsupported'; reason: RouteReason }
+  | ({ kind: 'unsupported' } & CommandRefusal)
   | { kind: 'failed'; reason: IncompleteReason }
   | { kind: 'conflict' };
 
 interface Prepared { program: string; leading: string[]; env: Record<string, string>; resolved: Extract<ResolvedCommand, { ok: true }> }
-type Cached = { state: 'ok'; version: string } | { state: 'unsupported'; reason: RouteReason; version?: string };
+type VersionVerdict = { state: 'ok'; version: string } | ({ state: 'unsupported' } & CommandRefusal);
+type Cached = VersionVerdict | { state: 'failed'; reason: VersionCheckFailure; expires: number };
 type Verdict = { kind: 'closed'; code: number | null } | { kind: 'stop'; cause: 'deadline' | 'output' | 'request' } | { kind: 'error' };
 
 /** Set by an attempt that ended in a failure that may be tried again. */
@@ -470,6 +466,13 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   const limits: RunnerLimits = { ...DEFAULT_LIMITS, ...options.limits };
   // An observer that throws can never take a slot or a folder with it.
   const observe = (event: RunnerEvent): void => { try { options.observe?.(event); } catch { /* ignored */ } };
+  type AcquireRefusalEvent = Extract<RunnerEvent, { kind: 'run-folder-acquire-refused' }>;
+  let lastAcquireRefusal: AcquireRefusalEvent | null = null;
+  function observeAcquireRefusal(reason: AcquireRefusalEvent['reason'], cause?: RunAcquireCause): void {
+    if (lastAcquireRefusal?.reason === reason && lastAcquireRefusal.cause === cause) return;
+    lastAcquireRefusal = { kind: 'run-folder-acquire-refused', reason, ...(cause === undefined ? {} : { cause }) };
+    observe(lastAcquireRefusal);
+  }
   const stopFs: StopFileSystem = options.stopFs ?? nodeDialect();
   const resolvePath = options.resolvePath ?? ((file: string) => new Promise<string>((resolve, reject) => realpathCallback.native(file, (error, resolved) => (error ? reject(error) : resolve(resolved)))));
   const background = new Set<Promise<void>>();
@@ -527,13 +530,17 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
     const pathext = lookup(env, flavor, 'PATHEXT');
     const extensions = flavor === 'win32' ? (plainText(pathext) ? pathext.split(';').filter(Boolean) : [...DEFAULT_WINDOWS_EXTENSIONS]) : [];
     const resolved = await resolver.resolve({ platform, searchPath, extensions, excludedRoots: excluded });
-    if (!resolved.ok) return { ok: false, outcome: { kind: 'unsupported', reason: resolved.reason } };
+    if (!resolved.ok) {
+      const { reason, version } = resolved;
+      return { ok: false, outcome: { kind: 'unsupported', reason, ...(version === undefined ? {} : { version }) } };
+    }
     // Whatever the resolver found, a launcher is never started and the program must be a full path.
     const refusedForm: Outcome = { kind: 'unsupported', reason: 'form-not-supported' };
     if (!P.isAbsolute(resolved.program) || (flavor === 'win32' && !/\.exe$/i.test(resolved.program))) return { ok: false, outcome: refusedForm };
     const base = P.basename(resolved.program);
     const stem = flavor === 'win32' ? base.replace(/\.exe$/i, '').toLowerCase() : base;
-    if (stem !== 'node' && stem !== 'openspec') return { ok: false, outcome: refusedForm };
+    const nodeAlias = flavor === 'posix' && stem === 'nodejs' && resolved.form === 'node-script' && resolved.leadingArguments.length === 1;
+    if (stem !== 'node' && stem !== 'openspec' && !nodeAlias) return { ok: false, outcome: refusedForm };
     if (resolved.leadingArguments.length > 1 || resolved.leadingArguments.some(arg => !P.isAbsolute(arg) || !/\.(?:js|mjs|cjs)$/i.test(arg))) return { ok: false, outcome: refusedForm };
     const filtered = await filterSearchPath(flavor, searchPath, excluded, resolvePath);
     return { ok: true, value: { program: resolved.program, leading: [...resolved.leadingArguments], env: buildEnvironment(flavor, env, filtered), resolved } };
@@ -670,10 +677,26 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
 
     let run: ServiceRunFolder;
     try {
-      const acquired = await options.runFolders.acquire({ link: spec.link, readFor: spec.readFor });
-      if (!acquired.ok) { freeOnce(); return { kind: 'unsupported', reason: acquired.reason }; }
+      const acquired = await options.runFolders.acquire({
+        link: spec.link, readFor: spec.readFor,
+        onClear: ({ state, cleared, left }) => {
+          const retained: Partial<Record<RunFolderDiagnostic, number>> = {};
+          for (const { diagnostic } of left) retained[diagnostic] = (retained[diagnostic] ?? 0) + 1;
+          observe({ kind: 'run-folder-clear', state, cleared, retained });
+        },
+      });
+      if (!acquired.ok) {
+        freeOnce();
+        observeAcquireRefusal(acquired.reason, acquired.cause);
+        return { kind: 'unsupported', reason: acquired.reason };
+      }
+      lastAcquireRefusal = null;
       run = acquired.run;
-    } catch { freeOnce(); return { kind: 'unsupported', reason: 'runtime-folder-unusable' }; }
+    } catch {
+      freeOnce();
+      observeAcquireRefusal('runtime-folder-unusable');
+      return { kind: 'unsupported', reason: 'runtime-folder-unusable' };
+    }
 
     const release = async (): Promise<void> => {
       try {
@@ -786,49 +809,72 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   // ---- Version and the form of the command -----------------------------------------------------
 
   /** Judge a reported version against the rules; the result is remembered per executable file. */
-  function judge(version: unknown, manifestVersion: string | null): Cached {
-    if (typeof version !== 'string' || parsePlainVersion(version) === null) return { state: 'unsupported', reason: 'version-not-plain' };
+  function judge(version: unknown, manifestVersion: string | null): VersionVerdict {
+    if (!isPlainVersion(version)) return { state: 'unsupported', reason: 'version-not-plain' };
     if (!isTestedRelease(version)) return { state: 'unsupported', reason: 'version-not-tested', version };
-    if (manifestVersion !== null && manifestVersion !== version) return { state: 'unsupported', reason: 'version-mismatch', version };
+    if (manifestVersion !== null && manifestVersion !== version) return { state: 'unsupported', reason: 'version-mismatch' };
     return { state: 'ok', version };
   }
 
-  type VersionResult = { ok: true; known: Cached } | { ok: false; outcome: Outcome };
+  type VersionResult = { ok: true; known: VersionVerdict } | { ok: false; outcome: Outcome };
   const versionFlights = new Map<string, Promise<VersionResult>>();
   const timedOut: VersionResult = { ok: false, outcome: { kind: 'failed', reason: 'request-timed-out' } };
+  const failedVersion = (reason: VersionCheckFailure): VersionResult => ({ ok: false, outcome: { kind: 'failed', reason } });
+
+  function rememberVersion(key: string, verdict: Cached): void {
+    // Reuse the bounded installation cache; refreshing an expired entry shouldn't evict a different installation.
+    cache.delete(key);
+    if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+    cache.set(key, verdict);
+  }
 
   /** One version report per executable file at a time; every waiter shares it and each ends on its own request's end. */
   function versionOf(value: Prepared, root: ConfinedRoot, signal?: AbortSignal): Promise<VersionResult> {
     const key = value.resolved.fingerprint;
-    const cached = cache.get(key);
-    if (cached !== undefined) return Promise.resolve({ ok: true, known: cached });
     if (signal?.aborted) return Promise.resolve(timedOut);
+    const cached = cache.get(key);
+    if (cached !== undefined) {
+      if (cached.state !== 'failed') return Promise.resolve({ ok: true, known: cached });
+      if (cached.expires > performance.now()) return Promise.resolve(failedVersion(cached.reason));
+    }
     let flight = versionFlights.get(key);
     if (flight === undefined) {
       const started: Promise<VersionResult> = (async (): Promise<VersionResult> => {
-        const outcome = await execute({ prepared: value, args: COMMANDS.version(), link: null, readFor: root, map: async reply => reply });
+        const outcome = await execute({
+          prepared: value, args: COMMANDS.version(), link: null, readFor: root,
+          map: async reply => {
+            if (!isObject(reply) || typeof reply.version !== 'string') return unusable('reply-unusable');
+            return reply.version;
+          },
+        });
+        if (closing) return timedOut;
+        if (outcome.kind === 'failed' && isVersionCheckFailure(outcome.reason)) {
+          // Command exits and stops do not reach the successful run's identity check.
+          if (!await root.stillCurrent()) return { ok: false, outcome: { kind: 'conflict' } };
+          if (cache.get(key)?.state !== 'failed') observe({ kind: 'version-check-failed', reason: outcome.reason });
+          rememberVersion(key, { state: 'failed', reason: outcome.reason, expires: performance.now() + FAILED_VERSION_MS });
+        }
         if (outcome.kind !== 'ok') return { ok: false, outcome };
-        const reply = outcome.value;
-        if (!isObject(reply) || typeof reply.version !== 'string') return { ok: false, outcome: { kind: 'failed', reason: 'reply-unusable' } };
-        const known = judge(reply.version, value.resolved.manifestVersion);
-        // Only a verdict about the file is remembered; a timeout, a failed command or a mistyped reply never reaches this line.
-        if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
-        cache.set(key, known);
+        const known = judge(outcome.value, value.resolved.manifestVersion);
+        rememberVersion(key, known);
         return { ok: true, known };
-      })().catch((): VersionResult => ({ ok: false, outcome: { kind: 'failed', reason: 'command-failed' } })).finally(() => { versionFlights.delete(key); });
+      })().finally(() => { versionFlights.delete(key); });
       versionFlights.set(key, started);
       flight = started;
     }
     if (signal === undefined) return flight;
     const shared = flight;
-    return new Promise<VersionResult>(resolve => {
+    return new Promise<VersionResult>((resolve, reject) => {
       const onAbort = (): void => resolve(timedOut);
       signal.addEventListener('abort', onAbort, { once: true });
-      void shared.then(result => { signal.removeEventListener('abort', onAbort); resolve(result); });
+      void shared.then(
+        result => { signal.removeEventListener('abort', onAbort); resolve(result); },
+        error => { signal.removeEventListener('abort', onAbort); reject(error); },
+      );
     });
   }
 
-  type Ensured = { ok: true; prepared: Prepared; version: string } | { ok: false; outcome: Outcome; version?: string };
+  type Ensured = { ok: true; prepared: Prepared; version: string } | { ok: false; outcome: Outcome };
   async function ensure(root: ConfinedRoot, signal?: AbortSignal): Promise<Ensured> {
     const prepared = await prepare(root);
     if (!prepared.ok) return prepared;
@@ -836,16 +882,19 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
     const result = await versionOf(value, root, signal);
     if (!result.ok) return { ok: false, outcome: result.outcome };
     const known = result.known;
-    if (known.state === 'unsupported') return { ok: false, outcome: { kind: 'unsupported', reason: known.reason }, ...(known.version === undefined ? {} : { version: known.version }) };
+    if (known.state === 'unsupported') {
+      const { reason, version } = known;
+      return { ok: false, outcome: { kind: 'unsupported', reason, ...(version === undefined ? {} : { version }) } };
+    }
     return { ok: true, prepared: value, version: known.version };
   }
 
   // ---- The route -------------------------------------------------------------------------------
 
-  function toResult<T>(outcome: Outcome, version?: string): CommandResult<T> | VersionedUnsupported {
+  function toResult<T>(outcome: Outcome): CommandResult<T> {
     switch (outcome.kind) {
       case 'ok': return { ok: true, value: outcome.value as T };
-      case 'unsupported': return { ok: false, outcome: 'unsupported', reason: outcome.reason, ...(version === undefined ? {} : { version }) };
+      case 'unsupported': return { ok: false, outcome: 'unsupported', reason: outcome.reason, ...(outcome.version === undefined ? {} : { version: outcome.version }) };
       case 'failed': return { ok: false, outcome: 'failed', reason: outcome.reason };
       case 'conflict': return { ok: false, outcome: 'conflict' };
     }
@@ -860,10 +909,10 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   }
 
   /** A read of one root: the version first (remembered), then the one command, in a run folder of its own. */
-  async function read<T>(scope: ReadScope, args: string[], map: (reply: unknown, context: MappingContext) => Promise<T>): Promise<CommandResult<T> | VersionedUnsupported> {
+  async function read<T>(scope: ReadScope, args: string[], map: (reply: unknown, context: MappingContext) => Promise<T>): Promise<CommandResult<T>> {
     if (scope.store !== null && !isOpenSpecName(scope.store)) return { ok: false, outcome: 'failed', reason: 'path-refused' };
     const checked = await ensure(scope.root, scope.signal);
-    if (!checked.ok) return toResult<T>(checked.outcome, checked.version);
+    if (!checked.ok) return toResult<T>(checked.outcome);
     const outcome = await execute({
       prepared: checked.prepared, args, link: scope.store === null ? scope.root : null, readFor: scope.root, signal: scope.signal,
       map: (reply, run) => map(reply, contextFor(scope, run)),
@@ -876,7 +925,7 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   return {
     async probe(root, signal) {
       const checked = await ensure(root, signal);
-      return checked.ok ? { ok: true, value: { version: checked.version } } : toResult<{ version: string }>(checked.outcome, checked.version);
+      return checked.ok ? { ok: true, value: { version: checked.version } } : toResult<{ version: string }>(checked.outcome);
     },
 
     async stores(root, signal) {

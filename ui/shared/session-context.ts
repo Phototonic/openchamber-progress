@@ -1,10 +1,13 @@
-// Pure validation for the panel's native open-mode item. The app owns its lifetime.
+// Pure validation for the panel's host-supplied items. The app owns their lifetime.
+import { citationToken, mentionCode } from '../../shared/mention-citation.ts';
+import { PANEL_ID } from './config.ts';
 import { projectFor, type LiveSnapshot } from './live.ts';
 import { directoryKey } from './path.ts';
 import type { StoreRead } from './model.ts';
 
 export type ProgressTarget = { id: string; directory: string };
-export type ProgressItem = { kind: 'ordinary' } | { kind: 'invalid' } | { kind: 'target'; target: ProgressTarget };
+export type MentionItem = { kind: 'mention'; code: string; token: string };
+export type ProgressItem = { kind: 'ordinary' } | { kind: 'invalid' } | { kind: 'target'; target: ProgressTarget } | MentionItem;
 export type ProgressContextState = 'checking' | 'unavailable' | 'invalid';
 const bounded = (v: unknown, max: number): v is string => typeof v === 'string' && !!v.trim() && v.length <= max && !/[\u0000-\u001f\u007f]/u.test(v);
 
@@ -12,6 +15,12 @@ export function progressItem(value: unknown): ProgressItem {
   if (value === null || value === undefined) return { kind: 'ordinary' };
   if (typeof value !== 'object' || Array.isArray(value)) return { kind: 'invalid' };
   const v = value as Record<string, unknown>;
+  // The host passes the selected citation and its already-resolved model text.
+  // Never trust the snapshot text as a reading or use the short code alone.
+  if (v.providerId === PANEL_ID && v.action === undefined && (v.kind === undefined || v.kind === 'issue')) {
+    const token = citationToken(v.url);
+    if (token && mentionCode(v.id)) return { kind: 'mention', code: v.id, token };
+  }
   if (v.kind !== 'session' || v.action !== 'open-progress' || !bounded(v.sessionId, 200) || !bounded(v.directory, 4096)) return { kind: 'invalid' };
   if (!/^(?:\/|[a-z]:[\\/]|\\\\)/iu.test(v.directory)) return { kind: 'invalid' };
   // Titles and transcripts are deliberately not retained or used as identity.

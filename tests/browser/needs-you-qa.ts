@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { startNeedsYouShell } from './needs-you-shell.ts';
 import { progressInput } from './progress-qa.ts';
 import { boardInput } from './board-qa.ts';
+import { idleRefreshTraffic, type RefreshRequest } from './refresh-traffic-qa.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -615,10 +616,14 @@ try {
     const reReads = (await requests()).slice(settle).filter((q) => q.path === '/v1/plan').map((q) => `${q.frame}:${q.plan}${q.cursor ? ':continuation' : ''}`);
     races.push({ id: 'V4:settle-observed-cleanup-eviction-re-read', pass: true, facts: { detailReadsWhileSettling: reReads } });
     mark = await count();
-    await polls('panel', mark, 2); await polls('status', mark, 2); await polls('page', mark, 2);
-    const idle = (await requests()).slice(mark);
-    const idlePaths = [...new Set(idle.map((q) => `${q.frame}:${q.method}:${q.path}`))].sort();
-    race('V4:idle-requests-existing-polling-only', idle.every((q) => q.method === 'GET' && (q.path === '/v1/plans' || q.path === '/health')), idlePaths);
+    const frames = ['panel', 'status', 'page'];
+    await waitTop(`['panel','status','page'].every(f=>qa.requests.slice(${mark}).filter(q=>q.frame===f&&q.path==='/health').length>=3)`, 'two complete idle refresh cycles per frame');
+    const idle = await evaluate<(RefreshRequest & { frame: string })[]>(`qa.requests.slice(${mark})`);
+    const traffic = frames.map(frame => ({
+      frame, ...idleRefreshTraffic(idle.filter(q => q.frame === frame), frame === 'status' ? null : { plan: 'P-attention', source: 'source-fixture' }),
+    }));
+    race('V4:idle-requests-existing-polling-only', idle.every(q => frames.includes(q.frame)) &&
+      traffic.every(t => t.valid && t.bounded && t.completed && t.cadence), traffic);
 
     // Subscriptions within existing per-surface limits and the total of 32.
     const subs = await evaluate<any[]>(`qa.subs`);

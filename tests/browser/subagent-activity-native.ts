@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { startActivityHost } from './subagent-activity-host.ts';
 import { EARLIER_STEP } from '../../ui/shared/subagents.ts';
-import { nativeActions, partialCapture, readyRosterSnapshot, rosterSnapshot, runtimeFailure, screenshotFrame, screenshotSection, stableScreenshot, type RosterIds } from './subagent-activity-harness.ts';
+import { assertReportingChildHandoff, nativeActions, partialCapture, readyRosterSnapshot, rosterSnapshot, runtimeFailure, screenshotFrame, screenshotSection, stableScreenshot, type RosterIds } from './subagent-activity-harness.ts';
 
 export async function nativeProductionViews(root: string, env: Record<string, string>, ids: RosterIds, evidence: any, activity: { start(): Promise<void>; stop(): Promise<void> }) {
   const host = await startActivityHost(root, env, ids.a, true);
@@ -61,7 +61,7 @@ export async function nativeProductionViews(root: string, env: Record<string, st
     // Quiet group open: the child's own handoff (Says) and distinct failed/interrupted native runs.
     await evaluate(`(()=>{const d=document.querySelector('${census} [data-testid="observed-more"]');if(d)d.open=true;return !!d})()`, panel);
     const earlier = await snapshot(panel);
-    assert.ok(earlier.rows.some(x => x.facts.includes('claimed')), 'rail: registered child handoff shown as Says');
+    assertReportingChildHandoff(earlier, ids);
     assert.ok(earlier.rows.some(x => x.ran === 'failed') && earlier.rows.some(x => x.ran === 'interrupted'), 'rail: failed and interrupted runs stay distinct');
     evidence.panelEarlier = sanitize(earlier);
     evidence.panel = { roster: true, threeLayers: true, linkedOnce: true, noClutter: true, noCanary: true, noHorizontalOverflow: true };

@@ -119,18 +119,6 @@ export interface PlanGraphRead {
   cleanup: { state: 'visible' | 'archived'; revision: number }; complete: true; itemCount: number; items: PlanGraphItem[];
 }
 export interface DocumentRead { document: DocumentRef; text: string | null; nextCursor: string | null }
-/** @deprecated Retained old-client wire vocabulary; current replies are unknown/unavailable only. */
-export interface ExtensionUpdateRead {
-  installedVersion: string;
-  repository: 'Phototonic/openchamber-progress';
-  ref: 'main';
-  state: 'available' | 'not-newer' | 'unknown';
-  checkedAt: string | null;
-  stale: boolean;
-  candidateVersion?: string;
-  diagnostic: 'ok' | 'unavailable' | 'rate-limited' | 'invalid-manifest' | 'invalid-response' | 'redirect' | 'too-large' | 'timeout' | 'shutdown';
-  nextCheckAt: string;
-}
 export interface Suggestion { value: string; state: 'resolved' | 'candidate' }
 export interface SetupSuggestions { configRoot: Suggestion | null; dataRoot: Suggestion | null; storeRoot: Suggestion | null }
 export interface CompanionUpdateRead {

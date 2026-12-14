@@ -19,7 +19,7 @@ export async function designD8Qa(q: Driver) {
     const seq = await evaluate<number>(`qa.reload('${s}')`);
     await wait(s, `qa.loaded['${s}']===${seq}`);
   };
-  const list = (s: string) => s === 'page' ? '[data-testid="detail-tabs"] [data-id="progress"]' : '[data-testid="plan-view-list"] button';
+  const list = '[data-testid="plan-view-list"] button';
   for (const s of ['page', 'panel']) {
     await show([s], s === 'page' ? 1100 : 360);
     for (const explicit of [false, true]) {
@@ -32,11 +32,11 @@ export async function designD8Qa(q: Driver) {
       await wait(s, `parent.qa.held.some(h=>h.tag==='${tag}')&&d.querySelector('[data-testid="detail-loading"]')`, 'held complete-detail default');
       check(`d8:${s}:${explicit}:pending-honest`, await guest(s, `return !d.querySelector('.ap-tasks[data-complete],[data-testid="map-region"]')`));
       check(`d8:${s}:${explicit}:no-discovery-graph`, await graphs(s) === mark);
-      if (explicit) await click(s, list(s)); // reactivation of provisional List/Progress
+      if (explicit) await click(s, list); // reactivation of provisional List
       await evaluate(`qa.release('${tag}');true`);
       if (explicit) {
         await wait(s, `d.querySelector('.ap-tasks[data-complete]')`);
-        check(`d8:${s}:explicit-list-wins`, await guest(s, `return !d.querySelector('[data-testid="map-region"]')`) && await graphs(s) === mark);
+        check(`d8:${s}:explicit-list-wins`, await guest(s, `return d.querySelector('${list}')?.getAttribute('aria-pressed')==='true'&&!d.querySelector('[data-testid="map-region"]')`) && await graphs(s) === mark);
       } else {
         await wait(s, `d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'`);
         check(`d8:${s}:edge-map-default`, await guest(s, `return Number(d.querySelector('[data-testid="map-region"]').dataset.edges)>0`));

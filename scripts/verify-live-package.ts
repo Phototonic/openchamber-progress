@@ -46,18 +46,18 @@ try{
   let ready=false;const deadline=Date.now()+5000;
   while(Date.now()<deadline){assert.equal(child.exitCode,null,stderr);try{if((await request('/health')).ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,25));}assert.equal(ready,true,stderr);
   assert.equal((await json('/v1/setup')).configured,false);
-  phase='route refusals';
-  assert.equal((await fetch(base+'/v1/extension-update')).status,401);
-  assert.equal((await fetch(base+'/v1/extension-update',{headers:{authorization:'Bearer wrong'}})).status,401);
-  assert.equal((await request('/v1/extension-update?ref=dev')).status,404);assert.equal((await request('/v1/extension-update',{})).status,405);
-  const unavailable=async()=>{
-    const before=Date.now(),reply=await json('/v1/extension-update'),after=Date.now();
-    assert.deepEqual({...reply,nextCheckAt:undefined},{installedVersion:RELEASE,repository:'Phototonic/openchamber-progress',ref:'main',state:'unknown',checkedAt:null,stale:false,diagnostic:'unavailable',nextCheckAt:undefined});
-    assert.ok(Date.parse(reply.nextCheckAt)>=before+3600000&&Date.parse(reply.nextCheckAt)<=after+3600000);
-    return reply;
+  const formerUpdatePath='/v1/extension-update';
+  const assertUpdateRouteAbsent=async()=>{
+    const reply=await request(formerUpdatePath);
+    assert.equal(reply.status,404);
+    assert.equal(reply.headers.get('cache-control'),'no-store');
+    assert.deepEqual(await reply.json(),{error:'not-found'});
   };
-  phase='unconfigured compatibility';await unavailable();
-  await Promise.all(Array.from({length:6},()=>unavailable()));await unavailable();
+  phase='retired update route';
+  const anonymous=await fetch(base+formerUpdatePath,{signal:AbortSignal.timeout(5000)});
+  assert.equal(anonymous.status,401);
+  assert.deepEqual(await anonymous.json(),{error:'unauthorized'});
+  await assertUpdateRouteAbsent();
   assert.equal(readFileSync(attempts,'utf8'),'');
   const targets={configRoot:`${root}/config/opencode`,dataRoot:`${root}/data/opencode`,storeRoot:`${root}/store`,confirmed:true};
   phase='fixture managed configuration';
@@ -82,15 +82,15 @@ try{
   phase='timing reads';const timed=await detail('exact');assert.deepEqual(timed.timing.items,{I1:{since:exact!,kind:'exact'}});assert.ok(Date.parse(timed.timing.readAt)>=Date.parse(exact!));
   const capped=await detail('capped');assert.equal(capped.timing.items.I1.kind,'lower-bound');assert.equal((await detail('unknown')).timing.items.I1,undefined);
   assert.equal((await detail('exact')).timing.items.I1.since,exact!);
-  // A configured but unavailable store cannot suppress the compatibility reply.
+  // The former route stays absent even when the configured store cannot be read.
   chmodSync(b.database,0o000);
-  phase='configured store fault / compatibility';
+  phase='configured store fault / retired update route';
   try{
-    assert.equal((await request('/v1/plans')).status,503);await unavailable();
+    assert.equal((await request('/v1/plans')).status,503);await assertUpdateRouteAbsent();
   }finally{chmodSync(b.database,0o600);}
   assert.equal((await detail('exact')).timing.items.I1.kind,'exact');
   assert.equal(hash(),originalHash,'native production entry was never rewritten');
-  results={nativePackagedEntrySha256:originalHash,entryUnmodified:true,testOnlyExternalPreload:true,outboundTransportAttempts:0,unconfiguredUnavailable:true,concurrentCompatibilityReads:true,configuredStoreFailureIndependent:true,timing:['exact-neutral-working','lower-bound','unknown-missing-history','groups-excluded'],protocolVersion:2,schemaVersion:2};
+  results={nativePackagedEntrySha256:originalHash,entryUnmodified:true,testOnlyExternalPreload:true,outboundTransportAttempts:0,retiredUpdateRoute:{authenticated:404,unauthenticated:401,cacheControl:'no-store',unreadableStore:404},timing:['exact-neutral-working','lower-bound','unknown-missing-history','groups-excluded'],protocolVersion:2,schemaVersion:2};
 }catch(error){console.error(JSON.stringify({nativePackageVerificationFailedAt:phase,lastHttpStatus,lastHttpCode}));throw error;}finally{
   if(child&&child.exitCode===null&&!child.signalCode){const exit=once(child,'exit');child.kill('SIGTERM');const timer=setTimeout(()=>child?.kill('SIGKILL'),3000);try{await exit;}finally{clearTimeout(timer);}}
   try{assert.equal(readFileSync(attempts,'utf8'),'','zero outbound attempts through shutdown');}finally{rmSync(root,{recursive:true,force:true});}

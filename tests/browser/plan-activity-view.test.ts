@@ -16,13 +16,24 @@ class Element {
   constructor(tagName: string) { this.tagName = tagName; }
   dataset: Record<string, string> = {};
   attributes: Record<string, string> = {};
-  textContent = '';
+  #textContent = '';
+  get textContent(): string { return this.#textContent + this.children.map(c => c.textContent).join(''); }
+  set textContent(text: string) { this.#textContent = text; this.children = []; }
   hidden = false;
   dateTime = '';
   title = '';
   children: Element[] = [];
   listeners: Record<string, () => void> = {};
-  append(...children: Element[]) { this.children.push(...children); }
+  append(...children: (Element | string)[]) {
+    for (const child of children) {
+      if (typeof child !== 'string') this.children.push(child);
+      else {
+        const text = new Element('#text');
+        text.textContent = child;
+        this.children.push(text);
+      }
+    }
+  }
   replaceChildren(...children: Element[]) { this.children = children; }
   setAttribute(k: string, v: string) { this.attributes[k] = v; }
   addEventListener(k: string, fn: () => void) { this.listeners[k] = fn; }
@@ -30,7 +41,7 @@ class Element {
   find(id: string): Element | undefined {
     return this.dataset.testid === id ? this : this.children.map(c => c.find(id)).find(Boolean);
   }
-  get text(): string { return [this.textContent, ...this.children.map(c => c.text)].filter(Boolean).join(' '); }
+  get text(): string { return [this.#textContent, ...this.children.map(c => c.text)].filter(Boolean).join(' '); }
 }
 
 const url = new URL('../../ui/shared/components.ts', import.meta.url);

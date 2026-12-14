@@ -129,7 +129,7 @@ Plan More SHALL be the one menu for a plan's secondary actions: Copy update, Han
 
 ### Requirement: Advanced controls leave the default UI without losing facts
 
-The default UI MUST NOT show the Details disclosure, the reporting-health panel, diagnostic footer disclosures, task view options, the participant filter, the order toggle, expand/collapse all, per-task copy, the map's own heading and count line, or scope and coverage sentences. Every diagnostic fact they showed SHALL remain reachable under Troubleshooting → Advanced details. No service data or route SHALL be removed.
+The default UI MUST NOT show the Details disclosure, reporting-health panel, diagnostic footer disclosures, task view options, participant filter, order toggle, expand/collapse all, per-task copy, map heading and count line, or scope and coverage sentences. Every diagnostic fact they showed SHALL remain reachable under Troubleshooting → Advanced details. No service data or route except the retired update compatibility reply SHALL be removed.
 
 #### Scenario: Advanced details
 - **WHEN** the user opens Troubleshooting and expands Advanced details
@@ -874,3 +874,24 @@ A List row SHALL expand from anywhere on the row with its existing keyboard beha
 - **WHEN** History lists retained revisions where one adds a completed task and the next changes neither count
 - **THEN** the first row shows that one more task is done, the second shows no count, and each row's accessible text still states its counted and completed task totals
 - **AND** the oldest shown row and the first row after a missing revision show both totals in full
+
+### Requirement: Explicit rail footer outcomes
+
+The rail SHALL make an explicit retry visibly and accessibly busy while pending, prevent duplicate activation of that attempt, and report its outcome once even when the failure text repeats. A failed device hide SHALL keep the item available, give the reason inside the open sheet and retain meaningful focus. Refreshes and retired readings MUST NOT replay feedback.
+
+#### Scenario: Retry fails the same way
+- **WHEN** the reader retries a failed Needs you, saved-choice or sub-agent read and the same failure returns
+- **THEN** the pending state ends, the failure remains visible and is announced again for this action, and the retry remains reachable with focus if the reader stayed there
+
+#### Scenario: Retry succeeds
+- **WHEN** the retry succeeds and its focused control disappears
+- **THEN** focus moves to the relevant surviving entry or reading fallback and the existing recovery notice is announced once
+
+#### Scenario: Hide is not saved
+- **WHEN** the reader hides an item in the Needs you sheet and the device write fails
+- **THEN** the sheet stays open, the item is not presented as hidden, the failure is visible and announced once and focus stays at the affected action or a nearby available target inside the sheet
+- **AND** no successful hide or Undo is claimed for that attempt
+
+#### Scenario: Reading changed
+- **WHEN** the reader leaves the reading before a pending action ends
+- **THEN** its completion neither moves focus nor announces a result in the new reading

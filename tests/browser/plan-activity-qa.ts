@@ -247,7 +247,7 @@ try {
         assert.ok(short.some(phrase => activity.includes(` · ${phrase}`)) && !activity.includes('Reported by'), `${task} task facts do not include the report displayed in activity: ${JSON.stringify(phrases[task])} vs ${activity}`);
       }
       for (const [locale, title, cancel, relay] of [
-        ['ru', 'Активность', 'Отменён пользователем', 'через сессию'],
+        ['ru', 'Активность', 'Отменён пользователем', `через сессию ${actor.sessionId} за сессию ${b.sessionId}`],
         ['zh-CN', '活动', '由用户取消', '经'],
       ]) {
         await evaluate(`qa.ready('panel',{locale:${js(locale)}});true`);

@@ -132,7 +132,6 @@ function frame(surface: 'page' | 'panel', scan = false, active = false, activeCa
       './phone-layout.ts': { applyDeviceHooks() {} }, './setup.ts': { retireSetupSteps() {} },
       './components.ts': { el: () => new Node(), refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} },
       './live.ts': feed ? liveModule : { LiveWorkspace: class { snapshot = EMPTY_LIVE; sessionSubscriptionCount = 0; start() {} restart() {} want() {} dispose() {} } },
-      './official.ts': { OfficialMainState: class { check = async () => ({ next: null, apply: () => false }); } },
     } as Record<string, unknown>)[name] ?? {},
   });
   const spec: ViewSpec<{ filter: string }> = {

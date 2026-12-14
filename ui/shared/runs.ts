@@ -48,7 +48,7 @@ export interface RunsPanel {
   retryHistory: () => void;
   /** Exactly one further bounded page, without changing the record disclosure's visible limit. */
   loadMore?: () => void;
-  retryRead?: () => void;
+  retryRead?: () => Promise<boolean | null> | void;
   /** Explicit, read-bound action. Surfaces decide whether to render a control. */
   dismissLoss: () => Promise<boolean> | void;
   lossDismissal: LossDismissalState;
@@ -59,6 +59,7 @@ interface Visit {
   cursor: string | null; phase: 'useful' | 'history' | 'done'; paging: boolean; pageError: boolean;
   shown: number; loading: boolean; epoch: number; pageEpoch: number; reconciling: boolean; failure: ReadFailure | null; baselines: ExecutionBaselines;
   mutationEpoch: number; controlEpoch: number; lossDismissal: LossDismissalState; lossDismissalFailure: ReadFailure | null;
+  inFlight?: Promise<boolean | null>;
 }
 /** Roots whose automatic history pass this frame already asked for (bounded; the service coalesces too). */
 const ASKED_LIMIT = 64;
@@ -80,7 +81,7 @@ export class RunsController {
   endPaint() { if (!this.claimed) this.retire(); }
   retire() { this.visit = null; }
   /** Hidden frame: in-flight replies are dropped; data stays for the next visible paint. */
-  hidden() { if (this.visit) { this.visit.epoch++; this.visit.pageEpoch++; this.visit.mutationEpoch++; this.visit.controlEpoch++; this.visit.lossDismissal = 'idle'; this.visit.lossDismissalFailure = null; this.visit.loading = false; this.visit.paging = false; this.visit.reconciling = false; } }
+  hidden() { if (this.visit) { this.visit.epoch++; this.visit.pageEpoch++; this.visit.mutationEpoch++; this.visit.controlEpoch++; this.visit.lossDismissal = 'idle'; this.visit.lossDismissalFailure = null; this.visit.loading = false; this.visit.inFlight = undefined; this.visit.paging = false; this.visit.reconciling = false; } }
   /** The frame's visible list poll: re-read the first useful page of the current visit. */
   poll() { const v = this.visit; if (v && v.claim.capable && !v.loading && this.host.visible()) void this.load(v); }
 
@@ -107,7 +108,7 @@ export class RunsController {
         else this.host.changed();
       },
       retryHistory: () => { if (live()) void this.reconcile(v, v.read?.recovery.token ?? undefined, true); },
-      retryRead: () => { if (live() && !v.loading) void this.load(v); },
+      retryRead: () => { if (live()) return v.inFlight ?? this.load(v); },
       loadMore: () => { if (live() && v.lossDismissal !== 'pending' && !v.paging && v.phase !== 'done') void this.page(v, 1, 1); },
       lossDismissal: v.lossDismissal, lossDismissalFailure: v.lossDismissalFailure,
       dismissLoss: () => {
@@ -122,21 +123,31 @@ export class RunsController {
 
   private own(v: Visit) { const epoch = ++v.epoch; return () => this.visit === v && v.epoch === epoch && this.host.visible(); }
 
-  private async load(v: Visit) {
+  private load(v: Visit) {
+    const attempt = this.read(v);
+    v.inFlight = attempt;
+    const clear = () => {
+      if (v.inFlight === attempt) { v.inFlight = undefined; v.loading = false; }
+    };
+    void attempt.then(clear, clear);
+    return attempt;
+  }
+
+  private async read(v: Visit): Promise<boolean | null> {
     v.loading = true;
     const own = this.own(v);
     const r = await readRuns(this.host.service(own), v.claim.request);
-    if (!own()) return;
+    if (!own()) return null;
     v.loading = false;
     if (!r.ok) {
       // A missing root or plan relation is not zero runs: there are just no run facts to show.
       const state: RunsState = r.failure.kind === 'not-found' ? 'not-found' : v.read ? v.state : 'error';
       if (state !== v.state || v.failure?.code !== r.failure.code) { v.state = state; v.failure = r.failure; this.host.changed(); }
-      return;
+      return false;
     }
     const read = r.value;
     // A pre-mutation snapshot must never roll back an acknowledged fence or newer detection.
-    if (v.read && read.revision < v.read.revision) return;
+    if (v.read && read.revision < v.read.revision) return !v.failure;
     // The server read time moves on every read; it is not a change worth a repaint.
     const same = (a: RunRead) => JSON.stringify({ ...a, readAt: 0 });
     const changed = !!v.failure || !v.read || v.state !== 'ready' || same(v.read) !== same(read);
@@ -147,13 +158,14 @@ export class RunsController {
     if (v.lossDismissal === 'success' && read.capture.lossNotice?.attention) v.lossDismissal = 'idle';
     if (changed) this.host.changed();
     this.autoReconcile(v);
+    return true;
   }
 
   private rootKey(v: Visit) { const r = v.read; return r ? JSON.stringify([v.claim.owner, r.storeId, r.source, r.root]) : null; }
 
   /** Mutation fences both kinds of reads and drops revision-bound continuation cursors. */
   private invalidateReads(v: Visit) {
-    v.epoch++; v.loading = false; v.pageEpoch++; v.paging = false; v.pageError = false;
+    v.epoch++; v.loading = false; v.inFlight = undefined; v.pageEpoch++; v.paging = false; v.pageError = false;
     v.cursor = null; v.more = []; v.phase = 'useful'; v.shown = 0;
     if (v.read) v.read = { ...v.read, nextCursor: null };
   }

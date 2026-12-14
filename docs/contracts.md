@@ -168,23 +168,23 @@ query-free **POST reads** deliberately except the generic GET-read convention:
 
 | Route | Exact JSON request | Success |
 | --- | --- | --- |
-| `/mentions/search` | `{query:string,directory:string|null}` | `{items:[{id,title,subtitle}]}` |
+| `/mentions/search` | `{query:string,directory:string|null}` | `{items:[{id,title,subtitle,url}]}` |
 | `/mentions/resolve` | `{id:string}` | `{text:string}` |
 
 Bodies are at most 16,384 bytes, strict UTF-8/JSON, with unknown keys refused.
 Search query is at most 200 JavaScript code units without NUL; directory is null
 or at most 4096 code units without NUL. Directory is ranking input, not a path to
-open. Resolve IDs contain exactly one `/` between two existing-format identifiers.
+open. Resolve IDs are the opaque codes returned by search (`p` and five lowercase alphanumerics).
 Replies remain no-store, JSON and nosniff. Fixed code-only failures: 400 invalid
-body/query, 401 unauthorized, 404 missing/deleted/archived resolve target, 405 wrong
+body/query, 401 unauthorized, 404 unknown code or missing/deleted/archived target, 405 wrong
 method, 413 oversized body, 409 identity/revision conflict, 503 unavailable,
 incomplete or failed storage read. Raw input and exceptions are never echoed.
 
 Search matches every normalized token in the plan's own title or ID, not task
 text, documents or pooled fields. Normalization is the existing NFC/lowercase/NFC
 matcher. Empty query admits candidates. At most 20 distinct source-qualified
-`${sourceId}/${id}` rows are emitted; menu titles/subtitles fit 120 code units,
-with visible, surrogate-safe title ellipses. No URL is supplied. Discovery admits
+plan rows are emitted; menu titles/subtitles fit 120 code units,
+with visible, surrogate-safe title ellipses. Discovery admits
 at most 512 raw plan and 512 session slots, 1 MiB per snapshot and 16 MiB cumulative
 snapshot/session input, with a cooperative 500 ms scan budget. These bounds precede
 filtering; results are found candidates, not a library census. Bound/gap stops
@@ -203,7 +203,17 @@ one store/binding/key/revision/cleanup identity. It checks at most 120 detail pa
 per attempt, three revision restarts and an 8-second cooperative deadline; partial,
 capped or mixed detail refuses rather than substituting a list summary. Archived
 detail remains inspectable in existing views but cannot resolve into a new chip.
-The host resolves at selection: a chip holds an as-of snapshot, not live progress.
+Search returns a short opaque code as `id`, so the host can deduplicate and label chips without showing plan or source IDs.
+The service assigns each code to one store, source and plan in memory, probing for a free code on collision.
+Search also supplies a public HTTPS composer-guide URL with a distinct opaque fragment token per plan.
+The codes and tokens use one random process key; nothing is saved across service restarts.
+The link contains no local path or credential and grants no access to the plan.
+Selection resolves the code to `{ text }`; the host retains the URL and selection-time snapshot.
+It sends the link in the message and the unchanged snapshot as separate context only while the link is cited.
+
+Clicking a chip reads the exact current plan through authenticated `GET /v1/plan`, with `mention` and `citation` in place of `source` and `plan`.
+Every page must match the code and token and the original store and plan; unknown, expired or removed citations show one short unavailable line.
+The panel does not show the model snapshot, fetch the public URL, open a session or fall back to the active chat's plans.
 
 Composer output uses the shared pure summary/readiness owner. It includes the
 source-qualified key (a deliberate **composer-only** addition to preview identifier
@@ -952,6 +962,7 @@ reads specified in [OpenSpec change reading](#openspec-change-reading-additive-v
   items and contributions in stable stored order; links are current. Return each
   nested nextCursor verbatim as cursor; stop when both are null. If plan.revision
   changes across pages, restart the selected detail read instead of mixing revisions.
+  A composer citation passes `mention` and `citation` in place of `source` and `plan`.
 - `/v1/document?source=ID&plan=ID&cursor=0&capture=NUMBER`: `{...Envelope,...DocumentRead}`;
   capture is optional on first read; pin returned captureId on continuation pages
   to avoid mixed document versions. Historical capture returns historical-capture
@@ -1026,7 +1037,7 @@ the command's or the system's message, because those carry absolute paths.
 | `binding` | 409 | Evidence only: the Store identifier or source binding is not the verified one |
 | `source-unverified` | 409 | Evidence only: the source is not verified |
 | `busy` | 503 | A different read of the same root is running (an identical request joins it) |
-| `unavailable` | 503 | A document read that ran out of time, a command probe that failed, or an internal failure |
+| `unavailable` | 503 | A document read that ran out of time, or an internal failure |
 
 `changes` for a directory without a usable `openspec` folder is a 200 reply whose
 `root.state` is `no-openspec-folder` or `openspec-folder-unusable` (distinct from
@@ -1053,10 +1064,11 @@ Fixed in `shared/openspec.ts`:
 | Command | 10 s deadline, 4 MiB output, 2 at once across all roots |
 | Request | 15 s |
 
-A task's text is marked shortened (`textTruncated`) in three cases: the runner
-cut it to its cap, the facade cut it, or cleaning replaced a character in it
-(control and direction-changing characters become a space), so the text shown is
-not the text written. A cleaned text is also kept out of evidence matching.
+A task row uses `textTruncated` for a length cut and the optional boolean `lossy`
+when cleaning replaced characters such as controls or zero-width characters
+with spaces. Both can be true. Either kind of loss prevents text matching for
+the source task set. Older services omit `lossy` and may set `textTruncated`
+for cleaning as well; guests still treat those rows as unsafe to match.
 
 A reply is assembled up to the budget in a fixed order; what does not fit is
 left out, shortened text is marked, and the reply is marked incomplete with
@@ -1066,11 +1078,20 @@ exit, and returns what it has with `request-timed-out`. Reads happen only when
 the reader opens a list or a change or refreshes; no timer, watcher or polling
 exists for OpenSpec and the plan views' idle traffic is unchanged.
 
+In a budget-limited `/change` reply, optional `reading.omittedLists` names the
+lists that lost entries: `artifacts`, `applyRequires`, `applyMissing`,
+`taskFiles`, `tasks` and/or `documents`. When present it is nonempty, has no
+duplicates and requires incomplete coverage with `budget-reached`. Counts and
+stage still describe the full reading, not the retained rows. A retained missing
+apply prerequisite still appears in the retained requirements. A task may name
+its actual file even when that file's entry was omitted. The mark does not
+excuse invalid entries or contradictions among known facts.
+
 Completeness is `{complete, reasons[]}`. A reading is complete only when its
 schema was resolved and every file it depends on was read within bounds. Reason
 codes are fixed. **Route** reasons (why the file route answered):
 `command-not-found`, `command-disabled`, `form-not-supported`,
-`version-not-tested`, `version-not-plain`, `version-mismatch`, `link-not-created`,
+`version-not-tested`, `version-not-plain`, `version-mismatch`, `version-check-failed`, `link-not-created`,
 `runtime-folder-unusable`, `runtime-folder-in-root`. **Incomplete** reasons:
 `command-failed`, `command-timed-out`, `output-too-large`, `reply-unusable`,
 `request-timed-out`, `file-unreadable`, `file-oversized`, `file-not-text`,
@@ -1082,6 +1103,48 @@ codes are fixed. **Route** reasons (why the file route answered):
 `archived-from-files`, `moved-with-archive`, `stores-need-command`,
 `recorded-path-ambiguous` and `source-unverified` state a fact and do not make a
 reading incomplete. `command-disabled` means no command route was tried.
+
+When the version check fails and the worktree is still valid, `/changes` and
+`/change` can return a 200 reading limited to the standard file layout. This
+does not claim a version or a complete reading. The matching list and detail
+route and coverage fields look like this (other fields omitted):
+
+```json
+{
+  "route": {"kind":"file","reason":"version-check-failed","version":null,"limitedToDefaultSchema":true},
+  "completeness": {"complete":false,"reasons":["command-timed-out"]}
+}
+```
+
+The specific cause is one of `command-failed`, `command-timed-out`,
+`output-too-large` or `reply-unusable`; other gaps can also be present. A
+version-check failure is not a request deadline or a failure of a command
+after route selection. Stores are unavailable; a request for a registered
+store never receives the worktree's changes. A file continuation keeps the
+original qualification, not a command cursor. Conflicts and request
+deadlines still apply.
+
+An older service returns `503 {"error":"unavailable"}` for a failed probe; a
+new guest still handles that as a failed read. An older guest that doesn't
+recognize `version-check-failed` rejects the new reading rather than presenting
+it as complete. Existing routes keep their shape in both consumers.
+
+A plain but untested version is a refusal, not a failed check. For example,
+when the installation manifest or the command reports an untested `2.3.1`:
+
+```json
+{"kind":"file","reason":"version-not-tested","version":"2.3.1","limitedToDefaultSchema":true}
+```
+
+If a tested report disagrees with the manifest (for example, a report of
+`2.2.0` with a manifest of `2.3.0`), the reason is `version-mismatch` and
+`version` is null. This avoids an older guest describing a tested release as
+unsupported. `version-not-tested` is the only file reason that can carry a
+version: three dot-separated safe nonnegative integers in at most 50
+characters, with no prefix or suffix. Older replies for an untested release
+may have `version:null`; the reason still applies. A continuation after a command refusal during
+listing preserves that route reason and any validated version. It doesn't
+turn the refusal into a version-check failure or a coverage gap.
 
 ### Identity, names and the root token
 
@@ -1187,7 +1250,8 @@ reading incomplete. `command-disabled` means no command route was tried.
   change's artifacts and tasks always come from files (`archived-from-files`).
 - **Stores.** A registered store is read only through the command route: its
   store list and `--store` selector are the only supported way. Without the
-  command route stores are `unavailable` with `stores-need-command`, never none.
+  command route stores are `unavailable` with `stores-need-command` or the
+  failure cause after a failed version check, never none.
   A store's root is the path the command reports for it; it passes the same shape
   and real-directory checks and gets its own confinement base and token. A 65th
   valid store makes the store list fail with `bound-reached`. A chosen store that
@@ -1255,7 +1319,8 @@ confines itself, as below. What is actually started, and the only thing:
 
 - the `openspec` command, directly when it is a native program;
 - `node`, only to run OpenSpec's own entry script when `openspec` is installed
-  as that Node script;
+  as that Node script. On POSIX, this approved `node` entry may start a native
+  file named `nodejs` when `node` links to it, without a new declaration;
 - on Windows `taskkill`, only to stop a command the service itself started.
   The name is listed on every system, because the host's list is by program name;
   it runs on Windows only.
@@ -1296,6 +1361,10 @@ the root, so every command starts in a folder of the service's own.
   drive-qualified local path (UNC refused); no ownership or ACL query is made, and
   that limit is stated. Health, Setup, status, inspection and file reads neither
   create nor touch them.
+- These checks have accepted local limits: on POSIX, validation checks ownership
+  and rejects group or other write access, rather than requiring exactly 0700.
+  On Windows, symbolic links and junctions are detected, but other reparse points
+  rely on the realpath and junction checks.
 - Every command gets a run folder of its own: 16 random bytes in lower-case
   hexadecimal, created under `runs`, never shared or reused. The version report,
   the store list and every read with the store selector get an empty one. A
@@ -1322,7 +1391,20 @@ only a folder older than the longest request budget plus 60 seconds (75
 seconds), whose name is 32 lower-case hexadecimal characters, and whose only
 entry (if any) is `openspec` and says it is a link or junction; a newer folder
 may belong to another running service. A command waits at most two seconds for
-that pass.
+that pass. An explicit clear never creates folders and distinguishes missing
+folders, unexamined folders (failed validation or listing), completed scans
+and scans capped at 1,000 entries. The shared first-command pass reports a
+completed or capped scan once, even if it finishes after the wait. An unexamined
+scan is reported once until a scan completes; a failed listing can be retried
+on a later command, but no extra pass runs for diagnostics. An acquisition
+refusal is reported when its reason or cause changes, or when it first occurs
+after a successful acquisition. Service logs carry only counts, fixed reasons
+and allowlisted filesystem causes, never paths, entry names, raw exceptions or
+command output. Guest replies are unchanged.
+
+The run-folder listing uses the path after `lstat`, not a no-follow directory
+handle. This and the validation limits above concern local changes requiring
+write access to the user's own private folders.
 
 **Ending the service.** On SIGTERM or SIGINT the service stops every command it
 started (the process group on POSIX, `taskkill` on Windows) and removes their run
@@ -1363,11 +1445,12 @@ the working directory first.
 - `node` is resolved by the same rules: the first match on the filtered search
   path (on Windows only `node.exe`; `node.cmd`, a `.bat` and every other extension
   are refused), a native program by content, still named `node` (`node.exe`) once
-  links are resolved, outside the root and not under a `shims` folder. When only
-  `nodejs` is on the search path the route is `command-not-found`; when `node`
-  resolves to a file that is not named `node` (a link to `nodejs`, say) it is
-  `form-not-supported`. Either way the file route answers. This concerns the
-  Node-script form only: a native `openspec` needs no `node`.
+  links are resolved, outside the root and not under a `shims` folder. On POSIX,
+  the `node` match may instead resolve to a native executable named `nodejs`,
+  with the same checks. When only `nodejs` is on the search path the route is
+  `command-not-found`; any other resolved name is `form-not-supported`. Either
+  way the file route answers. This concerns the verified Node-script form only:
+  a native `openspec` needs no `node`.
 - Everything else is refused with a fixed reason and the file route is used: a
   `.bat` or other `.cmd` file, a `.cmd` with no OpenSpec package at the fixed
   place, wrapper scripts, scripts for another interpreter, shim folders, other
@@ -1375,6 +1458,12 @@ the working directory first.
   that is a link, oversized, unparseable or of a package with another name.
   Nothing is ever resolved through a package runner, the worktree's dependency
   folders or the working directory, and the command interpreter is never started.
+
+Shim classification detects the folder name `shims` only, not every possible
+shim. On POSIX the resolver checks execute access on the candidate or its
+resolved link target, but that check is not an independent guarantee at launch.
+These limits concern local changes requiring write access to the user's own
+private folders.
 
 **Arguments and environment.** The command is started directly with an argument
 list built from fixed templates, never through a shell, with input closed, error
@@ -1481,13 +1570,16 @@ read gives `available:false` with `store-unavailable` beside the change's own
 facts, which need no Store. Reports are separate evidence: they never change a
 checkbox, a count, a stage or a file.
 
-- **Plan to change.** A plan is a candidate when its recorded document path,
-  compared as text with the root the service resolved, names a file inside
+- **Plan to change.** A plan can link when the canonical path of a saved
+  capture is still supported by its current binding and, compared as text with
+  the root the service resolved, names a file inside
   `openspec/changes/<name>/` or `openspec/changes/archive/<entry>/` of that root
   (Windows-shaped text is compared with `/` separators and an upper-case drive
   letter; no other case is folded; dot, empty and parent segments name nothing).
-  The path is never opened or resolved. An active name that no longer exists
-  while exactly one archive entry carries it follows to that entry
+  The path is never opened or resolved. A failed rebind can leave the older
+  capture readable, but it cannot attach the plan to either change unless the
+  current binding is proven to refer to that same capture path. An active name
+  that no longer exists follows to the sole archive entry carrying it
   (`moved-with-archive`); an active change that exists while an archive entry also
   has its name is attached to neither and listed as `recorded-path-ambiguous`
   under both. A finished plan that is reopened, or a change moved back, keeps its
@@ -1495,19 +1587,27 @@ checkbox, a count, a stage or a file.
   stated as "nothing was reported".
 - **Task to task.** Evidence attaches to a source task only when the reported
   title and the source text are equal after normalisation (Unicode compatibility
-  form, lower case, collapsed white space, one leading outline number removed)
-  and each is unique in its plan and in the change. Position, the upstream number
-  and reporter identifiers never attach anything. When the change's task list is
-  not whole (any gap, an unread tracked file, or a task whose text was shortened
-  or altered), no text matching is done; when the active or archived listing is not
-  whole, the links that depend on it are dropped.
+  form, lower case, collapsed white space, and one leading outline marker
+  such as `1.` or a dotted number like `3.5` removed). Bare leading numbers
+  remain content: `3 retries` matches neither `5 retries` nor `retries`.
+  Each normalized text must be unique in its plan and in the change. Position,
+  the upstream number and reporter identifiers never attach anything. When the
+  change's task list is not whole (any gap, an unread tracked file, or a task
+  whose text was shortened or altered), no task is called matched or unmatched.
+  When the active or archived listing is not whole, the links that depend on
+  it are dropped.
 - **What is shown.** Per matched task: the reported status, since when (exact or
   a lower bound, as the existing timing reads give it), the assignee, the
   reporting session and a current blocker with its reason and time. History lists
   linked plans, unmatched reported tasks and unattached plans.
-- **Bounds.** Two passes over active and archived plans, in pages of 50: first the
-  plans recorded for the root's own directory (4 pages per archive state), then
-  the rest of the source without a directory filter (10 pages per archive state).
+- **Bounds.** Both passes and both archive states use one Store snapshot, in
+  pages of 50: first the plans recorded for the resolved root or its validated
+  worktree spelling (a shared 4 pages per archive state), then the source
+  without a directory filter (10 pages per archive state), deduplicated. For
+  registered stores, the priority pass uses only the store's resolved root.
+  Directories determine read priority, never links. A later plan revision or
+  cleanup generation change suppresses the affected association and its task
+  evidence with `conflict`.
   Twenty linked plans have their tasks read and twenty unattached plans are
   listed. A bound or a failed read marks the evidence incomplete; the reply is
   assembled within the same 512 KiB budget.
@@ -2271,45 +2371,22 @@ Local execution/results and consumer launch receipt: `evidence/cleanup/backend.m
 
 ## DTO meanings
 
-### Retired official-main compatibility route (revision 1)
+### Retired extension update route
 
-`GET /v1/extension-update` requires the same service bearer, no query/body, and
-works before companion/store lookup. Wrong method405, query404, body400, auth401.
-Retained for at least the next delivered release, it returns HTTP200 even when
-the service is unconfigured or its store cannot open. It does not consult the
-store, check a remote version, fetch metadata or mutate persistent data.
-
-```ts
-interface ExtensionUpdateRead {
-  installedVersion: string; // this extension's RELEASE
-  repository: 'Phototonic/openchamber-progress';
-  ref: 'main';
-  state: 'available' | 'not-newer' | 'unknown'; // legacy vocabulary; current: unknown
-  checkedAt: string | null; // legacy success time; current: null
-  stale: boolean;
-  candidateVersion?: string; // legacy validated semver; absent in current replies
-  diagnostic: 'ok' | 'unavailable' | 'rate-limited' | 'invalid-manifest' |
-    'invalid-response' | 'redirect' | 'too-large' | 'timeout' | 'shutdown';
-  nextCheckAt: string; // finite ISO time; old-client compatibility backoff only
-}
-```
-
-The deprecated DTO retains the old vocabulary for compatibility, but current
-replies always contain the service `RELEASE`, the fixed repository/ref above,
-`state:"unknown"`, `checkedAt:null`, `stale:false`, `diagnostic:"unavailable"`,
-and no `candidateVersion`. `nextCheckAt` is one hour after response construction,
-not evidence of a successful check or a promise to check later. There is no
-transport configuration, cache, ETag, background timer or shutdown request.
-Protocol/schema remain2; later route removal requires a separate decision.
+The temporary update reply introduced in 1.2.0 has been removed.
+`GET /v1/extension-update` now follows ordinary unknown-route handling: a valid
+service bearer gets `404 {"error":"not-found"}` with `Cache-Control: no-store`;
+a missing or invalid bearer gets `401`. The request does not admit a store,
+look up a version, fetch metadata or mutate persistent data. There is no
+replacement extension endpoint. Protocol and schema remain at 2.
 
 Current guests never call this route, schedule it, read/write the obsolete
 `official-main-dismissed` preference or display an update notice on any surface.
-Existing dismissal data stays inert; no storage migration occurs. An unchanged
-old parser accepts the unavailable reply and an old guest shows no notice after
-its next successful read. A previously cached old banner can remain until that
-read or a host frame remount. New guests also make no calls against older services
-that would return available,404 or malformed data. Old guest/old service behavior
-is outside this retirement's control.
+Existing dismissal data stays inert; no storage migration occurs. An older frame
+treats the 404 as unknown and hides its notice at its next check; remount to clear
+it at once.
+Current guests do not call this URL even against an older service that still
+answers it.
 
 OpenChamber owns update discovery and explicit installation through Settings →
 Extensions. Setup and Reporting health describe local delivery/load observations,

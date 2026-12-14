@@ -146,7 +146,8 @@ try {
   const copyEnabled = (s: string) => `d.querySelector('${hook(s, 'summary-copy')}')?.disabled===false`;
   const showsText = (s: string, value: string) => `d.querySelector('${hook(s, 'summary-text')}')?.value===${javascriptLiteral(value)}&&${copyEnabled(s)}`;
   const loading = (s: string) => `${has(s, 'summary-preview')}&&!${has(s, 'summary-text')}&&d.querySelector('${hook(s, 'summary-copy')}')?.disabled===true&&d.querySelector('${hook(s, 'summary-preview')}').textContent.includes('Loading complete plan')`;
-  const announced = (s: string, words: string) => `(()=>{const n=d.querySelector('${hook(s, 'summary-status')}');return !!n&&n.getAttribute('role')==='status'&&n.getAttribute('aria-live')==='polite'&&n.textContent===${javascriptLiteral(words)}})()`;
+  const announced = (s: string, words: string) => `(()=>{const n=d.querySelector('${hook(s, 'summary-status')}'), live=d.querySelector('#root + [role="status"]'), words=${javascriptLiteral(words)};
+    return n?.textContent===words&&!n.hasAttribute('role')&&live?.getAttribute('aria-atomic')==='true'&&live.textContent===words})()`;
   const clipboard = () => evaluate<string>('navigator.clipboard.readText()');
   const setClipboard = (value: string) => evaluate(`navigator.clipboard.writeText(${javascriptLiteral(value)}).then(()=>true)`);
   const SENTINEL = 'synthetic clipboard sentinel';

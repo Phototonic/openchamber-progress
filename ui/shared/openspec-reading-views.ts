@@ -8,7 +8,7 @@ import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown } fro
 import { absoluteTime, relativeAge } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { lifecycleLabel, statusLabel } from './model.ts';
-import { documentChoices, evidenceByTask, groupTasks, labelFor, taskKey, type DocumentChoice, type EvidenceView } from './openspec.ts';
+import { documentChoices, evidenceByTask, groupTasks, labelFor, taskKey, taskListsOmitted, type DocumentChoice, type EvidenceView } from './openspec.ts';
 import type { ReadingViewsModule, ReadingViewSlot } from './openspec-shell.ts';
 
 // ---------------------------------------------------------------------------------------------
@@ -48,6 +48,8 @@ export const readingViewsStrings = {
   tryAgain: t('Try again', 'Повторить', '重试'),
 
   // Lines the table does not hold.
+  historyTasksCut: t('This change is too large to show every task. Some task matches are not shown.', 'Изменение слишком велико, чтобы показать все задачи. Некоторые совпадения не показаны.', '此变更过大，无法显示所有任务。部分任务匹配结果未显示。'),
+  historyTasksIncomplete: t('Some updates could not be checked against the tasks shown.', 'Некоторые обновления не удалось сверить с показанными задачами.', '部分更新无法与显示的任务核对。'),
   tasksUnknown: t('The tasks of this change are not known.', 'Задачи этого изменения неизвестны.', '此变更的任务未知。'),
   fileNotReadPlain: t('{path} could not be read.', 'Не удалось прочитать {path}.', '无法读取 {path}。'),
   fileNotWritten: t('{path} is not written yet.', '{path} ещё не написан.', '{path} 尚未编写。'),
@@ -123,7 +125,8 @@ function withReading(slot: ReadingViewSlot, box: HTMLElement, draw: (reading: Re
 function evidenceOf(slot: ReadingViewSlot, reading: Reading): EvidenceView | null {
   const read = slot.change.evidence;
   if (read.state !== 'ready' || !read.value.available) return null;
-  return evidenceByTask(reading, read.value);
+  const change = slot.change.change;
+  return evidenceByTask(reading, read.value, change.state === 'ready' ? change.value.completeness : undefined);
 }
 
 /** A time. Exact, it ticks with the frame's labels; a lower bound always says "or earlier", also for a named day, and keeps its painted text. */
@@ -220,7 +223,7 @@ function drawTasks(slot: ReadingViewSlot, box: HTMLElement, reading: Reading, un
   }
   if (unfinished && shown === 0 && reading.tasks.length > 0) {
     // Every task is claimed only when every task was read: an unread file or a shortened list says so of the read ones only.
-    const counts = reading.taskCounts, whole = counts.exact && counts.total === reading.tasks.length;
+    const counts = reading.taskCounts, whole = !taskListsOmitted(reading) && counts.exact && counts.total === reading.tasks.length;
     box.append(testid(el('p', 'ap-note', say(whole ? 'applyAllChecked' : 'allReadChecked', locale)), 'openspec-all-checked'));
   }
 }
@@ -379,17 +382,20 @@ function renderHistory(slot: ReadingViewSlot): HTMLElement {
   }
   speak(slot, 'agents', 'ready', null);
   const evidence = read.value;
-  const reading = slot.change.change.state === 'ready' ? slot.change.change.value.reading : null;
-  // A match this reading cannot confirm (the file changed, or its text is not unique) is listed as matching no task.
-  const stale = reading ? evidenceByTask(reading, evidence).stale : [];
+  const change = slot.change.change;
+  const matches = change.state === 'ready' ? evidenceByTask(change.value.reading, evidence, change.value.completeness) : null;
 
   const plans = evidence.plans.map((p, i) => planRow(slot, `openspec-linked-${i}`, p.title, p.plan, linkedNotes(p, locale)));
   if (plans.length) box.append(list('openspec-linked-plans', say('linkedPlans', locale), plans));
   else box.append(testid(el('p', 'ap-note', say('noLinkedPlans', locale)), 'openspec-no-linked-plans'));
 
-  const unmatched = [...evidence.unmatched.map(u => ({ title: u.title, status: u.status })), ...stale.map(s => ({ title: s.task.text, status: s.status }))]
+  const unmatched = [...evidence.unmatched.map(u => ({ title: u.title, status: u.status })), ...(matches?.stale ?? []).map(s => ({ title: s.task.text, status: s.status }))]
     .map((u, i) => plainRow(`openspec-unmatched-${i}`, literal(u.title), [statusLabel(u.status, locale)]));
   if (unmatched.length) box.append(list('openspec-unmatched', say('unmatched', locale), unmatched));
+  if (matches?.unconfirmed) {
+    const key = matches.unconfirmed.reason === 'budget-reached' ? 'historyTasksCut' : 'historyTasksIncomplete';
+    box.append(testid(el('p', 'ap-note', say(key, locale)), 'openspec-evidence-tasks-incomplete'));
+  }
 
   const unattached = evidence.unattached.map((p, i) => planRow(slot, `openspec-unattached-${i}`, p.title, p.plan, [say('unattachedWhy', locale)]));
   if (unattached.length) box.append(list('openspec-unattached', say('unattached', locale), unattached));

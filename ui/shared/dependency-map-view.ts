@@ -8,7 +8,7 @@ import { assignmentStates } from './assignment-state.ts';
 import { DependencyMap, mapReadingKey, type MapClaim, type MapSnapshot, type MapPicture } from './dependency-map.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
 import type { PlanGraphItem } from '../../shared/progress.ts';
-import { prerequisiteKey, type DerivedTask } from './dependency-derivation.ts';
+import type { DerivedTask } from './dependency-derivation.ts';
 import { DependencyMapInteraction, MAP_PANEL, MAP_TOUCH, MAP_ZOOM, mapFade, mapPanelWidth, mapAnnouncementText, type MapAnnouncement, type MapInteractionCommand, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
 import { mapAttribution } from './dependency-map-attribution.ts';
 import { appendCompletionResults, button, el, recordedLabel, revealCurrentTask, testid } from './components.ts';
@@ -17,10 +17,10 @@ import type { ReadingView, ViewContext } from './app.ts';
 import type { Census } from './census.ts';
 import type { RunsPanel } from './runs.ts';
 import type { RunRequest } from '../../shared/subagent-runs.ts';
-import { MAP_CSS } from './dependency-map-style.ts';
+import { MAP_CSS, MAP_INSPECTOR_DEFAULT_CAP } from './dependency-map-style.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { formatCount } from './format.ts';
-import { canOpen, coverageFor, EMPTY_LIVE, sessionLabel } from './live.ts';
+import { canOpen, coverageFor, EMPTY_LIVE, sessionLabel, type SessionLabel } from './live.ts';
 import { itemNeedsYou, showsLiveness, statusMatch, type BlockerView, type ItemView, type PlanView, type StatusFilter } from './model.ts';
 import { childTaskProgress, type ChildNeedsYou } from './child-plan-progress.ts';
 import type { MapTaskAttribution } from './dependency-map-attribution.ts';
@@ -51,7 +51,7 @@ export interface DependencyMapViewInput extends MapSnapshot {
   attribution?: ReadonlyMap<string, MapTaskAttribution>;
   /** Source-safe session label (`recordedLabel(plan, env)`): host titles only for the verified bound
    * source. Absent: plain recorded labels (“Session …”) for every session. */
-  label?: (sessionId: string) => string;
+  label?: SessionLabel;
   frame: 'board' | 'rail';
   /** Geometry is computed by the frame owner from the FULL picture, never by the view. */
   layout: MapLayout | null;
@@ -152,10 +152,11 @@ const pointerHint = (device: ViewContext<unknown>['device']): 'coarse' | 'fine' 
   const hint: unknown = device?.pointer;
   return hint === 'coarse' || hint === 'fine' ? hint : null;
 };
-/** Coarse primary pointer: the host's optional `ready.device.pointer` hint wins; without a usable
- * hint, the `(pointer: coarse)` media query. Never an identity or permission signal. */
 /** Smallest rail canvas kept when the room above the footer bar is smaller still. */
 const RAIL_MAP_FLOOR = 96;
+const MAP_FRAME_PADDING = 32;
+const railRoom = (occupied: string, footerFallback = '-100dvh') =>
+  `100dvh - ${occupied} - var(--ap-rail-footer-height, ${footerFallback}) - var(--ap-keyboard-height, 0px)`;
 /**
  * Height of the interactive canvas for its frame, pointer and laid-out content height (CSS length).
  * The rail has a host-sized viewport (only Work Status requests height sync). On the rail the canvas
@@ -163,14 +164,15 @@ const RAIL_MAP_FLOOR = 96;
  * document top (`--ap-map-top`, measured after each paint) and the measured bar
  * (`--ap-rail-footer-height`), never below a small floor. Without a bar, or until both are measured,
  * the room does not bind, so a short rail without a bar keeps the 320 px floor. The board is never
- * bounded by either.
+ * bounded by either. Its wide plan-only minimum is applied separately by the map container query.
  */
 export function mapViewportHeight(frame: 'board' | 'rail', coarse: boolean, content: number): string {
   if (frame === 'board') return `min(${content}px, ${coarse ? '300px' : '64vh'})`;
-  const room = `max(${RAIL_MAP_FLOOR}px, 100dvh - var(--ap-map-top, -100dvh) - var(--ap-rail-footer-height, -100dvh) - var(--ap-keyboard-height, 0px))`;
+  const room = `max(${RAIL_MAP_FLOOR}px, ${railRoom('var(--ap-map-top, -100dvh)')})`;
   // CSS clamp's minimum wins even when 60vh is below 320px on a short rail; the room still bounds it.
   return coarse ? `min(${content}px, 300px, ${room})` : `min(clamp(320px, ${content}px, 60vh), ${room})`;
 }
+/** The host's optional pointer hint wins, otherwise use the media query. Presentation only. */
 export function mapCoarsePointer(device: ViewContext<unknown>['device'], media: ((query: string) => { matches: boolean }) | undefined = globalThis.matchMedia?.bind(globalThis)): boolean {
   const hint = pointerHint(device);
   if (hint) return hint === 'coarse';
@@ -227,9 +229,6 @@ const EN = {
   touchHelp: 'Tap selects · tap away clears · drag pans · pinch zooms',
   arrowKey: 'Beads: work in progress as reported, not progress made. Bar: blocked · Dash: skipped · Faint: done.',
   mapDescription: 'Use arrow keys to navigate cards. Open Help and filters for all map keys.',
-  prerequisiteState: (n: string, working: boolean) => `${n} ${working ? 'in progress' : 'blocked'}`,
-  unfinishedStates: (states: string) => ` Its unfinished recorded prerequisites include ${states}.`,
-  waitingStates: (n: string, states: string) => `Waiting on ${n}${states ? `: ${states}` : ''}.`,
   unavailable: 'Map unavailable', notFound: 'This plan is no longer recorded', error: 'Couldn’t read the map', updatingMap: 'Updating the map…', loading: 'Loading the map…',
   inconsistent: 'The current plan can’t be matched to a consistent dependency picture, so the earlier map is no longer shown. The task list is unaffected.',
   unsupported: 'The progress service can’t provide the recorded prerequisites this map needs, so nothing is drawn. The task list is unaffected.',
@@ -240,7 +239,7 @@ const EN = {
   revision: (r: number) => `Revision ${r}`, showing: (r: number) => `Showing revision ${r}.`,
   latestFailed: (r: number) => `Couldn’t read the latest map. Showing revision ${r} as last reported; Ready and Unlocks next are hidden until it can be read.`,
   retained: (r: number) => ` Showing revision ${r} as last reported. Ready and Unlocks next are hidden until the newer report is matched.`,
-  work: 'Current work', working: 'in progress', ready: 'ready', blocked: 'blocked', unlocks: 'Unlocks next',
+  work: 'Current work', working: 'in progress', ready: 'ready', blocked: 'blocked', readyAfter: 'Ready after this',
   guidance: 'From recorded prerequisites only; neither Ready nor Unlocks next is permission to start.',
   closed: 'This plan is closed. Cards show reported status only, without Ready or Unlocks next guidance.',
   groupsOnly: 'No task cards. This plan records only groups; their context is listed below. ', noTasksYet: 'No task cards. This plan has no recorded tasks yet. ',
@@ -258,24 +257,18 @@ const EN = {
   noCards: 'No task cards', emptyMap: 'Task map: no task cards', gone: 'The chosen group is no longer recorded.', noMatches: 'No tasks match these filters.', showAll: 'Show all tasks',
   selected: 'Selected task', select: 'Select a card to see its recorded prerequisites, dependents and reported details.', noInspect: 'No task cards to inspect.', hidden: 'Hidden by filters',
   reason: 'Reason', next: 'Next action', assignment: 'Assignment', links: 'Links', reports: 'Reports', noReports: 'No reports recorded', activity: 'Session activity', hiddenSuffix: ' · hidden by filters',
-  prerequisites: 'Recorded prerequisites', none: 'None recorded.', dependents: 'Dependents', noDependents: 'No task records this one as a prerequisite.',
+  prerequisites: 'Prerequisites', dependents: 'Dependents',
   chain: (up: string, down: string) => `Highlighted on the map: ${up} it waits on, directly or through others, and ${down} waiting on it.`,
-  unlockHelp: (titles: string) => `If reported done, this would satisfy the last unfinished recorded prerequisite for: ${titles}. That is not permission to start them.`,
-  groupContext: 'Group context', groupHelp: (title: string, deps: string) => `Group “${title}” records its own prerequisites: ${deps}. These belong to the group, not to this task.`,
-  hiddenHelp: (n: string) => `${n} hidden by the current filters. Choosing one shows it again.`,
+  groupContext: 'Group context', groupPrerequisites: 'Group prerequisites', groupLine: (title: string, deps: string) => `“${title}”: ${deps}`,
   keys: 'Arrows move · [ ] links · Esc clear · F fit · +/− zoom',
   groupDeps: (deps: string) => `Records its own prerequisites: ${deps}`, noGroupDeps: 'No group prerequisites recorded', groupMetadata: 'A group’s prerequisites are group metadata. They are not inherited by its tasks and are never drawn as arrows.',
-  selectedMapTask: 'Selected map task', skippedHelp: 'Skipped work never counts as done for its dependents.',
-  closedPending: 'Reported pending when the plan closed.', pendingHelp: 'Reported pending. Readiness is hidden until the current revision is matched.',
-  readyDeps: 'Every recorded prerequisite is reported done. Ready describes recorded prerequisites only.', readyNoDeps: 'No prerequisites recorded. Ready describes recorded prerequisites only.',
-  skippedDeps: (titles: string) => `Waiting: a recorded prerequisite was skipped (${titles}), and skipped work never counts as done.`,
+  selectedMapTask: 'Selected map task',
   notReported: 'Not reported', invalid: 'Reported details could not be read',
   counts: {
     task: ['task', 'tasks', 'tasks', 'tasks'], arrow: ['arrow', 'arrows', 'arrows', 'arrows'],
     prerequisite: ['direct recorded prerequisite', 'direct recorded prerequisites', 'direct recorded prerequisites', 'direct recorded prerequisites'],
     dependent: ['direct dependent', 'direct dependents', 'direct dependents', 'direct dependents'], related: ['related task', 'related tasks', 'related tasks', 'related tasks'],
     upstream: ['upstream task', 'upstream tasks', 'upstream tasks', 'upstream tasks'], downstream: ['downstream task', 'downstream tasks', 'downstream tasks', 'downstream tasks'],
-    hidden: ['related task is', 'related tasks are', 'related tasks are', 'related tasks are'], unfinished: ['unfinished recorded prerequisite', 'unfinished recorded prerequisites', 'unfinished recorded prerequisites', 'unfinished recorded prerequisites'],
   },
 };
 const RU: typeof EN = {
@@ -286,9 +279,6 @@ const RU: typeof EN = {
   touchHelp: 'Тап: выбор · фон: сброс · сдвиг · щипок: масштаб',
   arrowKey: 'Точки: работа по отчёту, а не прогресс. Черта: блокировка · Пунктир: пропуск · Бледная: готово.',
   mapDescription: 'Перемещайтесь между карточками клавишами стрелок. Все клавиши перечислены в справке и фильтрах.',
-  prerequisiteState: (n, working) => `${working ? 'в работе' : 'заблокировано'}: ${n}`,
-  unfinishedStates: states => ` Среди незавершённых записанных зависимостей: ${states}.`,
-  waitingStates: (n, states) => `Ожидает: ${n}${states ? `; ${states}` : ''}.`,
   unavailable: 'Карта недоступна', notFound: 'Этот план больше не записан', error: 'Не удалось прочитать карту', updatingMap: 'Обновление карты…', loading: 'Загрузка карты…',
   inconsistent: 'Не удалось сопоставить текущий план с согласованной картиной зависимостей, поэтому прежняя карта больше не показана. Список задач не изменён.',
   unsupported: 'Сервис прогресса не предоставляет записанные зависимости, необходимые карте, поэтому ничего не нарисовано. Список задач не изменён.',
@@ -299,7 +289,7 @@ const RU: typeof EN = {
   revision: r => `Редакция ${r}`, showing: r => `Показана редакция ${r}.`,
   latestFailed: r => `Не удалось прочитать новую карту. Показана редакция ${r} по последнему отчёту; «Готова» и «Открывает далее» скрыты до успешного чтения.`,
   retained: r => ` Показана редакция ${r} по последнему отчёту. «Готова» и «Открывает далее» скрыты до сопоставления нового отчёта.`,
-  work: 'Текущая работа', working: 'в работе', ready: 'готовы', blocked: 'заблокированы', unlocks: 'Открывает далее',
+  work: 'Текущая работа', working: 'в работе', ready: 'готовы', blocked: 'заблокированы', readyAfter: 'Готова после этой',
   guidance: 'Только по записанным зависимостям; ни «Готова», ни «Открывает далее» не дают разрешения начинать.',
   closed: 'Этот план закрыт. Карточки показывают только сообщённый статус, без подсказок «Готова» и «Открывает далее».',
   groupsOnly: 'Нет карточек задач. В плане записаны только группы; их контекст указан ниже. ', noTasksYet: 'Нет карточек задач. В плане пока не записаны задачи. ',
@@ -317,24 +307,18 @@ const RU: typeof EN = {
   noCards: 'Нет карточек задач', emptyMap: 'Карта задач: нет карточек', gone: 'Выбранная группа больше не записана.', noMatches: 'Нет задач по этим фильтрам.', showAll: 'Показать все задачи',
   selected: 'Выбранная задача', select: 'Выберите карточку, чтобы увидеть записанные зависимости, зависимые задачи и сообщённые сведения.', noInspect: 'Нет карточек задач для просмотра.', hidden: 'Скрыта фильтрами',
   reason: 'Причина', next: 'Следующее действие', assignment: 'Назначение', links: 'Связи', reports: 'Отчёты', noReports: 'Отчёты не записаны', activity: 'Активность сессии', hiddenSuffix: ' · скрыта фильтрами',
-  prerequisites: 'Записанные зависимости', none: 'Не записаны.', dependents: 'Зависимые задачи', noDependents: 'Ни одна задача не указывает эту как зависимость.',
+  prerequisites: 'Зависимости', dependents: 'Зависимые задачи',
   chain: (up, down) => `Выделены на карте: ${up}, которых задача ожидает прямо или косвенно, и ${down}, ожидающих её.`,
-  unlockHelp: titles => `Если сообщить о выполнении, это закроет последнюю незавершённую записанную зависимость для: ${titles}. Это не разрешение начинать их.`,
-  groupContext: 'Контекст групп', groupHelp: (title, deps) => `Группа «${title}» записывает собственные зависимости: ${deps}. Они относятся к группе, а не к этой задаче.`,
-  hiddenHelp: n => `Текущими фильтрами скрыто: ${n}. Выбор задачи снова покажет её.`,
+  groupContext: 'Контекст групп', groupPrerequisites: 'Зависимости групп', groupLine: (title, deps) => `«${title}»: ${deps}`,
   keys: '←↑↓→ ход ·[ ] связи · Esc сброс · F всё · +/− масштаб',
   groupDeps: deps => `Собственные записанные зависимости: ${deps}`, noGroupDeps: 'Зависимости группы не записаны', groupMetadata: 'Зависимости группы — метаданные группы. Её задачи не наследуют их, и они никогда не рисуются стрелками.',
-  selectedMapTask: 'Выбранная задача карты', skippedHelp: 'Пропущенная работа никогда не считается выполненной для зависимых задач.',
-  closedPending: 'На момент закрытия плана сообщено: ожидает.', pendingHelp: 'Сообщено: ожидает. Готовность скрыта до сопоставления текущей редакции.',
-  readyDeps: 'О выполнении каждой записанной зависимости сообщено. «Готова» описывает только записанные зависимости.', readyNoDeps: 'Зависимости не записаны. «Готова» описывает только записанные зависимости.',
-  skippedDeps: titles => `Ожидание: записанная зависимость пропущена (${titles}), а пропущенная работа никогда не считается выполненной.`,
+  selectedMapTask: 'Выбранная задача карты',
   notReported: 'Не сообщено', invalid: 'Не удалось прочитать сообщённые сведения',
   counts: {
     task: ['задача', 'задачи', 'задач', 'задачи'], arrow: ['стрелка', 'стрелки', 'стрелок', 'стрелки'],
     prerequisite: ['прямая записанная зависимость', 'прямые записанные зависимости', 'прямых записанных зависимостей', 'прямой записанной зависимости'],
     dependent: ['прямая зависимая задача', 'прямые зависимые задачи', 'прямых зависимых задач', 'прямой зависимой задачи'], related: ['связанная задача', 'связанные задачи', 'связанных задач', 'связанной задачи'],
     upstream: ['предшествующая задача', 'предшествующие задачи', 'предшествующих задач', 'предшествующей задачи'], downstream: ['последующая задача', 'последующие задачи', 'последующих задач', 'последующей задачи'],
-    hidden: ['связанная задача', 'связанные задачи', 'связанных задач', 'связанной задачи'], unfinished: ['незавершённая записанная зависимость', 'незавершённые записанные зависимости', 'незавершённых записанных зависимостей', 'незавершённой записанной зависимости'],
   },
 };
 const ZH: typeof EN = {
@@ -345,9 +329,6 @@ const ZH: typeof EN = {
   stateCounts: (p, w, b, d, s) => `未开始 ${p}，进行中 ${w}，受阻 ${b}，已完成 ${d}，已跳过 ${s}`,
   arrowKey: '圆点：报告中的进行状态，不代表实际进度。横杠：受阻 · 虚线：已跳过 · 淡色：已完成。',
   mapDescription: '使用方向键浏览卡片。打开帮助和筛选可查看全部按键。',
-  prerequisiteState: (n, working) => `${n} 个${working ? '进行中' : '受阻'}`,
-  unfinishedStates: states => ` 其中未完成的已记录前置任务包括：${states}。`,
-  waitingStates: (n, states) => `等待 ${n}${states ? `：${states}` : ''}。`,
   unavailable: '依赖图不可用', notFound: '此计划已无记录', error: '无法读取依赖图', updatingMap: '正在更新依赖图…', loading: '正在加载依赖图…',
   inconsistent: '当前计划无法匹配一致的依赖图，因此不再显示之前的图。任务列表不受影响。',
   unsupported: '进度服务无法提供此依赖图所需的已记录前置任务，因此不绘制任何内容。任务列表不受影响。',
@@ -358,7 +339,7 @@ const ZH: typeof EN = {
   revision: r => `修订 ${r}`, showing: r => `正在显示修订 ${r}。`,
   latestFailed: r => `无法读取最新依赖图。当前显示上次报告的修订 ${r}；读取成功前隐藏“已就绪”和“接下来可解锁”。`,
   retained: r => ` 当前显示上次报告的修订 ${r}。匹配较新报告前隐藏“已就绪”和“接下来可解锁”。`,
-  work: '当前工作', working: '进行中', ready: '已就绪', blocked: '受阻', unlocks: '接下来可解锁',
+  work: '当前工作', working: '进行中', ready: '已就绪', blocked: '受阻', readyAfter: '此任务完成后就绪',
   guidance: '仅依据已记录的前置任务；“已就绪”和“接下来可解锁”均不是开始工作的许可。',
   closed: '此计划已关闭。卡片仅显示报告状态，不显示“已就绪”或“接下来可解锁”提示。',
   groupsOnly: '没有任务卡片。此计划仅记录了分组；其背景信息列于下方。 ', noTasksYet: '没有任务卡片。此计划尚未记录任务。 ',
@@ -376,24 +357,18 @@ const ZH: typeof EN = {
   noCards: '没有任务卡片', emptyMap: '任务依赖图：没有任务卡片', gone: '所选分组已无记录。', noMatches: '没有任务符合这些筛选条件。', showAll: '显示全部任务',
   selected: '所选任务', select: '选择卡片以查看其已记录的前置任务、后续任务和报告详情。', noInspect: '没有可查看的任务卡片。', hidden: '被筛选条件隐藏',
   reason: '原因', next: '下一步', assignment: '分配', links: '关联', reports: '报告', noReports: '未记录报告', activity: '会话活动', hiddenSuffix: ' · 被筛选条件隐藏',
-  prerequisites: '已记录的前置任务', none: '未记录。', dependents: '后续任务', noDependents: '没有任务将此任务记录为前置任务。',
+  prerequisites: '前置任务', dependents: '后续任务',
   chain: (up, down) => `图中已突出显示：此任务直接或间接等待的 ${up}，以及等待此任务的 ${down}。`,
-  unlockHelp: titles => `若报告为已完成，将满足以下任务最后一个未完成的已记录前置任务：${titles}。这不是开始这些任务的许可。`,
-  groupContext: '分组背景', groupHelp: (title, deps) => `分组“${title}”记录了自身的前置任务：${deps}。这些属于分组，而非此任务。`,
-  hiddenHelp: n => `当前筛选条件隐藏了 ${n}。选择其中一个可重新显示。`,
+  groupContext: '分组背景', groupPrerequisites: '分组前置任务', groupLine: (title, deps) => `“${title}”：${deps}`,
   keys: '方向键移动 · [ ] 关联 · Esc 清除 · F 全图 · +/− 缩放',
   groupDeps: deps => `记录了自身的前置任务：${deps}`, noGroupDeps: '未记录分组前置任务', groupMetadata: '分组的前置任务是分组元数据。任务不会继承这些前置任务，它们也不会绘制为箭头。',
-  selectedMapTask: '所选依赖图任务', skippedHelp: '跳过的工作对后续任务而言不算已完成。',
-  closedPending: '计划关闭时报告为未开始。', pendingHelp: '报告为未开始。匹配当前修订前，已就绪状态会被隐藏。',
-  readyDeps: '所有已记录的前置任务均报告为已完成。“已就绪”仅描述已记录的前置任务。', readyNoDeps: '未记录前置任务。“已就绪”仅描述已记录的前置任务。',
-  skippedDeps: titles => `等待中：已记录的前置任务被跳过（${titles}），跳过的工作不算已完成。`,
+  selectedMapTask: '所选依赖图任务',
   notReported: '未报告', invalid: '无法读取报告的详情',
   counts: {
     task: ['个任务', '个任务', '个任务', '个任务'], arrow: ['条箭头', '条箭头', '条箭头', '条箭头'],
     prerequisite: ['个直接已记录的前置任务', '个直接已记录的前置任务', '个直接已记录的前置任务', '个直接已记录的前置任务'],
     dependent: ['个直接后续任务', '个直接后续任务', '个直接后续任务', '个直接后续任务'], related: ['个关联任务', '个关联任务', '个关联任务', '个关联任务'],
     upstream: ['个上游任务', '个上游任务', '个上游任务', '个上游任务'], downstream: ['个下游任务', '个下游任务', '个下游任务', '个下游任务'],
-    hidden: ['个关联任务', '个关联任务', '个关联任务', '个关联任务'], unfinished: ['个未完成的已记录前置任务', '个未完成的已记录前置任务', '个未完成的已记录前置任务', '个未完成的已记录前置任务'],
   },
 };
 const COPY: Record<InterfaceLanguage, typeof EN> = { en: EN, ru: RU, 'zh-CN': ZH };
@@ -626,22 +601,6 @@ export function mapMotionPermitted(snapshot: Pick<MapSnapshot, 'state' | 'curren
   const working = picture.detail.detail.items.filter(i => i.kind === 'task' && i.status === 'working').length;
   return showsLiveness(plan.lifecycle, { working }, view);
 }
-/** A waiting task's direct recorded prerequisites, each counted once (hidden by filters or not). */
-export function prerequisiteCounts(fact: Pick<DerivedTask, 'prerequisites'> | undefined) {
-  const seen = new Map<string, DerivedTask['prerequisites'][number]>();
-  for (const p of fact?.prerequisites ?? []) {
-    const key = prerequisiteKey(p);
-    if (!seen.has(key)) seen.set(key, p);
-  }
-  const all = [...seen.values()];
-  const task = (s: Status) => all.filter(p => p.kind === 'task' && p.status === s).length;
-  return { unfinished: all.filter(p => p.kind !== 'task' || p.status !== 'done').length, working: task('working'), blocked: task('blocked') };
-}
-/** "1 reported working, 1 explicitly blocked" (zero parts omitted); '' when both are zero. */
-export function prerequisiteStates(c: { working: number; blocked: number }, language: InterfaceLanguage = 'en'): string {
-  const text = COPY[language];
-  return [c.working ? text.prerequisiteState(mapNumber(c.working, language), true) : '', c.blocked ? text.prerequisiteState(mapNumber(c.blocked, language), false) : ''].filter(Boolean).join(language === 'zh-CN' ? '，' : ', ');
-}
 
 function mark(kind: Mark) {
   const m = el('span', 'ap-map-mark');
@@ -654,6 +613,19 @@ export function missingMapPreviewFocus(root: HTMLElement, id: string): HTMLEleme
   if (!id.startsWith('map-preview-')) return null;
   return root.querySelector<HTMLElement>('.ap-map-card[tabindex="0"]')
     ?? root.querySelector<HTMLElement>('[data-testid="plan-view-map"] button');
+}
+
+const deferredCardSpeech = new WeakMap<HTMLButtonElement, { description: string | null; label: string | null }>();
+function restoreCardSpeech(card: HTMLButtonElement) {
+  const deferred = deferredCardSpeech.get(card);
+  if (!deferred) return;
+  // Keep the entry until the once-only blur listener runs; an explicit selection
+  // can release the text before blur and another refresh may defer it again.
+  if (card.isConnected) {
+    if (deferred.description) card.setAttribute('aria-description', deferred.description);
+    if (deferred.label) card.setAttribute('aria-label', deferred.label);
+  }
+  deferred.description = deferred.label = null;
 }
 
 /** Preserve the focused card across the owner's root commit, not merely its focus key.
@@ -670,6 +642,29 @@ export function preserveMapFocus(previous: HTMLElement, next: HTMLElement) {
   const fresh = region.querySelector<HTMLButtonElement>(`.ap-map-card[data-task="${CSS.escape(active.dataset.task!)}"]`);
   const parent = fresh?.parentElement as (HTMLElement & { moveBefore?: (node: Node, before: Node | null) => void }) | null;
   if (!fresh || !parent || typeof parent.moveBefore !== 'function') return;
+  const description = fresh.getAttribute('aria-description');
+  const label = fresh.getAttribute('aria-label'), previousLabel = active.getAttribute('aria-label');
+  const ownsFocus = previous.ownerDocument.hasFocus();
+  const holdDescription = ownsFocus && !!description && description !== active.getAttribute('aria-description');
+  const holdLabel = ownsFocus && region.dataset.current === 'false' && !!label && !!previousLabel && label !== previousLabel;
+  let deferred = deferredCardSpeech.get(active);
+  if (holdDescription || holdLabel) {
+    if (!deferred) {
+      deferred = { description: null, label: null };
+      deferredCardSpeech.set(active, deferred);
+      active.addEventListener('blur', () => {
+        restoreCardSpeech(active);
+        deferredCardSpeech.delete(active);
+      }, { once: true });
+    }
+    deferred.description = holdDescription ? description : null;
+    deferred.label = holdLabel ? label : null;
+    // Don't transiently rename the focused card while a picture revalidates.
+    // Orca also voices descriptions when they return, so withdraw stale unlocks
+    // immediately and apply the newest description when the reader moves on.
+    if (holdLabel) fresh.setAttribute('aria-label', previousLabel);
+    if (holdDescription) fresh.removeAttribute('aria-description');
+  } else if (deferred) deferred.description = deferred.label = null;
   for (const a of [...active.attributes]) if (!fresh.hasAttribute(a.name)) active.removeAttribute(a.name);
   for (const a of [...fresh.attributes]) if (active.getAttribute(a.name) !== a.value) active.setAttribute(a.name, a.value);
   if (active.innerHTML !== fresh.innerHTML) active.replaceChildren(...fresh.childNodes);
@@ -760,13 +755,19 @@ export function createDependencyMapView(): DependencyMapView {
       // Only the selection description itself ("<title>. <state>. …") can be dropped.
       if (item.message?.kind === 'selection' && item.selection && item.focus === item.selection && document.hasFocus() && active?.matches('.ap-map-card') && active.dataset.task === item.selection) return;
       // A change's map words its own announcements (artifacts, not tasks): its text is final.
-      announce(item.message && !changeInput ? mapAnnouncementText(item.message, lang()) : item.text);
+      const text = item.message && !changeInput ? mapAnnouncementText(item.message, lang()) : item.text;
+      const card = item.message?.kind === 'selection' && item.selection && !changeInput
+        ? viewportNode?.querySelector<HTMLButtonElement>(`.ap-map-card[data-task="${CSS.escape(item.selection)}"]`) : null;
+      const unlock = card && (deferredCardSpeech.get(card)?.description ?? card.getAttribute('aria-description'));
+      announce(unlock ? `${text}${lang() === 'zh-CN' ? '' : ' '}${unlock}` : text);
     }, 0);
     speech = item;
   }
   /** A keyboard move focuses the card in the current DOM before the repaint: give it its fresh name first. */
   function markSelected(id: string | null) {
     const v = viewportNode; if (!v?.isConnected) return;
+    const focused = v.ownerDocument.activeElement;
+    if (id !== null && focused instanceof HTMLButtonElement && focused.dataset.task === id && v.contains(focused)) restoreCardSpeech(focused);
     for (const n of v.querySelectorAll<HTMLElement>('.ap-map-card[aria-current="true"]')) n.removeAttribute('aria-current');
     const card = id === null ? null : v.querySelector<HTMLElement>(`.ap-map-card[data-task="${CSS.escape(id)}"]`);
     const name = id === null ? undefined : baseNames.get(id);
@@ -1193,7 +1194,7 @@ export function createDependencyMapView(): DependencyMapView {
     const unlocking = (id: string) => guidance && byId.get(id)?.status !== 'skipped' ? [...facts?.get(id)?.unlocksNext ?? []] : [];
     const externalUnlocking = (id: string) => guidance && byId.get(id)?.status !== 'skipped' ? facts?.get(id)?.externalUnlocks?.map(externalKey) ?? [] : [];
     const titleOf = (id: string) => byId.get(id)?.title ?? id;
-    const sessionName = v.label ?? ((sid: string) => sessionLabel(sid, EMPTY_LIVE, language));
+    const sessionName: SessionLabel = v.label ?? ((sid, grammar) => sessionLabel(sid, EMPTY_LIVE, language, grammar));
     const copies = new Map<string, MapAttributionCopy>();
     const attributionOf = (id: string) => {
       let c = copies.get(id);
@@ -1305,8 +1306,13 @@ export function createDependencyMapView(): DependencyMapView {
       const paddedRow = singleRow(layout) && (v.frame === 'board' || v.coarse);
       const content = !layout.order.length ? 180 : paddedRow
         ? layout.metrics.height + 2 * 48
-        : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 32);
+        : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + MAP_FRAME_PADDING);
       viewport.style.height = mapViewportHeight(v.frame, !!v.coarse, content);
+      if (v.frame === 'board' && !v.coarse && layout.order.length) {
+        const { height, rowGap } = layout.metrics;
+        // Four full-size rows in the canvas, plus framing room and the two viewport borders.
+        viewport.style.setProperty('--ap-map-plan-board-floor', `${4 * height + 3 * rowGap + MAP_FRAME_PADDING + 2}px`);
+      }
       if (v.frame === 'rail' && railTop !== null) viewport.style.setProperty('--ap-map-top', `${railTop}px`);
     }
     if (b) {
@@ -1464,18 +1470,19 @@ export function createDependencyMapView(): DependencyMapView {
           && !assigned && !runMark && !child && prereqs === 1 && dependency && visible.has(dependency)
           ? titleOf(dependency) : null;
         if (namedPrerequisite) card.append(el('span', 'ap-map-card-prerequisite', `← ${namedPrerequisite}`));
-        // The card's name is what a screen reader speaks when a selection focuses it (the map
-        // announcer then stays quiet), so it carries title, state and direct counts in full.
+        // Native focus speaks the card name and description without a live-region message.
+        // Unlock guidance disappears while the picture is Updating; keep it out of the name
+        // so that an unchanged focused task isn't read again as the guidance drops and returns.
         const name = [
           i.title, stateWord(i, kind), previewRole && previewCopy[previewRole], child && `${child.label}: ${child.value}`, assigned ?? (runMark ? who.session ?? '' : ''), runMark ? c.sessionOnly(runMark.text) : '',
           path.length ? c.groupPath(path.join(' › ')) : '',
           c.direct(count(prereqs, 'prerequisite'), count(dependents, 'dependent')),
           namedPrerequisite && `${c.prerequisites}: ${namedPrerequisite}`,
           hiddenRel ? c.hiddenRelated(count(hiddenRel, 'related')) : '',
-          unlocks.length ? c.unlocksFor(count(unlocks.length, 'task')) : '',
         ].filter(Boolean).join(language === 'zh-CN' ? '。' : '. ');
         baseNames.set(id, name);
         card.setAttribute('aria-label', rel ? c.relative(name, rel === 'upstream' ? c.upstream : c.downstream) : name);
+        if (unlocks.length) card.setAttribute('aria-description', `${c.unlocksFor(count(unlocks.length, 'task'))}${sentenceEnd}`);
         // A click whose press moved focus onto this card has already had its name spoken.
         card.onpointerdown = () => { pointerFocused = document.activeElement === card ? null : id; };
         card.onclick = e => {
@@ -1547,6 +1554,8 @@ export function createDependencyMapView(): DependencyMapView {
       inspector.tabIndex = 0;
       // Every layout can scroll internally; preserve only this reading's same-task position.
       inspector.dataset.scrollKey = `map-inspector|${st?.identity ?? plan.key}|${selected.id}`;
+      // Stale rail details omit cues such as the "Ready after this" lines on dependents.
+      inspector.toggleAttribute('data-scroll-transient', v.frame === 'rail' && !v.current);
     }
     if (panel) {
       inspector.dataset.placement = 'over';
@@ -1582,8 +1591,8 @@ export function createDependencyMapView(): DependencyMapView {
       if (!assumed && previewAvailable && canAssumeCompletion(selected.status)) {
         button(inspector, 'map-preview-start', previewCopy.start, () => setAssumed([id], true), 'ghost');
       }
-      const explain = readinessText(selected, fact, guidance, active, titleOf, !assumed && arrowCuesEligible(plan, v), language);
-      if (explain) inspector.append(el('p', 'ap-note', explain));
+      const note = readinessNote(selected, fact, guidance, language);
+      if (note) inspector.append(el('p', 'ap-note', note));
       const factsList = el('dl', 'ap-map-facts');
       const fact2 = (label: string, value: string | Node) => { const d = el('div'); d.append(el('dt', '', label)); const dd = el('dd'); dd.append(value); d.append(dd); factsList.append(d); };
       const child = childProgress(id);
@@ -1594,7 +1603,7 @@ export function createDependencyMapView(): DependencyMapView {
         fact2(c.reason, blockerPart(bl, 'reason', language));
         fact2(c.next, blockerPart(bl, 'nextAction', language));
       }
-      inspector.append(factsList);
+      if (factsList.firstChild) inspector.append(factsList);
       // Who: verified assignment, link-only and unverified context, reports and session activity,
       // each as its own recorded fact. Never “unassigned” for a missing projection.
       const who = attributionOf(id);
@@ -1625,26 +1634,42 @@ export function createDependencyMapView(): DependencyMapView {
         if (open) ws.append(open);
         inspector.append(ws);
       }
-      const relationList = (label: string, ids: readonly string[], none: string, testId: string, kindOf: 'upstream' | 'downstream',
+      // Relationships: one row per recorded task (mark, title, a short state line). Empty sections are
+      // left out. A dependent this task would unlock says so on its own row instead of its routine
+      // “waiting” word; a word dropped from view stays in the row's accessible name.
+      const unlockIds = new Set(unlocking(id)), unlockKeys = new Set(externalUnlocking(id));
+      const relationList = (label: string, ids: readonly string[], testId: string, kindOf: 'upstream' | 'downstream',
         stubs: { key: string; status: Status | null }[]) => {
+        const rows = ids.filter(rid => byId.has(rid));
+        if (!rows.length && !stubs.length) return null;
         const sec = testid(el('div', 'ap-map-rel'), testId);
         sec.dataset.related = kindOf;
-        const count = ids.length + stubs.length;
-        sec.append(el('h4', 'ap-map-rel-h', `${label} (${mapNumber(count, language)})`));
-        if (!count) { sec.append(el('p', 'ap-note', none)); return sec; }
+        sec.append(el('h4', 'ap-map-rel-h', label));
         const ul = el('ul', 'ap-map-rel-list');
-        for (const rid of ids) {
-          const r = byId.get(rid); if (!r) continue;
+        // Upstream rows always show their state. Downstream rows keep a routine word (waiting, or not
+        // started while the map updates) for screen readers only, so routine rows stay quiet.
+        const sub = (word: string, quiet: boolean, unlocks: boolean, hidden: boolean) => {
+          const line = el('span', 'ap-map-rel-sub');
+          const lead = el('span', 'ap-sr', `${word}${language === 'zh-CN' ? '，' : ', '}`);
+          if (unlocks) line.append(lead, c.readyAfter);
+          else if (quiet && hidden) line.append(lead, c.hidden);
+          else if (quiet) { line.append(word); line.className = 'ap-sr'; }
+          else line.append(word);
+          if (hidden && (unlocks || !quiet)) line.append(c.hiddenSuffix);
+          return line;
+        };
+        for (const rid of rows) {
+          const r = byId.get(rid)!;
           const li = el('li');
           const rk = markOf(r, facts?.get(rid), guidance);
           const btn = testid(el('button', 'ap-map-rel-item'), `map-relation-${rid}`);
           btn.type = 'button';
           btn.append(mark(rk));
           const text = el('span', 'ap-map-rel-text');
-          text.append(el('span', 'ap-map-rel-title', r.title));
-          const sub = el('span', 'ap-map-rel-sub', stateWord(r, rk));
-          if (!visible.has(rid)) sub.append(c.hiddenSuffix);
-          text.append(sub);
+          const unlocks = kindOf === 'downstream' && unlockIds.has(rid);
+          if (unlocks) li.dataset.unlocks = '';
+          text.append(el('span', 'ap-map-rel-title', r.title),
+            sub(stateWord(r, rk), kindOf === 'downstream' && (rk === 'waiting' || rk === 'pending'), unlocks, !visible.has(rid)));
           btn.append(text);
           btn.onclick = () => {
             // Reveal only what hides the requested task, then select it and move focus there.
@@ -1658,36 +1683,32 @@ export function createDependencyMapView(): DependencyMapView {
         for (const stub of stubs) {
           const li = testid(el('li', 'ap-map-rel-text'), 'map-external-stub');
           li.dataset.depState = stub.status ?? 'unknown';
-          li.append(el('span', 'ap-map-rel-title', stub.key), el('span', 'ap-map-rel-sub', stub.status ? marks[stub.status] : unknownLabel));
+          const unlocks = kindOf === 'downstream' && unlockKeys.has(stub.key);
+          if (unlocks) li.dataset.unlocks = '';
+          li.append(el('span', 'ap-map-rel-title', stub.key), sub(stub.status ? marks[stub.status] : unknownLabel, false, unlocks, false));
           ul.append(li);
         }
         sec.append(ul);
         return sec;
       };
       const upstream = layout ? edges.filter(([, b]) => b === id).map(([a]) => a) : [];
-      const downstream = layout ? edges.filter(([a]) => a === id).map(([, b]) => b) : [];
-      const order = (ids: string[]) => layout ? layout.order.filter(n => ids.includes(n)) : ids;
-      inspector.append(relationList(c.prerequisites, order(upstream), relations === null || relations?.coverage === 'partial' ? incompleteLabel : c.none, 'map-prerequisites', 'upstream',
-        externalPrereqs.filter(r => r.item === id).map(r => ({ key: externalKey(r.target), status: v.current ? r.observed?.status ?? null : null }))));
-      inspector.append(relationList(c.dependents, order(downstream), c.noDependents, 'map-dependents', 'downstream',
-        externalDependents.filter(r => r.item === id).map(r => ({ key: externalKey(r.dependent), status: v.current ? r.observed?.status ?? null : null }))));
-      const unlocks = [...order(unlocking(id)).map(titleOf), ...externalUnlocking(id)];
-      if (unlocks.length) {
-        const u = testid(el('div', 'ap-map-rel'), 'map-unlocks');
-        u.append(el('h4', 'ap-map-rel-h', c.unlocks));
-        u.append(el('p', 'ap-note', c.unlockHelp(unlocks.join('; '))));
-        inspector.append(u);
-      }
+      // An unlocked task is always a direct dependent; the union only guards against losing one.
+      const downstream = [...new Set([...(layout ? edges.filter(([a]) => a === id).map(([, b]) => b) : []), ...unlockIds])];
+      const order = (ids: string[]) => layout ? [...layout.order.filter(n => ids.includes(n)), ...ids.filter(n => !layout.order.includes(n))] : ids;
+      const prerequisites = relationList(c.prerequisites, order(upstream), 'map-prerequisites', 'upstream',
+        externalPrereqs.filter(r => r.item === id).map(r => ({ key: externalKey(r.target), status: v.current ? r.observed?.status ?? null : null })));
+      const dependents = relationList(c.dependents, order(downstream), 'map-dependents', 'downstream',
+        externalDependents.filter(r => r.item === id).map(r => ({ key: externalKey(r.dependent), status: v.current ? r.observed?.status ?? null : null })));
+      if (prerequisites) inspector.append(prerequisites);
+      if (dependents) inspector.append(dependents);
       // Ancestor groups' own recorded prerequisites: labelled group metadata, never task arrows.
       const owned = ancestors(id).filter(g => g.kind === 'group' && g.dependencies?.length);
       if (owned.length) {
         const g = testid(el('div', 'ap-map-rel'), 'map-group-prerequisites');
-        g.append(el('h4', 'ap-map-rel-h', c.groupContext));
-        for (const o of owned) g.append(el('p', 'ap-note', c.groupHelp(o.title, (o.dependencies ?? []).map(titleOf).join('; '))));
+        g.append(el('h4', 'ap-map-rel-h', c.groupPrerequisites));
+        for (const o of owned) g.append(el('p', 'ap-note', c.groupLine(o.title, (o.dependencies ?? []).map(titleOf).join('; '))));
         inspector.append(g);
       }
-      const hiddenRel = [...upstream, ...downstream].filter(r => !visible.has(r)).length;
-      if (hiddenRel) inspector.append(el('p', 'ap-note', c.hiddenHelp(count(hiddenRel, 'hidden'))));
     }
     if (canvasBox) canvasBox.append(inspector); else body.append(inspector);
     region.append(body);
@@ -1809,7 +1830,7 @@ export function createDependencyMapView(): DependencyMapView {
     viewport.setAttribute('aria-label', copy.map);
     const helpId = `${uid}-help`;
     const paddedRow = singleRow(layout) && (v.frame === 'board' || v.coarse);
-    const content = paddedRow ? layout.metrics.height + 2 * 48 : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 32);
+    const content = paddedRow ? layout.metrics.height + 2 * 48 : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + MAP_FRAME_PADDING);
     viewport.style.height = mapViewportHeight(v.frame, v.coarse, content);
     if (v.frame === 'rail' && railTop !== null) viewport.style.setProperty('--ap-map-top', `${railTop}px`);
     viewport.dataset.interactive = '';
@@ -2031,11 +2052,28 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   let canvasWidth = 0, canvasHeight = 400, mapWidth = 0;
   let lastLayout: MapLayout | null = null, lastGraph: MapPicture['graph'] | null = null, packedWidth = 0;
   let awaitingOpeningMeasurement = false;
-  let measuredCanvas: { viewport: HTMLElement; region: HTMLElement } | null = null;
+  let measuredCanvas: {
+    viewport: HTMLElement; region: HTMLElement;
+    details?: { node: HTMLElement; rail: HTMLElement; trailing: Element[]; footer: HTMLElement | null };
+  } | null = null;
   let measurementFrame = 0;
   const measureCanvas = () => {
     if (!measuredCanvas?.viewport.isConnected) return;
-    const { viewport, region } = measuredCanvas;
+    const { viewport, region, details } = measuredCanvas;
+    if (details && details.node.getClientRects().length) {
+      const { node, rail, trailing, footer } = details;
+      // Take the height of the inspector out of the normal flow's end position. The result
+      // includes the canvas and everything after the inspector (including an expanded counts
+      // note), but not the footer's auto margin or sticky position.
+      const end = trailing.findLast(el => el.getClientRects().length)?.getBoundingClientRect().bottom ?? region.getBoundingClientRect().bottom;
+      const css = getComputedStyle(rail);
+      const inset = parseFloat(footer ? css.rowGap : css.paddingBottom) || 0;
+      const occupied = `${Math.ceil(end - node.getBoundingClientRect().height + (document.scrollingElement?.scrollTop ?? 0) + inset)}px`;
+      // With no bar, the rail's bottom padding already includes the safe inset and keyboard.
+      const room = footer ? railRoom(occupied, `${Math.ceil(footer.getBoundingClientRect().height)}px`) : `100dvh - ${occupied}`;
+      const maxHeight = `max(${MAP_INSPECTOR_DEFAULT_CAP}px, ${room})`;
+      if (node.style.maxHeight !== maxHeight) node.style.maxHeight = maxHeight;
+    }
     const width = viewport.clientWidth, height = viewport.clientHeight, regionWidth = region.clientWidth;
     if (!awaitingOpeningMeasurement && width === canvasWidth && height === canvasHeight && regionWidth === mapWidth) return;
     awaitingOpeningMeasurement = false;
@@ -2211,6 +2249,18 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
         const region = root.querySelector<HTMLElement>('[data-testid="map-region"]');
         if (viewport && region) {
           measuredCanvas = { viewport, region };
+          if (frame === 'rail' && region.dataset.pointer !== 'coarse' && vc.device?.formFactor !== 'phone') {
+            const node = region.querySelector<HTMLElement>('.ap-map-inspector:not([hidden])');
+            const host = region.parentElement;
+            if (node && host?.parentElement === root) {
+              const footer = root.querySelector<HTMLElement>(':scope > .ap-rail-footer');
+              const trailing: Element[] = [];
+              for (let el = host.nextElementSibling; el && el !== footer; el = el.nextElementSibling) trailing.push(el);
+              measuredCanvas.details = { node, rail: root, trailing, footer };
+              // The note can expand in place without a repaint or a change to the canvas.
+              for (const el of trailing) canvasObserver?.observe(el);
+            }
+          }
           measureCanvas();
           canvasObserver?.observe(viewport);
           canvasObserver?.observe(region);
@@ -2400,23 +2450,15 @@ export function createChangeMapFrame(): ChangeMapRenderer {
   };
 }
 
-/** `cues`: the picture is eligible for arrow state (active, unarchived, current), so the waiting
- * explanation may also name its reported-working and explicitly blocked direct prerequisites. */
-export function readinessText(item: ItemView, fact: DerivedTask | undefined, guidance: boolean, active: boolean, titleOf: (id: string) => string, cues = false, language: InterfaceLanguage = 'en'): string {
-  const c = COPY[language];
-  if (item.status === 'skipped') return c.skippedHelp;
-  if (item.status === 'blocked') return '';
-  if (item.status !== 'pending') return '';
-  if (!active) return c.closedPending;
-  if (!guidance) return c.pendingHelp;
-  const counts = prerequisiteCounts(fact), states = cues ? prerequisiteStates(counts, language) : '';
-  if (fact?.group === 'ready') return fact.prerequisites.length ? c.readyDeps : c.readyNoDeps;
-  if (fact?.group === 'skipped') {
-    const skipped = [...new Set(fact.prerequisites.flatMap(p => p.kind === 'task' && p.status === 'skipped' ? [p.plan ? `${p.plan}/${p.id}` : titleOf(p.id)] : []))];
-    return c.skippedDeps(skipped.join('; ')) + (states ? c.unfinishedStates(states) : '');
-  }
-  if (fact?.incomplete && !counts.unfinished) return INCOMPLETE_PREREQUISITES[language];
-  return c.waitingStates(mapCount(counts.unfinished, 'unfinished', language), states);
+/**
+ * The selected task's one readiness note, or ''. The status word and the prerequisite rows (each
+ * with its reported status) already say why a task is ready or waiting. A group reference or a
+ * missing local ID keeps a pending task waiting without a row, so only then does it say why;
+ * the map header already covers partial cross-plan coverage.
+ */
+export function readinessNote(item: ItemView, fact: DerivedTask | undefined, guidance: boolean, language: InterfaceLanguage = 'en'): string {
+  const unlisted = fact?.prerequisites.some(p => p.kind === 'not-task' || (p.kind === 'unresolved' && p.plan === undefined));
+  return item.status === 'pending' && guidance && unlisted ? INCOMPLETE_PREREQUISITES[language] : '';
 }
 
 /**
@@ -2489,7 +2531,7 @@ const ATTRIBUTION_ZH: typeof ATTRIBUTION_EN = {
   assignmentOnly: '仅对已验证的分配显示。', runsUnavailable: '此视图的运行记录不可用。', latestUnproven: '此视图的运行记录未确认受派会话的最新运行。', inactive: '受派会话最近记录的运行当前并不活跃。',
 };
 const ATTRIBUTION: Record<InterfaceLanguage, typeof ATTRIBUTION_EN> = { en: ATTRIBUTION_EN, ru: ATTRIBUTION_RU, 'zh-CN': ATTRIBUTION_ZH };
-export function attributionCopy(a: MapTaskAttribution | undefined, current: boolean, revision: number, label: (id: string) => string, language: InterfaceLanguage = 'en'): MapAttributionCopy {
+export function attributionCopy(a: MapTaskAttribution | undefined, current: boolean, revision: number, label: SessionLabel, language: InterfaceLanguage = 'en'): MapAttributionCopy {
   const c = ATTRIBUTION[language];
   if (!a) return {
     kind: 'unavailable', card: null, session: null, assignment: c.unavailable,
@@ -2502,12 +2544,12 @@ export function attributionCopy(a: MapTaskAttribution | undefined, current: bool
   const card = kind === 'assigned' ? c.assigned(label(verified!.childSessionId))
     // Qualifier first: a truncated card line must still never read as a verified assignment.
     : kind === 'recorded' ? c.unverified(label(a.recordedAssignee!))
-    : kind === 'linked' ? c.linkedCard(label(a.links[0]), more(a.links.length)) : null;
+    : kind === 'linked' ? c.linkedCard(label(a.links[0], 'instrumental'), more(a.links.length)) : null;
   const assignment = kind === 'assigned' ? c.assigned(label(verified!.childSessionId))
     : kind === 'recorded' ? c.recorded(label(a.recordedAssignee!)) : c.noAssignee;
   const assignmentNote = kind === 'assigned' ? c.verified(verified!.validAtRevision)
     : kind === 'recorded' ? c.unverifiedNote : kind === 'linked' ? c.linksNote : null;
-  const links = a.links.map(id => verified && id === verified.childSessionId ? c.linked(label(id)) : c.unverifiedLink(label(id)));
+  const links = a.links.map(id => verified && id === verified.childSessionId ? c.linked(label(id, 'instrumental')) : c.unverifiedLink(label(id, 'instrumental')));
   // One line per distinct reporting identity (mode, reporter, attributed session); repeats by the
   // same identity are counted. Grouping uses session IDs, never display text: two sessions with the
   // same title or a colliding short-ID fallback stay separate lines.
@@ -2515,11 +2557,12 @@ export function attributionCopy(a: MapTaskAttribution | undefined, current: bool
   for (const r of a.reports) {
     const relay = r.mode === 'parent-relay';
     const key = JSON.stringify([relay ? 'relay' : 'direct', r.reporterSessionId, relay ? r.attributedSessionId : null]);
-    const text = relay ? c.relay(label(r.reporterSessionId), label(r.attributedSessionId)) : c.direct(label(r.reporterSessionId));
+    const reporter = label(r.reporterSessionId, 'genitive');
+    const text = relay ? c.relay(reporter, label(r.attributedSessionId, 'genitive')) : c.direct(reporter);
     const line = lines.get(key); if (line) line.n++; else lines.set(key, { text, n: 1 });
   }
   const reports = [...lines.values()].map(({ text, n }) => n > 1 ? c.reports(text, mapNumber(n, language)) : text);
-  if (!reports.length && a.reporter) reports.push(c.lastReporter(label(a.reporter)));
+  if (!reports.length && a.reporter) reports.push(c.lastReporter(label(a.reporter, 'genitive')));
   const proven = a.live.proven && current && !!verified ? a.live : null;
   const live = proven ? proven.kind === 'active'
     ? { kind: 'active' as const, text: c.active }

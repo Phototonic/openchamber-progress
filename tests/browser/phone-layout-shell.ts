@@ -73,7 +73,7 @@ const send=(f,m)=>frame(f)?.contentWindow?.postMessage({channel:'openchamber.sdk
 const project=${JSON.stringify(PROJECT)},sessions=${JSON.stringify(SESSIONS)};
 window.frame=frame;
 window.qa={session:'M',locale:'en',device:undefined,requests:[],messages:[],subs:[],storage:new Map()};
-const ready=f=>send(f,{type:'ready',payload:{theme,locale:qa.locale,directory:project.directory,session:qa.session?{id:qa.session}:null,surface:f,connection:{connected:true,account:'account-example'},settings:{},item:null,...(qa.device?{device:qa.device}:{})}});
+const ready=f=>send(f,{type:'ready',payload:{theme,locale:qa.locale,directory:project.directory,session:qa.session?{id:qa.session}:null,surface:f,connection:{connected:true,account:'account-example'},settings:{},item:null,...(qa.deviceStorage?{features:{deviceStorage:true}}:{}),...(qa.device?{device:qa.device}:{})}});
 qa.ready=f=>{(f?[f]:frames).forEach(ready)};
 /** Host re-sends ready on rotation/keyboard changes; undefined omits the optional field. */
 qa.setDevice=d=>{qa.device=d;frames.forEach(ready)};
@@ -89,9 +89,17 @@ addEventListener('message',async e=>{
  if(m.type==='hello')ready(f);
  else if(m.type==='workspace-subscribe'){result();const q=m.payload.query;qa.subs.push({frame:f,id:m.payload.subscriptionId,kind:q.kind});send(f,{type:'workspace',payload:{subscriptionId:m.payload.subscriptionId,snapshot:snapshot(q)}})}
  else if(m.type==='workspace-unsubscribe'){qa.subs=qa.subs.filter(s=>s.id!==m.payload?.subscriptionId);result()}
- else if(m.type==='storage'){const q=m.payload,k=f+':'+q.key;if(q.op==='set')qa.storage.set(k,q.value);if(q.op==='delete')qa.storage.delete(k);result({storage:true,op:q.op,found:qa.storage.has(k),value:qa.storage.get(k),...(q.op==='keys'?{keys:[]}:{})})}
+ else if(m.type==='storage'){
+  const q=m.payload,k=(q.scope==='device'?'device':f)+':'+q.key;
+  if(qa.failDeviceWrite&&f==='panel'&&q.scope==='device'&&q.key==='progress-view.v1'&&q.op==='set'){
+    send(f,{type:'result',id:m.id,ok:false,code:'HOST_UNAVAILABLE',error:'Synthetic device refusal'});return;
+  }
+  if(q.op==='set')qa.storage.set(k,q.value);if(q.op==='delete')qa.storage.delete(k);
+  result({storage:true,op:q.op,found:qa.storage.has(k),value:qa.storage.get(k),...(q.op==='keys'?{keys:[]}:{})})
+ }
  else if(m.type==='service-request'){
-  const q=m.payload,entry={frame:f,method:q.method,path:q.path,plan:q.query?.plan??null,cursor:!!q.query?.cursor,at:performance.now(),status:null};qa.requests.push(entry);
+  const q=m.payload,entry={frame:f,method:q.method,path:q.path,plan:q.query?.plan??null,source:q.query?.source??null,cursor:q.query?.cursor!=null,
+   relations:q.query?.planRelations==='1',durations:q.query?.reportedDurations==='1',at:performance.now(),status:null};qa.requests.push(entry);
   try{const r=await fetch('/service',{method:'POST',body:JSON.stringify(q)});const reply=await r.json();entry.status=reply.status;result(reply)}
   catch{send(f,{type:'result',id:m.id,ok:false,code:'HOST_UNAVAILABLE',error:'Fixture proxy unavailable'})}
  }else if(m.id)result();

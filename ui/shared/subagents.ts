@@ -11,9 +11,11 @@ import { currentFor, isComplete, observe, type Census, type ObservedRow, type Pl
 import type { ItemStatus, PlanView } from './model.ts';
 import type { RunsPanel } from './runs.ts';
 import type { InterfaceLanguage } from './i18n.ts';
+import { formatCount } from './format.ts';
+import { sessionFallback } from './live.ts';
 
-const russianCountWord = (n: number | string, one: string, few: string, many: string) => {
-  const form = new Intl.PluralRules('ru').select(Number(String(n).replace(/\s/gu, '')));
+const russianCountWord = (count: number, partial: boolean, one: string, few: string, many: string) => {
+  const form = partial ? 'many' : new Intl.PluralRules('ru').select(count);
   return form === 'one' ? one : form === 'few' ? few : many;
 };
 const COPY = {
@@ -24,8 +26,8 @@ const COPY = {
     failure: (code: string) => `Failed: ${code}`, interrupted: (reason: string) => `Interrupted: ${reason}`,
     updated: 'last updated ', started: 'started ', dispatched: 'request sent ', idle: 'Idle now; outcome unknown', running: 'Running', outcome: 'Outcome unknown',
     pending: 'Launch requested; not confirmed yet', dispatchFailed: 'Launch request failed before a run was confirmed', unconfirmed: 'Not confirmed by the host', noOutcome: 'Outcome unknown',
-    unavailable: 'Current activity unavailable', session: (id: string) => `Session ${id}`, subagent: 'Sub-agent',
-    summary: { waiting: (n: number | string) => `${n} waiting for you`, running: (n: number | string) => `${n} running`, finished: (n: number | string) => `${n} finished`, failed: (n: number | string) => `${n} failed`, interrupted: (n: number | string) => `${n} interrupted`, unknown: (n: number | string) => `${n} unknown` },
+    unavailable: 'Current activity unavailable', subagent: 'Sub-agent',
+    summary: { waiting: n => `${n} waiting for you`, running: n => `${n} running`, finished: n => `${n} finished`, failed: n => `${n} failed`, interrupted: n => `${n} interrupted`, unknown: n => `${n} unknown` },
   },
   ru: {
     reasons: { user: 'остановлен пользователем', shutdown: 'хост завершил работу', superseded: 'заменён новым запуском', inactivity: 'слишком долгая неактивность', unknown: 'причина не записана' },
@@ -34,8 +36,15 @@ const COPY = {
     failure: (code: string) => `Ошибка: ${code}`, interrupted: (reason: string) => `Прерван: ${reason}`,
     updated: 'обновлён ', started: 'начат ', dispatched: 'запрос отправлен ', idle: 'Сейчас бездействует; результат неизвестен', running: 'Выполняется', outcome: 'Результат неизвестен',
     pending: 'Запуск запрошен; ещё не подтверждён', dispatchFailed: 'Ошибка запроса до подтверждения запуска', unconfirmed: 'Не подтверждён хостом', noOutcome: 'Результат неизвестен',
-    unavailable: 'Текущая активность недоступна', session: (id: string) => `Сессия ${id}`, subagent: 'Субагент',
-    summary: { waiting: (n: number | string) => `${n} ${russianCountWord(n, 'ждёт вас', 'ждут вас', 'ждут вас')}`, running: (n: number | string) => `${n} ${russianCountWord(n, 'выполняется', 'выполняются', 'выполняются')}`, finished: (n: number | string) => `${n} ${russianCountWord(n, 'завершён', 'завершены', 'завершено')}`, failed: (n: number | string) => `${n} с ошибкой`, interrupted: (n: number | string) => `${n} ${russianCountWord(n, 'прерван', 'прерваны', 'прервано')}`, unknown: (n: number | string) => `${n} с неизвестным результатом` },
+    unavailable: 'Текущая активность недоступна', subagent: 'Субагент',
+    summary: {
+      waiting: (n, count, partial) => `${n} ${russianCountWord(count, partial, 'ждёт вас', 'ждут вас', 'ждут вас')}`,
+      running: (n, count, partial) => `${n} ${russianCountWord(count, partial, 'выполняется', 'выполняются', 'выполняются')}`,
+      finished: (n, count, partial) => `${n} ${russianCountWord(count, partial, 'завершён', 'завершены', 'завершено')}`,
+      failed: n => `${n} с ошибкой`,
+      interrupted: (n, count, partial) => `${n} ${russianCountWord(count, partial, 'прерван', 'прерваны', 'прервано')}`,
+      unknown: n => `${n} с неизвестным результатом`,
+    },
   },
   'zh-CN': {
     reasons: { user: '由用户停止', shutdown: '宿主关闭', superseded: '被较新的运行取代', inactivity: '长时间无活动', unknown: '未记录原因' },
@@ -44,16 +53,19 @@ const COPY = {
     failure: (code: string) => `失败：${code}`, interrupted: (reason: string) => `已中断：${reason}`,
     updated: '上次更新于 ', started: '开始于 ', dispatched: '请求发送于 ', idle: '当前空闲，结果未知', running: '运行中', outcome: '结果未知',
     pending: '已请求启动，尚未确认', dispatchFailed: '运行确认前启动请求失败', unconfirmed: '宿主尚未确认', noOutcome: '结果未知',
-    unavailable: '当前活动不可用', session: (id: string) => `会话 ${id}`, subagent: '子智能体',
-    summary: { waiting: (n: number | string) => `${n} 个等待你处理`, running: (n: number | string) => `${n} 个运行中`, finished: (n: number | string) => `${n} 个已结束`, failed: (n: number | string) => `${n} 个失败`, interrupted: (n: number | string) => `${n} 个已中断`, unknown: (n: number | string) => `${n} 个结果未知` },
+    unavailable: '当前活动不可用', subagent: '子智能体',
+    summary: { waiting: n => `${n} 个等待你处理`, running: n => `${n} 个运行中`, finished: n => `${n} 个已结束`, failed: n => `${n} 个失败`, interrupted: n => `${n} 个已中断`, unknown: n => `${n} 个结果未知` },
   },
 } satisfies Record<InterfaceLanguage, {
   reasons: Record<NonNullable<RunRow['ran']['interruptionReason']>, string>; activity: Record<ObservedRow['activity'], string>;
   turnFailed: string; turnEnded: string; finished: string; failed: string; failure: (code: string) => string; interrupted: (reason: string) => string;
   updated: string; started: string; dispatched: string; idle: string; running: string; outcome: string;
-  pending: string; dispatchFailed: string; unconfirmed: string; noOutcome: string; unavailable: string; session: (id: string) => string; subagent: string;
-  summary: Record<SummaryPart['kind'], (n: number | string) => string>;
+  pending: string; dispatchFailed: string; unconfirmed: string; noOutcome: string; unavailable: string; subagent: string;
+  summary: Record<SummaryPart['kind'], (number: string, count: number, partial: boolean) => string>;
 }>;
+
+export const subagentQuantity = (count: number, partial: boolean, language: InterfaceLanguage) =>
+  `${language === 'en' ? String(count) : formatCount(count, language)}${partial ? '+' : ''}`;
 function observationLabel(r: ObservedRow, language: InterfaceLanguage): string {
   const c = COPY[language];
   return r.activity === 'idle' && r.outcome === 'failed' ? c.turnFailed : r.activity === 'idle' && r.outcome === 'completed' ? c.turnEnded : c.activity[r.activity];
@@ -89,9 +101,12 @@ export interface SubagentEntry {
   runId: string | null;
   sessionId: string | null;
   title: string;
+  /** Set only when the title was generated from the session ID, never for literal titles. */
+  titleSuffix?: string;
   agent: string | null;
   depth: number;
   parentTitle: string | null;
+  parentTitleSuffix?: string;
   ran: Ran;
   /**
    * The host's current activity when it contradicts a finished latest run: the child is working again
@@ -314,6 +329,13 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
   // baselines nothing qualifies.
   const baselines = runs?.baselines ?? null, seq = v.liveSeq ?? 0;
   const openable = (id: string | null) => !!id && listed.has(id) && id !== v.currentSession;
+  const parentLabel = (id: string | null) => {
+    if (!id) return { parentTitle: null };
+    const title = titles.get(id);
+    if (title) return { parentTitle: title };
+    const parentTitleSuffix = shortId(id);
+    return { parentTitle: sessionFallback(parentTitleSuffix, language), parentTitleSuffix };
+  };
   const entries: SubagentEntry[] = runRows.map((r) => {
     const sessionId = r.childSessionId;
     const isLatest = !!sessionId && latest.get(sessionId) === r;
@@ -324,9 +346,11 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
     // snapshot of the same execution is not a resume and is not shown or counted.
     const { ran, now } = runActivity(r, h, baselines, seq, language);
     if (r.ran.state === 'running' && sessionId && current && isComplete(v.census) && !listed.has(sessionId)) ran.notSeen = true;
+    const name = r.description || (sessionId ? titles.get(sessionId) : null) || r.agent;
+    const titleSuffix = !name && sessionId ? shortId(sessionId) : undefined;
     return {
-      key: r.id, runId: r.id, sessionId, title: r.description || (sessionId ? titles.get(sessionId) : null) || r.agent || (sessionId ? c.session(shortId(sessionId)) : c.subagent),
-      agent: r.agent, depth: (sessionId ? listed.get(sessionId)?.depth : undefined) ?? (nested ? 2 : 1), parentTitle: nested ? titles.get(r.parentSessionId) ?? c.session(shortId(r.parentSessionId)) : null,
+      key: r.id, runId: r.id, sessionId, title: name || (titleSuffix ? sessionFallback(titleSuffix, language) : c.subagent), titleSuffix,
+      agent: r.agent, depth: (sessionId ? listed.get(sessionId)?.depth : undefined) ?? (nested ? 2 : 1), ...parentLabel(nested ? r.parentSessionId : null),
       ran, now, claimed: r.claimed, accepted: isLatest || !sessionId ? acceptedOf(r, sessionId, plan, v.facts) : null, tasksElsewhere: !(isLatest || !sessionId), duringPlan: r.planContext?.plan === plan.id,
       historical: r.kind === 'historical-session', openable: v.verified && openable(sessionId),
     };
@@ -340,8 +364,10 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
     // Without current coverage only a task-linked child keeps its row, and without a current word.
     const ran: Ran = current ? hostRan(h, language) : { kind: 'unknown', chip: 'unknown', label: c.unavailable, time: null, duration: null, source: 'host' };
     if (ran.kind !== 'active' && ran.kind !== 'waiting' && !accepted) continue;
-    hostOnly.push({ key: `host-${h.id}`, runId: null, sessionId: h.id, title: h.title.trim() || c.session(shortId(h.id)), agent: null, depth: h.depth,
-      parentTitle: h.depth > 1 && h.parentId ? titles.get(h.parentId) ?? null : null, ran, now: null, claimed: null, accepted, duringPlan: false, historical: false, openable: v.verified && openable(h.id) });
+    const name = h.title.trim();
+    const titleSuffix = name ? undefined : shortId(h.id);
+    hostOnly.push({ key: `host-${h.id}`, runId: null, sessionId: h.id, title: titleSuffix ? sessionFallback(titleSuffix, language) : name, titleSuffix, agent: null, depth: h.depth,
+      ...parentLabel(h.depth > 1 ? h.parentId : null), ran, now: null, claimed: null, accepted, duringPlan: false, historical: false, openable: v.verified && openable(h.id) });
   }
   // Featured: from the first useful page or the host now; later pages stay in the earlier list.
   const candidates = [...entries.filter((e) => e.runId && featuredIds.has(e.runId)), ...hostOnly];
@@ -367,7 +393,7 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
     const partial = kind === 'waiting' || kind === 'running'
       ? livePartial
       : !!read && (!read.coverage.complete || read.capture.loss || read.recovery.state !== 'complete' || !!runs?.reconciling);
-    if (count > 0) summary.push({ kind, count, partial, text: c.summary[kind](partial ? `${count}+` : count) });
+    if (count > 0) summary.push({ kind, count, partial, text: c.summary[kind](subagentQuantity(count, partial, language), count, partial) });
   };
   add('waiting', waiting.length);
   // Never fewer running than the Running rows shown. A host-listed child that may be an unpaged

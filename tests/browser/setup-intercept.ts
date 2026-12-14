@@ -4,17 +4,16 @@
 // - optionally strips `suggestions` from setup replies (a service exposing no hints)
 // - optionally strips or replaces `update` in setup reads (an older service, or malformed metadata)
 // - optionally strips plan-detail `timing` or drops its entries for some task IDs (an older service, an
-//   unprovable start), and replaces `/v1/extension-update` replies (status/body: older service, malformed)
-//   — labelled QA seams; the real service reply is logged first
+//   unprovable start) — labelled QA seams; the real service reply is logged first
 // Usage: node --experimental-strip-types tests/browser/setup-intercept.ts <cdp port> <control.json> <log.jsonl> <seconds>
 //   control.json: { "holdSetup": boolean, "stripSuggestions": boolean, "stripUpdate": boolean, "replaceUpdate": unknown,
-//                   "stripTiming": boolean, "dropTimingItems": string[], "extensionUpdate": { status?: number, body?: unknown } }
+//                   "stripTiming": boolean, "dropTimingItems": string[] }
 //   — re-read on every request.
 import { appendFileSync, readFileSync } from 'node:fs';
 
 const [portArg, controlFile, logFile, secondsArg] = process.argv.slice(2);
 if (!logFile) throw new Error('usage: setup-intercept.ts <cdp port> <control.json> <log.jsonl> <seconds>');
-type Control = { holdSetup?: boolean; stripSuggestions?: boolean; stripUpdate?: boolean; replaceUpdate?: unknown; stripTiming?: boolean; dropTimingItems?: string[]; extensionUpdate?: { status?: number; body?: unknown } };
+type Control = { holdSetup?: boolean; stripSuggestions?: boolean; stripUpdate?: boolean; replaceUpdate?: unknown; stripTiming?: boolean; dropTimingItems?: string[] };
 const control = (): Control => { try { return JSON.parse(readFileSync(controlFile, 'utf8')) as Control; } catch { return {}; } };
 const list = (await (await fetch(`http://127.0.0.1:${portArg}/json/list`)).json()) as { type: string; url: string; webSocketDebuggerUrl: string }[];
 const page = list.find((t) => t.type === 'page' && t.url.startsWith('openchamber-ui://')) ?? list.find((t) => t.type === 'page');
@@ -40,7 +39,6 @@ ws.onmessage = (event) => {
   try { body = JSON.parse(request.postData ?? '{}'); } catch {}
   const isSetupRead = body.method === 'GET' && body.path === '/v1/setup';
   const isPlanRead = body.method === 'GET' && body.path === '/v1/plan';
-  const isExtensionUpdate = body.method === 'GET' && body.path === '/v1/extension-update';
   void (async () => {
     if (responseStatusCode === undefined) { // request stage
       log({ stage: 'request', method: body.method, path: body.path, queryKeys: Object.keys(body.query ?? {}) });
@@ -49,33 +47,23 @@ ws.onmessage = (event) => {
         while (control().holdSetup) { if (!held) { held = true; log({ stage: 'held', path: body.path }); } await sleep(100); }
         if (held) log({ stage: 'released', path: body.path });
       }
-      await send('Fetch.continueRequest', { requestId, interceptResponse: isSetupRead || isPlanRead || isExtensionUpdate });
+      await send('Fetch.continueRequest', { requestId, interceptResponse: isSetupRead || isPlanRead });
       return;
     }
-    // response stage (setup, plan-detail and extension-update reads only)
+    // response stage (setup and plan-detail reads only)
     const r = await send('Fetch.getResponseBody', { requestId });
     const text = r.base64Encoded ? Buffer.from(r.body, 'base64').toString('utf8') : r.body;
     let out = text;
-    if (isPlanRead || isExtensionUpdate) {
+    if (isPlanRead) {
       try {
         const envelope = JSON.parse(text) as { status: number; body: string };
         const c = control();
-        if (isPlanRead) {
-          const inner = JSON.parse(envelope.body);
-          log({ stage: 'response', path: body.path, status: envelope.status, revision: inner.plan?.revision, timing: inner.timing ? Object.fromEntries(Object.entries(inner.timing.items ?? {}).map(([k, v]: [string, any]) => [k, v.kind])) : 'absent' });
-          let changed = false;
-          if (c.stripTiming && 'timing' in inner) { delete inner.timing; changed = true; log({ stage: 'stripped-timing', path: body.path }); }
-          for (const id of c.dropTimingItems ?? []) if (inner.timing?.items?.[id]) { delete inner.timing.items[id]; changed = true; log({ stage: 'dropped-timing-item', id }); }
-          if (changed) out = JSON.stringify({ ...envelope, body: JSON.stringify(inner) });
-        } else {
-          let inner: any = null;
-          try { inner = JSON.parse(envelope.body); } catch {}
-          log({ stage: 'response', path: body.path, status: envelope.status, state: inner?.state, candidate: inner?.candidateVersion ?? null, stale: inner?.stale, diagnostic: inner?.diagnostic });
-          if (c.extensionUpdate) {
-            out = JSON.stringify({ ...envelope, status: c.extensionUpdate.status ?? envelope.status, body: c.extensionUpdate.body === undefined ? envelope.body : JSON.stringify(c.extensionUpdate.body) });
-            log({ stage: 'replaced-extension-update', status: c.extensionUpdate.status ?? envelope.status });
-          }
-        }
+        const inner = JSON.parse(envelope.body);
+        log({ stage: 'response', path: body.path, status: envelope.status, revision: inner.plan?.revision, timing: inner.timing ? Object.fromEntries(Object.entries(inner.timing.items ?? {}).map(([k, v]: [string, any]) => [k, v.kind])) : 'absent' });
+        let changed = false;
+        if (c.stripTiming && 'timing' in inner) { delete inner.timing; changed = true; log({ stage: 'stripped-timing', path: body.path }); }
+        for (const id of c.dropTimingItems ?? []) if (inner.timing?.items?.[id]) { delete inner.timing.items[id]; changed = true; log({ stage: 'dropped-timing-item', id }); }
+        if (changed) out = JSON.stringify({ ...envelope, body: JSON.stringify(inner) });
       } catch {}
       await send('Fetch.fulfillRequest', { requestId, responseCode: responseStatusCode, responseHeaders: m.params.responseHeaders ?? [], body: Buffer.from(out).toString('base64') });
       return;

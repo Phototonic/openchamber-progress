@@ -190,6 +190,7 @@ jobs:
       # Folder that holds one installed prefix per lock folder of the tested OpenSpec releases. Setting it makes the
       # real-command test run once per lock folder and forbids skipping.
       AP_OPENSPEC_REAL_ROOT: ${{ github.workspace }}\.temp\openspec-real
+      AP_OPENSPEC_WINDOWS_STANDALONE_ROOT: ${{ github.workspace }}\.temp\openspec-windows-standalone
     concurrency:
       group: ${{ github.workflow }}-windows-native-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -233,6 +234,24 @@ jobs:
           }
           '@ | node --experimental-strip-types --input-type=module -
           if ($LASTEXITCODE -ne 0) { throw 'Installing the tested OpenSpec releases failed.' }
+      - name: Install the pinned Windows x64 OpenSpec archives
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Pins are reviewed against the corresponding upstream release's SHA256SUMS and asset digest.
+          $pins = Get-Content -LiteralPath 'tests/fixtures/openspec-windows-x64-sha256.json' -Raw | ConvertFrom-Json -AsHashtable
+          foreach ($version in $pins.Keys) {
+            $digest = $pins[$version]
+            if ($version -cnotmatch '^\d+\.\d+\.\d+$' -or $digest -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid standalone release pin.' }
+            $url = "https://github.com/Fission-AI/OpenSpec/releases/download/v$version/openspec-windows-x64.zip"
+            $archive = Join-Path $env:RUNNER_TEMP "openspec-$version-windows-x64.zip"
+            Invoke-WebRequest -Uri $url -OutFile $archive -TimeoutSec 120 -MaximumRetryCount 3 -RetryIntervalSec 5
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $digest) {
+              throw "OpenSpec $version Windows x64 archive checksum mismatch."
+            }
+            Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $env:AP_OPENSPEC_WINDOWS_STANDALONE_ROOT $version)
+            Write-Host "Verified and extracted OpenSpec $version Windows x64"
+          }
       - name: Test Windows setup, storage and capture
         shell: pwsh
         run: |
@@ -242,15 +261,14 @@ jobs:
           $name = 'progress' + [Guid]::NewGuid().ToString('N').Substring(0, 10)
           $password = ConvertTo-SecureString ('Aa1!' + [Guid]::NewGuid().ToString('N')) -AsPlainText -Force
           $trace = Join-Path $env:RUNNER_TEMP 'windows-migration-trace.jsonl'
-          # The native files run side by side, each in its own serial test
-          # runner. Only the service file starts a server and request workers,
-          # which are what take Setup coordination ports; the platform file
-          # drives the setup controller directly, and the OpenSpec files drive
-          # the command runner, with stand-in commands and with each installed real release, and take no port. Each
-          # runs under Start-Process -Wait inside a thread job, so it is waited
-          # for with everything it started, exactly as when they ran one after
-          # the other. Starting them at the same instant can be refused once, so
-          # the start is retried.
+          # The native groups run side by side in serial test runners. Only the
+          # built service requests take Setup coordination ports. The synthetic
+          # observer probe runs beside the service file in the same serial group
+          # and uses a loopback server without Setup. The platform file drives the
+          # Setup controller directly; the OpenSpec files drive the command runner
+          # with stand-ins and installed releases. Start-Process -Wait inside each
+          # thread job waits for its process tree. A busy secondary logon service
+          # can refuse a simultaneous start, so only that refusal is retried.
           $runs = @('windows-platform', 'windows-service', 'windows-openspec', 'openspec-cli-real') | ForEach-Object {
             [pscustomobject]@{
               File = $_
@@ -271,12 +289,13 @@ jobs:
             foreach ($run in $runs) {
               $run.Job = Start-ThreadJob -ArgumentList $run, $credential, $env:GITHUB_WORKSPACE, (Get-Command node).Source -ScriptBlock {
                 param($run, $credential, $workspace, $node)
+                $observerTest = if ($run.File -eq 'windows-service') { ' tests/backend/windows-service-observer.test.ts' } else { '' }
                 # The secondary logon service creates one process at a time and
                 # refuses a second request while it is busy; retry only that refusal.
                 $process = $null
                 for ($attempt = 1; -not $process; $attempt++) {
                   try {
-                    $process = Start-Process -FilePath $node -ArgumentList "--experimental-strip-types --test --test-concurrency=1 tests/backend/$($run.File).test.ts" -WorkingDirectory $workspace -Credential $credential -LoadUserProfile -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $run.Output -RedirectStandardError $run.Errors -ErrorAction Stop
+                    $process = Start-Process -FilePath $node -ArgumentList "--experimental-strip-types --test --test-concurrency=1 tests/backend/$($run.File).test.ts$observerTest" -WorkingDirectory $workspace -Credential $credential -LoadUserProfile -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $run.Output -RedirectStandardError $run.Errors -ErrorAction Stop
                   } catch {
                     if ($attempt -ge 30 -or $_.Exception.Message -notmatch 'already running') { throw }
                     Start-Sleep -Seconds 1

@@ -87,5 +87,20 @@ export function progressInput(d: ProgressDriver) {
     const hooks = await d.guest<string[]>(surface, `return [...d.querySelectorAll('[data-testid="subagent-activity"] details[data-testid]:not([open])')].map(n=>n.dataset.testid).filter(id=>id!=='observed-more'&&id!=='subagent-line')`);
     for (const hook of hooks) await d.click(surface, `[data-testid="${hook}"] > summary`);
   };
-  return { menu, action, view, list, controls, planOrder, expand, expandAll, records };
+  const openAdvancedRail = async () => {
+    for (const hook of ['more-trigger', 'more-settings', 'more-troubleshooting']) {
+      const selector = `[data-testid="${hook}"]`;
+      await d.wait('panel', `d.querySelector('${selector}')?.checkVisibility()`, hook);
+      await d.click('panel', selector);
+    }
+    const advanced = '[data-testid="advanced-details"]';
+    await d.wait('panel', `d.querySelector('${advanced} > summary')`);
+    if (!await d.guest<boolean>('panel', `return d.querySelector('${advanced}').open`)) await d.click('panel', `${advanced} > summary`);
+    await d.wait('panel', `d.querySelector('${advanced}').open`);
+  };
+  const closeAdvancedRail = async () => {
+    await d.click('panel', '[data-testid="surface-panel-back"] button');
+    await d.wait('panel', `!d.querySelector('[data-testid="surface-panel-troubleshooting"]')&&d.querySelector('.ap-tasks[data-complete]')`);
+  };
+  return { menu, action, view, list, controls, planOrder, expand, expandAll, records, openAdvancedRail, closeAdvancedRail };
 }

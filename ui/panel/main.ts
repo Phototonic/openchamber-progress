@@ -6,7 +6,7 @@ import { RecentMemory } from '../shared/refresh.ts';
 import { advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, peopleBlock, planDetail, planPicker, ProgressShell, quietNotice, deviceRecoveredNotice, recoveredHeading, recoveredNotice, retryRead, staleBlock, testid } from '../shared/components.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
-import { CompactInbox, railInbox, revealInboxTask, type FooterPart } from '../shared/inbox-view.ts';
+import { CompactInbox, railInbox, revealInboxTask, type FooterPart, type FooterRetry } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
 import { lifecycleLabel, summarize, type PlanView } from '../shared/model.ts';
 import { resolveLanguage, type InterfaceLanguage } from '../shared/i18n.ts';
@@ -47,6 +47,11 @@ const ACTION_CHOICE = {
   ru: { chosen: 'Выбранный план', automatic: 'План выбран автоматически' },
   'zh-CN': { chosen: '已选择的计划', automatic: '自动选择的计划' },
 } satisfies Record<InterfaceLanguage, { chosen: string; automatic: string }>;
+const MENTION_UNAVAILABLE = {
+  en: "This plan isn't available right now.",
+  ru: 'Сейчас этот план недоступен.',
+  'zh-CN': '此计划暂不可用。',
+} satisfies Record<InterfaceLanguage, string>;
 
 /**
  * `presentation`: Plan view in this frame only; never stored.
@@ -178,19 +183,6 @@ function railFooter(vc: ViewContext<Ui>, parts: FooterPart[], pending: readonly 
   }
   if (!parts.length) return null;
   const bar = testid(el('footer', 'ap-rail-footer'), 'rail-footer');
-  // A Retry at the bar that succeeds removes its line: focus goes to that part's entry, with the
-  // same announcement as Try again on a failed read. A failed retry keeps the line and its focus.
-  for (const part of parts) {
-    const entry = part.group.querySelector<HTMLElement>('.ap-footer-entry')?.dataset.testid;
-    if (!entry) continue;
-    for (const alert of part.alerts) for (const retry of alert.querySelectorAll('button')) {
-      // The device-store retry brings back saved choices, not progress: it says so.
-      const notice = retry.closest<HTMLElement>('[data-testid]')?.dataset.testid === 'needs-you-device-retry' ? deviceRecoveredNotice(vc) : recoveredNotice(vc);
-      retry.addEventListener('click', () => vc.handoff({
-        heading: root => root.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(root), notice,
-      }), { capture: true });
-    }
-  }
   const alerts = parts.flatMap(p => p.alerts);
   if (alerts.length) {
     const box = testid(el('div', 'ap-footer-alerts'), 'rail-footer-alerts');
@@ -201,6 +193,59 @@ function railFooter(vc: ViewContext<Ui>, parts: FooterPart[], pending: readonly 
   entries.append(...parts.map(p => p.group));
   bar.append(entries);
   return bar;
+}
+
+const RETRY_COPY = {
+  en: { busy: 'Trying again…', failed: 'Retry failed.' },
+  ru: { busy: 'Пробуем снова…', failed: 'Повторная попытка не удалась.' },
+  'zh-CN': { busy: '正在重试…', failed: '重试失败。' },
+} satisfies Record<InterfaceLanguage, { busy: string; failed: string }>;
+
+type RetryAttempt = { state: 'busy' | 'failed' | 'settled'; reason: string };
+let footerVisit: { reading: string | null; attempts: Map<string, RetryAttempt> } | null = null;
+function retireFooter() { footerVisit = null; compactInbox.hideAttempt = null; }
+function leaveFooter(vc: ViewContext<Ui>) { retireFooter(); railFooter(vc, []); }
+
+function footerRetry(vc: ViewContext<Ui>, visit: NonNullable<typeof footerVisit>, entry: string, seen: Set<string>): FooterRetry {
+  const current = () => footerVisit === visit && !shell.activePanel && vc.currentContext();
+  const copy = RETRY_COPY[resolveLanguage('auto', vc.env.locale)];
+  return (control, reason, request) => {
+    const key = control.closest<HTMLElement>('[data-testid]')!.dataset.testid!;
+    seen.add(key);
+    const last = visit.attempts.get(key);
+    if (last) last.reason = reason.textContent ?? '';
+    if (last?.state === 'busy') {
+      control.textContent = copy.busy;
+      control.setAttribute('aria-busy', 'true');
+      control.setAttribute('aria-disabled', 'true');
+    } else if (last?.state === 'failed') {
+      (control.closest<HTMLElement>('[data-testid]') ?? control).after(testid(el('span', 'ap-note', copy.failed), 'footer-retry-failed'));
+    }
+    control.addEventListener('click', () => {
+      if (!current() || visit.attempts.get(key)?.state === 'busy') return;
+      const attempt: RetryAttempt = { state: 'busy', reason: reason.textContent ?? '' };
+      visit.attempts.set(key, attempt);
+      const notice = key === 'needs-you-device-retry' ? deviceRecoveredNotice(vc) : recoveredNotice(vc);
+      if (document.activeElement === control) vc.handoff({
+        current: () => current() && attempt.state !== 'failed',
+        heading: root => root.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(root),
+        notice, quiet: true,
+      });
+      vc.setUi({});
+      const settle = (ok: boolean | null) => {
+        if (!current() || visit.attempts.get(key) !== attempt) return;
+        attempt.state = ok === true ? 'settled' : 'failed';
+        if (ok === null) visit.attempts.delete(key);
+        else vc.announce(locale => {
+          if (!ok) return `${RETRY_COPY[locale].failed} ${attempt.reason}`;
+          const target = document.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(document.body);
+          return notice(target ?? document.body, locale);
+        }, current);
+        vc.setUi({});
+      };
+      void request().then(settle, () => settle(null));
+    });
+  };
 }
 const listSwitch = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="plan-view-list"] button');
 const openInbox = (vc: ViewContext<Ui>, row: InboxRowView) => {
@@ -244,11 +289,19 @@ startView<Ui>({
   // Task reading belongs to the selected session's view of the plan: another session (even of the
   // same plan) or plan starts at Show all again; nothing about it is stored.
   reading: (vc) => {
+    if (vc.mentionReading?.state === 'ready') return { plan: vc.mentionReading.value.plan.key, scope: 'mention' };
     const p = current(vc); return p && vc.session ? { plan: p.key, scope: `rail:${vc.session.id}` } : null;
   },
   // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller); no hook without a shown map.
   get refreshed() { return railMap.refreshed; },
-  retire: (reason) => { if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); } reporting.retire(); railMap.retire(reason); },
+  retire: (reason) => {
+    // Cache invalidation also runs on a refresh within the same reading. The
+    // footer's reading key and context guard, not that reset, own its actions.
+    if (reason !== 'reset') retireFooter();
+    if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); }
+    reporting.retire();
+    railMap.retire(reason);
+  },
   afterPaint: (root, vc) => {
     shell.afterPaint(root);
     restoreHistoryMapFocus(root, vc.reading);
@@ -258,6 +311,7 @@ startView<Ui>({
   preserveFocus: preserveMapFocus,
   // The chosen plan is remembered per session, so reopening the panel keeps it.
   onContext: (vc) => {
+    if (vc.mentionReading) { contextSession = undefined; return; }
     const id = vc.session?.id ?? null;
     if (contextAction !== !!vc.progressAction) { contextSession = undefined; contextAction = !!vc.progressAction; }
     if (contextAuthority !== vc.identity) { recentSelection.clear(); contextSession = undefined; contextAuthority = vc.identity; }
@@ -281,11 +335,34 @@ startView<Ui>({
     frame = vc;
     const { read, failure, env } = vc;
     const language = resolveLanguage('auto', env.locale), t = messages[language];
+    if (vc.mentionReading) {
+      root.append(el('h1', 'ap-sr', t.heading));
+      root.append(pinnedScope(vc, language));
+      if (vc.mentionReading.state === 'ready') {
+        const { plan, detail, snapshot, sourceVerified } = vc.mentionReading.value;
+        const binding = snapshot?.identity.binding;
+        const readingEnv = { ...env, hideIdentifiers: true, openSession: undefined, boundSource: binding?.verified ? binding.sourceId : null,
+          unverifiedSources: new Set(sourceVerified ? [] : [plan.sourceId]),
+          view: { fresh: true, captureEnabled: snapshot?.captureEnabled ?? false } };
+        const article = planDetail(plan, readingEnv, { detail: { state: 'ready', value: detail },
+          document: { get: () => null, request() {} } }, { document: 'omit', reading: vc.reading });
+        article.dataset.mentionPlan = '';
+        root.append(article);
+      } else if (vc.mentionReading.state === 'loading') root.append(loadingBlock(env.locale));
+      else {
+        const unavailable = testid(el('p', 'ap-note', MENTION_UNAVAILABLE[language]), 'mention-plan-unavailable');
+        unavailable.setAttribute('role', 'status');
+        root.append(unavailable);
+      }
+      leaveFooter(vc);
+      return;
+    }
     // Map work belongs to the selected session's reading of its plan, and runs only while Map is shown.
     const scope = contextScope(read?.plans ?? [], vc.session?.id, vc.directory);
     const choices = scope.kind === 'none' ? [] : visibleChoices(scope.plans, vc);
     const shown = shownPlan(choices, vc.ui.selected), session = vc.session?.id;
     shell.reconcile(vc, shown);
+    if (footerVisit?.reading !== vc.overlay.reading) footerVisit = { reading: vc.overlay.reading, attempts: new Map() };
     const mapShown = vc.ui.presentation === 'map' && !!shown && !!session && !shell.activePanel;
     railMap.sync(vc, shown && session ? shown : null, `rail:${session}`, mapShown);
     root.append(el('h1', 'ap-sr', t.heading));
@@ -297,7 +374,7 @@ startView<Ui>({
       root.append(state);
       if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale, true));
       surface(root, vc, null);
-      railFooter(vc, []);
+      leaveFooter(vc);
       return;
     }
     const notice = cleanupNotice(vc); if (notice) root.append(notice);
@@ -310,7 +387,7 @@ startView<Ui>({
       } else if (vc.session?.id) root.append(loadingBlock(env.locale));
       surface(root, vc, null);
       // No read, no entries: an open sheet closes rather than staying open unpainted.
-      railFooter(vc, []);
+      leaveFooter(vc);
       return;
     }
     if (failure && vc.lastGoodAt) root.append(staleBlock(failure, vc.lastGoodAt, env.locale, retryRead(vc)));
@@ -322,10 +399,10 @@ startView<Ui>({
     const runRequest = shown && session ? runClaim(read, session, shown) : null;
     const runs = runRequest && verified ? vc.runs(runRequest) : null;
     if (scope.kind === 'none') {
-      if (surface(root, vc, null)) { railFooter(vc, []); return; }
+      if (surface(root, vc, null)) { leaveFooter(vc); return; }
       root.append(emptyBlock('unscoped-state', t.noSession, t.openPlan));
     } else if (!choices.length) {
-      if (surface(root, vc, null)) { railFooter(vc, []); return; }
+      if (surface(root, vc, null)) { leaveFooter(vc); return; }
       root.append(scope.plans.length ? quietEmpty(vc) : emptyBlock('empty-state', t.noPlan, t.appears));
     } else {
       const generation = selectionGeneration;
@@ -340,7 +417,7 @@ startView<Ui>({
       // Plan view: List / Map, first (also with one plan), like the board's tabs above its detail.
       // D8 wiring (S2-H): the pressed view comes from the frame's default-view decision, and this
       // activation records the explicit choice (including re-pressing the provisional List).
-      if (surface(root, vc, plan, choose?.(true) ?? null)) { if (plan) root.append(cleanupBlock(vc, plan)); railFooter(vc, []); return; }
+      if (surface(root, vc, plan, choose?.(true) ?? null)) { if (plan) root.append(cleanupBlock(vc, plan)); leaveFooter(vc); return; }
       const summary = vc.returnSummary(choices);
       const returnBlock = summary && returnSummaryBlock(summary, {
         language, handoff: vc.handoff, fallback: root => root.querySelector('[data-testid="plan-title"]'),
@@ -392,11 +469,13 @@ startView<Ui>({
     // session-scoped Needs you, each opening its list in a sheet. Surface chrome, not reading content:
     // the frame mounts the incomplete-count indicator before it (app.ts).
     const parts: FooterPart[] = [];
+    const visit = footerVisit ??= { reading: vc.overlay.reading, attempts: new Map() };
+    const retries = new Set<string>();
     if (shown && session && verified) {
       const sub = railSubagents({
         surface: 'panel', plan: shown, census: censusFor(session, vc.directory, vc.live), facts: planFacts(shown, vc.detail(shown), env.boundSource),
         runs, verified: true, currentSession: session, liveSeq: vc.live.seq, env,
-      }, vc.overlay);
+      }, vc.overlay, footerRetry(vc, visit, 'subagent-entry', retries));
       if (sub) parts.push(sub);
     }
     // Needs-you owner: scoped, compact rows. Its state belongs to this reading: a change of plan,
@@ -406,27 +485,31 @@ startView<Ui>({
       state: compactInbox, keys: new Set(session ? read.plans.map(p => p.key) : []), scopeComplete: !read.truncated,
       identity: vc.overlay.reading ?? JSON.stringify([vc.identity, session]), plans: read.plans, shownPlan: shown?.key, changed: () => vc.setUi({}), retry: vc.retry,
       focus: hook => vc.handoff({ to: hook }), overlay: vc.overlay,
+      retryFeedback: footerRetry(vc, visit, 'needs-you-toggle', retries), retryProgress: vc.retryInbox,
+      hideFeedback: { current: () => footerVisit === visit && vc.currentContext() && !shell.activePanel, handoff: vc.handoff, announce: vc.announce },
     });
     if (inbox) parts.push(inbox);
+    for (const [key, action] of visit.attempts) if (action.state !== 'busy' && !retries.has(key)) visit.attempts.delete(key);
     const bar = railFooter(vc, parts, runs?.state === 'loading' ? [SUBAGENT_SHEET] : []);
     if (bar) root.append(bar);
   },
 });
 
 const scopeCopy = {
-  en: { label: 'Progress for selected session', reset: 'Show current session', done: 'Showing the current session' },
-  ru: { label: 'Прогресс выбранной сессии', reset: 'Показать текущую сессию', done: 'Показана текущая сессия' },
-  'zh-CN': { label: '所选会话的进度', reset: '显示当前会话', done: '正在显示当前会话' },
+  en: { label: 'Progress for selected session', mention: 'This plan was opened from a mention.', reset: 'Show current session', done: 'Showing the current session' },
+  ru: { label: 'Прогресс выбранной сессии', mention: 'Этот план открыт из упоминания.', reset: 'Показать текущую сессию', done: 'Показана текущая сессия' },
+  'zh-CN': { label: '所选会话的进度', mention: '此计划是从提及中打开的。', reset: '显示当前会话', done: '正在显示当前会话' },
 } satisfies Record<InterfaceLanguage, Record<string, string>>;
 
 /**
- * The pinned scope of a session action, with its explicit local way back (also while the target is
+ * The pinned scope of an action or citation, with its explicit local way back (also while the target is
  * checking, unavailable or invalid). Focus that was on the reset goes to the resulting state's heading.
  */
 function pinnedScope(vc: ViewContext<Ui>, language: InterfaceLanguage) {
   const copy = scopeCopy[language];
-  const line = testid(el('div', 'ap-row ap-note'), 'session-action-scope');
-  if (vc.session) line.append(el('span', '', `${copy.label}: ${sessionLabel(vc.session.id, vc.live, language)}`));
+  const line = testid(el('div', 'ap-row ap-note'), vc.mentionReading ? 'mention-plan-scope' : 'session-action-scope');
+  if (vc.mentionReading) line.append(el('span', '', copy.mention));
+  else if (vc.session) line.append(el('span', '', `${copy.label}: ${sessionLabel(vc.session.id, vc.live, language)}`));
   if (vc.progressReset) {
     const reset = vc.progressReset;
     button(line, 'session-action-reset', copy.reset, () => {

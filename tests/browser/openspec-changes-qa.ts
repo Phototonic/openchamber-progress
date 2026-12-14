@@ -7,6 +7,7 @@
 //              finished and reopened, a reload, and idle traffic with a change open and closed.
 //   fit        measured fit at 390, 375 and 320 CSS pixels (stage board, header, Map with long artifact names), keyboard
 //              order, accessible names, the plain-wording rule, coarse-pointer targets, forced colours, reduced motion.
+//   partial    just the budget-limited reading from flow, with dark rail and light board captures.
 //   rehearsal  this repository's own changes through the file route, and (opt-in) through each tested release installed
 //              from its lock folder; the repository's files must be unchanged afterwards and no run folder left behind.
 //
@@ -14,7 +15,7 @@
 // state base. No native host, live profile or model. Nothing here writes to the repository.
 //
 // Usage: node --experimental-strip-types tests/browser/openspec-changes-qa.ts --artifacts <dir> --chromium <path>
-//          [--source] [--only flow|fit|rehearsal]
+//          [--source] [--only flow|fit|partial|rehearsal]
 // Opt-in: AP_OPENSPEC_REAL_ROOT=<folder holding one lock-installed prefix per tested release, named by the release>
 // adds the real command to the rehearsal (for each release that has a prefix there; none may be missing).
 import type nodeAssert from 'node:assert/strict';
@@ -30,10 +31,11 @@ import { createProgressServer } from '../../service/server.ts';
 import { createConfinedReader } from '../../service/openspec-root.ts';
 import { createFileRoute } from '../../service/openspec-files.ts';
 import { createEvidenceLookup } from '../../service/openspec-evidence.ts';
-import { createCommandRunner, type CommandRunner } from '../../service/openspec-cli.ts';
+import { COMMANDS, createCommandRunner, type CommandRunner } from '../../service/openspec-cli.ts';
 import { createRunFolders, runtimeEnvironmentFromProcess } from '../../service/openspec-runfolder.ts';
 import { protectedFolders } from '../../service/openspec-protected.ts';
 import { digest, Store } from '../../shared/store.ts';
+import type { ChangeReply } from '../../shared/openspec.ts';
 import type { Actor, Capture, ItemInput } from '../../shared/progress.ts';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { countedAssertions } from './counted-assert.ts';
@@ -42,7 +44,7 @@ import { startLanguageFixture } from './interface-language-fixture.ts';
 import { chromiumPath, launchChromium } from './phone-cdp.ts';
 import {
   copyRoot, disposableEnv, installStandin, prefixLayout, readRecords, realSearchPath, snapshotTree, testedReleases,
-  type RootCopy, type StandinInstall,
+  type RootCopy, type StandinInstall, type StandinVariant,
 } from '../backend/openspec-fixture.ts';
 
 const option = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
@@ -50,7 +52,7 @@ const artifacts = option('--artifacts') ?? '';
 if (!artifacts) throw Error('Pass --artifacts <dir>');
 mkdirSync(artifacts, { recursive: true });
 const only = option('--only');
-if (only !== undefined && !['flow', 'fit', 'rehearsal'].includes(only)) throw Error('--only takes flow, fit or rehearsal');
+if (only !== undefined && !['flow', 'fit', 'partial', 'rehearsal'].includes(only)) throw Error('--only takes flow, fit, partial or rehearsal');
 const wants = (part: string) => only === undefined || only === part;
 if (process.platform === 'win32') throw Error('This driver runs on Linux and macOS: the stand-in command is a script behind a link.');
 
@@ -104,9 +106,9 @@ async function startBackend() {
       : { platform: 'posix' as const, xdgStateHome: env.XDG_STATE_HOME, home: env.HOME, protectedFolders: [] };
     return { command: createCommandRunner({ runFolders: createRunFolders({ environment }), env, reader }), stateBase: env.XDG_STATE_HOME! };
   }
-  function standin(key: string, release: string, reportedVersion?: string) {
+  function standin(key: string, release: string, reportedVersion?: string, variant?: StandinVariant, packageVersion = reportedVersion) {
     const record = join(scratch, `${key}-record.jsonl`);
-    const install = installStandin({ prefix: join(scratch, `prefix-${key}`), record, release, reportedVersion, packageVersion: reportedVersion });
+    const install = installStandin({ prefix: join(scratch, `prefix-${key}`), record, release, reportedVersion, packageVersion, variant });
     installs.push(install);
     return { install, record };
   }
@@ -116,12 +118,23 @@ async function startBackend() {
   const main = standin('standin', LATEST);
   const mainRunner = runner([main.install.searchDir, nodeDir]);
   await serve('standin', mainRunner.command, mainRunner.stateBase);
+  if (wants('flow')) {
+    const failed = standin('version-failed', LATEST, undefined, 'fail');
+    const failedRunner = runner([failed.install.searchDir, nodeDir]);
+    await serve('version-failed', failedRunner.command, failedRunner.stateBase);
+  }
   // A command that is not on the search path, and one whose release is not tested: the route line says why files were read.
   const missing = runner([nodeDir]);
   await serve('notfound', missing.command, missing.stateBase);
   const untested = standin('untested', LATEST, '2.9.0');
   const untestedRunner = runner([untested.install.searchDir, nodeDir]);
   await serve('untested', untestedRunner.command, untestedRunner.stateBase);
+  const untestedReport = standin('untested-report', LATEST, '2.9.0', undefined, LATEST);
+  const untestedReportRunner = runner([untestedReport.install.searchDir, nodeDir]);
+  await serve('untested-report', untestedReportRunner.command, untestedReportRunner.stateBase);
+  const mismatch = standin('version-mismatch', LATEST, RELEASES[0], undefined, LATEST);
+  const mismatchRunner = runner([mismatch.install.searchDir, nodeDir]);
+  await serve('version-mismatch', mismatchRunner.command, mismatchRunner.stateBase);
 
   const realReleases: string[] = [];
   if (realInstalls !== undefined) {
@@ -143,6 +156,7 @@ async function startBackend() {
   };
   return {
     scratch, store, routes, realReleases, standinRecord: main.record, mainRunner,
+    untestedManifestRecord: untested.record, untestedReportRecord: untestedReport.record, mismatchRecord: mismatch.record,
     addRoot(source: string, name: string, set = source): RootCopy {
       const copy = copyRoot(source, join(scratch, 'roots'), [], name);
       roots.push(copy); registerRoot(copy, set);
@@ -258,13 +272,42 @@ try {
 
   /** A plan the board's list read leaves out, as a plan beyond the loaded plans or outside the filters would be. */
   let hideFromList: string | null = null;
+  let partialChange = false;
+  let legacyVersionFailure = false;
   const EVERY_PLAN = '*';
   const service = (async (q) => {
-    const route = world.routes.get(currentRoute)!;
+    const route = world.routes.get(currentRoute === 'untested-legacy' ? 'untested' : currentRoute)!;
     const url = new URL(q.path, route.base);
     if (q.query) url.search = new URLSearchParams(q.query).toString();
     const res = await fetch(url, { method: q.method, body: q.method === 'GET' ? undefined : q.body, headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(60_000) });
     const body = await res.text();
+    // Reproduce the old service's bare refusal for the before image, using the same root and guest.
+    if (legacyVersionFailure && q.path === '/v1/openspec/changes') return { status: 503, body: '{"error":"unavailable"}' };
+    if (currentRoute === 'untested-legacy' && res.ok && ['/v1/openspec/changes', '/v1/openspec/change'].includes(q.path)) {
+      // Older services kept the reason but did not send the version number.
+      const reply = JSON.parse(body);
+      assert.equal(reply.route.reason, 'version-not-tested');
+      return { status: res.status, body: JSON.stringify({ ...reply, route: { ...reply.route, version: null } }) };
+    }
+    if (partialChange && q.path === '/v1/openspec/change' && res.ok) {
+      // A reduced wire fixture, not a second budget assembler. The authenticated route tests exercise actual byte cuts.
+      const reply = JSON.parse(body) as ChangeReply;
+      if (reply.reading.identity.name === 'add-export') {
+        const { reading } = reply;
+        // Only cut lists: stage and counts remain the same as the real list and detail reads.
+        reading.artifacts = reading.artifacts!.slice(0, -1);
+        reading.applyRequires = [];
+        reading.taskFiles = [];
+        const [cleaned, cut] = reading.tasks;
+        reading.tasks = [
+          { ...cleaned!, text: 'Review export settings', lossy: true, textTruncated: false },
+          { ...cut!, text: 'Verify the exported results', textTruncated: true },
+        ];
+        reading.omittedLists = ['artifacts', 'applyRequires', 'taskFiles', 'tasks'];
+        reply.completeness = { complete: false, reasons: ['budget-reached'] };
+        return { status: res.status, body: JSON.stringify(reply) };
+      }
+    }
     if (hideFromList && q.path === '/v1/plans' && res.ok) {
       const reply = JSON.parse(body) as { data?: { id: string }[] };
       if (Array.isArray(reply.data)) return { status: res.status, body: JSON.stringify({ ...reply, data: reply.data.filter((row) => hideFromList !== EVERY_PLAN && row.id !== hideFromList) }) };
@@ -438,6 +481,172 @@ try {
   WORKSPACE.projects = [{ id: 'sample', name: 'Sample', directory: main.realRoot }];
   WORKSPACE.worktrees = {};
 
+  if (wants('flow') && !option('--case')) {
+    const copy = {
+      untested: {
+        en: 'openspec 2.9.0 is not supported yet',
+        ru: 'openspec 2.9.0 пока не поддерживается',
+        'zh-CN': '暂不支持 openspec 2.9.0',
+      },
+      'version-mismatch': {
+        en: 'openspec and its package give different version numbers',
+        ru: 'openspec и его пакет указывают разные версии',
+        'zh-CN': 'openspec 报告的版本与安装包中的版本不一致',
+      },
+      'untested-legacy': {
+        en: 'this openspec version is not supported',
+        ru: 'эта версия openspec не поддерживается',
+        'zh-CN': '不支持此 openspec 版本',
+      },
+    } as const;
+    const beforeErrors = c.errors.length;
+    async function shot(name: string) {
+      const image = await c.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(artifacts, `${name}.png`), Buffer.from(image.data, 'base64'));
+    }
+    async function checkVersionLines(expected: string, railShot?: string) {
+      for (const where of ['stage', 'change']) {
+        if (where === 'change') await openFromBoard('add-export');
+        const routeLine = hook(`openspec-${where}-route-text`);
+        await exists(routeLine);
+        assert.ok((await text(routeLine))?.includes(expected), `${phase}: localized reason on ${where}`);
+        if (railShot !== undefined) {
+          await exists(hook(`openspec-${where}-refresh`));
+          await shot(`${railShot}-${where}`);
+        }
+      }
+    }
+    for (const route of ['untested', 'version-mismatch', 'untested-legacy'] as const) {
+      currentRoute = route;
+      const name = route === 'untested' ? 'unsupported-version' : route === 'untested-legacy' ? 'unsupported-version-unknown' : route;
+      for (const lang of ['en', 'ru', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) {
+        phase = `flow ${name} ${lang} ${theme}`;
+        const options = { directory: main.realRoot, locale: lang, dark: theme === 'dark' };
+        await fresh(FLOW_CASES[1]!, options);
+        await openEntry();
+        await checkVersionLines(copy[route][lang]);
+        await shot(`${name}-${lang}-${theme}`);
+        if (route === 'version-mismatch' && lang === 'ru') {
+          await fresh(FLOW_CASES[0]!, options);
+          await openEntry();
+          await checkVersionLines(copy[route][lang], `${name}-rail-${lang}-${theme}`);
+        }
+        checks.push(`${phase}: stage and change explain the refusal`);
+      }
+    }
+    assert.deepEqual(readRecords(world.untestedManifestRecord), [], 'an untested manifest never starts the command');
+    assert.deepEqual(readRecords(world.mismatchRecord).map(record => record.argv), [COMMANDS.version()], 'a mismatch starts only the version check');
+    phase = 'flow unsupported report narrow board';
+    currentRoute = 'untested-report';
+    await fresh(FLOW_CASES[2]!, { directory: main.realRoot });
+    await openEntry();
+    await checkVersionLines(copy.untested.en);
+    assert.deepEqual(readRecords(world.untestedReportRecord).map(record => record.argv), [COMMANDS.version()], 'the untested report starts only the version check');
+    assert.deepEqual(c.errors.slice(beforeErrors), [], 'no runtime exceptions or console errors in the unsupported-version cases');
+    checks.push(`${phase}: stage and change name the untested release after one probe`);
+  }
+
+  if (wants('flow') && !option('--case')) {
+    const copy = {
+      en: ['the openspec version check failed', 'the reading is incomplete', 'Refresh'],
+      ru: ['не удалось проверить версию openspec', 'данные прочитаны не полностью', 'Обновить'],
+      'zh-CN': ['openspec 版本检查失败', '读取结果不完整', '刷新'],
+    } as const;
+    const beforeErrors = c.errors.length;
+    for (const lang of ['en', 'ru', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) {
+      phase = `flow version check ${lang} ${theme}`;
+      const shot = async (state: string) => {
+        const image = await c.send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(artifacts, `version-check-${state}-${lang}-${theme}.png`), Buffer.from(image.data, 'base64'));
+      };
+      currentRoute = 'version-failed';
+      const options = { directory: main.realRoot, locale: lang, dark: theme === 'dark' };
+      try {
+        legacyVersionFailure = true;
+        await fresh(FLOW_CASES[1]!, options);
+        await openEntry();
+        await exists(hook('openspec-failed'));
+        assert.equal(await present(hook('openspec-stage-route')), false);
+        await shot('before');
+      } finally { legacyVersionFailure = false; }
+      await fresh(FLOW_CASES[1]!, options);
+      await openEntry();
+      const [reason, coverage, refresh] = copy[lang];
+      for (const where of ['stage', 'change']) {
+        if (where === 'change') await openFromBoard('add-export');
+        await exists(hook(`openspec-${where}-route-text`));
+        const line = await text(hook(`openspec-${where}-route`));
+        assert.ok(line?.includes(reason) && line.includes(coverage), `${phase}: reason and coverage on ${where}`);
+        assert.equal(await text(hook(`openspec-${where}-refresh`)), refresh);
+      }
+      await shot('after');
+      if (lang === 'en' && theme === 'light') {
+        currentRoute = 'standin';
+        for (const where of ['stage', 'change']) {
+          const expected = `Read by openspec ${LATEST}`;
+          await click(hook(`openspec-${where}-refresh`), `${by(hook(`openspec-${where}-route-text`))}?.innerText===${js(expected)}`);
+        }
+      }
+      checks.push(`${phase}: legacy refusal and limited reading, both route lines show the localized cause and Refresh`);
+    }
+    phase = 'flow version check narrow board';
+    currentRoute = 'version-failed';
+    await fresh(FLOW_CASES[2]!, { directory: main.realRoot, locale: 'ru', dark: true });
+    await openEntry();
+    await openFromBoard('add-export');
+    await exists(hook('openspec-change-route-text'));
+    assert.ok((await text(hook('openspec-change-route')))?.includes(copy.ru[0]));
+    assert.equal(await text(hook('openspec-change-refresh')), copy.ru[2]);
+    assert.deepEqual(c.errors.slice(beforeErrors), [], 'no runtime exceptions or console errors in the version-check cases');
+    checks.push(`${phase}: the reason and Refresh remain visible`);
+  }
+
+  if ((wants('flow') || wants('partial')) && !option('--case')) {
+    for (const cs of FLOW_CASES.slice(0, 2)) {
+      phase = `flow incomplete ${cs.placement}`;
+      currentRoute = 'files';
+      const theme = cs.placement === 'rail' ? 'dark' : 'light';
+      const shot = async (state: string) => {
+        const image = await c.send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(artifacts, `${state}-${cs.placement}-${theme}.png`), Buffer.from(image.data, 'base64'));
+      };
+      try {
+        partialChange = true;
+        await fresh(cs, { directory: main.realRoot, dark: theme === 'dark' });
+        await openEntry();
+        const summary = await rowFor('add-export');
+        await openFromBoard('add-export');
+        await view('list');
+        const shown = await listRows();
+        assert.deepEqual(shown.map(row => row.trim().split(/(?=Review|Verify)/).at(-1)), ['Review export settings', 'Verify the exported results…']);
+        assert.match(await text(hook('openspec-change-route')) ?? '', /the list may be incomplete/);
+        const detail = await header();
+        assert.equal(detail.chip, 'In progress');
+        assert.match(detail.counts, /4\/4 artifacts.*2\/4 tasks/);
+        assert.match(summary.text, /4\/4 artifacts.*2\/4 tasks/, 'the summary and detail show the same full counts');
+        if (cs.placement === 'board') {
+          assert.equal(await guest<boolean>(`return [...d.querySelectorAll('[data-testid="openspec-stage-in-progress"] [data-testid="openspec-change-row"]')].some(row => row.innerText.startsWith('add-export'))`), true, 'the summary and detail show the same stage');
+        }
+        assert.equal(await present(hook('openspec-draft-apply')), false);
+        assert.equal(await present(hook('openspec-draft-archive')), true);
+        assert.ok(await guest<boolean>(`return !!d.querySelector('[data-testid^="openspec-file-"] h3')`), 'the retained rows still name their source file');
+        assert.equal((await agentLines()).length, 0);
+        await shot('partial-list');
+        await view('map');
+        await exists(hook('openspec-map-unknown'));
+        assert.equal(await text(hook('openspec-map-unknown')), 'This change is too large to draw on the Map. List shows its tasks.');
+        assert.equal(await present(hook('map-card-apply')), false);
+        await shot('partial-map');
+        await view('history');
+        await exists(hook('openspec-evidence-tasks-incomplete'));
+        assert.match((await linkedPlans()).join(' '), /Export plan/);
+        assert.match(await text(hook('openspec-unmatched-0')) ?? '', /A task the change does not have/);
+        assert.equal(await present(hook('openspec-unmatched-1')), false);
+        await shot('partial-history');
+        checks.push(`${phase}: consistent full counts beside a bounded List, specific Map budget note, no Apply draft and no false mismatches in History`);
+      } finally { partialChange = false; }
+    }
+  }
   if (wants('flow')) {
     for (const route of ['files', 'standin'] as const) for (const cs of FLOW_CASES) {
       const label = `${route === 'files' ? 'files' : 'command'} ${cs.placement} ${cs.width}`;
@@ -716,6 +925,15 @@ try {
       if(n.clientHeight>0&&n.scrollHeight>n.clientHeight+1&&/(hidden|clip)/.test(cs.overflowY))out.push(id+' cut-y '+n.scrollHeight+'>'+n.clientHeight)}
     return {page:d.documentElement.scrollWidth<=vw+1&&d.body.scrollWidth<=vw+1,clipped:out}`);
   const linesOf = (selector: string) => guest<number[]>(`return [...d.querySelectorAll(${js(selector)})].filter(n=>n.getClientRects().length).map(n=>{const tops=new Set(),walk=d.createTreeWalker(n,4);for(let t=walk.nextNode();t;t=walk.nextNode()){const r=d.createRange();r.selectNodeContents(t);for(const q of r.getClientRects())if(q.width>0)tops.add(Math.round(q.top))}return tops.size})`);
+  const viewButtons = '[data-testid="plan-view"] button';
+  async function viewLabelsFit(selected: string) {
+    assert.deepEqual(await linesOf(viewButtons), [1, 1, 1, 1], `${phase}: all view labels stay on one line with ${selected} selected`);
+    const clipped = await guest<string[]>(`return [...d.querySelectorAll(${js(viewButtons)})].filter(b=>{
+      const box=b.getBoundingClientRect(),range=d.createRange();range.selectNodeContents(b);
+      return box.left<-1||box.right>w.innerWidth+1||[...range.getClientRects()].some(r=>r.width>0&&(r.left<box.left-1||r.right>box.right+1));
+    }).map(b=>b.textContent)`);
+    assert.deepEqual(clipped, [], `${phase}: view labels fit their buttons with ${selected} selected`);
+  }
   const STAGE_SELECTORS = '.ap-os-stage, .ap-os-stage *, .ap-os-stages *, [data-testid="openspec-drafts-stage"] *, [data-testid="openspec-scope"] *, .ap-os-route, .ap-os-route *, .ap-os-scope-line';
   const HEADER_SELECTORS = '[data-testid="openspec-change-header"], [data-testid="openspec-change-header"] *, [data-testid="plan-view-row"], [data-testid="plan-view-row"] *, [data-testid="openspec-drafts-change"] *';
   const settled = async () => { await wait(`!${by(hook('openspec-change-loading'))}`, 'the change was read'); await sleep(250); };
@@ -766,7 +984,8 @@ try {
       phase = `fit ${cs.placement} ${cs.width}${cs.coarse ? ' touch' : ''} ${loc}`;
       if (option('--case') && !phase.includes(option('--case')!)) continue;
       currentRoute = 'files';
-      await fresh(cs, { directory: longNames.realRoot, locale: loc });
+      const checkFilterFocus = cs.placement === 'rail' && cs.width === 390 && loc === 'en';
+      await fresh(cs, { directory: longNames.realRoot, locale: loc, ...(checkFilterFocus ? { session: null } : {}) });
       await openEntry();
       // Stage board: long names, three stages, Archived closed then opened.
       assert.deepEqual(await fitOf(STAGE_SELECTORS), { page: true, clipped: [] }, `${phase}: stage board fits`);
@@ -785,13 +1004,29 @@ try {
       const title = cs.placement === 'board' ? await guest<string>(`return ${by(hook('openspec-change-name'))}.title||${by(hook('openspec-change-name'))}.innerText`) : await guest<string>(`return ${by(`${hook('openspec-chooser')} button`)}.getAttribute('aria-label')`);
       assert.ok(title.includes(LONG_CHANGES[0]), `${phase}: the whole name is in the tooltip or accessible name: ${title}`);
       await view('list'); await listRows();
+      if (checkFilterFocus) {
+        const filter = by(hook('list-filter-unfinished'));
+        await guest(`${filter}.focus()`);
+        await press('Enter');
+        await wait(`${filter}?.getAttribute('aria-pressed')==='true'`, 'Unfinished toggled by keyboard');
+        assert.ok(await guest(`return d.hasFocus() && d.activeElement === ${filter}`), 'OpenSpec List keeps focus on Unfinished without a plan in scope');
+        await press('Enter');
+        await wait(`${filter}?.getAttribute('aria-pressed')==='false'`, 'Unfinished toggled off');
+      }
+      await viewLabelsFit('List');
       assert.deepEqual(await fitOf('[data-testid="openspec-list"], [data-testid="openspec-list"] *'), { page: true, clipped: [] }, `${phase}: List fits`);
       await copyScan('List');
       await view('history'); await linkedPlans();
+      await viewLabelsFit('History');
       assert.deepEqual(await fitOf('[data-testid="openspec-history"], [data-testid="openspec-history"] *'), { page: true, clipped: [] }, `${phase}: History fits`);
       await copyScan('History');
       await view('document');
       await wait(`!!${by(hook('openspec-document-body'))}||!!${by(hook('openspec-document-state'))}||!!${by(hook('openspec-document-failed'))}`, 'a document is shown');
+      if (cs.placement === 'rail' && cs.width === 320 && !cs.coarse) {
+        const png = await c.send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(artifacts, `document-switch-${loc}.png`), Buffer.from(png.data, 'base64'));
+      }
+      await viewLabelsFit('Document');
       assert.deepEqual(await fitOf('[data-testid="openspec-document"] :not([data-testid="openspec-document-body"]):not([data-testid="openspec-document-body"] *)'), { page: true, clipped: [] }, `${phase}: Document fits`);
       await copyScan('Document');
 
@@ -803,6 +1038,17 @@ try {
       await settled();
       await view('map');
       await exists(hook('map-card-apply'));
+      await viewLabelsFit('Map');
+      if (cs.placement === 'board' && loc === 'en') {
+        const size = await guest<{ width: number; height: number; preferred: number }>(`
+          const region = ${by(hook('map-region'))}, viewport = ${by(hook('map-viewport'))};
+          const cards = [...region.querySelectorAll('.ap-map-card')];
+          const height = Math.max(...cards.map(card => Number(card.dataset.y) + card.offsetHeight));
+          const preferred = height === cards[0].offsetHeight ? height + 96 : Math.ceil(height * 0.8 + 32);
+          return { width: region.clientWidth, height: viewport.getBoundingClientRect().height, preferred: Math.min(preferred, w.innerHeight * 0.64) };
+        `);
+        assert.ok(size.width >= 760 && Math.abs(size.height - size.preferred) <= 1, `${phase}: wide change map stays content-sized ${JSON.stringify(size)}`);
+      }
       const mapHeader = await fitOf(HEADER_SELECTORS);
       assert.deepEqual(mapHeader, { page: true, clipped: [] }, `${phase}: header over a long-named change fits`);
       const cards = await fitOf('.ap-map-card, .ap-map-card *', false);
@@ -1005,6 +1251,7 @@ try {
     checks.push('rehearsal: repository unchanged, no run folder left');
   }
 
+  if (only === 'fit') assert.deepEqual(c.errors, [], 'no browser errors during rendered fit and interaction checks');
   writeFileSync(join(artifacts, 'openspec-changes-results.json'), `${JSON.stringify({
     chromium: browser.version, assertions: count(), checks, timings, measurements, rehearsal,
     plainWording: copyChecked.length, realCommand: world.realReleases.length ? world.realReleases : 'not run (AP_OPENSPEC_REAL_ROOT not set)',

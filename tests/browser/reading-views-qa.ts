@@ -2,7 +2,7 @@
 // captured document's age line) in dark and light, on the rail at 390 and 320 CSS pixels, the phone layout at 375
 // with touch emulation and the board, in English, Russian and Simplified Chinese. Fit is asserted by measurement.
 // Synthetic SDK host + real service/store + fresh Chromium. No native host, live profile or model.
-// Usage: node --experimental-strip-types tests/browser/reading-views-qa.ts --artifacts <dir> --chromium <path> [--source]
+// Usage: node --experimental-strip-types tests/browser/reading-views-qa.ts --artifacts <dir> --chromium <path> [--source] [--case <substring>]
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -20,7 +20,13 @@ if (!artifacts) throw Error('Pass --artifacts <dir>');
 mkdirSync(artifacts, { recursive: true });
 
 const f = productionFixture(), { store, actor } = f, source = f.source.id, plan = 'sample';
-const a = { ...f.child, sessionId: 'child-A' }, b = { ...f.child, sessionId: 'child-B' };
+const a = { ...f.child, sessionId: 'untitled-session-a1b2' }, b = { ...f.child, sessionId: 'child-B' };
+const liveProject = { id: 'Alpha', name: 'Example project', directory: actor.directory };
+const liveSessions = [actor, a, b].map((who, i) => ({
+  id: who.sessionId, title: ['Website refresh plan coordinator', '', 'Helper session'][i], projectId: liveProject.id,
+  directory: liveProject.directory, parentId: i === 2 ? a.sessionId : who.parentId, archivedAt: null, worktree: null,
+  activity: i === 2 ? 'waiting-question' : i === 1 ? 'running' : 'idle', outcome: null,
+}));
 let rev = 0;
 const apply = (request: Record<string, unknown>, who = actor, child?: unknown, capture?: unknown) => {
   rev = store.apply({ plan, rev, oid: `reading-${rev}`, ...request }, who, capture as never, child as never).rev;
@@ -41,6 +47,7 @@ type Locale = keyof typeof text;
 const checks: string[] = [], measurements: Record<string, unknown>[] = [];
 let shell: Awaited<ReturnType<typeof startLanguageFixture>> | undefined, browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
 let phase = 'startup';
+store.installSubagentRuns();
 const service = createProgressServer(store, 'fixture-only');
 try {
   store.bindReads(source, true);
@@ -52,10 +59,12 @@ try {
   apply({ op: 'change', changes: [{ id: 'build', status: 'working' }] }); // no count change
   apply({ op: 'revise', title: 'Website refresh', items: [...items, { id: 'qa', title: 'Check the contact form', kind: 'task' }, { id: 'launch', title: 'Launch', kind: 'task' }] }); // 6 counted
   apply({ op: 'change', attributed: b.sessionId, changes: [{ id: 'review', status: 'done' }] }, actor, b); // done 2
-  apply({ op: 'change', changes: [{ id: 'docs', status: 'working' }] });
+  apply({ op: 'change', changes: [{ id: 'docs', status: 'working' },
+    { id: 'qa', status: 'blocked', blocker: { category: 'decision', reason: 'Choose the contact form wording' } }] });
   const file = join(f.root, 'plan.md');
   writeFileSync(file, '# Website refresh\n\n- [x] Draft layouts\n- [ ] Build templates\n');
-  apply({ op: 'bind', source: file, confirm: true }, actor, undefined, await captureDocument(file, f.root, async () => {}, undefined));
+  const capture = await captureDocument(file, f.root, async () => {}, undefined);
+  apply({ op: 'bind', source: file, confirm: true }, actor, undefined, capture);
   const lastRevision = rev;
 
   service.listen(0, '127.0.0.1');
@@ -66,7 +75,14 @@ try {
     if (url.origin !== base || q.method !== 'GET') return { status: 404, body: '{"error":"not-found"}' };
     url.search = new URLSearchParams(q.query).toString();
     const res = await fetch(url, { headers: { authorization: 'Bearer fixture-only' }, signal: AbortSignal.timeout(5000) });
-    return { status: res.status, body: await res.text() };
+    const body = await res.text();
+    if (q.path === '/v1/subagent-runs' && res.ok && q.query?.view === 'useful') {
+      // A bounded first page with more recorded children than it can list.
+      const read = JSON.parse(body);
+      read.counts = { ...read.counts, running: 1001, runs: 1001, children: 1001 };
+      return { status: res.status, body: JSON.stringify(read) };
+    }
+    return { status: res.status, body };
   } });
   browser = await launchChromium(chromiumPath(option('--chromium')));
   const c = browser.page;
@@ -142,6 +158,11 @@ try {
     for(const n of d.querySelectorAll(${js(selector)})){const r=n.getBoundingClientRect();if(!r.width)continue;
       if(n.scrollWidth>n.clientWidth+1||r.right>w.innerWidth+1||r.left<-1)out.push((n.dataset.testid||n.className)+':'+Math.round(r.left)+'-'+Math.round(r.right)+'/'+n.scrollWidth+'>'+n.clientWidth)}
     return {page:d.documentElement.scrollWidth<=w.innerWidth+1,clipped:out}`);
+  const viewButtons = `${hook('plan-view')} button`;
+  const labelLines = () => guest<number[]>(`return [...d.querySelectorAll(${js(viewButtons)})].map(n=>{
+    const tops=new Set(),walk=d.createTreeWalker(n,4);
+    for(let t=walk.nextNode();t;t=walk.nextNode()){const r=d.createRange();r.selectNodeContents(t);for(const q of r.getClientRects())if(q.width>0)tops.add(Math.round(q.top))}
+    return tops.size})`);
 
   async function start(name: string, size: number, locale: Locale, dark: boolean, coarse: boolean) {
     surface = name; width = size; touch = coarse;
@@ -152,6 +173,9 @@ try {
     await evaluate(`(async()=>{while(window.__previous||!window.qa||!frame(${js(surface)}))await new Promise(r=>requestAnimationFrame(r));
       document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');
       qa.context(${js(actor.sessionId)});${dark ? 'qa.dark();' : ''}
+      qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:[${js(liveProject)}]}:
+        {kind:q.kind,state:'ready',projectId:q.projectId,sessions:${js(liveSessions)},worktrees:[],coverage:[{directory:${js(liveProject.directory)},state:'ready'}]};
+      qa.pushWorkspace();
       qa.ready(undefined,{locale:${js(locale)},device:{formFactor:${js(coarse ? 'phone' : 'desktop')},pointer:${js(coarse ? 'coarse' : 'fine')}}});
       qa.show(${js(surface)},${width});return true})()`);
     await exists(`${hook('plan-view-list')} button`);
@@ -167,7 +191,41 @@ try {
     if (dark && (name === 'page' || size === 320 || locale === 'zh-CN')) continue;
     const t = text[locale];
     phase = `${name} ${size} ${locale} ${dark ? 'dark' : 'light'}`;
+    if (option('--case') && !phase.includes(option('--case')!)) continue;
     await start(name, size, locale, dark, coarse);
+    let compoundCount: string | undefined;
+    if (name === 'panel' && size === 390) {
+      const lead = hook('subagent-entry');
+      await wait(`${by(lead)}?.textContent.includes('1+') && /1[\\s,]?000\\+/.test(${by(lead)}.textContent)`, 'compound lower-bound count entry');
+      const png = await c.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(artifacts, `subagent-counts-${locale}-${dark ? 'dark' : 'light'}.png`), Buffer.from(png.data, 'base64'));
+      compoundCount = await guest<string>(`return ${by(lead)}.textContent`);
+      if (locale === 'ru' && !dark) {
+        const badge = hook('needs-you-count');
+        await wait(`${by(badge)}?.dataset.count==='1'`, 'Needs you displays the reported decision');
+        const badgeShot = await c.send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(artifacts, 'needs-you-badge-ru.png'), Buffer.from(badgeShot.data, 'base64'));
+        const sheet = hook('subagent-sheet');
+        await click(lead, 'center', `!!${by(sheet)}`);
+        const openSessionNames: string[] = [];
+        for (const [id, accessibleName] of [[a.sessionId, 'Открыть сессию …n-a1b2'], [b.sessionId, 'Открыть сессию Helper session']] as const) {
+          const card = `${sheet} ${hook(`subagent-toggle-host-${id}`)}`;
+          await click(`${card} > summary`, 'center', `${by(card)}?.open===true`);
+          const open = (await accessibility()).find(n => n.role?.value === 'button' && n.name?.value === accessibleName);
+          assert.ok(open,
+            `${phase}: Chromium exposes “${accessibleName}” for the expanded sub-agent`);
+          openSessionNames.push(open.name.value);
+        }
+        const lineage = `${sheet} ${hook(`subagent-toggle-host-${b.sessionId}`)} .ap-sub-from`;
+        await exists(lineage);
+        assert.equal(await guest<string>(`return ${by(lineage)}.textContent`), 'из сессии …n-a1b2');
+        await guest(`${by(lineage)}.scrollIntoView({block:'center'})`);
+        const parentShot = await c.send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(artifacts, 'subagent-parent-ru.png'), Buffer.from(parentShot.data, 'base64'));
+        measurements.push({ phase, openSessionNames });
+        await click(hook('subagent-sheet-close'), 'center', `!${by(sheet)}`);
+      }
+    }
 
     // List filter: one toggle after the segments, in List only.
     const filter = `${hook('plan-view-row')} ${hook('list-filter-unfinished')}`;
@@ -179,7 +237,6 @@ try {
         sameRow:t.top<g.bottom-1,below:t.top>=g.bottom-1&&t.left>=-1,overlap:!(t.left>=g.right-1||t.right<=g.left+1||t.top>=g.bottom-1||t.bottom<=g.top+1),inside:t.right<=w.innerWidth+1&&t.left>=-1,
         height:t.height,width:t.width,segmentFit:segments.every(n=>n.scrollWidth<=n.clientWidth+1),
         segmentLines:segments.map(n=>Math.round(n.getBoundingClientRect().height)),
-        segmentText:segments.map(n=>{const tops=new Set(),walk=d.createTreeWalker(n,4);for(let t=walk.nextNode();t;t=walk.nextNode()){const r=d.createRange();r.selectNodeContents(t);for(const q of r.getClientRects())if(q.width>0)tops.add(Math.round(q.top))}return tops.size}),
         rowWidth:Math.round(r.getBoundingClientRect().width),switchWidth:Math.round(g.width),toggleLeft:Math.round(t.left),
         segmentWidths:segments.map(n=>Math.round(n.getBoundingClientRect().width)),segmentLabels:segments.map(n=>n.textContent)}`);
     assert.deepEqual(row.order, ['plan-view', 'list-filter-unfinished']);
@@ -187,7 +244,7 @@ try {
     assert.equal(row.tag, 'BUTTON'); assert.equal(row.pressed, 'false'); assert.equal(row.name, t.toggle);
     assert.ok(row.inside && !row.overlap && row.segmentFit, JSON.stringify(row));
     // overflow-wrap:anywhere keeps segmentFit true even for a broken word, so each view label must be one line.
-    assert.deepEqual(row.segmentText, [1, 1, 1, 1], `${phase}: every view label on one line ${JSON.stringify(row)}`);
+    assert.deepEqual(await labelLines(), [1, 1, 1, 1], `${phase}: every view label on one line ${JSON.stringify(row)}`);
     // Where the row is too narrow for every label on one line, the toggle takes its own line below the views instead.
     if (size === 320) assert.ok(!row.sameRow && row.below, `${phase}: the toggle drops below the views ${JSON.stringify(row)}`);
     else assert.ok(row.sameRow, `${phase}: the toggle shares the view row ${JSON.stringify(row)}`);
@@ -204,9 +261,14 @@ try {
     await wait(`${by(doneRow)}?.getClientRects().length>0`, 'second press shows all tasks again');
     for (const other of ['map', 'document', 'history']) {
       await view(other);
-      // Document is a reading of its own, without the view row.
-      await wait(other === 'document' ? `!!${by(hook('document-view'))}&&!${by(filter)}` : `!${by(filter)}&&!!${by(`${hook(`plan-view-${other}`)} button[aria-pressed="true"]`)}`, `no toggle in ${other}`);
-      if (other === 'document') { await click(hook('document-back'), 'center', `!!${by(hook('plan-view'))}`); }
+      await wait(`!${by(filter)}&&!!${by(`${hook(`plan-view-${other}`)} button[aria-pressed="true"]`)}`, `no toggle in ${other}`);
+      if (other === 'document' && name === 'panel' && size === 320 && !coarse) {
+        const png = await c.send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(artifacts, `plan-document-switch-${locale}.png`), Buffer.from(png.data, 'base64'));
+      }
+      assert.deepEqual(await labelLines(), [1, 1, 1, 1], `${phase}: all view labels stay on one line with ${other} selected`);
+      assert.deepEqual(await fit(viewButtons), { page: true, clipped: [] }, `${phase}: view buttons fit with ${other} selected`);
+      if (other === 'document') { await click(hook('document-back'), 'center', `!!${by(`${hook('plan-view-map')} button[aria-pressed="true"]`)}`); }
     }
     await view('list'); await exists(filter);
 
@@ -269,6 +331,38 @@ try {
     await click(hook('activity-toggle'), 'center', `${by(hook('activity-toggle'))}.getAttribute('aria-expanded')==='true'`);
     await exists(hook(`activity-revision-${lastRevision}`));
     assert.equal(await activityRequests(), beforeActivity + 1, `${phase}: one activity page`);
+    const activityLine = (revision: number) => `${hook(`activity-revision-${revision}`)} .ap-activity-report`;
+    const relay = activityLine(8), direct = activityLine(4);
+    await wait(`${by(relay)}?.textContent.includes('Helper session')`, 'the live helper title is shown');
+    if (name === 'panel' && size === 390) {
+      await guest(`${by(relay)}.scrollIntoView({block:'center'})`);
+      const png = await c.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(artifacts, `reporters-${locale}-${dark ? 'dark' : 'light'}.png`), Buffer.from(png.data, 'base64'));
+      if (locale === 'en') {
+        const titleFit = (title: string) => guest<{ lines: number; startsBelow: boolean }>(`const walk=d.createTreeWalker(${by(relay)},4),tops=new Set(),title=${js(title)};
+          let firstTop;for(let n=walk.nextNode();n;n=walk.nextNode()){const r=d.createRange();r.selectNodeContents(n);
+            firstTop??=[...r.getClientRects()].find(rect=>rect.width>0)?.top;
+            const i=n.textContent.indexOf(title);if(i<0)continue;r.setStart(n,i);r.setEnd(n,i+title.length);
+            for(const rect of r.getClientRects())if(rect.width>0)tops.add(Math.round(rect.top))}
+          return {lines:tops.size,startsBelow:Math.min(...tops)>firstTop+1}`);
+        assert.deepEqual(await titleFit('Helper session'), { lines: 1, startsBelow: true }, `${phase}: the whole title moves below the phrase's first line`);
+        assert.ok((await accessibility()).some(n => n.name?.value?.includes('Helper session')), `${phase}: the complete name is available to assistive technology`);
+        if (!dark) {
+          const longTitle = 'Helper session for reviewing layouts, copy, forms, confirmation messages and error handling';
+          await evaluate(`const original=qa.workspace;qa.workspace=q=>{const reply=original(q);
+            return reply.sessions?{...reply,sessions:reply.sessions.map(s=>s.id===${js(b.sessionId)}?{...s,title:${js(longTitle)}}:s)}:reply};
+            qa.pushWorkspace();qa.workspace=original`);
+          await wait(`${by(relay)}?.textContent.includes(${js(longTitle)})`, 'the long live title is shown intact');
+          assert.ok((await titleFit(longTitle)).lines > 1, `${phase}: a longer title can still reflow`);
+          assert.deepEqual(await fit(relay), { page: true, clipped: [] }, `${phase}: long title is not clipped`);
+        }
+      }
+    }
+    if (locale === 'ru') {
+      assert.match(await guest<string>(`return ${by(direct)}.textContent`), /от сессии …n-a1b2$/);
+      assert.match(await guest<string>(`return ${by(relay)}.textContent`), /через сессию Website refresh plan coordinator за сессию Helper session$/);
+    }
+    if (locale === 'ru' && compoundCount) assert.match(compoundCount, /1\+ субагентов.*1\u00a0000\+/);
     assert.equal(await deviceWrites(), writes, `${phase}: opening Activity saves no review point`);
     assert.equal(await digestRequests(), digests, `${phase}: opening Activity reads no digest`);
     assert.equal(await guest(`const s=d.querySelector('[data-testid="plan-activity"]').innerText;return /Task IDs|Идентификаторы задач:|任务 ID：/.test(s)`), false, `${phase}: no ID before the control`);
@@ -297,6 +391,31 @@ try {
     measurements.push({ phase, toggle: { width: row.width, height: row.height, sameRow: row.sameRow }, segmentHeights: row.segmentLines, segmentWidths: row.segmentWidths, segmentLabels: row.segmentLabels });
     checks.push(phase);
   }
+  assert.ok(checks.length > 0, 'at least one reading-view case matches');
+
+  // Run once, after the History checks that depend on the fixture's original revision.
+  phase = 'List filter focus across a new revision';
+  await view('list');
+  const filter = hook('list-filter-unfinished');
+  const filterFocused = () => guest<boolean>(`return d.hasFocus() && d.activeElement === ${by(filter)}`);
+  const focusFilter = async () => {
+    await guest(`${by(filter)}.focus()`);
+    assert.ok(await filterFocused(), 'Unfinished owns focus before the poll');
+  };
+  const revisionPainted = () => `${by('article[data-reading]')}?.dataset.revision==='${rev}' && ${by(filter)}`;
+  await focusFilter();
+  apply({ op: 'change', changes: [{ id: 'launch', status: 'working' }] }, actor, undefined, capture);
+  await evaluate(`qa.tick(${js(surface)})`);
+  await wait(revisionPainted(), 'new revision and rebuilt Unfinished filter');
+  const populated = await filterFocused();
+
+  await focusFilter();
+  apply({ op: 'revise', items: [] }, actor, undefined, capture);
+  await evaluate(`qa.tick(${js(surface)})`);
+  await wait(`${revisionPainted()} && ${by('.ap-tasks[data-complete]')} && !${by('ul.ap-items')}`, 'complete empty Tasks section and rebuilt Unfinished filter');
+  assert.deepEqual({ populated, empty: await filterFocused() }, { populated: true, empty: true }, 'Unfinished keeps focus across populated and empty revision repaints');
+  checks.push(phase);
+
   assert.deepEqual(c.errors, []);
   writeFileSync(join(artifacts, 'reading-views.json'), JSON.stringify({ chromium: browser.version, checks, measurements }, null, 2) + '\n');
   console.log(`Reading views rendered QA passed (${checks.length} cases).`);

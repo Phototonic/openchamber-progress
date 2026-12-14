@@ -35,27 +35,32 @@ const ITEMS = [{ id: 'task-a', title: 'Draft', kind: 'task' as const, status: 'p
 const overlay = (base: unknown) => { const v = structuredClone(base) as Rec; Object.assign(v, { storeId: 'store-1', source: SRC, sourceBinding: { sourceId: SRC, verified: true } }); return v; };
 type Ui = { n: number };
 
-function controller(surface: 'panel' | 'status' = 'panel', capable = true, searching = false, inbox = false, plural = false, listOwned = false) {
+function controller(surface: 'panel' | 'status' = 'panel', capable = true, searching = false, inbox = false, plural = false, listOwned = false, { retainConfirmedOnReset = false } = {}) {
   const listeners: Record<string, (v?: any) => void> = {};
   const requests: GuestRequest[] = [];
   const el = (): any => ({ dataset: {}, children: [], append() {}, replaceChildren() {}, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [], contains: () => false, getAnimations: () => [] });
   const mount = el();
   const document = { documentElement: el(), head: el(), body: el(), visibilityState: 'visible', activeElement: null, getElementById: (id: string) => id === 'root' ? mount : {}, addEventListener() {}, scrollingElement: { scrollTop: 0 } };
-  const state = { token: 'intent-pending', overlay: overlay(INTENT_PENDING) as Rec | null, revision: 3, capture: true, store: 'store-1' };
-  const plan = () => ({ ...summary('plan-alpha', ITEMS, { revision: state.revision, cleanup: { state: 'visible', revision: 0 } } as never), ...(state.token ? { delegationToken: state.token } : {}) });
+  const state = { token: 'intent-pending', overlay: overlay(INTENT_PENDING) as Rec | null, revision: 3, cleanupRev: 0, capture: true, store: 'store-1', refreshList: false };
+  const cleanupState = () => ({ state: 'visible' as const, revision: state.cleanupRev });
+  const plan = () => ({ ...summary('plan-alpha', ITEMS, { revision: state.revision, cleanup: cleanupState() }), ...(state.token ? { delegationToken: state.token } : {}) });
   // Only the list carries `delegationToken` (service/server.ts); /v1/plan answers the plan without it, the token rides in the overlay.
-  const detailPlan = () => { const { delegationToken: _token, ...rest } = plan() as Rec; return rest; };
-  const normal = (q: GuestRequest) => reply({ ...planPage(detailPlan() as never, ITEMS, [], undefined, []), captureEnabled: state.capture,
-    storeId: state.store,
-    ...(q.query?.delegationIntent === '1' && state.overlay ? { delegationIntent: { ...state.overlay, storeId: state.store } } : {}),
-    ...(q.query?.delegationIntent === '2' && state.overlay ? { labelledDelegations: { ...state.overlay, storeId: state.store } } : {}) });
+  const detailPlan = () => { const { delegationToken: _token, ...rest } = plan(); return rest; };
+  const normal = (q: GuestRequest) => {
+    // Unlike the service's hash, the fixture token can stay fixed across identity
+    // and revision changes, so each cache guard must independently refuse reuse.
+    const intent = state.overlay && { ...state.overlay, storeId: state.store, revision: state.revision, cleanup: cleanupState() };
+    return reply({ ...planPage(detailPlan(), ITEMS, [], undefined, []), captureEnabled: state.capture, storeId: state.store,
+      ...(q.query?.delegationIntent === '1' && intent ? { delegationIntent: intent } : {}),
+      ...(q.query?.delegationIntent === '2' && intent ? { labelledDelegations: intent } : {}) });
+  };
   let detail: (q: GuestRequest) => Promise<GuestRequestResult> | GuestRequestResult = normal;
   const host = {
     serviceRequest: async (q: GuestRequest) => {
       requests.push(q);
       if (q.path === '/health') return reply({ ...HEALTH, ...(capable ? { delegationIntent: 1 } : {}), ...(plural ? { labelledDelegations: 1 } : {}) });
       if (q.path === '/v1/setup') return reply(setupRead());
-      if (q.path === '/v1/plans') return reply({ ...plansPage([plan() as never]), captureEnabled: state.capture, storeId: state.store });
+      if (q.path === '/v1/plans') return reply({ ...plansPage([plan()]), captureEnabled: state.capture, storeId: state.store });
       if (q.path === '/v1/plan') return detail(q);
       return reply({ error: 'not-found' }, 404);
     },
@@ -64,7 +69,14 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
     onReady: (fn: any) => { listeners.ready = fn; }, onSession: (fn: any) => { listeners.session = fn; }, onDirectory: (fn: any) => { listeners.directory = fn; },
   };
   const exports: any = {};
-  runInNewContext(ts.transpileModule(readFileSync(new URL('../../ui/shared/app.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
+  let app = readFileSync(new URL('../../ui/shared/app.ts', import.meta.url), 'utf8');
+  if (retainConfirmedOnReset) {
+    // A real store change clears this cache as well as changing identity. Disable just
+    // that eviction in the VM to exercise the independent lookup guard with a leftover entry.
+    assert.equal(app.split('confirmedTokens.clear();').length, 2);
+    app = app.replace('confirmedTokens.clear();', '');
+  }
+  runInNewContext(ts.transpileModule(app, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
     AbortController, exports, document, navigator: {}, window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } }, queueMicrotask, performance, console, setTimeout: () => 1, clearTimeout() {},
     require: (name: string) => {
       if (name in appCountsModules) return appCountsModules[name];
@@ -82,7 +94,6 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
       if (name === './session-context.ts') return sessionContext;
       if (name === './components.ts') return { el, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };
       if (name === './live.ts') return { LiveWorkspace: class { snapshot = EMPTY_LIVE; sessionSubscriptionCount = 0; start() {} restart() {} want() {} dispose() {} } };
-      if (name === './official.ts') return { OfficialMainState: class { check = async () => ({ next: null, apply: () => false }); } };
       return {};
     },
   });
@@ -99,12 +110,13 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
   const spec: ViewSpec<Ui> = {
     surface, maxSessionSubscriptions: 2, initialUi: () => ({ n: 0 }),
     scope: ({ session }) => session ? { session: session.id } : null,
-    wantProjects: () => [], wantDetails: (c) => surface === 'status' ? [] : c.read?.plans.slice(0, 1) ?? [],
+    wantProjects: () => [], wantDetails: (c) => c.read?.plans.slice(0, 1) ?? [],
     ...(searching ? {
       // Only the open plan's bounded head may update its overlay; requests remain token-free,
       // like SearchController.selectedPlan(). Rendered QA exercises the actual board.
       wantDetails: searchPlan,
-      freshness: () => async () => ({ state: 'fresh' as const, captureEnabled: state.capture }),
+      // refreshList models the board's Plans list refresh alongside relation heads.
+      freshness: () => state.refreshList ? null : async () => ({ state: 'fresh' as const, captureEnabled: state.capture }),
       refreshDetails: searchPlan,
       reading: (c: ViewContext<Ui>) => ({ plan: c.read?.plans[0]?.key ?? '', scope: `search:${c.ui.n}` }),
     } : {}),
@@ -125,7 +137,8 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
     route: (r: typeof detail) => { detail = r; }, normal,
     get plan() { return listed(); },
     get detail() { return vc.detail(listed()); },
-    get intent() { const d = vc.detail(listed()); return d?.state === 'ready' ? currentIntent(searching ? vc.detailPlan(listed()) ?? listed() : listed(), d.value) : null; },
+    get detailPlan() { return vc.detailPlan(listed()); },
+    get intent() { const d = vc.detail(listed()); return d?.state === 'ready' ? currentIntent(searching && !listOwned ? vc.detailPlan(listed()) ?? listed() : listed(), d.value) : null; },
     reads: () => requests.filter((q) => q.path === '/v1/plan').length,
     stop: () => listeners.pagehide(),
     leave: () => vc.setUi({ n: vc.ui.n + 1 }),
@@ -138,13 +151,13 @@ test('an unchanged first-page head reply repaints nothing, even right after a de
   try {
     c.ready(); await settle();
     const detail = (c.detail as { value: PlanDetail }).value;
-    await c.poll(); // the first head confirms this plan's token
-    assert.equal(c.intent?.state, 'waiting');
+    assert.equal(c.intent?.state, 'waiting', 'the listed token already authorizes the matching overlay');
     for (let i = 0; i < 2; i++) {
       const paints = c.paints();
       await c.poll();
       assert.equal(c.paints() - paints, 0, `poll ${i + 1} sent an unchanged head and must not repaint`);
     }
+    assert.equal(c.intent?.state, 'waiting');
     // A capture toggle re-reads the full detail at the same revision and token. The head that follows is unchanged.
     c.state.capture = false;
     await c.poll(); await settle();
@@ -166,15 +179,19 @@ test('an unchanged first-page head reply repaints nothing, even right after a de
   } finally { c.stop(); }
 });
 
+function holdPlanReads(c: ReturnType<typeof controller>) {
+  const held: { q: GuestRequest; resolve: (r: GuestRequestResult) => void }[] = [];
+  c.route(q => new Promise(resolve => held.push({ q, resolve })));
+  return { c, held, release: (i: number) => held[i].resolve(c.normal(held[i].q)) };
+}
+
 /** Search-mode controller held at a capture toggle, so a detail read and a head can land in a chosen order. */
 async function heldAfterToggle() {
   const c = controller('panel', true, true);
   c.ready(); await settle();
   await c.poll(); // the first head confirms the declared token
   assert.equal(c.intent?.state, 'waiting');
-  const held: { q: GuestRequest; resolve: (r: GuestRequestResult) => void }[] = [];
-  c.route(q => new Promise(resolve => held.push({ q, resolve })));
-  return { c, held, release: (i: number) => held[i].resolve(c.normal(held[i].q) as GuestRequestResult) };
+  return holdPlanReads(c);
 }
 
 test('a head that overtakes a detail read stored under the old token retires its note, not the next head', async () => {
@@ -206,6 +223,87 @@ test('a same-revision re-read under a different, unconfirmed token stays stale u
     await c.poll();
     release(1); await settle(); // the next head confirms it
     assert.equal(c.intent?.state, 'waiting');
+  } finally { c.stop(); }
+});
+
+test('a search detail at a new progress revision cannot reuse the confirmed token', async () => {
+  const { c, release } = await heldAfterToggle();
+  try {
+    c.state.capture = false;
+    await c.poll(); // start a full read without sending a fresh head
+    c.state.revision++;
+    release(0); await settle();
+    assert.equal(c.detailPlan?.revision, c.state.revision);
+    assert.equal(c.intent?.state, 'stale');
+    await c.poll();
+    release(1); await settle();
+    assert.equal(c.intent?.state, 'waiting', 'the token is usable after a head confirms the new revision');
+  } finally { c.stop(); }
+});
+
+test('an inbox detail at a new cleanup revision cannot reuse the confirmed token', async () => {
+  const c = controller('panel', true, false, true);
+  try {
+    c.ready(); await settle();
+    await c.poll();
+    assert.equal(c.intent?.state, 'waiting');
+    const { held, release } = holdPlanReads(c);
+    c.state.capture = false;
+    await c.poll(); // the list still has the old cleanup revision; hold its head and the full read
+    assert.equal(held.length, 2);
+    c.state.cleanupRev++;
+    release(1); await settle(); // the full read sees the new cleanup revision before the head does
+    assert.equal(c.detailPlan?.cleanup?.revision, c.state.cleanupRev);
+    assert.equal(c.intent?.state, 'stale');
+    release(0); await settle();
+  } finally { c.stop(); }
+});
+
+test('an inbox detail cannot reuse another store identity’s confirmed token even if eviction is bypassed', async () => {
+  const c = controller('panel', true, false, true, false, false, { retainConfirmedOnReset: true });
+  try {
+    c.ready(); await settle();
+    await c.poll();
+    assert.equal(c.intent?.state, 'waiting');
+    const { held, release } = holdPlanReads(c);
+    c.state.store = 'store-2';
+    await c.poll();
+    assert.equal(held.length, 2);
+    release(1); await settle(); // admit new-store detail while its first head is still held
+    assert.equal(c.detail?.state, 'ready');
+    assert.equal(c.intent?.state, 'stale');
+    release(0); await settle();
+    await c.poll();
+    release(2); await settle();
+    assert.equal(c.intent?.state, 'waiting');
+  } finally { c.stop(); }
+});
+
+test('a head drops a superseded token while the same detail refresh is pending', async () => {
+  const c = controller('panel', true, true, false, false, true);
+  try {
+    c.ready(); await settle();
+    await c.poll();
+    assert.equal(c.detailPlan?.delegationToken, c.state.token);
+    const { held, release } = holdPlanReads(c);
+    c.state.refreshList = true;
+    c.state.token = 'intent-reserved'; // list drives a token-only refresh; the ready detail stays painted
+    await c.poll();
+    assert.equal(held.length, 2);
+    // The service derives the list and head tokens from the same overlay. Here the first head deliberately
+    // answers with the stored token so it survives until the second head sees the superseding overlay.
+    release(0); await settle();
+    const detail = c.detail;
+    assert.equal(detail?.state, 'ready');
+    assert.equal(c.detailPlan?.delegationToken, 'intent-pending');
+    c.state.refreshList = false;
+    await c.poll(); // this head both starts and ends while the same full read is pending
+    assert.equal(held.length, 3);
+    c.state.overlay = overlay(INTENT_CANCELLED);
+    release(2); await settle();
+    assert.equal(c.detail, detail, 'the refreshing detail was not replaced by the head');
+    assert.equal(c.detailPlan?.delegationToken, undefined, 'pending detail cannot keep a token superseded by the head');
+    release(1); await settle();
   } finally { c.stop(); }
 });
 
@@ -417,6 +515,26 @@ test('a token-only change retires the note before the reply and keeps the tasks 
     assert.equal((c.detail as { value: PlanDetail }).value.revision, 3);
   } finally { c.stop(); }
 });
+
+for (const [surface, extraReads] of [['status', 0], ['panel', 1]] as const) {
+  test(`${surface === 'status' ? 'Work Status keeps cached detail' : 'Rail refreshes detail'} on a token-only list change`, async () => {
+    const c = controller(surface);
+    try {
+      c.ready(); await settle();
+      assert.equal(c.detail?.state, 'ready');
+      const reads = c.reads();
+      // A list response can carry a token even when the surface didn't opt in.
+      c.state.token = 'intent-cancelled'; c.state.overlay = overlay(INTENT_CANCELLED);
+      await c.poll();
+      assert.equal(c.plan.delegationToken, 'intent-cancelled');
+      assert.equal(c.reads() - reads, extraReads);
+
+      c.state.revision++;
+      await c.poll();
+      assert.equal(c.reads() - reads, extraReads + 1, 'a new progress revision still refreshes detail');
+    } finally { c.stop(); }
+  });
+}
 
 test('a failed token refresh keeps the tasks without a note and retries after the next list read', async t => {
   const settleBusy = storeBusyClock(t, settle);

@@ -132,6 +132,14 @@ summary:focus-visible,.ap-link:focus-visible,pre:focus-visible,.ap-tasks-h:focus
 .ap-region-h:focus{outline:none;box-shadow:inset 0 0 0 2px var(--oc-focus)}
 :is([data-testid="plan-title"],[data-testid="status-plan-title"],[data-testid="setup-status-heading"],[data-testid="setup-needed"],[data-testid="empty-state"],[data-testid="unscoped-state"]):focus{outline:none;box-shadow:0 0 0 2px var(--oc-focus);border-radius:4px}
 .ap-handoff-notice{margin:0}
+/* Apply both theme colors at once. The kit's button transition can leave light text
+   on a light surface (or dark text on a dark one) while the rest of the guest switches. */
+:root .oc-sdk-btn{transition:none}
+/* Use readable muted text for disabled or busy footer alerts in light mode only;
+   keep the kit's half opacity in dark mode. Forced colours use GrayText below. */
+@media(forced-colors:none){
+:root[data-oc-theme="light"] .ap-footer-alerts .oc-sdk-btn:is(:disabled,[aria-disabled="true"]){color:var(--oc-muted);opacity:1}
+}
 /* SDK widgets mark focus only with the hover tint (or not at all): the app adds a focus-token ring */
 .ap .oc-sdk-btn:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-plan-list [role="listbox"]:focus-visible [role="option"][data-active="true"]{box-shadow:inset 0 0 0 2px var(--oc-focus)}
@@ -758,6 +766,7 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-rfacts-term{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px}
 .ap-rfacts-term .ap-info-btn{width:20px;height:20px}
 .ap-rfacts-lines{display:flex;flex-direction:column;gap:2px}
+.ap-report-name{display:inline-block;max-inline-size:100%;vertical-align:top;overflow-wrap:anywhere}
 .ap-rfacts .ap-reasons{font-size:12px}
 @media(max-width:300px){.ap-rfacts,.ap-facts{grid-template-columns:minmax(0,1fr)}.ap-rfacts dd{margin-bottom:4px}.ap-trow-body{padding-left:0}}
 .ap-rcopy-open{display:inline-flex;align-items:center;gap:6px;width:fit-content;max-width:100%;white-space:normal;text-align:start;min-height:26px;padding:0 9px;border:1px solid var(--oc-border);border-radius:6px;background:var(--oc-bg);color:var(--oc-fg);font:inherit;font-size:12px;cursor:pointer}
@@ -990,13 +999,23 @@ ${PHONE_CSS}
 .ap-plan-top>[data-testid="surface-more"] button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-plan-top .ap-plan-title{font-size:16px;line-height:1.3}
 /* One segmented control, drawn like the kit's tracked tabs: a faint track, the chosen view raised */
-.ap-surface-view-switch .oc-sdk-btn[data-size]{position:relative;white-space:normal;min-height:28px;height:auto;max-width:100%;overflow-wrap:anywhere;border-radius:calc(var(--oc-radius,9px) - 2px);color:var(--oc-muted);font-size:12px}
+.ap-surface-view-switch .oc-sdk-btn[data-size]{position:relative;white-space:nowrap;min-height:28px;height:auto;border-radius:calc(var(--oc-radius,9px) - 2px);color:var(--oc-muted);font-size:12px}
 .ap-surface-view-switch .oc-sdk-btn:hover{color:var(--oc-fg)}
 .ap-surface-view-switch .oc-sdk-btn[aria-pressed="true"]{background:var(--oc-sdk-raised-bg,var(--oc-bg));border-color:var(--oc-border);box-shadow:var(--oc-sdk-raised-lift,none);color:var(--oc-fg);font-weight:600}
-.ap[data-surface="panel"] .ap-surface-view-switch{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%}
+.ap[data-surface="panel"] .ap-surface-view-switch{width:100%}
+/* Share spare rail width, but wrap whole buttons before squeezing any label. */
+.ap[data-surface="panel"] .ap-surface-view-switch>span{flex:1 0 auto}
 .ap[data-surface="panel"] .ap-surface-view-switch .oc-sdk-btn{width:100%;padding-inline:4px}
 .ap[data-surface="panel"] .ap-map-toolbar{flex-wrap:wrap}
 .ap[data-surface="panel"] .ap-map-toolbar>.ap-surface-view-switch{flex-basis:100%}
+/* Reuse the wide Map toolbar on a landscape touch rail with a footer. Keep controls in
+   their existing order and let them wrap when labels or safe areas take the spare width. */
+@media (orientation:landscape){
+  @container ap-map (min-width:620px){
+    .ap[data-surface="panel"]:has(>.ap-rail-footer) .ap-map[data-pointer="coarse"] .ap-map-toolbar{display:flex;padding-block:2px}
+    .ap[data-surface="panel"]:has(>.ap-rail-footer) .ap-map[data-pointer="coarse"] .ap-map-toolbar>.ap-surface-view-switch{width:max-content;max-width:100%;flex:1 0 auto}
+  }
+}
 .ap-quiet-check{display:inline-flex;align-items:center;gap:5px;min-height:32px;font-size:12px;color:var(--oc-fg);cursor:pointer}
 .ap-quiet-check:has(:focus-visible){outline:2px solid var(--oc-focus);outline-offset:2px;border-radius:4px}
 .ap-quiet-track{display:flex;align-items:center;flex:none;width:26px;height:15px;border:1px solid var(--oc-border);border-radius:999px;padding:2px;color:var(--oc-muted)}
@@ -1073,11 +1092,10 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 @media(max-width:819px){.ap-board-picker{display:block}.ap-board>.ap-plan-list>.ap-board-project{display:none}.ap-board:has(.ap-document-view){grid-template-rows:auto minmax(0,1fr)}}
 @media(max-width:500px){.ap-board-bar .ap-search-field,.ap-library-title{flex-basis:100%}.ap-library-actions{gap:2px}.ap-more-popup{max-width:min(232px,calc(100vw - 40px))}}
 @media(max-width:320px){.ap-library-actions{justify-content:flex-end;flex:1 1 auto}.ap-board-bar .ap-search-row{gap:4px}.ap-filters-trigger{padding-inline:6px}}
-/* Two segments per row when there is room for both 44px targets and the 2px gap. */
-@media(max-width:240px){.ap[data-surface="panel"] .ap-surface-view-switch{grid-template-columns:repeat(auto-fit,minmax(min(100%,max(44px,calc((100% - 2px) / 2))),1fr))}}
 @media(pointer:coarse){.ap-more-row,.ap-more .ap-actions-btn,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-view-filter,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn{min-height:44px;min-width:44px}}
 [data-device-pointer="coarse"] :is(.ap-more-row,.ap-more .ap-actions-btn,.ap-quiet-check,.ap-library-actions .ap-inbox-toggle,.ap-surface-view-switch .oc-sdk-btn,.ap-view-filter,.ap-plan-top>[data-testid="surface-more"] .oc-sdk-btn){min-height:44px;min-width:44px}
 @media(forced-colors:active){
+:root[data-oc-theme] .oc-sdk-btn:is(:disabled,[aria-disabled="true"]){color:GrayText;opacity:1}
 .ap-more-popup,.ap-more .ap-actions-btn,.ap-surface-view-switch .oc-sdk-btn,.ap-view-filter{border:1px solid ButtonText}
 .ap-view-filter[aria-pressed="true"],.ap-activity-button[aria-pressed="true"]{border-color:Highlight;outline:1px solid Highlight;outline-offset:-2px;forced-color-adjust:none;background:Canvas;color:Highlight}
 .ap-view-filter:focus-visible{outline:2px solid Highlight;outline-offset:2px}

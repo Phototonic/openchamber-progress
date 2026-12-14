@@ -83,7 +83,7 @@ test('actual Status height: each disclosure layout requests once; repaints and r
   for (let i = 0; i < 5; i++) {
     previous.isConnected = false;
     const current = root();
-    spec.afterPaint!(current as unknown as HTMLElement, vc);
+    spec.afterPaint!(current as unknown as HTMLElement, vc, 0, null);
     const start = sent.length;
     current.dispatchEvent(new Event('toggle')); // restored open state, already measured by paint
     assert.equal(sent.length, start);

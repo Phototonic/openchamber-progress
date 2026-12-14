@@ -36,7 +36,8 @@ import {
 //     refused, and nothing is started for them.
 // Developed without a local Windows machine: it has been iterated through the native job only.
 //
-// Stays unverified by this file (the compatibility guide records it): a real standalone `openspec.exe` on Windows,
+// The separate real-release suite exercises standalone `openspec.exe`.
+// Stays unverified (the compatibility guide records it):
 // other package managers' layouts, and the reader's race on Windows (a link swapped in between its inspection of a
 // path and the opening of the file).
 
@@ -332,7 +333,7 @@ test('the run folder module on a real file system: nothing is removed before the
   // A leftover of an earlier service run: the junction goes as a link, the folder after it, the target stays.
   const left = await acquire();
   const later = createRunFolders({ environment, now: () => Date.now() + 365 * 24 * 3600 * 1000 });
-  assert.deepEqual(await later.clearLeftovers(), { cleared: 1, left: [] });
+  assert.deepEqual(await later.clearLeftovers(), { state: 'examined', cleared: 1, left: [] });
   assert.equal(existsSync(left.directory), false);
   intact('after clearing a leftover');
   assert.deepEqual(readdirSync(r.runsDir), []);
@@ -539,4 +540,4 @@ test('network and device forms of the search path and of the folders are refused
   control.copy.remove();
 });
 
-test('not verified here: a real standalone openspec.exe on Windows, other package managers\' layouts, and the reader\'s race on Windows between inspecting a path and opening the file', { todo: 'stated limits of the native proof; see the compatibility guide' });
+test('not verified here: other package managers\' layouts and the reader\'s race on Windows between inspecting a path and opening the file', { todo: 'stated limits of the native proof; see the compatibility guide' });

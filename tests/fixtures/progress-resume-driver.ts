@@ -8,10 +8,11 @@ import { OpenCode } from '@opencode/client';
 import { ProgressStatus } from '../../plugin/status.ts';
 import { runResumeRegression } from './progress-resume-regression.ts';
 import { requireRuntimeVersion } from './runtime-version.ts';
+import { readActivityEvents, readSettledActivityEvents } from './subagent-activity-events.ts';
 
 const root = process.argv[2];
 const report: any = { isolation: {}, controls: {}, events: [] };
-const records = (): any[] => fs.existsSync(`${root}/events.jsonl`) ? fs.readFileSync(`${root}/events.jsonl`, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
+const records = () => readActivityEvents(root);
 const waitFor = async (condition: () => boolean | Promise<boolean>) => {
   const deadline = Date.now() + 30000;
   while (Date.now() < deadline) {
@@ -136,7 +137,7 @@ try {
     try { await exit; } finally { clearTimeout(timer); }
   }
   report.hostStopped = child.exitCode !== null || child.signalCode !== null;
-  const all = records();
+  const all = readSettledActivityEvents(root, report);
   report.observerDisposed = all.some(e => e.type === 'disposed');
   const ids = new Map<string, number>();
   report.events = all.map(e => {

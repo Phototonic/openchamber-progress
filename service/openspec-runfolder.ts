@@ -18,7 +18,8 @@ import { promises as fsp, realpath as realpathCallback } from 'node:fs';
 import path from 'node:path';
 import {
   RUNTIME_FOLDER, RUN_FOLDER_CLEAR_AFTER_MS, isRunFolderName,
-  type ConfinedRoot, type RouteReason, type RunFolder, type RunFolderDiagnostic, type RunFolders, type RuntimeEnvironment,
+  type ConfinedRoot, type RouteReason, type RunFolder, type RunFolderAcquire, type RunFolderClearResult,
+  type RunFolderDiagnostic, type RunFolders, type RuntimeEnvironment,
 } from '../shared/openspec.ts';
 import { isSupportedDirectory, type EntryKind } from './openspec-root.ts';
 
@@ -108,11 +109,26 @@ export interface ServiceRunFolder extends RunFolder {
    */
   unchanged(): Promise<boolean>;
 }
+export type RunAcquireCause = 'EACCES' | 'EPERM' | 'ELOOP';
+type AcquireRefusal = Extract<RunFolderAcquire, { ok: false }> & { cause?: RunAcquireCause };
 export type ServiceRunAcquire =
   | { ok: true; run: ServiceRunFolder }
-  | { ok: false; reason: Extract<RouteReason, 'runtime-folder-unusable' | 'runtime-folder-in-root' | 'link-not-created'> };
+  | AcquireRefusal;
+type AcquireTarget = {
+  link: ConfinedRoot | null;
+  readFor: ConfinedRoot;
+  /** Called by the owner of the first-command clearing pass, even if it finishes after the command stops waiting. */
+  onClear?: (result: RunFolderClearResult) => void;
+};
 export interface ServiceRunFolders extends RunFolders {
-  acquire(target: { link: ConfinedRoot | null; readFor: ConfinedRoot }): Promise<ServiceRunAcquire>;
+  acquire(target: AcquireTarget): Promise<ServiceRunAcquire>;
+}
+
+function acquireRefusal(reason: AcquireRefusal['reason'], error?: unknown): AcquireRefusal {
+  const code = codeOf(error);
+  return code === 'EACCES' || code === 'EPERM' || code === 'ELOOP'
+    ? { ok: false, reason, cause: code }
+    : { ok: false, reason };
 }
 
 export interface RunFoldersOptions {
@@ -183,10 +199,10 @@ type Prepared =
   | { state: 'ready'; runs: string; spelledRuns: string }
   | { state: 'absent' }
   | { state: 'refused'; reason: Refusal };
-interface ClearResult { cleared: number; left: { name: string; diagnostic: RunFolderDiagnostic }[] }
 type Removal = { removed: boolean; diagnostic: RunFolderDiagnostic | null };
 
 const MAX_LEFTOVERS_EXAMINED = 1000;
+const emptyClear = (state: RunFolderClearResult['state']): RunFolderClearResult => ({ state, cleared: 0, left: [] });
 
 export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders {
   const fs = options.fs ?? nodeRunFs();
@@ -201,8 +217,9 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
   const attempts = Number.isFinite(requested) ? Math.max(1, Math.min(10, Math.floor(requested))) : 4;
   const budget = options.clearBudgetMs !== undefined && Number.isFinite(options.clearBudgetMs) ? Math.max(0, options.clearBudgetMs) : CLEAR_BUDGET_MS;
   const linkName = RUNTIME_FOLDER.linkName;
-  let clearedOnce: Promise<ClearResult> | null = null;
+  let clearedOnce: Promise<void> | null = null;
   let clearWaitSpent = false;
+  let reportedUnexamined = false;
 
   // ---- Locating the runtime folder -----------------------------------------------------------
 
@@ -248,7 +265,12 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
 
   async function protectedForms(): Promise<string[]> {
     const forms: string[] = [];
-    for (const folder of env.protectedFolders) {
+    let folders: readonly string[];
+    try { folders = env.protectedFolders; } catch {
+      // Protected-folder discovery reports its own failure. Its filesystem code does not describe the runtime folder.
+      throw new Error('protected-folders-unavailable');
+    }
+    for (const folder of folders) {
       forms.push(folder);
       try { forms.push(await resolveProspective(folder)); } catch { /* the form as given still counts */ }
     }
@@ -300,7 +322,7 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
     for (const element of chain.slice(1)) {
       if (await fs.lstat(element) !== null) continue;
       if (!create) return { state: 'absent' };
-      try { await makeFolder(element); } catch { return unusable; }
+      await makeFolder(element);
     }
     const baseReal = localForm(flavor, await fs.realpath(last));
     if (baseReal === null) return unusable;
@@ -313,7 +335,7 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
     for (const folder of [runtime, runs]) {
       if (await fs.lstat(folder) === null) {
         if (!create) return { state: 'absent' };
-        try { await makeFolder(folder); } catch { return unusable; }
+        await makeFolder(folder);
       }
       if (!await usableDirectory(folder)) return unusable;
     }
@@ -383,14 +405,11 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
     return failed === null ? { removed: true, diagnostic: null } : left(failed);
   }
 
-  async function clearIn(runs: string): Promise<ClearResult> { return (await clearPass(runs)).result; }
-
-  /** `listed` is false when the dedicated parent could not be listed: nothing was examined, so the pass proved nothing. */
-  async function clearPass(runs: string): Promise<{ result: ClearResult; listed: boolean }> {
-    const result: ClearResult = { cleared: 0, left: [] };
+  async function clearPass(runs: string): Promise<RunFolderClearResult> {
     let names: string[];
-    try { names = (await fs.readdir(runs)).sort().slice(0, MAX_LEFTOVERS_EXAMINED); } catch { return { result, listed: false }; }
-    for (const name of names) {
+    try { names = (await fs.readdir(runs)).sort(); } catch { return emptyClear('unexamined'); }
+    const result = emptyClear(names.length > MAX_LEFTOVERS_EXAMINED ? 'capped' : 'examined');
+    for (const name of names.slice(0, MAX_LEFTOVERS_EXAMINED)) {
       try {
         const directory = P.join(runs, name);
         const s = await fs.lstat(directory);
@@ -403,27 +422,36 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
         else if (removal.diagnostic !== null) result.left.push({ name, diagnostic: removal.diagnostic });
       } catch { result.left.push({ name, diagnostic: 'link-not-removed' }); }
     }
-    return { result, listed: true };
+    return result;
   }
 
   // ---- Public --------------------------------------------------------------------------------
 
-  async function acquire(target: { link: ConfinedRoot | null; readFor: ConfinedRoot }): Promise<ServiceRunAcquire> {
+  async function acquire(target: AcquireTarget): Promise<ServiceRunAcquire> {
     const watched = target.link !== null && target.link !== target.readFor ? [target.readFor, target.link] : [target.readFor];
+    const reportClear = (result: RunFolderClearResult): void => {
+      if (target.onClear === undefined) return;
+      if (result.state === 'unexamined' && reportedUnexamined) return;
+      reportedUnexamined = result.state === 'unexamined';
+      try { target.onClear(result); } catch { /* diagnostics must not affect acquisition */ }
+    };
+    const refusePreparation = (reason: Refusal, error?: unknown): AcquireRefusal => {
+      if (clearedOnce === null) reportClear(emptyClear('unexamined'));
+      return acquireRefusal(reason, error);
+    };
     let prepared: Prepared;
-    try { prepared = await prepare(true, watched); } catch { return { ok: false, reason: 'runtime-folder-unusable' }; }
-    if (prepared.state === 'refused') return { ok: false, reason: prepared.reason };
-    if (prepared.state === 'absent') return { ok: false, reason: 'runtime-folder-unusable' };
+    try { prepared = await prepare(true, watched); } catch (error) { return refusePreparation('runtime-folder-unusable', error); }
+    if (prepared.state === 'refused') return refusePreparation(prepared.reason);
+    if (prepared.state === 'absent') return refusePreparation('runtime-folder-unusable');
     // The first command of a service run clears old leftovers; concurrent first commands wait for the same pass.
     // A pass that could not list the parent is not remembered, so the next command tries again. No command waits
     // longer than the budget for it: a slow or hung file system must not hold every command, and a pass that
-    // goes on after the budget runs unawaited (its failure is swallowed here).
+    // goes on after the budget runs unawaited and still reports when it finishes.
     if (clearedOnce === null) {
-      const forget = (pass: Promise<ClearResult>): void => { if (clearedOnce === pass) clearedOnce = null; };
-      const pass: Promise<ClearResult> = clearPass(prepared.runs).then(
-        ({ result, listed }) => { if (!listed) forget(pass); return result; },
-        (): ClearResult => { forget(pass); return { cleared: 0, left: [] }; },
-      );
+      const pass = clearPass(prepared.runs).catch(() => emptyClear('unexamined')).then(result => {
+        if (result.state === 'unexamined') clearedOnce = null;
+        reportClear(result);
+      });
       clearedOnce = pass;
     }
     if (!clearWaitSpent) {
@@ -445,7 +473,7 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
         directory = P.join(prepared.runs, name);
         if (await makeFolder(directory)) folder = await fs.lstat(directory);
       }
-    } catch { return { ok: false, reason: 'runtime-folder-unusable' }; }
+    } catch (error) { return acquireRefusal('runtime-folder-unusable', error); }
     if (folder === null) return { ok: false, reason: 'runtime-folder-unusable' };
     const created = folder;
     if (created.kind !== 'directory' || (flavor === 'posix' && (fs.uid === null || created.uid !== fs.uid || (created.mode & 0o022) !== 0))) {
@@ -455,28 +483,30 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
     // The command's working directory is the resolved folder, and must be the folder just made.
     let resolved: string | null = null;
     let plain: string | null = null;
+    let resolveError: unknown;
     try {
       resolved = localForm(flavor, await fs.realpath(directory));
-      plain = localForm(flavor, await fs.realpathPlain(directory));
-    } catch { /* judged below */ }
+      try { plain = localForm(flavor, await fs.realpathPlain(directory)); } catch { /* optional alternate spelling */ }
+    } catch (error) { resolveError = error; }
     if (resolved === null || !samePath(flavor, resolved, directory)) {
       await dismantle(directory, { folder: created, link: null, target: null }).catch(() => undefined);
-      return { ok: false, reason: 'runtime-folder-unusable' };
+      return acquireRefusal('runtime-folder-unusable', resolveError);
     }
 
     let linkStat: RunStat | null = null;
     const spellings: string[] = [];
     if (target.link !== null) {
       const linkPath = P.join(directory, linkName);
+      let linkError: unknown;
       try {
         // The only thing ever created in a run folder. If this fails nothing stands in its place.
         await fs.makeLink(target.link.facts.confinementBase, linkPath);
         linkStat = await fs.lstat(linkPath);
-      } catch { linkStat = null; }
+      } catch (error) { linkError = error; }
       if (linkStat === null || linkStat.kind !== 'link') {
         // Whatever stands there is not removed; the folder this call made goes only when it is empty.
         await dismantle(directory, { folder: created, link: null, target: null }).catch(() => undefined);
-        return { ok: false, reason: 'link-not-created' };
+        return acquireRefusal('link-not-created', linkError);
       }
       for (const candidate of [P.join(prepared.spelledRuns, name, linkName), P.join(resolved, linkName), ...(plain === null ? [] : [P.join(plain, linkName)])]) {
         if (!spellings.some(known => samePath(flavor, known, candidate))) spellings.push(candidate);
@@ -505,11 +535,11 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
     return { ok: true, run };
   }
 
-  async function clearLeftovers(): Promise<ClearResult> {
+  async function clearLeftovers(): Promise<RunFolderClearResult> {
     // Never creates anything: with no runtime folder there is nothing to clear.
     let prepared: Prepared;
-    try { prepared = await prepare(false, []); } catch { return { cleared: 0, left: [] }; }
-    return prepared.state === 'ready' ? clearIn(prepared.runs) : { cleared: 0, left: [] };
+    try { prepared = await prepare(false, []); } catch { return emptyClear('unexamined'); }
+    return prepared.state === 'ready' ? clearPass(prepared.runs) : emptyClear(prepared.state === 'absent' ? 'absent' : 'unexamined');
   }
 
   return { acquire, clearLeftovers };

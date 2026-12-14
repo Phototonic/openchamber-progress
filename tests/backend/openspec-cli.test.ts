@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import fs, {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,8 +13,9 @@ import {
   COMMANDS, createCommandRunner, mapApplyReply, relativeBelowOpenSpec, taskCountsOf,
   type ChildLike, type CommandRunner, type RunnerEvent, type RunnerLimits, type SpawnFunction, type SpawnOptions,
 } from '../../service/openspec-cli.ts';
+import { formatOpenSpecDiagnostic } from '../../service/openspec-diagnostics.ts';
 import { createConfinedReader } from '../../service/openspec-root.ts';
-import { createRunFolders, type ServiceRunFolders } from '../../service/openspec-runfolder.ts';
+import { createRunFolders, nodeRunFs, type ServiceRunFolders } from '../../service/openspec-runfolder.ts';
 import {
   OPENSPEC_LIMITS, TESTED_RELEASES, TEXT_CAPS, type CommandApply, type CommandListRow, type CommandResolver, type CommandResult, type CommandStatus,
   type ConfinedReader, type ConfinedRoot, type ReadScope, type ResolvedCommand, type RouteReason, type ServiceOnlyStore,
@@ -596,8 +597,8 @@ test('only an exact tested release is used: other patches, minors, majors and no
     const probed = await h.runner.probe(root) as { ok: boolean; outcome?: string; reason?: string; version?: string };
     assert.deepEqual(probed, { ok: false, outcome: 'unsupported', reason, ...(version === undefined ? {} : { version }) }, reported);
     // Nothing but the version report ran: no read of the change list follows a refused version.
-    unsupportedWith(await h.runner.list(h.scope(root), false), reason);
-    unsupportedWith(await h.runner.statusAll(h.scope(root)), reason);
+    assert.deepEqual(await h.runner.list(h.scope(root), false), probed);
+    assert.deepEqual(await h.runner.statusAll(h.scope(root)), probed);
     await h.runner.drain();
     assert.deepEqual(readRecords(h.record).map(r => r.argv), [['version', '--json']], `${reported}: remembered, asked once`);
   }
@@ -606,31 +607,44 @@ test('only an exact tested release is used: other patches, minors, majors and no
 test('a manifest version that differs from the reported one is unsupported, even when both are tested', { skip: skipWindows }, async () => {
   const h = harness({ packageVersion: '2.3.0', reportedVersion: '2.2.0' });
   const { root } = await h.addRoot('basic');
-  assert.deepEqual(await h.runner.probe(root), { ok: false, outcome: 'unsupported', reason: 'version-mismatch', version: '2.2.0' });
-  unsupportedWith(await h.runner.list(h.scope(root), false), 'version-mismatch');
+  assert.deepEqual(await h.runner.probe(root), { ok: false, outcome: 'unsupported', reason: 'version-mismatch' });
+  assert.deepEqual(await h.runner.list(h.scope(root), false), { ok: false, outcome: 'unsupported', reason: 'version-mismatch' });
   const matching = harness({ packageVersion: '2.3.0', reportedVersion: '2.3.0', release: '2.3.0' });
   const { root: other } = await matching.addRoot('basic');
   assert.deepEqual(ok(await matching.runner.probe(other)), { version: '2.3.0' });
 });
 
-test('the version is remembered per executable file, asked again when the file changes, and never remembered after a timeout', { skip: skipWindows }, async () => {
+test('a shared version timeout is cached briefly and logged once, but a changed installation is checked immediately', { skip: skipWindows }, async t => {
+  const now = performance.now.bind(performance);
+  let elapsed = 0;
+  t.mock.method(performance, 'now', () => now() + elapsed);
   const h = harness({ limits: { deadlineMs: 600, graceMs: 200 } });
   const { root } = await h.addRoot('basic');
+  const { root: other } = await h.addRoot('no-tracking');
   h.setVariant('hang');
+  const [first, joined] = await Promise.all([h.runner.probe(root), h.runner.probe(other)]);
+  failedWith(first, 'command-timed-out');
+  failedWith(joined, 'command-timed-out');
+  await h.runner.drain();
   failedWith(await h.runner.probe(root), 'command-timed-out');
+  assert.deepEqual(readRecords(h.record).map(r => r.argv[0]), ['version']);
+
+  elapsed = 31_000;
+  failedWith(await h.runner.probe(root), 'command-timed-out');
+  await h.runner.drain();
+  assert.deepEqual(readRecords(h.record).map(r => r.argv[0]), ['version', 'version']);
+  assert.deepEqual(h.events.filter(e => e.kind === 'version-check-failed').map(formatOpenSpecDiagnostic),
+    ['{"kind":"version-check-failed","reason":"command-timed-out"}']);
+
   h.setVariant('normal');
+  const script = h.install.scriptPath;
+  const content = readFileSync(script);
+  rmSync(script); writeFileSync(script, content, { mode: 0o755 });
   assert.deepEqual(ok(await h.runner.probe(root)), { version: '2.2.0' });
   assert.deepEqual(ok(await h.runner.probe(root)), { version: '2.2.0' });
   ok(await h.runner.list(h.scope(root), false));
   await h.runner.drain();
-  assert.deepEqual(readRecords(h.record).map(r => r.argv[0]), ['version', 'version', 'list']);
-  // The file changes (a new inode and time): the report is asked for again.
-  const script = h.install.scriptPath;
-  const content = readFileSync(script);
-  rmSync(script); writeFileSync(script, content, { mode: 0o755 });
-  ok(await h.runner.probe(root));
-  await h.runner.drain();
-  assert.deepEqual(readRecords(h.record).map(r => r.argv[0]), ['version', 'version', 'list', 'version']);
+  assert.deepEqual(readRecords(h.record).map(r => r.argv[0]), ['version', 'version', 'version', 'list']);
 });
 
 test('the common checkout of a linked worktree is excluded from the search', { skip: skipWindows }, async () => {
@@ -661,6 +675,54 @@ test('a runtime folder that cannot be used or a link that cannot be made falls b
   assert.equal(h.calls.length, 0);
   const inRoot = harness({ runFolders: real => ({ ...real, acquire: async () => ({ ok: false, reason: 'runtime-folder-in-root' }) }) });
   unsupportedWith(await inRoot.runner.list(inRoot.scope((await inRoot.addRoot('basic')).root), false), 'runtime-folder-in-root');
+});
+
+test('acquisition errors reach the observer only as fixed reasons and allowlisted codes', { skip: skipWindows }, async () => {
+  let code = 'EACCES';
+  const h: Harness = harness({ runFolders: real => {
+    const actual = nodeRunFs();
+    // Build the injected folder owner lazily, after the harness has made its state folder.
+    let injected: ServiceRunFolders | undefined;
+    return {
+      ...real,
+      clearLeftovers: async () => assert.fail('must not run a second pass'),
+      acquire: target => (injected ??= createRunFolders({
+        environment: { platform: 'posix', xdgStateHome: h.state, protectedFolders: [] },
+        fs: { ...actual, async realpath(file) {
+          if (file === h.state && code) throw Object.assign(new Error('private error text'), { code });
+          return actual.realpath(file);
+        } },
+      })).acquire(target),
+    };
+  } });
+  const { root } = await h.addRoot('basic');
+  for (code of ['EACCES', 'EACCES', 'ELOOP', 'private-cause']) {
+    assert.deepEqual(await h.runner.probe(root), { ok: false, outcome: 'unsupported', reason: 'runtime-folder-unusable' });
+  }
+  assert.deepEqual(h.events, [
+    { kind: 'run-folder-clear', state: 'unexamined', cleared: 0, retained: {} },
+    { kind: 'run-folder-acquire-refused', reason: 'runtime-folder-unusable', cause: 'EACCES' },
+    { kind: 'run-folder-acquire-refused', reason: 'runtime-folder-unusable', cause: 'ELOOP' },
+    { kind: 'run-folder-acquire-refused', reason: 'runtime-folder-unusable' },
+  ]);
+  assert.equal(readRecords(h.record).length, 0);
+  code = '';
+  ok(await h.runner.probe(root));
+  code = 'private-cause';
+  unsupportedWith(await h.runner.list(h.scope(root), false), 'runtime-folder-unusable');
+  assert.deepEqual(h.events.at(-1), { kind: 'run-folder-acquire-refused', reason: 'runtime-folder-unusable' });
+  assert.equal(h.events.filter(event => event.kind === 'run-folder-acquire-refused').length, 4, 'acquisition recovery resets refusal suppression');
+});
+
+test('the service log formatter projects only reviewed OpenSpec event fields', () => {
+  const clear = {
+    kind: 'run-folder-clear', state: 'capped', cleared: 1,
+    retained: { 'entry-busy': 2, 'future-field': 3 }, futureField: 'private',
+  } as const;
+  const refusal = { kind: 'run-folder-acquire-refused', reason: 'runtime-folder-unusable', cause: 'EACCES', futureField: 'private' } as const;
+  assert.deepEqual(JSON.parse(formatOpenSpecDiagnostic(clear)!), { kind: clear.kind, state: 'capped', cleared: 1, retained: { 'entry-busy': 2 } });
+  assert.deepEqual(JSON.parse(formatOpenSpecDiagnostic(refusal)!), { kind: refusal.kind, reason: refusal.reason, cause: 'EACCES' });
+  assert.equal(formatOpenSpecDiagnostic({ kind: 'failed', detail: 'exit', exitCode: 1, elapsedMs: 1, stdoutBytes: 0 }), null);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -1060,7 +1122,7 @@ function fakeResolver(result?: ResolvedCommand): CommandResolver {
 }
 function fakeFolders(releases: boolean[] = [], directory = '/state/runs/abcdef', spellings: string[] = ['/state/runs/abcdef/openspec']): ServiceRunFolders {
   return {
-    clearLeftovers: async () => ({ cleared: 0, left: [] }),
+    clearLeftovers: async () => ({ state: 'examined', cleared: 0, left: [] }),
     acquire: async () => ({
       ok: true,
       run: { directory, linkSpellings: spellings, release: async exited => { releases.push(exited); return { removed: true, diagnostic: null }; }, unchanged: async () => true },
@@ -1138,12 +1200,15 @@ test('Windows: the node program and the entry script start with an argument list
   assert.deepEqual(setup.releases, [true, true]);
 });
 
-test('Windows: a launcher, a batch file or a program that is not an .exe is never started', async () => {
+test('Windows: launchers and a resolved nodejs.exe are not started', async () => {
   for (const program of ['C:\\Users\\user\\AppData\\Roaming\\npm\\openspec.cmd', 'C:\\Tools\\openspec.BAT', 'C:\\Tools\\openspec', 'C:\\Tools\\node.cmd', 'relative\\node.exe', 'C:\\Windows\\System32\\cmd.exe\\..\\openspec.cmd']) {
     const setup = windows({ resolved: { ok: true, form: 'native', program, leadingArguments: [], manifestVersion: null, fingerprint: 'x' } });
     unsupportedWith(await setup.runner.probe(WIN_ROOT), 'form-not-supported');
     assert.equal(setup.calls.length, 0, program);
   }
+  const alias = windows({ resolved: { ok: true, form: 'node-script', program: 'C:\\Tools\\nodejs.exe', leadingArguments: [WIN_SCRIPT], manifestVersion: '2.2.0', fingerprint: 'x' } });
+  unsupportedWith(await alias.runner.probe(WIN_ROOT), 'form-not-supported');
+  assert.equal(alias.calls.length, 0);
   for (const leading of [['C:\\x\\openspec.cmd'], ['--eval', 'x'], ['relative.js'], ['C:\\x\\a.js', 'C:\\x\\b.js'], ['/etc/hosts']]) {
     const setup = windows({ resolved: { ok: true, form: 'node-script', program: WIN_NODE, leadingArguments: leading, manifestVersion: '2.2.0', fingerprint: 'x' } });
     unsupportedWith(await setup.runner.probe(WIN_ROOT), 'form-not-supported');
@@ -1355,9 +1420,12 @@ test('POSIX: the process group is asked to end and then forced; a leader that ex
   assert.deepEqual(killed, []);
 });
 
-test('a spawn that fails is a command failure, and its folder and slot are released', async () => {
+test('a spawn that fails is a command failure, and its folder and slot are released', async t => {
   const releases: boolean[] = [];
   let attempts = 0;
+  const now = performance.now.bind(performance);
+  let elapsed = 0;
+  t.mock.method(performance, 'now', () => now() + elapsed);
   const runner = createCommandRunner({
     platform: 'posix', env: { PATH: '/usr/bin' }, resolver: fakeResolver(), reader: fakeReader(), runFolders: fakeFolders(releases), resolvePath: async file => file,
     limits: { concurrent: 1 },
@@ -1366,17 +1434,25 @@ test('a spawn that fails is a command failure, and its folder and slot are relea
   const scope = { root: fakeRoot('/work/proj'), store: null, signal: new AbortController().signal };
   failedWith(await runner.probe(scope.root), 'command-failed');
   failedWith(await runner.list(scope, false), 'command-failed');
+  assert.equal(attempts, 1);
+  elapsed = 31_000;
+  failedWith(await runner.probe(scope.root), 'command-failed');
   assert.equal(attempts, 2);
   assert.deepEqual(releases, [true, true]);
 });
 
 test('a resolver refusal is passed on with its fixed reason and starts nothing', async () => {
-  for (const reason of ['command-not-found', 'form-not-supported', 'version-not-tested', 'version-not-plain'] as const) {
+  for (const refusal of [
+    { ok: false, reason: 'command-not-found' },
+    { ok: false, reason: 'form-not-supported' },
+    { ok: false, reason: 'version-not-tested', version: '2.3.1' },
+    { ok: false, reason: 'version-not-plain' },
+  ] as const) {
     const runner = createCommandRunner({
-      platform: 'posix', env: { PATH: '/usr/bin' }, resolver: { resolve: async () => ({ ok: false, reason }) }, reader: fakeReader(), runFolders: fakeFolders(),
+      platform: 'posix', env: { PATH: '/usr/bin' }, resolver: { resolve: async () => refusal }, reader: fakeReader(), runFolders: fakeFolders(),
       spawn: () => { throw new Error('must not start'); },
     });
-    unsupportedWith(await runner.probe(fakeRoot('/work/proj')), reason);
+    assert.deepEqual(await runner.probe(fakeRoot('/work/proj')), { ...refusal, outcome: 'unsupported' });
   }
 });
 
@@ -1448,15 +1524,42 @@ test('a request that ends while its run folder is being made starts nothing, and
   assert.equal(run.spawned.length, before + 1);
 });
 
-test('a version report of the wrong type is unusable and is not remembered', async () => {
-  const run = fakeRun({ versions: ['{"version":5}', '{"version":2.2}', '{"version":"2.2.0"}'] });
+test('a mistyped version report is unusable, and a new valid report is accepted after expiry', async t => {
+  const now = performance.now.bind(performance);
+  let elapsed = 0;
+  t.mock.method(performance, 'now', () => now() + elapsed);
+  const run = fakeRun({ versions: ['{"version":5}', '{"version":"2.2.0"}'] });
   const root = fakeRoot('/work/proj');
   failedWith(await run.runner.probe(root), 'reply-unusable');
   failedWith(await run.runner.probe(root), 'reply-unusable');
+  assert.equal(run.spawned.length, 1, 'the mistyped report suppresses a new start until expiry');
+  elapsed = 31_000;
   assert.equal(ok(await run.runner.probe(root)).version, '2.2.0');
-  assert.equal(run.spawned.length, 3, 'each mistyped report was asked for again');
   ok(await run.runner.probe(root));
-  assert.equal(run.spawned.length, 3, 'a verdict is remembered');
+  assert.equal(run.spawned.length, 2, 'the successful verdict is remembered');
+});
+
+test('a failing version command on a replaced root is a conflict and does not leave a failure verdict', async () => {
+  let starts = 0;
+  const events: RunnerEvent[] = [];
+  const runner = createCommandRunner({
+    platform: 'posix', env: { PATH: '/usr/bin' }, resolver: fakeResolver(), reader: fakeReader(), runFolders: fakeFolders(), resolvePath: async file => file,
+    observe: event => events.push(event),
+    spawn: (_program, args) => {
+      assert.ok(args.includes('version'));
+      const child = new FakeChild();
+      if (++starts === 1) child.reply('{}', 1); // A parseable reply is not retried.
+      else child.reply('{"version":"2.2.0"}');
+      return asChild(child);
+    },
+  });
+  const root = fakeRoot('/work/proj');
+  assert.deepEqual(await runner.probe({ ...root, stillCurrent: async () => false }), { ok: false, outcome: 'conflict' });
+  assert.equal(starts, 1);
+  assert.ok(!events.some(event => event.kind === 'version-check-failed'));
+  assert.equal(ok(await runner.probe(root)).version, '2.2.0');
+  assert.equal(starts, 2, 'a fresh root starts a new check of the same installation');
+  await runner.drain();
 });
 
 test('concurrent first reads share one version report, and each ends on its own request', async () => {
@@ -1508,9 +1611,30 @@ test('an observer that throws cannot leak a slot or a folder', async () => {
   ok(await run.runner.probe(fakeRoot('/work/other')));
 });
 
+test('POSIX: executes the verified Node script through a node link to native nodejs', { skip: skipWindows }, async () => {
+  const bin = unique('nodebin');
+  mkdirSync(bin);
+  const nodejs = path.join(bin, 'nodejs');
+  cpSync(realpathSync(process.execPath), nodejs);
+  symlinkSync('nodejs', path.join(bin, 'node'));
+  const h = harness({ spawn: calls => delegating(calls) });
+  h.env.PATH = `${h.install.searchDir}:${bin}`;
+  const { root } = await h.addRoot('basic');
+  try {
+    const list = ok(await h.runner.list(h.scope(root), false));
+    assert.deepEqual(list, expectedList(readPin(h.release, 'basic', 'list.json').stdout));
+    assert.ok(h.calls.length > 0);
+    for (const call of h.calls) {
+      assert.equal(call.program, nodejs);
+      assert.equal(call.args[0], realpathSync(h.install.scriptPath));
+      assert.equal(call.options.shell, false);
+    }
+  } finally { await h.runner.drain(); }
+});
+
 test('a program that is neither node nor openspec is refused whatever the resolver says', async () => {
   const resolved = (program: string, leading: string[] = []): CommandResolver => fakeResolver({ ok: true, form: leading.length > 0 ? 'node-script' : 'native', program, leadingArguments: leading, manifestVersion: null, fingerprint: program });
-  for (const program of ['/opt/tools/sh', '/usr/bin/env', '/opt/bin/openspec-helper', '/opt/bin/node.sh']) {
+  for (const program of ['/opt/tools/sh', '/usr/bin/env', '/opt/bin/openspec-helper', '/opt/bin/node.sh', '/usr/bin/nodejs']) {
     const run = fakeRun({ resolver: resolved(program, program.endsWith('node.sh') ? ['/opt/x/openspec.js'] : []) });
     unsupportedWith(await run.runner.probe(fakeRoot('/work/proj')), 'form-not-supported');
     assert.equal(run.spawned.length, 0);

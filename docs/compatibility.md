@@ -243,10 +243,14 @@ real integration/OAuth setup.
   report succeeds. This follows the same service-admission path used with
   OpenChamber 2.7.1; it is not a new 2.8.2 host behavior.
 
-The compatibility route remains network-free unknown/unavailable for at least one
-release. Old cached notices last until a successful compatibility read or remount;
-new guests never call the route. Source/built-service, mixed-version and portable
-distribution checks complement, rather than replace, the native journey. Private
+The network-free compatibility reply introduced in 1.2.0 has been retired.
+Guests shipped from 1.2.0 onward do not call the former URL; the current service
+returns the ordinary authenticated `404` with `Cache-Control: no-store`, or
+`401` without valid authentication, without outbound traffic. An older frame
+treats the 404 as unknown and hides its notice at its next check; remount to clear
+it at once. Use the host's update controls. No reports or preferences need
+migration. Focused service, mixed-version guest and package checks cover
+these boundaries separately from the historical native journey. Private
 evidence records bundle hashes, operation counts, English/Russian screenshots and
 zero remaining owned processes/listeners after cleanup. GitHub's controlled GFM
 render strips custom-scheme Markdown links, so README offers a copyable Git URL,
@@ -264,8 +268,9 @@ for preference scope, translation boundaries and isolated rendered-browser check
 The neutral manifest contribution was exercised on isolated **Linux OpenChamber
 web 2.7.1**, independent **OpenCode 2.2.7**, **Node 24.22.2**, **Bun 1.3.14** and
 disposable Chromium. The native transcript name was confirmed as
-`agent_progress_report` before adding the rule. SDK **2.7.0**, plugin SDK **2.1.4**,
-the **>=2.7.1** host floor, grants and shipped runtime entries remain unchanged.
+`agent_progress_report` before adding the rule. That candidate kept SDK
+**2.7.0**, plugin SDK **2.1.4**, its then-current **>=2.7.1** host floor, grants
+and shipped runtime entries.
 
 ```sh
 timeout -k 10 600 node --experimental-strip-types tests/fixtures/managed-companion-host.ts \
@@ -302,29 +307,44 @@ reduction or universal claim that old hosts ignore the field is made.
 
 ## Plan composer fixture coverage
 
-The candidate requires **OpenChamber >=2.7.1**, retains build SDK **2.7.0**, and was exercised on isolated
-Linux **OpenChamber web 2.7.1**, with independent **OpenCode 2.2.7**, **Node
-24.22.2** and **Bun 1.3.14**. This is web/Linux evidence, not Electron, native
-Windows, phone or relay certification. The package version remains unchanged;
-a development candidate is not a new published release.
+Starting with OpenChamber 2.7.3, the host inserts a plan mention as an inline
+link. A search row without a URL is still valid to the SDK, and selection can
+successfully resolve its text, but the host inserts nothing. Agent Progress
+supplies a distinct public composer-guide URL per plan instead of exposing a
+private destination. The host keeps the URL in the message separately from the
+resolved plan context. The `:~:ap-ref=…` part gives the composer a distinct
+URL without changing the guide's heading anchor in browsers that support
+fragment directives. Other browsers can still open the guide page. The
+fragment is not sent in the HTTP request. The host labels each chip with
+the reference ID and title; Agent Progress uses a short opaque ID rather
+than the local source and plan keys. The distribution still requires
+**OpenChamber 2.8.2 or later**.
 
-The real-host driver is `tests/browser/plan-composer-qa.ts`. Supply only a fresh
+The real-host driver passed **27/27** at `7ce9cad` ([#379](https://github.com/Phototonic/openchamber-progress/pull/379),
+merged as `42b5dfa`) on isolated Linux **OpenChamber web 2.8.2**, the supported
+floor, and independent **OpenCode 2.2.7**. This is web/Linux evidence, not
+Electron, native Windows, phone or relay certification.
+
+Supply the [real-host driver](../tests/browser/plan-composer-qa.ts) with a fresh
 credential-free host and fixture, never a live profile:
 
 ```sh
-timeout 600 node --experimental-strip-types tests/browser/plan-composer-qa.ts --artifacts <local-evidence> --host-url <isolated-loopback-host> --fixture <disposable-fixture.json> --control-url <disposable-loopback-control> --chromium <installed-browser>
+timeout -k 10 600 node --experimental-strip-types tests/browser/plan-composer-qa.ts \
+  --artifacts "$ARTIFACTS" --host-url "$HOST_URL" --fixture "$FIXTURE" \
+  --control-url "$CONTROL_URL" --chromium "$CHROMIUM_PATH"
 ```
 
-The fixture uses synthetic HOME/all XDG roots, a throwaway host/CLI installation,
-a credential-free scripted provider and a rootless loopback-only namespace. It
-loads the current shipped service/background bytes, seeds reports through Store
-operations using real unprompted sessions, and explicitly supplies verified test
-bindings. That binding technique is test setup, not automatic source discovery
-or installation acceptance. The actual web UI is enabled, not API-only. The
-extension never sends. After recording zero provider calls for all extension
-journeys, the harness acts as the user and sends one chip to the local scripted
-provider to verify its outgoing context. No remote or paid model is called.
-Owned processes and temporary profiles are removed.
+Build the tested revision and start a throwaway host and CLI with synthetic
+HOME and all XDG roots in a rootless loopback-only network namespace. Enable the
+actual web UI and load the built extension; do not use an API-only host. Seed
+reports through Store operations using real unprompted sessions and explicit
+verified test bindings, then point `FIXTURE` at the resulting synthetic session
+and plan identifiers. `HOST_URL` and `CONTROL_URL` must address the disposable
+web UI and scripted-provider control endpoint over loopback. The test bindings
+are fixture setup, not automatic source discovery or installation acceptance.
+The extension journeys made **zero provider calls**; the harness made **one**
+credential-free local scripted send to verify the outgoing context. No remote
+or paid model was called. Remove owned processes and temporary profiles.
 
 Coverage includes the real `@` rows and chip, selection-time resolution compared
 with the service, removed-target refusal, the host's session **Export** submenu
@@ -332,11 +352,12 @@ with both action labels, an inactive clicked source, a saved finished choice and
 other-plan notice, append into an existing active draft, an active-chat switch
 while the source read is held, no/one/several plans, service refusal and permission
 withdrawal. Success feedback explicitly names the **active chat** and review before
-sending. The chip gate captures the outgoing scripted-provider request and checks
-that decoded content contains the full resolved summary exactly. Read-only
-DevTools inspection of the chip handler's captured guest-reference `contextText`
-provides additional evidence; this host has no visible context-text inspector.
-Closure inspection is version-qualified test machinery, not a supported host API.
+sending. Opening the inline chip opens the exact plan's current reading, not
+the active chat's plan or a preview of the model context.
+The cited fixture plan has two participants, and its **More sessions** control opens their read-only list.
+The send gate captures the outgoing scripted-provider request and checks that it
+contains the citation and the exact selection-time summary without resolving
+again, but not a citation or context removed from the draft.
 
 Distribution checks separately cover the current SDK guest validator, background
 HTML/classic-script folder/ZIP allowlists, nine generated-entry parity checks and
@@ -349,11 +370,60 @@ Current installer gates derive the actual version from the supplied isolated
 `@openchamber/web` package, not a hardcoded minimum. On an older installer, run
 `scripts/verify-host-package.ts <candidate-folder> --expect-refusal` with
 `AGENT_PROGRESS_HOST_MODULE` pointing to that installer's unmodified `install.js`;
-the folder and sibling ZIP must both receive `host-too-old`, required `2.7.1`,
-without registration. Use synthetic HOME/all XDG roots, as for supported installs.
+the folder and sibling ZIP must both receive `host-too-old` with the candidate's
+declared floor, without registration. Use synthetic HOME/all XDG roots, as for
+supported installs.
 Use the selected candidate's manifest and explicit host-version gate for support
-and installation claims. Full portable CI is separate from these host checks;
-its five native-runtime exclusions remain unchanged.
+and installation claims. The 27/27 composer result does not include a
+below-floor installer refusal run. Full portable CI is separate from these host
+checks; its five native-runtime exclusions remain unchanged.
+
+## Current rendered and native activity verification
+
+### Measured browser and Orca checks
+
+On `dev` revision `4416e05`, the synthetic Chromium `large-plan` driver passed
+78 assertions and 26 gates. The first `dependency-map-large` run missed the
+500 ms select/inspect budget at 505 ms; an unchanged repeat passed
+at 476 ms with 97 assertions. The isolated Orca driver passed all six speech
+outcomes; it records dispatched text, not heard audio. See the
+[contributor recipes](../CONTRIBUTING.md#portable-ci--fresh-disposable-checkout-only).
+These checks do not certify a native host, physical phone or other screen reader.
+
+The synthetic Setup and Troubleshooting illustrations received a separate
+privacy check for visible text and metadata.
+
+### Current native sub-agent regression
+
+On `dev` revision `4416e05`, the native activity regression passed with
+built-in and Slim 2.2.25 profiles on isolated Linux OpenChamber 2.10.0
+(AppImage), checksum-verified independent OpenCode 2.2.7 and Node 24.22.2.
+The built-in profile rendered the native rail, Work Status and page; the
+reporting child's own finished row showed its handoff, and cleanup passed.
+
+Provision a separate extracted AppImage and a checksum-verified independent
+CLI at the locations expected by the [regression fixture](../tests/fixtures/subagent-activity-regression.ts)
+and its [host launcher](../tests/browser/subagent-activity-host.ts). It also needs an authorized
+Wayland socket, rootless loopback isolation and the Slim 2.2.25 package in
+the Bun cache. Run the regression without `SUBAGENT_ACTIVITY_BACKEND_ONLY` or
+the exploratory probe phase:
+
+```sh
+OPENCODE_BINARY="$INDEPENDENT_OPENCODE_BINARY" EVIDENCE="$ARTIFACTS" \
+  timeout -k 10 680 node --experimental-strip-types --test tests/backend/subagent-activity-runtime.test.ts
+```
+
+Use fresh private artifacts and require native surfaces, the correct child's
+handoff and cleanup; a backend-only run cannot stand in for native UI evidence.
+On a driver failure, `native.json` (or `built-native.json`) records an allowlisted
+error class and, when available, the last request and its number within the
+prompt's stage. The checkpoint distinguishes prompt submission, terminal wait
+and the selected Store snapshot reads. An observed tool reply has its own
+prompt-to-reply elapsed time; it does not prove the terminal wait completed.
+No raw error messages are recorded, and the fixture does not retry.
+A later setup or cleanup failure preserves the driver's failure and is recorded
+separately as `cleanupFailure`.
+This is not an installer, Windows, relay or model-compliance check.
 
 ## Post-release 1.1.1 checks — 2026-11-12
 
@@ -476,7 +546,7 @@ As of **2026-11-02**, inspection of the pinned `@opencode/plugin`/client/schema
 task/todo/planner contract to mirror: no task create/update/remove/reorder events,
 task status, dependency edges, native task identity or task-list revision semantics.
 These SDK types are distinct from the **2.2.2** native test host (see the
-[current native proof pin](#current-native-proof-pin--222)) and the installed host
+[native proof baseline](#current-native-proof-baseline--222)) and the installed host
 observed at **2.2.0**. This finding is version-qualified, not a claim about every
 runtime or third-party tool.
 
@@ -569,6 +639,8 @@ A release enters the list only through these steps, in one change:
 3. The reply comparison (the runner's reading equals the pinned replies and the
    file route's reading for every default-schema fixture) and the canary pass
    against a real command of that release, on Linux and on the native Windows job.
+   On Windows, keep the npm comparison and verify the official standalone x64
+   archive separately; review and pin its SHA-256 before adding it to the job.
    The canary reads a root whose configuration and project schema carry hook-like
    keys and templates that would write a marker file if anything ran them, and
    asserts that no marker appears and that every file keeps its bytes and times.
@@ -590,14 +662,22 @@ release of this extension adds it.
 | OpenSpec's npm Node script (`@fission-ai/openspec`, found through its package manifest), with a native `node` first on the search path | Yes, as `node <script>` |
 | Script for another interpreter, wrapper script, version manager's shim folder, another package manager's layout | No: files, with a reason |
 | Linux and macOS: first match not executable | Skipped, as a shell skips it |
-| A `node` that resolves to a file not named `node` (Debian's `nodejs`), or only `nodejs` on the path | No: files (`form-not-supported`, or `command-not-found` when no `node` is found) |
-| Windows: native `openspec.exe`; the `openspec.cmd` of a global npm installation, found through the package beside it (never read or run) | Yes |
+| POSIX: first `node` resolves to native, executable `nodejs` (as on Debian) | Yes, for OpenSpec's verified Node script only, with the usual path and form checks |
+| Only `nodejs` on the path, or `node` resolves to an unsupported name | No: files (`command-not-found`, or `form-not-supported` for an unsupported target) |
+| Windows: native `openspec.exe` | Yes, subject to the usual form and version checks. The standalone gate covers only the official x64 archives; arm64 and self-built binaries are accepted by the same checks but are not verified. |
+| Windows: `openspec.cmd` of a global npm installation, found through the package beside it (never read or run) | Yes |
 | Windows: `.bat`, any other `.cmd` file, local `.bin` launcher, `node.cmd`, network or device paths | No: files, with a reason |
 | Release outside the tested list, version not a plain number, reported version unequal to the package's | No: files, with a reason |
 
 The first match on the search path decides: a later, supported match is never
 tried. Coverage lost this way is a deliberate trade for never running a launcher,
 and the route line says why.
+
+Shim classification uses the folder name `shims` only; it does not identify
+every possible shim. On POSIX the resolver checks execute access on the
+candidate or its resolved link target, but that check is not an independent
+guarantee at launch. These limits concern local changes requiring write access
+to the user's own private folders.
 
 ### Windows command route: verification tiers
 
@@ -623,13 +703,20 @@ by the native Windows job; the third is a limit.
      started for a command that already exited; `.bat`, foreign `.cmd`,
      `node.cmd`, network and device forms refused. The file runs as an
      unprivileged user.
-   - **Proven for each tested release (2.2.0 and 2.3.0), in npm form only**, by
+   - **Proven for each tested npm release (2.2.0 and 2.3.0)**, by
      `tests/backend/openspec-cli-real.test.ts`: each release is installed from its
      lock folder with scripts off as an npm global prefix (one `npm ci` per
      release, so the job needs the npm registry), and the real command passes the
      reply comparison and the canary through the runner. Nothing may be skipped
      there, a lock folder without an installation fails, and the command must
      report exactly its folder's release.
+   - **Separate Windows x64 standalone gate for 2.2.0 and 2.3.0.** The job
+     downloads the upstream release ZIPs and checks them against reviewed pinned
+     SHA-256 digests before extraction. The same test starts each `openspec.exe`
+     directly as an unprivileged user, with no Node entry script or shell, and
+     requires the matching release, reply comparison and no-write canary. Only a
+     passing native run establishes coverage for this form; the npm results do
+     not. This is not coverage of the Windows arm64 archive.
    - **Proven portably on the real service entry:** launch counts of the real
      service on Linux, counted outside the product (zero for health, Setup, the
      plan list and a plan detail, with no folder created; for an OpenSpec read
@@ -642,14 +729,23 @@ by the native Windows job; the third is a limit.
    - **Run by the native job:** the same launch counts of the real service on
      native Windows (`windows-service.test.ts`), which the job ran and passed on
      `dev` after the entry was turned on.
-3. **Not verified anywhere.** A real standalone `openspec.exe` on Windows; other
-   package managers' layouts; the reader's remaining race on Windows (a link
+3. **Outside the verification above.** Windows arm64 and self-built
+   `openspec.exe` binaries that pass the same form and version checks are
+   accepted, but not verified by these tests. Other limits include other package
+   managers' layouts; the reader's remaining race on Windows (a link
    swapped in between inspection and opening); ownership and access of the
    runtime folder on Windows (not queried); other kinds of reparse point (only
    symbolic links and junctions are inspected); a permission review in a native
    desktop session. On Linux and macOS the native-program form cannot be imitated
    by a stand-in, so its start is exercised only by the opt-in real-command test
    and a rehearsal against an installed command.
+
+Run-folder creation requests mode 0700 on POSIX; validation checks ownership
+and rejects group or other write access, rather than requiring exactly 0700.
+On Windows, symbolic links and junctions are detected, while other reparse points
+rely on realpath and junction checks. Run-folder listing uses the path after
+`lstat`, not a no-follow directory handle. These accepted local limits require
+write access to the user's own private folders.
 
 ### Limits
 
@@ -770,12 +866,29 @@ when tests fail. Its JSONL contains only fixed stages, error **classes** (platfo
 filesystem, storage, setup, test or timeout), allowlisted codes, timings, process
 launch/legacy-read counts, marker/lock/expectation/record/selector booleans,
 capture-enabled and migration-phase observations. Fixed harness codes distinguish
-assertion/request/proxy-budget failures from product refusals. It contains no raw
-logs, paths, SIDs, auth, commands or database content. Expected injected failures
-and the final state are recorded. This gate is prepared for the native runner;
-Linux checks alone do **not** establish that it passes or identify a reporter's
-particular Windows syscall failure. A passing run is not Windows desktop host
-installation or managed companion-delivery certification.
+assertion/request/proxy-budget failures from product refusals. A `harness-failure`
+record gives the request's fixture phase, checkpoint and HTTP status if received,
+even when no normal observation was available. It includes the time from fetch
+to failure, the time since the previous request finished (when there was one),
+and whether the harness had observed the service child exit. If the HTTP
+request or response body read fails with an allowlisted transport code, the
+record also includes `requestErrorCode` (for example, `ECONNRESET`,
+`ECONNREFUSED` or `UND_ERR_SOCKET`). Other string codes are recorded as
+`unrecognized-code`. The native job checks these diagnostics with both a
+synthetic invalid reply and a socket closed before the reply, after a successful
+expectation.
+Only on HTTP failure, the harness adds socket reuse and idle time, server request/body/reply milestones, and the observed close classification.
+The trace contains no raw logs, paths, SIDs, auth, commands or database content.
+Expected injected failures and the final state are recorded. This gate is
+prepared for the native runner; Linux checks alone do **not** establish that it
+passes or identify a reporter's particular Windows syscall failure. A passing
+run does not certify Windows desktop host installation or managed companion delivery.
+
+The intermittent Setup connection reset remains open: six dispatch runs after
+[#368](https://github.com/Phototonic/openchamber-progress/pull/368) added tracing
+did not reproduce it. The separate OpenSpec exit-1 diagnostics landed in
+[#364](https://github.com/Phototonic/openchamber-progress/pull/364) after a command
+exited 1 despite producing valid JSON; the cause is still unknown.
 
 The native implementation adds no separate binary or compilation requirement for
 users. It uses the existing bundled JavaScript, ordinary Windows file identity
@@ -985,10 +1098,11 @@ and overlapping starts conservatively omit recovery. There is no new timer,
 persistence or guarantee for background precomputation. Both delivery orders and
 retirement/replay/cap boundaries are deterministic unit/installed-adapter coverage.
 
-With the 2.2.2 native re-pin in place, the full `bun run check` aggregate passes
-on this branch: **331 passed, 0 failed, 18 Windows-only skips**, including the
-native subagent/desktop family. Earlier blocked-status statements are historical.
-This result does not claim a desktop installation.
+With the 2.2.2 native re-pin in place, the historical `bun run check` aggregate
+reported **331 passed, 0 failed, 18 Windows-only skips**, including the native
+sub-agent/desktop family. See the
+[current aggregate status](backend.md#full-check-status) for the later source
+revision. Neither result certifies a desktop installation.
 
 **Known replay limitation:** pinned2.1.4 event subscriptions are volatile/live-only,
 with no replay controls, and the production plugin uses the native in-process
@@ -1314,12 +1428,13 @@ Two important limits apply to this host version:
 - A native interrupted execution produced SDK `idle` with raw outcome `completed`.
   That SDK value cannot distinguish success from cancellation; treat the
   unsupported end reason as unknown, never as successful completion.
-- During an observed roughly ten-second native-process outage, SDK reads still
-  returned cached `ready` coverage and `running`. Readiness is not a heartbeat or
-  proof of connection. Do not renew per-child freshness from repeated reads,
-  unchanged snapshots, title changes or another child's activity. Same-endpoint
-  restart retained IDs/parentage and yielded idle with unknown outcome, not proof
-  that the lost turn succeeded. Native last-completed outcome can also be stale.
+- In this historical probe, SDK reads returned cached `ready` and `running` for
+  roughly ten seconds while the native process was down. `ready` is coverage,
+  not a connection heartbeat. The current roster gates host activity on
+  current coverage and execution-scoped transitions, not a per-child expiry
+  timer. Same-endpoint restart retained IDs/parentage and yielded idle with an
+  unknown outcome; it did not prove the lost turn succeeded. The current
+  native regression does not certify sustained transport outage behaviour.
 
 These are supported observations with cancellation/liveness limitations, not a
 new activity archive or alternate API. Explicit reporting/linking remains the
