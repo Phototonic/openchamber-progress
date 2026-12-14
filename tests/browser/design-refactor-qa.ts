@@ -32,10 +32,11 @@ export async function designRefactorQa(q: {
 }) {
   const { guest, evaluate, wait, show, click, theme, shot, check } = q;
   const inventory: object[] = [], density: object[] = [];
+  const current = q.label !== 'before';
   if (q.slice === 'status') { await designStatusQa(q); return; }
   if (q.reviewCheck) { await designBoardReviewQa(q, q.reviewCheck); return; }
   if (q.lifetimeOnly) { await designBoardLifetimeQa(q); return; }
-  if (q.label === 'after' && q.slice === 'rail') await designD8Qa(q);
+  if (current && q.slice === 'rail') await designD8Qa(q);
   await show(['page'], 1100);
   await wait('page', `d.querySelector('[data-testid="plan-row-P-calm"][data-source="source-design"]')`);
   await click('page', '[data-testid="plan-row-P-calm"][data-source="source-design"]');
@@ -49,7 +50,7 @@ export async function designRefactorQa(q: {
       await click(surface, '[role="option"][id$="source-design/P-calm"]');
     }
     if (q.slice === 'rail' && q.label === 'before') await wait(surface, `d.querySelector('[data-testid="map-region"],.ap-tasks[data-complete]')`, 'initial rail or board view');
-    if (q.slice === 'board' || (q.slice === 'rail' && (q.label === 'after' || await guest(surface, `return !!d.querySelector('[data-testid="map-region"]')`)))) {
+    if (q.slice === 'board' || (q.slice === 'rail' && (current || await guest(surface, `return !!d.querySelector('[data-testid="map-region"]')`)))) {
       await wait(surface, `d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'`, 'automatic edge-bearing Map');
       check(`d8:${surface}:initial-map`, await guest(surface, `return Number(d.querySelector('[data-testid="map-region"]').dataset.edges)>0`));
       await shot(`F8-${surface}-${width}-initial-map`, '[data-testid="progress-root"]', 0, 2500, surface);
@@ -89,30 +90,30 @@ export async function designRefactorQa(q: {
         const metrics = await guest(surface, `const root=d.querySelector('${selector}');const visible=n=>{if(n.closest('[hidden],.ap-sr,.sr-only,[aria-hidden="true"]'))return false;for(let p=n;p&&root.contains(p);p=p.parentElement){if(p.tagName==='DETAILS'&&!p.open&&!p.querySelector(':scope > summary')?.contains(n))return false;const s=getComputedStyle(p);if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse')return false}return n.getClientRects().length>0};const walker=d.createTreeWalker(root,NodeFilter.SHOW_TEXT);const lines=new Set();let n;while(n=walker.nextNode()){if(!n.textContent.trim()||!visible(n.parentElement))continue;const range=d.createRange();range.selectNodeContents(n);for(const r of range.getClientRects())if(r.width&&r.height)lines.add(Math.round(r.top)+':'+Math.round(r.bottom))}return {textLines:lines.size,controls:[...root.querySelectorAll('button,input,select,textarea,a[href],summary,[tabindex="0"]')].filter(visible).length,chrome:[...d.querySelectorAll('[data-testid="plan-selector"] button,[data-testid="plan-actions"] button,[data-testid="plan-view-list"] button,[data-testid="plan-view-map"] button,[data-testid="progress-chips"] button')].filter(visible).length,height:root.getBoundingClientRect().height,overflow:d.documentElement.scrollWidth>w.innerWidth+1}`);
         check(`design:${name}:no-horizontal-overflow`, !metrics.overflow);
         density.push({ fixture: 'F8', surface, width, theme: mode, view, ...metrics });
-        if (q.label === 'after' && q.slice === 'rail' && view === 'list') {
-          const baselineFile = join(q.artifacts, '..', 'before', 'density.json');
-          if (!existsSync(baselineFile)) throw Error('S2 density requires corrected before metrics from the same capture mode');
-          const before = JSON.parse(readFileSync(baselineFile, 'utf8')).measurements.find((m: any) => m.surface === surface && m.width === width && m.theme === mode && m.view === 'list');
-          check(`density:${surface}:${mode}:thirty-percent-fewer-lines`, !!before && metrics.textLines <= before.textLines * 0.7);
+        if (current && q.slice === 'rail' && view === 'list') {
+          if (q.label === 'after') {
+            const baselineFile = join(q.artifacts, '..', 'before', 'density.json');
+            if (!existsSync(baselineFile)) throw Error('S2 density requires corrected before metrics from the same capture mode');
+            const before = JSON.parse(readFileSync(baselineFile, 'utf8')).measurements.find((m: any) => m.surface === surface && m.width === width && m.theme === mode && m.view === 'list');
+            check(`density:${surface}:${mode}:thirty-percent-fewer-lines`, !!before && metrics.textLines <= before.textLines * 0.7);
+          }
           if (surface === 'panel') check(`density:${surface}:${mode}:chrome-budget`, metrics.chrome <= 10);
         }
         await shot(name, selector, 0, Math.ceil(metrics.height) + 1, surface);
-        inventory.push({ file: `${name}.png`, fixture: 'F8', surface, width, theme: mode, view, state: 'fresh complete, disclosures closed', selection: view === 'list' && mode === 'light' && q.slice !== 'board' && !(q.label === 'after' && q.slice === 'rail') ? 'baseline automatic' : 'explicit', height: metrics.height });
+        inventory.push({ file: `${name}.png`, fixture: 'F8', surface, width, theme: mode, view, state: 'fresh complete, disclosures closed', selection: 'explicit', height: metrics.height });
       }
     }
   }
   if (q.slice === 'board') {
-    if (q.label === 'after') {
-      if (!existsSync(join(q.artifacts, '..', 'before', 'density.json'))) throw Error('Board acceptance requires the sibling corrected before capture');
-      await designBoardLifetimeQa(q);
-    }
+    if (q.label === 'after' && !existsSync(join(q.artifacts, '..', 'before', 'density.json'))) throw Error('Board acceptance requires the sibling corrected before capture');
+    if (current) await designBoardLifetimeQa(q);
     const board = await designBoardQa(q);
     density.push(...board.density); inventory.push(...board.screenshots);
-    if (q.label === 'after') for (const which of ['menu', 'finished', 'cancelled', 'keyboard-finished', 'keyboard-cancelled'] as const) await designBoardReviewQa(q, which);
+    if (current) for (const which of ['menu', 'finished', 'cancelled', 'keyboard-finished', 'keyboard-cancelled'] as const) await designBoardReviewQa(q, which);
   }
   const hashes = Object.fromEntries(['panel', 'page', 'status'].map(f => [`ui/${f}/main.js`, createHash('sha256').update(readFileSync(join(q.root, `ui/${f}/main.js`))).digest('hex')]));
   writeFileSync(join(q.artifacts, 'density.json'), JSON.stringify({ label: q.label, slice: q.slice, measurements: density, note: 'Whole-region rendered line-box union and visible controls; baseline measurement only, not target acceptance.' }, null, 2) + '\n');
   writeFileSync(join(q.artifacts, 'screenshots.json'), JSON.stringify({ label: q.label, hashes, screenshots: inventory }, null, 2) + '\n');
   check('design:no-proxy-errors', (await evaluate<string[]>('qa.errors')).length === 0);
-  if (q.label === 'after') { await show(['page'], 1100); await primitiveQa(q); }
+  if (current) { await show(['page'], 1100); await primitiveQa(q); }
 }

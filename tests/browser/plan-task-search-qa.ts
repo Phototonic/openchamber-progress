@@ -36,8 +36,9 @@ const built = process.argv.includes('--built-service');
 const measure = process.argv.includes('--measure');
 const onlyDesign = arg('--only') === 'design-refactor';
 const designSlice = arg('--design-slice') ?? 'primitives';
-const captureLabel = arg('--capture-label') ?? 'after';
-if (onlyDesign && (!['primitives', 'rail', 'board', 'status'].includes(designSlice) || !['before', 'after'].includes(captureLabel))) throw Error('Invalid design slice/capture label');
+// An explicit before/after pair is for the original design comparison.
+const captureLabel = arg('--capture-label') ?? 'current';
+if (onlyDesign && (!['primitives', 'rail', 'board', 'status'].includes(designSlice) || !['before', 'after', 'current'].includes(captureLabel))) throw Error('Invalid design slice/capture label');
 /** `--only j1`: just the J1 review cases (detail retirement and retention), for iteration. */
 const onlyJ1 = arg('--only') === 'j1';
 const onlyCapture = arg('--only') === 'capture';
@@ -137,7 +138,7 @@ try {
   await c.send('Runtime.enable'); await c.send('Page.enable');
   await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  await c.send('Page.navigate', { url: `${origin}/` });
+  await c.send('Page.navigate', { url: `${origin}/${onlyLarge ? '?largeList=1' : ''}` });
 
   const evaluate = async <T = any>(expression: string): Promise<T> => {
     const r = await c.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: false });
@@ -1052,7 +1053,9 @@ try {
     const inventory: Record<string, unknown> = {};
     const failures: { scenario: string; error: string }[] = [];
     facts.coverage = coverage; facts.inventory = inventory; facts.scenarioFailures = failures;
-    Object.assign(facts, { mode: onlyKeyboard ? 'keyboard-focus' : 'keyboard-focus-replay', runtime: process.version, serviceMode: built ? 'built generated service' : 'current TypeScript service', commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), bundles: Object.fromEntries(['build/service/main.js', ...['page', 'panel', 'status'].map(f => `ui/${f}/main.js`)].map(p => [p, createHash('sha256').update(readFileSync(p)).digest('hex')])), reducedMotion: true });
+    const guestRoot = arg('--guest-root') ?? '.';
+    const bundlePaths = [['build/service/main.js', 'build/service/main.js'], ...['page', 'panel', 'status'].map(f => [`ui/${f}/main.js`, join(guestRoot, `ui/${f}/main.js`)])];
+    Object.assign(facts, { mode: onlyKeyboard ? 'keyboard-focus' : 'keyboard-focus-replay', runtime: process.version, serviceMode: built ? 'built generated service' : 'current TypeScript service', commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), bundles: Object.fromEntries(bundlePaths.map(([label, file]) => [label, createHash('sha256').update(readFileSync(file)).digest('hex')])), reducedMotion: true });
     await evaluate(`window.kf={
       describe(e,w){if(!e)return null;const cs=w.getComputedStyle(e),own=e.closest('[data-testid]'),r=e.getBoundingClientRect(),role=e.getAttribute('role')||undefined;
         const named=['BUTTON','SUMMARY','A'].includes(e.tagName)||/^(tab|option)$/.test(role||'');
@@ -1105,7 +1108,10 @@ try {
     if (only) facts.scenarioFilter = only;
     const scenario = async (name: string, ks: string[], fn: () => Promise<void>) => {
       currentScenario = name;
-      if (only && !only.includes(name)) { failures.push({ scenario: name, error: 'not run (iteration filter --kf-scenarios)' }); return; }
+      if (only && !only.includes(name)) {
+        ((facts.scenariosNotRun ??= []) as string[]).push(name);
+        return;
+      }
       try { await fn(); }
       catch (e) {
         const error = e instanceof Error ? e.message.split('\n')[0].slice(0, 700) : String(e);
@@ -1176,7 +1182,8 @@ try {
     };
     /** From the start sentinel, real Tab presses until `selector` in `surface` owns focus. */
     const tabTo = async (surface: string, selector: string, max = 120, fromStart = true) => {
-      if (surface === 'page' && /data-testid="(?:filter-(?:project|worktree|session)|search-(?:lifecycle|task-status|source|submit))"/.test(selector)) {
+      if (surface === 'page' && /data-testid="(?:filter-(?:project|worktree|session)|search-(?:lifecycle|task-status|source|submit)|cleanup-(?:visible|archived))"/.test(selector)
+        && (fromStart || !await guest<boolean>(surface, `return !d.querySelector('${BOARD_FILTERS}')?.hidden`))) {
         // These capabilities moved behind Filters; reach its opener and panel
         // through actual keyboard input rather than targeting a hidden select.
         await boardUi.closeFilters();
@@ -1225,8 +1232,25 @@ try {
     };
     const messages = (type: RegExp) => evaluate<{ frame: string; type: string }[]>(`qa.messages.filter(m=>${type}.test(m.type))`);
     const tasksOf = (_surface: string) => `d.querySelector('article[data-reading] .ap-tasks[data-complete]')`;
+    const listFilter = '[data-testid="list-filter-unfinished"]';
+    const doneDisclosure = '[data-testid="progress-group-done"] > details';
+    const prerequisite = 'li[data-testid="item-L"] [data-dep="D"] button';
+    const keyboardReveal = async (surface: string) => {
+      await progressUi.expand(surface, 'L');
+      await tabTo(surface, prerequisite);
+      await key('Enter');
+      await wait(surface, `d.activeElement?.dataset.testid==='item-D'`, 'prerequisite row D owns focus');
+    };
+    const viewButton = (view: string) => `[data-testid="plan-view-${view}"] button`;
+    const keyboardView = async (surface: string, view: string) => {
+      const selector = viewButton(view);
+      await wait(surface, `d.querySelector('${selector}')`, `${view} entry`);
+      await tabTo(surface, selector);
+      await key('Enter');
+      await wait(surface, `d.querySelector('${selector}')?.getAttribute('aria-pressed')==='true'`, `${view} selected`);
+    };
     const railPlan = () => guest<string | null>('panel', `const a=d.querySelector('article[data-reading]'),key=JSON.parse(d.querySelector('[data-map-identity]')?.dataset.mapIdentity??'[]');return a?.dataset.testid??(key[6]?'plan-'+key[6]:null)`);
-    const stateSig = (surface: string) => guest<string>(surface, `return JSON.stringify({plan:d.querySelector('article[data-testid^="plan-"]')?.dataset.testid??null,pressed:[...d.querySelectorAll('[aria-pressed]')].map(n=>n.getAttribute('aria-pressed')),open:[...d.querySelectorAll('details')].map(n=>n.open),tabs:[...d.querySelectorAll('[role="tab"]')].map(n=>n.getAttribute('aria-selected')),selected:[...d.querySelectorAll('[role="option"][aria-selected="true"]')].map(n=>n.dataset.testid??n.id),triggers:[...d.querySelectorAll('.oc-sdk-trigger')].map(n=>n.textContent)})`);
+    const stateSig = (surface: string) => guest<string>(surface, `return JSON.stringify({plan:d.querySelector('article[data-testid^="plan-"]')?.dataset.testid??null,pressed:[...d.querySelectorAll('[aria-pressed]')].map(n=>n.getAttribute('aria-pressed')),open:[...d.querySelectorAll('details')].map(n=>n.open),selected:[...d.querySelectorAll('[role="option"][aria-selected="true"]')].map(n=>n.dataset.testid??n.id),triggers:[...d.querySelectorAll('.oc-sdk-trigger')].map(n=>n.textContent)})`);
     /** Fresh guest document per scenario, so one scenario's failure cannot leak state into the next. */
     const fresh = async (surface: string) => {
       const seq = await evaluate<number>(`qa.reload('${surface}')`);
@@ -1235,10 +1259,8 @@ try {
       // to the visible scenario; a hidden iframe is not a reachable keyboard destination.
       if (!(await evaluate<boolean>(`frame('${surface}').getClientRects().length>0`))) return;
       if (surface !== 'status') {
-        const entry = surface === 'page' ? '[data-testid="detail-tabs"] [role="tab"][aria-selected="true"]' : '[data-testid="plan-view-list"] button';
-        await wait(surface, `d.querySelector('${entry}')`, 'explicit List entry');
-        await tabTo(surface, entry); if (surface === 'page') await key('Home'); await key('Enter');
-        await wait(surface, tasksOf(surface)); await progressUi.planOrder(surface);
+        await keyboardView(surface, 'list');
+        await wait(surface, tasksOf(surface));
       }
       if (surface === 'page') await wait('page', `d.querySelector('[data-testid="search-form"]')&&d.querySelector('[data-testid="plan-list"]')&&d.querySelector('[data-testid="plan-detail"] .ap-tasks[data-complete]')`, 'board ready', 20_000);
       if (surface === 'panel') await wait('panel', `d.querySelector('[data-testid="plan-selector"] .oc-sdk-trigger')&&d.querySelector('article[data-reading] .ap-tasks[data-complete]')`, 'rail ready', 20_000);
@@ -1248,7 +1270,6 @@ try {
       if (await guest<string | null>('panel', `return d.querySelector('article[data-reading]')?.dataset.testid??null`) !== `plan-${plan}`) await openPicker('panel', 'plan-selector', label);
       await progressUi.list('panel');
       await wait('panel', `d.querySelector('article[data-reading][data-testid="plan-${plan}"] .ap-tasks[data-complete]')`, `rail on ${plan}`);
-      await progressUi.planOrder('panel');
     };
     /** M1: focus is on the owning heading (this frame owns focus) and the short notice names the outcome. */
     const handedTo = async (k: string, surface: string, id: string, heading: string, notice: RegExp, noticeHook = 'focus-handoff-notice') => {
@@ -1296,67 +1317,43 @@ try {
         await key('Tab');
         await wait('panel', `!d.querySelector('.oc-sdk-popup [role="listbox"]')`, 'Tab closes the popup');
         kcheck('K1', 'panel', 'picker:tab-leaves-popup', !(await focusedOn('panel', '.oc-sdk-popup')) && await owns('panel') && await railPlan() === 'plan-K-focus');
-        await progressUi.list('panel');
-        await progressUi.planOrder('panel');
-        await progressUi.expandAll('panel');
+        await keyboardView('panel', 'list');
+        await wait('panel', tasksOf('panel'), 'complete List');
         const w = await walkChecks('K1', 'panel', 'rail-360-light-active-plan');
         const ids = w.list.map((x: any) => x.testid);
-        for (const hook of ['plan-selector', 'focus-mode-all', 'focus-mode-unfinished', 'focus-participant', 'focus-expand-all', 'focus-collapse-all', 'focus-jump-working', 'focus-jump-blocked']) kcheck('K1', 'panel', `reachable:${hook}`, ids.includes(hook), undefined, ids);
+        for (const hook of ['plan-selector', 'plan-view-map', 'plan-view-list', 'list-filter-unfinished']) kcheck('K1', 'panel', `reachable:${hook}`, ids.includes(hook), undefined, ids);
+        // Retired secondary controls are not hidden Tab stops (docs/ui.md, Secondary controls).
+        kcheck('K1', 'panel', 'retired-controls-not-mounted', await guest<boolean>('panel', `return !d.querySelector('[data-testid="focus-controls"],[data-testid="focus-participant"],[data-testid="focus-order"],[data-testid="focus-expand-all"],[data-testid="focus-collapse-all"],[data-testid^="task-copy-"]')`));
         kcheck('K1', 'panel', 'reachable:canonical-task-disclosures', ids.some((t: string) => t?.startsWith('item-toggle-')), undefined, ids);
-        kcheck('K1', 'panel', 'reachable:group-disclosures', ids.some((t: string) => t?.startsWith('group-toggle-')), undefined, ids);
+        kcheck('K1', 'panel', 'reachable:attention-folds', ids.includes('progress-group-done') && ids.includes('progress-group-skipped'), undefined, ids);
         kcheck('K1', 'panel', 'task-rows-not-tab-stops', !w.list.some((x: any) => /^item-/.test(x.testid ?? '') && x.tag === 'li'), ['Canonical task rows stay navigation targets (tabindex -1), not Tab stops']);
         // Task mode: Tab focuses Unfinished without activating; Space activates.
-        await tabTo('panel', '[data-testid="focus-mode-unfinished"] button');
-        kcheck('K1', 'panel', 'mode:reach-does-not-activate', await guest<boolean>('panel', `return d.querySelector('[data-testid="focus-mode-unfinished"] button').getAttribute('aria-pressed')==='false'`));
+        await tabTo('panel', listFilter);
+        kcheck('K1', 'panel', 'mode:reach-does-not-activate', await guest<boolean>('panel', `return d.querySelector('${listFilter}').getAttribute('aria-pressed')==='false'`));
         await focusShot('rail-focus-light-mode', 'panel');
         await key(' ');
-        await wait('panel', `d.querySelector('[data-testid="focus-mode-unfinished"] button')?.getAttribute('aria-pressed')==='true'`, 'Unfinished pressed');
-        kcheck('K1', 'panel', 'mode:space-activates-focus-kept', await focusedOn('panel', '[data-testid="focus-mode-unfinished"] button') && await guest<boolean>('panel', `return [...d.querySelectorAll('article[data-reading] [data-testid^="item-"]')].filter(n=>n.dataset.status==='done'||n.dataset.status==='skipped').every(n=>n.hidden)`));
-        await key('Tab', 1, SHIFT); await key('Enter');
-        await wait('panel', `d.querySelector('[data-testid="focus-mode-all"] button')?.getAttribute('aria-pressed')==='true'`, 'Show all again by Enter');
-        // Participant picker: opens, Escape returns to it.
-        await tabTo('panel', '[data-testid="focus-participant"] .oc-sdk-trigger');
-        await key('Enter'); await wait('panel', `d.querySelector('.oc-sdk-popup [role="listbox"]')`, 'participant popup');
-        inventory['participant-options'] = await optionLabels('panel');
-        await key('Escape'); await wait('panel', `!d.querySelector('.oc-sdk-popup [role="listbox"]')`, 'participant closed');
-        kcheck('K1', 'panel', 'participant:escape-restores-trigger', await focusedOn('panel', '[data-testid="focus-participant"] .oc-sdk-trigger'));
-        // Expand/collapse all.
-        await tabTo('panel', '[data-testid="focus-collapse-all"] button'); await key('Enter');
-        await wait('panel', `[...d.querySelectorAll('article[data-reading] .ap-items details')].every(x=>!x.open)`, 'all collapsed');
-        kcheck('K1', 'panel', 'collapse-all:keeps-focus', await focusedOn('panel', '[data-testid="focus-collapse-all"] button'));
-        await tabTo('panel', '[data-testid="focus-expand-all"] button'); await key('Enter');
-        await wait('panel', `[...d.querySelectorAll('article[data-reading] .ap-items details')].every(x=>x.open)`, 'all expanded');
-        kcheck('K1', 'panel', 'expand-all:keeps-focus', await focusedOn('panel', '[data-testid="focus-expand-all"] button'));
-        // Jump (with ancestors collapsed): lands once on the canonical working row, ancestors opened, visible focus.
-        await tabTo('panel', '[data-testid="focus-collapse-all"] button'); await key('Enter');
-        await wait('panel', `[...d.querySelectorAll('article[data-reading] .ap-items details')].every(x=>!x.open)`, 'collapsed before jump');
-        await tabTo('panel', '[data-testid="focus-jump-working"] button'); await key('Enter');
-        await wait('panel', `d.activeElement?.dataset.testid?.startsWith('item-')&&d.activeElement.dataset.status==='working'`, 'jump focused a working row');
+        await wait('panel', `d.querySelector('${listFilter}')?.getAttribute('aria-pressed')==='true'`, 'Unfinished pressed');
+        // Persisted reports cannot nest tasks under another task in this fixture,
+        // so T is an ordinary done task here, not a structural context row.
+        kcheck('K1', 'panel', 'mode:space-activates-focus-kept', await focusedOn('panel', listFilter) && await guest<boolean>('panel', `return ['D','S','T'].every(id=>d.querySelector('[data-testid="item-'+id+'"]').hidden)`));
+        await key('Enter');
+        await wait('panel', `d.querySelector('${listFilter}')?.getAttribute('aria-pressed')==='false'`, 'Show all again by Enter');
+        // The target starts in the folded Done section; its prerequisite button must reveal it.
+        await wait('panel', `!d.querySelector('${doneDisclosure}').open`, 'Done folded before reveal');
+        await keyboardReveal('panel');
         const jumped = await focusState();
         kcheck('K1', 'panel', 'jump:canonical-row-ancestors-open-ring', await guest<boolean>('panel', `const a=d.activeElement;return [...d.querySelectorAll('details')].filter(x=>x.contains(a)).every(x=>x.open)&&d.querySelectorAll('[data-testid="'+a.dataset.testid+'"]').length===1`) && !!jumped.el?.ring && !!jumped.guestHasFocus, undefined, jumped);
         await focusShot('rail-focus-light-jump-row', 'panel');
-        // Canonical blocked jump and the expanded row's prerequisite references share reveal.
-        await tabTo('panel', '[data-testid="focus-jump-blocked"] button'); await key('Enter');
-        await wait('panel', `d.activeElement?.dataset.status==='blocked'&&d.activeElement.tagName==='LI'`, 'canonical blocker reveal');
-        kcheck('K1', 'panel', 'readiness:enter-reveals-canonical-row', await owns('panel'));
-        await progressUi.expandAll('panel');
-        const dep = await guest<string | null>('panel', `return d.querySelector('[data-dep] button')?.closest('[data-dep]').dataset.dep??null`);
-        if (dep) {
-          await tabTo('panel', `[data-dep="${dep}"] button`); await key('Enter');
-          await wait('panel', `d.activeElement?.dataset.testid==='item-${dep}'`, 'prerequisite reveal');
-          kcheck('K1', 'panel', 'readiness:prerequisite-reveals-row', await owns('panel'));
-        } else skip('K1', 'panel', 'no prerequisite button rendered for the fixture');
-        // Native group disclosures toggle with Enter and keep focus.
-        const group = await guest<string>('panel', `return d.querySelector('article[data-reading] details[data-testid^="group-toggle-"]').dataset.testid`);
-        await tabTo('panel', `[data-testid="${group}"] > summary`);
-        const was = await guest<boolean>('panel', `return d.querySelector('[data-testid="${group}"]').open`);
+        kcheck('K1', 'panel', 'readiness:prerequisite-reveals-row', await owns('panel'));
+        // Native attention folds toggle with Enter and keep focus.
+        await tabTo('panel', `${doneDisclosure} > summary`);
         await key('Enter');
-        await wait('panel', `d.querySelector('[data-testid="${group}"]').open===${!was}`, 'group toggled');
-        kcheck('K1', 'panel', 'group-disclosure:enter-toggles-keeps-focus', await focusedOn('panel', `[data-testid="${group}"] > summary`));
+        await wait('panel', `!d.querySelector('${doneDisclosure}').open`, 'Done fold closed');
+        kcheck('K1', 'panel', 'group-disclosure:enter-toggles-keeps-focus', await focusedOn('panel', `${doneDisclosure} > summary`));
         await focusShot('rail-focus-light-summary', 'panel');
-        await tabTo('panel', '[data-testid="plan-view-document"] button'); await key('Enter');
-        await wait('panel', `d.querySelector('[data-testid="surface-panel-document"]')`, 'document panel open');
-        kcheck('K1', 'panel', 'document-button:enter-opens', await focusedOn('panel', '[data-testid="surface-panel-heading"]'));
+        await keyboardView('panel', 'document');
+        await wait('panel', `d.querySelector('[data-testid="document-view"]')`, 'document reader open');
+        kcheck('K1', 'panel', 'document-button:enter-opens', await focusedOn('panel', '[data-testid="document-heading"]'));
         await key('Escape');
         kcheck('K1', 'panel', 'document-panel:escape-returns-trigger', await focusedOn('panel', '[data-testid="plan-view-document"] button'));
         await shot('rail-light-360', '[data-testid="progress-root"]', 8, 1500, 'panel');
@@ -1365,37 +1362,21 @@ try {
       await scenario('K7-rail-empty', ['K7', 'K11'], async () => {
         await show(['panel'], 360); await fresh('panel');
         await railOn('All tasks done example', 'K-all-done');
-        await tabTo('panel', '[data-testid="focus-mode-unfinished"] button'); await key(' ');
+        await tabTo('panel', listFilter); await key(' ');
         await wait('panel', `d.querySelector('[data-testid="focus-empty"]')`, 'focus-empty');
-        kcheck('K7', 'panel', 'all-done-unfinished:focus-empty-not-loading', await guest<boolean>('panel', `return !!d.querySelector('[data-testid="focus-empty"] [data-testid="focus-clear"]')&&!d.querySelector('[data-testid="detail-loading"]')&&d.querySelector('[data-testid="focus-mode-unfinished"] button').getAttribute('aria-pressed')==='true'`));
+        kcheck('K7', 'panel', 'all-done-unfinished:focus-empty-not-loading', await guest<boolean>('panel', `return !!d.querySelector('[data-testid="focus-empty"] [data-testid="focus-clear"]')&&!d.querySelector('[data-testid="detail-loading"]')&&d.querySelector('${listFilter}').getAttribute('aria-pressed')==='true'`));
         const w = await walk('rail-360-light-focus-empty');
-        kcheck('K7', 'panel', 'hidden-rows-not-reachable', w.forward && !w.stops.some((s) => s.el?.testid?.startsWith('group-toggle-') && false) && await guest<boolean>('panel', `return [...d.querySelectorAll('article[data-reading] .ap-items [hidden] summary')].length===0||[...d.querySelectorAll('article[data-reading] .ap-items [hidden] summary')].every(s=>s.getClientRects().length===0)`));
+        kcheck('K7', 'panel', 'hidden-rows-not-reachable', w.forward && !w.stops.some((s) => s.el?.testid?.startsWith('item-toggle-')) && await guest<boolean>('panel', `return [...d.querySelectorAll('article[data-reading] .ap-items [hidden] summary')].every(s=>s.getClientRects().length===0)`));
         await tabTo('panel', '[data-testid="focus-clear"] button');
         await focusShot('rail-focus-light-filtered-empty', 'panel', 120, 90);
         await key('Enter');
-        await wait('panel', `!d.querySelector('[data-testid="focus-empty"]')&&d.querySelector('[data-testid="focus-mode-all"] button')?.getAttribute('aria-pressed')==='true'`, 'tasks restored');
+        await wait('panel', `!d.querySelector('[data-testid="focus-empty"]')&&d.querySelector('${listFilter}')?.getAttribute('aria-pressed')==='false'`, 'tasks restored');
         const after = await focusState();
         inventory['rail-focus-clear-after'] = after;
         await kexpect('K7', 'panel', 'focus-clear:recovers-without-stranding', notStranded(after), ['After Clear, the guest keeps focus on a real element (not body)'], after);
         await handedTo('K7', 'panel', 'focus-clear', 'article[data-reading] .ap-tasks-h', /^Task filters cleared, so focus moved to Tasks\.$/, 'focus-notice');
         await focusShot('rail-focus-light-filter-clear-handoff', 'panel', 40, 120);
         await shot('rail-filtered-empty-recovered', '[data-testid="progress-root"]', 8, 900, 'panel');
-        // Participant no-match on the active plan.
-        await railOn('Focus controls example', 'K-focus');
-        await tabTo('panel', '[data-testid="focus-participant"] .oc-sdk-trigger'); await key('Enter');
-        await wait('panel', `d.querySelector('.oc-sdk-popup [role="listbox"]')`, 'participant');
-        const labels = await optionLabels('panel');
-        const none = labels.find((l) => /no participant/i.test(l));
-        if (none) {
-          await pickOpen('panel', none);
-          if (await guest<boolean>('panel', `return !!d.querySelector('[data-testid="focus-empty"]')`)) {
-            await tabTo('panel', '[data-testid="focus-clear"] button'); await key('Enter');
-            await wait('panel', `!d.querySelector('[data-testid="focus-empty"]')`, 'participant cleared');
-            const st = await focusState();
-            await kexpect('K7', 'panel', 'participant-no-match:clear-recovers', notStranded(st), undefined, st);
-            await handedTo('K7', 'panel', 'participant-no-match-clear', 'article[data-reading] .ap-tasks-h', /^Task filters cleared/, 'focus-notice');
-          } else skip('K7', 'panel', 'the "No participant" choice matched rows in this fixture (no empty state)');
-        } else { await key('Escape'); skip('K7', 'panel', `no "No participant" option: ${JSON.stringify(labels)}`); }
       });
       await scenario('K7-board-empty', ['K7'], async () => {
         await show(['page'], 1100); await fresh('page');
@@ -1404,9 +1385,9 @@ try {
         await tabTo('page', list);
         const idx = await guest<number>('page', `return [...d.querySelectorAll('${list} [role="option"]')].findIndex(o=>o.dataset.testid==='plan-row-K-all-done')`);
         await key('Home'); if (idx) await key('ArrowDown', idx); await key('Enter');
+        await keyboardView('page', 'list');
         await wait('page', `d.querySelector('article[data-reading][data-testid="plan-K-all-done"] .ap-tasks[data-complete]')`, 'board all-done plan');
-        await progressUi.planOrder('page');
-        await tabTo('page', '[data-testid="focus-mode-unfinished"] button'); await key(' ');
+        await tabTo('page', listFilter); await key(' ');
         await wait('page', `d.querySelector('[data-testid="focus-empty"]')`, 'board focus-empty');
         await tabTo('page', '[data-testid="focus-clear"] button'); await key('Enter');
         await wait('page', `!d.querySelector('[data-testid="focus-empty"]')`, 'board tasks restored');
@@ -1417,15 +1398,16 @@ try {
       await scenario('K8-rail-async', ['K8', 'K10'], async () => {
         await show(['panel'], 360); await fresh('panel');
         await railOn('Focus controls example', 'K-focus');
-        await tabTo('panel', '[data-testid="focus-mode-unfinished"] button');
+        await tabTo('panel', listFilter);
         await instrument('panel'); await paints('panel');
         let mark = await repliesMark();
         await completedPolls('panel', mark, 2);
-        kcheck('K8', 'panel', 'unchanged-polls:focus-retained', await focusedOn('panel', '[data-testid="focus-mode-unfinished"] button'), ['Two completed ordinary polls (recorded replies)']);
+        kcheck('K8', 'panel', 'unchanged-polls:focus-retained', await focusedOn('panel', listFilter), ['Two completed ordinary polls (recorded replies)']);
         const rev = await guest<string>('panel', `return d.querySelector('article[data-reading]').dataset.revision`);
         fx.reportKeyboard('K-focus', { op: 'change', changes: [{ id: 'N', status: 'working' }] });
         await wait('panel', `d.querySelector('article[data-reading]').dataset.revision!=='${rev}'&&${tasksOf('panel')}`, 'changed revision painted');
-        kcheck('K8', 'panel', 'changed-repaint:same-control-retained', await focusedOn('panel', '[data-testid="focus-mode-unfinished"] button') && (await paints('panel')).length > 0, ['A real changed repaint replaced the root; the same surviving control keeps focus']);
+        const changedPaints = (await paints('panel')).length;
+        await kexpect('K8', 'panel', 'changed-repaint:same-control-retained', await focusedOn('panel', listFilter) && changedPaints > 0, ['A real changed repaint replaced the root; the same surviving control keeps focus'], { changedPaints, focus: await focusState() });
         // Picker open while a background change arrives: popup stays usable; paint follows close.
         await tabTo('panel', '[data-testid="plan-selector"] .oc-sdk-trigger'); await key('Enter');
         await wait('panel', `d.querySelector('.oc-sdk-popup [role="listbox"]')`, 'picker open');
@@ -1439,10 +1421,9 @@ try {
         await wait('panel', `d.querySelector('article[data-reading]').dataset.revision!=='${rev2}'`, 'deferred paint after close');
         kcheck('K8', 'panel', 'picker-closed:paint-follows-focus-on-trigger', await focusedOn('panel', '[data-testid="plan-selector"] .oc-sdk-trigger'));
         // Held detail during a revision change: a focused row parks at Tasks and returns only while parked.
-        await tabTo('panel', '[data-testid="focus-jump-working"] button'); await key('Enter');
-        await wait('panel', `d.activeElement?.dataset.testid?.startsWith('item-')`, 'row focused by jump');
+        await keyboardReveal('panel');
         const row = (await activeId('panel'))!;
-        await evaluate(`qa.holds.push({tag:'kf-park',path:'/v1/plan',frame:'panel'});true`);
+        await evaluate(`qa.holds.push({tag:'kf-park',path:'/v1/plan',frame:'panel',plan:'K-focus',detail:true});true`);
         fx.reportKeyboard('K-focus', { op: 'change', changes: [{ id: 'N', status: 'working' }] });
         await wait('panel', `qa.held.some(h=>h.tag==='kf-park')`, 'held detail');
         await wait('panel', `d.activeElement?.matches('.ap-tasks-h')`, 'parked at Tasks', 20_000);
@@ -1452,7 +1433,7 @@ try {
         await wait('panel', `${tasksOf('panel')}&&d.activeElement?.dataset.testid==='${row}'`, 'row restored while parked');
         kcheck('K8', 'panel', 'held-detail:returns-while-parked', await owns('panel'));
         // Move away during the loading gap: no reclaim.
-        await evaluate(`qa.holds.push({tag:'kf-park2',path:'/v1/plan',frame:'panel'});true`);
+        await evaluate(`qa.holds.push({tag:'kf-park2',path:'/v1/plan',frame:'panel',plan:'K-focus',detail:true});true`);
         fx.reportKeyboard('K-focus', { op: 'change', changes: [{ id: 'N', status: 'pending' }] });
         await wait('panel', `qa.held.some(h=>h.tag==='kf-park2')`, 'held detail 2');
         await wait('panel', `d.activeElement?.matches('.ap-tasks-h')`, 'parked again', 20_000);
@@ -1515,8 +1496,7 @@ try {
       await scenario('K10-rail-external', ['K10'], async () => {
         await show(['panel'], 360); await fresh('panel');
         await railOn('Focus controls example', 'K-focus');
-        await tabTo('panel', '[data-testid="focus-jump-working"] button'); await key('Enter');
-        await wait('panel', `d.activeElement?.dataset.testid?.startsWith('item-')`, 'row focused');
+        await keyboardReveal('panel');
         // Real keyboard exit to the end sentinel.
         for (let i = 0; i < 80 && (await focusState()).top !== 'qa-after'; i++) await key('Tab');
         kcheck('K10', 'panel', 'external:tab-out-to-sentinel', (await focusState()).top === 'qa-after');
@@ -1527,7 +1507,7 @@ try {
         const st = await focusState();
         kcheck('K10', 'panel', 'external:background-paint-does-not-steal', st.top === 'qa-after' && !st.guests.panel.hasFocus, ['Top-level focus stays on the shell sentinel; the rail does not own focus'], st);
         // Held loading gap released while focus is external.
-        await evaluate(`qa.holds.push({tag:'kf-ext',path:'/v1/plan',frame:'panel'});true`);
+        await evaluate(`qa.holds.push({tag:'kf-ext',path:'/v1/plan',frame:'panel',plan:'K-focus',detail:true});true`);
         fx.reportKeyboard('K-focus', { op: 'change', changes: [{ id: 'N', status: 'pending' }] });
         await wait('panel', `qa.held.some(h=>h.tag==='kf-ext')`, 'held external');
         await evaluate(`qa.release('kf-ext');true`);
@@ -1535,9 +1515,7 @@ try {
         const st2 = await focusState();
         kcheck('K10', 'panel', 'external:held-completion-does-not-steal', st2.top === 'qa-after' && !st2.guests.panel.hasFocus, undefined, st2);
         // Session KF→B→null→KF: rail follows; old task-reading focus never moves into another identity.
-        await progressUi.controls('panel');
-        await tabTo('panel', '[data-testid="focus-jump-working"] button'); await key('Enter');
-        await wait('panel', `d.activeElement?.dataset.testid?.startsWith('item-')`, 'row focused before switch');
+        await keyboardReveal('panel');
         await evaluate(`qa.context('B');true`);
         await wait('panel', `d.querySelector('[data-testid="empty-state"]')`, 'session B empty');
         await evaluate(`qa.context(null);true`);
@@ -1549,6 +1527,7 @@ try {
       });
       // ---------------------------------------------------------------- K4 summaries (rail)
       await scenario('K4-rail-summary', ['K4'], async () => {
+        await evaluate(`qa.context('KF');true`);
         await show(['panel'], 360); await fresh('panel');
         await railOn('Focus controls example', 'K-focus');
         await guest('panel', `w.__clip=[];Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:t=>new Promise(r=>w.__clip.push({len:t.length,go:()=>r()}))}});return true`);
@@ -1559,19 +1538,29 @@ try {
         await tabTo('panel', '[data-testid="summary-text"]');
         await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65, commands: ['selectAll'] });
         await c.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65 });
-        const sel = await guest<number[]>('panel', `const t=d.querySelector('[data-testid="summary-text"]');return [t.selectionStart,t.selectionEnd]`);
+        const sel = await guest('panel', `const t=d.querySelector('[data-testid="summary-text"]'),proto=w.HTMLTextAreaElement.prototype,desc=Object.getOwnPropertyDescriptor(proto,'value');
+          w.__summaryProbe={node:t,value:t.value,assignments:[],restore:()=>Object.defineProperty(proto,'value',desc)};
+          Object.defineProperty(proto,'value',{...desc,set(value){if(this.dataset.testid==='summary-text')w.__summaryProbe.assignments.push({originalNode:this===t,sameValue:value===w.__summaryProbe.value});desc.set.call(this,value)}});
+          return {range:[t.selectionStart,t.selectionEnd],generation:t.dataset.generation,length:t.value.length}`);
         await instrument('panel'); await paints('panel');
         await evaluate(`qa.setSessions('alpha',[{id:'pulse',title:'Synthetic session',projectId:'alpha',directory:'/fixture/main',parentId:null,createdAt:0,updatedAt:1,archivedAt:null,worktree:null,activity:'idle',outcome:null,items:[]}]);true`);
         const pulse = await repliesMark(); await completedPolls('panel', pulse, 1);
         const painted = (await paints('panel')).length;
-        const sel2 = await guest<number[]>('panel', `const t=d.querySelector('[data-testid="summary-text"]');return [t.selectionStart,t.selectionEnd]`);
-        kcheck('K4', 'panel', 'summary-text:selection-survives-paint', JSON.stringify(sel) === JSON.stringify(sel2) && sel[1] > sel[0] && await focusedOn('panel', '[data-testid="summary-text"]'), [`keyboard selection ${sel[1] - sel[0]} chars; ${painted} root paint(s) during the session snapshot and poll`], { sel, sel2, painted });
-        await tabTo('panel', '[data-testid="summary-copy"]'); await key('Enter');
+        const sel2 = await guest('panel', `const t=d.querySelector('[data-testid="summary-text"]'),p=w.__summaryProbe;p.restore();return {range:[t.selectionStart,t.selectionEnd],generation:t.dataset.generation,length:t.value.length,sameNode:t===p.node,sameValue:t.value===p.value,assignments:p.assignments}`);
+        inventory['summary-selection-repaint'] = { sel, sel2, painted };
+        await kexpect('K4', 'panel', 'summary-text:selection-survives-paint', JSON.stringify(sel.range) === JSON.stringify(sel2.range) && sel.range[1] > sel.range[0] && await focusedOn('panel', '[data-testid="summary-text"]'), [`keyboard selection ${sel.range[1] - sel.range[0]} chars; ${painted} root paint(s) during the session snapshot and poll`], { sel, sel2, painted });
+        const copyState = () => guest('panel', `return {message:d.querySelector('[data-testid="summary-status"]')?.textContent,generation:d.querySelector('[data-testid="summary-text"]')?.dataset.generation,active:d.activeElement?.closest('[data-testid]')?.dataset.testid}`);
+        await tabTo('panel', '[data-testid="summary-copy"]');
+        const atClick = await copyState();
+        await key('Enter');
         await wait('panel', `w.__clip.length===1`, 'copy held');
         await key('Tab');
         const moved = await activeId('panel');
+        const beforeRelease = await copyState();
         await guest('panel', `w.__clip[0].go();return true`);
-        await wait('panel', `/copied/i.test(d.querySelector('[data-testid="summary-status"]')?.textContent??'')`, 'copy completed');
+        const acknowledged = await wait('panel', `/copied/i.test(d.querySelector('[data-testid="summary-status"]')?.textContent??'')`, 'copy completed').then(() => true, () => false);
+        const afterRelease = await copyState();
+        await kexpect('K4', 'panel', 'copy:held-completion-announced', acknowledged, undefined, { atClick, beforeRelease, afterRelease });
         kcheck('K4', 'panel', 'copy:held-completion-keeps-new-focus', await activeId('panel') === moved && moved !== 'summary-copy', [`focus moved to ${moved} before completion and stayed`], { moved, now: await activeId('panel') });
         await tabTo('panel', '[data-testid="summary-close"]');
         await focusShot('rail-focus-light-summary-close', 'panel', 260, 60);
@@ -1583,18 +1572,18 @@ try {
         await wait('panel', `d.querySelector('[data-testid="summary-preview"]')`, 'handoff preview');
         await tabTo('panel', '[data-testid="summary-close"]'); await key('Enter');
         await wait('panel', `!d.querySelector('[data-testid="summary-preview"]')`, 'handoff closed');
-        kcheck('K4', 'panel', 'handoff-close:returns-to-opener', await focusedOn('panel', '[data-testid="plan-actions"] button'));
+        kcheck('K4', 'panel', 'handoff-close:returns-to-opener', await focusedOn('panel', '[data-testid="more-trigger"]'));
       });
       // ---------------------------------------------------------------- K6 cleanup confirmations (rail, disposable plans)
       await scenario('K6-rail-cleanup', ['K6'], async () => {
         await show(['panel'], 360); await fresh('panel');
         await openPicker('panel', 'plan-selector', 'Disposable finished plan A');
         await progressUi.list('panel');
-        await wait('panel', `d.querySelector('[data-testid="plan-actions"] button')`, 'cleanup actions');
+        const deletion = '[data-testid="cleanup-delete"] button';
+        await wait('panel', `d.querySelector('${deletion}')?.disabled===false`, 'cleanup delete available');
         const writes = () => reqs(`r.method!=='GET'`);
         const w0 = (await writes()).length;
-        await tabTo('panel', '[data-testid="plan-actions"] button');
-        await progressUi.menu('panel', 'cleanup-delete', true);
+        await tabTo('panel', deletion);
         kcheck('K6', 'panel', 'delete:reach-sends-nothing', (await writes()).length === w0);
         await key('Enter');
         await wait('panel', `d.querySelector('[data-testid="cleanup-confirm"]')`, 'inline confirmation');
@@ -1603,11 +1592,11 @@ try {
         await key('Enter');
         await wait('panel', `!d.querySelector('[data-testid="cleanup-confirm"]')`, 'cancelled by Enter');
         kcheck('K6', 'panel', 'confirm:enter-cancels-to-opener', await focusedOn('panel', '[data-testid="cleanup-delete"] button') && (await writes()).length === w0, undefined, await focusState());
-        await progressUi.action('panel','cleanup-delete',true); await wait('panel', `d.querySelector('[data-testid="cleanup-confirm"]')`, 'confirmation again');
+        await tabTo('panel', deletion); await key('Enter'); await wait('panel', `d.querySelector('[data-testid="cleanup-confirm"]')`, 'confirmation again');
         await key('Escape');
         await wait('panel', `!d.querySelector('[data-testid="cleanup-confirm"]')`, 'cancelled by Escape');
         kcheck('K6', 'panel', 'confirm:escape-cancels-to-opener', await focusedOn('panel', '[data-testid="cleanup-delete"] button') && (await writes()).length === w0);
-        await progressUi.action('panel','cleanup-delete',true); await wait('panel', `d.querySelector('[data-testid="cleanup-confirm"]')`, 'confirmation for delete');
+        await tabTo('panel', deletion); await key('Enter'); await wait('panel', `d.querySelector('[data-testid="cleanup-confirm"]')`, 'confirmation for delete');
         await tabTo('panel', '[data-testid="cleanup-confirm-delete"]', 30, false);
         kcheck('K6', 'panel', 'confirm:destructive-reachable-not-sent', (await writes()).length === w0);
         await key('Enter');
@@ -1621,10 +1610,11 @@ try {
         // Archive with a labelled 503, then success.
         await openPicker('panel', 'plan-selector', 'Disposable finished plan B');
         await progressUi.list('panel');
-        await wait('panel', `d.querySelector('[data-testid="plan-actions"] button')`, 'archive actions available');
+        const archive = '[data-testid="cleanup-archive"] button';
+        await wait('panel', `d.querySelector('${archive}')?.disabled===false`, 'archive available');
         const pickedB = await railPlan();
         await evaluate(`qa.fail.push({path:'/v1/plan/archive',status:503,code:'busy',once:true});true`);
-        await tabTo('panel', '[data-testid="plan-actions"] button'); await progressUi.action('panel','cleanup-archive',true);
+        await tabTo('panel', archive); await key('Enter');
         await wait('panel', `d.querySelector('[data-testid="cleanup-error"]')`, 'cleanup error');
         const se = await focusState();
         inventory['rail-after-archive-error'] = { focus: se, planBefore: pickedB, planAfter: await railPlan(), error: await guest<string>('panel', `return d.querySelector('[data-testid="cleanup-error"]')?.closest('[data-testid]')?.dataset.testid??''`) };
@@ -1633,8 +1623,8 @@ try {
         await focusShot('rail-focus-light-cleanup-error', 'panel', 120, 120);
         if (await railPlan() !== pickedB) await openPicker('panel', 'plan-selector', 'Disposable finished plan B');
         await progressUi.list('panel');
-        await wait('panel', `d.querySelector('[data-testid="plan-actions"] button')`, 'archive actions again');
-        await tabTo('panel', '[data-testid="plan-actions"] button'); await progressUi.action('panel','cleanup-archive',true);
+        await wait('panel', `d.querySelector('${archive}')?.disabled===false`, 'archive available again');
+        await tabTo('panel', archive); await key('Enter');
         await wait('panel', `qa.requests.filter(r=>r.path==='/v1/plan/archive').length>=2`, 'archive sent');
         await wait('panel', `!d.querySelector('[data-testid="plan-K-finished-archive"]')&&d.querySelector('[data-testid="cleanup-notice"]')`, 'archived', 20_000);
         const sa = await focusState();
@@ -1723,13 +1713,13 @@ try {
         await show(['page'], 1100); await theme('light'); await fresh('page');
         const w = await walkChecks('K2', 'page', 'board-1100-light');
         const ids = w.list.map((x: any) => x.testid);
-        for (const hook of ['cleanup-visible', 'cleanup-archived', 'search-query', 'board-filters-trigger', 'detail-tabs']) kcheck('K2', 'page', `reachable:${hook}`, ids.includes(hook), undefined, ids);
-        const deferred = ['search-lifecycle', 'search-task-status', 'search-source', 'search-submit', 'filter-project', 'filter-worktree', 'filter-session'];
+        for (const hook of ['search-query', 'board-filters-trigger', 'plan-view-map', 'plan-view-list', 'plan-view-document', 'plan-view-history']) kcheck('K2', 'page', `reachable:${hook}`, ids.includes(hook), undefined, ids);
+        const deferred = ['cleanup-visible', 'cleanup-archived', 'search-lifecycle', 'search-task-status', 'search-source', 'search-submit', 'filter-project', 'filter-worktree', 'filter-session'];
         for (const hook of deferred) kcheck('K2', 'page', `closed-filters:not-in-tab-order:${hook}`, !ids.includes(hook), undefined, ids);
         await tabTo('page', BOARD_FILTERS_TRIGGER); await key('Enter');
         await wait('page', `d.querySelector('${BOARD_FILTERS}')?.getClientRects().length>0`, 'Filters keyboard entry');
         for (const hook of deferred) {
-          const selector = `[data-testid="${hook}"] ${hook === 'search-submit' ? 'button' : '.oc-sdk-trigger'}`;
+          const selector = `[data-testid="${hook}"] ${hook === 'search-submit' || hook.startsWith('cleanup-') ? 'button' : '.oc-sdk-trigger'}`;
           await tabTo('page', selector);
           kcheck('K2', 'page', `reachable:${hook}`, await focusedOn('page', selector), undefined, await focusState());
         }
@@ -1744,27 +1734,35 @@ try {
         const active1 = await guest<string | null>('page', `return d.querySelector('${listSel}').getAttribute('aria-activedescendant')`);
         kcheck('K2', 'page', 'plan-list:arrow-moves-without-selecting', await guest<string | null>('page', `return d.querySelector('[role="option"][aria-selected="true"]')?.dataset.testid??null`) === sel0 && !!active1, undefined, { sel0, active1 });
         await focusShot('page-focus-light-listbox-arrow', 'page', 40, 200);
-        const chosen = await guest<string>('page', `return d.getElementById(d.querySelector('${listSel}').getAttribute('aria-activedescendant'))?.dataset.testid??''`);
+        const chosen = await guest<{ hook: string; source: string }>('page', `const row=d.getElementById(d.querySelector('${listSel}').getAttribute('aria-activedescendant'));return {hook:row.dataset.testid,source:row.dataset.source}`);
         await key('Enter');
-        await wait('page', `d.querySelector(${javascriptLiteral(`[data-testid="${chosen}"]`)})?.getAttribute('aria-selected')==='true'&&d.querySelector(${javascriptLiteral(`[data-testid="plan-detail"] article[data-testid="plan-${chosen.replace('plan-row-', '')}"]`)})`, 'selected plan rendered');
-        kcheck('K2', 'page', 'plan-list:enter-selects-and-renders', await focusedOn('page', listSel), [`selected ${chosen}; listbox keeps focus`], await focusState());
-        // Tabs: arrows switch Progress → Document → History and keep focus on the tab.
-        await tabTo('page', '[data-testid="detail-tabs"] [role="tab"][aria-selected="true"]');
-        await focusShot('page-focus-light-tabs', 'page', 30, 60);
-        for (const name of ['document', 'history']) {
-          await key('ArrowRight');
-          await wait('page', `d.querySelector('[data-testid="detail-tabs"] [role="tab"][data-id="${name}"]')?.getAttribute('aria-selected')==='true'`, `${name} tab`);
-          kcheck('K2', 'page', `tabs:arrow-to-${name}`, await focusedOn('page', `[data-testid="detail-tabs"] [role="tab"][data-id="${name}"]`), undefined, await focusState());
-        }
+        await wait('page', `(()=>{const chosen=${javascriptLiteral(chosen)},plan=chosen.hook.slice('plan-row-'.length),[source,id]=JSON.parse(d.querySelector('[data-map-identity]')?.dataset.mapIdentity??'[]').slice(5,7);return [...d.querySelectorAll('[role="option"][aria-selected="true"]')].some(n=>n.dataset.testid===chosen.hook&&n.dataset.source===chosen.source)&&(source===chosen.source&&id===plan||[...d.querySelectorAll('[data-testid="plan-detail"] article[data-source]')].some(n=>n.dataset.testid==='plan-'+plan&&n.dataset.source===chosen.source))})()`, 'selected plan rendered');
+        kcheck('K2', 'page', 'plan-list:enter-selects-and-renders', await focusedOn('page', listSel), [`selected ${chosen.hook}; listbox keeps focus`], await focusState());
+        // Native view buttons are separate Tab stops; entering Document hands focus to its reader.
+        await keyboardView('page', 'list');
+        await tabTo('page', viewButton('map'));
+        await focusShot('page-focus-light-views', 'page', 30, 60);
+        await key('Tab');
+        kcheck('K2', 'page', 'views:map-to-list', await focusedOn('page', viewButton('list')));
+        await key('Tab');
+        kcheck('K2', 'page', 'views:list-to-document', await focusedOn('page', viewButton('document')));
+        await key('Enter');
+        await wait('page', `d.activeElement?.dataset.testid==='document-heading'`, 'Document reader owns focus');
+        await key('Escape');
+        await wait('page', `d.querySelector('${viewButton('list')}')?.getAttribute('aria-pressed')==='true'`, 'Back restores List');
+        kcheck('K2', 'page', 'views:document-escape-returns-focus', await focusedOn('page', viewButton('document')));
+        await key('Tab');
+        kcheck('K2', 'page', 'views:document-to-history', await focusedOn('page', viewButton('history')));
+        await key('Enter');
+        await wait('page', `d.querySelector('${viewButton('history')}')?.getAttribute('aria-pressed')==='true'`, 'History selected');
+        kcheck('K2', 'page', 'views:history-keeps-focus', await focusedOn('page', viewButton('history')));
         await key('Tab', 1, SHIFT);
-        kcheck('K2', 'page', 'tabs:shift-tab-leaves-back', !(await focusedOn('page', '[data-testid="detail-tabs"]')) && await owns('page'));
+        kcheck('K2', 'page', 'views:shift-tab-back-to-document', await focusedOn('page', viewButton('document')) && await owns('page'));
         await key('Tab');
-        kcheck('K2', 'page', 'tabs:tab-returns-to-active-tab', await focusedOn('page', '[data-testid="detail-tabs"] [role="tab"][data-id="history"]'));
+        kcheck('K2', 'page', 'views:tab-returns-to-history', await focusedOn('page', viewButton('history')));
         await key('Tab');
-        kcheck('K2', 'page', 'tabs:tab-leaves-forward', !(await focusedOn('page', '[data-testid="detail-tabs"]')) && await owns('page'));
-        await tabTo('page', '[data-testid="detail-tabs"] [role="tab"][aria-selected="true"]');
-        await key('Home');
-        await wait('page', `d.querySelector('[data-testid="detail-tabs"] [role="tab"][data-id="progress"]')?.getAttribute('aria-selected')==='true'`, 'Home to Progress');
+        kcheck('K2', 'page', 'views:tab-leaves-forward', !(await focusedOn('page', '[data-testid="plan-view"]')) && await owns('page'));
+        await keyboardView('page', 'list');
         // Filters: SDK select opens, Escape restores.
         await tabTo('page', '[data-testid="filter-project"] .oc-sdk-trigger');
         await key('Enter');
@@ -1780,11 +1778,12 @@ try {
         kcheck('K2', 'page', 'filter:escape-restores-trigger', await focusedOn('page', '[data-testid="filter-project"] .oc-sdk-trigger'), undefined, await focusState());
         // Current/Archived buttons.
         await tabTo('page', '[data-testid="cleanup-archived"] button'); await key('Enter');
-        await wait('page', `d.querySelector('[data-testid="cleanup-archived"] button')?.getAttribute('aria-pressed')==='true'`, 'archived mode');
-        kcheck('K2', 'page', 'archived-mode:enter-switches-keeps-focus', await focusedOn('page', '[data-testid="cleanup-archived"] button'));
-        await key('Tab', 1, SHIFT); await key('Enter');
-        await wait('page', `d.querySelector('[data-testid="cleanup-visible"] button')?.getAttribute('aria-pressed')==='true'`, 'current mode');
-        kcheck('K2', 'page', 'current-mode:enter-switches-keeps-focus', await focusedOn('page', '[data-testid="cleanup-visible"] button'));
+        await wait('page', `d.querySelector('[data-testid="cleanup-archived"] button')?.getAttribute('aria-pressed')==='true'&&d.querySelector('${BOARD_FILTERS}').hidden`, 'switching to Archived closes Filters');
+        await kexpect('K2', 'page', 'archived-mode:no-focus-in-closed-filters', notStranded(await focusState()) && await owns('page') && !(await focusedOn('page', BOARD_FILTERS)), undefined, await focusState());
+        await tabTo('page', '[data-testid="cleanup-visible"] button');
+        await key('Enter');
+        await wait('page', `d.querySelector('[data-testid="cleanup-visible"] button')?.getAttribute('aria-pressed')==='true'&&d.querySelector('${BOARD_FILTERS}').hidden`, 'switching to Current closes Filters');
+        await kexpect('K2', 'page', 'current-mode:no-focus-in-closed-filters', notStranded(await focusState()) && await owns('page') && !(await focusedOn('page', BOARD_FILTERS)), undefined, await focusState());
       });
       await scenario('K7-board-search', ['K7', 'K8'], async () => {
         await show(['page'], 1100); await fresh('page');
@@ -1812,7 +1811,7 @@ try {
         const sc = await focusState();
         inventory['search-after-chip'] = sc;
         await kexpect('K7', 'page', 'chip-remove:focus-not-stranded', notStranded(sc), undefined, sc);
-        await handedTo('K7', 'page', 'chip-remove', '[data-testid="search-results-heading"], [data-testid="plan-list-heading"]', /^Filter removed, so focus moved to (Search results|Plans)\.$/);
+        await handedTo('K7', 'page', 'chip-remove', '[data-testid="search-results-heading"], [data-testid="plan-list-heading"]', /^Filter removed, so focus moved to (Search results|Plans)( · \d+\+? active)?\.$/);
         if (await guest<boolean>('page', `return !!d.querySelector('[data-testid="search-results"]')`)) { await tabTo('page', '[data-testid="search-clear"] button'); await key('Enter'); await wait('page', `!d.querySelector('[data-testid="search-results"]')`, 'cleared'); }
         await tabTo('page', '#ap-search-q');
         await type('zz-kf-absent'); await key('Enter');
@@ -1833,7 +1832,7 @@ try {
         const sb = await focusState();
         inventory['search-after-clear'] = sb;
         await kexpect('K7', 'page', 'clear:recovers-browsing-focus-not-stranded', notStranded(sb), undefined, sb);
-        await handedTo('K7', 'page', 'clear-all', '[data-testid="plan-list-heading"]', /^Search cleared, so focus moved to Plans\.$/);
+        await handedTo('K7', 'page', 'clear-all', '[data-testid="plan-list-heading"]', /^Search cleared, so focus moved to Plans( · \d+\+? active)?\.$/);
         kcheck('K7', 'page', 'clear-all:no-obsolete-results', !(await guest<boolean>('page', `return !!d.querySelector('[data-testid="search-results"]')`)));
         await focusShot('page-focus-light-search-clear-handoff', 'page', 40, 120);
         // Search failure with Retry.
@@ -1882,9 +1881,7 @@ try {
         setups.push('K10-board: pointer selection of K-focus');
         await progressUi.list('page');
         await wait('page', `d.querySelector('article[data-reading][data-testid="plan-K-focus"] .ap-tasks[data-complete]')`, 'K-focus on board');
-        await progressUi.planOrder('page');
-        await tabTo('page', '[data-testid="focus-jump-working"] button'); await key('Enter');
-        await wait('page', `d.activeElement?.dataset.testid?.startsWith('item-')`, 'board row focused');
+        await keyboardReveal('page');
         await clickTop('#qa-after');
         setups.push('K10-board: pointer click on the end sentinel (external focus)');
         const rev = await guest<string>('page', `return d.querySelector('article[data-reading]').dataset.revision`);
@@ -1897,13 +1894,7 @@ try {
       // ---------------------------------------------------------------- K5/K6 board secondary tabs and footer
       await scenario('K5-board', ['K5', 'K6'], async () => {
         await show(['page'], 1100); await fresh('page');
-        await wait('page', `d.querySelector('[data-testid="detail-tabs"]')`, 'detail tabs');
-        await tabTo('page', '[data-testid="detail-tabs"] [role="tab"][aria-selected="true"]');
-        // Map is the fourth (last) tab since S5, so History is two steps right of Progress, not End.
-        await key('ArrowRight');
-        await wait('page', `d.querySelector('[data-testid="detail-tabs"] [role="tab"][data-id="document"]')?.getAttribute('aria-selected')==='true'`, 'document');
-        await key('ArrowRight');
-        await wait('page', `d.querySelector('[data-testid="detail-tabs"] [role="tab"][data-id="history"]')?.getAttribute('aria-selected')==='true'`, 'history');
+        await keyboardView('page', 'history');
         await wait('page', `d.querySelector('[data-testid="change-digest"]')&&d.querySelector('[data-testid="change-digest"]').dataset.state!=='loading'`, 'digest settled', 20_000).catch(() => null);
         const hw = await walk('board-1100-light-history');
         const hids = hw.list.map((x: any) => x.testid);
@@ -1917,32 +1908,37 @@ try {
         }
         const recorded = hids.find((h: string) => /^digest-(entry|history|view)-/.test(h ?? ''));
         if (recorded) { await tabTo('page', `[data-testid="${recorded}"] > summary, [data-testid="${recorded}"] button, button[data-testid="${recorded}"], summary[data-testid="${recorded}"]`).catch(() => null); }
-        await tabTo('page', '[data-testid="detail-tabs"] [role="tab"][aria-selected="true"]');
-        await key('ArrowLeft');
-        await wait('page', `d.querySelector('[data-testid="detail-tabs"] [role="tab"][data-id="document"]')?.getAttribute('aria-selected')==='true'`, 'document');
+        await keyboardView('page', 'document');
         const dw = await walk('board-1100-light-document');
         inventory['document-hooks'] = [...new Set(dw.list.map((x: any) => x.testid))];
         kcheck('K5', 'page', 'document:walk-exits', dw.forward && dw.backward);
-        await tabTo('page', '[data-testid="detail-tabs"] [role="tab"][aria-selected="true"]'); await key('Home');
-        await wait('page', `d.querySelector('[data-testid="detail-tabs"] [role="tab"][data-id="progress"]')?.getAttribute('aria-selected')==='true'`, 'progress');
-        // Footer: reporting health, Setup (intercepted), Details.
-        await tabTo('page', '[data-testid="reporting-health-toggle"] button');
-        await key('Enter');
-        await wait('page', `d.querySelector('[data-testid="reporting-health-toggle"] button')?.getAttribute('aria-expanded')==='true'`, 'reporting health open', 20_000);
-        kcheck('K5', 'page', 'reporting-health:enter-opens-keeps-focus', await focusedOn('page', '[data-testid="reporting-health-toggle"] button'));
-        await wait('page', `d.querySelector('[data-testid="reporting-support-preview"],[data-testid="reporting-health-refresh"]')`, 'reporting body', 20_000).catch(() => null);
-        const rw = await walk('board-1100-light-footer-health');
-        inventory['footer-health-hooks'] = [...new Set(rw.list.map((x: any) => x.testid))];
+        await keyboardView('page', 'list');
+        // Reporting health and Advanced details live in Settings → Troubleshooting.
+        await tabTo('page', '[data-testid="settings-trigger"]');
+        await key('Enter'); await key('End'); await key('Enter');
+        await wait('page', `d.querySelector('[data-testid="surface-panel-troubleshooting"]')`, 'Troubleshooting open', 20_000);
+        kcheck('K5', 'page', 'reporting-health:enter-opens-focuses-panel', await focusedOn('page', '[data-testid="surface-panel-heading"]'));
+        await wait('page', `d.querySelector('[data-testid="reporting-support-preview"]')`, 'reporting observations', 20_000);
+        const advanced = '[data-testid="advanced-details"] > summary';
+        await tabTo('page', advanced); await key('Enter');
+        kcheck('K5', 'page', 'details:enter-opens', await guest<boolean>('page', `return d.querySelector('[data-testid="advanced-details"]').open`) && await focusedOn('page', advanced));
+        const support = '[data-testid="reporting-support"] > summary';
+        await tabTo('page', support); await key('Enter');
+        await wait('page', `d.querySelector('[data-testid="reporting-support"]').open`, 'Support summary open');
+        const rw = await walk('board-1100-light-troubleshooting');
+        inventory['troubleshooting-hooks'] = [...new Set(rw.list.map((x: any) => x.testid))];
         for (const hook of ['reporting-health-refresh', 'reporting-support-preview', 'reporting-support-copy']) {
-          if (!rw.list.some((x: any) => x.testid === hook)) { skip('K5', 'page', `${hook} not rendered in this state`); continue; }
+          kcheck('K5', 'page', `${hook}:in-tab-order`, rw.list.some((x: any) => x.testid === hook));
           await tabTo('page', `[data-testid="${hook}"] button, [data-testid="${hook}"]`);
           await focusShot(`page-focus-light-${hook}`, 'page', 60, 60);
           kcheck('K5', 'page', `${hook}:reachable`, await owns('page'));
         }
-        await tabTo('page', '[data-testid="reporting-health-toggle"] button'); await key('Enter');
-        await tabTo('page', '[data-testid="setup-section"] > summary'); await key('Enter');
-        await wait('page', `d.querySelector('[data-testid="setup-section"]').open&&d.querySelector('[data-testid="setup-panel"]')`, 'setup panel', 20_000);
-        kcheck('K5', 'page', 'setup:enter-opens-keeps-focus', await focusedOn('page', '[data-testid="setup-section"] > summary'));
+        await key('Escape');
+        await wait('page', `!d.querySelector('[data-testid="surface-panel-troubleshooting"]')`, 'Troubleshooting closed');
+        kcheck('K5', 'page', 'troubleshooting:escape-returns-to-settings', await focusedOn('page', '[data-testid="settings-trigger"]'));
+        await key('Enter'); await key('Home'); await key('ArrowDown'); await key('Enter');
+        await wait('page', `d.querySelector('[data-testid="surface-panel-setup"] [data-testid="setup-panel"]')`, 'setup panel', 20_000);
+        kcheck('K5', 'page', 'setup:enter-opens-focuses-panel', await focusedOn('page', '[data-testid="surface-panel-heading"]'));
         const sw = await walk('board-1100-light-setup');
         const sids = [...new Set(sw.list.map((x: any) => x.testid))];
         inventory['setup-hooks'] = sids;
@@ -1963,7 +1959,7 @@ try {
           await kexpect('K6', 'page', `${action}:open-confirmation-focus-not-stranded`, notStranded((inventory['setup-confirm'] as any).focus), ['Opening the confirmation leaves focus on a real element'], (inventory['setup-confirm'] as any).focus);
           if (cancel) {
             if (notStranded(await focusState())) await focusShot('page-focus-light-setup-confirm', 'page', 160, 60);
-            else await shot('page-setup-confirm-focus-lost', '[data-testid="setup-section"]', 8, 900, 'page');
+            else await shot('page-setup-confirm-focus-lost', '[data-testid="surface-panel-setup"]', 8, 900, 'page');
             await tabTo('page', '[data-testid="setup-cancel"] button, button[data-testid="setup-cancel"]'); await key('Enter');
             await frames2();
             const sc = await focusState();
@@ -1991,22 +1987,26 @@ try {
             if (await owns('page')) await focusShot('page-focus-light-setup-after-confirm', 'page', 60, 100);
           }
         } else skip('K6', 'page', `no configured-setup action rendered: ${JSON.stringify(sids)}`);
-        kcheck('K6', 'all', 'setup:no-setup-request-forwarded', (await evaluate<any[]>('qa.replies')).every((r) => !String(r.path).startsWith('/v1/setup')) && (await reqs(`r.path.startsWith('/v1/setup')`)).length === (await evaluate<any[]>('qa.intercepted')).length, ['Every /v1/setup request was answered by the shell seam']);
-        await tabTo('page', '[data-testid="details"] > summary'); await key('Enter');
-        kcheck('K5', 'page', 'details:enter-opens', await guest<boolean>('page', `return d.querySelector('[data-testid="details"]').open`) && await focusedOn('page', '[data-testid="details"] > summary'));
-        await key('Enter');
+        const routing = await evaluate(`({requested:qa.requests.filter(r=>r.path.startsWith('/v1/setup')).length,intercepted:qa.intercepted.length,forwarded:qa.replies.filter(r=>r.path.startsWith('/v1/setup')).length})`);
+        kcheck('K6', 'all', 'setup:no-setup-request-forwarded', routing.forwarded === 0 && routing.requested === routing.intercepted, ['Every /v1/setup request was answered by the shell seam'], routing);
       });
       await scenario('K6-fresh-setup', ['K6'], async () => {
         await evaluate(`qa.freshSetup=true;qa.unconfigured=true;qa.show(['page'],1100);true`);
         try {
           const seq=await evaluate(`qa.reload('page')`);
+          const setupAction = '[data-testid="setup-needed-action"] button';
+          await wait('page',`qa.loaded.page===${seq}&&d.querySelector('${setupAction}')`,'unconfigured board offers Setup',20000);
+          await tabTo('page', setupAction); await key('Enter');
           await wait('page',`qa.loaded.page===${seq}&&!!d.querySelector('[data-testid="setup-inspect"]')`,'fresh Setup ready',20000);
           await configureFreshSetup({click:async selector=>{await tabTo('page',selector);await key(selector.includes('checkbox')?' ':'Enter');},
             wait:(condition,label)=>wait('page',condition,label,20000)});
           kcheck('K6','page','fresh:complete-through-version-two',fx.freshSetup.engine.progress?.state==='complete'&&fx.freshSetup.engine.requests.every(r=>r.version===2));
           kcheck('K6','page','fresh:no-old-route',fx.freshSetup.requests.every(r=>r.path==='/v1/setup'||r.path==='/v1/setup/managed-step'));
           await focusShot('page-focus-light-fresh-complete','page',60,100);
-        } finally { await evaluate(`qa.freshSetup=false;qa.unconfigured=false;true`); }
+        } finally {
+          await evaluate(`qa.freshSetup=false;qa.unconfigured=false;true`);
+          await fresh('page');
+        }
       });
       await scenario('K5-document', ['K5'], async () => {
         fx.recordDocument('P-0006', '# Example plan\nKeep this line\nOld action\n');
@@ -2019,7 +2019,7 @@ try {
         const idx = await guest<number>('page', `return [...d.querySelectorAll('${list} [role="option"]')].findIndex(o=>o.dataset.testid==='plan-row-P-0006')`);
         await key('Home'); if (idx) await key('ArrowDown', idx); await key('Enter');
         await wait('page', `d.querySelector('[data-testid="plan-row-P-0006"]')?.getAttribute('aria-selected')==='true'&&d.querySelector('article[data-testid="plan-P-0006"]')`, 'P-0006 selected by keyboard');
-        await tabTo('page', '[data-testid="detail-tabs"] [role="tab"][aria-selected="true"]'); await key('ArrowRight');
+        await keyboardView('page', 'document');
         await wait('page', `d.querySelector('[data-testid="capture-toggle"] button')`, 'comparison action', 20_000);
         const reads = () => evaluate<number>(`qa.requests.filter(q=>q.path==='/v1/document-captures'||q.path==='/v1/document-comparison').length`);
         const r0 = await reads();
@@ -2055,9 +2055,8 @@ try {
         await click('page', '[data-testid="plan-row-K-finished-archive"]');
         await progressUi.list('page');
         setups.push('K6-board-restore: pointer selection of the archived disposable plan');
-        await wait('page', `d.querySelector('[data-testid="plan-actions"] button')`, 'restore actions available');
-        await tabTo('page', '[data-testid="plan-actions"] button');
-        await progressUi.menu('page','cleanup-restore',true);
+        await wait('page', `d.querySelector('[data-testid="cleanup-restore"] button')?.disabled===false`, 'restore available');
+        await tabTo('page', '[data-testid="cleanup-restore"] button');
         await focusShot('page-focus-light-restore', 'page', 60, 60);
         await key('Enter');
         await wait('page', `qa.requests.some(r=>r.path==='/v1/plan/restore')`, 'restore sent');
@@ -2075,7 +2074,10 @@ try {
         await evaluate(`qa.freshSetup=true;qa.unconfigured=true;true`);
         try {
           const seq = await evaluate<number>(`qa.reload('panel')`);
-          await wait('panel', `qa.loaded.panel===${seq}&&d.querySelector('[data-testid="setup-panel"]')`, 'compact setup', 20_000);
+          const setupAction = '[data-testid="setup-needed-action"] button';
+          await wait('panel', `qa.loaded.panel===${seq}&&d.querySelector('${setupAction}')`, 'unconfigured rail offers Setup', 20_000);
+          await tabTo('panel', setupAction); await key('Enter');
+          await wait('panel', `d.querySelector('[data-testid="surface-panel-setup"] [data-testid="setup-panel"]')`, 'compact Setup panel', 20_000);
           const sw = await walk('rail-360-light-setup');
           const sids = [...new Set(sw.list.map((x: any) => x.testid))];
           inventory['rail-setup-hooks'] = sids;
@@ -2099,7 +2101,8 @@ try {
       // unconfigured service (labelled /health seams) hands focus to the setup state, not body.
       await scenario('K8-retry-to-setup', ['K8'], async () => {
         await evaluate(`qa.context('KF');true`);
-        for (const [surface, width, target] of [['panel', 360, '[data-testid="setup-needed"]'], ['page', 1100, '[data-testid="setup-status-heading"]']] as const) {
+        for (const [surface, width] of [['panel', 360], ['page', 1100]] as const) {
+          const target = '[data-testid="setup-needed"]';
           await show([surface], width);
           await evaluate(`qa.fail.push({path:'/health',frame:'${surface}',status:503,code:'unavailable'});true`);
           const seq = await evaluate<number>(`qa.reload('${surface}')`);
@@ -2128,30 +2131,30 @@ try {
         await show(['panel'], 360); await fresh('panel');
         await railOn('Focus controls example', 'K-focus');
         await walkChecks('K11', 'panel', 'rail-360-dark');
-        for (const [sel, name] of [['[data-testid="plan-selector"] .oc-sdk-trigger', 'picker'], ['[data-testid="focus-mode-unfinished"] button', 'mode'], ['[data-testid="focus-expand-all"] button', 'expand'], ['article[data-reading] details[data-testid^="group-toggle-"] > summary', 'summary'], ['[data-testid="plan-actions"] button', 'summary-menu']] as const) {
+        for (const [sel, name] of [['[data-testid="plan-selector"] .oc-sdk-trigger', 'picker'], [listFilter, 'mode'], [viewButton('list'), 'list'], [`${doneDisclosure} > summary`, 'summary'], ['[data-testid="more-trigger"]', 'summary-menu']] as const) {
           await tabTo('panel', sel); await focusShot(`rail-focus-dark-${name}`, 'panel');
         }
-        await tabTo('panel', '[data-testid="focus-jump-working"] button'); await key('Enter');
-        await wait('panel', `d.activeElement?.dataset.testid?.startsWith('item-')`, 'dark jump');
+        await keyboardReveal('panel');
         await focusShot('rail-focus-dark-jump-row', 'panel');
         await show(['page'], 1100); await fresh('page');
         await walkChecks('K11', 'page', 'board-1100-dark');
-        for (const [sel, name] of [['#ap-search-q', 'search'], ['[data-testid="search-submit"] button', 'submit'], ['[data-testid="plan-list"] [role="listbox"]', 'listbox'], ['[data-testid="detail-tabs"] [role="tab"][aria-selected="true"]', 'tabs'], ['[data-testid="focus-mode-unfinished"] button', 'mode'], ['[data-testid="cleanup-archived"] button', 'mode-archived']] as const) {
+        for (const [sel, name] of [['#ap-search-q', 'search'], ['[data-testid="search-submit"] button', 'submit'], ['[data-testid="plan-list"] [role="listbox"]', 'listbox'], [viewButton('list'), 'list'], [listFilter, 'mode'], ['[data-testid="cleanup-archived"] button', 'mode-archived']] as const) {
           await tabTo('page', sel); await focusShot(`page-focus-dark-${name}`, 'page', 40, sel.includes('listbox') ? 200 : 60);
         }
         await show(['page'], 360);
         const nw = await walk('page-360-dark');
-        kcheck('K11', 'page', 'page-360:no-horizontal-clipping', nw.forward && nw.stops.every((s) => s.el?.inline), undefined, nw.list.filter((x: any) => !x.inline));
-        await tabTo('page', '[data-testid="focus-mode-unfinished"] button'); await focusShot('page-focus-dark-360-mode', 'page');
+        const narrowControls = nw.stops.filter(s => s.el);
+        kcheck('K11', 'page', 'page-360:no-horizontal-clipping', nw.forward && narrowControls.length > 0 && narrowControls.every(s => s.frame === 'page' && s.el?.inline), undefined, narrowControls.filter(s => !s.el?.inline));
+        await tabTo('page', listFilter); await focusShot('page-focus-dark-360-mode', 'page');
         await show(['status'], 360); await fresh('status');
         await walkChecks('K11', 'status', 'status-360-dark');
         await tabTo('status', '[data-testid="status-plan-selector"] .oc-sdk-trigger'); await focusShot('status-focus-dark-picker', 'status', 30, 60);
         await tabTo('status', '[data-testid="open-detail"] button'); await focusShot('status-focus-dark-open', 'status', 60, 40);
         const pairs: [string, string, string][] = [
-          ['panel', '[data-testid="focus-mode-unfinished"] button', 'rail-pair-mode'], ['panel', '[data-testid="focus-expand-all"] button', 'rail-pair-expand'],
-          ['panel', '[data-testid="focus-jump-working"] button', 'rail-pair-jump'], ['panel', '[data-testid="plan-selector"] .oc-sdk-trigger', 'rail-pair-picker'],
-          ['panel', '[data-testid="plan-actions"] button', 'rail-pair-summary-menu'], ['panel', 'article[data-reading] details[data-testid^="group-toggle-"] > summary', 'rail-pair-group-summary'],
-          ['page', '[data-testid="plan-list"] [role="listbox"]', 'page-pair-listbox'], ['page', '[data-testid="detail-tabs"] [role="tab"][aria-selected="true"]', 'page-pair-tab'],
+          ['panel', listFilter, 'rail-pair-mode'], ['panel', viewButton('list'), 'rail-pair-list'],
+          ['panel', prerequisite, 'rail-pair-prerequisite'], ['panel', '[data-testid="plan-selector"] .oc-sdk-trigger', 'rail-pair-picker'],
+          ['panel', '[data-testid="more-trigger"]', 'rail-pair-summary-menu'], ['panel', `${doneDisclosure} > summary`, 'rail-pair-done-summary'],
+          ['page', '[data-testid="plan-list"] [role="listbox"]', 'page-pair-listbox'], ['page', viewButton('list'), 'page-pair-list'],
           ['page', '[data-testid="search-submit"] button', 'page-pair-submit'], ['page', '#ap-search-q', 'page-pair-search'],
           ['status', '[data-testid="open-detail"] button', 'status-pair-open'], ['status', '[data-testid="status-plan-selector"] .oc-sdk-trigger', 'status-pair-picker'],
         ];
@@ -2159,7 +2162,10 @@ try {
           await theme(mode);
           for (const [surface, sel, name] of pairs) {
             await show([surface], surface === 'page' ? 1100 : 360);
-            if (surface === 'panel') await railOn('Focus controls example', 'K-focus');
+            if (surface === 'panel') {
+              await railOn('Focus controls example', 'K-focus');
+              if (sel === prerequisite) await progressUi.expand('panel', 'L');
+            }
             const same = await focusPair(`${name}-${mode}`, surface, sel);
             await kexpect('K11', surface, `${name}-${mode}:focused-differs-from-unfocused`, !same, ['Pixel-identical focused/unfocused captures mean no visible focus at all (review the pair)']);
             const pair = (facts.focusPairs as any[]).at(-1);
@@ -2168,7 +2174,7 @@ try {
         }
         await theme('light');
         await show(['page'], 1100);
-        for (const [sel, name] of [['[data-testid="focus-mode-unfinished"] button', 'mode'], ['[data-testid="focus-expand-all"] button', 'expand'], ['[data-testid="search-submit"] button', 'submit'], ['[data-testid="cleanup-archived"] button', 'mode-archived']] as const) {
+        for (const [sel, name] of [[listFilter, 'mode'], [viewButton('list'), 'list'], ['[data-testid="search-submit"] button', 'submit'], ['[data-testid="cleanup-archived"] button', 'mode-archived']] as const) {
           await tabTo('page', sel); await focusShot(`page-focus-light-${name}`, 'page');
         }
       });
@@ -2223,14 +2229,10 @@ try {
         await show(['page', 'panel'], 1100); await theme('light');
         await evaluate(`document.querySelector('section[data-frame="panel"]').style.width='360px';true`);
         await wait('panel', `w.innerWidth===360`, 'panel 360');
-        await wait('panel', `d.querySelector('[data-testid="plan-view-list"] button')`, 'rail List entry');
-        await tabTo('panel', '[data-testid="plan-view-list"] button'); await key('Enter');
+        await keyboardView('panel', 'list');
         await wait('panel', complete(1), 'rail S0');
-        await progressUi.planOrder('panel');
-        await wait('page', `d.querySelector('[data-testid="detail-tabs"] [data-id="progress"]')`, 'board List entry');
-        await tabTo('page', '[data-testid="detail-tabs"] [role="tab"][aria-selected="true"]'); await key('Home'); await key('Enter');
+        await keyboardView('page', 'list');
         await wait('page', complete(1), 'board List chosen');
-        await progressUi.planOrder('page');
         // Board selection by keyboard: Tab to the plan listbox, Home, Enter.
         await tabTo('page', '[data-testid="board-project"] [role="listbox"]');
         await key('Home'); await key('Enter');
@@ -2268,6 +2270,7 @@ try {
         o = await observe('page'); races2.push({ step: 'S4', ...o });
         kcheck('K10', 'page', 'S4:moved-focus-not-reclaimed', o.hasFocus && o.focus === moved.focus && moved.focus !== 'item-T-01-00', [`focus during gap ${gap.focus}; Tab moved it to ${moved.focus}; it stayed after the complete paint`], { gap, moved, after: o });
         // S5: focused moved/reparented row keeps focus (page owns focus).
+        await progressUi.expand('page', 'T-10-24');
         await setupRowFocus('page', 'item-T-10-24');
         const s5Anchor = await anchor('page');
         replay.advance('S5'); await settle('page', step('S5')); await settle('panel', step('S5'));
@@ -2275,8 +2278,9 @@ try {
         races2.push({ step: 'S5-anchor-control', anchorBefore: s5Anchor, anchorRowAfter: s5Top, notice: await noticeBox('page') });
         await kexpect('K9', 'page', 'S5:reading-anchor-kept', !!s5Anchor && s5Top !== null && Math.abs(s5Top - s5Anchor.top) <= 2, [`anchor row ${s5Anchor?.id}: ${s5Anchor?.top}px → ${s5Top}px (focused row kept; no notice)`], races2.at(-1));
         o = await observe('page'); races2.push({ step: 'S5', ...o });
-        kcheck('K9', 'page', 'S5:moved-row-keeps-focus', o.hasFocus && o.focus === 'item-T-10-24' && await guest<boolean>('page', `return d.activeElement.parentElement.closest('[data-testid^="group-G-"]')?.dataset.testid==='group-G-11'`), undefined, o);
+        kcheck('K9', 'page', 'S5:moved-row-keeps-focus', o.hasFocus && o.focus === 'item-T-10-24' && await guest<boolean>('page', `return [...d.activeElement.querySelectorAll('dt')].find(n=>n.textContent==='Group')?.nextElementSibling?.textContent==='Synthetic group 11'`), undefined, o);
         // S6 in the rail (rail owns focus); the page's list poll is held so it observes S6 afterwards.
+        await progressUi.expand('panel', 'T-19-48');
         await setupRowFocus('panel', 'item-T-19-48');
         const ancestorsOpen = await guest<boolean>('panel', `const a=d.activeElement;return [...d.querySelectorAll('details')].filter(x=>x.contains(a)).every(x=>x.open)`);
         await evaluate(`qa.holds.push({tag:'kf-page-list',path:'/v1/plans',frame:'page'});true`);
@@ -2290,10 +2294,11 @@ try {
         const railPost = await bounds('panel'), railNotice1 = await noticeBox('panel');
         const railKept = anchorKept(railAnchor, railPre, railAnchorTop, railPost, { before: railInList0, after: railAnchor ? await inListTop('panel', railAnchor.id) : null });
         o = await observe('panel'); races2.push({ step: 'S6-panel', ...o, ancestorsOpen, anchorBefore: railAnchor, anchorRowAfter: railAnchorTop, firstRowAfter: await anchor('panel'), noticeBefore: railNotice0, noticeAfter: railNotice1, boundsBefore: railPre, bounds: railPost, anchorExpectation: railKept });
-        kcheck('K9', 'panel', 'S6:removed-focus-uses-ancestor-fallback', o.hasFocus && o.connected && o.focus === 'summary:group-toggle-G-19', ['Nearest shown ancestor summary (E2 order), never body or a detached row'], o);
+        kcheck('K9', 'panel', 'S6:removed-focus-falls-back-to-Tasks', o.hasFocus && o.connected && o.focus === 'tasks-heading', ['Attention List has no mounted plan-order ancestor; focus goes to the local Tasks heading, not body or a detached row'], o);
         await kexpect('K9', 'panel', 'S6:reading-anchor-kept', railKept.pass, [`${railKept.mode}: anchor row ${railAnchor?.id} ${railAnchor?.top}px → ${railAnchorTop}px, expected ${railKept.expectedOffset}px (±2 px); scroll ${railPost.scroll}/${railPost.max} after ${railPre.scroll}/${railPre.max}`], races2.at(-1));
-        await shot('rail-removal', `${plan} [data-testid="group-toggle-G-19"]`, 40, 600, 'panel');
+        await shot('rail-removal', `${plan} .ap-tasks-h`, 40, 600, 'panel');
         kcheck('K9', 'page', 'S6:page-still-before-removal', await guest<boolean>('page', `return !!d.querySelector('[data-testid="item-T-19-48"]')`));
+        await progressUi.expand('page', 'T-19-48');
         await setupRowFocus('page', 'item-T-19-48');
         const pageAnchor = await anchor('page');
         const pageNotice0 = await noticeBox('page');
@@ -2305,24 +2310,24 @@ try {
         const pagePost = await bounds('page'), pageNotice1 = await noticeBox('page');
         const pageKept = anchorKept(pageAnchor, pagePre, pageAnchorTop, pagePost, { before: pageInList0, after: pageAnchor ? await inListTop('page', pageAnchor.id) : null });
         o = await observe('page'); races2.push({ step: 'S6-page', ...o, anchorBefore: pageAnchor, anchorRowAfter: pageAnchorTop, firstRowAfter: await anchor('page'), noticeBefore: pageNotice0, noticeAfter: pageNotice1, boundsBefore: pagePre, bounds: pagePost, anchorExpectation: pageKept });
-        kcheck('K9', 'page', 'S6:removed-focus-uses-ancestor-fallback', o.hasFocus && o.connected && o.focus === 'summary:group-toggle-G-19', undefined, o);
+        kcheck('K9', 'page', 'S6:removed-focus-falls-back-to-Tasks', o.hasFocus && o.connected && o.focus === 'tasks-heading', undefined, o);
         await kexpect('K9', 'page', 'S6:reading-anchor-kept', pageKept.pass, [`${pageKept.mode}: anchor row ${pageAnchor?.id} ${pageAnchor?.top}px → ${pageAnchorTop}px, expected ${pageKept.expectedOffset}px (±2 px); scroll ${pagePost.scroll}/${pagePost.max} after ${pagePre.scroll}/${pagePre.max}`], races2.at(-1));
-        kcheck('K9', 'page', 'S6:fallback-notice', /removed, so focus moved to its group/.test(await guest<string>('page', `return d.querySelector('${plan} [data-testid="focus-notice"]')?.textContent??''`)));
-        await shot('page-removal', `${plan} [data-testid="group-toggle-G-19"]`, 40, 600, 'page');
+        kcheck('K9', 'page', 'S6:fallback-notice', /removed, so focus moved to Tasks/.test(await guest<string>('page', `return d.querySelector('${plan} [data-testid="focus-notice"]')?.textContent??''`)));
+        await shot('page-removal', `${plan} .ap-tasks-h`, 40, 600, 'page');
         await focusShot('page-focus-light-removal-fallback', 'page', 60, 120);
         // S7/S8: reinsertion never replays the old focus or jumps from the fallback.
         for (const id of ['S7', 'S8']) {
           replay.advance(id as 'S7' | 'S8');
           await settle('page', step(id)); await settle('panel', step(id));
           const p = await observe('page'), r = await observe('panel'); races2.push({ step: id, page: p, panel: r });
-          kcheck('K9', 'page', `${id}:no-replay-to-reinserted-row`, p.hasFocus && p.focus === 'summary:group-toggle-G-19', undefined, p);
+          kcheck('K9', 'page', `${id}:no-replay-to-reinserted-row`, p.hasFocus && p.focus === 'tasks-heading', undefined, p);
           kcheck('K9', 'panel', `${id}:remembered-focus-not-reinserted-row`, r.focus !== 'item-T-19-48', undefined, r);
         }
         // Two completed unchanged polls with the fallback focus retained.
         const mark = await repliesMark();
         await wait('page', `['panel','page'].every(f=>qa.replies.slice(${mark}).filter(r=>r.frame===f&&r.path==='/v1/plans'&&r.status===200).length>=2)`, 'two completed polls on both surfaces');
         o = await observe('page');
-        kcheck('K8', 'page', 'S8:unchanged-polls-keep-focus', o.hasFocus && o.focus === 'summary:group-toggle-G-19', undefined, o);
+        kcheck('K8', 'page', 'S8:unchanged-polls-keep-focus', o.hasFocus && o.focus === 'tasks-heading', undefined, o);
         // External focus: shell sentinel by real Shift+Tab out of the page's first stop.
         await clickTop('#qa-after');
         setups.push('K9-replay: pointer click on the end sentinel (external focus)');
@@ -2337,6 +2342,7 @@ try {
     }
     for (const row of Object.values(coverage)) if (row.status !== 'fail') row.status = row.checks.some((x) => !x.startsWith('skipped')) ? 'pass' : 'skipped';
     if (failures.length) failure = `${failures.length} scenario(s) failed: ${failures.map((f) => f.scenario).join(', ')}`;
+    if (only) failure ??= 'partial run (--kf-scenarios)';
     replies = await evaluate<any[]>('qa.replies');
   }
 
@@ -2345,6 +2351,13 @@ try {
     const plan = `[data-testid="plan-${LARGE_PLAN_ID}"]`;
     const complete = (revision: number) => `d.querySelector('${plan}[data-revision="${revision}"] .ap-tasks[data-complete][data-readiness="ready"]')`;
     const node = (id: string) => `[data-testid="${id}"]`;
+    const unfinished = node('list-filter-unfinished'), viewList = `${node('plan-view-list')} button`;
+    const done = `${node('progress-group-done')} > details`;
+    const modeIs = (on: boolean) => `d.querySelector('${unfinished}')?.getAttribute('aria-pressed')==='${on}'`;
+    const setUnfinished = async (surface: string, on: boolean) => {
+      if (!await guest<boolean>(surface, `return ${modeIs(on)}`)) await click(surface, unfinished);
+      await wait(surface, modeIs(on), 'List filter state');
+    };
     Object.assign(facts, { fixture: LARGE_PLAN_VERSION, seed: LARGE_PLAN_SEED, runtime: process.version, serviceMode: built ? 'built generated service' : 'current TypeScript service', commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), bundles: Object.fromEntries(['build/service/main.js', ...['page', 'panel', 'status'].map(f => `ui/${f}/main.js`)].map(p => [p, createHash('sha256').update(readFileSync(p)).digest('hex')])), viewport: { browser: [1280, 1100], panel: 360, page: 1100, darkPage: 360 }, checkpoint: 'S0', sampleCount: 3, warmups: 1 });
     const loadMetrics: Record<string, unknown> = {}, actionMetrics: Record<string, unknown> = {}, dom: Record<string, unknown> = {};
     Object.assign(perf, { checkpoint: 'S0', loads: loadMetrics, actions: actionMetrics, dom, interpretation: 'Synthetic host with real service; local smoke budgets, not an SLA. HTTP, core CPU, root-render CPU and report-to-visible are separate.' });
@@ -2356,11 +2369,15 @@ try {
     }
     async function openBoard() {
       await wait('page', `d.querySelector('[data-testid="plan-row-${LARGE_PLAN_ID}"]')`, 'large plan board row');
-      await click('page', `[data-testid="plan-row-${LARGE_PLAN_ID}"]`);
+      if (!await guest<boolean>('page', `return d.querySelector('[data-testid="plan-row-${LARGE_PLAN_ID}"]')?.getAttribute('aria-selected')==='true'`)) {
+        await click('page', `[data-testid="plan-row-${LARGE_PLAN_ID}"]`);
+      }
       await progressUi.list('page');
+      await wait('page', `qa.held.some(h=>h.tag==='large-list-entry')`, 'first detail held until List is explicit');
+      await evaluate(`qa.release('large-list-entry')`);
     }
     async function reloadGuest(surface: string) {
-      const sequence = await evaluate<number>(`qa.reload('${surface}')`);
+      const sequence = await evaluate<number>(`(()=>{if('${surface}'==='page')qa.holds.push({tag:'large-list-entry',path:'/v1/plan',frame:'page',cursor:false,detail:true});return qa.reload('${surface}')})()`);
       await wait(surface, `qa.loaded['${surface}']===${sequence}`, 'new guest document loaded');
       if (surface === 'panel') await progressUi.list(surface);
     }
@@ -2384,10 +2401,12 @@ try {
         if (sample) { loads.push(elapsed); streams.push({ requests: reads.length, bytes: reads.reduce((n, r) => n + r.bytes, 0), httpMs: reads.reduce((n, r) => n + r.ms, 0) }); }
       }
       const load = stats(loads); loadMetrics[surface] = { ...load, streams }; budget(`${surface}:complete-ready-load`, load, 2000);
-      await progressUi.planOrder(surface);
-      const counts = await guest<any>(surface, `const a=d.querySelector('${plan}');return {tasks:a.querySelectorAll('.ap-items li[data-testid^="item-T-"]').length,groups:a.querySelectorAll('.ap-items li[data-testid^="group-G-"]').length,counts:{...a.querySelector('[data-testid="counts"]').dataset},nodes:a.querySelectorAll('*').length}`);
+      // The current List has attention groups, not a Plan order control (docs/ui.md, Secondary controls).
+      // Wire coverage still includes the structural groups (50 pages and the full graph probe).
+      const counts = await guest<any>(surface, `const a=d.querySelector('${plan}');return {tasks:a.querySelectorAll('.ap-items li[data-testid^="item-T-"]').length,counts:{...d.querySelector('[data-testid="counts"]').dataset},nodes:a.querySelectorAll('*').length}`);
       dom[surface] = counts;
-      check(`large:${surface}:complete-counts`, counts.tasks === 980 && counts.groups === 20 && counts.counts.done === '147' && counts.counts.total === '931' && counts.counts.remaining === '784' && counts.counts.skipped === '49', undefined, counts);
+      check(`large:${surface}:complete-counts`, counts.tasks === 980 && counts.counts.done === '147' && counts.counts.total === '931' && counts.counts.remaining === '784' && counts.counts.skipped === '49', undefined, counts);
+      check(`large:${surface}:retired-controls-absent`, await guest<boolean>(surface, `return !d.querySelector('[data-testid="plan-actions"],[data-testid="focus-controls"],[data-testid="focus-participant"],[data-testid="focus-order"],[data-testid="focus-expand-all"],[data-testid="focus-collapse-all"],[data-testid^="task-copy-"]')`));
       const metrics: Record<string, unknown> = {}; actionMetrics[surface] = metrics;
       async function action(label: string, setup: () => Promise<unknown>, run: () => Promise<unknown>, condition: string) {
         const values: number[] = [], renders: unknown[] = [];
@@ -2400,26 +2419,24 @@ try {
         }
         const measured = stats(values); metrics[label] = { ...measured, rootRenderCpuMs: renders }; budget(`${surface}:${label}`, measured, 500);
       }
-      const mode = (value: string) => click(surface, `${node(`focus-mode-${value}`)} button`);
-      const modeIs = (value: string) => `d.querySelector('${node(`focus-mode-${value}`)} button')?.getAttribute('aria-pressed')==='true'`;
-      await action('unfinished', () => mode('all'), () => mode('unfinished'), modeIs('unfinished'));
+      const toggle = () => click(surface, unfinished);
+      await action('unfinished', () => setUnfinished(surface, false), toggle, modeIs(true));
       check(`large:${surface}:filter-hides-completed`, await guest<boolean>(surface, `return d.querySelector('${node('item-T-00-01')}').hidden&&!d.querySelector('${node('item-T-01-00')}').hidden`));
-      await action('show-all', () => mode('unfinished'), () => mode('all'), modeIs('all'));
-      const disclosure = node('group-toggle-G-15');
-      await action('disclosure', async () => { if (!(await guest<boolean>(surface, `return d.querySelector('${disclosure}').open`))) await click(surface, `${disclosure}>summary`); }, () => click(surface, `${disclosure}>summary`), `!d.querySelector('${disclosure}').open`);
-      await click(surface, `${disclosure}>summary`);
-      await action('jump-working', async () => { await click(surface, `${node('focus-mode-all')} button`); }, () => click(surface, `${node('focus-jump-working')} button`), `d.activeElement?.dataset.testid?.startsWith('item-')&&d.activeElement.dataset.status==='working'`);
-      await action('show-task', async () => { await click(surface, `${node('focus-jump-working')} button`); await progressUi.expand(surface, 'T-02-00'); }, () => click(surface, 'li[data-testid="item-T-02-00"] [data-dep="T-01-00"] button'), `d.activeElement?.dataset.testid==='item-T-01-00'&&!d.activeElement.hidden`);
+      await action('show-all', () => setUnfinished(surface, true), toggle, modeIs(false));
+      await action('disclosure', async () => { if (!(await guest<boolean>(surface, `return d.querySelector('${done}').open`))) await click(surface, `${done}>summary`); }, () => click(surface, `${done}>summary`), `!d.querySelector('${done}').open`);
+      const reveal = 'li[data-testid="item-T-02-00"] [data-dep="T-01-00"] button';
+      await action('show-task', async () => { await progressUi.expand(surface, 'T-02-00'); }, () => click(surface, reveal), `d.activeElement?.dataset.testid==='item-T-01-00'&&!d.activeElement.hidden`);
       check(`large:${surface}:canonical-only`, await guest<boolean>(surface, `return d.querySelectorAll('li${node('item-T-01-00')}').length===1&&d.querySelectorAll('${plan} ul.ap-items').length===1&&d.querySelectorAll('${plan} li[data-testid^="item-T-"]').length===980`));
       // Real keyboard activation, independent of the pointer action timings.
-      await mode('all'); await wait(surface, modeIs('all'), 'Show all selected before keyboard activation');
-      await key('Tab');
-      check(`large:${surface}:keyboard-unfinished-start`, await guest<boolean>(surface, `return d.activeElement===d.querySelector('${node('focus-mode-unfinished')} button')&&(${modeIs('all')})&&d.querySelector('${node('focus-mode-unfinished')} button').getAttribute('aria-pressed')==='false'&&[...d.querySelectorAll('${plan} .ap-items li[data-testid^="item-T-"]')].every(n=>!n.hidden)`), ['Unfinished focused without activation; Show all remains selected and all tasks are unfiltered']);
+      await setUnfinished(surface, false);
+      await guest(surface, `w.focus();d.querySelector('${viewList}').focus();return true`);
+      for (let i = 0; i < 4 && !await guest<boolean>(surface, `return d.activeElement===d.querySelector('${unfinished}')`); i++) await key('Tab');
+      check(`large:${surface}:keyboard-unfinished-start`, await guest<boolean>(surface, `return d.activeElement===d.querySelector('${unfinished}')&&(${modeIs(false)})&&[...d.querySelectorAll('${plan} .ap-items li[data-testid^="item-T-"]')].every(n=>!n.hidden)`), ['Tab reached the unpressed Unfinished toggle without activating it']);
       await key(' ');
       const unfinishedRows = `(()=>{const rows=[...d.querySelectorAll('${plan} .ap-items li[data-testid^="item-T-"]')];return rows.length===980&&rows.filter(n=>!n.hidden).length===784&&rows.every(n=>n.hidden===(n.dataset.status==='done'||n.dataset.status==='skipped'))})()`;
-      await wait(surface, `(${modeIs('unfinished')})&&${unfinishedRows}`, 'Space selects Unfinished and filters the task list');
-      check(`large:${surface}:keyboard-unfinished-filter`, await guest<boolean>(surface, `return (${modeIs('unfinished')})&&${unfinishedRows}`), ['Space changed Show all to Unfinished; 784 unfinished tasks shown and all 196 done/skipped tasks hidden']);
-      await mode('all'); await ready(surface, 1);
+      await wait(surface, `(${modeIs(true)})&&${unfinishedRows}`, 'Space selects Unfinished and filters the task list');
+      check(`large:${surface}:keyboard-unfinished-filter`, await guest<boolean>(surface, `return (${modeIs(true)})&&${unfinishedRows}`), ['Space changed Show all to Unfinished; 784 unfinished tasks shown and all 196 done/skipped tasks hidden']);
+      await setUnfinished(surface, false); await ready(surface, 1);
       await shot(surface === 'panel' ? 'rail-ready' : 'page-ready', plan, 0, 1500, surface);
     }
     const graphSamples = [];
@@ -2431,12 +2448,12 @@ try {
     await evaluate(`document.querySelector('section[data-frame="panel"]').style.width='360px';true`);
     for (const surface of ['panel', 'page']) {
       await ready(surface, 1); await instrument(surface);
-      await click(surface, `${node('group-toggle-G-15')}>summary`);
+      if (await guest<boolean>(surface, `return d.querySelector('${done}').open`)) await click(surface, `${done}>summary`);
       await progressUi.expand(surface,'T-02-00');
       await click(surface, 'li[data-testid="item-T-02-00"] [data-dep="T-01-00"] button');
-      await wait(surface, `d.activeElement?.dataset.testid==='item-T-01-00'&&!d.querySelector('${node('group-toggle-G-15')}').open`, 'settled reading state before replay');
+      await wait(surface, `d.activeElement?.dataset.testid==='item-T-01-00'&&!d.querySelector('${done}').open`, 'settled reading state before replay');
     }
-    facts.readingBeforeReplay = await Promise.all(['panel', 'page'].map(surface => guest(surface, `return {surface:'${surface}',focus:d.activeElement?.dataset.testid,hasFocus:d.hasFocus(),collapsed:!d.querySelector('${node('group-toggle-G-15')}').open}`)));
+    facts.readingBeforeReplay = await Promise.all(['panel', 'page'].map(surface => guest(surface, `return {surface:'${surface}',focus:d.activeElement?.dataset.testid,hasFocus:d.hasFocus(),collapsed:!d.querySelector('${done}').open}`)));
     // Only one iframe can own focus. The final real click leaves the page focused;
     // both surfaces retain disclosure state, but an unfocused rail has no focus to restore.
     check('large:focused-page-before-replay', await guest<boolean>('page', `return d.hasFocus()&&d.activeElement?.dataset.testid==='item-T-01-00'`));
@@ -2450,29 +2467,71 @@ try {
         const statusChecks = step.items.filter(i => step.affectedIds.includes(i.id) && i.kind === 'task').map(i => `d.querySelector('${node(`item-${i.id}`)}')?.dataset.status===${javascriptLiteral(i.status)}`).join('&&') || 'true';
         await wait(surface, `${complete(step.revision)}&&(${statusChecks})${step.id === 'S6' ? `&&!d.querySelector('${node('item-T-19-48')}')` : ''}`, `${step.id} state observed`);
         const visibleMs = performance.now() - committedAt;
-        const observed = await guest<any>(surface, `const a=d.querySelector('${plan}');return {tasks:a.querySelectorAll('.ap-items li[data-testid^="item-T-"]').length,counts:{...a.querySelector('[data-testid="counts"]').dataset},collapsed:!a.querySelector('${node('group-toggle-G-15')}').open,focus:d.activeElement?.dataset.testid,ready:d.querySelector('${node('item-T-01-00')}')?.dataset.state,movedParent:d.querySelector('${node('item-T-10-24')}')?.parentElement.closest('[data-testid^="group-G-"]')?.dataset.testid,movedTitle:d.querySelector('${node('item-T-10-24')} .ap-trow-title')?.textContent}`);
+        const observed = await guest<any>(surface, `const a=d.querySelector('${plan}');return {tasks:a.querySelectorAll('.ap-items li[data-testid^="item-T-"]').length,counts:{...d.querySelector('[data-testid="counts"]').dataset},collapsed:!a.querySelector('${done}').open,focus:d.activeElement?.dataset.testid,ready:d.querySelector('${node('item-T-01-00')}')?.dataset.state,movedTitle:d.querySelector('${node('item-T-10-24')} .ap-trow-title')?.textContent}`);
         check(`large:${step.id}:${surface}:counts`, observed.tasks === step.itemCount - 20 && Object.entries(step.counts).every(([k,v]) => observed.counts[k] === String(v)));
         if (step.id === 'S1') check(`large:${surface}:status-reading-retained`, observed.collapsed && (surface !== 'page' || observed.focus === 'item-T-01-00'), undefined, observed);
         if (step.id === 'S2') check(`large:${surface}:readiness-unlocked`, observed.ready === 'ready');
-        if (step.id === 'S5') check(`large:${surface}:reshape`, observed.movedParent === 'group-G-11' && observed.movedTitle === 'Synthetic task moved', undefined, observed);
         const rootRenderCpuMs = await paints(surface);
         gates.push({ id: `${step.id}:${surface}:update-visible`, pass: visibleMs <= 8000, observed: visibleMs, limit: '≤8000 ms per observation' });
         return { surface, visibleMs, rootRenderCpuMs, tasks: observed.tasks, collapsed: observed.collapsed, focusedTask: observed.focus ?? null };
       }));
+      if (step.id === 'S5') for (const surface of ['panel', 'page']) {
+        await progressUi.expand(surface, 'T-10-24');
+        const group = await guest<string>(surface, `return [...d.querySelectorAll('${node('task-facts-T-10-24')} dt')].find(n=>n.textContent==='Group')?.nextElementSibling?.textContent`);
+        check(`large:${surface}:reshape`, group === 'Synthetic group 11' && await guest<string>(surface, `return d.querySelector('${node('item-T-10-24')} .ap-trow-title')?.textContent`) === 'Synthetic task moved', undefined, group);
+      }
       updates.push({ id: step.id, revision: step.revision, mode: 'concurrent two-surface refresh including ordinary poll', reportMs: committedAt - start, observations });
     }
     await shot('page-after-structural', plan, 0);
+    // The final replay can invalidate the Needs you cursor even after List detail
+    // is current. Wait until both guests consume the terminal inbox window for
+    // that revision and have no continuation outstanding. This fixture has only
+    // one source plan feeding the inbox; use its revision, not a magic row count.
+    const finalRevision = replay.steps.at(-1)!.revision;
+    const idle = await evaluate<{ replyMark: number; requestMark: number; inbox: unknown[]; firstRailTerminal: { painted?: boolean; rows: number } } | null>(`(async()=>{
+      const surfaces=['panel','page'],end=performance.now()+20000;
+      const finalWindow=r=>r?.consumed&&r.complete&&r.revisions.length===1&&r.revisions[0]===${finalRevision};
+      while(performance.now()<end){
+        const terminal=surfaces.map(f=>qa.largeInbox.filter(r=>r.frame===f).at(-1));
+        if(terminal.every(finalWindow)
+          && !qa.largeInbox.some(r=>surfaces.includes(r.frame)&&!r.consumed)){
+          for(const f of surfaces){const w=frame(f).contentWindow;w.__paints.length=0;w.__paintAt.length=0}
+          return {replyMark:qa.replies.length,requestMark:qa.requests.length,inbox:terminal,
+            firstRailTerminal:qa.largeInbox.find(r=>r.frame==='panel'&&finalWindow(r))};
+        }
+        await new Promise(r=>requestAnimationFrame(r));
+      }
+      return null;
+    })()`);
+    if (!idle) {
+      facts.largeInbox = await evaluate(`qa.largeInbox.slice(-12)`);
+      throw Error('Timed out awaiting consumed complete inbox coverage for the final replay revision');
+    }
+    facts.largeIdleStart = idle.inbox;
+    facts.largeInboxCoverageUpdate = idle.firstRailTerminal;
+    // The terminal page changes coverage and adds real rows. Keep this as a
+    // separate check so suppressing legitimate paints cannot pass idle QA.
+    check('large:rail-inbox-coverage-update-repaints', idle.firstRailTerminal.rows > 0 && idle.firstRailTerminal.painted === true,
+      undefined, idle.firstRailTerminal);
     // Two actual completed ordinary polls, not a fixed sleep or an assumed poll period.
-    const idleMark = await evaluate<number>('qa.replies.length');
-    for (const surface of ['panel', 'page']) await paints(surface);
+    const { replyMark: idleMark, requestMark: idleRequestMark } = idle;
     await wait('page', `['panel','page'].every(f=>qa.replies.slice(${idleMark}).filter(r=>r.frame===f&&r.path==='/v1/plans'&&r.status===200).length>=2)`, 'two completed ordinary polls');
     // Page and rail only: Work Status never sends reportedDurations, so its detail reads would look like heads.
     const idleReplies = await evaluate<any[]>(`qa.replies.slice(${idleMark}).filter(r=>r.frame==='page'||r.frame==='panel')`);
+    const idleTraffic = await evaluate<any[]>(`qa.requests.slice(${idleRequestMark}).filter(q=>q.frame==='page'||q.frame==='panel').map(q=>({frame:q.frame,method:q.method,path:q.path,at:Math.round(q.at),plan:q.query?.plan,session:q.query?.session,continuation:!!q.query?.cursor,durations:q.query?.reportedDurations!==undefined}))`);
     const idlePaints = await Promise.all(['panel', 'page'].map(f => paints(f)));
     // At most one first-page head per completed poll per surface (one plan with ready detail each).
+    const idleDetailRequests = idleTraffic.filter(q => q.path === '/v1/plan' && (q.continuation || q.durations)).length;
     const idlePolls = idleReplies.filter(r => r.path === '/v1/plans' && r.status === 200).length, idleHeads = idleReplies.filter(r => r.path === '/v1/plan' && r.head).length;
-    check('large:unchanged-polls-no-detail-or-repaint', !idleReplies.some(r => r.path === '/v1/plan' && !r.head) && idleHeads <= idlePolls && idlePaints.every(p => p.length === 0), undefined, { detail: idleReplies.filter(r => r.path === '/v1/plan' && !r.head).length, heads: idleHeads, polls: idlePolls, paints: idlePaints });
-    perf.idle = { completedPollsPerSurface: 2, detailRequests: idleReplies.filter(r => r.path === '/v1/plan' && !r.head).length, dataRepaints: idlePaints.map(p => p.length) };
+    const idlePass = idleDetailRequests === 0 && !idleReplies.some(r => r.path === '/v1/plan' && !r.head) && idleHeads <= idlePolls && idlePaints.every(p => p.length === 0);
+    if (!idlePass) facts.largeIdleFailure = {
+      requests: idleTraffic,
+      paintAt: await Promise.all(['panel', 'page'].map(s => guest(s, `return w.__paintAt`))),
+    };
+    // Retain the failed outcome but still exercise hidden continuation retirement and Work Status.
+    const idleCheck = 'large:unchanged-polls-no-detail-or-repaint';
+    results.push({ id: idleCheck, pass: idlePass, facts: [JSON.stringify({ detail: idleDetailRequests, heads: idleHeads, polls: idlePolls, paints: idlePaints })] });
+    perf.idle = { completedPollsPerSurface: 2, detailRequests: idleDetailRequests, dataRepaints: idlePaints.map(p => p.length) };
 
     await evaluate(`qa.holds.push({tag:'large-hidden',path:'/v1/plan',frame:'page',cursor:true});true`);
     await reloadGuest('page');
@@ -2487,10 +2546,9 @@ try {
     check('large:hidden-retired-continuation', hiddenRequests.length === 0 && hiddenPaints.length === 0, undefined, { requests: hiddenRequests.length, paints: hiddenPaints.length });
     perf.hidden = { requests: hiddenRequests.length, dataRepaints: hiddenPaints.length, observation: 'two completed visible-peer ordinary polls' };
     await evaluate(`qa.visibility('page',true);true`); await ready('page', 9);
-    await progressUi.planOrder('page');
     await show(['page'], 360); await theme('dark'); await ready('page', 9);
     check('large:dark-narrow-no-overflow', await overflow());
-    await click('page', `${node('focus-mode-unfinished')} button`); await wait('page', `d.querySelector('${node('focus-mode-unfinished')} button')?.getAttribute('aria-pressed')==='true'`, 'narrow operable control');
+    await setUnfinished('page', true);
     await shot('page-dark-narrow', `${plan} .ap-tasks`, 0, 1500);
     await show(['status'], 360);
     await wait('status', Object.entries(replay.steps.at(-1)!.counts).map(([key, value]) => `d.querySelector('[data-testid="counts"]')?.dataset.${key}==='${value}'`).join('&&'), 'Work Status authoritative counts');
@@ -2500,6 +2558,7 @@ try {
     check('large:no-proxy-errors', JSON.stringify(await evaluate('qa.errors')) === '[]');
     check('large:no-guest-errors', pageErrors().length === 0);
     for (const g of gates) check(`large:budget:${g.id}`, g.pass, [g.limit], g.observed);
+    if (!idlePass) failure = `${idleCheck} failed`;
     throw new OnlyDone();
   }
 

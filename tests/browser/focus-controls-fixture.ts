@@ -3,7 +3,7 @@
 // Serve from the repository root. Standalone: node --experimental-strip-types tests/browser/focus-controls-fixture.ts [port]
 import { createServer, type Server } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { at, HEALTH, setupRead } from './fixtures.ts';
+import { at as timestamp, HEALTH, setupRead } from './fixtures.ts';
 import {
   CLOSED_ITEMS, RELAY_PARENT_CONTRIBUTIONS, RELAY_PARENT_ITEMS, CORE_CONTRIBUTIONS, CORE_ITEMS, CORE_LINKS, DIRECTORY, FINISHED_ITEMS, FOREIGN, GROUP_ONLY_ITEMS, SV, focusEnvelope, focusSummary, MANY_ITEMS, SCALE_LINKS, scaleContributions, scaleItems, SOURCE,
 } from './focus-controls-fixtures.ts';
@@ -11,8 +11,11 @@ import {
 const record = (summary: ReturnType<typeof focusSummary>, items: unknown[], contributions: unknown[] = [], links: unknown[] = []) => ({ summary, items, contributions, links });
 const SCALE = scaleItems();
 const FAILED_ITEMS = CLOSED_ITEMS.map((i) => (i.id === 'C2' ? { ...i, status: 'blocked' as const } : i));
+// Keep the browser journey separate from the unit fixtures' frozen clock.
+const now = Date.now();
+const at = (minutesAgo: number) => timestamp(minutesAgo, now);
 const PLANS = [
-  record(focusSummary(), CORE_ITEMS, CORE_CONTRIBUTIONS, CORE_LINKS),
+  record(focusSummary(CORE_ITEMS, { reportedAt: at(3) }), CORE_ITEMS, CORE_CONTRIBUTIONS, CORE_LINKS),
   record(focusSummary(MANY_ITEMS, { id: 'P-many', title: 'Many tasks in progress', sessionId: 'M', reportedAt: at(10) }), MANY_ITEMS),
   record(focusSummary(SCALE, { id: 'P-scale', title: 'One thousand items', sessionId: 'S', reportedAt: at(20) }), SCALE, scaleContributions(), SCALE_LINKS),
   // Same plan, item and session IDs from another, unverified source.

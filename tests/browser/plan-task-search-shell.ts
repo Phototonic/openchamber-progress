@@ -47,7 +47,8 @@ const light=${javascriptLiteral(LIGHT)},dark=${javascriptLiteral(DARK)},theme=JS
 const frames=${javascriptLiteral(FRAMES)}.filter(f=>!window.__documentMarkdown||f!=='status'),frame=f=>document.querySelector('iframe[data-frame="'+f+'"]');
 const send=(f,m)=>frame(f).contentWindow.postMessage({channel:'openchamber.sdk',v:1,...m},'*');
 window.frame=frame;
-window.qa={account:'account-example',store:0,session:window.__largePlan?'M':null,stripSearch:false,stripComparison:false,projects:${javascriptLiteral(PROJECTS)},sessions:{},worktrees:{},subs:[],holds:[],held:[],fail:[],requests:[],replies:[],storage:[],preferenceReplies:[],messages:[],errors:[]};
+window.qa={account:'account-example',store:0,session:window.__largePlan?'M':null,stripSearch:false,stripComparison:false,projects:${javascriptLiteral(PROJECTS)},sessions:{},worktrees:{},subs:[],holds:[],held:[],fail:[],requests:[],replies:[],storage:[],preferenceReplies:[],largeInbox:[],messages:[],errors:[]};
+if(window.__largeReplay&&new URLSearchParams(location.search).get('largeList')==='1')qa.holds.push({tag:'large-list-entry',path:'/v1/plan',frame:'page',cursor:false,detail:true});
 // Keyboard-focus modes only (labelled seams): every /v1/setup read and setup action is answered here
 // from the existing synthetic setup fixture and never forwarded to a service or installation code;
 // "unconfigured" makes /health report not ready. Metadata (method/path/status) is recorded.
@@ -76,6 +77,7 @@ const record=(f,q,reply,ms)=>{if(!q.path.startsWith('/v1/search')&&!['/v1/plan',
 addEventListener('message',async e=>{
  const el=[...document.querySelectorAll('iframe')].find(x=>x.contentWindow===e.source),m=e.data;if(!el)return;const f=el.dataset.frame;
  if(m.channel==='qa.preference-consumed'){const r=qa.preferenceReplies[m.ticket];if(r?.frame===f)r.consumed=true;return}
+ if(m.channel==='qa.large-inbox-consumed'){const r=qa.largeInbox[m.ticket];if(r?.frame===f){r.consumed=true;if(r.beforePaints!==undefined)r.painted=(frame(f).contentWindow.__paintAt?.length??0)>r.beforePaints}return}
  if(m.channel!=='openchamber.sdk')return;
  const result=payload=>{send(f,{type:'result',id:m.id,ok:true,payload});if(m.type==='storage'&&m.payload.op==='get'&&m.payload.key?.startsWith('rail-plan:')){const ticket=qa.preferenceReplies.length;qa.preferenceReplies.push({frame:f,key:m.payload.key,consumed:false});send(f,{channel:'qa.preference-barrier',ticket})}};
  const fail=(code,error)=>send(f,{type:'result',id:m.id,ok:false,code,error});
@@ -111,6 +113,20 @@ addEventListener('message',async e=>{
  }
  else if(m.type==='service-request'){
   const q=m.payload,t0=performance.now();qa.requests.push({frame:f,method:q.method,path:q.path,query:q.query||null,at:t0});
+  const inboxTicket=window.__largeReplay&&q.method==='GET'&&q.path==='/v1/needs-you'&&q.query?.cursor?qa.largeInbox.length:null;
+  if(inboxTicket!==null)qa.largeInbox.push({frame:f,consumed:false});
+  const inboxResult=reply=>{
+   if(inboxTicket===null)return;
+   const r=qa.largeInbox[inboxTicket];
+   if(reply?.status===200){
+    const b=JSON.parse(reply.body);
+    r.complete=b.coverage?.complete===true&&b.coverage.exhausted===true&&b.coverage.gapped===false&&b.nextCursor===null;
+    r.revisions=[...new Set(b.rows.map(row=>row.revision))];
+    r.rows=b.rows.length;
+    r.beforePaints=frame(f).contentWindow.__paintAt?.length;
+   }
+   send(f,{channel:'qa.large-inbox-barrier',ticket:inboxTicket});
+  };
   const failing=qa.fail.find(x=>x.path===q.path&&(!x.frame||x.frame===f));
   if(failing&&!(failing.skip>0)){if(failing.once)qa.fail=qa.fail.filter(x=>x!==failing);
    if(failing.reject){fail(failing.code??'NO_SERVICE',failing.error??'Service entry is missing.');return}
@@ -131,8 +147,8 @@ addEventListener('message',async e=>{
     if(q.path==='/health'&&window.__keyboardFocus&&qa.unconfigured){const b=JSON.parse(reply.body);b.ready=false;reply.body=JSON.stringify(b)}
    if(q.path==='/health'&&qa.managedNotReady){const b=JSON.parse(reply.body);b.ready=false;reply.body=JSON.stringify(b)}
     if(q.path==='/health'&&(qa.stripSearch||qa.stripComparison||qa.stripGraph)){const b=JSON.parse(reply.body);if(qa.stripSearch)delete b.planTaskSearch;if(qa.stripComparison)delete b.documentCaptureComparison;if(qa.stripGraph)delete b.planGraph;reply.body=JSON.stringify(b)}record(f,q,reply,performance.now()-t0);return reply};
-  const deliver=p=>p.then(result,()=>{qa.errors.push('fixture proxy failed');fail('HOST_UNAVAILABLE','Fixture proxy unavailable')});
-  const hold=qa.holds.find(h=>h.path===q.path&&(!h.frame||h.frame===f)&&(h.plan===undefined||q.query?.plan===h.plan)&&(h.cursor===undefined||!!q.query?.cursor===h.cursor));
+  const deliver=p=>p.then(reply=>{result(reply);inboxResult(reply)},()=>{qa.errors.push('fixture proxy failed');fail('HOST_UNAVAILABLE','Fixture proxy unavailable');inboxResult()});
+  const hold=qa.holds.find(h=>h.path===q.path&&(!h.frame||h.frame===f)&&(h.plan===undefined||q.query?.plan===h.plan)&&(h.cursor===undefined||!!q.query?.cursor===h.cursor)&&(!h.detail||q.query?.reportedDurations!==undefined));
   if(hold){qa.holds=qa.holds.filter(h=>h!==hold);const reply=forward(),entry={tag:hold.tag,frame:f,path:q.path,ready:false,go:()=>deliver(reply)};qa.held.push(entry);void reply.then(()=>{entry.ready=true},()=>{})}
   else deliver(forward());
  }else if(m.id)result();
@@ -141,10 +157,9 @@ addEventListener('message',async e=>{
 
 const html = `<!doctype html><html><head><meta charset="utf-8"><title>Plan search QA</title><style>html,body{margin:0;background:#fafafa;color:#202124;font:14px system-ui}main{display:flex;flex-wrap:wrap;align-items:flex-start}section{margin:12px;display:none}h1{font-size:13px;margin:0 0 8px}iframe{display:block;width:100%;height:1500px;border:0}section[data-frame=status] iframe{height:220px}</style></head><body><script>${script}</script><main>${FRAMES.map((f) => `<section data-frame="${f}"><h1>Agent progress · ${f}</h1><iframe data-frame="${f}" data-surface="${f}" title="${f}" src="/ui/${f}/index.html"></iframe></section>`).join('')}</main></body></html>`;
 
-// Fixture-only guest acknowledgement. The parent's result and marker are FIFO message tasks:
-// the SDK resolves storage in the result handler, and its promise chain (including the rail's
-// restore callback) drains at that task's microtask checkpoint before this marker can run.
-const preferenceBarrier = `<script>addEventListener('message',e=>{if(e.source===parent&&e.data?.channel==='qa.preference-barrier')parent.postMessage({channel:'qa.preference-consumed',ticket:e.data.ticket},'*')})</script>`;
+// Fixture-only acknowledgements. Results and markers are FIFO message tasks; the
+// guest's SDK result handler and its queued microtasks run before the marker.
+const guestBarriers = `<script>addEventListener('message',e=>{if(e.source!==parent)return;const channels={'qa.preference-barrier':'qa.preference-consumed','qa.large-inbox-barrier':'qa.large-inbox-consumed'},channel=channels[e.data?.channel];if(channel)parent.postMessage({channel,ticket:e.data.ticket},'*')})</script>`;
 
 type Fixture = ReturnType<typeof searchFixture>;
 
@@ -293,6 +308,7 @@ export async function startSearchShell(built = false, reportingSetup = false, mo
     try {
       if (url.pathname === '/') {
         let page = large || preview || productionMap || isRelations ? html.replace('<script>', '<script>window.__largePlan=true;') : html;
+        if (large) page = page.replace('<script>', '<script>window.__largeReplay=true;');
         if (isChildren) page = page.replace('<script>', '<script>window.__childPlans=true;');
         // Browser QA: only these two sandboxed guests and an intercepted SDK destination.
         // Same origin permits DOM inspection; this is not a test of native host isolation.
@@ -316,7 +332,7 @@ export async function startSearchShell(built = false, reportingSetup = false, mo
       }
       else if (/^\/ui\/(page|panel|status)\/(index\.html|main\.js)$/.test(url.pathname)) { res.setHeader('content-type', url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); const isPreview = previewRoot && /^\/ui\/(page|panel)\/main.js$/.test(url.pathname); let body = (isPreview ? previewPrefix : '') + (sourceAssets?.read(url.pathname) ?? readFileSync(isPreview ? `${previewRoot}/main.js` : path.join(design.guestRoot ?? '.', url.pathname.slice(1)), 'utf8')); if (url.pathname.endsWith('.html')) {
         if (measure) body = body.replace('<head>', `<head><script>Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>${JSON.stringify(url.pathname.includes('/' + measure.surface + '/'))}?"visible":"hidden"});</script>`);
-        body = body.replace('</body>', preferenceBarrier + '</body>');
+        body = body.replace('</body>', guestBarriers + '</body>');
       } res.end(body); }
       else if (url.pathname === '/fresh-setup' && req.method === 'POST') {
         let body = ''; for await (const part of req) body += part;

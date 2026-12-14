@@ -27,22 +27,32 @@ test('search QA guest and wait programs treat frame names as data', async () => 
   }
 });
 
-test('selected plan selectors remain literal data after removing the row prefix', () => {
+test('selected plan identity remains literal data and matches the source on List and Map', () => {
   const source = readFileSync(new URL('./plan-task-search-qa.ts', import.meta.url), 'utf8');
   const template = source.match(/await wait\('page', (`[^\n]+`), 'selected plan rendered'\)/)?.[1];
   assert.ok(template);
-  for (const chosen of ['plan-row-fixture', `plan-row-');globalThis.injected=true;//`]) {
+  for (const plan of ['fixture', `');globalThis.injected=true;//"\\\n`]) {
+    const chosen = { hook: `plan-row-${plan}`, source: `source-');globalThis.injected=true;//` };
     const program = runInNewContext(template, { chosen, javascriptLiteral });
-    const selectors: string[] = [];
-    const context = { injected: false, d: { querySelector: (selector: string) => {
-      selectors.push(selector);
-      return { getAttribute: () => 'true' };
-    } } };
-    runInNewContext(program, context);
+    const row = { dataset: { testid: chosen.hook, source: chosen.source } };
+    const article = { dataset: { testid: `plan-${plan}`, source: 'other-source' } };
+    const map = { dataset: { mapIdentity: '[]' } };
+    const context = { injected: false, d: {
+      querySelector: (s: string) => { assert.equal(s, '[data-map-identity]'); return map; },
+      querySelectorAll: (s: string) => {
+        if (s === '[role="option"][aria-selected="true"]') return [row];
+        assert.equal(s, '[data-testid="plan-detail"] article[data-source]');
+        return [article];
+      },
+    } };
+    assert.equal(runInNewContext(program, context), false);
+    article.dataset.source = chosen.source;
+    assert.equal(runInNewContext(program, context), true);
+    article.dataset.source = 'other-source';
+    map.dataset.mapIdentity = JSON.stringify([null, null, null, null, null, chosen.source, plan]);
+    assert.equal(runInNewContext(program, context), true);
+    row.dataset.source = 'other-source';
+    assert.equal(runInNewContext(program, context), false);
     assert.equal(context.injected, false);
-    assert.deepEqual(selectors, [
-      `[data-testid="${chosen}"]`,
-      `[data-testid="plan-detail"] article[data-testid="plan-${chosen.replace('plan-row-', '')}"]`,
-    ]);
   }
 });

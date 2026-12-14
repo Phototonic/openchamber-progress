@@ -10,6 +10,7 @@ export function boardInput(q: {
   guest: <T = any>(surface: string, code: string) => Promise<T>;
   wait: (surface: string, condition: string, what?: string) => Promise<unknown>;
   click: (surface: string, selector: string) => Promise<void>;
+  key?: (key: string, times?: number) => Promise<void>;
 }, frame = 'page') {
   const guest = <T = any>(code: string) => q.guest<T>(frame, code);
   const wait = (condition: string, what: string) => q.wait(frame, condition, what);
@@ -44,5 +45,27 @@ export function boardInput(q: {
     }
     await wait(visible(selector), 'target plan reachable after Finished expansion');
   }
-  return { openFilters, closeFilters, revealPlan };
+  /** A narrow board hides the desktop rows and offers the same plans in a chooser. */
+  async function selectPlan(selector: string) {
+    const chooser = '.ap-board-picker .oc-sdk-trigger';
+    await wait(`d.querySelector(${javascriptLiteral(selector)})||d.querySelector('[data-testid="board-finished-toggle"]')`, 'board plan selection available');
+    if (!await guest<boolean>(`return ${visible(chooser)}`)) {
+      await revealPlan(selector);
+      await click(selector);
+      return;
+    }
+    if (!q.key) throw Error('Narrow plan chooser requires native keys');
+    const title = await guest<string>(`return d.querySelector(${javascriptLiteral(selector)})?.querySelector('.oc-sdk-row-title')?.textContent??''`);
+    if (!title) throw Error(`No plan title for ${selector}`);
+    await click(chooser);
+    const option = '.oc-sdk-popup [role="option"]';
+    await wait(visible(option), 'board chooser options visible');
+    const indices = await guest<number[]>(`return [...d.querySelectorAll('${option}')].flatMap((n,i)=>n.querySelector('.oc-sdk-option-label')?.textContent===${javascriptLiteral(title)}?[i]:[])`);
+    if (indices.length !== 1) throw Error(`Expected one board chooser option for ${selector}`);
+    await q.key('Home');
+    if (indices[0]) await q.key('ArrowDown', indices[0]);
+    await q.key('Enter');
+    await wait(`!${visible(option)}`, 'board chooser closed');
+  }
+  return { openFilters, closeFilters, revealPlan, selectPlan };
 }

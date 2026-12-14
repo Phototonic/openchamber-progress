@@ -11,7 +11,7 @@ const visible = (s: string) => `(()=>{const n=d.querySelector('${s}');return !!n
  */
 export async function designBoardQa(q: Driver) {
   const { evaluate, guest, wait, show, click, key, check, shot } = q;
-  const after = q.label === 'after';
+  const after = q.label !== 'before';
   const input = boardInput(q);
   const screenshots: object[] = [];
   const density: object[] = [];
@@ -35,16 +35,16 @@ export async function designBoardQa(q: Driver) {
     check(`board:${width}:quiet-no-horizontal-overflow`, !metrics.overflow);
     if (after) {
       check(`board:${width}:four-quiet-controls`, metrics.controls === 4);
-      check(`board:${width}:three-current-two-finished`, await guest('page', `const shown=s=>[...d.querySelectorAll(s)].filter(n=>!n.closest('[hidden]')&&n.getClientRects().length);return shown('[data-testid^="plan-row-"]').length===3&&shown('[data-testid="board-finished-toggle"]').length===2&&shown('[data-testid="board-finished"] [role="option"]').length===0`));
+      check(`board:${width}:browse-controls`, await guest('page', `const shown=s=>[...d.querySelectorAll(s)].filter(n=>!n.closest('[hidden]')&&n.getClientRects().length);return shown('[data-testid="board-finished"] [role="option"]').length===0&&(${width}===360?shown('.ap-board-picker .oc-sdk-trigger').length===1&&shown('[data-testid^="plan-row-"]').length===0:shown('[data-testid^="plan-row-"]').length===3&&shown('[data-testid="board-finished-toggle"]').length===2)`));
     }
     await capture(`F12-page-${width}-quiet-map`, '[data-testid="progress-root"]', 'twelve plans, untouched Map default, Finished closed', width);
   }
   if (after) {
     await show(['page'], 1100);
-    await guest('page', `d.querySelector('[data-testid="plan-list-heading"]').focus();return true`);
+    await guest('page', `w.focus();d.querySelector('[data-testid="plan-list-heading"]').focus();return true`);
     const order: string[] = [];
-    for (let n = 0; n < 4; n++) { await key('Tab'); order.push(await guest('page', `return d.activeElement?.getAttribute('role')==='listbox'?'listbox':d.activeElement?.dataset.testid??''`)); }
-    check('board:F12:closed-fold-tab-order', JSON.stringify(order) === JSON.stringify(['listbox', 'board-finished-toggle', 'listbox', 'board-finished-toggle']));
+    for (let n = 0; n < 5; n++) { await key('Tab'); order.push(await guest('page', `return d.activeElement?.getAttribute('role')==='listbox'?'listbox':d.activeElement?.dataset.testid??''`)); }
+    check('board:F12:closed-fold-tab-order', JSON.stringify(order) === JSON.stringify(['plans-trigger', 'listbox', 'board-finished-toggle', 'listbox', 'board-finished-toggle']), [JSON.stringify(order)]);
     const projects = await guest<string[]>('page', `return [...d.querySelectorAll('[data-testid="board-finished-toggle"]')].map(n=>n.dataset.project)`);
     for (const project of projects) await click('page', `[data-testid="board-finished-toggle"][data-project=${JSON.stringify(project)}]`);
     check('board:F12:all-nine-closed-rows-reachable', await guest('page', `const rows=[...d.querySelectorAll('[data-testid="board-finished"] [role="option"]')];return rows.length===9&&rows.every(n=>!n.closest('[hidden]')&&['completed','cancelled'].includes(n.dataset.lifecycle))&&rows.filter(n=>n.dataset.lifecycle==='cancelled').length===1`));
@@ -60,10 +60,15 @@ export async function designBoardQa(q: Driver) {
   }
   for (const width of [1100, 360]) {
     await show(['page'], width);
-    await click('page', row('P-calm-no-edges'));
-    await wait('page', `d.querySelector('[data-testid="plan-P-calm-no-edges"] .ap-tasks[data-complete]')`, 'new no-edge reading opens Progress');
-    check(`d8:board:${width}:no-edge-progress`, await guest('page', `return d.querySelector('[data-testid="detail-tabs"] [data-id="progress"]')?.getAttribute('aria-selected')==='true'&&!d.querySelector('[data-testid="map-region"]')`));
-    await capture(`F8N-page-${width}-initial-progress`, '[data-testid="progress-root"]', 'no-edge plan opens Progress; narrow tabs retained', width);
+    if (width === 360) {
+      // Select a different plan first so this is a fresh default at both widths.
+      await input.selectPlan(row('P-calm'));
+      await wait('page', `d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'`, 'edge-bearing plan selected in narrow chooser');
+    }
+    await input.selectPlan(row('P-calm-no-edges'));
+    await wait('page', `d.querySelector('[data-testid="plan-P-calm-no-edges"] .ap-tasks[data-complete]')`, 'new no-edge reading opens List');
+    check(`d8:board:${width}:no-edge-list`, await guest('page', `return d.querySelector('[data-testid="plan-view-list"] button')?.getAttribute('aria-pressed')==='true'&&!d.querySelector('[data-testid="map-region"]')`));
+    await capture(`F8N-page-${width}-initial-list`, '[data-testid="progress-root"]', 'no-edge plan opens List', width);
   }
   if (!after) return { density, screenshots };
   await show(['page'], 1100);
@@ -76,7 +81,7 @@ export async function designBoardQa(q: Driver) {
   check('d8:board:plan-hit-map', await guest('page', `return Number(d.querySelector('[data-testid="map-region"]').dataset.edges)>0`));
   await click('page', '[data-testid="search-task-source-design/P-calm/D1"]');
   await wait('page', `d.activeElement?.dataset.testid==='item-D1'&&d.querySelector('.ap-tasks[data-complete]')`, 'task hit explicitly opens Progress and reveals once');
-  check('d8:board:task-hit-progress', await guest('page', `return !d.querySelector('[data-testid="map-region"]')&&d.querySelector('[data-testid="detail-tabs"] [data-id="progress"]')?.getAttribute('aria-selected')==='true'`));
+  check('d8:board:task-hit-list', await guest('page', `return !d.querySelector('[data-testid="map-region"]')&&d.querySelector('[data-testid="plan-view-list"] button')?.getAttribute('aria-pressed')==='true'`));
   await capture('F12-page-1100-search-task-progress', '[data-testid="progress-root"]', 'mixed search, task hit explicitly revealed in Progress', 1100);
   await click('page', '#ap-search-q');
   const mark = await evaluate<number>('qa.replies.length');
@@ -89,11 +94,13 @@ export async function designBoardQa(q: Driver) {
   await wait('page', visible(row('P-release-failed')), 'failed plan remains outside Finished');
   check('board:failed-stays-prominent', await guest('page', `const n=d.querySelector('${row('P-release-failed')}');return n.dataset.lifecycle==='failed'&&!n.closest('[data-testid="board-finished"]')`));
   await q.cleanupElsewhere('archive', 'P-calm');
+  await input.openFilters();
   await click('page', '[data-testid="cleanup-archived"] button');
+  await input.closeFilters();
   await wait('page', visible(row('P-calm')), 'archived edge-bearing plan listed directly');
   await click('page', row('P-calm'));
   await wait('page', `d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'`, 'archived complete edge-bearing plan defaults to Map');
-  check('d8:board:archived-map-no-fold', await guest('page', `return !d.querySelector('[data-testid="board-finished-toggle"]')&&d.querySelector('[data-testid="detail-tabs"] [data-id="map"]')?.getAttribute('aria-selected')==='true'`));
+  check('d8:board:archived-map-no-fold', await guest('page', `return !d.querySelector('[data-testid="board-finished-toggle"]')&&d.querySelector('[data-testid="plan-view-map"] button')?.getAttribute('aria-pressed')==='true'`));
   await capture('F8-page-1100-archived-map', '[data-testid="progress-root"]', 'archived finished plan retains recorded edges and automatic Map', 1100);
   return { density, screenshots };
 }

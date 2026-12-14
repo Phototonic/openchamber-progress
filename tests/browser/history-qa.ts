@@ -14,9 +14,11 @@ const artifacts = arg('--artifacts');
 if (!artifacts) throw Error('Pass --artifacts <dir>');
 mkdirSync(artifacts, { recursive: true });
 let count = 263;
+const reportedAt = new Date().toISOString();
 const offsets: number[] = [];
 const fixture = await startLanguageFixture({ source: process.argv.includes('--source'), service: async r => {
-  const plan = { ...P1, revision: count };
+  // A fresh active plan is visible under the default Hide quiet plans setting.
+  const plan = { ...P1, revision: count, reportedAt };
   let body: unknown;
   if (r.path === '/health') body = HEALTH;
   else if (r.path === '/v1/plans') body = plansPage([plan]);
