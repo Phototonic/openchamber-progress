@@ -1014,12 +1014,13 @@ readiness, filters, summaries or the Needs you inbox. Bound, cancelled,
 invalidated and absent declarations show no note; incomplete or doubtful proof
 never becomes a waiting claim.
 
-The guests opt in to `delegationIntent=2` on the list and first detail read only
+The rail and board opt in to `delegationIntent=2` on the list and first detail read only
 when health advertises `labelledDelegations: 1`. With only `delegationIntent: 1`
 advertised they request the legacy singleton view, never substituting it for
 one of several declarations. A changed row `delegationToken` retires the old note and
 re-reads detail even when progress revision did not change, keeping task rows
-painted. During board search, the same refresh cadence checks the open plan's
+painted. Work Status does not request the overlay and ignores a list token for
+detail freshness. During board search, the same refresh cadence checks the open plan's
 first detail page with the overlay opted in, because search freshness does not
 carry a delegation token. At an unchanged progress/cleanup revision it updates
 only the token and overlay, retaining complete tasks and timing anchors. Search

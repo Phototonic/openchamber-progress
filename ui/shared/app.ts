@@ -1659,7 +1659,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       const cached = details.get(p.key);
       const cleanupRev = p.cleanup?.revision ?? 0;
       const captureEnabled = read?.captureEnabled;
-      const token = p.delegationToken;
+      const token = asksIntent ? p.delegationToken : undefined;
       if (!force && cached && cached.captureEnabled === captureEnabled && (cached.revision === p.revision || cached.requested === p.revision) && (cached.cleanup === cleanupRev || cached.requestedCleanup === cleanupRev) && cached.value.state !== 'error') {
         const shown = cached.value.state === 'ready' ? cached.value.value.intent?.token : undefined;
         if (cached.requestedToken === token || (token != null && shown === token) || cached.refreshing || cached.tokenRead === listReads) continue;
