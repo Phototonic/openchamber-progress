@@ -508,7 +508,13 @@ startView<Ui>({
     shell.reconcile(vc, openspecShown ? null : mapPlan, { board: true, scope: readingScope(vc) });
     boardMap.sync(vc, mapPlan, readingScope(vc), ui.tab === 'map' && !!mapPlan && !shell.activePanel && !vc.openspec?.checked);
     const modes = testid(el('div', 'ap-row'), 'cleanup-modes');
-    const mode = (archived: boolean) => { endSearch(); vc.setUi({ archived, insightsPage: null, selected: null, filters: NO_FILTERS, reveal: 0, search: null, draft: NO_DRAFT, problem: null }); };
+    const mode = (archived: boolean) => {
+      // A mode change retires Filters and its local focus state. Hand off before
+      // the repaint hides the focused button, without taking focus from outside.
+      if (archived !== ui.archived && document.activeElement?.closest('#ap-board-filters')) vc.handoff({ to: 'board-filters-trigger' });
+      endSearch();
+      vc.setUi({ archived, insightsPage: null, selected: null, filters: NO_FILTERS, reveal: 0, search: null, draft: NO_DRAFT, problem: null });
+    };
     button(modes, 'cleanup-visible', t.current, () => mode(false), ui.archived ? 'ghost' : 'outline');
     button(modes, 'cleanup-archived', t.archived, () => mode(true), ui.archived ? 'outline' : 'ghost', vc.health?.ready === true && !vc.health.planCleanup);
     modes.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(i === (ui.archived ? 1 : 0))));
