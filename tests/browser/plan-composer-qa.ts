@@ -60,8 +60,27 @@ try {
        const visible=await send('Runtime.callFunctionOn',{objectId:node.object.objectId,functionDeclaration:`function(){const b=this.getBoundingClientRect();return this.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&b.width>0&&b.height>0&&document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===this;}`,returnByValue:true});
        await send('Runtime.releaseObjectGroup',{objectGroup:'frame-visibility'});
        if(!visible.result?.value)continue;
-       const r=await send('Runtime.evaluate',{contextId:event.params.context.id,returnByValue:true,expression:`(()=>{const root=document.querySelector('[data-surface]');if(root?.getAttribute('data-surface')!==${literal(surface)}||document.documentElement.hasAttribute('data-ap-hidden'))return null;const counts=root.querySelector('[data-testid="counts"]'),mention=root.querySelector('[data-mention-plan]'),scope=root.querySelector('[data-testid="mention-plan-scope"]');return {surface:${literal(surface)},title:root.querySelector('[data-testid="plan-title"],[data-testid="status-plan-title"]')?.textContent,done:counts?.getAttribute('data-done'),total:counts?.getAttribute('data-total'),rows:root.querySelectorAll('[data-testid^="plan-row-"]').length,loading:!!root.querySelector('[data-testid="state-loading"],[data-testid="detail-loading"]'),mentionLifecycle:mention?.dataset.lifecycle,mentionTasks:!!mention?.querySelector('.ap-tasks[data-complete]'),mentionText:mention?.innerText,mentionScope:scope?.querySelector('span')?.textContent,mentionReset:scope?.querySelector('button')?.textContent?.trim()};})()`},event.sessionId);
-       if(r.result?.value)return r.result.value;
+       const r=await send('Runtime.evaluate',{contextId:event.params.context.id,returnByValue:true,expression:`(()=>{
+         const root=document.querySelector('[data-surface]');
+         if(root?.getAttribute('data-surface')!==${literal(surface)}||document.documentElement.hasAttribute('data-ap-hidden'))return null;
+         const counts=root.querySelector('[data-testid="counts"]'),mention=root.querySelector('[data-mention-plan]'),scope=root.querySelector('[data-testid="mention-plan-scope"]');
+         const more=mention?.querySelector('[data-testid="sessions-more"]'), box=more?.getBoundingClientRect();
+         const point=box&&{x:(box.left+box.right)/2,y:(box.top+box.bottom)/2};
+         const sessions=root.querySelector('[data-testid="plan-panel-sessions"]');
+         return {surface:${literal(surface)},title:root.querySelector('[data-testid="plan-title"],[data-testid="status-plan-title"]')?.textContent,
+           done:counts?.getAttribute('data-done'),total:counts?.getAttribute('data-total'),rows:root.querySelectorAll('[data-testid^="plan-row-"]').length,
+           loading:!!root.querySelector('[data-testid="state-loading"],[data-testid="detail-loading"]'),mentionLifecycle:mention?.dataset.lifecycle,
+           mentionTasks:!!mention?.querySelector('.ap-tasks[data-complete]'),mentionText:mention?.innerText,mentionScope:scope?.querySelector('span')?.textContent,
+           mentionReset:scope?.querySelector('button')?.textContent?.trim(),morePoint:point&&more.contains(document.elementFromPoint(point.x,point.y))?point:null,
+           sessionsCount:sessions?.querySelectorAll('.ap-person').length,sessionsFocused:sessions?.querySelector('.ap-panel-h')===document.activeElement,
+           sessionActions:sessions?.querySelectorAll('[data-testid^="open-session-"]').length};
+       })()`},event.sessionId);
+       const value=r.result?.value;
+       if(value?.morePoint){
+         const {model}=await send('DOM.getBoxModel',{backendNodeId:owner.backendNodeId});
+         value.morePoint={x:model.content[0]+value.morePoint.x,y:model.content[1]+value.morePoint.y};
+       }
+       if(value)return value;
      }catch{/* A retired frame/context is not a current observation. */}
    }
    return null;
@@ -123,9 +142,15 @@ try {
  check('opening-chip-does-not-resolve-again',!events.slice(openStart).some(m=>m.method==='Network.requestWillBeSent'&&m.params.request.url.endsWith('/mentions/resolve')));
  await shot('opened.png');
  writeFileSync(join(artifacts,'chip-detail-dom.json'),JSON.stringify(await evaluate(`({text:document.body.innerText,dialogs:[...document.querySelectorAll('[role="dialog"],textarea,pre')].map(e=>e.outerHTML)})`)));
+ const {morePoint}=await wait(()=>guest('panel'),v=>!!v?.morePoint,'actionable More sessions on a cited plan with two participants');
+ await send('Input.dispatchMouseEvent',{type:'mousePressed',...morePoint,button:'left',clickCount:1});
+ await send('Input.dispatchMouseEvent',{type:'mouseReleased',...morePoint,button:'left',clickCount:1});
+ const participants=await wait(()=>guest('panel'),v=>v?.sessionsCount===2&&v.sessionsFocused,'cited plan participant list opens and receives focus');
+ check('more-sessions-opens-cited-participants-without-session-actions',participants.title===selected.title&&participants.sessionActions===0);
+ await shot('mention-participants.png');
  await session('One reported plan');
  const switched=await wait(()=>guest('panel'),v=>v?.title==='Single plan fixture'&&v.total==='1'&&!v.loading,'current chat rail after switching away from a mention');
- check('chat-switch-unpins-mention',switched.done==='0'&&switched.mentionScope===undefined&&switched.mentionLifecycle===undefined);
+ check('chat-switch-unpins-mention',switched.done==='0'&&switched.mentionScope===undefined&&switched.mentionLifecycle===undefined&&switched.sessionsCount===undefined);
  await shot('after-chat-switch.png');
  await click(closePanel);
  await session('Destination draft');

@@ -349,6 +349,7 @@ while the source read is held, no/one/several plans, service refusal and permiss
 withdrawal. Success feedback explicitly names the **active chat** and review before
 sending. Opening the inline chip opens the exact plan's current reading, not
 the active chat's plan or a preview of the model context.
+The cited fixture plan has two participants, and its **More sessions** control opens their read-only list.
 The send gate captures the outgoing scripted-provider request and checks that it
 contains the citation and the exact selection-time summary without resolving
 again, but not a citation or context removed from the draft.

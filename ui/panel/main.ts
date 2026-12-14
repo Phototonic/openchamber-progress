@@ -289,6 +289,7 @@ startView<Ui>({
   // Task reading belongs to the selected session's view of the plan: another session (even of the
   // same plan) or plan starts at Show all again; nothing about it is stored.
   reading: (vc) => {
+    if (vc.mentionReading?.state === 'ready') return { plan: vc.mentionReading.value.plan.key, scope: 'mention' };
     const p = current(vc); return p && vc.session ? { plan: p.key, scope: `rail:${vc.session.id}` } : null;
   },
   // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller); no hook without a shown map.
@@ -340,11 +341,11 @@ startView<Ui>({
       if (vc.mentionReading.state === 'ready') {
         const { plan, detail, snapshot, sourceVerified } = vc.mentionReading.value;
         const binding = snapshot?.identity.binding;
-        const readingEnv = { ...env, hideIdentifiers: true, boundSource: binding?.verified ? binding.sourceId : null,
+        const readingEnv = { ...env, hideIdentifiers: true, openSession: undefined, boundSource: binding?.verified ? binding.sourceId : null,
           unverifiedSources: new Set(sourceVerified ? [] : [plan.sourceId]),
           view: { fresh: true, captureEnabled: snapshot?.captureEnabled ?? false } };
         const article = planDetail(plan, readingEnv, { detail: { state: 'ready', value: detail },
-          document: { get: () => null, request() {} } }, { document: 'omit' });
+          document: { get: () => null, request() {} } }, { document: 'omit', reading: vc.reading });
         article.dataset.mentionPlan = '';
         root.append(article);
       } else if (vc.mentionReading.state === 'loading') root.append(loadingBlock(env.locale));

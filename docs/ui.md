@@ -866,6 +866,7 @@ search** labels qualify found candidates, not a complete library census. Selecti
 adds an inline chip with a short code and the plan title.
 The draft link refers to the public composer guide, not a shareable copy of the plan.
 Click the chip to see current progress and tasks in the Agent Progress panel, without internal IDs.
+For plans with several participants, open the session list to see who took part.
 Choose **Show current session** or switch chats to return to the current session's progress.
 If the plan can't be read, such as after the service restarts, including the host's idle stop, the panel shows a short unavailable message.
 The message context still comes from when you selected the plan.
