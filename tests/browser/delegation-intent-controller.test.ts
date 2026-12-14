@@ -111,7 +111,7 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
   const spec: ViewSpec<Ui> = {
     surface, maxSessionSubscriptions: 2, initialUi: () => ({ n: 0 }),
     scope: ({ session }) => session ? { session: session.id } : null,
-    wantProjects: () => [], wantDetails: (c) => surface === 'status' ? [] : c.read?.plans.slice(0, 1) ?? [],
+    wantProjects: () => [], wantDetails: (c) => c.read?.plans.slice(0, 1) ?? [],
     ...(searching ? {
       // Only the open plan's bounded head may update its overlay; requests remain token-free,
       // like SearchController.selectedPlan(). Rendered QA exercises the actual board.
@@ -516,6 +516,26 @@ test('a token-only change retires the note before the reply and keeps the tasks 
     assert.equal((c.detail as { value: PlanDetail }).value.revision, 3);
   } finally { c.stop(); }
 });
+
+for (const [surface, extraReads] of [['status', 0], ['panel', 1]] as const) {
+  test(`${surface === 'status' ? 'Work Status keeps cached detail' : 'Rail refreshes detail'} on a token-only list change`, async () => {
+    const c = controller(surface);
+    try {
+      c.ready(); await settle();
+      assert.equal(c.detail?.state, 'ready');
+      const reads = c.reads();
+      // A list response can carry a token even when the surface didn't opt in.
+      c.state.token = 'intent-cancelled'; c.state.overlay = overlay(INTENT_CANCELLED);
+      await c.poll();
+      assert.equal(c.plan.delegationToken, 'intent-cancelled');
+      assert.equal(c.reads() - reads, extraReads);
+
+      c.state.revision++;
+      await c.poll();
+      assert.equal(c.reads() - reads, extraReads + 1, 'a new progress revision still refreshes detail');
+    } finally { c.stop(); }
+  });
+}
 
 test('a failed token refresh keeps the tasks without a note and retries after the next list read', async t => {
   const settleBusy = storeBusyClock(t, settle);
