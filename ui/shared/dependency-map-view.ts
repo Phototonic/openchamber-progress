@@ -1655,13 +1655,16 @@ export function createDependencyMapView(): DependencyMapView {
         sec.dataset.related = kindOf;
         sec.append(el('h4', 'ap-map-rel-h', label));
         const ul = el('ul', 'ap-map-rel-list');
-        // Upstream rows always show their state; downstream rows skip the routine “waiting” word.
+        // Upstream rows always show their state. Downstream rows keep a routine word (waiting, or not
+        // started while the map updates) for screen readers only, so the panel stays the same height.
         const sub = (word: string, quiet: boolean, unlocks: boolean, hidden: boolean) => {
           const line = el('span', 'ap-map-rel-sub');
-          if (unlocks) line.append(el('span', 'ap-sr', `${word}${language === 'zh-CN' ? '，' : ', '}`), c.readyAfter);
+          const lead = el('span', 'ap-sr', `${word}${language === 'zh-CN' ? '，' : ', '}`);
+          if (unlocks) line.append(lead, c.readyAfter);
+          else if (quiet && hidden) line.append(lead, c.hiddenSuffix.replace(/^ · /, ''));
+          else if (quiet) { line.append(word); line.className = 'ap-sr'; }
           else line.append(word);
-          if (hidden) line.append(c.hiddenSuffix);
-          else if (quiet && !unlocks) line.className = 'ap-sr';
+          if (hidden && (unlocks || !quiet)) line.append(c.hiddenSuffix);
           return line;
         };
         for (const rid of rows) {
@@ -1675,7 +1678,7 @@ export function createDependencyMapView(): DependencyMapView {
           const unlocks = kindOf === 'downstream' && unlockIds.has(rid);
           if (unlocks) li.dataset.unlocks = '';
           text.append(el('span', 'ap-map-rel-title', r.title),
-            sub(stateWord(r, rk), kindOf === 'downstream' && rk === 'waiting', unlocks, !visible.has(rid)));
+            sub(stateWord(r, rk), kindOf === 'downstream' && (rk === 'waiting' || rk === 'pending'), unlocks, !visible.has(rid)));
           btn.append(text);
           btn.onclick = () => {
             // Reveal only what hides the requested task, then select it and move focus there.
@@ -2458,13 +2461,12 @@ export function createChangeMapFrame(): ChangeMapRenderer {
 
 /**
  * The selected task's one readiness note, or ''. The status word and the prerequisite rows (each
- * with its reported status) already say why a task is ready or waiting; the note covers only a
- * pending task whose prerequisite evidence is incomplete while none is known to be unfinished.
+ * with its reported status) already say why a task is ready or waiting. A pending task with
+ * incomplete prerequisite evidence also says so: a missing ID or a group reference has no row,
+ * and partial cross-plan coverage can hide one, so the rows alone can't explain its wait.
  */
 export function readinessNote(item: ItemView, fact: DerivedTask | undefined, guidance: boolean, language: InterfaceLanguage = 'en'): string {
-  if (item.status !== 'pending' || !guidance || !fact?.incomplete) return '';
-  if (fact.group === 'ready' || fact.group === 'skipped') return '';
-  return prerequisiteCounts(fact).unfinished ? '' : INCOMPLETE_PREREQUISITES[language];
+  return item.status === 'pending' && guidance && fact?.incomplete ? INCOMPLETE_PREREQUISITES[language] : '';
 }
 
 /**

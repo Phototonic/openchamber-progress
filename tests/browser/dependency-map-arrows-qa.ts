@@ -90,7 +90,7 @@ export async function arrowMotionQa(d: Driver, h: ArrowQaHelpers) {
   const quiet = `!d.querySelector('[data-testid="map-inspector"] .ap-note')`;
   await h.select('page', 'T8');
   const waitingRows = await guest<{ title: string; state: string }[]>('page', prerequisiteRows);
-  check('arrows:inspector:waiting-row-states', waitingRows.filter(r => r.state.startsWith('In progress')).length === 1 && waitingRows.filter(r => /^(Blocked|Needs you)/.test(r.state)).length === 1 && await guest('page', `return ${quiet}`), undefined, waitingRows);
+  check('arrows:inspector:waiting-row-states', waitingRows.length === 4 && waitingRows.filter(r => r.state.startsWith('In progress')).length === 1 && waitingRows.filter(r => /^(Blocked|Needs you)/.test(r.state)).length === 1 && await guest('page', `return ${quiet}`), undefined, waitingRows);
   // Selection: chain beads may move, chain bar stays, off-chain beads are stationary and fade.
   st = await state('page'); facts.selected = st;
   check('arrows:selection:chain-moves-off-chain-still', st.motion === 'on' && JSON.stringify(st.moving) === '["T4>T8"]' && st.running === 1 && st.phase && await guest('page', `const off=[...d.querySelectorAll('.ap-map-edges:not(.ap-map-flows) .ap-map-bead')];return off.length===3&&off.every(b=>!b.dataset.chain&&getComputedStyle(b).opacity==='0.3'&&b.getAnimations().length===0)&&d.querySelector('path[data-from="T5"][data-to="T8"]').dataset.path==='upstream'&&d.querySelector('path[data-from="T5"][data-to="T8"]').getAttribute('marker-end').includes('blocked-path')`), undefined, st);

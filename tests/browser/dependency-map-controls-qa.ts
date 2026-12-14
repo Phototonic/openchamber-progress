@@ -193,10 +193,16 @@ try {
   const reached = await guest(`const get=id=>d.querySelector('[data-testid="'+id+'"]'),i=get('map-inspector'),u=get('map-dependents');
     i.scrollTop=i.scrollHeight;w.scrollTo(0,d.scrollingElement.scrollHeight);
     return {scrolled:i.scrollTop>0,dependents:!!u&&u.getBoundingClientRect().bottom<=i.getBoundingClientRect().bottom,
-      indicator:get('incomplete-counts').getBoundingClientRect().bottom<=get('rail-footer').getBoundingClientRect().top}`);
+      indicator:get('incomplete-counts').getBoundingClientRect().bottom<=get('rail-footer').getBoundingClientRect().top,
+      srText:[...i.querySelectorAll('.ap-sr')].map(n=>({inside:!!n.offsetParent&&i.contains(n.offsetParent)})),
+      pageEnd:d.scrollingElement.scrollHeight-(w.scrollY+w.innerHeight)}`);
   check('selected-short-rail:overflow-reachable', stacked(shrunk) && shrunk.selected === 'review' &&
     shrunk.inspector.scroll > shrunk.inspector.client && shrunk.inspector.height === 340 &&
     reached.scrolled && reached.dependents && reached.indicator, { ...shrunk, reached });
+  // Screen-reader-only words inside the scrolling panel are laid out within it, so they can't
+  // stretch the rail page below its footer.
+  check('selected-short-rail:hidden-words-stay-in-panel', reached.srText.length > 0 && reached.srText.every((n: { inside: boolean }) => n.inside) &&
+    Math.abs(reached.pageEnd) <= 1, reached);
   const scrollBefore = await guest(`w.__scrollInspector=d.querySelector('[data-testid="map-inspector"]');return w.__scrollInspector.scrollTop`);
   // Resize just enough to replace the inspector, without changing its content or available cap.
   await resize(390, 561);

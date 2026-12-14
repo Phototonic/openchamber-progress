@@ -285,7 +285,8 @@ export const MAP_CSS = `
 .ap-map-mark[data-mark="skipped"]::after{width:6px;height:1.5px;background:var(--oc-muted)}
 .ap-map-mark[data-mark="pending"]{border:1.5px solid color-mix(in srgb,var(--oc-muted) 75%,transparent)}
 /* Inspector: literal text; stacked in the rail and a narrow board, over the canvas on a wide board */
-.ap-map-inspector{display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px 14px;border-radius:var(--oc-radius,10px);background:var(--oc-muted-surface)}
+/* Positioned so screen-reader-only text inside scrolls with the panel, never stretching the page. */
+.ap-map-inspector{position:relative;display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px 14px;border-radius:var(--oc-radius,10px);background:var(--oc-muted-surface)}
 .ap-map-inspector .ap-map-card-status{font-size:12px;flex-wrap:wrap}
 .ap-map-inspector-title{font-size:14px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
 .ap-map-tag{padding:0 7px;border:1px solid var(--oc-border);border-radius:999px;font-size:11px;font-weight:500;color:var(--oc-muted)}

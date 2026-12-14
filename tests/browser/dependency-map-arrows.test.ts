@@ -125,12 +125,28 @@ test('readiness note: no sentence for ready, waiting, skipped-prerequisite, clos
   for (const status of ['blocked', 'working', 'done', 'skipped'] as const) assert.equal(readinessNote(item('T', status), f.get('T'), true), '', status);
 });
 
-test('readiness note: incomplete prerequisite evidence with nothing known unfinished, in every language', () => {
+test('readiness note: incomplete prerequisite evidence, in every language', () => {
   const incomplete = { group: 'waiting', incomplete: true, prerequisites: [] } as unknown as Parameters<typeof readinessNote>[1];
   assert.equal(readinessNote(item('T'), incomplete, true), 'Prerequisite information is incomplete.');
   assert.equal(readinessNote(item('T'), incomplete, true, 'ru'), 'Сведения о зависимостях неполны.');
   assert.equal(readinessNote(item('T'), incomplete, true, 'zh-CN'), '前置任务信息不完整。');
   assert.equal(readinessNote(item('T'), incomplete, false), '', 'no readiness claim without current guidance');
-  const unfinished = { ...incomplete, prerequisites: [{ kind: 'task', id: 'A', status: 'pending' }] } as unknown as Parameters<typeof readinessNote>[1];
-  assert.equal(readinessNote(item('T'), unfinished, true), '', 'a known unfinished prerequisite is listed instead');
+  assert.equal(readinessNote(item('T', 'blocked'), incomplete, true), '', 'only a pending task waits on prerequisites');
+});
+
+test('readiness note: a missing ID or a group reference has no row, so the waiting task says why', () => {
+  const d = deriveDependencies([
+    { id: 'G', kind: 'group', status: 'pending' }, { id: 'A', kind: 'task', status: 'pending' }, { id: 'D', kind: 'task', status: 'done' },
+    { id: 'M', kind: 'task', status: 'pending', dependencies: ['gone'] },
+    { id: 'R', kind: 'task', status: 'pending', dependencies: ['G'] },
+    { id: 'W', kind: 'task', status: 'pending', dependencies: ['A', 'gone'] },
+    { id: 'S', kind: 'task', status: 'pending', dependencies: ['D', 'G'] },
+  ]);
+  assert.equal(d.state, 'valid');
+  if (d.state !== 'valid') return;
+  for (const id of ['M', 'R', 'W', 'S']) {
+    assert.equal(d.tasks.get(id)!.group, 'waiting', id);
+    assert.equal(readinessNote(item(id), d.tasks.get(id), true), 'Prerequisite information is incomplete.', `${id}: an unlisted prerequisite keeps it waiting`);
+    assert.equal(readinessNote(item(id), d.tasks.get(id), false), '', `${id} without current guidance`);
+  }
 });
