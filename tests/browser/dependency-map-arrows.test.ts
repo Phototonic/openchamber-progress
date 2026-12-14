@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { deriveDependencies } from '../../ui/shared/dependency-derivation.ts';
 import {
   arrowCue, arrowCuesEligible, arrowFlowCount, arrowMotionFallback, mapMotionPermitted, MAP_MOTION_LIMITS,
-  prerequisiteCounts, prerequisiteStates, readinessText,
+  readinessNote,
 } from '../../ui/shared/dependency-map-view.ts';
 
 type Status = 'pending' | 'working' | 'blocked' | 'done' | 'skipped';
@@ -97,46 +97,50 @@ test('flow count: visible endpoints and the selection chain only; filters cannot
   assert.equal(arrowMotionFallback({ arrows: [...many].length, flows: visibleFlows, zoom: 1 }), 'arrows');
 });
 
-// Waiting-task inspector sentence.
-const titles = (id: string) => `Task ${id}`;
-const item = (id: string, status: Status = 'pending') => ({ id, title: titles(id), kind: 'task' as const, status }) as unknown as Parameters<typeof readinessText>[0];
+// Selected-task readiness note: the status word and prerequisite rows explain ready and waiting tasks.
+const item = (id: string, status: Status = 'pending') => ({ id, title: `Task ${id}`, kind: 'task' as const, status }) as unknown as Parameters<typeof readinessNote>[0];
 function facts(items: { id: string; status: Status; dependencies?: string[] }[]) {
   const d = deriveDependencies(items.map(i => ({ ...i, kind: 'task' as const })));
   assert.equal(d.state, 'valid');
   return d.state === 'valid' ? d.tasks : new Map();
 }
 
-test('waiting summary: unfinished direct prerequisites with nonzero working/blocked parts', () => {
-  const f = facts([{ id: 'A', status: 'working' }, { id: 'B', status: 'blocked' }, { id: 'C', status: 'pending' }, { id: 'X', status: 'done' }, { id: 'T', status: 'pending', dependencies: ['A', 'B', 'C', 'X'] }]);
-  assert.equal(readinessText(item('T'), f.get('T'), true, true, titles, true), 'Waiting on 3 unfinished recorded prerequisites: 1 in progress, 1 blocked.');
-  // Without arrow-state eligibility (e.g. an archived plan) the sentence stays as it was.
-  assert.equal(readinessText(item('T'), f.get('T'), true, true, titles, false), 'Waiting on 3 unfinished recorded prerequisites.');
+test('readiness note: no sentence for ready, waiting, skipped-prerequisite, closed or stale tasks', () => {
+  const f = facts([{ id: 'A', status: 'working' }, { id: 'S', status: 'skipped' }, { id: 'D', status: 'done' }, { id: 'T', status: 'pending', dependencies: ['A'] },
+    { id: 'K', status: 'pending', dependencies: ['S'] }, { id: 'R', status: 'pending', dependencies: ['D'] }]);
+  for (const id of ['T', 'K', 'R']) {
+    assert.equal(readinessNote(item(id), f.get(id), true), '', id);
+    assert.equal(readinessNote(item(id), f.get(id), false), '', `${id} without current guidance`);
+  }
+  for (const status of ['blocked', 'working', 'done', 'skipped'] as const) assert.equal(readinessNote(item('T', status), f.get('T'), true), '', status);
 });
 
-test('waiting summary: each direct prerequisite once, zero parts omitted, singular wording, no transitive or group relationships', () => {
-  const f = facts([{ id: 'R', status: 'working' }, { id: 'A', status: 'working', dependencies: ['R'] }, { id: 'T', status: 'pending', dependencies: ['A', 'A'] }]);
-  assert.deepEqual(prerequisiteCounts(f.get('T')), { unfinished: 1, working: 1, blocked: 0 });
-  assert.equal(readinessText(item('T'), f.get('T'), true, true, titles, true), 'Waiting on 1 unfinished recorded prerequisite: 1 in progress.');
-  const g = deriveDependencies([{ id: 'G', kind: 'group', status: 'pending' }, { id: 'B', kind: 'task', status: 'blocked' }, { id: 'T', kind: 'task', status: 'pending', dependencies: ['G', 'B'] }]);
-  assert.equal(g.state, 'valid');
-  if (g.state === 'valid') assert.deepEqual(prerequisiteCounts(g.tasks.get('T')), { unfinished: 2, working: 0, blocked: 1 }, 'a group prerequisite is unfinished but never working/blocked');
-  assert.equal(prerequisiteStates({ working: 0, blocked: 0 }), '');
-  assert.equal(prerequisiteStates({ working: 2, blocked: 0 }), '2 in progress');
-  const none = facts([{ id: 'P', status: 'pending' }, { id: 'T', status: 'pending', dependencies: ['P'] }]);
-  assert.equal(readinessText(item('T'), none.get('T'), true, true, titles, true), 'Waiting on 1 unfinished recorded prerequisite.');
+test('readiness note: an unlisted prerequisite in every language; partial cross-plan coverage stays in the header', () => {
+  const group = { group: 'waiting', incomplete: true, prerequisites: [{ kind: 'not-task', id: 'G' }] } as unknown as Parameters<typeof readinessNote>[1];
+  assert.equal(readinessNote(item('T'), group, true), 'Prerequisite information is incomplete.');
+  assert.equal(readinessNote(item('T'), group, true, 'ru'), 'Сведения о зависимостях неполны.');
+  assert.equal(readinessNote(item('T'), group, true, 'zh-CN'), '前置任务信息不完整。');
+  assert.equal(readinessNote(item('T'), group, false), '', 'no readiness claim without current guidance');
+  assert.equal(readinessNote(item('T', 'blocked'), group, true), '', 'only a pending task waits on prerequisites');
+  const partial = { group: 'waiting', incomplete: true, prerequisites: [{ kind: 'task', id: 'A', status: 'done' }] } as unknown as Parameters<typeof readinessNote>[1];
+  assert.equal(readinessNote(item('T'), partial, true), '', 'partial coverage alone: the map header already says so');
+  const remote = { group: 'waiting', incomplete: true, prerequisites: [{ kind: 'unresolved', id: 'X', plan: 'other' }] } as unknown as Parameters<typeof readinessNote>[1];
+  assert.equal(readinessNote(item('T'), remote, true), '', 'an unknown other-plan prerequisite has its own Unknown row');
 });
 
-test('waiting summary: the skipped warning stays and the summary joins it', () => {
-  const f = facts([{ id: 'S', status: 'skipped' }, { id: 'W', status: 'working' }, { id: 'T', status: 'pending', dependencies: ['S', 'W'] }]);
-  assert.equal(readinessText(item('T'), f.get('T'), true, true, titles, true), 'Waiting: a recorded prerequisite was skipped (Task S), and skipped work never counts as done. Its unfinished recorded prerequisites include 1 in progress.');
-  const only = facts([{ id: 'S', status: 'skipped' }, { id: 'T', status: 'pending', dependencies: ['S'] }]);
-  assert.equal(readinessText(item('T'), only.get('T'), true, true, titles, true), 'Waiting: a recorded prerequisite was skipped (Task S), and skipped work never counts as done.');
-});
-
-test('waiting summary: nothing new without current guidance or on a closed plan', () => {
-  const f = facts([{ id: 'A', status: 'working' }, { id: 'T', status: 'pending', dependencies: ['A'] }]);
-  assert.equal(readinessText(item('T'), f.get('T'), false, true, titles, false), 'Reported pending. Readiness is hidden until the current revision is matched.');
-  assert.equal(readinessText(item('T'), f.get('T'), false, false, titles, false), 'Reported pending when the plan closed.');
-  assert.equal(readinessText(item('T', 'blocked'), f.get('T'), true, true, titles, true), '');
-  assert.equal(readinessText(item('T', 'working'), f.get('T'), true, true, titles, true), '', 'an in-progress dependent is not waiting: no sentence, though its arrow shows beads');
+test('readiness note: a missing ID or a group reference has no row, so the waiting task says why', () => {
+  const d = deriveDependencies([
+    { id: 'G', kind: 'group', status: 'pending' }, { id: 'A', kind: 'task', status: 'pending' }, { id: 'D', kind: 'task', status: 'done' },
+    { id: 'M', kind: 'task', status: 'pending', dependencies: ['gone'] },
+    { id: 'R', kind: 'task', status: 'pending', dependencies: ['G'] },
+    { id: 'W', kind: 'task', status: 'pending', dependencies: ['A', 'gone'] },
+    { id: 'S', kind: 'task', status: 'pending', dependencies: ['D', 'G'] },
+  ]);
+  assert.equal(d.state, 'valid');
+  if (d.state !== 'valid') return;
+  for (const id of ['M', 'R', 'W', 'S']) {
+    assert.equal(d.tasks.get(id)!.group, 'waiting', id);
+    assert.equal(readinessNote(item(id), d.tasks.get(id), true), 'Prerequisite information is incomplete.', `${id}: an unlisted prerequisite keeps it waiting`);
+    assert.equal(readinessNote(item(id), d.tasks.get(id), false), '', `${id} without current guidance`);
+  }
 });
