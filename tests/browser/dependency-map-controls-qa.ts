@@ -194,15 +194,17 @@ try {
     i.scrollTop=i.scrollHeight;w.scrollTo(0,d.scrollingElement.scrollHeight);
     return {scrolled:i.scrollTop>0,dependents:!!u&&u.getBoundingClientRect().bottom<=i.getBoundingClientRect().bottom,
       indicator:get('incomplete-counts').getBoundingClientRect().bottom<=get('rail-footer').getBoundingClientRect().top,
-      srText:[...i.querySelectorAll('.ap-sr')].map(n=>({inside:!!n.offsetParent&&i.contains(n.offsetParent)})),
-      pageEnd:d.scrollingElement.scrollHeight-(w.scrollY+w.innerHeight)}`);
+      srText:[...i.querySelectorAll('.ap-sr')].map(n=>({inside:!!n.offsetParent&&i.contains(n.offsetParent)}))}`);
+  // The page's scroll height must not depend on the panel's screen-reader-only words.
+  const pageHeight = await guest(`const sr=[...d.querySelector('[data-testid="map-inspector"]').querySelectorAll('.ap-sr')],h=()=>d.scrollingElement.scrollHeight;
+    const shown=h();sr.forEach(n=>n.style.display='none');const hidden=h();sr.forEach(n=>n.style.display='');return {shown,hidden,restored:h()}`);
   check('selected-short-rail:overflow-reachable', stacked(shrunk) && shrunk.selected === 'review' &&
     shrunk.inspector.scroll > shrunk.inspector.client && shrunk.inspector.height === 340 &&
     reached.scrolled && reached.dependents && reached.indicator, { ...shrunk, reached });
   // Screen-reader-only words inside the scrolling panel are laid out within it, so they can't
   // stretch the rail page below its footer.
   check('selected-short-rail:hidden-words-stay-in-panel', reached.srText.length > 0 && reached.srText.every((n: { inside: boolean }) => n.inside) &&
-    Math.abs(reached.pageEnd) <= 1, reached);
+    pageHeight.shown === pageHeight.hidden && pageHeight.restored === pageHeight.shown, { reached, pageHeight });
   const scrollBefore = await guest(`w.__scrollInspector=d.querySelector('[data-testid="map-inspector"]');return w.__scrollInspector.scrollTop`);
   // Resize just enough to replace the inspector, without changing its content or available cap.
   await resize(390, 561);

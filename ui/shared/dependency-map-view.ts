@@ -8,7 +8,7 @@ import { assignmentStates } from './assignment-state.ts';
 import { DependencyMap, mapReadingKey, type MapClaim, type MapSnapshot, type MapPicture } from './dependency-map.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
 import type { PlanGraphItem } from '../../shared/progress.ts';
-import { prerequisiteKey, type DerivedTask } from './dependency-derivation.ts';
+import type { DerivedTask } from './dependency-derivation.ts';
 import { DependencyMapInteraction, MAP_PANEL, MAP_TOUCH, MAP_ZOOM, mapFade, mapPanelWidth, mapAnnouncementText, type MapAnnouncement, type MapInteractionCommand, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
 import { mapAttribution } from './dependency-map-attribution.ts';
 import { appendCompletionResults, button, el, recordedLabel, revealCurrentTask, testid } from './components.ts';
@@ -600,17 +600,6 @@ export function mapMotionPermitted(snapshot: Pick<MapSnapshot, 'state' | 'curren
   if (!arrowCuesEligible(plan, snapshot)) return false;
   const working = picture.detail.detail.items.filter(i => i.kind === 'task' && i.status === 'working').length;
   return showsLiveness(plan.lifecycle, { working }, view);
-}
-/** A waiting task's direct recorded prerequisites, each counted once (hidden by filters or not). */
-export function prerequisiteCounts(fact: Pick<DerivedTask, 'prerequisites'> | undefined) {
-  const seen = new Map<string, DerivedTask['prerequisites'][number]>();
-  for (const p of fact?.prerequisites ?? []) {
-    const key = prerequisiteKey(p);
-    if (!seen.has(key)) seen.set(key, p);
-  }
-  const all = [...seen.values()];
-  const task = (s: Status) => all.filter(p => p.kind === 'task' && p.status === s).length;
-  return { unfinished: all.filter(p => p.kind !== 'task' || p.status !== 'done').length, working: task('working'), blocked: task('blocked') };
 }
 
 function mark(kind: Mark) {
@@ -1656,12 +1645,12 @@ export function createDependencyMapView(): DependencyMapView {
         sec.append(el('h4', 'ap-map-rel-h', label));
         const ul = el('ul', 'ap-map-rel-list');
         // Upstream rows always show their state. Downstream rows keep a routine word (waiting, or not
-        // started while the map updates) for screen readers only, so the panel stays the same height.
+        // started while the map updates) for screen readers only, so routine rows stay quiet.
         const sub = (word: string, quiet: boolean, unlocks: boolean, hidden: boolean) => {
           const line = el('span', 'ap-map-rel-sub');
           const lead = el('span', 'ap-sr', `${word}${language === 'zh-CN' ? '，' : ', '}`);
           if (unlocks) line.append(lead, c.readyAfter);
-          else if (quiet && hidden) line.append(lead, c.hiddenSuffix.replace(/^ · /, ''));
+          else if (quiet && hidden) line.append(lead, c.hidden);
           else if (quiet) { line.append(word); line.className = 'ap-sr'; }
           else line.append(word);
           if (hidden && (unlocks || !quiet)) line.append(c.hiddenSuffix);
@@ -2461,12 +2450,13 @@ export function createChangeMapFrame(): ChangeMapRenderer {
 
 /**
  * The selected task's one readiness note, or ''. The status word and the prerequisite rows (each
- * with its reported status) already say why a task is ready or waiting. A pending task with
- * incomplete prerequisite evidence also says so: a missing ID or a group reference has no row,
- * and partial cross-plan coverage can hide one, so the rows alone can't explain its wait.
+ * with its reported status) already say why a task is ready or waiting. A group reference or a
+ * missing local ID keeps a pending task waiting without a row, so only then does it say why;
+ * the map header already covers partial cross-plan coverage.
  */
 export function readinessNote(item: ItemView, fact: DerivedTask | undefined, guidance: boolean, language: InterfaceLanguage = 'en'): string {
-  return item.status === 'pending' && guidance && fact?.incomplete ? INCOMPLETE_PREREQUISITES[language] : '';
+  const unlisted = fact?.prerequisites.some(p => p.kind === 'not-task' || (p.kind === 'unresolved' && p.plan === undefined));
+  return item.status === 'pending' && guidance && unlisted ? INCOMPLETE_PREREQUISITES[language] : '';
 }
 
 /**

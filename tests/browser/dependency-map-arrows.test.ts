@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { deriveDependencies } from '../../ui/shared/dependency-derivation.ts';
 import {
   arrowCue, arrowCuesEligible, arrowFlowCount, arrowMotionFallback, mapMotionPermitted, MAP_MOTION_LIMITS,
-  prerequisiteCounts, readinessNote,
+  readinessNote,
 } from '../../ui/shared/dependency-map-view.ts';
 
 type Status = 'pending' | 'working' | 'blocked' | 'done' | 'skipped';
@@ -105,16 +105,6 @@ function facts(items: { id: string; status: Status; dependencies?: string[] }[])
   return d.state === 'valid' ? d.tasks : new Map();
 }
 
-test('prerequisite counts: each direct prerequisite once, no transitive relationships, groups never working/blocked', () => {
-  const f = facts([{ id: 'A', status: 'working' }, { id: 'B', status: 'blocked' }, { id: 'C', status: 'pending' }, { id: 'X', status: 'done' }, { id: 'T', status: 'pending', dependencies: ['A', 'B', 'C', 'X'] }]);
-  assert.deepEqual(prerequisiteCounts(f.get('T')), { unfinished: 3, working: 1, blocked: 1 });
-  const once = facts([{ id: 'R', status: 'working' }, { id: 'A', status: 'working', dependencies: ['R'] }, { id: 'T', status: 'pending', dependencies: ['A', 'A'] }]);
-  assert.deepEqual(prerequisiteCounts(once.get('T')), { unfinished: 1, working: 1, blocked: 0 });
-  const g = deriveDependencies([{ id: 'G', kind: 'group', status: 'pending' }, { id: 'B', kind: 'task', status: 'blocked' }, { id: 'T', kind: 'task', status: 'pending', dependencies: ['G', 'B'] }]);
-  assert.equal(g.state, 'valid');
-  if (g.state === 'valid') assert.deepEqual(prerequisiteCounts(g.tasks.get('T')), { unfinished: 2, working: 0, blocked: 1 }, 'a group prerequisite is unfinished but never working/blocked');
-});
-
 test('readiness note: no sentence for ready, waiting, skipped-prerequisite, closed or stale tasks', () => {
   const f = facts([{ id: 'A', status: 'working' }, { id: 'S', status: 'skipped' }, { id: 'D', status: 'done' }, { id: 'T', status: 'pending', dependencies: ['A'] },
     { id: 'K', status: 'pending', dependencies: ['S'] }, { id: 'R', status: 'pending', dependencies: ['D'] }]);
@@ -125,13 +115,17 @@ test('readiness note: no sentence for ready, waiting, skipped-prerequisite, clos
   for (const status of ['blocked', 'working', 'done', 'skipped'] as const) assert.equal(readinessNote(item('T', status), f.get('T'), true), '', status);
 });
 
-test('readiness note: incomplete prerequisite evidence, in every language', () => {
-  const incomplete = { group: 'waiting', incomplete: true, prerequisites: [] } as unknown as Parameters<typeof readinessNote>[1];
-  assert.equal(readinessNote(item('T'), incomplete, true), 'Prerequisite information is incomplete.');
-  assert.equal(readinessNote(item('T'), incomplete, true, 'ru'), 'Сведения о зависимостях неполны.');
-  assert.equal(readinessNote(item('T'), incomplete, true, 'zh-CN'), '前置任务信息不完整。');
-  assert.equal(readinessNote(item('T'), incomplete, false), '', 'no readiness claim without current guidance');
-  assert.equal(readinessNote(item('T', 'blocked'), incomplete, true), '', 'only a pending task waits on prerequisites');
+test('readiness note: an unlisted prerequisite in every language; partial cross-plan coverage stays in the header', () => {
+  const group = { group: 'waiting', incomplete: true, prerequisites: [{ kind: 'not-task', id: 'G' }] } as unknown as Parameters<typeof readinessNote>[1];
+  assert.equal(readinessNote(item('T'), group, true), 'Prerequisite information is incomplete.');
+  assert.equal(readinessNote(item('T'), group, true, 'ru'), 'Сведения о зависимостях неполны.');
+  assert.equal(readinessNote(item('T'), group, true, 'zh-CN'), '前置任务信息不完整。');
+  assert.equal(readinessNote(item('T'), group, false), '', 'no readiness claim without current guidance');
+  assert.equal(readinessNote(item('T', 'blocked'), group, true), '', 'only a pending task waits on prerequisites');
+  const partial = { group: 'waiting', incomplete: true, prerequisites: [{ kind: 'task', id: 'A', status: 'done' }] } as unknown as Parameters<typeof readinessNote>[1];
+  assert.equal(readinessNote(item('T'), partial, true), '', 'partial coverage alone: the map header already says so');
+  const remote = { group: 'waiting', incomplete: true, prerequisites: [{ kind: 'unresolved', id: 'X', plan: 'other' }] } as unknown as Parameters<typeof readinessNote>[1];
+  assert.equal(readinessNote(item('T'), remote, true), '', 'an unknown other-plan prerequisite has its own Unknown row');
 });
 
 test('readiness note: a missing ID or a group reference has no row, so the waiting task says why', () => {
