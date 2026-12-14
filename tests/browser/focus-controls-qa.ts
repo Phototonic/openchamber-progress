@@ -887,8 +887,8 @@ try {
       await prepareProgress('panel');
       await wait('panel', `d.querySelector('${art} .ap-tasks[data-complete][data-readiness="ready"]')`, 'rail P-focus readiness');
       await progressUi.expand('panel','B1');
-      await evaluate(`frame('panel').style.height='320px';true`);
-      await wait('panel', `w.innerHeight===320`, 'short rail frame');
+      await evaluate(`frame('panel').style.height='240px';true`);
+      await wait('panel', `w.innerHeight===240`, 'short rail frame for expanded facts');
       await guest('panel', `d.activeElement?.blur?.();d.querySelector('${art} [data-testid="needs-you-facts-B1"]').scrollIntoView({block:'start'});return true`);
       await frameRaf('panel');
       const view = () => guest<{ top: number; section: number; ref: number; readiness: number; firstTask: number; viewport: number }>('panel', `const a=d.querySelector('${art}'),facts=a.querySelector('[data-testid="needs-you-facts-B1"]');return {top:d.scrollingElement.scrollTop,section:facts.getBoundingClientRect().top,ref:facts.firstElementChild.getBoundingClientRect().top,readiness:facts.getBoundingClientRect().height,firstTask:a.querySelector('[data-testid="item-toggle-N"] > summary').getBoundingClientRect().top,viewport:d.documentElement.clientHeight}`);
