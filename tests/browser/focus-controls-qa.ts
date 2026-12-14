@@ -936,7 +936,7 @@ try {
     await click('page', '[data-testid="plan-row-P-closed"]');
     await prepareProgress('page');
     await setUnfinished('page', true);
-    const closed = await guest('page', `const a=d.querySelector('${closedArt}');return {matched:[...a.querySelectorAll('li[data-focus="match"]')].map(n=>n.dataset.testid).sort(),readiness:!!a.querySelector('.ap-tasks[data-readiness="ready"]'),motion:a.dataset.motion??null,lead:/Reported working/.test(a.querySelector('[data-testid="progress-group-now"]').textContent),markup:d.querySelectorAll('.ap-trow-title *, .ap-plan-title *').length,literal:/<b>not markup<\\/b>/.test(a.textContent),animations:d.getAnimations().length}`);
+    const closed = await guest('page', `const a=d.querySelector('${closedArt}'),working=a.querySelector('[data-testid="progress-group-now"]');return {matched:[...a.querySelectorAll('li[data-focus="match"]')].map(n=>n.dataset.testid).sort(),readiness:!!a.querySelector('.ap-tasks[data-readiness="ready"]'),motion:a.dataset.motion??null,lead:working?.querySelector('h4')?.textContent==='In progress'&&!!working.querySelector('[data-testid="item-C2"][data-status="working"]'),markup:d.querySelectorAll('.ap-trow-title *, .ap-plan-title *').length,literal:/<b>not markup<\\/b>/.test(a.textContent),animations:d.getAnimations().length}`);
     visual.cancelled = closed;
     check('Q7:closed-cancelled-reading-controls', same(closed.matched, ['item-C2', 'item-C3', 'item-C4']) && !closed.readiness && closed.motion === null && closed.lead && closed.markup === 0 && closed.literal && closed.animations === 0, closed);
     await shot('page', 'closed-unfinished');
