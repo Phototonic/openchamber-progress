@@ -1237,8 +1237,8 @@ QA hooks: `needs-you-inbox` (`data-availability`; on the rail the footer part th
 Historical per-plan `needs-you-*` hooks remain stable despite the Blocked rename.
 On a phone-sized frame the inbox follows Phone layout: the guests apply the
 host's device hints, and coarse-pointer inbox targets are at least 44 px. The
-mobile opt-in is shipped (see Phone layout); physical-phone acceptance runs on
-the live release. Emulated narrow/touch QA is not physical-phone proof.
+mobile opt-in is shipped (see Phone layout). Emulated narrow/touch QA is not
+physical-phone proof; see Known gaps for the 1.12.1 acceptance scope.
 
 `needs-you-inbox-qa.ts --source --real-service --artifacts <dir>` drives rail,
 board and Work Status against the actual service and a disposable synthetic
@@ -2005,7 +2005,7 @@ The real-service run is recorded in `evidence/ui/qa.md`.
 
 - OpenSpec changes: the entry is on. The views are proven with DOM doubles and rendered in Chromium over a synthetic SDK host (`openspec-map-view.test.ts` with `CHROMIUM_PATH` set for the Map's card fit, and `tests/browser/openspec-changes-qa.ts` for the stage board, the change header, Map, List, Document and History), not in a native host or a relay.
 - Change digests: device-storage sharing is proven in a synthetic SDK shell, not on a native host or relay; no cross-device sharing exists by design.
-- Phone layout and the touch map are proven with Chromium touch emulation and synthetic host device hints, not on a physical phone, a native mobile host or a relay. Real keyboard-viewport behaviour in iOS and Android web views and screen-reader speech on a phone are untested. The owner approved shipping the rail and board mobile opt-in for 1.4.0; physical-phone acceptance runs on the live release, with a hotfix if needed (see Phone layout).
+- Phone layout and the touch map are checked with Chromium touch emulation and synthetic host device hints, not on a physical phone, a native mobile host or a relay. The owner approved shipping the rail and board mobile opt-in for 1.4.0. For 1.12.1, no checks were run on a physical phone, its on-screen keyboard or screen reader, or with system forced colours.
 - Board search: saved/named views are blocked (no proven authenticated-user storage isolation). Browsing keeps its loaded-list location choices; live project choices appear once a search is shown. Summary preview and the History digest of a search-opened plan need the same revision in the loaded list. Proven in a synthetic SDK shell, not on a native host or relay.
 
 - The relay runtime was verified once on OpenChamber's public cloud relay between two isolated desktops (relay-only pairing link). There is no isolated or self-hosted relay route for repeatable testing (`evidence/ui/qa.md`).
@@ -2159,7 +2159,7 @@ Each production frame passes its attribution projection (`mapAttribution`, see S
 
 ![Single-row phone map opened with its only row centred in the frame, so there is room to pan on every side](images/phone-single-row-map.png)
 
-Phone QA retains native first-tap Help open/close and Map | List switching before gestures. In Chromium touch emulation, the same raw first tap after a canvas pan was suppressed on Help, an independent native disclosure and a plain button outside the map alike: all received uncancelled touch events but no mouse or click events. The driver records that control comparison in `post-pan-controls.json` and requires Help to match the native controls, without retrying to pass. This is a browser/CDP limitation, not evidence that post-pan tapping works on a physical phone; that check remains pending.
+Phone QA retains native first-tap Help open/close and Map | List switching before gestures. In Chromium touch emulation, the same raw first tap after a canvas pan was suppressed on Help, an independent native disclosure and a plain button outside the map alike: all received uncancelled touch events but no mouse or click events. The driver records that control comparison in `post-pan-controls.json` and requires Help to match the native controls, without retrying to pass. This is a browser/CDP limitation, not evidence that post-pan tapping works on a physical phone; 1.12.1 did not run that real-device check.
 
 ### Child plans
 

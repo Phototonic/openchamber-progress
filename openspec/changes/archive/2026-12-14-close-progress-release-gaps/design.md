@@ -10,6 +10,8 @@ The shared map renderer serves plan and change maps. Apply the four-row minimum 
 
 On a landscape phone use the available width to reclaim vertical space **above** the rail canvas, for example by sharing a line and tightening gaps where the controls fit. Increasing the canvas floor alone would hide it behind the bar. Preserve the measured footer, the keyboard exception, every action and normal scrolling outside the canvas. Check the same shared rendering with a change open.
 
+The owner dropped real-device acceptance for 1.12.1 on 14 December 2026. Physical-device, native keyboard, screen-reader speech and system forced-colours checks were not performed for that acceptance. The product behaviour stays the same; automated browser checks do not establish those outcomes.
+
 ## Version checks
 
 Keep the command runner's filtered resolution, fingerprint, shared in-flight probe and bounded in-memory cache. Cache a final command failure, timeout, output overflow or unusable version reply for a short interval (start with 30 seconds). Emit one fixed diagnostic per installation fingerprint while remembered by this service, not per request or per expiry. Do not persist or print the key. A changed installation is re-evaluated at once. Keep the existing successful and unsupported verdicts and the existing single quick-exit retry; no new automatic attempt. A cancelled waiter, request timeout, changed root or folder-specific refusal is not a failed installation.

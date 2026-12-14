@@ -50,7 +50,7 @@ Because the host does not confine a service to its declared executables, the ser
 
 ### Requirement: Only a native program or OpenSpec's own Node script is started
 
-The service SHALL start the command only as a native program still named `openspec` once links are resolved, or as the entry script named by the manifest of the installed `@fission-ai/openspec` package, started through a native `node` found on the same filtered search path. A native program SHALL be recognised by the file's content, not by its name. Any other form SHALL be refused with a fixed reason, and the file route SHALL be used.
+The service SHALL start only a supported native program still named `openspec` after resolution, or the entry script named by the installed `@fission-ai/openspec` manifest through native `node` on the same filtered search path. On POSIX the `node` match may resolve to native `nodejs`. Native format SHALL be recognised by content, not name. Other forms SHALL be refused with a fixed reason and the file route used.
 
 #### Scenario: Script for another interpreter
 - **WHEN** the first match is a script whose first line names an interpreter other than `node`
@@ -64,8 +64,13 @@ The service SHALL start the command only as a native program still named `opensp
 - **WHEN** the first match resolves to the entry that the manifest of an installed `@fission-ai/openspec` package names for `openspec`
 - **THEN** it is started as an argument of the `node` program found on the filtered search path, which must itself be a native program outside the root
 
+#### Scenario: Debian Node link
+- **WHEN** the first eligible POSIX `node` resolves to a native executable named `nodejs` outside the excluded roots and shim folders and the installation passes the other checks
+- **THEN** the service runs the verified OpenSpec entry through that Node installation without a new executable declaration or shell
+- **AND** a file found only by searching for `nodejs` is not an alternative to the declared `node` lookup
+
 #### Scenario: A file that only has a program's name
-- **WHEN** a file named `openspec` or `node`, with or without the system's program extension, does not hold a native executable
+- **WHEN** a file named `openspec` or `node`, with or without the system's program extension, or the resolved `nodejs` target does not hold a native executable
 - **THEN** it is not started as a native program
 
 #### Scenario: A package with another name
@@ -108,10 +113,11 @@ A command SHALL be started only in a run folder of its own inside the service ru
 #### Scenario: Runtime folder ownership on Linux and macOS
 - **WHEN** the dedicated parent or the runtime folder is a link, is owned by another user, or has a group or other write bit
 - **THEN** the command route is not used and the file route states the reason
+- **AND** the guides distinguish the requested creation mode from the checks on existing folders
 
 #### Scenario: Runtime folder check on Windows
 - **WHEN** the dedicated parent or the runtime folder is a link or reparse point, or is not on a drive-qualified local path (a UNC path is refused)
-- **THEN** the command route is not used; no ownership or ACL query is made on Windows, and that limit is stated
+- **THEN** the command route is not used; no ownership or ACL query is made on Windows, and the limits of ownership and reparse detection are stated
 
 #### Scenario: The root contains the runtime folder
 - **WHEN** the named root, once resolved, is an ancestor of the service runtime folder
@@ -122,7 +128,7 @@ A command SHALL be started only in a run folder of its own inside the service ru
 - **THEN** the reading uses the file route with a fixed reason, and no directory or copy named `openspec` is created in its place
 
 #### Scenario: Nothing is created without a command
-- **WHEN** health, Setup, status or inspection is answered, or a change is read through files
+- **WHEN** health, Setup, status or inspection is answered, or a change is read through files without attempting a command
 - **THEN** the service runtime folder is neither created nor touched
 
 #### Scenario: The root changes while the command runs
@@ -349,3 +355,50 @@ Names and text returned by the command SHALL be validated before use. A change n
 #### Scenario: Paths in a reply to the interface
 - **WHEN** a reading is returned to the interface
 - **THEN** every file is named by its path inside the change or the OpenSpec folder, and no absolute path appears
+
+### Requirement: Failed version reports have a bounded lifetime
+
+The service SHALL share a version check for an unchanged installation, briefly remember a final probe failure and record the fixed cause once per remembered installation in the service. It MUST NOT log private paths, fingerprints or command text, schedule a background recheck, or turn a caller's cancellation into a cached failure.
+
+#### Scenario: A failed check is repeated
+- **WHEN** a nonzero exit persists after any eligible retry, the version command times out, exceeds its output budget or gives an unusable reply
+- **THEN** the service records the corresponding failure category and further reads within the short failure interval obtain it without another start or duplicate diagnostic
+
+#### Scenario: Recovery
+- **WHEN** the interval expires or the installation fingerprint changes
+- **THEN** the next eligible read can check again and a successful result restores the command route
+
+#### Scenario: One caller leaves
+- **WHEN** a caller stops waiting for a shared check
+- **THEN** its cancellation alone neither invalidates a successful result nor suppresses other callers' checks
+
+### Requirement: Run-folder diagnostics describe the work actually done
+
+The first-command cleanup and unsuccessful acquisition SHALL produce bounded service diagnostics, not new guest content. Diagnostics MUST NOT contain paths, entry names, arbitrary messages or command output.
+
+#### Scenario: First read with leftovers
+- **WHEN** concurrent first reads encounter removable and retained folders
+- **THEN** one shared pass reports the removal count and fixed reasons for retained entries, even if the pass completes after the wait limit
+- **AND** no extra pass runs just to produce the diagnostic
+
+#### Scenario: Cannot examine
+- **WHEN** the runs folder cannot be examined because validation or listing failed
+- **THEN** diagnostics distinguish this from a missing folder or a successful empty scan
+
+#### Scenario: Scan and acquisition bounds
+- **WHEN** more than 1000 entries are present
+- **THEN** the bounded pass says it did not examine everything
+- **AND** an acquisition refusal caused by denied access or a link loop retains that safe cause category without changing the public refusal
+
+### Requirement: Standalone Windows support is verified separately
+
+The service SHALL support the standalone Windows form only with native verification of the real program for the tested releases, separately from npm verification. The compatibility guide SHALL state the outcome and the scope tested.
+
+#### Scenario: Native distribution accepted
+- **WHEN** standalone support is claimed
+- **THEN** the Windows job starts the verified standalone executable directly through the runner and passes the reply comparison and no-write canary for the tested releases
+
+#### Scenario: Standalone form cannot be verified
+- **WHEN** the standalone form lacks the required native verification at delivery
+- **THEN** the resolver refuses it without starting it or searching past it, the file route gives the unsupported-form reason and the guide explains the limitation
+- **AND** the supported npm path remains independently tested
