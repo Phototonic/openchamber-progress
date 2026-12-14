@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import plugin from '../../plugin/index.ts';
 import { createProgressServer } from '../../service/server.ts';
+import { mentionAddress } from '../../service/mentions.ts';
 import { deriveDependencies } from '../../shared/dependency-derivation.ts';
 import { Store } from '../../shared/store.ts';
 import type { ItemInput } from '../../shared/progress.ts';
@@ -100,7 +101,12 @@ test('registered relate: exact identity, verified ownership, atomic receipt and 
     const read = await call({ op: 'read', plan: 'delivery', page: 0 });
     assert.equal(read.planRelations.token, waiting.token);
     const mention = async () => {
-      const reply = await fetch(base + '/mentions/resolve', { method: 'POST', headers: { ...auth, 'content-type':'application/json' }, body: JSON.stringify({ id: `${source}/delivery` }) });
+      const search = await fetch(base + '/mentions/search', { method: 'POST', headers: { ...auth, 'content-type':'application/json' }, body: JSON.stringify({ query: 'delivery', directory: null }) });
+      assert.equal(search.status, 200);
+      const {items} = await search.json();
+      const row = items.find((r:{id:string}) => mentionAddress(r.id).source === source);
+      assert.ok(row);
+      const reply = await fetch(base + '/mentions/resolve', { method: 'POST', headers: { ...auth, 'content-type':'application/json' }, body: JSON.stringify({ id: row.id }) });
       assert.equal(reply.status, 200);
       return (await reply.json()).text as string;
     };

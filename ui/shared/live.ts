@@ -412,10 +412,10 @@ export function sessionFallback(suffix: string, locale: InterfaceLanguage, gramm
 }
 
 /** Keep the host title verbatim. Russian inflects the session noun, not the title or ID. */
-export function sessionLabel(id: string, snap: LiveSnapshot, locale: InterfaceLanguage = 'en', grammar?: SessionCase) {
+export function sessionLabel(id: string, snap: LiveSnapshot, locale: InterfaceLanguage = 'en', grammar?: SessionCase, hideIdentifier = false) {
   const s = findSession(id, snap);
-  const short = id.length > 10 ? `…${id.slice(-6)}` : id;
-  if (locale === 'ru' && grammar) return `${RU_SESSION_CASE[grammar]} ${s?.title || short}`;
+  const short = hideIdentifier ? '' : id.length > 10 ? `…${id.slice(-6)}` : id;
+  if (locale === 'ru' && grammar) return s?.title ? sessionFallback(s.title, locale, grammar) : sessionFallback(short, locale, grammar).trim();
   if (s?.title) return s.title;
-  return sessionFallback(short, locale);
+  return sessionFallback(short, locale).trim();
 }

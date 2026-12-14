@@ -389,7 +389,7 @@ export async function userCancelCall(host: ServiceHost, request: UserCancelReque
 
 /** First-page facts only. No partial item, report or link arrays are retained here. */
 export type DetailSnapshot = SharedDetailSnapshot<PlanView>;
-export type CompleteDetailResult = { ok: true; plan: PlanView; detail: PlanDetail; restarts: number; snapshot: DetailSnapshot | null };
+export type CompleteDetailResult = { ok: true; plan: PlanView; detail: PlanDetail; restarts: number; snapshot: DetailSnapshot | null; sourceVerified?: boolean };
 export type DetailResult = CompleteDetailResult | { ok: false; failure: ReadFailure; cause: DetailFailureCause; snapshot: DetailSnapshot | null };
 
 class DetailReadError extends ContractError {
@@ -443,18 +443,25 @@ export function checkedRelations(relations: PlanDetail['relations'], items: read
   return relations;
 }
 
-export async function readDetail(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id'>, mono: () => number = () => performance.now(), expected?: Pick<StoreRead, 'storeId' | 'binding'>, intent: import('../../shared/delegation-view.ts').DelegationQueryVersion = false, durations = false, relations = false): Promise<DetailResult> {
+export async function readDetail(host: ServiceHost, target: Pick<PlanView, 'sourceId' | 'id'> | import('./session-context.ts').MentionItem, mono: () => number = () => performance.now(), expected?: Pick<StoreRead, 'storeId' | 'binding'>, intent: import('../../shared/delegation-view.ts').DelegationQueryVersion = false, durations = false, relations = false): Promise<DetailResult> {
   const readPage = progressRead(host);
+  const address = 'code' in target ? { mention: target.code, citation: target.token } : { source: target.sourceId, plan: target.id };
   let snapshot: DetailSnapshot | null = null;
+  let mentionIdentity: string | undefined;
   try {
     for (let restarts = 0; restarts <= MAX_DETAIL_RESTARTS; restarts++) {
       // The delegation overlay and reported durations ride on the first page only (asked only when advertised).
-      const first = parsePlanPage(await readPage(ROUTES.plan, { ...query({ source: plan.sourceId, plan: plan.id }), ...delegationQuery(intent), ...durationsQuery(durations), ...(relations ? { planRelations: '1' } : {}) }));
+      const first = parsePlanPage(await readPage(ROUTES.plan, { ...query(address), ...delegationQuery(intent), ...durationsQuery(durations), ...(relations ? { planRelations: '1' } : {}) }));
+      const plan = 'code' in target ? first.plan : target;
       if (first.plan.sourceId !== plan.sourceId || first.plan.id !== plan.id) throw new ContractError('The progress service answered for another plan.');
       if (expected && (first.envelope.storeId !== expected.storeId || first.envelope.binding.sourceId !== expected.binding.sourceId || first.envelope.binding.verified !== expected.binding.verified
         || !first.envelope.sources.some(s => s.id === plan.sourceId && s.verified))) throw new ContractError('The selected store, binding or recorded source verification changed.');
       snapshot = detailSnapshot(first);
       const identity = pageIdentity(first);
+      if ('code' in target) {
+        if (mentionIdentity !== undefined && mentionIdentity !== identity) throw new ContractError('The mentioned plan changed while it was read.');
+        mentionIdentity = identity;
+      }
       // Timing covers the whole plan at this revision; anchor it when the reply arrives.
       const receivedAt = mono();
       const items: ItemView[] = [...first.items.data];
@@ -464,7 +471,7 @@ export async function readDetail(host: ServiceHost, plan: Pick<PlanView, 'source
       let mixed = false;
       for (let pages = 1; (itemsNext || contribNext) && pages < MAX_DETAIL_PAGES; pages++) {
         const cursor = itemsNext ?? contribNext!;
-        const next = parsePlanPage(await readPage(ROUTES.plan, query({ source: plan.sourceId, plan: plan.id, cursor })));
+        const next = parsePlanPage(await readPage(ROUTES.plan, query({ ...address, cursor })));
         if (pageIdentity(next) !== identity) throw new ContractError('The progress store changed while the plan was read.');
         if (expected && !next.envelope.sources.some(s => s.id === plan.sourceId && s.verified)) throw new ContractError('Recorded source verification changed while the plan was read.');
         // A progress revision or cleanup generation change mid-read restarts: never a joined detail.
@@ -479,7 +486,7 @@ export async function readDetail(host: ServiceHost, plan: Pick<PlanView, 'source
       // The other end may have advanced during paging without changing this plan's pin.
       let relationFacts = first.relations;
       if (relations && (first.items.nextCursor || first.contributions.nextCursor)) {
-        const latest = parsePlanPage(await readPage(ROUTES.plan, { source: plan.sourceId, plan: plan.id, planRelations: '1' }));
+        const latest = parsePlanPage(await readPage(ROUTES.plan, { ...query(address), planRelations: '1' }));
         if (pageIdentity(latest) !== identity) throw new ContractError('The progress store changed while the plan was read.');
         if (latest.plan.revision !== first.plan.revision || cleanupOf(latest.plan) !== cleanupOf(first.plan)) continue;
         relationFacts = latest.relations;
@@ -492,7 +499,7 @@ export async function readDetail(host: ServiceHost, plan: Pick<PlanView, 'source
       const reported = durations ? first.reportedDurations : null;
       const done = new Set(items.filter(i => i.kind === 'task' && i.status === 'done').map(i => i.id));
       const reportedDurations = reported && { planMs: reported.planMs, doneMs: new Map([...reported.doneMs].filter(([id]) => done.has(id))) };
-      return { ok: true, plan: first.plan, restarts, snapshot, detail: { key: first.plan.key, revision: first.plan.revision, items, contributions, links: first.links, ...(relations ? { relations: checkedRelations(relationFacts, items) } : {}), ...(timing ? { timing } : {}), ...(blockedTiming ? { blockedTiming } : {}), ...(first.intent ? { intent: first.intent } : {}), ...(reportedDurations ? { reportedDurations } : {}) } };
+      return { ok: true, plan: first.plan, restarts, snapshot, sourceVerified: first.envelope.sources.some(s => s.id === plan.sourceId && s.verified), detail: { key: first.plan.key, revision: first.plan.revision, items, contributions, links: first.links, ...(relations ? { relations: checkedRelations(relationFacts, items) } : {}), ...(timing ? { timing } : {}), ...(blockedTiming ? { blockedTiming } : {}), ...(first.intent ? { intent: first.intent } : {}), ...(reportedDurations ? { reportedDurations } : {}) } };
     }
     throw new DetailReadError('revision-restarts', 'The plan kept changing while it was read.');
   } catch (error) {

@@ -47,6 +47,11 @@ const ACTION_CHOICE = {
   ru: { chosen: 'Выбранный план', automatic: 'План выбран автоматически' },
   'zh-CN': { chosen: '已选择的计划', automatic: '自动选择的计划' },
 } satisfies Record<InterfaceLanguage, { chosen: string; automatic: string }>;
+const MENTION_UNAVAILABLE = {
+  en: "This plan isn't available right now.",
+  ru: 'Сейчас этот план недоступен.',
+  'zh-CN': '此计划暂不可用。',
+} satisfies Record<InterfaceLanguage, string>;
 
 /**
  * `presentation`: Plan view in this frame only; never stored.
@@ -284,6 +289,7 @@ startView<Ui>({
   // Task reading belongs to the selected session's view of the plan: another session (even of the
   // same plan) or plan starts at Show all again; nothing about it is stored.
   reading: (vc) => {
+    if (vc.mentionReading?.state === 'ready') return { plan: vc.mentionReading.value.plan.key, scope: 'mention' };
     const p = current(vc); return p && vc.session ? { plan: p.key, scope: `rail:${vc.session.id}` } : null;
   },
   // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller); no hook without a shown map.
@@ -305,6 +311,7 @@ startView<Ui>({
   preserveFocus: preserveMapFocus,
   // The chosen plan is remembered per session, so reopening the panel keeps it.
   onContext: (vc) => {
+    if (vc.mentionReading) { contextSession = undefined; return; }
     const id = vc.session?.id ?? null;
     if (contextAction !== !!vc.progressAction) { contextSession = undefined; contextAction = !!vc.progressAction; }
     if (contextAuthority !== vc.identity) { recentSelection.clear(); contextSession = undefined; contextAuthority = vc.identity; }
@@ -328,6 +335,28 @@ startView<Ui>({
     frame = vc;
     const { read, failure, env } = vc;
     const language = resolveLanguage('auto', env.locale), t = messages[language];
+    if (vc.mentionReading) {
+      root.append(el('h1', 'ap-sr', t.heading));
+      root.append(pinnedScope(vc, language));
+      if (vc.mentionReading.state === 'ready') {
+        const { plan, detail, snapshot, sourceVerified } = vc.mentionReading.value;
+        const binding = snapshot?.identity.binding;
+        const readingEnv = { ...env, hideIdentifiers: true, openSession: undefined, boundSource: binding?.verified ? binding.sourceId : null,
+          unverifiedSources: new Set(sourceVerified ? [] : [plan.sourceId]),
+          view: { fresh: true, captureEnabled: snapshot?.captureEnabled ?? false } };
+        const article = planDetail(plan, readingEnv, { detail: { state: 'ready', value: detail },
+          document: { get: () => null, request() {} } }, { document: 'omit', reading: vc.reading });
+        article.dataset.mentionPlan = '';
+        root.append(article);
+      } else if (vc.mentionReading.state === 'loading') root.append(loadingBlock(env.locale));
+      else {
+        const unavailable = testid(el('p', 'ap-note', MENTION_UNAVAILABLE[language]), 'mention-plan-unavailable');
+        unavailable.setAttribute('role', 'status');
+        root.append(unavailable);
+      }
+      leaveFooter(vc);
+      return;
+    }
     // Map work belongs to the selected session's reading of its plan, and runs only while Map is shown.
     const scope = contextScope(read?.plans ?? [], vc.session?.id, vc.directory);
     const choices = scope.kind === 'none' ? [] : visibleChoices(scope.plans, vc);
@@ -467,19 +496,20 @@ startView<Ui>({
 });
 
 const scopeCopy = {
-  en: { label: 'Progress for selected session', reset: 'Show current session', done: 'Showing the current session' },
-  ru: { label: 'Прогресс выбранной сессии', reset: 'Показать текущую сессию', done: 'Показана текущая сессия' },
-  'zh-CN': { label: '所选会话的进度', reset: '显示当前会话', done: '正在显示当前会话' },
+  en: { label: 'Progress for selected session', mention: 'This plan was opened from a mention.', reset: 'Show current session', done: 'Showing the current session' },
+  ru: { label: 'Прогресс выбранной сессии', mention: 'Этот план открыт из упоминания.', reset: 'Показать текущую сессию', done: 'Показана текущая сессия' },
+  'zh-CN': { label: '所选会话的进度', mention: '此计划是从提及中打开的。', reset: '显示当前会话', done: '正在显示当前会话' },
 } satisfies Record<InterfaceLanguage, Record<string, string>>;
 
 /**
- * The pinned scope of a session action, with its explicit local way back (also while the target is
+ * The pinned scope of an action or citation, with its explicit local way back (also while the target is
  * checking, unavailable or invalid). Focus that was on the reset goes to the resulting state's heading.
  */
 function pinnedScope(vc: ViewContext<Ui>, language: InterfaceLanguage) {
   const copy = scopeCopy[language];
-  const line = testid(el('div', 'ap-row ap-note'), 'session-action-scope');
-  if (vc.session) line.append(el('span', '', `${copy.label}: ${sessionLabel(vc.session.id, vc.live, language)}`));
+  const line = testid(el('div', 'ap-row ap-note'), vc.mentionReading ? 'mention-plan-scope' : 'session-action-scope');
+  if (vc.mentionReading) line.append(el('span', '', copy.mention));
+  else if (vc.session) line.append(el('span', '', `${copy.label}: ${sessionLabel(vc.session.id, vc.live, language)}`));
   if (vc.progressReset) {
     const reset = vc.progressReset;
     button(line, 'session-action-reset', copy.reset, () => {

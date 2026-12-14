@@ -168,23 +168,23 @@ query-free **POST reads** deliberately except the generic GET-read convention:
 
 | Route | Exact JSON request | Success |
 | --- | --- | --- |
-| `/mentions/search` | `{query:string,directory:string|null}` | `{items:[{id,title,subtitle}]}` |
+| `/mentions/search` | `{query:string,directory:string|null}` | `{items:[{id,title,subtitle,url}]}` |
 | `/mentions/resolve` | `{id:string}` | `{text:string}` |
 
 Bodies are at most 16,384 bytes, strict UTF-8/JSON, with unknown keys refused.
 Search query is at most 200 JavaScript code units without NUL; directory is null
 or at most 4096 code units without NUL. Directory is ranking input, not a path to
-open. Resolve IDs contain exactly one `/` between two existing-format identifiers.
+open. Resolve IDs are the opaque codes returned by search (`p` and five lowercase alphanumerics).
 Replies remain no-store, JSON and nosniff. Fixed code-only failures: 400 invalid
-body/query, 401 unauthorized, 404 missing/deleted/archived resolve target, 405 wrong
+body/query, 401 unauthorized, 404 unknown code or missing/deleted/archived target, 405 wrong
 method, 413 oversized body, 409 identity/revision conflict, 503 unavailable,
 incomplete or failed storage read. Raw input and exceptions are never echoed.
 
 Search matches every normalized token in the plan's own title or ID, not task
 text, documents or pooled fields. Normalization is the existing NFC/lowercase/NFC
 matcher. Empty query admits candidates. At most 20 distinct source-qualified
-`${sourceId}/${id}` rows are emitted; menu titles/subtitles fit 120 code units,
-with visible, surrogate-safe title ellipses. No URL is supplied. Discovery admits
+plan rows are emitted; menu titles/subtitles fit 120 code units,
+with visible, surrogate-safe title ellipses. Discovery admits
 at most 512 raw plan and 512 session slots, 1 MiB per snapshot and 16 MiB cumulative
 snapshot/session input, with a cooperative 500 ms scan budget. These bounds precede
 filtering; results are found candidates, not a library census. Bound/gap stops
@@ -203,7 +203,17 @@ one store/binding/key/revision/cleanup identity. It checks at most 120 detail pa
 per attempt, three revision restarts and an 8-second cooperative deadline; partial,
 capped or mixed detail refuses rather than substituting a list summary. Archived
 detail remains inspectable in existing views but cannot resolve into a new chip.
-The host resolves at selection: a chip holds an as-of snapshot, not live progress.
+Search returns a short opaque code as `id`, so the host can deduplicate and label chips without showing plan or source IDs.
+The service assigns each code to one store, source and plan in memory, probing for a free code on collision.
+Search also supplies a public HTTPS composer-guide URL with a distinct opaque fragment token per plan.
+The codes and tokens use one random process key; nothing is saved across service restarts.
+The link contains no local path or credential and grants no access to the plan.
+Selection resolves the code to `{ text }`; the host retains the URL and selection-time snapshot.
+It sends the link in the message and the unchanged snapshot as separate context only while the link is cited.
+
+Clicking a chip reads the exact current plan through authenticated `GET /v1/plan`, with `mention` and `citation` in place of `source` and `plan`.
+Every page must match the code and token and the original store and plan; unknown, expired or removed citations show one short unavailable line.
+The panel does not show the model snapshot, fetch the public URL, open a session or fall back to the active chat's plans.
 
 Composer output uses the shared pure summary/readiness owner. It includes the
 source-qualified key (a deliberate **composer-only** addition to preview identifier
@@ -952,6 +962,7 @@ reads specified in [OpenSpec change reading](#openspec-change-reading-additive-v
   items and contributions in stable stored order; links are current. Return each
   nested nextCursor verbatim as cursor; stop when both are null. If plan.revision
   changes across pages, restart the selected detail read instead of mixing revisions.
+  A composer citation passes `mention` and `citation` in place of `source` and `plan`.
 - `/v1/document?source=ID&plan=ID&cursor=0&capture=NUMBER`: `{...Envelope,...DocumentRead}`;
   capture is optional on first read; pin returned captureId on continuation pages
   to avoid mixed document versions. Historical capture returns historical-capture

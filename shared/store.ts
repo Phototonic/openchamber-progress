@@ -74,6 +74,7 @@ export interface MentionCandidate { plan: PlanSummary; verified: boolean; locali
 type DetailPage = Envelope & PlanRead & { planRelations?: PlanRelationsRead | null };
 export type MentionDetailPage = Envelope & PlanRead & { assembly?: { itemCount:number; userCancelRevisions:number[] } };
 export interface MentionSearchRead {
+  storeId: string;
   binding: {sourceId:string|null;verified:boolean}; candidates: MentionCandidate[]; limited: boolean;
   work: {planSlots:number;sessionSlots:number;inputBytes:number};
 }
@@ -319,7 +320,9 @@ export class Store {
     need(directory===null||typeof directory==='string'&&directory.length<=4096&&!directory.includes('\0'));
     const started=performance.now();
     return this.transaction(false,()=>{
-      const r:MentionSearchRead={binding:{...this.readBinding},candidates:[],limited:false,work:{planSlots:0,sessionSlots:0,inputBytes:0}};
+      const storeId=this.db.prepare('SELECT store_id FROM meta WHERE singleton=1').get()?.store_id;
+      need(typeof storeId==='string'&&storeId.length>0,'corrupt');
+      const r:MentionSearchRead={storeId,binding:{...this.readBinding},candidates:[],limited:false,work:{planSlots:0,sessionSlots:0,inputBytes:0}};
       const checkpoint=()=>{need(alive(),'storage');if(performance.now()-started>=500){r.limited=true;return false;}return true;};
       const normalized=directoryFilter(directory??undefined),projects=new Set<string>();
       // Project association is trusted only after a complete bounded recorded-session scan.
