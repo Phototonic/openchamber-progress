@@ -211,6 +211,34 @@ try {
   await wait(`w.__scrollInspector!==d.querySelector('[data-testid="map-inspector"]')&&d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='review'&&d.querySelector('[data-testid="map-region"]').dataset.current==='true'`);
   const scrollAfter = await guest(`return d.querySelector('[data-testid="map-inspector"]').scrollTop`);
   check('selected-repaint:keeps-deep-scroll', scrollBefore > 100 && Math.abs(scrollAfter - scrollBefore) <= 1, { scrollBefore, scrollAfter });
+  // Resume the same reading, holding the new graph pin so the shorter, stale
+  // inspector has time to paint before the "Ready after this" dependent lines return.
+  const inspector = `d.querySelector('[data-testid="map-inspector"]')`;
+  const selectedReview = `${inspector}?.dataset.selected==='review'`;
+  const readyDependent = `d.querySelector('[data-testid="map-dependents"] li[data-unlocks]')`;
+  const repin = async (scrollWhileStale?: 'top' | 'bottom') => {
+    await evaluate(`qa.visibility('panel',false);qa.holds.push({tag:'rail-details-repin',path:'/v1/plan-graph',frame:'panel'});true`);
+    await settle();
+    await evaluate(`qa.visibility('panel',true);true`);
+    await wait(`qa.held.some(h=>h.tag==='rail-details-repin'&&h.ready)&&${selectedReview}&&d.querySelector('[data-testid="map-region"]')?.dataset.current==='false'&&!${readyDependent}`);
+    const staleTop = await guest<number>(`return ${inspector}.scrollTop`);
+    const beforeRelease = await guest<number>(`const n=${inspector};${scrollWhileStale ? `n.scrollTop=${scrollWhileStale === 'top' ? '0' : 'n.scrollHeight'};` : ''}return n.scrollTop`);
+    await evaluate(`qa.release('rail-details-repin')`);
+    await wait(`${selectedReview}&&d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'&&${readyDependent}`);
+    await settle();
+    return { staleTop, beforeRelease, restored: await guest<number>(`return ${inspector}.scrollTop`) };
+  };
+  const untouched = await repin();
+  check('selected-repin:stale-details-clamp', untouched.staleTop < scrollAfter - 1, { scrollAfter, ...untouched });
+  check('selected-repin:restores-deep-scroll', Math.abs(untouched.restored - scrollAfter) <= 1, { scrollAfter, ...untouched });
+  await guest('w.scrollTo(0,d.scrollingElement.scrollHeight)');
+  await captureSelection('after-repin');
+  const moved = await repin('top');
+  check('selected-repin:keeps-manual-scroll', moved.staleTop > 1 && moved.restored <= 1, moved);
+  await guest(`${inspector}.scrollTop=20`);
+  const bottom = await repin('bottom');
+  check('selected-repin:keeps-manual-scroll-to-bottom',
+    bottom.beforeRelease > bottom.staleTop + 1 && Math.abs(bottom.restored - bottom.beforeRelease) <= 1, bottom);
   await resize(390, 1500);
   const grown = await measure();
   check('selected-resize:space-restored', grown.selected === 'review' && stacked(grown) &&

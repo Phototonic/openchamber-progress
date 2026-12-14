@@ -2002,6 +2002,7 @@ export function startView<U>(spec: ViewSpec<U>) {
 
   // A detail refresh may paint a loading gap before rebuilding the same task preview.
   let taskSelection: { reading: Reading | null; item: string | undefined; generation: string | undefined; value: string; start: number; end: number; direction: 'forward' | 'backward' | 'none'; top: number } | null = null;
+  let scrolls = new Map<string, { top: number; beforeGap: number }>();
   function render() {
     if (!ctx || disposed) return;
     cancellation?.sync();
@@ -2075,7 +2076,15 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (active && !onFallback) { reading.parked = null; reading.parkedControl = null; }
     }
     const open = new Map([...mount!.querySelectorAll<HTMLDetailsElement>('details[data-testid]')].filter((d) => !d.closest(READING)).map((d) => [d.dataset.testid!, d.open]));
-    const scrolls = new Map([...mount!.querySelectorAll<HTMLElement>('[data-scroll-key]')].map((n) => [n.dataset.scrollKey!, n.scrollTop]));
+    // A shortened paint can clamp the scroll offset. Keep the last full offset only
+    // while the same keyed region is still at that bottom, not after the reader moves away.
+    const previousScrolls = scrolls;
+    scrolls = new Map([...mount!.querySelectorAll<HTMLElement>('[data-scroll-key]')].map((n) => {
+      const key = n.dataset.scrollKey!, top = n.scrollTop;
+      const held = n.hasAttribute('data-scroll-transient') && top >= n.scrollHeight - n.clientHeight - 1;
+      const beforeGap = held ? Math.max(top, previousScrolls.get(key)?.beforeGap ?? top) : top;
+      return [key, { top, beforeGap }];
+    }));
     const pageScroll = document.scrollingElement?.scrollTop ?? 0;
     const oldMode = mount!.querySelector<HTMLElement>('[data-reading-mode]')?.dataset.readingMode;
     if (reading && oldMode && oldMode !== 'history' && (oldMode !== 'progress' || oldArticle?.querySelector(COMPLETE_TASKS))) {
@@ -2185,7 +2194,9 @@ export function startView<U>(spec: ViewSpec<U>) {
     alignMotion(root);
     for (const n of root.querySelectorAll<HTMLElement>('[data-scroll-key]')) {
       const position = samePosition ? reading?.documentPosition : undefined;
-      const top = n.closest('.ap-document-view') ? (position?.key === n.dataset.scrollKey ? position?.top : undefined) : scrolls.get(n.dataset.scrollKey!);
+      const scroll = scrolls.get(n.dataset.scrollKey!);
+      const top = n.closest('.ap-document-view') ? (position?.key === n.dataset.scrollKey ? position?.top : undefined)
+        : n.hasAttribute('data-scroll-transient') ? scroll?.top : scroll?.beforeGap;
       if (top) n.scrollTop = top;
     }
     if (document.scrollingElement) {
