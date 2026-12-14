@@ -16,7 +16,7 @@ export interface InboxModel {
   availability: InboxAvailability;
   needsYou: InboxRowView[];
   alsoBlocked: InboxRowView[];
-  /** Membership counts from distinct held rows (first-window-only during recheck); exact only with `complete`. */
+  /** Membership counts from distinct held rows (first-window-only when a recheck withdraws count authority); exact only with `complete`. */
   counts: { needsYou: number; alsoBlocked: number };
   complete: boolean;
   gapped: boolean;
@@ -30,7 +30,7 @@ export interface InboxModel {
   restarted: boolean;
   /** Display-only: whether loaded rows beyond the compact limit are shown. */
   expanded: boolean;
-  /** A nonfailed bounded recheck is in progress; retained continuation rows may be old. */
+  /** A nonfailed bounded recheck has withdrawn count authority; shows a busy mark. Unchanged completed traversals recheck without one. */
   rechecking: boolean;
 }
 
@@ -142,6 +142,7 @@ export class InboxController {
   /** Next loaded page to re-read; null means the last traversal finished. */
   private recheck: number | null = null;
   private automatic = 1;
+  /** A complete traversal keeps count authority until a reply differs, fails, or the frame hides. */
   private authoritative = false;
 
   private readonly deps: InboxDeps;
@@ -166,11 +167,11 @@ export class InboxController {
       // Keep an explicit request on this unchanged traversal alive, but include its page
       // in the next bounded sweep before allowing its counts to become authoritative.
       if (!this.pages.length && this.pending === null) return false;
-      // Count authority is retired immediately, before the asynchronous re-read. Keep rows
-      // readable under a rechecking notice, not as silently current reports.
+      // Revalidate a completed traversal quietly. If the sweep was already qualified
+      // (hidden, changed or failed), keep that qualification while its pages are checked.
       if (this.recheck === null) this.recheck = 0;
       if (this.pending === null) this.readPage(this.recheck);
-      return true;
+      return !this.authoritative;
     }
     this.first = first; this.firstSig = sig;
     this.automatic = 1;
@@ -236,7 +237,10 @@ export class InboxController {
       availability: 'ready', needsYou, alsoBlocked, counts,
       complete: (this.recheck === null || this.authoritative) && !this.failed && last.coverage.complete && last.coverage.exhausted && !gapped && last.nextCursor === null,
       gapped, captureEnabled: last.captureEnabled, timing: this.first.window.timing,
-      canContinue: this.recheck === null && last.nextCursor !== null, loadingMore: this.pending !== null, moreFailed: this.failed, restarted: this.restarted, expanded: this.expanded, rechecking: this.recheck !== null && this.failed === null,
+      canContinue: this.recheck === null && last.nextCursor !== null,
+      loadingMore: this.pending !== null && (this.recheck === null || !this.authoritative),
+      moreFailed: this.failed, restarted: this.restarted, expanded: this.expanded,
+      rechecking: this.recheck !== null && !this.authoritative && this.failed === null,
     };
   }
 
@@ -266,6 +270,7 @@ export class InboxController {
     const previous = index === undefined ? this.last() : index === 0 ? (this.first?.state === 'ready' ? this.first.window : null) : this.pages[index - 1];
     const last = previous;
     if (!last || !last.nextCursor || this.pending !== null || !this.deps.visible() || this.first?.state !== 'ready') return;
+    const quiet = index !== undefined && this.authoritative;
     const generation = ++this.generation;
     this.pending = generation;
     this.failed = null;
@@ -274,16 +279,20 @@ export class InboxController {
     const base = this.pagesBase;
     const current = () => this.pending === generation && this.generation === generation && this.pagesBase === base;
     const request = { storeId: last.storeId, binding: { sourceId: last.sourceId, verified: true as const }, source: last.sourceId, cursor: last.nextCursor, limit: NEEDS_YOU_LIMITS.rows, timing: last.timing };
-    this.deps.changed(action);
+    if (!quiet) this.deps.changed(action);
     void readNeedsYou(this.deps.service(current), request, last.counts, this.deps.mono).then((r) => {
       if (!current()) return;
       this.pending = null;
+      let changed = !quiet;
       if (r.ok) {
         if (index === undefined) this.pages.push(r.window);
-        else if (r.window.nextCursor !== this.pages[index]?.nextCursor) this.dropPages(true);
+        else if (r.window.nextCursor !== this.pages[index]?.nextCursor) { this.dropPages(true); changed = true; }
         else {
-          if (windowSignature(r.window) !== windowSignature(this.pages[index])) this.authoritative = false;
-          this.pages[index] = r.window;
+          if (windowSignature(r.window) !== windowSignature(this.pages[index])) {
+            this.authoritative = false;
+            this.pages[index] = r.window;
+            changed = true;
+          }
           this.recheck = index + 1 < this.pages.length ? index + 1 : null;
         }
         if (this.recheck === null && this.model()?.complete) {
@@ -292,15 +301,16 @@ export class InboxController {
           void this.deps.device?.prune(r.window.storeId, r.window.sourceId, new Set(windows.flatMap(w => w.rows.filter(row => inboxGroup(row) === 'needs-you').map(row => hiddenItemKey(w.storeId, row)))));
         }
       }
-      else if (r.status === 409) this.dropPages(true);
+      else if (r.status === 409) { this.dropPages(true); changed = true; }
       else {
         this.authoritative = false;
         this.failed = r.failure;
+        changed = true;
         // A failed first append leaves no loaded pages to recheck. Normal explicit retry
         // is still available; failures with retained pages wait for the next refresh.
         if (!this.pages.length) this.recheck = null;
       }
-      this.deps.changed();
+      if (changed) this.deps.changed();
     });
   }
 }

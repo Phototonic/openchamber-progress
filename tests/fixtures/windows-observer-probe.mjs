@@ -1,4 +1,4 @@
-// Portable verification of the native observer, NOT simulated Windows acceptance.
+// Synthetic verification of the native observer, not a built-service journey.
 import {isMainThread,Worker,parentPort} from 'node:worker_threads';
 import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
@@ -14,7 +14,11 @@ if(!isMainThread){
     if(req.headers.authorization!=='Bearer fixture-only'){res.writeHead(401);res.end('{}');return;}
     if(req.url==='/health'){res.end(JSON.stringify({state:'starting',ready:false,sqlite:false,managedMigrationSteps:1}));return;}
     let body='';for await(const part of req)body+=part;
-    if(JSON.parse(body||'{}').mainThread){
+    const request=JSON.parse(body||'{}');
+    if(request.expectation){res.end('{"ok":true}');return;}
+    if(request.disconnect){req.socket.destroy();return;}
+    if(request.invalidReply){res.end('not JSON: '+request.invalidReply);return;}
+    if(request.mainThread){
       spawnSync('/nonexistent-observer-fixture/helper',[],{encoding:'utf8'});
       res.end('{"ok":true}');return;
     }

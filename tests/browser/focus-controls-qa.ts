@@ -112,31 +112,49 @@ try {
       await c.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, modifiers, windowsVirtualKeyCode: codes[k] ?? 0 });
     }
   };
-  const SHIFT = 8;
-  const point = (s: string, selector: string) => evaluate<[number, number] | null>(`(()=>{const f=frame('${s}'),n=f.contentDocument.querySelector(${javascriptLiteral(selector)});if(!n)return null;n.scrollIntoView({block:'center'});const r=n.getBoundingClientRect(),o=f.getBoundingClientRect();return [o.x+r.x+Math.min(16,r.width/2),o.y+r.y+r.height/2]})()`);
-  const click = async (s: string, selector: string) => {
-    if (s === 'page' && selector.includes('plan-row-')) await boardUi.revealPlan(selector);
+  const point = (s: string, selector: string) => guest<[number, number] | null>(s, `return (async()=>{
+    const f=w.frameElement,selector=${javascriptLiteral(selector)};
+    f.scrollIntoView({block:'nearest'});
+    d.querySelector(selector)?.scrollIntoView({block:'center',inline:'nearest'});
+    await new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r)));
+    const n=d.querySelector(selector);if(!n)return null;
+    const r=n.getBoundingClientRect(),o=f.getBoundingClientRect(),x=r.x+Math.min(16,r.width/2),y=r.y+r.height/2;
+    return n.contains(d.elementFromPoint(x,y))&&document.elementFromPoint(o.x+x,o.y+y)===f?[o.x+x,o.y+y]:null;
+  })()`);
+  const clickTarget = async (s: string, selector: string) => {
     const p = await point(s, selector);
-    if (!p) throw new Error(`missing ${selector} in ${s}`);
+    if (!p) throw new Error(`missing or occluded ${selector} in ${s}`);
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, x: p[0], y: p[1], button: 'left', clickCount: 1 });
   };
+  const click = (s: string, selector: string) => s === 'page' && selector.includes('plan-row-')
+    ? boardUi.selectPlan(selector) : clickTarget(s, selector);
   const frameRaf = (s: string) => guest(s, `return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>r(true))))`);
   /** Interaction-to-visible-state time: a real click, then the first animation frame where `cond` holds. */
-  const timedClick = async (s: string, selector: string, cond: string) => {
+  const timedClick = async (s: string, selector: string, cond: string, enter?: () => Promise<void>) => {
     await guest(s, `w.__t0=null;w.addEventListener('pointerdown',()=>{w.__t0=w.performance.now()},{capture:true,once:true});return true`);
     await click(s, selector);
+    await enter?.();
     return guest<number>(s, `return new Promise((res,rej)=>{const end=w.performance.now()+10000;const tick=()=>{try{if(w.__t0!==null&&(${cond}))return res(w.performance.now()-w.__t0)}catch{}if(w.performance.now()>end)return rej(new Error('timed click: '+${javascriptLiteral(cond)}));w.requestAnimationFrame(tick)};w.requestAnimationFrame(tick)})`);
   };
   const show = async (s: string, width: number) => { await evaluate(`qa.show('${s}',${width});true`); await wait(s, `w.innerWidth===${width}`, `${s} width ${width}`); };
   const progressUi = progressInput({ guest, wait, click, key });
-  const boardUi = boardInput({ guest, wait, click });
+  const boardUi = boardInput({ guest, wait, click: clickTarget, key });
   const prepareProgress = async (s: string) => {
-    await progressUi.list(s);
+    await progressUi.view(s, 'list');
     await wait(s, `d.querySelector('.ap-tasks[data-complete]')`, 'complete Progress reading');
-    await progressUi.planOrder(s);
   };
-  const noOverflow = (s: string) => guest<boolean>(s, `const sw=d.documentElement.scrollWidth,cw=d.documentElement.clientWidth;return sw<=cw&&[...d.querySelectorAll('[data-testid="focus-controls"] button')].every(b=>{const r=b.getBoundingClientRect();return r.right<=cw+0.5&&r.left>=-0.5})`);
-  const shot = async (s: string, name: string, scrollTo: string | null = '[data-testid="focus-controls"]') => {
+  const unfinished = '[data-testid="list-filter-unfinished"]';
+  const fmode = (s: string) => guest<string>(s, `return d.querySelector('${unfinished}')?.getAttribute('aria-pressed')==='true'?'unfinished':'all'`);
+  const setUnfinished = async (s: string, on: boolean) => {
+    await wait(s, `d.querySelector('${unfinished}')`, 'List filter available');
+    if ((await fmode(s) === 'unfinished') !== on) await click(s, unfinished);
+    await wait(s, `d.querySelector('${unfinished}')?.getAttribute('aria-pressed')==='${on}'`, 'List filter applied');
+  };
+  const doneFold = '[data-testid="progress-group-done"] > details';
+  const onlyRows = `li[data-testid^="item-"]`;
+  const completeRows = baseline ? 1000 : 990;
+  const noOverflow = (s: string) => guest<boolean>(s, `const sw=d.documentElement.scrollWidth,cw=d.documentElement.clientWidth;return sw<=cw&&[...d.querySelectorAll('[data-testid="plan-view"] button,${unfinished}')].every(b=>{const r=b.getBoundingClientRect();return r.right<=cw+0.5&&r.left>=-0.5})`);
+  const shot = async (s: string, name: string, scrollTo: string | null = '[data-testid="plan-view"]') => {
     check(`${name}:no-horizontal-overflow`, await noOverflow(s));
     if (scrollTo) await guest(s, `d.querySelector(${javascriptLiteral(scrollTo)})?.scrollIntoView({block:'start'});return true`);
     await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
@@ -159,7 +177,7 @@ try {
   /** Paint recorder: every root replacement, with its render time and canonical row count. */
   const instrument = (s: string) => guest(s, `if(w.__paints)return true;w.__paints=[];const mount=d.getElementById('root'),orig=w.queueMicrotask.bind(w);w.queueMicrotask=fn=>orig(()=>{const before=mount.firstElementChild,t0=w.performance.now();fn();if(mount.firstElementChild!==before)w.__paints.push({ms:w.performance.now()-t0,rows:mount.querySelectorAll('${ROWS}').length})});return true`);
   const paints = (s: string) => guest<{ ms: number; rows: number }[]>(s, `return w.__paints.splice(0)`);
-  const counts = (s: string, scope = 'article.ap-plan') => guest<string[]>(s, `const n=d.querySelector('${scope} [data-testid="counts"]');return [n.dataset.done,n.dataset.total,n.dataset.remaining,n.dataset.skipped]`);
+  const counts = (s: string) => guest<string[]>(s, `const n=d.querySelector('[data-testid="counts"]');return [n.dataset.done,n.dataset.total,n.dataset.remaining,n.dataset.skipped]`);
   const detailPages = (s: string, plan: string, mark: number) => requests(`q.surface==='${s}'&&q.path==='/v1/plan'&&q.query?.plan==='${plan}'`).then((r) => r.filter((q: any) => q.at >= mark).length);
   const hostNow = () => evaluate<number>('performance.now()');
 
@@ -171,11 +189,16 @@ try {
   await show('panel', 360);
   await instrument('panel');
   const firstStart = await hostNow();
-  const firstRender = await evaluate<number>(`(async()=>{const t0=performance.now();qa.context('S');const d=()=>frame('panel').contentDocument;await new Promise((res,rej)=>{const end=t0+20000;const tick=()=>{if(d().querySelectorAll('li[data-testid^="item-"]').length===990)return res(true);if(performance.now()>end)return rej(new Error('first render'));requestAnimationFrame(tick)};tick()});return performance.now()-t0})()`);
+  await context('S');
+  if (!baseline) await progressUi.view('panel', 'list');
+  await wait('panel', `d.querySelectorAll('li[data-testid^="item-"]').length===990`, 'first render of all 990 task rows', 20_000);
+  const firstRender = (await hostNow()) - firstStart;
   if (!baseline) await prepareProgress('panel');
   const firstPaints = await paints('panel');
   const rowFacts = await guest('panel', `const rows=[...d.querySelectorAll('${ROWS}')].map(n=>n.dataset.testid);return {rows:rows.length,unique:new Set(rows).size,tasks:rows.filter(x=>x.startsWith('item-')).length,groups:rows.filter(x=>x.startsWith('group-')).length,disclosures:d.querySelectorAll('ul.ap-items details').length}`);
-  check('Q8:scale-canonical-rows', rowFacts.rows === 1000 && rowFacts.unique === 1000 && rowFacts.tasks === 990 && rowFacts.groups === 10, rowFacts);
+  // The current attention List has no Plan order switch (docs/ui.md, Secondary controls).
+  // All 1,000 recorded items still span 50 pages; the 990 tasks each have one canonical row.
+  check('Q8:scale-canonical-rows', rowFacts.rows === completeRows && rowFacts.unique === completeRows && rowFacts.tasks === 990 && rowFacts.groups === completeRows - 990, rowFacts);
   check('Q8:scale-counts', same(await counts('panel'), ['198', '792', '594', '198']), await counts('panel'));
   check('Q8:scale-detail-pages', await detailPages('panel', 'P-scale', firstStart) === 50, await detailPages('panel', 'P-scale', firstStart));
   perf.railFirstRender = { untilRowsMs: Math.round(firstRender), paints: firstPaints.map((p) => ({ ms: Math.round(p.ms * 10) / 10, rows: p.rows })), ...rowFacts };
@@ -192,13 +215,15 @@ try {
     requestFacts.railIdle6500ms = byPath;
   }
 
-  // Native disclosure interaction timing (collapse/expand SG0 with the mouse).
+  // Native disclosure interaction timing through the current List's Done fold.
+  const scaleDisclosure = baseline ? '[data-testid="group-toggle-SG0"]' : doneFold;
   {
     const collapse: number[] = [];
     const expand: number[] = [];
+    if (!await guest('panel', `return d.querySelector('${scaleDisclosure}').open`)) await click('panel', `${scaleDisclosure} > summary`);
     for (let i = 0; i < 5; i++) {
-      collapse.push(await timedClick('panel', '[data-testid="group-toggle-SG0"] > summary', `!d.querySelector('[data-testid="group-toggle-SG0"]').open`));
-      expand.push(await timedClick('panel', '[data-testid="group-toggle-SG0"] > summary', `d.querySelector('[data-testid="group-toggle-SG0"]').open`));
+      collapse.push(await timedClick('panel', `${scaleDisclosure} > summary`, `!d.querySelector('${scaleDisclosure}').open`));
+      expand.push(await timedClick('panel', `${scaleDisclosure} > summary`, `d.querySelector('${scaleDisclosure}').open`));
     }
     perf.railNativeDisclosure = { collapse: stats(collapse), expand: stats(expand) };
     check('Q8:native-disclosure-no-repaint', (await paints('panel')).length === 0);
@@ -208,8 +233,8 @@ try {
   // controller paints a loading state for the new revision and then its complete detail.
   {
     // A collapsed group before the changes: does that choice survive a new revision?
-    await click('panel', '[data-testid="group-toggle-SG5"] > summary');
-    await wait('panel', `!d.querySelector('[data-testid="group-toggle-SG5"]').open`);
+    await click('panel', `${scaleDisclosure} > summary`);
+    await wait('panel', `!d.querySelector('${scaleDisclosure}').open`);
     const ready: number[] = []; const loading: number[] = []; const visible: number[] = []; const perChange: number[] = [];
     let survived = true;
     for (let k = 0; k < 25; k++) {
@@ -224,35 +249,30 @@ try {
       if (k < 5) continue;
       visible.push(t1 - t0);
       perChange.push(ps.length);
-      for (const p of ps) (p.rows === 1000 ? ready : loading).push(p.ms);
-      if (await guest<boolean>('panel', `return d.querySelector('[data-testid="group-toggle-SG5"]').open`)) survived = false;
+      for (const p of ps) (p.rows === completeRows ? ready : loading).push(p.ms);
+      if (await guest<boolean>('panel', `return d.querySelector('${scaleDisclosure}').open`)) survived = false;
     }
     perf.railChangedSnapshots = { warmups: 5, measured: 20, readyPaintMs: stats(ready), loadingPaintMs: stats(loading), paintsPerChange: stats(perChange), updateToVisibleMs: stats(visible), note: 'updateToVisibleMs includes waiting for the next 3 s poll and the 50-page detail read' };
     perf.collapsedChoiceSurvivesRevision = survived;
     check('Q8:no-render-loop', perChange.every((n) => n <= 3), perChange);
-    check('Q8:rows-after-changes', await guest<number>('panel', `return d.querySelectorAll('${ROWS}').length`) === 1000);
-    await click('panel', '[data-testid="group-toggle-SG5"] > summary');
+    check('Q8:rows-after-changes', await guest<number>('panel', `return d.querySelectorAll('${ROWS}').length`) === completeRows);
+    check('Q8:collapsed-choice-survives-revision', survived);
+    await click('panel', `${scaleDisclosure} > summary`);
   }
 
   if (!baseline) {
     // Focus-control interactions at 1,000 items: no request, timings recorded.
-    await progressUi.controls('panel');
     const mark = await hostNow();
     const t: Record<string, number> = {};
-    t.unfinished = await timedClick('panel', '[data-testid="focus-mode-unfinished"] button', `d.querySelector('[data-testid="focus-mode"]')?.dataset.mode==='unfinished'&&d.querySelectorAll('li[data-focus="hidden"]').length>0`);
-    check('Q8:scale-unfinished-summary', same(await guest('panel', `const s=d.querySelector('[data-testid="focus-summary"]').dataset;return [s.rows,s.matching,s.hidden]`), ['990', '594', String(990 - 594 - Number(await guest('panel', `return d.querySelector('[data-testid="focus-summary"]').dataset.context`)))]));
-    // Expected targets in canonical hierarchy order (document order of the materialized rows).
-    const order = await guest<Record<string, string[]>>('panel', `const o={working:[],blocked:[]};for(const n of d.querySelectorAll('li[data-testid^="item-"]'))if(n.dataset.status in o)o[n.dataset.status].push(n.dataset.testid);return o`);
-    t.collapseAll = await timedClick('panel', '[data-testid="focus-collapse-all"] button', `[...d.querySelectorAll('ul.ap-items details')].every(x=>!x.open)`);
-    t.jumpWorking = await timedClick('panel', '[data-testid="focus-jump-working"] button', `d.activeElement?.dataset.testid==='${order.working[0]}'`);
-    t.jumpWorkingNext = await timedClick('panel', '[data-testid="focus-jump-working"] button', `d.activeElement?.dataset.testid==='${order.working[1]}'`);
-    t.jumpBlocked = await timedClick('panel', '[data-testid="focus-jump-blocked"] button', `d.activeElement?.dataset.testid==='${order.blocked[0]}'`);
-    t.expandAll = await timedClick('panel', '[data-testid="focus-expand-all"] button', `[...d.querySelectorAll('ul.ap-items details')].every(x=>x.open)`);
-    t.showAll = await timedClick('panel', '[data-testid="focus-mode-all"] button', `d.querySelector('[data-testid="focus-mode"]')?.dataset.mode==='all'&&!d.querySelector('li[hidden]')`);
+    t.unfinished = await timedClick('panel', unfinished, `d.querySelector('${unfinished}')?.getAttribute('aria-pressed')==='true'&&!!d.querySelector('li[data-focus="hidden"]')`);
+    const counts = await guest<string[]>('panel', `const s=d.querySelector('[data-testid="focus-summary"]').dataset;return [s.rows,s.matching,s.retained,s.context,s.hidden]`);
+    // 22 done/skipped tasks are parents of unfinished tasks and remain as context.
+    check('Q8:scale-unfinished-summary', same(counts, ['990', '594', '0', '22', '374']), counts);
+    t.showAll = await timedClick('panel', unfinished, `d.querySelector('${unfinished}')?.getAttribute('aria-pressed')==='false'&&!d.querySelector('li[hidden]')`);
     perf.railFocusInteractionsMs = Object.fromEntries(Object.entries(t).map(([k, v]) => [k, Math.round(v * 10) / 10]));
     const after = (await requests(`q.surface==='panel'`)).filter((q: any) => q.at >= mark);
     check('Q8:focus-interactions-no-part-reads', !after.some((q: any) => q.method !== 'GET' || ['/v1/plan', '/v1/document', '/v1/history'].includes(q.path)), after.map((q: any) => q.path));
-    check('Q8:focus-interactions-rows-kept', await guest<number>('panel', `return d.querySelectorAll('${ROWS}').length`) === 1000);
+    check('Q8:focus-interactions-rows-kept', await guest<number>('panel', `return d.querySelectorAll('${onlyRows}').length`) === 990);
     await paints('panel');
   }
 
@@ -263,7 +283,8 @@ try {
   await wait('page', `d.querySelector('[data-testid="plan-row-P-scale"]')`);
   {
     const mark = await hostNow();
-    const ms = await timedClick('page', '[data-testid="plan-row-P-scale"]', `d.querySelector('article[data-testid="plan-P-scale"]')&&d.querySelectorAll('li[data-testid^="item-"]').length===990`);
+    const ms = await timedClick('page', '[data-testid="plan-row-P-scale"]', `d.querySelector('article[data-testid="plan-P-scale"]')&&d.querySelectorAll('li[data-testid^="item-"]').length===990`,
+      baseline ? undefined : () => progressUi.list('page', { id: 'P-scale', source: 'source-focus' }));
     if (!baseline) await prepareProgress('page');
     perf.pageFirstRender = { untilRowsMs: Math.round(ms), paints: (await paints('page')).map((p) => ({ ms: Math.round(p.ms * 10) / 10, rows: p.rows })) };
     check('Q8:page-scale-counts', same(await counts('page'), ['198', '792', '594', '198']));
@@ -274,8 +295,13 @@ try {
   await evaluate(`qa.theme('light');true`);
   await show('page', 360);
   {
+    await evaluate(`frame('page').style.height='430px';true`);
+    await wait('page', `w.innerHeight===430`, 'short narrow board');
+    const revealGeometry = () => guest('page', `const n=d.querySelector('[data-testid="plan-detail"]');return {top:d.scrollingElement.scrollTop,max:d.scrollingElement.scrollHeight-w.innerHeight,detail:n?.getBoundingClientRect().top,mode:n?.dataset.readingMode,title:d.querySelector('.ap-board-picker .oc-sdk-trigger-value')?.textContent}`);
+    const before = await revealGeometry() as { top: number; detail: number; title?: string };
+    check('Q6:narrow-reveal-precondition', before.top < 50 && before.detail > 50 && !!before.title && before.title !== 'Many tasks in progress', before);
+    await guest('page', `w.__detailReveals=[];const original=w.Element.prototype.scrollIntoView;w.Element.prototype.scrollIntoView=function(...args){if(this.dataset?.testid==='plan-detail')w.__detailReveals.push({top:this.getBoundingClientRect().top,max:d.scrollingElement.scrollHeight-w.innerHeight});return original.apply(this,args)};return true`);
     await click('page', '[data-testid="plan-row-P-many"]');
-    if (!baseline) await prepareProgress('page');
     await wait('page', `d.querySelector('article[data-testid="plan-P-many"] ul.ap-items')`);
     await frameRaf('page');
     const revealed = await guest<number>('page', `return d.scrollingElement.scrollTop`);
@@ -285,101 +311,59 @@ try {
     await frameRaf('page');
     const afterRepaint = await guest<number>('page', `return d.scrollingElement.scrollTop`);
     perf.narrowRevealRepeatsOnRepaint = afterRepaint > 50;
-    if (!baseline) check('Q6:narrow-reveal-once', revealed > 50 && afterRepaint < 50, { revealed, afterRepaint });
+    const revealCalls = await guest('page', `return w.__detailReveals`);
+    if (!baseline) {
+      const detail = { before, revealed, afterRepaint, revealCalls, after: await revealGeometry() };
+      // Record a reveal failure without preventing evidence from the later races.
+      results.push({ id: 'Q6:narrow-reveal-once', pass: revealed > 50 && afterRepaint < 50 && revealCalls.length === 1, detail });
+    }
   }
 
   if (!baseline) {
     // ================================================================ Q4 rail, light, 360px
     await show('panel', 360);
     await context('A');
-    await prepareProgress('panel');
     const art = 'article[data-testid="plan-P-focus"][data-source="source-focus"]';
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-controls"]')`, 'P-focus controls');
-    // T was a collapsed task in attention order. Its disclosure correctly survives the
-    // order change; open the task-parent before testing its descendants' Tab membership.
-    await progressUi.expand('panel', 'T');
-    const rowState = (s: string) => guest<Record<string, string>>(s, `const o={};for(const n of d.querySelectorAll('${art} ${ROWS}'))o[n.dataset.testid]=(n.hidden?'hidden':n.dataset.focus??'shown');return o`);
+    if (!await guest<boolean>('panel', `return !!d.querySelector('${art}')`)) {
+      await click('panel', '[data-testid="plan-selector"] .oc-sdk-trigger');
+      const options = '.oc-sdk-popup [role="option"]';
+      await wait('panel', `d.querySelector('${options}[id$="source-focus/P-focus"]')`, 'bound P-focus offered');
+      const index = await guest<number>('panel', `return [...d.querySelectorAll('${options}')].findIndex(n=>n.id.endsWith('source-focus/P-focus'))`);
+      if (index < 0) throw Error('Bound P-focus no longer offered');
+      await key('Home'); if (index) await key('ArrowDown', index); await key('Enter');
+    }
+    await progressUi.list('panel', { id: 'P-focus', source: 'source-focus' });
+    await wait('panel', `d.querySelector('${art} .ap-tasks[data-complete]')`, 'P-focus List');
+    // See docs/ui.md, "Secondary controls": the old task panel and its controls are not mounted.
+    check('Q4:retired-task-controls-absent', await guest('panel', `return !d.querySelector('[data-testid="plan-actions"],[data-testid="focus-controls"],[data-testid="focus-participant"],[data-testid="focus-order"],[data-testid="focus-expand-all"],[data-testid="focus-collapse-all"],[data-testid^="task-copy-"]')`));
+    const rowState = (s: string) => guest<Record<string, string>>(s, `return Object.fromEntries([...d.querySelectorAll('${art} ${ROWS}')].map(n=>[n.dataset.testid,n.hidden?'hidden':n.dataset.focus??'shown']).sort(([a],[b])=>a<b?-1:a>b?1:0))`);
     const summary = (s: string) => guest<Record<string, string>>(s, `return {...d.querySelector('${art} [data-testid="focus-summary"]').dataset}`);
-    const fmode = (s: string) => guest<string>(s, `return d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode`);
-    check('Q4:rail-counts', same(await counts('panel', art), ['2', '9', '7', '1']), await counts('panel', art));
+    check('Q4:rail-counts', same(await counts('panel'), ['2', '9', '7', '1']), await counts('panel'));
     const allRows = await rowState('panel');
-    check('Q4:rail-show-all-every-row', Object.keys(allRows).length === 14 && Object.values(allRows).every((v) => v !== 'hidden'), allRows);
+    check('Q4:rail-show-all-every-row', Object.keys(allRows).length === 10 && Object.values(allRows).every((v) => v !== 'hidden'), allRows);
     check('Q4:rail-show-all-summary', same([await fmode('panel'), (await summary('panel')).rows, (await summary('panel')).matching, (await summary('panel')).hidden], ['all', '10', '10', '0']), await summary('panel'));
-    const agg = await guest('panel', `const g=id=>{const n=d.querySelector('${art} [data-testid="'+id+'"]');return [n.dataset.working,n.dataset.blocked,n.querySelector(':scope>details>summary').textContent]};return {G:g('group-G'),H:g('group-H'),Z:g('group-Z'),T:g('item-T')}`);
-    check('Q4:rail-branch-aggregates', agg.G[0] === '1' && agg.G[1] === '1' && agg.Z[0] === '1' && agg.Z[1] === '1' && agg.T[0] === '0' && /1 in progress/.test(agg.G[2]) && /1 blocked/.test(agg.G[2]) && /2\/5/.test(agg.G[2]), agg);
-
-    // Review regressions: task-parent aggregates, text-owned copy feedback and pointer lifetime.
+    // Disclosure choices and pointer lifetime on the current reading.
     const reviewPaint = async () => {
       const revision = await evaluate<number>(`qa.plan('P-focus').summary.revision`);
       await wait('panel', `d.querySelector('${art}')?.dataset.revision==='${revision}'&&d.querySelector('${art} .ap-tasks[data-complete]')`, 'review revision accepted');
       await frameRaf('panel');
     };
-    // Bulk actions own the outer attention folds as well as the task disclosures.
-    await progressUi.action('panel', 'order');
-    await wait('panel', `d.querySelector('ul.ap-items')?.dataset.order==='attention'`);
+    const skippedFold = '[data-testid="progress-group-skipped"] > details';
     for (const open of [true, false]) {
-      await progressUi.action('panel', open ? 'expand-all' : 'collapse-all', true);
-      await frameRaf('panel');
-      const folds = await guest('panel', `return ['done','skipped'].map(id=>d.querySelector('[data-testid="progress-group-'+id+'"] > details')?.open)`);
-      check(`greptile:bulk-${open ? 'expand' : 'collapse'}-outer-folds`, same(folds, [open, open]), folds);
-      check(`greptile:bulk-${open}-keeps-menu-focus`, await guest('panel', `return !!d.activeElement?.closest('[data-testid="plan-actions"]')`));
+      for (const fold of [doneFold, skippedFold]) {
+        const selector = `${fold} > summary`;
+        await guest('panel', `w.focus();d.querySelector('${selector}').focus();return true`);
+        await key(open ? 'Enter' : ' ');
+        await wait('panel', `d.querySelector('${fold}').open===${open}`);
+        check(`Q4:${fold === doneFold ? 'done' : 'skipped'}-fold-keyboard-focus:${open}`, await guest('panel', `return d.activeElement===d.querySelector('${selector}')`));
+      }
       await evaluate(`qa.update('P-focus',()=>{});true`); await reviewPaint();
-      check(`greptile:bulk-${open}-survives-repaint`, await guest('panel', `return ['done','skipped'].every(id=>d.querySelector('[data-testid="progress-group-'+id+'"] > details')?.open===${open})`));
+      check(`Q4:fold-choice-survives-repaint:${open}`, await guest('panel', `return d.querySelector('${doneFold}').open===${open}&&d.querySelector('${skippedFold}').open===${open}`));
     }
     await progressUi.expand('panel', 'D');
     await evaluate(`qa.update('P-focus',()=>{});true`); await reviewPaint();
     check('greptile:reveal-after-collapse-retains-done-fold', await guest('panel', `return d.querySelector('[data-testid="progress-group-done"] > details').open&&!d.querySelector('[data-testid="progress-group-skipped"] > details').open&&d.querySelector('[data-testid="item-toggle-D"]').open`));
-    await progressUi.action('panel', 'order');
-    await wait('panel', `d.querySelector('ul.ap-items')?.dataset.order==='plan'`);
-    for (const open of [false, true]) {
-      await progressUi.action('panel', open ? 'expand-all' : 'collapse-all', true);
-      await wait('panel', `d.querySelector('[data-testid="group-G"]').dataset.folded${open ? "==='0'" : ">0"}`);
-      check(`greptile:bulk-${open}-branch-folded-count`, await guest('panel', `const n=d.querySelector('[data-testid="group-G"]');return n.dataset.working==='1'&&n.dataset.blocked==='1'&&n.dataset.filterHidden==='0'&&n.querySelector('.ap-count').textContent==='2/5'`));
-    }
-    await evaluate(`qa.update('P-focus',p=>{for(const i of p.items)if(['D','S','W','B1'].includes(i.id))i.parentId='T';p.summary.structuralRevision++});true`);
-    await reviewPaint();
-    await click('panel', '[data-testid="item-toggle-T"] > summary');
-    check('review:task-parent-descendant-progress-when-folded', await guest('panel', `const s=d.querySelector('[data-testid="item-toggle-T"] > summary');return !s.parentElement.open&&s.querySelector('.ap-count')?.textContent==='1/4'&&s.querySelector('[data-k="working"]')?.textContent==='1 in progress'&&s.querySelector('[data-k="blocked"]')?.textContent==='1 blocked'`));
-    await evaluate(`qa.update('P-focus',p=>{p.items=${javascriptLiteral(CORE_ITEMS)};p.summary.structuralRevision++});true`);
-    await reviewPaint();
-    await progressUi.expand('panel', 'T');
-    await progressUi.expand('panel', 'U');
-    await click('panel', '[data-testid="task-copy-U"]');
-    await wait('panel', `d.querySelector('[data-testid="task-copy-text-U"]')`);
-    // Make a real overflowing task preview, then repaint unrelated data while selecting it.
-    await evaluate(`qa.update('P-focus',p=>{p.items.find(i=>i.id==='U').title='Long task details '.repeat(25)});true`); await reviewPaint();
-    const copySelected = await guest('panel', `const n=d.querySelector('[data-testid="task-copy-text-U"]');n.focus();n.setSelectionRange(8,32,'backward');n.scrollTop=40;return {top:n.scrollTop,text:n.value}`);
-    check('greptile:task-preview-scroll-fixture', copySelected.top > 0);
-    await evaluate(`qa.update('P-focus',()=>{});true`); await reviewPaint();
-    const copyKept = await guest('panel', `const n=d.querySelector('[data-testid="task-copy-text-U"]');return {start:n.selectionStart,end:n.selectionEnd,direction:n.selectionDirection,top:n.scrollTop,focused:d.activeElement===n,text:n.value}`);
-    check('greptile:task-preview-preserves-selection-scroll-focus', copyKept.start===8&&copyKept.end===32&&copyKept.direction==='backward'&&Math.abs(copyKept.top-copySelected.top)<1&&copyKept.focused&&copyKept.text===copySelected.text, copyKept);
-    await evaluate(`qa.update('P-focus',p=>{p.items.find(i=>i.id==='U').title='New task text'});true`); await reviewPaint();
-    check('greptile:changed-task-text-does-not-inherit-selection', await guest('panel', `const n=d.querySelector('[data-testid="task-copy-text-U"]');return n.value.startsWith('New task text')&&n.selectionStart===n.selectionEnd&&n.scrollTop===0`));
-    await guest('panel', `w.__copyDescriptor=Object.getOwnPropertyDescriptor(w.navigator,'clipboard');w.__copyWrites=[];Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:text=>new Promise((resolve,reject)=>{w.__copyWrites.push(text);w.__copyResolve=resolve;w.__copyReject=reject})}});return true`);
-    await click('panel', '[data-testid="task-copy-confirm-U"] button');
-    await wait('panel', `w.__copyWrites.length===1`);
-    await evaluate(`qa.update('P-focus',p=>{p.items.find(i=>i.id==='U').title='Updated copy preview'});true`);
-    await reviewPaint();
-    await wait('panel', `d.querySelector('[data-testid="task-copy-text-U"]')?.value.startsWith('Updated copy preview')`);
-    await guest('panel', `w.__copyResolve();return true`); await frameRaf('panel');
-    check('review:old-copy-cannot-confirm-new-text', await guest('panel', `return !w.__copyWrites[0].startsWith('Updated copy preview')&&d.querySelector('[data-testid="task-copy-status-U"]').textContent!=='Copied.'`));
-    // Successful completion updates feedback but keeps a deliberate move to another control.
-    await click('panel', '[data-testid="task-copy-confirm-U"] button');
-    await guest('panel', `d.querySelector('[data-testid="task-copy-close-U"] button').focus();w.__copyResolve();return true`);
-    await wait('panel', `d.querySelector('[data-testid="task-copy-status-U"]')?.textContent==='Copied.'`); await frameRaf('panel');
-    check('review:copy-success-keeps-moved-focus', await guest('panel', `return !!d.activeElement?.closest('[data-testid="task-copy-close-U"]')`));
-    // Rejection also cannot reclaim focus from the parent frame.
-    await click('panel', '[data-testid="task-copy-confirm-U"] button');
-    await evaluate(`{const b=document.createElement('button');b.id='review-outside-focus';b.textContent='Outside guest';document.body.append(b);b.focus();true}`);
-    await guest('panel', `w.__copyReject(new Error('synthetic clipboard denial'));return true`);
-    await wait('panel', `d.querySelector('[data-testid="task-copy-status-U"]')?.textContent.includes('Clipboard unavailable')`); await frameRaf('panel');
-    check('review:copy-rejection-keeps-other-frame-focus', await evaluate(`document.activeElement?.id==='review-outside-focus'`));
-    await evaluate(`document.getElementById('review-outside-focus').remove();true`);
-    await click('panel', '[data-testid="task-copy-close-U"] button');
-    await guest('panel', `if(w.__copyDescriptor)Object.defineProperty(w.navigator,'clipboard',w.__copyDescriptor);else delete w.navigator.clipboard;delete w.__copyResolve;delete w.__copyReject;return true`);
-    await evaluate(`qa.update('P-focus',p=>{p.items=${javascriptLiteral(CORE_ITEMS)}});true`); await reviewPaint();
-
-    const pressSelector = '[data-testid="focus-mode-all"] button';
+    const pressSelector = unfinished;
     await guest('panel', `d.querySelector('${pressSelector}').scrollIntoView({block:'center'});w.__outsidePressClicks=0;d.querySelector('${pressSelector}').addEventListener('click',()=>w.__outsidePressClicks++);return true`); await frameRaf('panel');
     const pressPoint = await point('panel', pressSelector);
     await c.send('Input.dispatchMouseEvent', { type:'mouseMoved', x:pressPoint![0], y:pressPoint![1] });
@@ -398,26 +382,22 @@ try {
 
     // Unfinished with a real mouse click.
     const navMark = await hostNow();
-    await click('panel', `${art} [data-testid="focus-mode-unfinished"] button`);
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode==='unfinished'`);
+    await setUnfinished('panel', true);
     const un = await rowState('panel');
     check('Q4:rail-unfinished-membership', same(un, {
-      'group-G': 'context', 'group-H': 'context', 'item-D': 'hidden', 'item-S': 'hidden', 'item-W': 'match', 'item-B1': 'match', 'item-T': 'context', 'item-U': 'match',
-      'group-E': 'hidden', 'group-Z': 'context', 'item-L': 'match', 'item-R': 'match', 'item-X': 'match', 'item-N': 'match',
+      'item-B1': 'match', 'item-D': 'hidden', 'item-L': 'match', 'item-N': 'match', 'item-R': 'match',
+      'item-S': 'hidden', 'item-T': 'context', 'item-U': 'match', 'item-W': 'match', 'item-X': 'match',
     }), un);
     const us = await summary('panel');
     check('Q4:rail-unfinished-summary', same([us.rows, us.matching, us.context, us.hidden], ['10', '7', '1', '2']), us);
-    check('Q4:rail-unfinished-full-counts', same(await counts('panel', art), ['2', '9', '7', '1']));
+    check('Q4:rail-unfinished-full-counts', same(await counts('panel'), ['2', '9', '7', '1']));
     check('Q4:rail-hidden-not-rendered', await guest('panel', `return [...d.querySelectorAll('${art} li[hidden]')].every(n=>getComputedStyle(n).display==='none'&&!n.checkVisibility())`));
     check('Q4:rail-context-labelled', await guest('panel', `return !!d.querySelector('${art} [data-testid="item-T"] .ap-context')&&!d.querySelector('${art} [data-testid="item-U"] .ap-context')`));
-    check('Q4:rail-group-hidden-counts', same(await guest('panel', `return ['group-G','group-H','item-T','group-Z'].map(id=>d.querySelector('${art} [data-testid="'+id+'"]').dataset.filterHidden)`), ['2', '2', '0', '0']));
-    await click('panel', `${art} [data-testid="progress-chips"] [data-testid="info-trigger"]`);
-    check('Q4:rail-totals-labelled-full-plan', await guest('panel', `const b=d.querySelector('${art} [data-testid="progress-chips"] [data-testid="info-trigger"]'),n=d.getElementById(b.getAttribute('aria-controls'));return b.getAttribute('aria-expanded')==='true'&&n.textContent.includes('Counts cover every task in this plan, whatever filter is shown.')`));
-    await key('Escape');
-    await shot('panel', 'rail-controls-light');
+    check('Q4:rail-totals-labelled-full-plan', await guest('panel', `return /2\\/9 done, 7 remaining/.test(d.querySelector('[data-testid="counts"]').textContent)`));
+    await shot('panel', 'rail-controls-light', '[data-testid="plan-view-row"]');
 
     // Tab order through the task list never reaches a hidden row.
-    await guest('panel', `w.focus();d.querySelector('${art} [data-testid="focus-expand-all"] button').focus();return true`);
+    await guest('panel', `w.focus();d.querySelector('${unfinished}').focus();return true`);
     const tabbed: string[] = [];
     for (let i = 0; i < 200; i++) {
       await key('Tab');
@@ -425,153 +405,95 @@ try {
       tabbed.push(id ?? '');
       if (id?.startsWith('out:')&&tabbed.some(x=>!x.startsWith('out:'))) break;
     }
-    const listTabbed = tabbed.filter((x) => !x.startsWith('out:'));
+    const listTabbed = tabbed.filter((x) => x.startsWith('item-'));
     // Row disclosures are native Tab stops too; hidden task identities must never be reached.
     check('Q4:rail-tab-skips-hidden', same([...new Set(listTabbed)].sort(), Object.entries(un).filter(([,state])=>state!=='hidden').map(([id])=>id).sort()), tabbed);
 
-    // Collapse all with the keyboard; it only folds task disclosures.
-    await progressUi.action('panel', 'collapse-all', true);
-    await wait('panel', `d.activeElement?.closest('[data-testid="plan-actions"]')`, 'collapse action focus restored after repaint');
-    check('Q4:rail-keyboard-collapse-menu', await guest('panel', `return !!d.activeElement?.closest('[data-testid="plan-actions"]')`));
-    await wait('panel', `[...d.querySelectorAll('${art} ul.ap-items details')].every(x=>!x.open)`, 'collapse all');
-    await wait('panel', `d.querySelector('${art} [data-testid="group-G"]').dataset.folded==='4'`, 'native disclosure toggle updates folded count');
-    check('Q4:rail-collapse-only-task-disclosures', await guest('panel', `return !d.querySelector('[data-testid="surface-panel-document"]')&&!d.querySelector('[data-testid="details"]')?.open&&!!d.activeElement?.closest('[data-testid="plan-actions"]')`));
-    const folded = await guest('panel', `const s=id=>d.querySelector('${art} [data-testid="'+id+'"]>details>summary');return {G:s('group-G').innerText,Z:s('group-Z').innerText,gFolded:d.querySelector('${art} [data-testid="group-G"]').dataset.folded}`);
-    check('Q4:rail-collapsed-keep-indicators', /1 in progress/.test(folded.G) && /1 blocked/.test(folded.G) && /4 tasks? folded/.test(folded.G) && /1 in progress/.test(folded.Z) && /1 blocked/.test(folded.Z) && folded.gFolded === '4', folded);
-    await shot('panel', 'collapsed-indicators', `${art} [data-testid="focus-controls"]`);
-    await progressUi.controls('panel');
-    await guest('panel', `d.querySelector('[data-testid="focus-collapse-all"] button').focus();return true`);
-    await key('Tab', 1, SHIFT);
-    check('Q4:rail-shift-tab-to-expand-all', await guest('panel', `return !!d.activeElement?.closest('[data-testid="focus-expand-all"]')`));
-    await key(' ');
-    await wait('panel', `[...d.querySelectorAll('${art} ul.ap-items details')].every(x=>x.open)`, 'expand all (Space)');
-    results.push({ id: 'Q4:rail-space-expands-all', pass: true });
-    // Native summaries keep Enter/Space.
-    await guest('panel', `d.querySelector('${art} [data-testid="group-toggle-G"]>summary').focus();return true`);
+    // The task summary remains a two-way native keyboard disclosure.
+    const lSummary = '[data-testid="item-toggle-L"] > summary';
+    await guest('panel', `d.querySelector('${lSummary}').focus();return true`);
     await key('Enter');
-    await wait('panel', `!d.querySelector('${art} [data-testid="group-toggle-G"]').open`, 'Enter closes G');
+    await wait('panel', `d.querySelector('${lSummary}').parentElement.open`, 'Enter opens L');
     await key(' ');
-    await wait('panel', `d.querySelector('${art} [data-testid="group-toggle-G"]').open`, 'Space opens G');
+    await wait('panel', `!d.querySelector('${lSummary}').parentElement.open`, 'Space closes L');
     results.push({ id: 'Q4:rail-native-summary-keys', pass: true });
 
-    // Jumps: collapsed ancestors open, canonical row focused once, repeated activation advances and wraps.
-    await click('panel', `${art} [data-testid="focus-collapse-all"] button`);
-    await wait('panel', `[...d.querySelectorAll('${art} ul.ap-items details')].every(x=>!x.open)`);
-    await click('panel', `${art} [data-testid="focus-jump-working"] button`);
-    await wait('panel', `d.activeElement?.dataset.testid==='item-W'`, 'jump focuses W');
-    const landed = await guest('panel', `const n=d.activeElement,r=n.getBoundingClientRect();return {g:d.querySelector('${art} [data-testid="group-toggle-G"]').open,h:d.querySelector('${art} [data-testid="group-toggle-H"]').open,z:d.querySelector('${art} [data-testid="group-toggle-Z"]').open,inView:r.top>=0&&r.bottom<=w.innerHeight,ring:getComputedStyle(n).boxShadow!=='none',notice:d.querySelector('${art} [data-testid="focus-notice"]').textContent,mode:d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode,animations:d.getAnimations().length}`);
-    check('Q4:rail-jump-reveals-and-focuses', landed.g && landed.h && !landed.z && landed.inView && landed.ring && /1 of 2/.test(landed.notice) && landed.mode === 'unfinished' && landed.animations === 0, landed);
+    // A prerequisite reveal clears the filter, unfolds Done and focuses the canonical row.
+    await progressUi.expand('panel', 'L');
+    await click('panel', `${art} li[data-testid="item-L"] [data-dep="D"] button`);
+    await wait('panel', `d.activeElement?.dataset.testid==='item-D'`, 'readiness reveals hidden D');
+    const landed = await guest('panel', `const n=d.activeElement,r=n.getBoundingClientRect();return {open:d.querySelector('${doneFold}').open,inView:r.top>=0&&r.bottom<=w.innerHeight,ring:getComputedStyle(n).boxShadow!=='none',notice:d.querySelector('${art} [data-testid="focus-notice"]').textContent,animations:d.getAnimations().length}`);
+    check('Q4:rail-readiness-hidden-target-clears-filters', await fmode('panel') === 'all' && landed.open && landed.inView && landed.ring && /all tasks/i.test(landed.notice) && landed.animations === 0, landed);
     await frameRaf('panel');
     await shot('panel', 'keyboard-target', null);
-    await guest('panel', `d.querySelector('${art} [data-testid="focus-jump-working"] button').focus();return true`);
-    await key('Enter');
-    await wait('panel', `d.activeElement?.dataset.testid==='item-X'`, 'second jump focuses X');
-    check('Q4:rail-jump-advances', await guest('panel', `return d.querySelector('${art} [data-testid="group-toggle-Z"]').open&&/2 of 2/.test(d.querySelector('${art} [data-testid="focus-notice"]').textContent)`));
-    await click('panel', `${art} [data-testid="focus-jump-working"] button`);
-    await wait('panel', `d.activeElement?.dataset.testid==='item-W'`, 'third jump wraps to W');
-    await click('panel', `${art} [data-testid="focus-jump-blocked"] button`);
-    await wait('panel', `d.activeElement?.dataset.testid==='item-B1'`, 'blocked jump B1');
-    await click('panel', `${art} [data-testid="focus-jump-blocked"] button`);
-    await wait('panel', `d.activeElement?.dataset.testid==='item-R'`, 'blocked jump R');
-    results.push({ id: 'Q4:rail-jump-wraps-both-kinds', pass: true });
 
-    // A later poll/revision neither replays the jump nor loses the reading state.
-    await click('panel', `${art} [data-testid="group-toggle-H"] > summary`);
-    await wait('panel', `!d.querySelector('${art} [data-testid="group-toggle-H"]').open`);
+    // A later poll/revision neither replays the reveal nor loses the reading state.
+    await click('panel', `${doneFold} > summary`);
+    await wait('panel', `!d.querySelector('${doneFold}').open`);
+    await setUnfinished('panel', true);
     await guest('panel', `d.querySelector('${art} [data-testid="item-R"]').focus({preventScroll:true});d.scrollingElement.scrollTop=0;return true`);
     await frameRaf('panel');
     await evaluate(`qa.update('P-focus',p=>{p.items.find(i=>i.id==='N').title='Notify the channel (edited)'});true`);
     await wait('panel', `d.querySelector('${art} [data-testid="item-N"]')?.textContent.includes('edited')`, 'P-focus repaint', 15_000);
     await frameRaf('panel');
-    const kept = await guest('panel', `return {top:d.scrollingElement.scrollTop,active:d.activeElement?.dataset.testid,mode:d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode,h:d.querySelector('${art} [data-testid="group-toggle-H"]').open}`);
-    check('Q4:rail-poll-no-replay', kept.top < 2 && kept.active === 'item-R' && kept.mode === 'unfinished' && kept.h === false, kept);
-
-    // The hidden done prerequisite D (readiness of L) is revealed through the same path: filters clear.
-    await progressUi.expand('panel', 'L');
-    await click('panel', `${art} li[data-testid="item-L"] [data-dep="D"] button`);
-    await wait('panel', `d.activeElement?.dataset.testid==='item-D'`, 'readiness reveals hidden D');
-    const revealedD = await guest('panel', `return {mode:d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode,notice:d.querySelector('${art} [data-testid="focus-notice"]').textContent,h:d.querySelector('${art} [data-testid="group-toggle-H"]').open}`);
-    check('Q4:rail-readiness-hidden-target-clears-filters', revealedD.mode === 'all' && /all tasks/i.test(revealedD.notice) && revealedD.h, revealedD);
+    const kept = await guest('panel', `return {top:d.scrollingElement.scrollTop,active:d.activeElement?.dataset.testid,doneOpen:d.querySelector('${doneFold}').open}`);
+    check('Q4:rail-poll-no-replay', kept.top < 2 && kept.active === 'item-R' && await fmode('panel') === 'unfinished' && kept.doneOpen === false, kept);
     const navReqs = (await requests(`q.surface==='panel'`)).filter((q: any) => q.at >= navMark && q.path !== '/v1/plans' && q.path !== '/health' && q.path !== '/v1/setup');
     const writes = (await messages(`m.type==='storage'&&m.op!=='get'`)).length;
     check('Q4:rail-controls-send-nothing', navReqs.every((q: any) => q.method === 'GET' && q.path === '/v1/plan' && q.query.plan === 'P-focus') && navReqs.length <= 1 && !(await evaluate<boolean>(`qa.messages.some(m=>m.type==='open-session')`)), { navReqs: navReqs.map((q: any) => q.path), writes });
 
     // Reading identity: same-session directory move keeps it; another session (same plan) resets it, also on return.
-    await click('panel', `${art} [data-testid="focus-mode-unfinished"] button`);
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode==='unfinished'`);
     await context('A', '/fixture/focus/subfolder');
     await evaluate('new Promise(r=>setTimeout(r,300))');
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-controls"]')`);
+    await wait('panel', `d.querySelector('${art} .ap-tasks[data-complete]')`);
     check('Q4:rail-directory-move-keeps-reading', await fmode('panel') === 'unfinished');
     await context('B');
     await prepareProgress('panel');
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-mode"]')`, 'B shows P-focus');
+    await wait('panel', `d.querySelector('${art} .ap-tasks[data-complete]')`, 'B shows P-focus');
     check('Q4:rail-other-session-resets', await fmode('panel') === 'all');
     await context('A');
     await prepareProgress('panel');
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-mode"]')`);
+    await wait('panel', `d.querySelector('${art} .ap-tasks[data-complete]')`);
     check('Q4:rail-return-does-not-restore', await fmode('panel') === 'all');
 
     // Work Status has no focus controls.
     await show('status', 360);
     await wait('status', `d.querySelector('[data-testid="counts"]')`);
-    check('Q4:status-has-no-focus-controls', await guest('status', `return !d.querySelector('[data-testid="focus-controls"]')`));
+    check('Q4:status-has-no-focus-controls', await guest('status', `return !d.querySelector('[data-testid="focus-controls"],${unfinished}')`));
 
     // ================================================================ Q4 page, dark, 1100px
     await evaluate(`qa.theme('dark');true`);
     await show('page', 1100);
     await click('page', '[data-testid="plan-row-P-focus"][data-source="source-focus"]');
     await prepareProgress('page');
-    await wait('page', `d.querySelector('${art} [data-testid="focus-controls"]')`, 'page P-focus');
-    check('Q4:page-counts', same(await counts('page', art), ['2', '9', '7', '1']));
-    await click('page', `${art} [data-testid="focus-mode-unfinished"] button`);
-    await wait('page', `d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode==='unfinished'`);
+    await wait('page', `d.querySelector('${art} .ap-tasks[data-complete]')`, 'page P-focus');
+    check('Q4:page-counts', same(await counts('page'), ['2', '9', '7', '1']));
+    await setUnfinished('page', true);
     check('Q4:page-unfinished-membership', same(await rowState('page'), un));
-    await click('page', `${art} [data-testid="group-toggle-Z"] > summary`);
-    await wait('page', `!d.querySelector('${art} [data-testid="group-toggle-Z"]').open`);
-    for (const id of ['B1', 'R', 'B1']) {
-      await click('page', `${art} [data-testid="focus-jump-blocked"] button`);
-      await wait('page', `d.activeElement?.dataset.testid==='item-${id}'`, `page blocked jump ${id}`);
-    }
-    results.push({ id: 'Q4:page-blocked-jumps-wrap', pass: true });
-    await click('page', `${art} [data-testid="group-toggle-H"] > summary`);
-    await wait('page', `!d.querySelector('${art} [data-testid="group-toggle-H"]').open`);
-    await shot('page', 'page-controls-dark');
-    // Same-plan tabs keep the reading state; host A/B/null leave the board alone.
-    for (const tab of ['Document', 'History', 'Progress']) {
-      await guest('page', `[...d.querySelectorAll('[data-testid="detail-tabs"] [role="tab"]')].find(t=>t.textContent==='${tab}').click();return true`);
-      await wait('page', `[...d.querySelectorAll('[data-testid="detail-tabs"] [role="tab"]')].find(t=>t.textContent==='${tab}').getAttribute('aria-selected')==='true'`);
-    }
-    await wait('page', `d.querySelector('${art} [data-testid="focus-mode"]')`);
-    check('Q4:page-tabs-keep-reading', await fmode('page') === 'unfinished' && await guest<boolean>('page', `return !d.querySelector('${art} [data-testid="group-toggle-H"]').open&&d.querySelector('${art} [data-testid="group-toggle-G"]').open`));
+    await progressUi.expand('page', 'R');
+    await shot('page', 'page-controls-dark', '[data-testid="plan-view-row"]');
+    // Same-plan views keep the reading state; host A/B/null leave the board alone.
+    for (const view of ['document', 'history', 'list'] as const) await progressUi.view('page', view);
+    await wait('page', `d.querySelector('${art} .ap-tasks[data-complete]')`);
+    check('Q4:page-tabs-keep-reading', await fmode('page') === 'unfinished' && await guest<boolean>('page', `return d.querySelector('${art} [data-testid="item-toggle-R"]').open&& !d.querySelector('${art} [data-testid="item-toggle-B1"]').open`));
     await context('B'); await context(null);
     await evaluate('new Promise(r=>setTimeout(r,300))');
     check('Q4:page-host-context-keeps-reading', await fmode('page') === 'unfinished');
     // Another plan, then back: a new reading.
     await click('page', '[data-testid="plan-row-P-many"]');
     await prepareProgress('page');
-    await wait('page', `d.querySelector('article[data-testid="plan-P-many"] [data-testid="focus-controls"]')`);
-    // Beyond Now's cap: six working tasks, jumps reach all of them and wrap.
+    await wait('page', `d.querySelector('article[data-testid="plan-P-many"] .ap-tasks[data-complete]')`);
+    // Six working tasks each have one canonical row.
     check('Q4:all-six-working-tasks-have-one-canonical-home', await guest('page', `const rows=[...d.querySelectorAll('li[data-status="working"]')];return rows.length===6&&new Set(rows.map(n=>n.dataset.testid)).size===6`));
-    for (const id of ['K1', 'K2', 'K3', 'K4', 'K5', 'K6', 'K1']) {
-      await click('page', `article[data-testid="plan-P-many"] [data-testid="focus-jump-working"] button`);
-      await wait('page', `d.activeElement?.dataset.testid==='item-${id}'`, `page working jump ${id}`);
-    }
-    check('Q4:page-jumps-beyond-now-cap', await guest('page', `return /1 of 6/.test(d.querySelector('[data-testid="focus-notice"]').textContent)`));
     await click('page', '[data-testid="plan-row-P-focus"][data-source="source-focus"]');
     await prepareProgress('page');
-    await wait('page', `d.querySelector('${art} [data-testid="focus-mode"]')`);
+    await wait('page', `d.querySelector('${art} .ap-tasks[data-complete]')`);
     check('Q4:page-plan-change-resets', await fmode('page') === 'all');
     check('Q4:no-service-writes', (await requests(`q.method!=='GET'`)).length === 0);
     check('Q4:no-storage-writes-from-reading', (await messages(`m.type==='storage'&&m.op!=='get'&&m.surface==='page'`)).length === 0);
 
-    // ================================================================ Q5 participant filter (page 1100 dark, then rail 360 light)
+    // ================================================================ Q5 authority and recorded session facts
     const foreignArt = 'article[data-testid="plan-P-focus"][data-source="source-focus-other"]';
-    const part = (s: string, a = art) => guest<{ key: string; available: string; value: string } | null>(s, `const n=d.querySelector('${a} [data-testid="focus-participant"]');return n?{key:n.dataset.participant,available:n.dataset.available,value:n.querySelector('.oc-sdk-trigger-value')?.textContent??''}:null`);
-    const matched = (s: string, a = art) => guest<string[]>(s, `return [...d.querySelectorAll('${a} li[data-focus="match"]')].map(n=>n.dataset.testid).filter(x=>x.startsWith('item-')).map(x=>x.slice(5))`);
-    const contextRows = (s: string) => guest<string[]>(s, `return [...d.querySelectorAll('${art} li[data-focus="context"]')].map(n=>n.dataset.testid)`);
-    const reasons = (s: string, a = art) => guest<Record<string, string>>(s, `const o={};for(const n of d.querySelectorAll('${a} [data-testid^="reasons-"]'))o[n.dataset.testid.slice(8)]=n.dataset.relations;return o`);
-    const reasonText = (s: string, id: string) => guest<string>(s, `return d.querySelector('${art} [data-testid="reasons-${id}"]')?.textContent??''`);
     /** Opens a kit select with the mouse and reads its options (label + hint). */
     const openOptions = async (s: string, holder: string) => {
       await click(s, `${holder} .oc-sdk-trigger`);
@@ -590,162 +512,86 @@ try {
       if (s === 'page' && holder.includes('filter-')) await boardUi.closeFilters();
       return options;
     };
-    const P = `${art} [data-testid="focus-participant"]`;
-    const pickPart = async (s: string, label: string, want: string) => {
-      await choose(s, P, label); await wait(s, `d.querySelector('${P}')?.dataset.participant===${javascriptLiteral(want)}`, `participant ${want}`);
-      check(`Q5:${s}:whole-plan-blockers-retained:${want}`, await guest<boolean>(s, `const rows=[...d.querySelectorAll('${art} li[data-status="blocked"]')];return rows.length===2&&rows.every(n=>!n.closest('[hidden]'))&&d.querySelector('[data-testid="focus-summary"]').dataset.retained===String(rows.filter(n=>n.dataset.focus==='retained').length)`));
+    const sessions = '[data-testid="surface-panel-sessions"]';
+    const readSessions = async (s: string) => {
+      await click(s, '[data-testid="more-trigger"]');
+      await wait(s, `d.querySelector('[data-testid="more-sessions"]')?.checkVisibility()`, 'Sessions menu entry');
+      await click(s, '[data-testid="more-sessions"]');
+      await wait(s, `d.querySelector('${sessions}')`, 'Sessions panel');
+      const facts = await guest<string>(s, `return d.querySelector('${sessions}').textContent`);
+      await click(s, '[data-testid="surface-panel-back"] button');
+      await wait(s, `!d.querySelector('${sessions}')`, 'Sessions closed');
+      return facts;
     };
-    const readinessCounts = (s: string) => guest<string[]>(s, `return ['ready','waiting','blocked','skipped'].map(state=>state+'='+d.querySelectorAll('${art} li[data-state="'+state+'"]').length)`);
-
-    // Page: the board's own session filter never picks the task participant.
+    // The board's session filter scopes plans, not task rows.
     await choose('page', '[data-testid="filter-session"]', 'Planner session');
     await wait('page', `d.querySelector('[data-testid="plan-row-P-focus"][data-source="source-focus"]')`);
     await click('page', '[data-testid="plan-row-P-focus"][data-source="source-focus"]');
     await prepareProgress('page');
-    await wait('page', `d.querySelector('${P}')`, 'page participant control');
-    check('Q5:page-board-session-filter-not-inferred', (await part('page'))?.key === 'all', await part('page'));
+    check('Q5:page-board-session-filter-does-not-filter-tasks', Object.keys(await rowState('page')).length === 10 && (await summary('page')).matching === '10' && await fmode('page') === 'all');
     await progressUi.expand('page','W'); await progressUi.expand('page','R');
-    await progressUi.action('page','sessions');
-    check('Q5:bound-plan-keeps-host-titles', await guest<boolean>('page', `const a=d.querySelector('${art}');return /Review session/.test(a.querySelector('[data-testid="task-assignee-W"]')?.textContent??'')&&/Planner session, relayed for Session C/.test(a.querySelector('[data-testid="item-R"] [data-report="parent-relay"]')?.textContent??'')&&/Review session/.test(a.querySelector('[data-testid="plan-panel-sessions"]').textContent)`));
-    await progressUi.controls('page');
-    await pickPart('page', 'Review session', 's:B');
-    check('Q5:page-B-membership', same(await matched('page'), ['D', 'W', 'L', 'R']), await matched('page'));
-    check('Q5:page-B-full-counts', same(await counts('page', art), ['2', '9', '7', '1']));
+    const boundSessions = await readSessions('page');
+    check('Q5:bound-plan-keeps-host-titles', /Review session/.test(boundSessions) && await guest<boolean>('page', `const a=d.querySelector('${art}');return /Review session/.test(a.querySelector('[data-testid="task-assignee-W"]')?.textContent??'')&&/Planner session, relayed for Session C/.test(a.querySelector('[data-testid="item-R"] [data-report="parent-relay"]')?.textContent??'')`));
     await choose('page', '[data-testid="filter-session"]', 0);
     await wait('page', `d.querySelector('[data-testid="plan-row-P-focus"][data-source="source-focus-other"]')`);
     // Same plan, item and session IDs from another, unverified source: plain labels, its own membership, nothing merged.
     await click('page', '[data-testid="plan-row-P-focus"][data-source="source-focus-other"]');
     await prepareProgress('page');
-    await wait('page', `d.querySelector('${foreignArt} [data-testid="focus-participant"]')`, 'foreign plan controls');
-    check('Q5:foreign-plan-starts-at-all', (await part('page', foreignArt))?.key === 'all');
-    const foreignOptions = await openOptions('page', `${foreignArt} [data-testid="focus-participant"]`);
-    await key('Escape');
-    await wait('page', `!d.querySelector('.oc-sdk-popup [role="listbox"]')`);
-    check('Q5:foreign-plain-labels', same(foreignOptions.map((o) => o.label), ['All participants', 'Session A', 'Session B', 'Session C', 'Session D', 'No participant recorded']), foreignOptions);
-    await choose('page', `${foreignArt} [data-testid="focus-participant"]`, 'Session B');
-    await wait('page', `d.querySelector('${foreignArt} [data-testid="focus-participant"]').dataset.participant==='s:B'`);
+    await wait('page', `d.querySelector('${foreignArt} .ap-tasks[data-complete]')`, 'foreign plan List');
+    check('Q5:foreign-plan-starts-at-all', await fmode('page') === 'all');
     const rowText = (source: string) => guest<string>('page', `return d.querySelector('[data-testid="plan-row-P-focus"][data-source="${source}"]')?.textContent??''`);
     const [boundRow, foreignRow] = [await rowText('source-focus'), await rowText('source-focus-other')];
     check('Q5:board-list-subtitle-source-safe', /Planner session/.test(boundRow) && /Session A/.test(foreignRow) && !/Planner session|Review session/.test(foreignRow), { boundRow, foreignRow });
-    check('Q5:foreign-membership-not-merged', same(await matched('page', foreignArt), ['D', 'W', 'R']), await matched('page', foreignArt));
     // Existing surfaces of the foreign plan (row chips, relay line, Now, Sessions) never borrow host titles or live state.
     await progressUi.expand('page','W'); await progressUi.expand('page','R');
-    await progressUi.action('page','sessions');
-    const foreignFacts = await guest<Record<string, any>>('page', `const a=d.querySelector('${foreignArt}'),t=s=>a.querySelector(s)?.textContent??'';return {all:a.textContent,chipW:t('[data-testid="task-assignee-W"]'),relay:t('[data-testid="item-R"] [data-report="parent-relay"]'),now:t('li[data-testid="item-W"] [data-testid="task-assignee-W"]'),people:t('[data-testid="plan-panel-sessions"]'),open:a.querySelectorAll('[data-testid^="open-session"]').length}`);
+    const foreignSessions = await readSessions('page');
+    const foreignFacts = await guest<Record<string, any>>('page', `const a=d.querySelector('${foreignArt}'),t=s=>a.querySelector(s)?.textContent??'';return {all:a.textContent,chipW:t('[data-testid="task-assignee-W"]'),relay:t('[data-testid="item-R"] [data-report="parent-relay"]'),open:a.querySelectorAll('[data-testid^="open-session"]').length}`);
     check('Q5:foreign-existing-surfaces-plain-labels', !/Review session|Planner session|Idle/.test(foreignFacts.all) && /Session B/.test(foreignFacts.chipW) && /from another OpenCode setup/.test(foreignFacts.chipW)
-      && /Session A, relayed for Session C/.test(foreignFacts.relay) && /Session B/.test(foreignFacts.now) && /Session A/.test(foreignFacts.people) && /Session B/.test(foreignFacts.people) && foreignFacts.open === 0, { ...foreignFacts, all: undefined });
-    await progressUi.controls('page');
-    check('Q5:foreign-reasons-no-host-names', await guest<boolean>('page', `return ![...d.querySelectorAll('${foreignArt} [data-testid^="reasons-"], ${foreignArt} [data-testid="focus-summary"], ${foreignArt} [data-testid="focus-participant"]')].some(n=>/Review session|Planner session/.test(n.textContent))`));
-    // A different, independent plan: a new reading with its own options.
-    await click('page', '[data-testid="plan-row-P-many"]');
-    await prepareProgress('page');
-    await wait('page', `d.querySelector('article[data-testid="plan-P-many"] [data-testid="focus-participant"]')`);
-    const manyOptions = await openOptions('page', 'article[data-testid="plan-P-many"] [data-testid="focus-participant"]');
-    await key('Escape');
-    await wait('page', `!d.querySelector('.oc-sdk-popup [role="listbox"]')`);
-    check('Q5:independent-plan-own-options', await guest<string>('page', `return d.querySelector('article[data-testid="plan-P-many"] [data-testid="focus-participant"]').dataset.participant`) === 'all'
-      && same(manyOptions.map((o) => o.label), ['All participants', 'Many session', 'No participant recorded']) && /8 tasks/.test(manyOptions[2].hint), manyOptions);
+      && /Session A, relayed for Session C/.test(foreignFacts.relay) && /Session A/.test(foreignSessions) && /Session B/.test(foreignSessions) && !/Planner session|Review session/.test(foreignSessions) && foreignFacts.open === 0, { ...foreignFacts, all: undefined, foreignSessions });
 
-    // Rail: the selected host session never preselects the participant either.
+    // Rail: reading remains complete and source-safe with a host session selected.
     await evaluate(`qa.theme('light');true`);
     await show('panel', 360);
     await context('B');
     await prepareProgress('panel');
-    await wait('panel', `d.querySelector('${P}')`, 'rail participant (B)');
-    check('Q5:rail-host-session-not-inferred', (await part('panel'))?.key === 'all', await part('panel'));
+    check('Q5:rail-host-session-does-not-filter-tasks', (await summary('panel')).matching === '10');
     await context('A');
     await prepareProgress('panel');
-    await wait('panel', `d.querySelector('${P}')`, 'rail participant (A)');
-    check('Q5:rail-owner-not-inferred', (await part('panel'))?.key === 'all');
-    // Participant reasons now live in lazily built task facts. Open those facts before
-    // observing filter membership, reasons and the filter control's focus retention.
-    await progressUi.expandAll('panel');
     const q5Mark = await hostNow();
     const q5Writes = (await messages(`m.surface==='panel'&&m.type==='storage'&&m.op!=='get'`)).length;
-    const railOptions = await openOptions('panel', P);
-    await shot('panel', 'participant-options', null);
-    await key('Escape');
-    await wait('panel', `!d.querySelector('.oc-sdk-popup [role="listbox"]')`);
-    check('Q5:rail-options-include-report-only', same(railOptions.map((o) => o.label), ['All participants', 'Planner session', 'Review session', 'Session C', 'Session D', 'No participant recorded'])
-      && /main session/.test(railOptions[1].hint) && /1 task\b/.test(railOptions[1].hint) && /4 tasks/.test(railOptions[2].hint) && /4 tasks/.test(railOptions[5].hint), railOptions);
-    check('Q5:report-only-session-absent-from-sessions-summary', await guest<boolean>('panel', `return !d.querySelector('${art} [data-testid="contributor-D"]')`));
-
-    // B: assignment, link context and a direct report, each task once.
-    const readinessBefore = await readinessCounts('panel');
-    await pickPart('panel', 'Review session', 's:B');
-    check('Q5:readiness-ignores-participant', readinessBefore.length > 0 && same(await readinessCounts('panel'), readinessBefore), { before: readinessBefore, after: await readinessCounts('panel') });
-    check('Q5:rail-B-membership', same(await matched('panel'), ['D', 'W', 'L', 'R']), await matched('panel'));
-    check('Q5:rail-B-reasons', same(await reasons('panel'), { D: 'assigned', W: 'assigned', L: 'linked', R: 'direct' }), await reasons('panel'));
-    check('Q5:link-is-not-assignment', /not an assignment/.test(await reasonText('panel', 'L')));
-    check('Q5:rail-B-summary', await guest('panel', `const n=d.querySelector('${art} [data-testid="focus-summary"]');return n.dataset.matching==='4'&&n.dataset.retained==='1'&&n.textContent.includes('Review session')&&n.textContent.includes('kept in view')`) && same(await counts('panel', art), ['2', '9', '7', '1']));
-    check('Q5:participant-focus-returns-to-control', await guest<boolean>('panel', `return !!d.activeElement?.closest('[data-testid="focus-participant"]')`));
-    await click('panel', `${art} [data-testid="focus-mode-unfinished"] button`);
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode==='unfinished'`);
-    check('Q5:rail-B-unfinished', same(await matched('panel'), ['W', 'L', 'R']) && (await rowState('panel'))['item-D'] === 'hidden', await matched('panel'));
-    // C: assignment plus the relay child; the relay line keeps reporter and child.
-    await pickPart('panel', 'Session C', 's:C');
-    check('Q5:rail-C-membership', same(await matched('panel'), ['B1', 'R']) && same(await reasons('panel'), { B1: 'assigned', R: 'relayed-for' }), await reasons('panel'));
-    await progressUi.expand('panel','R');
-    check('Q5:relay-line-kept', /Planner session, relayed for Session C/.test(await guest<string>('panel', `return d.querySelector('${art} [data-testid="item-R"] [data-report="parent-relay"]')?.textContent??''`)) && /Reported for this session/.test(await reasonText('panel', 'R')));
-    await shot('panel', 'participant-relay');
-    // A, the owner: only the relayed report, never every owner task.
-    await pickPart('panel', 'Planner session', 's:A');
-    check('Q5:rail-A-relay-reporter-only', same(await matched('panel'), ['R']) && same(await reasons('panel'), { R: 'relayed-by' }) && /Relayed by this session/.test(await reasonText('panel', 'R')), await reasons('panel'));
-    // D: a recorded reporter whose report mode is unknown.
-    await pickPart('panel', 'Session D', 's:D');
-    check('Q5:rail-D-reporter-mode-unknown', same(await matched('panel'), ['X']) && same(await reasons('panel'), { X: 'reporter' }) && /report mode unavailable/.test(await reasonText('panel', 'X')), await reasons('panel'));
-    // No participant recorded: unknown participation, not "unassigned".
-    await pickPart('panel', 'No participant recorded', 'none');
-    check('Q5:rail-none-unfinished', same(await matched('panel'), ['U', 'N']) && same(await contextRows('panel'), ['group-G', 'group-H', 'item-T', 'group-Z']), { m: await matched('panel'), c: await contextRows('panel') });
-    await click('panel', `${art} [data-testid="focus-mode-all"] button`);
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode==='all'`);
-    check('Q5:rail-none-show-all', same(await matched('panel'), ['S', 'T', 'U', 'N']) && Object.values(await reasons('panel')).every((r) => r === 'none'), await matched('panel'));
-    // Jumps search the whole plan: an excluded target clears both filters, a matching one keeps them.
-    await pickPart('panel', 'Session C', 's:C');
-    await click('panel', `${art} [data-testid="focus-mode-unfinished"] button`);
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode==='unfinished'`);
-    await click('panel', `${art} [data-testid="focus-jump-blocked"] button`);
-    await wait('panel', `['item-B1','item-R'].includes(d.activeElement?.dataset.testid)`, 'blocked jump within C');
-    check('Q5:jump-matching-target-keeps-filters', (await part('panel'))?.key === 's:C' && await fmode('panel') === 'unfinished');
-    await click('panel', `${art} [data-testid="focus-jump-working"] button`);
-    await wait('panel', `d.activeElement?.dataset.testid==='item-W'`, 'working jump to W (not C’s)');
-    const cleared = await guest('panel', `return {mode:d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode,p:d.querySelector('${P}').dataset.participant,notice:d.querySelector('${art} [data-testid="focus-notice"]').textContent}`);
-    check('Q5:jump-excluded-target-clears-both', cleared.mode === 'all' && cleared.p === 'all' && /Showing all tasks/.test(cleared.notice), cleared);
-    // A chosen participant that disappears stays chosen, unavailable, with no matches.
-    await pickPart('panel', 'Session D', 's:D');
-    await evaluate(`qa.update('P-focus',p=>{delete p.items.find(i=>i.id==='X').reporterSessionId});true`);
-    await wait('panel', `d.querySelector('${P}')?.dataset.available==='false'`, 'D no longer recorded', 15_000);
-    const gone = await guest('panel', `return {p:d.querySelector('${P}').dataset.participant,value:d.querySelector('${P} .oc-sdk-trigger-value').textContent,empty:d.querySelector('${art} [data-testid="focus-empty"]')?.textContent??'',matching:d.querySelector('${art} [data-testid="focus-summary"]').dataset.matching,hidden:d.querySelectorAll('${art} li[hidden]').length}`);
-    check('Q5:removed-participant-stays-selected', gone.p === 's:D' && gone.value === 'Session D' && gone.matching === '0' && /no longer records Session D/.test(gone.empty) && gone.hidden > 0, gone);
-    check('Q5:removed-participant-full-counts', same(await counts('panel', art), ['2', '9', '7', '1']));
-    await shot('panel', 'no-match');
-    await click('panel', `${art} [data-testid="focus-clear"] button`);
-    await wait('panel', `d.querySelector('${P}')?.dataset.participant==='all'&&d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode==='all'`, 'clear task filters');
-    check('Q5:clear-resets-both', !(await guest<boolean>('panel', `return !!d.querySelector('${art} li[hidden]')`)));
+    for (const id of ['L', 'R', 'X']) await progressUi.expand('panel', id);
+    check('Q5:link-is-not-assignment', await guest('panel', `return d.querySelector('[data-testid="readiness-link-L"]')?.textContent.includes('no recorded assignment')&&!d.querySelector('[data-testid="readiness-assignee-L"]')`));
+    check('Q5:relay-line-kept', await guest('panel', `return d.querySelector('[data-testid="item-R"] [data-report="parent-relay"]')?.textContent==='Planner session, relayed for Session C'`));
+    check('Q5:rail-D-reporter-mode-unknown', await guest('panel', `return d.querySelector('[data-testid="item-X"] [data-report="reporter"]')?.textContent==='Session D · report mode unavailable'`));
+    check('Q5:report-only-session-absent-from-sessions-summary', !/Session D/.test(await readSessions('panel')));
+    await setUnfinished('panel', true);
+    await click('panel', '[data-testid="focus-clear-filters"] button');
+    await wait('panel', `d.querySelector('${unfinished}')?.getAttribute('aria-pressed')==='false'`);
+    check('Q5:clear-restores-all-tasks', !(await guest<boolean>('panel', `return !!d.querySelector('${art} li[hidden]')`)));
     const q5Reqs = (await requests(`q.surface==='panel'`)).filter((q: any) => q.at >= q5Mark && !['/v1/plans', '/health', '/v1/setup'].includes(q.path));
     check('Q5:no-service-session-or-storage-writes', q5Reqs.every((q: any) => q.method === 'GET' && q.path === '/v1/plan' && q.query.plan === 'P-focus')
       && (await messages(`m.surface==='panel'&&m.type==='storage'&&m.op!=='get'`)).length === q5Writes && !(await evaluate<boolean>(`qa.messages.some(m=>m.type==='open-session')`)), q5Reqs.map((q: any) => q.path));
-    check('Q5:no-open-session-in-task-view', await guest<boolean>('panel', `return !d.querySelector('${art} [data-testid="focus-controls"] [data-testid^="open-session"], ${art} ul.ap-items [data-testid^="open-session"]')`));
-    await evaluate(`qa.update('P-focus',p=>{p.items.find(i=>i.id==='X').reporterSessionId='D'});true`);
-    await wait('panel', `d.querySelector('${art}')?.dataset.revision===String(qa.plan('P-focus').summary.revision)`, 'restored X reporter', 15_000);
-    // Unverified binding: an authority reset (back to All participants) and no host names at all.
-    await pickPart('panel', 'Review session', 's:B');
-    await evaluate(`qa.binding={sourceId:'source-focus',verified:false};true`);
-    await wait('panel', `[...d.querySelectorAll('[data-testid="details"] dt')].find(n=>n.textContent==='Bound source')?.nextElementSibling?.textContent==='source-focus (not verified)'`, 'unverified binding accepted', 15_000);
+    check('Q5:no-open-session-in-task-view', await guest<boolean>('panel', `return !d.querySelector('${art} ul.ap-items [data-testid^="open-session"]')`));
+    // Unverified binding resets the List filter and removes borrowed host names.
+    await setUnfinished('panel', true);
+    const holdBinding = async (verified: boolean) => {
+      await evaluate(`qa.hold={surface:'panel',path:'/v1/plan',plan:'P-focus',once:true};qa.binding={sourceId:'source-focus',verified:${verified}};true`);
+      await wait('panel', `qa.held.length>0&&d.querySelector('[data-testid="detail-loading"]')&&!d.querySelector('${art} .ap-tasks[data-complete]')`, 'changed binding retires detail', 15_000);
+      await evaluate(`qa.release();true`);
+    };
+    await holdBinding(false);
     await prepareProgress('panel');
-    await wait('panel', `d.querySelector('${P}')?.dataset.participant==='all'`, 'binding change resets', 15_000);
-    const unverified = await openOptions('panel', P);
-    await key('Escape');
-    await wait('panel', `!d.querySelector('.oc-sdk-popup [role="listbox"]')`);
-    check('Q5:unverified-binding-plain-labels', same(unverified.map((o) => o.label), ['All participants', 'Session A', 'Session B', 'Session C', 'Session D', 'No participant recorded']), unverified);
-    await wait('page', `![...d.querySelectorAll('[data-testid^="plan-row-"]')].some(n=>/Planner session|Many session|Scale session/.test(n.textContent))`, 'board rows plain while unverified', 15_000);
+    await progressUi.expand('panel', 'L');
+    await wait('panel', `d.querySelector('[data-testid="readiness-link-L"]')?.textContent.includes('Session B')`, 'unverified binding removes borrowed host name', 15_000);
+    check('Q5:unverified-binding-plain-labels', await fmode('panel') === 'all' && await guest('panel', `return d.querySelector('[data-testid="readiness-link-L"]')?.textContent.includes('Session B')&&!/Planner session|Review session/.test(d.querySelector('${art}').textContent)`));
+    await wait('page', `![...d.querySelectorAll('[data-testid^="plan-row-"]')].some(n=>/Planner session|Review session|Many session|Scale session/.test(n.textContent))`, 'board rows plain while unverified', 15_000);
     results.push({ id: 'Q5:unverified-binding-board-rows-plain', pass: true });
     await context('B');
-    await wait('panel', `/contributes to a plan from Session A\./.test(d.querySelector('[data-testid="helping-note"]')?.textContent??'')`, 'rail note plain while unverified', 15_000);
-    results.push({ id: 'Q5:unverified-binding-helping-note-plain', pass: true });
+    await prepareProgress('panel');
+    const unverifiedSessions = await readSessions('panel');
+    check('Q5:unverified-binding-helping-session-plain', /Session A/.test(unverifiedSessions) && !/Planner session|Review session/.test(unverifiedSessions));
     await context('A');
-    await evaluate(`qa.binding={sourceId:'source-focus',verified:true};true`);
-    await wait('panel', `[...d.querySelectorAll('[data-testid="details"] dt')].find(n=>n.textContent==='Bound source')?.nextElementSibling?.textContent==='source-focus (verified)'`, 'verified binding accepted', 15_000);
+    await holdBinding(true);
     await prepareProgress('panel');
     await progressUi.expand('panel', 'L');
     await wait('panel', `d.querySelector('${art} [data-testid="readiness-link-L"]')?.textContent.includes('Review session')`, 'binding verified again', 15_000);
@@ -758,18 +604,18 @@ try {
     await evaluate('qa.railAll=true;true');
     await context('B');
     await prepareProgress('panel');
-    await wait('panel', `d.querySelector('[data-testid="plan-selector"]')&&/Planner session/.test(d.querySelector('[data-testid="helping-note"]')?.textContent??'')`, 'rail B: bound plan note', 15_000);
-    check('Q5:rail-helping-note-bound-keeps-host-title', /contributes to a plan from Planner session\./.test(await guest<string>('panel', `return d.querySelector('[data-testid="helping-note"]').textContent`)));
+    await wait('panel', `d.querySelector('[data-testid="plan-selector"]')`, 'rail B: plan chooser', 15_000);
+    check('Q5:rail-helping-session-bound-keeps-host-title', /Planner session/.test(await readSessions('panel')));
     await choose('panel', '[data-testid="plan-selector"]', 'Other setup focus plan');
     await wait('panel', `d.querySelector('${foreignArt}')`, 'rail foreign plan', 15_000);
-    const railForeign = await guest<string>('panel', `return d.querySelector('[data-testid="helping-note"]')?.textContent??''`);
-    check('Q5:rail-helping-note-foreign-plain', /contributes to a plan from Session A\./.test(railForeign) && !/Planner session/.test(railForeign), railForeign);
+    const railForeign = await readSessions('panel');
+    check('Q5:rail-helping-session-foreign-plain', /Session A/.test(railForeign) && !/Planner session/.test(railForeign), railForeign);
     await choose('panel', '[data-testid="plan-selector"]', 'Focus controls example');
     await wait('panel', `d.querySelector('${art}')`, 'rail back to the bound plan');
     await evaluate('qa.railAll=false;true');
     await context('A');
     await prepareProgress('panel');
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-controls"]')`, 'rail A again', 15_000);
+    await wait('panel', `d.querySelector('${art} .ap-tasks[data-complete]')`, 'rail A again', 15_000);
     // ================================================================ Q8 controlled revision-change-during-load windows (Q10 in the browser)
     // Frames: rail (session S), Work Status (session S) and board, all reading the 1,000-item plan (50 detail pages).
     // Detail requests are classified from each frame's request stream: a first page directly after a
@@ -815,11 +661,11 @@ try {
     await show('panel', 360);
     await context('S');
     await prepareProgress('panel');
-    await wait('panel', `d.querySelectorAll('${ROWS}').length===1000`, 'rail scale plan', 20_000);
+    await wait('panel', `d.querySelectorAll('${onlyRows}').length===990`, 'rail scale plan', 20_000);
     await show('page', 1100);
     await click('page', '[data-testid="plan-row-P-scale"]');
     await prepareProgress('page');
-    await wait('page', `d.querySelectorAll('${ROWS}').length===1000`, 'board scale plan', 20_000);
+    await wait('page', `d.querySelectorAll('${onlyRows}').length===990`, 'board scale plan', 20_000);
     await instrument('status');
     const stormWindows: Record<string, unknown>[] = [];
     let editNo = 0;
@@ -875,7 +721,7 @@ try {
       }
       if (hiddenStatus) check(`Q8:storm-${name}-hidden-status-silent`, hiddenRequests === 0, hiddenRequests);
       check(`Q8:storm-${name}-repaints-forced`, painted.panel >= 10, painted);
-      check(`Q8:storm-${name}-converged`, await guest<boolean>('panel', `return d.querySelector('article[data-testid="plan-${SP}"]')?.dataset.revision==='${end}'&&d.querySelectorAll('${ROWS}').length===1000`)
+      check(`Q8:storm-${name}-converged`, await guest<boolean>('panel', `return d.querySelector('article[data-testid="plan-${SP}"]')?.dataset.revision==='${end}'&&d.querySelectorAll('${onlyRows}').length===990`)
         && await guest<boolean>('page', `return d.querySelector('article[data-testid="plan-${SP}"]')?.dataset.revision==='${end}'`));
     };
     await stormWindow('lagging-list', 'lagging-list', false);
@@ -890,10 +736,11 @@ try {
     await show('panel', 360);
     for (const variant of ['store', 'account', 'session'] as const) {
       await quiet(SP);
-      await click('panel', `${scaleArt} [data-testid="focus-mode-unfinished"] button`);
-      await wait('panel', `d.querySelector('${scaleArt} [data-testid="focus-mode"]').dataset.mode==='unfinished'`);
-      await click('panel', `${scaleArt} [data-testid="group-toggle-SG5"] > summary`);
-      await wait('panel', `!d.querySelector('${scaleArt} [data-testid="group-toggle-SG5"]').open`);
+      await wait('panel', `d.querySelector('${scaleArt} .ap-tasks[data-complete]')`);
+      await setUnfinished('panel', false);
+      if (!await guest('panel', `return d.querySelector('${doneFold}').open`)) await click('panel', `${doneFold} > summary`);
+      await wait('panel', `d.querySelector('${doneFold}').open`, 'Done expanded before old authority loses ownership');
+      await setUnfinished('panel', true);
       await evaluate(`qa.hold={surface:'panel',path:'/v1/plan',cursor:true,plan:'${SP}',eager:true,once:true};true`);
       await edit(SP, editNo++);
       await wait('panel', heldBy('panel'), `${variant}: page 2 held`, 10_000);
@@ -901,68 +748,79 @@ try {
       if (variant === 'account') { await evaluate(`qa.account=qa.account==='fixture'?'fixture-2':'fixture';true`); await context('S'); }
       if (variant === 'session') { await context('A'); await sleep(300); await context('S'); }
       const now = await evaluate<number>(`qa.plan('${SP}').summary.revision`);
-      if (variant === 'store') await wait('panel', `d.querySelector('[data-testid="details"]')?.textContent.includes(qa.store)`, 'replacement store accepted', 25_000);
       await progressUi.list('panel', { id: SP, source: 'source-focus' });
       await wait('panel', `d.querySelector('${scaleArt}')?.dataset.revision==='${now}'&&d.querySelector('${scaleArt} .ap-tasks[data-complete]')`, `${variant}: replacement detail accepted`, 25_000);
       await prepareProgress('panel');
-      await wait('panel', `d.querySelector('${scaleArt}')?.dataset.revision==='${now}'&&d.querySelectorAll('${ROWS}').length===1000&&d.querySelector('${scaleArt} [data-testid="focus-mode"]')?.dataset.mode==='all'`, `${variant}: new authority painted`, 25_000);
+      await wait('panel', `d.querySelector('${scaleArt}')?.dataset.revision==='${now}'&&d.querySelectorAll('${onlyRows}').length===990&&d.querySelector('${unfinished}')?.getAttribute('aria-pressed')==='false'`, `${variant}: new authority painted`, 25_000);
       await quiet(SP, 1500, 1);
       const rel = await hostNow();
       await evaluate('qa.release()');
       await sleep(2000);
       const after = (await requests(`q.surface==='panel'&&q.path==='/v1/plan'&&q.query?.plan==='${SP}'`)).filter((q: any) => q.at >= rel).length;
-      const state = await guest('panel', `const a=d.querySelector('${scaleArt}');return {mode:a.querySelector('[data-testid="focus-mode"]').dataset.mode,sg5:a.querySelector('[data-testid="group-toggle-SG5"]').open,rows:d.querySelectorAll('${ROWS}').length,error:!!a.querySelector('[data-testid="detail-loading"]'),hidden:a.querySelectorAll('li[hidden]').length}`);
+      const state = await guest('panel', `const a=d.querySelector('${scaleArt}');return {unfinished:d.querySelector('${unfinished}').getAttribute('aria-pressed'),doneOpen:a.querySelector('${doneFold}').open,rows:d.querySelectorAll('${onlyRows}').length,error:!!a.querySelector('[data-testid="detail-loading"]'),hidden:a.querySelectorAll('li[hidden]').length}`);
       race[`authority-${variant}`] = { requestsAfterOldReply: after, ...state };
-      check(`Q6:${variant}-change-retires-held-read`, after === 0 && state.rows === 1000 && !state.error, race[`authority-${variant}`]);
-      check(`Q6:${variant}-change-no-cross-authority-reading`, state.mode === 'all' && state.sg5 === true && state.hidden === 0, state);
-      check(`Q6:${variant}-counts`, same(await counts('panel', scaleArt), ['198', '792', '594', '198']));
+      check(`Q6:${variant}-change-retires-held-read`, after === 0 && state.rows === 990 && !state.error, race[`authority-${variant}`]);
+      check(`Q6:${variant}-change-no-cross-authority-reading`, state.unfinished === 'false' && state.doneOpen === false && state.hidden === 0, state);
+      check(`Q6:${variant}-counts`, same(await counts('panel'), ['198', '792', '594', '198']));
     }
     await evaluate(`qa.store='store-focus';qa.account='fixture';true`);
     await context('S');
     await quiet(SP);
 
-    // Reparent, remove and fold around a focused row; new groups default open; user-moved focus wins.
+    // Reparent and remove a focused task; preserve the List anchor and any explicit focus move.
     await context('A');
     await prepareProgress('panel');
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-controls"]')`, 'P-focus again');
+    await wait('panel', `d.querySelector('${art} .ap-tasks[data-complete]')`, 'P-focus again');
     const rev = () => evaluate<number>(`qa.plan('P-focus').summary.revision`);
-    const repainted = async (what: string) => { const r = await rev(); await wait('panel', `d.querySelector('${art}')?.dataset.revision==='${r}'&&d.querySelector('${art} [data-testid="focus-controls"]')`, what, 15_000); await frameRaf('panel'); };
-    const active = () => guest<string>('panel', `const a=d.activeElement;return a?.tagName==='SUMMARY'?'summary:'+a.parentElement.dataset.testid:a?.dataset?.testid??a?.closest('[data-testid]')?.dataset.testid??a?.tagName`);
-    await click('panel', `${art} [data-testid="focus-expand-all"] button`);
+    const repainted = async (what: string) => { const r = await rev(); await wait('panel', `d.querySelector('${art}')?.dataset.revision==='${r}'&&d.querySelector('${art} .ap-tasks[data-complete]')`, what, 15_000); await frameRaf('panel'); };
+    const active = () => guest<string>('panel', `const a=d.activeElement;return a?.matches('.ap-tasks-h')?'tasks':a?.tagName==='SUMMARY'?'summary:'+a.parentElement.dataset.testid:a?.dataset?.testid??a?.closest('[data-testid]')?.dataset.testid??a?.tagName`);
+    await progressUi.expand('panel', 'U');
     await guest('panel', `d.querySelector('${art} [data-testid="item-U"]').focus({preventScroll:true});return true`);
     await evaluate(`qa.update('P-focus',p=>{p.items.find(i=>i.id==='U').parentId='Z';p.summary.structuralRevision++});true`);
     await repainted('U reparented');
-    check('Q6:reparented-focus-survives', await active() === 'item-U' && await guest<boolean>('panel', `return !!d.querySelector('${art} [data-testid="group-Z"] [data-testid="item-U"]')`), await active());
-    await click('panel', `${art} [data-testid="group-toggle-H"] > summary`);
-    await wait('panel', `!d.querySelector('${art} [data-testid="group-toggle-H"]').open`);
+    check('Q6:reparented-focus-survives', await active() === 'item-U' && await guest<boolean>('panel', `return d.querySelector('${art} [data-testid="task-facts-U"]')?.textContent.includes('GroupShip')`), await active());
+    if (await guest('panel', `return d.querySelector('${doneFold}').open`)) await click('panel', `${doneFold} > summary`);
+    await wait('panel', `!d.querySelector('${doneFold}').open`);
     await guest('panel', `d.querySelector('${art} [data-testid="item-U"]').focus({preventScroll:true});return true`);
     // Notice insertion may legitimately change scrollTop to preserve the reading position.
-    // Measure the first visible row's viewport offset instead of the document scroll offset.
+    // Row anchoring applies to a scrolled reader. Give the short fixture room to
+    // scroll, then measure the first visible row rather than the document offset.
+    await evaluate(`frame('panel').style.height='500px';true`);
+    await wait('panel', `w.innerHeight===500`, 'short rail for anchor check');
+    await guest('panel', `d.scrollingElement.scrollTop=24;return true`);
     const anchorBefore = await guest<{ id: string; top: number; scroll: number } | null>('panel', `for(const row of d.querySelectorAll('${art} ul.ap-items li[data-testid]')){const line=row.querySelector(':scope > .ap-item, :scope > details > summary')??row,r=line.getBoundingClientRect();if(r.height>0&&r.bottom>0&&r.top<d.documentElement.clientHeight)return {id:row.dataset.testid,top:r.top,scroll:d.scrollingElement.scrollTop}}return null`);
+    if (!anchorBefore?.scroll) throw Error('Removal fixture must start scrolled with a visible task anchor');
     await evaluate(`qa.update('P-focus',p=>{p.items=p.items.filter(i=>i.id!=='U');p.items.push({id:'NG',title:'New follow-up group',kind:'group',status:'pending'},{id:'NT',title:'New follow-up task',kind:'task',status:'pending',parentId:'NG'});p.summary.structuralRevision++});true`);
     await repainted('U removed, NG added');
-    const fallback = await guest('panel', `const row=[...d.querySelectorAll('${art} ul.ap-items li[data-testid]')].find(n=>n.dataset.testid===${javascriptLiteral(anchorBefore?.id ?? '')}),line=row?.querySelector(':scope > .ap-item, :scope > details > summary')??row,r=line?.getBoundingClientRect();return {notice:d.querySelector('${art} [data-testid="focus-notice"]').textContent,ng:d.querySelector('${art} [data-testid="group-toggle-NG"]')?.open,h:d.querySelector('${art} [data-testid="group-toggle-H"]').open,top:d.scrollingElement.scrollTop,anchorTop:r?.height?r.top:null,ring:d.activeElement.matches(':focus')}`);
+    const fallback = await guest('panel', `const row=[...d.querySelectorAll('${art} ul.ap-items li[data-testid]')].find(n=>n.dataset.testid===${javascriptLiteral(anchorBefore?.id ?? '')}),line=row?.querySelector(':scope > details > summary')??row,r=line?.getBoundingClientRect(),sc=d.scrollingElement;return {notice:d.querySelector('${art} [data-testid="focus-notice"]').textContent,newTask:!!d.querySelector('[data-testid="item-NT"]')?.checkVisibility(),doneOpen:d.querySelector('${doneFold}').open,top:sc.scrollTop,max:sc.scrollHeight-sc.clientHeight,anchorTop:r?.height?r.top:null}`);
     race.removedFocus = { active: await active(), ...fallback, anchorBefore };
-    check('Q6:removed-focus-falls-back-to-ancestor', await active() === 'summary:group-toggle-Z' && /removed, so focus moved to its group/.test(fallback.notice) && anchorBefore !== null && fallback.anchorTop !== null && Math.abs(fallback.anchorTop - anchorBefore.top) < 2, race.removedFocus);
-    check('Q6:new-group-open-old-choice-kept', fallback.ng === true && fallback.h === false, fallback);
-    await shot('panel', 'focus-fallback', `${art} [data-testid="focus-controls"]`);
-    await click('panel', `${art} [data-testid="focus-mode-unfinished"] button`);
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode==='unfinished'`);
+    const requiredScroll = anchorBefore !== null && fallback.anchorTop !== null ? fallback.top + fallback.anchorTop - anchorBefore.top : null;
+    const clampedScroll = requiredScroll === null ? null : Math.max(0, Math.min(fallback.max, requiredScroll));
+    check('Q6:removed-focus-falls-back-to-Tasks', await active() === 'tasks' && /removed, so focus moved to Tasks/i.test(fallback.notice) && clampedScroll !== null && Math.abs(fallback.top - clampedScroll) < 2, race.removedFocus);
+    check('Q6:new-task-visible-old-fold-kept', fallback.newTask && !fallback.doneOpen, fallback);
+    await shot('panel', 'focus-fallback', null);
+    await evaluate(`frame('panel').style.height='760px';true`);
+    await setUnfinished('panel', true);
+    const oldTaskOrder = await guest<string[]>('panel', `return [...d.querySelectorAll('${art} li[data-testid^="item-"]')].filter(n=>n.getClientRects().length>0&&!n.hidden).map(n=>n.dataset.testid)`);
+    const oldIndex = oldTaskOrder.indexOf('item-N');
+    if (oldIndex < 0) throw Error('N must be shown in the old reading order');
     await guest('panel', `d.querySelector('${art} [data-testid="item-N"]').focus({preventScroll:true});return true`);
     await evaluate(`qa.update('P-focus',p=>{p.items.find(i=>i.id==='N').status='done'});true`);
     await repainted('N done');
-    check('Q6:matching-task-done-hides-and-falls-back', await guest<boolean>('panel', `return d.querySelector('${art} [data-testid="item-N"]').hidden`) && await active() === 'summary:group-toggle-Z', await active());
-    await guest('panel', `d.querySelector('${art} [data-testid="focus-expand-all"] button').focus();return true`);
+    const neighbors = await guest<string[]>('panel', `const rows=${javascriptLiteral(oldTaskOrder)},shown=id=>{const n=d.querySelector('${art} [data-testid="'+id+'"]');return n&&!n.hidden&&n.getClientRects().length>0};return [rows.slice(${oldIndex + 1}).find(shown),rows.slice(0,${oldIndex}).reverse().find(shown)].filter(Boolean)`);
+    const fallbackTask = await active();
+    check('Q6:matching-task-done-hides-and-falls-back', await guest<boolean>('panel', `return d.querySelector('${art} [data-testid="item-N"]').hidden`) && neighbors.includes(fallbackTask ?? ''), { fallbackTask, neighbors, oldTaskOrder });
+    await guest('panel', `d.querySelector('${unfinished}').focus();return true`);
     await evaluate(`qa.update('P-focus',p=>{p.items.find(i=>i.id==='L').title='Label the release (edited)'});true`);
     await repainted('L edited');
-    check('Q6:user-moved-focus-wins', await guest<boolean>('panel', `return !!d.activeElement?.closest('[data-testid="focus-expand-all"]')`));
+    check('Q6:user-moved-focus-wins', await guest<boolean>('panel', `return d.activeElement===d.querySelector('${unfinished}')`));
     // Loading gap: focus parks at Tasks, never "no matches"; it returns when complete detail lands.
     await guest('panel', `d.querySelector('${art} [data-testid="item-L"]').focus({preventScroll:true});return true`);
     await evaluate(`qa.hold={surface:'panel',path:'/v1/plan',cursor:false,plan:'P-focus',once:true};true`);
     await evaluate(`qa.update('P-focus',p=>{p.items.find(i=>i.id==='X').title='Cross-check the artifacts (edited)'});true`);
     await wait('panel', heldBy('panel'), 'P-focus detail held', 10_000);
     await wait('panel', `d.querySelector('${art} [data-testid="detail-loading"]')`, 'loading paint');
-    const loading = await guest('panel', `const a=d.querySelector('${art}');return {controls:!!a.querySelector('[data-testid="focus-controls"]'),empty:!!a.querySelector('[data-testid="focus-empty"]'),noMatch:/No tasks match/.test(a.textContent),readiness:a.querySelector('[data-testid="detail-loading"]')&&!a.querySelector('.ap-tasks[data-complete]')?'loading':null,parked:d.activeElement?.matches('.ap-tasks-h'),counts:a.querySelector('[data-testid="counts"]').dataset.total}`);
+    const loading = await guest('panel', `const a=d.querySelector('${art}');return {controls:!!d.querySelector('${unfinished}'),empty:!!a.querySelector('[data-testid="focus-empty"]'),noMatch:/No tasks match/.test(a.textContent),readiness:a.querySelector('[data-testid="detail-loading"]')&&!a.querySelector('.ap-tasks[data-complete]')?'loading':null,parked:d.activeElement?.matches('.ap-tasks-h'),counts:d.querySelector('[data-testid="counts"]').dataset.total}`);
     race.loading = loading;
     check('Q6:loading-never-claims-no-matches', !loading.controls && !loading.empty && !loading.noMatch && loading.readiness === 'loading' && loading.parked === true, loading);
     await shot('panel', 'loading', `${art} .ap-tasks`);
@@ -972,15 +830,16 @@ try {
     // Detail error: an error state with retry, never "no matches"; the next list refresh recovers it.
     await evaluate(`qa.fail={plan:'P-focus'};qa.update('P-focus',p=>{p.items.find(i=>i.id==='R').title='Request the review (edited)'});true`);
     await wait('panel', `/could not be loaded/.test(d.querySelector('${art} [data-testid="detail-loading"]')?.textContent??'')`, 'detail error', 15_000);
-    check('Q6:error-never-claims-no-matches', await guest<boolean>('panel', `const a=d.querySelector('${art}');return !a.querySelector('[data-testid="focus-controls"]')&&!/No tasks match/.test(a.textContent)&&!a.querySelector('.ap-tasks[data-complete]')&&a.querySelector('[data-testid="detail-loading"]')?.textContent.includes('could not be loaded')`));
+    check('Q6:error-never-claims-no-matches', await guest<boolean>('panel', `const a=d.querySelector('${art}');return !d.querySelector('${unfinished}')&&!/No tasks match/.test(a.textContent)&&!a.querySelector('.ap-tasks[data-complete]')&&a.querySelector('[data-testid="detail-loading"]')?.textContent.includes('could not be loaded')`));
     await evaluate('qa.fail=null;true');
     await repainted('P-focus recovered');
     // A control kept from a replaced paint does nothing; a missing target in the current paint gives a local notice.
-    await guest('panel', `w.__oldJump=d.querySelector('${art} [data-testid="focus-jump-blocked"] button');return true`);
+    await progressUi.expand('panel','L');
+    await guest('panel', `w.__oldJump=d.querySelector('${art} [data-testid="item-L"] [data-dep="D"] button');return true`);
     await evaluate(`qa.update('P-focus',p=>{p.items.find(i=>i.id==='W').title='Write the migration notes (edited)'});true`);
     await repainted('W edited');
-    await guest('panel', `d.querySelector('${art} [data-testid="focus-expand-all"] button').focus();return true`);
-    const detached = await guest('panel', `const b=w.__oldJump,before=d.querySelector('${art} [data-testid="focus-notice"]').textContent;b.click();return {connected:b.isConnected,stay:!!d.activeElement?.closest('[data-testid="focus-expand-all"]'),notice:d.querySelector('${art} [data-testid="focus-notice"]').textContent===before}`);
+    await guest('panel', `d.querySelector('${unfinished}').focus();return true`);
+    const detached = await guest('panel', `const b=w.__oldJump,before=d.querySelector('${art} [data-testid="focus-notice"]').textContent;b.click();return {connected:b.isConnected,stay:d.activeElement===d.querySelector('${unfinished}'),notice:d.querySelector('${art} [data-testid="focus-notice"]').textContent===before}`);
     check('Q6:detached-control-inert', !detached.connected && detached.stay && detached.notice, detached);
     await guest('panel', `d.querySelector('${art} li[data-testid="item-D"]').remove();return true`);
     await progressUi.expand('panel','L');
@@ -990,11 +849,9 @@ try {
     await repainted('P-focus restored');
     // A complete empty detail is not a loading gap: it forgets disclosures and parked focus, so the
     // same IDs coming back start at their defaults and focus stays at the Tasks heading.
-    await click('panel', `${art} [data-testid="focus-mode-all"] button`);
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode==='all'`);
-    await click('panel', `${art} [data-testid="focus-expand-all"] button`);
-    await click('panel', `${art} [data-testid="group-toggle-Z"] > summary`);
-    await wait('panel', `!d.querySelector('${art} [data-testid="group-toggle-Z"]').open`);
+    await setUnfinished('panel', false);
+    await progressUi.expand('panel', 'D');
+    await wait('panel', `d.querySelector('${doneFold}').open`);
     await guest('panel', `d.querySelector('${art} [data-testid="item-W"]').focus({preventScroll:true});return true`);
     const focusedW = await active();
     await evaluate(`qa.update('P-focus',p=>{p.items=[];p.summary.structuralRevision++});true`);
@@ -1003,16 +860,20 @@ try {
     const emptyFocus = await guest<boolean>('panel', `return d.activeElement?.matches('.ap-tasks-h')`);
     await evaluate(`qa.update('P-focus',p=>{p.items=${javascriptLiteral(CORE_ITEMS)};p.summary.structuralRevision++});true`);
     await repainted('same IDs reintroduced');
-    const back = await guest('panel', `return {z:d.querySelector('${art} [data-testid="group-toggle-Z"]').open,heading:d.activeElement?.matches('.ap-tasks-h'),active:d.activeElement?.dataset?.testid??null}`);
+    const back = await guest('panel', `return {doneOpen:d.querySelector('${doneFold}').open,heading:d.activeElement?.matches('.ap-tasks-h'),active:d.activeElement?.dataset?.testid??null}`);
     race.emptyThenSameIds = { focusedBefore: focusedW, focusAtTasksWhenEmpty: emptyFocus, ...back };
-    check('Q6:complete-empty-detail-not-a-loading-gap', focusedW === 'item-W' && emptyFocus && back.z === true && back.heading === true && back.active !== 'item-W', race.emptyThenSameIds);
+    results.push({ id: 'Q6:complete-empty-detail-not-a-loading-gap', pass: focusedW === 'item-W' && emptyFocus && !back.doneOpen && back.heading === true && back.active !== 'item-W', detail: race.emptyThenSameIds });
     // Narrow board: explicit selection reveals once, a jump scrolls once, a poll scrolls nowhere.
     await show('page', 360);
+    await evaluate(`frame('page').style.height='430px';true`);
+    await wait('page', `w.innerHeight===430`, 'short narrow board');
     await click('page', '[data-testid="plan-row-P-many"]');
     await prepareProgress('page');
-    await wait('page', `d.querySelector('article[data-testid="plan-P-many"] [data-testid="focus-controls"]')`);
+    await evaluate(`qa.update('P-many',p=>{p.items.find(i=>i.id==='K8').dependencies=['K1']});true`);
+    await wait('page', `d.querySelector('article[data-testid="plan-P-many"]')?.dataset.revision===String(qa.plan('P-many').summary.revision)&&d.querySelector('article[data-testid="plan-P-many"] .ap-tasks[data-complete]')`);
     await frameRaf('page');
-    await click('page', `article[data-testid="plan-P-many"] [data-testid="focus-jump-working"] button`);
+    await progressUi.expand('page', 'K8');
+    await click('page', '[data-testid="item-K8"] [data-dep="K1"] button');
     await wait('page', `d.activeElement?.dataset.testid==='item-K1'`, 'narrow jump K1');
     await frameRaf('page');
     const jumpTop = await guest<number>('page', `return d.scrollingElement.scrollTop`);
@@ -1033,8 +894,8 @@ try {
       await prepareProgress('panel');
       await wait('panel', `d.querySelector('${art} .ap-tasks[data-complete][data-readiness="ready"]')`, 'rail P-focus readiness');
       await progressUi.expand('panel','B1');
-      await evaluate(`frame('panel').style.height='320px';true`);
-      await wait('panel', `w.innerHeight===320`, 'short rail frame');
+      await evaluate(`frame('panel').style.height='240px';true`);
+      await wait('panel', `w.innerHeight===240`, 'short rail frame for expanded facts');
       await guest('panel', `d.activeElement?.blur?.();d.querySelector('${art} [data-testid="needs-you-facts-B1"]').scrollIntoView({block:'start'});return true`);
       await frameRaf('panel');
       const view = () => guest<{ top: number; section: number; ref: number; readiness: number; firstTask: number; viewport: number }>('panel', `const a=d.querySelector('${art}'),facts=a.querySelector('[data-testid="needs-you-facts-B1"]');return {top:d.scrollingElement.scrollTop,section:facts.getBoundingClientRect().top,ref:facts.firstElementChild.getBoundingClientRect().top,readiness:facts.getBoundingClientRect().height,firstTask:a.querySelector('[data-testid="item-toggle-N"] > summary').getBoundingClientRect().top,viewport:d.documentElement.clientHeight}`);
@@ -1057,75 +918,57 @@ try {
 
     // ================================================================ Q7 widths, themes, motion, zoom/reflow and states
     const visual: Record<string, unknown> = {};
-    // Rail 280, dark, both filters active; the participant popup stays inside the frame.
+    // Rail 280, dark: the current List filter indicates its state and fits with the view buttons.
     await evaluate(`qa.theme('dark');true`);
     await show('panel', 280);
     await context('A');
     await prepareProgress('panel');
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-controls"]')`);
-    await click('panel', `${art} [data-testid="focus-mode-unfinished"] button`);
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode==='unfinished'`);
-    await pickPart('panel', 'Review session', 's:B');
-    check('Q7:rail-280-active-filters-apparent', await guest<boolean>('panel', `const a=d.querySelector('${art}');return a.querySelector('[data-testid="focus-mode-unfinished"] button').getAttribute('aria-pressed')==='true'&&a.querySelector('${P} .oc-sdk-trigger-value').textContent==='Review session'&&/Participant Review session/.test(a.querySelector('[data-testid="focus-summary"]').textContent)`));
+    await setUnfinished('panel', true);
+    check('Q7:rail-280-active-filter-apparent', await fmode('panel') === 'unfinished' && await guest<boolean>('panel', `return /Unfinished/.test(d.querySelector('${art} [data-testid="focus-summary"]').textContent)`));
     await shot('panel', 'rail-280-dark');
-    const popup = await openOptions('panel', P);
-    const fit = await guest('panel', `const r=d.querySelector('.oc-sdk-popup').getBoundingClientRect();return {left:r.left,right:r.right,width:d.documentElement.clientWidth}`);
-    check('Q7:rail-280-popup-fits', fit.left >= 0 && fit.right <= fit.width + 0.5 && popup.length === 6, fit);
-    await shot('panel', 'participant-popup-280-dark', null);
-    await key('Escape');
-    await wait('panel', `!d.querySelector('.oc-sdk-popup [role="listbox"]')`);
     // Board 360 light and 1100 dark.
     await evaluate(`qa.theme('light');true`);
     await show('page', 360);
     await click('page', '[data-testid="plan-row-P-focus"][data-source="source-focus"]');
     await prepareProgress('page');
-    await wait('page', `d.querySelector('${P}')`);
-    await click('page', `${art} [data-testid="focus-mode-unfinished"] button`);
-    await wait('page', `d.querySelector('${art} [data-testid="focus-mode"]').dataset.mode==='unfinished'`);
+    await setUnfinished('page', true);
     await shot('page', 'page-360-light');
     await evaluate(`qa.theme('dark');true`);
     await show('page', 1100);
-    await wait('page', `d.querySelector('${P}')`);
-    await pickPart('page', 'Session C', 's:C');
+    check('Q7:board-resize-keeps-unfinished', await fmode('page') === 'unfinished');
     await shot('page', 'page-1100-dark');
     // Closed lifecycles: same predicates, historical wording, no readiness or motion; long untrusted titles wrap as text.
     await evaluate(`qa.theme('light');true`);
     const closedArt = 'article[data-testid="plan-P-closed"]';
     await click('page', '[data-testid="plan-row-P-closed"]');
     await prepareProgress('page');
-    await wait('page', `d.querySelector('${closedArt} [data-testid="focus-controls"]')`, 'cancelled plan');
-    await click('page', `${closedArt} [data-testid="focus-mode-unfinished"] button`);
-    await wait('page', `d.querySelector('${closedArt} [data-testid="focus-mode"]').dataset.mode==='unfinished'`);
-    const closed = await guest('page', `const a=d.querySelector('${closedArt}');return {matched:[...a.querySelectorAll('li[data-focus="match"]')].map(n=>n.dataset.testid),readiness:!!a.querySelector('.ap-tasks[data-readiness="ready"]'),motion:a.dataset.motion??null,jump:a.querySelector('[data-testid="focus-jump-working"]').textContent,lead:/Last reported/.test(a.querySelector('[data-testid="group-CG"] summary').textContent),markup:a.querySelectorAll('.ap-trow-title *, .ap-plan-title *').length,literal:/<b>not markup<\\/b>/.test(a.textContent),animations:d.getAnimations().length}`);
+    await setUnfinished('page', true);
+    const closed = await guest('page', `const a=d.querySelector('${closedArt}'),working=a.querySelector('[data-testid="progress-group-now"]');return {matched:[...a.querySelectorAll('li[data-focus="match"]')].map(n=>n.dataset.testid).sort(),readiness:!!a.querySelector('.ap-tasks[data-readiness="ready"]'),motion:a.dataset.motion??null,lead:working?.querySelector('h4')?.textContent==='In progress'&&!!working.querySelector('[data-testid="item-C2"][data-status="working"]'),markup:d.querySelectorAll('.ap-trow-title *, .ap-plan-title *').length,literal:/<b>not markup<\\/b>/.test(a.textContent),animations:d.getAnimations().length}`);
     visual.cancelled = closed;
-    check('Q7:closed-cancelled-reading-controls', same(closed.matched, ['item-C2', 'item-C3', 'item-C4']) && !closed.readiness && closed.motion === null && /Jump to reported in progress \(1\)/.test(closed.jump) && closed.lead && closed.markup === 0 && closed.literal && closed.animations === 0, closed);
+    check('Q7:closed-cancelled-reading-controls', same(closed.matched, ['item-C2', 'item-C3', 'item-C4']) && !closed.readiness && closed.motion === null && closed.lead && closed.markup === 0 && closed.literal && closed.animations === 0, closed);
     await shot('page', 'closed-unfinished');
     await click('page', '[data-testid="plan-row-P-finished"]');
     await prepareProgress('page');
-    await wait('page', `d.querySelector('article[data-testid="plan-P-finished"] [data-testid="focus-controls"]')`);
-    await click('page', `article[data-testid="plan-P-finished"] [data-testid="focus-mode-unfinished"] button`);
+    await setUnfinished('page', true);
     await wait('page', `d.querySelector('article[data-testid="plan-P-finished"] [data-testid="focus-empty"]')`, 'finished: no unfinished matches');
-    check('Q7:closed-finished-no-matches-state', await guest<boolean>('page', `const a=d.querySelector('article[data-testid="plan-P-finished"]');return !!a.querySelector('[data-testid="focus-clear"]')&&a.querySelector('[data-testid="focus-jump-working"] button').disabled&&/No tasks reported in progress/.test(a.querySelector('[data-testid="focus-jump-working"]').textContent)&&a.querySelector('[data-testid="counts"]').dataset.done==='2'`));
+    check('Q7:closed-finished-no-matches-state', await guest<boolean>('page', `const a=d.querySelector('article[data-testid="plan-P-finished"]');return !!a.querySelector('[data-testid="focus-clear"]')&&!a.querySelector('li[data-focus="match"]')&&d.querySelector('[data-testid="counts"]').dataset.done==='2'`));
     await click('page', '[data-testid="plan-row-P-failed"]');
     await prepareProgress('page');
-    await wait('page', `d.querySelector('article[data-testid="plan-P-failed"] [data-testid="focus-controls"]')`);
-    await click('page', `article[data-testid="plan-P-failed"] [data-testid="focus-mode-unfinished"] button`);
-    await wait('page', `d.querySelector('article[data-testid="plan-P-failed"] [data-testid="focus-mode"]').dataset.mode==='unfinished'`);
-    check('Q7:closed-failed-keeps-unfinished-records', same(await guest('page', `return [...d.querySelectorAll('article[data-testid="plan-P-failed"] li[data-focus="match"]')].map(n=>n.dataset.testid)`), ['item-C2', 'item-C3', 'item-C4']) && /Jump to reported blocked \(2\)/.test(await guest<string>('page', `return d.querySelector('article[data-testid="plan-P-failed"] [data-testid="focus-jump-blocked"]').textContent`)));
+    await setUnfinished('page', true);
+    check('Q7:closed-failed-keeps-unfinished-records', same(await guest('page', `return [...d.querySelectorAll('article[data-testid="plan-P-failed"] li[data-focus="match"]')].map(n=>n.dataset.testid).sort()`), ['item-C2', 'item-C3', 'item-C4']) && await guest<number>('page', `return d.querySelectorAll('article[data-testid="plan-P-failed"] li[data-status="blocked"]:not([hidden])').length`) === 2);
     // Empty and group-only plans (360 dark).
     await evaluate(`qa.theme('dark');true`);
     await show('page', 360);
     await click('page', '[data-testid="plan-row-P-empty"]');
+    await prepareProgress('page');
     await wait('page', `d.querySelector('article[data-testid="plan-P-empty"] .ap-tasks')&&!d.querySelector('article[data-testid="plan-P-empty"] [data-testid="detail-loading"]')`, 'empty plan');
     check('Q7:empty-plan-honest', await guest<boolean>('page', `const a=d.querySelector('article[data-testid="plan-P-empty"]');return /This plan has no tasks yet/.test(a.textContent)&&!a.querySelector('[data-testid="focus-controls"]')`));
     await shot('page', 'empty', 'article[data-testid="plan-P-empty"]');
     await click('page', '[data-testid="plan-row-P-groups"]');
     await prepareProgress('page');
-    await wait('page', `d.querySelector('article[data-testid="plan-P-groups"] [data-testid="focus-controls"]')`, 'group-only plan');
-    await click('page', `article[data-testid="plan-P-groups"] [data-testid="focus-mode-unfinished"] button`);
-    await wait('page', `d.querySelector('article[data-testid="plan-P-groups"] [data-testid="focus-mode"]').dataset.mode==='unfinished'`);
+    await setUnfinished('page', true);
     check('Q7:group-only-plan-honest', await guest<boolean>('page', `const a=d.querySelector('article[data-testid="plan-P-groups"]');return !!a.querySelector('[data-testid="focus-no-tasks"]')&&!a.querySelector('[data-testid="focus-empty"]')&&a.querySelector('[data-testid="group-Y0"]').hidden`));
-    await click('page', `article[data-testid="plan-P-groups"] [data-testid="focus-mode-all"] button`);
+    await setUnfinished('page', false);
     await wait('page', `!d.querySelector('article[data-testid="plan-P-groups"] [data-testid="group-Y0"]').hidden`, 'groups shown again');
     await shot('page', 'group-only', 'article[data-testid="plan-P-groups"]');
     // A task-parent's own people remain source-safe and once in its expanded facts.
@@ -1152,30 +995,34 @@ try {
     const boundParent = await relayFacts('panel', relayArt('source-focus'));
     visual.taskParentBound = boundParent;
     check('Q5:task-parent-relay-bound-in-expanded-facts', boundParent.open && boundParent.count === 1 && boundParent.inFacts && boundParent.visible && boundParent.relay === 'Planner session, relayed for Session C' && /Review session/.test(boundParent.chip), boundParent);
-    await shot('panel', 'task-parent-relay-280-dark', `${relayArt('source-focus')} [data-testid="focus-controls"]`);
+    await shot('panel', 'task-parent-relay-280-dark', `${relayArt('source-focus')} [data-testid="task-facts-TP"]`);
     await context('A');
     await prepareProgress('panel');
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-controls"]')`, 'rail A after relay check', 15_000);
+    await wait('panel', `d.querySelector('${art} .ap-tasks[data-complete]')`, 'rail A after relay check', 15_000);
     // Stale list (rail 360 dark): last reported data stays readable and navigable, explicitly qualified.
     await show('panel', 360);
     await evaluate('qa.failList=true;true');
     await wait('panel', `d.querySelector('[data-testid="stale-banner"]')`, 'stale banner', 15_000);
-    const stale = await guest('panel', `const a=d.querySelector('${art}');return {controls:!!a.querySelector('[data-testid="focus-controls"]'),readinessStale:a.querySelector('[data-testid="progress-qualifiers"]')?.dataset.stale??null,motion:a.dataset.motion??null}`);
+    const stale = await guest('panel', `const a=d.querySelector('${art}');return {controls:!!d.querySelector('${unfinished}'),ready:!!a.querySelector('.ap-tasks[data-readiness="ready"]'),qualified:d.querySelector('[data-testid="stale-banner"]').textContent.includes('may be out of date'),motion:a.dataset.motion??null}`);
     visual.stale = stale;
-    check('Q7:stale-qualified-and-readable', stale.controls && stale.readinessStale === 'true' && stale.motion === null, stale);
+    check('Q7:stale-qualified-and-readable', stale.controls && stale.ready && stale.qualified && stale.motion === null, stale);
     await shot('panel', 'stale-error', null);
+    await progressUi.openAdvancedRail();
+    check('Q7:stale-readiness-qualified', await guest('panel', `return !!d.querySelector('[data-testid="advanced-details"] [data-testid="progress-qualifiers"][data-stale="true"] [data-testid="readiness-stale"]')`));
     await evaluate('qa.failList=false;true');
     await wait('panel', `!d.querySelector('[data-testid="stale-banner"]')`, 'fresh again', 15_000);
+    check('Q7:recovery-clears-stale-readiness', await guest('panel', `return !!d.querySelector('[data-testid="advanced-details"] [data-testid="progress-qualifiers"][data-readiness="ready"]')&&!d.querySelector('[data-testid="advanced-details"] [data-testid="readiness-stale"]')`));
+    await progressUi.closeAdvancedRail();
     // Normal-motion sample: motion only where it already existed; the task view adds none and jumps stay instant.
     await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     await evaluate(`qa.theme('light');true`);
     await show('page', 1100);
     await click('page', '[data-testid="plan-row-P-many"]');
     await prepareProgress('page');
-    await wait('page', `d.querySelector('article[data-testid="plan-P-many"] [data-testid="focus-controls"]')`);
     await frameRaf('page');
-    await click('page', `article[data-testid="plan-P-many"] [data-testid="focus-jump-working"] button`);
-    await wait('page', `d.activeElement?.closest('ul.ap-items')`, 'normal-motion jump');
+    await progressUi.expand('page', 'K8');
+    await click('page', '[data-testid="item-K8"] [data-dep="K1"] button');
+    await wait('page', `d.activeElement?.dataset.testid==='item-K1'`, 'normal-motion prerequisite reveal');
     const motion = await guest('page', `const a=d.querySelector('article[data-testid="plan-P-many"]'),r=d.activeElement.getBoundingClientRect();return {reduced:w.matchMedia('(prefers-reduced-motion: reduce)').matches,motion:a.dataset.motion??null,planAnimations:d.getAnimations().length,taskViewAnimations:d.getAnimations().filter(x=>!(x instanceof w.CSSTransition)&&(x.effect?.target?.closest?.('.ap-focus')||x.effect?.target?.matches?.('li[data-nav-target],.ap-items li:focus'))).length,kitTransitions:d.getAnimations().filter(x=>x instanceof w.CSSTransition&&x.effect?.target?.closest?.('.ap-focus')).length,animated:[...new Set(d.getAnimations().map(x=>x.effect?.target?.className||x.effect?.target?.tagName))],inView:r.top>=0&&r.bottom<=w.innerHeight}`);
     visual.normalMotion = motion;
     check('Q7:normal-motion-sample', motion.reduced === false && motion.motion === 'on' && motion.taskViewAnimations === 0 && motion.inView, motion);
@@ -1185,14 +1032,14 @@ try {
     await show('page', 550);
     await click('page', '[data-testid="plan-row-P-focus"][data-source="source-focus"]');
     await prepareProgress('page');
-    await wait('page', `d.querySelector('${art} [data-testid="focus-controls"]')`);
-    await guest('page', `d.querySelector('${art} [data-testid="focus-jump-blocked"] button').focus();return true`);
+    await progressUi.expand('page', 'L');
+    await guest('page', `d.querySelector('${art} [data-testid="item-L"] [data-dep="D"] button').focus();return true`);
     await key('Enter');
-    await wait('page', `['item-B1','item-R'].includes(d.activeElement?.dataset.testid)`, 'keyboard jump at 200%');
+    await wait('page', `d.activeElement?.dataset.testid==='item-D'`, 'keyboard reveal at 200%');
     const zoomPage = await guest('page', `return {width:d.documentElement.clientWidth,dpr:w.devicePixelRatio}`);
     await shot('page', 'zoom-200');
     await show('panel', 180);
-    await wait('panel', `d.querySelector('${art} [data-testid="focus-controls"]')`);
+    await wait('panel', `d.querySelector('${art} .ap-tasks[data-complete]')`);
     const zoomRail = await guest('panel', `return {width:d.documentElement.clientWidth,dpr:w.devicePixelRatio}`);
     await shot('panel', 'zoom-200-rail');
     visual.zoom = { method: 'reflow emulation: CSS layout width halved (board 1100→550, rail 360→180) at deviceScaleFactor 2, same physical capture size', page: zoomPage, rail: zoomRail };
@@ -1206,7 +1053,8 @@ try {
     await show('panel', 360);
     await context('S');
     if (!baseline) await prepareProgress('panel');
-    await wait('panel', `d.querySelectorAll('${ROWS}').length===1000`, 'scale again', 20_000);
+    if (!baseline) await prepareProgress('panel');
+    await wait('panel', `d.querySelectorAll('${ROWS}').length===${completeRows}`, 'scale again', 20_000);
     const blank = await c.send('Target.createTarget', { url: 'about:blank' });
     await evaluate('new Promise(r=>setTimeout(r,300))');
     let method = 'second browser tab activated';
@@ -1261,7 +1109,8 @@ try {
   await exited;
   server.close(); server.closeAllConnections();
   const environment = { evidenceClass: 'synthetic SDK/service, isolated headless Linux Chromium, current guest bundles', browser: browserVersion, reducedMotion: true, nativeHostProof: false };
-  const passed = !failure && results.every((r) => r.pass);
+  if (!failure) failure = results.find(r => !r.pass)?.id ?? null;
+  const passed = !failure;
   const performance = { mode: baseline ? 'baseline' : 'candidate', ...environment, passed, failure, measurements: perf, note: 'Diagnostic measurements on one machine; no latency SLA is implied.' };
   writeFileSync(join(artifacts, 'performance.json'), `${JSON.stringify(performance, null, 2)}\n`);
   writeFileSync(join(artifacts, 'request-results.json'), `${JSON.stringify({ mode: performance.mode, ...environment, passed, failure, requests: requestFacts, results: results.filter((r) => r.id.startsWith('Q8:')) }, null, 2)}\n`);

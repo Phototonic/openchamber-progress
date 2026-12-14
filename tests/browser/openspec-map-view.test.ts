@@ -83,6 +83,7 @@ test('the approved card, apply and unlock words are used as approved in all thre
     unlockOne: ['Can be written now: {ready}. Writing it unlocks {next}.', 'Сейчас можно писать: {ready}. После него откроется {next}.', '现在可以编写：{ready}。写好后即可编写 {next}。'],
     unlockApply: ['Every artifact is written. Tasks can be worked on.', 'Все артефакты написаны. Можно выполнять задачи.', '所有工件均已写好，可以开始执行任务。'],
     artifactsUnknown: ['The artifacts are not known: this change uses a schema that could not be read.', 'Артефакты неизвестны: не удалось прочитать схему этого изменения.', '工件未知：无法读取此变更使用的架构。'],
+    mapTooLarge: ['This change is too large to draw on the Map. List shows its tasks.', 'Изменение слишком велико для карты. Его задачи показаны в списке.', '此变更过大，无法在地图上绘制。可在列表中查看其任务。'],
     noTasksYet: ['no tasks yet', 'задач пока нет', '暂无任务'],
     noTaskTracking: ['no task list', 'без списка задач', '无任务列表'],
     tasksNotKnown: ['tasks not known', 'задачи неизвестны', '任务未知'],
@@ -224,7 +225,7 @@ test('unknown artifacts: a schema that could not be read says so and why; any ot
   const schema = reading('custom', null, ['tasks'], notWritten, { gaps: [{ reason: 'schema-unresolved' }] as ChangeReading['gaps'] });
   const map = changeMap(schema, { complete: false, reasons: ['schema-unresolved'] }, 'en', 'rail');
   assert.deepEqual(map, { known: false, text: 'The artifacts are not known: this change uses a schema that could not be read.' });
-  assert.equal(unknownText('budget-reached', 'ru'), 'Артефакты неизвестны: их не удалось прочитать.');
+  assert.equal(unknownText('budget-reached', 'ru'), 'Изменение слишком велико для карты. Его задачи показаны в списке.');
   assert.equal(unknownText(null, 'zh-CN'), '工件未知：无法读取。');
 });
 

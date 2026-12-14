@@ -39,6 +39,7 @@ const membership = await needsYouMembershipIntegration(SRC, S.M, S.C1, true);
 const word = await stateWordIntegration(SRC, S.M);
 const assets = createGuestAssets({ source: process.argv.includes('--source') });
 let fail = false, unsupported = false, rulePhase = false, wordPhase = false, incompleteZero = false;
+let holdProgress: Promise<void> | null = null;
 const failFirstContinuation = new Set<string>();
 const project = { id: 'example', name: 'Example', directory: '/fixture/Alpha' };
 const sessions = [S.M, S.U].map(id => ({ id, title: 'Example session', parentId: null, projectId: project.id, directory: project.directory, createdAt: 1, updatedAt: 2, archivedAt: null, worktree: null, activity: 'idle', outcome: null, items: [] }));
@@ -55,7 +56,7 @@ const snapshot=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:[p
 addEventListener('message',async e=>{const node=[...document.querySelectorAll('iframe')].find(n=>n.contentWindow===e.source),m=e.data;if(!node||m.channel!=='openchamber.sdk')return;const f=node.dataset.frame,result=payload=>send(f,{type:'result',id:m.id,ok:true,payload});qa.messages.push({type:m.type,payload:m.type==='open-session'?m.payload:undefined});
 if(m.type==='hello')ready(f);
 else if(m.type==='workspace-subscribe'){result();send(f,{type:'workspace',payload:{subscriptionId:m.payload.subscriptionId,snapshot:snapshot(m.payload.query)}})}
-else if(m.type==='storage'){const q=m.payload,k=(q.scope==='device'?'device':f)+':'+q.key;if(q.op==='set')qa.storage.set(k,q.value);if(q.op==='delete')qa.storage.delete(k);const reply=()=>result({storage:true,op:q.op,found:qa.storage.has(k),value:qa.storage.get(k),...(q.op==='keys'?{keys:[]}:{})});if(f==='panel'&&q.op==='get'&&q.key==='progress-view.v1'&&qa.holdStorage)qa.pendingStorage.push(reply);else reply()}
+else if(m.type==='storage'){const q=m.payload,k=(q.scope==='device'?'device':f)+':'+q.key;const panelDevice=f==='panel'&&k==='device:progress-view.v1';const reply=()=>{if(panelDevice&&(q.op==='get'&&qa.failDeviceRead||q.op==='set'&&qa.failDeviceWrite)){send(f,{type:'result',id:m.id,ok:false,code:'HOST_UNAVAILABLE',error:'Synthetic device refusal'});return;}if(q.op==='set')qa.storage.set(k,q.value);if(q.op==='delete')qa.storage.delete(k);result({storage:true,op:q.op,found:qa.storage.has(k),value:qa.storage.get(k),...(q.op==='keys'?{keys:[]}:{})})};if(panelDevice&&q.op==='get'&&qa.holdStorage)qa.pendingStorage.push(reply);else reply()}
 else if(m.type==='service-request'){qa.requests.push({frame:f,method:m.payload.method,path:m.payload.path,cursor:!!m.payload.query?.cursor,cursorToken:m.payload.query?.cursor});const r=await fetch('/service?frame='+f,{method:'POST',body:JSON.stringify(m.payload)});result(await r.json())}else if(m.id)result()});
 </script>${['panel','page','status'].map(f => `<section data-frame="${f}"><iframe data-frame="${f}" src="/ui/${f}/index.html"></iframe></section>`).join('')}</html>`;
 const server = createServer(async (req, res) => {
@@ -67,6 +68,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname === '/service') {
       let text = ''; for await (const part of req) text += part;
       const q = JSON.parse(text);
+      if (q.path === '/v1/plans' && url.searchParams.get('frame') === 'panel') await holdProgress;
       if (unsupported) { delete q.query?.needsYou; delete q.query?.needsYouTiming; }
       const failWindow = q.path === '/v1/needs-you' && failFirstContinuation.delete(url.searchParams.get('frame') ?? '');
       const r = (fail && q.path === '/v1/plans') || failWindow ? { status: 503, body: { error: 'busy' } } : await (wordPhase ? word : rulePhase ? membership : real).request(q);
@@ -92,8 +94,30 @@ const wait = async (f: string, condition: string, ms = 20000) => {
   if (!ok) throw Error(`Timeout ${f}: ${condition}`);
 };
 const key = async (k: string, shift = false) => { for (const type of ['keyDown', 'keyUp']) await c.send('Input.dispatchKeyEvent', { type, key: k, code: k, modifiers: shift ? 8 : 0, windowsVirtualKeyCode: k === 'Tab' ? 9 : k === 'Escape' ? 27 : k === 'Home' ? 36 : k === 'ArrowDown' ? 40 : 13, ...(k === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}) }); };
-const click = async (f: string, selector: string, touch = false, duringPress?: () => Promise<void>) => {
-   const p = await evaluate<number[]>(`(async()=>{const fr=frame(${js(f)}),selector=${js(selector)};fr.contentDocument.querySelector(selector)?.scrollIntoView({block:'center'});fr.scrollIntoView();await new Promise(r=>requestAnimationFrame(r));const n=fr.contentDocument.querySelector(selector);if(!n)throw Error('Missing '+selector);const a=n.getBoundingClientRect(),b=fr.getBoundingClientRect();if(!a.width||!a.height)throw Error('Hidden '+selector);const x=a.x+b.x+Math.min(12,a.width/2),y=a.y+b.y+Math.min(12,a.height/2);if(!n.contains(fr.contentDocument.elementFromPoint(x-b.x,y-b.y)))throw Error('Obscured '+selector);return [x,y]})()`);
+const click = async (f: string, selector: string, touch = false, duringPress?: () => Promise<void>, settle = false) => {
+  const p = await evaluate<number[]>(`(async()=>{
+    const fr=frame(${js(f)}),selector=${js(selector)},doc=fr.contentDocument;
+    doc.querySelector(selector)?.scrollIntoView({block:'center'});fr.scrollIntoView();
+    let last,reason='Missing';
+    for(let i=0;i<${settle ? 30 : 1};i++){
+      await new Promise(r=>requestAnimationFrame(r));
+      const n=doc.querySelector(selector);
+      if(n){
+        const a=n.getBoundingClientRect(),b=fr.getBoundingClientRect();
+        const px=a.x+Math.min(12,a.width/2),py=a.y+Math.min(12,a.height/2),x=b.x+px,y=b.y+py;
+        if(!a.width||!a.height)reason='Hidden';
+        else if(!n.contains(doc.elementFromPoint(px,py))||document.elementFromPoint(x,y)!==fr)reason='Obscured';
+        else{
+          if(!${settle}||(last?.node===n&&last.x===x&&last.y===y))return [x,y];
+          last={node:n,x,y};
+          reason='Unstable';
+          continue;
+        }
+      }else reason='Missing';
+      last=undefined;
+    }
+    throw Error(reason+' '+selector);
+  })()`);
   if (touch) { await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: p[0], y: p[1] }] }); await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
   else for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
     await c.send('Input.dispatchMouseEvent', { type, x: p[0], y: p[1], button: 'left', clickCount: 1 });
@@ -103,6 +127,36 @@ const click = async (f: string, selector: string, touch = false, duringPress?: (
 const tabTo = async (f: string, selector: string, backwards = false) => { await guest(f, 'w.focus();return true'); for (let i = 0; i < 100; i++) { if (await guest<boolean>(f, `return !!d.activeElement?.matches(${js(selector)})`)) return; await key('Tab', backwards); } throw Error(`Tab never reached ${selector}`); };
 const progressUi = progressInput({ guest, wait: (surface, condition, _label, ms) => wait(surface, condition, ms), click });
 const shot = async (name: string) => { const r = await c.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }); writeFileSync(join(artifacts, `${name}.png`), Buffer.from(r.data, 'base64')); };
+const footerRetry = '[data-testid="rail-footer"] [data-testid="needs-you-retry"] button';
+const controlSelectors = [
+  '[data-testid="plan-view-list"] button[aria-pressed="true"]',
+  '[data-testid="plan-view-map"] button[aria-pressed="false"]',
+  '[data-testid="stale-banner"] button',
+  footerRetry,
+];
+const controlContrast = (selectors = controlSelectors) => guest<{ ratio: number; color: string; opacity: string }[]>('panel', `
+  const pixel=()=>{const c=d.createElement('canvas');c.width=c.height=1;return c.getContext('2d',{willReadFrequently:true})};
+  const x=pixel(), ink=pixel();
+  const paint=(ctx,color)=>{ctx.fillStyle=color;ctx.fillRect(0,0,1,1)};
+  const lum=rgb=>rgb.reduce((s,v,i)=>{v/=255;return s+(v<=.04045?v/12.92:((v+.055)/1.055)**2.4)*[.2126,.7152,.0722][i]},0);
+  return ${js(selectors)}.map(selector=>{
+    const n=d.querySelector(selector);
+    const button=w.getComputedStyle(n), color=w.getComputedStyle(n.lastElementChild??n).color;
+    const layers=[];for(let a=n.parentElement;a;a=a.parentElement)layers.unshift(w.getComputedStyle(a).backgroundColor);
+    if(button.backgroundImage!=='none')throw Error('Measure the button without its hover/focus overlay: '+selector);
+    const rendered=text=>{
+      x.clearRect(0,0,1,1);ink.clearRect(0,0,1,1);
+      for(const layer of layers)paint(x,layer);
+      paint(ink,button.backgroundColor);
+      if(text)paint(ink,color);
+      x.globalAlpha=Number(button.opacity);x.drawImage(ink.canvas,0,0);x.globalAlpha=1;
+      return [...x.getImageData(0,0,1,1).data].slice(0,3);
+    };
+    const foreground=rendered(true),background=rendered(false),a=lum(foreground),b=lum(background);
+    return {selector,foreground,background,ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05),
+      color,fill:button.backgroundColor,opacity:button.opacity};
+  });
+`);
 const count = (n: number) => `d.querySelector('[data-testid="needs-you-count"]')?.dataset.count==='${n}'`;
 const row = (id: string) => `[data-testid="needs-you-row"][data-task="${id}"]`;
 const open = (id: string) => `${row(id)} .ap-inbox-open`;
@@ -111,6 +165,147 @@ const sheet = async (show = true) => {
   if (await guest<boolean>('panel', `return d.querySelector('[data-testid="needs-you-toggle"]')?.getAttribute('aria-expanded')===${js(String(!show))}`)) await click('panel', '[data-testid="needs-you-toggle"]');
   await wait('panel', show ? `!!d.querySelector('[data-testid="needs-you-sheet"]')` : `!d.querySelector('[data-testid="needs-you-sheet"]')`);
 };
+const live = `d.querySelector('[data-testid="frame-status"]')`;
+const focusAt = (selector: string) => `d.activeElement?.matches(${js(selector)})`;
+const retryBusy = (selector: string) => `d.querySelector(${js(selector)})?.matches('[aria-busy="true"][aria-disabled="true"]')`;
+const retryFailed = `d.querySelector('[data-testid="footer-retry-failed"]')`;
+const painted = () => guest('panel', 'return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(resolve)))');
+const announceLog = () => guest('panel', `
+  w.observeOutcomes?.disconnect();w.outcomes=[];
+  w.observeOutcomes=new w.MutationObserver(()=>{const text=${live}.textContent;if(text)w.outcomes.push(text)});
+  w.observeOutcomes.observe(${live},{childList:true});return true`);
+const themes = async (name: string) => {
+  for (const darkMode of [false, true]) {
+    await evaluate(`qa.dark=${darkMode};qa.ready();true`);
+    await wait('panel', `d.documentElement.dataset.ocTheme===${js(darkMode ? 'dark' : 'light')}`);
+    await shot(`${name}-${darkMode ? 'dark' : 'light'}`);
+  }
+};
+const locales = ['en', 'ru', 'zh-CN'] as const;
+
+async function verifyRailHideFailure() {
+  const hide = `${row('task-a')} [data-testid="needs-you-hide"] button`;
+  await announceLog();
+  await evaluate('qa.failDeviceWrite=true;true');
+  for (const [index, locale] of locales.entries()) {
+    await evaluate(`qa.locale=${js(locale)};qa.ready();true`);
+    await wait('panel', `d.documentElement.lang===${js(locale)}`);
+    await tabTo('panel', hide); await key('Enter');
+    const error = `d.querySelector('[data-testid="needs-you-sheet"] [data-testid="needs-you-hide-error"]')`;
+    await wait('panel', `${error} && ${live}?.textContent===${error}.textContent`);
+    check(`hide-failed-in-sheet-${locale}`, await guest('panel', `return ${focusAt(hide)} && ${count(2)} && !d.querySelector('[data-testid="needs-you-undo-hide"]')`));
+    await themes(`hide-failed-${locale}`);
+    check(`hide-announced-once-${locale}`, await guest('panel', `return w.outcomes.length===${index + 1}`));
+  }
+  await evaluate("qa.failDeviceWrite=false;qa.locale='en';qa.dark=false;qa.ready();true");
+  await wait('panel', `d.documentElement.lang==='en' && d.documentElement.dataset.ocTheme==='light'`);
+}
+
+async function verifyRailRetries() {
+  const progress = footerRetry, saved = '[data-testid="needs-you-device-retry"] button';
+  await announceLog();
+  fail = true;
+  await wait('panel', `!!d.querySelector(${js(progress)})`);
+  check('failed-read-not-empty', await guest('panel', `return !!d.querySelector('[data-testid="needs-you-stale"]')`));
+  await verifyStaleControlContrast();
+  for (const [index, locale] of locales.entries()) {
+    await evaluate(`qa.locale=${js(locale)};qa.ready();true`);
+    await wait('panel', `d.documentElement.lang===${js(locale)}`);
+    let release!: () => void;
+    holdProgress = new Promise(resolve => { release = resolve; });
+    const listReads = `qa.requests.filter(q=>q.frame==='panel'&&q.path==='/v1/plans').length`;
+    const refreshes = `qa.requests.filter(q=>q.frame==='panel'&&q.path==='/health').length`;
+    const before = await evaluate<number>(listReads), beforeRefreshes = await evaluate<number>(refreshes);
+    await tabTo('panel', progress); await key('Enter');
+    await wait('panel', retryBusy(progress));
+    await wait('panel', `${listReads}>${before}`);
+    if (locale === 'en') await verifyBusyRetryContrast(progress);
+    await key('Enter'); await themes(`progress-busy-${locale}`);
+    check(`progress-busy-focus-${locale}`, await guest('panel', `return ${focusAt(progress)} && ${retryBusy(progress)} && ${listReads}===${before + 1}`));
+    holdProgress = null; release();
+    await wait('panel', `${retryFailed} && ${live}?.textContent.startsWith(${retryFailed}.textContent)`);
+    check(`progress-failed-focus-${locale}`, await guest('panel', `return ${focusAt(progress)} && !(${retryBusy(progress)})`));
+    // The existing busy GET path allows one transport retry within one refresh, not another refresh.
+    const observed = await guest<{ announcements: number; refreshes: number; listReads: number }>('panel', `return {announcements:w.outcomes.length,refreshes:${refreshes}-${beforeRefreshes},listReads:${listReads}-${before}}`);
+    check(`progress-announced-once-${locale}`, observed.announcements === index + 1 && observed.refreshes === 1, observed);
+    check(`progress-list-read-bound-${locale}`, observed.listReads <= 2, observed);
+    await themes(`progress-failed-${locale}`);
+  }
+  await evaluate("qa.locale='en';qa.dark=false;qa.ready();true");
+  await wait('panel', `d.documentElement.lang==='en'`);
+  fail = false;
+  await key('Enter');
+  await wait('panel', `${focusAt('[data-testid="needs-you-toggle"]')} && ${live}?.textContent.includes('Progress loaded again')`);
+  check('retry-success-focuses-entry-with-notice', await guest('panel', `return d.querySelector('[data-testid="focus-handoff-notice"]')?.textContent.includes('Progress loaded again')`));
+
+  await announceLog();
+  await evaluate('qa.failDeviceRead=true;true');
+  await wait('panel', `!!d.querySelector(${js(saved)})`);
+  for (const [index, locale] of locales.entries()) {
+    await evaluate(`qa.locale=${js(locale)};qa.holdStorage=true;qa.ready();true`);
+    await wait('panel', `d.documentElement.lang===${js(locale)}`);
+    await tabTo('panel', saved); await key('Enter');
+    await wait('panel', `${retryBusy(saved)} && qa.pendingStorage.length>0`);
+    await key('Enter'); await themes(`device-busy-${locale}`);
+    check(`device-busy-focus-${locale}`, await guest('panel', `return ${focusAt(saved)} && ${retryBusy(saved)}`));
+    await evaluate('qa.holdStorage=false;qa.pendingStorage.splice(0).forEach(reply=>reply());true');
+    await wait('panel', `${retryFailed} && ${live}?.textContent.startsWith(${retryFailed}.textContent)`);
+    await themes(`device-failed-${locale}`);
+    check(`device-failed-focus-once-${locale}`, await guest('panel', `return ${focusAt(saved)} && w.outcomes.length===${index + 1}`));
+  }
+  await evaluate("qa.failDeviceRead=false;qa.locale='en';qa.dark=false;qa.ready();true");
+  await wait('panel', `d.documentElement.lang==='en'`);
+  await key('Enter');
+  await wait('panel', `${focusAt('[data-testid="needs-you-toggle"]')} && ${live}?.textContent.includes('Choices on this device')`);
+  await painted();
+  check('device-retry-recovers-once', await guest('panel', `return w.outcomes.length===${locales.length + 1} && !d.querySelector(${js(saved)})`));
+}
+
+async function verifyStaleControlContrast() {
+  await progressUi.view('panel', 'list');
+  await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+  await guest('panel', `d.activeElement?.blur()`);
+  const contrast = [];
+  const showTheme = async (locale: string, theme: 'light' | 'dark') => {
+    await evaluate(`qa.locale=${js(locale)};qa.dark=${theme === 'dark'};qa.ready();true`);
+    await wait('panel', `d.documentElement.lang===${js(locale)} && d.documentElement.dataset.ocTheme===${js(theme)} && ${js(controlSelectors)}.every(s=>d.querySelector(s))`);
+  };
+  const settleControls = () => guest('panel', `return Promise.allSettled(${js(controlSelectors)}.flatMap(s=>d.querySelector(s).getAnimations().map(a=>a.finished)))`);
+  for (const locale of ['en', 'zh-CN']) {
+    // Set the language before measuring so a locale repaint cannot hide a theme tween.
+    await showTheme(locale, 'dark');
+    await settleControls();
+    for (const theme of ['light', 'dark'] as const) {
+      await showTheme(locale, theme);
+      await painted();
+      contrast.push({ locale, theme, controls: await controlContrast() });
+      await shot(`stale-controls-${locale}-${theme}`);
+      if (locale === 'en') {
+        await settleControls();
+        contrast.push({ locale, theme, settled: true, controls: await controlContrast() });
+      }
+    }
+  }
+  check('stale-control-label-contrast', contrast.every(({ controls }) => controls.every(c => c.ratio >= 4.5)), contrast);
+}
+
+async function verifyBusyRetryContrast(progress: string) {
+  check('busy-retry-keeps-keyboard-focus', await guest('panel', `return ${focusAt(progress)} && ${retryBusy(progress)}`));
+  // The color sampler composites flat fills, not the kit's focus gradient.
+  // Measure the actual held request at rest, then return to the same control.
+  await guest('panel', `d.activeElement.blur()`);
+  await evaluate('qa.dark=false;qa.ready();true');
+  await wait('panel', `d.documentElement.dataset.ocTheme==='light' && ${retryBusy(progress)}`);
+  const [light] = await controlContrast([progress]);
+  check('light-busy-retry-label-contrast', light.ratio >= 5, light);
+  await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+  await wait('panel', `w.matchMedia('(forced-colors: active)').matches && ${retryBusy(progress)}`);
+  const grayText = await guest<string>('panel', `const n=d.createElement('span');n.style.color='GrayText';d.body.append(n);const color=w.getComputedStyle(n).color;n.remove();return color`);
+  const [forced] = await controlContrast([progress]);
+  check('forced-colors-busy-retry-uses-gray-text', forced.color === grayText && forced.opacity === '1', { grayText, ...forced });
+  await c.send('Emulation.setEmulatedMedia', { features: [] });
+  await tabTo('panel', progress);
+}
 // Plan state word in the rail, board and Work Status: the selected plan's own report leads its
 // header with one word and the whole-plan count, apart from the session or board inbox count.
 const headerFacts = (f: string) => guest(f, `const h=d.querySelector('[data-testid="surface-header"]'),n=h.querySelector('[data-testid="state-word"]'),c=h.querySelector('[data-testid="counts"]'),t=d.querySelector('[data-testid="plan-title"]'),hb=h.getBoundingClientRect(),tb=t.getBoundingClientRect(),cb=c?.getBoundingClientRect(),r=d.createRange();if(n)r.selectNodeContents(n);const ink=n?r.getBoundingClientRect():null;
@@ -314,6 +509,7 @@ try {
   await wait('panel', `d.activeElement?.matches(${js(open('task-a'))}) && d.activeElement.getAttribute('aria-expanded')==='false'`);
   check('escape-closes-and-restores-focus', true);
   await click('panel', open('task-a'));
+  await verifyRailHideFailure();
   await click('panel', `${row('task-a')} [data-testid="needs-you-hide"] button`);
   await wait('panel', count(1));
   await wait('panel', `d.activeElement?.dataset.testid==='needs-you-heading'`);
@@ -402,13 +598,7 @@ try {
   await click('panel', '[data-testid="needs-you-other-plans"] button'); await wait('panel', count(3));
   check('quiet-link-explicitly-widens', true);
   await evaluate(`qa.session=${js(S.M)};qa.ready();true`); await wait('panel', count(2));
-  fail = true; await wait('panel', `!!d.querySelector('[data-testid="needs-you-stale"]')`);
-  check('failed-read-not-empty', await guest('panel', `return !!d.querySelector('[data-testid="needs-you-retry"]')`)); await shot('failed-read'); fail = false;
-  // A successful Retry at the bar removes its line and hands focus to the entry, announcing why.
-  await click('panel', '[data-testid="needs-you-retry"] button');
-  await wait('panel', `!d.querySelector('[data-testid="needs-you-stale"]')`);
-  await wait('panel', `d.activeElement?.dataset.testid==='needs-you-toggle'`);
-  check('retry-success-focuses-entry-with-notice', await guest('panel', `const n=d.querySelector('[data-testid="focus-handoff-notice"]');return d.activeElement?.dataset.testid==='needs-you-toggle'&&!!n&&n.textContent.includes('Progress loaded again')`), await guest('panel', `return {active:d.activeElement?.dataset.testid??d.activeElement?.nodeName,notice:d.querySelector('[data-testid="focus-handoff-notice"]')?.textContent??null}`));
+  await verifyRailRetries();
   failFirstContinuation.add('panel'); failFirstContinuation.add('page');
   real.partial(); await wait('panel', `d.querySelector('[data-testid="needs-you-count"]')?.dataset.exact==='false'`);
   for (const surface of ['panel', 'page']) {
@@ -546,8 +736,18 @@ try {
   await shot('rule-list');
   for (const surface of ['panel', 'page']) {
     await evaluate(`qa.show(${js(surface)},${surface === 'panel' ? 600 : 1200});true`);
-    // Let the board frame take its desktop width before clicking the List tab by its position.
-    if (surface === 'page') { await wait(surface, `w.innerWidth>=1100&&!d.documentElement.hasAttribute('data-device-pointer')`); await progressUi.view(surface, 'list'); }
+    if (surface === 'page') {
+      const list = '[data-testid="plan-view-list"] button';
+      // Showing the desktop frame can remeasure/repaint the retained Map. Width alone
+      // is not an input boundary. Wait for this reading, then for the actual hit target
+      // to survive layout across frames before delivering one native click.
+      await wait(surface, `w.innerWidth>=1100&&!d.documentElement.hasAttribute('data-device-pointer') &&
+        d.querySelector('[data-testid="plan-row-plan-alpha"][data-source="${SRC}"]')?.getAttribute('aria-selected')==='true' &&
+        d.querySelector('[data-testid="map-region"]')?.dataset.current==='true' &&
+        d.querySelector('[data-testid="plan-view-map"] button')?.getAttribute('aria-pressed')==='true'`);
+      await click(surface, list, false, undefined, true);
+      await wait(surface, `d.querySelector('${list}')?.getAttribute('aria-pressed')==='true'`);
+    }
     await wait(surface, `!!d.querySelector('[data-testid="item-main"]')`);
     if (surface === 'panel') await sheet();
     await click(surface, open('main'));

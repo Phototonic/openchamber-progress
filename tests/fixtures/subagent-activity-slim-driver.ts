@@ -5,6 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { networkInterfaces } from 'node:os';
 import { OpenCode } from '@opencode/client';
+import { readActivityEvents, readSettledActivityEvents } from './subagent-activity-events.ts';
 
 const root = process.argv[2];
 assert.match(root, /^\/tmp\/opencode\/subagent-activity-[A-Za-z0-9]+$/);
@@ -16,7 +17,7 @@ const native = spawn(process.env.OPENCODE_BINARY!, ['serve', '--hostname', '127.
 fs.writeFileSync(`${root}/host-pid`, String(native.pid));
 const client = OpenCode.make({ baseUrl: 'http://127.0.0.1:18767', headers: { authorization: `Basic ${Buffer.from('opencode:synthetic-local-only').toString('base64')}` } });
 const location = { directory: `${root}/Alpha` };
-const records = (): any[] => fs.existsSync(`${root}/events.jsonl`) ? fs.readFileSync(`${root}/events.jsonl`, 'utf8').trim().split('\n').filter(Boolean).map(s => JSON.parse(s)) : [];
+const records = () => readActivityEvents(root);
 const report: any = { mode: 'slim', pass: false, isolation: { distinctNetworkNamespace: true, interfaces: ['lo'], defaultRoute: false }, scenarios: {} };
 const labels = new Map<string, string>();
 const wait = async (condition: () => boolean | Promise<boolean>) => {
@@ -68,7 +69,7 @@ try {
     const done = once(native, 'exit'); native.kill('SIGTERM'); const timer = setTimeout(() => native.kill('SIGKILL'), 5000);
     try { await done; } finally { clearTimeout(timer); }
   }
-  const all = records();
+  const all = readSettledActivityEvents(root, report);
   for (const e of all) for (const id of [e.sessionID, e.childID, e.parentID, e.native?.id, e.native?.parentID, ...(e.native?.ancestry ?? [])]) if (id && !labels.has(id)) labels.set(id, `other-${labels.size + 1}`);
   const messages = new Map<string, string>();
   report.events = all.map(e => {

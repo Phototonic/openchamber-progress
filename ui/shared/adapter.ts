@@ -7,8 +7,8 @@ import { BLOCKER_LIMITS, LIMITS, REPORTED_DURATIONS_LIMITS, MANAGED_ACTION_CODES
 import { GRAPH_LIMITS, graphInteger, graphItems } from '../../shared/plan-graph.ts';
 import { PLAN_RELATIONS, readChildPlanRollup, readPlanRelations } from '../../shared/plan-relations.ts';
 import {
-  INCOMPLETE_REASONS, OPENSPEC_FLAG_REVISION, OPENSPEC_LIMITS, ROUTE_REASONS, TEXT_CAPS, identityKey, isAbsolutePathText, isChangeIdentity, isOpenSpecName, isReasonCode, isRelativePath, isRootToken, isStage, isValidRouteInfo,
-  type ArtifactCounts, type ArtifactStatus, type Artifact, type ChangeIdentity, type ChangeReading, type ChangeReply, type ChangeRequest, type ChangesReply, type ChangesRequest, type ChangeSummary, type Completeness,
+  BUDGETED_CHANGE_LISTS, INCOMPLETE_REASONS, OPENSPEC_FLAG_REVISION, OPENSPEC_LIMITS, ROUTE_REASONS, TEXT_CAPS, hasValidRouteCoverage, identityKey, isAbsolutePathText, isArtifactId, isChangeIdentity, isOpenSpecName, isReasonCode, isRelativePath, isRootToken, isStage, isValidRouteInfo,
+  type ArtifactCounts, type ArtifactStatus, type Artifact, type BudgetedChangeList, type ChangeIdentity, type ChangeReading, type ChangeReply, type ChangeRequest, type ChangesReply, type ChangesRequest, type ChangeSummary, type Completeness,
   type DocumentEntry, type DocumentKind, type DocumentReply, type DocumentRequest, type EvidenceReply, type EvidenceRequest, type Gap, type IncompleteReason, type LinkedPlan, type PlanRef,
   type ReasonCode, type RegisteredStore, type RootState, type RouteInfo, type RouteReason, type StageOrUnknown, type StoreList, type TaskCounts, type TaskEvidence, type TaskFile, type TaskRow, type TaskTracking, type UnattachedPlan, type UnmatchedReportedTask,
 } from '../../shared/openspec.ts';
@@ -1248,24 +1248,22 @@ function osSummary(v: unknown, request: ChangesRequest): ChangeSummary {
 function osArtifacts(v: unknown, trimmed = false): Artifact[] | null {
   if (v === null) return null;
   const rows = osList(v, OS_MAX_ARTIFACTS, 'artifact').map((a): Artifact => {
-    check(isRec(a) && osText(a.id, TEXT_CAPS.artifactId) && a.id.length > 0 && (['done', 'ready', 'blocked', 'skipped'] as readonly unknown[]).includes(a.status), 'The OpenSpec reply has an unreadable artifact.');
-    const ids = (list: unknown) => osList(list, OS_MAX_ARTIFACTS, 'prerequisite').map(x => { check(osText(x, TEXT_CAPS.artifactId) && x.length > 0, 'The OpenSpec reply has an unreadable prerequisite.'); return x; });
+    check(isRec(a) && isArtifactId(a.id) && (['done', 'ready', 'blocked', 'skipped'] as readonly unknown[]).includes(a.status), 'The OpenSpec reply has an unreadable artifact.');
+    const ids = (list: unknown) => osList(list, OS_MAX_ARTIFACTS, 'prerequisite').map(x => { check(isArtifactId(x), 'The OpenSpec reply has an unreadable prerequisite.'); return x; });
     return { id: a.id, requires: ids(a.requires), status: a.status as ArtifactStatus, missing: ids(a.missing) };
   });
   const byId = new Map(rows.map(a => [a.id, a] as const));
   check(byId.size === rows.length, 'The OpenSpec artifacts repeat an id.');
-  const satisfied = (id: string) => byId.get(id)!.status === 'done' || byId.get(id)!.status === 'skipped';
   for (const a of rows) {
     check(new Set(a.requires).size === a.requires.length && a.requires.every(r => r !== a.id && (trimmed || byId.has(r))), 'The OpenSpec artifacts name a prerequisite that is not an artifact.');
-    if (trimmed) {
-      // A blocked artifact still waits on something it requires; the rest needs the whole graph.
-      check(a.missing.every(m => a.requires.includes(m)) && (a.status === 'blocked' ? a.missing.length > 0 : a.missing.length === 0), 'A trimmed artifact names its missing prerequisites wrongly.');
-      continue;
+    const knownUnmet = (id: string) => byId.has(id) && !['done', 'skipped'].includes(byId.get(id)!.status);
+    if (a.status === 'blocked') {
+      check(a.missing.length > 0 && new Set(a.missing).size === a.missing.length
+        && a.missing.every(id => a.requires.includes(id) && (!byId.has(id) || knownUnmet(id)))
+        && a.requires.every(id => !knownUnmet(id) || a.missing.includes(id)), 'A blocked artifact does not name what it waits for.');
     }
-    const unmet = a.requires.filter(r => !satisfied(r));
-    if (a.status === 'blocked') check(unmet.length > 0 && a.missing.length === unmet.length && a.missing.every(m => unmet.includes(m)), 'A blocked artifact does not name what it waits for.');
     else check(a.missing.length === 0, 'An artifact that is not blocked names missing prerequisites.');
-    if (a.status === 'ready') check(unmet.length === 0, 'A ready artifact still waits for a prerequisite.');
+    if (a.status === 'ready') check(!a.requires.some(knownUnmet), 'A ready artifact still waits for a prerequisite.');
   }
   const state = new Map<string, 1 | 2>();
   const visit = (id: string): void => {
@@ -1284,8 +1282,16 @@ function osCountsMatch(graph: Artifact[], counts: ArtifactCounts): boolean {
   return counts.skipped === skipped && counts.done === graph.filter(a => a.status === 'done').length && counts.total === graph.length - skipped;
 }
 
+function osOmittedLists(v: unknown, marked: boolean): BudgetedChangeList[] | undefined {
+  if (v === undefined) return;
+  const lists = osList(v, BUDGETED_CHANGE_LISTS.length, 'omitted');
+  check(marked && lists.length > 0 && new Set(lists).size === lists.length
+    && lists.every(key => (BUDGETED_CHANGE_LISTS as readonly unknown[]).includes(key)), 'The OpenSpec reply has invalid list omissions.');
+  return lists as BudgetedChangeList[];
+}
+
 function osApplyIds(v: unknown, artifacts: Artifact[] | null): string[] {
-  const ids = osList(v, OS_MAX_ARTIFACTS, 'apply').map(x => { check(osText(x, TEXT_CAPS.artifactId) && x.length > 0, 'The OpenSpec reply has an unreadable apply requirement.'); return x; });
+  const ids = osList(v, OS_MAX_ARTIFACTS, 'apply').map(x => { check(isArtifactId(x), 'The OpenSpec reply has an unreadable apply requirement.'); return x; });
   check(new Set(ids).size === ids.length && (artifacts === null || ids.every(id => artifacts.some(a => a.id === id))), 'The OpenSpec apply step names something that is not an artifact.');
   return ids;
 }
@@ -1305,12 +1311,16 @@ function osTaskRows(v: unknown): TaskRow[] {
   const seen = new Set<string>();
   return osList(v, OPENSPEC_LIMITS.tasksPerChange, 'task').map((t): TaskRow => {
     check(isRec(t) && isInt(t.number) && t.number >= 0 && osText(t.text, TEXT_CAPS.taskText) && typeof t.textTruncated === 'boolean' && typeof t.checked === 'boolean'
+      && (t.lossy === undefined || typeof t.lossy === 'boolean')
       && isRelativePath(t.file, TEXT_CAPS.filePath) && isInt(t.line) && t.line >= 1 && (t.heading === null || osText(t.heading, TEXT_CAPS.heading)), 'The OpenSpec reply has an unreadable task.');
     // A task is placed by its file and line; two with one place would let evidence land on the wrong one.
     const key = JSON.stringify([t.file, t.line]);
     check(!seen.has(key), 'The OpenSpec reply repeats a task position.');
     seen.add(key);
-    return { number: t.number, text: t.text, textTruncated: t.textTruncated as boolean, checked: t.checked as boolean, file: t.file, line: t.line, heading: t.heading as string | null };
+    return {
+      number: t.number, text: t.text, textTruncated: t.textTruncated, checked: t.checked, file: t.file, line: t.line, heading: t.heading,
+      ...(t.lossy !== undefined ? { lossy: t.lossy } : {}),
+    };
   });
 }
 
@@ -1357,7 +1367,13 @@ export function parseOpenSpecChanges(body: string, request: ChangesRequest): Cha
   check(root.token !== null || changes.length === 0, 'The OpenSpec reply lists changes without a root token.');
   check(v.next === null || osCursor(v.next), 'The OpenSpec reply has an unreadable continuation.');
   check(v.next === null || v.next !== request.cursor, 'The OpenSpec continuation does not advance.');
-  return { route, root: { state: rootState, token: root.token as string | null }, stores: storeList, changes, next: v.next as string | null, completeness: osCompleteness(v.completeness) };
+  const completeness = osCompleteness(v.completeness);
+  check(hasValidRouteCoverage(route, completeness), 'The OpenSpec reply does not explain why the version check failed.');
+  if (route.reason === 'version-check-failed') {
+    check(storeList.state === 'unavailable' && (request.store === undefined || (root.token === null && v.next === null)),
+      'The OpenSpec reply reports stores without a usable command.');
+  }
+  return { route, root: { state: rootState, token: root.token as string | null }, stores: storeList, changes, next: v.next as string | null, completeness };
 }
 
 export function parseOpenSpecChange(body: string, request: ChangeRequest): ChangeReply {
@@ -1373,34 +1389,50 @@ export function parseOpenSpecChange(body: string, request: ChangeRequest): Chang
   const sc = r.schema;
   check(isRec(sc) && (sc.name === null || osText(sc.name, TEXT_CAPS.schemaName)) && typeof sc.resolved === 'boolean', 'The OpenSpec reply has an unreadable schema.');
   const completeness = osCompleteness(v.completeness);
+  check(hasValidRouteCoverage(route, completeness), 'The OpenSpec reply does not explain why the version check failed.');
+  check(route.reason !== 'version-check-failed' || identity.origin.kind === 'worktree', 'The OpenSpec file reading cannot substitute for a store.');
   const artifactCounts = r.artifactCounts === null ? null : osArtifactCounts(r.artifactCounts);
-  // The service shortens a reply that would not fit by halving its lists, and marks it `budget-reached`; the counts and the apply facts
-  // keep the whole graph's numbers. A list that falls short of its own counts (or is empty beside apply requirements) in such a reply is
-  // taken as trimmed: it is kept, and the checks that need the whole graph are not made. Without the mark, or when the list does add up
-  // to its counts, every check is made.
   const marked = !completeness.complete && completeness.reasons.includes('budget-reached');
-  const loose = marked ? osArtifacts(r.artifacts, true) : null;
-  const trimmed = loose !== null && artifactCounts !== null && (!osCountsMatch(loose, artifactCounts) || (loose.length === 0 && Array.isArray(r.applyRequires) && r.applyRequires.length > 0));
-  const artifacts = trimmed ? loose : osArtifacts(r.artifacts);
-  const graph = trimmed ? null : artifacts;
+  const omittedLists = osOmittedLists(r.omittedLists, marked);
+  // Older services marked only coverage. Preserve their inference for artifact lists, never for apply lists.
+  const loose = marked && omittedLists === undefined ? osArtifacts(r.artifacts, true) : null;
+  const legacyTrim = loose !== null && artifactCounts !== null && (!osCountsMatch(loose, artifactCounts) || (loose.length === 0 && Array.isArray(r.applyRequires) && r.applyRequires.length > 0));
+  const artifactsCut = omittedLists?.includes('artifacts') ?? legacyTrim;
+  const artifacts = legacyTrim ? loose : osArtifacts(r.artifacts, artifactsCut);
   check((artifacts === null) === (artifactCounts === null), 'The OpenSpec artifacts and their counts disagree on being known.');
-  if (graph && artifactCounts) check(osCountsMatch(graph, artifactCounts), 'The OpenSpec artifact counts do not match the artifacts.');
-  const applyRequires = osApplyIds(r.applyRequires, graph), applyMissing = osApplyIds(r.applyMissing, graph);
+  if (artifactsCut) {
+    check(artifacts !== null && artifactCounts !== null, 'The OpenSpec reply omits artifacts from an unknown graph.');
+    const done = artifacts.filter(a => a.status === 'done').length, skipped = artifacts.filter(a => a.status === 'skipped').length;
+    check(done <= artifactCounts.done && skipped <= artifactCounts.skipped
+      && artifacts.length - done - skipped <= artifactCounts.total - artifactCounts.done
+      && (legacyTrim || artifacts.length < artifactCounts.total + artifactCounts.skipped), 'The OpenSpec artifact counts do not allow the retained artifacts.');
+  } else if (artifacts && artifactCounts) check(osCountsMatch(artifacts, artifactCounts), 'The OpenSpec artifact counts do not match the artifacts.');
+  const applyRequires = osApplyIds(r.applyRequires, artifactsCut ? null : artifacts);
+  const applyMissing = osApplyIds(r.applyMissing, artifactsCut ? null : artifacts);
   check(applyMissing.every(id => applyRequires.includes(id)), 'The OpenSpec apply step misses something it does not require.');
-  if (graph) {
-    const satisfied = (id: string) => ['done', 'skipped'].includes(graph.find(a => a.id === id)!.status);
-    check(applyMissing.length === applyRequires.filter(id => !satisfied(id)).length && applyMissing.every(id => !satisfied(id)), 'The OpenSpec apply step contradicts the artifacts.');
+  const byId = new Map(artifacts?.map(a => [a.id, a.status]));
+  const missing = new Set(applyMissing);
+  const missingCut = omittedLists?.includes('applyMissing') === true;
+  check(applyRequires.every(id => {
+    const status = byId.get(id);
+    if (status === undefined) return true; // An omitted artifact's status is unknown.
+    return status === 'done' || status === 'skipped' ? !missing.has(id) : missingCut || missing.has(id);
+  }), 'The OpenSpec apply step contradicts the artifacts.');
+  if (missingCut && !omittedLists?.includes('applyRequires') && artifacts !== null && !artifactsCut) {
+    check(applyRequires.some(id => !missing.has(id) && !['done', 'skipped'].includes(byId.get(id)!)), 'The OpenSpec reply claims missing prerequisites where none could have been omitted.');
   }
   const taskCounts = osTaskCounts(r.taskCounts);
   const taskFiles = osTaskFiles(r.taskFiles);
   check(!taskFiles.some(f => f.state === 'not-read') || !taskCounts.exact, 'The OpenSpec task counts claim exactness beside an unread task file.');
   check(osStageAgrees(identity, stage, taskCounts, artifacts !== null), 'The OpenSpec stage contradicts the counts.');
-  if (graph && identity.archive === null && stage !== 'unknown') check((stage === 'planning') === (applyMissing.length > 0), 'The OpenSpec stage contradicts the apply step.');
+  if (identity.archive === null && stage !== 'unknown' && !legacyTrim) {
+    check(stage === 'planning' ? missingCut || applyMissing.length > 0 : applyMissing.length === 0 && !missingCut, 'The OpenSpec stage contradicts the apply step.');
+  }
   const reading: ChangeReading = {
     identity, nameValid: r.nameValid as boolean, stage, gaps: osGaps(r.gaps), taskCounts,
     schema: { name: sc.name as string | null, resolved: sc.resolved as boolean },
     artifacts, artifactCounts, applyRequires, applyMissing,
-    taskFiles, tasks: osTaskRows(r.tasks), documents: osDocuments(r.documents),
+    taskFiles, tasks: osTaskRows(r.tasks), documents: osDocuments(r.documents), ...(omittedLists ? { omittedLists } : {}),
   };
   return { route, reading, completeness };
 }

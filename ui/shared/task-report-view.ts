@@ -4,6 +4,7 @@ import type { InterfaceLanguage } from './i18n.ts';
 import { statusLabel, type PlanDetail, type TaskReportWindow } from './model.ts';
 import { el, reportPhrase } from './components.ts';
 import { absoluteTime } from './format.ts';
+import type { SessionLabel } from './live.ts';
 
 type TaskLoader = (item: string, current: () => boolean, cursor?: string) => Promise<TaskReportWindow>;
 
@@ -19,7 +20,7 @@ export function openTaskReport(reading: ReadingView, scope: string, item: string
 }
 
 export function taskReportView(detail: PlanDetail, reading: ReadingView, scope: string, locale: InterfaceLanguage,
-  sessionLabel: (id: string) => string, load: TaskLoader, mapLink?: HistoryMapLink) {
+  sessionLabel: SessionLabel, load: TaskLoader, mapLink?: HistoryMapLink) {
   const words = {
     en: { title: 'Task report history', choose: 'Choose a task', loading: 'Loading…', failed: 'History unavailable', partial: 'Older history is unavailable', added: 'Added', reported: 'Reported', revision: (n: number) => `Revision ${n}`, empty: 'No task reports or changes recorded in this window', unknown: 'Some revisions have no reporter details. Reports naming this task may be missing.', retry: 'Retry', latest: 'Latest reports', older: 'Older reports' },
     ru: { title: 'История отчётов по задаче', choose: 'Выберите задачу', loading: 'Загрузка…', failed: 'История недоступна', partial: 'Более ранняя история недоступна', added: 'Добавлена', reported: 'Статус по отчёту', revision: (n: number) => `Ревизия ${n}`, empty: 'В этом интервале нет записанных отчётов или изменений задачи', unknown: 'Для некоторых версий нет сведений об авторе отчёта. Отчёты с упоминанием задачи могут отсутствовать.', retry: 'Повторить', latest: 'Последние отчёты', older: 'Более ранние отчёты' },
@@ -69,7 +70,7 @@ export function taskReportView(detail: PlanDetail, reading: ReadingView, scope: 
       if (row.reason) li.append(el('span', '', row.reason));
       const meta = el('div', 'ap-task-report-meta');
       meta.append(el('span', 'ap-history-rev', words.revision(row.revision)), ' · ', time);
-      if (row.report) meta.append(' · ', reportPhrase(row.report.mode, row.report.reporterSessionId, row.report.attributedSessionId, sessionLabel, locale));
+      if (row.report) meta.append(' · ', ...reportPhrase(row.report.mode, row.report.reporterSessionId, row.report.attributedSessionId, sessionLabel, locale));
       li.append(meta);
       if (row.status === 'blocked' || row.before === 'blocked') mapLink?.(li, 'report', saved.item, row.revision);
       list.append(li);

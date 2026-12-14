@@ -180,7 +180,6 @@ test('complete HTTP pairing, bounded retries, independent readings and retired c
       if (name.endsWith('/census-view.ts')) return { runClaim: () => null };
       if (name.endsWith('/setup.ts')) return { initialSetupUi: () => ({}), reloadNote: () => null };
       if (name.endsWith('/cleanup-view.ts')) return { cleanupNotice: () => null, cleanupBlock: () => null };
-      if (name.endsWith('/official.ts')) return { officialMainBlock: () => null };
       if (name.endsWith('/model.ts')) return model;
       if (name.endsWith('/live.ts')) return { sessionLabel: () => 'Host target' };
       return {};

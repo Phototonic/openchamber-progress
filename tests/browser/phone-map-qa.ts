@@ -6,9 +6,12 @@
 // host-ready path, and the run checks that the root data-device-pointer hook (applyDeviceHooks)
 // agrees with the map region. Touch emulation and synthetic hints are supporting evidence only, not
 // physical-phone certification.
-// Usage: node --experimental-strip-types tests/browser/phone-map-qa.ts [--source] --chromium <path> --artifacts <dir>
-//   writes results.json and map.png, map-selected.png, map-rail.png, map-dark.png, map-ru.png,
-//   map-desktop.png into <dir>. Exits non-zero on the first failed check.
+// Usage: node --experimental-strip-types tests/browser/phone-map-qa.ts [--source] [--capture-before]
+//   --chromium <path> --artifacts <dir>
+//   writes results.json and screenshots into <dir>. Exits non-zero on the first failed check.
+// --capture-before is comparison evidence, not acceptance: it records landscape measurements
+// without asserting them, skips the landscape gesture/keyboard cases and the CDP post-pan tap
+// diagnostic, and runs the remaining checks (including portrait).
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,7 +25,8 @@ const POINTER_HOOK = PHONE_LAYOUT_HOOKS.pointer;
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts'), chromium = arg('--chromium') ?? process.env.CHROMIUM;
-if (!artifacts || !chromium || !existsSync(chromium)) throw new Error('usage: phone-map-qa.ts [--source] --chromium <path> --artifacts <dir>');
+const captureBefore = process.argv.includes('--capture-before');
+if (!artifacts || !chromium || !existsSync(chromium)) throw new Error('usage: phone-map-qa.ts [--source] [--capture-before] --chromium <path> --artifacts <dir>');
 mkdirSync(artifacts, { recursive: true });
 
 type Check = { id: string; pass: boolean; facts?: unknown };
@@ -63,7 +67,7 @@ const facts: Record<string, unknown> = { source: assets.source, evidenceClass: '
 try {
   fx = await startSearchShell(false, false, 'dependency-map-final', false, true, { guestRoot: scratch });
   // Thirty tasks with parallel work and a shared prerequisite, rendered through the production guests.
-  fx.reportMap('P-map', { op: 'revise', title: 'Dependency map fixture', items: [
+  const dense = [
     ...mapItems.map(item => {
       if (item.id === 'A') return { ...item, title: 'Prepare release notes' };
       if (item.id === 'B') return { ...item, title: 'Review the release notes' };
@@ -72,10 +76,11 @@ try {
       return item;
     }),
     ...Array.from({ length: 21 }, (_, n) => ({
-      id: `check-${n}`, title: `Verify package ${n + 1}`, kind: 'task',
+      id: `check-${n}`, title: `Verify package ${n + 1}`, kind: 'task' as const,
       dependencies: [n < 7 ? 'D' : `check-${n - 7}`],
     })),
-  ] });
+  ];
+  fx.reportMap('P-map', { op: 'revise', title: 'Dependency map fixture', items: dense });
   const profile = join(scratch, 'profile');
   chrome = spawn(chromium, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-sync', '--hide-scrollbars', '--window-size=1280,1000', 'about:blank'], { stdio: 'ignore', detached: true, env });
   let devtools = '';
@@ -103,7 +108,10 @@ try {
     if (!ok) throw new Error(`timed out waiting (${f}): ${what}`);
   };
   /** Until the guest page's scroll position holds still for 12 frames (fling momentum ends). */
-  const settle = (f: string) => evaluate(`(async()=>{const d=frame(${literal(f)}).contentDocument;let last=-1,same=0;for(let i=0;i<600&&same<12;i++){const now=d.scrollingElement.scrollTop;same=now===last?same+1:0;last=now;await new Promise(r=>requestAnimationFrame(r))}return true})()`);
+  const settle = async (f: string) => {
+    const stable = await evaluate<boolean>(`(async()=>{const d=frame(${literal(f)}).contentDocument;let last=-1,same=0;for(let i=0;i<600&&same<12;i++){const now=d.scrollingElement.scrollTop;same=now===last?same+1:0;last=now;await new Promise(r=>requestAnimationFrame(r))}return same>=12})()`);
+    if (!stable) throw Error(`Guest scroll did not settle (${f})`);
+  };
   const frames2 = () => evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   const hook = (id: string) => `[data-testid="${id}"]`;
   const region = hook('map-region'), viewport = hook('map-viewport'), inspector = hook('map-inspector');
@@ -305,28 +313,40 @@ try {
   await tap(await need('page', hook('map-zoom-in')));
   check('board-zoom-button-tap', (await transform('page')).zoom > z);
   await tap(await need('page', hook('map-fit-all')));
-  // Page scroll: a swipe outside the canvas scrolls the guest page; on the canvas it pans instead.
-  // A short host frame makes the compact map's surrounding content scrollable. Swipe the progress
-  // bar, not the Map|List toolbar: that toolbar now sits directly above the gesture-owning canvas.
+  // Compare gestures at the same height, with room to pan the map and a separately
+  // verified page-scroll control. Run the canvas gesture first so a page fling and
+  // the intervening iframe resize cannot contaminate the no-scroll measurement.
   await evaluate(`frame('page').style.height='600px';true`); await wait('page','w.innerHeight===600');
+  await guest('page', `d.querySelector('${hook('map-focus-current')}').scrollIntoView({block:'center'});return true`); await settle('page');
+  await tap(await need('page', hook('map-focus-current')));
+  await wait('page', `d.querySelector('${hook('map-zoom-level')}')?.textContent==='100%'`, 'readable canvas framing before swipe');
+  await guest('page', `d.querySelector('${viewport}').scrollIntoView({block:'center'});return true`); await settle('page');
+  const distance = 120;
+  const pan = await guest<{ start: [number, number]; end: [number, number]; hit: boolean; travel: number }>('page', `
+    const n=d.querySelector('${viewport}'),v=n.getBoundingClientRect(),f=w.frameElement.getBoundingClientRect();
+    const x=(v.left+v.right)/2,y=(v.top+v.bottom)/2,start=y+${distance}/2,end=y-${distance}/2;
+    const hits=py=>n.contains(d.elementFromPoint(x,py))&&w.parent.document.elementFromPoint(f.x+x,f.y+py)===w.frameElement;
+    const cards=[...n.querySelectorAll('.ap-map-card')].map(card=>card.getBoundingClientRect());
+    return {start:[f.x+x,f.y+start],end:[f.x+x,f.y+end],hit:hits(start)&&hits(end),travel:Math.max(...cards.map(r=>r.bottom))-v.bottom}`);
+  check('board-canvas-swipe-has-travel-and-visible-target', pan.hit && pan.travel >= distance, pan);
+  const s1 = await scrollTop('page'), tc = await transform('page');
+  await swipe(pan.start, pan.end, 10);
+  await settle('page');
+  const s2 = await scrollTop('page'), tm = await transform('page');
+  check('board-canvas-swipe-pans-not-scrolls', s2 === s1 && Math.abs(tm.y - tc.y + distance) < 2 && tm.zoom === tc.zoom, { s1, s2, tc, tm });
+
+  // Swipe the progress bar, not the view switch next to the gesture-owning canvas.
   await guest('page', `w.scrollTo(0,0);return true`); await settle('page');
   const top0 = await scrollTop('page');
   const header = await need('page', '[data-testid="progress-bar"]');
   await swipe(header, [header[0], Math.max(10,header[1] - 120)], 10);
+  await settle('page');
   const scrolled = await scrollTop('page') - top0;
   check('board-page-scrolls-outside-canvas', scrolled > 0, { top0, scrolled });
-  // A touch fling keeps scrolling after the finger lifts: let it come to rest first.
-  await settle('page');
   await evaluate(`frame('page').style.height='844px';true`); await wait('page','w.innerHeight===844');
-  await guest('page', `d.querySelector('${viewport}').scrollIntoView({block:'center'});return true`); await settle('page');
-  const s1 = await scrollTop('page'), tc = await transform('page');
-  const mid = await need('page', viewport);
-  await swipe([mid[0], mid[1] + 60], [mid[0], mid[1] - 60], 10);
-  const s2 = await scrollTop('page'), tm = await transform('page');
-  check('board-canvas-swipe-pans-not-scrolls', s2 === s1 && tm.y < tc.y - 100, { s1, s2, tc, tm });
   // CDP touch emulation can suppress the first tap after a pan, including on independent native
   // controls. Compare that boundary, without retries; first-tap product acceptance is above.
-  {
+  if (!captureBefore) {
     const comparison: { control: string; activated: boolean; events: unknown }[] = [];
     for (const control of ['help', 'native-summary', 'native-button']) {
       await guest('page', `d.querySelector('${viewport}').scrollIntoView({block:'center'});return true`);await settle('page');
@@ -463,6 +483,101 @@ try {
   fx.reportMap('P-map', { op: 'change', changes: [{ id: 'F', status: 'done' }] });
   await wait('page', `d.querySelector('${hook('map-card-F')} .ap-map-card-word')?.textContent==='Done'`, 'blocked task completed');
   check('status-report-preserves-card-slots', beforeReport.length === 30 && JSON.stringify(await cardSlots()) === JSON.stringify(beforeReport));
+
+  // A separate reading starts its 100% framing at landscape size, with a measured Needs you bar.
+  const landscapeTitle = 'Publishing checklist';
+  fx.reportMap('P-map-landscape', { op: 'start', title: landscapeTitle, items: dense.map(item =>
+    item.id === 'F' ? { ...item, blocker: { category: 'review', reason: 'Confirm the captions on the sample export.' } } : item) });
+  const landscapeDevice = { ...DEVICE, insets: { top: 0, right: 0, bottom: 0, left: 47 } };
+  const resizeRail = async (width: number, height: number) => {
+    await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+    await evaluate(`document.querySelector('section[data-frame="panel"] > h1').hidden=true;qa.show(['panel'],${width});frame('panel').style.height='${height}px';true`);
+    await wait('panel', `w.innerWidth===${width}&&w.innerHeight===${height}`);
+  };
+  const railTop = async () => {
+    await guest('panel', 'w.scrollTo(0,0)');
+    await settle('panel');
+  };
+  const railShot = async (id: string) => {
+    await railTop();
+    const clip = await evaluate(`(()=>{const r=frame('panel').getBoundingClientRect();return {x:r.x+scrollX,y:r.y+scrollY,width:r.width,height:r.height,scale:1}})()`);
+    const png = await c.send('Page.captureScreenshot', { format: 'png', clip });
+    writeFileSync(join(artifacts, `${id}.png`), Buffer.from(png.data, 'base64')); shots.push(`${id}.png`);
+  };
+  const railBox = () => guest('panel', `
+    const canvas=d.querySelector('${viewport}'),c=canvas.getBoundingClientRect(),b=d.querySelector('${hook('rail-footer')}').getBoundingClientRect(),
+      active=d.querySelector('${hook('map-card-B')}').getBoundingClientRect(),
+      tools=[...d.querySelectorAll('${hook('map-toolbar')} :is(.oc-sdk-btn,.ap-map-tool,.ap-map-help-trigger)')]
+        .filter(n=>n.getClientRects().length).map(n=>n.getBoundingClientRect());
+    const f=w.frameElement.getBoundingClientRect();
+    const isBackground=(x,y)=>{const hit=d.elementFromPoint(x,y);return canvas.contains(hit)&&!hit?.closest('.ap-map-card')};
+    let panAt=null;
+    for(let y=c.bottom-8;y>=c.top+56&&!panAt;y-=8)
+      for(let x=c.right-24;x>c.left+c.width/2;x-=16)
+        if(isBackground(x,y)){panAt=[f.left+x,f.top+y];break;}
+    return {top:c.top,bottom:c.bottom,height:c.height,footerTop:b.top,footerBottom:b.bottom,footerHeight:b.height,
+      activeWidth:active.width,activeInside:active.top>=c.top&&active.bottom<=c.bottom&&active.left>=c.left&&active.right<=c.right,
+      panAt,tools:tools.map(({x,y,width,height})=>({x,y,width,height})),
+      oneRow:tools.length===10&&tools.every((r,i)=>r.width>=44&&r.height>=44&&Math.abs((r.top+r.bottom-tools[0].top-tools[0].bottom)/2)<1
+        &&r.left>=c.left&&r.right<=c.right&&(!i||r.left>=tools[i-1].right-0.5)),
+      switchAboveTools:tools[0].bottom<=tools[4].top,scroll:w.scrollY}`);
+  await c.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await resizeRail(844, 390); await withDevice('panel', landscapeDevice); await railTop();
+  await guest('panel', `d.querySelector('${hook('plan-selector')} .oc-sdk-trigger').click()`);
+  await wait('panel', `[...d.querySelectorAll('.oc-sdk-option-label')].some(n=>n.textContent===${literal(landscapeTitle)})`);
+  await guest('panel', `[...d.querySelectorAll('.oc-sdk-option-label')].find(n=>n.textContent===${literal(landscapeTitle)}).closest('[role="option"]').click()`);
+  await wait('panel', `d.querySelector('${hook('map-title')}')?.textContent===${literal(landscapeTitle)}||d.querySelector('${hook('plan-view-map')} button[aria-pressed="false"]')`);
+  await guest('panel', `const b=d.querySelector('${hook('plan-view-map')} button');if(b.getAttribute('aria-pressed')==='false')b.click()`);
+  await ready('panel');
+  await wait('panel', `d.querySelector('${hook('map-title')}')?.textContent===${literal(landscapeTitle)}&&d.querySelector('${hook('rail-footer')}')`);
+  await railTop();
+  for (const [width, height, inset] of [[844,390,47], [812,375,47], [667,375,0]]) {
+    await resizeRail(width, height);
+    await withDevice('panel', { ...landscapeDevice, insets: { ...landscapeDevice.insets, left: inset } });
+    for (const [theme, locale] of [['light','en'], ['dark','ru']]) {
+      await evaluate(`qa.locale=${literal(locale)};qa.theme(${literal(theme)});qa.ready();true`);
+      await wait('panel', `d.querySelector('${hook('map-follow-working')}').textContent===${literal(locale === 'en' ? 'Follow work' : 'Следить за работой')}`);
+      await railShot(`rail-${width}x${height}-${theme}`);
+      const box = await railBox();
+      const passed = box.scroll === 0 && box.height > 102 && box.height <= 300 && box.activeWidth === 220 && box.activeInside
+        && box.oneRow && box.panAt && box.bottom <= box.footerTop + 1 && Math.abs(box.footerBottom - height) <= 1 && await noOverflow('panel');
+      if (captureBefore) facts[`rail-${width}x${height}-${theme}`] = { ...box, passed };
+      else check(`rail-${width}x${height}-${theme}:canvas-and-controls-above-footer`, passed, box);
+    }
+  }
+  await resizeRail(844, 390);
+  await withDevice('panel', landscapeDevice);
+  await evaluate(`qa.locale='en';qa.theme('light');qa.ready();true`);
+  await railTop();
+  if (!captureBefore) {
+    const box = await railBox(), t = await transform('panel');
+    if (!box.panAt) throw Error('No unobstructed landscape pan target');
+    await swipe(box.panAt, [box.panAt[0], box.panAt[1] - 48]);
+    await settle('panel');
+    const moved = await transform('panel');
+    check('landscape-rail:background-swipe-pans-only', await scrollTop('panel') === box.scroll
+      && Math.abs(moved.y - t.y + 48) < 2 && moved.x === t.x && moved.zoom === t.zoom, { t, moved, box });
+    const header = await need('panel', hook('progress-bar'));
+    await swipe(header, [header[0], header[1] - 75]);
+    await settle('panel');
+    check('landscape-rail:swipe-outside-canvas-scrolls', await scrollTop('panel') > box.scroll && (await transform('panel')).y === moved.y);
+    await withDevice('panel', { ...landscapeDevice, keyboard: 200 });
+    await wait('panel', `d.documentElement.style.getPropertyValue('--ap-keyboard-height')==='200px'`);
+    await guest('panel', `d.querySelector('${viewport}').scrollIntoView({block:'end'})`);
+    await settle('panel');
+    const keyboard = await railBox();
+    check('landscape-rail:keyboard-keeps-minimum-canvas-and-footer-reachable', keyboard.height === 96 && keyboard.scroll > 0
+      && keyboard.top >= 0 && keyboard.bottom <= keyboard.footerTop + 1 && Math.abs(keyboard.footerBottom - 190) <= 1, keyboard);
+    await tap(await need('panel', `${hook('rail-footer')} .ap-footer-entry`));
+    await wait('panel', `d.querySelector('${hook('rail-footer')} .ap-footer-entry[aria-expanded="true"]')`, 'tap opens the raised footer');
+    await key('Escape');
+    await wait('panel', `d.querySelector('${hook('rail-footer')} .ap-footer-entry[aria-expanded="false"]')`, 'Escape closes the raised footer');
+  }
+  await resizeRail(390, 844); await withDevice('panel', DEVICE);
+  await railShot('rail-390x844-light');
+  const portrait = await railBox();
+  check('portrait-rail:canvas-cap-and-stacked-toolbar', portrait.height === 300 && portrait.switchAboveTools && portrait.bottom <= portrait.footerTop + 1, portrait);
   check('no-page-errors', c.errors.length === 0, c.errors);
 } catch (error) {
   failure = error instanceof Error ? error.message : String(error);

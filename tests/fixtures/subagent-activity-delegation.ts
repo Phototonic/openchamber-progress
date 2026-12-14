@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import type { Store } from '../../shared/store.ts';
 import type { OpenCode } from '@opencode/client';
 
-export async function nativeDelegationReporting(f:{root:string;client:ReturnType<typeof OpenCode.make>;store:Store;coordinator:string;jobs:Record<string,any>;records():any[];prompt(id:any,calls:any[],ended?:boolean):Promise<void>;reportTool(input:any):Promise<void>;spawnCall(id:string,extra?:any):any;childFor(id:string):string;wait(condition:()=>Promise<boolean>|boolean,label:string,timeout?:number):Promise<void>;checks:Record<string,any>;stage(value:string):void}){
+export async function nativeDelegationReporting(f:{root:string;client:ReturnType<typeof OpenCode.make>;store:Store;coordinator:string;jobs:Record<string,any>;records():any[];prompt(id:any,calls:any[],ended?:boolean):Promise<void>;reportTool(input:any):Promise<void>;spawnCall(id:string,extra?:any):any;childFor(id:string):string;wait(condition:()=>Promise<boolean>|boolean,label:string,timeout?:number):Promise<void>;waitForTerminal(sessionID:string):Promise<void>;checks:Record<string,any>;stage(value:string):void}){
   const plan='parallel-reporting',source='source-alpha';
   const detail=()=>f.store.get(source,plan)!;
   const declaration=(oid:string,task:string)=>f.reportTool({op:'delegate',plan,oid,rev:detail().revision,assign:[task]});
@@ -32,7 +32,7 @@ export async function nativeDelegationReporting(f:{root:string;client:ReturnType
   f.stage('native-parallel-a-report');
   const before=detail().revision;
   await childReport(a,'parallel-a-working',{op:'change',plan,oid:'parallel-working-a',rev:before,changes:[{id:'task-a',status:'working'}]});
-  await f.client.session.wait({sessionID:f.coordinator},{signal:AbortSignal.timeout(30000)});
+  await f.waitForTerminal(f.coordinator);
   delete f.jobs.firstReportingJob;fs.writeFileSync(`${f.root}/jobs.json`,JSON.stringify(f.jobs));
   f.stage('native-parallel-b-binding');
   const b=f.childFor('parallel-reporter-b');assert.ok(b);

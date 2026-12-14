@@ -198,7 +198,8 @@ test('Windows selects fast PR/push checks and full release, weekly and manual jo
   assert.ok(windows.includes("AP_WINDOWS_FULL: ${{ needs.gate.outputs.windows_full == 'true' && '1' || '0' }}"));
   assert.match(windows, /name: Fetch released Windows migration fixture\n        if: env.AP_WINDOWS_FULL == '1'\n        run: git fetch --no-tags origin tag v1\.1\.1/);
   assert.match(windows, /\$runs = @\('windows-platform', 'windows-service', 'windows-openspec', 'openspec-cli-real'\)/);
-  assert.match(windows, /--test-concurrency=1 tests\/backend\/\$\(\$run\.File\)\.test\.ts/);
+  assert.match(windows, /\$observerTest = if \(\$run\.File -eq 'windows-service'\) \{ ' tests\/backend\/windows-service-observer\.test\.ts' \}/);
+  assert.match(windows, /--test-concurrency=1 tests\/backend\/\$\(\$run\.File\)\.test\.ts\$observerTest/);
   // The tested OpenSpec releases are installed from their lock files with scripts off, after the dependency install and before the tests.
   assert.ok(windows.includes('AP_OPENSPEC_REAL_ROOT: ${{ github.workspace }}\\.temp\\openspec-real'));
   assert.match(windows, /name: Install the tested OpenSpec releases\n[\s\S]*installRelease\(\{ version, prefix: join\(root, version\)[^\n]*\n[\s\S]*- name: Test Windows setup, storage and capture/);

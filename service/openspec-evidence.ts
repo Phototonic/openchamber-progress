@@ -1,21 +1,21 @@
 // Reported evidence for one OpenSpec change (service side of the evidence route).
 //
-// Reports stay separate evidence: this module only reads. It links a reported plan to a change by the
-// plan's recorded document path, compared as text with the root the service resolved (never opened,
-// `stat`ed or resolved, so it imports no file-system or path module), and it attaches a reported task to
-// a source task only by unique normalised text. Every fact comes from an existing Store read, within the
-// fixed bounds below; a bound or a failed read marks the reply incomplete. Nothing is written or cached.
+// Reports stay separate evidence. The Store returns candidates from a bounded snapshot, with paths
+// supported by their current binding. We compare those paths as text, never opening or resolving them.
+// Only a complete source task set can prove a unique text match or a mismatch. Before returning any
+// association we recheck plan and cleanup revisions; a bound, failure or conflict marks the evidence
+// incomplete. Nothing is written or cached.
 import { archiveChangeName, capText, jsonBytes, OPENSPEC_LIMITS, takeWithinBudget, TEXT_CAPS, type ChangeIdentity, type EvidenceLookup, type EvidenceReply, type FacadeResult, type LinkedPlan, type ReasonCode, type RefusalCode, type TaskEvidence, type TaskRef, type UnattachedPlan, type UnmatchedReportedTask } from '../shared/openspec.ts';
-import { LIMITS, validBlockerAnnotation, type Item, type PlanSummary } from '../shared/progress.ts';
-import type { Store } from '../shared/store.ts';
+import { validBlockerAnnotation, type Item } from '../shared/progress.ts';
+import { OPEN_SPEC_CANDIDATE_LIMITS, type OpenSpecCandidate, type Store } from '../shared/store.ts';
 import { blockedTiming } from './blocked-timing.ts';
 import { taskTiming, type TimingDiagnostics } from './task-timing.ts';
 
-/** Fixed bounds. A page is the Store's largest page; the second pass is the wider one. */
+/** Fixed bounds for both passes and the reply. */
 export interface EvidenceLimits {
-  /** Plans per Store list page. */
+  /** Plans per Store candidate page. */
   pageSize: number;
-  /** Pages of the first pass (plans recorded for the root's own directory), per archive state. */
+  /** Priority pages per archive state, shared by both spellings of the worktree directory. */
   firstPassPages: number;
   /** Pages of the second pass (the rest of the source, no directory filter), per archive state. */
   secondPassPages: number;
@@ -26,7 +26,7 @@ export interface EvidenceLimits {
   replyBytes: number;
 }
 export const EVIDENCE_LIMITS: EvidenceLimits = {
-  pageSize: LIMITS.maxPageSize, firstPassPages: 4, secondPassPages: 10, linkedPlans: 20, unattachedPlans: 20, replyBytes: OPENSPEC_LIMITS.replyBytes,
+  ...OPEN_SPEC_CANDIDATE_LIMITS, linkedPlans: 20, unattachedPlans: 20, replyBytes: OPENSPEC_LIMITS.replyBytes,
 };
 
 /** What `setup.currentForRequest()` yields: the open Store of this request, or none. Nothing is kept between requests. */
@@ -114,7 +114,11 @@ export function createEvidenceLookup(options: EvidenceOptions): EvidenceLookup {
       let store: Store | null;
       try { store = await options.store(); } catch { store = null; }
       if (!store) return unavailable();
-      try { return read(store, request, limits, clock); } catch { return unavailable(); }
+      try { return read(store, request, limits, clock); }
+      catch (error) {
+        const code = (error as { code?: unknown } | null)?.code;
+        return code === 'binding' || code === 'source-unverified' ? refuse(code) : unavailable();
+      }
     },
   };
 }
@@ -122,90 +126,49 @@ export function createEvidenceLookup(options: EvidenceOptions): EvidenceLookup {
 function read(store: Store, request: Request, limits: EvidenceLimits, clock: () => Date): FacadeResult<EvidenceReply> {
   const { binding, storeId, identity } = request;
   const rootPath = request.root.facts.canonicalPath;
-  // Gate: the request's binding must be the Store's, and the source must be verified.
-  if (!store.matchesReadBinding(binding)) return refuse('binding');
-  if (!binding.verified || binding.sourceId === null || store.verifiedReadSource() !== binding.sourceId) return refuse('source-unverified');
-  const sourceId = binding.sourceId;
-
+  const { candidates, limited, failed } = store.openSpecCandidates({
+    storeId, binding, ...limits,
+    directories: [rootPath, identity.origin.kind === 'worktree' ? request.worktreeDirectory : undefined],
+  });
   const reasons = new Set<ReasonCode>();
-  const seen = new Set<string>();
-  const linked: { summary: PlanSummary; moved: boolean }[] = [];
-  const ambiguous: PlanSummary[] = [];
-  let refusal: RefusalCode | null = null;
-  let gated = false;
-
-  const consider = (plan: PlanSummary) => {
-    if (plan.sourceId !== sourceId || seen.has(plan.id)) return;
-    seen.add(plan.id);
-    const recorded = plan.document?.canonicalPath;
-    if (typeof recorded !== 'string') return;
-    const target = recordedTarget(recorded, rootPath);
-    if (!target) return;
+  if (limited) reasons.add('bound-reached');
+  if (failed) reasons.add('store-unavailable');
+  const linked: { summary: OpenSpecCandidate; moved: boolean }[] = [];
+  const ambiguous: OpenSpecCandidate[] = [];
+  for (const plan of candidates) {
+    const target = recordedTarget(plan.canonicalPath, rootPath);
+    if (!target) continue;
     const verdict = classifyTarget(target, identity, request.activeNames, request.archivedNames);
     if (verdict === 'linked' || verdict === 'moved') linked.push({ summary: plan, moved: verdict === 'moved' });
     else if (verdict === 'ambiguous') ambiguous.push(plan);
-  };
-
-  /** One sweep over one archive state. `bound` means the page limit ended it with more still to read. */
-  const sweep = (directory: string | undefined, archived: 'exclude' | 'only', pages: number): 'done' | 'bound' | 'failed' | 'refused' => {
-    let cursor = 0;
-    for (let page = 0; page < pages; page++) {
-      let list: ReturnType<Store['list']>;
-      try { list = store.list({ cursor, limit: limits.pageSize, source: sourceId, archived, ...(directory === undefined ? {} : { directory }) }); }
-      catch { return 'failed'; }
-      if (!gated) {
-        if (list.storeId !== storeId) { refusal = 'binding'; return 'refused'; }
-        if (!list.sources.some(source => source.id === sourceId && source.verified)) { refusal = 'source-unverified'; return 'refused'; }
-        gated = true;
-      }
-      for (const plan of list.data) consider(plan);
-      if (list.nextCursor === null) return 'done';
-      cursor = Number(list.nextCursor);
-      if (!Number.isSafeInteger(cursor)) return 'failed';
-    }
-    return 'bound';
-  };
-
-  // First pass: the plans recorded for the root's own directory (the resolved spelling). Offset paging is
-  // not one transaction: a plan written meanwhile can be missed; one seen twice is deduplicated.
-  for (const archived of ['exclude', 'only'] as const) {
-    const outcome = sweep(rootPath, archived, limits.firstPassPages);
-    if (outcome === 'refused') return refuse(refusal!);
-    if (outcome === 'failed') { if (!gated) return unavailable(); reasons.add('store-unavailable'); }
-  }
-  // Second pass: the rest of the source, since a plan may be reported from a session in another
-  // directory. Only this pass bounds what could still be missing.
-  for (const archived of ['exclude', 'only'] as const) {
-    const outcome = sweep(undefined, archived, limits.secondPassPages);
-    if (outcome === 'refused') return refuse(refusal!);
-    if (outcome === 'bound') reasons.add('bound-reached');
-    else if (outcome === 'failed') reasons.add('store-unavailable');
   }
 
   linked.sort((a, b) => b.summary.reportedAt.localeCompare(a.summary.reportedAt) || a.summary.id.localeCompare(b.summary.id));
   ambiguous.sort((a, b) => a.id.localeCompare(b.id));
   const readable = linked.slice(0, limits.linkedPlans);
-  if (linked.length > readable.length || ambiguous.length > limits.unattachedPlans) reasons.add('bound-reached');
-
-  const ref = (plan: PlanSummary) => ({ source: plan.sourceId, plan: plan.id });
-  const plans: LinkedPlan[] = readable.map(({ summary, moved }) => ({
-    plan: ref(summary), title: capText(summary.title, TEXT_CAPS.heading).text, lifecycle: summary.lifecycle, reportedAt: summary.reportedAt,
-    archived: summary.cleanup?.state === 'archived', movedWithArchive: moved,
-  }));
-  const unattached: UnattachedPlan[] = ambiguous.slice(0, limits.unattachedPlans).map(plan => ({ plan: ref(plan), title: capText(plan.title, TEXT_CAPS.heading).text, reason: 'recorded-path-ambiguous' }));
+  const detached = ambiguous.slice(0, limits.unattachedPlans);
+  if (linked.length > readable.length || ambiguous.length > detached.length) reasons.add('bound-reached');
+  const ref = (plan: OpenSpecCandidate) => ({ source: plan.sourceId, plan: plan.id });
+  const conflicts = new Set<string>();
+  const onFailure = (plan: OpenSpecCandidate, error: unknown) => {
+    const reason = failure(error);
+    if (reason === 'conflict') conflicts.add(plan.id);
+    reasons.add(reason);
+  };
 
   // Tasks: unique normalised text on both sides, never position.
   const sourceByText = new Map<string, (TaskRef & { text: string })[]>();
-  for (const task of request.tasks) {
+  for (const task of request.tasksComplete ? request.tasks : []) {
     const key = normaliseTaskText(task.text);
     if (key) sourceByText.set(key, [...(sourceByText.get(key) ?? []), task]);
   }
   const matched: TaskEvidence[] = []; const unmatched: UnmatchedReportedTask[] = [];
-  for (const { summary } of readable) {
+  // An incomplete source set proves neither a match nor a mismatch.
+  for (const { summary } of request.tasksComplete ? readable : []) {
     let full: Stored | undefined;
-    try { full = store.get(summary.sourceId, summary.id); } catch (error) { reasons.add(failure(error)); continue; }
-    // A plan changed between the list and this read: attach nothing from it rather than mix revisions.
-    if (!full || full.revision !== summary.revision) { reasons.add('conflict'); continue; }
+    try { full = store.get(summary.sourceId, summary.id); } catch (error) { onFailure(summary, error); continue; }
+    // If a plan changed after candidate selection, do not mix revisions.
+    if (!full || full.revision !== summary.revision) { conflicts.add(summary.id); reasons.add('conflict'); continue; }
     const reported = full.items.filter((item: Item) => item.kind === 'task');
     const perText = new Map<string, number>();
     for (const item of reported) { const key = normaliseTaskText(item.title); perText.set(key, (perText.get(key) ?? 0) + 1); }
@@ -223,12 +186,12 @@ function read(store: Store, request: Request, limits: EvidenceLimits, clock: () 
     if (active && pairs.some(p => p.item.status === 'working' || p.item.status === 'blocked')) {
       try {
         const detail = store.detail(summary.sourceId, summary.id, 0);
-        if (detail.plan.revision === summary.revision) {
+        if (detail.plan.revision === summary.revision && (detail.plan.cleanup?.revision ?? 0) === (summary.cleanup?.revision ?? 0)) {
           const now = clock();
           working = taskTiming(store, detail, now, workingWhy).items;
           blocked = blockedTiming(store, detail, now, { diagnostics: blockedWhy }).items;
-        } else reasons.add('conflict');
-      } catch (error) { reasons.add(failure(error)); }
+        } else { conflicts.add(summary.id); reasons.add('conflict'); }
+      } catch (error) { onFailure(summary, error); }
     }
     let done: DoneDates | null | undefined;
     for (const { item, task } of pairs) {
@@ -248,7 +211,7 @@ function read(store: Store, request: Request, limits: EvidenceLimits, clock: () 
             done = doneDates(store, storeId, summary);
             if (done === null) reasons.add('store-unavailable');
             else for (const reason of done.reasons) reasons.add(reason);
-          } catch (error) { done = null; reasons.add(failure(error)); }
+          } catch (error) { done = null; onFailure(summary, error); }
         }
         since = done ? done.at(item.id) : null;
       }
@@ -257,6 +220,23 @@ function read(store: Store, request: Request, limits: EvidenceLimits, clock: () 
       matched.push({ task, plan: ref(summary), status: item.status, reporter: item.reporterSessionId ?? null, since, assignee: item.assigneeSessionId ?? null, blocker });
     }
   }
+
+  // Final check covers the cleanup generation as well as the plan revision, including
+  // rows without task reads. A later read must not lend facts to an obsolete association.
+  const displayed = [...readable.map(({ summary }) => summary), ...detached];
+  let current = new Set<string>();
+  if (displayed.length) {
+    try {
+      current = store.currentOpenSpecCandidates(displayed);
+      if (current.size !== displayed.length) reasons.add('conflict');
+    } catch (error) { reasons.add(failure(error)); }
+  }
+  const keep = (plan: OpenSpecCandidate) => current.has(plan.id) && !conflicts.has(plan.id);
+  const plans: LinkedPlan[] = readable.filter(({ summary }) => keep(summary)).map(({ summary, moved }) => ({
+    plan: ref(summary), title: capText(summary.title, TEXT_CAPS.heading).text, lifecycle: summary.lifecycle, reportedAt: summary.reportedAt,
+    archived: summary.cleanup?.state === 'archived', movedWithArchive: moved,
+  }));
+  const unattached: UnattachedPlan[] = detached.filter(keep).map(plan => ({ plan: ref(plan), title: capText(plan.title, TEXT_CAPS.heading).text, reason: 'recorded-path-ambiguous' }));
 
   // One reply budget, filled in this order; what does not fit is counted and marked, never refused.
   const kept: { plans: unknown[]; unattached: unknown[]; matched: unknown[]; unmatched: unknown[] } = { plans, unattached, matched, unmatched };
@@ -288,7 +268,7 @@ function read(store: Store, request: Request, limits: EvidenceLimits, clock: () 
  */
 /** `reasons` is what stopped the walk short of the first revision (empty when it reached it). */
 type DoneDates = { at(id: string): Since; reasons: ReasonCode[] };
-function doneDates(store: Store, storeId: string, summary: PlanSummary): DoneDates | null {
+function doneDates(store: Store, storeId: string, summary: OpenSpecCandidate): DoneDates | null {
   const digest = store.changeDigest({ storeId, source: summary.sourceId, plan: summary.id, to: summary.revision, after: 1, cleanupRev: summary.cleanup?.revision ?? 0 });
   const start = digest.interval.coverageStartReportedAt; const target = digest.interval.targetReportedAt;
   if (!digest.validTarget || !start || !target) return null;

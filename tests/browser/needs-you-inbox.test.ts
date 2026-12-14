@@ -382,13 +382,37 @@ test('inbox automatic reads and completions stay background while direct actions
   assert.equal(lanes.at(-1), 'background', 'its asynchronous completion is still background');
 });
 
+test('an unchanged completed inbox recheck keeps the painted facts and waiting anchors', async () => {
+  const top = first(wire([['p', 'a', 'decision']], partial('cursor-1')));
+  const page = wire([['p', 'b', 'review']], { counts: { needsYou: 2, alsoBlocked: 0 } });
+  let reply = deferred<GuestRequestResult>(), changes = 0, mono = 0;
+  const s = service(() => reply.promise);
+  const c = new InboxController({ service: () => s.host, visible: () => true, changed: () => { changes++; }, mono: () => mono });
+  c.adopt('owner', top); c.more();
+  reply.resolve(ok(page)); await settle();
+  const model = c.model()!;
+  const anchor = model.needsYou[1].wait;
+  assert.ok(anchor);
+
+  reply = deferred();
+  changes = 0; mono = 100;
+  const changed = c.adopt('owner', top);
+  assert.equal(s.calls.length, 2, 'an ordinary refresh still rechecks the held page');
+  const pending = c.model();
+  reply.resolve(ok(page)); await settle();
+  assert.equal(changed || changes > 0, false, 'unchanged rechecks do not invalidate the view');
+  assert.deepEqual(pending, model, 'an independent repaint during the read sees the same facts');
+  assert.equal(c.model()!.needsYou[1].wait, anchor, 'retains the previously painted elapsed anchor');
+  assert.equal(c.model()!.complete, true);
+});
+
 test('unchanged first windows recheck loaded pages one per refresh and remove resolved later tasks', async () => {
   const top = wire([['p', 'a', 'decision']], partial('cursor-1'));
-  let resolved = false;
+  let resolved = false, changes = 0;
   const s = service((q) => q.query?.cursor === 'cursor-1'
     ? ok(wire([['q', 'b', 'review']], { ...partial('cursor-2'), counts: { needsYou: 2, alsoBlocked: 0 } }))
     : ok(wire(resolved ? [] : [['r', 'c', 'review']], { counts: { needsYou: resolved ? 2 : 3, alsoBlocked: 0 } })));
-  const c = new InboxController({ service: () => s.host, visible: () => true, changed: () => {} });
+  const c = new InboxController({ service: () => s.host, visible: () => true, changed: () => { changes++; } });
   c.adopt('owner', first(top));
   c.more(); await settle(); c.more(); await settle();
   assert.equal(c.model()!.complete, true);
@@ -396,13 +420,15 @@ test('unchanged first windows recheck loaded pages one per refresh and remove re
   c.adopt('owner', first(top));
   assert.equal(c.model()!.complete, true, 'a completed traversal retains authority until a reread actually differs');
   assert.deepEqual(c.model()!.counts, { needsYou: 3, alsoBlocked: 0 });
-  assert.equal(c.model()!.rechecking, true);
-  assert.deepEqual(c.model()!.needsYou.map(r => r.task.id), ['a', 'b', 'c'], 'rows remain readable under the rechecking notice');
+  assert.equal(c.model()!.rechecking, false, 'an authoritative traversal rechecks quietly until a reply differs');
+  assert.deepEqual(c.model()!.needsYou.map(r => r.task.id), ['a', 'b', 'c'], 'last checked rows remain readable');
   await settle();
   assert.equal(s.calls.length, 3, 'one continuation reread in the first refresh');
   assert.equal(c.model()!.complete, true, 'the first continuation reread is unchanged');
+  changes = 0;
   c.adopt('owner', first(top)); await settle();
   assert.equal(s.calls.length, 4, 'one continuation reread in the second refresh');
+  assert.ok(changes > 0, 'the changed continuation invalidates the view');
   assert.deepEqual(c.model()!.needsYou.map(r => r.task.id), ['a', 'b']);
   assert.equal(c.model()!.complete, true);
   assert.deepEqual(c.model()!.counts, { needsYou: 2, alsoBlocked: 0 });
@@ -432,13 +458,14 @@ test('unchanged refreshes preserve an explicit continuation but recheck it befor
 test('failed rechecks stop claiming an active check and recover on the next ordinary refresh', async () => {
   const top = first(wire([['p', 'a', 'decision']], partial('cursor-1')));
   const page = wire([['q', 'b', 'review']], { counts: { needsYou: 2, alsoBlocked: 0 } });
-  let fail = false;
+  let fail = false, changes = 0;
   const s = service(() => fail ? { status: 503, body: JSON.stringify({ error: 'busy' }) } : ok(page));
-  const c = new InboxController({ service: () => s.host, visible: () => true, changed: () => {} });
+  const c = new InboxController({ service: () => s.host, visible: () => true, changed: () => { changes++; } });
   c.adopt('owner', top); c.more(); await settle();
-  fail = true;
+  fail = true; changes = 0;
   c.adopt('owner', top); await settle();
   const m = c.model()!;
+  assert.ok(changes > 0, 'failure invalidates the view so its retry is shown');
   assert.equal(m.moreFailed?.kind, 'busy');
   assert.equal(m.rechecking, false, 'a failed read is waiting for refresh, not actively rechecking');
   assert.equal(m.loadingMore, false);
@@ -448,9 +475,10 @@ test('failed rechecks stop claiming an active check and recover on the next ordi
   assert.deepEqual(m.needsYou.map(r => r.task.id), ['a', 'b']);
   c.more(); await settle();
   assert.equal(s.calls.length, 2, 'neither settling nor more starts a retry loop');
-  fail = false;
+  fail = false; changes = 0;
   c.adopt('owner', top); await settle();
   assert.equal(s.calls.length, 3);
+  assert.ok(changes > 0, 'recovery invalidates the view so its retry is removed');
   assert.equal(c.model()!.moreFailed, null);
   assert.equal(c.model()!.complete, true);
 });

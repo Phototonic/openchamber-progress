@@ -24,7 +24,6 @@ export const OPENSPEC_LIMITS = {
   manifestBytes: 64 * 1024, scriptHeadBytes: 256, executableHeadBytes: 64,
   /** Folders above a resolved entry script that may hold the package manifest. */
   manifestSearchFolders: 3,
-  busyRetries: 3,
 } as const;
 if (OPENSPEC_LIMITS.replyBytes >= LIMITS.responseBytes) throw new Error('OpenSpec reply budget must stay below the service reply limit');
 
@@ -50,6 +49,14 @@ export function capText(value: string, cap: number): CappedText {
   return { text: value.slice(0, Math.max(0, end)) + TRUNCATION_MARK, truncated: true };
 }
 
+const UNSAFE_READING_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+
+/** Replace unsafe display characters before capping; cleaning and cutting are independent losses. */
+export function cleanReadingText(value: string, cap: number): CappedText & { altered: boolean } {
+  const cleaned = value.replace(UNSAFE_READING_CHARS, ' ');
+  return { ...capText(cleaned, cap), altered: cleaned !== value };
+}
+
 const encoder = new TextEncoder();
 export const jsonBytes = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
 
@@ -73,6 +80,7 @@ export function takeWithinBudget<T>(items: readonly T[], baseBytes: number, limi
  * command arguments and must not be loosened. */
 export const NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const isOpenSpecName = (value: unknown): value is string => typeof value === 'string' && NAME_PATTERN.test(value);
+export const isArtifactId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);
 
 /** A folder entry name as listed on disk (a change folder, an archive entry): any such name
  * may be listed and read through files, only a matching one may reach a command or a draft. */
@@ -97,12 +105,15 @@ export function isRelativePath(value: unknown, maxChars: number = OPENSPEC_LIMIT
 
 /** Exactly this; prerelease and build suffixes are not plain. */
 export const PLAIN_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
+/** Three safe integers of up to 16 digits each, plus the two separators. */
+export const PLAIN_VERSION_MAX_CHARS = 50;
 export interface PlainVersion { major: number; minor: number; patch: number }
 export function parsePlainVersion(value: unknown): PlainVersion | null {
-  if (typeof value !== 'string' || !PLAIN_VERSION_PATTERN.test(value)) return null;
+  if (typeof value !== 'string' || value.length > PLAIN_VERSION_MAX_CHARS || !PLAIN_VERSION_PATTERN.test(value)) return null;
   const [major, minor, patch] = value.split('.').map(Number) as [number, number, number];
   return [major, minor, patch].every(Number.isSafeInteger) ? { major, minor, patch } : null;
 }
+export const isPlainVersion = (value: unknown): value is string => parsePlainVersion(value) !== null;
 
 /** The command route is used only for these exact releases. A release enters only after the reply
  * comparison and the canary passed against it; the lock folders of the native job and the guides name
@@ -122,11 +133,16 @@ export function isTestedRelease(value: unknown): value is TestedRelease {
 /** Why the file route is used instead of the command. */
 export const ROUTE_REASONS = [
   'command-not-found', 'command-disabled', 'form-not-supported', 'version-not-tested', 'version-not-plain',
-  'version-mismatch', 'link-not-created', 'runtime-folder-unusable', 'runtime-folder-in-root',
+  'version-mismatch', 'version-check-failed', 'link-not-created', 'runtime-folder-unusable', 'runtime-folder-in-root',
 ] as const;
+/** The fixed reasons a completed version probe may contribute to incomplete coverage. */
+export const VERSION_CHECK_FAILURES = ['command-failed', 'command-timed-out', 'output-too-large', 'reply-unusable'] as const;
+export type VersionCheckFailure = typeof VERSION_CHECK_FAILURES[number];
+export const isVersionCheckFailure = (value: unknown): value is VersionCheckFailure =>
+  (VERSION_CHECK_FAILURES as readonly unknown[]).includes(value);
 /** Why part of a reading is missing, unknown or lower-bounded. */
 export const INCOMPLETE_REASONS = [
-  'command-failed', 'command-timed-out', 'output-too-large', 'reply-unusable', 'request-timed-out',
+  ...VERSION_CHECK_FAILURES, 'request-timed-out',
   'file-unreadable', 'file-oversized', 'file-not-text', 'file-linked', 'path-refused',
   'schema-unresolved', 'schema-not-default', 'bound-reached', 'budget-reached',
 ] as const;
@@ -141,6 +157,10 @@ export type StateReason = typeof STATE_REASONS[number];
 /** `conflict` is also a refusal code: a stale root token, or a root that changed during a read. */
 export const REASON_CODES = [...ROUTE_REASONS, ...INCOMPLETE_REASONS, ...STATE_REASONS, 'conflict'] as const;
 export type ReasonCode = typeof REASON_CODES[number];
+
+/** Reasons that state a fact beside a reading without reducing its coverage. */
+const FACT_ONLY_REASONS: ReadonlySet<ReasonCode> = new Set(['archived-from-files', 'moved-with-archive', 'stores-need-command', 'recorded-path-ambiguous', 'source-unverified']);
+export const isOpenSpecFactOnlyReason = (reason: ReasonCode): boolean => FACT_ONLY_REASONS.has(reason);
 export const isReasonCode = (value: unknown): value is ReasonCode => (REASON_CODES as readonly unknown[]).includes(value);
 
 /** Fixed failure codes of the four routes; never upstream's or the system's message. `binding` and
@@ -239,18 +259,24 @@ export type RouteKind = 'command' | 'file';
 /**
  * The route and why. `reason` is set only on the file route. `version` is the plain version the command reported
  * and is never other text: it is set on the command route, and on the file route only when the reason is
- * `version-not-tested` or `version-mismatch`; otherwise null. A command that was used and failed is still
+ * `version-not-tested`; otherwise null. A command that was used and failed is still
  * `kind: 'command'` (reason null): the failure is in `completeness`, and `limitedToDefaultSchema` is true when file
- * facts are shown beside it, so the route line can say that the command failed.
+ * facts are shown beside it, so the route line can say that the command failed. Before route selection,
+ * `version-check-failed` instead names the limited file route and carries a version-check failure in completeness.
  */
 export interface RouteInfo { kind: RouteKind; reason: RouteReason | null; version: string | null; limitedToDefaultSchema: boolean }
 /** The rules above, as a check for the service's own replies and the interface's adapter. */
 export function isValidRouteInfo(route: RouteInfo): boolean {
-  if (route.version !== null && parsePlainVersion(route.version) === null) return false;
+  if (route.version !== null && !isPlainVersion(route.version)) return false;
   if (route.kind === 'command') return route.reason === null && route.version !== null;
   if (route.reason === null || !(ROUTE_REASONS as readonly string[]).includes(route.reason)) return false;
-  const reported = route.reason === 'version-not-tested' || route.reason === 'version-mismatch';
-  return reported || route.version === null;
+  if (route.reason === 'version-check-failed') return route.version === null && route.limitedToDefaultSchema;
+  return route.reason === 'version-not-tested' || route.version === null;
+}
+
+export function hasValidRouteCoverage(route: RouteInfo, completeness: Completeness): boolean {
+  return route.reason !== 'version-check-failed'
+    || (!completeness.complete && completeness.reasons.some(isVersionCheckFailure));
 }
 
 export type ArtifactStatus = 'done' | 'ready' | 'blocked' | 'skipped';
@@ -269,7 +295,14 @@ export type TaskTracking = 'tracked' | 'none' | 'not-written' | 'unknown';
 export interface TaskCounts { tracking: TaskTracking; checked: number; total: number | null; exact: boolean }
 
 /** Paths in a reading are relative to the change folder; a document entry's `path` too. */
-export interface TaskRow { number: number; text: string; textTruncated: boolean; checked: boolean; file: string; line: number; heading: string | null }
+export interface TaskRow {
+  number: number; text: string;
+  /** A length cut only. Older services also set this for cleaning. */
+  textTruncated: boolean;
+  /** Unsafe characters in the source text were replaced. Omitted by older services. */
+  lossy?: boolean;
+  checked: boolean; file: string; line: number; heading: string | null;
+}
 export interface TaskFile { file: string; state: 'read' | 'not-written' | 'not-read'; reason?: IncompleteReason }
 
 export type DocumentKind = 'proposal' | 'design' | 'spec' | 'tasks' | 'artifact';
@@ -287,6 +320,9 @@ export interface ChangeSummary {
   gaps: Gap[];
 }
 
+export const BUDGETED_CHANGE_LISTS = ['applyRequires', 'applyMissing', 'taskFiles', 'artifacts', 'documents', 'tasks'] as const;
+export type BudgetedChangeList = typeof BUDGETED_CHANGE_LISTS[number];
+
 export interface ChangeReading extends Omit<ChangeSummary, 'artifacts' | 'tasks'> {
   /** The counts of the summary; `tasks` below lists the rows. */
   taskCounts: TaskCounts;
@@ -294,6 +330,8 @@ export interface ChangeReading extends Omit<ChangeSummary, 'artifacts' | 'tasks'
   artifacts: Artifact[] | null; artifactCounts: ArtifactCounts | null;
   applyRequires: string[]; applyMissing: string[];
   taskFiles: TaskFile[]; tasks: TaskRow[]; documents: DocumentEntry[];
+  /** Which lists lost entries to this reply's byte budget. Only with incomplete `budget-reached` coverage. */
+  omittedLists?: BudgetedChangeList[];
 }
 
 export interface RegisteredStore { id: string }
@@ -490,9 +528,11 @@ export interface ResolveInput {
   /** Resolved root directories the command, its package and the search entries must lie outside of. */
   excludedRoots: readonly string[];
 }
+/** An optional plain version from a refused manifest or version report, never command output. */
+export interface CommandRefusal { reason: RouteReason; version?: string }
 export type ResolvedCommand =
   | { ok: true; form: ResolvedForm; /** Full path of the program to start. */ program: string; /** Leading arguments: the entry script for `node-script`. */ leadingArguments: string[]; manifestVersion: string | null; /** Changes when the file changes; the version report is remembered per fingerprint. */ fingerprint: string }
-  | { ok: false; reason: RouteReason };
+  | ({ ok: false } & CommandRefusal);
 /** Command resolution (service/openspec-resolve.ts). Starts nothing; opens files only through the confined reader. */
 export interface CommandResolver { resolve(input: ResolveInput): Promise<ResolvedCommand> }
 
@@ -528,6 +568,13 @@ export interface RunFolder {
 export type RunFolderAcquire =
   | { ok: true; run: RunFolder }
   | { ok: false; reason: Extract<RouteReason, 'runtime-folder-unusable' | 'runtime-folder-in-root' | 'link-not-created'> };
+export interface RunFolderClearResult {
+  /** An explicit clear never creates a missing folder. A refused location or failed listing is unexamined, not empty. */
+  state: 'absent' | 'unexamined' | 'examined' | 'capped';
+  cleared: number;
+  /** Internal entry names for the run-folder owner and its callers, not for logs or guest replies. */
+  left: { name: string; diagnostic: RunFolderDiagnostic }[];
+}
 /** Run folders (service/openspec-runfolder.ts): the only code that creates or removes them. Starts nothing. */
 export interface RunFolders {
   /**
@@ -537,7 +584,7 @@ export interface RunFolders {
    * Clears old leftovers before the first command of a service run.
    */
   acquire(target: { link: ConfinedRoot | null; readFor: ConfinedRoot }): Promise<RunFolderAcquire>;
-  clearLeftovers(): Promise<{ cleared: number; left: { name: string; diagnostic: RunFolderDiagnostic }[] }>;
+  clearLeftovers(): Promise<RunFolderClearResult>;
 }
 
 /**
@@ -560,8 +607,21 @@ export interface CommandApply {
   trackedFiles: string[];
   /** Tracked files that could not be read, change-relative; their reason text is dropped (it holds an absolute path). */
   unavailableFiles: string[];
-  /** `textTruncated` is set only when the mapping itself cut the task's text to its cap; the reading it becomes is then marked truncated too. */
-  tasks: { number: number; text: string; checked: boolean; file: string; line: number; textTruncated?: boolean }[];
+  tasks: (Pick<TaskRow, 'number' | 'text' | 'checked' | 'file' | 'line' | 'lossy'> & { textTruncated?: boolean })[];
+}
+
+/** A blocked apply with no tracked file can also mean a written file with no listed tasks.
+ * Only actual status evidence that every required artifact has no output proves not written. */
+export function blockedTaskCounts(
+  apply: Pick<CommandApply, 'state' | 'trackedFiles'>,
+  status?: Pick<CommandStatus, 'artifacts' | 'applyRequires'> | null,
+): TaskCounts | null {
+  if (apply.state !== 'blocked' || apply.trackedFiles.length > 0) return null;
+  if (status && status.applyRequires.length > 0 && status.applyRequires.every(id =>
+    status.artifacts.find(artifact => artifact.id === id)?.files.length === 0)) {
+    return { tracking: 'not-written', checked: 0, total: null, exact: true };
+  }
+  return { tracking: 'tracked', checked: 0, total: null, exact: false };
 }
 /**
  * A registered store as the service holds it: its id (the only part on the wire) and the root the command reported
@@ -581,7 +641,7 @@ export interface ReadScope { root: ConfinedRoot; store: string | null; /** Abort
 export type CommandResult<T> =
   | { ok: true; value: T }
   /** The command cannot be used: the file route answers, with this reason. */
-  | { ok: false; outcome: 'unsupported'; reason: RouteReason }
+  | ({ ok: false; outcome: 'unsupported' } & CommandRefusal)
   /** The command was used and failed: the reading is incomplete, never replaced by a file reading presented as complete. */
   | { ok: false; outcome: 'failed'; reason: IncompleteReason }
   | { ok: false; outcome: 'conflict' };
@@ -607,7 +667,13 @@ export interface CommandRoute {
 
 /** Evidence lookup (service/openspec-evidence.ts): existing Store reads only; nothing opened or resolved. Answers the binding and unverified-source refusals as `{ ok: false, code }`; it does not throw them. */
 export interface EvidenceLookup {
-  lookup(request: { root: ConfinedRoot; identity: ChangeIdentity; storeId: string; binding: Envelope['sourceBinding']; tasks: readonly (TaskRef & { text: string })[]; archivedNames: readonly string[]; activeNames: readonly string[] }): Promise<FacadeResult<EvidenceReply>>;
+  lookup(request: {
+    root: ConfinedRoot; identity: ChangeIdentity; storeId: string; binding: Envelope['sourceBinding'];
+    /** Validated request spelling, only for worktree directory priority. */
+    worktreeDirectory?: string;
+    tasks: readonly (TaskRef & { text: string })[]; tasksComplete: boolean;
+    archivedNames: readonly string[]; activeNames: readonly string[];
+  }): Promise<FacadeResult<EvidenceReply>>;
 }
 
 export type FacadeResult<T> = { ok: true; reply: T } | { ok: false; code: RefusalCode };

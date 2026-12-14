@@ -70,6 +70,13 @@ export class DeviceViewState {
    */
   expanded(surface: ViewSurface) { return this.record.expanded[surface] ?? false; }
   dismissed(surface: ViewSurface, identity: string) { return this.record.dismissed[surface] === identity; }
+  async retry(): Promise<boolean | null> {
+    const epoch = this.epoch;
+    while (this.busy && epoch === this.epoch) await this.idle;
+    if (epoch !== this.epoch || !this.supported) return null;
+    await this.refresh(true);
+    return epoch === this.epoch ? this.loaded && !this.error : null;
+  }
   async refresh(supported: boolean) {
     const snapshot = () => JSON.stringify([this.record, this.loaded, this.error, this.quiet]);
     const before = snapshot();

@@ -3,7 +3,10 @@
 // Colours come only from host tokens; the shared stylesheet's reduced-motion and hidden-frame rules
 // (!important, style.ts) still stop the one map animation, so it never sets !important itself.
 import { PHONE_LAYOUT_HOOKS } from './components.ts';
+import { MAP_PANEL } from './dependency-map-interaction.ts';
 const POINTER = PHONE_LAYOUT_HOOKS.pointer;
+/** The default ceiling, and the smallest ceiling retained when a desktop rail runs out of room. */
+export const MAP_INSPECTOR_DEFAULT_CAP = 340;
 export const MAP_CSS = `
 /* Dependency map (one renderer for board and rail). No transitions: viewport changes and anchoring
    apply instantly. The only motion is working-arrow beads, under the map region's own reported-work
@@ -72,6 +75,11 @@ export const MAP_CSS = `
 /* Interactive canvas: a fixed-height clipped viewport; the world is transformed, never scrolled */
 .ap-map-viewport[data-interactive]{height:clamp(280px,60vh,600px);max-height:none;overflow:hidden;overflow:clip;border-top-left-radius:0;border-top-right-radius:0;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:contain}
 .ap-map[data-frame="rail"] .ap-map-viewport[data-interactive]{height:clamp(320px,54vh,60vh);max-height:none}
+/* The plan renderer alone supplies this minimum. It may exceed the normal height cap, but keep
+   part of the page outside the wheel-panning canvas even on a short, wide frame. */
+@container ap-map (min-width:${MAP_PANEL.minMap}px){
+  .ap-map-viewport[data-interactive]{min-height:min(var(--ap-map-plan-board-floor,0px),max(0px,100vh - 88px))}
+}
 /* Touch: the interactive canvas owns its gestures (touch-action:none): one finger pans, two pinch the
    map's own zoom (dependency-map-interaction.ts MAP_TOUCH); mouse, pen, wheel and keys are unchanged.
    The page scrolls from everything around the canvas, so on a coarse pointer the canvas is held to
@@ -131,7 +139,7 @@ export const MAP_CSS = `
 .ap-map[data-pointer="coarse"] .ap-map-help-trigger{width:44px;height:44px;min-width:44px;padding:0}
 .ap-map[data-pointer="coarse"] .ap-map-toolbar{gap:3px}
 .ap-map[data-pointer="coarse"] .ap-map-tool-set{gap:3px}
-.ap-map-inspector{max-height:340px;overflow:auto;overscroll-behavior:contain}
+.ap-map-inspector{max-height:${MAP_INSPECTOR_DEFAULT_CAP}px;overflow:auto;overscroll-behavior:contain}
 .ap-map-inspector[hidden]{display:none}
 .ap-map-help-trigger:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
 .ap-map-help-body{display:flex;flex-direction:column;gap:4px;padding:8px 0}
@@ -277,7 +285,8 @@ export const MAP_CSS = `
 .ap-map-mark[data-mark="skipped"]::after{width:6px;height:1.5px;background:var(--oc-muted)}
 .ap-map-mark[data-mark="pending"]{border:1.5px solid color-mix(in srgb,var(--oc-muted) 75%,transparent)}
 /* Inspector: literal text; stacked in the rail and a narrow board, over the canvas on a wide board */
-.ap-map-inspector{display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px 14px;border-radius:var(--oc-radius,10px);background:var(--oc-muted-surface)}
+/* Positioned so screen-reader-only text inside scrolls with the panel, never stretching the page. */
+.ap-map-inspector{position:relative;display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px 14px;border-radius:var(--oc-radius,10px);background:var(--oc-muted-surface)}
 .ap-map-inspector .ap-map-card-status{font-size:12px;flex-wrap:wrap}
 .ap-map-inspector-title{font-size:14px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
 .ap-map-tag{padding:0 7px;border:1px solid var(--oc-border);border-radius:999px;font-size:11px;font-weight:500;color:var(--oc-muted)}
@@ -297,6 +306,7 @@ export const MAP_CSS = `
 .ap-map-rel-text{display:flex;flex-direction:column;min-width:0}
 .ap-map-rel-title{font-size:12.5px;line-height:1.35;overflow-wrap:anywhere}
 .ap-map-rel-sub{font-size:11px;color:var(--oc-muted)}
+.ap-map-rel li[data-unlocks] .ap-map-rel-sub{color:var(--oc-fg)}
 .ap-map-groups{padding-top:8px;border-top:1px solid var(--oc-border);font-size:12px}
 .ap-map-groups>summary{cursor:pointer;width:fit-content;max-width:100%;min-height:24px;font-weight:600}
 .ap-map-group-list{display:flex;flex-direction:column;gap:6px;margin:8px 0}

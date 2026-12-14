@@ -496,6 +496,11 @@ Changed-installation and invalid-payload failures map respectively to the frozen
 settle a journal due to a compare conflict is surfaced, not hidden by an earlier
 effect failure.
 
+Registering a source changes the Store, and publishing a binding writes the
+selection used by later requests. Neither step restarts the service or replaces
+its HTTP listener. A Setup request with no HTTP status failed in transport and
+is not a Setup refusal; the service exiting is one possible cause.
+
 The worker budget is the monotonic 17-second work deadline; it starts no process
 and keeps no launch counter (the wire accounting field `securitySpawns` remains and
 is always 0). The supervisor has an 18-second
@@ -843,13 +848,29 @@ starts nothing.
 - **Route choice.** With a command route supplied, the facade first asks the
   runner to resolve and probe the command. A command that cannot be used (not
   found, an unsupported form, an untested or mismatched version, a run folder or
-  link that cannot be made) gives a file reading that names the route reason. A
-  probe that failed (as opposed to being unusable) is answered `unavailable`
-  rather than with a made-up route. A command that was used and then failed
+  link that cannot be made) gives a file reading that names the route reason.
+  An untested plain manifest version is refused without starting the command.
+  A refusal for an untested release keeps the validated plain number, when
+  available. A tested report that disagrees with the manifest gives a mismatch
+  without a version number. No raw diagnostic text goes in the reply or the service log. A
+  failed version check can use the worktree file route within the remaining
+  request time. It reports `version-check-failed`, no version and the fixed
+  cause in incomplete coverage. A continuation keeps that cause and stays on
+  files until a fresh read. Stores are unavailable, not an empty registry; a
+  requested store never gets the worktree's files. Document and evidence reads
+  still revalidate the root token and change identity. A command that was used and then failed
   keeps `route.kind` as `command`, marks the reading incomplete with the reason,
   and shows file facts beside it as limited to the default schema, never as a
   complete reading. Without a command route (`command-disabled`) the file route
   answers and stores are unavailable.
+- **Version probe memory.** Requests share an in-flight check of the same
+  installation. A final exit or start failure, command timeout, output
+  overflow or unusable reply is remembered for 30 seconds in the existing
+  bounded service cache; an installation fingerprint change is checked
+  immediately. Retry after expiry can recover without a restart. While a
+  fingerprint is remembered, log the first failed check once (only the event
+  and fixed reason, no output, path or fingerprint). A detached waiter, changed
+  root or run-folder refusal is not an installation failure.
 - **Concurrency.** With a command route, one read per root runs at a time: an
   identical request joins it, a different one is refused `busy`. A stale token
   never waits for a valid one. Worktree document reads are file reads and take no
@@ -872,23 +893,46 @@ starts nothing.
   listing of its own change, never decoded). Exact counts are never shown beside a task file
   that could not be read, whoever found that out. An archived change, or a change
   whose name does not match the name pattern, is read through files and is never
-  a command argument. A task whose text the runner cut to its cap, or whose text
-  cleaning altered, is marked `textTruncated`, and an apply reply that names any
-  task outside its change is refused whole (the reading is then incomplete, not
-  one that silently lacks a task). A blocked apply with no tracked file is
-  counted as not written only when the status shows every required artifact
-  without output; otherwise its counts are a lower bound. A reply that names no
-  usable schema gives a `schema-unresolved` gap and an unknown stage. The store
+  a command argument. The runner, file parser and facade preserve length cuts
+  (`textTruncated`) separately from character replacement (`lossy`). An apply
+  reply that names any task outside its change is refused whole (the reading
+  is then incomplete, not one that silently lacks a task). A blocked apply
+  with no tracked file is counted as not written only when the status shows
+  every required artifact without output; otherwise its counts are a lower
+  bound. The pure rule is shared without importing the process runner into
+  the facade. A reply that names no usable schema gives a `schema-unresolved`
+  gap and an unknown stage. The store
   list is budgeted, and every read of a store's change, a joined one included,
   is checked against both roots before its reply is returned.
+- **Reply budget.** A change that does not fit keeps the full stage and counts,
+  but names the lists it had to cut. The retained apply-missing list never
+  includes requirements dropped from the retained apply-requires list. Task
+  rows keep their own source paths even if task-file entries are omitted.
 - **Timer.** A request that runs out of time returns what it has, marked
   `request-timed-out`; a command is not started once the timer has ended. The
-  request's timer is handed to the probe and the store list as an abort signal,
-  so a command still running when it ends is stopped and its slot freed.
+  request's timer is handed to the probe and the store list as an abort signal.
+  It detaches that request from a shared version probe without disturbing other
+  waiters; the probe keeps its own command deadline. A command owned by an
+  ended request is stopped and its slot freed.
 - **Evidence** is its own route because it depends on the Store: a Store that
   cannot be read must not hide the change's own facts. It reuses the change read
   of the same identity, so a change and an evidence request share one command
   read, and it answers the Store's binding and unverified-source refusals.
+  The Store selects candidates in one bounded snapshot of both archive
+  states. With the production rollback journal, the reader's shared lock
+  makes a concurrent writer wait to commit until the read finishes.
+  Both the validated request spelling and the resolved worktree root
+  share the same priority budget; a store change uses only its own validated
+  root. Candidate paths are the canonical text of saved captures supported
+  by the current binding, not session directories or paths retained after a
+  failed rebind. After detail and timing reads, the Store rechecks the plan
+  revisions and cleanup generations of both linked and ambiguous candidates
+  before the evidence is returned.
+  Text matching needs the whole source task set, with neither cleaned nor cut
+  task text. This is checked on the source reading before reply assembly;
+  incomplete task lists do not prove mismatches. Normalization ignores one
+  outline marker, but preserves a bare leading number such as the `3` in
+  `3 retries`.
 
 **Processes.** The runtime starts no process except while answering an OpenSpec
 read, and then only the declared `openspec` command, `node` when `openspec` is a
@@ -914,8 +958,11 @@ a successful read starts exactly its planned commands, so the launch counts abov
 and in the compatibility guide are unchanged. The runner's observer gets a
 `failed` event (`exit`, `error`, `start` or `error-reply`, with exit status,
 elapsed time and output size, never output text) and a `retry` event; nothing
-reaches a reply, and the recording stand-in of `openspec-cli-real` also keeps a
-bounded excerpt of stdout and stderr of a failed command for its own message.
+reaches a reply, and the `openspec-cli-real` recording wrapper records, for a
+failed command, only a fixed command label, exit status (or a standard start
+error code when available), elapsed time, whether stdout within the output limit
+parsed as JSON, the stderr byte count, and a fixed stderr classification. It
+never prints output text, arguments or paths.
 
 **Ending the service.** SIGTERM and SIGINT first stop every command still running
 (its process group on POSIX, `taskkill` on Windows, by the rules of any other
@@ -936,6 +983,17 @@ as a link, then the empty folder. The runner calls `unchanged()` after a command
 returns and discards the reply as a conflict when the root is no longer the one the
 read started with. An error while removing leaves the folder as found, records a
 fixed diagnostic and never retries recursively.
+
+The service logs the shared first-command cleanup result even if the command
+stops waiting before it finishes. A completed or 1,000-entry-capped scan logs
+the removal count and groups retained entries by fixed reason. If validation or
+listing prevents that first scan from examining the folder, the service logs
+`unexamined` once until a scan completes. An acquisition refusal logs the fixed
+reason and an allowlisted runtime-folder filesystem cause (`EACCES`, `EPERM` or
+`ELOOP`) when known. The same reason and cause are not logged again until either
+changes or an acquisition succeeds. Protected-folder discovery logs separately.
+No paths, entry names, command output or exception text enter these diagnostics,
+and replies are unchanged.
 
 **Limits stated, not hidden.** The runtime folder's owner and mode are checked on
 Linux and macOS only; on Windows only that it is a real directory, not a link, on
@@ -1319,6 +1377,13 @@ This does not replace browser/native-host or final built-artifact acceptance.
 - mode0700 dedicated store/payload/package directories,0600 DB/descriptors/files
   and SQLite journal. Corrupt/unsupported files are diagnosed and preserved.
 
+The HTTP service sends `Connection: close` if it answers a request before
+consuming its body, including on a body-limit, authorization, or origin
+refusal. It closes without waiting to drain an oversized upload. A client
+still sending a large body may see a connection reset instead of the 413
+response, especially on Windows. A validation error after consuming the
+body (for example, malformed JSON) does not by itself close the connection.
+
 These defaults are implementation bounds, not new estimates/stuck thresholds.
 Routine status targets250-token requests/100-token receipts are character-based
 tuning estimates only; see evidence/backend/token-budget.md. No extra LLM calls.
@@ -1537,37 +1602,46 @@ This integration proof does not establish model compliance, desktop-native
 OpenChamber/AppImage behavior, or cross-version support. Historical checks below
 are not recertified by these runs.
 
-Portable CI/package checks are separate from native-host certification. The full
-`bun run check` aggregate is **blocked/not green** by an independent native
-subagent/desktop family outside this capsule fix. Passing focused and portable
-checks do not waive or certify that family, installation or a release.
+### Full check status
 
-### Retired official-main compatibility route
+`bun run check` builds all entries, typechecks the backend, runs the full backend
+test glob, then assembles and verifies packages if the tests pass. Portable CI
+excludes the external-runtime tests; passing it does not substitute for the
+aggregate. See [package and integration checks](../CONTRIBUTING.md#package-and-integration-checks).
 
-`GET /v1/extension-update` remains authenticated, body/query-free and no-store,
-before SetupController/store lookup. For at least the next delivered release it
-returns the existing DTO with service RELEASE, unchanged repository/ref,
-unknown/unavailable, null checkedAt, false stale and no candidate. Its finite ISO
-nextCheckAt is one hour after response construction: compatibility backoff for old
-guests, not a scheduled check. See [the contract](contracts.md#retired-official-main-compatibility-route-revision-1).
+On source revision `42b5dfa` (Node 24.22.2, Bun 1.4.5), the frozen install
+passed. The first `bun run check` stopped before packaging because the native
+resume-compaction test requires an explicit phase. With
+`PROGRESS_RESUME_PHASE=regression`, resume compaction passed, but the aggregate
+exited 1: 1,756 passed, 1 failed, 38 skipped and 2 todo. The built-in profile of
+the native sub-agent regression failed at the atomic finish stage (reported as
+a bounded runtime operation); the native UI journey, Slim profile and cleanup
+completed. The cause remains unconfirmed. Package assembly, package verification
+and the host installer gate were not reached.
 
-The former network checker, transport seams, cache, ETag, timeout and shutdown
-machinery are removed. Startup, reads and shutdown perform no outbound metadata
-work and no persistent write. Current guests never request this route or touch
-its former dismissal preference. The host owns source-aware discovery and explicit
-updates; Setup/Reporting health retain independent local load observations and
-legacy recovery safety boundaries. Focused source checks:
+### Retired extension update route
+
+The compatibility window that began in 1.2.0 has ended. Authenticated
+`GET /v1/extension-update` gets the normal `404` with `Cache-Control: no-store`;
+without valid authentication it gets `401`. The former URL is not a special
+case in the router. Unknown GET routes are rejected before store admission, so
+this request neither publishes a managed package expectation nor makes any
+outbound request. See [the contract](contracts.md#retired-extension-update-route).
+
+Current guests never request the route or touch its former dismissal preference.
+The host owns source-aware discovery and explicit updates; Setup/Reporting health
+retain independent local load observations and legacy recovery safety boundaries.
+Focused source checks:
 
 ```sh
 bun run typecheck
 node --experimental-strip-types --test tests/backend/extension-updates.test.ts
 ```
 
-Tests use authenticated loopback service HTTP, synthetic stores and blocked
-outbound transports. They cover refusals, concurrent/repeated calls, unavailable
-stores, backoff and unchanged persistent bytes. Mixed-version tests load unchanged
-pre-retirement parser/notice source. These are source-level proofs, not final
-built-package or native-host/browser acceptance; those remain separate gates.
+The route test uses loopback HTTP, blocked outbound transports and a store
+admission spy. Package verification checks the same absence against the built
+service, including when the configured store is unreadable. Neither check
+certifies the native host's update or installation flow.
 
 ### Reported-working interval reader
 

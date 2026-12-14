@@ -296,6 +296,7 @@ import path20 from "node:path";
 
 // service/mentions.ts
 import { setImmediate } from "node:timers/promises";
+import { createHmac, randomBytes } from "node:crypto";
 
 // shared/plan-relations.ts
 var PLAN_RELATIONS = 1;
@@ -2008,7 +2009,43 @@ function formatComposerSummary(result, format = "handoff", language = "en", cont
   return full(result, format === "handoff", language, context);
 }
 
+// shared/mention-citation.ts
+var MENTION_CITATION_PREFIX = "https://github.com/Phototonic/openchamber-progress/blob/main/docs/ui.md#composer-mentions-and-session-actions:~:ap-ref=";
+function mentionCode(value) {
+  return typeof value === "string" && /^p[0-9a-z]{5}$/.test(value);
+}
+function mentionToken(value) {
+  return typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
+}
+
 // service/mentions.ts
+var citationKey = randomBytes(32);
+var codeSpace = 36 ** 5;
+var byCode = new Map;
+var byPlan = new Map;
+function cite(storeId, source, plan) {
+  const key = JSON.stringify([storeId, source, plan]);
+  const prior = byPlan.get(key);
+  if (prior)
+    return prior;
+  requireProgress(byCode.size < codeSpace, "storage");
+  const digest = createHmac("sha256", citationKey).update(key).digest();
+  let slot = digest.readUInt32BE(16) % codeSpace;
+  let code = `p${slot.toString(36).padStart(5, "0")}`;
+  while (byCode.has(code)) {
+    slot = (slot + 1) % codeSpace;
+    code = `p${slot.toString(36).padStart(5, "0")}`;
+  }
+  const entry = { storeId, source, plan, code, token: digest.subarray(0, 16).toString("hex") };
+  byCode.set(code, entry);
+  byPlan.set(key, entry);
+  return entry;
+}
+function mentionAddress(code, token) {
+  const entry = byCode.get(code);
+  requireProgress(entry && (token === undefined || token === entry.token), "not-found");
+  return entry;
+}
 function mentionBody(text, kind) {
   let b;
   try {
@@ -2022,11 +2059,8 @@ function mentionBody(text, kind) {
   if (kind === "search") {
     requireProgress(typeof body.query === "string" && body.query.length <= 200 && !body.query.includes("\x00"));
     requireProgress(body.directory === null || typeof body.directory === "string" && body.directory.length <= 4096 && !body.directory.includes("\x00"));
-  } else {
-    requireProgress(typeof body.id === "string");
-    const parts = body.id.split("/");
-    requireProgress(parts.length === 2 && parts.every(identifier));
-  }
+  } else
+    requireProgress(mentionCode(body.id));
   return body;
 }
 function menuText(text) {
@@ -2044,24 +2078,26 @@ function searchMentions(store, query, directory, alive) {
   candidates.sort((a, b) => a.locality - b.locality || Number(a.plan.lifecycle !== "active") - Number(b.plan.lifecycle !== "active") || Date.parse(b.plan.reportedAt) - Date.parse(a.plan.reportedAt) || Buffer.compare(Buffer.from(`${a.plan.sourceId}/${a.plan.id}`), Buffer.from(`${b.plan.sourceId}/${b.plan.id}`)));
   return { items: candidates.slice(0, MENTIONS_ITEMS_MAX).map(({ plan: p, verified }) => {
     const source = !read.binding.verified || !verified ? "Unverified OpenCode setup" : read.binding.sourceId !== p.sourceId ? "From another OpenCode setup" : "";
-    return { id: `${p.sourceId}/${p.id}`, title: menuText(p.title) || p.id, subtitle: menuText([p.lifecycle, `${p.counts.done}/${p.counts.total} done`, source, read.limited ? "Limited search" : ""].filter(Boolean).join(" · ")) };
+    const { code, token } = cite(read.storeId, p.sourceId, p.id);
+    return { id: code, title: menuText(p.title) || "Untitled plan", subtitle: menuText([p.lifecycle, `${p.counts.done}/${p.counts.total} done`, source, read.limited ? "Limited search" : ""].filter(Boolean).join(" · ")), url: `${MENTION_CITATION_PREFIX}${token}` };
   }) };
 }
-async function resolveMention(source, key, alive) {
+async function resolveMention(source, address, alive) {
   const acquire = typeof source === "function" ? source : () => source;
   const store = {
     mentionDetail: (...args) => acquire().mentionDetail(...args),
     planRelations: (...args) => acquire().planRelations(...args)
   };
-  return resolveFrom(store, key, alive);
+  return resolveFrom(store, address, alive);
 }
-async function resolveFrom(store, key, alive) {
-  const [source, id] = key.split("/"), deadline = performance.now() + MENTIONS_RESOLVE_TIMEOUT_MS - 2000;
+async function resolveFrom(store, { source, plan: id, storeId }, alive) {
+  const key = `${source}/${id}`, deadline = performance.now() + MENTIONS_RESOLVE_TIMEOUT_MS - 2000;
   let bytes = 0, pinned;
   const check = () => requireProgress(alive() && performance.now() < deadline, "storage");
   for (let restart = 0;restart <= 3; restart++) {
     check();
     const first = store.mentionDetail(source, id);
+    requireProgress(first.storeId === storeId, "not-found");
     const identity = (p) => JSON.stringify([p.storeId, p.sourceBinding, p.plan.sourceId, p.plan.id, p.sources.find((s) => s.id === source)?.verified]);
     requireProgress(first.plan.sourceId === source && first.plan.id === id, "conflict");
     const pin = identity(first);
@@ -4510,7 +4546,7 @@ function delegationRevision(db, binding, intent, budget) {
 }
 
 // shared/store.ts
-import { randomUUID as randomUUID3, createHash as createHash7, createHmac, randomBytes } from "node:crypto";
+import { randomUUID as randomUUID3, createHash as createHash7, createHmac as createHmac2, randomBytes as randomBytes2 } from "node:crypto";
 import { lstatSync as lstatSync3, openSync as openSync3, readSync, closeSync as closeSync3, realpathSync as realpathSync3, chmodSync, fstatSync, fsyncSync as fsyncSync2 } from "node:fs";
 import path3 from "node:path";
 
@@ -4620,7 +4656,7 @@ function resumeSelection(db, binding, r, now = () => performance.now()) {
 function digest(value) {
   return createHash7("sha256").update(value).digest("hex");
 }
-var taskCursorKey = randomBytes(32);
+var taskCursorKey = randomBytes2(32);
 var userCancelActor = JSON.stringify(USER_CANCEL_ACTOR);
 function activityTime(value) {
   return typeof value === "string" && value.length === 24 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
@@ -4637,6 +4673,11 @@ function directoryExpression(expression) {
   const separators = `replace(${expression},char(92),'/')`;
   return `(CASE WHEN substr(${expression},1,1) GLOB '[A-Za-z]' AND substr(${expression},2,1)=':' THEN upper(substr(${expression},1,1))||substr(${separators},2) ELSE ${separators} END)`;
 }
+var directoryMatches = `(${directoryExpression("json_extract(plans.snapshot,'$.directory')")} IN (?,?) OR EXISTS(
+  SELECT 1 FROM sessions s WHERE s.source=plans.source AND ${directoryExpression("json_extract(s.actor,'$.directory')")} IN (?,?) AND (
+    s.id=json_extract(plans.snapshot,'$.sessionId')
+    OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=s.id)
+    OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=s.id))))`;
 function storageError(e) {
   if (e instanceof ProgressError)
     return e;
@@ -4658,6 +4699,7 @@ CREATE TABLE chunks(source TEXT NOT NULL REFERENCES sources(id), plan TEXT NOT N
 CREATE TABLE captures(id INTEGER PRIMARY KEY, source TEXT NOT NULL, plan TEXT NOT NULL, revision INTEGER NOT NULL, hash TEXT NOT NULL, text TEXT NOT NULL, captured_at TEXT NOT NULL, canonical_path TEXT NOT NULL);
 CREATE TABLE contributions(source TEXT NOT NULL, plan TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload)), PRIMARY KEY(source,plan,revision), FOREIGN KEY(source,plan,revision) REFERENCES revisions(source,plan,revision));
 PRAGMA user_version=2;`;
+var OPEN_SPEC_CANDIDATE_LIMITS = { pageSize: LIMITS.maxPageSize, firstPassPages: 4, secondPassPages: 10 };
 var freshStoreToken = Symbol("fresh-store-initialization");
 var storeObject = (s) => [s.dev, s.ino, s.birthtimeNs].join(":");
 function needsStoreObject(stat, directory) {
@@ -5006,7 +5048,9 @@ class Store {
     requireProgress(directory === null || typeof directory === "string" && directory.length <= 4096 && !directory.includes("\x00"));
     const started = performance.now();
     return this.transaction(false, () => {
-      const r = { binding: { ...this.readBinding }, candidates: [], limited: false, work: { planSlots: 0, sessionSlots: 0, inputBytes: 0 } };
+      const storeId = this.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id;
+      requireProgress(typeof storeId === "string" && storeId.length > 0, "corrupt");
+      const r = { storeId, binding: { ...this.readBinding }, candidates: [], limited: false, work: { planSlots: 0, sessionSlots: 0, inputBytes: 0 } };
       const checkpoint = () => {
         requireProgress(alive(), "storage");
         if (performance.now() - started >= 500) {
@@ -5315,9 +5359,9 @@ class Store {
       const installed = cleanupInstalled(this.db);
       const cleanupWhere = installed ? ` AND ${options.archived === "only" ? "" : "NOT "}EXISTS(SELECT 1 FROM cleanup_state cs WHERE cs.source=plans.source AND cs.plan=plans.id AND cs.state='archived')` : options.archived === "only" ? " AND 0" : "";
       requireProgress(Number.isSafeInteger(cursor) && cursor >= 0 && Number.isInteger(limit) && limit > 0 && limit <= LIMITS.maxPageSize);
-      const where = ["(? IS NULL OR source=?)", `(? IS NULL OR json_extract(snapshot,'$.sessionId')=? OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=?) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=?))`, `(? IS NULL OR ${directoryExpression("json_extract(snapshot,'$.directory')")}=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.source=plans.source AND ${directoryExpression("json_extract(s.actor,'$.directory')")}=? AND (s.id=json_extract(plans.snapshot,'$.sessionId') OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=s.id) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=s.id))))`].join(" AND ");
+      const where = ["(? IS NULL OR source=?)", `(? IS NULL OR json_extract(snapshot,'$.sessionId')=? OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=?) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=?))`, `(? IS NULL OR ${directoryMatches})`].join(" AND ");
       const directory = directoryFilter(options.directory) ?? null;
-      const rows = this.db.prepare(`SELECT snapshot FROM plans WHERE ${where}${cleanupWhere} ORDER BY source,id LIMIT ? OFFSET ?`).all(options.source ?? null, options.source ?? null, options.session ?? null, options.session ?? null, options.session ?? null, options.session ?? null, directory, directory, directory, limit + 1, cursor);
+      const rows = this.db.prepare(`SELECT snapshot FROM plans WHERE ${where}${cleanupWhere} ORDER BY source,id LIMIT ? OFFSET ?`).all(options.source ?? null, options.source ?? null, options.session ?? null, options.session ?? null, options.session ?? null, options.session ?? null, directory, directory, directory, directory, directory, limit + 1, cursor);
       const binding = this.readBinding;
       const childRollup = options.childPlans && binding.verified && binding.sourceId && this.db.prepare("SELECT verified FROM sources WHERE id=?").get(binding.sourceId)?.verified === 1 ? childPlanRollups(this.db, binding.sourceId) : null;
       const data = rows.slice(0, limit).map((r) => {
@@ -5326,6 +5370,86 @@ class Store {
         return childPlans ? { ...plan, childPlans } : plan;
       });
       return { ...this.metadata(), data, nextCursor: rows.length > limit ? String(cursor + limit) : null };
+    });
+  }
+  openSpecCandidates(r) {
+    return this.transaction(false, () => {
+      const { pageSize, firstPassPages, secondPassPages } = r;
+      requireProgress(Number.isInteger(pageSize) && pageSize > 0 && pageSize <= OPEN_SPEC_CANDIDATE_LIMITS.pageSize && Number.isInteger(firstPassPages) && firstPassPages >= 0 && firstPassPages <= OPEN_SPEC_CANDIDATE_LIMITS.firstPassPages && Number.isInteger(secondPassPages) && secondPassPages >= 0 && secondPassPages <= OPEN_SPEC_CANDIDATE_LIMITS.secondPassPages);
+      requireProgress(this.matchesReadBinding(r.binding) && this.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id === r.storeId, "binding");
+      const { sourceId, verified } = r.binding;
+      requireProgress(verified && sourceId !== null && this.db.prepare("SELECT verified FROM sources WHERE id=?").get(sourceId)?.verified === 1, "source-unverified");
+      const installed = cleanupInstalled(this.db);
+      const first = recordedDirectorySpelling(r.directories[0]);
+      const second = directoryFilter(r.directories[1]) ?? first;
+      const candidates = [];
+      const seen = new Set;
+      let limited = false, failed = false, readPage = false;
+      for (const local of [true, false]) {
+        const pages = local ? firstPassPages : secondPassPages;
+        for (const archived of [false, true]) {
+          if (!installed && archived)
+            continue;
+          try {
+            if (!pages) {
+              if (!local)
+                limited = true;
+              continue;
+            }
+            const cleanupJoin = installed ? " LEFT JOIN cleanup_state cs ON cs.source=plans.source AND cs.plan=plans.id" : "";
+            const membership = installed ? archived ? " AND cs.state='archived'" : " AND (cs.state IS NULL OR cs.state='visible')" : "";
+            const statement = this.db.prepare(`SELECT plans.id, plans.revision,
+              json_extract(plans.snapshot,'$.title') AS title,
+              json_extract(plans.snapshot,'$.reportedAt') AS reported_at,
+              json_extract(plans.snapshot,'$.lifecycle') AS lifecycle,
+              json_extract(plans.snapshot,'$.document.canonicalPath') AS canonical_path,
+              json_extract(plans.snapshot,'$.document.captureId') AS capture_id,
+              json_extract(plans.snapshot,'$.boundCanonicalPath') AS bound_path,
+              ${installed ? "cs.state, cs.generation" : "NULL AS state, NULL AS generation"}
+              FROM plans${cleanupJoin} WHERE plans.source=?${membership}${local ? ` AND ${directoryMatches}` : ""}
+              ORDER BY plans.id LIMIT ? OFFSET ?`);
+            for (let page = 0;page < pages; page++) {
+              const rows = statement.all(sourceId, ...local ? [first, second, first, second] : [], pageSize + 1, page * pageSize);
+              for (const row of rows.slice(0, pageSize)) {
+                const { id, revision, title, reported_at: reportedAt, lifecycle, canonical_path: canonicalPath } = row;
+                requireProgress(typeof id === "string" && typeof revision === "number", "corrupt");
+                if (seen.has(id))
+                  continue;
+                if (!row.capture_id || typeof canonicalPath !== "string" || !canonicalPath || row.bound_path !== canonicalPath)
+                  continue;
+                requireProgress(typeof title === "string" && typeof reportedAt === "string" && (lifecycle === "active" || lifecycle === "finished" || lifecycle === "failed" || lifecycle === "cancelled"), "corrupt");
+                seen.add(id);
+                const cleanup = row.state == null ? undefined : { state: archived ? "archived" : "visible", revision: Number(row.generation) };
+                candidates.push({ id, sourceId, revision, title, reportedAt, lifecycle, canonicalPath, cleanup });
+              }
+              readPage = true;
+              if (rows.length <= pageSize)
+                break;
+              if (!local && page === pages - 1)
+                limited = true;
+            }
+          } catch (error) {
+            if (!readPage)
+              throw error;
+            failed = true;
+          }
+        }
+      }
+      return { candidates, limited, failed };
+    });
+  }
+  currentOpenSpecCandidates(candidates) {
+    return this.transaction(false, () => {
+      const installed = cleanupInstalled(this.db);
+      const revision = this.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?");
+      const current = new Set;
+      for (const p of candidates) {
+        const row = revision.get(p.sourceId, p.id);
+        const cleanup = installed ? cleanupState(this.db, p.sourceId, p.id) : undefined;
+        if (row?.revision === p.revision && cleanup?.state !== "deleted" && (cleanup?.generation ?? 0) === (p.cleanup?.revision ?? 0))
+          current.add(p.id);
+      }
+      return current;
     });
   }
   detail(source, id, page = 0, relations = false) {
@@ -5497,7 +5621,7 @@ class Store {
       const cleanupRev = cleanup?.generation ?? 0;
       const cursorFor = (from, seed = "") => {
         const fields = [storeId, this.readBinding, cleanupRev, source, plan, item, revision, from, seed];
-        const signature = createHmac("sha256", taskCursorKey).update(JSON.stringify(fields)).digest("hex");
+        const signature = createHmac2("sha256", taskCursorKey).update(JSON.stringify(fields)).digest("hex");
         return [from, signature, ...seed ? [seed] : []].join(".");
       };
       const [position, , seed = ""] = cursor?.split(".") ?? [];
@@ -7347,9 +7471,6 @@ function scan(store, detail, now, options, durationDetail) {
   }
   return { blockedTiming: result };
 }
-
-// shared/release.ts
-var RELEASE = "1.12.0";
 
 // service/request-worker.ts
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
@@ -11779,8 +11900,7 @@ var OPENSPEC_LIMITS = {
   manifestBytes: 64 * 1024,
   scriptHeadBytes: 256,
   executableHeadBytes: 64,
-  manifestSearchFolders: 3,
-  busyRetries: 3
+  manifestSearchFolders: 3
 };
 if (OPENSPEC_LIMITS.replyBytes >= LIMITS.responseBytes)
   throw new Error("OpenSpec reply budget must stay below the service reply limit");
@@ -11804,6 +11924,11 @@ function capText(value, cap) {
     end -= 1;
   return { text: value.slice(0, Math.max(0, end)) + TRUNCATION_MARK, truncated: true };
 }
+var UNSAFE_READING_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+function cleanReadingText(value, cap) {
+  const cleaned = value.replace(UNSAFE_READING_CHARS, " ");
+  return { ...capText(cleaned, cap), altered: cleaned !== value };
+}
 var encoder = new TextEncoder;
 var jsonBytes = (value) => encoder.encode(JSON.stringify(value)).length;
 function takeWithinBudget(items, baseBytes, limit = OPENSPEC_LIMITS.replyBytes) {
@@ -11820,6 +11945,7 @@ function takeWithinBudget(items, baseBytes, limit = OPENSPEC_LIMITS.replyBytes) 
 }
 var NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 var isOpenSpecName = (value) => typeof value === "string" && NAME_PATTERN.test(value);
+var isArtifactId = (value) => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);
 function isEntryName(value) {
   return typeof value === "string" && value.length > 0 && value.length <= OPENSPEC_LIMITS.entryNameChars && value !== "." && value !== ".." && !/[\0/\\]/.test(value);
 }
@@ -11831,12 +11957,14 @@ function isRelativePath(value, maxChars = OPENSPEC_LIMITS.relativePathChars) {
   return value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 var PLAIN_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
+var PLAIN_VERSION_MAX_CHARS = 50;
 function parsePlainVersion(value) {
-  if (typeof value !== "string" || !PLAIN_VERSION_PATTERN.test(value))
+  if (typeof value !== "string" || value.length > PLAIN_VERSION_MAX_CHARS || !PLAIN_VERSION_PATTERN.test(value))
     return null;
   const [major, minor, patch] = value.split(".").map(Number);
   return [major, minor, patch].every(Number.isSafeInteger) ? { major, minor, patch } : null;
 }
+var isPlainVersion = (value) => parsePlainVersion(value) !== null;
 var TESTED_RELEASES = ["2.2.0", "2.3.0"];
 function isTestedRelease(value) {
   return parsePlainVersion(value) !== null && TESTED_RELEASES.includes(value);
@@ -11848,15 +11976,15 @@ var ROUTE_REASONS = [
   "version-not-tested",
   "version-not-plain",
   "version-mismatch",
+  "version-check-failed",
   "link-not-created",
   "runtime-folder-unusable",
   "runtime-folder-in-root"
 ];
+var VERSION_CHECK_FAILURES = ["command-failed", "command-timed-out", "output-too-large", "reply-unusable"];
+var isVersionCheckFailure = (value) => VERSION_CHECK_FAILURES.includes(value);
 var INCOMPLETE_REASONS = [
-  "command-failed",
-  "command-timed-out",
-  "output-too-large",
-  "reply-unusable",
+  ...VERSION_CHECK_FAILURES,
   "request-timed-out",
   "file-unreadable",
   "file-oversized",
@@ -11880,6 +12008,8 @@ var STATE_REASONS = [
   "store-unavailable"
 ];
 var REASON_CODES = [...ROUTE_REASONS, ...INCOMPLETE_REASONS, ...STATE_REASONS, "conflict"];
+var FACT_ONLY_REASONS = new Set(["archived-from-files", "moved-with-archive", "stores-need-command", "recorded-path-ambiguous", "source-unverified"]);
+var isOpenSpecFactOnlyReason = (reason) => FACT_ONLY_REASONS.has(reason);
 var STAGES = ["planning", "ready", "in-progress", "complete", "archived"];
 var isStage = (value) => STAGES.includes(value);
 function stageOf(facts) {
@@ -11914,6 +12044,7 @@ function isChangeIdentity(value) {
     return true;
   return isEntryName(archive) && archiveChangeName(archive) === name;
 }
+var BUDGETED_CHANGE_LISTS = ["applyRequires", "applyMissing", "taskFiles", "artifacts", "documents", "tasks"];
 var OPENSPEC_ROUTES = {
   changes: "/v1/openspec/changes",
   change: "/v1/openspec/change",
@@ -11924,6 +12055,7 @@ var OPENSPEC_HEALTH_FLAG = "openspecChanges";
 var OPENSPEC_FLAG_REVISION = 1;
 var FORBIDDEN_WIRE_KEYS = ["canonicalPath", "realPath", "resolvedPath", "absolutePath", "confinementBase", "rootPath", "runFolder", "linkPath", "linkSpellings"];
 var FORBIDDEN_REPLY_KEYS = [...FORBIDDEN_WIRE_KEYS, "directory"];
+var RUN_FOLDER_DIAGNOSTICS = ["not-exited", "entry-not-run-link", "extra-entries", "name-not-pattern", "entry-busy", "link-not-removed"];
 var RUNTIME_FOLDER = {
   name: "agent-progress-runtime",
   runsName: "runs",
@@ -11934,6 +12066,14 @@ var RUNTIME_FOLDER = {
 };
 var RUN_FOLDER_CLEAR_AFTER_MS = OPENSPEC_LIMITS.requestDeadlineMs + RUNTIME_FOLDER.clearMarginMs;
 var isRunFolderName = (value) => typeof value === "string" && RUNTIME_FOLDER.namePattern.test(value);
+function blockedTaskCounts(apply, status) {
+  if (apply.state !== "blocked" || apply.trackedFiles.length > 0)
+    return null;
+  if (status && status.applyRequires.length > 0 && status.applyRequires.every((id) => status.artifacts.find((artifact) => artifact.id === id)?.files.length === 0)) {
+    return { tracking: "not-written", checked: 0, total: null, exact: true };
+  }
+  return { tracking: "tracked", checked: 0, total: null, exact: false };
+}
 
 // service/openspec-files.ts
 import { createHash as createHash12 } from "node:crypto";
@@ -12061,8 +12201,17 @@ function parseTaskFile(text, file, firstNumber = 1) {
   const kept = listed.slice(0, room);
   const headings = headingsAt(text, kept.map((item) => item.line));
   const tasks = kept.map((item, index) => {
-    const capped = capText(item.text, TEXT_CAPS.taskText);
-    return { number: firstNumber + index, text: capped.text, textTruncated: capped.truncated, checked: item.checked, file, line: item.line, heading: headings[index] ?? null };
+    const text = cleanReadingText(item.text, TEXT_CAPS.taskText);
+    return {
+      number: firstNumber + index,
+      text: text.text,
+      textTruncated: text.truncated,
+      checked: item.checked,
+      file,
+      line: item.line,
+      heading: headings[index] ?? null,
+      ...text.altered ? { lossy: true } : {}
+    };
   });
   return { tasks, total: items.length, checked: items.filter((item) => item.checked).length, complete: kept.length === listed.length };
 }
@@ -12714,7 +12863,7 @@ function createFileRoute() {
 var fileRoute = createFileRoute();
 
 // service/openspec-root.ts
-import { createHmac as createHmac2, randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
+import { createHmac as createHmac3, randomBytes as randomBytes3, timingSafeEqual } from "node:crypto";
 import { constants as constants3, promises as fsp, realpath as realpathCallback } from "node:fs";
 import path19 from "node:path";
 var codeOf = (error) => typeof error === "object" && error !== null && typeof error.code === "string" ? error.code : "";
@@ -13071,7 +13220,7 @@ var identityOf = (s) => [
 ];
 function tokenFor(key, flavor, canonical, root, base) {
   const text = flavor === "win32" ? canonical.toLowerCase() : canonical;
-  return createHmac2("sha256", key).update(JSON.stringify(["openspec-root", 1, text, identityOf(root), identityOf(base)])).digest("base64url");
+  return createHmac3("sha256", key).update(JSON.stringify(["openspec-root", 1, text, identityOf(root), identityOf(base)])).digest("base64url");
 }
 async function resolveRoot(d, key, named) {
   if (!isSupportedDirectory(named, d.flavor))
@@ -13232,7 +13381,7 @@ async function canonicalBase(d, base) {
 }
 function createConfinedReader(options = {}) {
   const d = options.dialect ?? nodeDialect();
-  const key = options.key ?? randomBytes2(32);
+  const key = options.key ?? randomBytes3(32);
   if (key.length < 16)
     throw new RangeError("key");
   return {
@@ -13287,7 +13436,6 @@ var confinedReader = createConfinedReader();
 // service/openspec-read.ts
 var UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
 var isSafeEntryName = (value) => isEntryName(value) && !UNSAFE_TEXT.test(value);
-var isArtifactId = (value) => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);
 var isOpaque = (value, max) => typeof value === "string" && value.length >= 1 && value.length <= max && !UNSAFE_TEXT.test(value);
 var isPlain = (value) => typeof value === "object" && value !== null && !Array.isArray(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value));
 var hasKeys = (value, required, optional = []) => {
@@ -13355,7 +13503,6 @@ function parseOpenSpecRequest(route, body) {
     return null;
   return { ...base, storeId: body.storeId, binding: { sourceId: binding.sourceId, verified: binding.verified } };
 }
-var FACT_ONLY = new Set(["archived-from-files", "moved-with-archive", "stores-need-command", "recorded-path-ambiguous", "source-unverified"]);
 function completenessOf2(...parts) {
   const reasons = [];
   let complete = true;
@@ -13367,11 +13514,16 @@ function completenessOf2(...parts) {
       if (!reasons.includes(reason))
         reasons.push(reason);
   }
-  if (reasons.some((reason) => !FACT_ONLY.has(reason)))
+  if (reasons.some((reason) => !isOpenSpecFactOnlyReason(reason)))
     complete = false;
   return { complete, reasons };
 }
-var fileRoute2 = (reason) => ({ kind: "file", reason, version: null, limitedToDefaultSchema: true });
+var fileRoute2 = (reason, version) => ({
+  kind: "file",
+  reason,
+  version: reason === "version-not-tested" && isPlainVersion(version) ? version : null,
+  limitedToDefaultSchema: true
+});
 var MAX_GAPS = 4;
 function gapsOf(gaps) {
   const seen = new Set;
@@ -13385,11 +13537,6 @@ function gapsOf(gaps) {
     out.push(file === undefined ? { reason: gap.reason } : { reason: gap.reason, file });
   }
   return out.length > MAX_GAPS ? [...out.slice(0, MAX_GAPS - 1), { reason: "bound-reached" }] : out;
-}
-var UNSAFE_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
-function cleanText(value, cap) {
-  const cleaned = value.replace(UNSAFE_CHARS, " ");
-  return { ...capText(cleaned, cap), altered: cleaned !== value };
 }
 function live(signal) {
   if (signal.aborted)
@@ -13477,8 +13624,17 @@ function mapTasks(apply, folder, status) {
       gaps.push({ reason: "bound-reached" });
       break;
     }
-    const text = cleanText(t.text, TEXT_CAPS.taskText);
-    rows.push({ number: t.number, text: text.text, textTruncated: text.truncated || text.altered || t.textTruncated === true, checked: t.checked === true, file: t.file, line: t.line, heading: null });
+    const text = cleanReadingText(t.text, TEXT_CAPS.taskText);
+    rows.push({
+      number: t.number,
+      text: text.text,
+      textTruncated: text.truncated || t.textTruncated === true,
+      checked: t.checked === true,
+      file: t.file,
+      line: t.line,
+      heading: null,
+      ...text.altered || t.lossy === true ? { lossy: true } : {}
+    });
   }
   const { total, complete } = apply.progress;
   const countsOk = Number.isSafeInteger(total) && Number.isSafeInteger(complete) && total >= 0 && complete >= 0 && complete <= total;
@@ -13491,12 +13647,8 @@ function mapTasks(apply, folder, status) {
     gaps.push({ reason: "reply-unusable" });
   } else if (unread)
     counts = { tracking: "tracked", checked: complete, total: null, exact: false };
-  else if (apply.state === "blocked" && apply.trackedFiles.length === 0) {
-    const needed = status === null ? [] : status.applyRequires;
-    const rows = needed.map((id) => status.artifacts.find((artifact) => artifact.id === id));
-    counts = needed.length > 0 && rows.every((row) => row !== undefined && row.files.length === 0) ? { tracking: "not-written", checked: 0, total: null, exact: true } : { tracking: "tracked", checked: 0, total: null, exact: false };
-  } else
-    counts = { tracking: "tracked", checked: complete, total, exact: true };
+  else
+    counts = blockedTaskCounts(apply, status) ?? { tracking: "tracked", checked: complete, total, exact: true };
   return { counts, files, gaps, rows };
 }
 function stageFor(reading) {
@@ -13561,8 +13713,8 @@ function parseCommandCursor(cursor) {
   return isSafeEntryName(name) && commandCursor(name) === cursor ? { ok: true, after: name } : { ok: false };
 }
 var FALLBACK_CURSOR = "f1.";
-var fallbackCursor = (reason, inner) => `${FALLBACK_CURSOR}${reason}.${inner}`;
-var CURSOR_MAX = FALLBACK_CURSOR.length + Math.max(...ROUTE_REASONS.map((reason) => reason.length)) + 1 + 2 + NAME_CURSOR_CHARS;
+var fallbackCursor = (reason, inner, version = null) => `${FALLBACK_CURSOR}${reason}.${version === null ? "" : `${version}.`}${inner}`;
+var CURSOR_MAX = FALLBACK_CURSOR.length + Math.max(...[...ROUTE_REASONS, ...VERSION_CHECK_FAILURES].map((reason) => reason.length)) + 1 + PLAIN_VERSION_MAX_CHARS + 1 + 2 + NAME_CURSOR_CHARS;
 function parseFallbackCursor(cursor) {
   if (!cursor.startsWith(FALLBACK_CURSOR))
     return null;
@@ -13571,7 +13723,18 @@ function parseFallbackCursor(cursor) {
   if (dot < 1)
     return null;
   const reason = rest.slice(0, dot);
-  return ROUTE_REASONS.includes(reason) ? { reason, inner: rest.slice(dot + 1) } : null;
+  const payload = rest.slice(dot + 1);
+  if (isVersionCheckFailure(reason))
+    return { reason, inner: payload, version: null };
+  if (reason === "version-check-failed" || !ROUTE_REASONS.includes(reason))
+    return null;
+  const separator = payload.lastIndexOf(".");
+  if (separator === -1)
+    return { reason, inner: payload, version: null };
+  const version = payload.slice(0, separator);
+  if (reason !== "version-not-tested" || !isPlainVersion(version))
+    return null;
+  return { reason, inner: payload.slice(separator + 1), version };
 }
 var byCodeUnit3 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 function createReadingFacade(deps, options = {}) {
@@ -13666,6 +13829,7 @@ function createReadingFacade(deps, options = {}) {
     const names = listed.entries.filter((entry) => entry.kind === "directory" && isSafeEntryName(entry.name) && (archived || entry.name !== "archive")).map((entry) => entry.name);
     return { names, complete: listed.complete };
   }
+  const failedVersionRoute = (failure) => ({ use: "file", route: fileRoute2("version-check-failed"), failure });
   async function chooseRoute(root, signal) {
     if (command === null)
       return { use: "file", route: fileRoute2("command-disabled") };
@@ -13673,17 +13837,23 @@ function createReadingFacade(deps, options = {}) {
     const probed = await command.probe(root, signal);
     if (probed.ok) {
       const version = probed.value.version;
-      if (parsePlainVersion(version) === null)
+      if (!isPlainVersion(version))
         return { use: "file", route: fileRoute2("version-not-plain") };
       if (!isTestedRelease(version))
-        return { use: "file", route: { ...fileRoute2("version-not-tested"), version } };
+        return { use: "file", route: fileRoute2("version-not-tested", version) };
       return { use: "command", route: { kind: "command", reason: null, version, limitedToDefaultSchema: false } };
     }
     if (probed.outcome === "conflict")
       return refuse("conflict");
-    if (probed.outcome === "failed")
-      return refuse("unavailable");
-    return { use: "file", route: fileRoute2(probed.reason) };
+    if (probed.outcome === "failed") {
+      if (!isVersionCheckFailure(probed.reason))
+        return refuse("unavailable");
+      live(signal);
+      await current(root);
+      live(signal);
+      return failedVersionRoute(probed.reason);
+    }
+    return { use: "file", route: fileRoute2(probed.reason, probed.version) };
   }
   const DOCUMENT_KINDS = ["proposal", "design", "spec", "tasks", "artifact"];
   const DOCUMENT_STATES = ["listed", "not-written", "not-read"];
@@ -13721,9 +13891,18 @@ function createReadingFacade(deps, options = {}) {
         gaps.push({ reason: "bound-reached" });
         break;
       }
-      const text = cleanText(task.text, TEXT_CAPS.taskText);
-      const heading = task.heading === null ? null : cleanText(task.heading, TEXT_CAPS.heading).text;
-      tasks.push({ number: task.number, text: text.text, textTruncated: task.textTruncated === true || text.truncated || text.altered, checked: task.checked === true, file: task.file, line: task.line, heading });
+      const text = cleanReadingText(task.text, TEXT_CAPS.taskText);
+      const heading = task.heading === null ? null : cleanReadingText(task.heading, TEXT_CAPS.heading).text;
+      tasks.push({
+        number: task.number,
+        text: text.text,
+        textTruncated: task.textTruncated === true || text.truncated,
+        checked: task.checked === true,
+        file: task.file,
+        line: task.line,
+        heading,
+        ...text.altered || task.lossy === true ? { lossy: true } : {}
+      });
     }
     const documents = [];
     for (const doc of reading.documents) {
@@ -13740,8 +13919,8 @@ function createReadingFacade(deps, options = {}) {
         path: doc.path,
         kind: doc.kind,
         state: doc.state,
-        capability: doc.capability === null ? null : cleanText(doc.capability, TEXT_CAPS.artifactId).text,
-        artifact: doc.artifact === null ? null : cleanText(doc.artifact, TEXT_CAPS.artifactId).text,
+        capability: doc.capability === null ? null : cleanReadingText(doc.capability, TEXT_CAPS.artifactId).text,
+        artifact: doc.artifact === null ? null : cleanReadingText(doc.artifact, TEXT_CAPS.artifactId).text,
         ...doc.reason !== undefined ? { reason: doc.reason } : {}
       });
     }
@@ -13760,7 +13939,7 @@ function createReadingFacade(deps, options = {}) {
       nameValid: isOpenSpecName(identity.name),
       stage: reading.stage === "unknown" || isStage(reading.stage) ? reading.stage : "unknown",
       taskCounts: cleanCounts(reading.taskCounts),
-      schema: { name: reading.schema.name === null ? null : cleanText(reading.schema.name, TEXT_CAPS.schemaName).text, resolved: reading.schema.resolved === true },
+      schema: { name: reading.schema.name === null ? null : cleanReadingText(reading.schema.name, TEXT_CAPS.schemaName).text, resolved: reading.schema.resolved === true },
       artifacts,
       artifactCounts: counts !== null && isCount(counts.done) && isCount(counts.total) && isCount(counts.skipped) ? { done: counts.done, total: counts.total, skipped: counts.skipped, exact: counts.exact === true } : null,
       applyRequires: reading.applyRequires.filter(isArtifactId),
@@ -13797,7 +13976,7 @@ function createReadingFacade(deps, options = {}) {
         const headings = files.headingsAt(read.text, rows.map((task) => task.line));
         rows.forEach((row, index) => {
           const h = headings[index];
-          row.heading = typeof h === "string" ? cleanText(h, TEXT_CAPS.heading).text : null;
+          row.heading = typeof h === "string" ? cleanReadingText(h, TEXT_CAPS.heading).text : null;
         });
         if (reported?.state === "not-read") {
           taskFiles.push({ file, state: "not-read", reason: reported.reason ?? "file-unreadable" });
@@ -13873,11 +14052,15 @@ function createReadingFacade(deps, options = {}) {
   async function loadChange(root, scope, identity, signal, acc) {
     const archived = identity.archive !== null;
     const choice = await chooseRoute(root, signal);
+    if (choice.failure && scope.store !== null)
+      return refuse("conflict");
     acc.route = choice.route;
+    acc.failure = choice.failure;
     let route = choice.route;
+    const extra = choice.failure ? [choice.failure] : [];
     const listed = await listNames(scope.root, archived);
     if ("unreadable" in listed)
-      return { route, reading: emptyReading2(identity, [listed.unreadable]), completeness: completenessOf2([listed.unreadable]), scope };
+      return { route, reading: emptyReading2(identity, [listed.unreadable]), completeness: completenessOf2(extra, [listed.unreadable]), scope };
     if (!listed.names.includes(archived ? identity.archive : identity.name))
       return refuse("not-found");
     if (choice.use === "command" && !archived && isOpenSpecName(identity.name)) {
@@ -13898,7 +14081,7 @@ function createReadingFacade(deps, options = {}) {
       if (failure.outcome === "conflict")
         return refuse("conflict");
       if (failure.outcome === "unsupported")
-        route = fileRoute2(failure.reason);
+        route = acc.route = fileRoute2(failure.reason, failure.version);
       else {
         route = { ...route, limitedToDefaultSchema: true };
         const facts = await files.readChange(scope.root, identity);
@@ -13908,10 +14091,11 @@ function createReadingFacade(deps, options = {}) {
         return { route, reading, completeness: completenessOf2(facts.completeness, [failure.reason]), scope };
       }
     }
+    if (choice.failure)
+      live(signal);
     const facts = await files.readChange(scope.root, identity);
     if (facts === null)
       return refuse("not-found");
-    const extra = [];
     if (route.kind === "command") {
       route = { ...route, limitedToDefaultSchema: true };
       if (archived)
@@ -13922,11 +14106,17 @@ function createReadingFacade(deps, options = {}) {
   }
   function fitChange(loaded) {
     const slack = 96;
+    const full = loaded.reading;
     const probe = completenessOf2(loaded.completeness, ["budget-reached"]);
     const fits = (reading, completeness) => jsonBytes({ route: loaded.route, reading, completeness }) <= budget;
-    let head = { ...loaded.reading, tasks: [], documents: [] };
-    let trimmed = false;
-    const shellBytes = (reading) => jsonBytes({ route: loaded.route, reading, completeness: probe }) + slack;
+    if (fits(full, loaded.completeness))
+      return { route: loaded.route, reading: full, completeness: loaded.completeness };
+    const withOmissions = (reading) => {
+      const omittedLists = BUDGETED_CHANGE_LISTS.filter((key) => (reading[key]?.length ?? 0) < (full[key]?.length ?? 0));
+      return omittedLists.length > 0 ? { ...reading, omittedLists } : reading;
+    };
+    let head = { ...full, tasks: [], documents: [] };
+    const shellBytes = (reading) => jsonBytes({ route: loaded.route, reading: withOmissions(reading), completeness: probe }) + slack;
     const lists = ["applyRequires", "applyMissing", "taskFiles", "artifacts"];
     while (shellBytes(head) > budget) {
       let largest = null;
@@ -13945,18 +14135,18 @@ function createReadingFacade(deps, options = {}) {
         break;
       const list = head[largest];
       head = { ...head, [largest]: list.slice(0, Math.floor(list.length / 2)) };
-      trimmed = true;
+      if (largest === "applyRequires") {
+        const requires = new Set(head.applyRequires);
+        head.applyMissing = head.applyMissing.filter((id) => requires.has(id));
+      }
     }
-    const docs = takeWithinBudget(loaded.reading.documents, shellBytes(head), budget);
-    const rest = takeWithinBudget(loaded.reading.tasks, shellBytes(head) + jsonBytes(docs.items), budget);
-    const omitted = docs.omitted + rest.omitted;
-    let completeness = omitted > 0 || trimmed ? probe : loaded.completeness;
-    let reading = { ...head, tasks: rest.items, documents: docs.items };
-    if (!fits(reading, completeness)) {
-      reading = { ...loaded.reading, tasks: [], documents: [], artifacts: loaded.reading.artifacts === null ? null : [], taskFiles: [], applyRequires: [], applyMissing: [], gaps: gapsOf(loaded.reading.gaps).slice(0, 1) };
-      completeness = probe;
+    const docs = takeWithinBudget(full.documents, shellBytes(head), budget);
+    const rest = takeWithinBudget(full.tasks, shellBytes(head) + jsonBytes(docs.items), budget);
+    let reading = withOmissions({ ...head, tasks: rest.items, documents: docs.items });
+    if (!fits(reading, probe)) {
+      reading = withOmissions({ ...full, tasks: [], documents: [], artifacts: full.artifacts === null ? null : [], taskFiles: [], applyRequires: [], applyMissing: [], gaps: full.gaps.slice(0, 1) });
     }
-    return { route: loaded.route, reading, completeness };
+    return { route: loaded.route, reading, completeness: probe };
   }
   function fitChanges(base, changes, resumeAfter) {
     let head = base;
@@ -14092,17 +14282,24 @@ function createReadingFacade(deps, options = {}) {
       root: { state: "ready", token: acc.scope?.root.token ?? root.token },
       stores: acc.stores ?? { state: "unavailable", reason: "request-timed-out" },
       next: null,
-      completeness: completenessOf2(["request-timed-out"])
+      completeness: completenessOf2(acc.failure ? [acc.failure, "request-timed-out"] : ["request-timed-out"])
     }, acc.summaries);
     const key = JSON.stringify(["changes", root.token, request.store ?? null, archived, cursor]);
     const run = async (signal) => {
-      const choice = await chooseRoute(root, signal);
+      const resumed = cursor !== null ? parseFallbackCursor(cursor) : null;
+      if (cursor !== null && cursor.startsWith(FALLBACK_CURSOR) && resumed === null)
+        return refuse("invalid");
+      const resumedFailure = isVersionCheckFailure(resumed?.reason) ? resumed.reason : null;
+      if (resumedFailure && request.store !== undefined)
+        return refuse("conflict");
+      const choice = resumedFailure ? failedVersionRoute(resumedFailure) : await chooseRoute(root, signal);
       acc.route = choice.route;
+      acc.failure = choice.failure;
       let route = choice.route;
-      let stores = { state: "unavailable", reason: "stores-need-command" };
+      let stores = { state: "unavailable", reason: choice.failure ?? "stores-need-command" };
       let scope = { root, store: null };
       let rootToken = root.token;
-      const reasons = [];
+      const reasons = choice.failure ? [choice.failure] : [];
       if (choice.use === "command") {
         const found = await storesOf(root, signal);
         stores = "list" in found ? { state: "listed", stores: found.list.map((store) => ({ id: store.id })) } : { state: "unavailable", reason: found.reason };
@@ -14119,20 +14316,17 @@ function createReadingFacade(deps, options = {}) {
       } else {
         acc.stores = stores;
         if (request.store !== undefined)
-          return fitChanges({ route, root: { state: "ready", token: null }, stores, next: null, completeness: completenessOf2(["stores-need-command"]) }, []);
+          return fitChanges({ route, root: { state: "ready", token: null }, stores, next: null, completeness: completenessOf2(choice.failure ? reasons : ["stores-need-command"]) }, []);
       }
       acc.scope = scope;
       let next = null;
       let pagedByCommand = false;
-      const resumed = cursor !== null ? parseFallbackCursor(cursor) : null;
-      if (cursor !== null && cursor.startsWith(FALLBACK_CURSOR) && resumed === null)
-        return refuse("invalid");
-      if (resumed !== null) {
-        route = fileRoute2(resumed.reason);
+      if (resumed !== null && !isVersionCheckFailure(resumed.reason)) {
+        route = acc.route = fileRoute2(resumed.reason, resumed.version);
         const listing = await fileSummaries(scope, archived, resumed.inner);
         acc.summaries.push(...listing.summaries);
         reasons.push(...listing.reasons);
-        next = listing.next === null ? null : fallbackCursor(resumed.reason, listing.next);
+        next = listing.next === null ? null : fallbackCursor(resumed.reason, listing.next, route.version);
       } else if (choice.use === "command" && !archived) {
         if (cursor !== null && !cursor.startsWith(COMMAND_CURSOR))
           return refuse("conflict");
@@ -14147,12 +14341,13 @@ function createReadingFacade(deps, options = {}) {
           return refuse("conflict");
         else {
           acc.summaries.length = 0;
+          if (page.result.outcome === "unsupported")
+            route = acc.route = fileRoute2(page.result.reason, page.result.version);
           const fallback = await fileSummaries(scope, false, null);
           acc.summaries.push(...fallback.summaries);
           reasons.push(...fallback.reasons);
           if (page.result.outcome === "unsupported") {
-            route = fileRoute2(page.result.reason);
-            next = fallback.next === null ? null : fallbackCursor(page.result.reason, fallback.next);
+            next = fallback.next === null ? null : fallbackCursor(page.result.reason, fallback.next, route.version);
           } else {
             route = { ...route, limitedToDefaultSchema: true };
             reasons.push(page.result.reason);
@@ -14163,10 +14358,14 @@ function createReadingFacade(deps, options = {}) {
       } else {
         if (cursor !== null && cursor.startsWith(COMMAND_CURSOR))
           return refuse("conflict");
-        const listing = await fileSummaries(scope, archived, cursor);
+        if (choice.failure)
+          live(signal);
+        const listing = await fileSummaries(scope, archived, resumedFailure ? resumed.inner : cursor);
         acc.summaries.push(...listing.summaries);
         next = listing.next;
         reasons.push(...listing.reasons);
+        if (choice.failure && next !== null)
+          next = fallbackCursor(choice.failure, next);
         if (choice.use === "command") {
           route = { ...route, limitedToDefaultSchema: true };
           reasons.push("archived-from-files");
@@ -14189,7 +14388,7 @@ function createReadingFacade(deps, options = {}) {
     const loaded = await execute(root.facts.canonicalPath, JSON.stringify(["change", request.identity, request.token]), async (signal) => {
       const scope = await scopeOf(root, request.identity, request.token, signal);
       return loadChange(root, scope, request.identity, signal, acc);
-    }, () => ({ route: acc.route ?? fileRoute2("command-disabled"), reading: emptyReading2(request.identity, ["request-timed-out"]), completeness: completenessOf2(["request-timed-out"]), scope: null }));
+    }, () => ({ route: acc.route ?? fileRoute2("command-disabled"), reading: emptyReading2(request.identity, ["request-timed-out"]), completeness: completenessOf2(acc.failure ? [acc.failure, "request-timed-out"] : ["request-timed-out"]), scope: null }));
     return { root, loaded };
   }
   async function doChange(request) {
@@ -14265,9 +14464,9 @@ function createReadingFacade(deps, options = {}) {
         gaps.push("names" in active ? "bound-reached" : active.unreadable);
       if (!archivedComplete)
         gaps.push("names" in archivedEntries ? "bound-reached" : archivedEntries.unreadable);
-      const tasksComplete = loaded.completeness.complete && reading.taskCounts.exact && reading.taskCounts.tracking !== "unknown" && reading.taskFiles.every((file) => file.state !== "not-read") && reading.tasks.every((task) => !task.textTruncated);
+      const tasksComplete = loaded.completeness.complete && reading.taskCounts.exact && reading.taskCounts.tracking !== "unknown" && reading.taskFiles.every((file) => file.state !== "not-read") && reading.tasks.every((task) => !task.textTruncated && !task.lossy);
       if (!tasksComplete) {
-        const cause = loaded.completeness.reasons.find((reason) => !FACT_ONLY.has(reason)) ?? reading.taskFiles.find((file) => file.state === "not-read")?.reason;
+        const cause = loaded.completeness.reasons.find((reason) => !isOpenSpecFactOnlyReason(reason)) ?? reading.taskFiles.find((file) => file.state === "not-read")?.reason;
         gaps.push(cause ?? "bound-reached");
       }
       if (signal.aborted)
@@ -14277,6 +14476,8 @@ function createReadingFacade(deps, options = {}) {
         identity: request.identity,
         storeId: request.storeId,
         binding: request.binding,
+        tasksComplete,
+        ...scope.store === null ? { worktreeDirectory: request.directory } : {},
         tasks: tasksComplete ? reading.tasks.map((task) => ({ file: task.file, line: task.line, text: task.text })) : [],
         activeNames: "names" in active ? active.names : [],
         archivedNames: "names" in archivedEntries ? archivedEntries.names.filter((name) => ARCHIVE_DATE_PREFIX.test(name) && archiveChangeName(name) !== null) : []
@@ -14302,7 +14503,7 @@ function createReadingFacade(deps, options = {}) {
       }
       reply = {
         ...reply,
-        matched: reply.matched.map((match) => ({ ...match, task: { file: match.task.file, line: match.task.line, text: cleanText(typeof match.task.text === "string" ? match.task.text : "", TEXT_CAPS.taskText).text } })),
+        matched: reply.matched.map((match) => ({ ...match, task: { file: match.task.file, line: match.task.line, text: cleanReadingText(typeof match.task.text === "string" ? match.task.text : "", TEXT_CAPS.taskText).text } })),
         completeness: completenessOf2(reply.completeness, gaps)
       };
       if (jsonBytes(reply) > budget) {
@@ -14382,7 +14583,9 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         status = 413;
         text = JSON.stringify({ error: "response-too-large" });
       }
-      res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+      const hasBody = req.headers["content-length"] && req.headers["content-length"] !== "0" || req.headers["transfer-encoding"];
+      const close = hasBody && !req.readableEnded;
+      res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", ...close ? { connection: "close" } : {} });
       res.end(text);
     }
     const supplied = Buffer.from(req.headers.authorization ?? "");
@@ -14407,7 +14610,6 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           const bytes = Buffer.from(chunk);
           size += bytes.length;
           if (size > LIMITS.requestBytes) {
-            req.resume();
             return answer(413, { error: "request-too-large" });
           }
           chunks.push(bytes);
@@ -14431,23 +14633,17 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         const refuse = (code) => answer(OPENSPEC_HTTP_STATUS[code], { error: code });
         if (url.origin !== "http://127.0.0.1")
           return refuse("not-found");
-        if (req.method !== "POST") {
-          req.resume();
+        if (req.method !== "POST")
           return refuse("wrong-method");
-        }
-        if (url.search || req.url?.includes("#")) {
-          req.resume();
+        if (url.search || req.url?.includes("#"))
           return refuse("invalid");
-        }
         let size = 0;
         const chunks = [];
         for await (const chunk of req.iterator({ destroyOnReturn: false })) {
           const b = Buffer.from(chunk);
           size += b.length;
-          if (size > LIMITS.requestBytes) {
-            req.resume();
+          if (size > LIMITS.requestBytes)
             return refuse("invalid");
-          }
           chunks.push(b);
         }
         let body;
@@ -14478,13 +14674,11 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           throw new ProgressError("invalid");
         let size = 0;
         const chunks = [];
-        for await (const chunk of req) {
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
           const b = Buffer.from(chunk);
           size += b.length;
-          if (size > LIMITS.requestBytes) {
-            req.resume();
+          if (size > LIMITS.requestBytes)
             return answer(413, { error: "request-too-large" });
-          }
           chunks.push(b);
         }
         let text;
@@ -14506,7 +14700,7 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
             throw new ProgressError("storage");
           return s;
         };
-        return answer(200, search ? searchMentions(active.store, body.query, body.directory, alive) : await resolveMention(acquire, body.id, alive));
+        return answer(200, search ? searchMentions(active.store, body.query, body.directory, alive) : await resolveMention(acquire, mentionAddress(body.id), alive));
       }
       graphRoute = url.pathname === "/v1/plan-graph";
       inboxRoute = url.pathname === "/v1/needs-you" || url.searchParams.has("needsYou");
@@ -14526,13 +14720,11 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
             return answer(404, { error: "not-found" });
           let size = 0;
           const chunks = [];
-          for await (const chunk of req) {
+          for await (const chunk of req.iterator({ destroyOnReturn: false })) {
             const b = Buffer.from(chunk);
             size += b.length;
-            if (size > RUN_LIMITS.queryBytes) {
-              req.resume();
+            if (size > RUN_LIMITS.queryBytes)
               return answer(413, { error: "request-too-large" });
-            }
             chunks.push(b);
           }
           let text;
@@ -14577,13 +14769,11 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         try {
           let size = 0;
           const chunks = [];
-          for await (const chunk of req) {
+          for await (const chunk of req.iterator({ destroyOnReturn: false })) {
             const bytes = Buffer.from(chunk);
             size += bytes.length;
-            if (size > PLAN_USER_CANCEL_MAX_BYTES) {
-              req.resume();
+            if (size > PLAN_USER_CANCEL_MAX_BYTES)
               return answer(413, { error: "request-too-large" });
-            }
             chunks.push(bytes);
           }
           let body;
@@ -14619,13 +14809,11 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           return answer(404, { error: "not-found" });
         let size = 0;
         const chunks = [];
-        for await (const chunk of req) {
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
           const b = Buffer.from(chunk);
           size += b.length;
-          if (size > LIMITS.requestBytes) {
-            req.resume();
+          if (size > LIMITS.requestBytes)
             return answer(413, { error: "request-too-large" });
-          }
           chunks.push(b);
         }
         let body;
@@ -14640,24 +14828,6 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         if (!active.store)
           return answer(503, { error: active.error ?? "storage" });
         return answer(200, active.store.cleanup(action, request));
-      }
-      if (url.pathname === "/v1/extension-update") {
-        if (req.method !== "GET")
-          return answer(405, { error: "method-not-allowed" });
-        if (url.search)
-          return answer(404, { error: "not-found" });
-        if (req.headers["content-length"] && req.headers["content-length"] !== "0" || req.headers["transfer-encoding"])
-          return answer(400, { error: "body-not-allowed" });
-        return answer(200, {
-          installedVersion: RELEASE,
-          repository: "Phototonic/openchamber-progress",
-          ref: "main",
-          state: "unknown",
-          checkedAt: null,
-          stale: false,
-          diagnostic: "unavailable",
-          nextCheckAt: new Date(Date.now() + 3600000).toISOString()
-        });
       }
       if (url.pathname === "/v1/setup" || url.pathname.startsWith("/v1/setup/")) {
         if (url.search)
@@ -14680,19 +14850,16 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         if (req.method !== "POST")
           return answer(405, { error: "method-not-allowed" });
         if (action === "managed-migrate" || process.platform === "win32" && ["managed-inspect", "managed-configure"].includes(action)) {
-          req.resume();
           return answer(409, { error: "managed-action-required" });
         }
         stepRoute = url.pathname === MANAGED_STEP_ROUTE;
         let size = 0;
         const chunks = [];
-        for await (const chunk of req) {
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
           const b = Buffer.from(chunk);
           size += b.length;
-          if (size > (stepRoute ? MANAGED_STEP_LIMITS.requestBytes : LIMITS.requestBytes)) {
-            req.resume();
+          if (size > (stepRoute ? MANAGED_STEP_LIMITS.requestBytes : LIMITS.requestBytes))
             return answer(413, { error: "request-too-large" });
-          }
           chunks.push(b);
         }
         let body;
@@ -14765,8 +14932,6 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           return answer(200, { ok: true, captureEnabled: enabled });
         }, setup ? setup.writerTargets() : store ? [writerTarget("store", path20.dirname(store.file))] : []);
       }
-      const active = setup ? await setup.currentForRequest() : { store, error: unavailableCode };
-      const currentStore = active.store;
       if (req.method !== "GET")
         return answer(405, { error: "method-not-allowed" });
       const routes = { "/v1/search": ["q", "source", "session", "lifecycle", "status", "archived", "limit", "cursor"], "/v1/search-state": ["storeId", "keys"], "/v1/change-digest": ["storeId", "source", "plan", "to", "after", "cleanupRev"], "/v1/plans": ["cursor", "limit", "source", "session", "directory", "archived"], "/v1/plan": ["source", "plan", "cursor"], "/v1/document": ["source", "plan", "cursor", "capture"], "/v1/history": ["source", "plan", "cursor", "limit", "scopeCounts", "afterRevision"] };
@@ -14774,7 +14939,7 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
       routes["/v1/needs-you"] = ["storeId", "binding", "source", "cursor", "limit", "timing"];
       routes["/v1/plans"].push("needsYou", "needsYouTiming", "delegationIntent", "childPlanProgress");
       routes["/v1/search-state"].push("needsYou", "needsYouTiming", "planRelations");
-      routes["/v1/plan"].push("delegationIntent", "reportedDurations", "planRelations");
+      routes["/v1/plan"].push("delegationIntent", "reportedDurations", "planRelations", "mention", "citation");
       routes["/v1/plan-graph"] = ["storeId", "binding", "source", "plan", "revision", "cleanupRev"];
       routes["/v1/document-comparison"] = ["storeId", "binding", "source", "plan", "cleanupRev", "before", "after"];
       const activity = url.pathname === "/v1/history" && url.searchParams.has("through");
@@ -14783,6 +14948,8 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
       const allowed = routes[url.pathname];
       if (!allowed || [...url.searchParams.keys()].some((k) => !allowed.includes(k) || url.searchParams.getAll(k).length !== 1))
         return answer(404, { error: "not-found" });
+      const active = setup ? await setup.currentForRequest() : { store, error: unavailableCode };
+      const currentStore = active.store;
       if (searchRoute && Buffer.byteLength(url.search) > SEARCH_LIMITS.queryBytes)
         throw new ProgressError("invalid");
       if (comparisonRoute && Buffer.byteLength(url.search) > CAPTURE_LIMITS.queryBytes)
@@ -14878,8 +15045,15 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         const annotated = observed.map((plan, index) => plan.turnObservation ? { ...data[index], turnObservation: plan.turnObservation } : data[index]);
         return answer(200, { ...body, data: annotated }, body);
       }
-      const source = text("source", true);
-      const plan = text("plan", true);
+      const mention = url.searchParams.get("mention"), citation = url.searchParams.get("citation");
+      let address;
+      if (mention !== null || citation !== null) {
+        if (!mentionCode(mention) || !mentionToken(citation) || url.searchParams.has("source") || url.searchParams.has("plan"))
+          throw new ProgressError("invalid");
+        address = mentionAddress(mention, citation);
+      }
+      const source = address?.source ?? text("source", true);
+      const plan = address?.plan ?? text("plan", true);
       if (graphRoute) {
         const pin = (key, min) => {
           const v = url.searchParams.get(key);
@@ -14916,6 +15090,8 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         if ((delegationVersion !== null || wantsDurations || relations !== null) && cursor !== 0)
           throw new ProgressError("invalid");
         const detail = currentStore.detail(source, plan, cursor, relations !== null);
+        if (address && (detail.storeId !== address.storeId || detail.plan.cleanup?.state === "archived"))
+          throw new ProgressError("not-found");
         const overlay = delegationVersion ? delegationView(currentStore, detail, detail.plan, undefined, delegationVersion === "2") : undefined;
         const timing = taskTiming(currentStore, detail);
         const projections = wantsDurations ? blockedAndReportedTiming(currentStore, detail) : { blockedTiming: blockedTiming(currentStore, detail) };
@@ -14976,6 +15152,9 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
 function cancelStorageCode(code) {
   return code === "busy" || code === "corrupt" || code === "schema" ? code : "storage";
 }
+
+// shared/release.ts
+var RELEASE = "1.12.1";
 
 // service/turn-observations.ts
 import { closeSync as closeSync7, constants as constants4, fstatSync as fstatSync4, lstatSync as lstatSync15, openSync as openSync7, readSync as readSync4, realpathSync as realpathSync9 } from "node:fs";
@@ -15811,9 +15990,7 @@ class SessionPlanMarkSource {
 
 // service/openspec-evidence.ts
 var EVIDENCE_LIMITS = {
-  pageSize: LIMITS.maxPageSize,
-  firstPassPages: 4,
-  secondPassPages: 10,
+  ...OPEN_SPEC_CANDIDATE_LIMITS,
   linkedPlans: 20,
   unattachedPlans: 20,
   replyBytes: OPENSPEC_LIMITS.replyBytes
@@ -15883,8 +16060,9 @@ function createEvidenceLookup(options) {
         return unavailable2();
       try {
         return read(store, request, limits, clock);
-      } catch {
-        return unavailable2();
+      } catch (error) {
+        const code = error?.code;
+        return code === "binding" || code === "source-unverified" ? refuse2(code) : unavailable2();
       }
     }
   };
@@ -15892,114 +16070,61 @@ function createEvidenceLookup(options) {
 function read(store, request, limits, clock) {
   const { binding, storeId, identity } = request;
   const rootPath = request.root.facts.canonicalPath;
-  if (!store.matchesReadBinding(binding))
-    return refuse2("binding");
-  if (!binding.verified || binding.sourceId === null || store.verifiedReadSource() !== binding.sourceId)
-    return refuse2("source-unverified");
-  const sourceId = binding.sourceId;
+  const { candidates, limited, failed } = store.openSpecCandidates({
+    storeId,
+    binding,
+    ...limits,
+    directories: [rootPath, identity.origin.kind === "worktree" ? request.worktreeDirectory : undefined]
+  });
   const reasons = new Set;
-  const seen = new Set;
+  if (limited)
+    reasons.add("bound-reached");
+  if (failed)
+    reasons.add("store-unavailable");
   const linked = [];
   const ambiguous = [];
-  let refusal = null;
-  let gated = false;
-  const consider = (plan) => {
-    if (plan.sourceId !== sourceId || seen.has(plan.id))
-      return;
-    seen.add(plan.id);
-    const recorded = plan.document?.canonicalPath;
-    if (typeof recorded !== "string")
-      return;
-    const target = recordedTarget(recorded, rootPath);
+  for (const plan of candidates) {
+    const target = recordedTarget(plan.canonicalPath, rootPath);
     if (!target)
-      return;
+      continue;
     const verdict = classifyTarget(target, identity, request.activeNames, request.archivedNames);
     if (verdict === "linked" || verdict === "moved")
       linked.push({ summary: plan, moved: verdict === "moved" });
     else if (verdict === "ambiguous")
       ambiguous.push(plan);
-  };
-  const sweep = (directory, archived, pages) => {
-    let cursor = 0;
-    for (let page = 0;page < pages; page++) {
-      let list;
-      try {
-        list = store.list({ cursor, limit: limits.pageSize, source: sourceId, archived, ...directory === undefined ? {} : { directory } });
-      } catch {
-        return "failed";
-      }
-      if (!gated) {
-        if (list.storeId !== storeId) {
-          refusal = "binding";
-          return "refused";
-        }
-        if (!list.sources.some((source) => source.id === sourceId && source.verified)) {
-          refusal = "source-unverified";
-          return "refused";
-        }
-        gated = true;
-      }
-      for (const plan of list.data)
-        consider(plan);
-      if (list.nextCursor === null)
-        return "done";
-      cursor = Number(list.nextCursor);
-      if (!Number.isSafeInteger(cursor))
-        return "failed";
-    }
-    return "bound";
-  };
-  for (const archived of ["exclude", "only"]) {
-    const outcome = sweep(rootPath, archived, limits.firstPassPages);
-    if (outcome === "refused")
-      return refuse2(refusal);
-    if (outcome === "failed") {
-      if (!gated)
-        return unavailable2();
-      reasons.add("store-unavailable");
-    }
-  }
-  for (const archived of ["exclude", "only"]) {
-    const outcome = sweep(undefined, archived, limits.secondPassPages);
-    if (outcome === "refused")
-      return refuse2(refusal);
-    if (outcome === "bound")
-      reasons.add("bound-reached");
-    else if (outcome === "failed")
-      reasons.add("store-unavailable");
   }
   linked.sort((a, b) => b.summary.reportedAt.localeCompare(a.summary.reportedAt) || a.summary.id.localeCompare(b.summary.id));
   ambiguous.sort((a, b) => a.id.localeCompare(b.id));
   const readable = linked.slice(0, limits.linkedPlans);
-  if (linked.length > readable.length || ambiguous.length > limits.unattachedPlans)
+  const detached = ambiguous.slice(0, limits.unattachedPlans);
+  if (linked.length > readable.length || ambiguous.length > detached.length)
     reasons.add("bound-reached");
   const ref = (plan) => ({ source: plan.sourceId, plan: plan.id });
-  const plans = readable.map(({ summary, moved }) => ({
-    plan: ref(summary),
-    title: capText(summary.title, TEXT_CAPS.heading).text,
-    lifecycle: summary.lifecycle,
-    reportedAt: summary.reportedAt,
-    archived: summary.cleanup?.state === "archived",
-    movedWithArchive: moved
-  }));
-  const unattached = ambiguous.slice(0, limits.unattachedPlans).map((plan) => ({ plan: ref(plan), title: capText(plan.title, TEXT_CAPS.heading).text, reason: "recorded-path-ambiguous" }));
+  const conflicts = new Set;
+  const onFailure = (plan, error) => {
+    const reason = failure(error);
+    if (reason === "conflict")
+      conflicts.add(plan.id);
+    reasons.add(reason);
+  };
   const sourceByText = new Map;
-  for (const task of request.tasks) {
+  for (const task of request.tasksComplete ? request.tasks : []) {
     const key = normaliseTaskText(task.text);
     if (key)
       sourceByText.set(key, [...sourceByText.get(key) ?? [], task]);
   }
   const matched = [];
   const unmatched = [];
-  for (const { summary } of readable) {
+  for (const { summary } of request.tasksComplete ? readable : []) {
     let full;
     try {
       full = store.get(summary.sourceId, summary.id);
     } catch (error) {
-      reasons.add(failure(error));
+      onFailure(summary, error);
       continue;
     }
     if (!full || full.revision !== summary.revision) {
+      conflicts.add(summary.id);
       reasons.add("conflict");
       continue;
     }
@@ -16028,14 +16153,16 @@ function read(store, request, limits, clock) {
     if (active && pairs.some((p) => p.item.status === "working" || p.item.status === "blocked")) {
       try {
         const detail = store.detail(summary.sourceId, summary.id, 0);
-        if (detail.plan.revision === summary.revision) {
+        if (detail.plan.revision === summary.revision && (detail.plan.cleanup?.revision ?? 0) === (summary.cleanup?.revision ?? 0)) {
           const now = clock();
           working = taskTiming(store, detail, now, workingWhy).items;
           blocked = blockedTiming(store, detail, now, { diagnostics: blockedWhy }).items;
-        } else
+        } else {
+          conflicts.add(summary.id);
           reasons.add("conflict");
+        }
       } catch (error) {
-        reasons.add(failure(error));
+        onFailure(summary, error);
       }
     }
     let done;
@@ -16061,7 +16188,7 @@ function read(store, request, limits, clock) {
                 reasons.add(reason);
           } catch (error) {
             done = null;
-            reasons.add(failure(error));
+            onFailure(summary, error);
           }
         }
         since = done ? done.at(item.id) : null;
@@ -16071,6 +16198,27 @@ function read(store, request, limits, clock) {
       matched.push({ task, plan: ref(summary), status: item.status, reporter: item.reporterSessionId ?? null, since, assignee: item.assigneeSessionId ?? null, blocker });
     }
   }
+  const displayed = [...readable.map(({ summary }) => summary), ...detached];
+  let current = new Set;
+  if (displayed.length) {
+    try {
+      current = store.currentOpenSpecCandidates(displayed);
+      if (current.size !== displayed.length)
+        reasons.add("conflict");
+    } catch (error) {
+      reasons.add(failure(error));
+    }
+  }
+  const keep = (plan) => current.has(plan.id) && !conflicts.has(plan.id);
+  const plans = readable.filter(({ summary }) => keep(summary)).map(({ summary, moved }) => ({
+    plan: ref(summary),
+    title: capText(summary.title, TEXT_CAPS.heading).text,
+    lifecycle: summary.lifecycle,
+    reportedAt: summary.reportedAt,
+    archived: summary.cleanup?.state === "archived",
+    movedWithArchive: moved
+  }));
+  const unattached = detached.filter(keep).map((plan) => ({ plan: ref(plan), title: capText(plan.title, TEXT_CAPS.heading).text, reason: "recorded-path-ambiguous" }));
   const kept = { plans, unattached, matched, unmatched };
   let used = jsonBytes({ available: true, reason: null, plans: [], matched: [], unmatched: [], unattached: [], completeness: { complete: false, reasons: [...reasons, "budget-reached"] } });
   for (const key of ["plans", "unattached", "matched", "unmatched"]) {
@@ -16209,13 +16357,15 @@ function systemResolverDialect() {
 
 class Refused extends Error {
   reason;
-  constructor(reason) {
+  version;
+  constructor(reason, version) {
     super(reason);
     this.reason = reason;
+    this.version = version;
   }
 }
-var refuse3 = (reason = "form-not-supported") => {
-  throw new Refused(reason);
+var refuse3 = (reason = "form-not-supported", version) => {
+  throw new Refused(reason, version);
 };
 function createCommandResolver(options = {}) {
   const dialect = options.dialect ?? systemResolverDialect();
@@ -16227,7 +16377,9 @@ function createCommandResolver(options = {}) {
       try {
         return await resolveWith(dialect, reader, input);
       } catch (error) {
-        return { ok: false, reason: error instanceof Refused ? error.reason : "form-not-supported" };
+        if (!(error instanceof Refused))
+          return { ok: false, reason: "form-not-supported" };
+        return { ok: false, reason: error.reason, ...error.version === undefined ? {} : { version: error.version } };
       }
     }
   };
@@ -16349,7 +16501,7 @@ async function resolveWith(d, reader, input) {
       return refuse3();
     const program = await target(match);
     outsideShims(match.file, program.file);
-    if (!hasName(program.file, "node"))
+    if (!hasName(program.file, "node") && (windows || !hasName(program.file, "nodejs")))
       return refuse3();
     if (nativeFormat(await head(program.file, OPENSPEC_LIMITS.executableHeadBytes), input.platform) === null)
       return refuse3();
@@ -16386,10 +16538,10 @@ ${s === null ? "gone" : [s.kind, s.dev, s.ino, s.size, s.ctimeNs, s.birthtimeNs,
     const m = manifest;
     if (m.name !== PACKAGE_NAME)
       return refuse3();
-    if (parsePlainVersion(m.version) === null)
+    if (!isPlainVersion(m.version))
       return refuse3("version-not-plain");
     if (!isTestedRelease(m.version))
-      return refuse3("version-not-tested");
+      return refuse3("version-not-tested", m.version);
     const bin = m.bin;
     const named = typeof bin === "string" ? bin : typeof bin === "object" && bin !== null && !Array.isArray(bin) && Object.hasOwn(bin, "openspec") ? bin.openspec : undefined;
     const entry = packageEntry(named);
@@ -16514,6 +16666,7 @@ var DEFAULT_LIMITS = {
 var MAX_STORES = 64;
 var GIT_FILE_BYTES = 4096;
 var CACHE_LIMIT = 32;
+var FAILED_VERSION_MS = 30000;
 var systemSpawn = (program, args, options) => nodeSpawn(program, [...args], options);
 var comparable2 = (flavor, value) => flavor === "win32" ? value.replaceAll("/", "\\").toLowerCase() : value;
 var isSeparator = (flavor, ch) => ch === "/" || flavor === "win32" && ch === "\\";
@@ -16657,8 +16810,16 @@ async function mapApplyReply(context, reply, expectedName) {
     if (typeof task.line !== "number" || !Number.isSafeInteger(task.line) || task.line < 1)
       return unusable();
     const number = typeof task.id === "string" && /^\d{1,9}$/.test(task.id) ? Number(task.id) : index + 1;
-    const text = capText(task.description, TEXT_CAPS.taskText);
-    return { number, text: text.text, checked: task.done, file: mapFile(context, task.sourcePath, expectedName), line: task.line, ...text.truncated ? { textTruncated: true } : {} };
+    const text = cleanReadingText(task.description, TEXT_CAPS.taskText);
+    return {
+      number,
+      text: text.text,
+      checked: task.done,
+      file: mapFile(context, task.sourcePath, expectedName),
+      line: task.line,
+      ...text.truncated ? { textTruncated: true } : {},
+      ...text.altered ? { lossy: true } : {}
+    };
   });
   const unavailable = body.unavailableTrackingFiles === undefined ? [] : asArray(body.unavailableTrackingFiles).map((value) => mapFile(context, asObject(value).path, expectedName));
   const tracked = new Set([...tasks.map((task) => task.file), ...unavailable]);
@@ -16749,6 +16910,13 @@ function createCommandRunner(options) {
       options.observe?.(event);
     } catch {}
   };
+  let lastAcquireRefusal = null;
+  function observeAcquireRefusal(reason, cause) {
+    if (lastAcquireRefusal?.reason === reason && lastAcquireRefusal.cause === cause)
+      return;
+    lastAcquireRefusal = { kind: "run-folder-acquire-refused", reason, ...cause === undefined ? {} : { cause } };
+    observe(lastAcquireRefusal);
+  }
   const stopFs = options.stopFs ?? nodeDialect();
   const resolvePath = options.resolvePath ?? ((file) => new Promise((resolve, reject) => realpathCallback2.native(file, (error, resolved) => error ? reject(error) : resolve(resolved))));
   const background = new Set;
@@ -16824,14 +16992,17 @@ function createCommandRunner(options) {
     const pathext = lookup(env, flavor, "PATHEXT");
     const extensions = flavor === "win32" ? plainText(pathext) ? pathext.split(";").filter(Boolean) : [...DEFAULT_WINDOWS_EXTENSIONS] : [];
     const resolved = await resolver.resolve({ platform, searchPath, extensions, excludedRoots: excluded });
-    if (!resolved.ok)
-      return { ok: false, outcome: { kind: "unsupported", reason: resolved.reason } };
+    if (!resolved.ok) {
+      const { reason, version } = resolved;
+      return { ok: false, outcome: { kind: "unsupported", reason, ...version === undefined ? {} : { version } } };
+    }
     const refusedForm = { kind: "unsupported", reason: "form-not-supported" };
     if (!P.isAbsolute(resolved.program) || flavor === "win32" && !/\.exe$/i.test(resolved.program))
       return { ok: false, outcome: refusedForm };
     const base = P.basename(resolved.program);
     const stem = flavor === "win32" ? base.replace(/\.exe$/i, "").toLowerCase() : base;
-    if (stem !== "node" && stem !== "openspec")
+    const nodeAlias = flavor === "posix" && stem === "nodejs" && resolved.form === "node-script" && resolved.leadingArguments.length === 1;
+    if (stem !== "node" && stem !== "openspec" && !nodeAlias)
       return { ok: false, outcome: refusedForm };
     if (resolved.leadingArguments.length > 1 || resolved.leadingArguments.some((arg) => !P.isAbsolute(arg) || !/\.(?:js|mjs|cjs)$/i.test(arg)))
       return { ok: false, outcome: refusedForm };
@@ -17011,14 +17182,26 @@ function createCommandRunner(options) {
     };
     let run;
     try {
-      const acquired = await options.runFolders.acquire({ link: spec.link, readFor: spec.readFor });
+      const acquired = await options.runFolders.acquire({
+        link: spec.link,
+        readFor: spec.readFor,
+        onClear: ({ state, cleared, left }) => {
+          const retained = {};
+          for (const { diagnostic } of left)
+            retained[diagnostic] = (retained[diagnostic] ?? 0) + 1;
+          observe({ kind: "run-folder-clear", state, cleared, retained });
+        }
+      });
       if (!acquired.ok) {
         freeOnce();
+        observeAcquireRefusal(acquired.reason, acquired.cause);
         return { kind: "unsupported", reason: acquired.reason };
       }
+      lastAcquireRefusal = null;
       run = acquired.run;
     } catch {
       freeOnce();
+      observeAcquireRefusal("runtime-folder-unusable");
       return { kind: "unsupported", reason: "runtime-folder-unusable" };
     }
     const release = async () => {
@@ -17175,38 +17358,63 @@ function createCommandRunner(options) {
     return finishWith(outcome);
   }
   function judge(version, manifestVersion) {
-    if (typeof version !== "string" || parsePlainVersion(version) === null)
+    if (!isPlainVersion(version))
       return { state: "unsupported", reason: "version-not-plain" };
     if (!isTestedRelease(version))
       return { state: "unsupported", reason: "version-not-tested", version };
     if (manifestVersion !== null && manifestVersion !== version)
-      return { state: "unsupported", reason: "version-mismatch", version };
+      return { state: "unsupported", reason: "version-mismatch" };
     return { state: "ok", version };
   }
   const versionFlights = new Map;
   const timedOut = { ok: false, outcome: { kind: "failed", reason: "request-timed-out" } };
+  const failedVersion = (reason) => ({ ok: false, outcome: { kind: "failed", reason } });
+  function rememberVersion(key, verdict) {
+    cache.delete(key);
+    if (cache.size >= CACHE_LIMIT)
+      cache.delete(cache.keys().next().value);
+    cache.set(key, verdict);
+  }
   function versionOf(value, root, signal) {
     const key = value.resolved.fingerprint;
-    const cached = cache.get(key);
-    if (cached !== undefined)
-      return Promise.resolve({ ok: true, known: cached });
     if (signal?.aborted)
       return Promise.resolve(timedOut);
+    const cached = cache.get(key);
+    if (cached !== undefined) {
+      if (cached.state !== "failed")
+        return Promise.resolve({ ok: true, known: cached });
+      if (cached.expires > performance.now())
+        return Promise.resolve(failedVersion(cached.reason));
+    }
     let flight = versionFlights.get(key);
     if (flight === undefined) {
       const started = (async () => {
-        const outcome = await execute({ prepared: value, args: COMMANDS.version(), link: null, readFor: root, map: async (reply) => reply });
+        const outcome = await execute({
+          prepared: value,
+          args: COMMANDS.version(),
+          link: null,
+          readFor: root,
+          map: async (reply) => {
+            if (!isObject(reply) || typeof reply.version !== "string")
+              return unusable("reply-unusable");
+            return reply.version;
+          }
+        });
+        if (closing)
+          return timedOut;
+        if (outcome.kind === "failed" && isVersionCheckFailure(outcome.reason)) {
+          if (!await root.stillCurrent())
+            return { ok: false, outcome: { kind: "conflict" } };
+          if (cache.get(key)?.state !== "failed")
+            observe({ kind: "version-check-failed", reason: outcome.reason });
+          rememberVersion(key, { state: "failed", reason: outcome.reason, expires: performance.now() + FAILED_VERSION_MS });
+        }
         if (outcome.kind !== "ok")
           return { ok: false, outcome };
-        const reply = outcome.value;
-        if (!isObject(reply) || typeof reply.version !== "string")
-          return { ok: false, outcome: { kind: "failed", reason: "reply-unusable" } };
-        const known = judge(reply.version, value.resolved.manifestVersion);
-        if (cache.size >= CACHE_LIMIT)
-          cache.delete(cache.keys().next().value);
-        cache.set(key, known);
+        const known = judge(outcome.value, value.resolved.manifestVersion);
+        rememberVersion(key, known);
         return { ok: true, known };
-      })().catch(() => ({ ok: false, outcome: { kind: "failed", reason: "command-failed" } })).finally(() => {
+      })().finally(() => {
         versionFlights.delete(key);
       });
       versionFlights.set(key, started);
@@ -17215,12 +17423,15 @@ function createCommandRunner(options) {
     if (signal === undefined)
       return flight;
     const shared = flight;
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const onAbort = () => resolve(timedOut);
       signal.addEventListener("abort", onAbort, { once: true });
       shared.then((result) => {
         signal.removeEventListener("abort", onAbort);
         resolve(result);
+      }, (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
       });
     });
   }
@@ -17233,16 +17444,18 @@ function createCommandRunner(options) {
     if (!result.ok)
       return { ok: false, outcome: result.outcome };
     const known = result.known;
-    if (known.state === "unsupported")
-      return { ok: false, outcome: { kind: "unsupported", reason: known.reason }, ...known.version === undefined ? {} : { version: known.version } };
+    if (known.state === "unsupported") {
+      const { reason, version } = known;
+      return { ok: false, outcome: { kind: "unsupported", reason, ...version === undefined ? {} : { version } } };
+    }
     return { ok: true, prepared: value, version: known.version };
   }
-  function toResult(outcome, version) {
+  function toResult(outcome) {
     switch (outcome.kind) {
       case "ok":
         return { ok: true, value: outcome.value };
       case "unsupported":
-        return { ok: false, outcome: "unsupported", reason: outcome.reason, ...version === undefined ? {} : { version } };
+        return { ok: false, outcome: "unsupported", reason: outcome.reason, ...outcome.version === undefined ? {} : { version: outcome.version } };
       case "failed":
         return { ok: false, outcome: "failed", reason: outcome.reason };
       case "conflict":
@@ -17262,7 +17475,7 @@ function createCommandRunner(options) {
       return { ok: false, outcome: "failed", reason: "path-refused" };
     const checked = await ensure(scope.root, scope.signal);
     if (!checked.ok)
-      return toResult(checked.outcome, checked.version);
+      return toResult(checked.outcome);
     const outcome = await execute({
       prepared: checked.prepared,
       args,
@@ -17277,7 +17490,7 @@ function createCommandRunner(options) {
   return {
     async probe(root, signal) {
       const checked = await ensure(root, signal);
-      return checked.ok ? { ok: true, value: { version: checked.version } } : toResult(checked.outcome, checked.version);
+      return checked.ok ? { ok: true, value: { version: checked.version } } : toResult(checked.outcome);
     },
     async stores(root, signal) {
       const checked = await ensure(root, signal);
@@ -17332,8 +17545,29 @@ function createCommandRunner(options) {
   };
 }
 
+// service/openspec-diagnostics.ts
+function formatOpenSpecDiagnostic(event) {
+  switch (event.kind) {
+    case "version-check-failed":
+      return JSON.stringify({ kind: event.kind, reason: event.reason });
+    case "run-folder-clear": {
+      const retained = {};
+      for (const diagnostic of RUN_FOLDER_DIAGNOSTICS) {
+        const count = event.retained[diagnostic];
+        if (count !== undefined)
+          retained[diagnostic] = count;
+      }
+      return JSON.stringify({ kind: event.kind, state: event.state, cleared: event.cleared, retained });
+    }
+    case "run-folder-acquire-refused":
+      return JSON.stringify({ kind: event.kind, reason: event.reason, cause: event.cause });
+    default:
+      return null;
+  }
+}
+
 // service/openspec-runfolder.ts
-import { randomBytes as randomBytes3 } from "node:crypto";
+import { randomBytes as randomBytes4 } from "node:crypto";
 import { homedir as homedir5 } from "node:os";
 import { promises as fsp3, realpath as realpathCallback3 } from "node:fs";
 import path24 from "node:path";
@@ -17374,6 +17608,10 @@ function nodeRunFs() {
     readdir: (directory) => fsp3.readdir(directory)
   };
 }
+function acquireRefusal(reason, error) {
+  const code = codeOf2(error);
+  return code === "EACCES" || code === "EPERM" || code === "ELOOP" ? { ok: false, reason, cause: code } : { ok: false, reason };
+}
 var CLEAR_BUDGET_MS = 2000;
 function runtimeEnvironmentFromProcess(protectedFolders, env = process.env, platform = process.platform) {
   const result = { platform: platform === "win32" ? "windows" : "posix", protectedFolders };
@@ -17408,6 +17646,7 @@ function targetKey(flavor, value) {
   return foldCase(flavor, plain.length > 3 ? plain.replace(/[\\/]+$/, "") : plain);
 }
 var MAX_LEFTOVERS_EXAMINED = 1000;
+var emptyClear = (state) => ({ state, cleared: 0, left: [] });
 function createRunFolders(options) {
   const fs = options.fs ?? nodeRunFs();
   const env = options.environment;
@@ -17417,13 +17656,14 @@ function createRunFolders(options) {
   const P = pathOf4(flavor);
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
-  const random = options.random ?? ((bytes) => randomBytes3(bytes));
+  const random = options.random ?? ((bytes) => randomBytes4(bytes));
   const requested = options.removalAttempts ?? 4;
   const attempts = Number.isFinite(requested) ? Math.max(1, Math.min(10, Math.floor(requested))) : 4;
   const budget = options.clearBudgetMs !== undefined && Number.isFinite(options.clearBudgetMs) ? Math.max(0, options.clearBudgetMs) : CLEAR_BUDGET_MS;
   const linkName = RUNTIME_FOLDER.linkName;
   let clearedOnce = null;
   let clearWaitSpent = false;
+  let reportedUnexamined = false;
   const trimmed = (value) => value.length > 3 ? value.replace(/[\\/]+$/, "") : value;
   function baseChain() {
     if (env.platform === "windows") {
@@ -17464,7 +17704,13 @@ function createRunFolders(options) {
   }
   async function protectedForms() {
     const forms = [];
-    for (const folder of env.protectedFolders) {
+    let folders;
+    try {
+      folders = env.protectedFolders;
+    } catch {
+      throw new Error("protected-folders-unavailable");
+    }
+    for (const folder of folders) {
       forms.push(folder);
       try {
         forms.push(await resolveProspective(folder));
@@ -17523,11 +17769,7 @@ function createRunFolders(options) {
         continue;
       if (!create)
         return { state: "absent" };
-      try {
-        await makeFolder(element);
-      } catch {
-        return unusable;
-      }
+      await makeFolder(element);
     }
     const baseReal = localForm2(flavor, await fs.realpath(last));
     if (baseReal === null)
@@ -17543,11 +17785,7 @@ function createRunFolders(options) {
       if (await fs.lstat(folder) === null) {
         if (!create)
           return { state: "absent" };
-        try {
-          await makeFolder(folder);
-        } catch {
-          return unusable;
-        }
+        await makeFolder(folder);
       }
       if (!await usableDirectory(folder))
         return unusable;
@@ -17623,18 +17861,15 @@ function createRunFolders(options) {
     const failed = await attempt(() => fs.rmdir(directory), "link-not-removed");
     return failed === null ? { removed: true, diagnostic: null } : left(failed);
   }
-  async function clearIn(runs) {
-    return (await clearPass(runs)).result;
-  }
   async function clearPass(runs) {
-    const result = { cleared: 0, left: [] };
     let names;
     try {
-      names = (await fs.readdir(runs)).sort().slice(0, MAX_LEFTOVERS_EXAMINED);
+      names = (await fs.readdir(runs)).sort();
     } catch {
-      return { result, listed: false };
+      return emptyClear("unexamined");
     }
-    for (const name of names) {
+    const result = emptyClear(names.length > MAX_LEFTOVERS_EXAMINED ? "capped" : "examined");
+    for (const name of names.slice(0, MAX_LEFTOVERS_EXAMINED)) {
       try {
         const directory = P.join(runs, name);
         const s = await fs.lstat(directory);
@@ -17655,32 +17890,40 @@ function createRunFolders(options) {
         result.left.push({ name, diagnostic: "link-not-removed" });
       }
     }
-    return { result, listed: true };
+    return result;
   }
   async function acquire(target) {
     const watched = target.link !== null && target.link !== target.readFor ? [target.readFor, target.link] : [target.readFor];
+    const reportClear = (result) => {
+      if (target.onClear === undefined)
+        return;
+      if (result.state === "unexamined" && reportedUnexamined)
+        return;
+      reportedUnexamined = result.state === "unexamined";
+      try {
+        target.onClear(result);
+      } catch {}
+    };
+    const refusePreparation = (reason, error) => {
+      if (clearedOnce === null)
+        reportClear(emptyClear("unexamined"));
+      return acquireRefusal(reason, error);
+    };
     let prepared;
     try {
       prepared = await prepare(true, watched);
-    } catch {
-      return { ok: false, reason: "runtime-folder-unusable" };
+    } catch (error) {
+      return refusePreparation("runtime-folder-unusable", error);
     }
     if (prepared.state === "refused")
-      return { ok: false, reason: prepared.reason };
+      return refusePreparation(prepared.reason);
     if (prepared.state === "absent")
-      return { ok: false, reason: "runtime-folder-unusable" };
+      return refusePreparation("runtime-folder-unusable");
     if (clearedOnce === null) {
-      const forget = (pass) => {
-        if (clearedOnce === pass)
+      const pass = clearPass(prepared.runs).catch(() => emptyClear("unexamined")).then((result) => {
+        if (result.state === "unexamined")
           clearedOnce = null;
-      };
-      const pass = clearPass(prepared.runs).then(({ result, listed }) => {
-        if (!listed)
-          forget(pass);
-        return result;
-      }, () => {
-        forget(pass);
-        return { cleared: 0, left: [] };
+        reportClear(result);
       });
       clearedOnce = pass;
     }
@@ -17707,8 +17950,8 @@ function createRunFolders(options) {
         if (await makeFolder(directory))
           folder = await fs.lstat(directory);
       }
-    } catch {
-      return { ok: false, reason: "runtime-folder-unusable" };
+    } catch (error) {
+      return acquireRefusal("runtime-folder-unusable", error);
     }
     if (folder === null)
       return { ok: false, reason: "runtime-folder-unusable" };
@@ -17721,31 +17964,37 @@ function createRunFolders(options) {
     }
     let resolved = null;
     let plain = null;
+    let resolveError;
     try {
       resolved = localForm2(flavor, await fs.realpath(directory));
-      plain = localForm2(flavor, await fs.realpathPlain(directory));
-    } catch {}
+      try {
+        plain = localForm2(flavor, await fs.realpathPlain(directory));
+      } catch {}
+    } catch (error) {
+      resolveError = error;
+    }
     if (resolved === null || !samePath2(flavor, resolved, directory)) {
       await dismantle(directory, { folder: created, link: null, target: null }).catch(() => {
         return;
       });
-      return { ok: false, reason: "runtime-folder-unusable" };
+      return acquireRefusal("runtime-folder-unusable", resolveError);
     }
     let linkStat = null;
     const spellings = [];
     if (target.link !== null) {
       const linkPath = P.join(directory, linkName);
+      let linkError;
       try {
         await fs.makeLink(target.link.facts.confinementBase, linkPath);
         linkStat = await fs.lstat(linkPath);
-      } catch {
-        linkStat = null;
+      } catch (error) {
+        linkError = error;
       }
       if (linkStat === null || linkStat.kind !== "link") {
         await dismantle(directory, { folder: created, link: null, target: null }).catch(() => {
           return;
         });
-        return { ok: false, reason: "link-not-created" };
+        return acquireRefusal("link-not-created", linkError);
       }
       for (const candidate of [P.join(prepared.spelledRuns, name, linkName), P.join(resolved, linkName), ...plain === null ? [] : [P.join(plain, linkName)]]) {
         if (!spellings.some((known) => samePath2(flavor, known, candidate)))
@@ -17784,9 +18033,9 @@ function createRunFolders(options) {
     try {
       prepared = await prepare(false, []);
     } catch {
-      return { cleared: 0, left: [] };
+      return emptyClear("unexamined");
     }
-    return prepared.state === "ready" ? clearIn(prepared.runs) : { cleared: 0, left: [] };
+    return prepared.state === "ready" ? clearPass(prepared.runs) : emptyClear(prepared.state === "absent" ? "absent" : "unexamined");
   }
   return { acquire, clearLeftovers };
 }
@@ -17825,9 +18074,16 @@ if (isSetupRequestWorker()) {
     if (!Number.isInteger(port) || port < 1 || port > 65535 || !token)
       throw new Error;
     setup = new SetupController({ env: process.env }, () => ({ plugin: readFileSync9(new URL("../companion/index.js", import.meta.url), "utf8"), guidance: readFileSync9(new URL("../companion/SKILL.md", import.meta.url), "utf8"), removal: readFileSync9(new URL("../setup/main.js", import.meta.url), "utf8"), version: RELEASE }), undefined, undefined, new URL(import.meta.url));
-    const command = createCommandRunner({ runFolders: createRunFolders({ environment: { ...runtimeEnvironmentFromProcess([]), get protectedFolders() {
-      return protectedFolders(process.env);
-    } } }) });
+    const command = createCommandRunner({
+      runFolders: createRunFolders({ environment: { ...runtimeEnvironmentFromProcess([]), get protectedFolders() {
+        return protectedFolders(process.env);
+      } } }),
+      observe: (event) => {
+        const diagnostic = formatOpenSpecDiagnostic(event);
+        if (diagnostic !== null)
+          console.error("agent-progress-openspec", diagnostic);
+      }
+    });
     const observations = new TurnObservations(process.env.OPENCHAMBER_SERVICE_DATA_DIR);
     const admittedSetup = setup;
     const server = createProgressServer(undefined, token, undefined, setup, async (event) => {

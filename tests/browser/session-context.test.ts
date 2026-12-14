@@ -169,6 +169,94 @@ function controller(board = false, beforeUiChange?: (previous: Ui, next: Ui) => 
 }
 
 const progressAction = (id = 'A', directory = '/fixture/Alpha') => ({ kind: 'session', action: 'open-progress', sessionId: id, directory, sessionTitle: 'Not an identity' });
+const mention = {
+  providerId: 'agent-progress-probe', id: 'p12345', title: 'Selected plan',
+  url: `https://github.com/Phototonic/openchamber-progress/blob/main/docs/ui.md#composer-mentions-and-session-actions:~:ap-ref=${'a'.repeat(32)}`,
+  text: 'Plan: Selected plan\nReported as of: 2026-01-01T00:00:00.000Z\n<em>Literal task</em>',
+};
+
+test('opening a composer mention reads only its source-qualified plan, not the current session', async () => {
+  for (const order of ['ready', 'item']) {
+    const c = controller();
+    try {
+      c.live(actionLive());
+      let before = c.requests.length;
+      if (order === 'ready') c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention);
+      else {
+        c.ready('B'); await settle();
+        before = c.requests.length;
+        c.listeners.item(mention);
+      }
+      await settle();
+      assert.equal(c.vc.progressAction, false, order);
+      assert.equal(typeof c.vc.progressReset, 'function');
+      assert.equal(c.vc.progressContext, null);
+      assert.equal(c.vc.mentionReading?.state, 'ready');
+      if (c.vc.mentionReading?.state === 'ready') assert.equal(c.vc.mentionReading.value.plan.key, `${SRC}/P-A`);
+      assert.equal(c.vc.read, null);
+      assert.deepEqual(c.requests.slice(before).map(q => [q.method, q.path, q.query]),
+        [['GET', '/v1/plan', {mention: mention.id, citation: 'a'.repeat(32), planRelations: '1'}]], order);
+      c.vc.progressReset!(); await settle();
+      c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
+      assert.equal(c.vc.mentionReading, undefined);
+      assert.equal(c.vc.session?.id, 'B');
+    } finally { c.stop(); }
+  }
+});
+
+test('switching chats retires a held mention read and restores ordinary session scope', async () => {
+  for (const via of ['session', 'ready']) {
+    const c = controller(), held = deferred<GuestRequestResult>();
+    c.intercept((q, next) => q.path === '/v1/plan' && q.query?.mention ? held.promise : next());
+    try {
+      c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
+      assert.equal(c.vc.mentionReading?.state, 'loading');
+      if (via === 'session') c.listeners.session({ id: 'A' });
+      else c.ready('A', '/fixture/Alpha', 'fixture', undefined, mention);
+      await settle();
+      assert.equal(c.vc.session?.id, 'A');
+      assert.equal(c.vc.mentionReading, undefined);
+      assert.equal(c.vc.progressReset, undefined);
+      assert.equal(c.vc.read?.plans[0]?.id, 'P-A');
+      held.resolve(response(planPage(row, items, []))); await settle();
+      c.listeners.item(mention); await settle();
+      assert.equal(c.vc.mentionReading, undefined, 'a late result or retained item cannot re-pin the reading');
+    } finally { held.resolve(response(planPage(row, items, []))); c.stop(); }
+  }
+});
+
+test('the same mention retries after a failed point read but does not refresh a success', async () => {
+  const c = controller();
+  let attempts = 0;
+  c.intercept((q, next) => q.query?.mention && ++attempts === 1 ? Promise.resolve(response({error:'storage'},503)) : next());
+  try {
+    c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
+    assert.equal(c.vc.mentionReading?.state, 'error');
+    c.listeners.item(mention); await settle();
+    assert.equal(c.vc.mentionReading?.state, 'ready');
+    c.listeners.item(mention); await settle();
+    assert.equal(attempts, 2);
+  } finally { c.stop(); }
+});
+
+test('a missing mention plan never falls back to the active session or the captured context', async () => {
+  const c = controller();
+  try {
+    c.intercept(async () => response({ error: 'not-found' }, 404));
+    c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
+    assert.equal(c.vc.mentionReading?.state, 'error');
+    assert.equal(c.vc.read, null);
+    assert.deepEqual(c.requests.map(q => q.path), ['/v1/plan']);
+  } finally { c.stop(); }
+});
+
+test('foreign or malformed items cannot open a plan', () => {
+  for (const item of [
+    {...mention, providerId: 'other-extension'}, {...mention, kind: 'session'}, {...mention, action: 'open-progress'},
+    {...mention, url: 'https://example.invalid/'}, {...mention, id: 'P-A'},
+  ]) assert.equal(sessionContext.progressItem(item).kind, 'invalid');
+  assert.deepEqual(sessionContext.progressItem({...mention, text:'<em>Not a reading input</em>'}), {kind:'mention',code:mention.id,token:'a'.repeat(32)});
+});
 
 test('Troubleshooting uses current count facts on its first paint and while the panel stays open', async () => {
   const observed: string[] = [];
@@ -519,18 +607,19 @@ test('QA-R current controller never asks old services for update metadata or dis
       failure = 'unavailable'; c.vc.retry(); await settle(); assert.ok(c.vc.failure);
       c.tick(8000); await settle();
       failure = 'none'; c.vc.retry(); await settle(); assert.ok(c.vc.read);
-      assert.equal(updateCalls, 0);
       assert.ok(c.languageStorage.length > 0, 'language preference remains independent');
-      assert.ok(!c.storageCalls.includes('official-main-dismissed'));
       assert.ok(!('officialMain' in c.vc));
-      results.push({ surface: board ? 'board' : 'session', oldReply: old.status === 404 ? 'missing' : typeof old.body === 'string' ? 'malformed' : 'available', updateCalls, dismissalCalls: 0 });
     } finally { c.stop(); }
+    await settle();
+    assert.equal(updateCalls, 0);
+    assert.ok(!c.storageCalls.includes('official-main-dismissed'));
+    results.push({ surface: board ? 'board' : 'session', oldReply: old.status === 404 ? 'missing' : typeof old.body === 'string' ? 'malformed' : 'available', updateCalls, dismissalCalls: 0 });
   }
   if (process.env.EVIDENCE) {
     const { mkdirSync, writeFileSync } = await import('node:fs');
     const { resolve } = await import('node:path');
     mkdirSync(process.env.EVIDENCE, { recursive: true });
-    writeFileSync(resolve(process.env.EVIDENCE, 'mixed-versions.json'), JSON.stringify({ currentController: results, oldConsumerBase: '676eea9', oldConsumerProof: 'backend/extension-updates.test.ts' }, null, 2));
+    writeFileSync(resolve(process.env.EVIDENCE, 'mixed-versions.json'), JSON.stringify({ currentController: results }, null, 2));
   }
 });
 

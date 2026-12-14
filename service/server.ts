@@ -1,7 +1,8 @@
 import http from 'node:http';
 import path from 'node:path';
 import { MENTIONS_SEARCH_PATH, MENTIONS_RESOLVE_PATH, SESSION_EVENTS_PATH } from '@openchamber/sdk';
-import { mentionBody, searchMentions, resolveMention } from './mentions.ts';
+import { mentionAddress, mentionBody, searchMentions, resolveMention } from './mentions.ts';
+import { mentionCode, mentionToken } from '../shared/mention-citation.ts';
 import { decodeTurnEvent, type OnTurnEvent } from './turn-event-ingress.ts';
 import type { TurnObservations } from './turn-observations.ts';
 import { GRAPH_LIMITS } from '../shared/plan-graph.ts';
@@ -20,7 +21,6 @@ import type { ManagedSetupAction } from '../shared/progress.ts';
 import type { SetupController } from './setup-controller.ts';
 import { taskTiming } from './task-timing.ts';
 import { blockedAndReportedTiming, blockedTiming } from './blocked-timing.ts';
-import { RELEASE } from '../shared/release.ts';
 import { parseCleanup } from '../shared/cleanup.ts';
 import { SEARCH_LIMITS, type SearchOptions, type SearchKey } from '../shared/progress.ts';
 import {MANAGED_STEP_ROUTE,MANAGED_STEP_LIMITS,managedSetupStepRequest,type ManagedSetupStepResponse,type ManagedStepDiagnostic,type ManagedFreshStepDiagnostic} from '../shared/managed-steps.ts';
@@ -65,7 +65,11 @@ export function createProgressServer(store: Store | undefined, token: string, un
         text = JSON.stringify(fallback);
       }
       if (Buffer.byteLength(text) > LIMITS.responseBytes) { status=413;text=JSON.stringify({error:'response-too-large'}); }
-      res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}); res.end(text);
+      // Do not reuse the connection after answering with an unread or partially
+      // read body. A fully consumed but invalid body does not prevent reuse.
+      const hasBody = req.headers['content-length'] && req.headers['content-length'] !== '0' || req.headers['transfer-encoding'];
+      const close = hasBody && !req.readableEnded;
+      res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff',...(close?{connection:'close'}:{})}); res.end(text);
     }
     const supplied = Buffer.from(req.headers.authorization ?? '');
     if (supplied.length !== expected.length || !timingSafeEqual(supplied,expected)) return answer(401,{error:'unauthorized'});
@@ -86,7 +90,6 @@ export function createProgressServer(store: Store | undefined, token: string, un
           const bytes = Buffer.from(chunk);
           size += bytes.length;
           if (size > LIMITS.requestBytes) {
-            req.resume();
             return answer(413,{error:'request-too-large'});
           }
           chunks.push(bytes);
@@ -110,11 +113,11 @@ export function createProgressServer(store: Store | undefined, token: string, un
       if(openspecFacade&&openspecRoute){
         const refuse=(code:RefusalCode)=>answer(OPENSPEC_HTTP_STATUS[code],{error:code});
         if(url.origin!=='http://127.0.0.1')return refuse('not-found');
-        if(req.method!=='POST'){req.resume();return refuse('wrong-method');}
+        if(req.method!=='POST')return refuse('wrong-method');
         // The directory is a body field, never a query: a path does not belong in a URL.
-        if(url.search||req.url?.includes('#')){req.resume();return refuse('invalid');}
+        if(url.search||req.url?.includes('#'))return refuse('invalid');
         let size=0;const chunks:Buffer[]=[];
-        for await(const chunk of req.iterator({destroyOnReturn:false})){const b=Buffer.from(chunk);size+=b.length;if(size>LIMITS.requestBytes){req.resume();return refuse('invalid');}chunks.push(b);}
+        for await(const chunk of req.iterator({destroyOnReturn:false})){const b=Buffer.from(chunk);size+=b.length;if(size>LIMITS.requestBytes)return refuse('invalid');chunks.push(b);}
         let body:unknown;try{body=JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Buffer.concat(chunks)));}catch{return refuse('invalid');}
         const request=parseOpenSpecRequest(openspecRoute,body);
         if(request===null)return refuse('invalid');
@@ -131,7 +134,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(req.method!=='POST')return answer(405,{error:'method-not-allowed'});
         if(url.search)throw new ProgressError('invalid');
         let size=0;const chunks:Buffer[]=[];
-        for await(const chunk of req){const b=Buffer.from(chunk);size+=b.length;if(size>LIMITS.requestBytes){req.resume();return answer(413,{error:'request-too-large'});}chunks.push(b);}
+        for await(const chunk of req.iterator({destroyOnReturn:false})){const b=Buffer.from(chunk);size+=b.length;if(size>LIMITS.requestBytes)return answer(413,{error:'request-too-large'});chunks.push(b);}
         let text:string;try{text=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));}catch{throw new ProgressError('invalid');}
         const search=url.pathname===MENTIONS_SEARCH_PATH,body=mentionBody(text,search?'search':'resolve');
         const active=setup?await setup.currentForRequest():{store,error:unavailableCode};if(!active.store)return answer(503,{error:active.error??'storage'});
@@ -139,7 +142,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         // Resolve pages across awaits; take the current Store per page because a concurrent request may have reopened it.
         let held:Store|undefined=active.store;
         const acquire=()=>{const s=held??(setup?setup.current().store:store);held=undefined;if(!s)throw new ProgressError('storage');return s;};
-        return answer(200,search?searchMentions(active.store,body.query as string,body.directory as string|null,alive):await resolveMention(acquire,body.id as string,alive));
+        return answer(200,search?searchMentions(active.store,body.query as string,body.directory as string|null,alive):await resolveMention(acquire,mentionAddress(body.id as string),alive));
       }
       graphRoute=url.pathname==='/v1/plan-graph';
       inboxRoute=url.pathname==='/v1/needs-you'||url.searchParams.has('needsYou');
@@ -153,7 +156,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
           if(req.method!=='POST')return answer(405,{error:'method-not-allowed'});
           if(url.search)return answer(404,{error:'not-found'});
           let size=0;const chunks:Buffer[]=[];
-          for await(const chunk of req){const b=Buffer.from(chunk);size+=b.length;if(size>RUN_LIMITS.queryBytes){req.resume();return answer(413,{error:'request-too-large'});}chunks.push(b);}
+          for await(const chunk of req.iterator({destroyOnReturn:false})){const b=Buffer.from(chunk);size+=b.length;if(size>RUN_LIMITS.queryBytes)return answer(413,{error:'request-too-large'});chunks.push(b);}
           let text:string;try{text=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));}catch{throw new ProgressError('invalid');}
           return answer(200,url.pathname.endsWith('/dismiss-loss')?active.store.dismissRunLoss(parseDismissLossBody(text)):active.store.requestRunReconciliation(parseReconcileBody(text)));
         }
@@ -177,9 +180,9 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if (req.url?.includes('?') || req.url?.includes('#')) return answer(400,{error:'invalid'});
         try {
           let size=0;const chunks:Buffer[]=[];
-          for await(const chunk of req){
+          for await(const chunk of req.iterator({destroyOnReturn:false})){
             const bytes=Buffer.from(chunk);size+=bytes.length;
-            if(size>PLAN_USER_CANCEL_MAX_BYTES){req.resume();return answer(413,{error:'request-too-large'});}
+            if(size>PLAN_USER_CANCEL_MAX_BYTES)return answer(413,{error:'request-too-large'});
             chunks.push(bytes);
           }
           let body:unknown;
@@ -204,21 +207,13 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(req.method!=='POST')return answer(405,{error:'method-not-allowed'});
         if(url.search)return answer(404,{error:'not-found'});
         let size=0;const chunks:Buffer[]=[];
-        for await(const chunk of req){const b=Buffer.from(chunk);size+=b.length;if(size>LIMITS.requestBytes){req.resume();return answer(413,{error:'request-too-large'});}chunks.push(b);}
+        for await(const chunk of req.iterator({destroyOnReturn:false})){const b=Buffer.from(chunk);size+=b.length;if(size>LIMITS.requestBytes)return answer(413,{error:'request-too-large'});chunks.push(b);}
         let body:unknown;try{body=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));}catch{throw new ProgressError('invalid');}
         const action=url.pathname.endsWith('/archive')?'archive':url.pathname.endsWith('/restore')?'restore':'delete';
         const request=parseCleanup(action,body);
         const active=setup?await setup.currentForRequest():{store,error:unavailableCode};
         if(!active.store)return answer(503,{error:active.error??'storage'});
         return answer(200,active.store.cleanup(action,request));
-      }
-      if(url.pathname==='/v1/extension-update') {
-        if(req.method!=='GET')return answer(405,{error:'method-not-allowed'});
-        if(url.search)return answer(404,{error:'not-found'});
-        if(req.headers['content-length']&&req.headers['content-length']!=='0'||req.headers['transfer-encoding'])return answer(400,{error:'body-not-allowed'});
-        // Compatibility backoff for old guests, not a scheduled remote check.
-        return answer(200,{installedVersion:RELEASE,repository:'Phototonic/openchamber-progress',ref:'main',
-          state:'unknown',checkedAt:null,stale:false,diagnostic:'unavailable',nextCheckAt:new Date(Date.now()+3_600_000).toISOString()});
       }
       if(url.pathname==='/v1/setup'||url.pathname.startsWith('/v1/setup/')) {
         if(url.search)return answer(404,{error:'not-found'});
@@ -235,11 +230,11 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(req.method!=='POST')return answer(405,{error:'method-not-allowed'});
         // Refuse old monolithic input before discovery, body parsing or workers.
         if(action==='managed-migrate'||process.platform==='win32'&&['managed-inspect','managed-configure'].includes(action)){
-          req.resume();return answer(409,{error:'managed-action-required'});
+          return answer(409,{error:'managed-action-required'});
         }
         stepRoute=url.pathname===MANAGED_STEP_ROUTE;
         let size=0;const chunks:Buffer[]=[];
-        for await(const chunk of req){const b=Buffer.from(chunk);size+=b.length;if(size>(stepRoute?MANAGED_STEP_LIMITS.requestBytes:LIMITS.requestBytes)){req.resume();return answer(413,{error:'request-too-large'});}chunks.push(b);}
+        for await(const chunk of req.iterator({destroyOnReturn:false})){const b=Buffer.from(chunk);size+=b.length;if(size>(stepRoute?MANAGED_STEP_LIMITS.requestBytes:LIMITS.requestBytes))return answer(413,{error:'request-too-large'});chunks.push(b);}
         let body:unknown;try{const text=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));body=text?JSON.parse(text):{};}catch{throw new ProgressError('invalid');}
         if(stepRoute){
           stepVersion=(body as {version?:unknown}|null)?.version===2?2:1;
@@ -285,20 +280,21 @@ export function createProgressServer(store: Store | undefined, token: string, un
           return answer(200,{ok:true,captureEnabled:enabled});
         },setup?setup.writerTargets():store?[writerTarget('store',path.dirname(store.file))]:[]);
       }
-      const active=setup?await setup.currentForRequest():{store,error:unavailableCode};const currentStore=active.store;
       if (req.method !== 'GET') return answer(405,{error:'method-not-allowed'});
       const routes: Record<string,string[]> = { '/v1/search':['q','source','session','lifecycle','status','archived','limit','cursor'], '/v1/search-state':['storeId','keys'], '/v1/change-digest':['storeId','source','plan','to','after','cleanupRev'], '/v1/plans':['cursor','limit','source','session','directory','archived'], '/v1/plan':['source','plan','cursor'], '/v1/document':['source','plan','cursor','capture'], '/v1/history':['source','plan','cursor','limit','scopeCounts','afterRevision'] };
       routes['/v1/document-captures']=['storeId','binding','source','plan','cleanupRev','cursor'];
       routes['/v1/needs-you']=['storeId','binding','source','cursor','limit','timing'];
       routes['/v1/plans'].push('needsYou','needsYouTiming','delegationIntent','childPlanProgress');
       routes['/v1/search-state'].push('needsYou','needsYouTiming','planRelations');
-      routes['/v1/plan'].push('delegationIntent','reportedDurations','planRelations');
+      routes['/v1/plan'].push('delegationIntent','reportedDurations','planRelations','mention','citation');
       routes['/v1/plan-graph']=['storeId','binding','source','plan','revision','cleanupRev'];
       routes['/v1/document-comparison']=['storeId','binding','source','plan','cleanupRev','before','after'];
       const activity = url.pathname === '/v1/history' && url.searchParams.has('through');
       if (activity) routes['/v1/history'] = ['source', 'plan', 'through', 'item', 'older', 'insights'];
       const allowed = routes[url.pathname];
       if (!allowed || [...url.searchParams.keys()].some(k => !allowed.includes(k) || url.searchParams.getAll(k).length !== 1)) return answer(404,{error:'not-found'});
+      // Admit only recognized data reads: first managed admission can publish the package expectation.
+      const active=setup?await setup.currentForRequest():{store,error:unavailableCode};const currentStore=active.store;
       if(searchRoute && Buffer.byteLength(url.search)>SEARCH_LIMITS.queryBytes)throw new ProgressError('invalid');
       if(comparisonRoute && Buffer.byteLength(url.search)>CAPTURE_LIMITS.queryBytes)throw new ProgressError('invalid');
       if(graphRoute && Buffer.byteLength(url.search)>GRAPH_LIMITS.queryBytes)throw new ProgressError('invalid');
@@ -352,7 +348,13 @@ export function createProgressServer(store: Store | undefined, token: string, un
         const annotated=observed.map((plan,index)=>plan.turnObservation?{...data[index],turnObservation:plan.turnObservation}:data[index]);
         return answer(200,{...body,data:annotated},body);
       }
-      const source = text('source',true)!; const plan = text('plan',true)!;
+      const mention = url.searchParams.get('mention'), citation = url.searchParams.get('citation');
+      let address: ReturnType<typeof mentionAddress> | undefined;
+      if (mention !== null || citation !== null) {
+        if (!mentionCode(mention) || !mentionToken(citation) || url.searchParams.has('source') || url.searchParams.has('plan')) throw new ProgressError('invalid');
+        address = mentionAddress(mention, citation);
+      }
+      const source = address?.source ?? text('source',true)!; const plan = address?.plan ?? text('plan',true)!;
       if (graphRoute) {
         const pin = (key: string, min: number) => { const v=url.searchParams.get(key);if(v===null||!/^\d{1,16}$/.test(v)||!Number.isSafeInteger(Number(v))||Number(v)<min)throw new ProgressError('invalid');return Number(v); };
         return answer(200,currentStore.planGraph({storeId:text('storeId',true)!,binding:parseCaptureBinding(url.searchParams.get('binding')),source,plan,revision:pin('revision',1),cleanupRev:pin('cleanupRev',0)}));
@@ -372,6 +374,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(relations!==null&&relations!==String(PLAN_RELATIONS))throw new ProgressError('invalid');
         if((delegationVersion!==null||wantsDurations||relations!==null)&&cursor!==0)throw new ProgressError('invalid');
         const detail=currentStore.detail(source,plan,cursor,relations!==null);
+        if(address && (detail.storeId!==address.storeId || detail.plan.cleanup?.state==='archived'))throw new ProgressError('not-found');
         const overlay=delegationVersion?delegationView(currentStore,detail,detail.plan,undefined,delegationVersion==='2'):undefined;
         const timing=taskTiming(currentStore,detail);
         const projections=wantsDurations?blockedAndReportedTiming(currentStore,detail):{blockedTiming:blockedTiming(currentStore,detail)};

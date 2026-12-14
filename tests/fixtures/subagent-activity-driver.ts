@@ -7,6 +7,7 @@ import { networkInterfaces } from 'node:os';
 import { OpenCode } from '@opencode/client';
 import { startActivityHost } from '../browser/subagent-activity-host.ts';
 import { Store } from '../../shared/store.ts';
+import { readActivityEvents, readSettledActivityEvents } from './subagent-activity-events.ts';
 
 const root = process.argv[2];
 assert.match(root, /^\/tmp\/opencode\/subagent-activity-[A-Za-z0-9]+$/);
@@ -14,7 +15,7 @@ assert.notEqual(fs.readlinkSync('/proc/self/ns/net'), process.argv[3]);
 assert.deepEqual(Object.keys(networkInterfaces()), ['lo']);
 assert.equal(spawnSync('/usr/sbin/ip', ['route', 'show', 'default'], { encoding: 'utf8' }).stdout.trim(), '');
 const env = { PATH: '/usr/bin:/bin', HOME: `${root}/home`, XDG_CONFIG_HOME: `${root}/config`, XDG_DATA_HOME: `${root}/data`, XDG_CACHE_HOME: `${root}/cache`, XDG_STATE_HOME: `${root}/state`, XDG_RUNTIME_DIR: `${root}/runtime`, TMPDIR: `${root}/tmp`, OPENCODE_PASSWORD: 'synthetic-local-only', DBUS_SESSION_BUS_ADDRESS: 'disabled:', ACTIVITY_ROOT: root };
-const records = (): any[] => fs.existsSync(`${root}/events.jsonl`) ? fs.readFileSync(`${root}/events.jsonl`, 'utf8').trim().split('\n').filter(Boolean).map(s => JSON.parse(s)) : [];
+const records = () => readActivityEvents(root);
 const waitFor = async (condition: () => boolean | Promise<boolean>) => {
   const deadline = Date.now() + 25000;
   while (Date.now() < deadline) { if (await condition()) return; await new Promise(resolve => setTimeout(resolve, 25)); }
@@ -201,7 +202,7 @@ try {
     try { await exit; } finally { clearTimeout(timer); }
   }
   report.hostStopped = host.exitCode !== null || host.signalCode !== null;
-  const all = records();
+  const all = readSettledActivityEvents(root, report);
   for (const e of all) for (const id of [e.sessionID, e.childID, e.parentID, e.native?.id, e.native?.parentID, ...(e.native?.ancestry ?? [])]) if (id && !labels.has(id)) labels.set(id, `other-${labels.size + 1}`);
   const messages = new Map<string, string>();
   report.events = all.map(e => {

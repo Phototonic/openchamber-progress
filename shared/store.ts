@@ -40,6 +40,11 @@ function directoryExpression(expression:string) {
   const separators=`replace(${expression},char(92),'/')`;
   return `(CASE WHEN substr(${expression},1,1) GLOB '[A-Za-z]' AND substr(${expression},2,1)=':' THEN upper(substr(${expression},1,1))||substr(${separators},2) ELSE ${separators} END)`;
 }
+const directoryMatches = `(${directoryExpression("json_extract(plans.snapshot,'$.directory')")} IN (?,?) OR EXISTS(
+  SELECT 1 FROM sessions s WHERE s.source=plans.source AND ${directoryExpression("json_extract(s.actor,'$.directory')")} IN (?,?) AND (
+    s.id=json_extract(plans.snapshot,'$.sessionId')
+    OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=s.id)
+    OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=s.id))))`;
 export function storageError(e: unknown): ProgressError {
   if (e instanceof ProgressError) return e;
   const err = e as { errcode?: number; message?: string };
@@ -59,10 +64,17 @@ CREATE TABLE captures(id INTEGER PRIMARY KEY, source TEXT NOT NULL, plan TEXT NO
 CREATE TABLE contributions(source TEXT NOT NULL, plan TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload)), PRIMARY KEY(source,plan,revision), FOREIGN KEY(source,plan,revision) REFERENCES revisions(source,plan,revision));
 PRAGMA user_version=2;`;
 type StoredPlan = PlanState & { boundCanonicalPath?: string };
+export const OPEN_SPEC_CANDIDATE_LIMITS = { pageSize: LIMITS.maxPageSize, firstPassPages: 4, secondPassPages: 10 } as const;
+export type OpenSpecCandidate = Pick<PlanSummary, 'id' | 'sourceId' | 'revision' | 'title' | 'reportedAt' | 'lifecycle' | 'cleanup'> & { canonicalPath: string };
+type OpenSpecCandidateRequest = {
+  storeId: string; binding: Envelope['sourceBinding']; directories: readonly [string, string?];
+  pageSize: number; firstPassPages: number; secondPassPages: number;
+};
 export interface MentionCandidate { plan: PlanSummary; verified: boolean; locality:number }
 type DetailPage = Envelope & PlanRead & { planRelations?: PlanRelationsRead | null };
 export type MentionDetailPage = Envelope & PlanRead & { assembly?: { itemCount:number; userCancelRevisions:number[] } };
 export interface MentionSearchRead {
+  storeId: string;
   binding: {sourceId:string|null;verified:boolean}; candidates: MentionCandidate[]; limited: boolean;
   work: {planSlots:number;sessionSlots:number;inputBytes:number};
 }
@@ -308,7 +320,9 @@ export class Store {
     need(directory===null||typeof directory==='string'&&directory.length<=4096&&!directory.includes('\0'));
     const started=performance.now();
     return this.transaction(false,()=>{
-      const r:MentionSearchRead={binding:{...this.readBinding},candidates:[],limited:false,work:{planSlots:0,sessionSlots:0,inputBytes:0}};
+      const storeId=this.db.prepare('SELECT store_id FROM meta WHERE singleton=1').get()?.store_id;
+      need(typeof storeId==='string'&&storeId.length>0,'corrupt');
+      const r:MentionSearchRead={storeId,binding:{...this.readBinding},candidates:[],limited:false,work:{planSlots:0,sessionSlots:0,inputBytes:0}};
       const checkpoint=()=>{need(alive(),'storage');if(performance.now()-started>=500){r.limited=true;return false;}return true;};
       const normalized=directoryFilter(directory??undefined),projects=new Set<string>();
       // Project association is trusted only after a complete bounded recorded-session scan.
@@ -498,9 +512,9 @@ export class Store {
       const cleanupWhere=installed?` AND ${options.archived==='only'?'':'NOT '}EXISTS(SELECT 1 FROM cleanup_state cs WHERE cs.source=plans.source AND cs.plan=plans.id AND cs.state='archived')`:options.archived==='only'?' AND 0':'';
       need(Number.isSafeInteger(cursor) && cursor >= 0 && Number.isInteger(limit) && limit > 0 && limit <= LIMITS.maxPageSize);
       // JSON predicates select only known fields; values always remain bound parameters.
-      const where = ['(? IS NULL OR source=?)',`(? IS NULL OR json_extract(snapshot,'$.sessionId')=? OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=?) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=?))`,`(? IS NULL OR ${directoryExpression("json_extract(snapshot,'$.directory')") }=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.source=plans.source AND ${directoryExpression("json_extract(s.actor,'$.directory')") }=? AND (s.id=json_extract(plans.snapshot,'$.sessionId') OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=s.id) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=s.id))))`].join(' AND ');
+      const where = ['(? IS NULL OR source=?)',`(? IS NULL OR json_extract(snapshot,'$.sessionId')=? OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=?) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=?))`,`(? IS NULL OR ${directoryMatches})`].join(' AND ');
       const directory=directoryFilter(options.directory)??null;
-      const rows = this.db.prepare(`SELECT snapshot FROM plans WHERE ${where}${cleanupWhere} ORDER BY source,id LIMIT ? OFFSET ?`).all(options.source ?? null,options.source ?? null,options.session ?? null,options.session ?? null,options.session ?? null,options.session ?? null,directory,directory,directory,limit+1,cursor);
+      const rows = this.db.prepare(`SELECT snapshot FROM plans WHERE ${where}${cleanupWhere} ORDER BY source,id LIMIT ? OFFSET ?`).all(options.source ?? null,options.source ?? null,options.session ?? null,options.session ?? null,options.session ?? null,options.session ?? null,directory,directory,directory,directory,directory,limit+1,cursor);
       const binding = this.readBinding;
       const childRollup = options.childPlans && binding.verified && binding.sourceId &&
         this.db.prepare('SELECT verified FROM sources WHERE id=?').get(binding.sourceId)?.verified === 1
@@ -511,6 +525,83 @@ export class Store {
         return childPlans ? { ...plan, childPlans } : plan;
       });
       return { ...this.metadata(), data, nextCursor: rows.length > limit ? String(cursor+limit) : null };
+    });
+  }
+  /** Service-only: both passes and archive states share one snapshot, including binding and cleanup facts. */
+  openSpecCandidates(r: OpenSpecCandidateRequest): { candidates: OpenSpecCandidate[]; limited: boolean; failed: boolean } {
+    return this.transaction(false, () => {
+      const { pageSize, firstPassPages, secondPassPages } = r;
+      need(Number.isInteger(pageSize) && pageSize > 0 && pageSize <= OPEN_SPEC_CANDIDATE_LIMITS.pageSize &&
+        Number.isInteger(firstPassPages) && firstPassPages >= 0 && firstPassPages <= OPEN_SPEC_CANDIDATE_LIMITS.firstPassPages &&
+        Number.isInteger(secondPassPages) && secondPassPages >= 0 && secondPassPages <= OPEN_SPEC_CANDIDATE_LIMITS.secondPassPages);
+      need(this.matchesReadBinding(r.binding) && this.db.prepare('SELECT store_id FROM meta WHERE singleton=1').get()?.store_id === r.storeId, 'binding');
+      const { sourceId, verified } = r.binding;
+      need(verified && sourceId !== null && this.db.prepare('SELECT verified FROM sources WHERE id=?').get(sourceId)?.verified === 1, 'source-unverified');
+
+      const installed = cleanupInstalled(this.db);
+      const first = recordedDirectorySpelling(r.directories[0]);
+      const second = directoryFilter(r.directories[1]) ?? first;
+      const candidates: OpenSpecCandidate[] = [];
+      const seen = new Set<string>();
+      let limited = false, failed = false, readPage = false;
+      for (const local of [true, false]) {
+        const pages = local ? firstPassPages : secondPassPages;
+        for (const archived of [false, true]) {
+          if (!installed && archived) continue;
+          try {
+            if (!pages) { if (!local) limited = true; continue; }
+            const cleanupJoin = installed ? ' LEFT JOIN cleanup_state cs ON cs.source=plans.source AND cs.plan=plans.id' : '';
+            const membership = installed ? archived ? " AND cs.state='archived'" : " AND (cs.state IS NULL OR cs.state='visible')" : '';
+            const statement = this.db.prepare(`SELECT plans.id, plans.revision,
+              json_extract(plans.snapshot,'$.title') AS title,
+              json_extract(plans.snapshot,'$.reportedAt') AS reported_at,
+              json_extract(plans.snapshot,'$.lifecycle') AS lifecycle,
+              json_extract(plans.snapshot,'$.document.canonicalPath') AS canonical_path,
+              json_extract(plans.snapshot,'$.document.captureId') AS capture_id,
+              json_extract(plans.snapshot,'$.boundCanonicalPath') AS bound_path,
+              ${installed ? 'cs.state, cs.generation' : 'NULL AS state, NULL AS generation'}
+              FROM plans${cleanupJoin} WHERE plans.source=?${membership}${local ? ` AND ${directoryMatches}` : ''}
+              ORDER BY plans.id LIMIT ? OFFSET ?`);
+            for (let page = 0; page < pages; page++) {
+              const rows = statement.all(sourceId, ...(local ? [first, second, first, second] : []), pageSize + 1, page * pageSize);
+              for (const row of rows.slice(0, pageSize)) {
+                const { id, revision, title, reported_at: reportedAt, lifecycle, canonical_path: canonicalPath } = row;
+                need(typeof id === 'string' && typeof revision === 'number', 'corrupt');
+                if (seen.has(id)) continue;
+                // A failed rebind can retain the previous capture. The private binding
+                // must positively identify its canonical path; never return that binding.
+                if (!row.capture_id || typeof canonicalPath !== 'string' || !canonicalPath || row.bound_path !== canonicalPath) continue;
+                need(typeof title === 'string' && typeof reportedAt === 'string' &&
+                  (lifecycle === 'active' || lifecycle === 'finished' || lifecycle === 'failed' || lifecycle === 'cancelled'), 'corrupt');
+                seen.add(id);
+                const cleanup = row.state == null ? undefined : { state: archived ? 'archived' as const : 'visible' as const, revision: Number(row.generation) };
+                candidates.push({ id, sourceId, revision, title, reportedAt, lifecycle, canonicalPath, cleanup });
+              }
+              readPage = true;
+              if (rows.length <= pageSize) break;
+              if (!local && page === pages - 1) limited = true;
+            }
+          } catch (error) {
+            if (!readPage) throw error;
+            failed = true;
+          }
+        }
+      }
+      return { candidates, limited, failed };
+    });
+  }
+  /** Recheck associations after later detail/history reads, even for ambiguous plans. */
+  currentOpenSpecCandidates(candidates: readonly Pick<OpenSpecCandidate, 'sourceId' | 'id' | 'revision' | 'cleanup'>[]): Set<string> {
+    return this.transaction(false, () => {
+      const installed = cleanupInstalled(this.db);
+      const revision = this.db.prepare('SELECT revision FROM plans WHERE source=? AND id=?');
+      const current = new Set<string>();
+      for (const p of candidates) {
+        const row = revision.get(p.sourceId, p.id);
+        const cleanup = installed ? cleanupState(this.db, p.sourceId, p.id) : undefined;
+        if (row?.revision === p.revision && cleanup?.state !== 'deleted' && (cleanup?.generation ?? 0) === (p.cleanup?.revision ?? 0)) current.add(p.id);
+      }
+      return current;
     });
   }
   detail(source: string, id: string, page = 0, relations = false): DetailPage { return this.detailPage(source,id,page,undefined,relations); }

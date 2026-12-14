@@ -47,6 +47,7 @@ Each request SHALL name one absolute local directory. On every request the servi
 #### Scenario: A link along the path on Windows
 - **WHEN** on Windows a folder or the file along a path below the `openspec` folder is a link, a junction or another reparse point
 - **THEN** it is refused before anything is opened, and that part of the reading is marked as not read
+- **AND** the guides distinguish this requirement from the limits of production detection: symbolic links and junctions are checked, but other reparse points are not independently identified
 
 #### Scenario: Files are named only below the OpenSpec folder
 - **WHEN** any part of the service asks for a file of a root
@@ -99,7 +100,7 @@ When the command route is in use, the reading SHALL list the stores the command 
 
 ### Requirement: Two routes produce one reading and the route is stated
 
-The service SHALL use the command route when the command is usable, and otherwise the file route, which applies only the default schema's rules. Both SHALL produce the same reading shape. Every reading SHALL name its route and, on the file route, why the command was not used. A failed command MUST NOT be replaced by a file reading presented as complete.
+The service SHALL use the command route when the command is usable, and otherwise the file route, which applies only the default schema's rules. Both SHALL produce the same reading shape. Every reading SHALL name its route and, on the file route, why the command was not used. A failed version check SHALL allow an explicitly incomplete worktree file reading within the remaining request budget. A failed command MUST NOT be replaced by a file reading presented as complete.
 
 #### Scenario: Command not found
 - **WHEN** no usable `openspec` command is found
@@ -117,6 +118,15 @@ The service SHALL use the command route when the command is usable, and otherwis
 #### Scenario: The command fails during a read
 - **WHEN** the command exits with an error, exceeds its deadline or returns an unusable reply
 - **THEN** the reading is marked incomplete with that reason, and anything shown from the files is marked as limited to the default schema
+
+#### Scenario: Version report failed before route selection
+- **WHEN** the worktree remains valid and the command's version check fails or its brief cached failure applies
+- **THEN** the list and open change can show the bounded file reading, with no claimed command version, the failure reason and incomplete coverage, including on continuation
+- **AND** stores are unavailable rather than empty, an unresolved schema stays unknown and no worktree is substituted for a requested store
+
+#### Scenario: Fallback does not bypass a refusal
+- **WHEN** a root token conflicts or a request has already ended
+- **THEN** the service preserves the conflict or deadline outcome instead of starting a fallback read
 
 #### Scenario: Archived change
 - **WHEN** an archived change is opened while the command route is in use
@@ -248,3 +258,36 @@ Reads SHALL be bounded in changes, files, folder entries, bytes and time, and SH
 #### Scenario: Requests for the same root at once
 - **WHEN** several requests for one root arrive while a read of it is running
 - **THEN** they share that read or are refused as busy, and no further command is started for them
+
+### Requirement: Reply limits preserve a usable partial reading
+
+The service and guest SHALL distinguish list omissions caused by the change reply budget from malformed data. Each retained entry MUST remain valid. Missing entries MUST NOT be interpreted as absent requirements, satisfied prerequisites, untracked tasks or evidence of completion.
+
+#### Scenario: Apply lists are shortened
+- **WHEN** one or both apply lists are cut to fit and the reply reports `budget-reached`
+- **THEN** the guest shows the partial reading and its limitation without treating the retained lists as a complete graph or claiming readiness from an omission
+
+#### Scenario: Tracked file list is shortened
+- **WHEN** a task's valid source file falls outside the retained file list in a budget-limited reply
+- **THEN** the reading remains usable with incomplete coverage and no row is attributed to a different file
+
+#### Scenario: Malformed data remains invalid
+- **WHEN** a reply has contradictory complete lists, or an invalid path even in a shortened list
+- **THEN** the guest does not accept those facts as a valid reading
+
+#### Scenario: Blocked without a tracked file
+- **WHEN** the same blocked apply with a tracked file not yet written is read in a summary and in detail
+- **THEN** both report not written, distinct from no tracking and from a written empty file
+
+### Requirement: Text cleaning is distinct from shortening
+
+A task row SHALL distinguish cleaning that changes source text (`lossy`) from a length cut (`textTruncated`). A change with either kind of loss in the source task set MUST NOT supply text matches as if the source set were intact.
+
+#### Scenario: Only cleaned
+- **WHEN** a control or zero-width character is replaced without cutting the task to length
+- **THEN** the row reports cleaning, not truncation, the display adds no shortening marker and the text is excluded from matching
+
+#### Scenario: Cut with or without cleaning
+- **WHEN** a task is shortened by the runner or the reading boundary
+- **THEN** the shortening marker is preserved even if cleaning also occurred
+- **AND** a guest receiving an older row without a cleaning flag still respects its truncation flag

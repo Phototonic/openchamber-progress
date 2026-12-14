@@ -9,9 +9,11 @@ import { age, el, info, testid, type Env } from './components.ts';
 import { icon, warningLine, type WarningTone } from './primitives.ts';
 import { absoluteTime, elapsedText, formatCount, plural } from './format.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
-import { EARLIER_STEP, entryChip, rosterFor, type Ran, type Roster, type RosterInput, type RosterNote, type SubagentChip, type SubagentEntry, type SummaryPart } from './subagents.ts';
+import { EARLIER_STEP, entryChip, rosterFor, subagentQuantity, type Ran, type Roster, type RosterInput, type RosterNote, type SubagentChip, type SubagentEntry, type SummaryPart } from './subagents.ts';
 import type { RunsPanel } from './runs.ts';
+import type { FooterRetry } from './inbox-view.ts';
 import { bindOverlayEntry, sheetPanel, type OverlayOwner } from './overlay.ts';
+import { sessionFallback } from './live.ts';
 
 export interface SubagentsView extends RosterInput { env: Env }
 
@@ -41,10 +43,10 @@ const EN = {
   acceptedMany: (n: number, parts: string, omitted: number) => `${plural(n, 'task', 'tasks')}: ${parts}${omitted ? `, ${omitted} more` : ''}`,
   /** Collapsed-line time words: a proven start, and a last update (the Run fact says "last updated"). */
   started: 'started ', updated: 'updated ',
-  from: (parent: string) => `from ${parent}`,
+  from: (parent: string, _parentTitleSuffix?: string) => `from ${parent}`,
   /** Hidden between the title, the chip and the line beneath, so a summary reads as separate parts. */
   separator: ', ',
-  unmatched: ' · not matched to one run', open: 'Open', openSession: (title: string) => `Open session ${title}`,
+  unmatched: ' · not matched to one run', open: 'Open', openSession: (title: string, suffix?: string) => `Open session ${suffix ?? title}`,
   history: 'from session history', ran: 'Run', says: 'Says', task: 'Task', noLink: 'No link to this plan recorded',
   recordedTip: 'Runs recorded for this session and its sub-agents. A finished run is not a finished task.',
   hostTip: 'Sub-agents OpenChamber lists now; no run records were available.', soFar: 'so far', unchecked: 'more not checked',
@@ -80,9 +82,10 @@ const RU: typeof EN = {
   taskLine: (status, title) => title ? `${status}: ${title}` : status,
   acceptedMany: (n, parts, omitted) => `Задачи (${formatCount(n, 'ru')}): ${parts}${omitted ? `, ещё ${formatCount(omitted, 'ru')}` : ''}`,
   started: 'начат ', updated: 'обновлён ',
-  from: parent => `из ${parent}`,
+  from: (parent, suffix) => `из ${suffix ? sessionFallback(suffix, 'ru', 'genitive') : `сессии ${parent}`}`,
   separator: ', ',
-  unmatched: ' · не сопоставлено с отдельным запуском', open: 'Открыть', openSession: title => `Открыть сессию ${title}`,
+  unmatched: ' · не сопоставлено с отдельным запуском', open: 'Открыть',
+  openSession: (title, suffix) => suffix ? `Открыть ${sessionFallback(suffix, 'ru', 'accusative')}` : `Открыть сессию ${title}`,
   history: 'из истории сессии', ran: 'Запуск', says: 'Сообщает', task: 'Задача', noLink: 'Связь с этим планом не записана',
   recordedTip: 'Запуски этой сессии и её субагентов. Завершённый запуск не означает выполненную задачу.',
   hostTip: 'Субагенты, которых сейчас показывает OpenChamber; записи запусков недоступны.', soFar: 'на данный момент', unchecked: 'остальные не проверены',
@@ -120,7 +123,7 @@ const ZH: typeof EN = {
   started: '开始于 ', updated: '上次更新于 ',
   from: parent => `来自 ${parent}`,
   separator: '，',
-  unmatched: ' · 未匹配到单次运行', open: '打开', openSession: title => `打开会话 ${title}`,
+  unmatched: ' · 未匹配到单次运行', open: '打开', openSession: (title, suffix) => suffix ? `打开${title}` : `打开会话 ${title}`,
   history: '来自会话历史', ran: '运行', says: '自述', task: '任务', noLink: '未记录与此计划的关联',
   recordedTip: '此会话及其子智能体的运行记录。运行结束不等于任务完成。',
   hostTip: 'OpenChamber 当前列出的子智能体；没有可用的运行记录。', soFar: '截至目前', unchecked: '更多未检查',
@@ -203,7 +206,7 @@ function chipNode(chip: SubagentChip, language: InterfaceLanguage, comma: boolea
 function metaNode(e: SubagentEntry, env: Env, language: InterfaceLanguage) {
   const c = COPY[language], r = e.ran;
   const items: (Node | string)[] = [];
-  if (e.parentTitle) items.push(el('span', 'ap-sub-from', c.from(e.parentTitle)));
+  if (e.parentTitle) items.push(el('span', 'ap-sub-from', c.from(e.parentTitle, e.parentTitleSuffix)));
   if (e.agent) items.push(e.agent);
   if (!e.now && r.time) {
     const word = r.time.kind === 'start' ? c.started : r.time.kind === 'update' ? c.updated : r.time.kind === 'request' ? r.time.prefix : '';
@@ -282,7 +285,7 @@ function openButton(e: SubagentEntry, env: Env) {
   if (!env.openSession || !e.openable || !e.sessionId) return null;
   const b = testid(el('button', 'ap-sub-open', c.open), `open-observed-${e.sessionId}`);
   b.type = 'button';
-  b.setAttribute('aria-label', c.openSession(e.title));
+  b.setAttribute('aria-label', c.openSession(e.title, e.titleSuffix));
   const open = env.openSession, id = e.sessionId;
   b.addEventListener('click', () => open(id));
   return b;
@@ -459,24 +462,27 @@ function groupNode(r: Roster, v: SubagentsView, rows: SubagentEntry[], later: Su
 }
 
 /** Failed reads and recording off stay separate from the dismissible count note. */
-function noteItem(n: RosterNote, tone: WarningTone, runs: RunsPanel | null, language: InterfaceLanguage) {
+function noteItem(n: RosterNote, tone: WarningTone, runs: RunsPanel | null, language: InterfaceLanguage, retryFeedback?: FooterRetry) {
   const c = COPY[language];
   const li = el('li');
-  li.append(warningLine(NOTE[language][n.kind], tone, 'span'));
+  const reason = warningLine(NOTE[language][n.kind], tone, 'span');
+  li.append(reason);
   if (n.kind === 'runs-error' && runs) {
     if (runs.read) li.append(el('time', '', absoluteTime(new Date(runs.read.readAt).toISOString(), language)));
     const retry = testid(el('button', 'ap-link', c.retry), 'subagent-retry-read');
-    retry.type = 'button'; retry.addEventListener('click', () => runs.retryRead?.()); li.append(retry);
+    retry.type = 'button'; li.append(retry);
+    if (retryFeedback) retryFeedback(retry, reason, async () => (await runs.retryRead?.()) ?? null);
+    else retry.addEventListener('click', () => { void runs.retryRead?.(); });
   }
   return li;
 }
 
 /** Non-dismissible action-changing lines on every surface. */
-function coverageNode(notes: RosterNote[], runs: RunsPanel | null, language: InterfaceLanguage) {
+function coverageNode(notes: RosterNote[], runs: RunsPanel | null, language: InterfaceLanguage, retryFeedback?: FooterRetry) {
   if (!notes.length) return null;
   const list = testid(el('ul', 'ap-sub-notes ap-warn-list'), 'subagent-coverage');
   list.dataset.notes = notes.map((n) => n.kind).join(' ');
-  for (const n of notes) list.append(noteItem(n, visibleTone(n), runs, language));
+  for (const n of notes) list.append(noteItem(n, visibleTone(n), runs, language, retryFeedback));
   return list;
 }
 
@@ -486,7 +492,7 @@ const visibleTone = (n: RosterNote): WarningTone => n.kind === 'capture-off' ? '
  * group with its counts and pager, and the separate failed-read lines. The shown rows are exactly the
  * roster's featured rows plus the earlier rows the pager has revealed so far, regrouped by state.
  */
-function rosterParts(v: SubagentsView) {
+function rosterParts(v: SubagentsView, retryFeedback?: FooterRetry) {
   const language = languageOf(v.env);
   const r = rosterFor(v, language);
   if (!r) return null;
@@ -506,7 +512,7 @@ function rosterParts(v: SubagentsView) {
     for (const e of cards) list.append(card(e, v.env, v.facts?.kind === 'complete'));
   }
   // The shell already shows recording-off once for the whole surface.
-  const notes = coverageNode(r.notes.filter(n => separateNote(n) && n.kind !== 'capture-off'), v.runs, language);
+  const notes = coverageNode(r.notes.filter(n => separateNote(n) && n.kind !== 'capture-off'), v.runs, language, retryFeedback);
   return { r, language, lead, records, list, notes };
 }
 
@@ -585,7 +591,7 @@ export function subagentEntryText(summary: SummaryPart[], livePartial: boolean, 
   if (!parts.length) return [{ kind: 'none', text: livePartial ? c.noneSeen : c.none }];
   return parts.map((s, i) => {
     if (i) return { kind: s.kind, text: s.text };
-    const number = `${language === 'en' ? String(s.count) : formatCount(s.count, language)}${s.partial ? '+' : ''}`;
+    const number = subagentQuantity(s.count, s.partial, language);
     const form: Intl.LDMLPluralRule = s.partial ? 'many' : new Intl.PluralRules(language).select(s.count);
     return { kind: s.kind, text: ENTRY[language][s.kind as keyof EntryWords](number, form) };
   });
@@ -598,8 +604,8 @@ const SHEET_CLOSE: Record<InterfaceLanguage, string> = { en: 'Close', ru: 'За�
  * states the current counts; it opens the same cards, quiet group and pager in a painted sheet. A
  * failed run read and its Retry stay at the bar, outside the sheet.
  */
-export function railSubagents(v: SubagentsView, overlay: OverlayOwner): { id: string; group: HTMLElement; alerts: HTMLElement[] } | null {
-  const parts = rosterParts(v);
+export function railSubagents(v: SubagentsView, overlay: OverlayOwner, retryFeedback?: FooterRetry): { id: string; group: HTMLElement; alerts: HTMLElement[] } | null {
+  const parts = rosterParts(v, retryFeedback);
   if (!parts) return null;
   const { r, language, lead, records, list, notes } = parts, c = COPY[language];
   const group = testid(el('div', 'ap-footer-part ap-census-part'), 'subagent-activity');

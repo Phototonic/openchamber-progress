@@ -10,7 +10,7 @@
 import { isOpenSpecName, type ChangeIdentity, type StageOrUnknown, type TaskCounts } from '../../shared/openspec.ts';
 import { button, el, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
 import type { InterfaceLanguage } from './i18n.ts';
-import { labelFor, uncheckedTasks } from './openspec.ts';
+import { applyListsOmitted, labelFor, uncheckedTasks } from './openspec.ts';
 import type { ChangeReading, DraftOutcome, DraftsModule, DraftsSlot } from './openspec-shell.ts';
 
 // ---------------------------------------------------------------------------------------------
@@ -26,6 +26,7 @@ export const draftsStrings = {
   archive: t('Archive', 'Архивировать', '归档'),
   draftHint: t('Adds a draft to the active chat. Nothing is sent.', 'Добавляет черновик в текущий чат. Ничего не отправляется.', '向当前聊天添加草稿，不会发送。'),
   applyNeedsTasks: t('Write tasks first; then the change can be applied.', 'Сначала напишите tasks, затем изменение можно выполнять.', '请先编写 tasks，然后才能执行此变更。'),
+  applyUnknown: t('Not all Apply prerequisites are shown.', 'Показаны не все условия для выполнения.', '未显示执行变更所需的全部前置条件。'),
   applyAllChecked: t('Every task is checked.', 'Все задачи отмечены.', '所有任务均已勾选。'),
   archiveUnchecked: t('Tasks still unchecked: {n}.', 'Ещё не отмечено задач: {n}.', '仍有 {n} 项任务未勾选。'),
   archiveUnknown: t('Whether every task is checked is not known.', 'Неизвестно, все ли задачи отмечены.', '无法确定是否所有任务都已勾选。'),
@@ -82,7 +83,7 @@ export function draftText(action: DraftAction, locale: InterfaceLanguage, identi
 }
 
 /** What a change's reading says about Apply and Archive. Only facts, never text from its files. */
-export interface DraftFacts { stage: StageOrUnknown; applyMissing: readonly string[]; tasks: TaskCounts }
+export interface DraftFacts { stage: StageOrUnknown; applyMissing: readonly string[]; tasks: TaskCounts; applyListsOmitted?: boolean }
 export interface Availability {
   apply: boolean;
   /** Why Apply is not offered, or null. */
@@ -101,7 +102,7 @@ export function availability(facts: DraftFacts, locale: InterfaceLanguage): Avai
   const allChecked = unchecked === 0 && (tasks.total ?? 0) > 0;
   // A task file known not to be written keeps Apply back even when the reading lists nothing missing (artifacts not known).
   const missing = tasks.tracking === 'not-written' && !facts.applyMissing.includes('tasks') ? [...facts.applyMissing, 'tasks'] : facts.applyMissing;
-  const applyWhy = missing.length
+  const applyWhy = facts.applyListsOmitted ? say('applyUnknown', locale) : missing.length
     ? missing.length === 1 && missing[0] === 'tasks' ? say('applyNeedsTasks', locale) : say('applyNeedsFirst', locale, { names: missing.map(m => labelFor(m).text).join(listJoin(locale)) })
     : allChecked ? say('applyAllChecked', locale) : null;
   const notAllKnown = tasks.tracking === 'unknown' || (tasks.tracking === 'tracked' && unchecked === null);
@@ -230,8 +231,13 @@ const ACTION_ID: Record<DraftAction, string> = { explore: 'openspec-draft-explor
 function factsOf(change: ChangeReading): DraftFacts | null {
   const read = change.change;
   if (read.state === 'ready') {
-    const { reading } = read.value;
-    const facts: DraftFacts = { stage: reading.stage, applyMissing: reading.applyMissing, tasks: reading.taskCounts };
+    const { reading, completeness } = read.value;
+    const legacyApplyUnknown = reading.omittedLists === undefined && completeness.reasons.includes('budget-reached')
+      && (reading.stage === 'planning' || reading.stage === 'unknown');
+    const facts: DraftFacts = {
+      stage: reading.stage, applyMissing: reading.applyMissing, tasks: reading.taskCounts,
+      applyListsOmitted: applyListsOmitted(reading) || legacyApplyUnknown,
+    };
     lastFacts.set(change.scopeKey, facts);
     return facts;
   }

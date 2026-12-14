@@ -35,6 +35,7 @@ export const mapViewStrings = {
   writableOnly: t('Can be written now: {ready}.', 'Сейчас можно писать: {ready}.', '现在可以编写：{ready}。'),
   unlockApply: t('Every artifact is written. Tasks can be worked on.', 'Все артефакты написаны. Можно выполнять задачи.', '所有工件均已写好，可以开始执行任务。'),
   artifactsUnknown: t('The artifacts are not known: this change uses a schema that could not be read.', 'Артефакты неизвестны: не удалось прочитать схему этого изменения.', '工件未知：无法读取此变更使用的架构。'),
+  mapTooLarge: t('This change is too large to draw on the Map. List shows its tasks.', 'Изменение слишком велико для карты. Его задачи показаны в списке.', '此变更过大，无法在地图上绘制。可在列表中查看其任务。'),
   artifactsUnread: t('The artifacts are not known: they could not be read.', 'Артефакты неизвестны: их не удалось прочитать.', '工件未知：无法读取。'),
   tryAgain: t('Try again', 'Повторить', '重试'),
   artifactMap: t('Artifact map', 'Карта артефактов', '工件依赖图'),
@@ -169,6 +170,7 @@ export function unlockLine(projection: KnownProjection, language: InterfaceLangu
 const SCHEMA_REASONS: readonly ReasonCode[] = ['schema-unresolved', 'schema-not-default'];
 /** Why no graph is drawn, in one sentence: the schema, or the artifacts themselves, could not be read. */
 export function unknownText(reason: ReasonCode | null, language: InterfaceLanguage): string {
+  if (reason === 'budget-reached') return say('mapTooLarge', language);
   return say(reason && SCHEMA_REASONS.includes(reason) ? 'artifactsUnknown' : 'artifactsUnread', language);
 }
 
@@ -243,7 +245,10 @@ export type ChangeMapReading =
  * `ids`: the change's card ids across its readings (fresh when omitted). */
 export function changeMap(reading: ChangeReading, completeness: Completeness, language: InterfaceLanguage, placement: Placement, scopeKey: string = JSON.stringify(reading.identity), ids: ChangeCardIds = new ChangeCardIds(scopeKey)): ChangeMapReading {
   const projection = projectArtifacts(reading, completeness);
-  if (!projection.known) return { known: false, text: unknownText(projection.reason, language) };
+  if (!projection.known) {
+    const reason = projection.reason === 'budget-reached' && reading.artifacts === null ? null : projection.reason;
+    return { known: false, text: unknownText(reason, language) };
+  }
   // Every prerequisite (and anything a card waits for) must be an artifact of this reading. One that is not cannot be
   // drawn, and dropping its arrow would show a card waiting on nothing: the artifacts are then not known.
   const listed = new Set(projection.cards.map(card => card.id));
