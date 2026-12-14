@@ -2082,7 +2082,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     scrolls = new Map([...mount!.querySelectorAll<HTMLElement>('[data-scroll-key]')].map((n) => {
       const key = n.dataset.scrollKey!, top = n.scrollTop;
       const held = n.hasAttribute('data-scroll-transient') && top >= n.scrollHeight - n.clientHeight - 1;
-      const beforeGap = held ? previousScrolls.get(key)?.beforeGap ?? top : top;
+      const beforeGap = held ? Math.max(top, previousScrolls.get(key)?.beforeGap ?? top) : top;
       return [key, { top, beforeGap }];
     }));
     const pageScroll = document.scrollingElement?.scrollTop ?? 0;

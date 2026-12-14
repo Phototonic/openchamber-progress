@@ -1554,7 +1554,7 @@ export function createDependencyMapView(): DependencyMapView {
       inspector.tabIndex = 0;
       // Every layout can scroll internally; preserve only this reading's same-task position.
       inspector.dataset.scrollKey = `map-inspector|${st?.identity ?? plan.key}|${selected.id}`;
-      // Stale rail details omit current-only sections such as Unlocks next.
+      // Stale rail details omit cues such as the "Ready after this" lines on dependents.
       inspector.toggleAttribute('data-scroll-transient', v.frame === 'rail' && !v.current);
     }
     if (panel) {
