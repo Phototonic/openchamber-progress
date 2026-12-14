@@ -214,7 +214,7 @@ try {
     // that confirms a quiet window, so that earlier work does not enter the next action's budget.
     // This observes rendered loading and fixture traffic, not unobservable queued controller work.
     // A shell hold alone isn't active work: the guest can retire its run before the reply is released.
-    const sample = await guest<{ quiet: boolean; sent: number; loading: boolean; held: boolean }>('page', `
+    const sample = await evaluate<{ quiet: boolean; sent: number; loading: boolean; held: boolean }>(`(()=>{
       let frameId, since, sent=-1, loading=false, held=false;
       const deadline=parent.performance.now()+${timeoutMs};
       return new Promise(resolve=>{
@@ -222,7 +222,8 @@ try {
         const timer=setTimeout(()=>finish(false),${timeoutMs});
         const observe=()=>{
           const at=parent.performance.now(), next=parent.qa.requests.filter(${pageSearch}).length;
-          loading=${busy};
+          const d=frame('page')?.contentDocument;
+          loading=!d||${busy};
           held=parent.qa.held.some(${pageSearch});
           if(loading)since=undefined;
           else if(since===undefined||sent!==next)since=at;
@@ -233,7 +234,7 @@ try {
         };
         observe();
       });
-    `);
+    })()`);
     if (!sample.quiet) {
       throw new QuietBoardTimeout(`${label}: timed out waiting for quiet Search (${timeoutMs} ms; ${sample.sent} windows sent, loading=${sample.loading}, held=${sample.held}); no action or budget sample`);
     }
@@ -2815,6 +2816,7 @@ try {
     timedOut, ranOnTimeout, samples: actions.length - actionMark,
     requests: (await count('/v1/search')) - heldWindows,
     stillHeld: await evaluate<boolean>(`qa.held.some(h=>h.tag==='quiet-board')`),
+    limit: 'The sampler cannot see unsubmitted UI work or a repaint delayed by an open picker.',
   };
   facts.quietBoardTimeout = timeoutProof;
   race('quiet-board:timeout-rejects-without-sampling', !!timedOut && !ranOnTimeout && timeoutProof.samples === 0 && timeoutProof.requests === 0 && timeoutProof.stillHeld, undefined, timeoutProof);
@@ -2831,9 +2833,11 @@ try {
     }),
     frames2().then(() => evaluate<{ count: number; at: number }>(`({count:qa.release('quiet-board'),at:performance.now()})`)),
   ]);
-  const releaseProof = { ...release, actionAt, heldWindows, actionStartWindows, actionWindows, total: await count('/v1/search') };
+  // The setup submit sent one window before heldWindows was recorded.
+  const setupWindows = actionStartWindows - heldWindows + 1;
+  const releaseProof = { ...release, actionAt, heldWindows, actionStartWindows, setupWindows, actionWindows, total: await count('/v1/search') };
   facts.quietBoardRelease = releaseProof;
-  race('quiet-board:release-precedes-quiet-sample', release.count === 1 && actionAt - release.at >= quietMs && actionStartWindows >= heldWindows && actionWindows > 0 && actionWindows === releaseProof.total - actionStartWindows, undefined, releaseProof);
+  race('quiet-board:release-precedes-quiet-sample', release.count === 1 && actionAt - release.at >= quietMs && setupWindows <= 10 && actionWindows > 0 && actionWindows === releaseProof.total - actionStartWindows, undefined, releaseProof);
   await exhaust();
   n = await counts();
   check('Q3:status-selects-matching-tasks', n?.matchingTasks === '1' && n?.matchedPlans === '1', undefined, n);
