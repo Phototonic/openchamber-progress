@@ -2151,6 +2151,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (reading && complete) {
       const present = new Set([...article!.querySelectorAll<HTMLElement>('details[data-testid]')].map((d) => d.dataset.testid!));
       for (const id of reading.open.keys()) if (!present.has(id)) reading.open.delete(id);
+      // Done and Skipped folds use reading state, not the ID-keyed disclosure cache.
+      if (!list) reading.state = { ...reading.state, doneOpen: false, skippedOpen: false };
     }
     for (const n of root.querySelectorAll<HTMLInputElement>('input[data-keep]')) {
       const v = values.get(n.dataset.keep!);
