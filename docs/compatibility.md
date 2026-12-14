@@ -415,6 +415,14 @@ OPENCODE_BINARY="$INDEPENDENT_OPENCODE_BINARY" EVIDENCE="$ARTIFACTS" \
 
 Use fresh private artifacts and require native surfaces, the correct child's
 handoff and cleanup; a backend-only run cannot stand in for native UI evidence.
+On a driver failure, `native.json` (or `built-native.json`) records an allowlisted
+error class and, when available, the last request and its number within the
+prompt's stage. The checkpoint distinguishes prompt submission, terminal wait
+and the selected Store snapshot reads. An observed tool reply has its own
+prompt-to-reply elapsed time; it does not prove the terminal wait completed.
+No raw error messages are recorded, and the fixture does not retry.
+A later setup or cleanup failure preserves the driver's failure and is recorded
+separately as `cleanupFailure`.
 This is not an installer, Windows, relay or model-compliance check.
 
 ## Post-release 1.1.1 checks — 2026-11-12

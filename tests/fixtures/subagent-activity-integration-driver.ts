@@ -11,6 +11,7 @@ import { createProgressServer } from '../../service/server.ts';
 import { nativeProductionViews } from '../browser/subagent-activity-native.ts';
 import { nativeDelegationReporting } from './subagent-activity-delegation.ts';
 import { nativeAtomicFinish } from './subagent-activity-finish.ts';
+import { classifyNativeFailure, nativeFailureCheckpoint, PollTimeoutError, type NativeRequestCheckpoint } from './subagent-activity-checkpoint.ts';
 
 const root = process.argv[2], mode = process.argv[4];
 assert.match(root, /^\/tmp\/opencode\/subagent-activity-[A-Za-z0-9]+$/);
@@ -28,7 +29,7 @@ const report: any = { mode, pass: false, isolation: { distinctNetworkNamespace: 
 const wait = async (condition: () => Promise<boolean> | boolean, label: string, timeout = 20000) => {
   const end = Date.now() + timeout;
   while (Date.now() < end) { if (await condition()) return; await new Promise(r => setTimeout(r, 25)); }
-  throw new Error(label);
+  throw new PollTimeoutError(label);
 };
 const store = new Store(`${root}/store/progress.sqlite`); store.bindReads('source-alpha', true);
 const token = randomUUID(), server = createProgressServer(store, token);
@@ -39,6 +40,46 @@ const detail = () => read('/v1/plan?source=source-alpha&plan=plan-alpha');
 const jobs: Record<string, any> = {};
 const labels = new Map<string, string>();
 let stage = 'activation';
+type RequestObservation = NativeRequestCheckpoint & { stage: string; promptStage: string; sessionID: string; reportCalls: Set<string> };
+let current: RequestObservation | undefined;
+const requests = new Map<string, RequestObservation>();
+const waitForTerminal = async (sessionID: string) => {
+  const request = requests.get(sessionID);
+  const started = performance.now();
+  const signal = AbortSignal.timeout(30000);
+  if (request) {
+    request.step = 'waiting-for-terminal';
+    request.stepCompleted = false;
+    request.stage = stage;
+    current = request;
+  }
+  try {
+    await client.session.wait({ sessionID }, { signal });
+    if (request) request.stepCompleted = true;
+  } catch (e) {
+    if (request) request.waitTimedOut = signal.aborted && signal.reason?.name === 'TimeoutError';
+    throw e;
+  } finally {
+    if (request) {
+      request.elapsedMs['waiting-for-terminal'] = Math.round(performance.now() - started);
+    }
+  }
+};
+const readSnapshot = <T>(read: () => T): T => {
+  const request = current?.stage === stage ? current : undefined;
+  const started = performance.now();
+  if (request) {
+    request.step = 'snapshot-read';
+    request.stepCompleted = false;
+  }
+  try {
+    const result = read();
+    if (request) request.stepCompleted = true;
+    return result;
+  } finally {
+    if (request) request.elapsedMs['snapshot-read'] = Math.round(performance.now() - started);
+  }
+};
 try {
   await wait(async () => { try { await client.agent.list({ location }, { signal: AbortSignal.timeout(1000) }); return records().some(e => e.type === 'registered'); } catch { return false; } }, stage);
   assert.equal((await client.credential.list()).length, 0); report.isolation.credentials = 0;
@@ -49,10 +90,25 @@ try {
   const runQuery=new URLSearchParams({storeId:store.list().storeId,binding:JSON.stringify({sourceId:'source-alpha',verified:true}),source:'source-alpha',root:a.id,plan:'plan-alpha',cleanupRev:'0'});
   const runs=()=>read(`/v1/subagent-runs?${runQuery}`);
   let generation = 0;
+  const stageRequests = new Map<string, number>();
   const prompt = async (sessionID: any, calls: any[], ended = true) => {
+    current = undefined;
     jobs[sessionID] = { generation: String(++generation), calls }; fs.writeFileSync(`${root}/jobs.json`, JSON.stringify(jobs));
-    await client.session.prompt({ sessionID, text: 'Synthetic production regression input.' });
-    if (ended) await client.session.wait({ sessionID }, { signal: AbortSignal.timeout(30000) });
+    const started = performance.now();
+    const requestInStage = (stageRequests.get(stage) ?? 0) + 1;
+    stageRequests.set(stage, requestInStage);
+    const observation: RequestObservation = {
+      request: generation, requestInStage, step: 'prompt-sent', stepCompleted: false,
+      sentAt: Date.now(), elapsedMs: {}, stage, promptStage: stage, sessionID,
+      reportCalls: new Set(calls.filter(call => call.tool === 'agent_progress_report').map(call => call.id)),
+    };
+    requests.set(sessionID, observation);
+    current = observation;
+    try {
+      await client.session.prompt({ sessionID, text: 'Synthetic production regression input.' });
+      observation.stepCompleted = true;
+    } finally { observation.elapsedMs['prompt-sent'] = Math.round(performance.now() - started); }
+    if (ended) await waitForTerminal(sessionID);
   };
   const reportTool = async (input: any) => {
     const id = `report-${generation + 1}`;
@@ -143,7 +199,7 @@ try {
   await prompt(a.id, [spawnCall('cancelled', { agent: 'slow-worker' })], false);
   await wait(() => records().some(e => e.type === 'before' && e.callID === 'cancelled'), 'cancel-before');
   await client.session.interrupt({ sessionID: a.id, resume: false }); fs.writeFileSync(`${root}/release`, 'release');
-  await client.session.wait({ sessionID: a.id }, { signal: AbortSignal.timeout(30000) });
+  await waitForTerminal(a.id);
    assert.equal((await detail()).plan.revision, 4); report.checks.nativeCancelNoBind = true;
   const n1 = await create('N1-api-fixture', location.directory, c1);
   const final = await detail();
@@ -205,7 +261,7 @@ try {
   assert.equal((await detail()).items.data[3].assignmentBinding.callId,'after-restart');assert.deepEqual(facts(await detail()),facts(initial));report.checks.nativeRestartDurableIntentAndProgressUnchanged=true;
   stage='assigned-child-reporting';
   const reportingPlan='reporting-demo';
-  const reportingDetail=()=>store.detail('source-alpha',reportingPlan);
+  const reportingDetail=()=>readSnapshot(()=>store.detail('source-alpha',reportingPlan));
   await reportTool({op:'start',plan:reportingPlan,oid:'reporting-start',rev:0,title:'Synthetic reporting',items:['task-a','task-b','task-c'].map(id=>({id,title:id,kind:'task'}))});
   const directChildren:string[]=[];
   for(const [index,task] of ['task-a','task-b'].entries()){
@@ -242,19 +298,35 @@ try {
   assert.ok(reported.contributions.data.filter(c=>c.itemIds.length).every(c=>c.mode==='direct'&&directChildren.includes(c.reporterSessionId)&&c.attributedSessionId===c.reporterSessionId));
   report.checks.postBindingDirectWorkingDoneBlocked=true;report.checks.postBindingBriefAtOutgoingBoundary=true;report.checks.combinedReplayNoExtraRevision=true;report.checks.preBindingNoProgress=true;report.checks.unassignedAndStaleRefused=true;
   stage='native-delegation-reporting';
-  if(mode==='builtin')await nativeDelegationReporting({root,client,store,coordinator:a.id,jobs,records,prompt,reportTool,spawnCall,childFor,wait,checks:report.checks,stage:value=>{stage=value;}});
-  await nativeAtomicFinish({store,coordinator:a.id,records,prompt,checks:report.checks,stage:value=>{stage=value;}});
+  if(mode==='builtin')await nativeDelegationReporting({root,client,store,coordinator:a.id,jobs,records,prompt,reportTool,spawnCall,childFor,wait,waitForTerminal,checks:report.checks,stage:value=>{stage=value;}});
+  await nativeAtomicFinish({store,coordinator:a.id,records,prompt,readSnapshot,checks:report.checks,stage:value=>{stage=value;}});
   report.pass = !report.nativeUI?.defects?.length;
   if (!report.pass) report.failure = { stage: 'native-production-views', kind: 'production-ui-defect' };
 } catch (e) {
-  report.failure = { stage, kind: e instanceof assert.AssertionError ? 'assertion' : 'bounded-runtime-operation', detail: e instanceof assert.AssertionError ? e.operator : undefined };
+  const failedAt = Date.now();
+  const request = current?.stage === stage ? current : undefined;
+  let replyAt: number | undefined;
+  if (request?.reportCalls.size) {
+    // The receipt may already exist even if session.wait rejected. A missing
+    // or unreadable observer record must not mask the original failure.
+    try {
+      replyAt = records().find(r => r.type === 'report-reply' && r.sessionID === request.sessionID &&
+        request.reportCalls.has(r.callID) && r.replyAt >= request.sentAt && r.replyAt <= failedAt)?.replyAt;
+    } catch {}
+  }
+  report.failure = {
+    stage, kind: e instanceof assert.AssertionError ? 'assertion' : 'bounded-runtime-operation',
+    detail: e instanceof assert.AssertionError ? e.operator : undefined,
+    error: classifyNativeFailure(e, request && !request.stepCompleted ? request.step : undefined, request?.waitTimedOut),
+    checkpoint: request && { promptStage: request.promptStage, ...nativeFailureCheckpoint(request, replyAt) },
+  };
 } finally {
   report.runDiagnostics={rows:store.db.prepare("SELECT call,json_extract(payload,'$.ran.state') AS state,json_extract(payload,'$.ran.dispatchState') AS disposition,json_extract(payload,'$.ran.sequence') AS sequence FROM runs_rows WHERE message IS NOT NULL").all(),shapes:records().filter(e=>e.type==='native-shape')};
   server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close();
   if (native.exitCode === null && !native.signalCode) { const exit = once(native, 'exit'); native.kill('SIGTERM'); const timer = setTimeout(() => native.kill('SIGKILL'), 5000); try { await exit; } finally { clearTimeout(timer); } }
   report.hostStopped = native.exitCode !== null || native.signalCode !== null;
   report.eventCounts = Object.fromEntries(['before', 'after', 'report-reply', 'disposed', 'unexpected-http', 'subscription-failed'].map(type => [type, records().filter(e => e.type === type).length]));
-  report.reportReplies = records().filter(e => e.type === 'report-reply').map(({ sessionID, ...e }) => ({ ...e, session: labels.get(sessionID) ?? 'other' }));
+  report.reportReplies = records().filter(e => e.type === 'report-reply').map(({ sessionID, replyAt: _replyAt, ...e }) => ({ ...e, session: labels.get(sessionID) ?? 'other' }));
   report.delegationResults = records().filter(e => e.type === 'before' || e.type === 'after').map(e => ({ stage: e.type, call: e.callID, status: e.status, child: e.childID ? labels.get(e.childID) ?? 'other-native-child' : undefined, verifiedParent: e.native?.parentID === e.sessionID, errorClass: e.errorClass }));
   fs.writeFileSync(`${root}/report.json`, JSON.stringify(report));
 }

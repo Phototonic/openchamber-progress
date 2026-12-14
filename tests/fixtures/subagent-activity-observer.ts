@@ -64,7 +64,7 @@ export default Plugin.define({ id: 'subagent-activity-probe', async setup(ctx) {
   await ctx.tool.hook('execute.after', async e => {
     if (e.tool === 'agent_progress_report') {
       let reply: any; try { const result = (e as any).result; reply=JSON.parse(result.content[0].text); } catch {}
-      record({ type: 'report-reply', callID: e.id, sessionID: e.sessionID, status: e.status, error: reply?.error, rev: reply?.rev, taskRev:reply?.taskReceipt?.rev, handoff:!!reply?.handoff, parsed:!!reply, pending: reply?.pending, disposition: reply?.disposition });
+      record({ type: 'report-reply', callID: e.id, sessionID: e.sessionID, replyAt: Date.now(), status: e.status, error: reply?.error, rev: reply?.rev, taskRev:reply?.taskReceipt?.rev, handoff:!!reply?.handoff, parsed:!!reply, pending: reply?.pending, disposition: reply?.disposition });
     }
     if (e.tool !== 'subagent') return;
     const result: any = e.status === 'completed' ? e.result : undefined;
