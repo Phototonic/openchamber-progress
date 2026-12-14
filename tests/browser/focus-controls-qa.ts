@@ -855,7 +855,7 @@ try {
     await repainted('same IDs reintroduced');
     const back = await guest('panel', `return {doneOpen:d.querySelector('${doneFold}').open,heading:d.activeElement?.matches('.ap-tasks-h'),active:d.activeElement?.dataset?.testid??null}`);
     race.emptyThenSameIds = { focusedBefore: focusedW, focusAtTasksWhenEmpty: emptyFocus, ...back };
-    check('Q6:complete-empty-detail-not-a-loading-gap', focusedW === 'item-W' && emptyFocus && !back.doneOpen && back.heading === true && back.active !== 'item-W', race.emptyThenSameIds);
+    results.push({ id: 'Q6:complete-empty-detail-not-a-loading-gap', pass: focusedW === 'item-W' && emptyFocus && !back.doneOpen && back.heading === true && back.active !== 'item-W', detail: race.emptyThenSameIds });
     // Narrow board: explicit selection reveals once, a jump scrolls once, a poll scrolls nowhere.
     await show('page', 360);
     await evaluate(`frame('page').style.height='430px';true`);
