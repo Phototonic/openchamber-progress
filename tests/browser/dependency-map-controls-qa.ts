@@ -211,6 +211,20 @@ try {
   await wait(`w.__scrollInspector!==d.querySelector('[data-testid="map-inspector"]')&&d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='review'&&d.querySelector('[data-testid="map-region"]').dataset.current==='true'`);
   const scrollAfter = await guest(`return d.querySelector('[data-testid="map-inspector"]').scrollTop`);
   check('selected-repaint:keeps-deep-scroll', scrollBefore > 100 && Math.abs(scrollAfter - scrollBefore) <= 1, { scrollBefore, scrollAfter });
+  // Resume the same reading, holding the new graph pin so the shorter, stale
+  // inspector has time to paint before "Unlocks next" comes back.
+  await evaluate(`qa.visibility('panel',false);qa.holds.push({tag:'rail-details-repin',path:'/v1/plan-graph',frame:'panel'});true`);
+  await settle();
+  await evaluate(`qa.visibility('panel',true);true`);
+  const selectedReview = `d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='review'`;
+  await wait(`qa.held.some(h=>h.tag==='rail-details-repin'&&h.ready)&&${selectedReview}&&d.querySelector('[data-testid="map-region"]')?.dataset.current==='false'&&!d.querySelector('[data-testid="map-unlocks"]')`);
+  const clamped = await guest(`return d.querySelector('[data-testid="map-inspector"]').scrollTop`);
+  check('selected-repin:stale-details-clamp', clamped < scrollAfter - 1, { clamped, scrollAfter });
+  await evaluate(`qa.release('rail-details-repin')`);
+  await wait(`${selectedReview}&&d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'&&d.querySelector('[data-testid="map-unlocks"]')`);
+  await settle();
+  const restored = await guest(`return d.querySelector('[data-testid="map-inspector"]').scrollTop`);
+  check('selected-repin:restores-deep-scroll', Math.abs(restored - scrollAfter) <= 1, { scrollAfter, clamped, restored });
   await resize(390, 1500);
   const grown = await measure();
   check('selected-resize:space-restored', grown.selected === 'review' && stacked(grown) &&
