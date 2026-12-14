@@ -213,18 +213,27 @@ try {
   check('selected-repaint:keeps-deep-scroll', scrollBefore > 100 && Math.abs(scrollAfter - scrollBefore) <= 1, { scrollBefore, scrollAfter });
   // Resume the same reading, holding the new graph pin so the shorter, stale
   // inspector has time to paint before "Unlocks next" comes back.
-  await evaluate(`qa.visibility('panel',false);qa.holds.push({tag:'rail-details-repin',path:'/v1/plan-graph',frame:'panel'});true`);
-  await settle();
-  await evaluate(`qa.visibility('panel',true);true`);
-  const selectedReview = `d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='review'`;
-  await wait(`qa.held.some(h=>h.tag==='rail-details-repin'&&h.ready)&&${selectedReview}&&d.querySelector('[data-testid="map-region"]')?.dataset.current==='false'&&!d.querySelector('[data-testid="map-unlocks"]')`);
-  const clamped = await guest(`return d.querySelector('[data-testid="map-inspector"]').scrollTop`);
-  check('selected-repin:stale-details-clamp', clamped < scrollAfter - 1, { clamped, scrollAfter });
-  await evaluate(`qa.release('rail-details-repin')`);
-  await wait(`${selectedReview}&&d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'&&d.querySelector('[data-testid="map-unlocks"]')`);
-  await settle();
-  const restored = await guest(`return d.querySelector('[data-testid="map-inspector"]').scrollTop`);
-  check('selected-repin:restores-deep-scroll', Math.abs(restored - scrollAfter) <= 1, { scrollAfter, clamped, restored });
+  const inspector = `d.querySelector('[data-testid="map-inspector"]')`;
+  const selectedReview = `${inspector}?.dataset.selected==='review'`;
+  const repin = async (scrollWhileStale = false) => {
+    await evaluate(`qa.visibility('panel',false);qa.holds.push({tag:'rail-details-repin',path:'/v1/plan-graph',frame:'panel'});true`);
+    await settle();
+    await evaluate(`qa.visibility('panel',true);true`);
+    await wait(`qa.held.some(h=>h.tag==='rail-details-repin'&&h.ready)&&${selectedReview}&&d.querySelector('[data-testid="map-region"]')?.dataset.current==='false'&&!d.querySelector('[data-testid="map-unlocks"]')`);
+    const clamped = await guest<number>(`return ${inspector}.scrollTop`);
+    if (scrollWhileStale) await guest(`${inspector}.scrollTop=0`);
+    await evaluate(`qa.release('rail-details-repin')`);
+    await wait(`${selectedReview}&&d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'&&d.querySelector('[data-testid="map-unlocks"]')`);
+    await settle();
+    return { clamped, restored: await guest<number>(`return ${inspector}.scrollTop`) };
+  };
+  const untouched = await repin();
+  check('selected-repin:stale-details-clamp', untouched.clamped < scrollAfter - 1, { scrollAfter, ...untouched });
+  check('selected-repin:restores-deep-scroll', Math.abs(untouched.restored - scrollAfter) <= 1, { scrollAfter, ...untouched });
+  await guest('w.scrollTo(0,d.scrollingElement.scrollHeight)');
+  await captureSelection('after-repin');
+  const moved = await repin(true);
+  check('selected-repin:keeps-manual-scroll', moved.clamped > 1 && moved.restored <= 1, moved);
   await resize(390, 1500);
   const grown = await measure();
   check('selected-resize:space-restored', grown.selected === 'review' && stacked(grown) &&

@@ -2076,12 +2076,13 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (active && !onFallback) { reading.parked = null; reading.parkedControl = null; }
     }
     const open = new Map([...mount!.querySelectorAll<HTMLDetailsElement>('details[data-testid]')].filter((d) => !d.closest(READING)).map((d) => [d.dataset.testid!, d.open]));
-    // A shortened paint can clamp the scroll offset. Keep the last full offset until
-    // the same keyed region returns to full content, without holding absent regions.
+    // A shortened paint can clamp the scroll offset. Keep the last full offset only
+    // while the same keyed region is still at that bottom, not after the reader moves away.
     const previousScrolls = scrolls;
     scrolls = new Map([...mount!.querySelectorAll<HTMLElement>('[data-scroll-key]')].map((n) => {
       const key = n.dataset.scrollKey!, top = n.scrollTop;
-      const beforeGap = n.hasAttribute('data-scroll-transient') ? previousScrolls.get(key)?.beforeGap ?? top : top;
+      const held = n.hasAttribute('data-scroll-transient') && top >= n.scrollHeight - n.clientHeight - 1;
+      const beforeGap = held ? previousScrolls.get(key)?.beforeGap ?? top : top;
       return [key, { top, beforeGap }];
     }));
     const pageScroll = document.scrollingElement?.scrollTop ?? 0;
