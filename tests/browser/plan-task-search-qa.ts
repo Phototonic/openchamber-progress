@@ -206,18 +206,41 @@ try {
   const idle = () => wait('page', IDLE, 'search idle');
   const hasMore = () => guest<boolean>('page', `return !!d.querySelector('[data-testid="search-more"] button')`);
   const planHits = () => guest<string[]>('page', `return [...d.querySelectorAll('[data-testid="search-results"] .ap-hit-plan')].map(b=>b.dataset.plan)`);
-  /** One explicit action and the windows it issued (hard gate: at most ten). */
-  const act = async (label: string, run: () => Promise<unknown>) => {
-    // Sample from a quiet board. A filter or chip change starts a search of its own that the driver does not wait for; the next
-    // submit retires it, but a window it already sent cannot be recalled and would land in this action's count. The board is quiet
-    // after three checks 100 ms apart with no spinner and no new search request.
-    for (let quiet = 0, last = -1, spins = 0; quiet < 3 && spins < 200; spins++) {
-      const sent = await count('/v1/search');
-      quiet = sent === last && !(await guest<boolean>('page', `return ${busy}`)) ? quiet + 1 : 0;
-      last = sent;
-      await sleep(100);
+  const quietMs = 300;
+  class QuietBoardTimeout extends Error {}
+  const pageSearch = `r=>r.frame==='page'&&r.path==='/v1/search'`;
+  const quietBaseline = async (label: string, timeoutMs: number) => {
+    // A filter/chip change can start its own search. Take the count in the same browser turn
+    // that confirms a quiet window, so that earlier work does not enter the next action's budget.
+    // This observes rendered loading and fixture traffic, not unobservable queued controller work.
+    // A shell hold alone isn't active work: the guest can retire its run before the reply is released.
+    const sample = await guest<{ quiet: boolean; sent: number; loading: boolean; held: boolean }>('page', `
+      let frameId, since, sent=-1, loading=false, held=false;
+      const deadline=parent.performance.now()+${timeoutMs};
+      return new Promise(resolve=>{
+        const finish=quiet=>{clearTimeout(timer);parent.cancelAnimationFrame(frameId);resolve({quiet,sent,loading,held})};
+        const timer=setTimeout(()=>finish(false),${timeoutMs});
+        const observe=()=>{
+          const at=parent.performance.now(), next=parent.qa.requests.filter(${pageSearch}).length;
+          loading=${busy};
+          held=parent.qa.held.some(${pageSearch});
+          if(loading)since=undefined;
+          else if(since===undefined||sent!==next)since=at;
+          sent=next;
+          if(at>=deadline)finish(false);
+          else if(since!==undefined&&at-since>=${quietMs})finish(true);
+          else frameId=parent.requestAnimationFrame(observe);
+        };
+        observe();
+      });
+    `);
+    if (!sample.quiet) {
+      throw new QuietBoardTimeout(`${label}: timed out waiting for quiet Search (${timeoutMs} ms; ${sample.sent} windows sent, loading=${sample.loading}, held=${sample.held}); no action or budget sample`);
     }
-    const before = await count('/v1/search');
+    return sample.sent;
+  };
+  /** One explicit action and the windows it issued (hard gate: at most ten). */
+  const sampleAction = async (label: string, before: number, run: () => Promise<unknown>) => {
     await run();
     // Pointer input can return before the paint swaps the old Continue button
     // for a spinner. Observe this action's first request before testing idle.
@@ -229,6 +252,8 @@ try {
     actions.push({ action: label, windows, ...(detail ? { detail } : {}) });
     return windows;
   };
+  const act = async (label: string, run: () => Promise<unknown>, quietTimeoutMs = 20_000) =>
+    sampleAction(label, await quietBaseline(label, quietTimeoutMs), run);
   const more = (label = 'continue/load more') => act(label, () => click('page', '[data-testid="search-more"] button'));
   const exhaust = async () => { let n = 0; for (; n < 12 && await hasMore(); n++) await more(); return n; };
   const clearField = async () => { await guest('page', `const i=d.getElementById('ap-search-q');i.focus();i.select();return true`); await key('Escape'); };
@@ -2772,7 +2797,44 @@ try {
   // ======================================================= 3. Chips, Clear all, unavailable scope, failure
   await theme('light');
   await choose('[data-testid="search-task-status"]', 'Blocked');
-  await searchFor('export csv', true);
+  // The status picker changes the draft only. Submit it explicitly, then hold delivery
+  // of the first window while testing the next action's sampling boundary.
+  await evaluate(`qa.holds.push({path:'/v1/search',frame:'page',tag:'quiet-board'});true`);
+  await guest('page', `d.getElementById('ap-search-q').focus();return true`);
+  await key('Enter');
+  await wait('page', `qa.held.some(h=>h.tag==='quiet-board'&&h.ready)&&${busy}`, 'prior search window held at delivery');
+  const heldWindows = await count('/v1/search'), actionMark = actions.length;
+  let timedOut: string | null = null, ranOnTimeout = false;
+  try {
+    await act('while prior search is held', async () => { ranOnTimeout = true; }, quietMs * 2);
+  } catch (error) {
+    if (!(error instanceof QuietBoardTimeout)) throw error;
+    timedOut = error.message;
+  }
+  const timeoutProof = {
+    timedOut, ranOnTimeout, samples: actions.length - actionMark,
+    requests: (await count('/v1/search')) - heldWindows,
+    stillHeld: await evaluate<boolean>(`qa.held.some(h=>h.tag==='quiet-board')`),
+  };
+  facts.quietBoardTimeout = timeoutProof;
+  race('quiet-board:timeout-rejects-without-sampling', !!timedOut && !ranOnTimeout && timeoutProof.samples === 0 && timeoutProof.requests === 0 && timeoutProof.stillHeld, undefined, timeoutProof);
+
+  const prev = await run();
+  await clearField(); await type('export csv');
+  let actionAt = 0, actionStartWindows = 0;
+  const [actionWindows, release] = await Promise.all([
+    act('search “export csv” after held window', async () => {
+      actionAt = await now();
+      actionStartWindows = await count('/v1/search');
+      await key('Enter');
+      await wait('page', `d.querySelector('[data-testid="search-results"]')?.dataset.run!==${javascriptLiteral(prev)}`, 'new export search run');
+    }),
+    frames2().then(() => evaluate<{ count: number; at: number }>(`({count:qa.release('quiet-board'),at:performance.now()})`)),
+  ]);
+  const releaseProof = { ...release, actionAt, heldWindows, actionStartWindows, actionWindows, total: await count('/v1/search') };
+  facts.quietBoardRelease = releaseProof;
+  race('quiet-board:release-precedes-quiet-sample', release.count === 1 && actionAt - release.at >= quietMs && actionStartWindows >= heldWindows && actionWindows > 0 && actionWindows === releaseProof.total - actionStartWindows, undefined, releaseProof);
+  await exhaust();
   n = await counts();
   check('Q3:status-selects-matching-tasks', n?.matchingTasks === '1' && n?.matchedPlans === '1', undefined, n);
   await guest('page', `d.querySelector('[data-testid="search-chip-status"] button').focus();return true`);
@@ -2862,9 +2924,18 @@ try {
     // R1: held window, then new criteria; the retired reply never paints or continues.
     await evaluate(`qa.holds.push({tag:'r1',path:'/v1/search'});true`);
     await clearField(); await type('Needle-at-0051'); await key('Enter');
-    await wait('page', `true`); await sleep(150);
+    const r1Held = `parent.qa.held.some(h=>h.tag==='r1'&&h.ready)&&${busy}`;
+    await wait('page', r1Held, 'previous search held and loading');
     const heldRun = await run();
-    await searchFor('ship export');
+    await clearField(); await type('ship export');
+    // Supersession is intentionally not a quiet-board action. The controlled hold
+    // pins the old run before taking the baseline; its reply stays held through the new action.
+    const heldBaseline = await guest<number | null>('page', `return ${r1Held}&&d.querySelector('[data-testid="search-results"]').dataset.run===${javascriptLiteral(heldRun)}?parent.qa.requests.filter(${pageSearch}).length:null`);
+    if (heldBaseline === null) throw new Error('Previous search was not still held and loading at supersession');
+    await sampleAction('search “ship export” (supersedes held run)', heldBaseline, async () => {
+      await key('Enter');
+      await wait('page', `d.querySelector('[data-testid="search-results"]')?.dataset.run!==${javascriptLiteral(heldRun)}`, 'new ship export run');
+    });
     const newRun = await run();
     const beforeRelease = await count('/v1/search');
     await evaluate(`qa.release('r1')`); await sleep(600);
