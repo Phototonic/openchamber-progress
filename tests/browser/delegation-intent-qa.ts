@@ -111,30 +111,35 @@ qa.lang=l=>{qa.locale=l;frames.forEach(ready)};
 qa.phone=on=>{qa.device=on?{formFactor:'phone',pointer:'coarse',insets:{top:20,right:0,bottom:16,left:0},keyboard:0}:null;frames.forEach(ready)};
 const snapshot=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:[project]}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:'ready',worktrees:[]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:[],sessions:q.projectId===project.id?sessions:[]};
 addEventListener('message',async e=>{
- const el=[...document.querySelectorAll('iframe')].find(x=>x.contentWindow===e.source),m=e.data;if(!el||m.channel!=='openchamber.sdk')return;const f=el.dataset.frame;
+ const el=[...document.querySelectorAll('iframe')].find(x=>x.contentWindow===e.source),m=e.data;if(!el)return;const f=el.dataset.frame;
+ if(m?.channel==='qa.status-read-consumed'){const r=qa.requests[m.ticket];if(r?.frame===f)r.consumed=true;return}
+ if(m?.channel!=='openchamber.sdk')return;
  const result=payload=>send(f,{type:'result',id:m.id,ok:true,payload});
  qa.messages.push({frame:f,type:m.type,at:performance.now()});
  if(m.type==='hello')ready(f);
  else if(m.type==='workspace-subscribe'){result();send(f,{type:'workspace',payload:{subscriptionId:m.payload.subscriptionId,snapshot:snapshot(m.payload.query)}})}
  else if(m.type==='storage'){const q=m.payload,k=f+':'+q.key;if(q.op==='set')qa.storage.set(k,q.value);if(q.op==='delete')qa.storage.delete(k);result({storage:true,op:q.op,found:qa.storage.has(k),value:qa.storage.get(k),...(q.op==='keys'?{keys:[]}:{})})}
  else if(m.type==='service-request'){
-  const q=m.payload;qa.requests.push({frame:f,method:q.method,path:q.path,intent:q.query?.delegationIntent??null,cursor:q.query?.cursor??null,plan:q.query?.plan??null,at:performance.now()});
+  const q=m.payload,ticket=qa.requests.length;qa.requests.push({frame:f,method:q.method,path:q.path,intent:q.query?.delegationIntent??null,cursor:q.query?.cursor??null,plan:q.query?.plan??null,at:performance.now()});
    const r=await fetch('/service',{method:'POST',body:JSON.stringify(q)}),reply=await r.json();
    const body=JSON.parse(reply.body),state=body.delegationIntent?.result?.disposition?.state;
    for(const value of state?[state]:(body.labelledDelegations?.result?.entries??[]).map(e=>e.disposition.state))qa.responses.push({frame:f,state:value});
    result(reply);
+   if(f==='status'&&['/v1/plans','/v1/plan'].includes(q.path)){qa.requests[ticket].status=reply.status;send(f,{channel:'qa.status-read-barrier',ticket})}
  }else if(m.id)result();
 });
 `;
 const shell = `<!doctype html><html><head><meta charset="utf-8"><title>Waiting delegation QA</title><style>html,body{margin:0;background:#fafafa;color:#202124;font:14px system-ui}main{display:flex;flex-wrap:wrap;align-items:flex-start}section{margin:12px;display:none}h1{font-size:13px;margin:0 0 8px}iframe{display:block;width:100%;height:1400px;border:0}section[data-frame=status] iframe{height:320px}</style></head><body><script>${shellScript}</script><main>${FRAMES.map((f) => `<section data-frame="${f}"><h1>Agent progress · ${f}</h1><iframe data-frame="${f}" title="${f}" src="/ui/${f}/index.html"></iframe></section>`).join('')}</main></body></html>`;
 
 const assets = createGuestAssets({ source: process.argv.includes('--source') });
+// The SDK result's promise chain drains before this later FIFO marker task.
+const statusBarrier = `<script>addEventListener('message',e=>{if(e.source===parent&&e.data?.channel==='qa.status-read-barrier')parent.postMessage({channel:'qa.status-read-consumed',ticket:e.data.ticket},'*')})</script>`;
 const server: Server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   try {
     if (url.pathname === '/') { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(shell); return; }
     const asset = assets.read(url.pathname);
-    if (asset) { res.setHeader('content-type', url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); res.end(asset); return; }
+    if (asset) { res.setHeader('content-type', url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); res.end(url.pathname === '/ui/status/index.html' ? asset.toString('utf8').replace('</body>', statusBarrier + '</body>') : asset); return; }
     if (url.pathname === '/service' && req.method === 'POST') {
       let body = ''; for await (const part of req) body += part;
       const q = JSON.parse(body) as GuestRequest;
@@ -416,17 +421,24 @@ try {
   }
 
   // ---------------------------------------------------------------- cadence: no extra polling, reads only
+  const modeMark = await evaluate<number>('qa.requests.length');
   mode = 'pending';
   await wait('panel', `d.querySelectorAll('${ART} [data-testid="delegation-pending"]').length===2`, 'pending again', 15_000);
-  const idle = (await requests()).length, msgs = await evaluate<number>('qa.messages.length');
+  const statusSettled = `qa.requests.slice(${modeMark}).some(q=>q.frame==='status'&&q.path==='/v1/plans'&&q.status===200&&q.consumed)
+    && !qa.requests.some(q=>q.frame==='status'&&q.path==='/v1/plan'&&!q.consumed)`;
+  const { idle, msgs } = await evaluate<{ idle: number; msgs: number }>(`(async()=>{
+    const end=performance.now()+15000;
+    while(performance.now()<end){
+      if(${statusSettled})return {idle:qa.requests.length,msgs:qa.messages.length};
+      await new Promise(r=>requestAnimationFrame(r));
+    }
+    throw Error('Work Status did not settle before the cadence sample');
+  })()`);
   await new Promise((r) => setTimeout(r, 7_000));
   const window7 = (await requests()).slice(idle);
   const lists = window7.filter((q) => q.frame === 'panel' && q.path === '/v1/plans');
-  const detail = window7.filter((q) => q.path === '/v1/plan');
-  // Work Status does not request the delegation extension. Its own selected
-  // plan can finish one ordinary read at the window boundary; it cannot fan out.
   check('I2:cadence-reuses-list-poll', lists.length >= 1 && lists.length <= 3 && lists.every((q) => q.intent === '1')
-    && detail.length <= 1 && detail.every((q) => q.frame === 'status' && q.method === 'GET' && q.intent === null && q.cursor === null && q.plan === 'plan-alpha'),
+    && window7.filter((q) => q.path === '/v1/plan').length === 0,
   window7.map((q) => `${q.frame} ${q.path} ${q.intent}`));
   const sent = await evaluate<string[]>(`qa.messages.slice(${msgs}).map(m=>m.type)`);
   check('I2:no-writes-session-switch-or-surface-open', (await requests()).every((q) => q.method === 'GET') && !sent.includes('open-session') && !sent.includes('open-surface'), sent);

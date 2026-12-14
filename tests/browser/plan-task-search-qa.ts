@@ -1734,10 +1734,13 @@ try {
         const active1 = await guest<string | null>('page', `return d.querySelector('${listSel}').getAttribute('aria-activedescendant')`);
         kcheck('K2', 'page', 'plan-list:arrow-moves-without-selecting', await guest<string | null>('page', `return d.querySelector('[role="option"][aria-selected="true"]')?.dataset.testid??null`) === sel0 && !!active1, undefined, { sel0, active1 });
         await focusShot('page-focus-light-listbox-arrow', 'page', 40, 200);
-        const chosen = await guest<string>('page', `return d.getElementById(d.querySelector('${listSel}').getAttribute('aria-activedescendant'))?.dataset.testid??''`);
+        const chosen = await guest<{ hook: string; source: string }>('page', `const row=d.getElementById(d.querySelector('${listSel}').getAttribute('aria-activedescendant'));return {hook:row.dataset.testid,source:row.dataset.source}`);
+        const plan = chosen.hook.slice('plan-row-'.length);
+        const chosenRow = javascriptLiteral(`[data-testid="${chosen.hook}"][data-source="${chosen.source}"]`);
+        const chosenArticle = javascriptLiteral(`article[data-testid="plan-${plan}"][data-source="${chosen.source}"]`);
         await key('Enter');
-        await wait('page', `d.querySelector(${javascriptLiteral(`[data-testid="${chosen}"]`)})?.getAttribute('aria-selected')==='true'&&!!d.querySelector('${viewButton('list')}')`, 'selected plan rendered');
-        kcheck('K2', 'page', 'plan-list:enter-selects-and-renders', await focusedOn('page', listSel), [`selected ${chosen}; listbox keeps focus`], await focusState());
+        await wait('page', `d.querySelector(${chosenRow})?.getAttribute('aria-selected')==='true'&&(d.querySelector(${chosenArticle})||JSON.stringify(JSON.parse(d.querySelector('[data-map-identity]')?.dataset.mapIdentity??'[]').slice(5,7))===${javascriptLiteral(JSON.stringify([chosen.source, plan]))})`, 'chosen plan rendered');
+        kcheck('K2', 'page', 'plan-list:enter-selects-and-renders', await focusedOn('page', listSel), [`selected ${chosen.hook}; listbox keeps focus`], await focusState());
         // Native view buttons are separate Tab stops; entering Document hands focus to its reader.
         await keyboardView('page', 'list');
         await tabTo('page', viewButton('map'));
@@ -1779,11 +1782,11 @@ try {
         // Current/Archived buttons.
         await tabTo('page', '[data-testid="cleanup-archived"] button'); await key('Enter');
         await wait('page', `d.querySelector('[data-testid="cleanup-archived"] button')?.getAttribute('aria-pressed')==='true'&&d.querySelector('${BOARD_FILTERS}').hidden`, 'switching to Archived closes Filters');
-        kcheck('K2', 'page', 'archived-mode:no-focus-in-closed-filters', !(await focusedOn('page', BOARD_FILTERS)));
+        await kexpect('K2', 'page', 'archived-mode:no-focus-in-closed-filters', notStranded(await focusState()) && await owns('page') && !(await focusedOn('page', BOARD_FILTERS)), undefined, await focusState());
         await tabTo('page', '[data-testid="cleanup-visible"] button');
         await key('Enter');
         await wait('page', `d.querySelector('[data-testid="cleanup-visible"] button')?.getAttribute('aria-pressed')==='true'&&d.querySelector('${BOARD_FILTERS}').hidden`, 'switching to Current closes Filters');
-        kcheck('K2', 'page', 'current-mode:no-focus-in-closed-filters', !(await focusedOn('page', BOARD_FILTERS)));
+        await kexpect('K2', 'page', 'current-mode:no-focus-in-closed-filters', notStranded(await focusState()) && await owns('page') && !(await focusedOn('page', BOARD_FILTERS)), undefined, await focusState());
       });
       await scenario('K7-board-search', ['K7', 'K8'], async () => {
         await show(['page'], 1100); await fresh('page');
@@ -2342,6 +2345,7 @@ try {
     }
     for (const row of Object.values(coverage)) if (row.status !== 'fail') row.status = row.checks.some((x) => !x.startsWith('skipped')) ? 'pass' : 'skipped';
     if (failures.length) failure = `${failures.length} scenario(s) failed: ${failures.map((f) => f.scenario).join(', ')}`;
+    if (only) failure ??= 'partial run (--kf-scenarios)';
     replies = await evaluate<any[]>('qa.replies');
   }
 

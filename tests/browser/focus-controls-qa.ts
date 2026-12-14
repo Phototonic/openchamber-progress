@@ -298,7 +298,8 @@ try {
     await evaluate(`frame('page').style.height='430px';true`);
     await wait('page', `w.innerHeight===430`, 'short narrow board');
     const revealGeometry = () => guest('page', `const n=d.querySelector('[data-testid="plan-detail"]');return {top:d.scrollingElement.scrollTop,max:d.scrollingElement.scrollHeight-w.innerHeight,detail:n?.getBoundingClientRect().top,mode:n?.dataset.readingMode,title:d.querySelector('.ap-board-picker .oc-sdk-trigger-value')?.textContent}`);
-    const before = await revealGeometry();
+    const before = await revealGeometry() as { top: number; detail: number; title?: string };
+    check('Q6:narrow-reveal-precondition', before.top < 50 && before.detail > 50 && !!before.title && before.title !== 'Many tasks in progress', before);
     await guest('page', `w.__detailReveals=[];const original=w.Element.prototype.scrollIntoView;w.Element.prototype.scrollIntoView=function(...args){if(this.dataset?.testid==='plan-detail')w.__detailReveals.push({top:this.getBoundingClientRect().top,max:d.scrollingElement.scrollHeight-w.innerHeight});return original.apply(this,args)};return true`);
     await click('page', '[data-testid="plan-row-P-many"]');
     await wait('page', `d.querySelector('article[data-testid="plan-P-many"] ul.ap-items')`);
@@ -313,7 +314,7 @@ try {
     const revealCalls = await guest('page', `return w.__detailReveals`);
     if (!baseline) {
       const detail = { before, revealed, afterRepaint, revealCalls, after: await revealGeometry() };
-      // Keep failing this check without withholding evidence from the later races.
+      // Record a reveal failure without preventing evidence from the later races.
       results.push({ id: 'Q6:narrow-reveal-once', pass: revealed > 50 && afterRepaint < 50 && revealCalls.length === 1, detail });
     }
   }
@@ -582,12 +583,13 @@ try {
     await prepareProgress('panel');
     await progressUi.expand('panel', 'L');
     await wait('panel', `d.querySelector('[data-testid="readiness-link-L"]')?.textContent.includes('Session B')`, 'unverified binding removes borrowed host name', 15_000);
-    check('Q5:unverified-binding-plain-labels', await fmode('panel') === 'all' && await guest('panel', `return d.querySelector('[data-testid="readiness-link-L"]')?.textContent.includes('Session B')&&!d.querySelector('${art}').textContent.includes('Review session')`));
-    await wait('page', `![...d.querySelectorAll('[data-testid^="plan-row-"]')].some(n=>/Planner session|Many session|Scale session/.test(n.textContent))`, 'board rows plain while unverified', 15_000);
+    check('Q5:unverified-binding-plain-labels', await fmode('panel') === 'all' && await guest('panel', `return d.querySelector('[data-testid="readiness-link-L"]')?.textContent.includes('Session B')&&!/Planner session|Review session/.test(d.querySelector('${art}').textContent)`));
+    await wait('page', `![...d.querySelectorAll('[data-testid^="plan-row-"]')].some(n=>/Planner session|Review session|Many session|Scale session/.test(n.textContent))`, 'board rows plain while unverified', 15_000);
     results.push({ id: 'Q5:unverified-binding-board-rows-plain', pass: true });
     await context('B');
     await prepareProgress('panel');
-    check('Q5:unverified-binding-helping-session-plain', /Session A/.test(await readSessions('panel')));
+    const unverifiedSessions = await readSessions('panel');
+    check('Q5:unverified-binding-helping-session-plain', /Session A/.test(unverifiedSessions) && !/Planner session|Review session/.test(unverifiedSessions));
     await context('A');
     await holdBinding(true);
     await prepareProgress('panel');
@@ -799,10 +801,15 @@ try {
     await shot('panel', 'focus-fallback', null);
     await evaluate(`frame('panel').style.height='760px';true`);
     await setUnfinished('panel', true);
+    const oldTaskOrder = await guest<string[]>('panel', `return [...d.querySelectorAll('${art} li[data-testid^="item-"]')].filter(n=>n.getClientRects().length>0&&!n.hidden).map(n=>n.dataset.testid)`);
+    const oldIndex = oldTaskOrder.indexOf('item-N');
+    if (oldIndex < 0) throw Error('N must be shown in the old reading order');
     await guest('panel', `d.querySelector('${art} [data-testid="item-N"]').focus({preventScroll:true});return true`);
     await evaluate(`qa.update('P-focus',p=>{p.items.find(i=>i.id==='N').status='done'});true`);
     await repainted('N done');
-    check('Q6:matching-task-done-hides-and-falls-back', await guest<boolean>('panel', `return d.querySelector('${art} [data-testid="item-N"]').hidden&&d.activeElement.dataset.testid?.startsWith('item-')&&!d.activeElement.hidden`), await active());
+    const neighbors = await guest<string[]>('panel', `const rows=${javascriptLiteral(oldTaskOrder)},shown=id=>{const n=d.querySelector('${art} [data-testid="'+id+'"]');return n&&!n.hidden&&n.getClientRects().length>0};return [rows.slice(${oldIndex + 1}).find(shown),rows.slice(0,${oldIndex}).reverse().find(shown)].filter(Boolean)`);
+    const fallbackTask = await active();
+    check('Q6:matching-task-done-hides-and-falls-back', await guest<boolean>('panel', `return d.querySelector('${art} [data-testid="item-N"]').hidden`) && neighbors.includes(fallbackTask ?? ''), { fallbackTask, neighbors, oldTaskOrder });
     await guest('panel', `d.querySelector('${unfinished}').focus();return true`);
     await evaluate(`qa.update('P-focus',p=>{p.items.find(i=>i.id==='L').title='Label the release (edited)'});true`);
     await repainted('L edited');
@@ -1000,8 +1007,12 @@ try {
     visual.stale = stale;
     check('Q7:stale-qualified-and-readable', stale.controls && stale.ready && stale.qualified && stale.motion === null, stale);
     await shot('panel', 'stale-error', null);
+    await progressUi.openAdvancedRail();
+    check('Q7:stale-readiness-qualified', await guest('panel', `return !!d.querySelector('[data-testid="advanced-details"] [data-testid="progress-qualifiers"][data-stale="true"] [data-testid="readiness-stale"]')`));
     await evaluate('qa.failList=false;true');
     await wait('panel', `!d.querySelector('[data-testid="stale-banner"]')`, 'fresh again', 15_000);
+    check('Q7:recovery-clears-stale-readiness', await guest('panel', `return !!d.querySelector('[data-testid="advanced-details"] [data-testid="progress-qualifiers"][data-readiness="ready"]')&&!d.querySelector('[data-testid="advanced-details"] [data-testid="readiness-stale"]')`));
+    await progressUi.closeAdvancedRail();
     // Normal-motion sample: motion only where it already existed; the task view adds none and jumps stay instant.
     await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     await evaluate(`qa.theme('light');true`);

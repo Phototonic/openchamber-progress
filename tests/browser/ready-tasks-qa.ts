@@ -142,20 +142,7 @@ try {
     const ids = await guest<string[]>(surface, `return [...d.querySelectorAll('.ap-tasks li[data-testid^="item-"]')].map(n=>n.dataset.testid.slice(5))`);
     for (const id of ids) await progressUi.expand(surface, id);
   };
-  const openAdvanced = async () => {
-    await click('panel', '[data-testid="more-trigger"]');
-    await wait('panel', `d.querySelector('[data-testid="more-settings"]')?.checkVisibility()`);
-    await click('panel', '[data-testid="more-settings"]');
-    await wait('panel', `d.querySelector('[data-testid="more-troubleshooting"]')?.checkVisibility()`);
-    await click('panel', '[data-testid="more-troubleshooting"]');
-    await wait('panel', `d.querySelector('[data-testid="advanced-details"] > summary')`);
-    await click('panel', '[data-testid="advanced-details"] > summary');
-    await wait('panel', `d.querySelector('[data-testid="advanced-details"]').open`);
-  };
-  const closeAdvanced = async () => {
-    await click('panel', '[data-testid="surface-panel-back"] button');
-    await wait('panel', `!d.querySelector('[data-testid="surface-panel-troubleshooting"]')&&d.querySelector('${rd}[data-complete]')`);
-  };
+  const { openAdvancedRail: openAdvanced, closeAdvancedRail: closeAdvanced } = progressUi;
 
   await evaluate(`new Promise(r=>{const t=()=>window.qa&&frame('page').contentDocument?.querySelector('[data-testid="progress-root"]')?r(true):setTimeout(t,50);t()})`);
   check('Q5:reduced-motion-emulated', await guest('panel', `return w.matchMedia('(prefers-reduced-motion: reduce)').matches`));
@@ -334,6 +321,9 @@ try {
   await progressUi.expand('panel','I');
   const missing = await guest('panel', `const e=d.querySelector('li[data-testid="item-I"]');return {gone:e.querySelector('[data-dep="gone"]').textContent,group:e.querySelector('[data-dep="G"]').textContent,buttons:[...e.querySelectorAll('[data-dep] button')].length,note:e.textContent.includes('A recorded prerequisite is unavailable, so this task can’t be shown as ready')}`);
   check('Q5:missing-targets-identified-not-linked', missing.gone === 'gonePrerequisite task unavailable' && missing.group.includes('A group, not a task') && missing.buttons === 0 && missing.note, missing);
+  await openAdvanced();
+  check('Q5:incomplete-readiness-qualified', await guest('panel', `return /Some recorded prerequisites aren[’']t in this plan/.test(d.querySelector('[data-testid="advanced-details"] [data-testid="readiness-incomplete"]')?.textContent??'')`));
+  await closeAdvanced();
   await evaluate(`qa.update('P-ready',p=>{p.items.find(i=>i.id==='I').dependencies=[]});true`);
   await wait('panel', `d.querySelector('li[data-testid="item-I"][data-state="ready"]')?.textContent.includes('No prerequisites recorded')`, 'explicit empty list');
   results.push({ id: 'Q5:explicit-empty-is-none-recorded', pass: true });
@@ -372,8 +362,12 @@ try {
   await evaluate(`qa.failList=true;true`);
   await wait('panel', `d.querySelector('[data-testid="stale-banner"]')&&d.querySelector('${rd}[data-readiness="ready"]')`, 'readiness kept with the stale banner', 12_000);
   check('Q5:stale-qualified', await guest('panel', `return d.querySelector('[data-testid="stale-banner"]').textContent.includes('may be out of date')&&!!d.querySelector('li[data-testid="item-R"][data-state="ready"]')`));
+  await openAdvanced();
+  check('Q5:stale-readiness-qualified', await guest('panel', `return !!d.querySelector('[data-testid="advanced-details"] [data-testid="progress-qualifiers"][data-stale="true"] [data-testid="readiness-stale"]')`));
   await evaluate(`qa.failList=false;true`);
-  await wait('panel', `!d.querySelector('[data-testid="stale-banner"]')&&d.querySelector('${rd}[data-readiness="ready"]')`, 'fresh again', 12_000);
+  await wait('panel', `!d.querySelector('[data-testid="stale-banner"]')&&d.querySelector('[data-testid="advanced-details"] [data-testid="progress-qualifiers"][data-readiness="ready"]')`, 'fresh again', 12_000);
+  check('Q5:recovery-clears-stale-readiness', await guest('panel', `return !d.querySelector('[data-testid="advanced-details"] [data-testid="readiness-stale"]')`));
+  await closeAdvanced();
 
   // ---------------------------------------------------------------- Q5/Q6 paging: held final page, failure, corrupt
   await context(null);
@@ -432,7 +426,10 @@ try {
     }
     await wait('panel', samePlanShown, 'B shows P-same');
   };
+  const sessionSwitchMark = (await requests()).length;
   await context('B');
+  await wait('panel', `qa.requests.slice(${sessionSwitchMark}).some(q=>q.surface==='panel'&&q.path==='/v1/plans'&&q.query?.session==='B')`, 'rail switched to B');
+  check('Q6:session-switch-does-not-restore-item-W', await guest('panel', `return d.activeElement?.closest('[data-testid="item-W"]')==null`));
   await selectSamePlan();
   check('Q6:no-cross-plan-focus-restore', await guest('panel', `return !d.activeElement?.closest('[data-testid="plan-P-same"],[data-testid="map-region"]')`), await guest('panel', `return d.activeElement?.dataset.testid??d.activeElement?.tagName`));
   check('Q6:stale-button-inert', await guest('panel', `window.qaOldButton.click();return !d.activeElement?.closest('article')&&!d.querySelector('[data-testid="focus-notice"]')?.textContent`));
