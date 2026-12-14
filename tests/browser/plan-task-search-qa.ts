@@ -1735,11 +1735,8 @@ try {
         kcheck('K2', 'page', 'plan-list:arrow-moves-without-selecting', await guest<string | null>('page', `return d.querySelector('[role="option"][aria-selected="true"]')?.dataset.testid??null`) === sel0 && !!active1, undefined, { sel0, active1 });
         await focusShot('page-focus-light-listbox-arrow', 'page', 40, 200);
         const chosen = await guest<{ hook: string; source: string }>('page', `const row=d.getElementById(d.querySelector('${listSel}').getAttribute('aria-activedescendant'));return {hook:row.dataset.testid,source:row.dataset.source}`);
-        const plan = chosen.hook.slice('plan-row-'.length);
-        const chosenRow = javascriptLiteral(`[data-testid="${chosen.hook}"][data-source="${chosen.source}"]`);
-        const chosenArticle = javascriptLiteral(`article[data-testid="plan-${plan}"][data-source="${chosen.source}"]`);
         await key('Enter');
-        await wait('page', `d.querySelector(${chosenRow})?.getAttribute('aria-selected')==='true'&&(d.querySelector(${chosenArticle})||JSON.stringify(JSON.parse(d.querySelector('[data-map-identity]')?.dataset.mapIdentity??'[]').slice(5,7))===${javascriptLiteral(JSON.stringify([chosen.source, plan]))})`, 'chosen plan rendered');
+        await wait('page', `(()=>{const chosen=${javascriptLiteral(chosen)},plan=chosen.hook.slice('plan-row-'.length),[source,id]=JSON.parse(d.querySelector('[data-map-identity]')?.dataset.mapIdentity??'[]').slice(5,7);return [...d.querySelectorAll('[role="option"][aria-selected="true"]')].some(n=>n.dataset.testid===chosen.hook&&n.dataset.source===chosen.source)&&(source===chosen.source&&id===plan||[...d.querySelectorAll('[data-testid="plan-detail"] article[data-source]')].some(n=>n.dataset.testid==='plan-'+plan&&n.dataset.source===chosen.source))})()`, 'selected plan rendered');
         kcheck('K2', 'page', 'plan-list:enter-selects-and-renders', await focusedOn('page', listSel), [`selected ${chosen.hook}; listbox keeps focus`], await focusState());
         // Native view buttons are separate Tab stops; entering Document hands focus to its reader.
         await keyboardView('page', 'list');

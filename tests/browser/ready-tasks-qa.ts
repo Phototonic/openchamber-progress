@@ -321,6 +321,7 @@ try {
   await progressUi.expand('panel','I');
   const missing = await guest('panel', `const e=d.querySelector('li[data-testid="item-I"]');return {gone:e.querySelector('[data-dep="gone"]').textContent,group:e.querySelector('[data-dep="G"]').textContent,buttons:[...e.querySelectorAll('[data-dep] button')].length,note:e.textContent.includes('A recorded prerequisite is unavailable, so this task can’t be shown as ready')}`);
   check('Q5:missing-targets-identified-not-linked', missing.gone === 'gonePrerequisite task unavailable' && missing.group.includes('A group, not a task') && missing.buttons === 0 && missing.note, missing);
+  await show('panel', 360);
   await openAdvanced();
   check('Q5:incomplete-readiness-qualified', await guest('panel', `return /Some recorded prerequisites aren[’']t in this plan/.test(d.querySelector('[data-testid="advanced-details"] [data-testid="readiness-incomplete"]')?.textContent??'')`));
   await closeAdvanced();
