@@ -85,7 +85,6 @@ function frame(svc: SearchProxy, surface: 'page' | 'panel' | 'status' = 'page', 
       if (name === './change-digest-checkpoint.ts') return checkpoint;
       if (name === './components.ts') return { el: node, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };
       if (name === './live.ts') return { LiveWorkspace: class { snapshot = EMPTY_LIVE; sessionSubscriptionCount = 0; start() {} restart() {} want() {} dispose() {} } };
-      if (name === './official.ts') return { OfficialMainState: class { check = async () => ({ next: null, apply: () => false }); } };
       return {};
     },
   });
