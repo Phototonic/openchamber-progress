@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { networkInterfaces } from 'node:os';
 import { OpenCode } from '@opencode/client';
 import { startActivityHost } from '../browser/subagent-activity-host.ts';
+import { readActivityEvents, readSettledActivityEvents } from './subagent-activity-events.ts';
 
 const root = process.argv[2];
 assert.match(root, /^\/tmp\/opencode\/subagent-activity-[A-Za-z0-9]+$/);
@@ -22,7 +23,7 @@ const location = { directory: `${root}/Alpha` };
 const report: any = { mode: 'workspace', pass: false, isolation: { distinctNetworkNamespace: true, interfaces: ['lo'], defaultRoute: false }, scenarios: {} };
 const labels = new Map<string, string>();
 const jobs: Record<string, any> = {};
-const events = (): any[] => fs.existsSync(`${root}/events.jsonl`) ? fs.readFileSync(`${root}/events.jsonl`, 'utf8').trim().split('\n').filter(Boolean).map(s => JSON.parse(s)) : [];
+const events = () => readActivityEvents(root);
 const wait = async (condition: () => boolean | Promise<boolean>, timeout = 20000) => {
   const end = Date.now() + timeout;
   while (Date.now() < end) { if (await condition()) return true; await new Promise(r => setTimeout(r, 30)); }
@@ -154,7 +155,8 @@ try {
   try { await capture(true); } catch {}
   await host?.stop(); await stopNative();
   report.hostStopped = native.exitCode !== null || native.signalCode !== null;
-  report.observerDisposed = events().some(e => e.type === 'disposed');
+  report.observerDisposed = readSettledActivityEvents(root, report).some(e => e.type === 'disposed');
+  if (report.observerRecords) process.exitCode = 1;
   const alias = (directory: string) => directory === `${root}/Alpha` ? 'Alpha' : directory === `${root}/Beta` ? 'Beta' : 'other';
   report.workspace = observations.map(e => {
     const { projectId, sessionID, coverage, sessions, changedActivityIDs, ...safe } = e;

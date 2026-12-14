@@ -3,6 +3,7 @@ import { Model, Provider, Plugin } from '@opencode/plugin';
 import fs from 'node:fs';
 import { identifier } from '../../shared/progress.ts';
 import { allMessageTexts } from './latest-message-text.ts';
+import { readActivityEvents } from './subagent-activity-events.ts';
 
 export default Plugin.define({ id: 'subagent-activity-probe', async setup(ctx) {
   const root = process.env.ACTIVITY_ROOT!;
@@ -132,7 +133,7 @@ export default Plugin.define({ id: 'subagent-activity-probe', async setup(ctx) {
       if(job?.waitForReport){
         const deadline=Date.now()+15000;let reported=false;
         while(!options.abortSignal?.aborted&&Date.now()<deadline){
-          const rows=fs.readFileSync(`${root}/events.jsonl`,'utf8').trim().split('\n').filter(Boolean).map(s=>JSON.parse(s));
+          const rows=readActivityEvents(root);
           if(rows.some(r=>r.type==='report-reply'&&r.callID===job.waitForReport&&r.parsed&&!r.error)){reported=true;break;}
           await new Promise(resolve=>setTimeout(resolve,20));
         }
@@ -171,7 +172,7 @@ export default Plugin.define({ id: 'subagent-activity-probe', async setup(ctx) {
               const deadline = Date.now() + 5000;
               let observedFirstInput = false;
               while (Date.now() < deadline) {
-                const events = fs.readFileSync(`${root}/events.jsonl`, 'utf8').trim().split('\n').map(s => JSON.parse(s));
+                const events = readActivityEvents(root);
                 if (events.some(e => e.kind === 'session.tool.input.started' && e.sessionID === identity && e.callID === calls[0].id)) { observedFirstInput = true; break; }
                 await new Promise(resolve => setTimeout(resolve, 10));
               }

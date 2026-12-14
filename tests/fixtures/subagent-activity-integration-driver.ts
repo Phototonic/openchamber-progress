@@ -12,6 +12,7 @@ import { nativeProductionViews } from '../browser/subagent-activity-native.ts';
 import { nativeDelegationReporting } from './subagent-activity-delegation.ts';
 import { nativeAtomicFinish } from './subagent-activity-finish.ts';
 import { classifyNativeFailure, nativeFailureCheckpoint, PollTimeoutError, type NativeRequestCheckpoint } from './subagent-activity-checkpoint.ts';
+import { readActivityEvents, readSettledActivityEvents } from './subagent-activity-events.ts';
 
 const root = process.argv[2], mode = process.argv[4];
 assert.match(root, /^\/tmp\/opencode\/subagent-activity-[A-Za-z0-9]+$/);
@@ -24,7 +25,7 @@ let native = launch();
 fs.writeFileSync(`${root}/host-pid`, String(native.pid));
 const client = OpenCode.make({ baseUrl: 'http://127.0.0.1:18767', headers: { authorization: `Basic ${Buffer.from('opencode:synthetic-local-only').toString('base64')}` } });
 const location = { directory: `${root}/Alpha` };
-const records = (): any[] => fs.existsSync(`${root}/events.jsonl`) ? fs.readFileSync(`${root}/events.jsonl`, 'utf8').trim().split('\n').filter(Boolean).map(s => JSON.parse(s)) : [];
+const records = () => readActivityEvents(root);
 const report: any = { mode, pass: false, isolation: { distinctNetworkNamespace: true, interfaces: ['lo'], defaultRoute: false }, checks: {} };
 const wait = async (condition: () => Promise<boolean> | boolean, label: string, timeout = 20000) => {
   const end = Date.now() + timeout;
@@ -321,13 +322,15 @@ try {
     checkpoint: request && { promptStage: request.promptStage, ...nativeFailureCheckpoint(request, replyAt) },
   };
 } finally {
-  report.runDiagnostics={rows:store.db.prepare("SELECT call,json_extract(payload,'$.ran.state') AS state,json_extract(payload,'$.ran.dispatchState') AS disposition,json_extract(payload,'$.ran.sequence') AS sequence FROM runs_rows WHERE message IS NOT NULL").all(),shapes:records().filter(e=>e.type==='native-shape')};
+  const runRows=store.db.prepare("SELECT call,json_extract(payload,'$.ran.state') AS state,json_extract(payload,'$.ran.dispatchState') AS disposition,json_extract(payload,'$.ran.sequence') AS sequence FROM runs_rows WHERE message IS NOT NULL").all();
   server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close();
   if (native.exitCode === null && !native.signalCode) { const exit = once(native, 'exit'); native.kill('SIGTERM'); const timer = setTimeout(() => native.kill('SIGKILL'), 5000); try { await exit; } finally { clearTimeout(timer); } }
   report.hostStopped = native.exitCode !== null || native.signalCode !== null;
-  report.eventCounts = Object.fromEntries(['before', 'after', 'report-reply', 'disposed', 'unexpected-http', 'subscription-failed'].map(type => [type, records().filter(e => e.type === type).length]));
-  report.reportReplies = records().filter(e => e.type === 'report-reply').map(({ sessionID, replyAt: _replyAt, ...e }) => ({ ...e, session: labels.get(sessionID) ?? 'other' }));
-  report.delegationResults = records().filter(e => e.type === 'before' || e.type === 'after').map(e => ({ stage: e.type, call: e.callID, status: e.status, child: e.childID ? labels.get(e.childID) ?? 'other-native-child' : undefined, verifiedParent: e.native?.parentID === e.sessionID, errorClass: e.errorClass }));
+  const settledRecords = readSettledActivityEvents(root, report);
+  report.runDiagnostics = { rows: runRows, shapes: settledRecords.filter(e => e.type === 'native-shape') };
+  report.eventCounts = Object.fromEntries(['before', 'after', 'report-reply', 'disposed', 'unexpected-http', 'subscription-failed'].map(type => [type, settledRecords.filter(e => e.type === type).length]));
+  report.reportReplies = settledRecords.filter(e => e.type === 'report-reply').map(({ sessionID, replyAt: _replyAt, ...e }) => ({ ...e, session: labels.get(sessionID) ?? 'other' }));
+  report.delegationResults = settledRecords.filter(e => e.type === 'before' || e.type === 'after').map(e => ({ stage: e.type, call: e.callID, status: e.status, child: e.childID ? labels.get(e.childID) ?? 'other-native-child' : undefined, verifiedParent: e.native?.parentID === e.sessionID, errorClass: e.errorClass }));
   fs.writeFileSync(`${root}/report.json`, JSON.stringify(report));
 }
 if (!report.pass) process.exitCode = 1;
