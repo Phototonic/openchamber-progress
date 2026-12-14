@@ -2584,9 +2584,12 @@ function summaryBody(view: SummaryView, state: NonNullable<SummaryView['preview'
   };
   const out: HTMLElement[] = [];
   const status = testid(el('p', 'ap-note ap-summary-status', state.status || state.message), 'summary-status');
-  status.setAttribute('role', 'status');
-  status.setAttribute('aria-live', 'polite');
-  status.setAttribute('aria-atomic', 'true');
+  // Settled copy feedback is announced by the frame, not by each replacement of this line.
+  if (!state.status || state.copying) {
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
+    status.setAttribute('aria-atomic', 'true');
+  }
   out.push(status);
   if (state.status && state.message) out.push(el('p', 'ap-note', state.message));
   if (state.text !== null) {

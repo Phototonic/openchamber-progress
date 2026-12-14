@@ -736,9 +736,10 @@ export function startView<U>(spec: ViewSpec<U>) {
   let previewScopeKey: string | null = null;
   let previewSelection: string | null = null;
   let previewFocus: { selection: string; hook: string; generation?: number } | null = null;
-  // A disabled replacement loses focus to body. Recover only that gap: never take focus
-  // away from text selection or another control the user reached while the write waited.
-  const canReturnCopyFocus = () => !document.activeElement || document.activeElement === document.body || (document.activeElement as HTMLElement).dataset?.testid === 'summary-copy';
+  // A disabled replacement loses focus to body. Recover only that gap, and only
+  // while this frame still owns focus.
+  const canReturnCopyFocus = () => (document.hasFocus?.() ?? true) &&
+    (!document.activeElement || document.activeElement === document.body || (document.activeElement as HTMLElement).dataset?.testid === 'summary-copy');
 
   function previewBinding(vc: ViewContext<U>, p: PlanView): PreviewBinding | null {
     const target = spec.reading?.(vc);
@@ -801,9 +802,12 @@ export function startView<U>(spec: ViewSpec<U>) {
     const historical = c.generation === cacheGeneration ? r.snapshot ?? c.historical : undefined;
     const valid = historical && matchesSnapshot(historical, p) ? historical : undefined;
     const text = r.ok && r.snapshot && matchesSnapshot(r.snapshot, p) ? (bound.mode === 'progress' ? formatProgressUpdate(r, locale) : formatHandoff(r, locale)) : null;
-    // Replacement retires every callback for the previous displayed string, including pending copy feedback.
-    preview = { ...bound, generation: ++previewGeneration, result: r, historical: valid, text, summaryOnly: false, copying: false, copyState: 'idle',
+    const refreshed = { result: r, historical: valid, text, summaryOnly: false,
       message: r.ok ? (text === null ? describeDetailFailure({ kind: 'identity-contract' }, locale) : '') : describeDetailFailure(r.cause, locale), canRetry: text === null, canSummaryOnly: !r.ok && !!valid };
+    // A same-binding poll may replace the detail (e.g. confirm its delegation token)
+    // without changing the Markdown. Keep the copy callback and selection's generation.
+    if (text !== null && text === bound.text) Object.assign(bound, refreshed);
+    else preview = { ...bound, ...refreshed, generation: ++previewGeneration, copying: false, copyState: 'idle' };
   }
   function summaryView(p: PlanView): SummaryView | null {
     reconcilePreview();
@@ -851,6 +855,7 @@ export function startView<U>(spec: ViewSpec<U>) {
           if (!active()) return; // an OS write cannot be revoked; its retired feedback can be discarded
           bound!.copying = false;
           bound!.copyState = success ? 'copied' : 'failed';
+          announceStatus(() => success ? copy.copied : copy.copyFailed, active);
           if (canReturnCopyFocus()) previewFocus = { selection: binding.selection, hook: 'summary-copy', generation: bound!.generation };
           versions.ui++; schedule();
         };

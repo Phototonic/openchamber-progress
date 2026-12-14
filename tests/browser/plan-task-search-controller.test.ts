@@ -45,8 +45,12 @@ function frame(svc: SearchProxy, surface: 'page' | 'panel' | 'status' = 'page', 
     focus() {} getAnimations() { return []; } setAttribute() {} append(...c: Node[]) { this.children.push(...c); } replaceChildren(c: Node) { this.children = [c]; }
   }
   const node = () => new Node();
-  const mount = node();
-  const document = { documentElement: node(), head: node(), body: node(), visibilityState: 'visible', activeElement: null, getElementById: (id: string) => (id === 'root' ? mount : {}), addEventListener: (name: string, fn: () => void) => { docListeners[name] = fn; }, scrollingElement: { scrollTop: 0 } };
+  const body = node();
+  // Like the board's HTML, #root starts without a status region. The first
+  // announcement inserts a connected sibling, outside the repainted root.
+  const mount = Object.assign(node(), { after: (sibling: Node) => body.append(Object.assign(sibling, { isConnected: true })) });
+  body.append(mount);
+  const document = { documentElement: node(), head: node(), body, visibilityState: 'visible', activeElement: null, getElementById: (id: string) => (id === 'root' ? mount : {}), addEventListener: (name: string, fn: () => void) => { docListeners[name] = fn; }, scrollingElement: { scrollTop: 0 } };
   let account = 'account-example';
   const device = new Device();
   const host = {
@@ -60,7 +64,7 @@ function frame(svc: SearchProxy, surface: 'page' | 'panel' | 'status' = 'page', 
   const copies: string[] = [];
   const exports: any = {};
   runInNewContext(APP, {
-    AbortController,
+    AbortController, requestAnimationFrame: queueMicrotask,
     exports, document, navigator: { clipboard: { writeText: async (text: string) => { copies.push(text); } } }, crypto: globalThis.crypto, queueMicrotask, performance, console, setTimeout: () => 1, clearTimeout() {},
     window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } },
     require: (name: string) => {
