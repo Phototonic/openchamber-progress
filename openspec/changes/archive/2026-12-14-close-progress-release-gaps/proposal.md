@@ -24,6 +24,8 @@ Several checks stop at old controls before testing the behaviour they name. The 
 
 **IN:** The existing rail and board, the service's read-only OpenSpec integration, associated Store reads, the expired compatibility bridge, focused regression tests, disposable host and browser checks, CI diagnostics, user and contributor guides and release preparation. Correct a reproducible regression exposed by these checks against its existing contract, not against a stale test.
 
+**OUT for 1.12.1:** The owner dropped real-device acceptance on 14 December 2026. Physical-device, native keyboard, screen-reader speech and system forced-colours checks were not performed for that acceptance; automated browser evidence does not replace them.
+
 ### Must NOT have
 
 No new planning format, command, grant, service endpoint, polling, remote update check or dependency for the shipped extension. No redesign of Work Status, new map gestures, change to reported facts, rewrite of saved captures, database migration, or protocol or schema bump. No new filesystem hardening for the five documented local limits. No relaxation of read confinement, cleanup rules, deadlines, approval, privacy or release gates. No live profiles, paid models, hand-edited bundles or generated runtime outputs on development revisions.

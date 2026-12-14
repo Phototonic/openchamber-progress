@@ -19,30 +19,6 @@ Agent Progress SHALL leave extension update discovery, selection, approval and i
 - **THEN** the current guest never invokes that checker or derives update state from it
 - **AND** unrelated supported progress/Setup behavior is not made dependent on update metadata
 
-### Requirement: Network-free retained compatibility route
-
-For at least one release, authenticated body-free, query-free GET `/v1/extension-update` SHALL retain the old response shape as unknown/unavailable with no candidate or successful check. It SHALL provide one-hour old-client backoff, not a future-check promise. The route and its initialization/shutdown MUST NOT perform external requests or mutate persistent data. Protocol/schema SHALL remain 2.
-
-#### Scenario: Compatibility response fields
-- **WHEN** an authorized valid compatibility GET succeeds
-- **THEN** the reply contains the service release and unchanged fixed repository/ref fields, `state: unknown`, `checkedAt: null`, `stale: false`, `diagnostic: unavailable`, and no `candidateVersion`
-- **AND** `nextCheckAt` is a finite ISO timestamp one hour after response construction, documented as compatibility backoff only
-
-#### Scenario: Old guest consumes the replacement reply
-- **WHEN** an unchanged pre-retirement parser and guest receive a successful compatibility reply
-- **THEN** they accept the shape and show no available-version notice
-- **AND** the reply does not imply a successful check or an up-to-date installation
-
-#### Scenario: Store is unavailable
-- **WHEN** the service is unconfigured or its progress store cannot be opened
-- **THEN** an authorized compatibility GET still returns the same unavailable semantics with HTTP 200
-- **AND** it neither opens/repairs a store nor invokes a metadata transport
-
-#### Scenario: Invalid or unauthorized request
-- **WHEN** the caller lacks the correct bearer, uses a non-GET method, supplies a query or sends a body
-- **THEN** the existing fixed auth/method/query/body refusal behavior and no-store response policy remain
-- **AND** there is no outbound request or persistent side effect
-
 ### Requirement: Version-qualified native update evidence
 
 Acceptance SHALL exercise Git install, automatic and explicit checks, Update, retained grants and widened approval in the real minimum-version web UI. Record versions and candidate identity; distinguish observations from inspected source and fixture seams. Use disposable profiles and local Git only: no copied credentials, paid models or real-instance restart.
@@ -111,3 +87,16 @@ Implementation SHALL include affected contract/setup/UI/backend/compatibility gu
 - **THEN** the current service makes zero outbound metadata attempts and current guests make zero compatibility-route calls
 - **AND** actual browser screenshots cover the three views and affected observation states
 - **AND** distribution checks prove matching tracked generated entries without a consumer build
+
+### Requirement: Retired update URL has no service behaviour
+
+The service SHALL treat the retired update URL as an unknown route once no supported guest uses it. It MUST NOT perform a version lookup, provide candidate information or mutate progress data. Protocol and schema stay at 2.
+
+#### Scenario: Former compatibility request
+- **WHEN** a caller sends an authenticated GET to `/v1/extension-update` after retirement
+- **THEN** the service returns the normal no-store not-found response, not a successful update reply, without external traffic or persistent effects
+- **AND** requests without authorization still follow normal authentication rules
+
+#### Scenario: Supported guests
+- **WHEN** the rail, board or Work Status starts or refreshes against an older or current service
+- **THEN** the guest makes no update request and shows no extension-owned update notice

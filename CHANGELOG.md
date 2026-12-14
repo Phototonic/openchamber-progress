@@ -4,6 +4,39 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-14
+
+OpenChamber 2.8.2 remains the minimum supported version. Protocol and schema stay at version 2.
+
+### Changed
+
+- Give small plans more Map height on wide boards and use the remaining rail height for selected-task details (#349, #356, #371).
+- Let the view switch and Map tools share a row on landscape phone rails (#362).
+- Shorten Map task details; mark each dependent the task would unlock **Ready after this** instead of a separate **Unlocks next** paragraph (#377).
+- Show bounded OpenSpec readings without guessing missing facts; explain incomplete replies, altered text and command fallback, and read limited worktree files when a version check fails (#347, #357, #363).
+- Accept Debian's `node` link; verify the official standalone Windows x64 OpenSpec releases in native CI (#345).
+
+### Fixed
+
+- Show rail Retry progress, failure and recovery, and leave failed Hide actions available (#354).
+- Correct Russian phrases and narrow text fit; preserve button contrast across themes and avoid unchanged rail repaints and repeated Map announcements (#353, #358, #359, #361).
+- Restore board filter focus, keep the narrow selection visible, preserve Markdown copy feedback through refreshes, reset empty attention folds and ignore unsolicited delegation tokens (#365, #367, #370, #372, #373, #375).
+- Keep OpenSpec evidence tied to the current plan reading (#350).
+- Close HTTP connections after replying without consuming the request body (#369).
+- Restore inline plan mentions in the composer on OpenChamber 2.7.3 and later (#379).
+
+### Removed
+
+- Retire the old update-check URL and its test fixtures (#360, #376).
+
+A panel left open from an older version may keep an old update notice until its next check; reopen it to clear it at once.
+
+### Verification
+
+- Repair rendered and native checks and explain the local command limits and current verification scope (#343, #344, #346, #355, #366, #374, #378, #380).
+- Add sanitized diagnostics for OpenSpec run folders and native test failures. The intermittent Windows Setup connection reset and Windows OpenSpec exit-code-1 failure remain open (#348, #351, #352, #364, #368, #381).
+- Read only complete observer-log lines in native tests to avoid parsing a record while it is still being written (#383).
+
 ## [1.12.0] - 2026-12-10
 
 OpenChamber 2.8.2 remains the minimum supported version. Protocol and schema stay at version 2. This release declares a new service permission, so OpenChamber asks every existing installation to review permissions once after updating (see Added).
@@ -35,6 +68,14 @@ OpenChamber 2.8.2 remains the minimum supported version. Protocol and schema sta
 
 - The board shows no Needs you badge after a complete read that finds nothing (#289).
 - Re-reading a plan's details no longer makes the next unchanged update repaint the rail or board (#303).
+- Retry a quick no-reply failure of a read-only OpenSpec command once within the same deadline (#339).
+- List custom-schema artifacts and task files in OpenSpec Document (#340).
+- Open linked plans from OpenSpec History even outside the board's current list (#341).
+
+### Verification
+
+- Fix the change-digest detail-read and Needs you sheet timing in release checks (#333, #334).
+- Pin Bun 1.4.5 for promotion and make intermittent cleanup and OpenSpec test failures easier to diagnose (#336, #337).
 
 ## [1.11.1] - 2026-12-03
 
@@ -557,7 +598,8 @@ The first major release: a calmer, at-a-glance progress experience with an inter
 
 Baseline before automated releases; see the repository history.
 
-[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.12.0...HEAD
+[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.12.1...HEAD
+[1.12.1]: https://github.com/Phototonic/openchamber-progress/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.11.1...v1.12.0
 [1.11.1]: https://github.com/Phototonic/openchamber-progress/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.10.0...v1.11.0
