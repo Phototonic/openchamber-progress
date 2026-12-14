@@ -781,8 +781,13 @@ try {
     await wait('panel', `!d.querySelector('${doneFold}').open`);
     await guest('panel', `d.querySelector('${art} [data-testid="item-U"]').focus({preventScroll:true});return true`);
     // Notice insertion may legitimately change scrollTop to preserve the reading position.
-    // Measure the first visible row's viewport offset instead of the document scroll offset.
+    // Row anchoring applies to a scrolled reader. Give the short fixture room to
+    // scroll, then measure the first visible row rather than the document offset.
+    await evaluate(`frame('panel').style.height='500px';true`);
+    await wait('panel', `w.innerHeight===500`, 'short rail for anchor check');
+    await guest('panel', `d.scrollingElement.scrollTop=24;return true`);
     const anchorBefore = await guest<{ id: string; top: number; scroll: number } | null>('panel', `for(const row of d.querySelectorAll('${art} ul.ap-items li[data-testid]')){const line=row.querySelector(':scope > .ap-item, :scope > details > summary')??row,r=line.getBoundingClientRect();if(r.height>0&&r.bottom>0&&r.top<d.documentElement.clientHeight)return {id:row.dataset.testid,top:r.top,scroll:d.scrollingElement.scrollTop}}return null`);
+    if (!anchorBefore?.scroll) throw Error('Removal fixture must start scrolled with a visible task anchor');
     await evaluate(`qa.update('P-focus',p=>{p.items=p.items.filter(i=>i.id!=='U');p.items.push({id:'NG',title:'New follow-up group',kind:'group',status:'pending'},{id:'NT',title:'New follow-up task',kind:'task',status:'pending',parentId:'NG'});p.summary.structuralRevision++});true`);
     await repainted('U removed, NG added');
     const fallback = await guest('panel', `const row=[...d.querySelectorAll('${art} ul.ap-items li[data-testid]')].find(n=>n.dataset.testid===${javascriptLiteral(anchorBefore?.id ?? '')}),line=row?.querySelector(':scope > details > summary')??row,r=line?.getBoundingClientRect(),sc=d.scrollingElement;return {notice:d.querySelector('${art} [data-testid="focus-notice"]').textContent,newTask:!!d.querySelector('[data-testid="item-NT"]')?.checkVisibility(),doneOpen:d.querySelector('${doneFold}').open,top:sc.scrollTop,max:sc.scrollHeight-sc.clientHeight,anchorTop:r?.height?r.top:null}`);
@@ -792,6 +797,7 @@ try {
     check('Q6:removed-focus-falls-back-to-Tasks', await active() === 'tasks' && /removed, so focus moved to Tasks/i.test(fallback.notice) && clampedScroll !== null && Math.abs(fallback.top - clampedScroll) < 2, race.removedFocus);
     check('Q6:new-task-visible-old-fold-kept', fallback.newTask && !fallback.doneOpen, fallback);
     await shot('panel', 'focus-fallback', null);
+    await evaluate(`frame('panel').style.height='760px';true`);
     await setUnfinished('panel', true);
     await guest('panel', `d.querySelector('${art} [data-testid="item-N"]').focus({preventScroll:true});return true`);
     await evaluate(`qa.update('P-focus',p=>{p.items.find(i=>i.id==='N').status='done'});true`);
