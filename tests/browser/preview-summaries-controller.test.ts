@@ -66,7 +66,8 @@ function controller(surface: 'panel' | 'page' | 'status' = 'panel', capabilities
   const announcements: string[] = [];
   Object.assign(mount, { nextElementSibling: { id: 'frame-status', isConnected: true, set textContent(text: string) { if (text) announcements.push(text); } } });
   const body = node();
-  const document = { documentElement: node(), head: node(), body, visibilityState: 'visible', activeElement: body as FocusNode | null, getElementById: (id: string) => id === 'root' ? mount : {}, addEventListener() {}, scrollingElement: { scrollTop: 0 } };
+  let frameFocused = true;
+  const document = { documentElement: node(), head: node(), body, visibilityState: 'visible', activeElement: body as FocusNode | null, hasFocus: () => frameFocused, getElementById: (id: string) => id === 'root' ? mount : {}, addEventListener() {}, scrollingElement: { scrollTop: 0 } };
   const state = { items: SUMMARY_ITEMS, reports: summaryReports(), rows: [summaryPlan()], envelope: summaryEnvelope(), listFails: false };
   let detail: Route = (q) => {
     const p = state.rows.find((p) => p.id === q.query?.plan && p.sourceId === q.query?.source);
@@ -138,6 +139,7 @@ function controller(surface: 'panel' | 'page' | 'status' = 'panel', capabilities
     state, requests, writes, announcements, listeners, get vc() { return vc; }, get view() { return view; }, get readStarts() { return readStarts; },
     control: (id: string) => mount.querySelector(`[data-testid="${id}"]`)!,
     get focused() { return document.activeElement?.dataset.testid ?? 'body'; },
+    leaveFrame: () => { frameFocused = false; },
     ready: (session: string | null = 'A', account = 'example', locale = 'en') => listeners.ready({ session: session ? { id: session } : null, directory: null, connection: { account }, locale, surface }),
     route: (r: Route) => { detail = r; }, get normal() { return detail; },
     clipboard: (fn: ((text: string) => Promise<void>) | null) => { write = fn; if (!fn) navigator.clipboard = undefined; },
@@ -411,6 +413,20 @@ test('copy completion restores the disabled control focus on success and failure
     }
     c.stop();
   }
+});
+
+test('copy completion does not return focus to a frame the user left', async () => {
+  const c = controller();
+  try {
+    c.ready(); await settle(); c.view!.open('progress'); await settle();
+    const held = deferred<void>(); c.clipboard(() => held.promise);
+    c.control('summary-copy').focus(); c.view!.copy(); await settle();
+    assert.equal(c.focused, 'body', 'the disabled replacement cannot take focus');
+    c.leaveFrame();
+    held.resolve(); await settle();
+    assert.equal(c.view!.preview!.status, 'Markdown copied.');
+    assert.equal(c.focused, 'body', 'the unfocused frame must not focus Copy');
+  } finally { c.stop(); }
 });
 
 test('a same-revision poll keeps held copy feedback only while the displayed Markdown is unchanged', async () => {

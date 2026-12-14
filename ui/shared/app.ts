@@ -736,9 +736,10 @@ export function startView<U>(spec: ViewSpec<U>) {
   let previewScopeKey: string | null = null;
   let previewSelection: string | null = null;
   let previewFocus: { selection: string; hook: string; generation?: number } | null = null;
-  // A disabled replacement loses focus to body. Recover only that gap: never take focus
-  // away from text selection or another control the user reached while the write waited.
-  const canReturnCopyFocus = () => !document.activeElement || document.activeElement === document.body || (document.activeElement as HTMLElement).dataset?.testid === 'summary-copy';
+  // A disabled replacement loses focus to body. Recover only that gap, and only
+  // while this frame still owns focus.
+  const canReturnCopyFocus = () => (document.hasFocus?.() ?? true) &&
+    (!document.activeElement || document.activeElement === document.body || (document.activeElement as HTMLElement).dataset?.testid === 'summary-copy');
 
   function previewBinding(vc: ViewContext<U>, p: PlanView): PreviewBinding | null {
     const target = spec.reading?.(vc);
