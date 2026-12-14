@@ -27,7 +27,7 @@ type Ui = { selected: string | null; filter: string; archived: boolean };
 
 /** Actual controller and real read parser, deterministic held replies/clipboard. DOM mechanics,
  * visual layout and real user activation belong to current-bundle browser QA, not this harness. */
-function controller(surface: 'panel' | 'page' | 'status' = 'panel') {
+function controller(surface: 'panel' | 'page' | 'status' = 'panel', capabilities = {}) {
   const listeners: Record<string, (v?: any) => void> = {};
   const requests: GuestRequest[] = [];
   const writes: string[] = [];
@@ -63,6 +63,8 @@ function controller(surface: 'panel' | 'page' | 'status' = 'panel') {
   }
   const node = () => new FocusNode();
   const mount = node();
+  const announcements: string[] = [];
+  Object.assign(mount, { nextElementSibling: { id: 'frame-status', isConnected: true, set textContent(text: string) { if (text) announcements.push(text); } } });
   const body = node();
   const document = { documentElement: node(), head: node(), body, visibilityState: 'visible', activeElement: body as FocusNode | null, getElementById: (id: string) => id === 'root' ? mount : {}, addEventListener() {}, scrollingElement: { scrollTop: 0 } };
   const state = { items: SUMMARY_ITEMS, reports: summaryReports(), rows: [summaryPlan()], envelope: summaryEnvelope(), listFails: false };
@@ -74,7 +76,7 @@ function controller(surface: 'panel' | 'page' | 'status' = 'panel') {
   const host = {
     serviceRequest: async (q: GuestRequest) => {
       requests.push(q);
-      if (q.path === '/health') return reply({ ...HEALTH, planCleanup: 1 });
+      if (q.path === '/health') return reply({ ...HEALTH, planCleanup: 1, ...capabilities });
       if (q.path === '/v1/setup') return reply(setupRead());
       if (q.path === '/v1/plans') return state.listFails ? reply({ error: 'busy' }, 503) : reply({ ...state.envelope, data: state.rows.filter((p) => (p.cleanup?.state === 'archived') === (q.query?.archived === 'only')), nextCursor: null });
       if (q.path === '/v1/plan') return detail(q);
@@ -87,7 +89,7 @@ function controller(surface: 'panel' | 'page' | 'status' = 'panel') {
   };
   const exports: any = {};
   runInNewContext(ts.transpileModule(readFileSync(new URL('../../ui/shared/app.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
-    AbortController,
+    AbortController, requestAnimationFrame: queueMicrotask,
     exports, document, navigator, window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } }, queueMicrotask, performance, console, setTimeout: () => 1, clearTimeout() {},
     require: (name: string) => {
       if (name in appCountsModules) return appCountsModules[name];
@@ -133,7 +135,7 @@ function controller(surface: 'panel' | 'page' | 'status' = 'panel') {
   };
   exports.startView(spec);
   return {
-    state, requests, writes, listeners, get vc() { return vc; }, get view() { return view; }, get readStarts() { return readStarts; },
+    state, requests, writes, announcements, listeners, get vc() { return vc; }, get view() { return view; }, get readStarts() { return readStarts; },
     control: (id: string) => mount.querySelector(`[data-testid="${id}"]`)!,
     get focused() { return document.activeElement?.dataset.testid ?? 'body'; },
     ready: (session: string | null = 'A', account = 'example', locale = 'en') => listeners.ready({ session: session ? { id: session } : null, directory: null, connection: { account }, locale, surface }),
@@ -409,6 +411,53 @@ test('copy completion restores the disabled control focus on success and failure
     }
     c.stop();
   }
+});
+
+test('a same-revision poll keeps held copy feedback only while the displayed Markdown is unchanged', async () => {
+  const c = controller('panel', { delegationIntent: 1, planRelations: 1 });
+  try {
+    const p = c.state.rows[0];
+    let relationToken = 'a'.repeat(64);
+    let coverage = 'complete';
+    c.route(() => reply({
+      ...summaryPage(),
+      delegationIntent: {
+        ...c.state.envelope, delegationIntent: 1, token: 'intent-clear',
+        source: p.sourceId, plan: p.id, revision: p.revision, structuralRevision: p.structuralRevision,
+        cleanup: { state: 'visible', revision: 0 }, readAt: p.reportedAt,
+        result: { availability: 'ready', complete: true, disposition: { state: 'none' } },
+      },
+      planRelations: {
+        version: 1, source: p.sourceId, plan: p.id, revision: p.revision, cleanupRev: 0,
+        coverage, token: relationToken, requires: [], requiredBy: [],
+      },
+    }));
+    c.ready(); await settle(); c.view!.open('handoff'); await settle();
+    assert.equal(c.vc.read!.plans[0].delegationToken, undefined);
+    const { text, generation } = c.view!.preview!;
+    assert.ok(text);
+    const held = deferred<void>(); c.clipboard(() => held.promise); c.view!.copy(); await settle();
+    c.control('summary-close').focus();
+    c.vc.retry(); await settle();
+    assert.equal(c.vc.read!.plans[0].delegationToken, 'intent-clear', 'the poll confirms the already-read delegation overlay');
+    assert.equal(c.view!.preview!.text, text);
+    held.resolve(); await settle();
+    assert.equal(c.view!.preview!.status, 'Markdown copied.');
+    assert.equal(c.view!.preview!.generation, generation);
+    assert.equal(c.focused, 'summary-close');
+    assert.deepEqual(c.writes, [text]);
+    c.vc.setUi({ selected: null }); await settle();
+    assert.equal(c.view!.preview!.status, 'Markdown copied.');
+    assert.deepEqual(c.announcements, ['Markdown copied.'], 'an unrelated repaint does not announce the result again');
+
+    const stale = deferred<void>(); c.clipboard(() => stale.promise); c.view!.copy(); await settle();
+    relationToken = 'b'.repeat(64); coverage = 'partial';
+    c.vc.retry(); await settle();
+    assert.notEqual(c.view!.preview!.text, text, 'changed prerequisite coverage changes the Markdown');
+    stale.resolve(); await settle();
+    assert.equal(c.view!.preview!.status, '');
+    assert.deepEqual(c.announcements, ['Markdown copied.'], 'obsolete Markdown cannot announce success');
+  } finally { c.stop(); }
 });
 
 test('retired copy completion cannot steal Close focus or focus a replacement preview', async () => {
