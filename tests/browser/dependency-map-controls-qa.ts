@@ -113,6 +113,11 @@ try {
       blocker: { category: 'review', reason: 'The first sample export is missing the captions. The second copy has the right captions, but the page breaks need another review before the checklist can be signed off.',
         nextAction: 'Prepare a sample with captions and revised page breaks. Send the revised sample to the reviewer and record the result before continuing to publication.' } },
     { id: 'publish', kind: 'task', title: 'Publish the revised sample', dependencies: ['review'] },
+    // Enough dependents that the long details still overflow the rail's panel cap at phone widths.
+    { id: 'captions', kind: 'task', title: 'Check the captions in every exported sample', dependencies: ['review'] },
+    { id: 'breaks', kind: 'task', status: 'working', title: 'Compare the revised page breaks with the print proof', dependencies: ['review'] },
+    { id: 'notes', kind: 'task', title: 'Update the notes for the next reviewer', dependencies: ['review'] },
+    { id: 'sign-off', kind: 'task', title: 'Record the checklist sign-off', dependencies: ['review'] },
     { id: 'draft', kind: 'task', status: 'done', title: 'Draft the outline' },
   ];
   seedArrowPlan(fx.reportMap, 'P-selected', 'Editorial checklist', editorial);
@@ -134,8 +139,8 @@ try {
     await wait(`d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'&&d.querySelectorAll('.ap-map-card').length===${tasks}&&d.querySelector('[data-testid="map-card-review"]')&&d.querySelector('[data-testid="incomplete-counts"]')&&d.querySelector('[data-testid="rail-footer"]')`);
   };
   await evaluate(`document.querySelector('section[data-frame="panel"] > h1').hidden=true;true`);
-  await resize(390, 1200);
-  await openMap('P-selected', 'Editorial checklist', 3);
+  await resize(390, 1500);
+  await openMap('P-selected', 'Editorial checklist', editorial.length);
   const measure = async () => {
     await guest('w.scrollTo(0,0)');
     await settle();
@@ -144,7 +149,7 @@ try {
       const button=d.querySelector('[data-testid="rail-footer"] .ap-footer-entry'),b=button.getBoundingClientRect();
       return {width:w.innerWidth,height:w.innerHeight,coarse:d.querySelector('[data-testid="map-region"]').dataset.pointer==='coarse',
         selected:d.querySelector('[data-testid="map-inspector"]').dataset.selected,viewport:box('map-viewport'),
-        inspector:box('map-inspector'),indicator:box('incomplete-counts'),footer:box('rail-footer'),unlocks:box('map-unlocks'),
+        inspector:box('map-inspector'),indicator:box('incomplete-counts'),footer:box('rail-footer'),dependents:box('map-dependents'),
         footerUsable:button.contains(d.elementFromPoint(b.x+b.width/2,b.y+b.height/2))}`);
   };
   const select = async (task: string) => {
@@ -165,7 +170,7 @@ try {
   };
   await captureSelection('long');
   check('selected-tall:all-details-visible', stacked(tall) && tall.indicator.bottom <= tall.footer.top &&
-    tall.inspector.scroll <= tall.inspector.client && !!tall.unlocks && tall.unlocks.bottom <= tall.inspector.bottom, tall);
+    tall.inspector.scroll <= tall.inspector.client && !!tall.dependents && tall.dependents.bottom <= tall.inspector.bottom, tall);
   await select('draft');
   const short = await measure();
   await captureSelection('short');
@@ -173,7 +178,7 @@ try {
     short.inspector.height < tall.inspector.height && Math.abs(short.viewport.height - tall.viewport.height) <= 1 &&
     Math.abs(short.footer.top - tall.footer.top) <= 1, short);
   await select('review');
-  await resize(390, 1000);
+  await resize(390, 1250);
   const compact = await measure();
   check('selected-resize:uses-room-above-footer', stacked(compact) && compact.selected === 'review' &&
     compact.inspector.height > 340 && compact.inspector.scroll > compact.inspector.client && compact.indicator.bottom <= compact.footer.top &&
@@ -185,20 +190,20 @@ try {
   await activate('incomplete-counts-toggle');
   await resize(390, 560);
   const shrunk = await measure();
-  const reached = await guest(`const get=id=>d.querySelector('[data-testid="'+id+'"]'),i=get('map-inspector'),u=get('map-unlocks');
+  const reached = await guest(`const get=id=>d.querySelector('[data-testid="'+id+'"]'),i=get('map-inspector'),u=get('map-dependents');
     i.scrollTop=i.scrollHeight;w.scrollTo(0,d.scrollingElement.scrollHeight);
-    return {scrolled:i.scrollTop>0,unlocks:!!u&&u.getBoundingClientRect().bottom<=i.getBoundingClientRect().bottom,
+    return {scrolled:i.scrollTop>0,dependents:!!u&&u.getBoundingClientRect().bottom<=i.getBoundingClientRect().bottom,
       indicator:get('incomplete-counts').getBoundingClientRect().bottom<=get('rail-footer').getBoundingClientRect().top}`);
   check('selected-short-rail:overflow-reachable', stacked(shrunk) && shrunk.selected === 'review' &&
     shrunk.inspector.scroll > shrunk.inspector.client && shrunk.inspector.height === 340 &&
-    reached.scrolled && reached.unlocks && reached.indicator, { ...shrunk, reached });
+    reached.scrolled && reached.dependents && reached.indicator, { ...shrunk, reached });
   const scrollBefore = await guest(`w.__scrollInspector=d.querySelector('[data-testid="map-inspector"]');return w.__scrollInspector.scrollTop`);
   // Resize just enough to replace the inspector, without changing its content or available cap.
   await resize(390, 561);
   await wait(`w.__scrollInspector!==d.querySelector('[data-testid="map-inspector"]')&&d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='review'&&d.querySelector('[data-testid="map-region"]').dataset.current==='true'`);
   const scrollAfter = await guest(`return d.querySelector('[data-testid="map-inspector"]').scrollTop`);
   check('selected-repaint:keeps-deep-scroll', scrollBefore > 100 && Math.abs(scrollAfter - scrollBefore) <= 1, { scrollBefore, scrollAfter });
-  await resize(390, 1200);
+  await resize(390, 1500);
   const grown = await measure();
   check('selected-resize:space-restored', grown.selected === 'review' && stacked(grown) &&
     grown.inspector.height === tall.inspector.height && grown.inspector.scroll <= grown.inspector.client, grown);
@@ -211,7 +216,7 @@ try {
       stacked(phone) && phone.viewport.height <= 300 && phone.inspector.height === 340 && phone.inspector.scroll > phone.inspector.client, phone);
   }
   seedArrowPlan(fx.reportMap, 'P-selected-large', 'Editorial checklist — 100 tasks', [
-    ...editorial, ...Array.from({ length: 97 }, (_, n) => ({ id: `sample-${n}`, kind: 'task' as const, title: `Check sample ${n + 1}` })),
+    ...editorial, ...Array.from({ length: 100 - editorial.length }, (_, n) => ({ id: `sample-${n}`, kind: 'task' as const, title: `Check sample ${n + 1}` })),
   ]);
   await resize(390, 1080);
   await openMap('P-selected-large', 'Editorial checklist — 100 tasks', 100);

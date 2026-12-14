@@ -164,7 +164,7 @@ try {
   if (!(await guest('page',`return !!d.querySelector('${hook('map-card-verify')}')`))) await view('page','map');
   await wait('page',`d.querySelector('${hook('map-card-verify')}')?.dataset.unlocks==='source-alpha/delivery/ship'`);
   await click('page',hook('map-card-verify'));
-  await wait('page',`d.querySelector('${hook('map-unlocks')}')?.textContent.includes('source-alpha/delivery/ship')`);
+  await wait('page',`d.querySelector('${hook('map-dependents')} ${hook('map-external-stub')}[data-unlocks]')?.textContent.includes('source-alpha/delivery/ship')`);
   checks.push('Reverse Unlocks next identifies the dependent plan and task');
 
   await pick('delivery');

@@ -84,14 +84,20 @@ export async function arrowMotionQa(d: Driver, h: ArrowQaHelpers) {
   check('arrows:board:blocked-static-with-stop-bar', await guest('page', `const ps=[...d.querySelectorAll('path[data-arrow="blocked"]')];return ps.length===2&&ps.every(p=>p.getAnimations().length===0&&d.querySelector(p.getAttribute('marker-end').slice(4,-1)+' .ap-map-stopbar'))&&!d.querySelector('path[data-arrow="working"] ~ .ap-map-stopbar')`));
   check('arrows:board:decorative-and-non-intercepting', await guest('page', `const layers=[...d.querySelectorAll('${REGION} svg.ap-map-edges')];return layers.length===2&&layers.every(s=>s.getAttribute('aria-hidden')==='true'&&s.getAttribute('focusable')==='false'&&getComputedStyle(s).pointerEvents==='none')&&[...d.querySelectorAll('.ap-map-bead')].every(b=>getComputedStyle(b).pointerEvents==='none'&&!b.hasAttribute('data-from'))`));
   check('arrows:board:help-arrow-key', await guest('page', `const t=d.querySelector('[data-testid="map-arrow-key"]')?.textContent??'';return /Beads.*work in progress as reported/.test(t)&&/not progress made/.test(t)&&!/\\brunning\\b/i.test(t)&&/Bar: blocked/.test(t)&&/Dash: skipped/.test(t)&&/Faint: done/.test(t)&&!!d.querySelector('[data-testid="map-arrow-key"]').closest('[data-testid="map-help"]')`));
-  // Waiting inspector line (T8) and the skipped warning alongside it (K).
+  // The waiting task's prerequisite rows carry each reported state (T8), and a skipped one says so (K);
+  // no extra sentence repeats them.
+  const prerequisiteRows = `return [...d.querySelectorAll('[data-testid="map-inspector"] [data-testid="map-prerequisites"] li')].map(n=>({title:n.querySelector('.ap-map-rel-title')?.textContent,state:n.querySelector('.ap-map-rel-sub')?.textContent??''}))`;
+  const quiet = `!d.querySelector('[data-testid="map-inspector"] .ap-note')`;
   await h.select('page', 'T8');
-  check('arrows:inspector:waiting-counts', await guest('page', `return [...d.querySelectorAll('[data-testid="map-inspector"] .ap-note')].some(n=>n.textContent==='Waiting on 3 unfinished recorded prerequisites: 1 in progress, 1 blocked.')`));
+  const waitingRows = await guest<{ title: string; state: string }[]>('page', prerequisiteRows);
+  check('arrows:inspector:waiting-row-states', waitingRows.filter(r => r.state.startsWith('In progress')).length === 1 && waitingRows.filter(r => /^(Blocked|Needs you)/.test(r.state)).length === 1 && await guest('page', `return ${quiet}`), undefined, waitingRows);
   // Selection: chain beads may move, chain bar stays, off-chain beads are stationary and fade.
   st = await state('page'); facts.selected = st;
   check('arrows:selection:chain-moves-off-chain-still', st.motion === 'on' && JSON.stringify(st.moving) === '["T4>T8"]' && st.running === 1 && st.phase && await guest('page', `const off=[...d.querySelectorAll('.ap-map-edges:not(.ap-map-flows) .ap-map-bead')];return off.length===3&&off.every(b=>!b.dataset.chain&&getComputedStyle(b).opacity==='0.3'&&b.getAnimations().length===0)&&d.querySelector('path[data-from="T5"][data-to="T8"]').dataset.path==='upstream'&&d.querySelector('path[data-from="T5"][data-to="T8"]').getAttribute('marker-end').includes('blocked-path')`), undefined, st);
   await h.select('page', 'K');
-  check('arrows:inspector:skipped-warning-kept', await guest('page', `return [...d.querySelectorAll('[data-testid="map-inspector"] .ap-note')].some(n=>n.textContent.startsWith('Waiting: a recorded prerequisite was skipped (Optional benchmark)')&&n.textContent.endsWith('Its unfinished recorded prerequisites include 1 in progress.'))`));
+  const skippedRows = await guest<{ title: string; state: string }[]>('page', prerequisiteRows);
+  check('arrows:inspector:skipped-row-kept', skippedRows.some(r => r.title === 'Optional benchmark' && r.state.startsWith('Skipped')) && skippedRows.filter(r => r.state.startsWith('In progress')).length === 1 &&
+    await guest('page', `return d.querySelector('[data-testid="map-inspector"] .ap-map-card-status')?.textContent==='Waiting on a skipped task'&&${quiet}`), undefined, skippedRows);
   const beforeClear = await h.coords('page');
   await guest('page', `d.querySelector('[data-testid="map-card-K"]').focus();return true`); await key('Escape'); await frames2();
   await moving('page', 4); st = await state('page');

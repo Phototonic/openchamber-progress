@@ -176,7 +176,12 @@ test(`a focused plan card keeps its name and node through a quiet revision; desc
   const name = focused.getAttribute('aria-label');
   assert.match(name ?? '', /Write release notes\. In progress\./);
   assert.equal(focused.getAttribute('aria-description'), 'Unlocks 1 task.');
-  assert.ok(before.querySelector('[data-testid="map-unlocks"]'));
+  // The element model only matches test IDs, so walk the Dependents section for its unlock row.
+  const walk = (n: any): any[] => n.childNodes.flatMap((c: any) => typeof c === 'string' ? [] : [c, ...walk(c)]);
+  const unlockRow = (root: any) => { const s = root.querySelector('[data-testid="map-dependents"]'); return s ? walk(s).find(n => n.tag === 'li' && 'unlocks' in n.dataset) : undefined; };
+  const row = unlockRow(before);
+  assert.ok(row, 'the unlocked dependent is marked on its own row');
+  assert.ok(walk(row).some(n => n.childNodes.includes('Ready after this')), 'its short line says it is ready after this task');
   const revised = items.map(item => item.id === 'C' ? { ...item, status: 'working' as const } : item);
   for (const [rows, revision, current] of [[items, 1, false], [revised, 2, true], [revised, 2, true]] as const) {
     reconcile(rows, current);
@@ -186,7 +191,7 @@ test(`a focused plan card keeps its name and node through a quiet revision; desc
     assert.equal(document.activeElement, focused);
     assert.equal(focused.getAttribute('aria-label'), name, 'the name must not flicker even on the Updating paint');
     assert.equal(focused.getAttribute('aria-description'), null, 'remove stale guidance and defer its return while focus stays put');
-    assert.equal(!!next.querySelector('[data-testid="map-unlocks"]'), current, 'the inspector must not show stale unlocks');
+    assert.equal(!!unlockRow(next), current, 'the inspector must not show stale unlocks');
     flushSpeech();
     assert.deepEqual(speech, []);
     before = next;

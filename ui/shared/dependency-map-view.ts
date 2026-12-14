@@ -229,9 +229,6 @@ const EN = {
   touchHelp: 'Tap selects · tap away clears · drag pans · pinch zooms',
   arrowKey: 'Beads: work in progress as reported, not progress made. Bar: blocked · Dash: skipped · Faint: done.',
   mapDescription: 'Use arrow keys to navigate cards. Open Help and filters for all map keys.',
-  prerequisiteState: (n: string, working: boolean) => `${n} ${working ? 'in progress' : 'blocked'}`,
-  unfinishedStates: (states: string) => ` Its unfinished recorded prerequisites include ${states}.`,
-  waitingStates: (n: string, states: string) => `Waiting on ${n}${states ? `: ${states}` : ''}.`,
   unavailable: 'Map unavailable', notFound: 'This plan is no longer recorded', error: 'Couldn’t read the map', updatingMap: 'Updating the map…', loading: 'Loading the map…',
   inconsistent: 'The current plan can’t be matched to a consistent dependency picture, so the earlier map is no longer shown. The task list is unaffected.',
   unsupported: 'The progress service can’t provide the recorded prerequisites this map needs, so nothing is drawn. The task list is unaffected.',
@@ -242,7 +239,7 @@ const EN = {
   revision: (r: number) => `Revision ${r}`, showing: (r: number) => `Showing revision ${r}.`,
   latestFailed: (r: number) => `Couldn’t read the latest map. Showing revision ${r} as last reported; Ready and Unlocks next are hidden until it can be read.`,
   retained: (r: number) => ` Showing revision ${r} as last reported. Ready and Unlocks next are hidden until the newer report is matched.`,
-  work: 'Current work', working: 'in progress', ready: 'ready', blocked: 'blocked', unlocks: 'Unlocks next',
+  work: 'Current work', working: 'in progress', ready: 'ready', blocked: 'blocked', readyAfter: 'Ready after this',
   guidance: 'From recorded prerequisites only; neither Ready nor Unlocks next is permission to start.',
   closed: 'This plan is closed. Cards show reported status only, without Ready or Unlocks next guidance.',
   groupsOnly: 'No task cards. This plan records only groups; their context is listed below. ', noTasksYet: 'No task cards. This plan has no recorded tasks yet. ',
@@ -260,24 +257,18 @@ const EN = {
   noCards: 'No task cards', emptyMap: 'Task map: no task cards', gone: 'The chosen group is no longer recorded.', noMatches: 'No tasks match these filters.', showAll: 'Show all tasks',
   selected: 'Selected task', select: 'Select a card to see its recorded prerequisites, dependents and reported details.', noInspect: 'No task cards to inspect.', hidden: 'Hidden by filters',
   reason: 'Reason', next: 'Next action', assignment: 'Assignment', links: 'Links', reports: 'Reports', noReports: 'No reports recorded', activity: 'Session activity', hiddenSuffix: ' · hidden by filters',
-  prerequisites: 'Recorded prerequisites', none: 'None recorded.', dependents: 'Dependents', noDependents: 'No task records this one as a prerequisite.',
+  prerequisites: 'Prerequisites', dependents: 'Dependents',
   chain: (up: string, down: string) => `Highlighted on the map: ${up} it waits on, directly or through others, and ${down} waiting on it.`,
-  unlockHelp: (titles: string) => `If reported done, this would satisfy the last unfinished recorded prerequisite for: ${titles}. That is not permission to start them.`,
-  groupContext: 'Group context', groupHelp: (title: string, deps: string) => `Group “${title}” records its own prerequisites: ${deps}. These belong to the group, not to this task.`,
-  hiddenHelp: (n: string) => `${n} hidden by the current filters. Choosing one shows it again.`,
+  groupContext: 'Group context', groupPrerequisites: 'Group prerequisites', groupLine: (title: string, deps: string) => `“${title}”: ${deps}`,
   keys: 'Arrows move · [ ] links · Esc clear · F fit · +/− zoom',
   groupDeps: (deps: string) => `Records its own prerequisites: ${deps}`, noGroupDeps: 'No group prerequisites recorded', groupMetadata: 'A group’s prerequisites are group metadata. They are not inherited by its tasks and are never drawn as arrows.',
-  selectedMapTask: 'Selected map task', skippedHelp: 'Skipped work never counts as done for its dependents.',
-  closedPending: 'Reported pending when the plan closed.', pendingHelp: 'Reported pending. Readiness is hidden until the current revision is matched.',
-  readyDeps: 'Every recorded prerequisite is reported done. Ready describes recorded prerequisites only.', readyNoDeps: 'No prerequisites recorded. Ready describes recorded prerequisites only.',
-  skippedDeps: (titles: string) => `Waiting: a recorded prerequisite was skipped (${titles}), and skipped work never counts as done.`,
+  selectedMapTask: 'Selected map task',
   notReported: 'Not reported', invalid: 'Reported details could not be read',
   counts: {
     task: ['task', 'tasks', 'tasks', 'tasks'], arrow: ['arrow', 'arrows', 'arrows', 'arrows'],
     prerequisite: ['direct recorded prerequisite', 'direct recorded prerequisites', 'direct recorded prerequisites', 'direct recorded prerequisites'],
     dependent: ['direct dependent', 'direct dependents', 'direct dependents', 'direct dependents'], related: ['related task', 'related tasks', 'related tasks', 'related tasks'],
     upstream: ['upstream task', 'upstream tasks', 'upstream tasks', 'upstream tasks'], downstream: ['downstream task', 'downstream tasks', 'downstream tasks', 'downstream tasks'],
-    hidden: ['related task is', 'related tasks are', 'related tasks are', 'related tasks are'], unfinished: ['unfinished recorded prerequisite', 'unfinished recorded prerequisites', 'unfinished recorded prerequisites', 'unfinished recorded prerequisites'],
   },
 };
 const RU: typeof EN = {
@@ -288,9 +279,6 @@ const RU: typeof EN = {
   touchHelp: 'Тап: выбор · фон: сброс · сдвиг · щипок: масштаб',
   arrowKey: 'Точки: работа по отчёту, а не прогресс. Черта: блокировка · Пунктир: пропуск · Бледная: готово.',
   mapDescription: 'Перемещайтесь между карточками клавишами стрелок. Все клавиши перечислены в справке и фильтрах.',
-  prerequisiteState: (n, working) => `${working ? 'в работе' : 'заблокировано'}: ${n}`,
-  unfinishedStates: states => ` Среди незавершённых записанных зависимостей: ${states}.`,
-  waitingStates: (n, states) => `Ожидает: ${n}${states ? `; ${states}` : ''}.`,
   unavailable: 'Карта недоступна', notFound: 'Этот план больше не записан', error: 'Не удалось прочитать карту', updatingMap: 'Обновление карты…', loading: 'Загрузка карты…',
   inconsistent: 'Не удалось сопоставить текущий план с согласованной картиной зависимостей, поэтому прежняя карта больше не показана. Список задач не изменён.',
   unsupported: 'Сервис прогресса не предоставляет записанные зависимости, необходимые карте, поэтому ничего не нарисовано. Список задач не изменён.',
@@ -301,7 +289,7 @@ const RU: typeof EN = {
   revision: r => `Редакция ${r}`, showing: r => `Показана редакция ${r}.`,
   latestFailed: r => `Не удалось прочитать новую карту. Показана редакция ${r} по последнему отчёту; «Готова» и «Открывает далее» скрыты до успешного чтения.`,
   retained: r => ` Показана редакция ${r} по последнему отчёту. «Готова» и «Открывает далее» скрыты до сопоставления нового отчёта.`,
-  work: 'Текущая работа', working: 'в работе', ready: 'готовы', blocked: 'заблокированы', unlocks: 'Открывает далее',
+  work: 'Текущая работа', working: 'в работе', ready: 'готовы', blocked: 'заблокированы', readyAfter: 'Готова после этой',
   guidance: 'Только по записанным зависимостям; ни «Готова», ни «Открывает далее» не дают разрешения начинать.',
   closed: 'Этот план закрыт. Карточки показывают только сообщённый статус, без подсказок «Готова» и «Открывает далее».',
   groupsOnly: 'Нет карточек задач. В плане записаны только группы; их контекст указан ниже. ', noTasksYet: 'Нет карточек задач. В плане пока не записаны задачи. ',
@@ -319,24 +307,18 @@ const RU: typeof EN = {
   noCards: 'Нет карточек задач', emptyMap: 'Карта задач: нет карточек', gone: 'Выбранная группа больше не записана.', noMatches: 'Нет задач по этим фильтрам.', showAll: 'Показать все задачи',
   selected: 'Выбранная задача', select: 'Выберите карточку, чтобы увидеть записанные зависимости, зависимые задачи и сообщённые сведения.', noInspect: 'Нет карточек задач для просмотра.', hidden: 'Скрыта фильтрами',
   reason: 'Причина', next: 'Следующее действие', assignment: 'Назначение', links: 'Связи', reports: 'Отчёты', noReports: 'Отчёты не записаны', activity: 'Активность сессии', hiddenSuffix: ' · скрыта фильтрами',
-  prerequisites: 'Записанные зависимости', none: 'Не записаны.', dependents: 'Зависимые задачи', noDependents: 'Ни одна задача не указывает эту как зависимость.',
+  prerequisites: 'Зависимости', dependents: 'Зависимые задачи',
   chain: (up, down) => `Выделены на карте: ${up}, которых задача ожидает прямо или косвенно, и ${down}, ожидающих её.`,
-  unlockHelp: titles => `Если сообщить о выполнении, это закроет последнюю незавершённую записанную зависимость для: ${titles}. Это не разрешение начинать их.`,
-  groupContext: 'Контекст групп', groupHelp: (title, deps) => `Группа «${title}» записывает собственные зависимости: ${deps}. Они относятся к группе, а не к этой задаче.`,
-  hiddenHelp: n => `Текущими фильтрами скрыто: ${n}. Выбор задачи снова покажет её.`,
+  groupContext: 'Контекст групп', groupPrerequisites: 'Зависимости групп', groupLine: (title, deps) => `«${title}»: ${deps}`,
   keys: '←↑↓→ ход ·[ ] связи · Esc сброс · F всё · +/− масштаб',
   groupDeps: deps => `Собственные записанные зависимости: ${deps}`, noGroupDeps: 'Зависимости группы не записаны', groupMetadata: 'Зависимости группы — метаданные группы. Её задачи не наследуют их, и они никогда не рисуются стрелками.',
-  selectedMapTask: 'Выбранная задача карты', skippedHelp: 'Пропущенная работа никогда не считается выполненной для зависимых задач.',
-  closedPending: 'На момент закрытия плана сообщено: ожидает.', pendingHelp: 'Сообщено: ожидает. Готовность скрыта до сопоставления текущей редакции.',
-  readyDeps: 'О выполнении каждой записанной зависимости сообщено. «Готова» описывает только записанные зависимости.', readyNoDeps: 'Зависимости не записаны. «Готова» описывает только записанные зависимости.',
-  skippedDeps: titles => `Ожидание: записанная зависимость пропущена (${titles}), а пропущенная работа никогда не считается выполненной.`,
+  selectedMapTask: 'Выбранная задача карты',
   notReported: 'Не сообщено', invalid: 'Не удалось прочитать сообщённые сведения',
   counts: {
     task: ['задача', 'задачи', 'задач', 'задачи'], arrow: ['стрелка', 'стрелки', 'стрелок', 'стрелки'],
     prerequisite: ['прямая записанная зависимость', 'прямые записанные зависимости', 'прямых записанных зависимостей', 'прямой записанной зависимости'],
     dependent: ['прямая зависимая задача', 'прямые зависимые задачи', 'прямых зависимых задач', 'прямой зависимой задачи'], related: ['связанная задача', 'связанные задачи', 'связанных задач', 'связанной задачи'],
     upstream: ['предшествующая задача', 'предшествующие задачи', 'предшествующих задач', 'предшествующей задачи'], downstream: ['последующая задача', 'последующие задачи', 'последующих задач', 'последующей задачи'],
-    hidden: ['связанная задача', 'связанные задачи', 'связанных задач', 'связанной задачи'], unfinished: ['незавершённая записанная зависимость', 'незавершённые записанные зависимости', 'незавершённых записанных зависимостей', 'незавершённой записанной зависимости'],
   },
 };
 const ZH: typeof EN = {
@@ -347,9 +329,6 @@ const ZH: typeof EN = {
   stateCounts: (p, w, b, d, s) => `未开始 ${p}，进行中 ${w}，受阻 ${b}，已完成 ${d}，已跳过 ${s}`,
   arrowKey: '圆点：报告中的进行状态，不代表实际进度。横杠：受阻 · 虚线：已跳过 · 淡色：已完成。',
   mapDescription: '使用方向键浏览卡片。打开帮助和筛选可查看全部按键。',
-  prerequisiteState: (n, working) => `${n} 个${working ? '进行中' : '受阻'}`,
-  unfinishedStates: states => ` 其中未完成的已记录前置任务包括：${states}。`,
-  waitingStates: (n, states) => `等待 ${n}${states ? `：${states}` : ''}。`,
   unavailable: '依赖图不可用', notFound: '此计划已无记录', error: '无法读取依赖图', updatingMap: '正在更新依赖图…', loading: '正在加载依赖图…',
   inconsistent: '当前计划无法匹配一致的依赖图，因此不再显示之前的图。任务列表不受影响。',
   unsupported: '进度服务无法提供此依赖图所需的已记录前置任务，因此不绘制任何内容。任务列表不受影响。',
@@ -360,7 +339,7 @@ const ZH: typeof EN = {
   revision: r => `修订 ${r}`, showing: r => `正在显示修订 ${r}。`,
   latestFailed: r => `无法读取最新依赖图。当前显示上次报告的修订 ${r}；读取成功前隐藏“已就绪”和“接下来可解锁”。`,
   retained: r => ` 当前显示上次报告的修订 ${r}。匹配较新报告前隐藏“已就绪”和“接下来可解锁”。`,
-  work: '当前工作', working: '进行中', ready: '已就绪', blocked: '受阻', unlocks: '接下来可解锁',
+  work: '当前工作', working: '进行中', ready: '已就绪', blocked: '受阻', readyAfter: '此任务完成后就绪',
   guidance: '仅依据已记录的前置任务；“已就绪”和“接下来可解锁”均不是开始工作的许可。',
   closed: '此计划已关闭。卡片仅显示报告状态，不显示“已就绪”或“接下来可解锁”提示。',
   groupsOnly: '没有任务卡片。此计划仅记录了分组；其背景信息列于下方。 ', noTasksYet: '没有任务卡片。此计划尚未记录任务。 ',
@@ -378,24 +357,18 @@ const ZH: typeof EN = {
   noCards: '没有任务卡片', emptyMap: '任务依赖图：没有任务卡片', gone: '所选分组已无记录。', noMatches: '没有任务符合这些筛选条件。', showAll: '显示全部任务',
   selected: '所选任务', select: '选择卡片以查看其已记录的前置任务、后续任务和报告详情。', noInspect: '没有可查看的任务卡片。', hidden: '被筛选条件隐藏',
   reason: '原因', next: '下一步', assignment: '分配', links: '关联', reports: '报告', noReports: '未记录报告', activity: '会话活动', hiddenSuffix: ' · 被筛选条件隐藏',
-  prerequisites: '已记录的前置任务', none: '未记录。', dependents: '后续任务', noDependents: '没有任务将此任务记录为前置任务。',
+  prerequisites: '前置任务', dependents: '后续任务',
   chain: (up, down) => `图中已突出显示：此任务直接或间接等待的 ${up}，以及等待此任务的 ${down}。`,
-  unlockHelp: titles => `若报告为已完成，将满足以下任务最后一个未完成的已记录前置任务：${titles}。这不是开始这些任务的许可。`,
-  groupContext: '分组背景', groupHelp: (title, deps) => `分组“${title}”记录了自身的前置任务：${deps}。这些属于分组，而非此任务。`,
-  hiddenHelp: n => `当前筛选条件隐藏了 ${n}。选择其中一个可重新显示。`,
+  groupContext: '分组背景', groupPrerequisites: '分组前置任务', groupLine: (title, deps) => `“${title}”：${deps}`,
   keys: '方向键移动 · [ ] 关联 · Esc 清除 · F 全图 · +/− 缩放',
   groupDeps: deps => `记录了自身的前置任务：${deps}`, noGroupDeps: '未记录分组前置任务', groupMetadata: '分组的前置任务是分组元数据。任务不会继承这些前置任务，它们也不会绘制为箭头。',
-  selectedMapTask: '所选依赖图任务', skippedHelp: '跳过的工作对后续任务而言不算已完成。',
-  closedPending: '计划关闭时报告为未开始。', pendingHelp: '报告为未开始。匹配当前修订前，已就绪状态会被隐藏。',
-  readyDeps: '所有已记录的前置任务均报告为已完成。“已就绪”仅描述已记录的前置任务。', readyNoDeps: '未记录前置任务。“已就绪”仅描述已记录的前置任务。',
-  skippedDeps: titles => `等待中：已记录的前置任务被跳过（${titles}），跳过的工作不算已完成。`,
+  selectedMapTask: '所选依赖图任务',
   notReported: '未报告', invalid: '无法读取报告的详情',
   counts: {
     task: ['个任务', '个任务', '个任务', '个任务'], arrow: ['条箭头', '条箭头', '条箭头', '条箭头'],
     prerequisite: ['个直接已记录的前置任务', '个直接已记录的前置任务', '个直接已记录的前置任务', '个直接已记录的前置任务'],
     dependent: ['个直接后续任务', '个直接后续任务', '个直接后续任务', '个直接后续任务'], related: ['个关联任务', '个关联任务', '个关联任务', '个关联任务'],
     upstream: ['个上游任务', '个上游任务', '个上游任务', '个上游任务'], downstream: ['个下游任务', '个下游任务', '个下游任务', '个下游任务'],
-    hidden: ['个关联任务', '个关联任务', '个关联任务', '个关联任务'], unfinished: ['个未完成的已记录前置任务', '个未完成的已记录前置任务', '个未完成的已记录前置任务', '个未完成的已记录前置任务'],
   },
 };
 const COPY: Record<InterfaceLanguage, typeof EN> = { en: EN, ru: RU, 'zh-CN': ZH };
@@ -638,11 +611,6 @@ export function prerequisiteCounts(fact: Pick<DerivedTask, 'prerequisites'> | un
   const all = [...seen.values()];
   const task = (s: Status) => all.filter(p => p.kind === 'task' && p.status === s).length;
   return { unfinished: all.filter(p => p.kind !== 'task' || p.status !== 'done').length, working: task('working'), blocked: task('blocked') };
-}
-/** "1 reported working, 1 explicitly blocked" (zero parts omitted); '' when both are zero. */
-export function prerequisiteStates(c: { working: number; blocked: number }, language: InterfaceLanguage = 'en'): string {
-  const text = COPY[language];
-  return [c.working ? text.prerequisiteState(mapNumber(c.working, language), true) : '', c.blocked ? text.prerequisiteState(mapNumber(c.blocked, language), false) : ''].filter(Boolean).join(language === 'zh-CN' ? '，' : ', ');
 }
 
 function mark(kind: Mark) {
@@ -1632,8 +1600,8 @@ export function createDependencyMapView(): DependencyMapView {
       if (!assumed && previewAvailable && canAssumeCompletion(selected.status)) {
         button(inspector, 'map-preview-start', previewCopy.start, () => setAssumed([id], true), 'ghost');
       }
-      const explain = readinessText(selected, fact, guidance, active, titleOf, !assumed && arrowCuesEligible(plan, v), language);
-      if (explain) inspector.append(el('p', 'ap-note', explain));
+      const note = readinessNote(selected, fact, guidance, language);
+      if (note) inspector.append(el('p', 'ap-note', note));
       const factsList = el('dl', 'ap-map-facts');
       const fact2 = (label: string, value: string | Node) => { const d = el('div'); d.append(el('dt', '', label)); const dd = el('dd'); dd.append(value); d.append(dd); factsList.append(d); };
       const child = childProgress(id);
@@ -1644,7 +1612,7 @@ export function createDependencyMapView(): DependencyMapView {
         fact2(c.reason, blockerPart(bl, 'reason', language));
         fact2(c.next, blockerPart(bl, 'nextAction', language));
       }
-      inspector.append(factsList);
+      if (factsList.firstChild) inspector.append(factsList);
       // Who: verified assignment, link-only and unverified context, reports and session activity,
       // each as its own recorded fact. Never “unassigned” for a missing projection.
       const who = attributionOf(id);
@@ -1675,26 +1643,39 @@ export function createDependencyMapView(): DependencyMapView {
         if (open) ws.append(open);
         inspector.append(ws);
       }
-      const relationList = (label: string, ids: readonly string[], none: string, testId: string, kindOf: 'upstream' | 'downstream',
+      // Relationships: one row per recorded task (mark, title, a short state line). Empty sections are
+      // left out. A dependent this task would unlock says so on its own row instead of its routine
+      // “waiting” word; a word dropped from view stays in the row's accessible name.
+      const unlockIds = new Set(unlocking(id)), unlockKeys = new Set(externalUnlocking(id));
+      const relationList = (label: string, ids: readonly string[], testId: string, kindOf: 'upstream' | 'downstream',
         stubs: { key: string; status: Status | null }[]) => {
+        const rows = ids.filter(rid => byId.has(rid));
+        if (!rows.length && !stubs.length) return null;
         const sec = testid(el('div', 'ap-map-rel'), testId);
         sec.dataset.related = kindOf;
-        const count = ids.length + stubs.length;
-        sec.append(el('h4', 'ap-map-rel-h', `${label} (${mapNumber(count, language)})`));
-        if (!count) { sec.append(el('p', 'ap-note', none)); return sec; }
+        sec.append(el('h4', 'ap-map-rel-h', label));
         const ul = el('ul', 'ap-map-rel-list');
-        for (const rid of ids) {
-          const r = byId.get(rid); if (!r) continue;
+        // Upstream rows always show their state; downstream rows skip the routine “waiting” word.
+        const sub = (word: string, quiet: boolean, unlocks: boolean, hidden: boolean) => {
+          const line = el('span', 'ap-map-rel-sub');
+          if (unlocks) line.append(el('span', 'ap-sr', `${word}${language === 'zh-CN' ? '，' : ', '}`), c.readyAfter);
+          else line.append(word);
+          if (hidden) line.append(c.hiddenSuffix);
+          else if (quiet && !unlocks) line.className = 'ap-sr';
+          return line;
+        };
+        for (const rid of rows) {
+          const r = byId.get(rid)!;
           const li = el('li');
           const rk = markOf(r, facts?.get(rid), guidance);
           const btn = testid(el('button', 'ap-map-rel-item'), `map-relation-${rid}`);
           btn.type = 'button';
           btn.append(mark(rk));
           const text = el('span', 'ap-map-rel-text');
-          text.append(el('span', 'ap-map-rel-title', r.title));
-          const sub = el('span', 'ap-map-rel-sub', stateWord(r, rk));
-          if (!visible.has(rid)) sub.append(c.hiddenSuffix);
-          text.append(sub);
+          const unlocks = kindOf === 'downstream' && unlockIds.has(rid);
+          if (unlocks) li.dataset.unlocks = '';
+          text.append(el('span', 'ap-map-rel-title', r.title),
+            sub(stateWord(r, rk), kindOf === 'downstream' && rk === 'waiting', unlocks, !visible.has(rid)));
           btn.append(text);
           btn.onclick = () => {
             // Reveal only what hides the requested task, then select it and move focus there.
@@ -1708,36 +1689,32 @@ export function createDependencyMapView(): DependencyMapView {
         for (const stub of stubs) {
           const li = testid(el('li', 'ap-map-rel-text'), 'map-external-stub');
           li.dataset.depState = stub.status ?? 'unknown';
-          li.append(el('span', 'ap-map-rel-title', stub.key), el('span', 'ap-map-rel-sub', stub.status ? marks[stub.status] : unknownLabel));
+          const unlocks = kindOf === 'downstream' && unlockKeys.has(stub.key);
+          if (unlocks) li.dataset.unlocks = '';
+          li.append(el('span', 'ap-map-rel-title', stub.key), sub(stub.status ? marks[stub.status] : unknownLabel, false, unlocks, false));
           ul.append(li);
         }
         sec.append(ul);
         return sec;
       };
       const upstream = layout ? edges.filter(([, b]) => b === id).map(([a]) => a) : [];
-      const downstream = layout ? edges.filter(([a]) => a === id).map(([, b]) => b) : [];
-      const order = (ids: string[]) => layout ? layout.order.filter(n => ids.includes(n)) : ids;
-      inspector.append(relationList(c.prerequisites, order(upstream), relations === null || relations?.coverage === 'partial' ? incompleteLabel : c.none, 'map-prerequisites', 'upstream',
-        externalPrereqs.filter(r => r.item === id).map(r => ({ key: externalKey(r.target), status: v.current ? r.observed?.status ?? null : null }))));
-      inspector.append(relationList(c.dependents, order(downstream), c.noDependents, 'map-dependents', 'downstream',
-        externalDependents.filter(r => r.item === id).map(r => ({ key: externalKey(r.dependent), status: v.current ? r.observed?.status ?? null : null }))));
-      const unlocks = [...order(unlocking(id)).map(titleOf), ...externalUnlocking(id)];
-      if (unlocks.length) {
-        const u = testid(el('div', 'ap-map-rel'), 'map-unlocks');
-        u.append(el('h4', 'ap-map-rel-h', c.unlocks));
-        u.append(el('p', 'ap-note', c.unlockHelp(unlocks.join('; '))));
-        inspector.append(u);
-      }
+      // An unlocked task is always a direct dependent; the union only guards against losing one.
+      const downstream = [...new Set([...(layout ? edges.filter(([a]) => a === id).map(([, b]) => b) : []), ...unlockIds])];
+      const order = (ids: string[]) => layout ? [...layout.order.filter(n => ids.includes(n)), ...ids.filter(n => !layout.order.includes(n))] : ids;
+      const prerequisites = relationList(c.prerequisites, order(upstream), 'map-prerequisites', 'upstream',
+        externalPrereqs.filter(r => r.item === id).map(r => ({ key: externalKey(r.target), status: v.current ? r.observed?.status ?? null : null })));
+      const dependents = relationList(c.dependents, order(downstream), 'map-dependents', 'downstream',
+        externalDependents.filter(r => r.item === id).map(r => ({ key: externalKey(r.dependent), status: v.current ? r.observed?.status ?? null : null })));
+      if (prerequisites) inspector.append(prerequisites);
+      if (dependents) inspector.append(dependents);
       // Ancestor groups' own recorded prerequisites: labelled group metadata, never task arrows.
       const owned = ancestors(id).filter(g => g.kind === 'group' && g.dependencies?.length);
       if (owned.length) {
         const g = testid(el('div', 'ap-map-rel'), 'map-group-prerequisites');
-        g.append(el('h4', 'ap-map-rel-h', c.groupContext));
-        for (const o of owned) g.append(el('p', 'ap-note', c.groupHelp(o.title, (o.dependencies ?? []).map(titleOf).join('; '))));
+        g.append(el('h4', 'ap-map-rel-h', c.groupPrerequisites));
+        for (const o of owned) g.append(el('p', 'ap-note', c.groupLine(o.title, (o.dependencies ?? []).map(titleOf).join('; '))));
         inspector.append(g);
       }
-      const hiddenRel = [...upstream, ...downstream].filter(r => !visible.has(r)).length;
-      if (hiddenRel) inspector.append(el('p', 'ap-note', c.hiddenHelp(count(hiddenRel, 'hidden'))));
     }
     if (canvasBox) canvasBox.append(inspector); else body.append(inspector);
     region.append(body);
@@ -2479,23 +2456,15 @@ export function createChangeMapFrame(): ChangeMapRenderer {
   };
 }
 
-/** `cues`: the picture is eligible for arrow state (active, unarchived, current), so the waiting
- * explanation may also name its reported-working and explicitly blocked direct prerequisites. */
-export function readinessText(item: ItemView, fact: DerivedTask | undefined, guidance: boolean, active: boolean, titleOf: (id: string) => string, cues = false, language: InterfaceLanguage = 'en'): string {
-  const c = COPY[language];
-  if (item.status === 'skipped') return c.skippedHelp;
-  if (item.status === 'blocked') return '';
-  if (item.status !== 'pending') return '';
-  if (!active) return c.closedPending;
-  if (!guidance) return c.pendingHelp;
-  const counts = prerequisiteCounts(fact), states = cues ? prerequisiteStates(counts, language) : '';
-  if (fact?.group === 'ready') return fact.prerequisites.length ? c.readyDeps : c.readyNoDeps;
-  if (fact?.group === 'skipped') {
-    const skipped = [...new Set(fact.prerequisites.flatMap(p => p.kind === 'task' && p.status === 'skipped' ? [p.plan ? `${p.plan}/${p.id}` : titleOf(p.id)] : []))];
-    return c.skippedDeps(skipped.join('; ')) + (states ? c.unfinishedStates(states) : '');
-  }
-  if (fact?.incomplete && !counts.unfinished) return INCOMPLETE_PREREQUISITES[language];
-  return c.waitingStates(mapCount(counts.unfinished, 'unfinished', language), states);
+/**
+ * The selected task's one readiness note, or ''. The status word and the prerequisite rows (each
+ * with its reported status) already say why a task is ready or waiting; the note covers only a
+ * pending task whose prerequisite evidence is incomplete while none is known to be unfinished.
+ */
+export function readinessNote(item: ItemView, fact: DerivedTask | undefined, guidance: boolean, language: InterfaceLanguage = 'en'): string {
+  if (item.status !== 'pending' || !guidance || !fact?.incomplete) return '';
+  if (fact.group === 'ready' || fact.group === 'skipped') return '';
+  return prerequisiteCounts(fact).unfinished ? '' : INCOMPLETE_PREREQUISITES[language];
 }
 
 /**

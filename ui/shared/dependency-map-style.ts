@@ -305,6 +305,7 @@ export const MAP_CSS = `
 .ap-map-rel-text{display:flex;flex-direction:column;min-width:0}
 .ap-map-rel-title{font-size:12.5px;line-height:1.35;overflow-wrap:anywhere}
 .ap-map-rel-sub{font-size:11px;color:var(--oc-muted)}
+.ap-map-rel li[data-unlocks] .ap-map-rel-sub{color:var(--oc-fg)}
 .ap-map-groups{padding-top:8px;border-top:1px solid var(--oc-border);font-size:12px}
 .ap-map-groups>summary{cursor:pointer;width:fit-content;max-width:100%;min-height:24px;font-weight:600}
 .ap-map-group-list{display:flex;flex-direction:column;gap:6px;margin:8px 0}
