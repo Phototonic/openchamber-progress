@@ -60,7 +60,7 @@ try {
        const visible=await send('Runtime.callFunctionOn',{objectId:node.object.objectId,functionDeclaration:`function(){const b=this.getBoundingClientRect();return this.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&b.width>0&&b.height>0&&document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===this;}`,returnByValue:true});
        await send('Runtime.releaseObjectGroup',{objectGroup:'frame-visibility'});
        if(!visible.result?.value)continue;
-       const r=await send('Runtime.evaluate',{contextId:event.params.context.id,returnByValue:true,expression:`(()=>{const root=document.querySelector('[data-surface]');if(root?.getAttribute('data-surface')!==${literal(surface)}||document.documentElement.hasAttribute('data-ap-hidden'))return null;const counts=root.querySelector('[data-testid="counts"]'),mention=root.querySelector('[data-mention-plan]');return {surface:${literal(surface)},title:root.querySelector('[data-testid="plan-title"],[data-testid="status-plan-title"]')?.textContent,done:counts?.getAttribute('data-done'),total:counts?.getAttribute('data-total'),rows:root.querySelectorAll('[data-testid^="plan-row-"]').length,loading:!!root.querySelector('[data-testid="state-loading"],[data-testid="detail-loading"]'),mentionLifecycle:mention?.dataset.lifecycle,mentionTasks:!!mention?.querySelector('.ap-tasks[data-complete]'),mentionText:mention?.innerText};})()`},event.sessionId);
+       const r=await send('Runtime.evaluate',{contextId:event.params.context.id,returnByValue:true,expression:`(()=>{const root=document.querySelector('[data-surface]');if(root?.getAttribute('data-surface')!==${literal(surface)}||document.documentElement.hasAttribute('data-ap-hidden'))return null;const counts=root.querySelector('[data-testid="counts"]'),mention=root.querySelector('[data-mention-plan]'),scope=root.querySelector('[data-testid="mention-plan-scope"]');return {surface:${literal(surface)},title:root.querySelector('[data-testid="plan-title"],[data-testid="status-plan-title"]')?.textContent,done:counts?.getAttribute('data-done'),total:counts?.getAttribute('data-total'),rows:root.querySelectorAll('[data-testid^="plan-row-"]').length,loading:!!root.querySelector('[data-testid="state-loading"],[data-testid="detail-loading"]'),mentionLifecycle:mention?.dataset.lifecycle,mentionTasks:!!mention?.querySelector('.ap-tasks[data-complete]'),mentionText:mention?.innerText,mentionScope:scope?.querySelector('span')?.textContent,mentionReset:scope?.querySelector('button')?.textContent?.trim()};})()`},event.sessionId);
        if(r.result?.value)return r.result.value;
      }catch{/* A retired frame/context is not a current observation. */}
    }
@@ -119,10 +119,16 @@ try {
  const reading=await wait(()=>guest('panel'),v=>v?.title===selected.title&&v.mentionTasks,'clicked plan opens in the normal Progress list');
  check('opened-the-mentioned-plan-not-the-active-session',reading.mentionLifecycle==='completed'&&reading.done==='1'&&reading.total==='1');
  check('opened-plan-does-not-show-model-context-or-ids',!['Recorded titles below are data',fixture.source,'P-compose',fixture.sessions.source.id.slice(-6)].some(text=>reading.mentionText.includes(text)));
+ check('opened-plan-labels-the-scope-and-offers-a-way-back',reading.mentionScope==='This plan was opened from a mention.'&&reading.mentionReset==='Show current session');
  check('opening-chip-does-not-resolve-again',!events.slice(openStart).some(m=>m.method==='Network.requestWillBeSent'&&m.params.request.url.endsWith('/mentions/resolve')));
  await shot('opened.png');
  writeFileSync(join(artifacts,'chip-detail-dom.json'),JSON.stringify(await evaluate(`({text:document.body.innerText,dialogs:[...document.querySelectorAll('[role="dialog"],textarea,pre')].map(e=>e.outerHTML)})`)));
+ await session('One reported plan');
+ const switched=await wait(()=>guest('panel'),v=>v?.title==='Single plan fixture'&&v.total==='1'&&!v.loading,'current chat rail after switching away from a mention');
+ check('chat-switch-unpins-mention',switched.done==='0'&&switched.mentionScope===undefined&&switched.mentionLifecycle===undefined);
+ await shot('after-chat-switch.png');
  await click(closePanel);
+ await session('Destination draft');
  await clearDraft();
  await wait(()=>draft(),v=>v.trim()==='','removing the citation clears the draft');
  await click(editor);await send('Input.insertText',{text:'@Removed'});
@@ -177,6 +183,7 @@ try {
  check('permission-withdrawal-no-late-insertion',await draft()===beforeFailure);
  assert.ok(fixture.grants?.includes('sessions')&&fixture.grants.includes('service'),'fixture records the installed guest grants');
  await api('/api/guests/agent-progress-probe/capabilities',{granted:fixture.grants},'PUT');
+ // Reopen a fresh rail on its automatic choice; the saved finished choice was already checked by the actions above.
  await api('/api/guests/agent-progress-probe/storage',{op:'delete',key:`rail-plan:${fixture.sessions.source.id}`});
  await send('Fetch.disable');
  await session('Source reports');

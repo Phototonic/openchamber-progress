@@ -22,6 +22,7 @@ const keyOf=(row:Row)=>{const {source,plan}=mentionAddress(row.id);return `${sou
 const planCode=async(s:Awaited<ReturnType<typeof serve>>,key='source-alpha/P')=>
   ((await(await search(s,key.split('/')[1])).json()).items as Row[]).find(r=>keyOf(r)===key)!.id;
 const address=(f:ReturnType<typeof mentionFixture>,plan='P')=>({source:f.alpha.id,plan,storeId:f.storeId});
+test('the public citation keeps its guide heading',()=>assert.match(readFileSync(new URL('../../docs/ui.md',import.meta.url),'utf8'),/^## Composer mentions and session actions\r?$/m));
 function evidence(file:string,data:unknown){if(process.env.EVIDENCE){mkdirSync(process.env.EVIDENCE,{recursive:true});writeFileSync(`${process.env.EVIDENCE}/${file}`,JSON.stringify(data,null,2)+'\n');}}
 
 test('authenticated POST reads: strict requests, fixed errors, source-qualified rows, pure complete English resolve',async()=>{

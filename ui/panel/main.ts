@@ -48,9 +48,9 @@ const ACTION_CHOICE = {
   'zh-CN': { chosen: '已选择的计划', automatic: '自动选择的计划' },
 } satisfies Record<InterfaceLanguage, { chosen: string; automatic: string }>;
 const MENTION_UNAVAILABLE = {
-  en: 'This plan is no longer available here.',
-  ru: 'Этот план здесь больше недоступен.',
-  'zh-CN': '此计划在这里已不可用。',
+  en: "This plan isn't available right now.",
+  ru: 'Сейчас этот план недоступен.',
+  'zh-CN': '此计划暂不可用。',
 } satisfies Record<InterfaceLanguage, string>;
 
 /**
@@ -336,6 +336,7 @@ startView<Ui>({
     const language = resolveLanguage('auto', env.locale), t = messages[language];
     if (vc.mentionReading) {
       root.append(el('h1', 'ap-sr', t.heading));
+      root.append(pinnedScope(vc, language));
       if (vc.mentionReading.state === 'ready') {
         const { plan, detail, snapshot, sourceVerified } = vc.mentionReading.value;
         const binding = snapshot?.identity.binding;
@@ -347,7 +348,11 @@ startView<Ui>({
         article.dataset.mentionPlan = '';
         root.append(article);
       } else if (vc.mentionReading.state === 'loading') root.append(loadingBlock(env.locale));
-      else root.append(testid(el('p', 'ap-note', MENTION_UNAVAILABLE[language]), 'mention-plan-unavailable'));
+      else {
+        const unavailable = testid(el('p', 'ap-note', MENTION_UNAVAILABLE[language]), 'mention-plan-unavailable');
+        unavailable.setAttribute('role', 'status');
+        root.append(unavailable);
+      }
       leaveFooter(vc);
       return;
     }
@@ -490,19 +495,20 @@ startView<Ui>({
 });
 
 const scopeCopy = {
-  en: { label: 'Progress for selected session', reset: 'Show current session', done: 'Showing the current session' },
-  ru: { label: 'Прогресс выбранной сессии', reset: 'Показать текущую сессию', done: 'Показана текущая сессия' },
-  'zh-CN': { label: '所选会话的进度', reset: '显示当前会话', done: '正在显示当前会话' },
+  en: { label: 'Progress for selected session', mention: 'This plan was opened from a mention.', reset: 'Show current session', done: 'Showing the current session' },
+  ru: { label: 'Прогресс выбранной сессии', mention: 'Этот план открыт из упоминания.', reset: 'Показать текущую сессию', done: 'Показана текущая сессия' },
+  'zh-CN': { label: '所选会话的进度', mention: '此计划是从提及中打开的。', reset: '显示当前会话', done: '正在显示当前会话' },
 } satisfies Record<InterfaceLanguage, Record<string, string>>;
 
 /**
- * The pinned scope of a session action, with its explicit local way back (also while the target is
+ * The pinned scope of an action or citation, with its explicit local way back (also while the target is
  * checking, unavailable or invalid). Focus that was on the reset goes to the resulting state's heading.
  */
 function pinnedScope(vc: ViewContext<Ui>, language: InterfaceLanguage) {
   const copy = scopeCopy[language];
-  const line = testid(el('div', 'ap-row ap-note'), 'session-action-scope');
-  if (vc.session) line.append(el('span', '', `${copy.label}: ${sessionLabel(vc.session.id, vc.live, language)}`));
+  const line = testid(el('div', 'ap-row ap-note'), vc.mentionReading ? 'mention-plan-scope' : 'session-action-scope');
+  if (vc.mentionReading) line.append(el('span', '', copy.mention));
+  else if (vc.session) line.append(el('span', '', `${copy.label}: ${sessionLabel(vc.session.id, vc.live, language)}`));
   if (vc.progressReset) {
     const reset = vc.progressReset;
     button(line, 'session-action-reset', copy.reset, () => {

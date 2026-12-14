@@ -1799,7 +1799,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     const tidyConfirm = tidyState?.confirmation;
     const partGeneration = cacheGeneration;
     const canReadPart = () => !disposed && partGeneration === cacheGeneration && currentScope() !== null && readScope === scopeKey(currentScope());
-    const pinned = sessionAction() ? JSON.stringify(item) : null;
+    const pinned = item.kind !== 'ordinary' ? JSON.stringify(item) : null;
     const inboxPanel = inbox && read && identity && readScope === scopeKey(currentScope()) ? inbox.panel() : null;
     const env: Env = {
       device: ctx?.device,
@@ -1816,7 +1816,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       openLinkedWorkUrl: openWebUrl,
     };
     const view: ViewContext<U> = {
-      host, ctx: ctx!, device: ctx?.device, session, directory, progressContext: targetState(), progressAction: pinned !== null, progressReset: pinned ? () => resetProgress(pinned) : undefined,
+      host, ctx: ctx!, device: ctx?.device, session, directory, progressContext: targetState(), progressAction: sessionAction(), progressReset: pinned ? () => resetProgress(pinned) : undefined,
       mentionReading: item.kind !== 'mention' ? undefined : !mentionDetail ? { state: 'loading' } :
         mentionDetail.ok ? { state: 'ready', value: mentionDetail } : { state: 'error', failure: mentionDetail.failure },
       health, read: readScope === scopeKey(currentScope()) ? read : null,
@@ -2406,7 +2406,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (key === resetItem) return;
       resetItem = null;
     }
-    if (key === JSON.stringify(item)) return;
+    if (key === JSON.stringify(item) && !(item.kind === 'mention' && mentionDetail?.ok === false)) return;
     item = next;
     if (ctx) changeItem();
   };
@@ -2460,7 +2460,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
     const first = !ctx;
     const integrationAccountChanged = !!ctx && ctx.connection?.account !== next.connection?.account;
-    const hostContextChanged = !first && (hostDirectory !== (next.directory ?? null) || hostSession?.id !== next.session?.id);
+    const hostSessionChanged = !first && hostSession?.id !== next.session?.id;
+    const hostContextChanged = hostSessionChanged || !first && hostDirectory !== (next.directory ?? null);
     if (!ctx || ctx.locale !== next.locale || ctx.surface !== next.surface || JSON.stringify(ctx.device) !== JSON.stringify(next.device)) versions.ctx++;
     // Ready's explicit item (including null for ordinary opening) is authoritative.
     // A pre-ready replay is retained only if an older snapshot omits the field.
@@ -2468,7 +2469,10 @@ export function startView<U>(spec: ViewSpec<U>) {
     hostDirectory = next.directory ?? null;
     if (first) {
       if ((!itemBeforeReady || next.item !== undefined) && spec.surface === 'panel') item = progressItem(next.item);
-    } else applyItem(next.item);
+    } else {
+      if (hostSessionChanged && item.kind === 'mention') resetProgress(JSON.stringify(item));
+      applyItem(next.item);
+    }
     if (returnSummary && ctx?.features?.deviceStorage !== next.features?.deviceStorage) {
       if (next.features?.deviceStorage !== true) retireReturnSummary();
       versions.ctx++;
@@ -2504,7 +2508,10 @@ export function startView<U>(spec: ViewSpec<U>) {
   host.onSession((next) => {
     const changed = hostSession?.id !== next?.id;
     hostSession = next ?? null;
-    if (changed && ctx && sessionAction()) revalidateAction();
+    if (changed && ctx) {
+      if (item.kind === 'mention') resetProgress(JSON.stringify(item));
+      else if (sessionAction()) revalidateAction();
+    }
     applyEffectiveContext();
   });
   host.onDirectory((next) => {

@@ -1,5 +1,6 @@
 // Pure validation for the panel's host-supplied items. The app owns their lifetime.
 import { citationToken, mentionCode } from '../../shared/mention-citation.ts';
+import { PANEL_ID } from './config.ts';
 import { projectFor, type LiveSnapshot } from './live.ts';
 import { directoryKey } from './path.ts';
 import type { StoreRead } from './model.ts';
@@ -16,7 +17,7 @@ export function progressItem(value: unknown): ProgressItem {
   const v = value as Record<string, unknown>;
   // The host passes the selected citation and its already-resolved model text.
   // Never trust the snapshot text as a reading or use the short code alone.
-  if (v.providerId === 'agent-progress-probe' && v.action === undefined && (v.kind === undefined || v.kind === 'issue')) {
+  if (v.providerId === PANEL_ID && v.action === undefined && (v.kind === undefined || v.kind === 'issue')) {
     const token = citationToken(v.url);
     if (token && mentionCode(v.id)) return { kind: 'mention', code: v.id, token };
   }

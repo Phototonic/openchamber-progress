@@ -962,6 +962,7 @@ reads specified in [OpenSpec change reading](#openspec-change-reading-additive-v
   items and contributions in stable stored order; links are current. Return each
   nested nextCursor verbatim as cursor; stop when both are null. If plan.revision
   changes across pages, restart the selected detail read instead of mixing revisions.
+  A composer citation passes `mention` and `citation` in place of `source` and `plan`.
 - `/v1/document?source=ID&plan=ID&cursor=0&capture=NUMBER`: `{...Envelope,...DocumentRead}`;
   capture is optional on first read; pin returned captureId on continuation pages
   to avoid mixed document versions. Historical capture returns historical-capture

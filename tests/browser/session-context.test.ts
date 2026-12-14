@@ -189,17 +189,54 @@ test('opening a composer mention reads only its source-qualified plan, not the c
       }
       await settle();
       assert.equal(c.vc.progressAction, false, order);
+      assert.equal(typeof c.vc.progressReset, 'function');
       assert.equal(c.vc.progressContext, null);
       assert.equal(c.vc.mentionReading?.state, 'ready');
       if (c.vc.mentionReading?.state === 'ready') assert.equal(c.vc.mentionReading.value.plan.key, `${SRC}/P-A`);
       assert.equal(c.vc.read, null);
       assert.deepEqual(c.requests.slice(before).map(q => [q.method, q.path, q.query]),
         [['GET', '/v1/plan', {mention: mention.id, citation: 'a'.repeat(32), planRelations: '1'}]], order);
-      c.listeners.item(null); await settle();
+      c.vc.progressReset!(); await settle();
+      c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
       assert.equal(c.vc.mentionReading, undefined);
       assert.equal(c.vc.session?.id, 'B');
     } finally { c.stop(); }
   }
+});
+
+test('switching chats retires a held mention read and restores ordinary session scope', async () => {
+  for (const via of ['session', 'ready']) {
+    const c = controller(), held = deferred<GuestRequestResult>();
+    c.intercept((q, next) => q.path === '/v1/plan' && q.query?.mention ? held.promise : next());
+    try {
+      c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
+      assert.equal(c.vc.mentionReading?.state, 'loading');
+      if (via === 'session') c.listeners.session({ id: 'A' });
+      else c.ready('A', '/fixture/Alpha', 'fixture', undefined, mention);
+      await settle();
+      assert.equal(c.vc.session?.id, 'A');
+      assert.equal(c.vc.mentionReading, undefined);
+      assert.equal(c.vc.progressReset, undefined);
+      assert.equal(c.vc.read?.plans[0]?.id, 'P-A');
+      held.resolve(response(planPage(row, items, []))); await settle();
+      c.listeners.item(mention); await settle();
+      assert.equal(c.vc.mentionReading, undefined, 'a late result or retained item cannot re-pin the reading');
+    } finally { held.resolve(response(planPage(row, items, []))); c.stop(); }
+  }
+});
+
+test('the same mention retries after a failed point read but does not refresh a success', async () => {
+  const c = controller();
+  let attempts = 0;
+  c.intercept((q, next) => q.query?.mention && ++attempts === 1 ? Promise.resolve(response({error:'storage'},503)) : next());
+  try {
+    c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
+    assert.equal(c.vc.mentionReading?.state, 'error');
+    c.listeners.item(mention); await settle();
+    assert.equal(c.vc.mentionReading?.state, 'ready');
+    c.listeners.item(mention); await settle();
+    assert.equal(attempts, 2);
+  } finally { c.stop(); }
 });
 
 test('a missing mention plan never falls back to the active session or the captured context', async () => {
