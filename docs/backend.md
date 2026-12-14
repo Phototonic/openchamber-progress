@@ -1602,10 +1602,22 @@ This integration proof does not establish model compliance, desktop-native
 OpenChamber/AppImage behavior, or cross-version support. Historical checks below
 are not recertified by these runs.
 
-Portable CI/package checks are separate from native-host certification. The full
-`bun run check` aggregate is **blocked/not green** by an independent native
-subagent/desktop family outside this capsule fix. Passing focused and portable
-checks do not waive or certify that family, installation or a release.
+### Full check status
+
+`bun run check` builds all entries, typechecks the backend, runs the full backend
+test glob, then assembles and verifies packages if the tests pass. Portable CI
+excludes the external-runtime tests; passing it does not substitute for the
+aggregate. See [package and integration checks](../CONTRIBUTING.md#package-and-integration-checks).
+
+On source revision `42b5dfa` (Node 24.22.2, Bun 1.4.5), the frozen install
+passed. The first `bun run check` stopped before packaging because the native
+resume-compaction test requires an explicit phase. With
+`PROGRESS_RESUME_PHASE=regression`, resume compaction passed, but the aggregate
+exited 1: 1,756 passed, 1 failed, 38 skipped and 2 todo. The built-in profile of
+the native sub-agent regression failed at the atomic finish stage (reported as
+a bounded runtime operation); the native UI journey, Slim profile and cleanup
+completed. The cause remains unconfirmed. Package assembly, package verification
+and the host installer gate were not reached.
 
 ### Retired extension update route
 

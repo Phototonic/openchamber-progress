@@ -268,8 +268,9 @@ for preference scope, translation boundaries and isolated rendered-browser check
 The neutral manifest contribution was exercised on isolated **Linux OpenChamber
 web 2.7.1**, independent **OpenCode 2.2.7**, **Node 24.22.2**, **Bun 1.3.14** and
 disposable Chromium. The native transcript name was confirmed as
-`agent_progress_report` before adding the rule. SDK **2.7.0**, plugin SDK **2.1.4**,
-the **>=2.7.1** host floor, grants and shipped runtime entries remain unchanged.
+`agent_progress_report` before adding the rule. That candidate kept SDK
+**2.7.0**, plugin SDK **2.1.4**, its then-current **>=2.7.1** host floor, grants
+and shipped runtime entries.
 
 ```sh
 timeout -k 10 600 node --experimental-strip-types tests/fixtures/managed-companion-host.ts \
@@ -319,27 +320,31 @@ the reference ID and title; Agent Progress uses a short opaque ID rather
 than the local source and plan keys. The distribution still requires
 **OpenChamber 2.8.2 or later**.
 
-The composer fixture targets isolated Linux **OpenChamber web 2.8.2** with
-independent **OpenCode 2.2.7**. This is web/Linux evidence, not Electron, native
-Windows, phone or relay certification.
+The real-host driver passed **27/27** at `7ce9cad` ([#379](https://github.com/Phototonic/openchamber-progress/pull/379),
+merged as `42b5dfa`) on isolated Linux **OpenChamber web 2.8.2**, the supported
+floor, and independent **OpenCode 2.2.7**. This is web/Linux evidence, not
+Electron, native Windows, phone or relay certification.
 
-The real-host driver is `tests/browser/plan-composer-qa.ts`. Supply only a fresh
+Supply the [real-host driver](../tests/browser/plan-composer-qa.ts) with a fresh
 credential-free host and fixture, never a live profile:
 
 ```sh
-timeout 600 node --experimental-strip-types tests/browser/plan-composer-qa.ts --artifacts <local-evidence> --host-url <isolated-loopback-host> --fixture <disposable-fixture.json> --control-url <disposable-loopback-control> --chromium <installed-browser>
+timeout -k 10 600 node --experimental-strip-types tests/browser/plan-composer-qa.ts \
+  --artifacts "$ARTIFACTS" --host-url "$HOST_URL" --fixture "$FIXTURE" \
+  --control-url "$CONTROL_URL" --chromium "$CHROMIUM_PATH"
 ```
 
-The fixture uses synthetic HOME/all XDG roots, a throwaway host/CLI installation,
-a credential-free scripted provider and a rootless loopback-only namespace. It
-loads the current shipped service/background bytes, seeds reports through Store
-operations using real unprompted sessions, and explicitly supplies verified test
-bindings. That binding technique is test setup, not automatic source discovery
-or installation acceptance. The actual web UI is enabled, not API-only. The
-extension never sends. After recording zero provider calls for all extension
-journeys, the harness acts as the user and sends one chip to the local scripted
-provider to verify its outgoing context. No remote or paid model is called.
-Owned processes and temporary profiles are removed.
+Build the tested revision and start a throwaway host and CLI with synthetic
+HOME and all XDG roots in a rootless loopback-only network namespace. Enable the
+actual web UI and load the built extension; do not use an API-only host. Seed
+reports through Store operations using real unprompted sessions and explicit
+verified test bindings, then point `FIXTURE` at the resulting synthetic session
+and plan identifiers. `HOST_URL` and `CONTROL_URL` must address the disposable
+web UI and scripted-provider control endpoint over loopback. The test bindings
+are fixture setup, not automatic source discovery or installation acceptance.
+The extension journeys made **zero provider calls**; the harness made **one**
+credential-free local scripted send to verify the outgoing context. No remote
+or paid model was called. Remove owned processes and temporary profiles.
 
 Coverage includes the real `@` rows and chip, selection-time resolution compared
 with the service, removed-target refusal, the host's session **Export** submenu
@@ -369,8 +374,48 @@ the folder and sibling ZIP must both receive `host-too-old` with the candidate's
 declared floor, without registration. Use synthetic HOME/all XDG roots, as for
 supported installs.
 Use the selected candidate's manifest and explicit host-version gate for support
-and installation claims. Full portable CI is separate from these host checks;
-its five native-runtime exclusions remain unchanged.
+and installation claims. The 27/27 composer result does not include a
+below-floor installer refusal run. Full portable CI is separate from these host
+checks; its five native-runtime exclusions remain unchanged.
+
+## Current rendered and native activity verification
+
+### Measured browser and Orca checks
+
+On `dev` revision `4416e05`, the synthetic Chromium `large-plan` driver passed
+78 assertions and 26 gates. The first `dependency-map-large` run missed the
+500 ms select/inspect budget at 505 ms; an unchanged repeat passed
+at 476 ms with 97 assertions. The isolated Orca driver passed all six speech
+outcomes; it records dispatched text, not heard audio. See the
+[contributor recipes](../CONTRIBUTING.md#portable-ci--fresh-disposable-checkout-only).
+These checks do not certify a native host, physical phone or other screen reader.
+
+The synthetic Setup and Troubleshooting illustrations received a separate
+privacy check for visible text and metadata.
+
+### Current native sub-agent regression
+
+On `dev` revision `4416e05`, the native activity regression passed with
+built-in and Slim 2.2.25 profiles on isolated Linux OpenChamber 2.10.0
+(AppImage), checksum-verified independent OpenCode 2.2.7 and Node 24.22.2.
+The built-in profile rendered the native rail, Work Status and page; the
+reporting child's own finished row showed its handoff, and cleanup passed.
+
+Provision a separate extracted AppImage and a checksum-verified independent
+CLI at the locations expected by the [regression fixture](../tests/fixtures/subagent-activity-regression.ts)
+and its [host launcher](../tests/browser/subagent-activity-host.ts). It also needs an authorized
+Wayland socket, rootless loopback isolation and the Slim 2.2.25 package in
+the Bun cache. Run the regression without `SUBAGENT_ACTIVITY_BACKEND_ONLY` or
+the exploratory probe phase:
+
+```sh
+OPENCODE_BINARY="$INDEPENDENT_OPENCODE_BINARY" EVIDENCE="$ARTIFACTS" \
+  timeout -k 10 680 node --experimental-strip-types --test tests/backend/subagent-activity-runtime.test.ts
+```
+
+Use fresh private artifacts and require native surfaces, the correct child's
+handoff and cleanup; a backend-only run cannot stand in for native UI evidence.
+This is not an installer, Windows, relay or model-compliance check.
 
 ## Post-release 1.1.1 checks — 2026-11-12
 
@@ -493,7 +538,7 @@ As of **2026-11-02**, inspection of the pinned `@opencode/plugin`/client/schema
 task/todo/planner contract to mirror: no task create/update/remove/reorder events,
 task status, dependency edges, native task identity or task-list revision semantics.
 These SDK types are distinct from the **2.2.2** native test host (see the
-[current native proof pin](#current-native-proof-pin--222)) and the installed host
+[native proof baseline](#current-native-proof-baseline--222)) and the installed host
 observed at **2.2.0**. This finding is version-qualified, not a claim about every
 runtime or third-party tool.
 
@@ -831,6 +876,12 @@ prepared for the native runner; Linux checks alone do **not** establish that it
 passes or identify a reporter's particular Windows syscall failure. A passing
 run does not certify Windows desktop host installation or managed companion delivery.
 
+The intermittent Setup connection reset remains open: six dispatch runs after
+[#368](https://github.com/Phototonic/openchamber-progress/pull/368) added tracing
+did not reproduce it. The separate OpenSpec exit-1 diagnostics landed in
+[#364](https://github.com/Phototonic/openchamber-progress/pull/364) after a command
+exited 1 despite producing valid JSON; the cause is still unknown.
+
 The native implementation adds no separate binary or compilation requirement for
 users. It uses the existing bundled JavaScript, ordinary Windows file identity
 checks, with no ACL or ownership query and no child process for Setup, health or
@@ -1039,10 +1090,11 @@ and overlapping starts conservatively omit recovery. There is no new timer,
 persistence or guarantee for background precomputation. Both delivery orders and
 retirement/replay/cap boundaries are deterministic unit/installed-adapter coverage.
 
-With the 2.2.2 native re-pin in place, the full `bun run check` aggregate passes
-on this branch: **331 passed, 0 failed, 18 Windows-only skips**, including the
-native subagent/desktop family. Earlier blocked-status statements are historical.
-This result does not claim a desktop installation.
+With the 2.2.2 native re-pin in place, the historical `bun run check` aggregate
+reported **331 passed, 0 failed, 18 Windows-only skips**, including the native
+sub-agent/desktop family. See the
+[current aggregate status](backend.md#full-check-status) for the later source
+revision. Neither result certifies a desktop installation.
 
 **Known replay limitation:** pinned2.1.4 event subscriptions are volatile/live-only,
 with no replay controls, and the production plugin uses the native in-process
@@ -1368,12 +1420,13 @@ Two important limits apply to this host version:
 - A native interrupted execution produced SDK `idle` with raw outcome `completed`.
   That SDK value cannot distinguish success from cancellation; treat the
   unsupported end reason as unknown, never as successful completion.
-- During an observed roughly ten-second native-process outage, SDK reads still
-  returned cached `ready` coverage and `running`. Readiness is not a heartbeat or
-  proof of connection. Do not renew per-child freshness from repeated reads,
-  unchanged snapshots, title changes or another child's activity. Same-endpoint
-  restart retained IDs/parentage and yielded idle with unknown outcome, not proof
-  that the lost turn succeeded. Native last-completed outcome can also be stale.
+- In this historical probe, SDK reads returned cached `ready` and `running` for
+  roughly ten seconds while the native process was down. `ready` is coverage,
+  not a connection heartbeat. The current roster gates host activity on
+  current coverage and execution-scoped transitions, not a per-child expiry
+  timer. Same-endpoint restart retained IDs/parentage and yielded idle with an
+  unknown outcome; it did not prove the lost turn succeeded. The current
+  native regression does not certify sustained transport outage behaviour.
 
 These are supported observations with cancellation/liveness limitations, not a
 new activity archive or alternate API. Explicit reporting/linking remains the

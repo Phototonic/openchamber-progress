@@ -45,9 +45,9 @@ For driver repairs, run the affected journeys to the end and update the verifica
 ## 5. Compatibility and acceptance
 
 - [ ] 5.1 Confirm supported guest call behaviour, then retire the compatibility reply, obsolete positive checks and guide promises. Test the former URL against the real service, current guests against an older service and packaged behaviour.
-- [ ] 5.2 Run measured large-plan and large-map checks and headed speech checks on the integrated guests. Check the two synthetic Setup and Troubleshooting illustrations for private text and metadata.
-- [ ] 5.3 Exercise the composer on an isolated web host and the corrected sub-agent check on its native host. Document the recipes used, limitations and release-journey prerequisites. Account explicitly for any unavailable optional proof without treating it as passed.
-- [ ] 5.4 Reconcile the backend aggregate status, UI known gaps and contributor verification instructions with current evidence. Distinguish historical runs, emulation and native observations.
+- [x] 5.2 Run measured large-plan and large-map checks and headed speech checks on the integrated guests. Check the two synthetic Setup and Troubleshooting illustrations for private text and metadata.
+- [x] 5.3 Exercise the composer on an isolated web host and the corrected sub-agent check on its native host. Document the recipes used, limitations and release-journey prerequisites. Account explicitly for any unavailable optional proof without treating it as passed.
+- [x] 5.4 Reconcile the backend aggregate status, UI known gaps and contributor verification instructions with current evidence. Distinguish historical runs, emulation and native observations.
 - [ ] 5.5 Check the rail and board on a physical phone with the software keyboard and screen-reader speech and in real forced colours. Resolve regressions and recheck affected surfaces.
 
 ## 6. Prepare the patch

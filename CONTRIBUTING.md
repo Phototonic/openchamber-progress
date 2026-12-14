@@ -208,6 +208,18 @@ repository root with those variables; keep port 47851 free for cleanup. The
 drivers use disposable profiles and synthetic fixtures, not a live host. On
 failure, CI retains screenshots and result files for seven days.
 
+To measure the large List and Map fixtures after the build, run the same driver
+once for each mode with a fresh artifact directory:
+
+```sh
+node --experimental-strip-types tests/browser/plan-task-search-qa.ts \
+  --only "$MODE" --measure --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS"
+```
+
+Set `MODE` to `large-plan` or `dependency-map-large`. Record the revision and any
+budget miss alongside a repeat, even when the unchanged repeat passes. These
+are local synthetic-browser measurements, not a latency guarantee.
+
 For the isolated Orca speech-text check, run
 `node --experimental-strip-types tests/browser/dependency-map-orca.ts --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS"`
 after the build, with Orca, Xvfb, xdotool, AT-SPI and speech-dispatcher installed.
@@ -215,6 +227,12 @@ Use a fresh artifact directory and check all six results in `steps.json`.
 The private display uses Orca's actual speech dispatch text, not audio perceived
 by a listener. Missing prerequisites, a setup failure or `--probe` are not a
 full speech result.
+
+For the [native sub-agent regression](docs/compatibility.md#current-native-sub-agent-regression)
+and [real-host composer driver](docs/compatibility.md#plan-composer-fixture-coverage),
+use disposable installations, synthetic HOME/XDG roots and a credential-free
+local scripted provider. Reuse the fixture recipe, not a running host or a
+profile from another run.
 
 Only `main` pushes can publish releases. A `dev` push runs portable checks but is never release-eligible; its publish job may appear as skipped. Accept the source on `dev` first, then prepare a promotion commit containing that source and its built outputs. Run the required host gates on the promotion checkout before its PR into `main` merges.
 
@@ -281,6 +299,12 @@ in folder, ZIP and Git distributions; it runs only when a session action is invo
 Assembly writes the extension and companion folders/ZIPs under `build/artifacts/`; these are local outputs, not files to commit. Verification exercises those folders and ZIPs, checks entries/versions, and runs isolated service and companion lifecycle checks.
 
 `bun run check` combines the full runtime build, root typecheck, backend tests, package assembly, and package verification. It **does not** include the UI typecheck or browser tests. Use it for relevant integration changes, not as a mandatory gate for a typo or documentation-only PR.
+
+Set `PROGRESS_RESUME_PHASE=regression` for `bun run check`; the native resume
+test rejects an unset phase before exercising compaction. Prepare the
+[independent CLI](docs/compatibility.md#progress-resume-capsule-verification)
+and [native host fixtures](docs/compatibility.md#current-native-sub-agent-regression)
+and set `EVIDENCE` to a fresh private directory.
 
 The actual OpenChamber folder/ZIP installer check runs only when `AGENT_PROGRESS_HOST_MODULE` points to an isolated OpenChamber 2.8.2 web package's `build/server/lib/guests/install.js`. That module is not supplied by this repository; use an unmodified extracted host package with its own manifest and dependencies. For the separate below-floor refusal check, use an isolated older host installer with `--expect-refusal`. Without a supplied module, package verification reports the host check as not run; do not claim host installation was tested. A supplied wrong or unloadable module fails the gate rather than skipping it. The Git-distribution gate also needs the 2.8.2 module and a disposable source-tree projection: see [distribution validation](docs/setup.md#git-distribution-validation-and-main-promotion). Neither gate authorizes installation into a real host.
 
