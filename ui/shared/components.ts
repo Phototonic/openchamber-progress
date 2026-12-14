@@ -81,6 +81,7 @@ const RUSSIAN = {
   'Showing all tasks so this task is visible.': 'Показаны все задачи, чтобы была видна эта задача.',
   'Show prerequisite: {title}': 'Показать предпосылку: {title}', 'A group, not a task: it can’t count as done': 'Это группа, а не задача: её нельзя считать выполненной',
   'Prerequisite task unavailable': 'Задача-предпосылка недоступна',
+  'Task in another plan': 'Задача из другого плана',
   'Decision': 'Решение', 'Dependency': 'Зависимость', 'Review': 'Проверка', 'External': 'Внешнее', 'Other': 'Другое',
   'Wait category: ': 'Категория ожидания: ', 'Category unknown': 'Категория неизвестна', 'The report used a category this version doesn’t recognize.': 'В отчёте указана категория, неизвестная этой версии.',
   'Unknown': 'Неизвестно', 'Unavailable': 'Недоступно',
@@ -197,6 +198,7 @@ const CHINESE: Record<CopyKey, string> = {
   'Showing all tasks so this task is visible.': '已显示全部任务，以便查看此任务。',
   'Show prerequisite: {title}': '显示前置任务：{title}', 'A group, not a task: it can’t count as done': '这是分组而非任务，不能计为已完成',
   'Prerequisite task unavailable': '前置任务不可用',
+  'Task in another plan': '其他计划中的任务',
   'Decision': '决策', 'Dependency': '依赖', 'Review': '审阅', 'External': '外部', 'Other': '其他',
   'Wait category: ': '等待类别：', 'Category unknown': '类别未知', 'The report used a category this version doesn’t recognize.': '报告使用了此版本无法识别的类别。',
   'Unknown': '未知', 'Unavailable': '不可用',
@@ -343,6 +345,8 @@ export interface Env {
   boundSource: string | null;
   /** Recorded sources the store does not mark verified; their plans show an unverified identity. */
   unverifiedSources: ReadonlySet<string>;
+  /** Citation readings show descriptive labels instead of internal identifiers. */
+  hideIdentifiers?: boolean;
   /** The last read succeeded and capture is on; together with an active plan this gates motion. */
   view: { fresh: boolean; captureEnabled: boolean };
   childNeedsYou?: ChildNeedsYou;
@@ -1176,7 +1180,7 @@ function reasonsLine(item: ItemView, who: Attribution, locale: InterfaceLanguage
  */
 export function recordedLabel(plan: PlanView, env: Env): SessionLabel {
   const live = trustedSource(plan, env) ? env.live : EMPTY_LIVE;
-  return (id, grammar) => sessionLabel(id, live, env.locale, grammar);
+  return (id, grammar) => sessionLabel(id, live, env.locale, grammar, env.hideIdentifiers);
 }
 
 const participantKey = (f: ParticipantFilter) => (f.kind === 'session' ? `s:${f.sessionId}` : f.kind);
@@ -1615,17 +1619,24 @@ function navLink(plan: PlanView, itemId: string, text: string, name: string) {
 /** Status glyph whose meaning is spoken by the adjacent status text instead. */
 const quietGlyph = (status: ItemView['status'], locale: InterfaceLanguage) => statusMark(status, { decorative: true, className: 'ap-glyph', locale });
 
-function prerequisiteRow(plan: PlanView, p: Prerequisite, locale: InterfaceLanguage) {
+const externalTaskLabel = (env: Env, source: string, plan: string, item: string) =>
+  env.hideIdentifiers ? say('Task in another plan', env.locale) : `${source}/${plan}/${item}`;
+
+function prerequisiteRow(plan: PlanView, p: Prerequisite, env: Env) {
+  const { locale } = env;
   const li = el('li', 'ap-ready-dep');
   li.dataset.dep = p.id;
   li.dataset.depState = p.kind === 'task' ? p.status : p.kind;
   if (p.kind === 'external') {
     li.dataset.depState = p.status ?? 'unknown';
-    li.append(el('code', 'ap-ready-ref', `${plan.sourceId}/${p.plan}/${p.id}`), el('span', p.status ? 'ap-muted' : 'ap-doc-warn', p.status ? statusLabel(p.status, locale) : say('Unknown', locale)));
+    li.append(el(env.hideIdentifiers ? 'span' : 'code', 'ap-ready-ref', externalTaskLabel(env, plan.sourceId, p.plan, p.id)), el('span', p.status ? 'ap-muted' : 'ap-doc-warn', p.status ? statusLabel(p.status, locale) : say('Unknown', locale)));
   }
   else if (p.kind === 'task') li.append(quietGlyph(p.status, locale), navLink(plan, p.id, p.title, say('Show prerequisite: {title}', locale, { title: p.title })), el('span', 'ap-muted', statusLabel(p.status, locale)));
   else if (p.kind === 'not-task') li.append(el('span', 'ap-ready-ref', p.title), el('span', 'ap-doc-warn', say('A group, not a task: it can’t count as done', locale)));
-  else li.append(el('code', 'ap-ready-ref', p.id), el('span', 'ap-doc-warn', say('Prerequisite task unavailable', locale)));
+  else {
+    if (!env.hideIdentifiers) li.append(el('code', 'ap-ready-ref', p.id));
+    li.append(el('span', 'ap-doc-warn', say('Prerequisite task unavailable', locale)));
+  }
   return li;
 }
 
@@ -1968,15 +1979,15 @@ function rowFacts(p: Paint, row: ProgressRow) {
   else {
     const ul = el('ul', 'ap-ready-deps');
     ul.setAttribute('aria-label', say('Prerequisites of {title}', locale, { title: item.title }));
-    for (const pr of prereqs) ul.append(prerequisiteRow(p.plan, pr, locale));
-    add(needsTerm, ul, prereqs.map((pr) => pr.kind === 'external' ? `${p.plan.sourceId}/${pr.plan}/${pr.id} (${pr.status ? statusLabel(pr.status, locale) : say('Unknown', locale)})`
-      : pr.kind === 'task' ? `${pr.title} (${statusLabel(pr.status, locale)})` : pr.kind === 'not-task' ? `${pr.title} (${say('a group', locale)})` : `${pr.id} (${say('unavailable', locale)})`).join('; '));
+    for (const pr of prereqs) ul.append(prerequisiteRow(p.plan, pr, p.env));
+    add(needsTerm, ul, prereqs.map((pr) => pr.kind === 'external' ? `${externalTaskLabel(p.env, p.plan.sourceId, pr.plan, pr.id)} (${pr.status ? statusLabel(pr.status, locale) : say('Unknown', locale)})`
+      : pr.kind === 'task' ? `${pr.title} (${statusLabel(pr.status, locale)})` : pr.kind === 'not-task' ? `${pr.title} (${say('a group', locale)})` : p.env.hideIdentifiers ? say('Prerequisite task unavailable', locale) : `${pr.id} (${say('unavailable', locale)})`).join('; '));
   }
   if (p.entries.get(item.id)?.incomplete) dl.append(el('p', 'ap-doc-warn', say('A recorded prerequisite is unavailable, so this task can’t be shown as ready.', locale)));
   // Unlocks next: tasks whose last unfinished recorded prerequisite this is (if it were reported done).
   const facts = p.dependencyTasks?.get(item.id);
   const unlocks = [...facts?.unlocksNext ?? []].map((id) => p.byId.get(id)).filter((i): i is ItemView => !!i);
-  const external = facts?.externalUnlocks?.map(u => `${p.plan.sourceId}/${u.plan}/${u.item}`) ?? [];
+  const external = facts?.externalUnlocks?.map(u => externalTaskLabel(p.env, p.plan.sourceId, u.plan, u.item)) ?? [];
   if (unlocks.length || external.length) {
     const ul = el('ul', 'ap-ready-deps');
     ul.setAttribute('aria-label', say('Tasks {title} would unlock', locale, { title: item.title }));

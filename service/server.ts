@@ -1,7 +1,8 @@
 import http from 'node:http';
 import path from 'node:path';
 import { MENTIONS_SEARCH_PATH, MENTIONS_RESOLVE_PATH, SESSION_EVENTS_PATH } from '@openchamber/sdk';
-import { mentionBody, searchMentions, resolveMention } from './mentions.ts';
+import { mentionAddress, mentionBody, searchMentions, resolveMention } from './mentions.ts';
+import { mentionCode, mentionToken } from '../shared/mention-citation.ts';
 import { decodeTurnEvent, type OnTurnEvent } from './turn-event-ingress.ts';
 import type { TurnObservations } from './turn-observations.ts';
 import { GRAPH_LIMITS } from '../shared/plan-graph.ts';
@@ -141,7 +142,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         // Resolve pages across awaits; take the current Store per page because a concurrent request may have reopened it.
         let held:Store|undefined=active.store;
         const acquire=()=>{const s=held??(setup?setup.current().store:store);held=undefined;if(!s)throw new ProgressError('storage');return s;};
-        return answer(200,search?searchMentions(active.store,body.query as string,body.directory as string|null,alive):await resolveMention(acquire,body.id as string,alive));
+        return answer(200,search?searchMentions(active.store,body.query as string,body.directory as string|null,alive):await resolveMention(acquire,mentionAddress(body.id as string),alive));
       }
       graphRoute=url.pathname==='/v1/plan-graph';
       inboxRoute=url.pathname==='/v1/needs-you'||url.searchParams.has('needsYou');
@@ -285,7 +286,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
       routes['/v1/needs-you']=['storeId','binding','source','cursor','limit','timing'];
       routes['/v1/plans'].push('needsYou','needsYouTiming','delegationIntent','childPlanProgress');
       routes['/v1/search-state'].push('needsYou','needsYouTiming','planRelations');
-      routes['/v1/plan'].push('delegationIntent','reportedDurations','planRelations');
+      routes['/v1/plan'].push('delegationIntent','reportedDurations','planRelations','mention','citation');
       routes['/v1/plan-graph']=['storeId','binding','source','plan','revision','cleanupRev'];
       routes['/v1/document-comparison']=['storeId','binding','source','plan','cleanupRev','before','after'];
       const activity = url.pathname === '/v1/history' && url.searchParams.has('through');
@@ -347,7 +348,13 @@ export function createProgressServer(store: Store | undefined, token: string, un
         const annotated=observed.map((plan,index)=>plan.turnObservation?{...data[index],turnObservation:plan.turnObservation}:data[index]);
         return answer(200,{...body,data:annotated},body);
       }
-      const source = text('source',true)!; const plan = text('plan',true)!;
+      const mention = url.searchParams.get('mention'), citation = url.searchParams.get('citation');
+      let address: ReturnType<typeof mentionAddress> | undefined;
+      if (mention !== null || citation !== null) {
+        if (!mentionCode(mention) || !mentionToken(citation) || url.searchParams.has('source') || url.searchParams.has('plan')) throw new ProgressError('invalid');
+        address = mentionAddress(mention, citation);
+      }
+      const source = address?.source ?? text('source',true)!; const plan = address?.plan ?? text('plan',true)!;
       if (graphRoute) {
         const pin = (key: string, min: number) => { const v=url.searchParams.get(key);if(v===null||!/^\d{1,16}$/.test(v)||!Number.isSafeInteger(Number(v))||Number(v)<min)throw new ProgressError('invalid');return Number(v); };
         return answer(200,currentStore.planGraph({storeId:text('storeId',true)!,binding:parseCaptureBinding(url.searchParams.get('binding')),source,plan,revision:pin('revision',1),cleanupRev:pin('cleanupRev',0)}));
@@ -367,6 +374,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(relations!==null&&relations!==String(PLAN_RELATIONS))throw new ProgressError('invalid');
         if((delegationVersion!==null||wantsDurations||relations!==null)&&cursor!==0)throw new ProgressError('invalid');
         const detail=currentStore.detail(source,plan,cursor,relations!==null);
+        if(address && (detail.storeId!==address.storeId || detail.plan.cleanup?.state==='archived'))throw new ProgressError('not-found');
         const overlay=delegationVersion?delegationView(currentStore,detail,detail.plan,undefined,delegationVersion==='2'):undefined;
         const timing=taskTiming(currentStore,detail);
         const projections=wantsDurations?blockedAndReportedTiming(currentStore,detail):{blockedTiming:blockedTiming(currentStore,detail)};

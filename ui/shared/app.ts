@@ -121,6 +121,8 @@ export interface ViewContext<U> {
   /** Native session action validation; null for ordinary opening or a verified target. */
   progressContext?: ProgressContextState | null;
   progressAction?: boolean;
+  /** Point read of the clicked plan, independent of the active session's reading. */
+  mentionReading?: Loadable<Extract<DetailResult, { ok: true }>>;
   /**
    * Panel only, while a session action pins the scope: return to the host's current session in this
    * frame. A pending hand-off requested just before it survives the transition; replays of the same
@@ -566,6 +568,8 @@ export function startView<U>(spec: ViewSpec<U>) {
   let hostSession: SessionSnapshot | null = null;
   let hostDirectory: string | null = null;
   let item: ProgressItem = { kind: 'ordinary' };
+  let mentionDetail: DetailResult | null = null;
+  const sessionAction = () => item.kind === 'target' || item.kind === 'invalid';
   /** Delivered item the user explicitly reset away from in this frame; never stored. */
   let resetItem: string | null = null;
   let itemBeforeReady = false;
@@ -1022,14 +1026,14 @@ export function startView<U>(spec: ViewSpec<U>) {
     const sig = JSON.stringify([live.snapshot.projectsState, live.snapshot.projects, [...live.snapshot.worktrees], [...live.snapshot.sessions], live.snapshot.capped]);
     if (sig !== liveSig) {
       liveSig = sig; versions.live++;
-      if (ctx && item.kind !== 'ordinary' && scopeMoved()) {
+      if (ctx && sessionAction() && scopeMoved()) {
         contextGeneration++; versions.ctx++; clearReading(); spec.onContext?.(context()); retry();
       }
       schedule();
     }
   });
 
-  const currentScope = () => targetState() ? null : spec.scope({ session, directory }, ui);
+  const currentScope = () => item.kind === 'mention' || targetState() ? null : spec.scope({ session, directory }, ui);
   // The proxy cannot abort an already sent request. Retired reads must also stop
   // issuing continuation pages after a held health/detail/document reply arrives.
   const guardedHost = (current: () => boolean): ServiceHost => {
@@ -1126,6 +1130,14 @@ export function startView<U>(spec: ViewSpec<U>) {
     // Visibility can arrive before SDK ready. No consumer context or read belongs to that phase;
     // onReady requests the initial refresh once account/locale/surface authority is available.
     if (!ctx || disposed) return;
+    if (item.kind === 'mention') {
+      if (mentionDetail) return;
+      const address = item;
+      const own = () => generation === gate.current && item === address && !disposed;
+      const result = await readDetail(guardedHost(own), address, undefined, undefined, false, false, true);
+      if (own()) { mentionDetail = result; bump(); }
+      return;
+    }
     // The sequence owns one final invalidation/re-read, never one per plan.
     if (cleanupBusy && cleanup.tidy) { plan(REFRESH_MS); return; }
     if (cleanup.tidy?.result) {
@@ -1787,7 +1799,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     const tidyConfirm = tidyState?.confirmation;
     const partGeneration = cacheGeneration;
     const canReadPart = () => !disposed && partGeneration === cacheGeneration && currentScope() !== null && readScope === scopeKey(currentScope());
-    const pinned = item.kind !== 'ordinary' ? JSON.stringify(item) : null;
+    const pinned = sessionAction() ? JSON.stringify(item) : null;
     const inboxPanel = inbox && read && identity && readScope === scopeKey(currentScope()) ? inbox.panel() : null;
     const env: Env = {
       device: ctx?.device,
@@ -1804,7 +1816,10 @@ export function startView<U>(spec: ViewSpec<U>) {
       openLinkedWorkUrl: openWebUrl,
     };
     const view: ViewContext<U> = {
-      host, ctx: ctx!, device: ctx?.device, session, directory, progressContext: targetState(), progressAction: item.kind !== 'ordinary', progressReset: pinned ? () => resetProgress(pinned) : undefined, health, read: readScope === scopeKey(currentScope()) ? read : null,
+      host, ctx: ctx!, device: ctx?.device, session, directory, progressContext: targetState(), progressAction: pinned !== null, progressReset: pinned ? () => resetProgress(pinned) : undefined,
+      mentionReading: item.kind !== 'mention' ? undefined : !mentionDetail ? { state: 'loading' } :
+        mentionDetail.ok ? { state: 'ready', value: mentionDetail } : { state: 'error', failure: mentionDetail.failure },
+      health, read: readScope === scopeKey(currentScope()) ? read : null,
       get countFacts() { return countFacts(this.read, this.inbox, paintedRuns, paintedCensus); },
       failure, lastGoodAt, live: live.snapshot, env, ui,
       quiet: { ...(deviceView?.quiet ?? { hide: true, supported: false, error: null, saving: false }),
@@ -2117,7 +2132,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     let root = el('main', 'ap');
     root.dataset.surface = spec.surface;
     root.dataset.testid = 'progress-root';
-    root.setAttribute('aria-busy', String(currentScope() !== null && !vc.read && !failure && !(health && !health.ready)));
+    root.setAttribute('aria-busy', String(vc.mentionReading?.state === 'loading' || currentScope() !== null && !vc.read && !failure && !(health && !health.ready)));
     digests?.beginPaint(); runs?.beginPaint(); returnSummary?.beginPaint();
     paintedReturnSave = null;
     beginInfoPaint(root);
@@ -2408,7 +2423,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   const changeItem = () => {
     // Even ordinary → action for the same ID is a new authority/selection boundary.
     gate.retire(); resetCaches(); clearReading(); ui = spec.initialUi();
-    read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null;
+    read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null; mentionDetail = null;
     contextGeneration++; versions.ctx++;
     applyEffectiveContext();
     requestedScope = scopeKey(currentScope());
@@ -2426,6 +2441,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   });
   const revalidateAction = () => {
     gate.retire(); resetCaches(); clearReading(); read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null;
+    mentionDetail = null;
     contextGeneration++; versions.ctx++; live.restart(); requestedScope = scopeKey(currentScope()); retry(); schedule();
   };
   host.onConnection((next) => {
@@ -2468,7 +2484,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (integrationAccountChanged) {
       contextGeneration++;
       gate.retire(); resetCaches(); clearReading(); ui = spec.initialUi(); identity = ''; read = null; readScope = ''; readSig = ''; health = null;
-      failure = null; lastGoodAt = null;
+      failure = null; lastGoodAt = null; mentionDetail = null;
       observeSwitch(); cleanup = initialCleanup(); askFocus(null); handoff = null; handoffNote = null;
       session = nextSession; directory = nextDirectory;
       requestedScope = scopeKey(currentScope());
@@ -2482,19 +2498,19 @@ export function startView<U>(spec: ViewSpec<U>) {
       spec.onContext?.(context());
       gate.request();
     } else if (!integrationAccountChanged) applyContext(nextSession, nextDirectory);
-    if (hostContextChanged && !integrationAccountChanged && item.kind !== 'ordinary') revalidateAction();
+    if (hostContextChanged && !integrationAccountChanged && sessionAction()) revalidateAction();
     schedule();
   });
   host.onSession((next) => {
     const changed = hostSession?.id !== next?.id;
     hostSession = next ?? null;
-    if (changed && ctx && item.kind !== 'ordinary') revalidateAction();
+    if (changed && ctx && sessionAction()) revalidateAction();
     applyEffectiveContext();
   });
   host.onDirectory((next) => {
     const changed = hostDirectory !== (next ?? null);
     hostDirectory = next ?? null;
-    if (changed && ctx && item.kind !== 'ordinary') {
+    if (changed && ctx && sessionAction()) {
       // Workspace changes require current coverage again, not the visible chat's identity.
       revalidateAction();
     }

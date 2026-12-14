@@ -169,6 +169,57 @@ function controller(board = false, beforeUiChange?: (previous: Ui, next: Ui) => 
 }
 
 const progressAction = (id = 'A', directory = '/fixture/Alpha') => ({ kind: 'session', action: 'open-progress', sessionId: id, directory, sessionTitle: 'Not an identity' });
+const mention = {
+  providerId: 'agent-progress-probe', id: 'p12345', title: 'Selected plan',
+  url: `https://github.com/Phototonic/openchamber-progress/blob/main/docs/ui.md#composer-mentions-and-session-actions:~:ap-ref=${'a'.repeat(32)}`,
+  text: 'Plan: Selected plan\nReported as of: 2026-01-01T00:00:00.000Z\n<em>Literal task</em>',
+};
+
+test('opening a composer mention reads only its source-qualified plan, not the current session', async () => {
+  for (const order of ['ready', 'item']) {
+    const c = controller();
+    try {
+      c.live(actionLive());
+      let before = c.requests.length;
+      if (order === 'ready') c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention);
+      else {
+        c.ready('B'); await settle();
+        before = c.requests.length;
+        c.listeners.item(mention);
+      }
+      await settle();
+      assert.equal(c.vc.progressAction, false, order);
+      assert.equal(c.vc.progressContext, null);
+      assert.equal(c.vc.mentionReading?.state, 'ready');
+      if (c.vc.mentionReading?.state === 'ready') assert.equal(c.vc.mentionReading.value.plan.key, `${SRC}/P-A`);
+      assert.equal(c.vc.read, null);
+      assert.deepEqual(c.requests.slice(before).map(q => [q.method, q.path, q.query]),
+        [['GET', '/v1/plan', {mention: mention.id, citation: 'a'.repeat(32), planRelations: '1'}]], order);
+      c.listeners.item(null); await settle();
+      assert.equal(c.vc.mentionReading, undefined);
+      assert.equal(c.vc.session?.id, 'B');
+    } finally { c.stop(); }
+  }
+});
+
+test('a missing mention plan never falls back to the active session or the captured context', async () => {
+  const c = controller();
+  try {
+    c.intercept(async () => response({ error: 'not-found' }, 404));
+    c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
+    assert.equal(c.vc.mentionReading?.state, 'error');
+    assert.equal(c.vc.read, null);
+    assert.deepEqual(c.requests.map(q => q.path), ['/v1/plan']);
+  } finally { c.stop(); }
+});
+
+test('foreign or malformed items cannot open a plan', () => {
+  for (const item of [
+    {...mention, providerId: 'other-extension'}, {...mention, kind: 'session'}, {...mention, action: 'open-progress'},
+    {...mention, url: 'https://example.invalid/'}, {...mention, id: 'P-A'},
+  ]) assert.equal(sessionContext.progressItem(item).kind, 'invalid');
+  assert.deepEqual(sessionContext.progressItem({...mention, text:'<em>Not a reading input</em>'}), {kind:'mention',code:mention.id,token:'a'.repeat(32)});
+});
 
 test('Troubleshooting uses current count facts on its first paint and while the panel stays open', async () => {
   const observed: string[] = [];

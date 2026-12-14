@@ -863,10 +863,15 @@ a plan title or ID, then choose a source-qualified row. Results rank current
 directory, unambiguous recorded project, then other locations; active precedes
 closed within each class. Progress/lifecycle, other/unverified setup and **Limited
 search** labels qualify found candidates, not a complete library census. Selecting
-resolves complete matching detail into an as-of context chip, never a live progress
-or sent-message claim. Deleted/archived targets and failed reads refuse resolution.
+adds an inline chip with a short code and the plan title.
+The draft link refers to the public composer guide, not a shareable copy of the plan.
+Click the chip to see current progress and tasks in the Agent Progress panel, without internal IDs.
+If the plan can't be read, such as after a service restart, the panel shows a short unavailable message.
+The message context still comes from when you selected the plan.
+Delete the chip to leave its context out of the message.
+Deleted or archived plans and failed reads refuse new selections.
 
-On OpenChamber 2.7.1, the session menu's **Export** submenu offers **Insert handoff**
+On supported hosts, the session menu's **Export** submenu offers **Insert handoff**
 and **Insert progress update**. Each
 loads an on-demand hidden background frame, without opening a panel or navigating.
 The **clicked session supplies the report; the active chat receives the text**,

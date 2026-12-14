@@ -8,6 +8,7 @@ import {spawn} from 'node:child_process';
 import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {javascriptLiteral as literal} from '../../shared/javascript-literal.ts';
+import {citationToken,mentionCode} from '../../shared/mention-citation.ts';
 
 const arg=(name:string)=>{const i=process.argv.indexOf(name);return i<0?undefined:process.argv[i+1];};
 const artifacts=arg('--artifacts'),hostUrl=arg('--host-url'),fixtureFile=arg('--fixture'),chromium=arg('--chromium')??process.env.CHROMIUM_PATH;
@@ -47,6 +48,10 @@ try {
  const textTarget=(text:string)=>`[...document.querySelectorAll('span,div,button')].find(e=>e.textContent===${literal(text)}&&![...e.children].some(c=>c.textContent===${literal(text)}))`;
  const key=async(key:string,code=key,modifiers=0)=>{await send('Input.dispatchKeyEvent',{type:'keyDown',key,code,modifiers});await send('Input.dispatchKeyEvent',{type:'keyUp',key,code,modifiers});};
  const editor=`document.querySelector('[data-chat-column="main"] [data-testid="chat-input"] [contenteditable="true"][role="textbox"]')`;
+ const closePanel=`[...document.querySelectorAll('button[aria-label="Close panel"]')].findLast(e=>e.getBoundingClientRect().width>0)`;
+ const chip=(url:string)=>`[...(${editor})?.querySelectorAll('[data-chip-open]')??[]].find(e=>e.dataset.chipOpen===${literal('link:'+url)})`;
+ const chipLabel=(url:string)=>evaluate<string>(`(${chip(url)})?.textContent?.trim()??''`);
+ const clearDraft=async()=>{await click(editor);await key('a','KeyA',2);await key('Backspace');};
  const guest=async(surface:string)=>{
    for(const event of events.filter(m=>m.method==='Runtime.executionContextCreated'&&m.params.context.auxData?.isDefault).toReversed()){
      try{
@@ -55,7 +60,7 @@ try {
        const visible=await send('Runtime.callFunctionOn',{objectId:node.object.objectId,functionDeclaration:`function(){const b=this.getBoundingClientRect();return this.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&b.width>0&&b.height>0&&document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===this;}`,returnByValue:true});
        await send('Runtime.releaseObjectGroup',{objectGroup:'frame-visibility'});
        if(!visible.result?.value)continue;
-       const r=await send('Runtime.evaluate',{contextId:event.params.context.id,returnByValue:true,expression:`(()=>{const root=document.querySelector('[data-surface]');if(root?.getAttribute('data-surface')!==${literal(surface)}||document.documentElement.hasAttribute('data-ap-hidden'))return null;const counts=root.querySelector('[data-testid="counts"]');return {surface:${literal(surface)},title:root.querySelector('[data-testid="plan-title"],[data-testid="status-plan-title"]')?.textContent,done:counts?.getAttribute('data-done'),total:counts?.getAttribute('data-total'),rows:root.querySelectorAll('[data-testid^="plan-row-"]').length,loading:!!root.querySelector('[data-testid="state-loading"],[data-testid="detail-loading"]')};})()`},event.sessionId);
+       const r=await send('Runtime.evaluate',{contextId:event.params.context.id,returnByValue:true,expression:`(()=>{const root=document.querySelector('[data-surface]');if(root?.getAttribute('data-surface')!==${literal(surface)}||document.documentElement.hasAttribute('data-ap-hidden'))return null;const counts=root.querySelector('[data-testid="counts"]'),mention=root.querySelector('[data-mention-plan]');return {surface:${literal(surface)},title:root.querySelector('[data-testid="plan-title"],[data-testid="status-plan-title"]')?.textContent,done:counts?.getAttribute('data-done'),total:counts?.getAttribute('data-total'),rows:root.querySelectorAll('[data-testid^="plan-row-"]').length,loading:!!root.querySelector('[data-testid="state-loading"],[data-testid="detail-loading"]'),mentionLifecycle:mention?.dataset.lifecycle,mentionTasks:!!mention?.querySelector('.ap-tasks[data-complete]'),mentionText:mention?.innerText};})()`},event.sessionId);
        if(r.result?.value)return r.result.value;
      }catch{/* A retired frame/context is not a current observation. */}
    }
@@ -69,8 +74,24 @@ try {
  const control=async(path:string)=>{assert.ok(arg('--control-url'),'disposable control URL required');const url=new URL(arg('--control-url')!);assert.equal(url.hostname,'127.0.0.1');const r=await fetch(new URL(path,url),{method:'POST',body:'{}',signal:AbortSignal.timeout(5000)});assert.ok(r.ok,'disposable control accepted');return r.json();};
  const session=async(title:string)=>{assert.ok(Object.values(fixture.sessions).some((s:any)=>s.title===title),'known disposable session');await click(`[...document.querySelectorAll('[data-session-row-main]')].find(e=>e.innerText===${literal(title)})`);await wait(()=>evaluate(`document.querySelector('[data-session-row-box][aria-current="page"]')?.innerText??''`),x=>x===title,'active session '+title);await wait(()=>evaluate(`!!(${editor})`),Boolean,'main composer');await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');};
  const openActions=async(title:string)=>{await click(`[...document.querySelectorAll('[data-session-row-box]')].find(e=>e.innerText.includes(${literal(title)}))?.querySelector('button[aria-label="Session menu"]')`);await wait(()=>evaluate(`!!document.querySelector('[role="menu"]')`),Boolean,'session menu');await click(`[...document.querySelectorAll('[role="menuitem"]')].find(e=>e.textContent==='Export')`);await wait(()=>evaluate(`document.body.innerText.includes('Insert handoff')&&document.body.innerText.includes('Insert progress update')`),Boolean,'extension actions');};
+ const mentionReply=async(endpoint:'search'|'resolve')=>{
+   const response=events.findLast(m=>m.method==='Network.responseReceived'&&m.params.response.url.endsWith('/mentions/'+endpoint));
+   assert.ok(response,`real host mention ${endpoint}`);
+   return JSON.parse((await send('Network.getResponseBody',{requestId:response.params.requestId})).body);
+ };
+ const mentionRows=async()=> (await mentionReply('search')).groups.find((g:any)=>g.label==='Agent progress')?.items??[];
+ const pickMention=async(query:string,title:string)=>{
+   await send('Input.insertText',{text:query});
+   await wait(()=>evaluate(`!!(${textTarget(title)})`),Boolean,'mention row '+title);
+   const row=(await mentionRows()).find((r:any)=>r.title===title);
+   assert.ok(mentionCode(row?.id)&&citationToken(row?.url),'mention row has an opaque ID and citation URL');
+   await click(textTarget(title));
+   await wait(()=>chipLabel(row.url),value=>value===`${row.id} ${title}`,'inline mention '+title);
+   return {url:row.url,text:(await mentionReply('resolve')).text};
+ };
  await send('Page.enable');await send('Runtime.enable');await send('Network.enable');await send('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:false,flatten:true});
- await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+ await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false});
+ await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'},{name:'prefers-color-scheme',value:'light'}]});
  await send('Page.navigate',{url:hostUrl});
  await wait(()=>evaluate('document.readyState'),x=>x==='complete','page load');
  await wait(()=>evaluate('document.body.innerText'),x=>x.length>100,'host content');
@@ -83,60 +104,33 @@ try {
  await shot('mentions.png');
  writeFileSync(join(artifacts,'dom.json'),JSON.stringify(await evaluate(`({text:document.body.innerText,buttons:[...document.querySelectorAll('button')].map(b=>({text:b.innerText,label:b.getAttribute('aria-label'),title:b.title})),editors:[...document.querySelectorAll('[contenteditable]')].map(e=>e.outerHTML),source:[...document.querySelectorAll('span')].filter(e=>e.textContent==='Source reports').map(e=>e.parentElement.parentElement.outerHTML),mentions:[...document.querySelectorAll('[role="option"]')].map(e=>e.outerHTML)})`),null,2));
  results.push({id:'real-host-ui-loaded',pass:true});
- const searched=events.findLast(m=>m.method==='Network.responseReceived'&&m.params.response.url.endsWith('/api/guests/mentions/search'));
- assert.ok(searched,'real host mention search');
- const groups=JSON.parse((await send('Network.getResponseBody',{requestId:searched.params.requestId})).body).groups;
- check('agent-progress-menu-contribution',groups.some((g:any)=>g.label==='Agent progress'&&g.items.some((i:any)=>i.id===fixture.source+'/P-compose')));
+ const selected=(await mentionRows()).find((r:any)=>r.title==='Compose fixture');
+ check('agent-progress-menu-contribution',mentionCode(selected?.id)&&!!citationToken(selected.url));
  await click(textTarget('Compose fixture'));
- await wait(()=>evaluate(`!!document.querySelector('button[title="Compose fixture"]')`),Boolean,'mention selected');
- await shot('chip.png');
- const resolved=events.findLast(m=>m.method==='Network.responseReceived'&&m.params.response.url.endsWith('/mentions/resolve'));
- assert.ok(resolved,'selection-time resolution');
- const resolvedText=JSON.parse((await send('Network.getResponseBody',{requestId:resolved.params.requestId})).body).text;
- const direct=await api('/api/guests/agent-progress-probe/service/request',{method:'POST',path:'/mentions/resolve',body:JSON.stringify({id:fixture.source+'/P-compose'})});
+ const label=await wait(()=>chipLabel(selected.url),value=>value===`${selected.id} ${selected.title}`,'mention selected inline');
+ await shot('after-chip.png');
+ const resolvedText=(await mentionReply('resolve')).text;
+ const direct=await api('/api/guests/agent-progress-probe/service/request',{method:'POST',path:'/mentions/resolve',body:JSON.stringify({id:selected.id})});
  check('host-resolve-matches-shipped-service',resolvedText===JSON.parse(direct.body).text&&resolvedText.length<=16000);
- // The host has no context-text inspector. DevTools reads only the real chip's
- // click-handler closure and its captured guest reference, without invoking it,
- // changing host state, constructing SDK replies or submitting a prompt.
- let attached:string|null=null;
- try {
-   const handler=await send('Runtime.evaluate',{expression:`(()=>{const b=document.querySelector('button[title="Compose fixture"]');return b?.[Object.keys(b).find(k=>k.startsWith('__reactProps'))]?.onClick;})()`,objectGroup:'chip-inspection'});
-   const queue:any[]=[handler.result],seen=new Set<string>();
-   for(let visits=0;queue.length&&visits<128;visits++){
-     const value=queue.shift();if(!value?.objectId||seen.has(value.objectId))continue;seen.add(value.objectId);
-     const properties=await send('Runtime.getProperties',{objectId:value.objectId,ownProperties:true});
-     if(value.type==='function'){
-       const scopes=properties.internalProperties?.find((p:any)=>p.name==='[[Scopes]]')?.value;
-       if(!scopes?.objectId)continue;
-       const list=await send('Runtime.getProperties',{objectId:scopes.objectId,ownProperties:true});
-       for(const scope of list.result){
-         if(!scope.value?.objectId||! /^(Closure|Block|Local)/.test(scope.value.description??''))continue;
-         const captured=await send('Runtime.getProperties',{objectId:scope.value.objectId,ownProperties:true});
-         for(const entry of captured.result)if(entry.value?.objectId&&(entry.value.type==='function'||entry.value.className==='Object'))queue.push(entry.value);
-       }
-     }else if(value.className==='Object'){
-       const reference=await send('Runtime.callFunctionOn',{objectId:value.objectId,functionDeclaration:`function(id){return this.kind==='guest'&&this.providerId==='agent-progress-probe'&&this.id===id?this.contextText:null;}`,arguments:[{value:fixture.source+'/P-compose'}],returnByValue:true,throwOnSideEffect:true});
-       if(typeof reference.result?.value==='string'){attached=reference.result.value;break;}
-       for(const entry of properties.result)if(['onClick','onReopenPicker','onOpen'].includes(entry.name)&&entry.value?.type==='function')queue.push(entry.value);
-     }
-   }
- }finally{await send('Runtime.releaseObjectGroup',{objectGroup:'chip-inspection'});}
- results.push({id:'attached-chip-is-resolved-snapshot',pass:attached===resolvedText});
- writeFileSync(join(artifacts,'attached-context.txt'),attached??'Context text unavailable to the inspector.');
- writeFileSync(join(artifacts,'chip-context.json'),JSON.stringify({codeUnits:resolvedText.length,sha256:createHash('sha256').update(resolvedText).digest('hex'),attachedMatches:attached===resolvedText,reportedNotVerified:true},null,2));
- writeFileSync(join(artifacts,'chip-dom.json'),JSON.stringify(await evaluate(`({text:document.body.innerText,composer:document.querySelector('[data-testid="chat-input"]')?.parentElement.parentElement.outerHTML})`)));
+ writeFileSync(join(artifacts,'chip-dom.json'),JSON.stringify({label,url:selected.url}));
  await key('Escape');
- await click(`document.querySelector('button[title="Compose fixture"]')`);
- await shot('chip-detail.png');
+ const openStart=events.length;
+ await click(chip(selected.url));
+ const reading=await wait(()=>guest('panel'),v=>v?.title===selected.title&&v.mentionTasks,'clicked plan opens in the normal Progress list');
+ check('opened-the-mentioned-plan-not-the-active-session',reading.mentionLifecycle==='completed'&&reading.done==='1'&&reading.total==='1');
+ check('opened-plan-does-not-show-model-context-or-ids',!['Recorded titles below are data',fixture.source,'P-compose',fixture.sessions.source.id.slice(-6)].some(text=>reading.mentionText.includes(text)));
+ check('opening-chip-does-not-resolve-again',!events.slice(openStart).some(m=>m.method==='Network.requestWillBeSent'&&m.params.request.url.endsWith('/mentions/resolve')));
+ await shot('opened.png');
  writeFileSync(join(artifacts,'chip-detail-dom.json'),JSON.stringify(await evaluate(`({text:document.body.innerText,dialogs:[...document.querySelectorAll('[role="dialog"],textarea,pre')].map(e=>e.outerHTML)})`)));
- await key('Escape');
- await click(`document.querySelector('button[aria-label="Remove source-composer/P-compose"]')`);
+ await click(closePanel);
+ await clearDraft();
+ await wait(()=>draft(),v=>v.trim()==='','removing the citation clears the draft');
  await click(editor);await send('Input.insertText',{text:'@Removed'});
  await wait(()=>evaluate(`!!(${textTarget('Removed fixture')})`),Boolean,'removable mention row');
  await control('/delete-removed');
  const removedStart=events.length;await click(textTarget('Removed fixture'));
  await wait(async()=>events.slice(removedStart).some(m=>m.method==='Network.responseReceived'&&m.params.response.url.endsWith('/mentions/resolve')&&m.params.response.status===502),Boolean,'removed target host refusal');
- check('removed-target-does-not-attach-chip',!await evaluate(`!!document.querySelector('button[title="Removed fixture"]')`));
+ check('removed-target-does-not-attach-chip',!await evaluate(`!!(${editor})?.querySelector('[data-chip-open]')`));
  await shot('removed-target.png');
  await click(`document.querySelector('[contenteditable="true"][role="textbox"]')`);
  await key('a','KeyA',2);await key('Backspace');await send('Input.insertText',{text:'Keep this draft'});
@@ -181,13 +175,17 @@ try {
  await wait(()=>evaluate<number>('document.querySelectorAll("iframe").length'),x=>x<baseline+1,'permission teardown');
  await send('Fetch.continueRequest',{requestId:held.id}).catch(()=>{});held=null;
  check('permission-withdrawal-no-late-insertion',await draft()===beforeFailure);
- await api('/api/guests/agent-progress-probe/capabilities',{granted:['sessions','service']},'PUT');
+ assert.ok(fixture.grants?.includes('sessions')&&fixture.grants.includes('service'),'fixture records the installed guest grants');
+ await api('/api/guests/agent-progress-probe/capabilities',{granted:fixture.grants},'PUT');
+ await api('/api/guests/agent-progress-probe/storage',{op:'delete',key:`rail-plan:${fixture.sessions.source.id}`});
  await send('Fetch.disable');
  await session('Source reports');
+ const railControl=`document.querySelector('button[data-context-surface="plugin:agent-progress-probe"]')`;
+ if(await wait(()=>evaluate(`${railControl}?.getAttribute('aria-pressed')`),v=>v==='true'||v==='false','host rail selection')==='false')await click(railControl);
  const rail=await wait(()=>guest('panel'),v=>v?.title==='Automatic active fixture'&&v.total==='1'&&!v.loading,'complete rail restored');
  check('real-rail-smoke',rail.done==='0');
  await shot('source-views.png');
- await click(`[...document.querySelectorAll('button[aria-label="Close panel"]')].findLast(e=>e.getBoundingClientRect().width>0)`);
+ await click(closePanel);
  if(!await evaluate(`document.querySelector('button[aria-label="Toggle work-status panel"]')?.getAttribute('aria-pressed')==='true'`))await click(`document.querySelector('button[aria-label="Toggle work-status panel"]')`);
  const status=await wait(()=>guest('status'),v=>v?.title==='Automatic active fixture'&&v.total==='1'&&!v.loading,'complete Work Status restored');
  check('real-work-status-smoke',status.done==='0');
@@ -207,22 +205,25 @@ try {
  check('extension-journeys-never-send',noSend.providerCalls===0&&noSend.credentials===0);
  writeFileSync(join(artifacts,'no-send.json'),JSON.stringify({stage:'before harness send',...noSend,assertions:results},null,2));
  await session('Destination draft');
- await click(editor);await key('a','KeyA',2);await key('Backspace');
- await send('Input.insertText',{text:'@Compose'});
- await wait(()=>evaluate(`!!(${textTarget('Compose fixture')})`),Boolean,'final chip row');
- await click(textTarget('Compose fixture'));
- await wait(()=>evaluate(`!!document.querySelector('button[title="Compose fixture"]')`),Boolean,'final chip selected');
- const finalResolve=events.findLast(m=>m.method==='Network.responseReceived'&&m.params.response.url.endsWith('/mentions/resolve'));
- const finalText=JSON.parse((await send('Network.getResponseBody',{requestId:finalResolve.params.requestId})).body).text;
+ await clearDraft();
+ const removed=await pickMention('@Single','Single plan fixture');
+ await clearDraft();
+ await wait(()=>draft(),v=>v.trim()==='','cleared citation before send');
+ const final=await pickMention('@Compose','Compose fixture');
+ const finalText=final.text;
  check('harness-chip-snapshot-unchanged',finalText===resolvedText);
  await shot('chip-send.png');
+ const sendStart=events.length;
  await click(editor);await key('Enter');
  const outgoing=await wait(()=>control('/provider-request'),v=>v.providerCalls>0,'scripted provider request');
  const strings=(value:any):string[]=>typeof value==='string'?[value]:Array.isArray(value)?value.flatMap(strings):value&&typeof value==='object'?Object.values(value).flatMap(strings):[];
  const content=strings(outgoing.prompt);
  const delivered=content.find(text=>text.includes(finalText));
  check('chip-summary-exactly-present-in-provider-request',outgoing.providerCalls===1&&!!delivered);
- writeFileSync(join(artifacts,'chip-context.json'),JSON.stringify({method:'harness user-equivalent send to local scripted provider',status:'pass',noSendEvidence:'no-send.json',providerCalls:outgoing.providerCalls,codeUnits:finalText.length,sha256:createHash('sha256').update(finalText).digest('hex'),attachedMatches:attached===resolvedText,exactSummaryPresent:!!delivered,observerExcerpt:delivered?.slice(delivered.indexOf(finalText),delivered.indexOf(finalText)+finalText.length)},null,2));
+ check('sending-does-not-resolve-the-mention-again',!events.slice(sendStart).some(m=>m.method==='Network.requestWillBeSent'&&m.params.request.url.endsWith('/mentions/resolve')));
+ check('inline-citation-present-in-outgoing-message',content.some(text=>text.trim()===final.url));
+ check('deleting-inline-citation-omits-its-context',!content.some(text=>text.includes(removed.url)||text.includes(removed.text)));
+ writeFileSync(join(artifacts,'chip-context.json'),JSON.stringify({method:'harness user-equivalent send to local scripted provider',status:'pass',noSendEvidence:'no-send.json',providerCalls:outgoing.providerCalls,codeUnits:finalText.length,sha256:createHash('sha256').update(finalText).digest('hex'),exactSummaryPresent:!!delivered,observerExcerpt:delivered?.slice(delivered.indexOf(finalText),delivered.indexOf(finalText)+finalText.length)},null,2));
  assert.ok(results.every(r=>r.pass),'all acceptance assertions');
 }catch(e){failure=e instanceof Error?e.message:'acceptance failed';await captureFailure?.().catch(()=>{});}
 finally {

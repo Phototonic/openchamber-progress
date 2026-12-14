@@ -47,6 +47,11 @@ const ACTION_CHOICE = {
   ru: { chosen: 'Выбранный план', automatic: 'План выбран автоматически' },
   'zh-CN': { chosen: '已选择的计划', automatic: '自动选择的计划' },
 } satisfies Record<InterfaceLanguage, { chosen: string; automatic: string }>;
+const MENTION_UNAVAILABLE = {
+  en: 'This plan is no longer available here.',
+  ru: 'Этот план здесь больше недоступен.',
+  'zh-CN': '此计划在这里已不可用。',
+} satisfies Record<InterfaceLanguage, string>;
 
 /**
  * `presentation`: Plan view in this frame only; never stored.
@@ -305,6 +310,7 @@ startView<Ui>({
   preserveFocus: preserveMapFocus,
   // The chosen plan is remembered per session, so reopening the panel keeps it.
   onContext: (vc) => {
+    if (vc.mentionReading) { contextSession = undefined; return; }
     const id = vc.session?.id ?? null;
     if (contextAction !== !!vc.progressAction) { contextSession = undefined; contextAction = !!vc.progressAction; }
     if (contextAuthority !== vc.identity) { recentSelection.clear(); contextSession = undefined; contextAuthority = vc.identity; }
@@ -328,6 +334,23 @@ startView<Ui>({
     frame = vc;
     const { read, failure, env } = vc;
     const language = resolveLanguage('auto', env.locale), t = messages[language];
+    if (vc.mentionReading) {
+      root.append(el('h1', 'ap-sr', t.heading));
+      if (vc.mentionReading.state === 'ready') {
+        const { plan, detail, snapshot, sourceVerified } = vc.mentionReading.value;
+        const binding = snapshot?.identity.binding;
+        const readingEnv = { ...env, hideIdentifiers: true, boundSource: binding?.verified ? binding.sourceId : null,
+          unverifiedSources: new Set(sourceVerified ? [] : [plan.sourceId]),
+          view: { fresh: true, captureEnabled: snapshot?.captureEnabled ?? false } };
+        const article = planDetail(plan, readingEnv, { detail: { state: 'ready', value: detail },
+          document: { get: () => null, request() {} } }, { document: 'omit' });
+        article.dataset.mentionPlan = '';
+        root.append(article);
+      } else if (vc.mentionReading.state === 'loading') root.append(loadingBlock(env.locale));
+      else root.append(testid(el('p', 'ap-note', MENTION_UNAVAILABLE[language]), 'mention-plan-unavailable'));
+      leaveFooter(vc);
+      return;
+    }
     // Map work belongs to the selected session's reading of its plan, and runs only while Map is shown.
     const scope = contextScope(read?.plans ?? [], vc.session?.id, vc.directory);
     const choices = scope.kind === 'none' ? [] : visibleChoices(scope.plans, vc);

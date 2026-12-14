@@ -306,11 +306,22 @@ reduction or universal claim that old hosts ignore the field is made.
 
 ## Plan composer fixture coverage
 
-The candidate requires **OpenChamber >=2.7.1**, retains build SDK **2.7.0**, and was exercised on isolated
-Linux **OpenChamber web 2.7.1**, with independent **OpenCode 2.2.7**, **Node
-24.22.2** and **Bun 1.3.14**. This is web/Linux evidence, not Electron, native
-Windows, phone or relay certification. The package version remains unchanged;
-a development candidate is not a new published release.
+Starting with OpenChamber 2.7.3, the host inserts a plan mention as an inline
+link. A search row without a URL is still valid to the SDK, and selection can
+successfully resolve its text, but the host inserts nothing. Agent Progress
+supplies a distinct public composer-guide URL per plan instead of exposing a
+private destination. The host keeps the URL in the message separately from the
+resolved plan context. The `:~:ap-ref=…` part gives the composer a distinct
+URL without changing the guide's heading anchor in browsers that support
+fragment directives. Other browsers can still open the guide page. The
+fragment is not sent in the HTTP request. The host labels each chip with
+the reference ID and title; Agent Progress uses a short opaque ID rather
+than the local source and plan keys. The distribution still requires
+**OpenChamber 2.8.2 or later**.
+
+The composer fixture targets isolated Linux **OpenChamber web 2.8.2** with
+independent **OpenCode 2.2.7**. This is web/Linux evidence, not Electron, native
+Windows, phone or relay certification.
 
 The real-host driver is `tests/browser/plan-composer-qa.ts`. Supply only a fresh
 credential-free host and fixture, never a live profile:
@@ -336,11 +347,11 @@ with both action labels, an inactive clicked source, a saved finished choice and
 other-plan notice, append into an existing active draft, an active-chat switch
 while the source read is held, no/one/several plans, service refusal and permission
 withdrawal. Success feedback explicitly names the **active chat** and review before
-sending. The chip gate captures the outgoing scripted-provider request and checks
-that decoded content contains the full resolved summary exactly. Read-only
-DevTools inspection of the chip handler's captured guest-reference `contextText`
-provides additional evidence; this host has no visible context-text inspector.
-Closure inspection is version-qualified test machinery, not a supported host API.
+sending. Opening the inline chip opens the exact plan's current reading, not
+the active chat's plan or a preview of the model context.
+The send gate captures the outgoing scripted-provider request and checks that it
+contains the citation and the exact selection-time summary without resolving
+again, but not a citation or context removed from the draft.
 
 Distribution checks separately cover the current SDK guest validator, background
 HTML/classic-script folder/ZIP allowlists, nine generated-entry parity checks and
@@ -353,8 +364,9 @@ Current installer gates derive the actual version from the supplied isolated
 `@openchamber/web` package, not a hardcoded minimum. On an older installer, run
 `scripts/verify-host-package.ts <candidate-folder> --expect-refusal` with
 `AGENT_PROGRESS_HOST_MODULE` pointing to that installer's unmodified `install.js`;
-the folder and sibling ZIP must both receive `host-too-old`, required `2.7.1`,
-without registration. Use synthetic HOME/all XDG roots, as for supported installs.
+the folder and sibling ZIP must both receive `host-too-old` with the candidate's
+declared floor, without registration. Use synthetic HOME/all XDG roots, as for
+supported installs.
 Use the selected candidate's manifest and explicit host-version gate for support
 and installation claims. Full portable CI is separate from these host checks;
 its five native-runtime exclusions remain unchanged.
