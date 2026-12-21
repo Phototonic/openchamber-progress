@@ -117,6 +117,8 @@ export interface MapInteractionInput {
   status: StatusFilter;
   /** Highest zoom that framing may choose (Fit all, Focus current work, initial entry). Defaults to `MAP_ZOOM.max`. */
   framingMax?: number;
+  /** Margin in CSS px that Fit all and the whole-plan opening leave around the cards. Default 16. */
+  framingInset?: number;
   /** Lowest zoom initial framing / Focus current work accept before centring one card instead. Default
    * `MAP_ZOOM.readable`; a coarse-pointer frame passes `MAP_TOUCH.readable`. Presentation only. */
   readable?: number;
@@ -439,7 +441,7 @@ export class DependencyMapInteraction {
     const work = [...new Set([...working, ...needsYou])], workSet = new Set(work);
     const first = work[0] ?? ready[0];
     const readable = i.readable ?? MAP_ZOOM.readable;
-    const all = fitProjection(i.layout, this.visible, room, 16, i.framingMax);
+    const all = fitProjection(i.layout, this.visible, room, i.framingInset ?? 16, i.framingMax);
     // Coarse pointers retain full-size text. No current work (including closed plans) is an overview.
     if (!first || all.zoom >= (readable >= 1 ? 1 : MAP_ZOOM.threshold)) { this.viewport(all); return !!first; }
     const neighbours = new Set(work.length ? work : [first]);
@@ -486,7 +488,7 @@ export class DependencyMapInteraction {
       case 'select': this.pending = null; this.select(e.id, e.focus ?? false); break;
       case 'relation': this.pending = null; this.select(e.id, true, true); break;
       case 'filters': this.filters(e.status ?? this.state.status, e.group === undefined ? this.state.group : e.group); this.announce({ kind: 'filters', count: this.visible.length }); break;
-      case 'fit': this.viewport(fitProjection(i.layout, this.visible, mapRoom(i.viewport, this.state.selected), 16, i.framingMax)); this.announce({ kind: 'fit', count: this.visible.length }); break;
+      case 'fit': this.viewport(fitProjection(i.layout, this.visible, mapRoom(i.viewport, this.state.selected), i.framingInset ?? 16, i.framingMax)); this.announce({ kind: 'fit', count: this.visible.length }); break;
       case 'current': this.announce(this.current() ? { kind: 'current' } : { kind: 'fit', count: this.visible.length }); break;
       case 'zoom': { const room = mapRoom(i.viewport, this.state.selected); this.viewport(zoomAt(this.state.transform, e.factor, e.point ?? { x: room.width / 2, y: room.height / 2 })); break; }
       case 'clear': this.pending = null; this.clearSelection(true); break;
