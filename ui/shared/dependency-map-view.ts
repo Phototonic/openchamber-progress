@@ -390,9 +390,15 @@ function singleRow(layout: MapLayout) {
   return layout.height === layout.metrics.height;
 }
 
-function mapFitLimit(frame: 'board' | 'rail', layout: MapLayout, coarse = false) {
-  // Magnifying a short row to fill the rail would consume its background pan area.
-  return frame === 'board' || (coarse && singleRow(layout)) ? MAP_ZOOM.fit : MAP_ZOOM.max;
+export function mapFitLimit(frame: 'board' | 'rail', layout: MapLayout, coarse = false) {
+  // A short plan keeps its margin instead of being magnified to fill the canvas,
+  // and a single touch row keeps its background pan area.
+  return frame === 'board' || !coarse || singleRow(layout) ? MAP_ZOOM.fit : MAP_ZOOM.max;
+}
+
+/** Margin Fit all and the whole-plan opening leave around the cards; the desktop rail keeps a wider one. */
+export function mapFrameInset(frame: 'board' | 'rail', coarse = false) {
+  return frame === 'rail' && !coarse ? 32 : 16;
 }
 const SVG = 'http://www.w3.org/2000/svg';
 let instances = 0;
@@ -1306,7 +1312,7 @@ export function createDependencyMapView(): DependencyMapView {
       const paddedRow = singleRow(layout) && (v.frame === 'board' || v.coarse);
       const content = !layout.order.length ? 180 : paddedRow
         ? layout.metrics.height + 2 * 48
-        : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + MAP_FRAME_PADDING);
+        : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 2 * mapFrameInset(v.frame, !!v.coarse));
       viewport.style.height = mapViewportHeight(v.frame, !!v.coarse, content);
       if (v.frame === 'board' && !v.coarse && layout.order.length) {
         const { height, rowGap } = layout.metrics;
@@ -1830,7 +1836,7 @@ export function createDependencyMapView(): DependencyMapView {
     viewport.setAttribute('aria-label', copy.map);
     const helpId = `${uid}-help`;
     const paddedRow = singleRow(layout) && (v.frame === 'board' || v.coarse);
-    const content = paddedRow ? layout.metrics.height + 2 * 48 : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + MAP_FRAME_PADDING);
+    const content = paddedRow ? layout.metrics.height + 2 * 48 : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 2 * mapFrameInset(v.frame, !!v.coarse));
     viewport.style.height = mapViewportHeight(v.frame, v.coarse, content);
     if (v.frame === 'rail' && railTop !== null) viewport.style.setProperty('--ap-map-top', `${railTop}px`);
     viewport.dataset.interactive = '';
@@ -2211,7 +2217,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
             needsYou: guidance && snapshot.picture.detail.plan.sourceId === vc.env.boundSource ? items.filter(n => itemNeedsYou(snapshot.picture!.detail.plan, n)).map(n => n.id) : [],
             ready: guidance ? [...snapshot.picture.facts.tasks].filter(([, f]) => f.group === 'ready').map(([id]) => id) : [],
             status: vc.reading?.status ?? 'all', viewport: { width: canvasWidth || CARD_METRICS.width, height: canvasHeight, cover: panel ? panel + MAP_PANEL.margin : 0 },
-            framingMax: mapFitLimit(frame, layout, coarse),
+            framingMax: mapFitLimit(frame, layout, coarse), framingInset: mapFrameInset(frame, coarse),
             // A coarse pointer frames at full size: 75% card text is too small at arm's length.
             ...(coarse ? { readable: MAP_TOUCH.readable } : {}),
           });
@@ -2372,7 +2378,7 @@ export function createChangeMapFrame(): ChangeMapRenderer {
         // Focus current work frames what can be worked on now, with its neighbours.
         working: model.current, ready: model.current, current: true, guidance: true, status: 'all',
         viewport: { width: canvas.width, height: canvas.height, cover: 0 },
-        framingMax: mapFitLimit(model.frame, layout, touch),
+        framingMax: mapFitLimit(model.frame, layout, touch), framingInset: mapFrameInset(model.frame, touch),
         ...(touch ? { readable: MAP_TOUCH.readable } : {}),
       });
     } finally { painting = false; }
