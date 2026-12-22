@@ -166,8 +166,8 @@ test('observation recovery refreshes an older unknown historical summary from re
   await fixture(async f=>{
     const request={storeId:f.store.list().storeId,binding:{sourceId:f.source.id,verified:true},source:f.source.id,root:'A'};
     f.store.requestRunReconciliation(request);const first=f.store.claimRunRecovery(f.source.id,'A')!;
-    f.store.publishRunHistory(first,{id:'C1',parent:'A',agent:null,title:null,createdAt:1000,updatedAt:1500,idleAt:null,outcome:null});
-    f.store.publishRunHistory(first,{id:'C1',parent:'A',agent:null,title:null,createdAt:1000,updatedAt:3000,idleAt:5000,outcome:'succeeded'});
+    f.store.publishRunHistory(first,[{id:'C1',parent:'A',agent:null,title:null,createdAt:1000,updatedAt:1500,idleAt:null,outcome:null}]);
+    f.store.publishRunHistory(first,[{id:'C1',parent:'A',agent:null,title:null,createdAt:1000,updatedAt:3000,idleAt:5000,outcome:'succeeded'}]);
     assert.equal(read(f,'history').data[0]!.ran.state,'unknown','a future idle is not a reliable historical outcome');
     f.store.saveRunRecoveryWork(first,{queue:[],seen:['A','C1']});
     f.store.finishRunRecovery(first,'partial');

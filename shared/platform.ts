@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import { MANAGED_STEP_LIMITS } from './managed-steps.ts';
@@ -7,6 +7,13 @@ export const windows = process.platform === 'win32';
 export class PlatformError extends Error {
   readonly code: string;
   constructor(code: string) { super(code); this.code = code; }
+}
+/** The operating system refused this read for now, so it says nothing about the
+ * file: not that it changed, and not that it is still valid. Windows also reports
+ * a file another process is replacing or holds open as EPERM or EACCES. */
+export function transientReadError(error: unknown) {
+  const code = (error as NodeJS.ErrnoException | null)?.code ?? '';
+  return ['EMFILE','ENFILE','EIO','EAGAIN','EBUSY'].includes(code) || windows && ['EPERM','EACCES'].includes(code);
 }
 /** Public diagnostics are fixed codes, never arbitrary exception text. The first
  * three are no longer produced (Windows permission queries were removed) but stay
@@ -123,7 +130,12 @@ function windowsPathsInner(value: string, allowMissing: boolean): string {
   const tail: string[] = [];
   while (!existsSync(current)) {
     // lstat catches dangling links too, unlike existsSync.
-    if (lstatSync(current,{throwIfNoEntry:false})) throw new PlatformError('symlink-escape');
+    const entry=lstatSync(current,{throwIfNoEntry:false});
+    if (entry) {
+      // existsSync hides why it failed; an interrupted read is not a dangling link.
+      if (!entry.isSymbolicLink()) try { statSync(current); continue; } catch (error) { if (transientReadError(error)) throw error; }
+      throw new PlatformError('symlink-escape');
+    }
     if (!allowMissing) throw new PlatformError('path-unverified');
     tail.unshift(path.basename(current)); const parent=path.dirname(current);
     if (parent===current) throw new PlatformError('path-unverified'); current=parent;

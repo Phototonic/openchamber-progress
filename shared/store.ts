@@ -15,6 +15,7 @@ import type { CaptureRequest } from './document-comparison.ts';
 import { randomUUID, createHash, createHmac, randomBytes } from 'node:crypto';
 import { lstatSync, openSync, readSync, closeSync, realpathSync, chmodSync, fstatSync, fsyncSync, type BigIntStats } from 'node:fs';
 import path from 'node:path';
+import { pruneUploads } from './staged-uploads.ts';
 import { cleanupInstalled, cleanupState, mutateCleanup, parseCleanup, type CleanupAction } from './cleanup.ts';
 import { searchWindow, searchState } from './plan-task-search.ts';
 import { resumeSelection, type ResumeRequest } from './progress-resume.ts';
@@ -35,16 +36,24 @@ function activityTime(value: unknown): value is string {
 /** Presentation-only Windows spelling equivalence; never case-fold directory names. */
 export function recordedDirectorySpelling(value:string) {return windows?value.replaceAll('\\','/').replace(/^[a-z]:/i,drive=>drive.toUpperCase()):value;}
 function directoryFilter(value:string|undefined) {return value===undefined?undefined:recordedDirectorySpelling(value);}
-function directoryExpression(expression:string) {
-  if(!windows)return expression;
+function directoryExpression(expression:string,native:boolean) {
+  if(!native)return expression;
   const separators=`replace(${expression},char(92),'/')`;
   return `(CASE WHEN substr(${expression},1,1) GLOB '[A-Za-z]' AND substr(${expression},2,1)=':' THEN upper(substr(${expression},1,1))||substr(${separators},2) ELSE ${separators} END)`;
 }
-const directoryMatches = `(${directoryExpression("json_extract(plans.snapshot,'$.directory')")} IN (?,?) OR EXISTS(
-  SELECT 1 FROM sessions s WHERE s.source=plans.source AND ${directoryExpression("json_extract(s.actor,'$.directory')")} IN (?,?) AND (
-    s.id=json_extract(plans.snapshot,'$.sessionId')
-    OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=s.id)
-    OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=s.id))))`;
+/** Plans recorded in a directory, or with a coordinator, linked or contributing
+ * session recorded there. Each arm starts from the plan's own few sessions and
+ * looks each one up by primary key: starting from the directory's sessions costs
+ * plans x sessions x contributions. CROSS JOIN keeps SQLite on that order. */
+export function directoryMatch(native=windows) {
+  const session=(id:string)=>`s.source=plans.source AND s.id=${id} AND ${directoryExpression("json_extract(s.actor,'$.directory')",native)} IN (?,?)`;
+  return `(${directoryExpression("json_extract(plans.snapshot,'$.directory')",native)} IN (?,?)
+  OR EXISTS(SELECT 1 FROM sessions s WHERE ${session("json_extract(plans.snapshot,'$.sessionId')")})
+  OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j CROSS JOIN sessions s WHERE ${session("json_extract(j.value,'$.sessionId')")})
+  OR EXISTS(SELECT 1 FROM contributions c CROSS JOIN sessions s WHERE c.source=plans.source AND c.plan=plans.id AND ${session("json_extract(c.payload,'$.attributedSessionId')")}))`;
+}
+/** One directory pair for each IN (?,?) above, in order. */
+export function directoryMatchParameters<T extends string|null>(first:T,second:T) {return Array.from({length:4},()=>[first,second]).flat();}
 export function storageError(e: unknown): ProgressError {
   if (e instanceof ProgressError) return e;
   const err = e as { errcode?: number; message?: string };
@@ -294,12 +303,12 @@ export class Store {
   dismissRunLoss(request:runs.DismissLossRequest,now?:number) { return this.transaction(true,()=>runs.dismissLoss(this.db,this.readBinding,request,now)); }
   pendingRunRecovery(source:string) { return this.transaction(false,()=>runs.pendingRecovery(this.db,source)); }
   pendingRunRecoveryAt(source:string,directory:string,after=0,held:string[]=[]) {return this.transaction(false,()=>runs.pendingRecoveryAt(this.db,source,directory,after,held));}
-  maintainRunRecovery(source:string,directory:string,producer:string,now=Date.now()) {return this.transaction(true,()=>runs.recoveryMaintenance(this.db,source,directory,producer,now));}
+  maintainRunRecovery(source:string,directory:string,producer:string,now=Date.now()) {if(this.transaction(false,()=>runs.recoveryMaintenanceDue(this.db,source,directory,producer,now)))this.transaction(true,()=>runs.recoveryMaintenance(this.db,source,directory,producer,now));}
   runRecoveryWork(job:runs.RecoveryJob) {return this.transaction(false,()=>runs.recoveryWork(this.db,job));}
   saveRunRecoveryWork(job:runs.RecoveryJob,work:runs.RecoveryWork) {return this.transaction(true,()=>runs.saveRecoveryWork(this.db,job,work));}
   claimRunRecovery(source:string,root:string,requestId?:string) { return this.transaction(true,()=>runs.claimRecovery(this.db,source,root,requestId)); }
   runRecoveryAlive(job:runs.RecoveryJob) { return this.transaction(false,()=>runs.recoveryAlive(this.db,job)); }
-  publishRunHistory(job:runs.RecoveryJob,session:runs.HistoricalSession) { return this.transaction(true,()=>runs.publishHistory(this.db,job,session)); }
+  publishRunHistory(job:runs.RecoveryJob,sessions:runs.HistoricalSession[],authorized=()=>true) { return this.transaction(true,()=>runs.publishHistory(this.db,job,sessions,authorized)); }
   finishRunRecovery(job:runs.RecoveryJob,state:'complete'|'partial'|'failed') { return this.transaction(true,()=>runs.finishRecovery(this.db,job,state)); }
   documentCaptures(r: CaptureRequest, cursor?: string) { return this.transaction(false, () => captureIndex(this.db, this.readBinding, r, cursor)); }
   documentComparison(r: CaptureRequest, before: number, after: number) { return this.transaction(false, () => captureComparison(this.db, this.readBinding, r, before, after)); }
@@ -512,9 +521,9 @@ export class Store {
       const cleanupWhere=installed?` AND ${options.archived==='only'?'':'NOT '}EXISTS(SELECT 1 FROM cleanup_state cs WHERE cs.source=plans.source AND cs.plan=plans.id AND cs.state='archived')`:options.archived==='only'?' AND 0':'';
       need(Number.isSafeInteger(cursor) && cursor >= 0 && Number.isInteger(limit) && limit > 0 && limit <= LIMITS.maxPageSize);
       // JSON predicates select only known fields; values always remain bound parameters.
-      const where = ['(? IS NULL OR source=?)',`(? IS NULL OR json_extract(snapshot,'$.sessionId')=? OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=?) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=?))`,`(? IS NULL OR ${directoryMatches})`].join(' AND ');
+      const where = ['(? IS NULL OR source=?)',`(? IS NULL OR json_extract(snapshot,'$.sessionId')=? OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=?) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=?))`,`(? IS NULL OR ${directoryMatch()})`].join(' AND ');
       const directory=directoryFilter(options.directory)??null;
-      const rows = this.db.prepare(`SELECT snapshot FROM plans WHERE ${where}${cleanupWhere} ORDER BY source,id LIMIT ? OFFSET ?`).all(options.source ?? null,options.source ?? null,options.session ?? null,options.session ?? null,options.session ?? null,options.session ?? null,directory,directory,directory,directory,directory,limit+1,cursor);
+      const rows = this.db.prepare(`SELECT snapshot FROM plans WHERE ${where}${cleanupWhere} ORDER BY source,id LIMIT ? OFFSET ?`).all(options.source ?? null,options.source ?? null,options.session ?? null,options.session ?? null,options.session ?? null,options.session ?? null,directory,...directoryMatchParameters(directory,directory),limit+1,cursor);
       const binding = this.readBinding;
       const childRollup = options.childPlans && binding.verified && binding.sourceId &&
         this.db.prepare('SELECT verified FROM sources WHERE id=?').get(binding.sourceId)?.verified === 1
@@ -560,10 +569,10 @@ export class Store {
               json_extract(plans.snapshot,'$.document.captureId') AS capture_id,
               json_extract(plans.snapshot,'$.boundCanonicalPath') AS bound_path,
               ${installed ? 'cs.state, cs.generation' : 'NULL AS state, NULL AS generation'}
-              FROM plans${cleanupJoin} WHERE plans.source=?${membership}${local ? ` AND ${directoryMatches}` : ''}
+              FROM plans${cleanupJoin} WHERE plans.source=?${membership}${local ? ` AND ${directoryMatch()}` : ''}
               ORDER BY plans.id LIMIT ? OFFSET ?`);
             for (let page = 0; page < pages; page++) {
-              const rows = statement.all(sourceId, ...(local ? [first, second, first, second] : []), pageSize + 1, page * pageSize);
+              const rows = statement.all(sourceId, ...(local ? directoryMatchParameters(first, second) : []), pageSize + 1, page * pageSize);
               for (const row of rows.slice(0, pageSize)) {
                 const { id, revision, title, reported_at: reportedAt, lifecycle, canonical_path: canonicalPath } = row;
                 need(typeof id === 'string' && typeof revision === 'number', 'corrupt');
@@ -1001,6 +1010,7 @@ export class Store {
     const r = parseRequest(value); need(r.op !== 'read' && r.op !== 'delegate');
     const hash = digest(canonical({ request:r, session:actor.sessionId, source:actor.sourceId, ...(binding ? {binding} : {}) }));
     const receiptStatement = this.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)');
+    const db = this.db;
     return (() => {
       need(Boolean(this.db.prepare('SELECT enabled FROM meta WHERE singleton=1').get()!.enabled),'disabled');
       if (binding) {
@@ -1141,7 +1151,7 @@ export class Store {
       return saveReceipt({plan:r.plan,rev:p.revision,structuralRev:p.structuralRevision,...(changed ? {changed} : {})});
       function saveReceipt(receipt: Receipt): Receipt {
         // Bound below to this connection; only reached inside this transaction.
-        save(receipt); return receipt;
+        save(receipt); pruneUploads(db,actor.sourceId,r.plan,receipt.rev); return receipt;
       }
       function save(receipt: Receipt) { receiptStatement.run(actor.sourceId,r.plan,r.oid!,hash,JSON.stringify(receipt)); }
     })();

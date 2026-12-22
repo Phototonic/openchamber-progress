@@ -191,6 +191,12 @@ archive installed after verification against the reviewed pins in
 installations fail rather than skip. In `ci.yml`, weekly and manual runs target Windows only; the Linux
 jobs retain their PR/push coverage. See [native Windows verification](docs/compatibility.md#native-windows-verification).
 
+The native files run at the same time as one user, so a test there must end only
+processes it still holds a handle to (`tests/fixtures/windows-started-processes.ts`),
+never a remembered process id: Windows reuses ids quickly. To look for an
+intermittent Windows failure, dispatch the workflow several times on one branch
+(`gh workflow run ci.yml --ref <branch>`); manual runs do not cancel each other.
+
 Rendered drivers (`tests/browser/*-qa.ts`) check the real guests in Chromium over
 synthetic hosts and disposable stores. After `bun run build:all`:
 
@@ -286,7 +292,7 @@ bun run verify:package
 ```
 
 The `build` alias runs `build:all`. The `test:backend`, `package`, `verify:package`,
-`prepare:probe`, `setup` and `check` scripts build all entries before reading them.
+`setup` and `check` scripts build all entries before reading them.
 The underlying `scripts/package.ts` only copies built bytes: direct invocation
 requires an existing build. Distribution validation compares committed bytes
 before any packaging command can replace them.

@@ -597,7 +597,7 @@ test('review unknown historical summaries do not compete with resumed dispatch e
   await fixture(async f=>{
     const request={storeId:f.store.list().storeId,binding:{sourceId:f.source.id,verified:true},source:f.source.id,root:'A'};
     f.store.requestRunReconciliation(request);const job=f.store.claimRunRecovery(f.source.id,'A')!;
-    f.store.publishRunHistory(job,{id:'C1',parent:'A',agent:null,title:null,createdAt:100,updatedAt:200,idleAt:null,outcome:null});f.store.finishRunRecovery(job,'complete');
+    f.store.publishRunHistory(job,[{id:'C1',parent:'A',agent:null,title:null,createdAt:100,updatedAt:200,idleAt:null,outcome:null}]);f.store.finishRunRecovery(job,'complete');
     f.store.beforeRun(key,f.actor(),'subagent',{},1000);
     const execution=()=>{f.store.observeExecution(start);f.store.observeExecution({...start,id:'end',sequence:11,at:3000,state:'succeeded'});};
     if(early)execution();f.store.afterRun(key,0,f.actor('C1'),'returned');if(!early)execution();
@@ -619,7 +619,7 @@ test('review P1 unknown historical activity is protected at capacity, not assume
   await fixture(async f=>{
     const r={storeId:f.store.list().storeId,binding:{sourceId:f.source.id,verified:true},source:f.source.id,root:'A'};
     f.store.requestRunReconciliation(r);const job=f.store.claimRunRecovery(f.source.id,'A')!;
-    f.store.publishRunHistory(job,{id:'C1',parent:'A',agent:null,title:null,createdAt:1000,updatedAt:2000,idleAt:null,outcome:null});f.store.finishRunRecovery(job,'complete');
+    f.store.publishRunHistory(job,[{id:'C1',parent:'A',agent:null,title:null,createdAt:1000,updatedAt:2000,idleAt:null,outcome:null}]);f.store.finishRunRecovery(job,'complete');
     fillProtectedParent(f);f.store.beforeRun(key,f.actor(),'subagent',{},3000);
     assert.equal(f.store.db.prepare("SELECT count(*) n FROM runs_rows WHERE child='C1'").get()!.n,1);
     assert.equal(f.store.db.prepare("SELECT count(*) n FROM runs_rows WHERE call='call'").get()!.n,0);assert.equal(read(f).capture.loss,true);
