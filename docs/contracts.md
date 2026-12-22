@@ -222,9 +222,9 @@ checkpoints keep their existing contract. Older guests make no activity read.
 
 ## Plan composer handoff revision 1
 
-The package requires **OpenChamber >=2.10.2** and is built against SDK **2.10.2**
-(this section was introduced when the floor was 2.7.1). Older hosts refuse installation with their normal host-version feedback,
-rather than installing with omitted contributions. This floor does not certify
+The package requires **OpenChamber >=2.10.2** and is built against SDK **2.11.1**.
+Older hosts refuse installation rather than installing with omitted contributions
+([what they say](setup.md#approve-new-permissions-after-an-update)). This floor does not certify
 every newer host or mobile/Electron configuration.
 
 Ready health advertises `planComposerHandoff:1`; absence means unavailable, not

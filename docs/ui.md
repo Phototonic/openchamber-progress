@@ -89,7 +89,9 @@ Plans recorded in the project's main folder are not affected.
 - A reading says what it is: `loading`, `ready`, `failed` (with the last data, if the host kept any),
   `unavailable` (workflows are switched off), `missing` (project or session gone), `not-approved` or
   `unsupported`. Show "none" only when `provenEmpty` is true.
-- `coverage` is `partial` when entries are missing and `unproven` when the host does not vouch for the list.
+- `coverage` is `partial` when entries are missing and `unproven` when the host does not vouch for the list. It never
+  vouches for one of more than 200 entries (`longKnowledge`), so that case has its own words. On a single page the
+  missing word has a cause, such as an unreadable shared plans folder.
 - A project ID encodes the project's folder path. Never put one in a handoff, an export, a log, a URL or
   stored state, and never show the host's own error message.
 
@@ -97,7 +99,9 @@ Plans recorded in the project's main folder are not affected.
 paint the frame asks the view's `wantKnowledge` for the project on screen.
 
 - The subscription carries only the first 200 plans and to-dos. A longer project is read page by page before
-  anything is shown, and again after a change, at most once per ordinary refresh. If that read fails, the
+  anything is shown, and again after a change, at most once per ordinary refresh. OpenChamber announces only changes to
+  those first 200, so a longer project is also read again once a minute while the frame is visible: a renamed plan
+  further down can show its old title for that long. If a read fails, the
   last full one stays as not current and the read is tried again. Without one, what was read stands as incomplete.
 - A hidden frame reads nothing: the read in flight stops before its next page and starts over when the frame is shown.
 - A session change only registers again (`restart`). A new account, store or binding calls `reset`, which drops

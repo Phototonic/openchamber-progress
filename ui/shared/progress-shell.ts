@@ -41,6 +41,8 @@ export class ProgressShell {
   }
   /** The part of the reading key that is not the plan: what the OpenSpec panel lives and dies with. */
   private base = '';
+  /** Nothing was read yet, or nothing is recorded: the reading so far, whose Setup or Troubleshooting outlives the first plan. */
+  private awaited: { context: string; store: string } | null = null;
   private menu: ReturnType<typeof moreMenu> | null = null;
   private settings: ReturnType<typeof moreMenu> | null = null;
   private focus: 'heading' | 'more' | 'settings' | 'document' | 'document-heading' | null = null;
@@ -55,16 +57,16 @@ export class ProgressShell {
   private go: ((view: DetailView) => void) | null = null;
   private review: { key: string; revision: number | null } | null = null;
   private newHistory = false;
-  reset(keepSetup = false, keepOpenSpec = false) {
+  reset(keepSetup = false, keepOpenSpec = false, keepPanel = false) {
     // Same-reading data refreshes (including capture changes) keep Setup usable.
     // Reconcile still closes Setup and More if the account, authority or selection changes.
     // The OpenSpec panel belongs to the session and the worktree, not to the plan, so a refresh or a plan appearing keeps it too:
     // the reading ends only when its own context does.
     const keepChanges = this.panel === 'openspec' && (keepSetup || keepOpenSpec);
     if (keepSetup && this.panel === 'setup') this.closePanel?.('setup');
-    else if (!keepChanges) { this.setPanel(null); this.closePanel = undefined; }
+    else if (!keepChanges && !keepPanel) { this.setPanel(null); this.closePanel = undefined; }
     if (!keepSetup) { this.key = ''; this.menu?.dispose(); this.menu = null; this.settings?.dispose(); this.settings = null; }
-    this.review = null; this.newHistory = false; this.focus = null; this.previousView = 'list'; this.go = null;
+    this.review = null; this.newHistory = false; if (!keepPanel) this.focus = null; this.previousView = 'list'; this.go = null;
   }
   get activePanel() { return this.panel; }
   /** An action that opens a surface panel for this reading, as the Settings menu does; it does nothing once the reading changes. */
@@ -73,10 +75,18 @@ export class ProgressShell {
     return () => this.open(vc, kind, key, openPanel, from);
   }
   /** Reconcile selection before callers decide which view is active, not only during paint. */
-  reconcile<U>(vc: ViewContext<U>, plan: PlanView | null, options: { board?: boolean; scope?: string } = {}) {
+  reconcile<U>(vc: ViewContext<U>, plan: PlanView | null, options: { board?: boolean; scope?: string; awaiting?: boolean } = {}) {
     const base = JSON.stringify([vc.ctx.connection?.account, vc.identity, options.board ? null : vc.session?.id, options.scope]);
     const key = JSON.stringify([vc.ctx.connection?.account, vc.identity, options.board ? null : vc.session?.id, options.scope, plan?.key]);
-    if (key !== this.key) { this.reset(false, base === this.base); this.key = key; this.base = base; }
+    // The first list, or the first plan where there was none, takes nothing away from Setup or Troubleshooting.
+    const context = JSON.stringify([vc.ctx.connection?.account, options.board ? null : [vc.session?.id, vc.directory], options.scope]), store = vc.identity;
+    const lasting = this.panel === 'setup' || this.panel === 'troubleshooting';
+    if (key !== this.key) {
+      const arrived = lasting && this.awaited?.context === context && (!this.awaited.store || this.awaited.store === store);
+      this.reset(false, base === this.base, arrived); this.key = key; this.base = base;
+      // The rail's folder is not in the key: without a plan to replace, its change alone ends the panel here.
+    } else if (lasting && this.awaited && this.awaited.context !== context) this.setPanel(null);
+    this.awaited = options.awaiting ? { context, store } : null;
     this.board = !!options.board;
     // The reading the overlays belong to: a change of it closes whatever is open (docs/ui/shared.md Overlays).
     vc.overlay.setReading(this.key);
@@ -197,6 +207,8 @@ export class ProgressShell {
   }
   paint<U>(root: HTMLElement, vc: ViewContext<U>, plan: PlanView | null, options: {
     board?: boolean; scope?: string; picker?: HTMLElement | null;
+    /** Nothing was read yet, or nothing is recorded: for the rail, in its session. */
+    awaiting?: boolean;
     /** Board Archived plans: a historical reading keeps its lifecycle badge and no state word. */
     archived?: boolean;
     /** Rail only: its More (with Hide quiet plans and Settings, also without a plan) goes into `railActions`. */
