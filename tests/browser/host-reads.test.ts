@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { HOST_READ_PAGES, hostReadProblem, listKnowledge, listWorkflowRuns, openKnowledgePlan, openWorkflowRun, provenEmpty, readKnowledgePlan, watchKnowledge, watchWorkflowRuns } from '../../ui/shared/host-reads.ts';
 
 const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
@@ -189,4 +190,18 @@ test('plan text and opening report plain outcomes', async () => {
     assert.equal(await openKnowledgePlan({ openKnowledgePlan: opened(code) } as any, A, PLAN), result);
     assert.equal(await openWorkflowRun({ openWorkflowRun: opened(code) } as any, 'ses_main', 'wf_1'), result);
   }
+});
+
+// Recorded from a real OpenChamber 2.10.2 with synthetic projects and a scripted provider; IDs and paths are replaced.
+const recorded = (name: string) => JSON.parse(readFileSync(new URL(`../fixtures/host-reads/${name}.json`, import.meta.url), 'utf8'));
+
+test('snapshots recorded from a real host are read whole and unchanged', async () => {
+  const knowledgeSample = recorded('knowledge-mixed'), runsSample = recorded('workflows-main');
+  const k = (await listKnowledge({ listKnowledge: async () => knowledgeSample } as any, knowledgeSample.projectId, yes))!;
+  assert.equal(k.data!.coverage, 'complete');
+  assert.deepEqual([k.data!.plans, k.data!.todos], [knowledgeSample.plans, knowledgeSample.todos]);
+  const r = (await listWorkflowRuns({ listWorkflowRuns: async () => runsSample } as any, runsSample.sessionId, yes))!;
+  assert.equal(r.data!.coverage, 'complete');
+  assert.deepEqual(r.data!.runs, runsSample.runs.map(({ sessionId, ...rest }: any) => rest));
+  assert.ok(!JSON.stringify([k, r]).includes(knowledgeSample.projectId));
 });
