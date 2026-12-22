@@ -38,7 +38,7 @@ const onlyDesign = arg('--only') === 'design-refactor';
 const designSlice = arg('--design-slice') ?? 'primitives';
 // An explicit before/after pair is for the original design comparison.
 const captureLabel = arg('--capture-label') ?? 'current';
-if (onlyDesign && (!['primitives', 'rail', 'board', 'status'].includes(designSlice) || !['before', 'after', 'current'].includes(captureLabel))) throw Error('Invalid design slice/capture label');
+if (onlyDesign && (!['primitives', 'rail', 'board'].includes(designSlice) || !['before', 'after', 'current'].includes(captureLabel))) throw Error('Invalid design slice/capture label');
 /** `--only j1`: just the J1 review cases (detail retirement and retention), for iteration. */
 const onlyJ1 = arg('--only') === 'j1';
 const onlyCapture = arg('--only') === 'capture';
