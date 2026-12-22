@@ -254,7 +254,7 @@ startView<Ui>({
   scope: (_ctx, ui) => ({ ...pageListScope(ui.filters), archived: ui.archived ? 'only' : 'exclude' }),
   // The session that coordinates the plan on screen. Another installation's session IDs mean nothing here.
   workflowSession: vc => {
-    const plan = vc.read && !vc.openspec?.checked && !showingInsights(vc) ? selectedPlan(vc) : null;
+    const plan = vc.read && !otherReading(vc) && !showingInsights(vc) ? selectedPlan(vc) : null;
     return plan && trusted(plan, vc.env) ? plan.ownerSessionId || null : null;
   },
   actionPlan: selectedPlan,
@@ -342,7 +342,7 @@ startView<Ui>({
   beforeUiChange: (previous, next) => {
     if (JSON.stringify([previous.filters, previous.search?.key]) !== JSON.stringify([next.filters, next.search?.key])) retireBoardPaint();
     // Using the list's own controls (mode, filters, search) is leaving the stage board for the plans.
-    if (frame?.openspec?.checked && JSON.stringify([previous.archived, previous.filters, previous.search?.key ?? null, previous.insightsPage ?? null]) !== JSON.stringify([next.archived, next.filters, next.search?.key ?? null, next.insightsPage ?? null])) frame.openspec.close();
+    if (frame && otherReading(frame) && JSON.stringify([previous.archived, previous.filters, previous.search?.key ?? null, previous.insightsPage ?? null]) !== JSON.stringify([next.archived, next.filters, next.search?.key ?? null, next.insightsPage ?? null])) closeReadings(frame);
     if (previous.archived !== next.archived) resetBoard();
     // Any use of the list or its controls goes back to the reported plans.
     const library = (u: Ui) => JSON.stringify([u.archived, u.filters, u.search?.key ?? null, u.insightsPage ?? null, u.selected, u.reveal]);
@@ -404,13 +404,14 @@ startView<Ui>({
     const mapPlan = read ? selectedPlan(vc) : null;
     // A plan opened from the OpenSpec reading is the board's selection when the list holds it.
     vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref), back: () => vc.handoff({ to: 'plans-trigger' }) });
-    // While the stage board or a change is shown no plan is painted, so the shell's reading is the board's own (no plan): reconciling with the
+    vc.beads?.attach({ back: () => vc.handoff({ to: 'plans-trigger' }) });
+    // While OpenSpec changes or Beads issues are shown no plan is painted, so the shell's reading is the board's own (no plan): reconciling with the
     // plan here and with none in the footer would flip its key twice a paint and dispose the Settings menu just mounted.
-    const openspecShown = !!(vc.openspec?.available && vc.openspec.checked);
-    if (openspecShown) closeProjectPlans();
+    const readingShown = otherReading(vc);
+    if (readingShown) closeProjectPlans();
     const knowledge = showingProjectPlans(vc);
-    shell.reconcile(vc, openspecShown ? null : mapPlan, { board: true, scope: readingScope(vc) });
-    boardMap.sync(vc, mapPlan, readingScope(vc), ui.tab === 'map' && !!mapPlan && !shell.activePanel && !vc.openspec?.checked);
+    shell.reconcile(vc, readingShown ? null : mapPlan, { board: true, scope: readingScope(vc) });
+    boardMap.sync(vc, mapPlan, readingScope(vc), ui.tab === 'map' && !!mapPlan && !shell.activePanel && !readingShown);
     const modes = testid(el('div', 'ap-row'), 'cleanup-modes');
     const mode = (archived: boolean) => {
       // A mode change retires Filters and its local focus state. Hand off before
@@ -471,9 +472,11 @@ startView<Ui>({
       p.dataset.reason = note.reason;
       root.append(p);
     }
-    // The OpenSpec stage board replaces the browse list, a shown search included; nothing of either is touched.
-    const openspec = vc.openspec?.available && vc.openspec.checked ? vc.openspec.render(resolveLanguage('auto', env.locale)) : null;
-    if (openspec) { openSpecBoard(root, vc, openspec); footer(root, vc, null); return; }
+    // The OpenSpec stage board or the Beads epics replace the browse list, a shown search included; nothing of either is touched.
+    for (const kind of ['openspec', 'beads'] as const) {
+      const reading = vc[kind], parts = reading?.available && reading.checked ? reading.render(resolveLanguage('auto', env.locale)) : null;
+      if (parts) { readingBoard(root, vc, kind, parts); footer(root, vc, null); return; }
+    }
     if (v) { root.append(searchStrip(v)); searchBoard(root, vc, v); footer(root, vc, selectedPlan(vc)); return; }
     if (insights) { root.append(insightsPage(vc, heading => libraryHead(vc, heading), p => openHistory(vc, p))); footer(root, vc, null); return; }
     if (empty && !knowledge) {
@@ -797,7 +800,6 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
   const cleanup = vc.health?.planCleanup === 1 && !!vc.read;
   const insights = !!vc.read && vc.health?.planInsights === 1 && !vc.ui.search;
   const items: MoreMenuItem[] = [], runs = new Map<string, () => void>();
-  const openspec = vc.openspec?.available ? vc.openspec : null;
   const epoch = boardEpoch, busy = vc.cleanup.pending || !!vc.failure;
   // Select plans and Tidy act on the list and its panel, which the Insights page does not paint: they leave it first.
   const add = (id: string, label: string, run: () => void, extra: Partial<MoreMenuItem> = {}) => {
@@ -823,9 +825,15 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
     }, { testId: 'board-project-plans', checked: active, description: entry.description, disabled: selection.mode && vc.cleanup.pending });
   }
   // Last, a checked entry like Insights; with the entry advertised the menu exists even when nothing else is in it.
-  if (openspec) {
-    const text = openspec.entryText(vc.env.locale);
-    add('openspec', text.entry, () => { if (openspec.checked) openspec.close(); else openspec.show(openspec.defaultDirectory(vc.directory)); }, { testId: 'board-openspec', checked: openspec.checked, description: text.hint });
+  for (const kind of ['openspec', 'beads'] as const) {
+    const reading = vc[kind];
+    if (!reading?.available) continue;
+    const text = reading.entryText(vc.env.locale);
+    add(kind, text.entry, () => {
+      if (reading.checked) { reading.close(); return; }
+      closeReadings(vc);
+      reading.show(reading.defaultDirectory(vc.directory));
+    }, { testId: `board-${kind}`, checked: reading.checked, description: text.hint });
   }
   if (!items.length) { plansMenu?.dispose(); plansMenu = null; return false; }
   const options = { label: tidy.plansMenu, identity: 'plans', items, onSelect: (id: string) => runs.get(id)?.() };
@@ -835,21 +843,25 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
   return true;
 }
 
+/** OpenSpec changes or Beads issues stand in the board's place; only one of them does at a time. */
+const otherReading = (vc: ViewContext<Ui>) => !!vc.openspec?.checked || !!vc.beads?.checked;
+const closeReadings = (vc: ViewContext<Ui>) => { if (vc.openspec?.checked) vc.openspec.close(); if (vc.beads?.checked) vc.beads.close(); };
+
 /**
- * The stage board in the board's place. Wide: it takes the list column and a change (or a neutral empty state) takes the detail
+ * Such a reading in the board's place. Wide: its list takes the list column and a change or an epic (or a neutral empty state) the detail
  * column. Narrow: it takes the detail column, and the list column is not painted. The search, filters and selection are not
  * touched, so Back to plans finds them as they were left.
  */
-function openSpecBoard(root: HTMLElement, vc: ViewContext<Ui>, parts: { column: HTMLElement | null; detail: HTMLElement }) {
-  const board = el('div', 'ap-board ap-openspec-board');
+function readingBoard(root: HTMLElement, vc: ViewContext<Ui>, kind: 'openspec' | 'beads', parts: { column: HTMLElement | null; detail: HTMLElement }) {
+  const board = el('div', `ap-board ap-${kind}-board`);
   board.dataset.retainKey = 'board';
   if (parts.column) {
-    const column = el('section', 'ap-plan-list ap-openspec-column');
-    column.setAttribute('aria-label', vc.openspec!.entryText(vc.env.locale).entry);
+    const column = el('section', `ap-plan-list ap-${kind}-column`);
+    column.setAttribute('aria-label', vc[kind]!.entryText(vc.env.locale).entry);
     column.append(parts.column);
     board.append(column);
   }
-  const detail = testid(el('section', 'ap-detail'), 'openspec-detail');
+  const detail = testid(el('section', 'ap-detail'), `${kind}-detail`);
   detail.setAttribute('aria-label', copy(vc.env.locale).detail);
   detail.append(parts.detail);
   board.append(detail);
@@ -1143,7 +1155,7 @@ function knowledgeProject(vc: ViewContext<Ui>): string | null {
 function openKnowledge(vc: ViewContext<Ui>, project: string | null) {
   const own = knowledgeProject(vc);
   leaveInsights(vc);
-  if (vc.openspec?.checked) vc.openspec.close();
+  closeReadings(vc);
   // While plans are being selected, a narrow board shows its rows in place of this view.
   if (selection.mode) { selection.clear(); selection.mode = false; }
   openProjectPlans(vc, [project, own, projectFor(vc.directory ?? '', vc.live)?.id]);

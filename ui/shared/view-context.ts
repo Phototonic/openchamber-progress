@@ -18,6 +18,7 @@ import type { Census } from './census.ts';
 import type { OverlayOwner } from './overlay.ts';
 import type { LanguageSnapshot } from './language.ts';
 import type { InterfaceLanguage, LanguagePreference } from './i18n.ts';
+import type { BeadsReading } from './beads-shell.ts';
 import type { OpenSpecReading } from './openspec-shell.ts';
 import type { ProjectKnowledge } from './project-knowledge.ts';
 import type { WorkflowRunsPanel } from './workflow-runs.ts';
@@ -143,6 +144,8 @@ export interface ViewContext<U> {
    * and the service advertises OpenSpec reading. It is the frame's second kind of reading beside the plan reading.
    */
   openspec: OpenSpecReading | null;
+  /** The Beads reading of the rail and the board, under the same rules; null on Work Status. */
+  beads: BeadsReading | null;
   /** OpenChamber's own plans and to-dos of the project `wantKnowledge` names; null on Work Status. Never task evidence. */
   knowledge: ProjectKnowledge | null;
   /** OpenChamber's own workflow runs of `spec.workflowSession`; null while there is none to show, whatever the reason. */

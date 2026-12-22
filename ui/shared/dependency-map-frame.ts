@@ -20,6 +20,7 @@ import { DependencyMap, mapReadingKey, type MapClaim, type MapPicture, type MapS
 import { resolveLanguage } from './i18n.ts';
 import { canOpen, coverageFor } from './live.ts';
 import { itemNeedsYou, type PlanView } from './model.ts';
+import { registerBeadsMap } from './beads-map-view.ts';
 import { registerChangeMap } from './openspec-map-view.ts';
 import type { RunsPanel } from './runs.ts';
 
@@ -69,11 +70,12 @@ function lazyMap(hostId: string): SuppliedMapRenderer {
   let frame: SuppliedMapRenderer | null = null;
   return { draw: model => (frame ??= createSuppliedMapFrame(hostId)).draw(model), hide: () => frame?.hide(), forget: () => frame?.forget(), refreshed: () => frame?.refreshed() };
 }
-const changeMap = lazyMap('openspec-map-canvas');
+const changeMap = lazyMap('openspec-map-canvas'), beadsMap = lazyMap('beads-map-canvas');
 
 export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewContext<U>) => void): MapFrame<U> {
-  // A surface that carries a plan's map (the rail, the board) draws a change's map too.
+  // A surface that carries a plan's map (the rail, the board) draws a change's map and a Beads epic's too.
   registerChangeMap(changeMap);
+  registerBeadsMap(beadsMap);
   const view = createDependencyMapView(), geometry = new DependencyMapLayout();
   let latest: ViewContext<U> | null = null, painting = false, shown = false;
   // Measured canvas, kept across root replacement. Until it is measured, a conservative single-card row.
