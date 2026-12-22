@@ -17,8 +17,8 @@ function element() {
   note(root.style, 'setProperty', 'var'); note(root.style, 'removeProperty', '-var', key => root.style.getPropertyValue(key) !== '');
   return {
     writes, node: root as unknown as HTMLElement,
-    get attrs() { return Object.fromEntries(Object.values(PHONE_LAYOUT_HOOKS).filter(k => root.hasAttribute(k)).map(k => [k, root.getAttribute(k)])); },
-    get vars() { return Object.fromEntries(Object.values(PHONE_LAYOUT_HOOKS).map(k => [k, root.style.getPropertyValue(k)]).filter(([, v]) => v)); },
+    get attrs() { return Object.fromEntries(root.getAttributeNames().map(k => [k, root.getAttribute(k)])); },
+    get vars() { return Object.fromEntries(Object.entries(root.style).filter(([, v]) => typeof v === 'string')); },
   };
 }
 const PHONE: DeviceView = { formFactor: 'phone', pointer: 'coarse', insets: { top: 47, right: 0, bottom: 34.5, left: 0 }, keyboard: 0 };
