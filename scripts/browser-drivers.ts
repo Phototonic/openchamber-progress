@@ -5,7 +5,8 @@
  *
  * Prints one line per driver and exits 1 if any failed. Each driver gets its own folder under the artifact
  * directory, with its screenshots, its results and `driver.log` (everything it printed). Linux is the supported
- * platform: there the runner records each driver's descendants while it runs, and stops only those once it ends. */
+ * platform: there the runner records each driver's descendants while it runs, stops the driver if they use too much
+ * memory together, and stops only those processes once it ends. */
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -47,7 +48,11 @@ export function command(driver: BrowserDriver, chromium: string, artifacts: stri
   };
 }
 
-type Process = { pid: number; parent: number; started: string };
+type Process = { pid: number; parent: number; started: string; bytes: number };
+
+/** Resident memory a driver and everything it started may use together before the runner stops it. A driver that
+ * runs away fails on its own instead of taking the machine with it. Normal drivers stay well below this. */
+const MEMORY_LIMIT = 6 * 1024 ** 3;
 
 /** Live processes from /proc. The start time tells a recorded process apart from a later one with its pid. */
 function processes(): Process[] {
@@ -59,7 +64,7 @@ function processes(): Process[] {
     try { stat = readFileSync(`/proc/${name}/stat`, 'utf8'); } catch { continue; }
     // The command name is in parentheses and may contain anything; the numbered fields start after it.
     const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-    if (fields[0] !== 'Z' && fields[0] !== 'X') found.push({ pid: Number(name), parent: Number(fields[1]), started: fields[19] });
+    if (fields[0] !== 'Z' && fields[0] !== 'X') found.push({ pid: Number(name), parent: Number(fields[1]), started: fields[19], bytes: Number(fields[21]) * 4096 });
   }
   return found;
 }
@@ -67,6 +72,8 @@ function processes(): Process[] {
 /** Every process a driver started, including ones it left behind in a session of their own. */
 class Descendants {
   private readonly known = new Map<number, string>();
+  /** Most resident memory the recorded processes used together at any update; shared pages count once per process. */
+  peak = 0;
   constructor(pid: number) {
     const self = processes().find(p => p.pid === pid);
     if (self) this.known.set(pid, self.started);
@@ -80,7 +87,9 @@ class Descendants {
       const parents = new Set(live.filter(same).map(p => p.pid));
       for (const p of live) if (!same(p) && parents.has(p.parent)) { this.known.set(p.pid, p.started); added = true; }
     }
-    return live.filter(same).map(p => p.pid);
+    const mine = live.filter(same);
+    this.peak = Math.max(this.peak, mine.reduce((sum, p) => sum + p.bytes, 0));
+    return mine.map(p => p.pid);
   }
   /** Waits for the recorded processes to leave, then stops the rest. Returns how many had to be stopped. */
   async finish(patience: number): Promise<number> {
@@ -104,9 +113,9 @@ class Descendants {
 
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
 const running = new Set<Descendants>();
-export type Outcome = { id: string; passed: boolean; seconds: number; detail: string; log: string };
+export type Outcome = { id: string; passed: boolean; seconds: number; megabytes: number; detail: string; log: string };
 
-export async function run(driver: BrowserDriver, chromium: string, artifactRoot: string): Promise<Outcome> {
+export async function run(driver: BrowserDriver, chromium: string, artifactRoot: string, memory = MEMORY_LIMIT): Promise<Outcome> {
   const artifacts = join(artifactRoot, driver.id), log = join(artifacts, 'driver.log');
   mkdirSync(artifacts, { recursive: true });
   const { args, env } = command(driver, chromium, artifacts);
@@ -119,20 +128,24 @@ export async function run(driver: BrowserDriver, chromium: string, artifactRoot:
   });
   const descendants = child.pid ? new Descendants(child.pid) : undefined;
   if (descendants) running.add(descendants);
-  const watch = setInterval(() => descendants?.update(), 500);
-  let expired = false;
-  const timer = setTimeout(() => {
-    expired = true;
+  let stopped = '';
+  const stop = (reason: string) => {
+    stopped ||= reason;
     descendants?.signal('SIGKILL');
     child.kill('SIGKILL');
-  }, driver.timeout * 1000);
+  };
+  const watch = setInterval(() => {
+    descendants?.update();
+    if (descendants && descendants.peak > memory) stop(`used more than ${Math.round(memory / 1024 ** 2)} MB`);
+  }, 500);
+  const timer = setTimeout(() => stop(`timed out after ${driver.timeout} s`), driver.timeout * 1000);
   const problem = await exited;
   const seconds = (performance.now() - started) / 1000;
   clearTimeout(timer); clearInterval(watch); closeSync(output);
-  const left = await descendants?.finish(expired ? 0 : 2_000) ?? 0;
+  const left = await descendants?.finish(stopped ? 0 : 2_000) ?? 0;
   if (descendants) running.delete(descendants);
-  const detail = expired ? `timed out after ${driver.timeout} s` : [problem, left ? `stopped ${left} leftover process${left === 1 ? '' : 'es'}` : ''].filter(Boolean).join('; ');
-  return { id: driver.id, passed: !expired && !problem, seconds, detail, log };
+  const detail = stopped || [problem, left ? `stopped ${left} leftover process${left === 1 ? '' : 'es'}` : ''].filter(Boolean).join('; ');
+  return { id: driver.id, passed: !stopped && !problem, seconds, megabytes: Math.round((descendants?.peak ?? 0) / 1024 ** 2), detail, log };
 }
 
 /** Built files the drivers read; `bun run build:all` makes all of them. */
@@ -180,7 +193,7 @@ async function main(args: string[]) {
     for (let driver = queue.shift(); driver; driver = queue.shift()) {
       const outcome = await run(driver, chromium, artifacts);
       outcomes.push(outcome);
-      console.log(`${outcome.passed ? 'pass' : 'FAIL'}  ${outcome.id.padEnd(width)}  ${outcome.seconds.toFixed(1).padStart(6)}s${outcome.detail ? `  ${outcome.detail}` : ''}`);
+      console.log(`${outcome.passed ? 'pass' : 'FAIL'}  ${outcome.id.padEnd(width)}  ${outcome.seconds.toFixed(1).padStart(6)}s  ${String(outcome.megabytes).padStart(5)} MB${outcome.detail ? `  ${outcome.detail}` : ''}`);
     }
   };
   const shared = drivers.filter(d => jobs > 1 && !d.alone);

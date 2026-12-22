@@ -208,7 +208,8 @@ node --experimental-strip-types scripts/browser-drivers.ts --shard 1/4 --artifac
 ```
 
 The runner takes one driver at a time (`--jobs` allows more), prints a line for each,
-and gives each its own artifact folder with screenshots, results and `driver.log`.
+and gives each its own artifact folder with screenshots, results and `driver.log`. It
+stops a driver that passes its time limit or, on Linux, 6 GB of memory.
 List a new `-qa.ts` file in `tests/browser/driver-manifest.ts`, as a driver, a helper
 or one that needs a real host; `driver-manifest.test.ts` fails until you do.
 

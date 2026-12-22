@@ -67,10 +67,10 @@ test('the scheduled workflow runs every shard', () => {
 });
 
 /** Runs the stand-in driver. */
-const stand = async (mode: 'fail' | 'leave' | 'hang', timeout = 20) => {
+const stand = async (mode: 'fail' | 'leave' | 'hang' | 'grow', timeout = 20, memory?: number) => {
   const root = mkdtempSync(join(tmpdir(), 'driver-runner-'));
   const driver: BrowserDriver = { id: 'stand-in', file: '../fixtures/driver-stand-in.ts', env: { DRIVER_STAND_IN: mode }, seconds: 1, timeout };
-  try { return { ...await run(driver, process.execPath, root), text: readFileSync(join(root, 'stand-in', 'driver.log'), 'utf8') }; }
+  try { return { ...await run(driver, process.execPath, root, memory), text: readFileSync(join(root, 'stand-in', 'driver.log'), 'utf8') }; }
   finally { rmSync(root, { recursive: true, force: true }); }
 };
 const running = (pid: string) => existsSync(`/proc/${pid}`) && !/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, 'utf8'));
@@ -87,4 +87,10 @@ test('the runner stops what a driver leaves behind, in its own session or not', 
   const expired = await stand('hang', 2);
   assert.deepEqual([expired.passed, expired.detail], [false, 'timed out after 2 s']);
   assert.equal(running(expired.text.trim()), false);
+});
+
+test('the runner stops a driver that uses too much memory', { skip: process.platform !== 'linux' && 'process tracking reads /proc' }, async () => {
+  const outcome = await stand('grow', 20, 250 * 1024 ** 2);
+  assert.deepEqual([outcome.passed, outcome.detail, outcome.text], [false, 'used more than 250 MB', '']);
+  assert.ok(outcome.seconds < 10);
 });
