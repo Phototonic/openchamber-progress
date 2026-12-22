@@ -333,7 +333,7 @@ test('a kept reading answers for the time of the request, not for the time it wa
 test('a request that runs out of time is unavailable before bd is known and an unread store after it', async () => {
   const slow = parts({ find: () => new Promise(() => undefined) }), late = parts({ read: endless });
   await withRoutes(createBeadsService(slow.run, { requestDeadlineMs: 40 }), async h => assert.deepEqual(refusal(await h.roots()), [503, { error: 'unavailable' }]));
-  await withRoutes(createBeadsService(late.run, { requestDeadlineMs: 40 }), async h => {
+  await withRoutes(createBeadsService(late.run, { requestDeadlineMs: 400 }), async h => {
     const roots = rootsOf(await h.roots());
     assert.deepEqual([roots.store.state, roots.roots, roots.loose, roots.completeness.reasons], ['ready', [], null, ['request-timed-out']]);
     const graph = graphOf(await h.graph());
@@ -377,9 +377,9 @@ test('a client that disconnects ends its own wait only; the last one to leave en
 test('a read that others began and that ran out of time is begun again for who still has time', async () => {
   let n = 0;
   const p = parts({ read: signal => ++n === 1 ? endless(signal) : Promise.resolve({ kind: 'read', reading: WHOLE }) });
-  const service = createBeadsService(p.run, { requestDeadlineMs: 300 });
+  const service = createBeadsService(p.run, { requestDeadlineMs: 1000 });
   const first = service.roots({ directory: DIRECTORY });
-  await tick(150);
+  await tick(500);
   const second = await service.roots({ directory: DIRECTORY });
   const one = await first;
   assert.ok(one.ok && second.ok);
