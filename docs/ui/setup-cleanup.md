@@ -1,0 +1,87 @@
+# Setup and cleanup screens
+
+What the Setup panel must show, send and refuse. The routes and their replies are in the [contract](../contracts.md#managed-delivery-revision-1), the installation lifecycle is in the [setup guide](../setup.md), and step recovery is in [managed steps](../../setup/managed-steps.md).
+
+## Managed setup
+
+- **Gate.** Only `delivery.kind: managed` at revision 1 enables managed controls. Missing, old or unknown delivery metadata is unsupported: no managed mutation, and no fallback to a global installation.
+- **Input.** The form accepts only an optional private store. The service resolves source roots and returns the exact reviewed targets. Typed input, and input the person cleared on purpose, survives hints, cancellation, failed or late inspection and refresh. Setup typing does not repaint. An account change retires reviews.
+- **Status reads.** Status is read again with a successful visible list or search-freshness refresh. There is no other polling loop. A new store or binding retires old setup replies and asks for new status.
+- **One request at a time.** An explicit Setup action waits for a passive status read already pending in the same frame, and the frame starts no passive read over an action. A queued step still needs the view that started it. The guest never retries. Other frames and callers are independent, so the service can still refuse for contention.
+- **Consent.** A review explains full-user plugin and service privileges and the conditional lifecycle. After acknowledgement, a fresh start sends wire 2, a client operation ID, the opaque expected review identity and `confirmed: true`. It sends no paths and no replacement identities.
+- **Capture controls.** Negotiated controls use the same review, acknowledgement and Confirm/Cancel, then send the enable or disable route without a body and read status again. The server validates the current binding afresh. Older services keep the flow that echoes the reviewed store and nonce.
+- **Never supplied.** The guest sends no executable bytes, no arbitrary roots and no global configuration edit.
+- **Pending controls** keep focus and use `aria-disabled` and busy semantics with guarded activation, so a second press sends nothing.
+
+### Status and recovery
+
+- The view leads with the current state and the next action. A configured store in unverified folders is not shown as verified setup.
+- **Switch to extension-managed capture** appears when a legacy migration is available or pending, on the rail too. Invalid or conflicting state offers no switch. Completion does not prove that a companion is loaded.
+- An uncertain failure drops consent and reads status again before a new explicit inspection. There is no automatic retry, enable, global restoration or staging cleanup.
+- Partial recovery says that capture is off and which files are kept. An interrupted removal can become an ownership conflict that needs separately authorised manual cleanup. A configuration lock kept after a crash stays busy and is never taken over.
+- **Turn off capture stays available** for a verified managed store, even with an ownership or identity conflict or a failed inspection. It never becomes migration consent and never edits legacy files. Enable and migration stay unavailable.
+- A failed inspection shows **inspection unavailable**, the fixed diagnostic and **Retry inspection** (`setup-retry`, state `setup-migration-unavailable`). It gives no ownership advice and claims no matching load. Retry only reads status.
+- The last failed migration attempt is labelled separately with a fixed stage and code (`setup-last-action`) and what to do. A failed reply supplies this at once. A later successful managed action clears it. Current diagnostics do not repeat it.
+- A refused health state, including a security or binding failure, never looks like ordinary "setup needed".
+- A loaded companion that differs is only a warning. A match is not a heartbeat, an inventory or proof of progress. Copy distinguishes unknown, not observed, matching and different loads. Nothing promises an automatic restart or that every session is active.
+
+### Details
+
+For a configured Setup, one closed native **Details** disclosure (`setup-details`, `setup-details-summary`) follows the controls. It holds the status lines, one account-access sentence, up to two conditional lines and the guide link:
+
+- the restart line, unless delivery is known to be a watched managed file (the service reports delivery as unknown today, so the line shows);
+- the reload line, unless the loaded observation matches.
+
+**How setup works** (`setup-guide-link`) asks the host opener once, on activation, to open the fixed public address of `docs/setup.md`. It makes no request on render, never uses `window.open`, is absent when the host has no opener, and shows a localized notice when refused.
+
+An unconfigured or invalid Setup keeps the full account-access, delivery, restart, coverage and observation text in Details. Recording, recovery, mismatch warnings and the failure facts needed for Retry inspection always stay outside Details.
+
+Setup copy must also keep these limits clear:
+
+- With an unknown delivery mode, a watched file is disposed, but a caller-owned `OPENCODE_CONFIG` needs an explicit restart to add, remove or toggle the contribution.
+- Binding and history survive disable and removal. Closing a view does not disable capture.
+- Terminal, external or remote, isolated-space and VS Code runtimes are outside managed reach. Legacy copies and **Add to global config** copies can outlive the extension.
+- A report held for permission cannot append after retirement, but its session may need an interruption. Graceful cancellation is not guaranteed.
+
+### Focus
+
+Cancel first owns confirmation focus, if the opener still had focus. Space toggles the acknowledgement, Enter confirms, Escape or Cancel returns to the opener. After a confirmed result focus returns to the opener, or to the Setup heading (`setup-status-heading`) if the opener is gone. Focus the person moved is never taken back.
+
+## Step-by-step setup and migration
+
+`managedMigrationSteps: 1` (wire 1) and `managedFreshSteps: 1` (wire 2) are negotiated separately. Both use one driver, one card and at most one request in flight.
+
+- Opening or reopening only reads status. A capability never starts work.
+- Without fresh support, the fresh action gives update-together guidance. It sends no mutation and does not fall back to an old route, on any system.
+- **Progress folder** starts empty and recommends leaving it empty. The path from read-only status is shown but not prefilled or sent back. A custom choice needs an absolute path to a private folder in the person's account. A relative path gets an inline hint and is not sent. A bare drive or filesystem root gets advice, and the service decides. A refusal keeps its fixed code beside the field.
+- **Fresh review** shows a purpose sentence, up to four plain groups, an unchecked account-access consent and Start setup. The disclosure "What Setup changes on this computer" (`setup-changes`, `setup-changes-summary`) holds folders, proposed identities, version, store and source choices, the frozen plan, the capture consequence and delivery facts. Opening it is optional, grants nothing and does not change the review token. Stale reviewed facts still refuse.
+- A retained store omits creation and capture effects, and a matching source omits registration. The retained review shows the observed capture setting, or unknown. Proposed identities are not authority for a configured store.
+- Fresh progress comes only from `delivery.freshProgress`; migration progress only from `migrationProgress`. Without a durable journal there is no progress. An absent fresh store reads unknown capture with partial-setup guidance, not corruption.
+
+### Running
+
+- Migration shows the current stage of nine, with a part number for removal batches. It never invents a file total or a percentage.
+- Fresh setup groups its frozen plan as folder, connection, recording and check (`setup-fresh-groups`, `setup-fresh-group-{folder,connect,record,check}` with `data-state` and `aria-current="step"`). Empty groups are omitted. Requests, pause and resume stay per internal step. A group is complete only when all its steps are durably complete. The internal plan (`setup-fresh-plan`, `setup-fresh-plan-<stage>`) is in the disclosure.
+- Pending, running, paused, stopped, failed, interrupted, capture review and complete are distinct states.
+- **Recording is always stated** outside the disclosure (`setup-recording-state`): a plain line while running, or one conspicuous warning for off or unknown on pause, failure, reopening and completion. Migration keeps its conspicuous warning. Recovery actions come before Details. Completion does not prove a managed load.
+- **Pause** waits for the step in flight. **Stop** keeps finished work and recovery state. Neither undoes work nor turns capture on. Continue, Resume and a new capture decision are explicit.
+- Closing, hiding or changing the view retires the attempt at once, without claiming cancellation or rollback. Hiding and showing cannot revive a held reply. Reopening reads status and needs Continue or Resume.
+- A lost or invalid reply offers a status read, never an automatic retry or polling. Newer durable status replaces a stale local result; an equal sequence refreshes capture and recovery facts; an older sequence replaces nothing.
+- A non-null reply error wins even over a replayed disposition: its stage, code and recovery text stay visible and no next step is queued.
+- Port contention asks the person to close the program that uses the coordination port. An installation-change conflict asks for another folder check. Neither authorises takeover or cleanup.
+- Focus goes to Cancel in review, Pause while running, the relevant recovery control after a stop, and Keep going/Cancel in the Pause or Stop confirmation. New warnings and failures are announced once, not on each repaint.
+
+## Older setup helpers
+
+`ui/shared/setup.ts` still holds rendering helpers for the older global installation. No view offers them: `setupBlock` always shows managed setup. If they are ever used again, these rules apply:
+
+- Hints fill only untouched fields. Order: configured targets, then the person's edits (a deliberate clear counts), then suggestions. An unknown hint never wipes an earlier one. The guest never guesses paths.
+- Nothing is written before review. Install and update need the acknowledgement and send exactly the inspected roots. Disable, enable, remove and update from the configured state send only `{confirmed: true}`, so they cannot change folders silently.
+- Bodies contain only `configRoot`, `dataRoot`, `storeRoot` (all or none) and `confirmed`.
+- Installed files are never presented as active, and nothing is restarted. The reload notice clears only on a matching observed load; the update notice clears only when the selected files are current. Missing comparison data means unknown, never "up to date".
+- A downgrade is named as a switch to an older companion, never as an upgrade.
+- Remove capture before uninstalling the extension: the host has no uninstall hook, so nothing is cleaned up automatically. History is always kept.
+
+## Extension updates
+
+OpenChamber owns updates, in **Settings → Extensions**. No guest shows an update notice, reads a remote version, stores a dismissal or requests `/v1/extension-update` ([retired](../contracts.md#retired-extension-update-route)). Old dismissal data stays unused. See [updates](../setup.md#updates-observations-and-integrity).
