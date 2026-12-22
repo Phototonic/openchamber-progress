@@ -1,15 +1,9 @@
-// Text-only renderer for the real Setup source (ui/shared/setup.ts), shared by the status-details unit
-// test and the before/after text comparison. Nodes record their attributes and listeners so a control
-// can be activated; layout, focus and fit use the rendered drivers.
-import {readFileSync} from 'node:fs';
-import {runInNewContext} from 'node:vm';
-import ts from 'typescript';
-import * as steps from '../../ui/shared/setup-steps.ts';
-import * as copy from '../../ui/shared/managed-copy.ts';
-import {resolveLanguage} from '../../ui/shared/i18n.ts';
-import * as contract from '../../shared/managed-steps.ts';
+// Setup's own block (`ui/shared/setup.ts`) painted on the fake page from one status read, for the setup
+// copy and presentation tests. Layout, focus and fit use the rendered drivers.
 import {parseSetup} from '../../ui/shared/adapter.ts';
+import {createPage, type FakeElement} from './fake-page.ts';
 import {setupRead} from './fixtures.ts';
+import {loadUi} from './ui-modules.ts';
 
 export type Observation = 'unknown' | 'not-observed' | 'matching' | 'different';
 export interface RenderOptions {
@@ -26,59 +20,48 @@ export interface RenderOptions {
   review?: 'managed-enable' | 'managed-disable' | 'managed-migrate';
 }
 
+/** Every element at or under `node`, in document order. */
+export const nodes = (node: FakeElement): FakeElement[] => [node, ...node.descendants()];
+/** Each piece of text at or under `node`, in reading order. */
+export const texts = (node: FakeElement) => nodes(node).map(n => n.ownText).filter(Boolean);
+/** The same pieces, one per line, each after its hook or tag. A button's words follow the hook on its holder; a checkbox's are a `label`. */
+export const lines = (node: FakeElement) => nodes(node).filter(n => n.ownText).map(n => {
+  const button = n.closest('button');
+  const name = button?.getAttribute('role') === 'checkbox' ? 'label' : n.dataset.testid ?? button?.dataset.testid ?? button?.parentElement?.dataset.testid;
+  return `${name ?? n.tagName.toLowerCase()}: ${n.ownText}`;
+}).join('\n');
+
+/** Paints the block for a status read; `context` adds to the view context, `ui` changes the block's opening state. */
+export function paintSetup(read: Record<string, unknown>, locale: string, context: Record<string, unknown> = {}, ui: (state: any, info: unknown) => void = () => {}) {
+  const page = createPage(), {exports} = loadUi('ui/shared/setup.ts', {page});
+  const info = parseSetup(JSON.stringify(setupRead(read))), state = exports.initialSetupUi();
+  ui(state, info);
+  const vc = {
+    env: {locale}, ui: {setup: state}, setup: {state: 'ready', value: info}, ctx: {connection: {account: 'synthetic'}}, requestSetup() {}, handoff() {},
+    updateUi(update: (ui: unknown) => object) { Object.assign(this.ui, update(this.ui)); },
+    service() { throw new Error('unexpected service call'); }, ...context,
+  };
+  const paint = (): FakeElement => { const root = exports.setupBlock(vc); page.body.replaceChildren(root); return root; };
+  const root = paint();
+  return {
+    exports, page, paint, all: nodes(root), text: texts(root).join(' '),
+    /** The first paint's element with this hook. */
+    node: (id: string) => root.hook(id)!, has: (id: string) => !!root.hook(id),
+    /** Presses the control in the holder with this hook. */
+    press(id: string) { root.querySelector(`[data-testid="${id}"] button`)!.click(); },
+  };
+}
+
 export function renderSetup(options: RenderOptions = {}) {
-  const locale = options.locale ?? 'en';
-  const configuration = options.configuration ?? 'configured';
-  const el = (tag: string, _class = '', text = ''): any => ({
-    tag, class: _class, text, dataset: {} as Record<string, string>, attrs: {} as Record<string, string>, listeners: {} as Record<string, Array<() => void>>, children: [] as any[],
-    set textContent(value: string) { this.text = value; },
-    get childElementCount() { return this.children.length; },
-    append(...children: any[]) { this.children.push(...children); },
-    setAttribute(key: string, value: string) { this.attrs[key] = value; }, removeAttribute() {},
-    addEventListener(type: string, fn: () => void) { (this.listeners[type] ??= []).push(fn); },
-    click() { for (const fn of this.listeners.click ?? []) fn(); },
-    querySelector: () => null,
-  });
-  const testid = (node: any, id: string) => { node.dataset.testid = id; return node; };
-  const exports: any = {};
-  const js = ts.transpileModule(readFileSync(new URL('../../ui/shared/setup.ts', import.meta.url), 'utf8'),
-    {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022}}).outputText;
-  runInNewContext(js, {exports, document: {visibilityState: 'visible'}, require: (name: string) => {
-    if (name === '@openchamber/sdk/ui') return {
-      mountBanner: (node: any, o: any) => node.append(el('p', '', o.title), el('p', '', o.body)),
-      mountCheckbox: (node: any, o: any) => node.append(el('label', '', o.label)),
-      mountTextField: (node: any, o: any) => node.append(el('label', '', o.label), el('p', '', o.helper)),
-    };
-    if (name === './components.ts') return {el, testid, partState: (id: string) => testid(el('p', '', id), id), button: (parent: any, id: string, label: string, click: () => void) => parent.append(Object.assign(testid(el('button', '', label), id), {click}))};
-    if (name === './i18n.ts') return {resolveLanguage};
-    if (name === './managed-copy.ts') return copy;
-    if (name === './setup-steps.ts') return steps;
-    if (name === './setup-style.ts') return {ensureSetupStyle() {}};
-    if (name === '../../shared/managed-steps.ts') return contract;
-    throw new Error(`Unexpected render dependency: ${name}`);
-  }});
-  const verified = options.verified ?? configuration === 'configured';
-  const info = parseSetup(JSON.stringify(setupRead({
+  const configuration = options.configuration ?? 'configured', verified = options.verified ?? configuration === 'configured';
+  const targets = {configRoot: '/example/config', dataRoot: '/example/data', storeRoot: '/example/store'};
+  return paintSetup({
     configured: configuration === 'configured', separateLifecycle: false, captureEnabled: options.captureEnabled === undefined ? (verified ? true : null) : options.captureEnabled,
     verified, diagnostics: options.diagnostics ?? [],
-    ...(options.review ? {targets: {configRoot: '/example/config', dataRoot: '/example/data', storeRoot: '/example/store'}} : {}),
-    delivery: {kind: 'managed', revision: 1, configuration, migration: options.migration ?? (configuration === 'configured' ? 'none' : 'none'),
+    ...(options.review ? {targets} : {}),
+    delivery: {kind: 'managed', revision: 1, configuration, migration: options.migration ?? 'none',
       mode: 'unknown', observation: options.observation ?? 'unknown', expectedVersion: null,
-      ...(options.review ? {review: {expected: 'a'.repeat(64), targets: {configRoot: '/example/config', dataRoot: '/example/data', storeRoot: '/example/store'}, storeId: null, sourceId: null}} : {})},
-  })));
-  const ui = exports.initialSetupUi();
-  if (options.review) ui.managedReview = {action: options.review, result: info, opener: 'setup-disable'};
-  const vc = {
-    env: {locale, ...(options.open ? {openLinkedWorkUrl: options.open} : {})}, ui: {setup: ui}, setup: {state: 'ready', value: info},
-    ctx: {connection: {account: 'synthetic'}}, requestSetup() {},
-    updateUi(update: (ui: unknown) => object) { Object.assign(this.ui, update(this.ui)); }, handoff() {},
-    service() { throw new Error('unexpected service call'); },
-  };
-  const root = exports.setupBlock(vc);
-  const nodes = (node: any): any[] => [node, ...node.children.flatMap((child: any) => typeof child === 'string' ? [{text: child, dataset: {}, children: []}] : nodes(child))];
-  const all = nodes(root);
-  const node = (id: string) => all.find(n => n.dataset.testid === id);
-  /** Every text node, in order, one per line: the comparison format for before/after diffs. */
-  const lines = () => all.filter(n => n.text).map(n => `${n.dataset.testid ?? n.tag}: ${n.text}`).join('\n');
-  return {exports, all, nodes, node, has: (id: string) => !!node(id), lines, text: all.map(n => n.text).join(' ')};
+      ...(options.review ? {review: {expected: 'a'.repeat(64), targets, storeId: null, sourceId: null}} : {})},
+  }, options.locale ?? 'en', options.open ? {env: {locale: options.locale ?? 'en', openLinkedWorkUrl: options.open}} : {},
+  (ui, info) => { if (options.review) ui.managedReview = {action: options.review, result: info, opener: 'setup-disable'}; });
 }

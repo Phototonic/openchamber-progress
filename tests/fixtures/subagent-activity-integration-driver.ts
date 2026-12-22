@@ -126,6 +126,20 @@ try {
   stage='native-foreground-run-projection';
   await wait(async()=>(await runs()).data.some((r:any)=>r.dispatch?.callId==='unassigned'&&r.ran.state==='succeeded'),'native-foreground-terminal',2000);
   assert.equal((await read(`/v1/plans?session=${c2}`)).data.length, 0);
+  // Two kinds of host. One waits for a child unless told otherwise, and stops it with its parent. From OpenCode 2.3.0 every child
+  // is detached: its dispatch returns `running` at once, it outlives an interrupted parent, and its end wakes the parent.
+  const detached = records().find(e => e.type === 'after' && e.callID === 'unassigned')!.outputStatus === 'running';
+  report.checks.childrenDetached = detached;
+  const ended = async (call: string) => {
+    // Any plan's run, so not the plan-scoped list.
+    await wait(() => !!store.db.prepare("SELECT 1 FROM runs_rows WHERE call=? AND json_extract(payload,'$.ran.state') IN('succeeded','failed','interrupted')").get(call), `${call}-ended`);
+    await client.session.wait({ sessionID: childFor(call) }, { signal: AbortSignal.timeout(15000) });
+  };
+  stage = 'wide-parallel';
+  const wide = Array.from({ length: 5 }, (_, i) => `wide-${i + 1}`);
+  await prompt(a.id, wide.map(id => spawnCall(id)));
+  await wait(async () => { const data = (await runs()).data; return wide.every(id => data.some((r: any) => r.dispatch?.callId === id && r.childSessionId === childFor(id) && r.ran.state === 'succeeded')); }, 'wide-parallel-recorded');
+  assert.equal((await runs()).capture.loss, false); report.checks.everyParallelChildRecorded = true;
   assert.ok(records().some(e => e.type === 'context' && e.sessionID === c2 && e.reportTool === false));
   await prompt(c2, [{ id: 'restricted-report-attempt', tool: 'agent_progress_report', input: { op: 'change', plan: 'plan-alpha', oid: 'restricted-change', rev: 1, changes: [{ id: 'task-1', status: 'done' }] } }]);
   assert.equal((await detail()).plan.revision, 1);
@@ -198,14 +212,29 @@ try {
   stage = 'cancel';
    await reportTool({ op: 'delegate', plan: 'plan-alpha', oid: 'declare-cancel', rev: 4, assign: ['task-6'] });
   await prompt(a.id, [spawnCall('cancelled', { agent: 'slow-worker' })], false);
-  await wait(() => records().some(e => e.type === 'before' && e.callID === 'cancelled'), 'cancel-before');
-  await client.session.interrupt({ sessionID: a.id, resume: false }); fs.writeFileSync(`${root}/release`, 'release');
-  await waitForTerminal(a.id);
-   assert.equal((await detail()).plan.revision, 4); report.checks.nativeCancelNoBind = true;
+  await wait(() => records().some(e => e.type === (detached ? 'after' : 'before') && e.callID === 'cancelled'), 'cancel-before');
+  // A returned dispatch has bound its task, as any other; a dispatch stopped before it returned binds nothing.
+  const bindings = detached ? 5 : 4;
+  if (detached) await wait(async () => (await detail()).plan.revision === bindings, 'cancel-bound-before');
+  await client.session.interrupt({ sessionID: a.id, resume: false });
+  if (detached) {
+    await waitForTerminal(a.id);
+    const kept = (await runs()).data.find((r: any) => r.dispatch?.callId === 'cancelled');
+    assert.equal(kept.ran.state, 'running', 'the child outlives its interrupted parent'); assert.equal(kept.childSessionId, childFor('cancelled'));
+    fs.writeFileSync(`${root}/release`, 'release'); await ended('cancelled');
+    assert.equal((await runs()).data.find((r: any) => r.dispatch?.callId === 'cancelled').ran.state, 'succeeded');
+    const task = (await detail()).items.data[5];
+    assert.equal(task.assigneeSessionId, childFor('cancelled'), 'and keeps its task'); assert.equal(task.assignmentBinding.callId, 'cancelled');
+    report.checks.nativeInterruptedParentKeepsChildAndTask = true;
+  } else {
+    fs.writeFileSync(`${root}/release`, 'release'); await waitForTerminal(a.id);
+    report.checks.nativeCancelNoBind = true;
+  }
+  assert.equal((await detail()).plan.revision, bindings);
   const n1 = await create('N1-api-fixture', location.directory, c1);
   const final = await detail();
   assert.deepEqual(facts(final), facts(initial));
-   assert.deepEqual((await read('/v1/history?source=source-alpha&plan=plan-alpha')).data.map((r: any) => r.revision), [1, 2, 3,4]);
+   assert.deepEqual((await read('/v1/history?source=source-alpha&plan=plan-alpha')).data.map((r: any) => r.revision), Array.from({ length: bindings }, (_, i) => i + 1));
   assert.equal((await read(`/v1/plans?session=${n1.id}`)).data.length, 0);
   report.checks.finalNoProgressOrDiscoveryMembershipChange = true;
   stage='recorded-native-runs';
@@ -251,14 +280,14 @@ try {
       stop: async () => { fs.writeFileSync(`${root}/release`, 'release'); await client.session.wait({ sessionID: bound }, { signal: AbortSignal.timeout(30000) }); },
     });
   }
-  assert.equal((await detail()).plan.revision, 4);
+  assert.equal((await detail()).plan.revision, bindings);
   stage='native-producer-restart';
-  await reportTool({op:'delegate',plan:'plan-alpha',oid:'restart-intent',rev:4,assign:['task-4']});
+  await reportTool({op:'delegate',plan:'plan-alpha',oid:'restart-intent',rev:bindings,assign:['task-4']});
   const registered=records().filter(e=>e.type==='registered').length;
   const exited=once(native,'exit');native.kill('SIGTERM');await exited;
   native=launch();fs.writeFileSync(`${root}/host-pid`,String(native.pid));
   await wait(async()=>{try{await client.agent.list({location},{signal:AbortSignal.timeout(1000)});return records().filter(e=>e.type==='registered').length>registered;}catch{return false;}},'native-reload-ready');
-  await prompt(a.id,[spawnCall('after-restart')]);await wait(async()=>(await detail()).plan.revision===5,'native-restart-intent-binds');
+  await prompt(a.id,[spawnCall('after-restart')]);await wait(async()=>(await detail()).plan.revision===bindings+1,'native-restart-intent-binds');
   assert.equal((await detail()).items.data[3].assignmentBinding.callId,'after-restart');assert.deepEqual(facts(await detail()),facts(initial));report.checks.nativeRestartDurableIntentAndProgressUnchanged=true;
   stage='assigned-child-reporting';
   const reportingPlan='reporting-demo';
@@ -272,7 +301,10 @@ try {
     await prompt(a.id,[spawnCall(call,{agent:'reporting-worker'})]);
     delete jobs.firstReportingCall;
     await wait(()=>reportingDetail().plan.revision===rev+1,'reporting-binding');
-    assert.equal(records().find(e=>e.type==='report-reply'&&e.callID===`pre-binding-${index}`)?.error,'assignment');
+    if(detached)await ended(call);
+    // A detached child races its own binding: too early it has no assignment, just after it the revision it knows is stale.
+    const early=records().find(e=>e.type==='report-reply'&&e.callID===`pre-binding-${index}`)?.error;
+    assert.ok(early==='assignment'||detached&&early==='conflict',`first execution is refused: ${early}`);
     const child=childFor(call);assert.ok(child);directChildren.push(child);
     assert.equal(reportingDetail().items.data.find(i=>i.id===task)!.status,'pending','pre-binding first execution fabricates no task report');
   }
@@ -299,7 +331,7 @@ try {
   assert.ok(reported.contributions.data.filter(c=>c.itemIds.length).every(c=>c.mode==='direct'&&directChildren.includes(c.reporterSessionId)&&c.attributedSessionId===c.reporterSessionId));
   report.checks.postBindingDirectWorkingDoneBlocked=true;report.checks.postBindingBriefAtOutgoingBoundary=true;report.checks.combinedReplayNoExtraRevision=true;report.checks.preBindingNoProgress=true;report.checks.unassignedAndStaleRefused=true;
   stage='native-delegation-reporting';
-  if(mode==='builtin')await nativeDelegationReporting({root,client,store,coordinator:a.id,jobs,records,prompt,reportTool,spawnCall,childFor,wait,waitForTerminal,checks:report.checks,stage:value=>{stage=value;}});
+  if(mode==='builtin')await nativeDelegationReporting({root,client,store,coordinator:a.id,jobs,records,prompt,reportTool,spawnCall,childFor,wait,waitForTerminal,detached,ended,checks:report.checks,stage:value=>{stage=value;}});
   await nativeAtomicFinish({store,coordinator:a.id,records,prompt,readSnapshot,checks:report.checks,stage:value=>{stage=value;}});
   report.pass = !report.nativeUI?.defects?.length;
   if (!report.pass) report.failure = { stage: 'native-production-views', kind: 'production-ui-defect' };

@@ -1,11 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import { appCountsModules } from './app-counts-stub.ts';
+import { startGuest, surfacePage } from './guest.ts';
 import { storeBusyClock } from './store-busy-clock.ts';
-import type { GuestRequest, GuestRequestResult, HostReadyContext } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import { countItems, type Item, type PlanSummary } from '../../shared/progress.ts';
 import { parsePlanPage } from '../../ui/shared/adapter.ts';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
@@ -15,13 +12,7 @@ import {
   type ItemNode, type ItemView, type Lifecycle, type ParticipantFilter, type PlanDetail, type PlanView, type TaskProjection,
 } from '../../ui/shared/model.ts';
 import { readiness } from '../../ui/shared/readiness.ts';
-import * as refresh from '../../ui/shared/refresh.ts';
-import * as path from '../../ui/shared/path.ts';
-import * as overlay from '../../ui/shared/overlay.ts';
-import * as cleanup from '../../ui/shared/cleanup.ts';
 import * as source from '../../ui/shared/source.ts';
-import * as language from '../../ui/shared/language.ts';
-import * as sessionContext from '../../ui/shared/session-context.ts';
 import { HEALTH, setupRead } from './fixtures.ts';
 import { CORE_CONTRIBUTIONS, CORE_ITEMS, CORE_LINKS, deepChain, focusEnvelope, focusPage, focusSummary, SA, SB, SC, SD, scaleContributions, scaleItems, SCALE_LINKS, STORE } from './focus-controls-fixtures.ts';
 
@@ -314,18 +305,9 @@ async function settle() { for (let i = 0; i < 8; i++) await new Promise<void>((r
 
 type Ui = { selected: string | null };
 function controller(options: { surface?: 'panel' | 'status'; heads?: boolean } = {}) {
-  const listeners: Record<string, (value?: any) => void> = {};
-  const requests: GuestRequest[] = [];
-  const timers: number[] = [];
-  /** Planned timer callbacks (fake clock): `poll()` fires the latest planned list poll. */
-  const planned: { fn: () => void; ms: number }[] = [];
+  const surface = surfacePage(), requests: GuestRequest[] = [];
   let readStarts = 0;
   let headRead = async (result: source.PlanHeadResult) => result;
-  let liveChanged: (() => void) | null = null;
-  let liveInstance: { snapshot: unknown } | null = null;
-  const node = () => ({ dataset: {} as Record<string, string>, firstElementChild: null as any, querySelector: () => null, querySelectorAll: () => [], getAnimations: () => [], setAttribute() {}, append() {}, replaceChildren(child: any) { this.firstElementChild = child; } });
-  const mount = node();
-  const document = { documentElement: node(), head: node(), visibilityState: 'visible', activeElement: null, getElementById: (id: string) => (id === 'root' ? mount : {}), addEventListener: (name: string, fn: any) => { listeners[`doc:${name}`] = fn; }, scrollingElement: { scrollTop: 0 } };
   let store = STORE;
   // `listRevision`: what the list announces when it lags the service's detail (default: the same).
   const state = { items: CORE_ITEMS, contributions: CORE_CONTRIBUTIONS as unknown[], revision: 5, listRevision: null as number | null, listFails: false, listHold: null as null | ReturnType<typeof deferred<void>> };
@@ -345,30 +327,6 @@ function controller(options: { surface?: 'panel' | 'status'; heads?: boolean } =
     }
     return route(q);
   };
-  const h = { serviceRequest: async (q: GuestRequest) => { requests.push(q); return svc(q); }, storage: { get: async () => undefined, set: async () => {}, delete: async () => {} }, onConnection() { return () => {}; }, onItem() { return () => {}; }, onReady: (fn: any) => { listeners.ready = fn; }, onSession: (fn: any) => { listeners.session = fn; }, onDirectory: (fn: any) => { listeners.directory = fn; } };
-  const exports: any = {};
-  runInNewContext(ts.transpileModule(readFileSync(new URL('../../ui/shared/app.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
-    AbortController,
-    exports, document, window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } }, queueMicrotask, performance, console, setTimeout: (fn: () => void, ms: number) => { timers.push(ms); planned.push({ fn, ms }); return timers.length; }, clearTimeout() {},
-    require: (name: string) => {
-      if (name in appCountsModules) return appCountsModules[name];
-      if (name === '@openchamber/sdk') return { connectHost: () => h };
-      if (name === '@openchamber/sdk/ui') return { applyHostReady() {} };
-      // Controller detail-read starts are counted apart from the pages (and internal restarts) they request.
-      if (name === './phone-layout.ts') return { applyDeviceHooks() {} }; // presentation-only hook; phone-layout.test.ts covers the real module
-      if (name === './source.ts') return { ...source, readPlanHead: async (...args: Parameters<typeof source.readPlanHead>) => headRead(await source.readPlanHead(...args)), readDetail: (...args: Parameters<typeof source.readDetail>) => { readStarts++; return source.readDetail(...args); } };
-      if (name === './setup.ts') return { retireSetupSteps() {} };
-      if (name === './cleanup.ts') return cleanup;
-      if (name === './language.ts') return language;
-      if (name === './session-context.ts') return sessionContext;
-      if (name === './refresh.ts') return refresh;
-      if (name === './path.ts') return path;
-      if (name === './overlay.ts') return overlay;
-      if (name === './components.ts') return { el: node, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };
-      if (name === './live.ts') return { LiveWorkspace: class { snapshot: unknown = EMPTY_LIVE; sessionSubscriptionCount = 0; constructor(_h: unknown, _n: number, changed: () => void) { liveChanged = changed; liveInstance = this; } start() {} restart() {} want() {} dispose() {} } };
-      return {};
-    },
-  });
   let vc!: ViewContext<Ui>;
   let paints = 0;
   const spec: ViewSpec<Ui> = {
@@ -385,33 +343,37 @@ function controller(options: { surface?: 'panel' | 'status'; heads?: boolean } =
       const items = detail?.state === 'ready' && detail.value.revision === plan.revision ? detail.value.items : null;
       // Model the task-list paint's restoration boundary: loading has neither marker nor list;
       // complete empty detail has the marker only.
-      const article = {
-        ...node(),
-        querySelector: (selector: string) => items
-          && (selector === '.ap-tasks[data-complete]' || (selector === 'ul.ap-items' && items.length)) ? node() : null,
-      };
-      const query = root.querySelector.bind(root);
-      Object.assign(root, { querySelector: (selector: string) => selector === 'article[data-reading]' ? article : query(selector) });
+      const article = surface.el('article');
+      article.dataset.reading = plan.key;
+      const tasks = surface.el('section', 'ap-tasks');
+      if (items) { tasks.dataset.complete = ''; article.append(tasks); }
+      if (items?.length) tasks.append(surface.el('ul', 'ap-items'));
+      root.append(article as unknown as HTMLElement);
     },
   };
   /** What every paint could show: a ready detail only for the plan's own revision (the surfaces' rule). */
   const observed: { listed: number | null; cached: number | null; state: string | null; readiness: string | null }[] = [];
   const shownDetail = (value: ViewContext<Ui>) => { const pl = value.read?.plans[0]; const d = pl ? value.detail(pl) : null; return { listed: pl?.revision ?? null, cached: d?.state === 'ready' ? d.value.revision : null, state: d?.state ?? null, readiness: pl ? readiness(pl, d).state : null }; };
-  exports.startView(spec);
+  const guest = startGuest(spec, { page: surface, host: { serviceRequest: async (q: GuestRequest) => { requests.push(q); return svc(q); } }, stubs: {
+    // Controller detail-read starts are counted apart from the pages (and internal restarts) they request.
+    'ui/shared/source.ts': (real: typeof source) => ({
+      readPlanHead: async (...args: Parameters<typeof source.readPlanHead>) => headRead(await real.readPlanHead(...args)),
+      readDetail: (...args: Parameters<typeof source.readDetail>) => { readStarts++; return real.readDetail(...args); },
+    }),
+  } });
   return {
-    requests, timers, state, observed, get vc() { return vc; }, get paints() { return paints; }, get maxInFlight() { return maxInFlight; }, get readStarts() { return readStarts; },
+    page: surface, requests, timers: surface.delays, state, observed, get vc() { return vc; }, get paints() { return paints; }, get maxInFlight() { return maxInFlight; }, get readStarts() { return readStarts; },
     setHeadRead: (fn: typeof headRead) => { headRead = fn; },
-    /** Fires the latest planned list poll, as the fake clock reaching it. */
-    poll: () => { const t = [...planned].reverse().find((x) => x.ms === 3000 || x.ms === 8000); t?.fn(); },
+    /** The clock reaches the planned list poll. */
+    poll: () => surface.reach(3000, 8000),
     /** A live-workspace change (new snapshot): repaints without new data. */
-    liveRepaint: (n: number) => { liveInstance!.snapshot = { ...EMPTY_LIVE, capped: n }; liveChanged!(); },
-    session: (id: string, title: string) => listeners.session({ id, title }),
+    liveRepaint: (n: number) => { guest.live.set({ ...EMPTY_LIVE, capped: [String(n)] }); },
+    session: (id: string, title: string) => guest.send('session', { id, title }),
     setStore: (s: string) => { store = s; }, setRoute: (r: Route) => { route = r; }, get route() { return route; },
-    ready: (id: string | null, account = 'fixture', directory = '/fixture/focus') => listeners.ready({ session: id ? { id } : null, directory, connection: { account }, locale: 'en', surface: options.surface ?? 'panel' } as HostReadyContext),
-    directory: (dir: string) => listeners.directory(dir),
-    hide: () => { document.visibilityState = 'hidden'; listeners['doc:visibilitychange'](); },
-    show: () => { document.visibilityState = 'visible'; listeners['doc:visibilitychange'](); },
-    retry: () => vc.retry(), stop: () => listeners.pagehide(),
+    ready: (id: string | null, account = 'fixture', directory = '/fixture/focus') => guest.ready({ session: id ? { id } : null, directory, connection: { connected: true, account } }),
+    directory: (dir: string) => guest.send('directory', dir),
+    hide: () => guest.show(false), show: () => guest.show(true),
+    retry: () => vc.retry(), stop: guest.stop,
   };
 }
 const status = (vc: ViewContext<Ui>) => vc.reading?.status ?? null;
@@ -444,9 +406,9 @@ test('attention folds survive loading but reset after complete empty detail in t
   assert.deepEqual([c.vc.reading?.doneOpen, c.vc.reading?.skippedOpen], [false, false]);
 });
 
-test('inbox heads coalesce held refreshes and reject a retired same-plan reading', async t => {
-  const settleBusy = storeBusyClock(t, settle);
+test('inbox heads coalesce held refreshes and reject a retired same-plan reading', async () => {
   const c = controller({ heads: true });
+  const settleBusy = storeBusyClock(c.page, settle);
   c.ready(SA); await settle();
   const original = c.route;
   const held = deferred<GuestRequestResult>();
@@ -511,10 +473,10 @@ test('inbox slow heads advance detail even when every head outlasts the poll int
   } finally { c.stop(); }
 });
 
-test('inbox old successful heads cannot replace newer detail success or failure, or a new account', async t => {
-  const settleBusy = storeBusyClock(t, settle);
+test('inbox old successful heads cannot replace newer detail success or failure, or a new account', async () => {
   for (const outcome of ['success', 'failure', 'account'] as const) {
     const c = controller({ heads: true });
+    const settleBusy = storeBusyClock(c.page, settle);
     const held = deferred<void>();
     try {
       c.ready(SA); await settle();
@@ -641,9 +603,9 @@ test('a held same-plan revision keeps the reading and never exposes a partial pr
   c.stop();
 });
 
-test('cadence and budgets hold: 3 s / 8 s polling, at most two list reads in flight, bounded detail retry, hidden pause', async t => {
-  const settleBusy = storeBusyClock(t, settle);
+test('cadence and budgets hold: 3 s / 8 s polling, at most two list reads in flight, bounded detail retry, hidden pause', async () => {
   const c = controller();
+  const settleBusy = storeBusyClock(c.page, settle);
   c.state.items = Array.from({ length: 21 }, (_, n): Item => ({ id: `T${n}`, title: `Task ${n}`, kind: 'task', status: 'pending' }));
   c.ready(SA); await settle();
   assert.equal(c.timers.at(-1), 3000);
@@ -858,8 +820,8 @@ test('re-reads: identity and list-generation retirement stop the held read; noth
 });
 
 test('re-reads: a failed read stays an error under repaints and is retried once by the next list refresh', async (t) => {
-  const settleBusy = storeBusyClock(t, settle);
   const c = controller();
+  const settleBusy = storeBusyClock(c.page, settle);
   c.state.items = RACE_ITEMS;
   const hold = holdSecondPage(c);
   c.ready(SA); await settle();

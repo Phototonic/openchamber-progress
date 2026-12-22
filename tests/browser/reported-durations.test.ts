@@ -1,7 +1,7 @@
 // Reported durations in the guest (openspec show-reported-durations §3): capability gate, first-page
 // opt-in, validation, joining to complete detail, and the fixed localized labels. Rendered rail/board
 // behaviour: reported-durations-qa.ts.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import { parseHealth, parseReportedDurations } from '../../ui/shared/adapter.ts';
@@ -9,6 +9,7 @@ import { readDetail } from '../../ui/shared/source.ts';
 import { doneSpanLabel, planSpanLabel } from '../../ui/shared/reported-durations-view.ts';
 import type { Item } from '../../shared/progress.ts';
 import type { PlanDetail } from '../../ui/shared/model.ts';
+import { createPage } from './fake-page.ts';
 import { HEALTH, SRC, planPage, summary } from './fixtures.ts';
 import { REPORTED_DURATION_DETAIL } from '../fixtures/reported-durations.ts';
 
@@ -110,17 +111,9 @@ test('a revision restart cannot attach the earlier reply’s spans to the new re
   assert.equal(r.detail.reportedDurations?.doneMs.size, 0);
 });
 
-// ---- Labels: a minimal element stand-in; the view only creates, fills and annotates nodes ----
+// ---- Labels ----
 
-class Node0 {
-  dataset: Record<string, string> = {}; className = ''; title = ''; dateTime = ''; children: (Node0 | string)[] = [];
-  readonly tagName: string;
-  constructor(tagName: string) { this.tagName = tagName; }
-  append(...n: (Node0 | string)[]) { this.children.push(...n); }
-  get textContent(): string { return this.children.map((c) => typeof c === 'string' ? c : c.textContent).join(''); }
-  set textContent(v: string) { this.children = [v]; }
-}
-(globalThis as { document?: unknown }).document = { createElement: (tag: string) => new Node0(tag.toUpperCase()) };
+createPage().install({ after });
 
 const detail = (d?: PlanDetail['reportedDurations'], revision = 4) => ({ revision, reportedDurations: d });
 const KNOWN = detail({ planMs: 480_000, doneMs: new Map([['known', 480_000], ['short', 30_000]]) });

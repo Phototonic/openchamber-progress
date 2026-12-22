@@ -108,24 +108,21 @@ export function projectSessionPlanMarks(store: Store | undefined, bindingGenerat
   need(Number.isSafeInteger(bindingGeneration) && bindingGeneration >= 0 && Number.isFinite(new Date(now).getTime()));
   const db = store.db;
   let snapshot: SessionPlanMarksSnapshot = unbound, gap: Gap | undefined;
-  try { db.exec('BEGIN'); } catch (error) { throw storageError(error); }
   try {
-    // cleanupInstalled also validates v2 inside this transaction, even on legacy
-    // stores without cleanup. Read identity and plan bodies from the same view.
-    const current = db.prepare('SELECT verified FROM sources WHERE id=?').get(sourceId);
-    if (current?.verified === 1) {
-      const storeId = db.prepare('SELECT store_id FROM meta WHERE singleton=1').get()?.store_id;
-      need(identifier(storeId), 'corrupt');
-      const scope = { storeId, sourceId, bindingGeneration };
-      const read = readMarks(store, scope, now);
-      snapshot = { scope, marks: read.marks };
-      gap = read.gap;
-    }
-    db.exec('COMMIT');
-  } catch (error) {
-    try { db.exec('ROLLBACK'); } catch { /* Preserve the original failure. */ }
-    throw storageError(error);
-  }
+    store.read(() => {
+      // cleanupInstalled also validates v2 inside this transaction, even on legacy
+      // stores without cleanup. Read identity and plan bodies from the same view.
+      const current = db.prepare('SELECT verified FROM sources WHERE id=?').get(sourceId);
+      if (current?.verified === 1) {
+        const storeId = db.prepare('SELECT store_id FROM meta WHERE singleton=1').get()?.store_id;
+        need(identifier(storeId), 'corrupt');
+        const scope = { storeId, sourceId, bindingGeneration };
+        const read = readMarks(store, scope, now);
+        snapshot = { scope, marks: read.marks };
+        gap = read.gap;
+      }
+    });
+  } catch (error) { throw storageError(error); }
   if (gap) coverage.publish({ reason: gap });
   return snapshot;
 }

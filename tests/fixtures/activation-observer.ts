@@ -37,6 +37,15 @@ export default Plugin.define({ id: 'activation-observer-fixture', async setup(ct
         undefined, // primary completes before the independently created child runs
         { name: 'write', input: { path: 'docs/plans/delegated.md', content: '# Delegated search plan\nTwo pending tasks\n' } },
       ];
+      // One session of its own: its calls fail one after another, and only the last succeeds.
+      const FAILING = 'Run the calls that fail, then the one that succeeds.';
+      const failing = [
+        { name: 'write', input: { path: 'docs/plans/refused.md', content: 'Never written' } },
+        { name: 'edit', input: { path: 'docs/plans/refused-edit.md', oldString: 'Two', newString: '2' } },
+        { name: 'edit', input: { path: 'docs/plans/delegated.md', oldString: 'Absent text', newString: 'x' } },
+        { name: 'edit', input: { path: 'docs/plans/delegated.md', oldString: 'a', newString: 'x' } },
+        { name: 'edit', input: { path: 'docs/plans/delegated.md', oldString: 'e', newString: 'E', replaceAll: true } },
+      ];
       let index = 0;
       await ctx.aisdk.hook('sdk', async (event: any) => {
         record({type:'sdk', providerID:event.model.providerID});
@@ -51,7 +60,9 @@ export default Plugin.define({ id: 'activation-observer-fixture', async setup(ct
           specificationVersion: 'v3', provider: providerID, modelId: modelID, supportedUrls: {},
           async doGenerate() { throw new Error('Unexpected auxiliary generation'); },
           async doStream(options: any) {
-            const step = steps[index++];
+            const own = options.prompt.some((m: any) => m.role === 'user' && JSON.stringify(m.content).includes(FAILING));
+            const step = own ? failing[options.prompt.filter((m: any) => m.role === 'tool').length] : steps[index];
+            index++;
             record({ type: 'driver', index, tools: options.tools?.map((t: any) => t.name), definitions: options.tools, prompt: options.prompt });
             const usage = { inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 0, text: 0, reasoning: 0 } };
             return { stream: new ReadableStream({ start(controller) {

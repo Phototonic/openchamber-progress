@@ -1,6 +1,7 @@
-import { afterEach, test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOverlayOwner, overlayDomId, type OverlayRequest } from '../../ui/shared/overlay.ts';
+import { createPage, type FakeElement } from './fake-page.ts';
 
 // The owner's state rules without a DOM: what opens, what closes, what a late reply may do. The
 // painted dialog and sheet (keyboard, focus, repaint) are exercised in a real browser by
@@ -141,35 +142,28 @@ test('overlay DOM ids are stable and safe for aria-controls', () => {
   assert.equal(overlayDomId('a b/c'), 'ap-overlay-a-b-c');
 });
 
-// commit() reads the document's focus and the painted overlay; a few fakes cover its decisions.
-type Fake = { scrollTop: number; focused: number; focus: () => void };
-const realDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
-afterEach(() => {
-  if (realDocument) Object.defineProperty(globalThis, 'document', realDocument); else delete (globalThis as { document?: unknown }).document;
-});
+// commit() reads the document's focus and the painted overlay, here on the fake page.
+const page = createPage();
+page.install({ after });
+const asRoot = (node: FakeElement) => node as unknown as ParentNode;
+/** One painted overlay with a heading, a scrolling body and these controls, each counting the times it takes focus. The body scrolls no further than `clamp`. */
 function paintedOverlay(id: string, names: string[] = [], clamp = Infinity) {
-  let active: unknown = null;
-  const fake = (): Fake => { const f: Fake = { scrollTop: 0, focused: 0, focus() { f.focused += 1; active = f; } }; return f; };
-  const heading = fake(), body = fake(), controls = Object.fromEntries(names.map(name => [name, fake()]));
+  const part = (hook: string) => {
+    const node = Object.assign(page.el('button'), { focused: 0 });
+    node.setAttribute(hook, ''); node.addEventListener('focus', () => { node.focused++; });
+    return node;
+  };
+  const root = page.el('div'), node = page.el('div'), elsewhere = page.el('button');
+  const heading = part('data-overlay-heading'), body = page.el('div');
+  const controls = Object.fromEntries(names.map(name => { const control = part('data-control'); control.dataset.testid = name; return [name, control]; }));
   let top = 0;
   Object.defineProperty(body, 'scrollTop', { get: () => top, set: (v: number) => { top = Math.min(v, clamp); } });
-  const node = {
-    matches: () => false,
-    contains: (n: unknown) => n === heading || n === body || Object.values(controls).includes(n as Fake),
-    querySelector(sel: string) {
-      if (sel === '[data-overlay-body]') return body;
-      if (sel === '[data-overlay-heading]') return heading;
-      const m = /data-testid="([^"]+)"/.exec(sel);
-      return m ? controls[m[1]!] ?? null : null;
-    },
-    querySelectorAll: () => [],
-  };
-  const root = { querySelector: (sel: string) => (sel.includes(`data-overlay-id="${id}"`) ? node : null) } as unknown as ParentNode;
-  const page = { body: { isConnected: true }, get activeElement() { return active; }, hasFocus: () => true };
-  Object.defineProperty(globalThis, 'document', { value: page, configurable: true, writable: true });
-  return { root, heading, body, controls, away: () => { active = page.body; }, to: (v: unknown) => { active = v; } };
+  node.dataset.overlayId = id; body.setAttribute('data-overlay-body', '');
+  body.append(...Object.values(controls)); node.append(heading, body); root.append(node);
+  page.body.replaceChildren(root, elsewhere);
+  return { root: asRoot(root), heading, body, controls, away: () => (page.document.activeElement as FakeElement).blur(), elsewhere: () => elsewhere.focus() };
 }
-const nothing = { querySelector: () => null } as unknown as ParentNode;
+const nothing = asRoot(page.el('div'));
 
 test('commit: explicit open focuses the heading once; a later repaint does not', () => {
   const { o } = owner();
@@ -196,7 +190,7 @@ test('commit: scroll is put back, and focus inside is restored only when the rep
   o.commit(view.root);
   assert.equal(view.body.scrollTop, 80);
   assert.equal(copy.focused, 1, 'focus was inside and the repaint dropped it to the body');
-  view.to({ isConnected: true });
+  view.elsewhere();
   o.commit(view.root);
   assert.equal(copy.focused, 1, 'focus the reader moved elsewhere is never taken');
   o.note('summary', { inside: false });
@@ -231,7 +225,7 @@ test('commit: a pending return does not take focus the reader already moved', ()
   o.open(dialog);
   o.close('summary');
   painted.add('more-trigger');
-  view.to({ isConnected: true });
+  view.elsewhere();
   o.commit(nothing);
   assert.deepEqual(focusLog, ['more-trigger']);
 });
@@ -257,7 +251,7 @@ test('close: a late close never takes focus from a field the reader clicked into
   const view = paintedOverlay('summary');
   o.setReading('plan-a');
   o.open(dialog);
-  view.to({ isConnected: true });
+  view.elsewhere();
   log.length = 0;
   assert.equal(o.close('summary'), true);
   assert.deepEqual(log, ['repaint'], 'focus is elsewhere and was never in the overlay: no focus call');
@@ -270,7 +264,7 @@ test('close: focus held by the overlay, or lost to the body, does return', () =>
   const view = paintedOverlay('summary');
   held.o.setReading('plan-a'); lost.o.setReading('plan-a');
   held.o.open(dialog); lost.o.open(dialog);
-  view.to({ isConnected: true });
+  view.elsewhere();
   held.o.note('summary', { inside: true });
   held.log.length = 0;
   held.o.close('summary');

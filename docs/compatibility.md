@@ -58,6 +58,38 @@ comparison of the two plugin versions found:
 These runs use a fake host, not an OpenCode process: before a release, run the native
 OpenCode gates in the [contributor guide](../CONTRIBUTING.md#package-and-integration-checks).
 
+### Host release rehearsal — 2026-12-22
+
+[`bun run verify:host`](../CONTRIBUTING.md#rehearse-a-release-on-real-hosts) ran on Linux x64
+against `dev` source for 1.12.2, promoted in a disposable clone, updating from 1.12.0. Each
+pair used the official release builds, without a network, browser or model.
+
+- **OpenChamber 2.8.2 with OpenCode 2.2.4, the oldest supported pair:** all 17 checks passed.
+- **OpenChamber 2.9.0 with OpenCode 2.4.5:** all 17 checks passed.
+
+The checks cover the folder, ZIP and Git installers, first install, update and uninstall on a
+running host, the native-only backend tests, and refusal of three damaged packages. They do not
+cover the browser interface, desktop builds, Windows or macOS.
+
+### OpenCode tool changes after 2.2.4
+
+Read from OpenCode's release tags and observed on 2.2.4 and 2.4.5:
+
+- **`write` and `edit` results, from 2.3.0.** A success is one fixed line of text instead of a
+  structured result; `edit` still lists its one changed file in `metadata`. A failed or refused
+  call is an error without a result on both versions, and neither tool has a partial or multi-file
+  success. Agent Progress 1.12.1 and earlier do not recognize the text, so on these hosts they never
+  add the reminder after a plan-document edit. 1.12.2 recognizes both forms.
+- **`subagent`, from 2.3.0.** Every child is detached. The dispatch returns `running` at once,
+  the end of a child wakes its parent with a new message, and interrupting the parent no longer stops
+  the child. Such a child is recorded as running until it ends, and its task stays assigned.
+  On 2.2.4 the interruption stops the child and an unreturned dispatch assigns nothing.
+- **Code Mode, from 2.3.1.** A tool call made by a script has a call ID of its own instead of the
+  script's. Session, message and agent are the same, so reminders still reach the right agent once.
+
+Children that a Code Mode script starts without the `subagent` tool, an option that is off in these
+OpenCode releases, are not recorded as dispatches.
+
 ### Git install and update transport
 
 From OpenChamber 2.8.2, the host intentionally accepts private and loopback Git
@@ -1053,8 +1085,9 @@ and matching sibling guidance, without rebuilding the accepted guest bundles.
 This validates those bytes in isolation, not a real-user install or public release.
 
 Pinned file metadata is `write`/`edit` with `input.path` (not legacy `filePath`),
-`status: "completed"` and structured `result.output`; errors are a separate
-`status: "error"` branch. These single-file tools expose no separate successful
+`status: "completed"` and either structured `result.output` (OpenCode 2.2) or the
+tool's one fixed success line for the requested file name (2.3.0 and later); errors
+are a separate `status: "error"` branch. These single-file tools expose no separate successful
 partial outcome. Shell writes, opaque `patch`/`apply_patch`/`functions.patch`,
 unknown tools and arbitrary/non-Markdown document names are **not detected** by
 the conventional-path hint; source-free deliberate reports still work. This
@@ -1680,6 +1713,8 @@ events as metadata candidates; native same-source/project/location child lineage
 must still be proven before attachment. A present wrong location is refused.
 Parent interruption/failure may omit an after-hook: that retires the unconfirmed
 dispatch reservation, not the child's outcome, and cannot poison later calls.
+From OpenCode 2.3.0 a dispatch has normally returned before its parent can be
+interrupted; its binding and the running child are then kept.
 Foreground tool errors without structured child identity remain unconfirmed;
 they must not be relabelled failed child runs. Background post-return native
 failure/interruption is separately observable once identity is proven.

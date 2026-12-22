@@ -1,70 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import { childPlanProgressModules } from './child-plan-progress-modules.ts';
-import * as i18n from '../../ui/shared/i18n.ts';
-import * as format from '../../ui/shared/format.ts';
+import type { FakeElement } from './fake-page.ts';
+import { loadUi } from './ui-modules.ts';
 import * as model from '../../ui/shared/model.ts';
-import * as readiness from '../../ui/shared/readiness.ts';
 import * as live from '../../ui/shared/live.ts';
-import * as scope from '../../ui/shared/scope.ts';
-
-class Element {
-  dataset: Record<string, string> = {};
-  attributes: Record<string, string> = {};
-  children: (Element | string)[] = [];
-  listeners: Record<string, () => void> = {};
-  className = ''; value = ''; title = ''; dateTime = '';
-  classList = { add() {} };
-  style: Record<string, string> = {};
-  tagName: string;
-  constructor(tagName = 'div') { this.tagName = tagName; }
-  append(...nodes: (Element | string)[]) { this.children.push(...nodes); }
-  prepend(...nodes: (Element | string)[]) { this.children.unshift(...nodes); }
-  setAttribute(k: string, v: string) { this.attributes[k] = v; }
-  getAttribute(k: string) { return this.attributes[k] ?? null; }
-  addEventListener(k: string, run: () => void) { this.listeners[k] = run; }
-  replaceChildren(...nodes: (Element | string)[]) { this.children = [...nodes]; }
-  get textContent(): string { return this.children.map(n => typeof n === 'string' ? n : n.textContent).join(''); }
-  set textContent(text: string) { this.children = [text]; }
-  querySelector(selector: string): Element | null {
-    for (const n of this.children) if (n instanceof Element) {
-      if (selector === n.tagName || (selector === '.oc-sdk-trigger' && n.className === 'oc-sdk-trigger')) return n;
-      const found = n.querySelector(selector); if (found) return found;
-    }
-    return null;
-  }
-  removeAttribute(k: string) { delete this.attributes[k]; }
-  querySelectorAll() { return this.children.filter((n): n is Element => n instanceof Element); }
-}
 
 function fixture() {
-  const writes: string[] = [];
-  const selects: any[] = [];
-  const load = (file: string, imports: Record<string, unknown>, extra = '') => {
-    const exports: Record<string, any> = {};
-    const code = ts.transpileModule(readFileSync(new URL(`../../ui/shared/${file}.ts`, import.meta.url), 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    }).outputText;
-    runInNewContext(code + extra, { exports, require: (name: string) => imports[name] ?? childPlanProgressModules[name] ?? {},
-      document: { createElement: (tag: string) => new Element(tag), createElementNS: (_: string, tag: string) => new Element(tag) },
-      performance: { now: () => 0 }, CSS: { escape: (s: string) => s }, HTMLButtonElement: Element, navigator: { clipboard: { writeText: (text: string) => { writes.push(text); return held.promise; } } },
-    });
-    return exports;
-  };
+  const writes: string[] = [], selects: any[] = [];
   let resolve!: () => void;
-  const held = { promise: new Promise<void>(done => { resolve = done; }) };
-  const primitives = load('primitives', { './i18n.ts': i18n });
-  const components = load('components', { './i18n.ts': i18n, './format.ts': format, './model.ts': model, './primitives.ts': primitives,
-    './readiness.ts': readiness, './live.ts': live, './scope.ts': scope,
-    '@openchamber/sdk/ui': { mountButton: (root: Element, o: any) => { const b = new Element('button'); b.textContent = o.label; b.addEventListener('click', o.onClick); root.append(b); },
-      mountBanner: (root: Element, o: any) => root.append(o.title, o.body), mountSpinner: (root: Element, o: any) => root.append(o.label),
-      mountBadge: (root: Element, o: any) => root.append(o.label),
-      mountSelect: (root: Element, o: any) => { selects.push(o); const b = new Element('button'); b.className = 'oc-sdk-trigger'; b.setAttribute('aria-label', o.label); root.append(b); } },
-  }, '\nexports.copyBox = copyBox; exports.rowFacts = rowFacts; exports.participantSelect = participantSelect; exports.sessionsPanel = sessionsPanel;');
-  return { components, primitives, resolve, writes, selects };
+  const held = new Promise<void>(done => { resolve = done; });
+  const { page, internals } = loadUi('ui/shared/components.ts', {
+    globals: { navigator: { clipboard: { writeText: (text: string) => { writes.push(text); return held; } } } },
+    stubs: { '@openchamber/sdk/ui': real => ({ mountSelect(root: FakeElement, options: unknown) { selects.push(options); return real.mountSelect(root, options); } }) },
+  });
+  return { page, components: internals, primitives: internals, resolve, writes, selects };
 }
 
 test('actual DOM helpers localize status, failures and elapsed ticker without exposing raw errors', () => {
@@ -102,7 +51,6 @@ test('session details show bounded host context as literal localized text only f
 
 test('header links come only from the verified main session, as literal localized buttons that open on activation', () => {
   const { components: c } = fixture();
-  const walk = (n: Element | string, out: Element[] = []): Element[] => { if (n instanceof Element) { out.push(n); n.children.forEach(child => walk(child, out)); } return out; };
   const metadata = live.hostWorkContext({ links: [
     { title: '<img src=x onerror=alert(1)>PR #95', kind: 'change', url: 'https://example.invalid/change/95', linkedAt: 1 },
     { title: 'Issue #12', kind: 'issue', url: 'https://example.invalid/issue/12', linkedAt: 2 },
@@ -118,27 +66,27 @@ test('header links come only from the verified main session, as literal localize
     const opened: string[] = [];
     const env = { locale, boundSource: 'source', unverifiedSources: new Set(), live: owned, openLinkedWorkUrl: (url: string) => opened.push(url) };
     const group = c.linkedWorkChips(plan, env)!;
-    const nodes = walk(group);
+    const nodes: FakeElement[] = group.descendants();
     const [label, kind, more] = expected[locale];
     assert.equal(group.getAttribute('role'), 'group');
-    const named = nodes.find(n => (n as any).id === group.getAttribute('aria-labelledby'));
+    const named = nodes.find(n => n.id === group.getAttribute('aria-labelledby'));
     assert.equal(named?.textContent, label, `${locale}: the host label names the group`);
     assert.ok(named?.className.split(' ').includes('ap-sr'), `${locale}: the label is never visible`);
     const buttons = nodes.filter(n => n.dataset.testid === 'linked-work-link');
     assert.equal(buttons.length, 5, `${locale}: the retained five, never the child's link`);
     assert.equal(buttons[0].textContent, `${kind}${metadata.links![0].title}`, `${locale}: spoken kind and literal full title`);
-    assert.equal((buttons[0] as any).title, metadata.links![0].title, 'full title on hover');
+    assert.equal(buttons[0]!.title, metadata.links![0].title, 'full title on hover');
     assert.equal(nodes.find(n => n.dataset.testid === 'linked-work-more')?.textContent, more, `${locale}: qualification, not a total`);
     const menu = nodes.find(n => n.dataset.testid === 'linked-work-menu')!;
     assert.equal(menu.getAttribute('role'), 'menu');
     assert.equal(menu.getAttribute('aria-label'), label, `${locale}: the overflow menu carries the group's name`);
-    const rows = walk(menu).filter(n => n.dataset.testid === 'linked-work-menu-item');
+    const rows = menu.descendants().filter(n => n.dataset.testid === 'linked-work-menu-item');
     assert.deepEqual(rows.map(r => r.textContent), buttons.map(b => b.textContent), `${locale}: the overflow menu lists every chip's link`);
-    assert.ok(walk(menu).some(n => n.className === 'ap-note' && n.textContent.length > 0), `${locale}: the host's "more links" note`);
-    assert.ok(!nodes.some(n => ['img', 'script', 'a'].includes(n.tagName)), 'no markup, image or navigable anchor');
+    assert.ok(menu.descendants().some(n => n.className === 'ap-note' && n.textContent.length > 0), `${locale}: the host's "more links" note`);
+    assert.ok(!nodes.some(n => ['IMG', 'SCRIPT', 'A'].includes(n.tagName)), 'no markup, image or navigable anchor');
     assert.ok(!group.textContent.includes('https:'), 'addresses are not shown');
     assert.deepEqual(opened, []);
-    buttons[1].listeners.click();
+    buttons[1].click();
     assert.deepEqual(opened, ['https://example.invalid/issue/12']);
   }
   const env = { locale: 'en', boundSource: 'source', unverifiedSources: new Set(), live: owned, openLinkedWorkUrl() {} };
@@ -160,12 +108,11 @@ test('expanded Sessions panel has one localized heading and keeps every particip
   const snapshot = { ...live.EMPTY_LIVE, projectsState: 'ready', sessions: new Map([['project', { state: 'ready', records: [session] }]]) };
   const plan = { key: 'source/plan', sourceId: 'source', directory: '/fixture/Alpha', ownerSessionId: 'A' };
   const detail = { links: [], items: [{ id: 't', kind: 'task', assigneeSessionId: 'C' }], contributions: [{ attributedSessionId: 'C', mode: 'parent-relay' }] };
-  const walk = (n: Element | string, out: Element[] = []): Element[] => { if (n instanceof Element) { out.push(n); n.children.forEach(child => walk(child, out)); } return out; };
   for (const locale of ['en', 'ru'] as const) {
     const env = { locale, boundSource: 'source', live: snapshot, mono: 0 };
     const box = c.sessionsPanel({ plan, detail, env });
-    const all = walk(box);
-    const headings = all.filter(n => /^h[1-6]$/.test(n.tagName));
+    const all: FakeElement[] = box.descendants();
+    const headings = all.filter(n => /^H[1-6]$/.test(n.tagName));
     const title = locale === 'ru' ? 'Сессии' : 'Sessions';
     assert.equal(headings.length, 1, `${locale}: one section heading`);
     assert.equal(headings[0].textContent, title); assert.equal(box.getAttribute('aria-label'), title);
@@ -186,11 +133,11 @@ test('actual progress and picker preserve counts and literal titles while transl
   assert.equal(ru.textContent, 'Выполнено: 1 из 5 · Осталось: 4 · Пропущено: 2 · 1 в работе · 2 заблокировано');
   assert.equal(ru.children[0].dataset.total, '5');
   assert.match(ru.children[1].getAttribute('aria-label'), /Выполнено: 1 из 5/);
-  const options = { title: '<b>Original plan</b>', index: 2, count: 5, value: 'plan', options: [], onChange() {} };
+  const options = { title: '<b>Original plan</b>', index: 2, count: 5, value: 'plan', options: [{ id: 'plan', label: '<b>Original plan</b>' }], onChange() {} };
   const picker = c.planPicker({ ...options, locale: 'ru' }).querySelector('button');
   assert.equal(picker.getAttribute('aria-label'), 'План 2 из 5: <b>Original plan</b>. Выбрать другой план', 'the name keeps the position and the literal title');
   assert.equal(picker.title, '<b>Original plan</b>', 'the shortened title keeps its full text as the tooltip');
-  assert.equal(picker.textContent, '', 'no visible position text: the trigger shows the selected title');
+  assert.equal(picker.textContent, options.title, 'no visible position text: the trigger shows the selected title');
   assert.equal(c.planLocation({ directory: '', ownerSessionId: 'a' }, live.EMPTY_LIVE, undefined, 'ru'), 'Неизвестное расположение');
   assert.equal(p.statusMark('working').getAttribute('aria-label'), 'In progress');
   assert.equal(p.stateChip({ state: 'blocked', count: 0, label: 'Заблокировано', locale: 'ru' }), null);
@@ -222,17 +169,16 @@ test('retry handoff formats its semantic notice in the language supplied at comp
 
 test('setup-needed notice offers exactly one Set up action, with the shared hook, only when the surface supplies one', () => {
   const { components: c } = fixture();
-  const walk = (n: Element | string, out: Element[] = []): Element[] => { if (n instanceof Element) { out.push(n); n.children.forEach(child => walk(child, out)); } return out; };
   let opened = 0;
-  const notice = c.emptyBlock('setup-needed', 'Agent Progress is not set up yet', 'Connect it to OpenCode to start showing plans.', true, { label: 'Set up', onClick: () => { opened++; } });
+  const notice: FakeElement = c.emptyBlock('setup-needed', 'Agent Progress is not set up yet', 'Connect it to OpenCode to start showing plans.', true, { label: 'Set up', onClick: () => { opened++; } });
   assert.equal(notice.dataset.testid, 'setup-needed', 'the hook the rail, board and native update host look for');
-  const actions = walk(notice).filter(n => n.dataset.testid === 'setup-needed-action');
+  const actions = notice.descendants().filter(n => n.dataset.testid === 'setup-needed-action');
   assert.equal(actions.length, 1);
-  const buttons = walk(actions[0]).filter(n => n.tagName === 'button');
+  const buttons = actions[0]!.descendants().filter(n => n.tagName === 'BUTTON');
   assert.deepEqual(buttons.map(b => b.textContent), ['Set up']);
-  buttons[0].listeners.click();
+  buttons[0]!.click();
   assert.equal(opened, 1);
-  assert.equal(walk(c.emptyBlock('setup-needed', 'Agent Progress is not set up yet', 'Connect it to OpenCode to start showing plans.', true)).filter(n => n.dataset.testid === 'setup-needed-action').length, 0, 'no action while Setup is already open');
+  assert.equal(c.emptyBlock('setup-needed', 'Agent Progress is not set up yet', 'Connect it to OpenCode to start showing plans.', true).hooks('setup-needed-action').length, 0, 'no action while Setup is already open');
 });
 
 test('task copy preview translates labels but keeps literal facts; old completion cannot confirm translated generation', async () => {
@@ -240,21 +186,22 @@ test('task copy preview translates labels but keeps literal facts; old completio
   let paints = 0;
   const p = { plan: { key: 'source/plan' }, env: { locale: 'en' }, reading: { current: () => true, set: () => { paints++; } } };
   const item = { id: 'task', title: '<b>Mixed title</b>' };
-  c.copyBox(p, item, []).children[0].listeners.click();
-  const english = c.copyBox(p, item, [['Reason', 'Исходный <script>text</script>']]).children[0];
-  const oldArea = english.children[1].children[1];
-  english.children[2].children[0].children[0].listeners.click();
+  const preview = (box: FakeElement) => ({ area: box.querySelector('textarea')!, label: box.querySelector('label')!.textContent, copy: () => box.querySelector('[data-testid="task-copy-confirm-task"] button')!.click() });
+  c.copyBox(p, item, []).hook('task-copy-task').click();
+  const english = preview(c.copyBox(p, item, [['Reason', 'Исходный <script>text</script>']]));
+  const oldArea = english.area;
+  english.copy();
   assert.equal(writes[0], oldArea.value, 'clipboard receives the shown English preview exactly');
   p.env.locale = 'ru';
-  const russian = c.copyBox(p, item, [['Причина', 'Исходный <script>text</script>']]).children[0];
-  const area = russian.children[1].children[1];
+  const russian = preview(c.copyBox(p, item, [['Причина', 'Исходный <script>text</script>']]));
+  const { area } = russian;
   assert.equal(area.value, '<b>Mixed title</b>\nПричина: Исходный <script>text</script>');
   assert.notEqual(area.dataset.taskCopyGeneration, oldArea.dataset.taskCopyGeneration);
-  assert.match(russian.children[1].textContent, /Сведения о задаче/);
+  assert.match(russian.label, /Сведения о задаче/);
   const before = paints;
   resolve(); await Promise.resolve(); await Promise.resolve();
   assert.equal(paints, before, 'late English clipboard completion does not repaint/confirm Russian text');
-  russian.children[2].children[0].children[0].listeners.click();
+  russian.copy();
   await Promise.resolve(); await Promise.resolve();
   assert.equal(writes[1], area.value, 'explicit Russian Copy receives exactly the translated preview');
 });
@@ -319,12 +266,12 @@ test('blocker details name their reporter in the short phrases, in three languag
 });
 
 test('Russian report and link phrases inflect the session noun for titled and untitled sessions', () => {
-  const { components: c } = fixture();
+  const { components: c, page } = fixture();
   const title = 'Сессия <Редактор>';
   const snapshot = { ...live.EMPTY_LIVE, sessions: new Map([['project', { state: 'ready', records: [{ id: 'named', title }] }]]) };
   const label = c.recordedLabel({ sourceId: 'source' }, { locale: 'ru', boundSource: 'source', live: snapshot });
   const text = (mode: string, reporter: string, attributed: string) => {
-    const row = new Element();
+    const row = page.el('div');
     row.append(...c.reportPhrase(mode, reporter, attributed, label, 'ru'));
     return row.textContent;
   };
@@ -351,15 +298,14 @@ test('restored document fills cached error without I/O; explicit reopen and retr
   const doc = c.documentBlock(plan, { locale: 'ru' }, 'disclosure', { get: () => value, request: () => { requests++; } });
   doc.dataset.languageRestore = 'true';
   doc.open = true;
-  doc.listeners.toggle(); // synthetic restoration
-  doc.listeners.toggle(); // queued native toggle of the same restored-open paint
+  doc.fire('toggle'); // synthetic restoration
+  doc.fire('toggle'); // queued native toggle of the same restored-open paint
   assert.equal(requests, 0);
   assert.match(doc.textContent, /Прогресс занят/);
-  const body = doc.children[1];
-  body.children[0].children[1].listeners.click();
+  doc.querySelector('button').click();
   assert.equal(requests, 1, 'Retry is always explicit authority');
-  doc.open = false; doc.listeners.toggle();
-  doc.open = true; doc.listeners.toggle();
+  doc.open = false; doc.fire('toggle');
+  doc.open = true; doc.fire('toggle');
   assert.equal(requests, 2, 'explicit reopen is not suppressed after close');
   assert.equal(doc.dataset.languageRestore, undefined);
 });
@@ -378,18 +324,18 @@ test('inline document repaint retains a read error without automatic retry, but 
   assert.equal(requests, 1, 'data and language repaints keep the cached failure');
   assert.match(english.textContent, /progress is busy/i);
   assert.match(russian.textContent, /Прогресс занят/);
-  russian.children[0].children[0].children[1].listeners.click();
+  russian.querySelector('button').click();
   assert.equal(requests, 2, 'explicit Retry starts exactly one additional read');
 });
 
 test('ticker relabels anchored elapsed values, unknowns and tooltips using its explicit locale', () => {
-  const { components: c } = fixture();
+  const { components: c, page } = fixture();
   const timing = { a: { kind: 'lower-bound', since: '2026-01-01T12:00:00Z', elapsedAtRead: 60_000, receivedAt: 0 } };
   const plan = { lifecycle: 'active' }, item = { id: 'a', kind: 'task', status: 'working' };
   const elapsed = c.elapsedLabel(plan, item, { timing }, { locale: 'en', mono: 0 });
   const unknown = c.elapsedLabel(plan, item, { timing: {} }, { locale: 'en', mono: 0 });
-  const root = { querySelectorAll: (selector: string) => selector === 'time[data-elapsed]' ? [elapsed]
-    : selector === '[data-elapsed-unknown]' ? [unknown] : [] };
+  const root = page.el('main');
+  root.append(elapsed, unknown);
   c.refreshLabels(root, 'ru', 0, 60_000);
   assert.equal(elapsed.textContent, '2 мин+');
   assert.match(elapsed.title, /начало неизвестно/);

@@ -1,23 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import { appCountsModules } from './app-counts-stub.ts';
 import { storeBusyClock } from './store-busy-clock.ts';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import type { SummaryView, ViewContext, ViewSpec } from '../../ui/shared/app.ts';
-import * as source from '../../ui/shared/source.ts';
-import * as summaries from '../../ui/shared/summary.ts';
-import * as cleanup from '../../ui/shared/cleanup.ts';
-import * as refresh from '../../ui/shared/refresh.ts';
-import * as path from '../../ui/shared/path.ts';
-import * as overlay from '../../ui/shared/overlay.ts';
-import * as language from '../../ui/shared/language.ts';
-import * as sessionContext from '../../ui/shared/session-context.ts';
-import { EMPTY_LIVE } from '../../ui/shared/live.ts';
 import { EXPECTED_HANDOFF, EXPECTED_PROGRESS, EXPECTED_HANDOFF_RU, EXPECTED_PROGRESS_RU, SUMMARY_ITEMS, pagedSummaryItems, summaryEnvelope, summaryPage, summaryPlan, summaryReports } from '../fixtures/preview-summaries.ts';
 import { HEALTH, setupRead } from './fixtures.ts';
+import type { FakeElement } from './fake-page.ts';
+import { startGuest, surfacePage } from './guest.ts';
 
 const reply = (body: unknown, status = 200): GuestRequestResult => ({ status, body: JSON.stringify(body) });
 type Route = (q: GuestRequest) => Promise<GuestRequestResult> | GuestRequestResult;
@@ -28,46 +18,12 @@ type Ui = { selected: string | null; filter: string; archived: boolean };
 /** Actual controller and real read parser, deterministic held replies/clipboard. DOM mechanics,
  * visual layout and real user activation belong to current-bundle browser QA, not this harness. */
 function controller(surface: 'panel' | 'page' | 'status' = 'panel', capabilities = {}) {
-  const listeners: Record<string, (v?: any) => void> = {};
+  const page = surfacePage(), { root } = page;
   const requests: GuestRequest[] = [];
   const writes: string[] = [];
   let write: ((text: string) => Promise<void>) | null = async () => {};
   const navigator = { clipboard: { writeText: (text: string) => { writes.push(text); return write!(text); } } as { writeText: (text: string) => Promise<void> } | undefined };
-  // Minimal focus/textarea seam: replacing a focused subtree sends focus to body, and
-  // disabled native controls cannot receive it. Real input and layout remain browser QA.
-  class FocusNode {
-    tagName = 'DIV';
-    dataset: Record<string, string> = {};
-    children: FocusNode[] = [];
-    disabled = false;
-    value = '';
-    selectionStart = 0;
-    selectionEnd = 0;
-    selectionDirection = 'none';
-    scrollTop = 0;
-    get firstElementChild() { return this.children[0] ?? null; }
-    contains(n: FocusNode | null): boolean { return !!n && (n === this || this.children.some((child) => child.contains(n))); }
-    querySelectorAll(selector: string): FocusNode[] {
-      const id = /^\[data-testid="([^"]+)"\]$/.exec(selector)?.[1];
-      return this.children.flatMap((child) => [...(id && child.dataset.testid === id ? [child] : []), ...child.querySelectorAll(selector)]);
-    }
-    querySelector(selector: string) { return this.querySelectorAll(selector)[0] ?? null; }
-    closest(selector: string) { return selector === '[data-testid]' && this.dataset.testid ? this : null; }
-    matches(selector: string) { return selector.split(',').some(tag => tag.toUpperCase() === this.tagName); }
-    focus() { if (!this.disabled) document.activeElement = this; }
-    setSelectionRange(start: number, end: number, direction: string) { this.selectionStart = start; this.selectionEnd = end; this.selectionDirection = direction; }
-    getAnimations() { return []; }
-    setAttribute() {}
-    append(...children: FocusNode[]) { this.children.push(...children); }
-    replaceChildren(child: FocusNode) { if (this.contains(document.activeElement)) document.activeElement = document.body; this.children = [child]; }
-  }
-  const node = () => new FocusNode();
-  const mount = node();
-  const announcements: string[] = [];
-  Object.assign(mount, { nextElementSibling: { id: 'frame-status', isConnected: true, set textContent(text: string) { if (text) announcements.push(text); } } });
-  const body = node();
-  let frameFocused = true;
-  const document = { documentElement: node(), head: node(), body, visibilityState: 'visible', activeElement: body as FocusNode | null, hasFocus: () => frameFocused, getElementById: (id: string) => id === 'root' ? mount : {}, addEventListener() {}, scrollingElement: { scrollTop: 0 } };
+  const status = page.el('p'); status.id = 'frame-status'; root.after(status);
   const state = { items: SUMMARY_ITEMS, reports: summaryReports(), rows: [summaryPlan()], envelope: summaryEnvelope(), listFails: false };
   let detail: Route = (q) => {
     const p = state.rows.find((p) => p.id === q.query?.plan && p.sourceId === q.query?.source);
@@ -83,34 +39,7 @@ function controller(surface: 'panel' | 'page' | 'status' = 'panel', capabilities
       if (q.path === '/v1/plan') return detail(q);
       return reply({ error: 'not-found' }, 404);
     },
-    storage: { get: async () => undefined, set: async () => {}, delete: async () => {} },
-    onItem() { return () => {}; },
-    onConnection() { return () => {}; },
-    onReady: (fn: any) => { listeners.ready = fn; }, onSession: (fn: any) => { listeners.session = fn; }, onDirectory: (fn: any) => { listeners.directory = fn; },
   };
-  const exports: any = {};
-  runInNewContext(ts.transpileModule(readFileSync(new URL('../../ui/shared/app.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
-    AbortController, requestAnimationFrame: queueMicrotask,
-    exports, document, navigator, window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } }, queueMicrotask, performance, console, setTimeout: () => 1, clearTimeout() {},
-    require: (name: string) => {
-      if (name in appCountsModules) return appCountsModules[name];
-      if (name === '@openchamber/sdk') return { connectHost: () => host };
-      if (name === '@openchamber/sdk/ui') return { applyHostReady() {} };
-      if (name === './phone-layout.ts') return { applyDeviceHooks() {} }; // presentation-only hook; phone-layout.test.ts covers the real module
-      if (name === './source.ts') return { ...source, readDetail: (...args: Parameters<typeof source.readDetail>) => { readStarts++; return source.readDetail(...args); } };
-      if (name === './setup.ts') return { retireSetupSteps() {} };
-      if (name === './summary.ts') return summaries;
-      if (name === './cleanup.ts') return cleanup;
-      if (name === './refresh.ts') return refresh;
-      if (name === './path.ts') return path;
-      if (name === './overlay.ts') return overlay;
-      if (name === './language.ts') return language;
-      if (name === './session-context.ts') return sessionContext;
-      if (name === './components.ts') return { el: node, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };
-      if (name === './live.ts') return { LiveWorkspace: class { snapshot = EMPTY_LIVE; sessionSubscriptionCount = 0; start() {} restart() {} want() {} dispose() {} } };
-      return {};
-    },
-  });
   let vc!: ViewContext<Ui>;
   let view: SummaryView | null = null;
   const selected = (c: ViewContext<Ui>) => c.read?.plans.find((p) => p.key === c.ui.selected) ?? c.read?.plans[0] ?? null;
@@ -120,10 +49,10 @@ function controller(surface: 'panel' | 'page' | 'status' = 'panel', capabilities
     wantProjects: () => [], wantDetails: (c) => { const p = selected(c); return p ? [p] : []; }, actionPlan: selected,
     forgetPlans: (keys, ui) => keys.has(ui.selected ?? '') ? { selected: null } : {},
     reading: (c) => { const p = selected(c); return p ? { plan: p.key, scope: surface === 'page' ? JSON.stringify([c.ui.filter, c.ui.archived]) : `rail:${c.session?.id}` } : null; },
-    paint: (root, c) => {
+    paint: (into, c) => {
       vc = c; const p = selected(c); view = p ? c.summary(p) : null;
       if (!view) return;
-      const control = (id: string) => { const n = node(); n.tagName = id === 'summary-text' ? 'TEXTAREA' : 'BUTTON'; n.dataset.testid = id; (root as unknown as FocusNode).append(n); return n; };
+      const control = (id: string) => { const n = page.el(id === 'summary-text' ? 'textarea' : 'button'); n.dataset.testid = id; (into as unknown as FakeElement).append(n); return n; };
       control('plan-actions');
       if (!view.preview) return;
       control('summary-copy').disabled = view.preview.copying || view.preview.text === null;
@@ -133,16 +62,17 @@ function controller(surface: 'panel' | 'page' | 'status' = 'panel', capabilities
       }
     },
   };
-  exports.startView(spec);
+  const guest = startGuest(spec, { page, host, globals: { requestAnimationFrame: queueMicrotask, navigator },
+    stubs: { 'ui/shared/source.ts': real => ({ readDetail: (...args: unknown[]) => { readStarts++; return real.readDetail(...args); } }) } });
   return {
-    state, requests, writes, announcements, listeners, get vc() { return vc; }, get view() { return view; }, get readStarts() { return readStarts; },
-    control: (id: string) => mount.querySelector(`[data-testid="${id}"]`)!,
-    get focused() { return document.activeElement?.dataset.testid ?? 'body'; },
-    leaveFrame: () => { frameFocused = false; },
-    ready: (session: string | null = 'A', account = 'example', locale = 'en') => listeners.ready({ session: session ? { id: session } : null, directory: null, connection: { account }, locale, surface }),
+    page, state, requests, writes, get announcements() { return page.spoken('#frame-status'); }, send: guest.send, get vc() { return vc; }, get view() { return view; }, get readStarts() { return readStarts; },
+    control: (id: string) => root.hook(id)!,
+    get focused() { return page.document.activeElement.dataset.testid ?? 'body'; },
+    leaveFrame: () => { page.document.frameFocused = false; },
+    ready: (session: string | null = 'A', account = 'example', locale = 'en') => guest.ready({ session: session ? { id: session } : null, connection: { account }, locale, features: undefined }),
     route: (r: Route) => { detail = r; }, get normal() { return detail; },
     clipboard: (fn: ((text: string) => Promise<void>) | null) => { write = fn; if (!fn) navigator.clipboard = undefined; },
-    stop: () => listeners.pagehide(),
+    stop: guest.stop,
   };
 }
 
@@ -177,9 +107,9 @@ test('language-only preview translation keeps its snapshot and retires stale cli
 const detailCursors = (c: ReturnType<typeof controller>, from = 0) =>
   c.requests.slice(from).filter(q => q.path === '/v1/plan').map(q => q.query?.cursor);
 
-test('historical summary-only translation stays historical with no additional read', async t => {
-  const settleBusy = storeBusyClock(t, settle);
+test('historical summary-only translation stays historical with no additional read', async () => {
   const c = controller();
+  const settleBusy = storeBusyClock(c.page, settle);
   try {
     c.state.items = pagedSummaryItems(); c.state.rows = [summaryPlan(c.state.items)];
     const normal = c.normal;
@@ -237,10 +167,10 @@ test('held unequal continuation streams cannot copy a partial prefix; whole plan
   assert.equal(c.view!.preview!.text, text); old.copy(); assert.equal(c.writes.length, 0); c.stop();
 });
 
-test('failure after validated first page offers explicit historical fallback; initial failure is retry-only', async t => {
-  const settleBusy = storeBusyClock(t, settle);
+test('failure after validated first page offers explicit historical fallback; initial failure is retry-only', async () => {
   for (const firstPage of [false, true]) {
     const c = controller(); c.state.items = pagedSummaryItems(); c.state.rows = [summaryPlan(c.state.items)];
+  const settleBusy = storeBusyClock(c.page, settle);
     const normal = c.normal;
     c.route((q) => !firstPage || q.query?.cursor ? reply({ error: 'busy' }, 503) : normal(q));
     c.ready(); await settleBusy(); c.view!.open('handoff'); await settle();
@@ -309,7 +239,7 @@ test('board follows explicit plan/source/filter, never host A/B/null notificatio
   const c = controller('page'); c.state.rows.push(summaryPlan(SUMMARY_ITEMS, { sourceId: 'other-source', title: 'Other source plan' }), summaryPlan(SUMMARY_ITEMS, { id: 'P-other', title: 'Other plan' }));
   c.ready(); await settle(); c.view!.open('handoff'); await settle();
   const text = c.view!.preview!.text; const stable = c.view!; const count = c.readStarts;
-  c.ready('B'); c.ready(null); c.listeners.directory('Synthetic project'); await settle();
+  c.ready('B'); c.ready(null); c.send('directory', 'Synthetic project'); await settle();
   assert.equal(c.view!.preview!.text, text); assert.equal(c.readStarts, count); stable.copy(); await settle(); assert.equal(c.writes[0], text);
   for (const index of [1, 2, 0]) {
     const old = c.view!; c.vc.setUi({ selected: c.vc.read!.plans[index].key }); old.copy(); await settle();
@@ -350,9 +280,9 @@ test('store, binding and account changes retire old snapshots, callbacks and hel
   }
 });
 
-test('historical summary-only snapshots do not survive leaving a reading identity, even on return', async t => {
-  const settleBusy = storeBusyClock(t, settle);
+test('historical summary-only snapshots do not survive leaving a reading identity, even on return', async () => {
   const c = controller(); c.state.items = pagedSummaryItems(); c.state.rows = [summaryPlan(c.state.items)];
+  const settleBusy = storeBusyClock(c.page, settle);
   const normal = c.normal;
   c.route((q) => q.query?.cursor ? reply({ error: 'busy' }, 503) : normal(q));
   c.ready(); await settleBusy(); c.view!.open('handoff'); await settle();
@@ -491,9 +421,9 @@ test('retired copy completion cannot steal Close focus or focus a replacement pr
   }
 });
 
-test('chosen summary-only text survives another failed refresh, advances on success and retires on scope change', async t => {
-  const settleBusy = storeBusyClock(t, settle);
+test('chosen summary-only text survives another failed refresh, advances on success and retires on scope change', async () => {
   const c = controller('page'); c.state.items = pagedSummaryItems(); c.state.rows = [summaryPlan(c.state.items)];
+  const settleBusy = storeBusyClock(c.page, settle);
   const normal = c.normal;
   c.route((q) => q.query?.cursor ? reply({ error: 'busy' }, 503) : normal(q));
   c.ready(); await settleBusy(); c.view!.open('handoff'); await settle(); c.view!.summaryOnly(); await settle();
@@ -553,9 +483,9 @@ test('capture-triggered held reads obey loading and scope retirement guards', as
   assert.equal(c.view!.preview!.text, currentText); assert.equal(c.writes.length, 0); c.stop();
 });
 
-test('failed capture-triggered reads retry only after a new list refresh, not a repaint', async t => {
-  const settleBusy = storeBusyClock(t, settle);
+test('failed capture-triggered reads retry only after a new list refresh, not a repaint', async () => {
   const c = controller(); c.ready(); await settle(); c.view!.open('progress'); await settle();
+  const settleBusy = storeBusyClock(c.page, settle);
   c.route(() => reply({ error: 'busy' }, 503));
   c.state.envelope = summaryEnvelope({ captureEnabled: false, diagnostics: ['capture-disabled'] });
   const starts = c.readStarts, requests = c.requests.length;

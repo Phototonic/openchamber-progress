@@ -70,6 +70,15 @@ node --experimental-strip-types --test tests/browser/*.test.ts
 node --experimental-strip-types --test tests/automation/*.test.ts
 ```
 
+UI tests (`tests/browser/*.test.ts`) run the real interface source on one shared fake page:
+
+- Load a module with `loadUi('ui/shared/x.ts')`, a surface with `loadSurface('page')`, or a view under the real frame controller with `startGuest(spec)`.
+- Imports are real by default. Stub only what the test must control: `stubs: { 'ui/shared/live.ts': real => ({ … }) }` replaces just those names.
+- Reach an unexported function or state through `internals.name`, which finds it in whichever module declares it.
+- Do not write your own element class or transpile source in a test. If the fake page lacks something, add it to `fake-page.ts`.
+- Compare fake page nodes freely, but never your own objects that link to each other: a failed comparison prints everything they reach.
+- Layout, painting and real input belong in the `*-qa.ts` drivers.
+
 Some backend runtime tests require an independent OpenCode **2.x >= 2.2.2** binary and Linux isolation tools (`unshare -Urn` and `ip`). OpenCode 2.2.2 is the tested baseline; later 2.x releases are accepted but not separately certified. See the [compatibility guide](docs/compatibility.md#progress-resume-capsule-verification) and the relevant test's prerequisites before running them. Never use a live profile, copy authentication, restart a real instance, or call a paid model just to run a test. Report unavailable prerequisites and skipped checks honestly.
 
 ### Portable CI — fresh disposable checkout only
@@ -216,7 +225,8 @@ or one that needs a real host; `driver-manifest.test.ts` fails until you do.
 The [Rendered browser drivers workflow](.github/workflows/browser-drivers.yml) runs
 them all in four parallel shards against `dev` every Tuesday, not on pushes or PRs.
 Start it by hand from `main` under **Actions**; its `ref` input takes any branch, tag
-or commit. A failed shard keeps its artifacts for seven days. The OpenSpec rehearsal
+or commit. A failed shard prints the end of each failed driver's log and keeps
+its screenshots and results, not the logs, for seven days. The OpenSpec rehearsal
 against real installed releases stays opt-in through `AP_OPENSPEC_REAL_ROOT`.
 
 `large-plan`, `dependency-map-large` and `large-library` measure timing. Record the
@@ -327,6 +337,45 @@ dispatcher against a disposable loopback service. Without the variable, only
 the host-module case is reported as not run. A supplied wrong or broken module
 fails the case. No host process or guest frame is started.
 
+#### Rehearse a release on real hosts
+
+`bun run verify:host` tests a commit (by default `HEAD`, never the working tree) against
+released OpenChamber and OpenCode builds. Run it on `dev` before promoting: it promotes the
+commit in a disposable clone the way `bun run promote` does, so a source or `main` conflict
+shows up here instead of in the promotion PR. A commit that already tracks the nine outputs
+is tested as it is.
+
+```sh
+git fetch --tags origin main
+bun run verify:host                  # both pairs
+bun run verify:host --pair minimum   # one pair: minimum or newer
+bun run verify:host --only native --cache /path/for/downloads
+```
+
+The [Host release rehearsal workflow](.github/workflows/host-rehearsal.yml) runs the same
+command, one job per pair. Start it by hand with **Actions → Host release rehearsal → Run
+workflow** or `gh workflow run host-rehearsal.yml -f ref=dev`; for a promotion PR pass
+`-f ref=refs/pull/<number>/head`. GitHub offers a manual workflow only once its file is on
+`main`. It has read-only permissions, uses no secrets and keeps one JSON summary.
+
+It needs Linux x64, unprivileged user namespaces, `git`, `zip`, `unzip`, `ip` and the pinned
+Bun. For each pair it checks the package, the host's own folder, ZIP and Git installers, and a
+running web host with its OpenCode: install the previous release, approve, configure, report
+through a scripted provider, update to the commit under test, report again, uninstall, and find
+the history intact, once for each install source. It then runs the native-only backend tests
+listed below and requires three damaged packages to be refused at the expected place. A skipped
+test counts as a failure.
+
+Versions, addresses and SHA-256 digests are in `tests/fixtures/host-releases/releases.json`, with
+an npm lock file per OpenChamber version beside it: `minimum` is the oldest supported pair and
+`newer` a pair that has been out for at least two weeks. After downloading, everything runs without
+a network, with a synthetic home, and with this account's own application folders hidden
+(`scripts/offline.ts`). To move a pin, change `releases.json`, create the lock file from the
+verified archive with `npm install --package-lock-only --ignore-scripts`, and rehearse.
+
+It does not cover the browser interface, desktop builds, Windows or macOS, the desktop and
+third-party plugin profiles of the sub-agent test, or access to a real Git server.
+
 The release preparer runs the opt-in real-host journeys from the promotion
 checkout before its PR merges; ordinary CI does not run them. They require Linux isolation tools (`unshare -Urn`, `ip`),
 an isolated OpenChamber 2.8.2 host module, an independent OpenCode 2.2.7 binary,
@@ -365,6 +414,8 @@ Rehearse two consecutive promotions only in a disposable clone with its remote
 removed. For a real release, check out the promotion branch and complete the
 supported native-host Git/folder/ZIP, companion lifecycle and release-journey
 gates **before its PR merges into `main`**. Portable CI is not a substitute.
+Start with a [rehearsal on real hosts](#rehearse-a-release-on-real-hosts) of the accepted `dev`
+revision, before creating the promotion.
 After acceptance, the maintainer pushes only the promotion branch and opens its
 PR into `main`; checks validate the merge result. Use a merge commit (or an
 explicitly approved fast-forward), not a squash that loses the source ancestry.

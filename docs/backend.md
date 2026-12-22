@@ -792,9 +792,27 @@ observation into authority and performs no migration effect.
   executor or capture path. A bounded single-row enabled query is sampled at hook
   boundaries, including after awaited writer/parent or recovery lookups. Reporting still performs its unchanged
   assignment/ancestry/capture checks.
-- shared/store.ts owns mutations, counts, assignment/lifecycle validation,
-  immutable revision snapshots, operation receipts, source namespaces, captures
-  and capture-enabled control. No await/file/network work inside transactions.
+- `Store` in shared/store.ts is the one entry to mutations, counts,
+  assignment/lifecycle validation, immutable revision snapshots, operation
+  receipts, source namespaces, captures and capture-enabled control. No
+  await/file/network work inside transactions. Callers import only shared/store.ts;
+  the work behind it is split by job:
+
+  | Module | Job |
+  | --- | --- |
+  | `store-open.ts` | Filesystem admission, identity checks, opening, first creation |
+  | `store-transaction.ts` | The version-checked transaction and SQLite error mapping |
+  | `store-plans.ts` | Reading one stored plan, its summary and the reply envelope |
+  | `store-mutations.ts` | Plan changes, user cancel and delegation validation |
+  | `store-handoffs.ts` | Writes that change a plan and its run evidence together |
+  | `store-lists.ts` | Plan lists, candidate windows and directory filters |
+  | `store-reads.ts` | Detail, relations, graph and captured document |
+  | `store-history.ts` | History, activity, task reports, insights and change digest |
+
+  A service projection that queries the connection itself uses `Store.read`: one
+  plain read transaction with no version check and no error mapping, so each
+  projection keeps its own. It never nests; inside another transaction it fails
+  and leaves that transaction open.
   `shared/progress-resume.ts` supplies the internal source-bound active-plan
   projection on this same connection/read transaction, not a public discovery API.
 - plugin/document.ts asserts caller read permission on both requested and
@@ -1437,8 +1455,9 @@ tuning estimates only; see evidence/backend/token-budget.md. No extra LLM calls.
 
 Activation keeps at most128 pending source/session flags and256 recent qualifying
 source/session/message/call IDs per loaded instance; host IDs are bounded512
-characters and lexical path metadata4096. Only native2.1.4 successful single-file
-`write`/`edit` operations on conventional plan paths or one spec change's
+characters and lexical path metadata4096. Only successful single-file
+`write`/`edit` operations, in the structured form of OpenCode 2.2 or as the one fixed
+success line of 2.3.0 and later, on conventional plan paths or one spec change's
 `tasks.md`/`proposal.md` qualify (not archives, spec deltas or design notes).
 Paths outside the writer's directory require a host-listed root/worktree of
 the writer's project. The host list is requested only for a plan-shaped candidate,
@@ -1459,8 +1478,9 @@ or parent; only qualifying plan writes retain the direct-parent relay. The exist
 128-recipient/256-call caps, one-shot consumption by the next context whose latest
 message has a valid carrier (a request without one leaves the hint pending) and
 synchronous duplicate/disable/disposal checks apply to all reasons, with no extra queues,
-per-tool history or progress lookup. A shared inner/outer Code Mode call identity
-may conservatively lose a second reason rather than create more history.
+per-tool history or progress lookup. Where a host shares one call identity between a Code
+Mode script and its inner calls (before OpenCode 2.3.1), that may conservatively lose a
+second reason rather than create more history.
 
 Dispatch wording conditionally tells coordinators of planned or multi-step work
 to start an unmirrored plan now (`op=start`, complete real task structure) before
@@ -2084,8 +2104,11 @@ are not migrated.
 
 Durable intent persists caller source/session IDs only. Binding resolves those
 IDs through the existing `sessions` identity owner populated by native capture;
-it does not retain another Actor/directory snapshot. Declining an after-hook at
-the lookup cap still transactionally records an unconfirmed disposition and
+it does not retain another Actor/directory snapshot. One message can dispatch many
+sub-agents and all of them can return at once, so identity checks wait in order for
+one of the two host reads: at most 32 wait, and waiting and reading together take at
+most one second. Declining an after-hook at
+that cap or deadline still transactionally records an unconfirmed disposition and
 retires its reservation, so restart cannot strand next-dispatch authority.
 
 Run capture may add verified native session identity to that existing identity
@@ -2101,8 +2124,13 @@ including directory and unassigned-child membership filters.
 
 ## Sub-agent run read seam
 
-`shared/subagent-runs.ts` owns the revision-1 DTO, bounds, validated additive
-schema and SQL projections. `Store` wraps every run mutation in its existing
+`shared/subagent-runs.ts` is the one entry to the revision-1 DTO, bounds, validated
+additive schema and SQL projections. Behind it, `run-contract.ts` holds the DTO,
+bounds and request parsing, `run-schema.ts` the schema and its upgrade,
+`run-rows.ts` stored rows and their evidence, `run-intents.ts` delegation intents,
+`run-claims.ts` handoff claims, `run-observation.ts` dispatch hooks and execution
+events, `run-recovery.ts` history recovery, and `run-read.ts` the read projection
+and loss notice. `Store` wraps every run mutation in its existing
 `BEGIN IMMEDIATE` owner, with the same SQLite busy handling and no awaits inside
 transactions. Extension initialization is explicit companion activation only;
 read-only opens, GETs and `/health` do not initialize it. Exact schema validation

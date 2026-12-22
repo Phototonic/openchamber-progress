@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { Effect } from 'effect';
-import { activationFixture, activationContext as context, requestNote, writeEvent as write } from '../fixtures/activation-production.ts';
+import { activationFixture, activationContext as context, requestNote, lineEditEvent as lineEdit, lineWriteEvent as lineWrite, writeEvent as write } from '../fixtures/activation-production.ts';
 import { ACTIVATION_GUIDANCE as BASE, ACTIVATION_HINT as HINT } from '../../plugin/activation.ts';
 import { Store } from '../../shared/store.ts';
 import { DISPATCH_OBSERVATION, TRACKER_OBSERVATION } from '../../plugin/activation.ts';
@@ -77,6 +77,68 @@ test('covered creates/revisions coalesce, consume on delivery, dedupe and remain
     const claimed = context(); claimed.messages.push({ role: 'assistant', content: [{ type: 'text', text: 'Already reported everything' }] }, { role: 'user', content: [{ type: 'text', text: 'Continue' }] }); await f.context(claimed);
     assert.equal(hint(claimed), true, 'receipt/model claims do not drive reminder state');
     assert.equal(hint(await next(f)), false);
+  });
+});
+
+test('the fixed success line of OpenCode 2.3.0 and later raises the hint and a result note like the structured result', async () => {
+  await activationFixture(async f => {
+    const root = `${f.root}/project`;
+    const successes = [lineWrite(), lineWrite('docs/plans/search.md', 'rewrite', 'Wrote'), lineEdit(), lineEdit('plan.md', 'several', 12),
+      { ...lineWrite(`${root}/docs/plans/inside.md`, 'absolute'), result: { output: 'Created file successfully: docs/plans/inside.md' } }];
+    for (const [i, event] of successes.entries()) {
+      const request = context(); Object.assign(request.tools, { write: {}, edit: {} }); await f.context(request); // a note needs a directly offered tool
+      const e = { ...event, messageID: `msg_line_${i}` }, before = structuredClone(e.result);
+      if (e.result.metadata) Object.defineProperty(e.result.metadata.files[0], 'patch', { get() { throw new Error('diff inspected'); } });
+      await f.after(e);
+      assert.equal(e.result.output, before.output, 'the result itself is unchanged');
+      if (before.content) {
+        assert.deepEqual(e.result.content[0], before.content[0]); assert.equal(e.result.content.length, 2);
+        assert.match(e.result.content[1].text, /Agent Progress note/);
+      }
+      assert.equal(hint(await next(f)), true, before.output); assert.equal(hint(await next(f)), false, 'once');
+    }
+  });
+});
+
+test('any other text from write or edit is an unknown result and stays silent', async () => {
+  await activationFixture(async f => {
+    await next(f);
+    const says = (event: any, output: unknown, metadata = event.result.metadata) => ({ ...event, result: { output, content: [{ type: 'text', text: String(output) }], ...(metadata ? { metadata } : {}) } });
+    const line = lineWrite().result.output, edited = lineEdit().result.output, file = lineEdit().result.metadata.files[0];
+    const events = [
+      ...['', 'Success!', 'Unable to write docs/plans/search.md', 'Permission denied: docs/plans/search.md', 'Created file successfully: ', `Not ${line}`,
+        `${line}\nOnly part of the content was written`, `${line} (partial)`, 'Created file successfully: docs/plans/other.md',
+        `Created file successfully: ${'x/'.repeat(5000)}search.md`, edited, [line], null].map(output => says(lineWrite(), output)),
+      ...['', line, 'Edited docs/plans/search.md', 'Edited docs/plans/search.md (0 replacements)', 'Edited docs/plans/search.md (2 replacement)', `${edited} with errors`,
+        'Edited docs/plans/other.md (1 replacement)'].map(output => says(lineEdit(), output)),
+      { ...lineEdit(), result: { output: edited } },
+      ...[{ files: [] }, { files: [file, file] }, { files: [{}] }, { files: file }].map(metadata => says(lineEdit(), edited, metadata as any)),
+      says(lineEdit(), 'Edited docs/plans/other.md (1 replacement)', { files: [{ ...file, file: 'docs/plans/other.md' }] }),
+      says(lineWrite(), line, { partial: true } as any), says(lineEdit(), edited, { files: [file], error: 'late' } as any),
+      { ...lineWrite(), result: { ...lineWrite().result, isError: true } },
+      { ...lineWrite(), status: 'error', result: undefined, error: { message: line } }, { ...lineWrite(), status: 'cancelled' },
+      ...['patch', 'shell', 'execute', 'functions.write'].map(tool => ({ ...lineWrite(), tool })),
+      lineWrite('docs/plans/README.md'), lineWrite('notes.md'), { ...lineWrite(), input: { filePath: 'docs/plans/search.md' } },
+    ];
+    const lookups = f.lookupCount;
+    for (const [i, event] of events.entries()) {
+      const e = { ...event, id: `unknown_${i}`, messageID: `msg_unknown_${i}` }, before = structuredClone(e);
+      await f.after(e); assert.deepEqual(e, before, String(event.result?.output));
+    }
+    assert.equal(f.lookupCount, lookups, 'nothing is looked up for them'); assert.equal(hint(await next(f)), false);
+  });
+});
+
+test('Code Mode calls with ids of their own give their agent one hint and no result note', async () => {
+  await activationFixture(async f => {
+    const offered = context(); Object.assign(offered.tools, { execute: {} }); await f.context(offered); // a script runs the file tools; none is offered directly
+    const inner = [lineWrite('docs/plans/search.md', 'call_inner_1'), lineWrite('docs/plans/other.md', 'call_inner_2'), lineEdit('docs/plans/search.md', 'call_inner_3')];
+    for (const event of [...inner, inner[0]]) {
+      const e = { ...event, codemode: true, messageID: 'msg_script' }, before = structuredClone(e.result);
+      await f.after(e); assert.deepEqual(e.result, before, 'the script receives its exact value');
+    }
+    await f.after({ ...lineWrite('docs/plans/search.md', 'call_script'), tool: 'execute', messageID: 'msg_script', input: { code: '' } });
+    assert.equal(hint(await next(f)), true); assert.equal(hint(await next(f)), false, 'three calls, one hint');
   });
 });
 

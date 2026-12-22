@@ -29,9 +29,7 @@ function scan(store: Store, detail: TimingDetail, now: Date, options: TimingOpti
   const { plan } = detail;
   const active = plan.lifecycle === 'active';
   if (!active && !durationDetail) return { blockedTiming: result };
-  let began = false;
-  try {
-    if (options.transaction !== 'caller') { store.db.exec('BEGIN'); began = true; }
+  const read = () => {
     if (store.db.prepare('SELECT store_id FROM meta WHERE singleton=1').get()?.store_id !== detail.storeId) throw new Error('identity');
     if (durationDetail && !store.matchesReadBinding(durationDetail.sourceBinding)) throw new Error('binding');
     const live = store.db.prepare('SELECT revision FROM plans WHERE source=? AND id=?').get(plan.sourceId,plan.id);
@@ -93,15 +91,17 @@ function scan(store: Store, detail: TimingDetail, now: Date, options: TimingOpti
     if (options.diagnostics && pending.size && !damaged) options.diagnostics.bound = true;
     if (options.diagnostics && damaged && !blockedSettled) options.diagnostics.failed = true;
     for (const [id,since] of pending) derived[id] = { since,kind:'lower-bound' };
-    if (began) { store.db.exec('COMMIT'); began = false; }
     // A defect after the blocked reader would have stopped affects only unfinished
     // completion proofs. If blocked was still searching, keep its fail-closed behavior.
-    if (!damaged || blockedSettled) result.items = derived;
-    return { blockedTiming: result, reportedDurations: duration?.result };
+    return { items: !damaged || blockedSettled ? derived : {}, reportedDurations: duration?.result };
+  };
+  try {
+    const { items, reportedDurations } = options.transaction === 'caller' ? read() : store.read(read);
+    result.items = items;
+    return { blockedTiming: result, reportedDurations };
   } catch {
     // Invalid history makes no start claim; it never changes reports or detail.
     if (options.diagnostics) options.diagnostics.failed = true;
-    if (began) try { store.db.exec('ROLLBACK'); } catch { /* retain original detail */ }
   }
   return { blockedTiming: result };
 }
