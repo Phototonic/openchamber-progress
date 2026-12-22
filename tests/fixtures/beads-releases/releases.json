@@ -1,6 +1,7 @@
 {
   "1.4.0": {
     "released": "2026-12-10",
+    "earlyReason": "Maintainer's decision for 1.14.0: the release fixes problems people have now, and every test passed on this version",
     "archives": {
       "linux-x64": {
         "url": "https://github.com/gastownhall/beads/releases/download/v1.4.0/beads_1.4.0_linux_amd64.tar.gz",
@@ -18,6 +19,7 @@
   },
   "1.4.1": {
     "released": "2026-12-21",
+    "earlyReason": "Maintainer's decision for 1.14.0: the release fixes problems people have now, and every test passed on this version",
     "archives": {
       "linux-x64": {
         "url": "https://github.com/gastownhall/beads/releases/download/v1.4.1/beads_1.4.1_linux_amd64.tar.gz",
@@ -35,6 +37,7 @@
   },
   "1.4.2": {
     "released": "2026-12-21",
+    "earlyReason": "Maintainer's decision for 1.14.0: the release fixes problems people have now, and every test passed on this version",
     "archives": {
       "linux-x64": {
         "url": "https://github.com/gastownhall/beads/releases/download/v1.4.2/beads_1.4.2_linux_amd64.tar.gz",
