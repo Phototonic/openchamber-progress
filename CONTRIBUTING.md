@@ -259,9 +259,10 @@ forcing a new major there could break that parent. Do not hide findings. Take
 fixes that fit the declared ranges with `bun audit fix`, which changes only
 `bun.lock`, and review the diff.
 
-The `glob` override exists because `@opencode/util` pins a release with a known
-abort-handling advisory. Remove an override once the audit result is the same
-without it.
+Two overrides replace releases with known advisories that `@opencode/util` brings
+in: `glob` (abort handling) and `cross-spawn` (command injection when starting
+batch files on Windows). Both stay on the same major version. Remove an override
+once the audit result is the same without it.
 
 When updating `@openchamber/sdk` or `@opencode/plugin`, compare the new version
 with the oldest supported host, then update `THIRD_PARTY_NOTICES.md` and the
