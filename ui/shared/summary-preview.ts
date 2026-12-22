@@ -6,7 +6,7 @@ import { describeDetailFailure, formatHandoff, formatProgressUpdate, formatSumma
 import type { InterfaceLanguage } from './i18n.ts';
 import { FOCUSABLE } from './focus-targets.ts';
 import { matchesSnapshot } from './plan-details.ts';
-import type { SummaryView, SummaryMode } from './app.ts';
+import type { SummaryView, SummaryMode } from './view-context.ts';
 
 const PREVIEW_EN = {
   loading: 'Loading complete plan…', copying: 'Copying…', copied: 'Markdown copied.',

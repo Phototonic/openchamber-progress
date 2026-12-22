@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { GuestRequest } from '@openchamber/sdk';
-import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
+import type { ViewContext, ViewSpec } from '../../ui/shared/view-context.ts';
 import * as source from '../../ui/shared/source.ts';
 import * as cleanup from '../../ui/shared/cleanup.ts';
 import { EMPTY_LIVE } from '../../ui/shared/live.ts';

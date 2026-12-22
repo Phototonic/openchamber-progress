@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import { LIMITS, type PlanActivityRow } from '../../shared/progress.ts';
-import type { ViewContext } from '../../ui/shared/app.ts';
+import type { ViewContext } from '../../ui/shared/view-context.ts';
 import type { PlanActivityView } from '../../ui/shared/model.ts';
 import { readPlanActivity } from '../../ui/shared/source.ts';
 import { startGuest } from './guest.ts';

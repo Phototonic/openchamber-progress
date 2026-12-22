@@ -3,7 +3,7 @@
 // authority stays with the return-summary owner; titles land through textContent. No animation,
 // timer or live region here (an owner with a persistent announcer can speak `returnSummaryOutcome`).
 import { mountButton } from '@openchamber/sdk/ui';
-import type { Handoff } from './app.ts';
+import type { Handoff } from './view-context.ts';
 import { rangeText } from './change-digest-view.ts';
 import { el, testid } from './components.ts';
 import { formatCount } from './format.ts';

@@ -13,6 +13,8 @@ import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { EARLIER_STEP, entryChip, rosterFor, subagentQuantity, type Ran, type Roster, type RosterInput, type RosterNote, type SubagentChip, type SubagentEntry, type SummaryPart } from './subagents.ts';
 import type { RunsPanel } from './runs.ts';
 import type { FooterRetry } from './inbox-view.ts';
+import { recovers } from './focus-handoff.ts';
+import { partRecovery } from './notices.ts';
 import { bindOverlayEntry, sheetPanel, type OverlayOwner } from './overlay.ts';
 import { sessionFallback } from './live.ts';
 
@@ -488,7 +490,10 @@ function noteItem(n: RosterNote, tone: WarningTone, runs: RunsPanel | null, lang
     const retry = testid(el('button', 'ap-link', c.retry), 'subagent-retry-read');
     retry.type = 'button'; li.append(retry);
     if (retryFeedback) retryFeedback(retry, reason, async () => (await runs.retryRead?.()) ?? null);
-    else retry.addEventListener('click', () => { void runs.retryRead?.(); });
+    else {
+      retry.addEventListener('click', () => { void runs.retryRead?.(); });
+      recovers(retry, partRecovery);
+    }
   }
   return li;
 }

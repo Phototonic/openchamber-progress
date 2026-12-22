@@ -6,7 +6,7 @@ import type { HealthView, PlanView, StoreRead } from './model.ts';
 import type { CheckpointIdentity } from './change-digest-checkpoint.ts';
 import { cleanupCall, type ReadFailure, type ServiceHost } from './source.ts';
 import { emptyFocus } from './focus-targets.ts';
-import type { ViewContext, ViewSpec } from './app.ts';
+import type { ViewContext, ViewSpec } from './view-context.ts';
 
 /** The hooks a view offers for archiving, restoring and deleting its plans. */
 type CleanupHooks<U> = Pick<ViewSpec<U>, 'surface' | 'actionPlan' | 'tidyPlans' | 'tidyScan' | 'selectionScope' | 'tidyArchived' | 'tidyMatching' | 'tidyMember' | 'bulkCleanupAvailable'>;

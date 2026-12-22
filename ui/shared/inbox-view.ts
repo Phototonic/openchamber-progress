@@ -8,7 +8,9 @@ import { scopeInbox, type InboxModel, type InboxPanel } from './inbox.ts';
 import { hiddenItemKey, type ViewSurface } from './device-view-state.ts';
 import { canOpen, coverageFor } from './live.ts';
 import { elapsedAt, type BlockerCategory, type InboxRowView, type PlanView } from './model.ts';
-import type { Handoff, ReadingView } from './app.ts';
+import type { Handoff, ReadingView } from './view-context.ts';
+import { recovers } from './focus-handoff.ts';
+import { deviceRecoveredNotice, recoveredHeading, recoveredNotice } from './notices.ts';
 import { warningLine } from './primitives.ts';
 import { bindOverlayEntry, sheetPanel, type OverlayOwner } from './overlay.ts';
 
@@ -21,7 +23,6 @@ const num = (n: number, locale: InterfaceLanguage) => (locale === 'en' ? String(
 export const INBOX_COPY = {
   en: {
     heading: 'Needs you',
-    atLeastTasks: (n: number) => `${n}+ tasks`,
     summary: (n: number) => (n === 1 ? '1 task needs you' : `${n} tasks need you`),
     summaryAtLeast: (n: number) => `${n}+ tasks need you`,
     none: 'Nothing needs you right now.',
@@ -36,9 +37,8 @@ export const INBOX_COPY = {
     retry: 'Try again',
     rechecking: 'Rechecking loaded plans. Later rows may be out of date; counts include only the first checked window until this finishes.',
     also: (n: number, exact: boolean) => `${n}${exact ? '' : '+'} more blocked on other work`,
-    alsoNote: 'Other blocked work, including sub-agent requests to their parent.',
     open: (task: string, plan: string) => `Open ${task} in ${plan}`,
-    plan: 'Plan: ', reason: 'Why', next: 'Asks you to', nextOther: 'Next step', unknown: 'Unknown',
+    plan: 'Plan: ', reason: 'Why', next: 'Asks you to', unknown: 'Unknown',
     waiting: 'Waiting', waitUnknown: 'Waiting time unknown', waitUnavailable: 'Waiting time unavailable',
     waitExact: (at: string) => `Blocked since ${at}`,
     waitLower: (at: string) => `Already blocked at ${at}; start unknown.`,
@@ -50,7 +50,6 @@ export const INBOX_COPY = {
   },
   ru: {
     heading: 'Нужно ваше участие',
-    atLeastTasks: (n: number) => `${num(n, 'ru')}+ задач`,
     summary: (n: number) => `Нужно ваше участие: ${num(n, 'ru')} ${forms(n, 'ru', 'задача', 'задачи', 'задач')}`,
     summaryAtLeast: (n: number) => `Нужно ваше участие: ${num(n, 'ru')}+`,
     none: 'Сейчас ничего не требует вашего участия.',
@@ -65,9 +64,8 @@ export const INBOX_COPY = {
     retry: 'Попробовать снова',
     rechecking: 'Повторно проверяем загруженные планы. Дальние строки могут быть устаревшими; до завершения счётчики учитывают только первое проверенное окно.',
     also: (n: number, exact: boolean) => `Ещё заблокировано другой работой: ${num(n, 'ru')}${exact ? '' : '+'}`,
-    alsoNote: 'Другие заблокированные задачи, включая запросы субагентов к родительской сессии.',
     open: (task: string, plan: string) => `Открыть «${task}» в плане «${plan}»`,
-    plan: 'План: ', reason: 'Почему', next: 'Что нужно сделать', nextOther: 'Следующий шаг', unknown: 'Неизвестно',
+    plan: 'План: ', reason: 'Почему', next: 'Что нужно сделать', unknown: 'Неизвестно',
     waiting: 'Ожидает', waitUnknown: 'Время ожидания неизвестно', waitUnavailable: 'Время ожидания недоступно',
     waitExact: (at: string) => `Заблокирована с ${at}`,
     waitLower: (at: string) => `Уже заблокирована к ${at}; начало неизвестно.`,
@@ -79,7 +77,6 @@ export const INBOX_COPY = {
   },
   'zh-CN': {
     heading: '需要你处理',
-    atLeastTasks: (n: number) => `${num(n, 'zh-CN')}+ 个任务`,
     summary: (n: number) => `${num(n, 'zh-CN')} 个任务需要你处理`,
     summaryAtLeast: (n: number) => `${num(n, 'zh-CN')}+ 个任务需要你处理`,
     none: '目前没有需要你处理的事项。', noneShort: '没有需要你处理的事项', noneYet: '尚未找到需要你处理的事项',
@@ -91,9 +88,8 @@ export const INBOX_COPY = {
     retry: '重试',
     rechecking: '正在重新检查已加载的计划。后续行可能已过期；完成前计数仅涵盖首个已检查窗口。',
     also: (n: number, exact: boolean) => `${num(n, 'zh-CN')}${exact ? '' : '+'} 项因其他工作受阻`,
-    alsoNote: '其他受阻任务，包括子智能体向父会话提出的请求。',
     open: (task: string, plan: string) => `打开“${plan}”中的“${task}”`,
-    plan: '计划：', reason: '原因', next: '需要你做的事', nextOther: '下一步', unknown: '未知',
+    plan: '计划：', reason: '原因', next: '需要你做的事', unknown: '未知',
     waiting: '等待中', waitUnknown: '等待时长未知', waitUnavailable: '等待时长不可用',
     waitExact: (at: string) => `自 ${at} 起受阻`,
     waitLower: (at: string) => `${at} 时已受阻，开始时间未知。`,
@@ -229,6 +225,7 @@ export interface CompactInboxOptions {
   /** Board owns the opener in its top bar, above the one inline reading. */
   triggerMount?: HTMLElement;
 }
+const entryHeading = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="needs-you-toggle"]') ?? recoveredHeading(root);
 /**
  * The board's one disclosure (its trigger mounts in the top bar), scoped rows and one in-place
  * reading. The rail uses `railInbox`, its footer entry and sheet. No task or host composer writes.
@@ -251,6 +248,7 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
   box.setAttribute('aria-labelledby', 'ap-inbox-h');
   const toggle = testid(el('button', 'ap-inbox-toggle'), 'needs-you-toggle');
   toggle.type = 'button'; toggle.id = 'ap-inbox-h';
+  toggle.dataset.handoffName = t.heading;
   toggle.setAttribute('aria-expanded', String(expanded)); toggle.setAttribute('aria-controls', 'ap-inbox-content');
   toggle.append(el('span', '', t.heading));
   const oldestWait = () => oldestWaitOf(m, env);
@@ -276,12 +274,12 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
   if (!expanded) return box;
   if (m.availability !== 'ready') {
     box.append(testid(warningLine(m.availability === 'unsupported' ? t.unsupported : m.availability === 'unverified' ? t.unverified : t.invalid, 'info', 'p'), 'needs-you-unavailable'));
-    if (options.retry) button(box, 'needs-you-retry', t.retry, options.retry, 'ghost');
+    if (options.retry) recovers(button(box, 'needs-you-retry', t.retry, options.retry, 'ghost'), { heading: entryHeading, notice: recoveredNotice({ env }) });
     return box;
   }
   if (options.stale !== null) {
     box.append(testid(warningLine(t.stale(clockTime(options.stale, env.locale)), 'warning', 'p'), 'needs-you-stale'));
-    if (options.retry) button(box, 'needs-you-retry', t.retry, options.retry, 'ghost');
+    if (options.retry) recovers(button(box, 'needs-you-retry', t.retry, options.retry, 'ghost'), { heading: entryHeading, notice: recoveredNotice({ env }) });
   }
   // Recording state belongs to the surface's one non-dismissible recording line.
   const wait = oldestWait();
@@ -290,7 +288,7 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
   box.append(body);
   if (device?.error) {
     box.append(testid(warningLine(device.error === 'read' ? c.readFailed : c.savedFailed, 'warning', 'p'), 'needs-you-device-error'));
-    button(box, 'needs-you-device-retry', t.retry, () => { void device.refresh(true); }, 'ghost');
+    recovers(button(box, 'needs-you-device-retry', t.retry, () => { void device.refresh(true); }, 'ghost'), { heading: entryHeading, notice: deviceRecoveredNotice({ env }) });
   }
   return box;
 }

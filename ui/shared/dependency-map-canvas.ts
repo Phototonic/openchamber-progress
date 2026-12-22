@@ -1,7 +1,7 @@
 // The map's canvas, the same for a plan's and a change's map: its size and margins, the viewport (pan, zoom, edge
 // fade, arrow motion), pointer, touch, wheel and key wiring, focus, the toolbar and Map help. It owns everything that
 // outlives one paint; what is drawn on it comes from dependency-map-plan.ts and dependency-map-change.ts.
-import type { ViewContext } from './app.ts';
+import type { ViewContext } from './view-context.ts';
 import { el, testid } from './components.ts';
 import { COPY, zoomText } from './dependency-map-copy.ts';
 import { arrowMotionFallback, mapTool, PAD } from './dependency-map-drawing.ts';

@@ -1,6 +1,6 @@
 // One plan's reading below its heading: the view switch and the Map, List, Document or History it chose.
 // The rail and the board draw it with this one builder; what each does differently is an option.
-import type { ViewContext } from './app.ts';
+import type { ViewContext } from './view-context.ts';
 import type { Census } from './census.ts';
 import type { RunRequest } from '../../shared/subagent-runs.ts';
 import type { RunsPanel } from './runs.ts';

@@ -24,10 +24,13 @@ const theme = { mode: 'light', tokens: { background: '#fafafa', elevated: '#ffff
  * qa.visible(surface, boolean), qa.show(surface,width), qa.seed(value|undefined, namespace?).
  * Optional qa.workspace(query) supplies a synthetic subscription snapshot; reload to resubscribe, or
  * qa.pushWorkspace(surface?) to resend it to the live subscriptions (qa.subscriptions) without a reload.
+ * Optional qa.knowledge(projectId, {plansOffset,todosOffset}) supplies OpenChamber's plans and to-dos (null: unknown
+ * project); without it the host has no such reading. qa.pushKnowledge(projectId) sends the first page again.
+ * qa.planOpens records each accepted or refused open; qa.refusePlan = code refuses them.
  * Optional qa.answer(surface, message, {result, reject, send}) answers a request itself when it returns true.
  * qa.opens records each host open-url request {surface,url}; qa.refuseOpens>0 refuses that many.
  * qa.mode = 'plan'|'empty'|'setup'|'failure'|'port-busy'|'setup-refused'; qa.holds/qa.faults accept
- * {tag?,kind:'storage'|'service',surface?,op?,key?,path?,code?,status?}.
+ * {tag?,kind:'storage'|'service'|'knowledge',surface?,op?,key?,path?,code?,status?}.
  * Holds capture a read reply BEFORE release (stale-read races); writes commit ON release.
  * qa.release(tag), qa.held, qa.storageLog, qa.requests, qa.messages, qa.maps, qa.instance expose evidence.
  * Storage and service controls are independent; ready does not mutate either namespace map.
@@ -37,7 +40,7 @@ const surfaces=['panel','status','page'];
 const theme=${JSON.stringify(theme)};
 window.frame=s=>document.querySelector('iframe[data-surface="'+s+'"]');
 const send=(s,m)=>frame(s).contentWindow.postMessage({channel:'openchamber.sdk',v:1,...m},location.origin);
-window.qa={mode:'plan',space:'primary',maps:new Map(),instance:new Map(),holds:[],held:[],faults:[],requests:[],responses:[],storageLog:[],messages:[],clipboard:[],toasts:[],subscriptions:[],opens:[],refuseOpens:0,
+window.qa={mode:'plan',space:'primary',maps:new Map(),instance:new Map(),holds:[],held:[],faults:[],requests:[],responses:[],storageLog:[],messages:[],clipboard:[],toasts:[],subscriptions:[],opens:[],refuseOpens:0,knowledgeSubs:[],knowledgeLists:[],planOpens:[],refusePlan:null,
  ctx:{locale:'en',features:{deviceStorage:true},directory:'/fixture/Alpha',session:null,connection:{connected:true,account:'fixture'}},
  ready(s,patch={}){Object.assign(this.ctx,patch);for(const n of s?[s]:surfaces)send(n,{type:'ready',payload:{theme,...this.ctx,surface:n,settings:{},item:null}})},
  dark(){theme.mode='dark';Object.assign(theme.tokens,{background:'#191b20',elevated:'#24272e',foreground:'#e6e8ee',muted:'#a4a9b4',subtle:'#9298a4',border:'#414650',hover:'#343944',selection:'#293d60',focus:'#90b8ff',primary:'#83aff7',mutedSurface:'#24272e',elevatedForeground:'#e6e8ee',active:'#3b4350',selectionForeground:'#e0ebff',primaryText:'#a6c7ff',successText:'#86dca3',warningText:'#e8c372',errorText:'#ff9e9e',infoText:'#a6c7ff',success:'#6fc58c',warning:'#d9b367',error:'#ee8989',info:'#83aff7'});this.ready()},
@@ -50,6 +53,7 @@ window.qa={mode:'plan',space:'primary',maps:new Map(),instance:new Map(),holds:[
  visible(s,on){const d=frame(s).contentDocument;Object.defineProperty(d,'visibilityState',{configurable:true,value:on?'visible':'hidden'});Object.defineProperty(d,'hidden',{configurable:true,value:!on});d.dispatchEvent(new Event('visibilitychange'))},
  show(s,width){for(const n of document.querySelectorAll('section'))n.style.display=n.dataset.surface===s?'block':'none';const section=document.querySelector('section[data-surface="'+s+'"]');section.style.width=width+'px';frame(s).style.height=(s==='status'?240:850)+'px'},
  pushWorkspace(s){let n=0;for(const x of this.subscriptions)if((!s||x.surface===s)&&this.workspace){send(x.surface,{type:'workspace',payload:{subscriptionId:x.id,snapshot:this.workspace(x.query)}});n++}return n},
+ pushKnowledge(id){let n=0;for(const x of this.knowledgeSubs)if(x.projectId===id){send(x.surface,{type:'knowledge',payload:{subscriptionId:x.id,snapshot:this.knowledge(id,{})}});n++}return n},
  release(tag){const out=this.held.filter(h=>h.tag===tag);this.held=this.held.filter(h=>h.tag!==tag);this.holds=this.holds.filter(h=>h.tag!==tag);out.forEach(h=>h.go());return out.length}
 };
 const matches=(h,kind,s,q)=>h.kind===kind&&(!h.surface||h.surface===s)&&(!h.op||h.op===q.op)&&(!h.key||h.key===q.key)&&(!h.path||h.path===q.path);
@@ -59,7 +63,7 @@ addEventListener('message',async e=>{
  const s=f.dataset.surface,q=m.payload||{};qa.messages.push({surface:s,type:m.type});
  const result=payload=>send(s,{type:'result',id:m.id,ok:true,payload});
  const reject=(code='HOST_REJECTED')=>send(s,{type:'result',id:m.id,ok:false,code,error:'synthetic-private-error-never-render'});
- if(m.type==='hello'){qa.subscriptions=qa.subscriptions.filter(x=>x.surface!==s);qa.ready(s);return}
+ if(m.type==='hello'){qa.subscriptions=qa.subscriptions.filter(x=>x.surface!==s);qa.knowledgeSubs=qa.knowledgeSubs.filter(x=>x.surface!==s);qa.ready(s);return}
  if(m.type==='workspace-unsubscribe')qa.subscriptions=qa.subscriptions.filter(x=>x.surface!==s||x.id!==q.subscriptionId);
  if(m.type==='workspace-subscribe'){qa.subscriptions=qa.subscriptions.filter(x=>x.surface!==s||x.id!==q.subscriptionId);qa.subscriptions.push({surface:s,id:q.subscriptionId,query:structuredClone(q.query)});result();send(s,{type:'workspace',payload:{subscriptionId:q.subscriptionId,snapshot:qa.workspace?qa.workspace(q.query):q.query.kind==='projects'?{kind:'projects',state:'ready',projects:[]}:{kind:q.query.kind,state:'ready',projectId:q.query.projectId,sessions:[],worktrees:[],coverage:[]}}});return}
  if(qa.answer?.(s,m,{result,reject,send:message=>send(s,message)}))return;
@@ -85,6 +89,19 @@ addEventListener('message',async e=>{
    if(fault){reply({status:fault.status||503,body:JSON.stringify({error:'busy'})});return}
    const r=await fetch('/service',{method:'POST',body:JSON.stringify({...q,mode:qa.mode})});reply(await r.json())};
   const hold=qa.holds.find(h=>matches(h,'service',s,q));if(hold)qa.held.push({tag:hold.tag,surface:s,path:q.path,go});else await go();return
+ }
+ if(m.type==='knowledge-unsubscribe'){qa.knowledgeSubs=qa.knowledgeSubs.filter(x=>x.surface!==s||x.id!==q.subscriptionId);return}
+ if(m.type==='knowledge-open-plan'){qa.planOpens.push({surface:s,projectId:q.projectId,planId:q.planId,code:qa.refusePlan});if(qa.refusePlan)reject(qa.refusePlan);else result();return}
+ if(m.type==='knowledge-subscribe'||m.type==='knowledge-list'){
+  const op=m.type.slice(10),snapshot=qa.knowledge?.(q.projectId,q);
+  if(op==='list')qa.knowledgeLists.push({surface:s,projectId:q.projectId,plansOffset:q.plansOffset??0,todosOffset:q.todosOffset??0});
+  const go=()=>{
+   if(!qa.knowledge){reject('UNSUPPORTED');return}
+   if(!snapshot){reject('NOT_FOUND');return}
+   if(op==='list'){result(snapshot);return}
+   qa.knowledgeSubs.push({surface:s,id:q.subscriptionId,projectId:q.projectId});result();send(s,{type:'knowledge',payload:{subscriptionId:q.subscriptionId,snapshot}});
+  };
+  const hold=qa.holds.find(h=>matches(h,'knowledge',s,{op,key:q.projectId}));if(hold)qa.held.push({tag:hold.tag,surface:s,op,go});else go();return
  }
  if(m.type==='resize'&&s==='status'&&q.height>0&&!qa.fixedStatusHeight)f.style.height=q.height+'px';
  if(m.type==='toast')qa.toasts.push({surface:s,...q});

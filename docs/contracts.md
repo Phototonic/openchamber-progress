@@ -23,6 +23,9 @@ less:
 - It changes nothing: no plan, to-do or run is created, edited, started,
   approved, answered or stopped. Opening a plan or run only shows it in
   OpenChamber's own panel, after a press.
+- None of it is progress. A plan's ticked steps are that plan's own count, a
+  to-do is not a reported task, and the session stored on a plan is only the last
+  one it was sent to, unchecked. They change no task, count, plan state or handoff.
 - The host never gives an extension notes, agent memory, run scripts, prompts,
   answers, logs or results.
 - Only the interface reads them. They are not sent to the service, the companion
@@ -1278,7 +1281,10 @@ turn the refusal into a version-check failure or a coverage gap.
   in `completeness`; it is never replaced by a file reading presented as
   complete. A command that was not started because the check below refused the
   root's files, or the files of the one change asked for, is told the same way:
-  `command`, `limitedToDefaultSchema` true and the reason. On a page of the
+  `command`, `limitedToDefaultSchema` true and the reason. A failed command adds
+  its own reason (`command-failed`, `command-timed-out`, `output-too-large`,
+  `reply-unusable` or `request-timed-out`), which a refusal never does, so a
+  reader can tell the two apart; `bound-reached` alone says neither. On a page of the
   command route a single change read from files (a name outside the pattern, or
   a change the check refused) does not limit the page: a refused change names
   its file and reason in its own gaps. A file route reply for an untested or
@@ -3382,14 +3388,12 @@ Its explicit localized **Show current session** reset is frame-local: it retires
 pinned reads/selections and adopts the host's current session/directory without
 writing reports, host state or preferences. Retained-item replays must not undo
 that reset; a different valid target or cleared host item ends replay suppression.
-Visibility/chat changes alone never reset the pinned target. OpenChamber 2.10.2
-clears the action item on close
+Visibility/chat changes alone never reset the pinned target. OpenChamber clears
+the action item on close
 ([v2.10.2 `usePanelItem.ts`](https://github.com/openchamber/openchamber/blob/v2.10.2/packages/ui/src/components/layout/usePanelItem.ts#L28-L33)),
 so ordinary reopening returns to current-session scope without the local reset.
-OpenChamber 2.7.1 retained its item on ordinary reopening. The local reset
-remains available without closing the rail, and an identical item remains
-ambiguous until the host clears or changes it; see
-[upstream issue #6938](https://github.com/openchamber/openchamber/issues/6938) and
+While the rail stays open the local reset is the way back, and an identical item
+after it is ambiguous until the host clears or changes it; see
 [the UI contract](ui/summaries-sessions.md#native-session-entry-and-optional-host-context).
 
 ## Sub-agent runs revision 1 — read seam

@@ -1,8 +1,9 @@
 import { restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
-import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
+import { RECENT_SCOPES, startView } from '../shared/app.ts';
+import type { ViewContext } from '../shared/view-context.ts';
 import { RecentMemory } from '../shared/refresh.ts';
-import { button, el, narrowSurface, testid } from '../shared/components.ts';
-import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, quietNotice, deviceRecoveredNotice, recoveredHeading, recoveredNotice, retryRead, staleBlock, quietEmpty } from '../shared/notices.ts';
+import { button, el, narrowSurface, testid, trustedSource } from '../shared/components.ts';
+import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, quietNotice, deviceRecoveredNotice, recoveredHeading, recoveredNotice, readRecovery, retryRead, staleBlock, quietEmpty } from '../shared/notices.ts';
 import { planDetail } from '../shared/plan-detail.ts';
 import { planPane } from '../shared/plan-pane.ts';
 import { planPicker } from '../shared/plan-header.ts';
@@ -10,6 +11,7 @@ import { peopleBlock } from '../shared/plan-links.ts';
 import { ProgressShell } from '../shared/progress-shell.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
+import { recovers } from '../shared/focus-handoff.ts';
 import { CompactInbox, railInbox, revealInboxTask, type FooterPart, type FooterRetry } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
 import { lifecycleLabel, summarize, type PlanView } from '../shared/model.ts';
@@ -28,6 +30,7 @@ import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView 
 import { automaticPlanForChoices, railPlanKey as storeKey } from '../shared/plan-selection.ts';
 import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
 import { returnSummaryBlock } from '../shared/return-summary-view.ts';
+import { sessionPlanLink } from '../shared/session-plan-link.ts';
 import type { OpenPlanOutcome } from '../shared/openspec-shell.ts';
 
 const messages = {
@@ -86,8 +89,11 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
   const notice = quietNotice(vc); if (notice) bar.after(notice);
   // A plan opened from the OpenSpec reading is the rail's selection when this session lists it.
   vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref) });
+  const from = originSession(vc), origin = from && sessionPlanLink(vc, from.id, originProject(vc));
+  // Without a reported plan there is no header to hold it: the line stands on its own under the bar.
+  if (origin && !plan) (notice ?? bar).after(origin);
   return shell.paint(root, vc, plan, {
-    railActions: chooser,
+    railActions: chooser, origin: plan ? origin : null,
     openPanel: kind => {
       if (kind === 'setup') vc.requestSetup();
       if (kind === 'troubleshooting') { const p = claim(); if (!p.open) p.toggle(); else p.refresh(); }
@@ -214,6 +220,11 @@ function footerRetry(vc: ViewContext<Ui>, visit: NonNullable<typeof footerVisit>
   return (control, reason, request) => {
     const key = control.closest<HTMLElement>('[data-testid]')!.dataset.testid!;
     seen.add(key);
+    const landing = {
+      current, heading: (root: HTMLElement) => root.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(root),
+      notice: key === 'needs-you-device-retry' ? deviceRecoveredNotice(vc) : recoveredNotice(vc),
+    };
+    recovers(control, landing);
     const last = visit.attempts.get(key);
     if (last) last.reason = reason.textContent ?? '';
     if (last?.state === 'busy') {
@@ -227,12 +238,7 @@ function footerRetry(vc: ViewContext<Ui>, visit: NonNullable<typeof footerVisit>
       if (!current() || visit.attempts.get(key)?.state === 'busy') return;
       const attempt: RetryAttempt = { state: 'busy', reason: reason.textContent ?? '' };
       visit.attempts.set(key, attempt);
-      const notice = key === 'needs-you-device-retry' ? deviceRecoveredNotice(vc) : recoveredNotice(vc);
-      if (document.activeElement === control) vc.handoff({
-        current: () => current() && attempt.state !== 'failed',
-        heading: root => root.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(root),
-        notice, quiet: true,
-      });
+      if (document.activeElement === control) vc.handoff({ ...landing, current: () => current() && attempt.state !== 'failed', quiet: true });
       vc.setUi({});
       const settle = (ok: boolean | null) => {
         if (!current() || visit.attempts.get(key) !== attempt) return;
@@ -240,8 +246,7 @@ function footerRetry(vc: ViewContext<Ui>, visit: NonNullable<typeof footerVisit>
         if (ok === null) visit.attempts.delete(key);
         else vc.announce(locale => {
           if (!ok) return `${RETRY_COPY[locale].failed} ${attempt.reason}`;
-          const target = document.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(document.body);
-          return notice(target ?? document.body, locale);
+          return landing.notice(landing.heading(document.body) ?? document.body, locale);
         }, current);
         vc.setUi({});
       };
@@ -290,6 +295,7 @@ startView<Ui>({
     const own = session ? planProject(session.id, directory ?? '', live) : undefined;
     return [...new Set([...(own ? [own.id] : []), ...projectsFor(read.plans, live, directory)])];
   },
+  wantKnowledge: originProject,
   wantDetails: (vc) => { const p = current(vc); return p ? [p] : []; },
   // Task reading belongs to the selected session's view of the plan: another session (even of the
   // same plan) or plan starts at Show all again; nothing about it is stored.
@@ -362,7 +368,7 @@ startView<Ui>({
         const unavailable = testid(el('p', 'ap-note', MENTION_UNAVAILABLE[language].text), 'mention-plan-unavailable');
         unavailable.setAttribute('role', 'status');
         root.append(unavailable);
-        button(root, 'mention-plan-retry', MENTION_UNAVAILABLE[language].retry, retryRead(vc));
+        recovers(button(root, 'mention-plan-retry', MENTION_UNAVAILABLE[language].retry, retryRead(vc)), readRecovery);
       }
       leaveFooter(vc);
       return;
@@ -501,6 +507,21 @@ function pinnedScope(vc: ViewContext<Ui>, language: InterfaceLanguage) {
     }, 'ghost');
   }
   return line;
+}
+
+/**
+ * The session **From plan** speaks for: the shown plan's main session, which need not be the selected one, else the selected
+ * one. None while a plan is read by its own address, for a clicked session still being checked, or for another setup's plan.
+ */
+function originSession(vc: ViewContext<Ui>) {
+  if (!vc.read || !vc.session || vc.mentionReading || vc.progressContext) return null;
+  const plan = current(vc);
+  if (!plan || plan.ownerSessionId === vc.session.id && trustedSource(plan, vc.env)) return { id: vc.session.id, directory: vc.directory ?? '' };
+  return trustedSource(plan, vc.env) ? { id: plan.ownerSessionId, directory: plan.directory } : null;
+}
+function originProject(vc: ViewContext<Ui>) {
+  const from = originSession(vc);
+  return from && vc.knowledge ? vc.knowledge.projectOf(from.id, from.directory, vc.live) : null;
 }
 
 const visibleChoices = (plans: PlanView[], vc: ViewContext<Ui>) =>
