@@ -196,6 +196,8 @@ try {
     await wait('page', `!d.querySelector('.oc-sdk-popup [role="listbox"]')`, `${holder} closed`);
     await boardUi.closeFilters();
   };
+  /** Reading which planning tools the listed folders use is a POST for its body alone: it changes nothing. */
+  const WRITES = `r.method!=='GET'&&r.path!=='/v1/planning-tools'`;
   const reqs = (filter = 'true') => evaluate<any[]>(`qa.requests.filter(r=>${filter})`);
   const count = (path: string, frame = 'page') => evaluate<number>(`qa.requests.filter(r=>r.frame==='${frame}'&&r.path==='${path}').length`);
   const counts = () => guest<Record<string, string> | null>('page', `const n=d.querySelector('[data-testid="search-counts"]');return n?{...n.dataset}:null`);
@@ -1607,7 +1609,7 @@ try {
         await progressUi.list('panel');
         const deletion = '[data-testid="cleanup-delete"] button';
         await wait('panel', `d.querySelector('${deletion}')?.disabled===false`, 'cleanup delete available');
-        const writes = () => reqs(`r.method!=='GET'`);
+        const writes = () => reqs(WRITES);
         const w0 = (await writes()).length;
         await tabTo('panel', deletion);
         kcheck('K6', 'panel', 'delete:reach-sends-nothing', (await writes()).length === w0);
@@ -1626,7 +1628,7 @@ try {
         await tabTo('panel', '[data-testid="cleanup-confirm-delete"]', 30, false);
         kcheck('K6', 'panel', 'confirm:destructive-reachable-not-sent', (await writes()).length === w0);
         await key('Enter');
-        await wait('panel', `qa.requests.filter(r=>r.method!=='GET').length===${w0 + 1}`, 'one delete request');
+        await wait('panel', `qa.requests.filter(r=>${WRITES}).length===${w0 + 1}`, 'one delete request');
         await wait('panel', `!d.querySelector('[data-testid="plan-K-finished-delete"]')`, 'deleted plan gone', 20_000);
         const del = (await writes()).slice(w0);
         const st = await focusState();
@@ -2209,7 +2211,7 @@ try {
       skip('K9', 'panel+page', 'structural replay is covered by --only keyboard-focus-replay');
       kcheck('K8', 'all', 'no-guest-errors', pageErrors().length === 0, undefined, pageErrors());
       kcheck('K8', 'all', 'no-proxy-errors', JSON.stringify(await evaluate('qa.errors')) === '[]');
-      facts.requestsMeta = { writes: (await reqs(`r.method!=='GET'`)).map((r: any) => `${r.method} ${r.path}`), interceptedSetup: (await evaluate<any[]>('qa.intercepted')).map((r) => `${r.method} ${r.path} ${r.status}`), hostMessages: Object.fromEntries(Object.entries((await evaluate<any[]>('qa.messages')).reduce((o: Record<string, number>, m: any) => { o[m.type] = (o[m.type] ?? 0) + 1; return o; }, {}))) };
+      facts.requestsMeta = { writes: (await reqs(WRITES)).map((r: any) => `${r.method} ${r.path}`), interceptedSetup: (await evaluate<any[]>('qa.intercepted')).map((r) => `${r.method} ${r.path} ${r.status}`), hostMessages: Object.fromEntries(Object.entries((await evaluate<any[]>('qa.messages')).reduce((o: Record<string, number>, m: any) => { o[m.type] = (o[m.type] ?? 0) + 1; return o; }, {}))) };
     }
     if (onlyReplay) {
       const replay = fx.largePlan!;
@@ -2768,7 +2770,7 @@ try {
   check('A4:canonical-reveal-once', reveal.open && /Search result: Export CSV/.test(reveal.notice), undefined, reveal);
   const detailReads = (await reqs(`r.frame==='page'&&r.path==='/v1/plan'`)).slice(detailMark);
   check('A10:no-detail-fan-out', detailReads.length >= 1 && detailReads.every((r: any) => r.query.plan === 'P-export'), ['Only the opened hit’s plan is read in detail'], detailReads.map((r: any) => r.query.plan));
-  check('A4:read-only', (await reqs(`r.method!=='GET'`)).length === 0 && (await evaluate<number>(`qa.messages.filter(m=>/open-session|openSession/.test(m.type)).length`)) === 0);
+  check('A4:read-only', (await reqs(WRITES)).length === 0 && (await evaluate<number>(`qa.messages.filter(m=>/open-session|openSession/.test(m.type)).length`)) === 0);
   await shot('search-mixed-light');
 
   // ======================================================= 2. Progressive past plans 500/1,000 in a project; no-match
@@ -3173,7 +3175,7 @@ try {
   // Rail and Work Status: no search controls or requests during the whole run.
   const surfaces = await evaluate<{ controls: number; requests: number }>(`({controls:['panel','status'].map(f=>frame(f).contentDocument.querySelectorAll('[data-testid^="search"]').length).reduce((a,b)=>a+b,0),requests:qa.requests.filter(r=>(r.frame==='panel'||r.frame==='status')&&r.path.startsWith('/v1/search')).length})`);
   check('Q1:rail-status-unchanged', surfaces.controls === 0 && surfaces.requests === 0, ['Rail and Work Status have no search controls and sent no search requests'], surfaces);
-  check('S0:only-explicit-cleanup-writes', (await reqs(`r.method!=='GET'`)).every((r: any) => /\/v1\/plan\/(archive|restore)$/.test(r.path)), ['Only the explicit Restore/Archive actions wrote']);
+  check('S0:only-explicit-cleanup-writes', (await reqs(WRITES)).every((r: any) => /\/v1\/plan\/(archive|restore)$/.test(r.path)), ['Only the explicit Restore/Archive actions wrote']);
   // Hard work/request gates from the service's own counters on every search reply.
   replies = await evaluate<any[]>(`qa.replies`);
   const windows = replies.filter((r) => r.path === '/v1/search' && r.work);
