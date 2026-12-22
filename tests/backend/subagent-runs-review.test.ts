@@ -646,10 +646,32 @@ test('review P2 lookup saturation settles a declined reserved after-hook before 
     try {
       await f.after('held-1','held-1');await f.after('held-2','held-2');await both.promise;
       await f.after('reserved','reserved');
+      // It waits its turn for a read, but no longer than one read may take.
+      const end=Date.now()+5000;while(f.declare(declaration).delegation.state==='reserved'&&Date.now()<end)await new Promise(resolve=>setTimeout(resolve,25));
+      assert.equal(entered,2,'the held reads are the only ones started');
       assert.equal(f.declare(declaration).delegation.state,'retired');
       assert.equal(JSON.parse(String(f.store.db.prepare("SELECT payload FROM runs_rows WHERE call='reserved'").get()!.payload)).ran.dispatchState,'unconfirmed');
       await f.reload();assert.equal(f.declare(declaration).delegation.state,'retired');assert.equal(f.declare(f.request({oid:'next-declaration'})).delegation.state,'pending');
     }finally{held.resolve(f.records.get('C1'));await f.binding.settled();}
+  });
+});
+
+test('many sub-agents dispatched and returned at once are all recorded, with two host reads at a time',async()=>{
+  await fixture(async f=>{
+    const children=Array.from({length:12},(_,i)=>`many-${i}`);
+    for(const id of children)f.records.set(id,{...f.records.get('C1'),id});
+    let open=0,peak=0;f.lookup(async id=>{peak=Math.max(peak,++open);await new Promise(resolve=>setTimeout(resolve,3));open--;return f.records.get(id);});
+    f.declare();
+    await Promise.all(children.map(id=>f.before(id,'one-message')));
+    const admitted=f.store.db.prepare('SELECT call FROM runs_rows ORDER BY rowid').all().map(r=>r.call);
+    assert.deepEqual(admitted,children,'every call is admitted, in the order it was dispatched');
+    for(const id of children)void f.after(id,'one-message',id,'running');
+    await f.binding.settled();
+    const rows=f.store.db.prepare('SELECT call,child,payload FROM runs_rows ORDER BY rowid').all();
+    assert.deepEqual(rows.map(r=>r.child),children);
+    assert.ok(rows.every(r=>JSON.parse(String(r.payload)).ran.dispatchState==='returned'));
+    assert.equal(peak,2);assert.equal(f.plan().items[0]!.assigneeSessionId,children[0],'the declared task belongs to the first dispatch');
+    assert.equal(f.store.db.prepare('SELECT loss FROM runs_format').get()!.loss,0,'nothing was missed');
   });
 });
 

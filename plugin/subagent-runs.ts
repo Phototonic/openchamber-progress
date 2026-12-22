@@ -10,6 +10,8 @@ const integerTime=(v:unknown):v is number=>Number.isSafeInteger(v)&&Number(v)>=0
 const contended=(e:unknown)=>e instanceof ProgressError&&e.code==='busy';
 /** Recovered sessions written under one lock, then the host's event loop gets a turn. */
 const PUBLISH_BATCH=25;
+/** Calls that may wait for one of the two host reads. One message can dispatch many sub-agents, and all of them may return at once. */
+const IDENTITY_WAITERS=32,IDENTITY_MS=1000;
 const object=(v:unknown):v is Record<string,any>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 /** Passive projection on the existing delegation hook/event owner. No result text is parsed. */
 export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceId:string;identity(id:string,alive:()=>boolean,signal:AbortSignal):Promise<Actor>;now?:()=>number;alive?:()=>boolean}) {
@@ -19,6 +21,7 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
   const lookups=new Set<Promise<void>>();
   let producer=randomUUID();
   const physicalRecoveryRoots=new Set<string>();
+  const waiting:Array<()=>void>=[];
   let physicalReads=0,lastRecoveryPosition=0;
   const deadlineExpired=Error('capture-deadline');
   const active=()=>!disposed&&!abort.signal.aborted&&options.alive?.()!==false;
@@ -44,7 +47,7 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
     const controller=new AbortController(),signal=AbortSignal.any([controller.signal,abort.signal]);
     physicalReads++;
     // A host may ignore cancellation. Keep the physical slot until its promise settles.
-    const pending=(async()=>read(signal))().finally(()=>{physicalReads--;});
+    const pending=(async()=>read(signal))().finally(()=>{physicalReads--;waiting.shift()?.();});
     let cancel:()=>void=()=>{};
     const cancelled=new Promise<never>((_,reject)=>{
       cancel=()=>reject(signal.reason);
@@ -67,8 +70,19 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
       finally{physicalRecoveryRoots.delete(root);}
     },timeoutMs);
   }
-  function identity(id:string) {
-    return nativeRead(signal=>options.identity(id,()=>active()&&!signal.aborted,signal),1000);
+  /** Waits its turn for a free read; the wait and the read share one deadline, so a hung host delays a call no longer than before. */
+  async function identity(id:string) {
+    const deadline=performance.now()+IDENTITY_MS;
+    while(physicalReads>=2){
+      const left=deadline-performance.now();
+      if(left<=0||waiting.length>=IDENTITY_WAITERS)throw deadlineExpired;
+      await new Promise<void>(resolve=>{
+        const wake=()=>{clearTimeout(timer);const at=waiting.indexOf(wake);if(at>=0)waiting.splice(at,1);resolve();};
+        const timer=setTimeout(wake,Math.ceil(left));timer.unref();waiting.push(wake);
+      });
+      if(!active())throw Error('capture-unavailable');
+    }
+    return nativeRead(signal=>options.identity(id,()=>active()&&!signal.aborted,signal),Math.max(1,deadline-performance.now()));
   }
   async function before(e:any) {
     if(!valid(e))return;if(!active()){unavailable();return;}
@@ -93,7 +107,7 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
   }
   function after(e:any) {
     if(!valid(e))return;if(!active()){unavailable();return;}
-    if(lookups.size>=2){
+    if(lookups.size>=IDENTITY_WAITERS){
       // Declining identity work still closes this admitted call and consumes any
       // reserved intent in the Store's transaction; it must not strand authority.
       try{store.afterRun(key(e),store.runControl().generation,undefined,'unconfirmed');}catch{}
@@ -203,5 +217,5 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
     }catch(error){if(!contended(error))unavailable();}finally{draining=false;}
   }
   const timer=setInterval(()=>{void drain();},3000);timer.unref();
-  return {before,after,event,drain,currentEpoch,observationStarted,unavailable,settled:async()=>{await Promise.all([...lookups]);},dispose(){if(disposed)return;if(missed)unavailable();disposed=true;try{store.beginRunObservation();}catch{}abort.abort();clearInterval(timer);}};
+  return {before,after,event,drain,currentEpoch,observationStarted,unavailable,settled:async()=>{await Promise.all([...lookups]);},dispose(){if(disposed)return;if(missed)unavailable();disposed=true;try{store.beginRunObservation();}catch{}abort.abort();for(const wake of waiting.splice(0))wake();clearInterval(timer);}};
 }
