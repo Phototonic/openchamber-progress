@@ -78,6 +78,8 @@ test('an account or store that has the plan too gets a new text, and a good read
   try {
     await f.send(); let sent = f.calls.length;
     f.state.account = 'second'; await f.send(); assert.match(f.text!, clock); assert.deepEqual(f.calls.slice(sent).map(x => x === null), [true, false], 'cleared, then read');
+    // The new store has the same counts in the same minute: still cleared first, with the other host reads.
+    sent = f.calls.length; f.state.store = 'store-2'; await f.refresh(); assert.match(f.text!, clock); assert.deepEqual(f.calls.slice(sent).map(x => x === null), [true, false], 'cleared, then the new store');
     sent = f.calls.length; f.state.down = true; await f.refresh(); assert.equal(f.text, null);
     f.state.down = false; await f.refresh(); assert.match(f.text!, clock);
   } finally { f.stop(); }

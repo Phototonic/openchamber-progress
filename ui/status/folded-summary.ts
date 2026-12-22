@@ -36,6 +36,9 @@ export class FoldedSummary {
   /** After a paint: a failure, a new choice of plan, or another session, account or store. */
   painted(vc: ViewContext<unknown>, plan: PlanView | null) { this.publish(vc, plan); }
 
+  /** Another account, store or binding: cleared at once, until something is read under the new one. */
+  reset(vc: ViewContext<unknown>) { this.confirmed = ''; this.publish(vc, null); }
+
   private publish(vc: ViewContext<unknown>, plan: PlanView | null) {
     if (vc.ctx.features?.statusSummary !== true) return;
     const scope = JSON.stringify([vc.ctx.statusScope, vc.session?.id, vc.directory]);

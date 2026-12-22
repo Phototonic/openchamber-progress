@@ -28,7 +28,8 @@ count of the plan the card shows, and when it was read (`folded-summary.ts`).
 - Folding closes this frame, and the host keeps the last text until the section is opened again. It cannot be corrected
   meanwhile, so it never says anything that goes stale without its time: no working, no Needs you.
 - It is cleared without a plan or tasks, by a failed read, for a plan or setup that is not verified, and with another session,
-  account or store. A reading remembered from an earlier visit is not used: only a read that succeeded now.
+  account, store or binding: those last three clear it at once, with the other host reads, before anything is read
+  again. A reading remembered from an earlier visit is not used: only a read that succeeded now.
 - An unchanged refresh updates the time without a repaint. The time uses the format of the host's language; the host reports
   no separate time setting. Text longer than the host's 60 characters is not sent.
 - The host drops the text when the session or project changes, on a reload, and when the sidebar is closed. The folded title

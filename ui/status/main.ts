@@ -108,6 +108,7 @@ startView<Ui>({
   // The source-wide Needs you count only (no waiting times): its line opens the rail's inbox.
   needsYou: 'count',
   onContext: (vc) => { enter(vc); },
+  hostReadsReset: (vc) => { folded.reset(vc); },
   refreshed: (vc) => {
     // Successful unchanged polls still cross wall-clock boundaries (the one-hour age line and
     // the seven-day Idle word). Invalidate only when either differs from the last paint,
