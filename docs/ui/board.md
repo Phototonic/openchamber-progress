@@ -23,7 +23,7 @@
 - The **Plans menu** ends the list header: Select plans, Tidy, Insights, [Plans & to-dos](#plans--to-dos) and OpenSpec changes. It is painted only with the plan list. The plan's **More** holds plan actions only.
 - During search the results own navigation and the chooser is absent.
 
-![The board's Plans menu open from the plan list header in dark theme: Select plans, Archive closed plans…, Insights and, last, OpenSpec changes (synthetic example)](../images/board-plans-menu-openspec.png)
+![The board's Plans menu open from the plan list header in dark theme: Select plans, Archive closed plans…, Insights, Plans & to-dos and, last, OpenSpec changes (synthetic example)](../images/board-plans-menu-openspec.png)
 
 ## Plans & to-dos
 
