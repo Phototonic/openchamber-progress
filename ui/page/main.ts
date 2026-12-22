@@ -820,7 +820,7 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
       if (active) { closeProjectPlans(); vc.setUi({}); return; }
       const project = derivedBoard(vc).filters.project;
       openKnowledge(vc, project.startsWith('p:') ? project.slice(2) : null);
-    }, { testId: 'board-project-plans', checked: active, description: entry.description });
+    }, { testId: 'board-project-plans', checked: active, description: entry.description, disabled: selection.mode && vc.cleanup.pending });
   }
   // Last, a checked entry like Insights; with the entry advertised the menu exists even when nothing else is in it.
   if (openspec) {
@@ -1144,6 +1144,8 @@ function openKnowledge(vc: ViewContext<Ui>, project: string | null) {
   const own = knowledgeProject(vc);
   leaveInsights(vc);
   if (vc.openspec?.checked) vc.openspec.close();
+  // While plans are being selected, a narrow board shows its rows in place of this view.
+  if (selection.mode) { selection.clear(); selection.mode = false; }
   openProjectPlans(vc, [project, own, projectFor(vc.directory ?? '', vc.live)?.id]);
   vc.handoff({ to: 'project-plans-heading' });
   vc.setUi({});

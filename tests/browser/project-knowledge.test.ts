@@ -91,6 +91,22 @@ test('a later page that fails keeps the last full read as not current, and is as
   assert.equal(f.of(A).status, 'failed'); assert.equal(f.of(A).data!.plans.length, 400); assert.equal(f.of(A).data!.coverage, 'partial');
 });
 
+test('a hidden frame asks for no further page and starts no read; shown again it reads what waited', async () => {
+  const h = fakeHost({ [A]: many(450, 'ses_1') }), k = new ProjectKnowledge(h.host, () => {}), offsets = () => h.lists.map(l => l.offset);
+  let release!: () => void; const hold = () => { h.hold = new Promise(r => { release = r; }); };
+  hold(); k.follow(A, live([A])); await flush(); assert.deepEqual(offsets(), [0]);
+  k.hidden(); release(); h.hold = null; await flush(); assert.deepEqual(offsets(), [0], 'no continuation');
+  h.push(A); k.poll(); k.refresh(); await flush(); assert.deepEqual(offsets(), [0], 'nor a new read');
+  assert.deepEqual(k.of(A), { status: 'loading', data: null });
+  k.visible(); await flush(); assert.deepEqual(offsets(), [0, 0, 200, 400]); assert.equal(k.of(A).data!.plans.length, 450);
+  k.hidden(); k.visible(); await flush(); assert.equal(h.lists.length, 4, 'nothing waited');
+  hold(); h.push(A); k.poll(); await flush(); k.hidden(); k.visible(); release(); h.hold = null; await flush();
+  assert.deepEqual(offsets().slice(4), [0, 0, 200, 400], 'the read that was stopped stays stopped'); assert.equal(k.of(A).status, 'ready');
+  const late = fakeHost({ [A]: many(201, 'ses_1') }), hidden = new ProjectKnowledge(late.host, () => {}, true);
+  hidden.follow(A, live([A])); await flush(); assert.equal(late.lists.length, 0, 'opened hidden');
+  hidden.visible(); await flush(); assert.equal(hidden.of(A).data!.plans.length, 201);
+});
+
 test('a new account, store or binding ends everything read before, for the same project ID too', async () => {
   for (const size of [2, 450]) {
     const h = fakeHost({ [A]: many(size, 'ses_1') }); let changes = 0;
