@@ -193,7 +193,9 @@ jobs retain their PR/push coverage. See [native Windows verification](docs/compa
 
 The native files run at the same time as one user, so a test there must end only
 processes it still holds a handle to (`tests/fixtures/windows-started-processes.ts`),
-never a remembered process id: Windows reuses ids quickly.
+never a remembered process id: Windows reuses ids quickly. To look for an
+intermittent Windows failure, dispatch the workflow several times on one branch
+(`gh workflow run ci.yml --ref <branch>`); manual runs do not cancel each other.
 
 The separate [Rendered browser drivers workflow](.github/workflows/browser-drivers.yml)
 runs preview summaries, interface language and reading, change digests (including
