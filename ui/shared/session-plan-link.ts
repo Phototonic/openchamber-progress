@@ -9,15 +9,15 @@ import { plansOfSession } from './project-knowledge.ts';
 
 const LINK_COPY = {
   en: {
-    one: 'From plan:', many: 'From plans:', untitled: 'Untitled plan', more: (n: string) => `+${n} more`, less: 'Show less', open: (title: string) => `Open in Project knowledge: ${title}`,
+    one: 'From plan:', many: 'From plans:', untitled: 'Untitled plan', more: (n: string) => `+${n} more`, less: 'Show less', open: (title: string) => `Open in OpenChamber: ${title}`,
     gone: 'That plan no longer exists.', elsewhere: 'Open a session in that project first.', kept: 'OpenChamber didn’t open the plan.', failed: 'The plan couldn’t be opened. Try again.',
   },
   ru: {
-    one: 'Из плана:', many: 'Из планов:', untitled: 'План без названия', more: (n: string) => `ещё ${n}`, less: 'Свернуть', open: (title: string) => `Открыть в Project knowledge: ${title}`,
+    one: 'Из плана:', many: 'Из планов:', untitled: 'План без названия', more: (n: string) => `ещё ${n}`, less: 'Свернуть', open: (title: string) => `Открыть в OpenChamber: ${title}`,
     gone: 'Этого плана больше нет.', elsewhere: 'Сначала откройте сессию в том проекте.', kept: 'OpenChamber не открыл план.', failed: 'Не удалось открыть план. Попробуйте снова.',
   },
   'zh-CN': {
-    one: '来自计划：', many: '来自计划：', untitled: '未命名计划', more: (n: string) => `还有 ${n} 个`, less: '收起', open: (title: string) => `在“项目知识”中打开：${title}`,
+    one: '来自计划：', many: '来自计划：', untitled: '未命名计划', more: (n: string) => `还有 ${n} 个`, less: '收起', open: (title: string) => `在 OpenChamber 中打开：${title}`,
     gone: '该计划已不存在。', elsewhere: '请先打开该项目中的会话。', kept: 'OpenChamber 未打开该计划。', failed: '无法打开该计划，请重试。',
   },
 } satisfies Record<InterfaceLanguage, Record<string, string | ((value: string) => string)>>;

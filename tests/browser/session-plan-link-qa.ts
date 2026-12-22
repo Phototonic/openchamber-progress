@@ -25,7 +25,7 @@ await w.run(async () => {
     assert.equal(await w.guest(`return d.querySelectorAll(${js(line)}).length`), 1);
     const tree = await w.accessible();
     assert.ok(tree.some(n => n.role === 'group' && n.name === 'From plan:'));
-    assert.ok(tree.some(n => n.role === 'button' && n.name === TITLE && n.description === `Open in Project knowledge: ${TITLE}`));
+    assert.ok(tree.some(n => n.role === 'button' && n.name === TITLE && n.description === `Open in OpenChamber: ${TITLE}`));
     await w.focus(link); await w.press('Enter');
     await wait('qa.planOpens.length===1');
     assert.deepEqual(await opens(), [{ surface, projectId: 'path_alpha', planId: 'p-release', code: null }]);

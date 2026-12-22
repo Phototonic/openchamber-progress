@@ -23,6 +23,10 @@ export const PROJECTS = [
 ] as const;
 export const SESSION = { alpha: S.M, beta: S.U, gamma: 'ses_fixture_gamma' };
 
+/** The host knows the reporting sessions; without them the page rightly says that its counts may be incomplete. */
+const HOST_SESSIONS = ([['alpha', 0, 'Website refresh'], ['beta', 2, 'Calendar export'], ['gamma', 3, 'Planting notes']] as const).map(([name, project, title]) => ({
+  id: SESSION[name], projectId: PROJECTS[project].id, directory: PROJECTS[project].directory, title, parentId: null, createdAt: 1, updatedAt: 2, archivedAt: null, worktree: null, activity: 'idle', outcome: null, items: [] }));
+
 export interface HostPlan { id: string; title: string; source: 'personal' | 'shared'; createdAt: number; progress: { done: number; total: number } | null; sessionId: string | null }
 export interface HostTodo { id: string; text: string; completed: boolean; createdAt: number; planId: string | null; dependsOn: string[] }
 export interface Book { plans: HostPlan[]; todos: HostTodo[]; state?: string; complete?: boolean }
@@ -45,7 +49,12 @@ export async function knowledgeWorld(name: string) {
   await new Promise(done => setTimeout(done, 20));
   // The studio site has the newest report, so the page selects it first.
   report('P-studio', 'Refresh the studio website', SESSION.alpha, 'Alpha', [task('a', 'Agree on the page structure', 'done'), task('b', 'Build the new pages', 'working'), task('c', 'Check the contact form'), task('d', 'Review the illustrations')]);
-  fixture.store.bindReads(fixture.source.id, true);
+  fixture.store.bindReads(fixture.source.id, true); fixture.store.installDelegationControl(); fixture.store.installSubagentRuns();
+  // The companion's part: each session's earlier sub-agent work is checked, so the page has no reason to call its counts incomplete.
+  for (const root of Object.values(SESSION)) {
+    fixture.store.requestRunReconciliation({ storeId: fixture.store.list().storeId, binding: { sourceId: fixture.source.id, verified: true }, source: fixture.source.id, root });
+    fixture.store.finishRunRecovery(fixture.store.claimRunRecovery(fixture.source.id, root)!, 'complete');
+  }
   const service = createProgressServer(fixture.store, 'fixture-only');
   service.listen(0, '127.0.0.1'); await once(service, 'listening');
   const base = `http://127.0.0.1:${(service.address() as { port: number }).port}`;
@@ -118,11 +127,11 @@ export async function knowledgeWorld(name: string) {
       await evaluate(`(async()=>{while(!window.qa||!frame('page'))await new Promise(r=>setTimeout(r,10));
         document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');
         for(const f of document.querySelectorAll('iframe'))if(f.dataset.surface!==${js(surface)})f.src='about:blank';
-        window.books=${js(JSON.stringify(options.books))};books=JSON.parse(books);window.projects=${JSON.stringify(options.projects ?? PROJECTS)};
+        window.books=${js(JSON.stringify(options.books))};books=JSON.parse(books);window.projects=${JSON.stringify(options.projects ?? PROJECTS)};window.hostSessions=${JSON.stringify(HOST_SESSIONS)};
         qa.mode=${js(options.mode ?? 'plan')};
         qa.knowledge=(id,o)=>{const b=books[id];if(!b)return null;const a=o.plansOffset||0,t=o.todosOffset||0,plans=b.plans.slice(a,a+200),todos=b.todos.slice(t,t+200);
           return structuredClone({kind:'knowledge',projectId:id,state:b.state||'ready',plansTotal:b.plans.length,todosTotal:b.todos.length,complete:b.complete??(a+plans.length>=b.plans.length&&t+todos.length>=b.todos.length),plans,todos})};
-        qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:'ready',worktrees:[]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:[{directory:projects.find(p=>p.id===q.projectId)?.directory,state:'ready'}],sessions:[]};
+        qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:'ready',worktrees:[]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:[{directory:projects.find(p=>p.id===q.projectId)?.directory,state:'ready'}],sessions:hostSessions.filter(s=>s.projectId===q.projectId)};
         qa.ctx.session=${js(options.session ?? SESSION.alpha)}?{id:${js(options.session ?? SESSION.alpha)},title:'Website refresh',busy:false}:null;
         qa.ctx.directory=${js(options.directory ?? '/fixture/Alpha')};qa.ctx.locale=${js(options.locale ?? 'en')};
         qa.ctx.device={formFactor:${js(phone ? 'phone' : 'desktop')},pointer:${js(phone ? 'coarse' : 'fine')}};
@@ -134,6 +143,8 @@ export async function knowledgeWorld(name: string) {
     /** Another selected session, as the host reports it: both facts at once. */
     session: (id: string, directory: string) => evaluate(`qa.ctx.session={id:${js(id)},title:'Website refresh',busy:false};qa.ready(undefined,{directory:${js(directory)}});true`),
     async shot(file: string, options: { full?: boolean } = {}) {
+      // Nothing hovers a row in a picture.
+      await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
       await settle();
       const tall = options.full ? Math.min(2400, await guest<number>('return d.documentElement.scrollHeight')) : height;
       if (tall !== height) { await c.send('Emulation.setDeviceMetricsOverride', { width, height: tall, deviceScaleFactor: 1, mobile: phone }); await evaluate(`frame(${js(surface)}).style.height='${tall}px';true`); await settle(); }
