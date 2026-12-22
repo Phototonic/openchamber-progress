@@ -1,0 +1,157 @@
+{
+  "data": [
+    {
+      "id": "wf-bare",
+      "title": "Task bare",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0
+    },
+    {
+      "id": "wf-closed-kid",
+      "title": "Task closed-kid",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "dependencies": [
+        {
+          "issue_id": "wf-closed-kid",
+          "depends_on_id": "wf-closed",
+          "type": "parent-child",
+          "created_at": "2026-01-01T00:00:00Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "wf-closed"
+    },
+    {
+      "id": "wf-full",
+      "title": "Task full",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0
+    },
+    {
+      "id": "wf-full-kid",
+      "title": "Task full-kid",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "dependencies": [
+        {
+          "issue_id": "wf-full-kid",
+          "depends_on_id": "wf-full",
+          "type": "parent-child",
+          "created_at": "2026-01-01T00:00:00Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "wf-full"
+    },
+    {
+      "id": "wf-mixed",
+      "title": "Task mixed",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0
+    },
+    {
+      "id": "wf-mixed-b",
+      "title": "Task mixed-b",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "dependencies": [
+        {
+          "issue_id": "wf-mixed-b",
+          "depends_on_id": "wf-mixed",
+          "type": "parent-child",
+          "created_at": "2026-01-01T00:00:00Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "wf-mixed"
+    },
+    {
+      "id": "wf-pinned-kid",
+      "title": "Task pinned-kid",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "dependencies": [
+        {
+          "issue_id": "wf-pinned-kid",
+          "depends_on_id": "wf-pinned",
+          "type": "parent-child",
+          "created_at": "2026-01-01T00:00:00Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "wf-pinned"
+    },
+    {
+      "id": "wf-top",
+      "title": "Task top",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0
+    },
+    {
+      "id": "wf-x",
+      "title": "Task x",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "dependency_count": 0,
+      "dependent_count": 1,
+      "comment_count": 0
+    }
+  ],
+  "schema_version": 1
+}
