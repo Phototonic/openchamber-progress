@@ -194,6 +194,8 @@ export class FakeNode extends FakeEventTarget {
   hasChildNodes() { return this.childNodes.length > 0; }
   get textContent(): string { return this.#children.map(n => n.textContent).join(''); }
   set textContent(text: string) { this.ownerDocument.textWrites.push({ node: this, text: String(text ?? '') }); this.replaceChildren(...((text ?? '') === '' ? [] : [String(text)])); }
+  /** Its text without its child elements'. */
+  get ownText() { return this.childNodes.filter(n => n instanceof FakeText).map(n => n.textContent).join(''); }
   /** The elements below this one, in document order. */
   descendants(): FakeElement[] { return this.#children.flatMap(n => n instanceof FakeElement ? [n, ...n.descendants()] : []); }
 
