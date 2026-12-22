@@ -29,6 +29,8 @@ export class ProjectKnowledge {
   /** The host said that this project is gone, and its list has shown that since. */
   private absent = false;
   private refused = false;
+  /** The frame is hidden: it reads nothing until it is shown. */
+  private asleep: boolean;
   private quiet = false;
   /** Asked again after a failure, by the reader or by a restart, until there is an answer. */
   private again = false;
@@ -37,8 +39,8 @@ export class ProjectKnowledge {
   private said = '';
   private last: { session: string; project: string } | null = null;
 
-  constructor(host: KnowledgeHost, changed: () => void) {
-    this.host = host; this.changed = changed;
+  constructor(host: KnowledgeHost, changed: () => void, hidden = false) {
+    this.host = host; this.changed = changed; this.asleep = hidden;
     this.watch = watchKnowledge(host, () => this.moved());
   }
 
@@ -83,10 +85,13 @@ export class ProjectKnowledge {
   /** False once the host has said that it does not offer this, or not to us. */
   get offered() { return !this.refused; }
 
-  /** OpenChamber notices a plan file edited as a file only when it is asked: the change then arrives like any other. */
+  /**
+   * OpenChamber notices a plan file edited as a file only when it is asked: the change then arrives like any other. One
+   * page is enough to ask, because every page makes the host read the whole project.
+   */
   refresh() {
     const id = this.id;
-    if (id !== null) void listKnowledge(this.host, id, () => this.id === id);
+    if (id !== null && !this.asleep) void this.host.listKnowledge(id).catch(() => {});
   }
 
   open(projectId: string, planId: string): Promise<OpenResult> { return openKnowledgePlan(this.host, projectId, planId); }
@@ -100,8 +105,14 @@ export class ProjectKnowledge {
   }
   /** A failed read is being asked again, and nothing says yet how that ends. */
   get retrying() { return this.again; }
-  /** The frame is visible again: a subscription that failed is registered again. */
-  visible() { if (this.watch.current.status === 'failed') this.watch.restart(); }
+  /** The frame is hidden: the read in flight asks for no further page, and starts over when the frame is shown. */
+  hidden() { this.asleep = true; if (this.read) { this.read = null; this.due = true; } }
+  /** The frame is visible again: a subscription that failed is registered again, and a read that waited starts. */
+  visible() {
+    this.asleep = false;
+    if (this.watch.current.status === 'failed') this.watch.restart();
+    this.poll();
+  }
   /** On the frame's own refresh: reads a longer project that has changed since. */
   poll() { if (this.due) this.readAll(); }
   dispose() { this.id = null; this.again = false; this.drop(); this.watch.dispose(); }
@@ -130,7 +141,7 @@ export class ProjectKnowledge {
   /** The subscription starts again on every session switch. A repaint for nothing could swallow a click made just then. */
   private report() {
     if (this.quiet) return;
-    if (this.watch.current.status !== 'loading' && !this.read) { this.again = false; this.failed = this.of(this.id).status === 'failed'; }
+    if (this.watch.current.status !== 'loading' && !this.read && !(this.asleep && this.due)) { this.again = false; this.failed = this.of(this.id).status === 'failed'; }
     const look = this.look();
     if (look === this.said) return;
     this.said = look; this.changed();
@@ -138,7 +149,7 @@ export class ProjectKnowledge {
 
   private readAll() {
     const id = this.id;
-    if (this.read || id === null) return;
+    if (this.read || this.asleep || id === null) return;
     const read = this.read = {};
     this.due = false;
     void listKnowledge(this.host, id, () => this.read === read).then(result => {
