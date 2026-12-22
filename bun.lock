@@ -5,7 +5,7 @@
     "": {
       "name": "openchamber-agent-progress-probe",
       "dependencies": {
-        "@openchamber/sdk": "2.10.2",
+        "@openchamber/sdk": "2.11.1",
         "@opencode/plugin": "2.5.1",
         "markdown-it": "15.0.3",
       },
@@ -110,7 +110,7 @@
 
     "@npmcli/run-script": ["@npmcli/run-script@10.0.4", "", { "dependencies": { "@npmcli/node-gyp": "^5.0.0", "@npmcli/package-json": "^7.0.0", "@npmcli/promise-spawn": "^9.0.0", "node-gyp": "^12.1.0", "proc-log": "^6.0.0" } }, "sha512-mGUWr1uMnf0le2TwfOZY4SFxZGXGfm4Jtay/nwAa2FLNAKXUoUwaGwBMNH36UHPtinWfTSJ3nqFQr0091CxVGg=="],
 
-    "@openchamber/sdk": ["@openchamber/sdk@2.10.2", "", { "dependencies": { "zod": "^4.3.6" }, "bin": { "openchamber-guest-check": "scripts/check-guest.ts", "openchamber-guest-bundle": "scripts/bundle-guest.ts" } }, "sha512-qQV+pcm7irPG0IksdY51EROp6yMtl1lRzF+7A9dqJt6m0r+NGPkJCZ9a8ASmvozD5s7FcYCtrVCZ2wqORjl2CA=="],
+    "@openchamber/sdk": ["@openchamber/sdk@2.11.1", "", { "dependencies": { "zod": "^4.3.6" }, "bin": { "openchamber-guest-check": "scripts/check-guest.ts", "openchamber-guest-bundle": "scripts/bundle-guest.ts" } }, "sha512-2VFu53V7Ww2DXnsDxUFxHok7nETqmrs2WcTT0RDH2AU1HQCGotl4r56BmqEnKi5OO0hKAHm+iX7fuso8VRe72g=="],
 
     "@opencode/ai": ["@opencode/ai@2.5.1", "", { "dependencies": { "@aws-sdk/credential-providers": "3.1057.0", "@opencode/schema": "2.5.1", "@smithy/eventstream-codec": "4.2.14", "@smithy/util-utf8": "4.2.2", "aws4fetch": "1.0.20", "effect": "4.1.0", "google-auth-library": "10.9.1" } }, "sha512-5hW8LtAnx87s/8jG1I80umeXeeuFWeOHdd1GsxEJVdyTEXrxVS7VlgF0QG4T+jtg3doh4DL+b/1nY0deQ/m1oA=="],
 

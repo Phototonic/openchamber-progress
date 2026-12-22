@@ -271,6 +271,30 @@ async function main() {
     await reload();
     await wait(`d.querySelector('[data-testid="counts"]')`);
   };
+  /** The text beside the folded section: only for a host that offers it, renewed without a repaint, cleared by a failed read. */
+  const foldedLine = async () => {
+    check('folded:older-host-never-asked', await evaluate(`!qa.messages.some(m=>m.type==='status-summary')`));
+    await evaluate(`qa.summaries=[];qa.answer=(s,m,{result})=>{if(m.type!=='status-summary')return false;qa.summaries.push(m.payload.summary);result();return true};
+      qa.ready('status',{features:{deviceStorage:true,statusSummary:true},statusScope:1})`);
+    const last = () => evaluate<string | null>(`qa.summaries.at(-1)??null`);
+    const at = (minute: number) => guest(`w.__qaStatusNow??=w.Date.now;w.Date.now=()=>new w.Date(2026,4,4,14,${minute}).getTime();return true`);
+    await at(5); await observedPoll();
+    const first = await last(), counts = await guest(`const n=d.querySelector('[data-testid="counts"]');w.__qaCounts=n;return {done:n.dataset.done,total:n.dataset.total}`);
+    check('folded:count-and-time', first?.replace(/\s/gu, ' ') === `${counts.done} of ${counts.total} done · 2:05 PM`, { first, counts });
+    const sent = await evaluate<number>(`qa.summaries.length`);
+    await observedPoll();
+    check('folded:same-text-once', await evaluate<number>(`qa.summaries.length`) === sent);
+    await at(6); await observedPoll();
+    check('folded:new-time-without-repaint', !!(await last())?.includes('2:06') && await guest(`return w.__qaCounts===d.querySelector('[data-testid="counts"]')`), await last());
+    await evaluate(`qa.faults=[{kind:'service',surface:'status',path:'/v1/plans'},{kind:'service',surface:'status',path:'/v1/search-state'}]`); await refresh();
+    await wait(`d.querySelector('[data-testid="stale-banner"]')`);
+    check('folded:cleared-by-failed-read', await last() === null);
+    await evaluate(`qa.faults=[]`); await click('[data-testid="status-retry"] button'); await wait(`!d.querySelector('[data-testid="stale-banner"]')`);
+    check('folded:back-after-retry', !!(await last())?.includes('2:06'), await last());
+    await guest(`w.Date.now=w.__qaStatusNow;delete w.__qaStatusNow;return true`);
+    await evaluate(`delete qa.answer;delete qa.ctx.statusScope;qa.ready('status',{features:{deviceStorage:true}})`);
+    await observedPoll();
+  };
   const dark = { background: '#191b20', elevated: '#24272e', foreground: '#e6e8ee', muted: '#a4a9b4', subtle: '#9298a4', border: '#414650', hover: '#343944', selection: '#293d60', focus: '#90b8ff', primary: '#83aff7', mutedSurface: '#24272e', elevatedForeground: '#e6e8ee', active: '#3b4350', selectionForeground: '#e0ebff', primaryForeground: '#191b20', primaryText: '#a6c7ff', successText: '#86dca3', warningText: '#e8c372', errorText: '#ff9e9e', infoText: '#a6c7ff', success: '#6fc58e', warning: '#e8c372', error: '#ff9e9e', info: '#83aff7', font: 'system-ui, sans-serif', mono: 'monospace', radius: '6px' };
   try {
     await c.send('Runtime.enable'); await c.send('Page.enable');
@@ -392,6 +416,7 @@ async function main() {
     await guest(`w.Date.now=w.__qaStatusNow;delete w.__qaStatusNow;return true`);
     await observedPoll();
     await wait(`!d.querySelector('[data-testid="status-stale-time"]')`);
+    await foldedLine();
     // Keyboard uses real Tab/Enter/Escape; a fresh pointer lookup is used after each paint.
     await evaluate(`document.querySelector('#outside').focus()`);
     await key('Tab');

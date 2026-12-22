@@ -1,0 +1,52 @@
+// The one line the host shows in the section's heading while the section is folded (OpenChamber 2.11 or later).
+// Folding unmounts this frame and the host keeps the last text, so nothing here can correct it afterwards: it says only
+// what was counted and when it was read, never a state such as working or Needs you.
+import { GUEST_STATUS_SUMMARY_MAX, type HostClient } from '@openchamber/sdk';
+import type { ViewContext } from '../shared/view-context.ts';
+import type { PlanView } from '../shared/model.ts';
+import { summarize } from '../shared/model.ts';
+import { clockTime, formatCount } from '../shared/format.ts';
+import { resolveLanguage, type InterfaceLanguage } from '../shared/i18n.ts';
+
+const COPY = {
+  en: (done: string, total: string, time: string) => `${done} of ${total} done · ${time}`,
+  ru: (done: string, total: string, time: string) => `Выполнено ${done} из ${total} · ${time}`,
+  'zh-CN': (done: string, total: string, time: string) => `已完成 ${done}/${total} · ${time}`,
+} satisfies Record<InterfaceLanguage, unknown>;
+
+/** Null unless the last read succeeded, is verified as this setup's own, and the plan has tasks to count. */
+export function foldedText(vc: Pick<ViewContext<unknown>, 'read' | 'failure' | 'lastGoodAt' | 'env'>, plan: PlanView | null): string | null {
+  if (!plan || !vc.read?.binding.verified || vc.failure || vc.lastGoodAt === null || plan.sourceId !== vc.env.boundSource) return null;
+  const { done, total } = summarize(plan, null), language = resolveLanguage('auto', vc.env.locale);
+  if (!total) return null;
+  const text = COPY[language](formatCount(done, language), formatCount(total, language), clockTime(vc.lastGoodAt, vc.env.locale));
+  return text.length <= GUEST_STATUS_SUMMARY_MAX ? text : null;
+}
+
+type Client = Pick<HostClient, 'setStatusSummary'>;
+export class FoldedSummary {
+  /** What the host has for `scope`; undefined when that is not known. */
+  private sent: string | null | undefined;
+  private scope = '';
+  /** The reading a successful refresh confirmed last. A remembered one is never published. */
+  private confirmed = '';
+
+  /** After a successful refresh. */
+  refreshed(vc: ViewContext<unknown>, plan: PlanView | null) { this.confirmed = reading(vc); this.publish(vc, plan); }
+  /** After a paint: a failure, a new choice of plan, or another session, account or store. */
+  painted(vc: ViewContext<unknown>, plan: PlanView | null) { this.publish(vc, plan); }
+
+  private publish(vc: ViewContext<unknown>, plan: PlanView | null) {
+    if (vc.ctx.features?.statusSummary !== true) return;
+    const scope = JSON.stringify([vc.ctx.statusScope, vc.session?.id, vc.directory]);
+    // The host forgets the text with the session or project it was for.
+    if (scope !== this.scope) { this.scope = scope; this.sent = undefined; }
+    const text = this.confirmed === reading(vc) ? foldedText(vc, plan) : null;
+    if (text === this.sent) return;
+    this.sent = text;
+    const host: Client = vc.host;
+    // Refused, for example because the session changed meanwhile: the next refresh or paint sends it again.
+    host.setStatusSummary(text).catch(() => { if (this.scope === scope && this.sent === text) this.sent = undefined; });
+  }
+}
+const reading = (vc: ViewContext<unknown>) => JSON.stringify([vc.ctx.connection?.account, vc.identity, vc.session?.id, vc.directory]);

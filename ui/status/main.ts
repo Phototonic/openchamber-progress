@@ -17,6 +17,7 @@ import { contextListScope, contextScope, projectsFor } from '../shared/scope.ts'
 import { segmentedBar } from '../shared/primitives.ts';
 import { StatusSelection } from './selection.ts';
 import { projectStatus, type StatusProjection } from './projection.ts';
+import { FoldedSummary } from './folded-summary.ts';
 import { afterAnimationFrames, HeightSync } from '../shared/height.ts';
 import { scopeInbox } from '../shared/inbox.ts';
 import { planStatus, type PlanStatus } from '../shared/plan-status.ts';
@@ -62,6 +63,7 @@ const messages = {
     unavailable: '无法加载任务详情，请重试。', invalid: '就绪状态不可用。', incomplete: '部分前置任务不在此计划中。', focus: '受阻和进行中的任务',
   },
 } satisfies Record<InterfaceLanguage, Record<string, string | ((...args: never[]) => string)>>;
+const folded = new FoldedSummary();
 let heights: HeightSync | null = null;
 let reportAgeShown = false;
 let statusShown: PlanStatus | null = null;
@@ -111,6 +113,7 @@ startView<Ui>({
     // the seven-day Idle word). Invalidate only when either differs from the last paint,
     // through the data guard.
     const plan = primary(vc);
+    folded.refreshed(vc, plan);
     if (wantsReportAge(vc, plan) !== reportAgeShown || featuredStatus(vc, plan) !== statusShown) vc.invalidate();
   },
   wantProjects: (vc) => {
@@ -251,6 +254,7 @@ startView<Ui>({
     root.append(actions);
   },
   afterPaint(root, vc) {
+    folded.painted(vc, primary(vc));
     // Asked once per paint; re-sent a bounded number of times if the host leaves the frame unchanged.
     if (!heights) {
       const sync = heights = new HeightSync({ send: (h) => vc.host.setHeight(h), actual: () => innerHeight, visible: () => document.visibilityState !== 'hidden', afterFrames: afterAnimationFrames });

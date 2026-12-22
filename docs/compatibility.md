@@ -20,7 +20,7 @@ contributors are in [CONTRIBUTING.md](../CONTRIBUTING.md#local-development).
 | --- | --- |
 | OpenChamber | 2.10.2 or later. An older one refuses the package and keeps the installed version; 2.8.2 does so with an [unclear message](setup.md#approve-new-permissions-after-an-update). |
 | OpenCode | 2.2.4 or later |
-| Build SDK | exactly `@openchamber/sdk` 2.10.2 |
+| Build SDK | exactly `@openchamber/sdk` 2.11.1 |
 | Companion build | exactly `@opencode/plugin` 2.5.1 |
 
 - The versions are separate values. A newer build SDK does not raise the OpenChamber floor, and a newer
@@ -36,9 +36,13 @@ contributors are in [CONTRIBUTING.md](../CONTRIBUTING.md#local-development).
 
 ### Build SDK and host floor
 
-Both are 2.10.2, the first OpenChamber version that knows both the project knowledge and the workflow run
-permission. When the SDK moves ahead of the floor again, compare its messages with the floor's schema and do not call a newer
+The floor is 2.10.2, the first OpenChamber version that knows both the project knowledge and the workflow run
+permission. The build SDK is 2.11.1. Compare a newer SDK's messages with the floor's schema, and do not call a newer
 feature without a fallback.
+
+2.11.1 adds one message this extension sends: `status-summary`, the text beside a folded section. It is sent only when the
+host reports `features.statusSummary`. OpenChamber 2.10.2 does not, so it is never asked and shows the title alone, as
+before. See [Folded](ui/work-status.md#folded). The manifest uses nothing that is new in 2.11.
 
 ### Companion build newer than the oldest OpenCode
 
