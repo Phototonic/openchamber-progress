@@ -1211,38 +1211,6 @@ version fails closed; do not silently follow `latest` or download from inside an
 isolated test. Archive identity is provenance, not behavioral compatibility proof:
 all native regression families and final emitted companion runs must still pass.
 
-## Historical CLI probe reproduction
-
-```sh
-bun run build:backend
-R=/tmp/opencode/agent-progress-probe-NEW-ID
-bun run prepare:probe "$R" # refuses an existing root
-mkdir -p "$R/config/opencode/plugins/agent-progress-probe"
-cp build/companion/* "$R/config/opencode/plugins/agent-progress-probe/"
-ln -s "$PWD/node_modules" "$R/config/opencode/plugins/agent-progress-probe/node_modules"
-printf '{"$schema":"https://opencode.ai/config.json","update":"disable"}\n' > "$R/config/opencode/opencode.json"
-node scripts/cli-probe.ts "$R" /tmp/opencode/agent-progress-probe-cli/opencode 41971
-```
-
-Driver builds an allowlisted environment from scratch (no inherited managed
-auth/config/provider variables), creates a new temporary server password only in
-memory, suppresses startup output, uses public authenticated HTTP, and stops every
-owned process in `finally`. It never runs model prompts. It starts ports41971..73;
-use a different unused base port if occupied; never stop another process to free
-one. Check no ancestor or system OpenCode configuration applies before reusing
-this route elsewhere. None was present for the recorded fixture.
-
-Main implementation and supporting build/setup/test/probe tooling are TypeScript.
-The former temporary Python HTTP driver was replaced by `scripts/cli-probe.ts`;
-there is no Python service or setup path. Generated JavaScript runtime bundles
-are expected.
-
-Resolved clean paths were established with `debug paths` before launching;
-`backend-paths.txt` records all paths. Fixture descriptor explicitly binds config
-and data roots; mismatching scopes or OPENCODE_DB/OPENCODE_CONFIG overrides refuse
-plugin activation. This proves that particular explicit fixture binding, not a
-general installer resolving every custom/channel/platform path.
-
 ## Historical desktop fixture and service request
 
 Historical prepared reusable fixture (subsequently cleared by the host restart):

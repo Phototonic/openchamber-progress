@@ -290,7 +290,7 @@ bun run verify:package
 ```
 
 The `build` alias runs `build:all`. The `test:backend`, `package`, `verify:package`,
-`prepare:probe`, `setup` and `check` scripts build all entries before reading them.
+`setup` and `check` scripts build all entries before reading them.
 The underlying `scripts/package.ts` only copies built bytes: direct invocation
 requires an existing build. Distribution validation compares committed bytes
 before any packaging command can replace them.

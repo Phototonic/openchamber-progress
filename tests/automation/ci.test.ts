@@ -10,7 +10,7 @@ import { outputs } from '../../scripts/build-all.ts';
 
 test('package scripts that consume runtime entries build before invoking their readers',()=>{
   const {scripts}=JSON.parse(readFileSync('package.json','utf8'));
-  for(const name of ['test:backend','test:all','test:fast','package','verify:package','prepare:probe','setup','check'])
+  for(const name of ['test:backend','test:all','test:fast','package','verify:package','setup','check'])
     assert.equal(scripts[name].split('&&')[0].trim(),'bun run build:all',`${name} must build before its readers`);
 });
 

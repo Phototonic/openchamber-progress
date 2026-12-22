@@ -132,8 +132,7 @@ Setup and the loaded tool report their respective package versions; `/health`
 Canonical DTO: `shared/progress.ts` (protocolVersion=2, schemaVersion=2).
 Changes to shared contract files (`shared/progress.ts`, `docs/contracts.md`) require
 an announced contract revision before consumers update; consumers must switch
-sequentially. The old `shared/contract.ts` ProbeRead is historical fixture code,
-never a production fallback.
+sequentially.
 
 ## Plan activity (additive revision 1)
 
