@@ -1749,6 +1749,38 @@ checkbox, a count, a stage or a file.
   listed. A bound or a failed read marks the evidence incomplete; the reply is
   assembled within the same 512 KiB budget.
 
+## Planning tools in use (additive v2 read, revision 1)
+
+Ready `/health` advertises `planningTools:1` only when the service has this route;
+protocol and schema stay 2. The interface uses it to leave out the OpenSpec and
+Beads entries where no project uses the tool. Without the flag it leaves out
+nothing and asks nothing. Vocabulary, limits and parsers are in
+`shared/planning-tools.ts`.
+
+| Route | Body | Reply |
+| --- | --- | --- |
+| `POST /v1/planning-tools` | `directories` (1–64 absolute directories), `tools` (one or both of `openspec`, `beads`, each once) | `{used:{<tool>:[place, …]}}` for exactly the tools asked for |
+
+A place is the position in `directories` of a folder that uses the tool, in
+rising order. A reply names no folder and says nothing else about one.
+
+- **What counts as use.** For OpenSpec, an entry `openspec` in the folder that is
+  not a plain file. For Beads, an entry `.beads` in the folder or, for a linked
+  worktree, in its main checkout ([Finding the store](#finding-the-store)).
+- **What the look does.** It asks the file system whether those names are there,
+  and reads the small `.git` file of a worktree to find its main checkout. It opens
+  no file of either tool, starts no process, writes nothing, keeps nothing and
+  logs nothing. It says that a folder is there, not that it can be read.
+- A folder that is missing or cannot be looked at counts as not using the tool.
+- OpenSpec used only through a registered store, with no `openspec` folder in the
+  project, is not seen. **Always show** offers the entry there.
+- Refusals: `400 invalid` for any other body or a query, `405 wrong-method`, and
+  `503 unavailable` when the file system has not answered within 3 seconds. The
+  interface then keeps its last answer, and without one shows the entries.
+
+The interface sends only folders the host lists, and only the tools whose
+setting is Automatic ([Planning tools](ui/shared.md#planning-tools)).
+
 ## Beads issue reading (additive v2 read, revision 1)
 
 Ready `/health` advertises `beadsIssues:1` only when the service has both Beads

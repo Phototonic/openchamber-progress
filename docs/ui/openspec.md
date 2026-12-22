@@ -3,7 +3,7 @@
 The rail and the board can read the OpenSpec changes of a worktree. They show a stage board and, for one change, Map, List, Document and History, plus four workflow drafts. Work Status never has the entry. The read routes, their bounds and the command rules are in the [contract](../contracts.md#openspec-change-reading-additive-v2-read-revision-1), the [backend guide](../backend.md#openspec-change-reading) and the [setup guide](../setup.md#openspec-changes-command-permission-and-runtime-folder).
 
 - **Read-only.** No view writes a file, ticks a task, renames or deletes a change, or stores anything on the device.
-- **Gate.** The entry shows only while ready health advertises OpenSpec reading. If the service stops advertising it, the entry goes and the reading closes.
+- **Gate.** The entry shows only while ready health advertises OpenSpec reading, and as [Planning tools](shared.md#planning-tools) says. If the service stops advertising it, the entry goes and the reading closes.
 - **Switch and permission.** `ui/shared/openspec-shell.ts` carries `agent-progress-openspec-entry=on`, and so do the built rail and board bundles. The manifest declares `openspec`, `node` and `taskkill` in `service.permissions.exec`, beside the `bd` of [Beads issues](beads.md). The packaging check fails when the switch and this declaration disagree. On POSIX the approved `node` entry may start a native file named `nodejs` when `node` links to it.
 - After an update from a release without this permission, the person reviews the service's permissions once. Until then the host refuses the service and the views show the ordinary service-unavailable state.
 
@@ -18,7 +18,7 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 ### Entry and leaving
 
 - **Rail.** The entry opens a temporary panel. **Back** and Escape return focus to **More**. The plan header stays. While a change is open, the plan's rows in More, its summary dialog and Finish as cancelled are absent. Choosing the entry again returns to the stage board.
-- **Board.** The entry is the last row of the Plans menu. The stage board replaces the plan list and its menu; **Back to plans** returns both with search, filters and selection untouched. Changing Current/Archived, the filters, the submitted search or the Insights page closes the reading. Selecting another plan does not.
+- **Board.** The entry is the last row of the Plans menu. The stage board replaces the plan list and its menu; **Back to plans** returns both with search, filters and selection untouched. Focus goes to the menu, or to the list's heading if the menu went with its last entry. Changing Current/Archived, the filters, the submitted search or the Insights page closes the reading. Selecting another plan does not.
 
 ### Retiring a reading
 

@@ -4,7 +4,7 @@ The rail and the board can read the Beads issues of a project. They show its epi
 
 - **Read-only.** No view claims, closes or edits an issue, and nothing is stored on the device.
 - **Beads' own states.** An issue's state is the one `bd` gave, never calculated here. It is never a plan's progress and never counts as reported work. `dependency-derivation.ts` decides nothing on this map.
-- **Gate.** The entry shows only while ready health advertises `beadsIssues: 1`. If the service stops advertising it, the entry goes and the reading closes.
+- **Gate.** The entry shows only while ready health advertises `beadsIssues: 1`, and as [Planning tools](shared.md#planning-tools) says. If the service stops advertising it, the entry goes and the reading closes.
 
 ## Modules
 
@@ -22,8 +22,8 @@ Map is drawn by `dependency-map-supplied*.ts`, which it shares with OpenSpec cha
 ## Entry, scope and leaving
 
 - The entry stands beside OpenSpec changes: in **More** on the rail and in the Plans menu on the board. Only one of the two is open at a time. Back, Escape, the 820 px breakpoint and what closes the reading are as for [OpenSpec changes](openspec.md#entry-and-leaving).
-- Only a folder the host lists exactly is read. The rail reads the session's folder. The board starts on its own folder, else the first listed, and **Show Beads issues of** changes it.
-- A project without Beads says one line, **This project does not use Beads.** The wide board then has no second column, as there is no epic to choose. The entry itself makes no claim about it: nothing is read before it is opened.
+- Only a folder the host lists exactly is read. The rail reads the session's folder. The board starts on its own folder, else the first listed. If that one is known not to use Beads, it starts on the first that does. **Show Beads issues of** changes it.
+- A project without Beads says one line, **This project does not use Beads.** The wide board then has no second column, as there is no epic to choose. Nothing of Beads is read before the entry is opened.
 
 ## Reading and Refresh
 

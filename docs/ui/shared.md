@@ -72,12 +72,23 @@ Only the following is stored, and only through SDK storage. Everything else is f
 | Record | Scope | Content |
 | --- | --- | --- |
 | `interface-language.v1` | device | language choice |
+| `planning-tool-openspec.v1`, `planning-tool-beads.v1` | device | Automatic, Always show or Hide |
 | `quiet-plans.v1` | device | quiet-plan filter |
 | `progress-view.v1` | device | hidden inbox items, board inbox expansion, dismissed count notes |
 | `rv1.*`, `sv1.*` | device | reviewed and seen revisions |
 | `rail-plan:<sessionId>` | host storage | the plan chosen on the rail |
 
 Device records need `features.deviceStorage`. There is no browser-storage, instance or server fallback. The host separates them by browser profile, runtime, extension and installation. They are not isolated per signed-in person and not synchronised across devices.
+
+## Planning tools
+
+**Settings → Planning tools** decides whether the menus have the OpenSpec changes and Beads issues rows. `planning-tools.ts` holds the choices and what is known about the folders; `ToolRows` in `progress-shell.ts` gives a menu its rows.
+
+- Each tool the service can read has **Automatic** (default), **Always show** and **Hide**. Automatic shows the row when a folder uses the tool: the session's folder on the rail, any listed folder on the board. The service answers that ([contract](../contracts.md#planning-tools-in-use-additive-v2-read-revision-1)).
+- Only tools set to Automatic are asked about, in one look for both, again after 60 seconds at the earliest and only with the frame's own refresh. At most 256 folders are looked at.
+- **Doubt shows the row.** An older service or a look that failed hides nothing. Only a choice that is not read yet keeps the row away for that moment.
+- A row stays while its reading is open, also after **Hide**. While a menu is open neither row comes or goes; a late answer waits until the menu is closed.
+- Without device storage the choices are disabled and Automatic counts. A choice is shown as set only once the device has kept it.
 
 ## Shared primitives
 
@@ -88,7 +99,7 @@ Device records need `features.deviceStorage`. There is no browser-storage, insta
 - **Segmented bar.** Segments are done, working and blocked over the total. Each is at least 3 px wide, so a small count stays visible. Skipped is outside the total. No bar is drawn for a zero total. Its label names every nonzero count.
 - **State chips** show the count they are given and never recount. Zero draws nothing. Only an interactive chip is a button.
 - **ⓘ disclosures** are for general explanations, never warnings. They open on keyboard focus or click and are no dialog. They have no `aria-haspopup`, so they never hold a repaint, and the closed text still describes the trigger to screen readers. A pointer press opens on the click only, so one press cannot open and close it. Escape closes it, keeps focus and leaves it closed until a new focus or click. Whoever removes or replaces their root must call `dispose()`, also for those never opened. Disposal is not a close by the person: the same reading opens them again on the next paint.
-- **Menus** (`moreMenu`) use native buttons with roving focus, arrows, Home/End and type-ahead. In menus and pickers, a row that moves under a still pointer never replaces the keyboard choice; only real pointer movement does. Only one popup is open per frame. A refresh keeps the menu and its level open. Focus stays on the same row, or goes to the first enabled row if that one is disabled. The menu closes when its trigger goes or a new reading starts. The accessible label of a text trigger begins with its visible text. Escape returns focus to the trigger.
+- **Menus** (`moreMenu`) can hold headings, notes and radio rows, whose name says the group too. They use native buttons with roving focus, arrows, Home/End and type-ahead. In menus and pickers, a row that moves under a still pointer never replaces the keyboard choice; only real pointer movement does. Only one popup is open per frame. A refresh keeps the menu and its level open. Focus stays on the same row, or goes to the first enabled row if that one is disabled. The menu closes when its trigger goes or a new reading starts. The accessible label of a text trigger begins with its visible text. Escape returns focus to the trigger.
 - **Warnings** are visible lines whose words carry the meaning.
 
 ### Overlays

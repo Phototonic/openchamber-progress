@@ -2,11 +2,12 @@
 //
 //   flow   entry, epics, Refresh, a renamed or replaced project, late replies, and that nothing is read by itself.
 //   map    cards, arrows and their styles, keyboard, the shared selection, a circle, and an epic of 500 issues.
+//   setting  Planning tools in Settings: which rows the menus have, what each choice does, and that it is kept.
 //   fit    280 px to a wide page, touch, three languages, long names, plain wording, forced colours, reduced motion; pictures.
 //
 // Synthetic SDK host and fresh Chromium only: no service, command, store, profile, model or network.
 //
-// Usage: node --experimental-strip-types tests/browser/beads-qa.ts --artifacts <dir> --chromium <path> [--source] [--only flow|map|fit]
+// Usage: node --experimental-strip-types tests/browser/beads-qa.ts --artifacts <dir> --chromium <path> [--source] [--only flow|map|setting|fit]
 import type nodeAssert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,7 +25,7 @@ const artifacts = option('--artifacts') ?? '';
 if (!artifacts) throw Error('Pass --artifacts <dir>');
 mkdirSync(artifacts, { recursive: true });
 const only = option('--only');
-if (only !== undefined && !['flow', 'map', 'fit'].includes(only)) throw Error('--only takes flow, map or fit');
+if (only !== undefined && !['flow', 'map', 'setting', 'fit'].includes(only)) throw Error('--only takes flow, map, setting or fit');
 const wants = (part: string) => only === undefined || only === part;
 const counted = countedAssertions(), assert: typeof nodeAssert = counted.assert;
 const checks: string[] = [], measurements: Record<string, unknown>[] = [];
@@ -271,6 +272,89 @@ const squeezed = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-
 const strayDots = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-beads .ap-meta')].flatMap(m=>{let bottom=-Infinity;return [...m.children].filter(n=>{const r=n.getBoundingClientRect(),start=r.top>=bottom-1;bottom=start?r.bottom:Math.max(bottom,r.bottom);return start&&!n.hasAttribute('data-line-start')&&n!==m.firstElementChild}).map(n=>n.textContent)})`);
 const small = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-beads :is(button,summary)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-map-viewport')&&!n.closest('.ap-info')).map(n=>[n.closest('[data-testid]')?.dataset.testid+':'+n.textContent.trim().slice(0,20),n.getBoundingClientRect().height]).filter(([,h])=>h<43.5).map(x=>x.join(' '))`);
 
+/** Planning tools: Automatic, Always show and Hide, as a person uses them. */
+async function setting() {
+  const TOOLS = '/v1/planning-tools', OPEN = '[role="menu"]:not([hidden])', menu = `!!d.querySelector('${OPEN}')`;
+  const inMenu = (id: string) => `!!d.querySelector('${OPEN} [data-menu-id="${id}"]')`;
+  for (const at of [RAIL, BOARD, NARROW]) {
+    const rail = at.placement === 'rail', trigger = hook(rail ? 'more-trigger' : 'plans-trigger');
+    const rows = { openspec: hook(rail ? 'more-openspec' : 'board-openspec'), beads: hook(rail ? 'more-beads' : 'board-beads') };
+    const choice = (tool: string, value: string) => `${OPEN} [data-menu-id="planning-${tool}-${value}"]`;
+    /** The entries the closed menu would show; a board without any may have no Plans menu. */
+    const shown = async () => {
+      if (!await page.present(trigger)) return [];
+      await page.click(trigger, menu);
+      const found = await page.guest<string[]>(`return ${js(Object.entries(rows))}.filter(([,s])=>d.querySelector('${OPEN} '+s)).map(([id])=>id)`);
+      await page.press('Escape'); await page.gone(OPEN);
+      return found;
+    };
+    const until = async (expected: string[], what: string) => { let last: string[] = []; for (let i = 0; i < 40; i++) { last = await shown(); if (last.join() === expected.join()) return; await sleep(100); } assert.deepEqual(last, expected, `${page.phase}: ${what}`); };
+    const settings = async () => {
+      if (rail) { await page.click(trigger, inMenu('settings')); await page.click(`${OPEN} [data-menu-id="settings"]`, inMenu('planning-tools')); }
+      else await page.click(hook('settings-trigger'), inMenu('planning-tools'));
+      await page.click(`${OPEN} [data-menu-id="planning-tools"]`, `!!d.querySelector(${js(choice('beads', 'auto'))})`);
+    };
+    /** The rows follow a choice once the device has kept it. */
+    const saved = async (tool: string, value: string) => { for (let i = 0; !await page.evaluate(`[...qa.maps.values()].some(m=>m.get('planning-tool-${tool}.v1')?.choice===${js(value)})`); i++) { assert.ok(i < 60, `${page.phase}: ${tool} ${value} is saved`); await sleep(50); } await sleep(50); };
+    const choose = async (tool: string, value: string) => { await settings(); await page.click(choice(tool, value)); await page.gone(choice(tool, value)); await saved(tool, value); };
+
+    say(`setting ${at.placement}`);
+    state.world = release(); state.answer = null; state.uses = { beads: [PROJECT] };
+    state.health = { beadsIssues: 1, openspecChanges: 1, planningTools: 1 };
+    await page.fresh(at);
+    await until(['beads'], 'Automatic shows only what the project uses');
+    assert.equal((await page.requests()).length, 0, `${page.phase}: no issue is read for that`);
+    // The page holds the rail and the board, which ask each for itself: the session's folder, and every listed one.
+    const folders = rail ? [PROJECT] : [PROJECT, TREE], asked = async () => (await page.requests(TOOLS)).map(q => JSON.parse(q.body)).filter(q => q.directories.length === folders.length);
+    assert.deepEqual(await asked(), [{ directories: folders, tools: ['openspec', 'beads'] }], `${page.phase}: one look, at the listed folders only`);
+    for (let i = 0; i < 3; i++) { await page.evaluate(`qa.tick(${js(page.surface)})`); await sleep(60); }
+    assert.equal((await asked()).length, 1, `${page.phase}: an ordinary refresh does not look again`);
+
+    await settings();
+    assert.deepEqual(await page.guest(`return [...d.querySelectorAll('${OPEN} [role="menuitemradio"]')].map(n=>[n.getAttribute('aria-label'),n.getAttribute('aria-checked')])`), ['OpenSpec changes', 'Beads issues'].flatMap(name => [[`Automatic: ${name}`, 'true'], [`Always show: ${name}`, 'false'], [`Hide: ${name}`, 'false']]), page.phase);
+    assert.deepEqual(await page.texts('.ap-more-heading'), ['OpenSpec changes', 'Beads issues'], page.phase);
+    assert.equal(await page.guest(`const m=d.querySelector('[role="menu"]:not([hidden])').getBoundingClientRect();return m.left>=0&&m.right<=w.innerWidth+1&&m.top>=0`), true, `${page.phase}: the menu fits`);
+    await page.shot(`setting-${at.placement}-light`);
+    await page.press('Escape'); await page.gone(OPEN);
+    await choose('beads', 'hide'); await until([], 'Hide takes the row away');
+    await choose('openspec', 'show'); await until(['openspec'], 'Always show shows a tool nobody uses');
+    await settings();
+    assert.equal(await page.guest(`return d.querySelector(${js(choice('beads', 'hide'))}).getAttribute('aria-checked')`), 'true', page.phase);
+    await page.press('Escape'); await page.gone(OPEN);
+    await choose('beads', 'auto'); await choose('openspec', 'auto'); await until(['beads'], 'Automatic again');
+
+    // A row whose tool is hidden while its reading is open stays until the reading is left; then focus is not lost.
+    await page.openEntry();
+    await choose('beads', 'hide');
+    assert.equal(await page.present(hook('beads-epics-list')), true, `${page.phase}: the open reading stays`);
+    const back = hook(rail ? 'surface-panel-back' : 'beads-back');
+    await page.click(`${back} button`, `!d.querySelector('[data-testid="beads-epics-list"]')`);
+    assert.equal((await page.focused()).id, rail ? 'more-trigger' : 'plan-list-heading', `${page.phase}: focus is on More, or on the list's heading when the menu has gone`);
+    await until([], 'left, the hidden tool has no row');
+    done('automatic, always show and hide');
+  }
+
+  // An older service says nothing about use, so nothing is hidden and nothing is asked.
+  say('setting, a service without the look');
+  state.uses = {}; state.health = { beadsIssues: 1, openspecChanges: 1 };
+  await page.fresh(RAIL);
+  for (let i = 0; !await page.evaluate(`qa.storageLog.some(q=>q.surface==='panel'&&q.key==='planning-tool-beads.v1')`); i++) { assert.ok(i < 60, `${page.phase}: the choices are read`); await sleep(50); }
+  await sleep(100);
+  await page.click(hook('more-trigger'), menu);
+  assert.equal(await page.present(`${OPEN} ${hook('more-openspec')}`) && await page.present(`${OPEN} ${hook('more-beads')}`), true, page.phase);
+  assert.equal((await page.requests(TOOLS)).length, 0, page.phase);
+  for (const [locale, dark] of [['ru', false], ['zh-CN', true], ['en', true]] as const) {
+    say(`setting in ${locale}`);
+    state.uses = { beads: [PROJECT] }; state.health = { beadsIssues: 1, openspecChanges: 1, planningTools: 1 };
+    await page.fresh({ placement: 'rail', width: 280, coarse: true, locale, dark });
+    await page.click(hook('more-trigger'), inMenu('settings')); await page.click(`${OPEN} [data-menu-id="settings"]`, inMenu('planning-tools'));
+    await page.click(`${OPEN} [data-menu-id="planning-tools"]`, inMenu('planning-beads-hide'));
+    assert.equal(await page.guest(`const m=d.querySelector('[role="menu"]:not([hidden])');const r=m.getBoundingClientRect();return r.left>=0&&r.right<=w.innerWidth+1&&m.scrollWidth<=m.clientWidth+1`), true, `${page.phase}: the menu fits 280 px`);
+    await sleep(150); await page.shot(`setting-rail-280-${locale}-${dark ? 'dark' : 'light'}`);
+  }
+  state.health = { beadsIssues: 1 };
+}
+
 async function fit() {
   const literals = [...longRows().flatMap(item => [item.title, item.id]), 'robin', 'sam'];
   const cases: Case[] = [{ placement: 'rail', width: 280 }, { placement: 'rail', width: 360, coarse: true }, { placement: 'board-narrow', width: 320, coarse: true }, { placement: 'board', width: 1280 }];
@@ -360,6 +444,7 @@ async function fit() {
 try {
   if (wants('flow')) await flow();
   if (wants('map')) await map();
+  if (wants('setting')) await setting();
   if (wants('fit')) await fit();
   assert.deepEqual(page.errors, [], 'no browser errors');
   writeFileSync(join(artifacts, 'beads-results.json'), `${JSON.stringify({ chromium: page.browser.version, assertions: counted.count(), checks, measurements }, null, 2)}\n`);
