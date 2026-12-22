@@ -161,3 +161,66 @@ test('companion retries only the detail read under an independent SQLite lock', 
     assert.deepEqual(progressRows(observer.db), before);
   } finally { observer.close(); await disposer?.(); f.cleanup(); }
 });
+
+/** A host that keeps its hooks and transforms, so a test can see what is registered at any moment. */
+function hookedHost(directory: string) {
+  const hooks = new Map<string, any[]>(), skills = new Set<string>();
+  let execute: any;
+  const hook = async (name: string, callback: any) => {
+    hooks.set(name, [...hooks.get(name) ?? [], callback]);
+    return { dispose: async () => { hooks.set(name, hooks.get(name)!.filter(h => h !== callback)); } };
+  };
+  const ctx: any = {
+    location: { directory },
+    session: { hook, get: async ({ sessionID }: any) => ({ id: sessionID, agent: 'synthetic', projectID: 'project_fixture', location: { directory } }) },
+    skill: { transform: async (callback: any) => { let id = ''; callback({ add: (value: any) => { id = value.id; assert.ok(!skills.has(id), 'the skill is registered once'); skills.add(id); } }); return { dispose: async () => { skills.delete(id); } }; } },
+    tool: { hook, transform: async (callback: any) => callback({ namespace() {}, add(value: any) { execute = value.execute; } }), list: async () => [] },
+    rpc: { register: async () => {} },
+  };
+  const count = () => [...hooks.values()].reduce((n, list) => n + list.length, 0);
+  return { ctx, skills, count,
+    context: async () => { for (const callback of hooks.get('context') ?? []) await callback({ sessionID: 'ses_fixture', agent: 'synthetic', messages: [], system: [], tools: {} }); },
+    report: async (input: unknown) => JSON.parse((await execute(input, { sessionID: 'ses_fixture', agent: 'synthetic' })).content) };
+}
+const firstReport = { op: 'start', plan: 'late', oid: 'start', rev: 0, title: 'Synthetic', items: [{ id: 'a', title: 'Task', kind: 'task' }] };
+
+test('a companion that starts while the Store is locked answers busy and works once the lock is gone', async t => {
+  // Where the lock appears: before the Store opens, or after registration has begun.
+  for (const stage of ['open', 'register', 'record']) await t.test(stage, async t => {
+    const f = fixture(), host = hookedHost(`${f.root}/project`), database = `${f.root}/store/progress.sqlite`;
+    let release: (() => void) | undefined, dispose: any;
+    const lock = () => { release ??= holdStoreCommit(database); };
+    if (stage !== 'open') {
+      const name = stage === 'register' ? 'installSubagentRuns' : 'observeLoaded', original = Store.prototype[name] as any;
+      let first = true;
+      t.mock.method(Store.prototype, name, function (this: Store, ...args: any[]) { if (first) { first = false; lock(); } return original.apply(this, args); });
+    } else lock();
+    try {
+      dispose = await setupLegacy(host.ctx, f.binding);
+      assert.equal(typeof dispose, 'function', 'the host keeps the companion');
+      assert.equal(host.count(), 1, 'only the dormant boundary hook stays registered');
+      assert.equal(host.skills.size, 0);
+      assert.deepEqual(await host.report(firstReport), { error: 'busy' });
+      const started = performance.now();
+      for (let i = 0; i < 5; i++) await host.context();
+      assert.ok(performance.now() - started < 500, 'context boundaries do not wait for the lock one after another');
+      release!(); release = undefined;
+      assert.equal((await host.report(firstReport)).rev, 1, 'the identical retry is accepted');
+      assert.equal(host.skills.size, 1); assert.equal(f.fds(), 1);
+      await dispose(); assert.equal(host.count(), 0); assert.equal(f.fds(), 0);
+    } finally { release?.(); await dispose?.(); f.cleanup(); }
+  });
+});
+
+test('a companion held by a lock at its start resumes at a later context boundary without a report', async t => {
+  const f = fixture(), host = hookedHost(`${f.root}/project`), release = holdStoreCommit(`${f.root}/store/progress.sqlite`);
+  let dispose: any, held = true;
+  try {
+    dispose = await setupLegacy(host.ctx, f.binding);
+    release(); held = false;
+    const now = performance.now.bind(performance);
+    t.mock.method(performance, 'now', () => now() + 60_000);
+    await host.context();
+    assert.equal(host.skills.size, 1); assert.equal(f.fds(), 1);
+  } finally { if (held) release(); await dispose?.(); f.cleanup(); }
+});

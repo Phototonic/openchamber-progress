@@ -300,6 +300,9 @@ busy timeout. Callers import `shared/store.ts` only. The work behind it is split
   with **Try again**, not an empty result.
 - The companion may retry only the Store detail call of `op:read`, outside the failed transaction,
   within the first budget and after it checks the binding again.
+- A companion that starts while the Store is locked undoes that start and stays dormant; it is not
+  retired. The next report tries again once, and so does a context boundary at least five seconds after
+  the last refusal. Reports until then answer `busy`. No timer runs. Any other start failure stays final.
 - Health, Setup, writer slots, transport failures, clean-up and every change are never retried.
 - A remaining `busy` is not a receipt and not a sign of lost data. Read current progress first. Send
   unchanged input again with the same operation ID, or changed input with a new ID and revision.
