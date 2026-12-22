@@ -38,7 +38,7 @@ function liveFeed(config: { projects: LiveProject[]; sessions: LiveSession[]; wo
   };
 }
 const liveSession = (id: string, projectId = 'proj', directory = '/fixture/proj'): LiveSession => ({ id, title: id, projectId, directory, parentId: null, archivedAt: null, worktree: null, activity: 'idle', outcome: null });
-type Opts = { plans?: PlanSummary[]; item?: unknown; search?: boolean; /** Serve the list in cursor pages of this many plans; one page without it. */ pageSize?: number; live?: { projects: LiveProject[]; sessions: LiveSession[]; worktrees?: { directory: string; name: string; branch: string; status: 'ready' }[] } };
+type Opts = { /** More host methods. */ host?: object; plans?: PlanSummary[]; item?: unknown; search?: boolean; /** Serve the list in cursor pages of this many plans; one page without it. */ pageSize?: number; live?: { projects: LiveProject[]; sessions: LiveSession[]; worktrees?: { directory: string; name: string; branch: string; status: 'ready' }[] } };
 function frame(surface: 'page' | 'panel', scan = false, active = false, activeCapability = true, extra: Partial<ViewSpec<any>> = {}, opts: Opts = {}) {
   const page = surfacePage(), { root } = page;
   // The painted view: a control to press, a menu's trigger, and the named controls a test asks for.
@@ -97,7 +97,7 @@ function frame(surface: 'page' | 'panel', scan = false, active = false, activeCa
     },
     storage: { get: async (key: string) => markers.get(key), set: async (key: string, value: unknown) => { markers.set(key, value); },
       keys: async () => [...markers.keys()], delete: async (key: string) => { markers.delete(key); } },
-    ...feed?.host,
+    ...feed?.host, ...opts.host,
   };
   const spec: ViewSpec<{ filter: string }> = {
     surface, maxSessionSubscriptions: feed ? 4 : 0, initialUi: () => ({ filter: 'all' }),
@@ -1230,6 +1230,26 @@ test('a later equal list read replaces the facts a failed read granted, after a 
     freshness = false; f.capability(false); f.vc.retry();
     await until(() => !offered(f));
     assert.equal(await refusesCleanup(f), true);
+  } finally { f.stop(); }
+});
+
+test('a changed longer project is read in full again on a refresh, also while a search is open', async () => {
+  let searching = false, title = 'first', push!: (page: unknown) => void;
+  const plans = () => Array.from({ length: 201 }, (_, i) => ({ id: `k${i}`, title, source: 'personal', createdAt: 1, progress: null, sessionId: null }));
+  const page = (from = 0) => ({ kind: 'knowledge', projectId: 'path_a', state: 'ready', plansTotal: 201, todosTotal: 0, complete: false, plans: plans().slice(from, from + 200), todos: [] });
+  const f = frame('page', false, false, true, { wantKnowledge: () => 'path_a',
+    freshness: () => searching ? async () => ({ state: 'fresh' as const, captureEnabled: true }) : null } as Partial<ViewSpec<any>>, { host: {
+    onKnowledge: async (_id: string, cb: typeof push) => { push = cb; cb(page()); return () => {}; },
+    listKnowledge: async (_id: string, o: { plansOffset?: number } = {}) => page(o.plansOffset),
+  } });
+  const last = () => (f.vc?.knowledge?.of('path_a').data?.plans.at(-1) as { id: string; title: string } | undefined);
+  try {
+    await until(() => last()?.id === 'k200');
+    for (const open of [false, true]) {
+      searching = open; title = `searching: ${open}`; push(page());
+      f.vc.retry();
+      await until(() => last()?.title === title);
+    }
   } finally { f.stop(); }
 });
 

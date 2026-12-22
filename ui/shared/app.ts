@@ -530,6 +530,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         setup.refresh();
         failure = null; lastGoodAt = Date.now();
         refreshQuietClock();
+        knowledge?.poll();
         if (ctx) spec.refreshed?.(context());
         runs?.poll();
         schedule(); plan(REFRESH_MS);
