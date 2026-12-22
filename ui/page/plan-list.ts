@@ -1,7 +1,7 @@
 // The board's plan list: plans by project with their Finished folds. Rows are patched in place, so a poll
 // never rebuilds a list someone is reading or moving through.
 import { mountList, type Tone } from '@openchamber/sdk/ui';
-import type { ViewContext } from '../shared/app.ts';
+import type { ViewContext } from '../shared/view-context.ts';
 import { el, recordedLabel, testid, quietAge, type Env } from '../shared/components.ts';
 import { formatCount } from '../shared/format.ts';
 import { childRollupText } from '../shared/child-plan-progress.ts';

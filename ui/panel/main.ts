@@ -1,8 +1,9 @@
 import { restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
-import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
+import { RECENT_SCOPES, startView } from '../shared/app.ts';
+import type { ViewContext } from '../shared/view-context.ts';
 import { RecentMemory } from '../shared/refresh.ts';
 import { button, el, narrowSurface, testid } from '../shared/components.ts';
-import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, quietNotice, deviceRecoveredNotice, recoveredHeading, recoveredNotice, retryRead, staleBlock, quietEmpty } from '../shared/notices.ts';
+import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, quietNotice, deviceRecoveredNotice, recoveredHeading, recoveredNotice, readRecovery, retryRead, staleBlock, quietEmpty } from '../shared/notices.ts';
 import { planDetail } from '../shared/plan-detail.ts';
 import { planPane } from '../shared/plan-pane.ts';
 import { planPicker } from '../shared/plan-header.ts';
@@ -10,6 +11,7 @@ import { peopleBlock } from '../shared/plan-links.ts';
 import { ProgressShell } from '../shared/progress-shell.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
+import { recovers } from '../shared/focus-handoff.ts';
 import { CompactInbox, railInbox, revealInboxTask, type FooterPart, type FooterRetry } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
 import { lifecycleLabel, summarize, type PlanView } from '../shared/model.ts';
@@ -213,6 +215,11 @@ function footerRetry(vc: ViewContext<Ui>, visit: NonNullable<typeof footerVisit>
   return (control, reason, request) => {
     const key = control.closest<HTMLElement>('[data-testid]')!.dataset.testid!;
     seen.add(key);
+    const landing = {
+      current, heading: (root: HTMLElement) => root.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(root),
+      notice: key === 'needs-you-device-retry' ? deviceRecoveredNotice(vc) : recoveredNotice(vc),
+    };
+    recovers(control, landing);
     const last = visit.attempts.get(key);
     if (last) last.reason = reason.textContent ?? '';
     if (last?.state === 'busy') {
@@ -226,12 +233,7 @@ function footerRetry(vc: ViewContext<Ui>, visit: NonNullable<typeof footerVisit>
       if (!current() || visit.attempts.get(key)?.state === 'busy') return;
       const attempt: RetryAttempt = { state: 'busy', reason: reason.textContent ?? '' };
       visit.attempts.set(key, attempt);
-      const notice = key === 'needs-you-device-retry' ? deviceRecoveredNotice(vc) : recoveredNotice(vc);
-      if (document.activeElement === control) vc.handoff({
-        current: () => current() && attempt.state !== 'failed',
-        heading: root => root.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(root),
-        notice, quiet: true,
-      });
+      if (document.activeElement === control) vc.handoff({ ...landing, current: () => current() && attempt.state !== 'failed', quiet: true });
       vc.setUi({});
       const settle = (ok: boolean | null) => {
         if (!current() || visit.attempts.get(key) !== attempt) return;
@@ -239,8 +241,7 @@ function footerRetry(vc: ViewContext<Ui>, visit: NonNullable<typeof footerVisit>
         if (ok === null) visit.attempts.delete(key);
         else vc.announce(locale => {
           if (!ok) return `${RETRY_COPY[locale].failed} ${attempt.reason}`;
-          const target = document.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(document.body);
-          return notice(target ?? document.body, locale);
+          return landing.notice(landing.heading(document.body) ?? document.body, locale);
         }, current);
         vc.setUi({});
       };
@@ -360,7 +361,7 @@ startView<Ui>({
         const unavailable = testid(el('p', 'ap-note', MENTION_UNAVAILABLE[language].text), 'mention-plan-unavailable');
         unavailable.setAttribute('role', 'status');
         root.append(unavailable);
-        button(root, 'mention-plan-retry', MENTION_UNAVAILABLE[language].retry, retryRead(vc));
+        recovers(button(root, 'mention-plan-retry', MENTION_UNAVAILABLE[language].retry, retryRead(vc)), readRecovery);
       }
       leaveFooter(vc);
       return;

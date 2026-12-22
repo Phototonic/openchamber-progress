@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import { parsePlanPage } from '../../ui/shared/adapter.ts';
-import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
+import type { ViewContext, ViewSpec } from '../../ui/shared/view-context.ts';
 import { elapsedAt, type PlanDetail } from '../../ui/shared/model.ts';
 import { attention, blockedWait, readiness, type Readiness } from '../../ui/shared/readiness.ts';
 import { formatHandoff, formatProgressUpdate } from '../../ui/shared/summary.ts';

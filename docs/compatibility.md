@@ -537,9 +537,11 @@ without a report. Restricted tools and unproved ancestry or source still get no 
 ### Session action
 
 The session action uses the open-mode panel item and needs no extra permission. It pins the clicked
-session after checking its source and location. The SDK gives no ID per click, so repeating the same
-action while the rail is open may not pin again until the host clears the item. OpenChamber 2.10.2 clears
-it when the rail closes. **Show current session** resets the scope without a host write or saved state.
+session after checking its source and location. OpenChamber clears the item when the rail
+closes, so opening the panel normally follows the current chat. While the rail stays open, **Show current
+session** is the way back. It resets the scope without a host write or saved state. The SDK gives no ID per
+click, so after that reset the same session's action looks like a repeat and does not pin again until the
+rail closes or another session's action is used. This limit has no upstream issue.
 See [session entry](ui/summaries-sessions.md#native-session-entry-and-optional-host-context). Agent and
 resource titles from the host are information, not authority. There is no link to Workflows, because the
 SDK can open one known run but not the Workflows list.

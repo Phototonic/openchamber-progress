@@ -1,12 +1,24 @@
 // Focus hand-off after a control that removes itself by acting (docs/ui/shared.md, Repainting).
 import type { InterfaceLanguage } from './i18n.ts';
 import { CSS_ESCAPE, FOCUSABLE, focusKey, focusOwner, type FocusKey } from './focus-targets.ts';
-import type { Handoff } from './app.ts';
+import type { Handoff } from './view-context.ts';
 
 const HANDOFF_EN = { focusSuffix: (notice: string, name: string) => `${notice}, so focus moved to ${name}.` };
 const HANDOFF_RU: typeof HANDOFF_EN = { focusSuffix: (notice, name) => `${notice}; фокус перемещён к разделу «${name}».` };
 const HANDOFF_ZH: typeof HANDOFF_EN = { focusSuffix: (notice, name) => `${notice}，因此焦点已移至${name}。` };
 const HANDOFF_COPY: Record<InterfaceLanguage, typeof HANDOFF_EN> = { en: HANDOFF_EN, ru: HANDOFF_RU, 'zh-CN': HANDOFF_ZH };
+
+/** Retry controls and the hand-off each one leaves when a repaint takes it away. */
+const recoveries = new WeakMap<Element, Handoff>();
+/**
+ * Marks a retry control (or the one inside `holder`): if a repaint removes it while it has focus, because its problem
+ * cleared, focus goes on as after a successful press, whether the reader pressed it or a background refresh came first.
+ */
+export function recovers<T extends Element>(holder: T, landing: Handoff): T {
+  const control = holder.tagName === 'BUTTON' ? holder : holder.querySelector('button');
+  if (control) recoveries.set(control, landing);
+  return holder;
+}
 
 /** The one pending focus hand-off of a frame and the notice it leaves (see ViewContext.handoff). `root` holds what is painted. */
 export function createFocusHandoff(root: HTMLElement, language: () => InterfaceLanguage) {
@@ -14,14 +26,22 @@ export function createFocusHandoff(root: HTMLElement, language: () => InterfaceL
   /** The hand-off's short notice, kept while focus stays on that heading (repaints rebuild the root). */
   let handoffNote: { hook: string; notice: NonNullable<Handoff['notice']>; quiet?: boolean } | null = null;
 
+  const controlAt = (painted: HTMLElement, key: FocusKey) => {
+    const owner = focusOwner(painted, key);
+    return (key.index < 0 ? owner : owner?.querySelectorAll<HTMLElement>(FOCUSABLE)[key.index]) as HTMLButtonElement | null | undefined;
+  };
+
   /**
-   * Applies a pending hand-off to this paint. Returns a heading that took focus (to bring into view
+   * Applies a pending hand-off to this paint, or the one of a marked retry control (`removed`: what had focus before
+   * it) that this paint took away. Returns a heading that took focus (to bring into view
    * after the reading anchor), else null.
    */
-  function resolve(painted: HTMLElement, before: FocusKey | null): HTMLElement | null {
+  function resolve(painted: HTMLElement, before: FocusKey | null, removed: Element | null): HTMLElement | null {
+    if (handoff?.current && !handoff.current()) handoff = null;
+    const recovery = !handoff && before && removed && !removed.isConnected ? recoveries.get(removed) : undefined;
+    if (recovery && !controlAt(painted, before!) && recovery.current?.() !== false) handoff = { ...recovery, from: before! };
     const h = handoff;
     if (!h) return null;
-    if (h.current && !h.current()) { handoff = null; return null; }
     const owns = document.hasFocus();
     const active = document.activeElement as HTMLElement | null;
     const lost = owns && (!active || active === document.body || !active.isConnected);
@@ -36,8 +56,11 @@ export function createFocusHandoff(root: HTMLElement, language: () => InterfaceL
     if (fromPainted) {
       // Not finished, or finished without removing it (e.g. a refused action): a control that was
       // disabled while busy lost focus to body; give it back once it is usable again.
-      const again = (h.from.index < 0 ? fromPainted : fromPainted.querySelectorAll<HTMLElement>(FOCUSABLE)[h.from.index]) as HTMLButtonElement | undefined;
-      if (lost && again && !again.disabled) again.focus({ preventScroll: true });
+      const again = controlAt(painted, h.from);
+      if (lost && again && !again.disabled) {
+        again.focus({ preventScroll: true });
+        if (recoveries.has(again)) handoff = null; // offered again when a paint takes it away
+      }
       return null;
     }
     if (!lost) { handoff = null; return null; }

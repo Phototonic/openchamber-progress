@@ -1,7 +1,7 @@
 // Actual startView controller, with held service receipts and explicitly driven context events.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
+import type { ViewContext, ViewSpec } from '../../ui/shared/view-context.ts';
 import * as cleanup from '../../ui/shared/cleanup.ts';
 import * as path from '../../ui/shared/path.ts';
 import * as checkpoints from '../../ui/shared/change-digest-checkpoint.ts';

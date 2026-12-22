@@ -1,5 +1,5 @@
 import type { HistoryMapLink } from './history-map-reading.ts';
-import type { ReadingView } from './app.ts';
+import type { ReadingView } from './view-context.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { statusLabel, type PlanDetail, type TaskReportWindow } from './model.ts';
 import { el } from './components.ts';

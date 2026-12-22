@@ -1,5 +1,5 @@
 // The frame around a plan reading: its header, Settings and More menus, summary dialog and temporary panels.
-import type { SummaryMode, SummaryView, ViewContext } from './app.ts';
+import type { SummaryMode, SummaryView, ViewContext } from './view-context.ts';
 import { languageMessages, resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { coverageFor } from './live.ts';
 import { participants, summarize, type PlanView } from './model.ts';
