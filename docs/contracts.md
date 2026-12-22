@@ -1743,6 +1743,256 @@ checkbox, a count, a stage or a file.
   listed. A bound or a failed read marks the evidence incomplete; the reply is
   assembled within the same 512 KiB budget.
 
+## Beads issue reading (additive v2 read, revision 1)
+
+Ready `/health` advertises `beadsIssues:1` only when the service has both Beads
+routes; protocol and schema stay 2. Until the unit that switches Beads on, no
+release advertises it, declares `bd` or shows anything about Beads. A missing
+flag says nothing about the project: without it there are no routes and no
+request.
+
+The service reads the issues of the Beads store that belongs to one directory.
+It reads only: it never claims, closes, edits, migrates, repairs, syncs or
+installs anything, and it never runs `bd` on the store itself. **Beads states
+are Beads' own.** They are not task status, never count as plan progress, never
+change or link to a plan, and are not kept in the progress store. An assignee is
+a name in Beads and is never presented as an OpenChamber session. Vocabulary,
+limits, parsers and the state rule are in `shared/beads.ts`.
+
+### Beads routes and refusals
+
+Two authenticated POST reads with strict JSON bodies; unknown keys are refused
+at every level.
+
+| Route | Body | Reply |
+| --- | --- | --- |
+| `/v1/beads/roots` | `directory`; optional `listed`, `closed` (boolean) | `store`, `roots[]` (issue, `descendants`, `closed`, `ready`), `loose`, `completeness` |
+| `/v1/beads/graph` | `directory`, `store {token, projectId, database}`, `root` (issue id); optional `listed` | `store`, `result`, `completeness` |
+
+`listed` holds up to 64 other folders the host lists now (project roots and
+worktrees); the service cannot ask the host itself. Requests keep the
+16,384-byte limit, so the interface may have to leave folders out; a store in one
+of those is then outside the listed projects. A query string, a fragment or a
+malformed body is `invalid`. Failures are `{error: code}` with `invalid` (400),
+`unauthorized` (401), `not-found` (404, only for a request that does not come
+from the loopback origin), `wrong-method` (405), `conflict` (409: the store is
+not the one the request names, or it was replaced during the read), `busy` or
+`unavailable` (503), as for the OpenSpec routes.
+
+`store` is one of three: `ready` (identity, plain version, and whether it lies in
+the project, in a linked worktree's main checkout or in another listed folder);
+`none` (no `.beads` folder, a statement about the project, not a failure); or
+`refused` with one store or command reason, which completeness repeats. Only
+`version-not-tested` carries the version that was found.
+
+**Roots.** A root is an issue without a listed parent that is an epic or has
+children. `closed: true` lists the closed roots, otherwise the others are listed.
+At most 500 are listed (`too-many-roots`). `loose` counts the issues that belong
+to no root, so a store of single tasks is never shown as empty. Issues whose
+parents form a circle have no root; they are reported as `parent-cycle`. The
+three counts of a root cover its descendants, not the root.
+
+**Graph.** Any issue may be opened as a root. The service selects from one read
+of the whole store: the root and everything below it along `parent-child` links
+(each issue once, circles included), and every listed issue outside that holds
+something inside back: the target of a `blocks`, `conditional-blocks` or
+`waits-for` link, and every issue a shown wait names. Those are marked
+`outside`. Links are the ones that start at a shown issue; for an outside issue
+only its blocking links to other shown issues. A link's `target` is `inside`,
+`outside`, `not-listed` or `other-project`. An outside target of a link that does
+not block is named by its id only. `result` is `read` with the graph,
+`root-not-listed` (the whole list was read and does not hold the id) or
+`not-read`, with the cause in completeness.
+
+### Beads identity
+
+- A store is the per-root token, the `project_id` and the database name together.
+  Clones share a `project_id`, so without the token two clones would be one. The
+  token is made as OpenSpec's is (opaque, keyed, one service run), over the
+  requested directory and the store's `.beads` folder.
+- An issue is its store and its exact id. Ids are 1 to 255 characters of any
+  kind; `bd` accepts `--json`, spaces and control characters. An id is compared
+  exactly, shown only as a cleaned label, and never becomes an argument, a path
+  or an object key.
+- `bd rename` replaces an id and leaves no trace. A rename is never followed or
+  guessed: the reply is `root-not-listed`.
+
+### Finding the store
+
+The service finds the store itself with the confined reader's rules (bounded,
+regular files with a single hard link, no link along the way) and never lets
+`bd` search.
+
+- `.beads` directly inside the directory. For a linked worktree, the `.beads` of
+  its main checkout, which is always allowed.
+- `.beads/redirect` (at most 4,096 bytes) is followed once. A store outside both
+  the directory and its main checkout is read only when it lies directly in a
+  folder of `listed`; otherwise it is `store-outside-projects` and nothing in it
+  is opened.
+- `.beads/metadata.json` (at most 64 KiB) must say `backend: "dolt"` and
+  `dolt_mode: "embedded"` exactly (`store-not-embedded`), a usable `project_id`,
+  and a database name of letters, digits, `_` and `-` (`database-name-refused`).
+  A server mode is never contacted, whatever address the file names.
+- The data is `.beads/embeddeddolt/<database>/.dolt/noms`. A checkout that has the
+  tracked files but no data is `store-not-created`. A link anywhere on the way is
+  `store-linked`.
+- The JSONL export is not read, not even when nothing else works: it can be old
+  and holds no answer about readiness.
+
+### The private copy
+
+Even with `--readonly`, `bd` takes an exclusive lock, rewrites files of the store
+and writes through a link planted in it. So the store is copied and `bd` runs on
+the copy only. These rules are for Beads alone. The rules for OpenSpec run
+folders are separate and unchanged: those hold only a link and no copied data.
+
+- **Source.** Opened for reading only, never locked, never followed through a
+  link. Each file is opened without following links and must be a regular file.
+- **What is copied.** From `noms` and `noms/oldgen` only: `manifest`, table files
+  and the journal (32 characters of `0-9a-v`) and archives (the same with
+  `.darc`). `LOCK`, `journal.idx` and the `nbs_*` leftovers of a killed `bd` are
+  known and skipped. Any other name is `store-layout-unknown`.
+- **What is written instead.** A `metadata.json` rebuilt from the checked values,
+  an empty `config.yaml` and a neutral `repo_state.json`. The project's `.env`,
+  `config.yaml`, hooks, formulas, redirect and remotes are never copied, because
+  they can change the answer, name another store or hold tokens.
+- **Bounds.** 256 MiB (`store-too-large`) and 4,096 files
+  (`store-too-many-files`), checked before copying and again while copying.
+- **One moment.** Names, sizes and file ids are compared before and after. A
+  store that changed is copied again, five times at most, then it is
+  `store-changing`. All reads of a request use one copy.
+- **Place and permissions.** A folder of its own with a random name (16 bytes,
+  hexadecimal) under `beads-runs` in the service runtime folder, whose placement
+  checks are the ones of the OpenSpec section. Every folder is 0700 and every
+  file 0600. It holds `store`, `home`, `work` and `tmp`. The copy is private data
+  of the project: it is never served, logged or kept.
+- **Removal.** As soon as the last command has exited, whether the read succeeded
+  or not. Only the fixed folders of the layout (with the `.dolt` and `temptf`
+  folders `bd` adds) are entered, each checked to be a real directory and never a
+  link. Every entry in them that is not a directory is unlinked, whatever its
+  name, and the empty folders are removed. Nothing is removed recursively and no
+  link is followed. An unexpected directory is left and reported by a fixed code.
+- **After a crash.** Before the first copy of a service run, folders in
+  `beads-runs` with a name of that form and older than 80 seconds (the request
+  limit plus 60 seconds) are removed by the same rules; a newer one may belong to
+  another running service. A command that cannot be ended keeps its folder until
+  such a pass.
+- **Freshness.** The mark is the names, sizes, file ids and change times of the
+  files that would be copied and of the metadata and redirect files. While it is
+  unchanged, the last parsed reads are served from memory without a copy or a
+  command; states that depend on a date are worked out again. `bd`'s commit id is
+  no mark, since a write can leave it unchanged. Nothing polls or watches.
+
+The copy keeps the project's store safe from `bd` and from planted links. It is
+not a sandbox: `bd` still parses the store's content with the user's rights.
+
+### Commands and versions
+
+Exactly the releases 1.4.0, 1.4.1 and 1.4.2 are used, with store schema 74.
+Another release is `version-not-tested`, and nothing is copied for it. A store
+that `bd` would first have to migrate is `store-schema-mismatch`; it is never
+migrated. `bd` is resolved, started, limited and stopped by the rules of the
+command route above, as a native program only. The five fixed commands are in
+`BEADS_COMMANDS`; nothing from the project or the request is ever added to them:
+
+```text
+bd version --json
+bd --readonly list --all --limit 0 --include-gates --brief --json
+bd --readonly ready --limit 0 --brief --json
+bd --readonly blocked --json
+bd --readonly statuses --json
+```
+
+The environment is built from nothing: `BEADS_DIR` is the copy, the home, working
+and temporary folders are the run folder's, and `BEADS_ENVIRONMENT` turns metrics
+off, asks for the enveloped reply and lifts `bd`'s own row limit. Error output is
+never returned or logged.
+
+A reply must be `{schema_version: 1, data}`. Bad JSON, a wrong shape, a repeated
+id or a single unusable row makes the whole reply `reply-unusable`, because a
+list that silently lacks an issue would turn a blocker into nothing. A reply
+marked as shortened is `reply-shortened`.
+
+### Issue states
+
+`bd`'s own answer decides. The service never works out readiness: `ready` appears
+only on an issue in `bd ready`, and the links are used only to doubt that answer
+or to explain a wait. The rule is `classifyBeads`, pure and shared.
+
+| Case | State |
+| --- | --- |
+| `bd` lists it as ready and nothing below applies | `ready` |
+| `blocks`, open target, also outside the root; a reopened blocker | `waiting`: `blocker` |
+| Inherited from a blocked ancestor | `waiting`, with the ancestor's cause and `through` naming the ancestor that carries it; `parent` when the list does not show the cause |
+| `waits-for` | `waiting`: `children`, `all` or `any` |
+| Gate | `waiting`: `gate` with its kind; `expired` when a timer ran out, which blocks until `bd`'s own gate check |
+| Status `deferred`, own date ahead, or a direct parent's date ahead | `waiting`: `deferred`, with the date when there is one |
+| `in_progress`, `closed` | `in-progress`, `closed` |
+| Status `blocked`, `hooked`, `pinned` or a custom one outside the active category | `held`, with the category; the status name is shown |
+| Custom status in the active category | As `open`, with its name |
+| A gate, molecule or another type `bd` never offers; an issue pinned as context | `not-offered` |
+| `related`, `relates-to`, `discovered-from`, `tracks`, other types; `parent-child` | No effect on the issue's own state |
+| A blocker that is closed, pinned or deleted | No effect |
+
+A state is `unknown`, with its reason, whenever the reads cannot prove `bd`'s
+answer:
+
+| Reason | When |
+| --- | --- |
+| `not-read` | A read failed, was shortened, timed out or passed a limit. It applies to every issue |
+| `conditional-link` | A `conditional-blocks` link: `bd` documents "only if it fails" but treats success the same |
+| `wake-date-passed` | Deferred until a date that has passed; `bd` wakes it at its next normal command |
+| `blocker-in-other-project` | Only a blocker in another project is left, or `bd` calls it ready beside one |
+| `blocker-not-listed` | `bd` calls it ready although it names a blocker the list does not hold: missing, or one `bd` hides |
+| `ready-contradicted` | `bd` calls it ready beside an open blocker, open awaited children, a date ahead or a blocked ancestor |
+| `blocked-contradicted` | `bd` calls it blocked by something its links do not show |
+| `status-unknown` | A status name without a known category |
+| `unexplained` | Open, in neither list, and nothing explains it |
+
+A doubt about an ancestor holds for every open issue below it and names that
+ancestor: `bd` reports a child of an issue that waits on another project as
+ready. A closed or pinned issue in between ends it. When `bd` wrongly calls an
+issue blocked and its links agree, that is repeated as `bd` reports it.
+
+### Beads bounds and completeness
+
+| Bound | Value | Reason |
+| --- | --- | --- |
+| Copy | 256 MiB, 4,096 files, 5 attempts | `store-too-large`, `store-too-many-files`, `store-changing` |
+| Issues in a store | 10,000 | `too-many-issues` |
+| Issues of one graph, outside ones included | 500 | `root-too-large` |
+| Roots in a reply | 500 | `too-many-roots` |
+| One command | 10 s, 16 MiB of output | `command-timed-out`, `output-too-large` |
+| One request | 20 s | `request-timed-out` |
+| One reply | 512 KiB | `reply-too-large` |
+| Text (UTF-16 units) | title 256, assignee 128, others 64; 20 labels and 50 waits per issue | Marked shortened, or counted as omitted |
+
+Above a limit the reply names it and shows no readiness. A graph is never cut,
+because missing issues would draw wrong arrows: it is withheld with `not-read`.
+Completeness is `{complete, reasons[]}` and is complete exactly when no reason is
+given. Only `too-many-roots`, `parent-cycle` and `statuses-unread` leave the
+shown states standing; with any other reason every state is `unknown`.
+
+The reason codes are fixed and complete. **Store:** `beads-folder-unusable`,
+`metadata-unusable`, `store-not-embedded`, `database-name-refused`,
+`store-not-created`, `redirect-unusable`, `store-outside-projects`,
+`store-linked`, `store-layout-unknown`, `store-unreadable`, `store-too-large`,
+`store-too-many-files`, `store-changing`, `runtime-folder-unusable`,
+`runtime-folder-in-root`, `copy-failed`. **Command:** `command-not-found`,
+`form-not-supported`, `version-not-tested`, `version-not-plain`,
+`version-check-failed`, `schema-not-tested`. **Read:** `command-failed`,
+`command-timed-out`, `output-too-large`, `reply-unusable`, `reply-shortened`,
+`request-timed-out`, `too-many-issues`, `store-schema-mismatch`. **Reply:**
+`root-too-large`, `reply-too-large`. **Coverage:** `too-many-roots`,
+`parent-cycle`, `statuses-unread`.
+
+All text from `bd` is untrusted. It is cleaned and capped as OpenSpec text is and
+marked `shortened` or `altered`; ids stay exact. Descriptions, notes, comments,
+close reasons, owners and link metadata are never returned. A reply never carries
+a folder, a store path or `bd`'s messages. The interface parses each reply field
+by field, checks it against its request and refuses a malformed or contradictory
+one whole.
+
 ## Turn observation (additive v2 read)
 
 The approved OpenChamber service subscription delivers metadata-only
