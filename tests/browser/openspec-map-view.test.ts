@@ -247,8 +247,7 @@ test('the three-line title is scoped to change cards: every three-line clamp nee
   assert.ok(rules.length > 0);
   for (const rule of rules) assert.match(rule, /\.ap-map-card\[data-card\]:not\(\[data-after\]\)/u, rule);
   assert.match(MAP_CSS, /\.ap-map-card-title\{[^}]*-webkit-line-clamp:2/u, 'a plan card keeps two lines');
-  const view = read('ui/shared/dependency-map-view.ts');
-  const plan = view.slice(view.indexOf('\n  function paint() {'), view.indexOf('\n  function paintChange() {'));
+  const plan = read('ui/shared/dependency-map-plan.ts');
   assert.ok(plan.length > 1000);
   assert.doesNotMatch(plan, /\bcard:\s|data-card|data-after/u, 'the plan paint sets neither attribute');
 });

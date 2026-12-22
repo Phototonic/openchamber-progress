@@ -1,7 +1,13 @@
-// The interactive canvas: its size, margins, pointer kind and link to the frame's controller.
+// The map's canvas, the same for a plan's and a change's map: its size and margins, the viewport (pan, zoom, edge
+// fade, arrow motion), pointer, touch, wheel and key wiring, focus, the toolbar and Map help. It owns everything that
+// outlives one paint; what is drawn on it comes from dependency-map-plan.ts and dependency-map-change.ts.
 import type { ViewContext } from './app.ts';
-import { MAP_ZOOM, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
+import { el, testid } from './components.ts';
+import { COPY, zoomText } from './dependency-map-copy.ts';
+import { arrowMotionFallback, mapTool, PAD } from './dependency-map-drawing.ts';
+import { MAP_PANEL, MAP_TOUCH, MAP_ZOOM, mapFade, type MapInteractionCommand, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
 import type { MapLayout } from './dependency-map-layout.ts';
+import { createMapSpeech, restoreCardSpeech, type MapSpeechSource } from './dependency-map-speech.ts';
 
 /** The frame's interaction controller, as the view sees it. The controller lives outside the root. */
 export interface MapInteractionBinding {
@@ -19,7 +25,7 @@ export const pointerHint = (device: ViewContext<unknown>['device']): 'coarse' | 
   return hint === 'coarse' || hint === 'fine' ? hint : null;
 };
 /** Controls on the canvas: a press on one is never a background press. */
-export const MAP_CONTROL = 'button,a,select,input,textarea,summary';
+const MAP_CONTROL = 'button,a,select,input,textarea,summary';
 /** Smallest rail canvas kept when the room above the footer bar is smaller still. */
 const RAIL_MAP_FLOOR = 96;
 export const MAP_FRAME_PADDING = 32;
@@ -47,7 +53,7 @@ export function mapCoarsePointer(device: ViewContext<unknown>['device'], media: 
   return !!media?.('(pointer: coarse)').matches;
 }
 
-export function singleRow(layout: MapLayout) {
+function singleRow(layout: MapLayout) {
   return layout.height === layout.metrics.height;
 }
 
@@ -61,3 +67,466 @@ export function mapFitLimit(frame: 'board' | 'rail', layout: MapLayout, coarse =
 export function mapFrameInset(frame: 'board' | 'rail', coarse = false) {
   return frame === 'rail' && !coarse ? 32 : 16;
 }
+
+let instances = 0;
+
+/** One frame's canvas. `source` answers for the input the view holds now. */
+export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
+  const { binding, language: lang } = source;
+  const uid = `ap-map-${++instances}`;
+  const speech = createMapSpeech({ ...source, card: id => viewportNode?.querySelector<HTMLButtonElement>(`.ap-map-card[data-task="${CSS.escape(id)}"]`) ?? null });
+  const { announce } = speech;
+  // Interactive frame-local presentation: current painted nodes, coalesced viewport frame, a pending
+  // generation-bound focus action and the last painted canvas position (screen continuity).
+  let viewportNode: HTMLElement | null = null, worldNode: HTMLElement | null = null, zoomNode: HTMLElement | null = null;
+  let zoomTimer: ReturnType<typeof setTimeout> | undefined;
+  const zoomFeedback = () => {
+    if (!zoomNode) return;
+    clearTimeout(zoomTimer); zoomNode.hidden = false;
+    zoomTimer = setTimeout(() => { if (zoomNode) zoomNode.hidden = true; }, 1600);
+  };
+  // Arrow motion: the painted region and, when this paint was permitted to move beads, its count
+  // facts. Zoom is the only bound that changes without a paint (applied with the viewport).
+  let regionNode: HTMLElement | null = null, motionCounts: { arrows: number; flows: number } | null = null;
+  let frame = 0, releasing = false;
+  // True from a paint until the owner has finished restoring its pre-paint focus (same turn):
+  // that focusin is passive and must not move the viewport.
+  let restoring = false, suppressFocusReveal = false;
+  let pendingFocus: { id: string | null; generation: number; reveal?: boolean } | null = null;
+  let painted = { key: '', viewport: null as HTMLElement | null };
+  // The rail canvas's document top, kept across root replacement so a repaint starts at the right height.
+  let railTop: number | null = null;
+  const placeRail = (node: HTMLElement) => {
+    if (!node.getClientRects().length) return; // a hidden frame has no layout to measure
+    const top = Math.round(node.getBoundingClientRect().top + (node.ownerDocument.scrollingElement?.scrollTop ?? 0));
+    if (top === railTop && node.style.getPropertyValue('--ap-map-top')) return;
+    railTop = top;
+    node.style.setProperty('--ap-map-top', `${top}px`);
+  };
+  let listening: Document | null = null;
+  // Each painted card's name without the selection-relative Upstream/Downstream phrase.
+  let baseNames = new Map<string, string>();
+  let helpNode: HTMLDetailsElement | null = null, helpIdentity: string | null = null, reopenHelp: string | null = null;
+  let removeHelpListeners = () => {};
+  let outsidePointer: number | null = null, outsideTimer: ReturnType<typeof setTimeout> | null = null;
+  function cancelOutside() { if (outsideTimer !== null) clearTimeout(outsideTimer); outsideTimer = null; outsidePointer = null; }
+  function clearHelp() { removeHelpListeners(); removeHelpListeners = () => {}; cancelOutside(); if (helpNode) helpNode.open = false; helpNode = null; helpIdentity = null; }
+
+  /** A keyboard move focuses the card in the current DOM before the repaint: give it its fresh name first. */
+  function markSelected(id: string | null) {
+    const v = viewportNode; if (!v?.isConnected) return;
+    const focused = v.ownerDocument.activeElement;
+    if (id !== null && focused instanceof HTMLButtonElement && focused.dataset.task === id && v.contains(focused)) restoreCardSpeech(focused);
+    for (const n of v.querySelectorAll<HTMLElement>('.ap-map-card[aria-current="true"]')) n.removeAttribute('aria-current');
+    const card = id === null ? null : v.querySelector<HTMLElement>(`.ap-map-card[data-task="${CSS.escape(id)}"]`);
+    const name = id === null ? undefined : baseNames.get(id);
+    if (card) { card.setAttribute('aria-current', 'true'); if (name) card.setAttribute('aria-label', name); }
+  }
+
+  /**
+   * Slot extents of the shown cards, the layout they come from, whether the board's selection panel covers the
+   * right edge, and the viewport size measured at paint (a resize repaints through the controller's canvas
+   * measurement, which measures again).
+   */
+  let fade: { left: number; right: number; layout: MapLayout; covered: boolean; width: number; height: number } | null = null;
+  /** One layout read per paint (never per frame): the viewport size the fade is computed against. */
+  function measureFade() {
+    const v = viewportNode;
+    if (fade && v?.isConnected) { fade.width = v.clientWidth; fade.height = v.clientHeight; }
+  }
+  /**
+   * Edge fade: per side, only while content continues past that edge of the frame. A side stays clear while
+   * the focused or selected card is visible and reaches that side's strip, so a focus ring or selection outline
+   * is never dimmed, and the right side stays clear while the board's selection panel covers that edge. Forced
+   * colours are handled in CSS. Per frame (pan, zoom, Fit) this reads only the transform, the state and the
+   * focused element; the size and the content extents are cached at paint, so it forces no style or layout.
+   */
+  function updateFade() {
+    const v = viewportNode, f = fade, b = binding();
+    if (!v?.isConnected || !f || !b || f.width <= 0) return;
+    const st = b.state();
+    const active = v.ownerDocument.activeElement, focused = active && v.contains(active) ? active.closest('.ap-map-card')?.getAttribute('data-task') : null;
+    const keep = [focused, st.selected].flatMap(id => { const slot = id ? f.layout.positions.get(id) : undefined; return slot ? [slot] : []; });
+    const { left, right } = mapFade(st.transform, f, f, f.covered, keep, f.layout.metrics);
+    v.toggleAttribute('data-fade-left', left); v.toggleAttribute('data-fade-right', right);
+  }
+  function applyViewport() {
+    const b = binding(); if (!b || !worldNode) return;
+    regionNode?.querySelector('[data-testid="map-follow-working"]')?.setAttribute('aria-pressed', String(!!b.state().following));
+    const t = b.state().transform;
+    placeWorld(worldNode, t);
+    if (zoomNode) { const language = lang(); zoomNode.textContent = zoomText(t.zoom, language); zoomNode.setAttribute('aria-label', COPY[language].zoom(zoomText(t.zoom, language))); }
+    applyMotion(t.zoom);
+    updateFade();
+  }
+  /**
+   * The map region's own reported-work gate (`data-motion="on"`, style.ts/app.ts phase). Set only
+   * while this paint's permission and every cost bound hold; otherwise beads are stationary and no
+   * map animation exists. Animations started by setting it join the shared phase (app.ts).
+   */
+  function applyMotion(zoom: number) {
+    const r = regionNode; if (!r) return;
+    const fallback = motionCounts ? arrowMotionFallback({ ...motionCounts, zoom }) : null;
+    if (motionCounts && !fallback && motionCounts.flows > 0) { if (r.dataset.motion !== 'on') r.dataset.motion = 'on'; } else delete r.dataset.motion;
+    if (motionCounts && fallback) r.dataset.motionFallback = fallback; else delete r.dataset.motionFallback;
+  }
+  function revokeMotion() {
+    motionCounts = null;
+    applyMotion(0);
+  }
+  function scheduleViewport() {
+    if (frame) return;
+    frame = requestAnimationFrame(() => { frame = 0; applyViewport(); });
+  }
+  /** Bring a focused card into the guest page vertically (the canvas itself is already panned). */
+  function revealInPage(node: HTMLElement) {
+    const r = node.getBoundingClientRect(), page = node.ownerDocument.scrollingElement;
+    if (!page) return;
+    // The page's scroll padding keeps the rail's footer bar, an open sheet and the keyboard clear.
+    const style = getComputedStyle(page), top = parseFloat(style.scrollPaddingTop) || 0;
+    const bottom = innerHeight - (parseFloat(style.scrollPaddingBottom) || 0);
+    if (r.top < top) page.scrollTop += r.top - top - 8;
+    else if (r.bottom > bottom) page.scrollTop += Math.min(r.top - top - 8, r.bottom - bottom + 8);
+  }
+  /** `settle`: this is the post-connect pass, after the owner's own focus restoration. */
+  function tryFocus(settle: boolean) {
+    const b = binding(), want = pendingFocus;
+    if (!b || !want || !viewportNode?.isConnected) return false;
+    // A newer view/reading generation retires the action; another frame's focus is never taken.
+    if (want.generation !== b.state().generation || !document.hasFocus()) { pendingFocus = null; return true; }
+    const target = want.id === null ? (viewportNode.matches('[data-map-empty-target]') ? viewportNode : viewportNode.querySelector<HTMLElement>('[data-map-empty-target]')) ?? viewportNode.closest('[data-testid="map-region"]')?.querySelector<HTMLElement>('h2') ?? null
+      : viewportNode.querySelector<HTMLElement>(`[data-task="${CSS.escape(want.id)}"]`);
+    if (!target) return false;
+    if (settle) pendingFocus = null;
+    if (target.matches('.ap-map-card')) {
+      for (const n of viewportNode.querySelectorAll<HTMLElement>('.ap-map-card[tabindex="0"]')) if (n !== target) n.tabIndex = -1;
+      target.tabIndex = 0;
+    } else if (target.tagName === 'H2') target.tabIndex = -1;
+    applyViewport();
+    suppressFocusReveal = want.reveal === false;
+    try { target.focus({ preventScroll: true }); } finally { suppressFocusReveal = false; }
+    if (want.reveal !== false) revealInPage(target);
+    return true;
+  }
+  function capture(pointerId: number, on: boolean) {
+    const v = viewportNode; if (!v) return;
+    if (on) { try { v.setPointerCapture(pointerId); v.dataset.dragging = ''; } catch { /* pointer already gone */ } return; }
+    delete v.dataset.dragging;
+    if (v.hasPointerCapture(pointerId)) { releasing = true; try { v.releasePointerCapture(pointerId); } finally { releasing = false; } }
+  }
+  // Frame-owned gesture listeners survive root replacement; capture is rebound to each new viewport.
+  // A finger that started on the canvas: whether this touch gesture panned or pinched, so the card's
+  // native click after it is not also a selection. Keyboard clicks (detail 0) are never suppressed.
+  let touchGesture: { starts: Map<number, { x: number; y: number }>; panned: boolean; zoom: number; identity: string | null; generation: number } | null = null, suppressTap = false;
+  const gestureOf = (id: number) => { const b = binding()?.state(); return !!b && (b.dragging === id || b.pinching === id); };
+  const onMove = (e: PointerEvent) => {
+    const start = touchGesture?.starts.get(e.pointerId);
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) >= MAP_TOUCH.slop) touchGesture!.panned = true;
+    const b = binding(); if (b && gestureOf(e.pointerId)) b.dispatch({ type: 'pointer-move', pointerId: e.pointerId, point: { x: e.clientX, y: e.clientY } });
+  };
+  const onEnd = (e: PointerEvent) => {
+    if (touchGesture?.starts.delete(e.pointerId) && !touchGesture.starts.size) {
+      const state = binding()?.state(), zoom = state?.transform.zoom;
+      if (e.type === 'pointerup' && state?.active && state.identity === touchGesture.identity && state.generation === touchGesture.generation && zoom !== undefined && zoom !== touchGesture.zoom) {
+        const language = lang();
+        zoomFeedback(); announce(COPY[language].zoom(zoomText(zoom, language)));
+      }
+      suppressTap = touchGesture.panned; touchGesture = null;
+    }
+    const b = binding(); if (b && gestureOf(e.pointerId)) b.dispatch({ type: 'pointer-end', pointerId: e.pointerId, point: { x: e.clientX, y: e.clientY }, cancelled: e.type !== 'pointerup' });
+  };
+  /** Empty canvas: not a card or another control on it. */
+  const onBackground = (target: EventTarget | null) => !!viewportNode?.contains(target as Node) && !(target as Element).closest(MAP_CONTROL);
+  const onPress = () => { binding()?.dispatch({ type: 'press' }); };
+  // The canvas's own listener takes a background tap's click. One that lands anywhere else activates nothing.
+  const onClick = (e: MouseEvent) => {
+    if (!e.detail || onBackground(e.target)) return;
+    if (binding()?.dispatch({ type: 'click', pointerId: (e as PointerEvent).pointerId, background: false })) { e.preventDefault(); e.stopImmediatePropagation(); }
+  };
+  const onFocusIn = (e: FocusEvent) => { const t = e.target as Element | null; if (t?.closest) { binding()?.focusOwner(!!t.closest('[data-testid="map-region"],[data-map-focus-owner]')); binding()?.dispatch({ type: 'canvas-focus', id: t.closest<HTMLElement>('[data-testid="map-viewport"] button[data-task]')?.dataset.task ?? null }); } };
+  const onBlur = () => binding()?.focusOwner(false);
+  function listen(doc: Document) {
+    if (listening === doc) return;
+    unlisten(); listening = doc;
+    doc.addEventListener('pointermove', onMove); doc.addEventListener('pointerup', onEnd); doc.addEventListener('pointercancel', onEnd);
+    doc.addEventListener('pointerdown', onPress, true); doc.addEventListener('click', onClick, true);
+    doc.addEventListener('focusin', onFocusIn); doc.defaultView?.addEventListener('blur', onBlur);
+  }
+  function unlisten() {
+    const doc = listening; if (!doc) return; listening = null;
+    doc.removeEventListener('pointermove', onMove); doc.removeEventListener('pointerup', onEnd); doc.removeEventListener('pointercancel', onEnd);
+    doc.removeEventListener('pointerdown', onPress, true); doc.removeEventListener('click', onClick, true);
+    doc.removeEventListener('focusin', onFocusIn); doc.defaultView?.removeEventListener('blur', onBlur);
+  }
+
+  /**
+   * The help disclosure's outside-close and Escape behaviour, retired on every repaint, leave or disposal.
+   * Do not collapse on pointerdown: the in-flow disclosure would move the pressed control before pointerup.
+   * A click has a fixed target; for canceled/non-click gestures close after pointerup, with the pending action
+   * surviving a same-reading repaint.
+   */
+  function attachHelp(help: HTMLDetailsElement, summaryHelp: HTMLElement, identity: string) {
+    const outside = (event: Event) => event.target instanceof Node && !help.contains(event.target);
+    const closeOutside = () => { cancelOutside(); if (helpNode?.open && helpIdentity === identity) helpNode.open = false; };
+    const onOutsideDown = (event: PointerEvent) => { if (help.open && outside(event)) { cancelOutside(); outsidePointer = event.pointerId; } };
+    const onOutsideUp = (event: PointerEvent) => {
+      if (outsidePointer !== event.pointerId) return;
+      outsidePointer = null;
+      outsideTimer = setTimeout(closeOutside, 0);
+    };
+    const onOutsideCancel = (event: PointerEvent) => { if (outsidePointer === event.pointerId) closeOutside(); };
+    const onOutsideClick = (event: MouseEvent) => { if (help.open && outside(event)) closeOutside(); };
+    const onHelpKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && help.open) { event.preventDefault(); cancelOutside(); help.open = false; summaryHelp.focus(); } };
+    const doc = help.ownerDocument;
+    doc.addEventListener('pointerdown', onOutsideDown, true); doc.addEventListener('pointerup', onOutsideUp, true);
+    doc.addEventListener('pointercancel', onOutsideCancel, true); doc.addEventListener('click', onOutsideClick, true);
+    help.addEventListener('keydown', onHelpKey);
+    removeHelpListeners = () => { doc.removeEventListener('pointerdown', onOutsideDown, true); doc.removeEventListener('pointerup', onOutsideUp, true); doc.removeEventListener('pointercancel', onOutsideCancel, true); doc.removeEventListener('click', onOutsideClick, true); help.removeEventListener('keydown', onHelpKey); };
+    helpNode = help; helpIdentity = identity;
+  }
+
+  /** After the owner attached an interactive paint: rail height, screen continuity, gestures in flight, pending focus, fade. */
+  function restoreCanvas(viewport: HTMLElement, b: MapInteractionBinding, before: number | null, frame: 'board' | 'rail') {
+    if (frame === 'rail') placeRail(viewport);
+    // A scrolled reader keeps the canvas where it was on screen when header text changes height.
+    const page = viewport.ownerDocument.scrollingElement;
+    if (before !== null && page && page.scrollTop > 0) { const delta = viewport.getBoundingClientRect().top - before; if (Math.abs(delta) >= 1) page.scrollTop += delta; }
+    // An active background drag (and a pinch's second finger) continues on the replacement canvas.
+    for (const pointer of [b.state().dragging, b.state().pinching]) {
+      if (pointer !== null && !viewport.hasPointerCapture(pointer)) {
+        try { viewport.setPointerCapture(pointer); viewport.dataset.dragging = ''; } catch { b.dispatch({ type: 'pointer-end', pointerId: pointer, cancelled: true }); }
+      }
+    }
+    tryFocus(true);
+    measureFade(); updateFade(); // measured only once the owner has attached this root
+  }
+
+  /** The zoom level as one spoken sentence. */
+  const zoomSentence = (zoom: number) => { const language = lang(); return `${COPY[language].zoom(zoomText(zoom, language))}${language === 'zh-CN' ? '。' : '.'}`; };
+  /**
+   * The interactive canvas's own listeners: scoped keys, Tab reveal, the edge fade, pointer/touch gestures and wheel
+   * panning. `panel`: the board's selection panel width over the right edge (0: none). `escape`: a mode that Escape
+   * leaves first (the completion preview); it returns whether it did.
+   */
+  function bindCanvas(viewport: HTMLElement, panel: number, escape: (() => boolean) | null) {
+    // Keys only while the canvas (a card or the empty target) owns focus; never modified/browser keys.
+    viewport.addEventListener('keydown', e => {
+      const target = e.target as HTMLElement, bb = binding();
+      const canvas = target === viewport || target.classList.contains('ap-map-card');
+      if (!bb || !canvas || e.defaultPrevented || e.isComposing) return;
+      const modified = e.ctrlKey || e.metaKey || e.altKey || (e.shiftKey && e.key.startsWith('Arrow'));
+      if (escape && !modified && e.key === 'Escape' && escape()) { e.preventDefault(); return; }
+      if (!bb.dispatch({ type: 'key', key: e.key, canvas, modified, editable: false })) return;
+      e.preventDefault();
+      if (e.key === '+' || e.key === '-') { zoomFeedback(); announce(zoomSentence(bb.state().transform.zoom)); }
+    });
+    // Tab into an off-screen roving card: pan just enough to show it (no selection change). Passive
+    // focus restoration after a repaint (e.g. an unchanged poll) never pans: the reader's pan stays.
+    viewport.addEventListener('focusin', e => {
+      const card = e.target as HTMLElement, bb = binding();
+      if (!bb || restoring || suppressFocusReveal || !card.classList.contains('ap-map-card')) return;
+      const r = card.getBoundingClientRect(), box = viewport.getBoundingClientRect(), inset = 8;
+      const shift = (start: number, end: number, lo: number, hi: number) => start < lo + inset ? lo + inset - start : end > hi - inset ? Math.max(lo + inset - start, hi - inset - end) : 0;
+      // While the selection panel is open it covers the canvas's right edge: stay clear of it.
+      const right = box.right - (panel && bb.state().selected ? panel + MAP_PANEL.margin : 0);
+      const dx = shift(r.left, r.right, box.left, right), dy = shift(r.top, r.bottom, box.top, box.bottom);
+      if (dx || dy) { bb.dispatch({ type: 'pan', x: dx, y: dy }); applyViewport(); }
+      revealInPage(card);
+    });
+    // The fade clears a side while a focused card is in its strip (updateFade); focus moves repaint nothing.
+    viewport.addEventListener('focusin', updateFade);
+    viewport.addEventListener('focusout', () => queueMicrotask(updateFade));
+    // Mouse/pen: a background drag pans; cards are buttons and never start a drag. Touch: one finger
+    // pans from the background or a card (a tap still selects through the card's click), two pinch.
+    // Other controls inside the canvas (Show all tasks) keep their own touch behaviour.
+    viewport.addEventListener('pointerdown', e => {
+      const bb = binding(); if (!bb) return;
+      const control = (e.target as Element).closest(MAP_CONTROL);
+      const touch = e.pointerType === 'touch';
+      if (touch) {
+        if (control && !control.classList.contains('ap-map-card')) return;
+        if (!touchGesture) { const state = bb.state(); touchGesture = { starts: new Map(), panned: false, zoom: state.transform.zoom, identity: state.identity, generation: state.generation }; suppressTap = false; }
+        touchGesture.starts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (touchGesture.starts.size > 1) touchGesture.panned = true;
+        const box = viewport.getBoundingClientRect();
+        bb.dispatch({ type: 'pointer-down', pointerId: e.pointerId, point: { x: e.clientX, y: e.clientY }, background: !control, primary: true, touch: true, origin: { x: box.left, y: box.top } });
+        return;
+      }
+      suppressTap = false;
+      bb.dispatch({ type: 'pointer-down', pointerId: e.pointerId, point: { x: e.clientX, y: e.clientY }, background: !control, primary: e.isPrimary && e.button === 0 && !e.ctrlKey && !e.metaKey });
+    });
+    viewport.addEventListener('click', e => { if (e.detail && onBackground(e.target)) binding()?.dispatch({ type: 'click', background: true }); });
+    viewport.addEventListener('lostpointercapture', e => {
+      // Root replacement detaches this node: that loss is rebound, not a gesture end. Only the
+      // canvas's own capture counts: a card losing a finger's implicit capture to the canvas bubbles here.
+      const bb = binding();
+      if (e.target === viewport && !releasing && viewport.isConnected && bb && gestureOf(e.pointerId)) bb.dispatch({ type: 'pointer-end', pointerId: e.pointerId, cancelled: true });
+    });
+    // A long press must never open the platform's callout or text selection over the canvas.
+    viewport.addEventListener('contextmenu', e => { if (touchGesture) e.preventDefault(); });
+    // Wheel/trackpad pans inside the canvas only. Ctrl/Cmd (browser zoom, pinch) is left alone.
+    viewport.addEventListener('wheel', e => {
+      const bb = binding(); if (!bb || e.ctrlKey || e.metaKey) return;
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewport.clientHeight : 1;
+      const dx = (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * unit, dy = (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * unit;
+      if (bb.dispatch({ type: 'pan', x: -dx, y: -dy })) e.preventDefault();
+    }, { passive: false });
+  }
+
+  /** Starts a paint: the previous one's help listeners and card names end with it. Its help stays open for the same reading. */
+  function beginPaint(into: HTMLElement | null) {
+    reopenHelp = helpNode?.open ? helpIdentity : null;
+    removeHelpListeners(); removeHelpListeners = () => {}; helpNode = null;
+    baseNames = new Map();
+    if (!into) return;
+    // The owner restores focus synchronously after attaching this paint's root; this microtask runs
+    // after that, so the restoration's focusin is recognised as passive.
+    restoring = true; queueMicrotask(() => { restoring = false; });
+    if (binding()) { listen(into.ownerDocument); speech.useDocument(into.ownerDocument); }
+  }
+  /** The paint's new region, before anything is drawn in it. */
+  function useRegion(region: HTMLElement) { regionNode = region; motionCounts = null; }
+  /** What this paint may move (null: nothing), once its arrows are drawn. */
+  function setMotion(counts: { arrows: number; flows: number } | null) { motionCounts = counts; applyMotion(binding()?.state().transform.zoom ?? 0); }
+  /** Canvas height for the full layout, and the rail's last known top so the first frame already has the right height. */
+  function sizeCanvas(viewport: HTMLElement, layout: MapLayout, frame: 'board' | 'rail', coarse: boolean) {
+    // Reserve space above and below a full-size row so a drag can start on the canvas.
+    const paddedRow = singleRow(layout) && (frame === 'board' || coarse);
+    const content = !layout.order.length ? 180 : paddedRow
+      ? layout.metrics.height + 2 * 48
+      : Math.ceil(layout.height * (coarse ? 1 : MAP_ZOOM.readable) + 2 * mapFrameInset(frame, coarse));
+    viewport.style.height = mapViewportHeight(frame, coarse, content);
+    if (frame === 'rail' && railTop !== null) viewport.style.setProperty('--ap-map-top', `${railTop}px`);
+  }
+  /** The one toolbar of an interactive map. The paint adds its help disclosure after it. */
+  function mapToolbar(o: { fit: string; viewSwitch?: HTMLElement; follow?: { label: string; enabled: boolean } }) {
+    const language = lang(), c = COPY[language], st = binding()!.state(), zoom = st.transform.zoom;
+    const toolbar = testid(el('div', 'ap-map-toolbar'), 'map-toolbar');
+    toolbar.setAttribute('role', 'group');
+    toolbar.setAttribute('aria-label', c.mapView);
+    const zoomBy = (factor: number) => { const bb = binding(); if (bb?.dispatch({ type: 'zoom', factor })) { zoomFeedback(); announce(zoomSentence(bb.state().transform.zoom)); } };
+    const zoomSet = el('div', 'ap-map-tool-set');
+    zoomNode = testid(el('span', 'ap-map-zoom', zoomText(zoom, language)), 'map-zoom-level');
+    zoomNode.hidden = true;
+    zoomNode.setAttribute('aria-label', c.zoom(zoomText(zoom, language)));
+    zoomSet.append(mapTool('map-zoom-out', 'zoom-out', c.zoomOut, () => zoomBy(1 / MAP_ZOOM.step)), mapTool('map-zoom-in', 'zoom-in', c.zoomIn, () => zoomBy(MAP_ZOOM.step)));
+    if (o.viewSwitch) toolbar.append(o.viewSwitch);
+    toolbar.append(zoomSet, mapTool('map-fit-all', 'fit', o.fit, () => binding()?.dispatch({ type: 'fit' })),
+      mapTool('map-focus-current', 'current', c.current, () => binding()?.dispatch({ type: 'current' })));
+    if (o.follow) {
+      const follow = mapTool('map-follow-working', 'follow', o.follow.label, () => binding()?.dispatch({ type: 'follow' }), true);
+      follow.setAttribute('aria-label', o.follow.label);
+      follow.title = o.follow.label;
+      follow.setAttribute('aria-pressed', String(!!st.following));
+      follow.disabled = !o.follow.enabled;
+      toolbar.append(follow);
+    }
+    toolbar.append(zoomNode);
+    return toolbar;
+  }
+  /** Slot coordinates are unpadded; the world carries PAD of padding on every side. */
+  function placeWorld(world: HTMLElement, at: MapInteractionState['transform']) {
+    world.style.transform = `translate(${at.x - PAD * at.zoom}px,${at.y - PAD * at.zoom}px) scale(${at.zoom})`;
+    world.style.setProperty('--ap-map-zoom', String(at.zoom));
+  }
+  /** The layer every card and arrow sits on, the size of the full layout; transformed only in an interactive map. */
+  function mapWorld(width: number, height: number) {
+    const world = testid(el('div', 'ap-map-world'), 'map-world'), b = binding();
+    world.style.width = `${width}px`; world.style.height = `${height}px`;
+    if (b) { world.style.transformOrigin = '0 0'; placeWorld(world, b.state().transform); }
+    return world;
+  }
+  /** A card's name without its relation to the selection, and what a press on it does. */
+  function bindCard(card: HTMLButtonElement, id: string, name: string, activate: () => void) {
+    baseNames.set(id, name);
+    // A click whose press moved focus onto this card has already had its name spoken.
+    card.onpointerdown = () => { speech.pointed(document.activeElement === card ? null : id); };
+    card.onclick = e => {
+      // The click a browser may still deliver after a finger panned or pinched is not a tap.
+      if (binding() && suppressTap && e.detail > 0) { suppressTap = false; speech.pointed(null); return; }
+      activate(); speech.pointed(null);
+    };
+  }
+  /** Map help: a native disclosure that stays open across repaints of the same reading. */
+  function helpDisclosure(title: string, identity: string) {
+    const help = testid(el('details', 'ap-map-help'), 'map-help');
+    help.open = reopenHelp === identity && (binding()?.state().active ?? true);
+    const summary = testid(el('summary', 'ap-map-help-trigger', '?'), 'map-help-trigger');
+    summary.setAttribute('aria-label', title);
+    summary.title = title;
+    const body = el('div', 'ap-map-help-body');
+    help.append(summary, body);
+    attachHelp(help, summary, identity);
+    return { help, summary, body };
+  }
+  /**
+   * Puts a drawn paint into its host. `shown`: the slots of the shown cards; `covered`: the selection panel is over the
+   * right edge. Returns where the same reading's canvas sat on screen before, for `restoreCanvas`.
+   */
+  function placePaint(into: HTMLElement, region: HTMLElement, viewport: HTMLElement, world: HTMLElement | null, key: string, layout: MapLayout | null, shown: Iterable<{ x: number } | undefined>, covered: boolean) {
+    const b = binding();
+    // Screen continuity: where the same plan's canvas sat before this repaint (old root still attached).
+    const before = b && painted.key === key && painted.viewport?.isConnected ? painted.viewport.getBoundingClientRect().top : null;
+    viewportNode = viewport; worldNode = world; if (!b) zoomNode = null;
+    painted = { key, viewport };
+    into.replaceChildren(region);
+    if (layout && b) {
+      let left = Infinity, right = -Infinity;
+      for (const slot of shown) if (slot) { left = Math.min(left, slot.x); right = Math.max(right, slot.x + layout.metrics.width); }
+      fade = Number.isFinite(left) ? { left, right, layout, covered, width: 0, height: 0 } : null;
+    } else fade = null;
+    measureFade(); updateFade();
+    return before;
+  }
+  /** A paint without a canvas (loading, unavailable, failed). */
+  function placeEmpty(into: HTMLElement, region: HTMLElement) {
+    viewportNode = worldNode = zoomNode = null; painted = { key: '', viewport: null };
+    into.replaceChildren(region);
+  }
+  /** Runs once the owner has attached this paint's root, before display. */
+  function whenAttached(viewport: HTMLElement, run: () => void) {
+    const attached = () => { if (!viewport.isConnected) return false; run(); return true; };
+    queueMicrotask(() => { if (!attached()) requestAnimationFrame(attached); });
+  }
+
+  /** Applies one action-local controller command. */
+  function command(c: MapInteractionCommand) {
+    switch (c.type) {
+      case 'viewport': scheduleViewport(); break;
+      case 'selection':
+        speech.selecting(c.id);
+        markSelected(c.id);
+        break;
+      case 'announce': speech.queueSpeech(c.text, c.message); break;
+      case 'focus': {
+        speech.focusing(c.id);
+        // Focus now (keyboard moves feel immediate), and again after a repaint in this same turn:
+        // the owner restores its pre-paint focus after replacing the root. The action always ends
+        // with this turn (after any repaint's restore has run), consumed or not: a missing target
+        // or a placeholder paint can never leave it waiting for a later poll.
+        const want = pendingFocus = { id: c.id, generation: c.generation, reveal: c.reveal };
+        tryFocus(false);
+        queueMicrotask(() => queueMicrotask(() => { if (pendingFocus === want) pendingFocus = null; }));
+        break;
+      }
+      case 'capture': capture(c.pointerId, c.capture); break;
+      default: break; // filters and list reveal are frame state, owned by the frame
+    }
+  }
+
+  function dispose() {
+    revokeMotion(); regionNode = null;
+    unlisten(); speech.clearAnnouncements(); clearHelp();
+    if (frame) cancelAnimationFrame(frame); frame = 0;
+    clearTimeout(zoomTimer);
+    viewportNode = worldNode = zoomNode = null; pendingFocus = null; painted = { key: '', viewport: null };
+  }
+
+  return {
+    /** Prefix of this frame's element ids. */
+    uid, binding,
+    beginPaint, useRegion, sizeCanvas, mapToolbar, bindCanvas, mapWorld, setMotion, bindCard, helpDisclosure, placePaint, placeEmpty, whenAttached, restoreCanvas,
+    command, revokeMotion, clearHelp, clearAnnouncements: speech.clearAnnouncements, dispose,
+  };
+}
+export type MapCanvas = ReturnType<typeof createMapCanvas>;

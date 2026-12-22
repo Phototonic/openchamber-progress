@@ -6,7 +6,8 @@ import { mapCoarsePointer, mapFitLimit, mapFrameInset, type MapInteractionBindin
 import { CARD_METRICS, PAD } from './dependency-map-drawing.ts';
 import { DependencyMapInteraction, MAP_TOUCH, mapAnnouncementText, type MapInteractionCommand } from './dependency-map-interaction.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
-import { createDependencyMapView, type ChangeMapViewInput } from './dependency-map-view.ts';
+import type { ChangeMapViewInput } from './dependency-map-change.ts';
+import { createDependencyMapView } from './dependency-map-view.ts';
 import type { ItemView } from './model.ts';
 import type { ChangeMapModel, ChangeMapRenderer } from './openspec-map-view.ts';
 

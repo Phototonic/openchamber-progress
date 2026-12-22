@@ -1,11 +1,14 @@
-// What a screen reader hears from the map: the frame's live region, and a focused card that keeps its identity
-// and its words across a repaint.
+// What a screen reader hears from the map: the frame's live region and its queue, and a focused card that keeps
+// its identity and its words across a repaint.
+import type { MapInteractionBinding } from './dependency-map-canvas.ts';
+import { mapAnnouncementText, type MapAnnouncement } from './dependency-map-interaction.ts';
+import type { InterfaceLanguage } from './i18n.ts';
 
 /**
  * The frame's one polite live region, appended to `<body>` outside every repainted root. Created
  * only by a map-capable frame (Work Status never mounts the view). Repaints never write to it.
  */
-export function mapAnnouncer(doc: Document) {
+function mapAnnouncer(doc: Document) {
   let node = doc.querySelector<HTMLElement>('[data-testid="map-announcer"]');
   if (!node) {
     node = doc.createElement('div');
@@ -25,7 +28,7 @@ export function missingMapPreviewFocus(root: HTMLElement, id: string): HTMLEleme
     ?? root.querySelector<HTMLElement>('[data-testid="plan-view-map"] button');
 }
 
-export const deferredCardSpeech = new WeakMap<HTMLButtonElement, { description: string | null; label: string | null }>();
+const deferredCardSpeech = new WeakMap<HTMLButtonElement, { description: string | null; label: string | null }>();
 export function restoreCardSpeech(card: HTMLButtonElement) {
   const deferred = deferredCardSpeech.get(card);
   if (!deferred) return;
@@ -81,4 +84,93 @@ export function preserveMapFocus(previous: HTMLElement, next: HTMLElement) {
   active.onclick = fresh.onclick;
   parent.moveBefore(active, fresh);
   fresh.remove();
+}
+
+export interface MapSpeechSource {
+  /** The painted map's controller, or null for a read-only map, which says nothing. */
+  binding: () => MapInteractionBinding | null;
+  language: () => InterfaceLanguage;
+  /** The frame words its announcements itself (a change's map): their text is final. */
+  ownWords: () => boolean;
+  /** The painted card of a task. */
+  card: (id: string) => HTMLButtonElement | null;
+}
+/** One frame's spoken messages: the live region, the queued controller message and what a press or selection already said. */
+export function createMapSpeech(source: MapSpeechSource) {
+  const { binding, language: lang } = source;
+  let announcer: HTMLElement | null = null;
+  // Latest announcement token and its deferred repeat frame, if any.
+  let spoken = 0, speakFrame = 0;
+  // Controller speech waits one task (after this turn's focus and any repaint's restore; a timer, not
+  // an animation frame, so a throttled window can't hold it back). A
+  // selection description is dropped when its own card took focus: the card's name already says
+  // it, so it is spoken once (from the focus), not twice. Everything else is spoken.
+  let speech: { text: string; message?: MapAnnouncement; selection: string | null; focus: string | null; identity: string | null; generation: number; timer: ReturnType<typeof setTimeout> | undefined } | null = null;
+  // The task a `selection` command named in this turn (cleared at the end of the turn), and the
+  // card a pointer press just moved focus onto (cleared once its click has dispatched).
+  let turnSelection: string | null = null, pointerFocused: string | null = null;
+
+  function dropSpeech() { if (speech) clearTimeout(speech.timer); speech = null; }
+  function clearAnnouncements() {
+    dropSpeech(); turnSelection = pointerFocused = null;
+    if (speakFrame) cancelAnimationFrame(speakFrame);
+    speakFrame = 0; spoken++;
+    if (announcer?.textContent) announcer.textContent = '';
+  }
+  function queueSpeech(text: string, message?: MapAnnouncement) {
+    const b = binding(); if (!b || !text) return;
+    dropSpeech();
+    const { identity, generation } = b.state();
+    // Reconcile can emit the first List → Map selection before render supplies its
+    // ready picture. Resolve the title at delivery, not against the loading input.
+    const item = { text, message, selection: turnSelection, focus: null as string | null, identity, generation, timer: undefined as ReturnType<typeof setTimeout> | undefined };
+    if (item.selection && item.selection === pointerFocused) item.focus = item.selection;
+    item.timer = setTimeout(() => {
+      if (speech !== item) return;
+      speech = null;
+      const now = binding()?.state();
+      if (!now?.active || now.identity !== item.identity || now.generation !== item.generation) return;
+      const active = document.activeElement as HTMLElement | null;
+      // Only the selection description itself ("<title>. <state>. …") can be dropped.
+      if (item.message?.kind === 'selection' && item.selection && item.focus === item.selection && document.hasFocus() && active?.matches('.ap-map-card') && active.dataset.task === item.selection) return;
+      // A change's map words its own announcements (artifacts, not tasks): its text is final.
+      const text = item.message && !source.ownWords() ? mapAnnouncementText(item.message, lang()) : item.text;
+      const card = item.message?.kind === 'selection' && item.selection && !source.ownWords()
+        ? source.card(item.selection) : null;
+      const unlock = card && (deferredCardSpeech.get(card)?.description ?? card.getAttribute('aria-description'));
+      announce(unlock ? `${text}${lang() === 'zh-CN' ? '' : ' '}${unlock}` : text);
+    }, 0);
+    speech = item;
+  }
+
+  function announce(raw: string) {
+    const node = announcer, b = binding(); if (!node || !raw || !b) return;
+    const text = raw;
+    dropSpeech(); // a direct outcome (zoom, pan) is newer than any queued controller message
+    // A newer message always wins: it cancels any deferred repeat still waiting for its frame.
+    const token = ++spoken;
+    if (speakFrame) { cancelAnimationFrame(speakFrame); speakFrame = 0; }
+    if (node.textContent !== text) { node.textContent = text; return; }
+    // Same words again still speak: clear, then set on the next frame. The repeat belongs to this
+    // action only: leaving Map, a reading change, retirement or disposal drops it.
+    const { identity, generation } = b.state();
+    node.textContent = '';
+    speakFrame = requestAnimationFrame(() => {
+      speakFrame = 0;
+      const now = binding()?.state();
+      if (token === spoken && announcer === node && now?.active && now.identity === identity && now.generation === generation) node.textContent = text;
+    });
+  }
+
+  return {
+    announce, queueSpeech, clearAnnouncements,
+    /** An interactive paint in this document: its live region from now on. */
+    useDocument(doc: Document) { announcer = mapAnnouncer(doc); },
+    /** Remembered for this turn only, so the following announcement can be matched to it. */
+    selecting(id: string | null) { turnSelection = id; queueMicrotask(() => { turnSelection = null; }); },
+    /** A focus action on the card a queued selection description names. */
+    focusing(id: string | null) { if (speech?.selection && speech.selection === id) speech.focus = id; },
+    /** A press moved focus onto this card (null: it did not, or its click has dispatched). */
+    pointed(id: string | null) { pointerFocused = id; },
+  };
 }
