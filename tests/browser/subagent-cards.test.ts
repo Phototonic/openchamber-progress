@@ -23,8 +23,8 @@ const NOW = Date.UTC(2026, 11, 9, 14, 32);
 const MIN = 60_000;
 const LIVE = new Set<SubagentChip>(['running', 'waiting', 'idle']);
 const ran = (chip: SubagentChip, extra: Partial<SubagentEntry['ran']> = {}): SubagentEntry['ran'] => ({
-  kind: chip === 'running' ? 'active' : chip === 'unconfirmed' ? 'unknown' : chip, chip,
-  label: { waiting: 'Waiting for an answer', running: 'Running', failed: 'Failed: SyntheticFailure', interrupted: 'Interrupted: stopped by the user', finished: 'Finished', idle: 'Idle now; outcome unknown', unconfirmed: 'Launch requested; not confirmed yet', unknown: 'Outcome unknown' }[chip],
+  kind: chip === 'running' ? 'active' : chip === 'unconfirmed' || chip === 'replaced' ? 'unknown' : chip, chip,
+  label: { waiting: 'Waiting for an answer', running: 'Running', failed: 'Failed: SyntheticFailure', interrupted: 'Interrupted: stopped by the user', finished: 'Finished', idle: 'Idle now; outcome unknown', unconfirmed: 'Launch requested; not confirmed yet', replaced: 'Replaced by a newer record', unknown: 'Outcome unknown' }[chip],
   time: { at: NOW - 5 * MIN, prefix: LIVE.has(chip) ? 'started ' : chip === 'unconfirmed' ? 'request sent ' : '', kind: LIVE.has(chip) ? 'start' : chip === 'unconfirmed' ? 'request' : 'end' },
   duration: chip === 'finished' || chip === 'failed' ? { ms: 3 * MIN, fromDispatch: false } : null, source: 'event', ...extra,
 });
@@ -45,18 +45,18 @@ test('one card per sub-agent: state order, the quiet group follows the count, ru
   const waiting = entry('waiting', { runId: null, key: 'host-W' });
   const failed = entry('failed'), running = entry('running'), idle = entry('idle'), interrupted = entry('interrupted');
   const hostUnknown = entry('unknown', { runId: null, key: 'host-U', ran: ran('unknown', { label: 'State unknown', time: null }) });
-  const finished = entry('finished'), unconfirmed = entry('unconfirmed'), unknown = entry('unknown');
+  const finished = entry('finished'), unconfirmed = entry('unconfirmed'), unknown = entry('unknown'), replaced = entry('replaced');
   const again = entry('finished', { now: { kind: 'active', label: 'Running' } });
   const waitingAgain = entry('finished', { now: { kind: 'waiting', label: 'Waiting for permission' } });
   const pagedFailed = entry('failed');
-  const section = board({ featured: [running, again, hostUnknown, finished, waiting], earlier: [interrupted, unknown, idle, failed, unconfirmed, waitingAgain, pagedFailed], earlierTotal: 7,
+  const section = board({ featured: [running, again, hostUnknown, finished, waiting], earlier: [interrupted, unknown, idle, failed, unconfirmed, replaced, waitingAgain, pagedFailed], earlierTotal: 8,
     summary: [{ kind: 'running', count: 2, partial: false, text: '2 running' }, { kind: 'finished', count: 1, partial: false, text: '1 finished' }, { kind: 'unknown', count: 2, partial: false, text: '2 unknown' }] });
   assert.deepEqual(cardsOf(section).map(c => c.dataset.testid), [waiting, waitingAgain, failed, pagedFailed, running, again, idle, interrupted, hostUnknown].map(e => `subagent-row-${e.key}`),
     'waiting, failed, running, idle, interrupted, then host-only unknown; within a state the existing order');
   assert.deepEqual(cardsOf(section).map(c => c.dataset.chip), ['waiting', 'waiting', 'failed', 'failed', 'running', 'running', 'idle', 'interrupted', 'unknown']);
   const group = groupOf(section)!;
   assert.equal(group.tagName, 'DETAILS');
-  assert.deepEqual(group.querySelector('.ap-sub-quiet')!.children.map(c => c.dataset.testid), [finished, unknown, unconfirmed].map(e => `subagent-row-${e.key}`));
+  assert.deepEqual(group.querySelector('.ap-sub-quiet')!.children.map(c => c.dataset.testid), [finished, unknown, unconfirmed, replaced].map(e => `subagent-row-${e.key}`));
   assert.equal(group.querySelector('.ap-sub-quiet')!.getAttribute('aria-label'), 'Finished and unknown sub-agents');
   const againCard = cardsOf(section).find(c => c.dataset.testid === `subagent-row-${again.key}`)!;
   assert.deepEqual([againCard.dataset.ran, againCard.dataset.now], ['finished', 'active'], 'the recorded run is unchanged');
@@ -70,9 +70,9 @@ test('one card per sub-agent: state order, the quiet group follows the count, ru
 
 test('chip words for every chip in English, Russian and Simplified Chinese', () => {
   const words: Record<string, Record<SubagentChip, string>> = {
-    en: { waiting: 'Waiting for you', running: 'Running', failed: 'Failed', interrupted: 'Interrupted', finished: 'Finished', unknown: 'Unknown', idle: 'Idle', unconfirmed: 'Not confirmed' },
-    ru: { waiting: 'Ждёт вас', running: 'Выполняется', failed: 'Ошибка', interrupted: 'Прерван', finished: 'Завершён', unknown: 'Неизвестно', idle: 'Бездействует', unconfirmed: 'Не подтверждён' },
-    'zh-CN': { waiting: '等待你处理', running: '运行中', failed: '失败', interrupted: '已中断', finished: '已结束', unknown: '未知', idle: '空闲', unconfirmed: '未确认' },
+    en: { waiting: 'Waiting for you', running: 'Running', failed: 'Failed', interrupted: 'Interrupted', finished: 'Finished', unknown: 'Unknown', idle: 'Idle', unconfirmed: 'Not confirmed', replaced: 'Replaced' },
+    ru: { waiting: 'Ждёт вас', running: 'Выполняется', failed: 'Ошибка', interrupted: 'Прерван', finished: 'Завершён', unknown: 'Неизвестно', idle: 'Бездействует', unconfirmed: 'Не подтверждён', replaced: 'Заменён' },
+    'zh-CN': { waiting: '等待你处理', running: '运行中', failed: '失败', interrupted: '已中断', finished: '已结束', unknown: '未知', idle: '空闲', unconfirmed: '未确认', replaced: '已取代' },
   };
   for (const [locale, table] of Object.entries(words)) for (const [chip, word] of Object.entries(table) as [SubagentChip, string][]) {
     const e = entry(chip, chip === 'unknown' ? { runId: null, key: `host-${serial}` } : {});

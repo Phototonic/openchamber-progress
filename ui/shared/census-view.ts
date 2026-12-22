@@ -34,7 +34,7 @@ const EN = {
   history: 'From the host’s session history: the session’s last completed run, not a specific dispatch.',
   host: 'What OpenChamber lists for this session now.',
   },
-  chip: { waiting: 'Waiting for you', running: 'Running', failed: 'Failed', interrupted: 'Interrupted', finished: 'Finished', unknown: 'Unknown', idle: 'Idle', unconfirmed: 'Not confirmed' } as Record<SubagentChip, string>,
+  chip: { waiting: 'Waiting for you', running: 'Running', failed: 'Failed', interrupted: 'Interrupted', finished: 'Finished', unknown: 'Unknown', idle: 'Idle', unconfirmed: 'Not confirmed', replaced: 'Replaced' } as Record<SubagentChip, string>,
   claim: { done: 'done', partial: 'partly done', blocked: 'blocked' },
   status: { pending: 'not started', working: 'in progress', blocked: 'blocked', done: 'done', skipped: 'skipped' },
   after: (d: string) => ` · ${d} after launch`, took: (d: string) => ` · took ${d}`,
@@ -75,7 +75,7 @@ const EN = {
 };
 const RU: typeof EN = {
   source: { event: 'Состояние запуска из OpenChamber.', dispatch: 'OpenChamber ещё не подтвердил результат.', history: 'Последний завершённый запуск сессии, не обязательно для этой задачи.', host: 'Что OpenChamber сейчас показывает для этой сессии.' },
-  chip: { waiting: 'Ждёт вас', running: 'Выполняется', failed: 'Ошибка', interrupted: 'Прерван', finished: 'Завершён', unknown: 'Неизвестно', idle: 'Бездействует', unconfirmed: 'Не подтверждён' },
+  chip: { waiting: 'Ждёт вас', running: 'Выполняется', failed: 'Ошибка', interrupted: 'Прерван', finished: 'Завершён', unknown: 'Неизвестно', idle: 'Бездействует', unconfirmed: 'Не подтверждён', replaced: 'Заменён' },
   claim: { done: 'выполнено', partial: 'частично выполнено', blocked: 'заблокировано' },
   status: { pending: 'ожидает', working: 'в работе', blocked: 'заблокирована', done: 'выполнена', skipped: 'пропущена' },
   after: d => ` · ${d} после отправки`, took: d => ` · длительность ${d}`,
@@ -114,7 +114,7 @@ const RU: typeof EN = {
 };
 const ZH: typeof EN = {
   source: { event: 'OpenChamber 提供的运行状态。', dispatch: 'OpenChamber 尚未确认结果。', history: '该会话最后一次完成的运行，不一定属于此任务。', host: 'OpenChamber 当前为此会话列出的状态。' },
-  chip: { waiting: '等待你处理', running: '运行中', failed: '失败', interrupted: '已中断', finished: '已结束', unknown: '未知', idle: '空闲', unconfirmed: '未确认' },
+  chip: { waiting: '等待你处理', running: '运行中', failed: '失败', interrupted: '已中断', finished: '已结束', unknown: '未知', idle: '空闲', unconfirmed: '未确认', replaced: '已取代' },
   claim: { done: '已完成', partial: '部分完成', blocked: '受阻' },
   status: { pending: '未开始', working: '进行中', blocked: '受阻', done: '已完成', skipped: '已跳过' },
   after: d => ` · 派发后 ${d}`, took: d => ` · 耗时 ${d}`,
@@ -163,7 +163,7 @@ const mark = () => { const m = el('span', 'ap-obs-mark'); m.setAttribute('aria-h
  */
 export const inSubagentGroup = (e: Pick<SubagentEntry, 'runId' | 'now' | 'ran'>) => !!e.runId && !e.now && (e.ran.kind === 'finished' || e.ran.kind === 'unknown');
 /** Card order: what wants the reader first. Differs from the count line's order on purpose. */
-const ORDER: Record<SubagentChip, number> = { waiting: 0, failed: 1, running: 2, idle: 3, interrupted: 4, unknown: 5, unconfirmed: 5, finished: 6 };
+const ORDER: Record<SubagentChip, number> = { waiting: 0, failed: 1, running: 2, idle: 3, interrupted: 4, unknown: 5, unconfirmed: 5, replaced: 5, finished: 6 };
 /** The shown rows that are cards, by state; within a state the roster's own order holds (stable sort). */
 export const subagentCards = <T extends SubagentEntry>(rows: readonly T[]) => rows.filter((e) => !inSubagentGroup(e)).sort((a, b) => ORDER[entryChip(a)] - ORDER[entryChip(b)]);
 

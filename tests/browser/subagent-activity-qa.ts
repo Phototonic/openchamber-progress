@@ -400,6 +400,24 @@ try {
   await shot('panel', 'subagents-line-nothing-running-320', 4000, true);
   await evaluate(`qa.set('M-live',{activity:'running'});qa.runs.M.useful=qa.runs.M.saved;qa.bump();qa.push('sessions');true`);
   await wait('panel', `d.querySelector('[data-testid="subagent-count"] [data-kind="running"]') && d.querySelector('${row('M-live')}')`, 'many children restored');
+  // A run cut off by a restart, whose child has a newer record: not live, not counted, and named in every language.
+  await evaluate(`qa.set('M-live',{activity:'idle'});qa.runs.M.saved=qa.runs.M.useful;n=1000;qa.runs.M.useful=[{...run('M','R1','running',{ago:12,plan:'plan-many',description:'Check the largest tables',agent:'migrator'}),superseded:true},run('M','R2','succeeded',{ago:20,plan:'plan-many',description:'Copy the small tables',agent:'migrator'})];qa.runs.M.history=[{...history('M','R1',{description:'Check the largest tables'}),ran:{...qa.runs.M.useful[1].ran,dispatchState:'historical',startedAt:null,provenance:'native-session',eventId:null,sequence:null}}];qa.bump();qa.push('sessions');true`);
+  await wait('panel', `d.querySelector('[data-testid="subagent-count-more"]')?.textContent==='2 finished' && !d.querySelector('[data-testid="subagent-count"] [data-kind="running"]')`, 'replaced run not counted');
+  await show('panel', 280);
+  await wait('panel', `d.querySelector('[data-testid="observed-more"] > summary')`, 'quiet group at 280 px');
+  if (!await guest('panel', `return d.querySelector('${group}').open`)) await click('panel', '[data-testid="observed-more"] > summary');
+  for (const [locale, chip, label] of [['en', 'Replaced', 'Replaced by a newer record'], ['ru', 'Заменён', 'Заменён более новой записью'], ['zh-CN', '已取代', '已由较新的记录取代']] as const) for (const theme of ['light', 'dark']) {
+    await evaluate(`qa.locale='${locale}';qa.${theme}();true`);
+    await wait('panel', `d.querySelector('${row('R1')} .ap-sub-chip-word')?.firstChild.textContent===${javascriptLiteral(chip)}`, `replaced chip ${locale}`);
+    await guest('panel', `d.querySelector('${row('R1')} details').open=true;return true`);
+    const card = await guest<{ chip: string; ran: string; quiet: boolean; overflow: boolean }>('panel', `const r=d.querySelector('${row('R1')}');return {chip:r.dataset.chip,ran:r.querySelector('[data-fact="ran"] .ap-obs-label').textContent,quiet:!!r.closest('${group}'),overflow:d.documentElement.scrollWidth>d.documentElement.clientWidth}`);
+    check(`replaced run at 280 px ${locale} ${theme}: quiet, named, no overflow`, card.chip === 'replaced' && card.ran === label && card.quiet && !card.overflow, card);
+    await shot('panel', `subagents-replaced-280-${locale}-${theme}`, 4000, true);
+  }
+  await evaluate(`qa.locale='en';qa.light();qa.set('M-live',{activity:'running'});qa.runs.M.useful=qa.runs.M.saved;qa.runs.M.history=[];qa.bump();qa.push('sessions');true`);
+  await show('panel', 320);
+  await wait('panel', `d.querySelector('[data-testid="subagent-count"] [data-kind="running"]') && d.querySelector('${row('M-live')}')`, 'many children restored after the replaced run');
+  if (await guest('panel', `return d.querySelector('${group}').open`)) { await click('panel', '[data-testid="observed-more"] > summary'); await wait('panel', `!d.querySelector('${group}').open`, 'quiet group closed after the replaced run'); }
   // 51 recorded children, all finished; the first page holds 50. The host lists the unloaded Q50 as
   // running again: its Running row may be a recorded child, so it adds no count, yet the line must
   // not say nothing is running above it (rail and board).
