@@ -319,6 +319,28 @@ test('the identity tells clones apart, survives writes and ends when the store i
   assert.deepEqual(await store.mark(), { ok: false, reason: 'conflict' });
 });
 
+test('a store that was found earlier sees a later change of its metadata and redirect', { skip: skipWindows }, async () => {
+  const dir = project();
+  const metadata = path.join(dir, '.beads', 'metadata.json');
+  const store = await ready(stores.find({ directory: dir }));
+  const before = await store.mark();
+  writeFileSync(metadata, JSON.stringify({ ...METADATA, note: 'same store' }));
+  const after = await store.mark();
+  assert.ok(before.ok && after.ok);
+  assert.notEqual(after.mark, before.mark);
+  assert.deepEqual(after, await (await ready(stores.find({ directory: dir }))).mark());
+  writeFileSync(metadata, JSON.stringify({ ...METADATA, dolt_mode: 'server' }));
+  assert.deepEqual(await store.mark(), { ok: false, reason: 'store-not-embedded' });
+  assert.deepEqual(await store.contents(), { state: 'refused', reason: 'store-not-embedded' });
+  writeFileSync(metadata, JSON.stringify({ ...METADATA, project_id: '00000000-0000-4000-8000-000000000000' }));
+  assert.deepEqual(await store.mark(), { ok: false, reason: 'conflict' });
+  writeFileSync(metadata, JSON.stringify(METADATA));
+  assert.equal((await store.mark()).ok, true);
+  const other = project();
+  writeFileSync(path.join(dir, '.beads', 'redirect'), path.join(other, '.beads'));
+  assert.deepEqual(await store.mark(), { ok: false, reason: 'store-outside-projects' });
+});
+
 test('the mark follows every file that is copied, the metadata and the redirect, and nothing else', { skip: skipWindows }, async () => {
   const other = project();
   const dir = redirect(folder(), `${other}/.beads`);
