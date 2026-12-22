@@ -253,6 +253,18 @@ if(arg('--server-worker')) {
       check('no-final-credentials',(await client.credential.list()).length===0);check('no-remote-provider-access',!records().some(e=>e.type==='forbidden-http'));check('no-browser-exceptions',browser.console().exceptions===0);
       results.calls=calls.map(({input,...call})=>({...call,input:JSON.parse(JSON.stringify(input).replaceAll(root,'<fixture>'))}));results.screenshots=browser.screenshots();
       results.pass=true;results.phase='complete';results.limits=['Linux web only; not Electron, Windows, relay or screen-reader certification','not distinguishable from receipt alone','JSON error data is not native host error state','document capture diagnostic comes from a subsequent read, not the accepted receipt'];write('results',results);
+    } else if(process.argv.includes('--pictures')) {
+      phase='pictures';
+      const main=await session('Managed acceptance');await browser.selectSession('Managed acceptance');
+      await prompt(main.id,{name:'agent_progress_report',input:{op:'start',plan:'P-managed',oid:'start',rev:0,title:'Managed acceptance plan',items:[{id:'a',title:'First task',kind:'task',status:'done'},{id:'b',title:'Second task',kind:'task',status:'working'}]}});
+      // Each picture stands alone: one view the host changed must not hide the state of the others.
+      results.pictures={};
+      for(const theme of ['light','dark'] as const)for(const surface of ['status','panel','page'] as const){
+        const name=`${surface}-${theme}`;
+        try{await browser.theme(theme);await browser.selectSession('Managed acceptance');await browser.view(surface,1,2,1,name,theme);results.pictures[name]='taken';}
+        catch(e){results.pictures[name]=e instanceof Error?e.message.split('\n')[0].replaceAll(root,'<fixture>').slice(0,256):'failed';await browser.shot(`${name}-failed`).catch(()=>{});}
+      }
+      results.screenshots=browser.screenshots();results.pass=Object.values(results.pictures).every(v=>v==='taken');phase='complete';write('results',results);
     } else {
     phase='scripted-report-three-views';const main=await session('Managed acceptance');await browser.selectSession('Managed acceptance');
     await prompt(main.id,{name:'agent_progress_report',input:{op:'start',plan:'P-managed',oid:'start',rev:0,title:'Managed acceptance plan',source:'docs/plans/synthetic.md',items:[{id:'a',title:'First task',kind:'task',status:'done'},{id:'b',title:'Second task',kind:'task',status:'working'}]}});

@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { expectedHost, expectedOpenCode, fetchRelease, hostReleases, hostSelection, pinProblem, type Release } from '../../scripts/host-releases.ts';
+import { checkLock, expectedHost, expectedOpenCode, fetchRelease, hostReleases, hostSelection, pinProblem, type Release } from '../../scripts/host-releases.ts';
+import { builtWith, releasePin } from '../../scripts/verify-newest.ts';
 import { offlineEnvironment, offlineSupported, runOffline } from '../../scripts/offline.ts';
 import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
 
@@ -48,13 +49,10 @@ test('a pin waits two weeks unless it carries a written reason of its own', () =
 test('host dependencies are pinned by digest and come from the npm registry or the verified archive', () => {
   for (const { openchamber: { version } } of Object.values(hostReleases)) {
     const lock = JSON.parse(file(`tests/fixtures/host-releases/${version}/package-lock.json`));
-    const archive = `file:openchamber-web-${version}.tgz`;
-    assert.deepEqual(lock.packages[''].dependencies, { '@openchamber/web': archive });
-    for (const [name, entry] of Object.entries<any>(lock.packages)) {
-      if (!name || entry.inBundle) continue;
-      assert.match(entry.integrity ?? '', /^sha512-/, name);
-      assert.ok(entry.resolved === archive || entry.resolved.startsWith('https://registry.npmjs.org/'), name);
-    }
+    checkLock(lock, version);
+    const [name] = Object.entries<any>(lock.packages).find(([key, entry]) => key && !entry.inBundle)!;
+    for (const change of [{ integrity: undefined }, { integrity: 'sha1-AAAA' }, { resolved: 'https://packages.example/a.tgz' }, { resolved: undefined }])
+      assert.throws(() => checkLock({ packages: { ...lock.packages, [name]: { ...lock.packages[name], ...change } } }, version));
   }
 });
 
@@ -118,6 +116,35 @@ test('the rehearsal workflow is manual, read-only, bounded and runs the same com
   for (const [, script] of workflow.matchAll(/^ +run: (.+)$/gm)) assert.doesNotMatch(script!, /\$\{\{/);
   assert.match(workflow, /bun run verify:host --pair "\$PAIR"/);
   assert.equal(JSON.parse(file('package.json')).scripts['verify:host'], 'node --experimental-strip-types scripts/verify-host.ts');
+  assert.doesNotMatch(workflow, /--pins|--pictures/, 'the pinned rehearsal takes no other releases');
   const matrix = workflow.match(/pair: \[(.+)\]/)![1]!.split(', ');
   assert.deepEqual(matrix, Object.keys(hostReleases));
+});
+
+test('the newest release is taken only as a published stable release with a digest', () => {
+  const url = 'https://github.com/openchamber/openchamber/releases/download/v9.8.7/openchamber-web-9.8.7.tgz';
+  const file = { name: 'openchamber-web-9.8.7.tgz', browser_download_url: url, digest: `sha256:${'a'.repeat(64)}` };
+  const answer = { tag_name: 'v9.8.7', draft: false, prerelease: false, published_at: '2026-06-01T10:00:00Z', assets: [{ name: 'other.zip' }, file] };
+  const expected = { version: '9.8.7', released: '2026-06-01', url, sha256: 'a'.repeat(64) };
+  assert.deepEqual(releasePin('openchamber', answer), expected);
+  for (const change of [{ tag_name: 'v9.8.7-beta.1' }, { tag_name: 'cli-v9.8.7' }, { draft: true }, { prerelease: true }])
+    assert.throws(() => releasePin('openchamber', { ...answer, ...change }), /published stable release/);
+  assert.throws(() => releasePin('openchamber', { ...answer, assets: [] }), /not among the published files/);
+  assert.throws(() => releasePin('openchamber', { ...answer, assets: [{ ...file, browser_download_url: 'https://downloads.example/openchamber-web-9.8.7.tgz' }] }), /not among/);
+  assert.throws(() => releasePin('openchamber', { ...answer, assets: [{ ...file, digest: null }] }), /no SHA-256/);
+
+  const manifest = { name: '@openchamber/web', version: '9.8.7', dependencies: { '@opencode/client': '5.4.3' } };
+  assert.equal(builtWith(manifest, '9.8.7'), '5.4.3');
+  assert.throws(() => builtWith(manifest, '9.8.6'), /named after/);
+  for (const client of ['^5.4.3', undefined]) assert.throws(() => builtWith({ ...manifest, dependencies: { '@opencode/client': client } }, '9.8.7'), /exact OpenCode version/);
+});
+
+test('the check against the newest release stays advisory', () => {
+  assert.equal(JSON.parse(file('package.json')).scripts['verify:newest'], 'node --experimental-strip-types scripts/verify-newest.ts');
+  for (const workflow of readdirSync(new URL('../../.github/workflows/', import.meta.url)))
+    assert.doesNotMatch(file(`.github/workflows/${workflow}`), /verify[:-]newest/, workflow);
+  for (const [name, command] of Object.entries<string>(JSON.parse(file('package.json')).scripts))
+    if (name !== 'verify:newest') assert.doesNotMatch(command, /verify[:-]newest/, name);
+  for (const script of readdirSync(new URL('../../scripts/', import.meta.url)))
+    if (script !== 'verify-newest.ts') assert.doesNotMatch(file(`scripts/${script}`), /import .*verify-newest|spawn.*verify-newest/, script);
 });
