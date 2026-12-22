@@ -1917,7 +1917,7 @@ Store/binding, progress revision or cleanup conflicts return 409/conflict; missi
 
 A reply is one observed snapshot, not a freshness promise after delivery. Consumers validate the entire identity, requested progress revision and cleanup generation, and only present a complete validated reply for their current reading identity. Capability absence, refused identity, partial/malformed replies and transport/store failures remain explicit unavailable/error states; they cannot be substituted with empty data or merged with another revision. Unsupported services receive no graph request. Refreshing metadata and issuing a new pinned request is distinct from accepting a stale reply.
 
-The dependency map (board Map tab and rail Plan view Map) pairs this graph with complete cached detail at the identical reading identity, progress revision, structural metadata and cleanup state, also checking common item fields and coverage/order. It never uses a failed detail prefix or merges a new header with an old graph. See [Dependency map → Snapshot and geometry](ui.md#snapshot-and-geometry) for frame-local retirement/retry and layout ownership. This adds no wire revision or backend behavior.
+The dependency map (board Map tab and rail Plan view Map) pairs this graph with complete cached detail at the identical reading identity, progress revision, structural metadata and cleanup state, also checking common item fields and coverage/order. It never uses a failed detail prefix or merges a new header with an old graph. See [Dependency map → Snapshot and geometry](ui/map.md#snapshot-and-geometry) for frame-local retirement/retry and layout ownership. This adds no wire revision or backend behavior.
 
 ## Cross-plan prerequisites (`planRelations:1`)
 
@@ -2431,7 +2431,6 @@ seeded. Source binding is source-fixture; session M, directory `/fixture/Alpha`.
 Send SIGTERM/SIGINT to stop owned service processes and remove the disposable roots.
 Rerun to reset all data; never repoint it at a real binding. The built variant uses
 the actual checked-in service entry and temporary descriptor, not setup/install.
-Local execution/results and consumer launch receipt: `evidence/cleanup/backend.md`.
 
 ## DTO meanings
 
@@ -3364,7 +3363,7 @@ OpenChamber 2.7.1 retained its item on ordinary reopening. The local reset
 remains available without closing the rail, and an identical item remains
 ambiguous until the host clears or changes it; see
 [upstream issue #6938](https://github.com/openchamber/openchamber/issues/6938) and
-[the UI contract](ui.md#native-session-entry-and-optional-host-context).
+[the UI contract](ui/summaries-sessions.md#native-session-entry-and-optional-host-context).
 
 ## Sub-agent runs revision 1 — read seam
 

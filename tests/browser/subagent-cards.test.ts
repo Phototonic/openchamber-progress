@@ -1,4 +1,4 @@
-// Sub-agent cards on the fake page (docs/ui.md, Sub-agents): one card per sub-agent with one
+// Sub-agent cards on the fake page (docs/ui/subagents.md, Cards): one card per sub-agent with one
 // chip and one line, the quiet group for finished and unknown runs, and the opened card's facts.
 // Rendered fit, focus and the accessibility tree are checked by subagent-activity-qa.ts.
 import test from 'node:test';

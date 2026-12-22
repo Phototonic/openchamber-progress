@@ -82,6 +82,17 @@ Cancel first owns confirmation focus, if the opener still had focus. Space toggl
 - A downgrade is named as a switch to an older companion, never as an upgrade.
 - Remove capture before uninstalling the extension: the host has no uninstall hook, so nothing is cleaned up automatically. History is always kept.
 
+## Troubleshooting and reporting health
+
+**Settings → Troubleshooting** works even when the normal read fails or Setup is incomplete. The observations are defined in the [contract](../contracts.md#reporting-health-observations).
+
+- Opening it, or **Check again**, makes one bounded read-only check. Delivery, matching load, capture, recorded revision and viewer freshness stay separate. A different load is a warning and does not block authorised reporting. A match is not proof that every instance or child session has the tool.
+- **Copy support summary** is explicit and confirms only after the clipboard accepts. It holds fixed observation values and a version, with no plan text or file paths. Existing lines keep their order and values; new facts are added after them. Nothing is uploaded, cached, repaired or restarted.
+- **Advanced details** (`advanced-details`) is the one place for source and store IDs, binding, plan and structural revisions, paths, capture state and hash, coverage, diagnostics, report authorship and count reasons. Work Status has none of it.
+- A change of account, store, source, selection, filters, search or capture retires the check.
+
+![Troubleshooting with Advanced details expanded at phone width in dark theme (synthetic example)](../images/reporting-health.png)
+
 ## Extension updates
 
 OpenChamber owns updates, in **Settings → Extensions**. No guest shows an update notice, reads a remote version, stores a dismissal or requests `/v1/extension-update` ([retired](../contracts.md#retired-extension-update-route)). Old dismissal data stays unused. See [updates](../setup.md#updates-observations-and-integrity).

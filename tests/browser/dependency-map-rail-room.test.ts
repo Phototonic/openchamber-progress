@@ -1,4 +1,4 @@
-// The rail map's canvas height leaves room for the rail footer bar (docs/ui.md, Surfaces › Rail footer
+// The rail map's canvas height leaves room for the rail footer bar (docs/ui/rail.md, Rail footer
 // bar): at scroll 0 the canvas ends at or above the bar's top, and where it already fit nothing changes.
 // The CSS height expression is evaluated here with the frame's numbers; rendered checks run in Chromium.
 import assert from 'node:assert/strict';

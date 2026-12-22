@@ -1,4 +1,4 @@
-// Reported durations (docs/ui.md): one fixed figure in the selected-plan header and one on each
+// Reported durations (docs/ui/tasks.md): one fixed figure in the selected-plan header and one on each
 // Done row. Values come only from complete matching detail; nothing here reads a clock, and the
 // labels carry no `data-elapsed`/`data-age` hook, so the label ticker never advances them.
 import { elapsedText } from './format.ts';

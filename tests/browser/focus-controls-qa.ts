@@ -196,7 +196,7 @@ try {
   if (!baseline) await prepareProgress('panel');
   const firstPaints = await paints('panel');
   const rowFacts = await guest('panel', `const rows=[...d.querySelectorAll('${ROWS}')].map(n=>n.dataset.testid);return {rows:rows.length,unique:new Set(rows).size,tasks:rows.filter(x=>x.startsWith('item-')).length,groups:rows.filter(x=>x.startsWith('group-')).length,disclosures:d.querySelectorAll('ul.ap-items details').length}`);
-  // The current attention List has no Plan order switch (docs/ui.md, Secondary controls).
+  // The current attention List has no Plan order switch (docs/ui/tasks.md, Progress list).
   // All 1,000 recorded items still span 50 pages; the 990 tasks each have one canonical row.
   check('Q8:scale-canonical-rows', rowFacts.rows === completeRows && rowFacts.unique === completeRows && rowFacts.tasks === 990 && rowFacts.groups === completeRows - 990, rowFacts);
   check('Q8:scale-counts', same(await counts('panel'), ['198', '792', '594', '198']), await counts('panel'));
@@ -334,7 +334,7 @@ try {
     }
     await progressUi.list('panel', { id: 'P-focus', source: 'source-focus' });
     await wait('panel', `d.querySelector('${art} .ap-tasks[data-complete]')`, 'P-focus List');
-    // See docs/ui.md, "Secondary controls": the old task panel and its controls are not mounted.
+    // See docs/ui/tasks.md, "Progress list": the old task panel and its controls are not mounted.
     check('Q4:retired-task-controls-absent', await guest('panel', `return !d.querySelector('[data-testid="plan-actions"],[data-testid="focus-controls"],[data-testid="focus-participant"],[data-testid="focus-order"],[data-testid="focus-expand-all"],[data-testid="focus-collapse-all"],[data-testid^="task-copy-"]')`));
     const rowState = (s: string) => guest<Record<string, string>>(s, `return Object.fromEntries([...d.querySelectorAll('${art} ${ROWS}')].map(n=>[n.dataset.testid,n.hidden?'hidden':n.dataset.focus??'shown']).sort(([a],[b])=>a<b?-1:a>b?1:0))`);
     const summary = (s: string) => guest<Record<string, string>>(s, `return {...d.querySelector('${art} [data-testid="focus-summary"]').dataset}`);

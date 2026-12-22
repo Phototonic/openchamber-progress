@@ -54,7 +54,7 @@ export async function designRefactorQa(q: {
       await shot(`F8-${surface}-${width}-initial-map`, '[data-testid="progress-root"]', 0, 2500, surface);
       await click(surface, '[data-testid="plan-view-list"] button');
     }
-    // A plan with task edges opens on Map in every slice (docs/ui.md, Default view); the rest of the flow measures List first.
+    // A plan with task edges opens on Map in every slice (docs/ui/map.md, Choosing Map or List); the rest of the flow measures List first.
     await wait(surface, `d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'||d.querySelector('.ap-tasks[data-complete]')`, 'initial F8 view');
     if (await guest(surface, `return !!d.querySelector('[data-testid="map-region"]')`)) await click(surface, '[data-testid="plan-view-list"] button');
     await wait(surface, `d.querySelector('[data-testid="plan-P-calm"][data-source="source-design"]') && d.querySelector('.ap-tasks[data-complete]')`, 'complete F8 progress');

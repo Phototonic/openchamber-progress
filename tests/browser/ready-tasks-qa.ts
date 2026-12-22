@@ -136,7 +136,7 @@ try {
   };
   const FIXTURE_GROUPS = { ready: ['R', 'I'], waiting: ['W', 'K'], skipped: ['S'], blocked: ['B'] };
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-  // List no longer mounts the bulk menu or Plan order (docs/ui.md, Secondary controls).
+  // List no longer mounts the bulk menu or Plan order (docs/ui/tasks.md, Progress list).
   // Open each native disclosure before inspecting its lazily built facts.
   const openTaskFacts = async (surface: string) => {
     const ids = await guest<string[]>(surface, `return [...d.querySelectorAll('.ap-tasks li[data-testid^="item-"]')].map(n=>n.dataset.testid.slice(5))`);

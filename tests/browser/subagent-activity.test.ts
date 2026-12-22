@@ -1279,7 +1279,7 @@ test('latest run per child: a payload without latestForChild withholds per-child
   assert.ok([...rj.featured, ...rj.earlier].filter((x) => x.sessionId === 'J').every((x) => x.accepted === null && x.ran.kind !== 'waiting'));
 });
 
-// Sub-agent cards (docs/ui.md, Sub-agents): one presentation chip per row, the quiet group follows the
+// Sub-agent cards (docs/ui/subagents.md, Cards): one presentation chip per row, the quiet group follows the
 // count, card order by chip, and the collapsed time word by the time's source.
 test('chip: one per row kind, language-neutral, without changing words, counts or the featured set', () => {
   const host = (activity: LiveSession['activity'], outcome: LiveSession['outcome'] = null) => ({ id: 'K', parentId: 'A', depth: 1, title: 'K', activity, outcome, archived: false });

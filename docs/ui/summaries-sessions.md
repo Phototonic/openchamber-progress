@@ -56,3 +56,11 @@ Both are rows in the plan's More menu on the rail and board. Each opens a non-mo
 - Activation asks `host.openUrl` once. There is no `href`, `window.open`, preview fetch or fallback; a refusal shows a toast. A link is context, not proof that work shipped, and no state, number or provider is inferred from it.
 - Chips keep to one row (`linked-work`, `linked-work-link`). One overflow control (`linked-work-more`) names those hidden and opens a menu of all. With more than five host links the count has a **+** and never claims a total.
 - A chip's focus identity is its address. If the link is gone, focus never moves to another chip. If the row hides the focused chip, focus moves to the overflow control; if that control goes, to the last chip.
+
+## Report calls in chat
+
+The manifest gives the native tool `agent_progress_report` a fixed label (**Agent progress report**), the host glyph `list-check-2` and `text` output. The host draws the row and its errors.
+
+- The glyph is not a success badge. A completed call whose JSON says `error` is not a successful report.
+- A richer outcome line is deliberately **not** offered. The receipt cannot prove one: `changed` lists submitted IDs, a repeated call returns its first receipt, and an accepted report can coexist with a refused capture.
+- The label is host text, not part of the guest language choice. Removing the rule only restores the host's generic row.

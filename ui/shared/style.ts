@@ -192,7 +192,7 @@ span.ap-ready-ref{font-family:inherit;font-size:inherit}
 .ap-ny-cat:is([data-category="unknown"],[data-category="unclassified"]){background:color-mix(in srgb,var(--oc-fg) 7%,transparent);color:var(--oc-muted)}
 @media(forced-colors:active){.ap-ny-cat{border-color:CanvasText}}
 
-/* Shared primitives (primitives.ts, docs/ui.md Shared primitives). Host tokens only. Orange
+/* Shared primitives (primitives.ts, docs/ui/shared.md Shared primitives). Host tokens only. Orange
    (warning/primary in many themes) is kept for Blocked, primary actions and focus, never for
    selection, links or decoration. */
 /* Status marks: inline SVG, one shape per state + a spoken name (or adjacent words), never colour alone */

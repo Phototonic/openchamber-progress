@@ -10,6 +10,7 @@ The List on the rail and board. It is built from complete detail for one revisio
 - **Rows** show a named status mark, the literal title and one time or readiness word. A row has no chevron; activating it anywhere opens its facts. Facts are built on opening and removed on closing. Filtered rows stay in the page as `hidden`.
 - **Facts**: reason, next step and reported wait for a blocker; **Needs first**; **Unlocks**; group; assignee; reporter; and child plans. Unknown values say Unknown. The assignee line is absent when there is no recorded assignee and no link.
 - **Filters** intersect. On an active plan with valid readiness, every blocker stays listed while a filter is active, marked "kept in view" and counted apart; it is never a match. A chosen state that has no tasks left stays chosen and says so. The **Show unfinished tasks only** toggle (`list-filter-unfinished`) shows only in List.
+- **Not mounted.** The rail and board have no task-view panel, plan-order or participant switch, expand/collapse all or per-task copy. Some of that code remains for the projection and tests; do not describe it as a control.
 - **Loading.** Without complete matching detail there are no rows, chips or completion marker, only loading or an error with **Try again**.
 - **Focus.** `item-<id>` (`tabindex=-1`) is the only programmatic target of reveals. A chip keeps focus when it toggles.
 

@@ -1,4 +1,4 @@
-// Synthetic plans for the dependency-map arrow-state QA (docs/ui.md, Dependency map › Arrows).
+// Synthetic plans for the dependency-map arrow-state QA (docs/ui/map.md, Arrows).
 // Behaviour fixtures only: a small mixed plan covering the state table, the mid-size reference
 // (100 tasks, 180 arrows, 12 eligible flows) and plans exactly at / one past the shipped bounds.
 import type { ItemInput } from '../../shared/progress.ts';

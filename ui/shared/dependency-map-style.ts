@@ -37,7 +37,7 @@ export const MAP_CSS = `
 .ap-map-stat[data-kind="ready"] strong{color:var(--oc-success-text,var(--oc-success))}
 .ap-map-stat[data-kind="blocked"] strong{color:var(--oc-warning-text,var(--oc-warning))}
 /* Unlocks next is guidance, not an alarm or a selection: neutral, so orange keeps meaning Blocked,
-   primary and focus (shared primitives, docs/ui.md). */
+   primary and focus (shared primitives, docs/ui/shared.md). */
 .ap-map-stat[data-kind="unlocks"] strong,.ap-map-stat[data-kind="unlocks"] .ap-map-unlock-icon{color:var(--oc-fg)}
 .ap-map-stat[data-count="0"],.ap-map-stat[data-count="0"] strong{color:var(--oc-muted)}
 .ap-map-counts{font-size:12px;font-variant-numeric:tabular-nums}

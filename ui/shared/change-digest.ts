@@ -1,4 +1,4 @@
-// "Since you last reviewed": full-page History only (docs/ui.md, Change digests). One active visit
+// "Since you last reviewed": full-page History only (docs/ui/document-history.md, Change digests). One active visit
 // per frame, for the plan whose History the page paints. Each visit reads the device checkpoint,
 // pins ONE interval (saved baseline → listed target) and keeps it through polls and repaints; a
 // newer revision only offers Refresh. Only an explicit, trusted Mark reviewed activation on a
