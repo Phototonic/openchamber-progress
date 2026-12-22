@@ -130,6 +130,31 @@ async function flow() {
   await page.evaluate(`qa.ready('panel',{directory:${js(PROJECT)}})`);
   done('folder and session changes');
 
+  // Another project's worktrees cannot be listed. That costs that project's worktrees only, before and after they were listed.
+  const other = '/fixture/Beta', otherTree = '/fixture/Beta-tree';
+  const hostLists = (answered: boolean) => page.evaluate(`(()=>{const alpha=window.__alpha??=qa.workspace;qa.workspace=q=>q.kind==='projects'?{...alpha(q),projects:[...alpha(q).projects,{id:'beta',name:'Beta',directory:${js(other)}}]}
+    :q.projectId!=='beta'?alpha(q):{kind:q.kind,projectId:'beta',state:${js(answered ? 'ready' : 'error')},worktrees:${js(answered ? [{ directory: otherTree, name: 'beta-tree', branch: 'beta', status: 'ready' }] : [])},coverage:[],sessions:[]};return qa.pushWorkspace()})()`);
+  for (const at of [RAIL, BOARD]) {
+    say(`flow failed worktree list ${at.placement}`);
+    state.world = release();
+    await page.fresh(at);
+    await hostLists(false);
+    await page.evaluate(`qa.reload(${js(page.surface)})`);
+    await page.exists(hook(at.placement === 'rail' ? 'more-trigger' : 'plans-trigger'));
+    await page.openEntry();
+    await page.exists(hook('beads-epic-row'));
+    assert.deepEqual(JSON.parse((await page.requests())[0]!.body).listed.toSorted(), [TREE, other], `${page.phase}: the other folders are exactly what the host did list`);
+    if (at.placement === 'rail') { await page.evaluate(`qa.ready('panel',{directory:${js(TREE)}})`); await page.exists(hook('beads-epic-row')); done('the other folders are read'); continue; }
+    await hostLists(true);
+    await page.pick(hook('beads-scope'), 'beta-tree');
+    await page.openEpic(EPIC);
+    await hostLists(false);
+    await sleep(200);
+    assert.equal(await page.text(hook('beads-epic-name')), 'Offline mode', `${page.phase}: a list that failed later proves nothing gone`);
+    assert.equal(await page.present(hook('beads-unavailable')), false, page.phase);
+    done('the other folders are read, and nothing listed before is called gone');
+  }
+
   say('flow nothing to show');
   const refusals: [BeadsStore, RegExp][] = [
     [{ state: 'none' }, /does not use Beads/], [{ state: 'refused', reason: 'command-not-found', version: null }, /Install Beads/],

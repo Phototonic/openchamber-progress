@@ -1092,13 +1092,33 @@ test('view modules may take optional lifecycle hooks: sync before painting, afte
   f.reading.afterPaint(root); // after disposal: nothing throws
 });
 
-test('the host list is settled only when its projects and every worktree list are ready', () => {
+test('the host list is settled once its projects and every worktree list have answered', () => {
   const f = shellFixture();
   const project = { id: 'p1', directory: DIR, name: 'alpha' };
   const snap = (projectsState: string, trees: string) => ({ projectsState, projects: [project], worktrees: new Map([['p1', { state: trees, records: [] }]]) });
-  same(f.exports.settledWorkspaceEntries(snap('ready', 'ready')).map((e: any) => e.directory), [DIR]);
-  for (const [a, b] of [['loading', 'ready'], ['error', 'ready'], ['ready', 'loading'], ['ready', 'error']]) assert.equal(f.exports.settledWorkspaceEntries(snap(a!, b!)), null, a + '/' + b);
-  same(f.exports.settledWorkspaceEntries({ projectsState: 'off', projects: [], worktrees: new Map() }), []);
+  same(f.exports.settledWorkspaceEntries(snap('ready', 'ready'), []).map((e: any) => e.directory), [DIR]);
+  for (const [a, b] of [['loading', 'ready'], ['error', 'ready'], ['ready', 'loading']]) assert.equal(f.exports.settledWorkspaceEntries(snap(a!, b!), []), null, a + '/' + b);
+  same(f.exports.settledWorkspaceEntries({ projectsState: 'off', projects: [], worktrees: new Map() }, []), []);
+});
+
+test('a failed worktree list costs only what that project never listed, and proves nothing gone', () => {
+  const { settledWorkspaceEntries } = shellFixture().exports;
+  const tree = (directory: string) => ({ directory, name: directory.split('/').pop()!, branch: '', status: 'ready' });
+  const list = (state: string, ...dirs: string[]) => ({ state, records: dirs.map(tree) });
+  const snap = (alpha: unknown, beta: unknown, betaRoot = OTHER) => ({ projectsState: 'ready', projects: [{ id: 'a', directory: DIR, name: 'alpha' }, { id: 'b', directory: betaRoot, name: 'beta' }], worktrees: new Map([['a', alpha], ['b', beta]]) });
+  const dirs = (list: any) => list.map((e: any) => e.directory).sort();
+  const betaTree = '/fixture/beta-tree';
+  // Never listed: the other folders are there, and nothing is invented for the failed project.
+  same(dirs(settledWorkspaceEntries(snap(list('ready', TREE), list('error')), [])), [DIR, TREE, OTHER].sort());
+  // Listed before: the failure does not take it away, but the other project's own answer still does.
+  const held = settledWorkspaceEntries(snap(list('ready', TREE), list('ready', betaTree)), []);
+  same(dirs(settledWorkspaceEntries(snap(list('ready', TREE), list('error')), held)), [DIR, TREE, OTHER, betaTree].sort());
+  same(dirs(settledWorkspaceEntries(snap(list('ready'), list('error')), held)), [DIR, OTHER, betaTree].sort());
+  // The project's own later answer, or the same id with another root, ends what was held for it.
+  same(dirs(settledWorkspaceEntries(snap(list('ready', TREE), list('ready')), held)), [DIR, TREE, OTHER].sort());
+  same(dirs(settledWorkspaceEntries(snap(list('ready', TREE), list('error'), '/fixture/moved'), held)), [DIR, TREE, '/fixture/moved'].sort());
+  // Loading is no answer at all.
+  assert.equal(settledWorkspaceEntries(snap(list('error'), list('loading')), held), null);
 });
 
 // --- a conflict anywhere in the change leaves it, and an older page never overwrites the recovery ---------------

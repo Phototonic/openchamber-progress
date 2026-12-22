@@ -57,7 +57,7 @@ import { preserveFocusedTaskRow } from './focus-targets.ts';
 import { ProjectKnowledge } from './project-knowledge.ts';
 import { SESSION_PLAN_CSS } from './session-plan-link.ts';
 import { BEADS_CSS, BeadsReading } from './beads-shell.ts';
-import { incompleteZeroShown, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, settledWorkspaceEntries } from './openspec-shell.ts';
+import { incompleteZeroShown, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, settledWorkspaceEntries, type WorkspaceEntry } from './openspec-shell.ts';
 import { createPlanDocuments } from './plan-documents.ts';
 import { createPlanDetails, withFreshRelations } from './plan-details.ts';
 import { createSummaryPreview, type PreviewBinding } from './summary-preview.ts';
@@ -400,11 +400,18 @@ export function startView<U>(spec: ViewSpec<U>) {
   const openWebUrl = (url: string) => {
     void host.openUrl(url).catch(() => host.toast({ kind: 'error', message: APP_COPY[language.snapshot().language].linkFailed }).catch(() => {}));
   };
+  /** The folders the host listed when it last settled, for this account only. */
+  let listed: { account: string | null; folders: readonly WorkspaceEntry[] } = { account: null, folders: [] };
+  const listedFolders = (account: string | null) => {
+    const folders = settledWorkspaceEntries(live.snapshot, listed.account === account ? listed.folders : []);
+    if (folders) listed = { account, folders };
+    return folders;
+  };
   /** What the frame gives a second kind of reading, OpenSpec changes and Beads issues alike. */
   const readingHooks = {
     surface: spec.surface === 'panel' ? 'panel' : 'page',
     service: (current: () => boolean) => guardedHost(current),
-    context: () => ({ account: ctx?.connection?.account ?? null, session: spec.surface === 'panel' ? session?.id ?? null : null, directory: spec.surface === 'panel' ? directory : null, workspace: settledWorkspaceEntries(live.snapshot) }),
+    context: () => ({ account: ctx?.connection?.account ?? null, session: spec.surface === 'panel' ? session?.id ?? null : null, directory: spec.surface === 'panel' ? directory : null, workspace: listedFolders(ctx?.connection?.account ?? null) }),
     changed: () => bump(),
     announce: (text: string) => announceStatus(() => text),
     language: () => language.snapshot().language,
