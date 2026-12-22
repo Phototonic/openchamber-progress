@@ -34,6 +34,8 @@ A mention adds a plan's recorded progress to your message. Type `@` and a plan t
 - If the plan cannot be read, the panel says so and tries again.
 - **Insert handoff** and **Insert progress update**, in the session menu's **Export** submenu, add the clicked session's plan to the active chat's draft. Nothing is sent until you send it. Review recorded titles before you share them.
 
+A saved progress report in the chat opens to a card with the plan's title and an **Open** button, which shows that plan in the panel.
+
 The rules behind this are in [composer text and session actions](ui/summaries-sessions.md#composer-text-and-session-actions).
 
 ## Modules
@@ -51,6 +53,7 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `plan-detail.ts`, `plan-header.ts`, `plan-links.ts`, `task-rows.ts`, `completion-view.ts` | One plan's task list, heading, sessions and rows |
 | `document-view.ts`, `history-view.ts`, `notices.ts`, `view-copy.ts` | Document, History, loading and failure notices, and their words |
 | `live.ts`, `scope.ts`, `census*.ts`, `runs.ts`, `subagents.ts` | Host sessions, placement and sub-agents |
+| `plan-card.ts` | Which plan a report card in the chat opens |
 | `host-reads.ts` | OpenChamber's own project knowledge and workflow runs |
 | `dependency-map*.ts` | Map logic, layout, interaction and renderer |
 | `search*.ts`, `cleanup*.ts`, `inbox*.ts`, `change-digest*.ts`, `capture-comparison*.ts`, `return-summary*.ts`, `summary.ts` | One feature each: logic, and its view where split |

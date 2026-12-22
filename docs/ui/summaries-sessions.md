@@ -59,8 +59,23 @@ Both are rows in the plan's More menu on the rail and board. Each opens a non-mo
 
 ## Report calls in chat
 
-The manifest gives the native tool `agent_progress_report` a fixed label (**Agent progress report**), the host glyph `list-check-2` and `text` output. The host draws the row and its errors.
+The manifest gives the native tool `agent_progress_report` a fixed label (**Agent progress report**), the host glyph `list-check-2` and `card` output. The host draws the row, the card and its errors.
+
+- A saved report opens to a small card: the plan title, the recorded count (**4/9 done**) and **Open**. Both facts are the plan as that report left it, not now. The labels are host text in English.
+- Only a result with `title` draws a card. Staged uploads, reads, handoffs, delegations, errors and reports made before 1.13 keep the host's plain output, so no **Open** button leads nowhere.
 
 - The glyph is not a success badge. A completed call whose JSON says `error` is not a successful report.
-- A richer outcome line is deliberately **not** offered. The receipt cannot prove one: `changed` lists submitted IDs, a repeated call returns its first receipt, and an accepted report can coexist with a refused capture.
+- A line that says what the report achieved is deliberately **not** offered. The receipt cannot prove one: `changed` lists submitted IDs, a repeated call returns its first receipt, and an accepted report can coexist with a refused capture.
 - The label is host text, not part of the guest language choice. Removing the rule only restores the host's generic row.
+
+### Open on a report card
+
+The card names a plan ID and revision (`"release-notes 7"`), nothing else. `plan-card.ts` decides which plan that is.
+
+- A plan the current session's list shows is selected there, like a choice in the title's picker, and is remembered the same way. An open rail does this without a new read.
+- Any other plan is read by its own address, with **Show current session** to return: another session's plan, an archived one, or one hidden by the quiet filter. Changing chats returns too.
+- Plan IDs are unique within one OpenCode setup (source), across all its projects and worktrees. The setup in use comes first. If it never had the plan, a single match in another setup opens, marked as such.
+- Several other setups with the same ID, a deleted plan and an unknown plan each get one sentence. A plan deleted here never opens a namesake. No other plan is shown in its place.
+- A failed read is not a missing plan: it keeps its reason and **Try again**.
+- The host repeats the last item whenever its own state changes, for example the theme, and gives it no click ID. A repeat therefore never undoes a later choice. So a second click on the **same** card, after another plan was chosen while the rail stayed open, does nothing; another card of that plan, or closing the rail first, opens it.
+- OpenChamber draws no **Open** button in a mini chat, or where no chat with a project is in view.

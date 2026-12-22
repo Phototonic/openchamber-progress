@@ -58,7 +58,7 @@ export interface GuestOptions extends LoadOptions {
 export function startGuest<Ui>(spec: ViewSpec<Ui>, options: GuestOptions = {}) {
   const page = options.page ?? surfacePage(), connection = guestHost(options.host), { live, stub } = scriptedLive();
   const ui = loadUi('ui/shared/app.ts', { ...options, page, stubs: {
-    '@openchamber/sdk': () => ({ connectHost: () => connection.host }), ...(options.hostLive ? {} : { 'ui/shared/live.ts': stub }), ...options.stubs,
+    '@openchamber/sdk': real => ({ isGuestToolItem: real.isGuestToolItem, connectHost: () => connection.host }), ...(options.hostLive ? {} : { 'ui/shared/live.ts': stub }), ...options.stubs,
   } });
   ui.exports.startView(spec);
   return {

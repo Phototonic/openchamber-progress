@@ -24,6 +24,7 @@ import { createMapFrame } from '../shared/dependency-map-frame.ts';
 import { missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-speech.ts';
 import { warningLine } from '../shared/primitives.ts';
 import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView } from '../shared/default-view.ts';
+import { CARD_COPY, cardProblem } from '../shared/plan-card.ts';
 import { automaticPlanForChoices, railPlanKey as storeKey } from '../shared/plan-selection.ts';
 import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
 import { returnSummaryBlock } from '../shared/return-summary-view.ts';
@@ -282,6 +283,11 @@ startView<Ui>({
     return keys.has(ui.selected ?? '') ? { selected: null } : {};
   },
   scope: ({ session, directory }) => contextListScope(session?.id, directory),
+  cardPlan: (vc, id) => {
+    const source = vc.read?.binding.sourceId, scope = contextScope(vc.read?.plans ?? [], vc.session?.id, vc.directory);
+    const plan = source && scope.kind !== 'none' ? visibleChoices(scope.plans, vc).find(p => p.id === id && p.sourceId === source) : null;
+    return plan ? () => { shell.showView(vc); choosePlan(vc, plan.key); } : null;
+  },
   // The selected session's own project first: its sub-agents need no reported plan to be listed.
   wantProjects: ({ read, live, directory, session }) => {
     if (!read) return [];
@@ -357,10 +363,11 @@ startView<Ui>({
         root.append(article);
       } else if (vc.mentionReading.state === 'loading') root.append(loadingBlock(env.locale));
       else {
-        const unavailable = testid(el('p', 'ap-note', MENTION_UNAVAILABLE[language].text), 'mention-plan-unavailable');
+        const problem = vc.fromCard && cardProblem(vc.mentionReading.failure, language);
+        const unavailable = testid(el('p', 'ap-note', problem || MENTION_UNAVAILABLE[language].text), 'mention-plan-unavailable');
         unavailable.setAttribute('role', 'status');
         root.append(unavailable);
-        button(root, 'mention-plan-retry', MENTION_UNAVAILABLE[language].retry, retryRead(vc));
+        if (!problem) button(root, 'mention-plan-retry', MENTION_UNAVAILABLE[language].retry, retryRead(vc));
       }
       leaveFooter(vc);
       return;
@@ -417,10 +424,7 @@ startView<Ui>({
       const plan = shown;
       // The title is the picker (several plans): built fresh each paint, so it carries this paint's choice guard.
       const choose = plan && choices.length > 1 ? (standalone = false) => picker(choices, plan, scope.kind === 'session' ? scope.sessionId : null, standalone, (key) => {
-        if (generation !== selectionGeneration) return;
-        selectionGeneration++; // a manual choice also retires a pending preference restore
-        vc.setUi({ selected: key });
-        if (vc.session) { recentSelection.set(vc.session.id, key); void vc.storage.set(storeKey(vc.session.id), key).catch(() => {}); }
+        if (generation === selectionGeneration) choosePlan(vc, key);
       }, language, env.now) : null;
       // Plan view: List / Map, first (also with one plan), like the board's tabs above its detail.
       // D8 wiring (S2-H): the pressed view comes from the frame's default-view decision, and this
@@ -482,7 +486,7 @@ const scopeCopy = {
 function pinnedScope(vc: ViewContext<Ui>, language: InterfaceLanguage) {
   const copy = scopeCopy[language];
   const line = testid(el('div', 'ap-row ap-note'), vc.mentionReading ? 'mention-plan-scope' : 'session-action-scope');
-  if (vc.mentionReading) line.append(el('span', '', copy.mention));
+  if (vc.mentionReading) line.append(el('span', '', vc.fromCard ? CARD_COPY[language].scope : copy.mention));
   else if (vc.session) line.append(el('span', '', `${copy.label}: ${sessionLabel(vc.session.id, vc.live, language)}`));
   if (vc.progressReset) {
     const reset = vc.progressReset;
@@ -492,6 +496,13 @@ function pinnedScope(vc: ViewContext<Ui>, language: InterfaceLanguage) {
     }, 'ghost');
   }
   return line;
+}
+
+/** An explicit choice, remembered for this session; it also retires a pending preference restore. */
+function choosePlan(vc: ViewContext<Ui>, key: string) {
+  selectionGeneration++;
+  vc.setUi({ selected: key });
+  if (vc.session) { recentSelection.set(vc.session.id, key); void vc.storage.set(storeKey(vc.session.id), key).catch(() => {}); }
 }
 
 const visibleChoices = (plans: PlanView[], vc: ViewContext<Ui>) =>

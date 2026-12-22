@@ -4,10 +4,12 @@ import { PANEL_ID } from './config.ts';
 import { projectFor, type LiveSnapshot } from './live.ts';
 import { directoryKey } from './path.ts';
 import type { StoreRead } from './model.ts';
+import { cardItem, type CardItem } from './plan-card.ts';
+import type { GuestItem } from '@openchamber/sdk';
 
 export type ProgressTarget = { id: string; directory: string };
 export type MentionItem = { kind: 'mention'; code: string; token: string };
-export type ProgressItem = { kind: 'ordinary' } | { kind: 'invalid' } | { kind: 'target'; target: ProgressTarget } | MentionItem;
+export type ProgressItem = { kind: 'ordinary' } | { kind: 'invalid' } | { kind: 'target'; target: ProgressTarget } | MentionItem | CardItem;
 export type ProgressContextState = 'checking' | 'unavailable' | 'invalid';
 const bounded = (v: unknown, max: number): v is string => typeof v === 'string' && !!v.trim() && v.length <= max && !/[\u0000-\u001f\u007f]/u.test(v);
 
@@ -15,6 +17,7 @@ export function progressItem(value: unknown): ProgressItem {
   if (value === null || value === undefined) return { kind: 'ordinary' };
   if (typeof value !== 'object' || Array.isArray(value)) return { kind: 'invalid' };
   const v = value as Record<string, unknown>;
+  if (v.kind === 'tool') return cardItem(value as GuestItem) ?? { kind: 'invalid' };
   // The host passes the selected citation and its already-resolved model text.
   // Never trust the snapshot text as a reading or use the short code alone.
   if (v.providerId === PANEL_ID && v.action === undefined && (v.kind === undefined || v.kind === 'issue')) {

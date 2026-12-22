@@ -175,9 +175,10 @@ Rules for every run against a real host:
 
 ### Report tool presentation
 
-The host shows reports in chat with the extension's neutral label. A richer subtitle is deliberately not
-offered: the receipt alone cannot tell an effective call from a same-status call, and a refused capture
-is known only from a later read. See [report calls in chat](ui/summaries-sessions.md#report-calls-in-chat).
+The host shows reports in chat with the extension's neutral label. A saved report opens to a host-drawn card
+with the plan title, its recorded count and **Open**. The card says nothing about what the report achieved:
+the receipt alone cannot tell an effective call from a same-status call, and a refused capture is known only
+from a later read. See [report calls in chat](ui/summaries-sessions.md#report-calls-in-chat).
 
 ### Plan composer fixture coverage
 
