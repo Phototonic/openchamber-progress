@@ -221,6 +221,10 @@ const fits = (selector: string) => page.guest<string[]>(`const out=[],vw=w.inner
 const PARTS = '.ap-beads, .ap-beads *';
 /** The names in a card's own lines end inside it. */
 const cardsFit = () => page.guest<string[]>(`const z=n=>n.getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].flatMap(n=>[...n.querySelectorAll('*')].filter(p=>z(p).width>1&&(z(p).right>z(n).right+1||z(p).bottom>z(n).bottom+1)).map(p=>p.className+' in '+n.getAttribute('aria-label').slice(0,40)))`);
+/** Titles that show part of a line: squeezed by the words below them. */
+const squeezed = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-map-card-title')].filter(n=>{const lines=n.clientHeight/parseFloat(getComputedStyle(n).lineHeight);return Math.abs(lines-Math.round(lines))>.1}).map(n=>n.textContent.slice(0,40))`);
+/** Items that start a wrapped line and still draw their "·" outside it. */
+const strayDots = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-beads .ap-meta')].flatMap(m=>{let bottom=-Infinity;return [...m.children].filter(n=>{const r=n.getBoundingClientRect(),start=r.top>=bottom-1;bottom=start?r.bottom:Math.max(bottom,r.bottom);return start&&!n.hasAttribute('data-line-start')&&n!==m.firstElementChild}).map(n=>n.textContent)})`);
 const small = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-beads :is(button,summary)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-map-viewport')&&!n.closest('.ap-info')).map(n=>[n.closest('[data-testid]')?.dataset.testid+':'+n.textContent.trim().slice(0,20),n.getBoundingClientRect().height]).filter(([,h])=>h<43.5).map(x=>x.join(' '))`);
 
 async function fit() {
@@ -242,6 +246,7 @@ async function fit() {
     await page.openEpic(EPIC); await page.exists('.ap-map-card');
     await check('Map');
     assert.deepEqual(await cardsFit(), [], `${page.phase}: the words of a card stay in it`);
+    assert.deepEqual(await squeezed(), [], `${page.phase}: a title shows whole lines`);
     const cut = await page.guest<string[]>(`return [...d.querySelectorAll('.ap-map-card[data-mark="waiting"]')].filter(n=>{const word=n.querySelector('.ap-map-card-word');
       const free=!n.querySelector('.ap-map-card-prerequisite')||n.querySelector('.ap-map-card-title').clientHeight<30;return free&&word.clientHeight<20&&word.scrollWidth>word.clientWidth+1}).map(n=>n.getAttribute('aria-label').slice(0,60))`);
     assert.deepEqual(cut, [], `${page.phase}: a reason uses its second line before it is cut`);
@@ -276,7 +281,7 @@ async function fit() {
     state.world = release();
     const name = `${at.placement}-${at.width}-${at.dark ? 'dark' : 'light'}`;
     await page.fresh(at); await page.openEntry(); await page.shot(`${name}-epics`);
-    await page.openEpic(EPIC); await sleep(300); await page.shot(`${name}-map`);
+    await page.openEpic(EPIC); await sleep(300); assert.deepEqual(await squeezed(), [], `${page.phase}: a title shows whole lines`); await page.shot(`${name}-map`);
     const key = (await page.keyOf(SEND))!;
     await page.guest(`d.querySelector('.ap-map-card[data-task="${key}"]').click();return 1`); await page.exists(hook('map-inspector')); await sleep(200); await page.shot(`${name}-map-selected`);
     await page.view('list'); await sleep(200); await page.shot(`${name}-list-selected`);
@@ -302,6 +307,8 @@ async function fit() {
     if (title) { await page.click(page.row((await page.keyOf(title))!), `!!d.querySelector('[data-testid="beads-details"]')`); await page.exists(hook('beads-why')); }
     await sleep(200);
     assert.deepEqual(await fits(PARTS), [], `${page.phase} fits`);
+    assert.deepEqual(await strayDots(), [], `${page.phase}: no separator starts a line`);
+    if (name === 'states-not-proven') assert.match((await page.texts(hook('beads-epic-counts')))[0]!, /1\/13/, `${page.phase}: the epic and the list count alike`);
     await page.shot(`state-${name}-${at.placement}-${at.dark ? 'dark' : 'light'}`);
   }
 }

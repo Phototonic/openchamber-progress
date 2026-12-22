@@ -270,7 +270,8 @@ function legend(input: NonNullable<SuppliedMapModel['legend']>) {
 /** Title, state and line together have four text lines: with a full title and a line below, a long state gets that line's place or stays on one. */
 function fitReasons(root: HTMLElement) {
   const full = [...root.querySelectorAll<HTMLElement>('.ap-map-card[data-wraps][data-after]')].filter(card => {
-    const lines = (part: string) => { const box = card.querySelector<HTMLElement>(part)!; return Math.round(box.clientHeight / parseFloat(getComputedStyle(box).lineHeight)); };
+    // What the words need, not what they got: a crowded title has already been squeezed.
+    const lines = (part: string) => { const box = card.querySelector<HTMLElement>(part)!; return Math.round(box.scrollHeight / parseFloat(getComputedStyle(box).lineHeight)); };
     return lines('.ap-map-card-title') > 1 && lines('.ap-map-card-word') > 1;
   });
   for (const card of full) {

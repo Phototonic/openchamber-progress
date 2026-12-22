@@ -46,6 +46,7 @@ function readingLine(where: 'epics' | 'epic', read: Held<{ store: BeadsStore }>,
   if (busy) again.setAttribute('aria-busy', 'true');
   again.addEventListener('click', refresh);
   line.append(again);
+  if (where === 'epics') markLineStarts(line);
   return line;
 }
 
@@ -208,10 +209,12 @@ function renderHeader(slot: EpicSlot): HTMLElement {
   if (picker) { title.classList.add('ap-sr'); lead.append(picker); }
   top.append(lead);
   if (tree) {
-    const inside = [...tree.byId.values()].filter(node => !node.outside && node !== tree.root), of = (state: string) => inside.filter(node => node.readiness!.state === state).length;
+    const inside = [...tree.byId.values()].filter(node => !node.outside && node !== tree.root), ready = inside.filter(node => node.readiness!.state === 'ready').length;
+    // By bd's own status, as the list counts them: an incomplete reading leaves states unknown, not that an issue is closed.
+    const closed = inside.filter(node => builtInStatus(node.issue!) === 'closed').length;
     const line = el('div', 'ap-plan-status-line'), chip = epicState(tree, locale);
     if (chip) line.append(chip);
-    line.append(testid(countsBox(counts(of('ready'), of('closed'), inside.length, locale), ''), 'beads-epic-counts'));
+    line.append(testid(countsBox(counts(ready, closed, inside.length, locale), ''), 'beads-epic-counts'));
     top.append(line);
   }
   head.append(top);
