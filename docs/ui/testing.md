@@ -6,6 +6,7 @@
 
 - Use only synthetic data, disposable stores and services, and a fresh Chromium profile. Never download a browser, attach to a running one, use a live host profile or call a paid model. Stop only what the driver started. Keep artifacts, logs and stores out of the repository.
 - A missed limit fails. Do not retry it away, drop it, lengthen a window or lower a threshold; report it.
+- `shot --size` only emulates a size for one picture. Use `viewport` for interaction at that size, and never claim phone interaction from a `shot`.
 - Count requests by when they were sent. A label-ticker update is not a repaint.
 
 ## What the checks prove
@@ -34,5 +35,6 @@ Known gaps:
 | Requests per complete refresh | no increase; polling follows the 3-second cadence within one tick |
 
 - The baseline must show the old stall (board idle long tasks of at least 4,000 ms with a smooth rail) and at least two list starts in its idle window.
+- Run reads per window are printed for information. They are never compared and never change the exit status, because the log cannot say which refresh caused them.
 - A figure that cannot be compared is **unverified**, neither passed nor failed, with exit status 2. A failure or an abort gives 1.
 - To record a baseline, run the current driver against an older interface. Check out `v1.5.0` in a disposable detached worktree and pass it as `--guest-root` without `--source`. If a step cannot run there, build guests from the parent of `095a3e9`. As a last resort, overlay the driver and its fixtures on that source. Run the candidates with `--source`, one at a time.

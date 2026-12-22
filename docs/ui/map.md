@@ -63,7 +63,7 @@ A plan without recorded prerequisites says so and places cards in list order wit
 
 ## Opening view and canvas
 
-- **Opening**, once per reading after the canvas is measured: the whole plan if it fits at 70% or more; else 80% on current work (in-progress and Needs you cards with direct neighbours) if that fits; else the first in-progress card, then Needs you, then ready. With no current work, fit all. A coarse pointer uses 100% for current work. Opening never selects, moves focus or repeats on polls.
+- **Opening**, once per reading after the canvas is measured: the whole plan if it fits at 70% or more; else 80% on current work (in-progress and Needs you cards with direct neighbours) if that fits; else the first in-progress card, then Needs you, then ready. With no current work, fit all. A coarse pointer uses 100% for current work. A plan without arrows is first packed to its measured width. Opening never selects, moves focus or repeats on polls.
 - **Staying on the plan** (`clampedFrame`). An axis that fits is centred. Otherwise the target is centred horizontally with its first row at the 16 px top margin, clamped so that no empty canvas shows past the content. Content means the visible cards. Opening and **Focus current work** give the same frame.
 - A card with one visible prerequisite names it on its own line, so an off-screen prerequisite is still reachable.
 - **Fit** shows every visible card without changing filters and never magnifies past 100% on the board or fine-pointer rail, or for a single touch row. Its accessible name carries the count.
@@ -90,7 +90,7 @@ Opening Map uses the latest explicit task target from List once: it selects and 
 
 ## Toolbar, filters and help
 
-- Tools are zoom out, zoom in, Fit, Focus current work, Follow work and **Map help and filters**. Zoom feedback is brief. Focus current work changes no selection, focus or filter; with nothing current it fits all and announces that.
+- Tools are zoom out, zoom in, Fit, Focus current work, Follow work and **Map help and filters**. Tab reaches them in page order, before the canvas. Zoom feedback is brief. Focus current work changes no selection, focus or filter; with nothing current it fits all and announces that.
 - Unfinished uses the list's predicate. The group filter follows containment only, never prerequisites. An active filter marks the help trigger and shows one shown/total line with **Clear** outside it.
 - Help holds the key reference, arrow meanings, filters and a touch line. It starts closed, fits without its own scrollbar from 320 px in all three languages, stays open over repaints of the same reading, and closes on Escape (focus returns to its trigger), outside activation or leaving Map.
 - **Follow work** keeps a reported in-progress task in view, and stays with it until its report changes. Panning, zooming, choosing another task or leaving Map ends it. Selection and focus stay with the reader.

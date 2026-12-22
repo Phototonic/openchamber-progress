@@ -36,6 +36,7 @@ Every state below is distinct. An empty result is claimed only after a successfu
 
 - `ready: false` is never an empty board. Other HTTP failures keep their own class and are not proof of a Setup problem.
 - When two panels start together, one can receive a 503 `managed-step-port-busy`. It shows **Progress is busy** and tries again on the 8-second cadence.
+- **Recording is off** appears once per surface. The inbox, the sub-agent roster and the footer do not repeat it.
 - Live session state is always separate from task status. Age is information only; nothing is inferred from it.
 
 ![Draft sidebar with no session selected (synthetic example)](../images/no-session-draft.png)
@@ -84,7 +85,7 @@ Device records need `features.deviceStorage`. There is no browser-storage, insta
 - **Status marks** have one shape per state. A mark without words has a name; one beside words is hidden from assistive technology. Working is named **In progress**, never "Running".
 - **Segmented bar.** Segments are done, working and blocked over the total. Skipped is outside the total. No bar is drawn for a zero total. Its label names every nonzero count.
 - **State chips** show the count they are given and never recount. Zero draws nothing. Only an interactive chip is a button.
-- **ⓘ disclosures** are for general explanations, never warnings. They open on focus or click, close on Escape, and are no dialog. Whoever removes or replaces their root must call `dispose()`.
+- **ⓘ disclosures** are for general explanations, never warnings. They open on keyboard focus or click and are no dialog. A pointer press opens on the click only, so one press cannot open and close it. Escape closes it, keeps focus and leaves it closed until a new focus or click. Whoever removes or replaces their root must call `dispose()`, also for those never opened. Disposal is not a close by the person: the same reading opens them again on the next paint.
 - **Menus** (`moreMenu`) use native buttons with roving focus, arrows, Home/End and type-ahead. Only one popup is open per frame. A refresh keeps the menu and its level open. Escape returns focus to the trigger.
 - **Warnings** are visible lines whose words carry the meaning.
 

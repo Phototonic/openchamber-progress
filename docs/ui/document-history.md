@@ -19,7 +19,7 @@
 
 Only the board's Document has **Compare versions**. The rail and Work Status never request it. Limits are in the [contract](../contracts.md#recorded-document-comparison-additive-revision-1).
 
-- Discovery reads at most ten windows per action. An empty window does not prove that there is no history. The option page keeps 50 entries and the two selected. Refresh finds new versions without changing the pair. A reversed pair is refused.
+- Discovery reads at most ten windows per action. An empty window does not prove that there is no history: only a complete, successful search may say that there are too few versions to compare. A failed window keeps the choices already found and offers **Retry**. The option page keeps 50 entries and the two selected. Refresh finds new versions without changing the pair. A reversed pair is refused.
 - One frame-local visit is bound to account, store, binding, plan, scope and cleanup generation. Leaving Document, a changed context, hiding, cleanup and disposal retire it before the next paint. A 404 clears the data. A plan missing from a filtered list is not deleted. There is no polling, storage or write.
 - The result is literal text: line numbers, + and − prefixes, three context lines and stated omissions, with LF, CRLF and missing final newline distinguished. Limits say why no diff is shown; a partial diff never appears.
 - Equal captures do not prove that the live file is unchanged. A comparison never proves approval or completion.

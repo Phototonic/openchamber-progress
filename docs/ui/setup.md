@@ -65,6 +65,7 @@ Cancel first owns confirmation focus, if the opener still had focus. Space toggl
 - Pending, running, paused, stopped, failed, interrupted, capture review and complete are distinct states.
 - **Recording is always stated** outside the disclosure (`setup-recording-state`): a plain line while running, or one conspicuous warning for off or unknown on pause, failure, reopening and completion. Migration keeps its conspicuous warning. Recovery actions come before Details. Completion does not prove a managed load.
 - **Pause** waits for the step in flight. **Stop** keeps finished work and recovery state. Neither undoes work nor turns capture on. Continue, Resume and a new capture decision are explicit.
+- A data reset in the same reading retires the step display but keeps Setup open. A change of account, authority or selection closes it.
 - Closing, hiding or changing the view retires the attempt at once, without claiming cancellation or rollback. Hiding and showing cannot revive a held reply. Reopening reads status and needs Continue or Resume.
 - A lost or invalid reply offers a status read, never an automatic retry or polling. Newer durable status replaces a stale local result; an equal sequence refreshes capture and recovery facts; an older sequence replaces nothing.
 - A non-null reply error wins even over a replayed disposition: its stage, code and recovery text stay visible and no next step is queued.
