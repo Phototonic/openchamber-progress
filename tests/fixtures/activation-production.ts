@@ -108,3 +108,13 @@ export function requestNote(context: any, original = 1): string {
 export function writeEvent(file = 'docs/plans/search.md', id = 'call_write', sessionID = 'ses_M'): any {
   return { tool: 'write', sessionID, agent: 'coordinator-x', messageID: 'msg_write', id, input: { path: file, content: 'Incomplete synthetic draft' }, status: 'completed', result: { output: { operation: 'write', target: `/fixture/${file}`, resource: file, existed: false } } };
 }
+/** The same successful calls as OpenCode 2.3.0 and later deliver them: one fixed line, and the diff in `metadata` for an edit. */
+export function lineWriteEvent(file = 'docs/plans/search.md', id = 'call_line', verb: 'Created' | 'Wrote' = 'Created'): any {
+  const line = `${verb} file successfully: ${file}`;
+  return { ...writeEvent(file, id), codemode: false, result: { output: line, content: [{ type: 'text', text: line }] } };
+}
+export function lineEditEvent(file = 'docs/plans/search.md', id = 'call_line_edit', replacements = 1): any {
+  const line = `Edited ${file} (${replacements} replacement${replacements === 1 ? '' : 's'})`;
+  return { ...writeEvent(file, id), tool: 'edit', input: { path: file, oldString: 'a', newString: 'b' }, codemode: false,
+    result: { output: line, content: [{ type: 'text', text: line }], metadata: { files: [{ file, patch: '', status: 'modified', additions: 1, deletions: 1 }] } } };
+}
