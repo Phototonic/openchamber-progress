@@ -108,7 +108,8 @@ export function createReadingContinuity(deps: ReadingContinuityDeps) {
       if (list) { const top = document.scrollingElement?.scrollTop ?? 0; reading.anchor = anchorOf(list) ?? (top ? { scroll: top } : null); logical = active ? logicalOf(active, list) : null; }
       onFallback = !!active?.matches(TASKS_HEADING) && oldArticle.contains(active);
       // Readiness (Needs you) controls exist only with complete detail too, so they park the same way.
-      taskControl = !logical && !onFallback && !!active?.closest('.ap-tasks,[data-testid="focus-controls"],[data-testid="readiness"]') && oldArticle.contains(active);
+      // Try again on failed detail is not one of them: it is painted without the tasks, and hands focus on itself (focus-handoff.ts).
+      taskControl = !logical && !onFallback && !!active?.closest('.ap-tasks,[data-testid="focus-controls"],[data-testid="readiness"]') && !active.closest('[data-testid="detail-loading"]') && oldArticle.contains(active);
       if (active && !onFallback) { reading.parked = null; reading.parkedControl = null; }
     }
     const open = new Map([...root.querySelectorAll<HTMLDetailsElement>('details[data-testid]')].filter((d) => !d.closest(READING)).map((d) => [d.dataset.testid!, d.open]));

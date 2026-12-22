@@ -2,7 +2,9 @@ import type { HistoryMapLink } from './history-map-reading.ts';
 import type { ReadingView } from './view-context.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { statusLabel, type PlanDetail, type TaskReportWindow } from './model.ts';
-import { el } from './components.ts';
+import { el, testid } from './components.ts';
+import { recovers } from './focus-handoff.ts';
+import { readAgain } from './notices.ts';
 import { reportPhrase } from './history-view.ts';
 import { absoluteTime } from './format.ts';
 import type { SessionLabel } from './live.ts';
@@ -52,11 +54,15 @@ export function taskReportView(detail: PlanDetail, reading: ReadingView, scope: 
     button.type = 'button';
     button.onclick = () => openTaskReport(reading, scope, saved.item, load, cursor);
     controls.append(button);
+    return button;
   };
   const result = saved.result;
   if (typeof result === 'string') {
-    panel.append(el('p', 'ap-note', result === 'loading' ? words.loading : words.failed));
-    if (result === 'unavailable') action(words.retry, saved.cursor);
+    if (result === 'loading') panel.append(testid(el('p', 'ap-note', words.loading), 'task-history-loading'));
+    else {
+      panel.append(el('p', 'ap-note', words.failed));
+      recovers(testid(action(words.retry, saved.cursor), 'task-history-retry'), readAgain('task-history-loading'));
+    }
   } else {
     const list = el('ul', 'ap-history');
     for (const row of result.rows) {

@@ -2,12 +2,13 @@
 import type { HistoryMapLink } from './history-map-reading.ts';
 import { lifecycleLabel, type DigestEvents, type ReadingState, type HistoryEntry, type PlanActivityView, type PlanView } from './model.ts';
 import { revisionCountText, scopeChart } from './scope-chart.ts';
-import type { Loadable } from './view-context.ts';
+import type { Handoff, Loadable } from './view-context.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import type { SessionLabel } from './live.ts';
 import { cancelCopy } from './plan-user-cancel.ts';
 import { age, button, el, recordedLabel, testid, type Env } from './components.ts';
-import { loadingBlock, partState } from './notices.ts';
+import { recovers } from './focus-handoff.ts';
+import { loadingBlock, partRecovery, partState } from './notices.ts';
 import { copyTemplate, say, type CopyKey } from './view-copy.ts';
 
 function revisionNumber(n: number, locale: InterfaceLanguage) {
@@ -73,6 +74,13 @@ const ACTIVITY_COPY: Record<InterfaceLanguage, typeof ACTIVITY_EN> = {
  */
 const activityIds = new Set<string>();
 
+/** Focus rests on the status line while the updates are read again, then goes to the section's own heading control. */
+const ACTIVITY_RECOVERY: Handoff = {
+  ...partRecovery,
+  waiting: root => root.querySelector<HTMLElement>('[data-testid="activity-status"][data-loading="true"]'),
+  heading: root => root.querySelector('[data-testid="activity-status"][data-loading="true"]') ? null : root.querySelector<HTMLElement>('[data-testid="activity-toggle"]'),
+};
+
 export function planActivityBlock(plan: PlanView, view: PlanActivityView, env: Env) {
   const { locale } = env, t = ACTIVITY_COPY[locale], state = view.value;
   const expanded = state.state !== 'closed';
@@ -94,6 +102,8 @@ export function planActivityBlock(plan: PlanView, view: PlanActivityView, env: E
   const status = el('p', 'ap-note', state.state === 'loading' ? t.loading : state.state === 'failure' ? t.failed
     : t.range(state.through, state.rows.at(-1)!.revision));
   status.id = 'ap-activity-status';
+  status.dataset.testid = 'activity-status';
+  status.dataset.loading = String(state.state === 'loading');
   status.setAttribute('role', 'status');
   body.append(status);
   if (plan.revision > state.pin) body.append(el('p', 'ap-note', t.newReports));
@@ -113,8 +123,8 @@ export function planActivityBlock(plan: PlanView, view: PlanActivityView, env: E
   if (state.state === 'failure') {
     const retry = testid(el('button', 'ap-activity-button', say('Try again', locale)), 'activity-retry');
     retry.type = 'button';
-    retry.addEventListener('click', () => { toggle.focus({ preventScroll: true }); view.act('retry'); });
-    controls.append(retry);
+    retry.addEventListener('click', () => view.act('retry'));
+    controls.append(recovers(retry, ACTIVITY_RECOVERY));
   }
   body.append(controls);
   if (state.state === 'ready') {

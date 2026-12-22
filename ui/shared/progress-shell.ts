@@ -1,5 +1,5 @@
 // The frame around a plan reading: its header, Settings and More menus, summary dialog and temporary panels.
-import type { SummaryMode, SummaryView, ViewContext } from './view-context.ts';
+import type { Handoff, SummaryMode, SummaryView, ViewContext } from './view-context.ts';
 import { languageMessages, resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { coverageFor } from './live.ts';
 import { participants, summarize, type PlanView } from './model.ts';
@@ -13,6 +13,7 @@ import { planSpanLabel } from './reported-durations-view.ts';
 import { turnObservationFor, turnObservationText, type TurnObservationView } from './turn-observation.ts';
 import { completionOffer, dependencyTasksOf, NO_OFFER, type CompletionOffer } from './completion-view.ts';
 import { age, button, el, markLineStarts, quietAge, testid } from './components.ts';
+import { recovers } from './focus-handoff.ts';
 import { quietAbout } from './notices.ts';
 import { planHeader, planLocation, planStatusLine, progressBlock, shellCopy, surfaceViewSwitch, type ListFilter } from './plan-header.ts';
 import { linkedWorkChips, navButton } from './plan-links.ts';
@@ -363,6 +364,12 @@ export class ProgressShell {
   }
 }
 
+/** The text is read again in its open dialog: focus rests on the status line, then goes to the dialog's heading. */
+const SUMMARY_RECOVERY: Handoff = {
+  waiting: root => root.querySelector<HTMLElement>('[data-testid="summary-status"]'),
+  heading: root => root.querySelector('[data-testid="summary-text"]') ? root.querySelector<HTMLElement>('[data-overlay-heading]') : null,
+};
+
 /**
  * The body of the summary dialog, opened from More (Copy update, Handoff note). Plain selectable
  * Markdown; async state and all action authority stay in the controller. The dialog's own Close
@@ -397,7 +404,7 @@ function summaryBody(view: SummaryView, state: NonNullable<SummaryView['preview'
   }
   const controls = el('div', 'ap-row');
   action(controls, 'summary-copy', say('Copy Markdown', locale), view.copy, state.text === null || state.copying);
-  if (state.canRetry) action(controls, 'summary-retry', say('Retry', locale), view.retry);
+  if (state.canRetry) { const retry = action(controls, 'summary-retry', say('Retry', locale), view.retry); if (retry) recovers(retry, SUMMARY_RECOVERY); }
   if (state.canSummaryOnly) action(controls, 'summary-only', say('Preview summary only', locale), view.summaryOnly);
   out.push(controls);
   return out;
