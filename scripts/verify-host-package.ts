@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import {hostPackageVersion} from './host-package-version.ts';
-import { MINIMUM_HOST } from './supported-versions.ts';
+import { assertRefusal } from './host-refusal.ts';
 import { isolatedEnvironment } from '../tests/fixtures/managed.ts';
 import { verifyCompanionEntry } from './companion-entry.ts';
 import { expectedHost, hostSelection } from './host-releases.ts';
@@ -28,11 +28,9 @@ for(const [kind,artifact] of [['folder',process.argv[2]],['zip',`${process.argv[
   const persist=path.join(process.env.HOME!,`extensions-${kind}.json`);
   const result=await installGuestFromPath(artifact,persist,{openchamberVersion});
   if(expectRefusal){
-    assert.equal(result.ok,false,'older host must refuse the unchanged candidate');
-    assert.equal(result.code,'host-too-old','normal host version feedback required');
-    assert.equal(result.required,MINIMUM_HOST);
+    const refusal=assertRefusal(result,openchamberVersion);
     assert.equal(existsSync(persist),false,'refusal must not register an installation');
-    console.log(JSON.stringify({actualHostInstaller:kind,hostVersion:openchamberVersion,accepted:false,code:result.code,required:result.required}));
+    console.log(JSON.stringify({actualHostInstaller:kind,hostVersion:openchamberVersion,accepted:false,...refusal}));
     continue;
   }
   assert.equal(result.ok,true,JSON.stringify(result));

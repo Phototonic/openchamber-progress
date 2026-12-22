@@ -445,7 +445,7 @@ An update that asks for more needs one new approval, described next.
 
 ### Approve new permissions after an update
 
-Version 1.13.0 asks for two more permissions: **Read project plans and todos** and
+Version 1.13.0 needs OpenChamber 2.10.2 or later and asks for two more permissions: **Read project plans and todos** and
 **See workflow runs**. An update from a version before OpenSpec reading also adds the
 [programs the service may start](#openspec-changes-command-permission-and-runtime-folder).
 OpenChamber approves an extension as a whole, so **after the update Agent Progress is
@@ -463,9 +463,12 @@ Agents cannot report, and what they do meanwhile is not recorded, so update when
 is in the middle of a plan. **Not now** changes nothing else: the new version stays
 installed, the old one does not come back, and your progress history stays on disk.
 
-Update OpenChamber to 2.10.2 or later **first**. An older OpenChamber refuses a Git
-or ZIP update and keeps the installed version working. A folder install has no such
-protection: do not replace its files before OpenChamber is updated.
+**Update OpenChamber to 2.10.2 or later first.** An older OpenChamber refuses the new
+version. OpenChamber 2.9.0 and later say which version is needed. OpenChamber 2.8.2 does
+not: its answer is only a list of permissions, starting with `contributes.capabilities may
+list`. Both mean the same: update OpenChamber, then try again. Until you do, the Agent
+Progress version you already have keeps working. The exception is a folder that you replace
+in place: change its files only after OpenChamber is updated.
 
 Agent Progress does not fetch version metadata or display its own update notice.
 The temporary update endpoint is no longer served. An older frame treats the 404
