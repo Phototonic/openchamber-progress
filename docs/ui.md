@@ -89,7 +89,9 @@ Plans recorded in the project's main folder are not affected.
 - A reading says what it is: `loading`, `ready`, `failed` (with the last data, if the host kept any),
   `unavailable` (workflows are switched off), `missing` (project or session gone), `not-approved` or
   `unsupported`. Show "none" only when `provenEmpty` is true.
-- `coverage` is `partial` when entries are missing and `unproven` when the host does not vouch for the list.
+- `coverage` is `partial` when entries are missing and `unproven` when the host does not vouch for the list. It never
+  vouches for one of more than 200 entries (`longKnowledge`), so that case has its own words. On a single page the
+  missing word has a cause, such as an unreadable shared plans folder.
 - A project ID encodes the project's folder path. Never put one in a handoff, an export, a log, a URL or
   stored state, and never show the host's own error message.
 

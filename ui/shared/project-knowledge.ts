@@ -7,8 +7,8 @@ import { planProject, type LiveSnapshot } from './live.ts';
 type KnowledgeHost = Pick<HostClient, 'onKnowledge' | 'listProjects' | 'listKnowledge' | 'openKnowledgePlan'>;
 export type KnowledgeReading = HostReading<KnowledgeData>;
 
-/** The subscription carries the first page only. */
-const long = (d: KnowledgeData) => Math.max(d.plansTotal, d.todosTotal) > HOST_READ_LIMITS.knowledgePage;
+/** Longer than the one page the subscription carries. The host never calls such a list complete, not even on its last page. */
+export const longKnowledge = (d: KnowledgeData) => Math.max(d.plansTotal, d.todosTotal) > HOST_READ_LIMITS.knowledgePage;
 
 /**
  * Follows one project at a time. A project of one page is current through its subscription. A longer one is read again
@@ -64,7 +64,7 @@ export class ProjectKnowledge {
     if (id === null) return { status: 'off', data: null };
     if (id !== this.id) return { status: 'loading', data: null };
     const now = this.watch.current;
-    if (!now.data || !long(now.data)) return now;
+    if (!now.data || !longKnowledge(now.data)) return now;
     if (!this.full) return { status: 'loading', data: null };
     // Without a full read the first page still stands, and its totals say that it is incomplete.
     return { status: now.status === 'ready' ? this.full.status : now.status, data: this.full.data ?? now.data };
@@ -125,7 +125,7 @@ export class ProjectKnowledge {
     if (now.status === 'loading') this.again ||= this.failed;
     if (!now.data) this.drop();
     else if (now.status === 'ready' && now.data !== this.page) {
-      if (long(now.data)) {
+      if (longKnowledge(now.data)) {
         this.page = now.data; this.due = true;
         if (!this.full || this.again) this.readAll();
       } else { this.drop(); this.page = now.data; }
