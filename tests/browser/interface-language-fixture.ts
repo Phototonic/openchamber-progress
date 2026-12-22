@@ -24,6 +24,7 @@ const theme = { mode: 'light', tokens: { background: '#fafafa', elevated: '#ffff
  * qa.visible(surface, boolean), qa.show(surface,width), qa.seed(value|undefined, namespace?).
  * Optional qa.workspace(query) supplies a synthetic subscription snapshot; reload to resubscribe, or
  * qa.pushWorkspace(surface?) to resend it to the live subscriptions (qa.subscriptions) without a reload.
+ * Optional qa.answer(surface, message, {result, reject, send}) answers a request itself when it returns true.
  * qa.opens records each host open-url request {surface,url}; qa.refuseOpens>0 refuses that many.
  * qa.mode = 'plan'|'empty'|'setup'|'failure'|'port-busy'|'setup-refused'; qa.holds/qa.faults accept
  * {tag?,kind:'storage'|'service',surface?,op?,key?,path?,code?,status?}.
@@ -61,6 +62,7 @@ addEventListener('message',async e=>{
  if(m.type==='hello'){qa.subscriptions=qa.subscriptions.filter(x=>x.surface!==s);qa.ready(s);return}
  if(m.type==='workspace-unsubscribe')qa.subscriptions=qa.subscriptions.filter(x=>x.surface!==s||x.id!==q.subscriptionId);
  if(m.type==='workspace-subscribe'){qa.subscriptions=qa.subscriptions.filter(x=>x.surface!==s||x.id!==q.subscriptionId);qa.subscriptions.push({surface:s,id:q.subscriptionId,query:structuredClone(q.query)});result();send(s,{type:'workspace',payload:{subscriptionId:q.subscriptionId,snapshot:qa.workspace?qa.workspace(q.query):q.query.kind==='projects'?{kind:'projects',state:'ready',projects:[]}:{kind:q.query.kind,state:'ready',projectId:q.query.projectId,sessions:[],worktrees:[],coverage:[]}}});return}
+ if(qa.answer?.(s,m,{result,reject,send:message=>send(s,message)}))return;
  if(m.type==='storage'){
   const space=qa.space,device=q.scope==='device';
   const map=device?(qa.maps.get(space)||new Map()):qa.instance; if(device)qa.maps.set(space,map);
