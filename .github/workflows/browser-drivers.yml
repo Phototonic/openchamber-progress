@@ -13,11 +13,15 @@ permissions:
   contents: read
 jobs:
   rendered:
-    name: Render Agent Progress in Chromium
+    name: Render Agent Progress in Chromium (${{ matrix.shard }})
     # Ubuntu 22.04 lets the standalone browser sandbox use user namespaces
     # without changing Ubuntu 24.04's AppArmor policy or disabling the sandbox.
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         shell: bash
@@ -51,31 +55,16 @@ jobs:
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Build runtime entries
         run: bun run build:all
-      - name: Preview summaries
-        run: timeout -k 5 120 node --experimental-strip-types tests/browser/preview-summaries-qa.ts --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS/preview-summaries"
-      - name: Interface language and reading
-        run: timeout -k 5 120 node --experimental-strip-types tests/browser/interface-language-reading-qa.ts --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS/interface-language-reading"
-      - name: Change digests
-        run: timeout -k 5 180 node --experimental-strip-types tests/browser/change-digests-qa.ts --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS/change-digests"
-      - name: Change digest prerequisites
-        # The full driver skips the P:B1–B5 scenarios.
-        run: timeout -k 5 180 node --experimental-strip-types tests/browser/change-digests-qa.ts --only prerequisites --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS/change-digests-prerequisites"
-      - name: Quiet plans
-        run: timeout -k 5 120 node --experimental-strip-types tests/browser/quiet-plans-qa.ts --source --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS/quiet-plans"
-      - name: Plan activity
-        run: timeout -k 5 120 node --experimental-strip-types tests/browser/plan-activity-qa.ts --source --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS/plan-activity"
-      - name: Reading views
-        run: timeout -k 5 240 node --experimental-strip-types tests/browser/reading-views-qa.ts --source --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS/reading-views"
-      - name: OpenSpec changes
-        # The real-command rehearsal needs installed releases and is left out here; set AP_OPENSPEC_REAL_ROOT to run it locally.
-        run: timeout -k 5 480 node --experimental-strip-types tests/browser/openspec-changes-qa.ts --source --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS/openspec-changes"
-      - name: Cleanup
-        run: bash scripts/run-cleanup-qa.sh "$CHROMIUM_PATH" "$ARTIFACTS/cleanup"
+      - name: Run this shard's drivers
+        # tests/browser/driver-manifest.ts lists the drivers, their arguments and time limits.
+        run: >-
+          node --experimental-strip-types scripts/browser-drivers.ts
+          --shard "${{ matrix.shard }}/${{ strategy.job-total }}" --artifacts "$ARTIFACTS"
       - name: Upload rendered driver screenshots and results
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rendered-browser-driver-evidence
+          name: rendered-browser-driver-evidence-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/browser-driver-artifacts/**/*.png
             ${{ runner.temp }}/browser-driver-artifacts/**/*results.json

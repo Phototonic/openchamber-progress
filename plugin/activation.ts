@@ -210,10 +210,25 @@ function successfulPath(event: ToolHooks['execute.after']): string | undefined {
   const output = result.output;
   // No successful-partial variant exists for the pinned single-file tools. Also
   // fail closed on an explicit partial marker from an unknown/extended shape.
-  if (!record(output) || [event, result, result.metadata, output].some(failureMarker)) return;
+  if ([event, result, result.metadata, output].some(failureMarker)) return;
+  if (typeof output === 'string') return successLine(event.tool, output, event.input.path, result.metadata) ? event.input.path : undefined;
+  if (!record(output)) return;
   if (event.tool === 'write') {
     if (output.operation === 'write' && typeof output.existed === 'boolean' && typeof output.target === 'string' && typeof output.resource === 'string') return event.input.path;
   } else if (Number.isSafeInteger(output.replacements) && output.replacements > 0 && Array.isArray(output.files) && output.files.length === 1 && typeof output.files[0]?.file === 'string') return event.input.path;
+}
+/** From OpenCode 2.3.0 the two tools return the one fixed line they already showed the model, ending in the path
+ * they wrote. Only that exact line for the requested file name counts: any other text is an unknown result. */
+function successLine(tool: 'write' | 'edit', line: string, requested: string, metadata: unknown): boolean {
+  if (line.length > 8192) return false;
+  let file = /^(?:Created|Wrote) file successfully: ([^\x00-\x1f\x7f]+)$/.exec(line)?.[1];
+  if (tool === 'edit') {
+    const files = record(metadata) ? metadata.files : undefined;
+    file = Array.isArray(files) && files.length === 1 && typeof files[0]?.file === 'string' ? files[0].file : undefined;
+    const start = `Edited ${file} (`;
+    if (!line.startsWith(start) || !/^(?:1 replacement|(?:[2-9]|[1-9]\d+) replacements)\)$/.test(line.slice(start.length))) return false;
+  }
+  return file !== undefined && path.basename(file) === path.basename(requested);
 }
 
 type SessionID = Parameters<Plugin.Context['session']['get']>[0]['sessionID'];
