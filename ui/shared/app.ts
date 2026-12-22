@@ -1024,8 +1024,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     const next = progressItem(value);
     const key = JSON.stringify(next);
     if (resetItem !== null) {
-      // The host may keep re-delivering the item the user reset away from (ready snapshots,
-      // theme updates, an ordinary reopen). Only a different or cleared item ends the reset.
+      // While the rail stays open, ready snapshots and theme updates re-deliver the item the user reset
+      // away from. Only a different or cleared item ends the reset; the host clears it when the rail closes.
       if (key === resetItem) return;
       resetItem = null;
     }
