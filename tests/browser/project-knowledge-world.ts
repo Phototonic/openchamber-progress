@@ -36,7 +36,8 @@ export const hostTodo = (id: string, text: string, extra: Partial<HostTodo> = {}
 /** Dollar signs, markup and other scripts stay literal text. */
 export const HOSTILE_TITLE = 'Release <b>plan</b> · План выпуска';
 
-export async function knowledgeWorld(name: string) {
+/** `studio`: the tasks of the plan shown first, instead of the usual four. */
+export async function knowledgeWorld(name: string, studio?: ItemInput[]) {
   const artifacts = option('--artifacts') ?? '';
   if (!artifacts) throw Error('Pass --artifacts <dir>');
   mkdirSync(artifacts, { recursive: true });
@@ -48,7 +49,7 @@ export async function knowledgeWorld(name: string) {
   report('P-booking', 'Add a calendar export', SESSION.beta, 'Beta', [task('a', 'Add the export button', 'done'), task('b', 'Write the calendar file', 'working'), task('c', 'Test it in two calendars')]);
   await new Promise(done => setTimeout(done, 20));
   // The studio site has the newest report, so the page selects it first.
-  report('P-studio', 'Refresh the studio website', SESSION.alpha, 'Alpha', [task('a', 'Agree on the page structure', 'done'), task('b', 'Build the new pages', 'working'), task('c', 'Check the contact form'), task('d', 'Review the illustrations')]);
+  report('P-studio', 'Refresh the studio website', SESSION.alpha, 'Alpha', studio ?? [task('a', 'Agree on the page structure', 'done'), task('b', 'Build the new pages', 'working'), task('c', 'Check the contact form'), task('d', 'Review the illustrations')]);
   fixture.store.bindReads(fixture.source.id, true); fixture.store.installDelegationControl(); fixture.store.installSubagentRuns();
   // The companion's part: each session's earlier sub-agent work is checked, so the page has no reason to call its counts incomplete.
   for (const root of Object.values(SESSION)) {
