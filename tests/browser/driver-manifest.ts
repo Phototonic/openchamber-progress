@@ -63,6 +63,7 @@ export const DRIVERS: BrowserDriver[] = [
   { id: 'needs-you', file: 'needs-you-qa.ts', build: 'guests', seconds: 134, timeout: 360 },
   { id: 'needs-you-inbox', file: 'needs-you-inbox-qa.ts', args: [...SOURCE, '--real-service'], build: 'guests', seconds: 97, timeout: 300 },
   { id: 'openspec-changes', file: 'openspec-changes-qa.ts', args: SOURCE, seconds: 274, timeout: 690 },
+  { id: 'openspec-switch', file: 'openspec-changes-qa.ts', args: [...SOURCE, '--only', 'switch'], seconds: 40, timeout: 180 },
   { id: 'phone-layout', file: 'phone-layout-qa.ts', args: SOURCE, seconds: 28, timeout: 120 },
   { id: 'phone-map', file: 'phone-map-qa.ts', args: SOURCE, seconds: 23, timeout: 120 },
   { id: 'plan-activity', file: 'plan-activity-qa.ts', args: SOURCE, seconds: 12, timeout: 120 },

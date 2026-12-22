@@ -350,7 +350,7 @@ export const OPENSPEC_HEALTH_FLAG = 'openspecChanges' as const;
 export const OPENSPEC_FLAG_REVISION = 1 as const;
 
 export interface RootBinding { directory: string; token: RootToken }
-export interface ChangesRequest { directory: string; store?: string; archived?: boolean; cursor?: string }
+export interface ChangesRequest { directory: string; store?: string; archived?: boolean; cursor?: string; named?: string }
 export interface ChangesReply {
   route: RouteInfo; root: { state: RootState; token: RootToken | null };
   stores: StoreList; changes: ChangeSummary[];
@@ -692,4 +692,35 @@ export interface ReadingFacade {
   change(request: ChangeRequest): Promise<FacadeResult<ChangeReply>>;
   document(request: DocumentRequest): Promise<FacadeResult<DocumentReply>>;
   evidence(request: EvidenceRequest): Promise<FacadeResult<EvidenceReply>>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The change a recorded document belongs to
+// ---------------------------------------------------------------------------------------------
+
+/** A recorded path as text: Windows-shaped text (drive or UNC) gets `/` separators and an upper-case drive letter; nothing else changes and no case is ever folded. */
+function spelled(text: string): string | null {
+  if (typeof text !== 'string' || text.length === 0 || text.includes('\0')) return null;
+  if (/^[A-Za-z]:[\\/]/.test(text) || text.startsWith('\\\\')) return text.replaceAll('\\', '/').replace(/^[a-z]:/, drive => drive.toUpperCase());
+  return text.startsWith('/') ? text : null;
+}
+
+export type RecordedTarget =
+  | { kind: 'active'; name: string }
+  | { kind: 'archive'; entry: string };
+
+/**
+ * What a recorded document path names inside the root, by text alone: a file inside
+ * `<root>/openspec/changes/<name>/` or `<root>/openspec/changes/archive/<entry>/`. Dot, empty and
+ * parent segments, a path that is the folder itself, and a path outside the root name nothing.
+ */
+export function recordedTarget(recorded: string, rootPath: string): RecordedTarget | null {
+  const base = spelled(rootPath); const path = spelled(recorded);
+  if (base === null || path === null) return null;
+  const prefix = `${base.endsWith('/') ? base : `${base}/`}openspec/changes/`;
+  if (!path.startsWith(prefix)) return null;
+  const segments = path.slice(prefix.length).split('/');
+  if (segments.some(segment => segment === '' || segment === '.' || segment === '..')) return null;
+  if (segments[0] === 'archive') return segments.length >= 3 ? { kind: 'archive', entry: segments[1]! } : null;
+  return segments.length >= 2 ? { kind: 'active', name: segments[0]! } : null;
 }
