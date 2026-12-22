@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createBeadsCopies, type BeadsCopy } from '../../service/beads-copy.ts';
 import { createBeadsStores, type FoundBeadsStore } from '../../service/beads-store.ts';
@@ -172,7 +172,15 @@ test('a project and a runtime folder named through a link are the same store, an
   assert.deepEqual(runsIn(state), []);
 });
 
-test('files that a copy has open do not keep bd from writing or collecting', { skip }, async () => {
+test('a manifest that stays open keeps bd from writing on Windows, and only there', { skip }, () => {
+  // Why the service reads that file and closes it at once: `bd` replaces it by a rename.
+  const project = initialized('1.4.2', 'demo'), held = openSync(path.join(nomsOf(project), 'manifest'), 'r');
+  const create = (): number | null => spawnSync(program('1.4.2'), ['create', '--title', 'One'], { cwd: project, env: { ...userIn(unique('home')), ...BEADS_ENVIRONMENT }, stdio: 'ignore', timeout: 60_000, windowsHide: true }).status;
+  try { assert.equal(create() === 0, !windows); } finally { closeSync(held); }
+  assert.equal(create(), 0);
+});
+
+test('files as the service opens them for a copy do not keep bd from writing or collecting', { skip }, async () => {
   const project = initialized('1.4.2', 'demo'), bd = inProject(project, '1.4.2');
   const search = await createBeadsStores().find({ directory: project });
   assert.ok(search.state === 'ready', JSON.stringify(search));

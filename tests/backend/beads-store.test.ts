@@ -485,3 +485,32 @@ test('Windows: a file that another program holds is looked at again, then the st
   w.faults.push({ op: 'lstat', match: /manifest$/, code: 'EPERM', times: 99 });
   assert.deepEqual(await store.mark(), { ok: false, reason: 'store-unreadable' });
 });
+
+test('the manifest is let go before anything else is looked at, because an open one stops bd on Windows', async () => {
+  const w = new WindowsFs(), place = 'C:\\Work\\Sample\\.beads\\embeddeddolt\\demo\\.dolt\\noms\\manifest';
+  w.plantStore('C:\\Work\\Sample');
+  let held = 0, swap = (): void => undefined;
+  const dialect: FsDialect = {
+    ...w.dialect,
+    lstat: file => { if (w.reading.some(open => open.endsWith('manifest'))) held++; return w.dialect.lstat(file); },
+    open: async file => { const handle = await w.dialect.open(file); return { ...handle, close: async () => { await handle.close(); if (file === place) swap(); } }; },
+  };
+  const store = await ready(createBeadsStores({ dialect }).find({ directory: 'C:\\Work\\Sample' }));
+  const contents = await store.contents();
+  assert.ok(contents.state === 'listed');
+  const manifests = contents.files.filter(file => file.name === 'manifest');
+  assert.equal(manifests.length, 2);
+  for (const file of manifests) {
+    const opened = await store.open(file);
+    assert.ok(opened.state === 'open');
+    assert.deepEqual([w.reading, held], [[], 0]);
+    const buffer = new Uint8Array(file.size + 1), text = DATA_FILES[file.folder === 'noms' ? 'manifest' : 'oldgen/manifest']!;
+    assert.equal(await opened.handle.read(buffer, 0), file.size);
+    assert.equal(Buffer.from(buffer.subarray(0, file.size)).toString(), text);
+    assert.deepEqual([await opened.handle.read(buffer, 4), await opened.handle.read(buffer, file.size)], [file.size - 4, 0]);
+    await opened.handle.close();
+  }
+  // What was read is still only used when the way led to the file that was listed.
+  swap = () => { w.drop(place); w.file(place, DATA_FILES.manifest!); };
+  assert.deepEqual(await store.open(manifests.find(file => file.folder === 'noms')!), { state: 'changed', otherwise: 'store-changing' });
+});

@@ -231,9 +231,10 @@ export type ConfinedOpen = { ok: true; handle: DialectHandle; stat: DialectStat 
 
 /**
  * Open the regular file `found` (what `locate` saw at `base`/`parts`) and confirm on the handle that it is that very
- * file. The caller closes the handle; nothing stays open after a refusal.
+ * file. The caller closes the handle; nothing stays open after a refusal. With `take` the file is read and closed before
+ * the way is looked at again, so that it is open no longer than needed; what was taken counts only when the result is ok.
  */
-export async function openLocated(d: FsDialect, base: string, parts: readonly string[], found: Extract<Located, { ok: true }>): Promise<ConfinedOpen> {
+export async function openLocated(d: FsDialect, base: string, parts: readonly string[], found: Extract<Located, { ok: true }>, take?: (handle: DialectHandle) => Promise<void>): Promise<ConfinedOpen> {
   const looked = found.stats[found.stats.length - 1]!;
   let handle: DialectHandle;
   try { handle = await d.open(found.target); } catch (error) { return { ok: false, why: 'error', error }; }
@@ -247,6 +248,7 @@ export async function openLocated(d: FsDialect, base: string, parts: readonly st
     // a name inside the confinement base proves nothing about it.
     if (opened.nlink > 1n) return await refuse('hard-linked');
     const named = await handle.path();
+    if (take !== undefined) { await take(handle); await handle.close(); }
     if (named !== null) {
       // Linux: the handle's own real path must be the path that was looked up, so a folder swapped for a link
       // along the way is caught even though only the last component is protected by O_NOFOLLOW.

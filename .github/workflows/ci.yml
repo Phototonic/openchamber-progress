@@ -236,6 +236,8 @@ jobs:
       # fails the tests, it never skips them.
       - name: Test Beads with the pinned bd releases
         run: node --experimental-strip-types scripts/beads-real.ts
+        env:
+          AP_BEADS_PROBE: '1'
   windows-native:
     name: Windows setup, storage and capture
     runs-on: windows-2025

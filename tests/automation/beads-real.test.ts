@@ -69,7 +69,7 @@ test('the job starts every real-bd test with pinned actions, no secret and read-
       { env: { PATH: process.env.PATH, HOME: folder, TMPDIR: folder, AP_BEADS_REAL_ROOT: path.join(folder, 'programs') }, encoding: 'utf8', timeout: 60_000 });
     assert.equal(run.status, 1);
     assert.match(run.stdout, /^# pass 0$/m);
-    // In the copy file one for each release, the open files and the case of this system, one in each of the others.
-    assert.match(run.stdout, /^# fail 7$/m);
+    // In the copy file one for each release, two about open files and the case of this system, one in each of the others.
+    assert.match(run.stdout, /^# fail 8$/m);
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });

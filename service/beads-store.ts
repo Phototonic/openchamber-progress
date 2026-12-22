@@ -82,6 +82,8 @@ const missing = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes(code
 const busy = (d: FsDialect, error: unknown): boolean => d.flavor === 'win32' && ['EBUSY', 'EPERM', 'EACCES'].includes(codeOf(error));
 /** `.git`, a worktree's back reference: one line with a path. */
 const GIT_FILE_BYTES = 16 * 1024;
+/** A manifest is a line of table names. A larger one is read like any other file. */
+const MANIFEST_BYTES = 1024 * 1024;
 /** Entries looked at in one listing, skipped ones included, so that a folder full of leftovers stays bounded. */
 const LISTED_ENTRIES = BEADS_LIMITS.copyFiles * 4;
 
@@ -311,6 +313,12 @@ async function listContents(d: FsDialect, beads: string, beadsStat: DialectStat,
   }
 }
 
+/** A file that was read whole and closed. */
+const inMemory = (stat: DialectStat, bytes: Uint8Array): DialectHandle => ({
+  stat: async () => stat, path: async () => null, close: async () => undefined,
+  async read(buffer, position) { const part = bytes.subarray(position, position + buffer.length); buffer.set(part); return part.length; },
+});
+
 async function openFile(d: FsDialect, beads: string, database: string, file: BeadsSourceFile): Promise<BeadsSourceOpen> {
   const parts = ['embeddeddolt', database, '.dolt', 'noms', ...(file.folder === 'oldgen' ? ['oldgen'] : []), file.name];
   const found = await locate(d, beads, parts, 'file');
@@ -318,9 +326,17 @@ async function openFile(d: FsDialect, beads: string, database: string, file: Bea
     if ('missing' in found.failure) return { state: 'changed', otherwise: 'store-changing' };
     return found.failure.reason === 'file-linked' ? { state: 'refused', reason: 'store-linked' } : { state: 'changed', otherwise: 'store-unreadable' };
   }
-  const opened = await openLocated(d, beads, parts, found);
+  // `bd` replaces its manifest by a rename, which Windows refuses while anyone has the old one open, however it is shared.
+  let taken: Uint8Array | null = null;
+  const take = file.name !== 'manifest' || file.size > MANIFEST_BYTES ? undefined : async (handle: DialectHandle): Promise<void> => {
+    const buffer = new Uint8Array(file.size + 1);
+    let n = 0;
+    for (let got = 1; got > 0 && n < buffer.length; n += got) got = await handle.read(buffer.subarray(n), n);
+    taken = buffer.subarray(0, n);
+  };
+  const opened = await openLocated(d, beads, parts, found, take);
   if (opened.ok) {
-    if (sameFile(opened.stat, file.stat) && opened.stat.size === file.size) return { state: 'open', handle: opened.handle };
+    if (sameFile(opened.stat, file.stat) && opened.stat.size === file.size) return { state: 'open', handle: taken === null ? opened.handle : inMemory(opened.stat, taken) };
     await opened.handle.close();
     return { state: 'changed', otherwise: 'store-changing' };
   }
