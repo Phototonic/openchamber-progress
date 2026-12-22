@@ -8,6 +8,8 @@ import { requireProgress as need } from '../shared/progress.ts';
 import type { CompactionRefusalCode } from '../shared/storage-care.ts';
 import { Store, storageError } from '../shared/store.ts';
 
+/** The rewrite failed so late, or so badly, that nobody can tell whether it was committed. History is kept either way. */
+export class CompactionUnknown extends Error {}
 export class CompactionRefusal extends Error {
   readonly code: CompactionRefusalCode; readonly neededBytes?: number;
   constructor(code: CompactionRefusalCode, neededBytes?: number) { super(code); this.code = code; this.neededBytes = neededBytes; }
@@ -59,7 +61,20 @@ function requireSound(db: DatabaseSync) {
   need(db.prepare('PRAGMA integrity_check(1)').get()?.integrity_check === 'ok' && db.prepare('PRAGMA foreign_key_check').all().length === 0, 'corrupt');
 }
 
-/** Refuses before the first write, or lets SQLite commit or undo the whole rewrite. Synchronous: for a worker. */
+const schemaVersion = (db: DatabaseSync) => Number(db.prepare('PRAGMA schema_version').get()!.schema_version);
+/** SQLite can still report an error after its commit, for example when the folder cannot be synced or the file not
+ * shortened. A committed VACUUM leaves a higher schema version and no free pages; both are read by a new connection. */
+function committed(file: string, version: number): boolean {
+  let store: Store | undefined;
+  try {
+    store = new Store(file, { busyMs: 5000 });
+    if (schemaVersion(store.db) === version) return false;
+    if (Number(store.db.prepare('PRAGMA freelist_count').get()!.freelist_count) === 0) return true;
+  } catch { /* unknown */ } finally { store?.close(); }
+  throw new CompactionUnknown();
+}
+
+/** Refuses with the Store unchanged, or lets SQLite commit or undo the whole rewrite. Synchronous: for a worker. */
 export function compactStore(file: string, storeId: string, compacting: () => void = () => {}, free = freeSpace): { before: number; after: number } {
   let store: Store | undefined;
   try {
@@ -74,9 +89,14 @@ export function compactStore(file: string, storeId: string, compacting: () => vo
     // EXTRA also syncs the folder once the journal is gone, so a power cut cannot bring the old journal back.
     db.exec('PRAGMA synchronous=EXTRA');
     compacting();
-    // Committed or undone as a whole. No check follows: from here on, a refusal would no longer mean "nothing changed".
-    db.exec('VACUUM');
-    return { before, after: lstatSync(file).size };
-  } catch (e) { throw compactionRefusal(e); }
+    const version = schemaVersion(db);
+    try { db.exec('VACUUM'); }
+    catch (e) {
+      store.close(); store = undefined;
+      // A lock is refused before the first page is written. After any other error, look before saying "nothing changed".
+      if ((e as { errcode?: number }).errcode! % 256 === 5 || !committed(file, version)) throw e;
+    }
+    try { return { before, after: lstatSync(file).size }; } catch { throw new CompactionUnknown(); }
+  } catch (e) { throw e instanceof CompactionUnknown ? e : compactionRefusal(e); }
   finally { store?.close(); }
 }

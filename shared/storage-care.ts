@@ -9,14 +9,15 @@ export const BACKUP_LIST = 200;
 /** The names `shared/cleanup.ts` gives its backups. Nothing else in the Store folder is ever listed or removed. */
 export const BACKUP_NAME = /^cleanup-backup-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.sqlite$/;
 
-/** Why a compaction did not happen. None of them changed the Store. */
+/** Why a compaction did not happen. None of them changed the Store. When nobody can tell, the state is `unknown`. */
 export const COMPACTION_REFUSALS = ['busy', 'corrupt', 'space', 'permission', 'journal-mode', 'conflict', 'binding', 'schema', 'storage'] as const;
 export type CompactionRefusalCode = typeof COMPACTION_REFUSALS[number];
 export type CompactionState =
   | { state: 'idle' }
   | { state: 'running'; phase: 'checking' | 'compacting' }
   | { state: 'done'; before: number; after: number }
-  | { state: 'refused'; code: CompactionRefusalCode; neededBytes?: number };
+  | { state: 'refused'; code: CompactionRefusalCode; neededBytes?: number }
+  | { state: 'unknown' };
 export interface CleanupBackup { name: string; bytes: number; createdAt: string }
 export interface StorageRead { storeId: string; bytes: number; reclaimableBytes: number; backups: CleanupBackup[]; compaction: CompactionState }
 

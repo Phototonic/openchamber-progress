@@ -2,6 +2,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -9,6 +10,7 @@ import plugin from '../../plugin/index.ts';
 import { createProgressServer } from '../../service/server.ts';
 import { SetupController } from '../../service/setup-controller.ts';
 import { acquireWriterSlots } from '../../service/writer-fence.ts';
+import { writerTarget } from '../../shared/platform.ts';
 import type { StorageRead } from '../../shared/storage-care.ts';
 import { Store } from '../../shared/store.ts';
 import { readList, setupCall, type ServiceHost } from '../../ui/shared/source.ts';
@@ -212,4 +214,62 @@ test('only listed clean-up backups can be removed, and only when confirmed', asy
   assert.deepEqual(fs.readdirSync(folder).sort(), files.filter(n => ![real, name(1), name(2)].includes(n)));
   assert.equal(fs.readFileSync(`${f.root}/outside`, 'utf8'), 'mine');
   assert.equal((await s.send('GET', '/v1/plans')).status, 200);
+});
+
+/** Another process takes the lock just before the `at`th admission of the service from now on. */
+function lockAt(setup: SetupController, database: string, at: number) {
+  const admit = setup.currentForRequest.bind(setup); let n = 0, holder: DatabaseSync | undefined;
+  setup.currentForRequest = async () => { if (++n === at) { holder = new DatabaseSync(database); holder.exec('BEGIN EXCLUSIVE'); } return admit(); };
+  return () => { setup.currentForRequest = admit; assert.ok(holder, 'the lock was taken'); holder.exec('ROLLBACK'); holder.close(); };
+}
+test('what was done is reported as done, also when the Store cannot be read again afterwards', async t => {
+  const f = fixture(t, 20), folder = path.dirname(f.database), s = await serve(f.env, t);
+  const first = await s.read();
+  let release = lockAt(s.setup, f.database, 2);
+  const compacted = await s.send('POST', '/v1/setup/compact', { storeId: f.storeId, confirmed: true }); release();
+  const bytes = fs.lstatSync(f.database).size;
+  assert.equal(compacted.status, 200, JSON.stringify(compacted.body));
+  assert.deepEqual(compacted.body, { ...first, bytes, reclaimableBytes: 0, compaction: { state: 'done', before: first.bytes, after: bytes } });
+  release = lockAt(s.setup, f.database, 2);
+  const removed = await s.send('POST', '/v1/setup/remove-backups', { storeId: f.storeId, names: first.backups.map(b => b.name), confirmed: true }); release();
+  assert.equal(removed.status, 200, JSON.stringify(removed.body)); assert.deepEqual(removed.body.backups, []);
+  assert.equal(fs.readdirSync(folder).some(name => name.startsWith('cleanup-backup-')), false);
+  // A reading that only meets a lock answers with the last one.
+  release = lockAt(s.setup, f.database, 1); const again = await s.send('GET', '/v1/setup/storage'); release();
+  assert.deepEqual(again.body, removed.body);
+
+  // Two of three go, then the system refuses: the reply lists what is left.
+  const names = [1, 2, 3].map(n => `cleanup-backup-00000000-0000-4000-8000-00000000000${n}.sqlite`);
+  for (const name of names) fs.writeFileSync(`${folder}/${name}`, 'synthetic', { mode: 0o600 });
+  await s.read();
+  const unlink = fs.unlinkSync, mock = t.mock.method(fs, 'unlinkSync', (file: fs.PathLike) => { if (String(file).endsWith(names[2]!)) throw Object.assign(new Error('refused'), { code: 'EPERM' }); unlink(file); });
+  syncBuiltinESMExports();
+  let partial, none;
+  try {
+    partial = await s.send('POST', '/v1/setup/remove-backups', { storeId: f.storeId, names, confirmed: true });
+    none = await s.send('POST', '/v1/setup/remove-backups', { storeId: f.storeId, names: [names[2]], confirmed: true });
+  } finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(partial.status, 200); assert.deepEqual(partial.body.backups.map((b: any) => b.name), [names[2]]);
+  assert.deepEqual([none.status, none.body], [503, { error: 'permission' }], 'nothing was removed');
+});
+
+test('Setup answers busy during a long compaction and health stays ready', async t => {
+  const f = fixture(t, 14), s = await serve(f.env, t);
+  assert.equal((await s.send('GET', '/v1/plans')).status, 200);
+  const release = await acquireWriterSlots(s.setup.writerTargets()); // As the running compaction does.
+  let finish = () => {};
+  Object.assign(s.setup.storage as any, { compaction: { state: 'running', phase: 'compacting' }, running: new Promise<void>(resolve => { finish = resolve; }) });
+  try {
+    assert.deepEqual(await s.send('GET', '/v1/setup'), { status: 503, body: { error: 'busy' } });
+    const health = (await s.send('GET', '/health')).body;
+    assert.equal(health.ready, true); assert.equal(health.storageCare, 1);
+  } finally { Object.assign(s.setup.storage as any, { compaction: { state: 'idle' }, running: undefined }); finish(); await release(); }
+});
+
+test('the worker compacts only the Store whose writer slot is held', async t => {
+  const f = fixture(t, 14), s = await serve(f.env, t), bytes = fs.readFileSync(f.database);
+  await s.read();
+  t.mock.method(s.setup, 'writerTargets', () => [writerTarget('store', `${f.root}/another`)]);
+  assert.deepEqual((await s.send('POST', '/v1/setup/compact', { storeId: f.storeId, confirmed: true })).body.compaction, { state: 'refused', code: 'binding' });
+  assert.ok(fs.readFileSync(f.database).equals(bytes));
 });

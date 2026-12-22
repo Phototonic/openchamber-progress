@@ -208,7 +208,8 @@ export function createProgressServer(store: Store | undefined, token: string, un
           if(req.method!=='GET')return answer(405,{error:'method-not-allowed'});
           if(req.headers['content-length']&&req.headers['content-length']!=='0'||req.headers['transfer-encoding'])return answer(400,{error:'body-not-allowed'});
           if(!setup.managed)return answer(200,setup.status(true));
-          await setup.storage.setupTurn();
+          // Asking now would only lose the writer slots and leave health refused.
+          if(!await setup.storage.setupTurn())return answer(503,{error:'busy'});
           const reply=await setup.request({action:'status'},admittedAt);
           return reply.ok?answer(200,reply.value):answer(managedStepHttpStatus(reply.code),{error:reply.code});
         }

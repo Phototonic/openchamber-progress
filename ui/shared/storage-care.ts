@@ -32,7 +32,7 @@ const EN = {
     other: 'This database cannot be compacted. Nothing was changed.',
   },
   needed: (size: string) => `About ${size} must be free, in the system’s temporary folder too.`,
-  unknown: 'The service did not answer. The database is either as before or already compacted; your history is kept.',
+  unknown: 'It is not known how this ended. The database is either as before or already compacted; your history is kept.',
   backups: 'Clean-up backups',
   backupsNote: 'Made before plans were first archived or deleted. They can still contain plans you deleted.',
   backup: (date: string, size: string) => `${date}, ${size}`,
@@ -45,7 +45,7 @@ const EN = {
   removeConfirm: 'Remove permanently',
   removing: 'Removing…',
   removed: (count: number) => count === 1 ? 'The backup was removed.' : `${count} backups were removed.`,
-  removeRefused: { conflict: 'The backups changed since they were listed. Nothing was removed. Check the list and try again.', busy: 'The database is in use. Nothing was removed. Try again in a moment.', other: 'Not every backup could be removed. The list shows what is left.' },
+  removeRefused: { conflict: 'The backups changed since they were listed. Nothing was removed. Check the list and try again.', busy: 'The database is in use. Nothing was removed. Try again in a moment.', other: 'Not every backup could be removed. The list shows what is left.', unknown: 'It is not known how this ended. Some may have been removed. Check the list again.' },
 };
 type Copy = typeof EN;
 const russianBackups = (n: number) => n % 10 === 1 && n % 100 !== 11 ? 'копия' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'копии' : 'копий';
@@ -74,7 +74,7 @@ const RU: Copy = {
     other: 'Эту базу данных нельзя сжать. Ничего не изменено.',
   },
   needed: size => `Должно быть свободно около ${size}, в том числе в системной временной папке.`,
-  unknown: 'Служба не ответила. База данных либо осталась прежней, либо уже сжата; история сохранена.',
+  unknown: 'Неизвестно, чем это закончилось. База данных либо осталась прежней, либо уже сжата; история сохранена.',
   backups: 'Резервные копии очистки',
   backupsNote: 'Созданы перед первым архивированием или удалением планов. В них могут оставаться удалённые вами планы.',
   backup: (date, size) => `${date}, ${size}`,
@@ -87,7 +87,7 @@ const RU: Copy = {
   removeConfirm: 'Удалить навсегда',
   removing: 'Удаление…',
   removed: count => count === 1 ? 'Резервная копия удалена.' : `Удалено: ${count} ${russianBackups(count)}.`,
-  removeRefused: { conflict: 'Копии изменились после показа списка. Ничего не удалено. Проверьте список и повторите.', busy: 'База данных занята. Ничего не удалено. Повторите чуть позже.', other: 'Удалены не все копии. В списке показаны оставшиеся.' },
+  removeRefused: { conflict: 'Копии изменились после показа списка. Ничего не удалено. Проверьте список и повторите.', busy: 'База данных занята. Ничего не удалено. Повторите чуть позже.', other: 'Удалены не все копии. В списке показаны оставшиеся.', unknown: 'Неизвестно, чем это закончилось. Часть копий могла быть удалена. Проверьте список снова.' },
 };
 const ZH: Copy = {
   title: '存储空间',
@@ -114,7 +114,7 @@ const ZH: Copy = {
     other: '无法压缩此数据库。未作任何更改。',
   },
   needed: size => `需要约 ${size} 的可用空间，系统临时文件夹也是如此。`,
-  unknown: '服务没有响应。数据库要么保持原样，要么已完成压缩；历史记录均已保留。',
+  unknown: '无法确定结果。数据库要么保持原样，要么已完成压缩；历史记录均已保留。',
   backups: '清理备份',
   backupsNote: '在首次归档或删除计划之前创建，其中可能仍包含您已删除的计划。',
   backup: (date, size) => `${date}，${size}`,
@@ -127,7 +127,7 @@ const ZH: Copy = {
   removeConfirm: '永久移除',
   removing: '正在移除…',
   removed: count => `已移除 ${count} 个备份。`,
-  removeRefused: { conflict: '备份在列出后发生了变化。未移除任何备份。请检查列表后重试。', busy: '数据库正在使用中。未移除任何备份。请稍后重试。', other: '未能移除所有备份。列表显示剩余的备份。' },
+  removeRefused: { conflict: '备份在列出后发生了变化。未移除任何备份。请检查列表后重试。', busy: '数据库正在使用中。未移除任何备份。请稍后重试。', other: '未能移除所有备份。列表显示剩余的备份。', unknown: '无法确定结果。部分备份可能已被移除。请重新检查列表。' },
 };
 const COPY: Record<InterfaceLanguage, Copy> = { en: EN, ru: RU, 'zh-CN': ZH };
 
@@ -142,7 +142,7 @@ const isRec = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 const isSize = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 function parseCompaction(v: unknown): CompactionState | null {
   if (!isRec(v)) return null;
-  if (v.state === 'idle') return { state: 'idle' };
+  if (v.state === 'idle' || v.state === 'unknown') return { state: v.state };
   if (v.state === 'running' && (v.phase === 'checking' || v.phase === 'compacting')) return { state: 'running', phase: v.phase };
   if (v.state === 'done' && isSize(v.before) && isSize(v.after)) return { state: 'done', before: v.before, after: v.after };
   if (v.state === 'refused' && COMPACTION_REFUSALS.includes(v.code as CompactionRefusalCode) && (v.neededBytes === undefined || isSize(v.neededBytes)))
@@ -213,12 +213,15 @@ async function load() {
   if (ok && r.read.compaction.state === 'running') void compact(true);
 }
 
+const unknown: Notice = { tone: 'refused', text: t => t.unknown };
+/** Null while it runs. `idle` after a start means that the service began again and has forgotten it. */
 const outcome = (c: CompactionState): Notice | null =>
   c.state === 'done' ? { tone: 'done', text: (t, size) => t.done(size(Math.max(0, c.before - c.after)), size(c.after)) }
     : c.state === 'refused' ? { tone: 'refused', text: (t, size) => {
       const known = c.code in t.refused ? c.code as keyof Copy['refused'] : 'other';
       return `${t.refused[known]}${c.neededBytes ? ` ${t.needed(size(c.neededBytes))}` : ''}`;
-    } } : null;
+    } } : c.state === 'running' ? null : unknown;
+const isRefusal = (code: string): code is CompactionRefusalCode => COMPACTION_REFUSALS.includes(code as CompactionRefusalCode);
 
 async function compact(joined = false) {
   const mine = state, { read } = mine;
@@ -228,17 +231,20 @@ async function compact(joined = false) {
   // Setup's own status reads wait until it is over: the two need the same writer slots.
   await view!.holdSetup(async () => {
     let r: Reply = joined ? { ok: true, read } : await request(service, STORAGE_ROUTES.compact, { storeId: read.storeId, confirmed: true });
-    let misses = 0;
+    // Only the reply to the request itself can refuse it. Any later failure is no answer about it.
+    if (!r.ok && isRefusal(r.code) && still()) { change(mine, { working: null, notice: outcome({ state: 'refused', code: r.code }) }); return; }
+    const before = JSON.stringify(read.compaction);
+    let started = r.ok, misses = 0;
     for (;;) {
       if (!still()) return;
       if (r.ok && accept(mine, r.read)) {
         misses = 0;
-        if (r.read.compaction.state !== 'running') { change(mine, { working: null, read: r.read, notice: outcome(r.read.compaction) }); return; }
+        const { compaction } = r.read, notice = outcome(compaction);
+        // Without a sign that the request arrived, the state from before it says nothing about it.
+        if (notice) { change(mine, { working: null, read: r.read, notice: started || JSON.stringify(compaction) !== before ? notice : unknown }); return; }
+        started = true;
         change(mine, { read: r.read });
-      } else if (!r.ok && r.code !== 'no-answer') {
-        change(mine, { working: null, notice: outcome({ state: 'refused', code: COMPACTION_REFUSALS.includes(r.code as CompactionRefusalCode) ? r.code as CompactionRefusalCode : 'storage' }) });
-        return;
-      } else if (++misses > 3) { change(mine, { working: null, failed: true, notice: { tone: 'refused', text: t => t.unknown } }); return; }
+      } else if (++misses > 3) { change(mine, { working: null, failed: true, notice: unknown }); return; }
       await new Promise(resolve => setTimeout(resolve, POLL_MS));
       if (!still()) return;
       r = await request(service, STORAGE_ROUTES.read);
@@ -254,11 +260,16 @@ async function remove(backups: CleanupBackup[]) {
   await view!.holdSetup(async () => {
     const r = await request(service, STORAGE_ROUTES.removeBackups, { storeId: read.storeId, names: backups.map(b => b.name), confirmed: true });
     if (!still()) return;
-    if (r.ok) { change(mine, { working: null, read: r.read, notice: { tone: 'done', text: t => t.removed(backups.length) } }); return; }
-    const code = r.code === 'conflict' || r.code === 'busy' ? r.code : 'other';
-    const after = await request(service, STORAGE_ROUTES.read);
+    const refused = !r.ok && (r.code === 'conflict' || r.code === 'busy') ? r.code : null;
+    const after = r.ok ? r : await request(service, STORAGE_ROUTES.read);
     if (!still()) return;
-    change(mine, { working: null, notice: { tone: 'refused', text: t => t.removeRefused[code] }, ...(after.ok && accept(mine, after.read) ? { read: after.read } : { failed: true }) });
+    const known = after.ok && accept(mine, after.read) ? after.read : null;
+    // What is still listed decides, whatever the reply was.
+    const left = known && backups.some(b => known.backups.some(k => k.name === b.name));
+    const notice: Notice = refused ? { tone: 'refused', text: t => t.removeRefused[refused] }
+      : known && !left ? { tone: 'done', text: t => t.removed(backups.length) }
+        : { tone: 'refused', text: t => t.removeRefused[known ? 'other' : 'unknown'] };
+    change(mine, { working: null, notice, ...(known ? { read: known } : { failed: true }) });
   });
 }
 

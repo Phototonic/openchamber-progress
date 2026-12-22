@@ -7,7 +7,7 @@ import { requirePlatformStoreFence, windows, withPlatformWriterTargets } from '.
 import { ProgressError, requireProgress as need, type Code } from '../shared/progress.ts';
 import { BACKUP_LIST, BACKUP_NAME, type CleanupBackup, type CompactionState, type StorageRead } from '../shared/storage-care.ts';
 import { storageError, type Store } from '../shared/store.ts';
-import { compactionRefusal, compactStore, storeSize } from './compact-store.ts';
+import { compactionRefusal, CompactionUnknown, compactStore, storeSize } from './compact-store.ts';
 import { acquireWriterSlots, withSetupWriter } from './writer-fence.ts';
 
 const KIND = 'agent-progress-compaction';
@@ -26,7 +26,7 @@ export function runCompactionWorker(): void {
     }) };
   } catch (e) {
     const { code, neededBytes } = compactionRefusal(e);
-    result = { state: 'refused', code, ...(neededBytes === undefined ? {} : { neededBytes }) };
+    result = e instanceof CompactionUnknown ? { state: 'unknown' } : { state: 'refused', code, ...(neededBytes === undefined ? {} : { neededBytes }) };
   }
   send({ result });
 }
@@ -61,7 +61,16 @@ export class StorageCare {
 
   async read(): Promise<StorageRead> {
     if (this.running && this.last) return { ...this.last, compaction: this.compaction };
-    return this.observe(await this.store());
+    try { return this.observe(await this.store()); }
+    catch (e) {
+      // A Store that is only locked just now is still as last read.
+      if (e instanceof ProgressError && e.code === 'busy' && this.last) return { ...this.last, compaction: this.compaction };
+      throw e;
+    }
+  }
+  /** The reply once something was done. It must not fail any more: a failure would read as "nothing was changed". */
+  private async afterwards(): Promise<StorageRead> {
+    try { return await this.read(); } catch { return { ...this.last!, compaction: this.compaction }; }
   }
   /** Synchronous: the next request of the service replaces the connection. */
   private observe(store: Store): StorageRead {
@@ -83,22 +92,26 @@ export class StorageCare {
       if (!this.running) this.running = this.run(file, storeId).finally(() => { this.running = undefined; });
     } else need(this.last?.storeId === storeId, 'conflict');
     await this.settled(REPLY_MS);
-    return this.read();
+    return this.afterwards();
   }
 
-  /** Every name is checked against the last list before the first file goes. */
+  /** Every name is checked against the last list before the first file goes. If the system stops half-way, the reply
+   * lists what is left; an error means that nothing was removed. */
   async removeBackups(storeId: string, names: string[]): Promise<StorageRead> {
     need(!this.running, 'busy');
     const store = await this.store(), directory = path.dirname(store.file);
     need(this.storeId(store) === storeId, 'conflict');
-    await withSetupWriter(() => {
+    let removed = 0;
+    try { await withSetupWriter(() => {
       const found = new Map(findBackups(directory).map(b => [b.name, b.identity]));
       need(names.every(name => found.has(name) && found.get(name) === this.listed.get(name)), 'conflict');
       for (const name of names) {
         try { unlinkSync(path.join(directory, name)); } catch (e) { throw compactionRefusal(e); }
+        removed++; this.listed.delete(name);
+        if (this.last) this.last.backups = this.last.backups.filter(b => b.name !== name);
       }
-    }, this.owner.writerTargets());
-    return this.read();
+    }, this.owner.writerTargets()); } catch (e) { if (!removed) throw e; }
+    return this.afterwards();
   }
 
   /** True when the Store is still being rewritten after a short wait. The main thread must not wait inside SQLite. */
@@ -107,8 +120,8 @@ export class StorageCare {
     return this.compacting;
   }
   get compacting(): boolean { return this.compaction.state === 'running' && this.compaction.phase === 'compacting'; }
-  /** Setup reads need the writer slots a compaction holds. Most compactions end within this wait. */
-  async setupTurn() { await this.settled(SETUP_WAIT_MS); }
+  /** Setup reads need the writer slots a compaction holds. Most compactions end within this wait; false if not. */
+  async setupTurn(): Promise<boolean> { await this.settled(SETUP_WAIT_MS); return !this.running; }
 
   private async settled(ms: number) {
     if (!this.running) return;
@@ -127,7 +140,7 @@ export class StorageCare {
 
   private async run(file: string, storeId: string): Promise<void> {
     this.compaction = { state: 'running', phase: 'checking' };
-    let result: CompactionState = { state: 'refused', code: 'storage' };
+    let result = { state: 'refused', code: 'storage' } as CompactionState;
     try {
       const targets = this.owner.writerTargets();
       let release: () => Promise<void>;
@@ -137,13 +150,19 @@ export class StorageCare {
           const worker = new Worker(this.entry, { workerData: { kind: KIND, file, storeId, targets } satisfies Input });
           worker.on('message', (message: Message) => {
             if ('result' in message) result = message.result;
-            else this.compaction = { state: 'running', phase: 'compacting' };
+            else { this.compaction = { state: 'running', phase: 'compacting' }; result = { state: 'unknown' }; }
           });
           worker.once('error', () => {});
           worker.once('exit', () => resolve());
         });
       } finally { await release(); }
-    } catch { /* The worker never started. Nothing was changed. */ }
-    finally { this.compaction = result; }
+    } catch { /* The worker never started, or only its slots could not be released. `result` says which. */ }
+    finally {
+      this.compaction = result;
+      if (result.state === 'done' && this.last) {
+        const freed = result.before - result.after;
+        this.last = { ...this.last, bytes: result.after, reclaimableBytes: Math.max(0, this.last.reclaimableBytes - freed) };
+      }
+    }
   }
 }

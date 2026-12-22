@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { compactStore, sqliteTemporaryFolder, storeSize } from '../../service/compact-store.ts';
+import { CompactionUnknown, compactStore, sqliteTemporaryFolder, storeSize } from '../../service/compact-store.ts';
 import { Store } from '../../shared/store.ts';
 import { COMPACTION_PROCESS, contents, killAt, readings, storageFixture } from '../fixtures/storage-care.ts';
 import { holdStoreCommit } from '../fixtures/store-contention.ts';
@@ -161,6 +161,26 @@ test('busy, low space, a full disk, permissions, another Store and another journ
   open(f.database, db => db.exec('PRAGMA journal_mode=WAL'));
   assert.throws(() => compact(), { code: 'journal-mode' });
   open(f.database, db => db.exec('PRAGMA journal_mode=DELETE'));
+  assert.deepEqual(open(f.database, contents), before);
+});
+
+test('an error after the commit is not a refusal', t => {
+  const f = fixture(t, 20), before = open(f.database, contents), bytes = fs.lstatSync(f.database).size, exec = DatabaseSync.prototype.exec;
+  let synchronous: unknown, unreadable = false;
+  // SQLITE_IOERR_DIR_FSYNC: the journal is gone and the new content is in place when the folder cannot be synced.
+  const failed = t.mock.method(DatabaseSync.prototype, 'exec', function (this: DatabaseSync, sql: string) {
+    exec.call(this, sql);
+    if (sql !== 'VACUUM') return;
+    synchronous = this.prepare('PRAGMA synchronous').get()!.synchronous;
+    if (unreadable) fs.chmodSync(f.database, 0o400);
+    throw Object.assign(new Error('disk I/O error'), { errcode: 1290 });
+  });
+  const result = compactStore(f.database, f.storeId, undefined, HUGE);
+  assert.deepEqual(result, { before: bytes, after: fs.lstatSync(f.database).size }); assert.ok(result.after < bytes);
+  assert.equal(synchronous, 3, 'EXTRA');
+  unreadable = true;
+  assert.throws(() => compactStore(f.database, f.storeId, undefined, HUGE), CompactionUnknown, 'nobody can tell');
+  failed.mock.restore(); fs.chmodSync(f.database, 0o600);
   assert.deepEqual(open(f.database, contents), before);
 });
 

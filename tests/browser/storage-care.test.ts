@@ -19,6 +19,7 @@ function open(answer: (request: any) => unknown, health: object = { storageCare:
       if (!current()) throw new Error('retired');
       requests.push(request); const body = await answer(request);
       if (body instanceof Error) throw body;
+      if ((body as any).status) return { status: (body as any).status, body: JSON.stringify((body as any).body) };
       return { status: 200, body: JSON.stringify(body) };
     } }),
   });
@@ -56,7 +57,41 @@ test('an unanswered compaction is read again and never sent twice', async () => 
   for (let i = 0; i < 6; i++) { await settle(); f.setup.page.advance(500); }
   await settle();
   assert.equal(f.requests.filter(q => q.method === 'POST').length, 1);
-  assert.match(f.shown()!, /did not answer.*your history is kept/);
+  assert.match(f.shown()!, /not known.*your history is kept/);
+});
+
+test('a service that is busy or starts again during a compaction is never read as a refusal', async () => {
+  const busy = { status: 503, body: { error: 'busy' } }, running = { ...READ, compaction: { state: 'running', phase: 'compacting' } }, done = { ...READ, compaction: { state: 'done', before: 184_000_000, after: 92_000_000 } };
+  for (const [answers, words] of [
+    [[running, busy, done], /Done\./], [[running, busy, busy, busy, busy], /either as before or already compacted/],
+    [[running, READ], /either as before or already compacted/], [[new Error('lost'), READ], /either as before or already compacted/],
+    [[{ ...READ, compaction: { state: 'unknown' } }], /either as before or already compacted/], [[busy], /in use\. Nothing was changed/],
+    [[{ status: 502, body: { error: 'bad-gateway' } }, done], /Done\./],
+  ] as [any[], RegExp][]) {
+    const queue: any[] = [READ, ...answers], f = open(() => queue.shift() ?? READ); await settle();
+    f.press('storage-compact'); f.press('storage-confirm');
+    for (let i = 0; i < answers.length; i++) { await settle(); f.setup.page.advance(500); }
+    await settle();
+    assert.match(f.shown()!, words, JSON.stringify(answers));
+    assert.equal(f.requests.filter(q => q.method === 'POST').length, 1);
+  }
+  // The result of an earlier compaction is not taken for this one, whose request was lost.
+  const queue: any[] = [done, new Error('lost'), done], f = open(() => queue.shift()); await settle();
+  f.press('storage-compact'); f.press('storage-confirm'); await settle(); f.setup.page.advance(500); await settle();
+  assert.match(f.shown()!, /either as before or already compacted/);
+});
+
+test('a removal says what is true for each backup', async () => {
+  const second = { ...READ.backups[0], name: NAME.replace('0001.', '0002.') }, two = { ...READ, backups: [READ.backups[0], second] };
+  for (const [answers, words] of [
+    [[{ ...READ, backups: [second] }], /Not every backup could be removed\. The list shows what is left\./], [[{ ...READ, backups: [] }], /2 backups were removed/],
+    [[new Error('lost'), { ...READ, backups: [] }], /2 backups were removed/], [[new Error('lost'), two], /Not every backup/],
+    [[new Error('lost'), new Error('lost')], /not known.*Some may have been removed/], [[{ status: 409, body: { error: 'conflict' } }, two], /Nothing was removed/],
+  ] as [any[], RegExp][]) {
+    const queue: any[] = [two, ...answers], f = open(() => queue.shift()); await settle();
+    f.press('storage-remove-all'); f.press('storage-confirm'); await settle();
+    assert.match(f.shown()!, words, JSON.stringify(answers));
+  }
 });
 
 test('an answer for another Store or an ended visit changes nothing', async () => {

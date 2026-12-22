@@ -88,15 +88,16 @@ revision or a captured document, and nothing runs without a request.
 - **POST `/v1/setup/compact`** `{storeId, confirmed:true}` rewrites the database
   without its free space. It answers with the same shape once the work ends or
   after about eight seconds. `compaction.state` is `idle`, `running` (with `phase`
-  `checking` or `compacting`), `done` (with `before` and `after` bytes) or
-  `refused` (with a `code`). A second request joins a running one. The state lives
+  `checking` or `compacting`), `done` (with `before` and `after` bytes),
+  `refused` (with a `code`) or `unknown`. A second request joins a running one. The state lives
   in the service's memory and starts again at `idle`.
 - A refusal changed nothing. Codes: `busy`, `corrupt` (the full integrity or
   foreign-key check failed, and no repair is attempted), `space` (with
   `neededBytes`), `permission`, `journal-mode`, `conflict`, `binding`, `schema`
-  and `storage`. The one uncertain case is a service that is stopped while it
-  compacts: the Store is then as before or already compacted, never between.
-- During the rewrite, data requests answer `503 {"error":"busy"}`. Reports wait
+  and `storage`. `unknown`, or `idle` after `running` because the service started
+  again, means that the Store is as before or already compacted, never between.
+- During the rewrite, data requests answer `503 {"error":"busy"}`, and so does
+  `GET /v1/setup` once it has waited five seconds. Reports wait
   up to one second and then answer `busy`: not recorded, nothing lost, and the
   same input with the same operation ID may be sent again.
 - **POST `/v1/setup/remove-backups`** `{storeId, names, confirmed:true}` deletes
@@ -104,7 +105,8 @@ revision or a captured document, and nothing runs without a request.
   `cleanup-backup-<uuid>.sqlite`, must have been in this service's last list, and
   must still be the same ordinary file (one name, no symlink, this account's) in
   the Store folder. Otherwise the whole request is `409 conflict` and removes
-  nothing. A guest asks for a confirmation that says it cannot be undone.
+  nothing. An error reply means that nothing was removed. If the system stops
+  half-way, the reply is 200 and `backups` lists what is left. A guest asks for a confirmation that says it cannot be undone.
 
 ## Recorded document comparison (additive revision 1)
 

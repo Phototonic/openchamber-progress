@@ -387,15 +387,24 @@ Store by its file object.
 - `synchronous=EXTRA` also syncs the folder after the journal is deleted, so a power cut cannot bring
   the journal back. The journal is synced before the first page is overwritten.
 - The order is: writer slots, the Store fence, Store identity, journal mode, `integrity_check` and
-  `foreign_key_check`, free space, and `VACUUM` last. Everything before it only reads, and nothing after
-  it can fail, so a refusal always means that nothing changed. A journal mode other than `delete` is refused, because this analysis does not cover it.
+  `foreign_key_check`, free space, and `VACUUM` last. Everything before it only reads. A journal mode
+  other than `delete` is refused, because this analysis does not cover it.
+- `VACUUM` can report an error after its commit, for example when the folder cannot be synced. After any
+  error except a lock, a new connection compares the schema version, which a committed `VACUUM` raises,
+  and the free pages. The result is `done`, a refusal with nothing changed, or `unknown`. A worker that
+  dies during the rewrite is `unknown` too.
+- Once something was done, the reply no longer fails: if the Store cannot be read again, it is the last
+  reading with the new sizes, or the last list without the removed backups.
 - Free space must cover the used pages in the Store's folder and in SQLite's temporary folder, twice
   when both are one volume, plus 64 MiB. SQLite itself also undoes a rewrite that fills the disk.
 - It waits up to five seconds for the lock. A companion's report waits one second. SQLite has no queue.
 - It runs in a worker thread, so health stays quick. The service holds the writer slots until the
   worker exits and answers `busy` without opening the Store while pages are rewritten. Setup status
-  waits up to five seconds for the end. Stopping the service, politely or not, can end the rewrite at
-  any point: that is the table above.
+  waits up to five seconds for the end and then answers `busy`, without touching health.
+- A polite stop lets a rewrite in flight finish, because the process cannot exit before SQLite returns.
+  That can take longer than the service's own four seconds, and OpenChamber kills a service five seconds
+  after asking it to stop. A long rewrite can therefore end at any point: that is the table above. The
+  next service starts at `idle`, and an open Setup says that the result is not known.
 - `VACUUM` may renumber the rows of a table that has neither an integer key nor an index, and several
   reads order by row number. Every table has one of the two; a test keeps it so. Row numbers, reading
   order and open paging cursors are part of the before-and-after test.
