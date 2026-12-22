@@ -21,6 +21,9 @@ import {
   parseOpenSpecChanges, parseOpenSpecChange, parseOpenSpecDocument, parseOpenSpecEvidence, type OpenSpecDocumentPage,
 } from './adapter.ts';
 import { OPENSPEC_LIMITS, OPENSPEC_ROUTES, TEXT_CAPS, type ChangeReply, type ChangeRequest, type ChangesReply, type ChangesRequest, type Completeness, type DocumentRequest, type EvidenceReply, type EvidenceRequest } from '../../shared/openspec.ts';
+import { beadsGraphBody, beadsReply, beadsRootsBody } from './adapter.ts';
+import { PLANNING_TOOLS_ROUTE, parsePlanningToolsReply, type PlanningToolsReply, type PlanningToolsRequest } from '../../shared/planning-tools.ts';
+import { BEADS_ROUTES, beadsEnabled, parseBeadsGraphReply, parseBeadsRootsReply, type BeadsGraphReply, type BeadsGraphRequest, type BeadsRootsReply, type BeadsRootsRequest } from '../../shared/beads.ts';
 import { SEARCH_LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
 import type { InboxWindowView } from './model.ts';
 import type { DigestRequest, DigestView, ContributionView, DocumentBody, HistoryEntry, ItemView, PlanDetail, PlanView, SearchKeyView, SearchRequest, SearchStateView, SearchWindowView, SetupTargets, SetupView, StoreRead } from './model.ts';
@@ -866,3 +869,46 @@ export async function readOpenSpecDocumentText(host: ServiceHost, health: { read
   }
   return { ok: true, reply: { id: request.document, path, text, shortened, complete: false, notRead: null } };
 }
+
+// ---------------------------------------------------------------------------------------------
+// Beads issue reading (shared/beads.ts). Two authenticated POST reads, asked for only when the reader opens the list or an
+// issue, or refreshes. No timer and no retry; a refusal is reported.
+// ---------------------------------------------------------------------------------------------
+
+export type BeadsFailureReason =
+  /** The service does not advertise Beads reading: nothing was sent, and nothing is said about the project. */
+  | 'unsupported'
+  /** The frame moved on (session, folder, account or workspace list): the reply was dropped. */
+  | 'retired'
+  /** 409: the store is not the one that was listed any more, or it was replaced during the read. */
+  | 'conflict'
+  | 'busy' | 'invalid'
+  /** A reply that is no JSON or breaks the contract; nothing of it is kept. */
+  | 'malformed'
+  | 'failed';
+export type BeadsRead<T> = { ok: true; reply: T } | { ok: false; reason: BeadsFailureReason };
+type BeadsHealth = { readonly beadsIssues?: unknown } | null | undefined;
+
+async function beadsCall<T>(host: ServiceHost, health: BeadsHealth, path: string, build: () => string, parse: (body: string) => T): Promise<BeadsRead<T>> {
+  if (!beadsEnabled(health)) return { ok: false, reason: 'unsupported' };
+  const retired = () => host.isReadCurrent?.() === false;
+  if (retired()) return { ok: false, reason: 'retired' };
+  try {
+    const body = await call(host, path, undefined, 'POST', build());
+    if (retired()) return { ok: false, reason: 'retired' };
+    return { ok: true, reply: parse(body) };
+  } catch (error) {
+    // A refusal that lands after retirement is as late as a reply.
+    if (retired()) return { ok: false, reason: 'retired' };
+    if (error instanceof HttpError) return { ok: false, reason: error.status === 409 && error.code === 'conflict' ? 'conflict' : error.busy ? 'busy' : error.status === 400 && error.code === 'invalid' ? 'invalid' : 'failed' };
+    return { ok: false, reason: error instanceof ContractError || error instanceof SyntaxError ? 'malformed' : 'failed' };
+  }
+}
+/** Which of the folders use the tools asked for, or null when it could not be learned. */
+export async function readPlanningTools(host: ServiceHost, request: PlanningToolsRequest): Promise<PlanningToolsReply | null> {
+  try { return parsePlanningToolsReply(JSON.parse(await call(host, PLANNING_TOOLS_ROUTE, undefined, 'POST', JSON.stringify(request))), request); } catch { return null; }
+}
+export const readBeadsRoots = (host: ServiceHost, health: BeadsHealth, request: BeadsRootsRequest): Promise<BeadsRead<BeadsRootsReply>> =>
+  beadsCall(host, health, BEADS_ROUTES.roots, () => beadsRootsBody(request), body => beadsReply(parseBeadsRootsReply(body)));
+export const readBeadsGraph = (host: ServiceHost, health: BeadsHealth, request: BeadsGraphRequest): Promise<BeadsRead<BeadsGraphReply>> =>
+  beadsCall(host, health, BEADS_ROUTES.graph, () => beadsGraphBody(request), body => beadsReply(parseBeadsGraphReply(body, request)));

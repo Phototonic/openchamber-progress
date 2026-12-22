@@ -3,7 +3,7 @@
 export const OPENSPEC_SHELL_CSS = `
 .ap-openspec{display:flex;flex-direction:column;gap:12px;min-width:0}
 .ap-surface-panel[data-openspec] .ap-openspec{margin-top:4px}
-.ap-board.ap-openspec-board>.ap-plan-list.ap-openspec-column{display:flex;flex-direction:column;gap:12px}
+.ap-board.ap-openspec-board>.ap-plan-list.ap-openspec-column{display:flex;flex-direction:column;gap:12px;margin-inline:-6px;padding-inline:6px}
 .ap-board.ap-openspec-board .ap-openspec-empty{min-height:8rem}
-.ap-openspec .ap-surface-view-switch{width:100%}
+.ap-openspec .ap-surface-view-switch:not(.ap-reading-switch){width:100%}
 `;

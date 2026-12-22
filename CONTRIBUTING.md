@@ -197,8 +197,32 @@ installed from its lock folder with scripts off, and the upstream Windows x64
 archive installed after verification against the reviewed pins in
 `tests/fixtures/openspec-windows-x64-sha256.json`. The job sets
 `AP_OPENSPEC_REAL_ROOT` and `AP_OPENSPEC_WINDOWS_STANDALONE_ROOT`; absent
-installations fail rather than skip. In `ci.yml`, weekly and manual runs target Windows only; the Linux
+installations fail rather than skip. In `ci.yml`, weekly and manual runs target only this Windows job; the Linux
 jobs retain their PR/push coverage. See [native Windows verification](docs/compatibility.md#native-windows-verification).
+
+The **Real bd** job runs the opt-in Beads tests (`tests/backend/beads-*-real.test.ts`)
+against the official `bd` releases that the service accepts, on Linux, Windows and
+macOS. It runs only for a pull request that changes Beads files, the shared command
+runner or run folder, the scripts and fixtures of these tests, or `ci.yml`, whatever
+its base and head; an empty or failed listing runs it too. Pushes, the weekly run and
+manual dispatch do not. To run the same thing on your own system:
+
+```sh
+node --experimental-strip-types scripts/beads-real.ts [--cache <folder>]
+```
+
+The script downloads the archives named in `tests/fixtures/beads-releases/releases.json`
+(version, release day, URL and SHA-256 for each system), verifies each one before
+unpacking it and sets `AP_BEADS_REAL_ROOT`, a folder with one program per release
+(`<root>/<release>/bd`, `bd.exe` on Windows). Without that variable the tests are
+skipped; with it, a tested release that is missing fails. The two cases that need the
+untested 1.3.4 are skipped unless you add that program yourself. Like the host pins, a
+new pin waits two weeks unless the maintainer writes an `earlyReason` beside its release
+day, and `tests/automation/beads-real.test.ts` fails until then. `bd` runs with a
+disposable home and metrics off. Linux runs it without a network in unprivileged
+namespaces and fails if they are not allowed (Ubuntu 24.04 refuses them, so the job uses
+22.04). macOS uses `sandbox-exec`. On Windows only CI blocks the programs, with
+firewall rules; a local run there warns that `bd` can reach the network.
 
 The native files run at the same time as one user, so a test there must end only
 processes it still holds a handle to (`tests/fixtures/windows-started-processes.ts`),
@@ -387,7 +411,24 @@ maintainer may decide to skip the wait. That decision is written into the one pi
 An empty reason fails the check. Contributors and coding agents propose an early pin; they do not add
 the field themselves. Remove it when the pin next moves.
 
-It does not cover the browser interface, desktop builds, Windows or macOS, the desktop and
+##### Beads issues on a real host
+
+`--beads` adds one step per pair that uses the real web interface: update from the previous release, the approval
+that asks for, then Beads issues in the side panel and on the board, with a change made by `bd`, a linked
+worktree, a missing `bd` and a project without Beads. It checks that every store keeps its bytes and that no
+private copy is left. Pass an official Linux x64 `bd` 1.4.2 that you downloaded and checked yourself, and an installed
+Chromium; neither is fetched. Both run offline on made-up projects only.
+
+```sh
+bun run verify:host --beads /path/to/bd --chromium "$CHROMIUM" --only Beads
+bun run verify:host --beads /path/to/bd --chromium "$CHROMIUM" --only Beads --pictures /path/for/pictures
+bun run verify:newest --beads /path/to/bd --chromium "$CHROMIUM" --only Beads
+```
+
+The update is real only when the commit has a higher version than the newest release tag; before the version is raised,
+the step starts from the release before it.
+
+The rest does not cover the browser interface, desktop builds, Windows or macOS, the desktop and
 third-party plugin profiles of the sub-agent test, or access to a real Git server.
 
 #### Check against the newest OpenChamber

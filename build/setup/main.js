@@ -362,6 +362,8 @@ function parseReportRequest(value) {
   validRequest(r.op !== "relate" || identifier(r.item) && (r.action === "set" || r.action === "remove") && validRelation(r.relation, r.plan, r.action), "relate");
   return JSON.parse(JSON.stringify(r));
 }
+var BLOCKER_SCHEMA = { anyOf: [{ type: "null" }, { type: "object", additionalProperties: false, properties: { category: { type: "string", enum: ["decision", "dependency", "review", "external", "other"] }, reason: { type: "string", minLength: 1, maxLength: 512 }, nextAction: { type: "string", minLength: 1, maxLength: 512 } } }], description: "Blocked tasks only. Optional complete replacement: category, nonblank reason and nextAction (each at most 512 JS code units, no NUL). Null clears details, not status; omit to retain only verified-current details." };
+var BLOCKER_AGAIN = { anyOf: BLOCKER_SCHEMA.anyOf };
 var VALIDATION_HINTS = {
   request: "Send one request object.",
   op: "Use a supported op: start, read, change, revise, stage, commit, link, delegate, bind, finish, handoff or relate.",
@@ -3122,6 +3124,7 @@ var OPENSPEC_LIMITS = {
   requestDeadlineMs: 15000,
   commandOutputBytes: 4 * 1024 * 1024,
   concurrentCommands: 2,
+  workedOnEntries: 50,
   manifestBytes: 64 * 1024,
   scriptHeadBytes: 256,
   executableHeadBytes: 64,
@@ -5644,7 +5647,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
 }
 
 // shared/release.ts
-var RELEASE = "1.13.0";
+var RELEASE = "1.14.0";
 
 // setup/cli.ts
 try {

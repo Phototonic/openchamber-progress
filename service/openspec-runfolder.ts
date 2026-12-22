@@ -69,7 +69,7 @@ export interface RunFs {
   readdir(directory: string): Promise<string[]>;
 }
 
-const codeOf = (error: unknown): string =>
+export const codeOf = (error: unknown): string =>
   typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string' ? (error as { code: string }).code : '';
 
 export function nodeRunFs(): RunFs {
@@ -163,7 +163,7 @@ export function runtimeEnvironmentFromProcess(protectedFolders: readonly string[
 // Path rules
 // ---------------------------------------------------------------------------------------------
 
-const pathOf = (flavor: 'posix' | 'win32') => flavor === 'win32' ? path.win32 : path.posix;
+export const pathOf = (flavor: 'posix' | 'win32') => flavor === 'win32' ? path.win32 : path.posix;
 const foldCase = (flavor: 'posix' | 'win32', value: string): string => flavor === 'win32' ? value.toLowerCase() : value;
 const samePath = (flavor: 'posix' | 'win32', a: string, b: string): boolean => foldCase(flavor, a) === foldCase(flavor, b);
 
@@ -175,15 +175,15 @@ function localForm(flavor: 'posix' | 'win32', resolved: string): string | null {
 }
 
 /** `child` is `parent` or lies below it. Both are resolved, absolute paths. */
-function isInside(flavor: 'posix' | 'win32', child: string, parent: string): boolean {
+export function isInside(flavor: 'posix' | 'win32', child: string, parent: string): boolean {
   const sep = pathOf(flavor).sep;
   const c = foldCase(flavor, child), p = foldCase(flavor, parent);
   const base = p.endsWith(sep) ? p : p + sep;
   return c === p || c.startsWith(base);
 }
 
-const busyCodes = (flavor: 'posix' | 'win32'): readonly string[] => flavor === 'win32' ? ['EBUSY', 'EPERM', 'EACCES'] : ['EBUSY'];
-const sameEntry = (a: RunStat, b: RunStat): boolean => a.dev === b.dev && a.ino === b.ino && a.birthtimeNs === b.birthtimeNs;
+export const busyCodes = (flavor: 'posix' | 'win32'): readonly string[] => flavor === 'win32' ? ['EBUSY', 'EPERM', 'EACCES'] : ['EBUSY'];
+export const sameEntry = (a: RunStat, b: RunStat): boolean => a.dev === b.dev && a.ino === b.ino && a.birthtimeNs === b.birthtimeNs;
 /** A link target as spelled by the system, reduced so that the spelling it was made with compares equal. */
 function targetKey(flavor: 'posix' | 'win32', value: string): string {
   const plain = flavor === 'win32' ? value.replace(/^\\\\[?]\\|^\\[?][?]\\/, '').replace(/\//g, '\\') : value;
@@ -191,37 +191,28 @@ function targetKey(flavor: 'posix' | 'win32', value: string): string {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The module
+// The place of run folders. Shared with the private copies of Beads stores, which have a parent of their own.
 // ---------------------------------------------------------------------------------------------
 
 type Refusal = Extract<RouteReason, 'runtime-folder-unusable' | 'runtime-folder-in-root'>;
-type Prepared =
+export type PreparedRuns =
   | { state: 'ready'; runs: string; spelledRuns: string }
   | { state: 'absent' }
   | { state: 'refused'; reason: Refusal };
-type Removal = { removed: boolean; diagnostic: RunFolderDiagnostic | null };
+export type MadeRun =
+  | { ok: true; name: string; directory: string; folder: RunStat; resolved: string; plain: string | null }
+  /** `created`: a folder was made but cannot be used; the caller removes it by its own rules. */
+  | { ok: false; created: { directory: string; folder: RunStat } | null; error?: unknown };
+export interface RuntimePlace {
+  /** `roots`: canonical folders the runs folder must not lie in. */
+  prepare(create: boolean, roots: readonly string[]): Promise<PreparedRuns>;
+  makeRun(runs: string): Promise<MadeRun>;
+}
 
-const MAX_LEFTOVERS_EXAMINED = 1000;
-const emptyClear = (state: RunFolderClearResult['state']): RunFolderClearResult => ({ state, cleared: 0, left: [] });
-
-export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders {
-  const fs = options.fs ?? nodeRunFs();
-  const env = options.environment;
+export function createRuntimePlace(fs: RunFs, env: RuntimeEnvironment, parentName: string, random: (bytes: number) => Uint8Array = randomBytes): RuntimePlace {
   if ((env.platform === 'windows') !== (fs.flavor === 'win32')) throw new RangeError('platform');
   const flavor = fs.flavor;
   const P = pathOf(flavor);
-  const now = options.now ?? Date.now;
-  const sleep = options.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
-  const random = options.random ?? (bytes => randomBytes(bytes));
-  const requested = options.removalAttempts ?? 4;
-  const attempts = Number.isFinite(requested) ? Math.max(1, Math.min(10, Math.floor(requested))) : 4;
-  const budget = options.clearBudgetMs !== undefined && Number.isFinite(options.clearBudgetMs) ? Math.max(0, options.clearBudgetMs) : CLEAR_BUDGET_MS;
-  const linkName = RUNTIME_FOLDER.linkName;
-  let clearedOnce: Promise<void> | null = null;
-  let clearWaitSpent = false;
-  let reportedUnexamined = false;
-
-  // ---- Locating the runtime folder -----------------------------------------------------------
 
   const trimmed = (value: string): string => value.length > 3 ? value.replace(/[\\/]+$/, '') : value;
 
@@ -278,8 +269,8 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
   }
 
   /** Why a runs folder at this resolved place may not be used, if it may not. */
-  async function locationRefusal(runs: string, roots: readonly ConfinedRoot[]): Promise<Refusal | null> {
-    for (const root of roots) if (isInside(flavor, runs, root.facts.canonicalPath)) return 'runtime-folder-in-root';
+  async function locationRefusal(runs: string, roots: readonly string[]): Promise<Refusal | null> {
+    for (const root of roots) if (isInside(flavor, runs, root)) return 'runtime-folder-in-root';
     for (const folder of await protectedForms()) if (isInside(flavor, runs, folder)) return 'runtime-folder-unusable';
     return null;
   }
@@ -305,14 +296,14 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
    * The runs folder, validated. With `create` false nothing is ever created: a missing folder is `absent`. The
    * location is judged on the path as it will resolve before the first folder is made, then again on the real one.
    */
-  async function prepare(create: boolean, roots: readonly ConfinedRoot[]): Promise<Prepared> {
-    const unusable: Prepared = { state: 'refused', reason: 'runtime-folder-unusable' };
+  async function prepare(create: boolean, roots: readonly string[]): Promise<PreparedRuns> {
+    const unusable: PreparedRuns = { state: 'refused', reason: 'runtime-folder-unusable' };
     const chain = baseChain();
     if (chain === null) return unusable;
     const last = chain[chain.length - 1]!;
     const prospectiveBase = localForm(flavor, await resolveProspective(last));
     if (prospectiveBase === null) return unusable;
-    const prospectiveRuns = P.join(prospectiveBase, RUNTIME_FOLDER.name, RUNTIME_FOLDER.runsName);
+    const prospectiveRuns = P.join(prospectiveBase, RUNTIME_FOLDER.name, parentName);
     const early = await locationRefusal(prospectiveRuns, roots);
     if (early !== null) return { state: 'refused', reason: early };
 
@@ -331,7 +322,7 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
     if (flavor === 'win32' && !isSupportedDirectory(baseReal, 'win32')) return unusable;
 
     const runtime = P.join(baseReal, RUNTIME_FOLDER.name);
-    const runs = P.join(runtime, RUNTIME_FOLDER.runsName);
+    const runs = P.join(runtime, parentName);
     for (const folder of [runtime, runs]) {
       if (await fs.lstat(folder) === null) {
         if (!create) return { state: 'absent' };
@@ -341,8 +332,64 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
     }
     const late = await locationRefusal(runs, roots);
     if (late !== null) return { state: 'refused', reason: late };
-    return { state: 'ready', runs, spelledRuns: P.join(last, RUNTIME_FOLDER.name, RUNTIME_FOLDER.runsName) };
+    return { state: 'ready', runs, spelledRuns: P.join(last, RUNTIME_FOLDER.name, parentName) };
   }
+
+  /** Make one run folder with a new random name below the validated runs folder, and prove that it is the folder just made. */
+  async function makeRun(runs: string): Promise<MadeRun> {
+    let name = '';
+    let directory = '';
+    let folder: RunStat | null = null;
+    try {
+      for (let tries = 0; tries < 8 && folder === null; tries++) {
+        name = Buffer.from(random(RUNTIME_FOLDER.nameBytes)).toString('hex');
+        if (!isRunFolderName(name)) return { ok: false, created: null };
+        directory = P.join(runs, name);
+        if (await makeFolder(directory)) folder = await fs.lstat(directory);
+      }
+    } catch (error) { return { ok: false, created: null, error }; }
+    if (folder === null) return { ok: false, created: null };
+    const created = { directory, folder };
+    if (folder.kind !== 'directory' || (flavor === 'posix' && (fs.uid === null || folder.uid !== fs.uid || (folder.mode & 0o022) !== 0))) return { ok: false, created };
+    // The command's working directory is the resolved folder, and must be the folder just made.
+    let resolved: string | null = null;
+    let plain: string | null = null;
+    let error: unknown;
+    try {
+      resolved = localForm(flavor, await fs.realpath(directory));
+      try { plain = localForm(flavor, await fs.realpathPlain(directory)); } catch { /* optional alternate spelling */ }
+    } catch (caught) { error = caught; }
+    if (resolved === null || !samePath(flavor, resolved, directory)) return { ok: false, created, error };
+    return { ok: true, name, directory, folder, resolved, plain };
+  }
+
+  return { prepare, makeRun };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The module
+// ---------------------------------------------------------------------------------------------
+
+type Removal = { removed: boolean; diagnostic: RunFolderDiagnostic | null };
+
+const MAX_LEFTOVERS_EXAMINED = 1000;
+const emptyClear = (state: RunFolderClearResult['state']): RunFolderClearResult => ({ state, cleared: 0, left: [] });
+
+export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders {
+  const fs = options.fs ?? nodeRunFs();
+  const env = options.environment;
+  const place = createRuntimePlace(fs, env, RUNTIME_FOLDER.runsName, options.random);
+  const flavor = fs.flavor;
+  const P = pathOf(flavor);
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const requested = options.removalAttempts ?? 4;
+  const attempts = Number.isFinite(requested) ? Math.max(1, Math.min(10, Math.floor(requested))) : 4;
+  const budget = options.clearBudgetMs !== undefined && Number.isFinite(options.clearBudgetMs) ? Math.max(0, options.clearBudgetMs) : CLEAR_BUDGET_MS;
+  const linkName = RUNTIME_FOLDER.linkName;
+  let clearedOnce: Promise<void> | null = null;
+  let clearWaitSpent = false;
+  let reportedUnexamined = false;
 
   // ---- Removal -------------------------------------------------------------------------------
 
@@ -439,8 +486,8 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
       if (clearedOnce === null) reportClear(emptyClear('unexamined'));
       return acquireRefusal(reason, error);
     };
-    let prepared: Prepared;
-    try { prepared = await prepare(true, watched); } catch (error) { return refusePreparation('runtime-folder-unusable', error); }
+    let prepared: PreparedRuns;
+    try { prepared = await place.prepare(true, watched.map(root => root.facts.canonicalPath)); } catch (error) { return refusePreparation('runtime-folder-unusable', error); }
     if (prepared.state === 'refused') return refusePreparation(prepared.reason);
     if (prepared.state === 'absent') return refusePreparation('runtime-folder-unusable');
     // The first command of a service run clears old leftovers; concurrent first commands wait for the same pass.
@@ -463,35 +510,12 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
       if (outcome === 'late') clearWaitSpent = true;
     }
 
-    let name = '';
-    let directory = '';
-    let folder: RunStat | null = null;
-    try {
-      for (let tries = 0; tries < 8 && folder === null; tries++) {
-        name = Buffer.from(random(RUNTIME_FOLDER.nameBytes)).toString('hex');
-        if (!isRunFolderName(name)) return { ok: false, reason: 'runtime-folder-unusable' };
-        directory = P.join(prepared.runs, name);
-        if (await makeFolder(directory)) folder = await fs.lstat(directory);
-      }
-    } catch (error) { return acquireRefusal('runtime-folder-unusable', error); }
-    if (folder === null) return { ok: false, reason: 'runtime-folder-unusable' };
-    const created = folder;
-    if (created.kind !== 'directory' || (flavor === 'posix' && (fs.uid === null || created.uid !== fs.uid || (created.mode & 0o022) !== 0))) {
-      await dismantle(directory, { folder: created, link: null, target: null }).catch(() => undefined);
-      return { ok: false, reason: 'runtime-folder-unusable' };
+    const made = await place.makeRun(prepared.runs);
+    if (!made.ok) {
+      if (made.created !== null) await dismantle(made.created.directory, { folder: made.created.folder, link: null, target: null }).catch(() => undefined);
+      return acquireRefusal('runtime-folder-unusable', made.error);
     }
-    // The command's working directory is the resolved folder, and must be the folder just made.
-    let resolved: string | null = null;
-    let plain: string | null = null;
-    let resolveError: unknown;
-    try {
-      resolved = localForm(flavor, await fs.realpath(directory));
-      try { plain = localForm(flavor, await fs.realpathPlain(directory)); } catch { /* optional alternate spelling */ }
-    } catch (error) { resolveError = error; }
-    if (resolved === null || !samePath(flavor, resolved, directory)) {
-      await dismantle(directory, { folder: created, link: null, target: null }).catch(() => undefined);
-      return acquireRefusal('runtime-folder-unusable', resolveError);
-    }
+    const { name, directory, folder: created, resolved, plain } = made;
 
     let linkStat: RunStat | null = null;
     const spellings: string[] = [];
@@ -537,8 +561,8 @@ export function createRunFolders(options: RunFoldersOptions): ServiceRunFolders 
 
   async function clearLeftovers(): Promise<RunFolderClearResult> {
     // Never creates anything: with no runtime folder there is nothing to clear.
-    let prepared: Prepared;
-    try { prepared = await prepare(false, []); } catch { return emptyClear('unexamined'); }
+    let prepared: PreparedRuns;
+    try { prepared = await place.prepare(false, []); } catch { return emptyClear('unexamined'); }
     return prepared.state === 'ready' ? clearPass(prepared.runs) : emptyClear(prepared.state === 'absent' ? 'absent' : 'unexamined');
   }
 

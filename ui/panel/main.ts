@@ -105,10 +105,11 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
       if (kind === 'setup') vc.requestSetup();
       if (kind === 'troubleshooting') { const p = claim(); if (!p.open) p.toggle(); else p.refresh(); }
     },
-    closePanel: kind => { if (kind === 'setup') retireSetupSteps(); if (kind === 'openspec') vc.openspec?.close(); },
+    closePanel: kind => { if (kind === 'setup') retireSetupSteps(); if (kind === 'openspec') vc.openspec?.close(); if (kind === 'beads') vc.beads?.close(); },
     renderPanel: kind => {
       if (kind === 'setup') return setupBlock(vc);
       if (kind === 'openspec') return vc.openspec?.render(resolveLanguage('auto', vc.env.locale))?.detail ?? el('div');
+      if (kind === 'beads') return vc.beads?.render(resolveLanguage('auto', vc.env.locale))?.detail ?? el('div');
       if (kind === 'troubleshooting') {
         const p = claim(); if (!p.open) p.toggle();
         const content = advancedDetails(vc, plan, [[messages[resolveLanguage('auto', vc.env.locale)].watched, String(vc.sessionSubscriptions)], ...failureFacts(vc.failure, vc.env.locale)]);

@@ -670,9 +670,12 @@ explicitly. Capture and service require the same host/account and shared local
 files; there is no cross-host transport. The service also reads, read-only, the
 `openspec` folder of a directory a request names, through four fixed routes
 (see [OpenSpec change reading](#openspec-change-reading-additive-v2-read-revision-1)).
-That is the one place the service starts a process, and the only processes are
-the declared `openspec` command, `node` when `openspec` is a Node script, and on
-Windows `taskkill` to stop that command; every other route starts none.
+It reads the issues of a Beads store there through two more
+(see [Beads issue reading](#beads-issue-reading-additive-v2-read-revision-1)).
+Those are the only places the service starts a process, and the only processes are
+the declared `openspec` command, `node` when `openspec` is a Node script, the
+declared `bd` command on a private copy, and on Windows `taskkill` to stop one of
+them; every other route starts none.
 Host-linked issues and changes stay in the current guest reading, not in reports,
 storage or exports. They do not establish plan identity, assignment, progress or
 resource state. Only explicit activation of an admitted web address asks the
@@ -1095,15 +1098,15 @@ Four authenticated POST reads. The directory is a body field, never a query.
 
 | Route | Body (strict JSON; unknown keys refused at every level) | Reply |
 | --- | --- | --- |
-| `/v1/openspec/changes` | `directory`; optional `store` (a name matching the pattern below), `archived` (boolean), `cursor` | `route`, `root {state, token}`, `stores`, `changes[]` (summaries), `next`, `completeness` |
+| `/v1/openspec/changes` | `directory`; optional `store` (a name matching the pattern below), and either `archived` (boolean) and `cursor`, or `named` (a change name) | `route`, `root {state, token}`, `stores`, `changes[]` (summaries), `next`, `completeness` |
 | `/v1/openspec/change` | `directory`, `token`, `identity` | `route`, `reading` (artifacts, tasks, task files, documents), `completeness` |
 | `/v1/openspec/document` | `directory`, `token`, `identity`, `document` (opaque id), optional `cursor` | one page of that document's text; `next`, `shortened`; for a listed document that could not be read (linked, oversized, not text, unreadable) empty text and a `completeness` naming the reason, never a page |
 | `/v1/openspec/evidence` | `directory`, `token`, `identity`, `storeId`, `binding {sourceId, verified}` (as the other bound reads carry it) | linked plans, matched task evidence (each match names its task by file, line and the task's source text), unmatched reported tasks, unattached plans, `completeness` |
 
 Bodies stay within the 16,384-byte request limit and must be UTF-8 JSON;
-`directory` is 1 to 4,096 characters; a `cursor` is 1 to 1,049 characters (the
+`directory` is 1 to 4,096 characters; a `cursor` is 1 to 1,123 characters (the
 file route's longest continuation inside the longest `f1.` wrapping; the
-command route's own is at most 1,023). A body over the limit, a query string, a
+command route's own is at most 1,046). A body over the limit, a query string, a
 fragment or any other malformed body is `invalid` (not 413); no body or
 exception text is echoed. Replies are `no-store` JSON within the reply budget
 below, and never carry a key named like a resolved path (the shared contract
@@ -1136,7 +1139,8 @@ Fixed in `shared/openspec.ts`:
 | Bound | Value |
 | --- | --- |
 | Reply budget | 512 KiB, below the 1 MiB `responseBytes` limit |
-| Changes per page | 8 active, 50 archived |
+| Changes per page | 8 active, 50 archived, 8 for one name |
+| Entries of a change folder listed for its time | 50 |
 | Files (documents) per change | 200 |
 | Tasks per change | 1,000 |
 | Folder walk | 2,000 entries, depth 8 |
@@ -1356,9 +1360,47 @@ turn the refusal into a version-check failure or a coverage gap.
   of it, then `budget-reached`). Every read of a store's change, a joined one
   included, ends with the conflict check on both the requested directory's root
   and the store's own root.
-- **Pages.** File-route continuations are opaque (`c:` or `a:` plus base64url of
-  the last entry name, for the active and the archived list); the command route's
-  are `c1.` plus the same; a file listing that stood in for a command listing
+- **Order.** Active changes are listed with the one last worked on first, in the
+  same order on both routes; the command's own order is not used. The time is
+  the newest modification time of the change's folder, of its `specs/`, of the
+  first 20 folders directly in that by name, and of the regular files directly
+  in each of these (in a `specs/` with over 50 entries, of the ones listed). Files elsewhere below it, links and files with a second name
+  do not count, no file is opened for it, and at most 50 entries of a folder are
+  listed (`tasks.md`, `proposal.md`, `design.md` and a spec folder's `spec.md`
+  are looked at even in a fuller one). Times are compared by the minute, so the changes of a
+  fresh clone or worktree mostly keep their name order; the name in code-unit
+  order breaks ties. A time in the future counts as now. A change whose time
+  cannot be read is last and never fails the list. Archived changes are listed
+  by the date in their entry name, newest first, then by name; entries without a
+  date are last.
+- **A list that changes while it is paged.** Editing a change moves it to the
+  front, where a later page would not show it. A continuation therefore also
+  holds when the first page was read. A change edited since then (or within
+  about two seconds before) is left out of its place on later pages and shown
+  after all others, by name. So a change can appear on two pages, and a reader
+  keeps one row per identity with the later reading; no change that was there at
+  the start and stays active is passed over. This relies on file times and the
+  service's clock moving forward: a change that gets an older time than its edit
+  (restored with its old times, say), or whose time could not be read before and
+  now can, may be missed. So may a change created or archived between two pages.
+  A refresh starts again and shows the current order.
+- **One name.** With `named` the reply lists only the changes of that name in the
+  requested root: the active one if there is one, then archived entries whose
+  change name equals it, newest first, at most 8 in all. `next` is always null;
+  more than 8 is `bound-reached`. `named` is a folder entry name without control
+  or direction-changing characters. An unusable one, or one beside `archived`
+  (even false) or `cursor`, is `invalid`; a name nothing has is an empty list, not
+  `not-found`. The active change is checked and read as `/change` reads it, with
+  its own two commands and never one that reads every change, and
+  `limitedToDefaultSchema` and the reasons follow the same rules. Archived ones
+  come from files, so a command reply that holds one is limited and carries
+  `archived-from-files`. A linked folder of that name is `file-linked` and is not
+  followed. An older service answers `invalid` to the field.
+- **Pages.** Continuations are opaque. For the active list the file route's are
+  `c:`, the time of the first page, the minute of the last row (empty once the
+  edited changes are being shown) and the base64url of its name, separated by
+  `~`; for the archived list `a:` plus base64url of the last entry name. The
+  command route's are `c1.` plus the same as after `c:`; a file listing that stood in for a command listing
   carries `f1.<reason>.` in front so that following it keeps the route line. A
   file listing shown because the root's files were refused continues in the
   command's form, and the next page makes the check again. A
@@ -1438,9 +1480,10 @@ schemas, and another registered store the root's configuration names.
 
 ### Command route: permission and enforcement
 
-**What is declared and what runs.** The release that turns OpenSpec reading on
-declares `service.permissions.exec: ["openspec", "node", "taskkill"]`; earlier
-releases declare `permissions: {}`. The host shows the list in its approval
+**What is declared and what runs.** The manifest declares
+`service.permissions.exec: ["openspec", "bd", "node", "taskkill"]`. Releases from
+OpenSpec reading up to 1.13 declare the list without `bd`, and earlier ones
+`permissions: {}`. The host shows the list in its approval
 dialog and compares it, as part of the service scope, for equality, so an
 installation approved for an earlier release reviews permissions once after
 updating; until then the host keeps the extension off. The extension adds no
@@ -1451,16 +1494,18 @@ confines itself, as below. What is actually started, and the only thing:
 - `node`, only to run OpenSpec's own entry script when `openspec` is installed
   as that Node script. On POSIX, this approved `node` entry may start a native
   file named `nodejs` when `node` links to it, without a new declaration;
+- the `bd` command, only as a native program and only for a
+  [Beads read](#beads-issue-reading-additive-v2-read-revision-1), on a private copy;
 - on Windows `taskkill`, only to stop a command the service itself started.
   The name is listed on every system, because the host's list is by program name;
   it runs on Windows only.
 
-This is the one stated exception to the earlier rule that the runtime starts no
-process, on every system including Windows, and the project owner approved it.
+OpenSpec and Beads reads are the stated exceptions to the earlier rule that the
+runtime starts no process, on every system including Windows.
 Health, Setup, permission checks, capture control, reporting, the companion and
-every other route, and every OpenSpec read answered through files, start no
-process. Exactly one service module (`service/openspec-cli.ts`) may refer to a
-process-starting interface: a static check names it, and the dynamic checks
+every other route, every OpenSpec read answered through files, and a Beads read of
+a project without `.beads`, start no process. Exactly one
+service module (`service/command-process.ts`) may refer to a process-starting interface: a static check names it, and the dynamic checks
 observe every process entry point of the real service.
 
 **Working directory.** A command never runs in a worktree or a store. A runtime
@@ -1742,6 +1787,342 @@ checkbox, a count, a stage or a file.
   Twenty linked plans have their tasks read and twenty unattached plans are
   listed. A bound or a failed read marks the evidence incomplete; the reply is
   assembled within the same 512 KiB budget.
+
+## Planning tools in use (additive v2 read, revision 1)
+
+Ready `/health` advertises `planningTools:1` only when the service has this route;
+protocol and schema stay 2. The interface uses it to leave out the OpenSpec and
+Beads entries where no project uses the tool. Without the flag it leaves out
+nothing and asks nothing. Vocabulary, limits and parsers are in
+`shared/planning-tools.ts`.
+
+| Route | Body | Reply |
+| --- | --- | --- |
+| `POST /v1/planning-tools` | `directories` (1–64 absolute directories), `tools` (one or both of `openspec`, `beads`, each once) | `{used:{<tool>:[place, …]}}` for exactly the tools asked for |
+
+A place is the position in `directories` of a folder that uses the tool, in
+rising order. A reply names no folder and says nothing else about one.
+
+- **What counts as use.** For OpenSpec, an entry `openspec` in the folder that is
+  not a plain file. For Beads, an entry `.beads` in the folder or, for a linked
+  worktree, in its main checkout ([Finding the store](#finding-the-store)).
+- **What the look does.** It asks the file system whether those names are there,
+  and reads the small `.git` file of a worktree to find its main checkout. It opens
+  no file of either tool, starts no process, writes nothing, keeps nothing and
+  logs nothing. It says that a folder is there, not that it can be read.
+- A folder that is missing or cannot be looked at counts as not using the tool.
+- OpenSpec used only through a registered store, with no `openspec` folder in the
+  project, is not seen. **Always show** offers the entry there.
+- Refusals: `400 invalid` for any other body or a query, `405 wrong-method`, and
+  `503 unavailable` when the file system has not answered within 3 seconds. The
+  interface then keeps its last answer, and without one shows the entries.
+
+The interface sends only folders the host lists, and only the tools whose
+setting is Automatic ([Planning tools](ui/shared.md#planning-tools)).
+
+## Beads issue reading (additive v2 read, revision 1)
+
+Ready `/health` advertises `beadsIssues:1` only when the service has both Beads
+routes; protocol and schema stay 2. A missing flag, as in every release before
+1.14, says nothing about the project: without it there are no routes and no
+request.
+
+The service reads the issues of the Beads store that belongs to one directory.
+It reads only: it never claims, closes, edits, migrates, repairs, syncs or
+installs anything, and it never runs `bd` on the store itself. **Beads states
+are Beads' own.** They are not task status, never count as plan progress, never
+change or link to a plan, and are not kept in the progress store. An assignee is
+a name in Beads and is never presented as an OpenChamber session. Vocabulary,
+limits, parsers and the state rule are in `shared/beads.ts`.
+
+### Beads routes and refusals
+
+Two authenticated POST reads with strict JSON bodies; unknown keys are refused
+at every level.
+
+| Route | Body | Reply |
+| --- | --- | --- |
+| `/v1/beads/roots` | `directory`; optional `listed`, `closed` (boolean) | `store`, `roots[]` (issue, `descendants`, `closed`, `ready`), `loose`, `completeness` |
+| `/v1/beads/graph` | `directory`, `store {token, projectId, database}`, `root` (issue id); optional `listed` | `store`, `result`, `completeness` |
+
+`listed` holds up to 64 other folders the host lists now (project roots and
+worktrees); the service cannot ask the host itself. Requests keep the
+16,384-byte limit, so the interface may have to leave folders out; a store in one
+of those is then outside the listed projects. A query string, a fragment or a
+malformed body is `invalid`. Failures are `{error: code}` with `invalid` (400),
+`unauthorized` (401), `not-found` (404, only for a request that does not come
+from the loopback origin), `wrong-method` (405), `conflict` (409: the store is
+not the one the request names, or it was replaced during the read), `busy` or
+`unavailable` (503), as for the OpenSpec routes. `busy` is not used at present:
+a request that has to wait for its turn waits within its own time.
+
+**One request.** The store is found afresh and compared with the one the request
+names, `bd` is checked, the freshness mark is taken, the reading kept for that
+mark is used or a copy is made and read, and the store is found once more before
+the answer. A store that turns out to be another one at any of these steps is a
+`conflict`, and nothing that was read is returned. One limit of 20 seconds covers
+all of it. When it passes before the version of `bd` is known, the answer is
+`unavailable`; after that it is the store without a list and with
+`request-timed-out`. A client that disconnects ends its request.
+
+`store` is one of three: `ready` (identity, plain version, and whether it lies in
+the project, in a linked worktree's main checkout or in another listed folder);
+`none` (no `.beads` folder, a statement about the project, not a failure); or
+`refused` with one store or command reason, which completeness repeats. Only
+`version-not-tested` carries the version that was found.
+
+**Roots.** A root is an issue without a listed parent that is an epic or has
+children. `closed: true` lists the closed roots, otherwise the others are listed.
+At most 500 are listed (`too-many-roots`). `loose` counts the issues that belong
+to no root, so a store of single tasks is never shown as empty. Issues whose
+parents form a circle have no root; they are reported as `parent-cycle`. The
+three counts of a root cover its descendants, not the root.
+
+**Graph.** Any issue may be opened as a root. The service selects from one read
+of the whole store: the root and everything below it along `parent-child` links
+(each issue once, circles included), and every listed issue outside that holds
+something inside back: the target of a `blocks`, `conditional-blocks` or
+`waits-for` link, and every issue a shown wait names. Those are marked
+`outside`. Links are the ones that start at a shown issue; for an outside issue
+only its blocking links to other shown issues. A link's `target` is `inside`,
+`outside`, `not-listed` or `other-project`. An outside target of a link that does
+not block is named by its id only. `result` is `read` with the graph,
+`root-not-listed` (the whole list was read and does not hold the id) or
+`not-read`, with the cause in completeness. `root-not-listed` never comes with a
+reason that withdraws readiness (below): when any read failed, was shortened or
+passed a limit, the reply is `not-read`, and the interface refuses anything else.
+
+### Beads identity
+
+- A store is the per-root token, the `project_id` and the database name together.
+  Clones share a `project_id`, so without the token two clones would be one. The
+  token is made as OpenSpec's is (opaque, keyed, one service run), over the
+  requested directory and the store's `.beads` folder.
+- An issue is its store and its exact id. Ids are 1 to 255 characters of any
+  kind; `bd` accepts `--json`, spaces and control characters. An id is compared
+  exactly, shown only as a cleaned label, and never becomes an argument, a path
+  or an object key.
+- `bd rename` replaces an id and leaves no trace. A rename is never followed or
+  guessed: the reply is `root-not-listed`.
+
+### Finding the store
+
+The service finds the store itself with the confined reader's rules (bounded,
+regular files with a single hard link, no link along the way) and never lets
+`bd` search.
+
+- `.beads` directly inside the directory. For a linked worktree, its own `.beads`
+  counts first when it holds a redirect file or data; otherwise the `.beads` of its
+  main checkout, which is always allowed. A folder is the main checkout only when
+  Git's record of the worktree there names the worktree back.
+- `.beads/redirect` (at most 4,096 bytes) is followed once. A store outside both
+  the directory and its main checkout is read only when it lies directly in a
+  folder of `listed`; otherwise it is `store-outside-projects` and nothing in it
+  is opened. A redirect with only comments or blank lines is no redirect. One
+  whose own metadata names another database than the store it leads to is
+  `redirect-unusable`.
+- `.beads/metadata.json` (at most 64 KiB) must say `backend: "dolt"` and
+  `dolt_mode: "embedded"` exactly (`store-not-embedded`), a usable `project_id`,
+  and a database name of letters, digits, `_` and `-` (`database-name-refused`).
+  A server mode is never contacted, whatever address the file names.
+- The data is `.beads/embeddeddolt/<database>/.dolt/noms`. A checkout that has the
+  tracked files but no data is `store-not-created`, and tables without a manifest
+  are `store-layout-unknown`. A link anywhere on the way is `store-linked`, and so
+  is a data file with a second hard link. Hard-linked metadata is
+  `metadata-unusable`.
+- The JSONL export is not read, not even when nothing else works: it can be old
+  and holds no answer about readiness.
+
+### The private copy
+
+Even with `--readonly`, `bd` takes an exclusive lock, rewrites files of the store
+and writes through a link planted in it. So the store is copied and `bd` runs on
+the copy only. These rules are for Beads alone. The rules for OpenSpec run
+folders are separate and unchanged: those hold only a link and no copied data.
+
+- **Source.** Opened for reading only, never locked, never followed through a
+  link. Each file is opened without following links and must be a regular file.
+- **A `bd` that writes meanwhile.** On Linux and macOS an open file never stops
+  it. On Windows `bd` cannot replace a manifest while anyone has it open: it tries
+  again for about ten seconds and then its command fails. So a manifest is read
+  whole and closed at once, before any other look at the store, once for each time
+  the store is copied. That normally takes under a millisecond, but it is not
+  nothing: a collision stays possible on Windows, though none was seen in 600
+  writes during constant copying. The other files may stay open while they are
+  copied; `bd` writes and collects past them.
+- **What is copied.** From `noms` and `noms/oldgen` only: `manifest`, table files
+  and the journal (32 characters of `0-9a-v`) and archives (the same with
+  `.darc`). `LOCK`, `journal.idx` and the `nbs_*` leftovers of a killed `bd` are
+  known and skipped. So are the files `.DS_Store` and `._*` (at most 255
+  characters) that macOS adds: they are not part of the mark but count as entries,
+  and a link of such a name is `store-linked`, a folder `store-layout-unknown`.
+  Any other name is `store-layout-unknown`.
+- **What is written instead.** A `metadata.json` rebuilt from the checked values,
+  an empty `config.yaml` and a neutral `repo_state.json`. The project's `.env`,
+  `config.yaml`, hooks, formulas, redirect and remotes are never copied, because
+  they can change the answer, name another store or hold tokens.
+- **Bounds.** 256 MiB (`store-too-large`) and 4,096 files
+  (`store-too-many-files`), checked before copying and again while copying.
+- **One moment.** Names, sizes, file ids and change times are compared before and
+  after. A store that changed is copied again, five times at most, then it is
+  `store-changing`. All reads of a request use one copy.
+- **How many.** At most two copies exist at once over all requests; the next one
+  waits. A place is free again when the copy was removed (or its removal failed and
+  is left for a later attempt), so a command that cannot be ended keeps its place
+  too. Requests that see the same store, program
+  and freshness mark share one copy and its reads. These go on while any of them
+  waits, for 20 seconds at most.
+- **Place and permissions.** A folder of its own with a random name (16 bytes,
+  hexadecimal) under `beads-runs` in the service runtime folder, whose placement
+  checks are the ones of the OpenSpec section. Every folder is 0700 and every
+  file 0600. It holds `store`, `home`, `work` and `tmp`. The copy is private data
+  of the project: it is never served, logged or kept.
+- **Removal.** As soon as the last command has exited, whether the read succeeded
+  or not. Only the fixed folders of the layout (with the `.dolt` and `temptf`
+  folders `bd` adds) are entered, each checked to be a real directory and never a
+  link. Every entry in them that is not a directory is unlinked, whatever its
+  name, and the empty folders are removed. Nothing is removed recursively and no
+  link is followed. An unexpected directory is left and reported by a fixed code.
+- **After a crash.** Before the first copy of a service run, folders in
+  `beads-runs` with a name of that form and older than 80 seconds (the request
+  limit plus 60 seconds) are removed by the same rules; a newer one may belong to
+  another running service. A command that cannot be ended keeps its folder until
+  such a pass.
+- **Freshness.** The mark is the names, sizes, file ids and change times of the
+  files that would be copied and of the metadata and redirect files. While it is
+  unchanged, the last parsed reads are served from memory without a copy or a
+  command; states that depend on a date are worked out again. Only reads without
+  any reason in completeness are kept, per program file and for the four stores
+  looked at last. `bd`'s commit id is no mark, since a write can leave it
+  unchanged. Nothing polls or watches.
+
+The copy keeps the project's store safe from `bd` and from planted links. It is
+not a sandbox: `bd` still parses the store's content with the user's rights.
+
+### Commands and versions
+
+Exactly the releases 1.4.0, 1.4.1 and 1.4.2 are used, with store schema 74.
+1.4.1 and 1.4.2 must name that schema in their version reply; 1.4.0 does not
+report one.
+Another release is `version-not-tested`, and nothing is copied for it. A store
+that `bd` would first have to migrate is `store-schema-mismatch`; it is never
+migrated. `bd` is resolved, started, limited and stopped by the rules of the
+command route above, as a native program only. The five fixed commands are in
+`BEADS_COMMANDS`; nothing from the project or the request is ever added to them:
+
+```text
+bd version --json
+bd --readonly list --all --limit 0 --include-gates --brief --json
+bd --readonly ready --limit 0 --brief --json
+bd --readonly blocked --json
+bd --readonly statuses --json
+```
+
+The reads of one copy run one after another on every system, also when several
+requests share it. Each `bd` takes an exclusive lock on the copy, so a second one
+gains nothing, and on Windows it can fail: while one `bd` makes its settings file in
+the copy's home, another cannot open that file and then reports that there is no
+database.
+
+The environment is built from nothing: `BEADS_DIR` is the copy, the home, working
+and temporary folders are the run folder's, and `BEADS_ENVIRONMENT` turns metrics
+off, asks for the enveloped reply and lifts `bd`'s own row limit. Error output is
+never returned or logged.
+
+A reply must be `{schema_version: 1, data}`. Bad JSON, a wrong shape, a repeated
+id or a single unusable row makes the whole reply `reply-unusable`, because a
+list that silently lacks an issue would turn a blocker into nothing. A reply
+marked as shortened is `reply-shortened`.
+
+### Issue states
+
+`bd`'s own answer decides. The service never works out readiness: `ready` appears
+only on an issue in `bd ready`, and the links are used only to doubt that answer
+or to explain a wait. The rule is `classifyBeads`, pure and shared.
+
+| Case | State |
+| --- | --- |
+| `bd` lists it as ready and nothing below applies | `ready` |
+| `blocks`, open target, also outside the root; a reopened blocker | `waiting`: `blocker` |
+| Inherited from a blocked ancestor | `waiting`, with the ancestor's cause and `through` naming the ancestor that carries it; `parent` when the list does not show the cause |
+| `waits-for`, awaited children still open, whatever became of the spawner | `waiting`: `children`, `all` or `any` |
+| `waits-for` that also blocks on its spawner, spawner open | `waiting`: `blocker` naming the spawner, and `children` too while they hold it |
+| Gate | `waiting`: `gate` with its kind; `expired` when a timer ran out, which blocks until `bd`'s own gate check |
+| Status `deferred`, own date ahead, or a direct parent's date ahead | `waiting`: `deferred`, with the date when there is one |
+| `in_progress`, `closed` | `in-progress`, `closed` |
+| Status `blocked`, `hooked`, `pinned` or a custom one outside the active category | `held`, with the category; the status name is shown |
+| Custom status in the active category | As `open`, with its name |
+| A gate, molecule or another type `bd` never offers; an issue pinned as context | `not-offered` |
+| `related`, `relates-to`, `discovered-from`, `tracks`, other types; `parent-child` | No effect on the issue's own state |
+| A blocker that is closed, pinned or deleted | No effect |
+
+A state is `unknown`, with its reason, whenever the reads cannot prove `bd`'s
+answer:
+
+| Reason | When |
+| --- | --- |
+| `not-read` | A read failed, was shortened, timed out or passed a limit. It applies to every issue |
+| `conditional-link` | A `conditional-blocks` link: `bd` documents "only if it fails" but treats success the same |
+| `wake-date-passed` | Deferred until a date that has passed; `bd` wakes it at its next normal command |
+| `blocker-in-other-project` | Only a blocker in another project is left, or `bd` calls it ready beside one |
+| `blocker-not-listed` | `bd` calls it ready although it names a blocker the list does not hold: missing, or one `bd` hides |
+| `ready-contradicted` | `bd` calls it ready beside an open blocker, open awaited children, a date ahead or a blocked ancestor |
+| `blocked-contradicted` | `bd` calls it blocked by something its links do not show, or by a listed parent that nothing holds back |
+| `status-unknown` | A status name without a known category |
+| `unexplained` | Open, in neither list, and nothing explains it |
+
+`bd blocked` does not always name the cause of a `waits-for` block. It never
+names a closed or pinned spawner whose children are still open: the issue is then
+in neither list, or its parent is named, even one that is ready. It names an open
+spawner without open children although an ancestor is what blocks. For an issue
+`bd` does not call ready, the links therefore complete the explanation. A spawner
+`bd` names although no open child is listed is repeated as `children` only when
+nothing else explains the block, since `bd` hides some children. An issue's own
+causes are shown before inherited ones, as `bd` does.
+
+A doubt about an ancestor holds for every open issue below it and names that
+ancestor: `bd` reports a child of an issue that waits on another project as
+ready. A closed or pinned issue in between ends it. When `bd` wrongly calls an
+issue blocked and its links agree, that is repeated as `bd` reports it.
+
+### Beads bounds and completeness
+
+| Bound | Value | Reason |
+| --- | --- | --- |
+| Copy | 256 MiB, 4,096 files, 5 attempts | `store-too-large`, `store-too-many-files`, `store-changing` |
+| Issues in a store | 10,000 | `too-many-issues` |
+| Issues of one graph, outside ones included | 500 | `root-too-large` |
+| Roots in a reply | 500 | `too-many-roots` |
+| One command | 10 s, 16 MiB of output | `command-timed-out`, `output-too-large` |
+| One request | 20 s | `request-timed-out` |
+| One reply | 512 KiB | `reply-too-large` |
+| Text (UTF-16 units) | title 256, assignee 128, others 64; 20 labels and 50 waits per issue | Marked shortened, or counted as omitted |
+
+Above a limit the reply names it and shows no readiness. A graph is never cut,
+because missing issues would draw wrong arrows: it is withheld with `not-read`.
+Completeness is `{complete, reasons[]}` and is complete exactly when no reason is
+given. Only `too-many-roots`, `parent-cycle` and `statuses-unread` leave the
+shown states standing; with any other reason every state is `unknown`.
+
+The reason codes are fixed and complete. **Store:** `beads-folder-unusable`,
+`metadata-unusable`, `store-not-embedded`, `database-name-refused`,
+`store-not-created`, `redirect-unusable`, `store-outside-projects`,
+`store-linked`, `store-layout-unknown`, `store-unreadable`, `store-too-large`,
+`store-too-many-files`, `store-changing`, `runtime-folder-unusable`,
+`runtime-folder-in-root`, `copy-failed`. **Command:** `command-not-found`,
+`form-not-supported`, `version-not-tested`, `version-not-plain`,
+`version-check-failed`, `schema-not-tested`. **Read:** `command-failed`,
+`command-timed-out`, `output-too-large`, `reply-unusable`, `reply-shortened`,
+`request-timed-out`, `too-many-issues`, `store-schema-mismatch`. **Reply:**
+`root-too-large`, `reply-too-large`. **Coverage:** `too-many-roots`,
+`parent-cycle`, `statuses-unread`.
+
+All text from `bd` is untrusted. It is cleaned and capped as OpenSpec text is and
+marked `shortened` or `altered`; ids stay exact. Descriptions, notes, comments,
+close reasons, owners and link metadata are never returned. A reply never carries
+a folder, a store path or `bd`'s messages. The interface parses each reply field
+by field, checks it against its request and refuses a malformed or contradictory
+one whole.
 
 ## Turn observation (additive v2 read)
 
@@ -2621,7 +3002,8 @@ the current file remains unverified. Age alone does not establish a mismatch.
 - directory/projectId are last reported metadata, not live SDK project labels.
 - Production panel ID intentionally STAYS `agent-progress-probe`; no change to
   ui/shared/config.ts is needed. Manifest titles are Agent progress. Companion
-  plugin/skill ID is agent-progress; those IDs are independent of the panel ID.
+  plugin ID and first skill ID are agent-progress, the second skill is
+  agent-progress-coordination; those IDs are independent of the panel ID.
 
 ## Frozen setup/control routes
 
@@ -2894,9 +3276,9 @@ Existing schema/binding/busy/corrupt/storage errors retain their 503 semantics;
 existing bounded bodies, auth, method and query checks remain unchanged.
 Migration inspection preserves schema/busy/corrupt/storage failures rather than
 converting them into `managed-migration-conflict`. Windows starts no process for
-permission checks (the runtime's only process is the OpenSpec command, and
-`taskkill` on Windows to stop it, started only while answering an OpenSpec read:
-see [Command route](#command-route-permission-and-enforcement)), so
+permission checks (the runtime's only processes are the OpenSpec and Beads
+commands, and `taskkill` on Windows to stop them, started only while answering an
+OpenSpec or Beads read: see [Command route](#command-route-permission-and-enforcement)), so
 `windows-security-unavailable`, `private-permissions` and
 `unsafe-parent` are no longer produced; they stay in the fixed diagnostic
 vocabulary so earlier journals and clients remain readable. A platform failure
@@ -3117,14 +3499,36 @@ counts/documentState/detailPageSize without items; explicit 0-based page returns
 paged PlanRead+Envelope.
 Caller/source/time are supplied by plugin, never trusted from model input.
 
-The report description, context section and inline/packaged skill open with the
+The report description, context section and reporting skill open with the
 same four-step checklist: `start` when a plan is ready with real tasks and
 prerequisites; `delegate`/`link` sub-agent tasks; `change` actual work to working;
-`finish` explicitly (finished, cancelled or failed). The listing line asks agents
-to load the skill when writing, receiving or coordinating plans and before
-dispatching sub-agents. The description is at most 4,096 characters, with the
-checklist and executable prerequisite start example inside the first 2,048.
-Operation details remain in the skill. The skill and the inline guidance also say that when work moves back to the prerequisites of a task that is working, that task is marked blocked with a `blocker:{category:"dependency",reason}` payload (an Also blocked entry, never Needs you; the map shows beads into it from working prerequisites), or set back to pending if none of its own work was done; that a task that is already blocked is left as it is, so its decision, review, external or other blocker is never replaced; and that the block is cleared against the plan's current prerequisites: before a handoff, and when a prerequisite finishes, the agent reads the current plan, and once every prerequisite the task still lists is done the task blocked this way is set back to working or pending, because an explicit blocked task never becomes Ready. A prerequisite the plan no longer lists no longer holds the task, and a skipped prerequisite that is still listed counts as unfinished. This guidance is advisory; the store is unchanged and a structural revision keeps an explicit blocked status. The following conditional rule still applies:
+`finish` explicitly (finished, cancelled or failed).
+
+All of these words live in `plugin/guidance.ts`, sized by how often a model reads them:
+
+| Text | Read | At most |
+| --- | --- | --- |
+| Context section | in every request | 1,500 characters |
+| Tool description, with an executable prerequisite start example | in every request | 2,048 characters |
+| Skill `agent-progress` | before the first report | 3,999 characters |
+| Skill `agent-progress-coordination` | before delegating, staging, relating, a handoff claim or reopening | 6,000 characters |
+
+The section, the description and the input schema together stay within 9,000 characters.
+The packaged `SKILL.md` is the two skills one after the other, written by
+`scripts/guidance.ts`. `tests/backend/guidance.test.ts` holds the sizes, that copy, the
+examples and the safety rules. A rule is moved between the texts, never dropped to fit:
+fresh `oid` and expected `rev`, no automatic replay, no reports on another session's
+tasks, and no secrets or transcripts in a report are in the reporting skill.
+
+When work follows an OpenSpec change, the section, the description, the dispatch hint
+and the reporting skill ask the agent to build the plan from that change's `tasks.md`:
+a group per section, a task per checkbox with the same order and wording, ticked ones
+done, and that file as `source`. The source is what links the plan to the change in the
+interface; matching wording is what pairs tasks in its History. It is advice: another
+layout the user asks for keeps the `source`, and without a change nothing about OpenSpec
+is asked. No text makes an agent create an OpenSpec change.
+
+The reporting skill also says that when work moves back to the prerequisites of a task that is working, that task is marked blocked with category `dependency` (an Also blocked entry, never Needs you; the map shows beads into it from working prerequisites), or set back to pending if none of its own work was done; that a task that is already blocked is left as it is, so its decision, review, external or other blocker is never replaced; and that the block is cleared against the plan's current prerequisites: before a handoff, and when a prerequisite finishes, the agent reads the current plan, and once every prerequisite the task still lists is done the task blocked this way is set back to working or pending, because an explicit blocked task never becomes Ready. A prerequisite the plan no longer lists no longer holds the task, and a skipped prerequisite that is still listed counts as unfinished. This guidance is advisory; the store is unchanged and a structural revision keeps an explicit blocked status. The following conditional rule still applies:
 tracker updates are not Agent Progress reports; explicitly mirror
 meaningful unreported canonical state at PLAN_READY handoff, review approval,
 owner approval and actual work start, not again when already current. These are
@@ -3140,11 +3544,11 @@ provider's prompt cache. Clients can still omit/truncate descriptions
 below the supported budget; delivery does not
 guarantee reporting or model compliance.
 
-The inline and packaged skill explain that `closed` while a reported plan was
+The reporting skill explains that `closed` while a reported plan was
 in progress or on a reopen, or `not-found` for a plan the agent started, may mean
 the user cancelled, archived or deleted it: stop reporting, and do not retry,
-reopen or recreate it (including under another identifier) unless the user specifically asks. A
-reopen answered `conflict` (stale revision) or `stage-incomplete` is recoverable
+reopen or recreate it (including under another identifier) unless the user specifically asks. The
+coordination skill adds that a reopen answered `conflict` (stale revision) or `stage-incomplete` is recoverable
 and is not user cleanup: read the plan and retry at its current revision. A
 commit reads only its own upload ID and needs exactly the intended chunk set at the current revision:
 if every chunk already staged is valid for the current revision and intended layout,

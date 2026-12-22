@@ -7,6 +7,7 @@ The header is shared by the rail and board. The [status word](#plan-status-word)
 - The title appears once: in the chooser, or as text when there is one plan. A long title is shortened visually and keeps its full text. `plan-title` stays as a focus target. The rail chooser's name includes the position.
 - The DOM order is state word, count, linked-work chips, so the label is read just before the count. The whole-plan count is the header's only fraction; there is no counts line under the bar.
 - The meta line holds location (board), a quiet or stale age, a closed plan's reported span and source warnings. Only an active plan with a report older than one hour shows an age. Items wrap whole. Separators are decoration and never start or end a line or enter a control's name.
+- **Plan | OpenSpec** ends the state line when the plan [follows an OpenSpec change](openspec.md#from-a-plan).
 - **From plan: …** is the last item (see [below](#from-plan)).
 - The header keeps its height while detail loads; a failed read releases the reserved line.
 

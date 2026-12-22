@@ -5,11 +5,13 @@
 // Only a complete source task set can prove a unique text match or a mismatch. Before returning any
 // association we recheck plan and cleanup revisions; a bound, failure or conflict marks the evidence
 // incomplete. Nothing is written or cached.
-import { archiveChangeName, capText, jsonBytes, OPENSPEC_LIMITS, takeWithinBudget, TEXT_CAPS, type ChangeIdentity, type EvidenceLookup, type EvidenceReply, type FacadeResult, type LinkedPlan, type ReasonCode, type RefusalCode, type TaskEvidence, type TaskRef, type UnattachedPlan, type UnmatchedReportedTask } from '../shared/openspec.ts';
+import { archiveChangeName, recordedTarget, type RecordedTarget, capText, jsonBytes, OPENSPEC_LIMITS, takeWithinBudget, TEXT_CAPS, type ChangeIdentity, type EvidenceLookup, type EvidenceReply, type FacadeResult, type LinkedPlan, type ReasonCode, type RefusalCode, type TaskEvidence, type TaskRef, type UnattachedPlan, type UnmatchedReportedTask } from '../shared/openspec.ts';
 import { validBlockerAnnotation, type Item } from '../shared/progress.ts';
 import { OPEN_SPEC_CANDIDATE_LIMITS, type OpenSpecCandidate, type Store } from '../shared/store.ts';
 import { blockedTiming } from './blocked-timing.ts';
 import { taskTiming, type TimingDiagnostics } from './task-timing.ts';
+
+export { recordedTarget, type RecordedTarget };
 
 /** Fixed bounds for both passes and the reply. */
 export interface EvidenceLimits {
@@ -36,33 +38,6 @@ export interface EvidenceOptions { store: StoreGetter; limits?: Partial<Evidence
 // ---------------------------------------------------------------------------------------------
 // Pure text rules
 // ---------------------------------------------------------------------------------------------
-
-/** A recorded path as text: Windows-shaped text (drive or UNC) gets `/` separators and an upper-case drive letter; nothing else changes and no case is ever folded. */
-function spelled(text: string): string | null {
-  if (typeof text !== 'string' || text.length === 0 || text.includes('\0')) return null;
-  if (/^[A-Za-z]:[\\/]/.test(text) || text.startsWith('\\\\')) return text.replaceAll('\\', '/').replace(/^[a-z]:/, drive => drive.toUpperCase());
-  return text.startsWith('/') ? text : null;
-}
-
-export type RecordedTarget =
-  | { kind: 'active'; name: string }
-  | { kind: 'archive'; entry: string };
-
-/**
- * What a recorded document path names inside the root, by text alone: a file inside
- * `<root>/openspec/changes/<name>/` or `<root>/openspec/changes/archive/<entry>/`. Dot, empty and
- * parent segments, a path that is the folder itself, and a path outside the root name nothing.
- */
-export function recordedTarget(recorded: string, rootPath: string): RecordedTarget | null {
-  const base = spelled(rootPath); const path = spelled(recorded);
-  if (base === null || path === null) return null;
-  const prefix = `${base.endsWith('/') ? base : `${base}/`}openspec/changes/`;
-  if (!path.startsWith(prefix)) return null;
-  const segments = path.slice(prefix.length).split('/');
-  if (segments.some(segment => segment === '' || segment === '.' || segment === '..')) return null;
-  if (segments[0] === 'archive') return segments.length >= 3 ? { kind: 'archive', entry: segments[1]! } : null;
-  return segments.length >= 2 ? { kind: 'active', name: segments[0]! } : null;
-}
 
 export type Verdict = 'linked' | 'moved' | 'ambiguous' | 'none';
 

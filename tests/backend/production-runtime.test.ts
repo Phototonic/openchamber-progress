@@ -37,6 +37,7 @@ test('QA4 self-contained production install, actual empty host plugin activation
     assert.notEqual(setup.status().activation,'reload-required');
     const skills=await(await fetch(`http://127.0.0.1:${port}/api/skill?${new URLSearchParams({'location[directory]':location.directory})}`,{headers,signal:AbortSignal.timeout(2000)})).json();
     assert.ok(skills.data.some((s:any)=>s.id==='agent-progress'&&typeof s.content==='string'&&s.content.includes('canonical planner')));
+    assert.ok(skills.data.some((s:any)=>s.id==='agent-progress-coordination'&&typeof s.content==='string'&&s.content.includes('"op":"delegate"')),'both skills are offered, although they share one file');
     assert.equal((await client.credential.list()).length,0,'no credential or model use');
     lifecycle('update',targets,{...payload,version:'0.3.0'});
     assert.equal(setup.status().activation,'reload-required');

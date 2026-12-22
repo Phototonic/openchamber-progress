@@ -85,7 +85,7 @@ class Vfs {
   }
   private key(p: string): string { return this.flavor === 'win32' ? p.replaceAll('/', '\\').replace(/(?<!:)\\+$/, '').toLowerCase() : p.length > 1 ? p.replace(/\/+$/, '') : p; }
   private stat(n: VNode): DialectStat {
-    return { kind: n.kind, dev: 1n, ino: n.ino, nlink: n.nlink, size: n.content.length, birthtimeNs: 5_000n, ctimeNs: n.ctimeNs, changedMs: Number(n.ctimeNs / 1000n), reparse: n.reparse };
+    return { kind: n.kind, dev: 1n, ino: n.ino, nlink: n.nlink, size: n.content.length, birthtimeNs: 5_000n, ctimeNs: n.ctimeNs, changedMs: Number(n.ctimeNs / 1000n), modifiedMs: Number(n.ctimeNs / 1000n), reparse: n.reparse };
   }
   private put(p: string, extra: Partial<VNode> & { kind: EntryKind }): VNode {
     for (let parent = this.P.dirname(p); ; parent = this.P.dirname(parent)) {

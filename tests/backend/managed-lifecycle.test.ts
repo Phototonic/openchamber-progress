@@ -60,7 +60,7 @@ test('dormant registration creates nothing, activates once at the next context, 
     assert.equal(fs.existsSync(managedBindingFile(f.env)),false);assert.equal(f.skillCount,0);
     assert.equal((await f.report(start())).error,'binding');assert.equal((await f.context()).system.length,0);
     f.configure();
-    const [a,b]=await Promise.all([f.context(),f.context()]);assert.equal(f.skillCount,1);
+    const [a,b]=await Promise.all([f.context(),f.context()]);assert.equal(f.skillCount,2,'reporting and coordination, once each');
     assert.equal(a.system.length,1);assert.equal(b.system.length,1);
     assert.equal((await f.context({})).system.length,0,'restricted session tools are never expanded');
     const state=f.setup.status();assert.equal(state.delivery!.observation,'different');assert.equal(state.version,RELEASE);
@@ -158,8 +158,8 @@ test('paused capture answers disabled for an archived plan with or without a bou
 });
 
 test('the reopen guidance limits the stop-reporting rule to closed and not-found and explains staging',()=>{
-  for(const file of ['plugin/SKILL.md','plugin/index.ts']){
-    const text=fs.readFileSync(file,'utf8').replace(/\s+/g,' ');
+  for(const file of ['plugin/SKILL.md','plugin/guidance.ts']){
+    const text=fs.readFileSync(file,'utf8').replaceAll('\\`','`').replace(/\s+/g,' ');
     assert.match(text,/`?closed`? while in progress or on a reopen/,file);
     assert.match(text,/cancelled, archived or deleted it\. Stop reporting to it; do not retry, reopen or recreate it unless the user specifically asks/,file);
     assert.match(text,/`?conflict`? or `?stage-incomplete`? is recoverable/,file);

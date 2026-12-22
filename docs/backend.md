@@ -20,6 +20,7 @@ them must keep.
 | Read routes and their limits | [Read projections](#read-projections) |
 | Sidebar marks, turn events | [Host services](#host-services) |
 | OpenSpec reading and its command | [OpenSpec change reading](#openspec-change-reading) |
+| Beads reading, its copies and its command | [Beads issue reading](#beads-issue-reading) |
 | Hints, checklist, resume capsule | [Companion guidance](#companion-guidance) |
 | Declared dispatches | [Declared delegation](#declared-delegation) |
 | Sub-agent runs | [Sub-agent runs](#sub-agent-run-read-seam) |
@@ -29,7 +30,8 @@ them must keep.
 
 | Part | Owns |
 | --- | --- |
-| `plugin/index.ts` | The one report tool (`codemode:false`) and the inline skill. Takes caller IDs and agent from the invocation, and refreshes session, location, project and parent from the host on each call. Ancestry is at most 32 hops; a cycle or an error stays unknown. It never reads activity or messages |
+| `plugin/index.ts` | The one report tool (`codemode:false`) and the two inline skills. Takes caller IDs and agent from the invocation, and refreshes session, location, project and parent from the host on each call. Ancestry is at most 32 hops; a cycle or an error stays unknown. It never reads activity or messages |
+| `plugin/guidance.ts` | Every word an agent is given about reporting: the section, the tool description and the two skills. `scripts/guidance.ts` writes `plugin/SKILL.md` from it |
 | `plugin/activation.ts` | Advisory guidance, hints and the resume capsule |
 | `plugin/delegation.ts`, `plugin/subagent-runs.ts` | Dispatch hooks, declared delegation and run observations |
 | `plugin/document.ts` | Reading the bound plan document |
@@ -38,14 +40,13 @@ them must keep.
 | `service/setup-controller.ts` | Setup. It passes only validated product operations to `setup/lifecycle.ts` |
 
 - The service never exposes project files, a shell, SQL or a general fetch. The one exception is the
-  four fixed OpenSpec read routes. The command route's own bounded reads outside the `openspec`
+  four fixed OpenSpec read routes. (The two Beads routes return issue facts and never a file.) The command route's own bounded reads outside the `openspec`
   folder (a package manifest, the head of a script or program, a worktree's `.git` file) are never
   returned.
 - The service has read-only OpenCode access. That gives it no plugin inventory and no RPC authority.
 - The panel ID stays `agent-progress-probe`, because hosts open that surface by name. The companion
-  and skill ID is `agent-progress`.
-- The runtime starts no process except while answering an OpenSpec read. See
-  [Processes](#processes).
+  ID is `agent-progress`, and its skill IDs are `agent-progress` and `agent-progress-coordination`.
+- The runtime starts no process except while answering an OpenSpec read or a Beads read. See [Processes](#processes).
 - Capture and service need the same host, account and local files. Cross-host, container and network
   file system use is not supported.
 
@@ -263,7 +264,8 @@ safe too.
   makes one such open first, because a panel asks for data only after Setup has answered.
 - Never delete, move or copy the database without its `-journal` file.
 - Code that reads a file chosen by a request (document capture, OpenSpec reading)
-  refuses the name of a Store file (`isStoreFile`) before opening it.
+  refuses the name of a Store file (`isStoreFile`) before opening it. The Beads finder opens fixed names
+  only, none of them a Store file's, and the Beads copy only creates new files, with an exclusive create.
 
 `tests/backend/store-lock-safety.test.ts` checks the locks from a second process
 and lists the source files that may open files at all.
@@ -677,20 +679,22 @@ progress. [The contract](contracts.md#turn-observation-additive-v2-read) has the
 
 ## OpenSpec change reading
 
-The service can read the OpenSpec changes of one directory that a request names. It is the only route
-that opens a directory named by a guest, so it has its own boundary. Wire shapes, bounds, codes,
+The service can read the OpenSpec changes of one directory that a request names. Apart from the
+[Beads routes](#beads-issue-reading), no other route opens a directory named by a guest, so it has its
+own boundary. Wire shapes, bounds, codes,
 confinement and command rules are in
 [the contract](contracts.md#openspec-change-reading-additive-v2-read-revision-1). This section says who
 owns what.
 
 | Component | Owns | Does not |
 | --- | --- | --- |
-| `service/openspec-root.ts`, the **confined reader** | Checking the named directory, requiring a real `openspec` folder directly inside it, every read, listing and walk below it, the bounded no-link reads outside a root, root tokens. The only code that opens a file for reading | Accept an absolute path or `..`; follow a link; return a canonical path outside `ConfinedRoot.facts` |
-| `service/openspec-files.ts`, the **file route** | The default schema's rules, archived changes, documents, the task and heading parser | Import a file-system or process module (a source scan checks this); write |
+| `service/openspec-root.ts`, the **confined reader** | Checking the named directory, requiring a real `openspec` folder directly inside it, every read, listing and walk below it, the bounded no-link reads outside a root, root tokens, and when a folder was last changed. The only code that opens a file for reading | Accept an absolute path or `..`; follow a link; return a canonical path outside `ConfinedRoot.facts` |
+| `service/openspec-files.ts`, the **file route** | The default schema's rules, the order and pages of a list, archived changes, documents, the task and heading parser | Import a file-system or process module (a source scan checks this); write |
 | `service/openspec-precheck.ts`, the **check before a command** | Deciding whether the files a command reads by itself are ones the service would read | Open a file; import a file-system, path or process module; choose the route |
-| `service/openspec-resolve.ts`, **command resolution** | Which program file would start and in which form, or a fixed refusal | Start anything; open a file except through the confined reader |
+| `service/command-resolve.ts`, **command resolution**; `service/openspec-resolve.ts` describes OpenSpec to it | Which program file would start and in which form, or a fixed refusal | Start anything; open a file except through the confined reader |
 | `service/openspec-runfolder.ts`, **run folders** | Creating, checking and removing the runtime folder, `runs`, each run folder and its link; clearing leftovers | Start anything; remove recursively (its interface has no tree removal; a source scan checks this) |
-| `service/openspec-cli.ts`, the **command runner** | Starting and stopping the command, its environment, version verdicts, mapping replies after checking every reported path. The only module that refers to a process-starting interface | Open a file itself; receive an archived name; use a shell |
+| `service/command-process.ts`, the **command runner** | Starting and stopping a command, its environment, deadlines, output limits and slots. The only module that refers to a process-starting interface | Know a command's arguments or replies; open a file; use a shell |
+| `service/openspec-cli.ts`, the **OpenSpec commands** | The fixed arguments and environment values, version verdicts, mapping replies after checking every reported path | Start anything itself; open a file itself; receive an archived name |
 | `service/openspec-evidence.ts`, the **evidence lookup** | Linking reported plans and tasks to a change by Store reads | Open, `stat` or resolve a recorded path; write |
 | `service/openspec-read.ts`, the **reading facade** | Strict request parsing, choosing and naming the route, sending every archived detail to the file route, sharing or refusing concurrent reads, the timer, the conflict check, assembling the reply in budget | Import a file-system, path or process module; reveal a path; refuse a reply as too large |
 
@@ -711,6 +715,13 @@ the root again, and only then assemble the reply. Reads never block the event lo
   itself, so another change cannot hold it back. When a change does not pass, the page uses the
   service's own listing and one command set per change; the refused change is read from files and says
   why. When the root does not pass, the whole list comes from files. The check runs once per request.
+- **Order and paging.** `recentPage` in the file route orders the active changes for both routes: the one
+  last worked on first, by times the confined reader looks up (`modifiedAt`), then by name. A continuation
+  holds the place and the time of the first page, because an edit moves a change to the front: changes
+  edited since then are shown again, after all others, so none is lost. Archived changes go by date, newest
+  first. See [the rules](contracts.md#readings).
+- **One name.** A list request with `named` reads that active change through the same code as a single
+  change, then its archived folders from files. It never runs a command that reads every change.
 - **Version memory.** Requests share a running check of the same installation. A failure is remembered
   for 30 seconds, or until the installed files change. The first failure is logged once, with only the
   event and a fixed reason. A waiter that left, a changed root and a refused run folder are not
@@ -736,14 +747,14 @@ the root again, and only then assemble the reply. Reads never block the event lo
 
 ### Processes
 
-Only the declared `openspec` command, `node` when `openspec` is a Node script, and on Windows `taskkill`
-to stop it may start, and only for an OpenSpec read. See
-[the exact rules](contracts.md#command-route-permission-and-enforcement).
+Only the declared programs may start: `openspec`, and `node` when `openspec` is a Node script, for an
+OpenSpec read; `bd` for a [Beads read](#beads-issue-reading); and on Windows `taskkill` to stop one of
+them. See [the exact rules](contracts.md#command-route-permission-and-enforcement).
 
 - Health, Setup, permission checks, capture control, reporting, the companion, every Store read and
   every OpenSpec read answered from files start no process on any system. A static check allows only
-  `service/openspec-cli.ts` to name a process interface, and running tests watch every process entry
-  point, worker threads included.
+  `service/command-process.ts` to name a process interface and holds its list of program names to the
+  exact text. Running tests watch every process entry point, worker threads included.
 - **One retry.** The runner starts a command once more when it failed within two seconds with no JSON on
   stdout. It was added for early exits of OpenSpec 2.2.0 on Windows. It waits a tenth of a second.
   Deadline, output-limit and request stops, start failures, refused forms and parsed replies are never
@@ -762,6 +773,42 @@ to stop it may start, and only for an OpenSpec read. See
   swapped in between check and open is a remaining race. Without a usable `taskkill`, something a
   stopped command started may outlive it. A native launcher that starts another program cannot be told
   from the command.
+
+## Beads issue reading
+
+The service can read the issues of the Beads store that belongs to a directory. Shapes, bounds, codes and
+the rules for the store, the copy and the commands are in
+[the contract](contracts.md#beads-issue-reading-additive-v2-read-revision-1).
+
+**Nothing is read until a view asks.** `service/main.ts` always builds the parts below, but they start no
+`bd`, open nothing in `.beads` and make no folder before the first Beads request. Whether a folder has a `.beads` at
+all is asked separately, by `service/planning-tools.ts`, for the menus
+([Planning tools in use](contracts.md#planning-tools-in-use-additive-v2-read-revision-1)). A project without `.beads`
+costs that request one look and no process. The manifest must declare `bd` as long as the service can run
+it; `scripts/verify-package.ts` checks both.
+
+| Component | Owns | Does not |
+| --- | --- | --- |
+| `service/beads-store.ts`, the **finder** | Finding the store, checking its metadata, listing and opening its data files for reading, store tokens, the freshness mark. One object per service run, because its key makes the tokens | Write; follow a link; look into a folder that is neither the project's, its main checkout's nor listed |
+| `service/beads-copy.ts`, the **private copies** | The folders below `beads-runs`: making, sharing and removing them, the limit of two copies, clearing leftovers. The only code here that writes | Start anything; remove recursively (a source scan checks this) |
+| `service/beads-cli.ts`, the **Beads commands** | The version verdict per program file and the four reads of one copy | Start anything itself (it uses the command runner); name a project's store to `bd`; pass on `bd`'s words |
+| `service/beads-model.ts`, the **model** | The two replies from parsed reads, for the time of the reply | Read a file or the clock; work out readiness |
+| `service/beads-read.ts`, the **reads** | The order of a request, its time limit, sharing and keeping readings, conflicts, the end of the service | Open a file; start a process; see a request before its body was parsed |
+| `service/beads-diagnostics.ts` | Which events reach the log: fixed codes and counts | Write a folder name, a path or `bd`'s words |
+
+- **Sharing.** Requests join a running read only when they see the same store, program file and freshness
+  mark, so a request that comes after a write never gets the state before it. The read belongs to all of
+  them: it stops when the last one has left. A request that joined late and still has time when the read
+  runs out begins it again.
+- **Keeping.** Whole readings of the last four stores stay in memory, under the mark of what was copied.
+  Every request still finds the store, checks the program and compares the mark. States that depend on a
+  date are worked out for each reply.
+- **`listed` folders** come with the request, as the directory does. The service has no way to ask the
+  host, so the bearer is the boundary, as for the OpenSpec routes.
+- **Leftovers** of a killed service are cleared by the first version check or copy, never at startup.
+- **Ending the service.** Every request is answered `unavailable`, the commands are stopped, and the
+  copies are removed as their commands exit. This runs beside the end of the OpenSpec commands and within
+  the same bound.
 
 ## Companion guidance
 
@@ -796,8 +843,8 @@ wording rules and limits.
   worktree from the host's own list, which is asked for once, for at most a second.
 - **What counts as a dispatch or tracker update.** An exact tool name and a complete typed result. Text,
   wrappers, submitted IDs and unknown shapes never count. Titles and bodies are never read as progress.
-- **Text budgets.** The report tool's description is at most 4,096 characters, and the checklist and
-  first example fit in the first 2,048. The section, the description and the skill share one checklist.
+- **Text budgets.** They are in the [contract](contracts.md), and `tests/backend/guidance.test.ts` holds them.
+  The section, the description and the reporting skill share one checklist.
 - Setup failures undo partial registrations and close the Store. Disposal clears memory before it
   unregisters.
 

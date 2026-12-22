@@ -104,8 +104,9 @@ test('reports during a compaction are recorded or answered busy, and the identic
     await delay(1);
   }
   t.diagnostic(JSON.stringify({ accepted: rev, busy }));
-  const outcome = (await compacting).body.compaction;
-  assert.ok(outcome.state === 'done' || outcome.code === 'busy', JSON.stringify(outcome));
+  // A report that holds the store as the request arrives refuses it at once; one that comes later, during the run.
+  const { status, body } = await compacting;
+  assert.ok(status === 503 ? body.error === 'busy' : body.compaction?.state === 'done' || body.compaction?.code === 'busy', JSON.stringify({ status, body }));
   open(f.database, db => {
     assert.equal(db.prepare("SELECT revision FROM plans WHERE id='P-during'").get()!.revision, rev);
     assert.equal(db.prepare("SELECT count(*) AS n FROM revisions WHERE plan='P-during'").get()!.n, rev);
@@ -113,7 +114,11 @@ test('reports during a compaction are recorded or answered busy, and the identic
   });
   // The lock itself, held for longer than any wait: refused, nothing written, then accepted unchanged.
   const release = holdStoreCommit(f.database), late = { op: 'change', plan: 'P-during', oid: 'late', rev, changes: [{ id: 'a', status: 'done' }] };
-  try { assert.deepEqual(await host.report(late), { error: 'busy' }); } finally { release(); }
+  try {
+    assert.deepEqual(await host.report(late), { error: 'busy' });
+    const refused = await s.send('POST', '/v1/setup/compact', { storeId: f.storeId, confirmed: true });
+    assert.deepEqual({ status: refused.status, body: refused.body }, { status: 503, body: { error: 'busy' } });
+  } finally { release(); }
   assert.equal((await host.report(late)).rev, rev + 1);
 });
 

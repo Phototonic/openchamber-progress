@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { OPENSPEC_EXEC, verifyOpenSpecGoLive } from '../../scripts/verify-package.ts';
+import { SERVICE_EXEC, verifyOpenSpecGoLive } from '../../scripts/verify-package.ts';
 import { parseManifestJson } from '@openchamber/sdk/schemas';
 import { HOST_RANGE } from '../../scripts/supported-versions.ts';
 
@@ -26,7 +26,7 @@ test('candidate SDK parser retains the exact report identity and its card, witho
   assert.equal(parsed.manifest.contributes.opencodePlugin,'build/companion');
   assert.deepEqual(candidate.openchamber.contributes.capabilities,['sessions','knowledge','workflows']);
   // The one declared scope: the OpenSpec command, the Node runtime it may run through, and the Windows tool that ends it. Nothing else, in this order.
-  assert.deepEqual(candidate.openchamber.contributes.service,{entry:'build/service/main.js',runtime:'host',permissions:{exec:['openspec','node','taskkill']}});
+  assert.deepEqual(candidate.openchamber.contributes.service,{entry:'build/service/main.js',runtime:'host',permissions:{exec:['openspec','bd','node','taskkill']}});
 });
 
 test('distribution projection preserves the complete presentation through the actual SDK parser',()=>{
@@ -65,15 +65,15 @@ test('installed SDK retains shipped mobile opt-ins and supports independent lite
 const ON='/* rail */ const marker = "agent-progress-openspec-entry=on";',OFF='/* rail */ const marker = "agent-progress-openspec-entry=off";';
 const declare=(exec?:unknown,extra:Record<string,unknown>={})=>{const m=structuredClone(candidate);m.openchamber.contributes.service.permissions=exec===undefined?{...extra}:{exec,...extra};return m;};
 // A service bundle with and without the command runner: its literals exist nowhere else in the service.
-const WIRED='const switches = {OPENSPEC_NO_UPDATE_CHECK: "1"}; const tool = "taskkill.exe";',UNWIRED='console.log("service");';
+const WIRED='const switches = {OPENSPEC_NO_UPDATE_CHECK: "1"}; const tool = "taskkill.exe"; const beads = {BD_JSON_ENVELOPE: "1"};',UNWIRED='console.log("service");';
 const live=(manifest:unknown,panel:string,page:string,service=WIRED)=>verifyOpenSpecGoLive(manifest,{panel,page,service});
 
 test('the host parser keeps the declared executables exactly, in the declared order, and nothing else in the service scope',()=>{
   const parsed=parseManifestJson(JSON.stringify(candidate));
   assert.equal(parsed.ok,true);
   if(!parsed.ok)throw new Error('candidate manifest rejected');
-  assert.deepEqual(parsed.manifest.contributes.service?.permissions,{exec:['openspec','node','taskkill']});
-  assert.deepEqual([...OPENSPEC_EXEC],['openspec','node','taskkill']);
+  assert.deepEqual(parsed.manifest.contributes.service?.permissions,{exec:['openspec','bd','node','taskkill']});
+  assert.deepEqual([...SERVICE_EXEC],['openspec','bd','node','taskkill']);
 });
 
 test('the packaging check accepts a declaration with the entry, and no declaration without it',()=>{
@@ -101,13 +101,14 @@ test('the packaging check ties the service bundle to the declaration: a wired se
   assert.throws(()=>live(declare(),ON,ON,WIRED),/service bundle runs the OpenSpec command but the manifest does not declare/);
   assert.throws(()=>live(declare(),OFF,OFF,WIRED),/service bundle runs the OpenSpec command but the manifest does not declare/);
   assert.throws(()=>live(candidate,ON,ON,UNWIRED),/manifest declares the OpenSpec executables but the service bundle does not run the command/);
+  assert.throws(()=>live(candidate,ON,ON,WIRED.replace('BD_JSON_ENVELOPE','OTHER')),/manifest declares bd but the service bundle does not run it/);
   // Either literal alone is a service that is neither wired nor unwired.
   assert.throws(()=>live(candidate,ON,ON,'const tool = "taskkill.exe";'),/holds only part of the command runner/);
   assert.throws(()=>live(candidate,ON,ON,'const x = "OPENSPEC_NO_UPDATE_CHECK";'),/holds only part of the command runner/);
 });
 
 test('nothing but executables may be declared, declared or not',()=>{
-  assert.throws(()=>live(declare(['openspec','node','taskkill'],{sockets:[]}),ON,ON),/nothing but executables/);
+  assert.throws(()=>live(declare(['openspec','bd','node','taskkill'],{sockets:[]}),ON,ON),/nothing but executables/);
   assert.throws(()=>live(declare(undefined,{sockets:[{id:'x'}]}),OFF,OFF,UNWIRED),/nothing but executables/);
   assert.throws(()=>live(declare([],{sockets:[]}),OFF,OFF,UNWIRED),/nothing but executables/);
 });
@@ -116,9 +117,9 @@ test('the packaging check fails on a bundle that says nothing or both, and on a 
   assert.throws(()=>live(candidate,'const a = 1;',ON),/rail bundle must carry exactly one/);
   assert.throws(()=>live(candidate,ON,'const a = 1;'),/board bundle must carry exactly one/);
   assert.throws(()=>live(candidate,ON+OFF,ON),/rail bundle must carry exactly one/);
-  for(const wrong of [['openspec'],['openspec','node'],['node','openspec','taskkill'],['openspec','node','taskkill','sh'],['openspec','node','taskkill','taskkill']])
-    assert.throws(()=>live(declare(wrong),ON,ON),/exactly the command, node and taskkill/,JSON.stringify(wrong));
-  assert.throws(()=>live(declare(['openspec','node','taskkill'],{sockets:[]}),ON,ON),/nothing but executables/);
+  for(const wrong of [['openspec'],['openspec','node','taskkill'],['bd','openspec','node','taskkill'],['openspec','bd','node','taskkill','sh'],['openspec','bd','node','taskkill','taskkill']])
+    assert.throws(()=>live(declare(wrong),ON,ON),/exactly the two commands, node and taskkill/,JSON.stringify(wrong));
+  assert.throws(()=>live(declare(['openspec','bd','node','taskkill'],{sockets:[]}),ON,ON),/nothing but executables/);
 });
 
 test('the built rail, board and service bundles and the committed manifest agree',{skip:!['ui/panel/main.js','ui/page/main.js','build/service/main.js'].every(file=>existsSync(file))?'bundles are not built':false},()=>{

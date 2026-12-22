@@ -9988,6 +9988,7 @@ function parseReportRequest(value) {
   return JSON.parse(JSON.stringify(r));
 }
 var BLOCKER_SCHEMA = { anyOf: [{ type: "null" }, { type: "object", additionalProperties: false, properties: { category: { type: "string", enum: ["decision", "dependency", "review", "external", "other"] }, reason: { type: "string", minLength: 1, maxLength: 512 }, nextAction: { type: "string", minLength: 1, maxLength: 512 } } }], description: "Blocked tasks only. Optional complete replacement: category, nonblank reason and nextAction (each at most 512 JS code units, no NUL). Null clears details, not status; omit to retain only verified-current details." };
+var BLOCKER_AGAIN = { anyOf: BLOCKER_SCHEMA.anyOf };
 var REPORT_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -10006,9 +10007,9 @@ var REPORT_SCHEMA = {
     oid: { type: "string", description: "Required for every mutation; omit for read. Fresh identifier for each new mutation; reuse only to retry identical input." },
     rev: { type: "integer", minimum: 0, description: "Required for plan mutations; omit for read and handoff. New start uses 0. Read current revision before updating; use the returned rev." },
     title: { type: "string", description: "Required for start: nonempty plan title, at most 256 characters." },
-    items: { type: "array", maxItems: 50, description: "Required for start: complete structure with stable item IDs, titles and kinds. Large structures use stage/commit. Empty/all-skipped plans cannot finish successfully.", items: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, kind: { enum: ["task", "group"] }, status: { enum: ["pending", "working", "blocked", "done", "skipped"] }, parentId: { type: "string" }, dependencies: { type: "array", items: { type: "string" } }, blocker: BLOCKER_SCHEMA }, required: ["id", "title", "kind"], additionalProperties: false } },
+    items: { type: "array", maxItems: 50, description: "Required for start: complete structure with stable item IDs, titles and kinds. Large structures use stage/commit. Empty/all-skipped plans cannot finish successfully.", items: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, kind: { enum: ["task", "group"] }, status: { enum: ["pending", "working", "blocked", "done", "skipped"] }, parentId: { type: "string" }, dependencies: { type: "array", items: { type: "string" } }, blocker: BLOCKER_AGAIN }, required: ["id", "title", "kind"], additionalProperties: false } },
     changes: { type: "array", minItems: 1, maxItems: 50, description: "Required for change; optional for coordinator finish. Finish commits explicit task changes and outcome atomically at rev; any refusal applies neither. Use 1–50 unique existing task IDs.", items: { type: "object", properties: { id: { type: "string" }, status: { enum: ["pending", "working", "blocked", "done", "skipped"] }, blocker: BLOCKER_SCHEMA }, required: ["id", "status"], additionalProperties: false } },
-    taskUpdate: { type: "object", additionalProperties: false, required: ["plan", "rev", "changes"], description: "Handoff only: optional explicit atomic assigned-task update. Fresh read required; outcome never selects task status. Identical full-input retries only.", properties: { plan: { type: "string" }, rev: { type: "integer", minimum: 0 }, changes: { type: "array", minItems: 1, maxItems: 50, items: { type: "object", additionalProperties: false, required: ["id", "status"], properties: { id: { type: "string" }, status: { enum: ["pending", "working", "blocked", "done", "skipped"] }, blocker: BLOCKER_SCHEMA } } } } },
+    taskUpdate: { type: "object", additionalProperties: false, required: ["plan", "rev", "changes"], description: "Handoff only: optional explicit atomic assigned-task update. Fresh read required; outcome never selects task status. Identical full-input retries only.", properties: { plan: { type: "string" }, rev: { type: "integer", minimum: 0 }, changes: { type: "array", minItems: 1, maxItems: 50, items: { type: "object", additionalProperties: false, required: ["id", "status"], properties: { id: { type: "string" }, status: { enum: ["pending", "working", "blocked", "done", "skipped"] }, blocker: BLOCKER_AGAIN } } } } },
     label: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$", description: "Delegate only. Select a disjoint pending assignment with [ap:LABEL] at the start of your native subagent description. Empty assign cancels this label in its declared plan." },
     child: { type: "string" },
     assign: { type: "array", items: { type: "string" } },
@@ -10145,7 +10146,7 @@ function readManagedBinding(env = process.env) {
 }
 
 // shared/release.ts
-var RELEASE = "1.13.0";
+var RELEASE = "1.14.0";
 
 // shared/cleanup.ts
 import { DatabaseSync } from "node:sqlite";
@@ -12852,6 +12853,7 @@ var OPENSPEC_LIMITS = {
   requestDeadlineMs: 15000,
   commandOutputBytes: 4 * 1024 * 1024,
   concurrentCommands: 2,
+  workedOnEntries: 50,
   manifestBytes: 64 * 1024,
   scriptHeadBytes: 256,
   executableHeadBytes: 64,
@@ -15160,449 +15162,104 @@ function activationFingerprint(binding, plugin, guidance) {
 import path8 from "node:path";
 import { createHash as createHash7 } from "node:crypto";
 
-// plugin/subagent-runs.ts
-import { randomUUID as randomUUID5 } from "node:crypto";
-import { setImmediate as nextTurn } from "node:timers/promises";
-var integerTime = (v) => Number.isSafeInteger(v) && Number(v) >= 0;
-var contended = (e) => e instanceof ProgressError && e.code === "busy";
-var PUBLISH_BATCH = 25;
-var IDENTITY_WAITERS = 32;
-var IDENTITY_MS = 1000;
-var object = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-function createRunCapture(ctx, options) {
-  const { store, sourceId } = options;
-  store.installSubagentRuns();
-  const now = options.now ?? Date.now, abort = new AbortController;
-  let disposed = false, draining = false;
-  let epoch = store.beginRunObservation(), generation = store.runControl().generation;
-  const lookups = new Set;
-  let producer = randomUUID5();
-  const physicalRecoveryRoots = new Set;
-  const waiting = [];
-  let physicalReads = 0, lastRecoveryPosition = 0;
-  const deadlineExpired = Error("capture-deadline");
-  const active = () => !disposed && !abort.signal.aborted && options.alive?.() !== false;
-  const key = (e) => ({ source: sourceId, parent: e.sessionID, message: e.messageID, call: e.id });
-  const valid = (e) => ["subagent", "task"].includes(e.tool) && [e.sessionID, e.messageID, e.id].every(identifier2);
-  const observationStarted = () => {
-    epoch = store.beginRunObservation();
-    generation = store.runControl().generation;
-    producer = randomUUID5();
-  };
-  let missed = false;
-  const recordLoss = () => {
-    store.runCaptureUnavailable();
-    epoch = store.runObservationEpoch();
-    producer = randomUUID5();
-    missed = false;
-  };
-  const currentEpoch = () => {
-    if (missed)
-      recordLoss();
-    if (store.runControl().generation !== generation || store.runObservationInterrupted(epoch))
-      observationStarted();
-    return epoch;
-  };
-  const unavailable = () => {
-    if (disposed || abort.signal.aborted)
-      return;
-    missed = true;
-    if (!active())
-      return;
-    try {
-      recordLoss();
-    } catch {}
-  };
-  let unfinished;
-  const claim = (root, requestId) => {
-    const job = store.claimRunRecovery(sourceId, root, requestId);
-    if (job)
-      unfinished = { job, state: "failed" };
-    return job;
-  };
-  const settle = (state = unfinished?.state) => {
-    if (!unfinished || !state)
-      return;
-    unfinished.state = state;
-    store.finishRunRecovery(unfinished.job, state);
-    unfinished = undefined;
-  };
-  async function nativeRead(read, timeoutMs) {
-    if (physicalReads >= 2)
-      throw Error("capture-unavailable");
-    const controller = new AbortController, signal = AbortSignal.any([controller.signal, abort.signal]);
-    physicalReads++;
-    const pending = (async () => read(signal))().finally(() => {
-      physicalReads--;
-      waiting.shift()?.();
-    });
-    let cancel = () => {};
-    const cancelled = new Promise((_, reject) => {
-      cancel = () => reject(signal.reason);
-      signal.addEventListener("abort", cancel, { once: true });
-      if (signal.aborted)
-        cancel();
-    });
-    const timeout = setTimeout(() => controller.abort(deadlineExpired), Math.ceil(timeoutMs));
-    timeout.unref();
-    try {
-      return await Promise.race([pending, cancelled]);
-    } finally {
-      clearTimeout(timeout);
-      signal.removeEventListener("abort", cancel);
-      controller.abort();
-    }
-  }
-  function recoveryRead(root, read, timeoutMs) {
-    return nativeRead(async (signal) => {
-      physicalRecoveryRoots.add(root);
-      try {
-        return await read(signal);
-      } finally {
-        physicalRecoveryRoots.delete(root);
-      }
-    }, timeoutMs);
-  }
-  async function identity(id) {
-    const deadline = performance.now() + IDENTITY_MS;
-    while (physicalReads >= 2) {
-      const left = deadline - performance.now();
-      if (left <= 0 || waiting.length >= IDENTITY_WAITERS)
-        throw deadlineExpired;
-      await new Promise((resolve) => {
-        const wake = () => {
-          clearTimeout(timer);
-          const at = waiting.indexOf(wake);
-          if (at >= 0)
-            waiting.splice(at, 1);
-          resolve();
-        };
-        const timer = setTimeout(wake, Math.ceil(left));
-        timer.unref();
-        waiting.push(wake);
-      });
-      if (!active())
-        throw Error("capture-unavailable");
-    }
-    return nativeRead((signal) => options.identity(id, () => active() && !signal.aborted, signal), Math.max(1, deadline - performance.now()));
-  }
-  async function before(e) {
-    if (!valid(e))
-      return;
-    if (!active()) {
-      unavailable();
-      return;
-    }
-    try {
-      const c = store.runControl();
-      if (!c.enabled)
-        return;
-      const at = now(), observedEpoch = currentEpoch();
-      const actor = await identity(e.sessionID);
-      if (!active())
-        throw Error("capture-unavailable");
-      if (store.runControl().generation !== c.generation)
-        return;
-      if (actor.directory !== ctx.location.directory || !actor.ancestry)
-        return;
-      store.beforeRun(key(e), actor, e.tool, e.input, at, observedEpoch);
-    } catch {
-      unavailable();
-    }
-  }
-  async function resolveAfter(e) {
-    try {
-      const c = store.runControl();
-      if (!c.enabled)
-        return;
-      const output = e.status === "completed" && object(e.result?.output) ? e.result.output : undefined;
-      if (e.tool !== "subagent" || !identifier2(output?.sessionID) || !["running", "completed"].includes(output?.status)) {
-        store.afterRun(key(e), c.generation, undefined, e.status === "error" ? "failed-unconfirmed" : "unconfirmed");
-        return;
-      }
-      const child = await identity(output.sessionID);
-      if (!active() || child.directory !== ctx.location.directory)
-        throw Error("capture-unavailable");
-      store.afterRun(key(e), c.generation, child, "returned");
-    } catch {
-      if (active())
-        try {
-          store.afterRun(key(e), store.runControl().generation, undefined, "unconfirmed");
-        } catch {}
-      unavailable();
-    }
-  }
-  function after(e) {
-    if (!valid(e))
-      return;
-    if (!active()) {
-      unavailable();
-      return;
-    }
-    if (lookups.size >= IDENTITY_WAITERS) {
-      try {
-        store.afterRun(key(e), store.runControl().generation, undefined, "unconfirmed");
-      } catch {}
-      unavailable();
-      return;
-    }
-    const job = resolveAfter(e);
-    lookups.add(job);
-    job.finally(() => lookups.delete(job));
-  }
-  function event(e) {
-    if (e.type === "session.tool.failed") {
-      const d = e.data;
-      if (!object(d) || ![d.sessionID, d.assistantMessageID, d.id].every(identifier2) || e.location !== undefined && e.location?.directory !== ctx.location.directory)
-        return;
-      if (!active()) {
-        unavailable();
-        return;
-      }
-      try {
-        store.afterRun({ source: sourceId, parent: d.sessionID, message: d.assistantMessageID, call: d.id }, store.runControl().generation, undefined, "failed-unconfirmed");
-      } catch {
-        unavailable();
-      }
-      return;
-    }
-    if (!e.type?.startsWith("session.execution."))
-      return;
-    const d = e.data, state = e.type.slice("session.execution.".length);
-    if (!["started", "succeeded", "failed", "interrupted"].includes(state) || !object(d) || !identifier2(d.sessionID) || !identifier2(e.id) || !Number.isSafeInteger(e.created) || e.created < 0 || !Number.isSafeInteger(e.durable?.seq) || e.durable.seq < 0 || e.durable.aggregateID !== d.sessionID || e.location !== undefined && e.location?.directory !== ctx.location.directory)
-      return;
-    const observation = { source: sourceId, child: d.sessionID, id: e.id, sequence: e.durable.seq, at: e.created, state: state === "started" ? "running" : state, errorType: state === "failed" ? safeErrorType(d.error?.type) : null, interruptionReason: state === "interrupted" && ["user", "shutdown", "superseded", "inactivity"].includes(d.reason) ? d.reason : state === "interrupted" ? "unknown" : null };
-    if (!active()) {
-      unavailable();
-      return;
-    }
-    try {
-      epoch = store.observeExecution(observation, currentEpoch());
-    } catch {
-      unavailable();
-    }
-  }
-  async function drain() {
-    if (!active())
-      return;
-    if (missed)
-      unavailable();
-    try {
-      store.maintainRunRecovery(sourceId, ctx.location.directory, producer);
-    } catch (error) {
-      if (!contended(error))
-        unavailable();
-      return;
-    }
-    if (draining)
-      return;
-    draining = true;
-    try {
-      settle();
-      if (physicalReads >= 2)
-        return;
-      const request = store.pendingRunRecoveryAt(sourceId, ctx.location.directory, lastRecoveryPosition, [...physicalRecoveryRoots]);
-      if (!request)
-        return;
-      lastRecoveryPosition = request.position;
-      const { root, requestId } = request, started = performance.now();
-      const remaining = () => RUN_LIMITS.elapsedMs - (performance.now() - started);
-      let nativeRoot;
-      if (!active())
-        return;
-      try {
-        nativeRoot = await recoveryRead(root, (signal) => ctx.session.get({ sessionID: root }, { signal }), remaining());
-      } catch (error) {
-        if (!active())
-          return;
-        if (claim(root, requestId))
-          settle(error === deadlineExpired ? "partial" : "failed");
-        return;
-      }
-      if (!active() || nativeRoot.id !== root || nativeRoot.location.directory !== ctx.location.directory)
-        return;
-      const job = claim(root, requestId);
-      if (!job)
-        return;
-      const alive = () => active() && store.runRecoveryAlive(job);
-      try {
-        const work = store.runRecoveryWork(job), queue = work.queue, seen = new Set(work.seen);
-        let calls = 1, discovered = 0, paused = false, incomplete = work.incomplete ?? false;
-        while (queue.length && !paused && alive()) {
-          const parent = queue[0], visitedCursors = new Set;
-          for (;; ) {
-            if (!alive())
-              return;
-            const timeLeft = remaining();
-            if (calls >= RUN_LIMITS.calls || timeLeft <= 0 || physicalReads >= 2) {
-              paused = true;
-              break;
-            }
-            const cursor = parent.cursor;
-            visitedCursors.add(cursor);
-            calls++;
-            let page;
-            try {
-              page = await recoveryRead(root, (signal) => ctx.session.list({ parentID: parent.id, limit: 50, ...cursor ? { cursor } : {}, directory: ctx.location.directory }, { signal }), timeLeft);
-            } catch (error) {
-              if (error !== deadlineExpired)
-                throw error;
-              paused = true;
-              break;
-            }
-            if (!alive())
-              return;
-            if (!Array.isArray(page?.data) || page.data.length > 50) {
-              incomplete = true;
-              break;
-            }
-            const admitted = [];
-            for (const s of page.data) {
-              if (!identifier2(s?.id) || s.parentID !== parent.id || s.location?.directory !== ctx.location.directory || s.projectID !== nativeRoot.projectID) {
-                incomplete = true;
-                continue;
-              }
-              if (seen.has(s.id))
-                continue;
-              const t = s.time;
-              if (parent.depth >= RUN_LIMITS.depth || seen.size >= RUN_LIMITS.total || !integerTime(t?.created) || !integerTime(t.updated)) {
-                incomplete = true;
-                continue;
-              }
-              if (discovered >= RUN_LIMITS.traversal) {
-                paused = true;
-                break;
-              }
-              seen.add(s.id);
-              discovered++;
-              admitted.push({ id: s.id, parent: parent.id, agent: s.agent ?? null, title: s.title ?? null, createdAt: t.created, updatedAt: t.updated, idleAt: integerTime(t.idle) ? t.idle : null, outcome: ["succeeded", "failed", "interrupted"].includes(String(s.outcome)) ? s.outcome : null });
-            }
-            for (let i = 0;i < admitted.length; i += PUBLISH_BATCH) {
-              const batch = admitted.slice(i, i + PUBLISH_BATCH);
-              if (!store.publishRunHistory(job, batch, active))
-                return;
-              for (const s of batch)
-                queue.push({ id: s.id, depth: parent.depth + 1 });
-              await nextTurn();
-              if (disposed || abort.signal.aborted)
-                return;
-            }
-            if (paused)
-              break;
-            const next = page.cursor?.next;
-            if (next == null)
-              break;
-            if (typeof next !== "string" || !next.length || Buffer.byteLength(next) > RUN_LIMITS.cursorBytes || visitedCursors.has(next)) {
-              incomplete = true;
-              break;
-            }
-            parent.cursor = next;
-          }
-          if (!paused)
-            queue.shift();
-        }
-        if (alive()) {
-          if (paused || incomplete) {
-            store.saveRunRecoveryWork(job, queue.length ? { queue, seen: [...seen], ...incomplete ? { incomplete: true } : {} } : { queue: [{ id: root, depth: 0 }], seen: [root] });
-            settle("partial");
-          } else
-            settle("complete");
-        }
-      } catch {
-        if (active())
-          settle();
-      }
-    } catch (error) {
-      if (!contended(error))
-        unavailable();
-    } finally {
-      draining = false;
-    }
-  }
-  const timer = setInterval(() => {
-    drain();
-  }, 3000);
-  timer.unref();
-  return { before, after, event, drain, currentEpoch, observationStarted, unavailable, settled: async () => {
-    await Promise.all([...lookups]);
-  }, dispose() {
-    if (disposed)
-      return;
-    if (missed)
-      unavailable();
-    disposed = true;
-    try {
-      store.beginRunObservation();
-    } catch {}
-    abort.abort();
-    for (const wake of waiting.splice(0))
-      wake();
-    clearInterval(timer);
-  } };
-}
-
-// plugin/delegation.ts
-var PARALLEL_DELEGATION_HINT = "For parallel assignments, give each op=delegate a distinct label and disjoint tasks. Start your native subagent description with its exact [ap:LABEL] prefix (e.g. [ap:lint] Check lint); the label selects intent, not child identity. Do not mix labelled and unlabelled declarations. When labels are unsupported, do not strip the field and retry: explicitly link each verified returned child, or deliberately use the single unlabelled workflow.";
-async function registerDelegation(ctx, options) {
-  options.store.installDelegationControl();
-  const capture = createRunCapture(ctx, { store: options.store, sourceId: options.sourceId, identity: options.identity, alive: options.alive });
-  const abort = new AbortController, registrations = [];
-  let disposed = false, events;
-  async function dispose() {
-    if (disposed)
-      return;
-    disposed = true;
-    capture.dispose();
-    abort.abort();
-    for (const r of registrations.splice(0))
-      try {
-        await r.dispose();
-      } catch {}
-    await events;
-  }
-  try {
-    registrations.push(await ctx.tool.hook("execute.before", (event) => capture.before(event)));
-    registrations.push(await ctx.tool.hook("execute.after", (event) => capture.after(event)));
-    try {
-      capture.observationStarted();
-      const stream = ctx.event.subscribe({ signal: abort.signal });
-      events = (async () => {
-        try {
-          for await (const event of stream) {
-            if (disposed)
-              break;
-            capture.event(event);
-          }
-        } catch {} finally {
-          if (!disposed)
-            capture.unavailable();
-        }
-      })();
-    } catch {
-      capture.unavailable();
-    }
-    return { declare: (value, actor) => options.store.declareDelegation(value, actor), dispose, currentEpoch: capture.currentEpoch, drainRuns: capture.drain, settledRuns: capture.settled, settled: capture.settled };
-  } catch (e) {
-    await dispose();
-    throw e;
-  }
-}
-
-// plugin/activation.ts
-var REPORT_TOOL = "agent_progress_report";
+// plugin/guidance.ts
+var REPORTING_SKILL = "agent-progress";
+var COORDINATION_SKILL = "agent-progress-coordination";
 var REPORT_CHECKLIST = `1. Start the mirror when a plan is ready for execution: op=start with its real tasks and prerequisites.
 2. Declare or link sub-agent tasks before dispatch: op=delegate before a supported dispatch, or op=link for verified returned children.
 3. Mark actual work start: op=change with status=working.
 4. Finish, cancel or fail explicitly: op=finish with outcome=finished, cancelled or failed.`;
+var PARALLEL_DELEGATION_HINT = "For parallel assignments, give each op=delegate a distinct label and disjoint tasks. Start your native subagent description with its exact [ap:LABEL] prefix (e.g. [ap:lint] Check lint); the label selects intent, not child identity. Do not mix labelled and unlabelled declarations. When labels are unsupported, do not strip the field and retry: explicitly link each verified returned child, or deliberately use the single unlabelled workflow.";
+var START_EXAMPLE = `\`\`\`json
+{"op":"start","plan":"synthetic-plan","title":"Synthetic report","oid":"start-1","rev":0,"items":[{"id":"task-1","title":"Prepare sample data","kind":"task","status":"working"},{"id":"task-2","title":"Summarize sample data","kind":"task","status":"pending","dependencies":["task-1"]}]}
+\`\`\``;
 var ACTIVATION_GUIDANCE = `# Agent progress (companion)
 ${REPORT_CHECKLIST}
-Use agent_progress_report alongside your canonical planner. Read an existing plan first; mirror only meaningful unreported canonical state, using stable IDs, fresh oid and expected rev. Batch changes; retry only identical input with the same oid. Load the agent-progress skill for examples, staging, delegation, handoff and blocker rules.
-At PLAN_READY handoff mirror the actionable structure, not completion or approval. Review approval and owner approval are separate: reflect existing canonical gates only. Tracker updates are not Agent Progress reports. Repeated guidance and already-current state need no report.
-${PARALLEL_DELEGATION_HINT} Include plan/task IDs and reporting expectations in assignments; IDs alone grant no authority. Assigned children report only their verified scope on naturally occurring contexts, after binding. Restricted children stay restricted; a permitted parent may explicitly relay without impersonating them. A first-turn-only child may have no reports.
-Structured plans need no source; never manufacture a file. Document capture still requires read permission. Needs-input keeps work pending/blocked. A write is not readiness, dispatch is not work start, Ready is not approval and worker completion is not accepted handoff. Hints never report, assign or infer progress. Never invent review work, report automatically per turn or repeat state already current.`;
+Use agent_progress_report alongside your canonical planner. Load the ${REPORTING_SKILL} skill before your first report, and ${COORDINATION_SKILL} before delegating, staging, relating or reopening plans. Read an existing plan first; mirror only meaningful unreported canonical state, with stable IDs, a fresh oid and the expected rev.
+If the work follows an OpenSpec change, build the plan from its tasks.md (a group per section, a task per checkbox) and pass that file as source.
+At PLAN_READY handoff mirror the actionable structure, not completion. Review approval and owner approval are separate, existing gates. Tracker updates are not Agent Progress reports. A write is not readiness, dispatch is not work start and worker completion is not accepted handoff. Assigned children report only their verified tasks, after binding; restricted children stay restricted. Never manufacture a file, invent review work, infer progress or repeat what is already current.`;
+var REPORT_DESCRIPTION = `${REPORT_CHECKLIST}
+Mirrors your canonical planner; never replaces it. Every plan mutation needs a fresh oid and the expected rev; read the plan first, and again after compaction or conflict. Resend only identical input with the same oid. A new start needs plan, title, complete items and rev:0.
+Valid start (replace synthetic values with the real plan; task-2 requires task-1):
+${START_EXAMPLE}
+Load the ${REPORTING_SKILL} skill before your first report. Load ${COORDINATION_SKILL} before delegate, link, stage, commit, relate, bind, handoff or reopen; if it is unavailable, do not guess at those.
+If the work follows an OpenSpec change, build the items from its tasks.md and pass that file as source. Otherwise source is optional; never manufacture a file.
+Report real changes in batches, not per turn. Tracker updates, file writes, dispatches and finished workers are not reports, readiness, work start or approval. Never invent review tasks or put secrets, prompts or tool output in a report.`;
+var REPORTING = `${REPORT_CHECKLIST}
+
+Agent Progress mirrors your canonical planner or task workflow; it never replaces it, and its documents stay authoritative.
+
+## When to report
+At a real start, change, delegation or finish, in batches; not on a timer, each turn or because guidance was repeated. Skip what is current. Tracker updates are not reports: mirror meaningful unreported state at PLAN_READY handoff (the structure, not completion), review approval, owner approval (separate, existing gates only) and actual work start. A file write is not readiness, a dispatch is not work start, and worker completion is not accepted handoff. Never invent review tasks.
+
+## Calls
+Every call needs \`op\`; every mutation a fresh \`oid\` and the expected \`rev\` (the last returned; read again after compaction or conflict). Reuse an \`oid\` only to resend identical input.
+Start the complete structure once, with stable IDs and \`rev:0\`:
+${START_EXAMPLE}
+\`dependencies\` holds the tasks of this plan that must finish first; omit it when none are known, never infer it from order. Groups are not work.
+Then send only what changed: \`{"op":"change","plan":"release","oid":"c-2","rev":4,"changes":[{"id":"task-1","status":"done"}]}\`. Statuses: pending, working, blocked, done, skipped.
+Read with \`{"op":"read","plan":"release"}\`; add \`page:0\` for the items. \`finish\` as finished needs every actionable task done or skipped, and may carry the last \`changes\`.
+
+## OpenSpec
+When the work follows an OpenSpec change (\`openspec/changes/<name>/\`), build the plan from that change's \`tasks.md\`, not from a layout of your own: a group per section, a task per checkbox, same order and wording, ticked ones done. Pass that file as \`source\`: it links the plan to the change. Add real prerequisites; work it does not list becomes a task of its own. Keep ticking the file as OpenSpec asks. If the user asks for another layout, use it and still pass \`source\`. Without a change, plan as usual.
+
+## Blocked work
+Give \`status:"blocked"\` a \`blocker:{category,reason,nextAction}\`; categories: decision, dependency, review, external, other. A sub-agent that needs the person tells its parent, whose report reaches them.
+If work moves back to the prerequisites of a task that is working, mark it blocked with category dependency, or pending if none of its own work was done; leave a task that is already blocked as it is. Before a handoff, and when a prerequisite finishes, read the plan: once every prerequisite the task still lists is done (skipped is not done), set it back to working or pending yourself.
+
+## Refusals
+\`busy\` proves neither success nor loss: read, then resend the identical input if it still applies. \`invalid\` carries a hint. If a plan you were reporting returns \`closed\` while in progress or on a reopen, or one you started returns \`not-found\`, the user may have cancelled, archived or deleted it. Stop reporting to it; do not retry, reopen or recreate it unless the user specifically asks.
+
+## Assigned to you by another session
+Report only your assigned tasks, once bound; never siblings, structure or the plan's end. If the tool is hidden from you, tell your parent instead.
+
+Never put secrets, prompts or tool output in a title, reason or summary. Load ${COORDINATION_SKILL} before delegating, staging a large plan, relating plans, a handoff claim or reopening.`;
+var COORDINATION = `Load ${REPORTING_SKILL} first; these are the rarer operations. If an operation is unsupported by the installed tool, stop and say so: never strip the unsupported field and retry as if it were the same.
+
+## Delegating
+Read the plan, then declare before the dispatch: \`{"op":"delegate","plan":"release","oid":"declare-lint","rev":3,"label":"lint","assign":["check-lint"]}\` (at most 50 task IDs). Put the plan and task IDs and the reporting expectation in the assignment; IDs alone grant no authority.
+- Without \`label\` one intent waits per coordinator, and the first admitted \`subagent\` dispatch takes it.
+- ${PARALLEL_DELEGATION_HINT} The prefix is case-sensitive, opens the description and is followed by a space.
+- Overlapping tasks or a repeated label conflict without replacing the earlier declaration. An empty \`assign\` cancels that label, or the unlabelled one; cancel labelled ones before switching.
+- A declaration is not a dispatch, an assignment or progress. It survives a restart; an identical retry never arms it again; an unconfirmed dispatch uses it up.
+- Binding needs the verified direct child, in this source, with complete ancestry; \`task\` aliases, prompts and result text prove nothing. After a refusal, read before declaring again, or link the child the dispatch returned: \`{"op":"link","plan":"release","oid":"link-1","rev":4,"child":"SESSION","assign":["check-lint"]}\`.
+- A linked child may report from another folder, worktree or project once the host verifies it. A restricted child stays restricted: relay for it with \`attributed\` set to its session, which names you as the reporter. A child that has only one turn may never report; do not resume it for that or backfill.
+
+## A child's final claim
+\`{"op":"handoff","oid":"claim-1","summary":"One safe line","outcome":"done"}\`: outcome done, partial or blocked; summary at most 200 characters, no line breaks; no plan, rev or child. \`taskUpdate:{plan,rev,changes}\` also sets the claimant's own assigned tasks, together or not at all. One claim per run; optional; never for another session. The outcome sets no task status and is not acceptance.
+
+## Changing the structure
+\`revise\` replaces \`items\`: keep IDs, and include every dependency still needed, since an omitted one is dropped. Statuses stay unless given; set a group's status here.
+Large plans: \`stage\` with \`upload\`, \`chunk\` and \`items\` (at most 50 items and 16 KiB each, 32 chunks, 1,000 items), then \`commit\` with \`upload\`, \`chunks\`, \`title\` and \`rev\`. Nothing shows before the commit. Never cut a plan short to fit.
+\`bind\` sets or moves the plan's \`source\`; \`confirm:true\` only when its checklist is mirrored. Reading it needs the user's permission; a refusal there still saves the task changes.
+
+## Finishing and reopening
+\`finish\` may carry \`changes\` for existing tasks: both are saved, or neither. Cancelled and failed keep unfinished statuses. Only the coordinator finishes.
+A closed plan continues with \`revise\` or \`commit\` and \`reopen:true\`, when that is really wanted. A reopen refused with \`conflict\` or \`stage-incomplete\` is recoverable: read the plan and retry at its current revision. If every chunk already staged is valid for the current revision and intended layout, stage only the missing chunks under that same upload ID; otherwise stage the whole intended set under a fresh upload ID, because chunks stay pinned to the revision they were staged at. Keep \`reopen=true\` on every stage and the commit.
+
+## Relating plans
+Only the coordinator relates, within one verified source. Read both plans first and use exact IDs and current revisions, never a title. After a conflict read again; if identity is uncertain, stop and tell the coordinator.
+- A task needs one in another plan: \`{"op":"relate","plan":"delivery","oid":"wire-api","rev":4,"item":"ship","action":"set","relation":{"kind":"requires","plan":"api","item":"verify","targetRev":7}}\`. \`targetRev:0\` only for a task that does not exist yet. Never put another plan's task in \`dependencies\`.
+- A plan of its own stands for one of your tasks, owned by you or a verified descendant: \`{"op":"relate","plan":"release","oid":"show-checks","rev":2,"item":"checks","action":"set","relation":{"kind":"child-plan","plan":"verification","targetRev":3}}\`. One level, one child per task; it changes no status.
+- A task was discovered while doing another in the same plan (record the new task first): \`{"op":"relate","plan":"release","rev":4,"oid":"record-origin","item":"migration","action":"set","relation":{"kind":"discovered-from","plan":"release","item":"installer"}}\`.
+To remove one, send the same endpoints with \`action:"remove"\`, no \`targetRev\` and a fresh \`oid\` and \`rev\`. A relation starts no work and gives no right to write the other plan.
+
+## Blocker details
+\`blocker\` replaces all details: a part left out becomes unknown, \`null\` clears them without unblocking. Each text is at most 512 characters. Only a task that stays blocked keeps details you omit; to change them alone, repeat \`status:"blocked"\`. Leaving blocked, or closing, clears them. Groups take none.`;
+var SKILL_FILE = `# Agent progress
+
+${REPORTING}
+
+# Agent progress: coordination
+
+${COORDINATION}
+`;
+
+// plugin/activation.ts
+var REPORT_TOOL = "agent_progress_report";
 var PLAN_OBSERVATION = "A possible plan document was written or revised, possibly by a delegated child.";
 var DISPATCH_OBSERVATION = "A dispatch ran.";
-var DISPATCH_HINT = `If you coordinate planned or multi-step work and no Agent Progress plan mirrors it yet, start one now (op=start) with the complete real task structure before further dispatches. For planned work, declare op=delegate with assigned task IDs before the next dispatch so a permitted, verified assigned sub-agent can report its own tasks. ${PARALLEL_DELEGATION_HINT} Do not repeat reports or declarations that are already current.`;
+var DISPATCH_HINT = `If you coordinate planned or multi-step work and no Agent Progress plan mirrors it yet, start one now (op=start) with the complete real task structure before further dispatches; if it follows an OpenSpec change, take that structure from its tasks.md and pass the file as source. For planned work, declare op=delegate with assigned task IDs before the next dispatch so a permitted, verified assigned sub-agent can report its own tasks. ${PARALLEL_DELEGATION_HINT} Do not repeat reports or declarations that are already current.`;
 var TRACKER_OBSERVATION = "A tracker update was observed.";
 var HINT_CONDITION = "If this is tracked plan work and its canonical state is unreported, report only meaningful work you own or are authorized to coordinate; otherwise continue your workflow. This hint grants no assignment or authority and implies no work start, review, approval or completion.";
 var ACTIVATION_HINT = `${PLAN_OBSERVATION} ${HINT_CONDITION}`;
@@ -15611,7 +15268,7 @@ var DISPATCH = 2;
 var TRACKER = 4;
 var NOTE_TOOLS = ["write", "edit", "subagent", "linear_save_issue", "linear_save_comment"];
 function noteText(reasons) {
-  return reasons & PLAN ? "Agent Progress note (agent_progress_report): If this canonical plan is ready and not mirrored, start its real tasks and prerequisites with op=start; otherwise mirror only meaningful unreported state you own. This observation is not readiness, approval or a report." : reasons & DISPATCH ? "Agent Progress note (agent_progress_report): If you coordinate planned work without a mirror, start one with op=start; declare op=delegate before the next dispatch, or op=link for verified returned children. Already-current state needs no report; dispatch is not work start or assignment." : "Agent Progress note (agent_progress_report): If this is tracked plan work with meaningful unreported canonical state, mirror only work you own or are authorized to coordinate. A tracker update is not a progress report or evidence of work start, approval or completion.";
+  return reasons & PLAN ? "Agent Progress note (agent_progress_report): If this canonical plan is ready and not mirrored, start its real tasks and prerequisites with op=start (for an OpenSpec change, from its tasks.md, passed as source); otherwise mirror only meaningful unreported state you own. This observation is not readiness, approval or a report." : reasons & DISPATCH ? "Agent Progress note (agent_progress_report): If you coordinate planned work without a mirror, start one with op=start; declare op=delegate before the next dispatch, or op=link for verified returned children. Already-current state needs no report; dispatch is not work start or assignment." : "Agent Progress note (agent_progress_report): If this is tracked plan work with meaningful unreported canonical state, mirror only work you own or are authorized to coordinate. A tracker update is not a progress report or evidence of work start, approval or completion.";
 }
 function appended(content, text) {
   if (typeof content === "string")
@@ -16351,6 +16008,433 @@ async function registerActivation(ctx, source, enabled, recovery, onContext) {
   }
 }
 
+// plugin/subagent-runs.ts
+import { randomUUID as randomUUID5 } from "node:crypto";
+import { setImmediate as nextTurn } from "node:timers/promises";
+var integerTime = (v) => Number.isSafeInteger(v) && Number(v) >= 0;
+var contended = (e) => e instanceof ProgressError && e.code === "busy";
+var PUBLISH_BATCH = 25;
+var IDENTITY_WAITERS = 32;
+var IDENTITY_MS = 1000;
+var object = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+function createRunCapture(ctx, options) {
+  const { store, sourceId } = options;
+  store.installSubagentRuns();
+  const now = options.now ?? Date.now, abort = new AbortController;
+  let disposed = false, draining = false;
+  let epoch = store.beginRunObservation(), generation = store.runControl().generation;
+  const lookups = new Set;
+  let producer = randomUUID5();
+  const physicalRecoveryRoots = new Set;
+  const waiting = [];
+  let physicalReads = 0, lastRecoveryPosition = 0;
+  const deadlineExpired = Error("capture-deadline");
+  const active = () => !disposed && !abort.signal.aborted && options.alive?.() !== false;
+  const key = (e) => ({ source: sourceId, parent: e.sessionID, message: e.messageID, call: e.id });
+  const valid = (e) => ["subagent", "task"].includes(e.tool) && [e.sessionID, e.messageID, e.id].every(identifier2);
+  const observationStarted = () => {
+    epoch = store.beginRunObservation();
+    generation = store.runControl().generation;
+    producer = randomUUID5();
+  };
+  let missed = false;
+  const recordLoss = () => {
+    store.runCaptureUnavailable();
+    epoch = store.runObservationEpoch();
+    producer = randomUUID5();
+    missed = false;
+  };
+  const currentEpoch = () => {
+    if (missed)
+      recordLoss();
+    if (store.runControl().generation !== generation || store.runObservationInterrupted(epoch))
+      observationStarted();
+    return epoch;
+  };
+  const unavailable = () => {
+    if (disposed || abort.signal.aborted)
+      return;
+    missed = true;
+    if (!active())
+      return;
+    try {
+      recordLoss();
+    } catch {}
+  };
+  let unfinished;
+  const claim = (root, requestId) => {
+    const job = store.claimRunRecovery(sourceId, root, requestId);
+    if (job)
+      unfinished = { job, state: "failed" };
+    return job;
+  };
+  const settle = (state = unfinished?.state) => {
+    if (!unfinished || !state)
+      return;
+    unfinished.state = state;
+    store.finishRunRecovery(unfinished.job, state);
+    unfinished = undefined;
+  };
+  async function nativeRead(read, timeoutMs) {
+    if (physicalReads >= 2)
+      throw Error("capture-unavailable");
+    const controller = new AbortController, signal = AbortSignal.any([controller.signal, abort.signal]);
+    physicalReads++;
+    const pending = (async () => read(signal))().finally(() => {
+      physicalReads--;
+      waiting.shift()?.();
+    });
+    let cancel = () => {};
+    const cancelled = new Promise((_, reject) => {
+      cancel = () => reject(signal.reason);
+      signal.addEventListener("abort", cancel, { once: true });
+      if (signal.aborted)
+        cancel();
+    });
+    const timeout = setTimeout(() => controller.abort(deadlineExpired), Math.ceil(timeoutMs));
+    timeout.unref();
+    try {
+      return await Promise.race([pending, cancelled]);
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", cancel);
+      controller.abort();
+    }
+  }
+  function recoveryRead(root, read, timeoutMs) {
+    return nativeRead(async (signal) => {
+      physicalRecoveryRoots.add(root);
+      try {
+        return await read(signal);
+      } finally {
+        physicalRecoveryRoots.delete(root);
+      }
+    }, timeoutMs);
+  }
+  async function identity(id) {
+    const deadline = performance.now() + IDENTITY_MS;
+    while (physicalReads >= 2) {
+      const left = deadline - performance.now();
+      if (left <= 0 || waiting.length >= IDENTITY_WAITERS)
+        throw deadlineExpired;
+      await new Promise((resolve) => {
+        const wake = () => {
+          clearTimeout(timer);
+          const at = waiting.indexOf(wake);
+          if (at >= 0)
+            waiting.splice(at, 1);
+          resolve();
+        };
+        const timer = setTimeout(wake, Math.ceil(left));
+        timer.unref();
+        waiting.push(wake);
+      });
+      if (!active())
+        throw Error("capture-unavailable");
+    }
+    return nativeRead((signal) => options.identity(id, () => active() && !signal.aborted, signal), Math.max(1, deadline - performance.now()));
+  }
+  async function before(e) {
+    if (!valid(e))
+      return;
+    if (!active()) {
+      unavailable();
+      return;
+    }
+    try {
+      const c = store.runControl();
+      if (!c.enabled)
+        return;
+      const at = now(), observedEpoch = currentEpoch();
+      const actor = await identity(e.sessionID);
+      if (!active())
+        throw Error("capture-unavailable");
+      if (store.runControl().generation !== c.generation)
+        return;
+      if (actor.directory !== ctx.location.directory || !actor.ancestry)
+        return;
+      store.beforeRun(key(e), actor, e.tool, e.input, at, observedEpoch);
+    } catch {
+      unavailable();
+    }
+  }
+  async function resolveAfter(e) {
+    try {
+      const c = store.runControl();
+      if (!c.enabled)
+        return;
+      const output = e.status === "completed" && object(e.result?.output) ? e.result.output : undefined;
+      if (e.tool !== "subagent" || !identifier2(output?.sessionID) || !["running", "completed"].includes(output?.status)) {
+        store.afterRun(key(e), c.generation, undefined, e.status === "error" ? "failed-unconfirmed" : "unconfirmed");
+        return;
+      }
+      const child = await identity(output.sessionID);
+      if (!active() || child.directory !== ctx.location.directory)
+        throw Error("capture-unavailable");
+      store.afterRun(key(e), c.generation, child, "returned");
+    } catch {
+      if (active())
+        try {
+          store.afterRun(key(e), store.runControl().generation, undefined, "unconfirmed");
+        } catch {}
+      unavailable();
+    }
+  }
+  function after(e) {
+    if (!valid(e))
+      return;
+    if (!active()) {
+      unavailable();
+      return;
+    }
+    if (lookups.size >= IDENTITY_WAITERS) {
+      try {
+        store.afterRun(key(e), store.runControl().generation, undefined, "unconfirmed");
+      } catch {}
+      unavailable();
+      return;
+    }
+    const job = resolveAfter(e);
+    lookups.add(job);
+    job.finally(() => lookups.delete(job));
+  }
+  function event(e) {
+    if (e.type === "session.tool.failed") {
+      const d = e.data;
+      if (!object(d) || ![d.sessionID, d.assistantMessageID, d.id].every(identifier2) || e.location !== undefined && e.location?.directory !== ctx.location.directory)
+        return;
+      if (!active()) {
+        unavailable();
+        return;
+      }
+      try {
+        store.afterRun({ source: sourceId, parent: d.sessionID, message: d.assistantMessageID, call: d.id }, store.runControl().generation, undefined, "failed-unconfirmed");
+      } catch {
+        unavailable();
+      }
+      return;
+    }
+    if (!e.type?.startsWith("session.execution."))
+      return;
+    const d = e.data, state = e.type.slice("session.execution.".length);
+    if (!["started", "succeeded", "failed", "interrupted"].includes(state) || !object(d) || !identifier2(d.sessionID) || !identifier2(e.id) || !Number.isSafeInteger(e.created) || e.created < 0 || !Number.isSafeInteger(e.durable?.seq) || e.durable.seq < 0 || e.durable.aggregateID !== d.sessionID || e.location !== undefined && e.location?.directory !== ctx.location.directory)
+      return;
+    const observation = { source: sourceId, child: d.sessionID, id: e.id, sequence: e.durable.seq, at: e.created, state: state === "started" ? "running" : state, errorType: state === "failed" ? safeErrorType(d.error?.type) : null, interruptionReason: state === "interrupted" && ["user", "shutdown", "superseded", "inactivity"].includes(d.reason) ? d.reason : state === "interrupted" ? "unknown" : null };
+    if (!active()) {
+      unavailable();
+      return;
+    }
+    try {
+      epoch = store.observeExecution(observation, currentEpoch());
+    } catch {
+      unavailable();
+    }
+  }
+  async function drain() {
+    if (!active())
+      return;
+    if (missed)
+      unavailable();
+    try {
+      store.maintainRunRecovery(sourceId, ctx.location.directory, producer);
+    } catch (error) {
+      if (!contended(error))
+        unavailable();
+      return;
+    }
+    if (draining)
+      return;
+    draining = true;
+    try {
+      settle();
+      if (physicalReads >= 2)
+        return;
+      const request = store.pendingRunRecoveryAt(sourceId, ctx.location.directory, lastRecoveryPosition, [...physicalRecoveryRoots]);
+      if (!request)
+        return;
+      lastRecoveryPosition = request.position;
+      const { root, requestId } = request, started = performance.now();
+      const remaining = () => RUN_LIMITS.elapsedMs - (performance.now() - started);
+      let nativeRoot;
+      if (!active())
+        return;
+      try {
+        nativeRoot = await recoveryRead(root, (signal) => ctx.session.get({ sessionID: root }, { signal }), remaining());
+      } catch (error) {
+        if (!active())
+          return;
+        if (claim(root, requestId))
+          settle(error === deadlineExpired ? "partial" : "failed");
+        return;
+      }
+      if (!active() || nativeRoot.id !== root || nativeRoot.location.directory !== ctx.location.directory)
+        return;
+      const job = claim(root, requestId);
+      if (!job)
+        return;
+      const alive = () => active() && store.runRecoveryAlive(job);
+      try {
+        const work = store.runRecoveryWork(job), queue = work.queue, seen = new Set(work.seen);
+        let calls = 1, discovered = 0, paused = false, incomplete = work.incomplete ?? false;
+        while (queue.length && !paused && alive()) {
+          const parent = queue[0], visitedCursors = new Set;
+          for (;; ) {
+            if (!alive())
+              return;
+            const timeLeft = remaining();
+            if (calls >= RUN_LIMITS.calls || timeLeft <= 0 || physicalReads >= 2) {
+              paused = true;
+              break;
+            }
+            const cursor = parent.cursor;
+            visitedCursors.add(cursor);
+            calls++;
+            let page;
+            try {
+              page = await recoveryRead(root, (signal) => ctx.session.list({ parentID: parent.id, limit: 50, ...cursor ? { cursor } : {}, directory: ctx.location.directory }, { signal }), timeLeft);
+            } catch (error) {
+              if (error !== deadlineExpired)
+                throw error;
+              paused = true;
+              break;
+            }
+            if (!alive())
+              return;
+            if (!Array.isArray(page?.data) || page.data.length > 50) {
+              incomplete = true;
+              break;
+            }
+            const admitted = [];
+            for (const s of page.data) {
+              if (!identifier2(s?.id) || s.parentID !== parent.id || s.location?.directory !== ctx.location.directory || s.projectID !== nativeRoot.projectID) {
+                incomplete = true;
+                continue;
+              }
+              if (seen.has(s.id))
+                continue;
+              const t = s.time;
+              if (parent.depth >= RUN_LIMITS.depth || seen.size >= RUN_LIMITS.total || !integerTime(t?.created) || !integerTime(t.updated)) {
+                incomplete = true;
+                continue;
+              }
+              if (discovered >= RUN_LIMITS.traversal) {
+                paused = true;
+                break;
+              }
+              seen.add(s.id);
+              discovered++;
+              admitted.push({ id: s.id, parent: parent.id, agent: s.agent ?? null, title: s.title ?? null, createdAt: t.created, updatedAt: t.updated, idleAt: integerTime(t.idle) ? t.idle : null, outcome: ["succeeded", "failed", "interrupted"].includes(String(s.outcome)) ? s.outcome : null });
+            }
+            for (let i = 0;i < admitted.length; i += PUBLISH_BATCH) {
+              const batch = admitted.slice(i, i + PUBLISH_BATCH);
+              if (!store.publishRunHistory(job, batch, active))
+                return;
+              for (const s of batch)
+                queue.push({ id: s.id, depth: parent.depth + 1 });
+              await nextTurn();
+              if (disposed || abort.signal.aborted)
+                return;
+            }
+            if (paused)
+              break;
+            const next = page.cursor?.next;
+            if (next == null)
+              break;
+            if (typeof next !== "string" || !next.length || Buffer.byteLength(next) > RUN_LIMITS.cursorBytes || visitedCursors.has(next)) {
+              incomplete = true;
+              break;
+            }
+            parent.cursor = next;
+          }
+          if (!paused)
+            queue.shift();
+        }
+        if (alive()) {
+          if (paused || incomplete) {
+            store.saveRunRecoveryWork(job, queue.length ? { queue, seen: [...seen], ...incomplete ? { incomplete: true } : {} } : { queue: [{ id: root, depth: 0 }], seen: [root] });
+            settle("partial");
+          } else
+            settle("complete");
+        }
+      } catch {
+        if (active())
+          settle();
+      }
+    } catch (error) {
+      if (!contended(error))
+        unavailable();
+    } finally {
+      draining = false;
+    }
+  }
+  const timer = setInterval(() => {
+    drain();
+  }, 3000);
+  timer.unref();
+  return { before, after, event, drain, currentEpoch, observationStarted, unavailable, settled: async () => {
+    await Promise.all([...lookups]);
+  }, dispose() {
+    if (disposed)
+      return;
+    if (missed)
+      unavailable();
+    disposed = true;
+    try {
+      store.beginRunObservation();
+    } catch {}
+    abort.abort();
+    for (const wake of waiting.splice(0))
+      wake();
+    clearInterval(timer);
+  } };
+}
+
+// plugin/delegation.ts
+async function registerDelegation(ctx, options) {
+  options.store.installDelegationControl();
+  const capture = createRunCapture(ctx, { store: options.store, sourceId: options.sourceId, identity: options.identity, alive: options.alive });
+  const abort = new AbortController, registrations = [];
+  let disposed = false, events;
+  async function dispose() {
+    if (disposed)
+      return;
+    disposed = true;
+    capture.dispose();
+    abort.abort();
+    for (const r of registrations.splice(0))
+      try {
+        await r.dispose();
+      } catch {}
+    await events;
+  }
+  try {
+    registrations.push(await ctx.tool.hook("execute.before", (event) => capture.before(event)));
+    registrations.push(await ctx.tool.hook("execute.after", (event) => capture.after(event)));
+    try {
+      capture.observationStarted();
+      const stream = ctx.event.subscribe({ signal: abort.signal });
+      events = (async () => {
+        try {
+          for await (const event of stream) {
+            if (disposed)
+              break;
+            capture.event(event);
+          }
+        } catch {} finally {
+          if (!disposed)
+            capture.unavailable();
+        }
+      })();
+    } catch {
+      capture.unavailable();
+    }
+    return { declare: (value, actor) => options.store.declareDelegation(value, actor), dispose, currentEpoch: capture.currentEpoch, drainRuns: capture.drain, settledRuns: capture.settled, settled: capture.settled };
+  } catch (e) {
+    await dispose();
+    throw e;
+  }
+}
+
 // plugin/identity.ts
 import path9 from "node:path";
 async function sessionIdentity(ctx, source, sessionID, agent, guard) {
@@ -16511,7 +16595,11 @@ async function setupCompanion(ctx, read, managed) {
           requireProgress(alive(), "storage");
           requireProgress(canonical(read()) === canonical(b), "binding");
         };
-        skill = await ctx.skill.transform((editor) => editor.add({ id: ID12.make("agent-progress"), name: Name2.make("Agent progress"), description: "Load when writing, receiving or coordinating a plan, and before dispatching sub-agents.", path: Info12.fields.path.make(fileURLToPath2(new URL("./SKILL.md", import.meta.url))), content: GUIDANCE }));
+        const path = Info12.fields.path.make(fileURLToPath2(new URL("./SKILL.md", import.meta.url)));
+        skill = await ctx.skill.transform((editor) => {
+          editor.add({ id: ID12.make(COORDINATION_SKILL), name: Name2.make("Agent progress: coordination"), description: "Agent Progress only: load before op=delegate, link, stage, commit, bind, relate or handoff, or reopening a plan.", path, content: COORDINATION });
+          editor.add({ id: ID12.make(REPORTING_SKILL), name: Name2.make("Agent progress"), description: "Load before the first progress report of a plan you write, receive or coordinate, OpenSpec changes included.", path, content: REPORTING });
+        });
         check();
         const control = store.db.prepare("SELECT enabled FROM meta WHERE singleton=1");
         deactivate = await registerActivation(ctx, b.source, () => {
@@ -16688,42 +16776,6 @@ async function setupCompanion(ctx, read, managed) {
     throw error;
   }
 }
-var RELATE_HELP = `Verified coordinators: use discovered-from for two tasks in one plan; omit targetRev. For requires, read both exact plans in the same source and the target task. Example: {"op":"relate","plan":"delivery","oid":"wire-api","rev":4,"item":"ship","action":"set","relation":{"kind":"requires","plan":"api","item":"verify","targetRev":7}}. Use targetRev:0 only for a deliberately absent task. Remove the same endpoint without targetRev. On refusal reread; stop if unsupported or identity is uncertain. Never drop a relation to make a report pass. Linking neither changes the target nor authorizes work.`;
-var CHILD_PLAN_EXAMPLE = `{"op":"relate","plan":"release","oid":"show-checks","rev":2,"item":"checks","action":"set","relation":{"kind":"child-plan","plan":"verification","targetRev":3}}`;
-var CHILD_PLAN_HELP = `When a separately reported plan represents one of your tasks, link it as a child plan only if you own it or its owner is a verified descendant session in the same source. Read both plans first. Example: ${CHILD_PLAN_EXAMPLE}. No target item or session ID. Use the exact child plan ID, never a title or a session assignment alone. One level only; unlink before replacing a child. Remove by naming the same task and child plan without targetRev. This is display only: it doesn't assign anyone, report a parent task status, or change explicit finish. If unsupported or ownership is uncertain, stop; don't strip the relation or substitute a session link.`;
-var START_HELP = `Every plan mutation requires a fresh oid and expected rev; reuse an oid only for an identical retry. New start requires plan, title, complete items and rev:0.
-When starting or revising a plan, put real prerequisites in each task's optional dependencies array: IDs of tasks in the same plan that must finish first (max 16). Omit it when none are known; never add links just for list order or infer them from titles, sessions or activity. When replacing items in revise or stage/commit, include all still-needed links; omitted dependencies are not retained. Do not ask the user to fill them in. Links neither set blocked nor enforce execution.
-Valid start with a prerequisite (replace synthetic IDs, title and items with the real plan): task-2 needs task-1 finished first; task-1 has no prerequisite.
-\`\`\`json
-{"op":"start","plan":"synthetic-plan","title":"Synthetic report","oid":"start-1","rev":0,"items":[{"id":"task-1","title":"Prepare sample data","kind":"task","status":"working"},{"id":"task-2","title":"Summarize sample data","kind":"task","status":"pending","dependencies":["task-1"]}]}
-\`\`\`
-${RELATE_HELP}
-${CHILD_PLAN_HELP}
-Read uses only op=read, one concrete plan identifier and optional 0-based page; no wildcard, oid or rev. Omit page for a compact summary without items; explicit page returns paged detail. Read the current revision before updating an existing plan. Source is optional; denied document access still commits valid checklist changes with diagnostics. Never manufacture a file or report automatically on each turn. Empty/all-skipped plans cannot finish successfully. Coordinator finish may include changes for 1–50 unique existing tasks, committed atomically with the outcome at rev; refusal applies neither. Finished still requires all actionable work resolved after changes. Retry only identical full input with the same oid; read after conflict. Older tools reject finish changes: inspect state before deliberately reporting separately, never silently strip changes.
-For known assigned work, read and use op=delegate with plan, fresh oid, current rev and assign (max50 task IDs) before supported dispatch. Include plan/task IDs and reporting expectations in the assignment; IDs alone grant no authority. Unlabelled intent reserves the first admitted supported subagent dispatch in database order. Labelled intent reserves only a matching description in your own dispatch. Both survive restart; identical retries never re-arm. Declaration is not assignment or dispatch. ${PARALLEL_DELEGATION_HINT} Empty assign cancels only the selected label in its declared plan, or the unlabelled singleton. Verified immediate child/source/project/location and complete ancestry are required; an unconfirmed reservation is retired, never transferred. Binding tolerates intervening unrelated reports or assignments only with complete retained proof; relevant changes or incomplete proof refuse. Read a refusal before deliberately re-declaring or linking. Task aliases, prompts and result text do not establish identity. Binding never changes task status, counts, report time or permissions. Report only after binding on naturally occurring contexts; a first-turn-only child may have no reports.
-A permitted child may optionally send one final op=handoff with fresh oid, safe single-line summary (max200 JavaScript code units, no NUL/newlines) and outcome done/partial/blocked. No top-level plan/rev, child, attributed identity or source is accepted. Optional taskUpdate:{plan,rev,changes} atomically commits explicit changes for 1–50 unique currently assigned tasks with the claim, returning taskReceipt. Read current state first; report actual working, blocked with safe reason/nextAction when known, and final done/blocked changes. Never change siblings, structure or plan lifecycle. Bare handoff is claim-only; outcome never selects task status or acceptance. Host completion is independent and absence is normal. Identical full-input retries use the same oid; altered reuse or another claim for that execution conflicts. Older tools reject taskUpdate; inspect state before deliberately using separate reports, never strip fields automatically. Never expose a tool hidden by host policy, relay a handoff for another session, copy prompts/results or include secrets. Bounds and literal rendering do not redact secrets. A run/claim marked done can still have explicitly blocked tasks; only explicit task reports change them.`;
-var REPORT_DESCRIPTION = `${REPORT_CHECKLIST}
-Use agent_progress_report alongside your canonical planner. Read an existing plan first and mirror only state not already current. Every plan mutation needs a fresh oid and expected rev; retry only identical full input with the same oid. A new start needs plan, title, complete items and rev:0.
-Valid start (replace synthetic values with the real plan; task-2 requires task-1):
-\`\`\`json
-{"op":"start","plan":"synthetic-plan","title":"Synthetic report","oid":"start-1","rev":0,"items":[{"id":"task-1","title":"Prepare sample data","kind":"task","status":"working"},{"id":"task-2","title":"Summarize sample data","kind":"task","status":"pending","dependencies":["task-1"]}]}
-\`\`\`
-Load the agent-progress skill when writing, receiving or coordinating plans and before dispatching sub-agents: it has delegation, staging, handoff and blocker rules.
-Tracker updates are not Agent Progress reports. Mirror actionable structure at PLAN_READY handoff; review approval and owner approval are separate, existing canonical gates only. A write is not readiness, dispatch is not work start, and worker completion is not accepted handoff. Repeated guidance or already-current state needs no report. Never invent review tasks, infer progress or report automatically per turn.
-Read uses only op=read, one concrete plan ID and optional 0-based page; no oid/rev. Read current revision before updating and after compaction/conflict. Batch changes. Report only real same-plan prerequisites; omit dependencies when none are known, and retain still-needed links in full structural replacements. Source is optional; never manufacture a file; document capture still needs read permission.
-${RELATE_HELP}
-For parallel assignments, declare disjoint labels and prefix each native subagent description with its exact [ap:LABEL]. If unsupported, link each verified returned child or use the single unlabelled workflow. Declaration is not assignment. Children report assigned tasks only, after verified binding, in eligible contexts. Restricted tools stay restricted. Needs-input keeps actual work pending/blocked. If work moves back to the prerequisites of a task that is working, mark it blocked with changes:[{id,status:"blocked",blocker:{category:"dependency",reason}}], or set it back to pending if none of its own work was done; leave a task that is already blocked as it is. Before a handoff, and when a prerequisite finishes, read the current plan: once every prerequisite the task still lists is done, set the task you blocked this way back to working or pending, since an explicit blocked task never becomes Ready. A prerequisite the plan no longer lists no longer holds it; a still-listed skipped prerequisite counts as unfinished. Finish successfully only when all actionable work is resolved.
-For child-plan ownership rules, read the skill first. Example: ${CHILD_PLAN_EXAMPLE}. Stop if unsupported.`;
-var GUIDANCE = `${REPORT_CHECKLIST}
-Keep using your canonical planner/task workflow. This tool mirrors it, never replaces it. If not already reported, report at meaningful start/change/delegation/finish boundaries, not on a timer. Repeated guidance alone is not a reason to report again. Activity/idle/age never means completion. Structured/conversation-only plans need no source; never manufacture a file. Document-backed plans may explicitly name their canonical source, subject to report-time read permissions. Authored/Ready is not reviewed/accepted; worker completion is not accepted handoff. Needs-input keeps actual work pending/blocked. Never invent review work or infer progress from file writes.
-Tracker updates are not Agent Progress reports. For tracked plan work, explicitly mirror meaningful unreported canonical state at PLAN_READY handoff, review approval, owner approval and work start; do not report again if already current. These are actual canonical states, not events the plugin detects. At PLAN_READY mirror the actionable structure, not implementation completion or approval. Review approval and owner approval are separate; reflect existing canonical gate/work items only, never invent review tasks to report. Work start means actual work, not a dispatch having run.
-Conditional native dispatch/tracker hints ask only whether meaningful canonical state remains unreported. They are not report receipts, assignments or evidence of work start, review, approval or completion; already-current state needs no mutation.
-${START_HELP}
-The tool can retry a read once during brief Store contention; it never automatically replays a report mutation. A busy error is temporary contention, not a receipt or proof of success or loss. Check current progress after contention clears. If still appropriate, deliberately retry the identical full input with the same oid; a changed update needs a fresh oid and current revision.
-Blocked tasks may optionally include blocker:{category?,reason?,nextAction?}; categories are decision/dependency/review/external/other. Prose must be nonblank, at most 512 JS code units each, without NUL. Supply purpose-written safe summaries, never private prompts, transcripts or raw tool output; bounds do not redact secrets. Missing parts are unknown. An object completely replaces details; null clears details without resolving status. Omission retains only verified-current details on a continuously blocked task. Groups reject blocker; non-null objects require blocked status. A metadata-only change repeats status:"blocked". Start/revise/staged task entries also accept blocker; staging publishes nothing before commit. Leaving blocked or closing clears details; re-entry/reopen without an explicit object is unknown. Older writers can invalidate optional details: deliberately re-report rather than resurrecting text. Do not send unsupported fields automatically to older tools. Waiting durations are derived from reported status history, not caller input, actual model activity or approval.
-Start unrelated objectives as separate plan IDs. Mirror the complete structure once with stable item IDs; groups are not work. Start with op=start, plan/title/items, oid and rev=0. Routine changes send only changes:[{id,status}] with the latest rev and a fresh oid. Batch changes. Status: pending, working, blocked, done, skipped. If work moves back to the prerequisites of a task that is working, mark it blocked with changes:[{id,status:"blocked",blocker:{category:"dependency",reason}}], or set it back to pending if none of its own work was done; leave a task that is already blocked as it is. Before a handoff, and when a prerequisite finishes, read the current plan: once every prerequisite the task still lists is done, set the task you blocked this way back to working or pending, since an explicit blocked task never becomes Ready. A prerequisite the plan no longer lists no longer holds it; a still-listed skipped prerequisite counts as unfinished. Read after compaction/conflict before writing. Retry identical input with the same oid only; altered reuse refuses. Every call needs op, including change; if the host rejects a call with "op: Missing key", resend the same call with op added and the same oid.
-Large structures: op=stage with upload/chunk/items (max50/chunk and16KiB/request; at most32 chunks/1000 items), then op=commit with upload/chunks/title and expected rev. Chunks are not a committed plan. Explicitly report limits rather than dropping work. Never truncate a plan or call staging complete. Revise retains item statuses unless explicitly changed. Bind a canonical file using op=bind/source; confirm=true only when its checklist is mirrored. The original document remains authoritative; permission/read failure still commits valid checklist changes with diagnostics.
-Coordinator explicitly links a verified child session with op=link, child and assign IDs; pass plan/item IDs in the assignment. Children report assigned items only. Unlinked/unknown children stay independent. Restricted children may be relayed explicitly using attributed child ID after valid linking; this labels the parent reporter honestly, never impersonates a child. Do not loosen child restrictions. Finish is explicit: outcome finished only with actionable work all resolved; cancelled/failed retain unfinished work. Closed plans require explicit coordinator revise/commit with reopen=true. If a plan you were reporting returns closed while in progress or on a reopen, or a plan you started returns not-found, the user may have cancelled, archived or deleted it. Stop reporting to it; do not retry, reopen or recreate it unless the user specifically asks. A reopen refused with conflict or stage-incomplete is recoverable: read the plan and retry at its current revision. For a staged commit, if every chunk already staged is valid for the current revision and intended layout, stage only the missing chunks under that same upload ID; otherwise stage the whole intended set under a fresh upload ID, because chunks stay pinned to the revision they were staged at. Keep reopen=true on every stage and the commit. No inference, passive scraping, document rewriting or hidden assignments.`;
 export {
   plugin_default as default,
   setupLegacy

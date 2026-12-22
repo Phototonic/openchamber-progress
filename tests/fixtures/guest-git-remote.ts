@@ -4,7 +4,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 
-export function writeGuestGitRemote(root: string, source: string, bare: string) {
+/** `projects` are the fixture's own project folders: what the host asks Git there is answered as on any machine. Without
+ * them such a question is refused, and the host then reports that it could not look for the projects' worktrees. */
+export function writeGuestGitRemote(root: string, source: string, bare: string, projects: readonly string[] = []) {
   const binary = path.join(root, 'fixture-git.cjs');
   const commands = path.join(root, 'git-commands.jsonl');
   writeFileSync(binary, `#!${process.execPath}
@@ -30,6 +32,11 @@ const env = {
 const git = (argv, stdio = 'inherit') => spawnSync('/usr/bin/git', [
   '-c', 'credential.helper=', '-c', 'core.hooksPath=/dev/null', ...argv,
 ], { env, stdio, encoding: 'utf8' });
+const projects = ${javascriptLiteral(projects)};
+const folder = path.resolve(args.includes('-C') ? args[args.indexOf('-C') + 1] : process.cwd());
+if (projects.some(project => folder === project || folder.startsWith(project + path.sep))) {
+  process.exit(git(args).status ?? 1);
+}
 const configs = new Set();
 let i = 0;
 while (args[i] === '-c') {

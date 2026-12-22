@@ -170,7 +170,7 @@ test('a Store is never read as a plan document', async t => {
  * Before adding one, read "Opening Store files" in docs/backend.md. */
 const FILE_READERS = [
   'plugin/document.ts', 'plugin/index.ts',
-  'service/main.ts', 'service/openspec-root.ts', 'service/setup-controller.ts', 'service/turn-observations.ts', 'service/writer-fence.ts',
+  'service/beads-copy.ts', 'service/main.ts', 'service/openspec-root.ts', 'service/setup-controller.ts', 'service/turn-observations.ts', 'service/writer-fence.ts',
   'setup/cli.ts', 'setup/lifecycle.ts', 'setup/managed-inspection.ts', 'setup/managed-migration.ts', 'setup/managed-observation.ts',
   'setup/managed-step-effects.ts', 'setup/managed-volume-identity-linux.ts',
   'shared/binding.ts', 'shared/cleanup.ts', 'shared/managed-binding.ts', 'shared/platform.ts', 'shared/store-open.ts',

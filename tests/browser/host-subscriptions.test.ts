@@ -14,7 +14,9 @@ const folder = (n: number) => `/fixture/project-${n}`, project = (n: number) => 
 /** Session A works in project 1, B in project 2, C in project 3; more projects than the host has slots. */
 const projects = Array.from({ length: 40 }, (_, i) => ({ id: project(i + 1), name: `Project ${i + 1}`, directory: folder(i + 1) }));
 const HOME: Record<string, number> = { A: 1, B: 2, C: 3 };
-const plan = (session: string, prefix = 'plan'): PlanSummary => summary(`${prefix}-${session}`, items, { sessionId: session, directory: folder(HOME[session]!), title: `Plan of ${session}`, reportedAt: new Date().toISOString() });
+/** One time for all: a clock that moves on between two plans would make the later one the newest. */
+const REPORTED = new Date().toISOString();
+const plan = (session: string, prefix = 'plan'): PlanSummary => summary(`${prefix}-${session}`, items, { sessionId: session, directory: folder(HOME[session]!), title: `Plan of ${session}`, reportedAt: REPORTED });
 const card = (session: string, rev = 1) => ({ kind: 'tool', tool: 'agent_progress_report', value: `plan-${session} ${rev}` });
 async function settle() { for (let i = 0; i < 60; i++) await new Promise<void>(r => setImmediate(r)); }
 

@@ -13,6 +13,7 @@ import { button, el, markLineStarts, PHONE_LAYOUT_HOOKS, testid } from './compon
 import { recovers } from './focus-handoff.ts';
 import { loadingBlock } from './notices.ts';
 import { absoluteTime } from './format.ts';
+import { readingSwitch } from './plan-header.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { icon } from './primitives.ts';
 import { openSpecRecovery, READ_AGAIN } from './openspec-recovery.ts';
@@ -28,6 +29,7 @@ const t = (en: string, ru: string, zh: string) => ({ en, ru, 'zh-CN': zh });
 export const boardViewStrings = {
   heading: t('OpenSpec changes', 'Изменения OpenSpec', 'OpenSpec 变更'),
   backToPlans: t('Back to plans', 'К планам', '返回计划'),
+  projectLine: t('Project folder {name}', 'Папка проекта {name}', '项目文件夹 {name}'),
   worktreeLine: t('Worktree {name}', 'Рабочее дерево {name}', '工作树 {name}'),
   scopeLabel: t('Show changes of', 'Показать изменения', '显示变更来自'),
   scopeProject: t('project folder', 'папка проекта', '项目文件夹'),
@@ -474,7 +476,7 @@ function scopeChoice(scope: ScopeFacts, locale: InterfaceLanguage): HTMLElement 
 }
 
 function scopeLine(scope: ScopeFacts, locale: InterfaceLanguage) {
-  const text = scope.store !== null ? say('repoLine', locale, { id: labelFor(scope.store).text }) : say('worktreeLine', locale, { name: labelFor(scope.label).text });
+  const text = scope.store !== null ? say('repoLine', locale, { id: labelFor(scope.store).text }) : say(scope.worktree ? 'worktreeLine' : 'projectLine', locale, { name: labelFor(scope.label).text });
   return testid(el('p', 'ap-note ap-os-scope-line', text), 'openspec-scope-line');
 }
 
@@ -546,7 +548,9 @@ function changeChooser(slot: ChangeHeaderSlot, current: StageOrUnknown): HTMLEle
   const { locale, change } = slot;
   const { options, changes } = chooserOptions(slot.stage, locale);
   const id = identityId(change.identity);
-  if (!options.some(o => o.id === id)) return null;
+  if (!options.length) return null;
+  // A change opened from a plan may be on a page that was not read, or in the archive.
+  if (!options.some(o => o.id === id)) options.unshift({ id, label: changeLabel(change.identity).text, hint: stageWord(current, locale) });
   const holder = testid(el('div', 'ap-picker ap-title-picker ap-plan-picker ap-os-chooser'), 'openspec-chooser');
   mountSelect(holder, {
     label: '', value: id, options,
@@ -594,6 +598,7 @@ function renderChangeHeader(slot: ChangeHeaderSlot): HTMLElement {
     status.append(chip, el('span', 'ap-sr', listJoin(locale)), testid(countsBox(countParts(counted, locale, false), 'ap-os-counts'), 'openspec-change-counts'));
     top.append(status);
   }
+  if (slot.fromPlan) top.append(readingSwitch({ shown: 'openspec', change: fullLabel(change.identity), plan: slot.calls.backToPlan, openspec: () => {} }, locale));
   head.append(top);
   if (placement !== 'rail') head.append(scopeLine(slot.scope, locale));
 

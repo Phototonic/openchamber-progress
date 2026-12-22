@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import childProcess from 'node:child_process';
 import fs from 'node:fs';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,7 +11,7 @@ import { createProgressServer } from '../../service/server.ts';
 import { SetupController } from '../../service/setup-controller.ts';
 import { createConfinedReader } from '../../service/openspec-root.ts';
 import { createFileRoute, isListCursor } from '../../service/openspec-files.ts';
-import { PINS_DIR, applyCondition, copyRoot } from './openspec-fixture.ts';
+import { PINS_DIR, applyCondition, copyRoot, setFixedTimes } from './openspec-fixture.ts';
 import { mapApplyReply, mapStatusReply, type MappingContext } from '../../service/openspec-cli.ts';
 import { createEvidenceLookup } from '../../service/openspec-evidence.ts';
 import { digest, Store } from '../../shared/store.ts';
@@ -35,7 +35,7 @@ const scratch = realpathSync(mkdtempSync(path.join(tmpdir(), 'openspec-routes-')
 after(() => rmSync(scratch, { recursive: true, force: true }));
 let counter = 0;
 
-/** A project folder with an `openspec` folder holding `files` (paths below `openspec`). */
+/** A project folder with an `openspec` folder holding `files` (paths below `openspec`), all last changed at one past time: lists then go by name. */
 function project(files: Record<string, string> = {}): string {
   const dir = path.join(scratch, `project-${++counter}`);
   mkdirSync(path.join(dir, 'openspec'), { recursive: true });
@@ -44,6 +44,7 @@ function project(files: Record<string, string> = {}): string {
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, content);
   }
+  setFixedTimes(dir);
   return dir;
 }
 const changesRoot = (names: string[], archived: string[] = []): string => project({
@@ -60,8 +61,9 @@ function deferred() { let resolve!: () => void; const promise = new Promise<void
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const worktree = (name: string, archive: string | null = null): ChangeIdentity => ({ origin: { kind: 'worktree' }, name, archive });
 const complete = { complete: true, reasons: [] };
-/** The file route's own continuation form: `c:` and the base64url of the entry name after which the page goes on. */
-const CURSOR_AFTER_ADD_EXPORT = `c:${Buffer.from('add-export').toString('base64url')}`;
+/** The file route's own continuation form: `c:`, when the first page was read, the minute the last row was sorted by, and its name in base64url. */
+const placeAfter = (name: string): string => `1767225600~29453760~${Buffer.from(name, 'utf8').toString('base64url')}`;
+const CURSOR_AFTER_ADD_EXPORT = `c:${placeAfter('add-export')}`;
 const emptyReading = (identity: ChangeIdentity, over: Partial<ChangeReading> = {}): ChangeReading => ({
   identity, nameValid: true, stage: 'ready', taskCounts: { tracking: 'tracked', checked: 0, total: 0, exact: true },
   schema: { name: 'spec-driven', resolved: true }, artifacts: [], artifactCounts: { done: 0, total: 0, skipped: 0, exact: true },
@@ -409,7 +411,7 @@ test('the file route answers with its reason, pages through and states every fac
     assert.equal((await h.post('changes', { directory: dir, cursor: 'c1.YWJj' })).status, 409);
     // A text the file route never gives, or one for the other listing, is invalid before the route is asked.
     const asked = files.calls.length;
-    for (const cursor of ['p2', 'c:', 'c:***', `a:${CURSOR_AFTER_ADD_EXPORT.slice(2)}`]) assert.equal((await h.post('changes', { directory: dir, cursor })).status, 400, cursor);
+    for (const cursor of ['p2', 'c:', 'c:***', 'c:YWRk', `c:0${placeAfter('add-export')}`, `c:${placeAfter('')}`, `a:${CURSOR_AFTER_ADD_EXPORT.slice(2)}`, `a:${Buffer.from('add-export').toString('base64url')}`]) assert.equal((await h.post('changes', { directory: dir, cursor })).status, 400, cursor);
     assert.equal((await h.post('changes', { directory: dir, archived: true, cursor: CURSOR_AFTER_ADD_EXPORT })).status, 400);
     assert.equal(files.calls.length, asked);
   });
@@ -571,7 +573,7 @@ test('command route: a page of eight, a continuation, counts from the apply repl
     const second = await h.post('changes', { directory: dir, cursor: first.body.next });
     assert.deepEqual(second.body.changes.map((c: ChangeSummary) => c.identity.name), names.slice(8)); assert.equal(second.body.next, null);
     // A continuation the service did not issue is refused, not guessed.
-    for (const cursor of ['c1.', 'c1.***', `c1.${Buffer.from('a\nb').toString('base64url')}`]) assert.equal((await h.post('changes', { directory: dir, cursor })).status, 409, cursor);
+    for (const cursor of ['c1.', 'c1.***', 'c1.YWRk', `c1.${placeAfter('a\nb')}`]) assert.equal((await h.post('changes', { directory: dir, cursor })).status, 409, cursor);
     assert.equal((await h.post('changes', { directory: dir, cursor: 'file-cursor' })).status, 409);
 
     const token = first.body.root.token;
@@ -1011,7 +1013,7 @@ test('evidence downgrades when a listing or a task read is incomplete, even if t
       if (opened.state !== 'ready') return opened;
       const root: ConfinedRoot = {
         ...opened.root, matches: t => opened.root.matches(t), stillCurrent: () => opened.root.stillCurrent(),
-        read: (p, l) => opened.root.read(p, l), walk: (p, b) => opened.root.walk(p, b),
+        read: (p, l) => opened.root.read(p, l), walk: (p, b) => opened.root.walk(p, b), modifiedAt: (p, f) => opened.root.modifiedAt(p, f),
         async list(relative) {
           const listed = await opened.root.list(relative);
           return cut === relative && listed.state === 'listed' ? { ...listed, complete: false } : listed;
@@ -1160,7 +1162,7 @@ function readerWithListing(override: (relative: string, listed: Awaited<ReturnTy
       const inner = opened.root;
       const root: ConfinedRoot = {
         token: inner.token, facts: inner.facts, matches: t => inner.matches(t), stillCurrent: () => inner.stillCurrent(),
-        read: (p, l) => inner.read(p, l), walk: (p, b) => inner.walk(p, b), list: async relative => override(relative, await inner.list(relative)),
+        read: (p, l) => inner.read(p, l), walk: (p, b) => inner.walk(p, b), modifiedAt: (p, f) => inner.modifiedAt(p, f), list: async relative => override(relative, await inner.list(relative)),
       };
       return { state: 'ready', root };
     },
@@ -1474,7 +1476,7 @@ test('over the real file route: list, change, archived change, documents, a docu
 
     // Archived entries: the change name without its date, and the entry as the archive.
     const archived = await h.post('changes', { directory: copy.root, archived: true });
-    assert.deepEqual(archived.body.changes.map((c: ChangeSummary) => [c.identity.name, c.identity.archive]), [['fix-typo', '2026-01-05-fix-typo'], ['retire-old-format', '2026-01-10-retire-old-format']]);
+    assert.deepEqual(archived.body.changes.map((c: ChangeSummary) => [c.identity.name, c.identity.archive]), [['retire-old-format', '2026-01-10-retire-old-format'], ['fix-typo', '2026-01-05-fix-typo']], 'the newest archive date first');
     assert.equal(archived.body.next, null);
 
     const change = await h.post('change', changeBody(copy.root, token, worktree('add-export')));
@@ -1508,6 +1510,7 @@ test('over the real file route: a listing cut at the bound says so, and its cont
   const dir = project();
   const count = OPENSPEC_LIMITS.walkEntries + 5;
   for (let i = 0; i < count; i++) mkdirSync(path.join(dir, 'openspec', 'changes', `change-${String(i).padStart(4, '0')}`), { recursive: true });
+  setFixedTimes(dir);
   await withService(depsOf({ files: createFileRoute() }), async h => {
     roots.push(dir);
     const first = await h.post('changes', { directory: dir });
@@ -1787,7 +1790,7 @@ test('a request that joins a shared store read checks the same store root and ge
 
 test('continuations made from the longest entry names are accepted: command, file and fallback forms', { skip: skipWindows }, async () => {
   const dir = changesRoot(['add-export']);
-  const encode = (name: string) => Buffer.from(name, 'utf8').toString('base64url');
+  const encode = placeAfter;
   const listing = fakeFiles({ async listChanges() { return { changes: [], next: null, completeness: complete }; } });
   await withService(depsOf({ command: fakeCommand(['add-export']), files: listing }), async h => {
     for (const length of [200, OPENSPEC_LIMITS.entryNameChars]) {
@@ -2034,7 +2037,8 @@ test('a change whose files the service would not read is shown from files, and t
       const list = await h.post('changes', { directory: dir });
       assert.equal(list.status, 200);
       const rows = Object.fromEntries(list.body.changes.map((c: ChangeSummary) => [c.identity.name, c]));
-      assert.deepEqual(Object.keys(rows), names);
+      // The change that was just given a link is the one last worked on.
+      assert.deepEqual(Object.keys(rows), ['share-templates', 'add-export', 'trim-notes']);
       assert.deepEqual(parseOpenSpecChanges(JSON.stringify(list.body), { directory: dir }), list.body, 'the guest accepts the reply');
       assert.ok(rows['share-templates'].gaps.some((gap: Gap) => gap.reason === 'file-linked' && gap.file === `changes/share-templates/${file}`), JSON.stringify(rows['share-templates'].gaps));
       for (const name of ['add-export', 'trim-notes']) {
@@ -2140,7 +2144,7 @@ test('a timed-out page that kept nothing says so and offers no continuation', { 
     async apply(scope) { await new Promise<void>(resolve => scope.signal.addEventListener('abort', () => resolve(), { once: true })); return { ok: false, outcome: 'failed', reason: 'command-timed-out' }; },
   });
   await withService(depsOf({ command }), async h => {
-    for (const cursor of [undefined, `c1.${Buffer.from('change-04').toString('base64url')}`]) {
+    for (const cursor of [undefined, `c1.${placeAfter('change-04')}`]) {
       const reply = await h.post('changes', { directory: dir, cursor });
       assert.equal(reply.status, 200);
       assert.deepEqual([reply.body.changes, reply.body.next], [[], null]);
@@ -2169,5 +2173,200 @@ test('a page reads two changes at a time, keeps their order and answers a confli
       assert.equal((await h.post('changes', { directory: dir })).status, 409, conflict);
       assert.equal(running, 0, 'the other read of the pair has ended before the reply');
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The order of a list, and the changes of one name
+// ---------------------------------------------------------------------------------------------
+
+const namesIn = (body: any): string[] => body.changes.map((c: ChangeSummary) => c.identity.name);
+/** Give each change its own past time, the first name the newest. */
+function workedInOrder(dir: string, names: readonly string[]): void {
+  names.forEach((name, i) => {
+    const at = 1_790_000_000 - i * 60;
+    for (const entry of ['proposal.md', 'tasks.md', '']) utimesSync(path.join(dir, 'openspec/changes', name, entry), at, at);
+  });
+}
+
+test('the change last worked on is first on both routes, whatever order the command lists them in, and an edit between two pages loses none', { skip: skipWindows }, async () => {
+  const names = Array.from({ length: 20 }, (_, i) => `change-${String(i).padStart(2, '0')}`);
+  const newest = [...names.slice(10), ...names.slice(0, 10)];
+  for (const command of [fakeCommand([...names].reverse()), null]) {
+    const dir = changesRoot(names);
+    workedInOrder(dir, newest);
+    await withService(depsOf({ command, files: createFileRoute() }), async h => {
+      const pages: string[][] = [];
+      let cursor: string | null = null;
+      do {
+        const reply = await h.post('changes', { directory: dir, ...(cursor === null ? {} : { cursor }) });
+        assert.equal(reply.status, 200); assert.equal(reply.body.route.kind, command === null ? 'file' : 'command');
+        pages.push(namesIn(reply.body)); cursor = reply.body.next;
+        // One not shown yet and one already shown.
+        if (pages.length === 1) for (const name of [newest[15]!, newest[0]!]) writeFileSync(path.join(dir, 'openspec/changes', name, 'tasks.md'), '- [x] first\n');
+      } while (cursor !== null);
+      assert.deepEqual(pages, [newest.slice(0, 8), [...newest.slice(8, 15), newest[16]], [...newest.slice(17), newest[15], newest[0]]]);
+    });
+  }
+});
+
+test('a page the timer cut goes on in the order of work, with the changes edited meanwhile at the end', { skip: skipWindows }, async () => {
+  const dir = changesRoot(tenNames);
+  const newest = [...tenNames].reverse();
+  workedInOrder(dir, newest);
+  const slow = new Set([newest[2]!]);
+  const command = fakeCommand(tenNames, {
+    async apply(scope, name) {
+      if (slow.delete(name)) await new Promise<void>(resolve => scope.signal.addEventListener('abort', () => resolve(), { once: true }));
+      return scope.signal.aborted ? { ok: false, outcome: 'failed', reason: 'command-timed-out' } : ok(applyFor(name));
+    },
+  });
+  await withService(depsOf({ command }), async h => {
+    const first = await h.post('changes', { directory: dir });
+    assert.deepEqual(namesIn(first.body), newest.slice(0, 2)); assert.deepEqual(first.body.completeness.reasons, ['request-timed-out']);
+    writeFileSync(path.join(dir, 'openspec/changes', newest[5]!, 'tasks.md'), '- [x] first\n');
+    const second = await h.post('changes', { directory: dir, cursor: first.body.next });
+    assert.deepEqual(namesIn(second.body), [...newest.slice(2, 5), ...newest.slice(6), newest[5]]);
+    assert.equal(second.body.next, null);
+  }, { facade: { requestDeadlineMs: 400 } });
+});
+
+test('a file listing shown for refused settings and cut to the budget goes on after the last summary kept', { skip: skipWindows }, async () => {
+  const dir = changesRoot(tenNames);
+  symlinkSync(path.join(scratch, 'elsewhere.yaml'), path.join(dir, 'openspec/config.yaml'));
+  await withService(depsOf({ command: fakeCommand(tenNames), files: createFileRoute() }), async h => {
+    const shown: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const reply = await h.post('changes', { directory: dir, ...(cursor === null ? {} : { cursor }) });
+      assert.ok(reply.body.changes.length > 0 && shown.length < tenNames.length);
+      shown.push(...namesIn(reply.body)); cursor = reply.body.next;
+    } while (cursor !== null);
+    assert.deepEqual(shown, tenNames);
+  }, { facade: { replyBytes: 1800 } });
+});
+
+test('named: the active change of that name, then its archived ones, newest first, for the price of that change alone', { skip: skipWindows }, async () => {
+  const names = ['add-export', 'other-one', 'trim-notes'];
+  const archive = ['2026-01-05-add-export', '2026-03-01-add-export', '2026-02-01-add-export-later', '2025-12-01-trim-notes', 'only-old', '2026-02-02-only-old'];
+  for (const command of [fakeCommand(names), null]) {
+    const dir = changesRoot(names, archive);
+    await withService(depsOf({ command, files: createFileRoute() }), async h => {
+      const ask = async (named: string) => {
+        if (command) command.log.length = 0;
+        const reply = await h.post('changes', { directory: dir, named });
+        assert.equal(reply.status, 200, named); assert.equal(reply.body.next, null); assert.ok(reply.body.root.token);
+        assert.deepEqual(parseOpenSpecChanges(JSON.stringify(reply.body), { directory: dir, named }), reply.body, 'the guest accepts the reply');
+        return { reply: reply.body, found: reply.body.changes.map((c: ChangeSummary) => [c.identity.name, c.identity.archive]), commands: command ? rootCommands(command) : [] };
+      };
+      const both = await ask('add-export');
+      assert.deepEqual(both.found, [['add-export', null], ['add-export', '2026-03-01-add-export'], ['add-export', '2026-01-05-add-export']]);
+      assert.deepEqual(both.commands, command ? ['status:add-export', 'apply:add-export'] : []);
+      assert.equal(both.reply.changes[0].stage, 'in-progress'); assert.equal(both.reply.changes[1].stage, 'archived');
+      const active = await ask('other-one');
+      assert.deepEqual(active.found, [['other-one', null]]);
+      if (command) {
+        assert.deepEqual(active.reply.route, { kind: 'command', reason: null, version: '2.2.0', limitedToDefaultSchema: false });
+        assert.equal(active.reply.completeness.complete, true);
+        // The row is the one the list shows.
+        const list = await h.post('changes', { directory: dir });
+        assert.deepEqual(active.reply.changes[0], list.body.changes.find((c: ChangeSummary) => c.identity.name === 'other-one'));
+        // An archived change is read from files, which the route line and the reasons say.
+        assert.equal(both.reply.route.limitedToDefaultSchema, true); assert.ok(both.reply.completeness.reasons.includes('archived-from-files'));
+      }
+      const archived = await ask('only-old');
+      assert.deepEqual(archived.found, [['only-old', '2026-02-02-only-old'], ['only-old', 'only-old']]); assert.deepEqual(archived.commands, []);
+      for (const none of ['missing', 'archive', 'add', '2026-01-05-add-export']) {
+        const nothing = await ask(none);
+        assert.deepEqual([nothing.found, nothing.commands, nothing.reply.completeness], [[], [], { complete: true, reasons: [] }], none);
+      }
+    });
+  }
+  assertNoPaths();
+});
+
+test('named: an unusable name, and a name beside a continuation or the archive, are invalid', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  await withService(depsOf({ command: fakeCommand(['add-export']), files: createFileRoute() }), async h => {
+    for (const named of ['', '.', '..', 'a/b', 'a\\b', 'a\nb', 'a\u202eb', 'x'.repeat(OPENSPEC_LIMITS.entryNameChars + 1), 7, null, ['add-export']]) {
+      assert.equal((await h.post('changes', { directory: dir, named })).status, 400, JSON.stringify(named));
+    }
+    for (const extra of [{ archived: true }, { archived: false }, { cursor: `c1.${placeAfter('add-export')}` }]) {
+      assert.equal((await h.post('changes', { directory: dir, named: 'add-export', ...extra })).status, 400, JSON.stringify(extra));
+    }
+  });
+});
+
+test('named: the files are checked before a command, a link is not followed, and a failed command keeps its reason', { skip: skipWindows }, async () => {
+  const names = ['add-export', 'trim-notes'];
+  const ask = async (dir: string, command: CommandFake, named: string) => {
+    let reply: any;
+    await withService(depsOf({ command, files: createFileRoute() }), async h => { reply = await h.post('changes', { directory: dir, named }); });
+    assert.equal(reply.status, 200);
+    return reply.body;
+  };
+  // The change's own files, the root's settings, and another change's files, which are nothing to this one.
+  for (const [file, held] of [['changes/add-export/.openspec.yaml', true], ['config.yaml', true], ['changes/trim-notes/.openspec.yaml', false]] as const) {
+    const dir = changesRoot(names);
+    symlinkSync(path.join(scratch, 'elsewhere.yaml'), path.join(dir, 'openspec', file));
+    const command = fakeCommand(names);
+    const body = await ask(dir, command, 'add-export');
+    assert.deepEqual(namesIn(body), ['add-export']);
+    assert.deepEqual(rootCommands(command), held ? [] : ['status:add-export', 'apply:add-export'], file);
+    assert.equal(body.completeness.reasons.includes('file-linked'), held); assert.equal(body.route.limitedToDefaultSchema, held);
+  }
+  const linked = changesRoot(['trim-notes'], ['2026-01-05-trim-notes']);
+  symlinkSync('trim-notes', path.join(linked, 'openspec/changes/add-export'));
+  symlinkSync('2026-01-05-trim-notes', path.join(linked, 'openspec/changes/archive/2026-01-06-add-export'));
+  const none = fakeCommand(['add-export', 'trim-notes']);
+  const nothing = await ask(linked, none, 'add-export');
+  assert.deepEqual(nothing.changes, []); assert.deepEqual(nothing.completeness, { complete: false, reasons: ['file-linked'] }); assert.deepEqual(rootCommands(none), []);
+
+  const dir = changesRoot(names);
+  const failed = await ask(dir, fakeCommand(names, { async status() { return { ok: false, outcome: 'failed', reason: 'command-failed' }; } }), 'add-export');
+  assert.equal(failed.route.kind, 'command'); assert.deepEqual(namesIn(failed), ['add-export']); assert.ok(failed.completeness.reasons.includes('command-failed'));
+  const unsupported = await ask(dir, fakeCommand(names, { async status() { return { ok: false, outcome: 'unsupported', reason: 'runtime-folder-in-root' }; } }), 'add-export');
+  assert.equal(unsupported.route.reason, 'runtime-folder-in-root'); assert.deepEqual(namesIn(unsupported), ['add-export']);
+  const unprobed = await ask(dir, fakeCommand(names, { async probe() { return { ok: false, outcome: 'failed', reason: 'reply-unusable' }; } }), 'add-export');
+  assert.equal(unprobed.route.reason, 'version-check-failed'); assert.ok(unprobed.completeness.reasons.includes('reply-unusable')); assert.deepEqual(namesIn(unprobed), ['add-export']);
+});
+
+test('named: a change archived during the read is found in the archive, more than a page is a stated bound, and a slow read is only incomplete', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const real = createFileRoute();
+  const moving = { ...real, async readChange(...args: Parameters<FileRoute['readChange']>) {
+    if (args[1].archive !== null) return real.readChange(...args);
+    mkdirSync(path.join(dir, 'openspec/changes/archive'), { recursive: true });
+    renameSync(path.join(dir, 'openspec/changes/add-export'), path.join(dir, 'openspec/changes/archive/2026-01-05-add-export'));
+    return null;
+  } };
+  await withService(depsOf({ files: moving }), async h => {
+    const reply = await h.post('changes', { directory: dir, named: 'add-export' });
+    assert.deepEqual(reply.body.changes.map((c: ChangeSummary) => c.identity.archive), ['2026-01-05-add-export']);
+  });
+  const many = changesRoot(['add-export'], Array.from({ length: 9 }, (_, i) => `2026-01-0${i + 1}-add-export`));
+  await withService(depsOf({ files: real }), async h => {
+    const reply = await h.post('changes', { directory: many, named: 'add-export' });
+    assert.equal(reply.body.changes.length, OPENSPEC_LIMITS.activeChangesPerPage); assert.equal(reply.body.next, null);
+    assert.equal(reply.body.changes[1].identity.archive, '2026-01-09-add-export');
+    assert.ok(reply.body.completeness.reasons.includes('bound-reached'));
+  });
+  const slow = fakeCommand(['add-export'], { async status(scope) { await new Promise<void>(resolve => scope.signal.addEventListener('abort', () => resolve(), { once: true })); return { ok: false, outcome: 'failed', reason: 'command-timed-out' }; } });
+  await withService(depsOf({ command: slow, files: real }), async h => {
+    const reply = await h.post('changes', { directory: many, named: 'add-export' });
+    assert.deepEqual([reply.body.changes, reply.body.next, reply.body.completeness], [[], null, { complete: false, reasons: ['request-timed-out'] }]);
+  }, { facade: { requestDeadlineMs: 150 } });
+});
+
+test('named: a store is asked under its own root and token', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  const reader = createConfinedReader();
+  const stores = [{ id: 'shared-specs', root: await reader.open(changesRoot(['trim-notes'], ['2026-01-05-trim-notes'])) }] as ServiceOnlyStore[];
+  const command = fakeCommand(['trim-notes'], { async stores() { return ok(stores); } });
+  await withService(depsOf({ reader, command, files: createFileRoute() }), async h => {
+    const origin = { kind: 'store', storeId: 'shared-specs' };
+    const reply = await h.post('changes', { directory: dir, store: 'shared-specs', named: 'trim-notes' });
+    assert.deepEqual(reply.body.changes.map((c: ChangeSummary) => c.identity), [{ origin, name: 'trim-notes', archive: null }, { origin, name: 'trim-notes', archive: '2026-01-05-trim-notes' }]);
+    assert.deepEqual((await h.post('changes', { directory: dir, named: 'trim-notes' })).body.changes, []);
   });
 });

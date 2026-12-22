@@ -10,6 +10,7 @@ contributors are in [CONTRIBUTING.md](../CONTRIBUTING.md#local-development).
 | Managed companion, updates | [Managed companion and updates](#managed-companion-and-updates) |
 | Composer, reports in chat, native sub-agents | [Real-host checks](#real-host-checks) |
 | OpenSpec releases and command forms | [OpenSpec change reading](#openspec-change-reading) |
+| Beads releases and stores | [Beads issue reading](#beads-issue-reading) |
 | Windows | [Native Windows verification](#native-windows-verification) |
 | Guidance and resume notes | [Companion guidance on real hosts](#companion-guidance-on-real-hosts) |
 | Older versions and rollback | [Mixed versions and rollback](#mixed-versions-and-rollback) |
@@ -302,8 +303,9 @@ and the [backend guide](backend.md#openspec-change-reading). What a person must 
 
 ### Permission review
 
-The manifest declares `exec: ["openspec", "node", "taskkill"]`. The host shows the list and compares the
-approved scope as a whole, so an installation approved for a release without it reviews permissions once.
+The manifest declares `exec: ["openspec", "bd", "node", "taskkill"]`; releases up to 1.13 have it without `bd`.
+The host shows the list and compares the approved scope as a whole, so an installation approved for another
+list reviews permissions once.
 Until then the new files are installed and the extension is off. The list is shown for review; it does
 **not** confine the process, so the service enforces its own limits and must not rely on the list.
 `taskkill` is listed on every system but runs only on Windows. `tests/backend/openspec-grant-scope.test.ts`
@@ -378,12 +380,38 @@ never run, and the page says why files were used. Shims are known only by the fo
 - Each page of the stage board runs about ten commands. A page that runs out of time says so.
 - Evidence attaches too little on purpose when an agent paraphrased a task or the worktree is gone.
 
+## Beads issue reading
+
+How reading works is in the [contract](contracts.md#beads-issue-reading-additive-v2-read-revision-1) and the
+[backend guide](backend.md#beads-issue-reading); what a person must do is in the
+[setup guide](setup.md#beads-issues-command-and-private-copy).
+
+| Part | Supported |
+| --- | --- |
+| `bd` | exactly 1.4.0, 1.4.1 and 1.4.2, store schema 74, as a native program |
+| Store | embedded only (`dolt_mode: "embedded"`) |
+| Not read | server and proxied stores, the JSONL export, stores another release would first have to migrate, other `bd` releases |
+
+**Seen on a real host.** On isolated Linux web, OpenChamber 2.10.2 with OpenCode 2.2.4 and 2.11.2 with 2.6.6,
+with official `bd` 1.4.2 and made-up projects:
+
+- After **Update** from 1.13.0 the permission review opens by itself. The one difference is `bd` in the list of
+  programs. Until it is approved the whole extension is off, as described
+  [for 1.13](#project-knowledge-and-workflow-runs). Afterwards plans and history are unchanged.
+- The side panel and the board show the epics, Map, List and one issue; a change made with `bd` shows after
+  **Refresh**; a linked worktree shows the store of its main checkout; a missing `bd` and a project without
+  Beads each say so in one line.
+- Every store kept its bytes and times, and no private copy was left.
+
+`bun run verify:host --beads` [repeats this](../CONTRIBUTING.md#beads-issues-on-a-real-host). **Not verified:** a desktop
+session, macOS, a phone, and Beads on a Windows host.
+
 ## Native Windows verification
 
 The safety boundary for users is in the [setup guide](setup.md#native-windows).
 
-- **No child process.** Construction, health, Setup and every permission check start nothing. The one
-  exception, approved by the owner, is an [OpenSpec read](#openspec-change-reading). Earlier releases
+- **No child process.** Construction, health, Setup and every permission check start nothing. The only
+  exceptions are an [OpenSpec read](#openspec-change-reading) and a [Beads read](#beads-issue-reading). Earlier releases
   started PowerShell for each check and blocked OpenCode for up to 43 seconds
   ([#172](https://github.com/Phototonic/openchamber-progress/issues/172)); do not bring that back.
 - **No ACL** is queried, applied or repaired. Existing private ACLs stay as they are.

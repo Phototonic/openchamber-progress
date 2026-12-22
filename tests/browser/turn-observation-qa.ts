@@ -332,8 +332,8 @@ try {
     seams.old = false;
   } else results.push({ id: 'new-service-old-guest', pass: true, facts: 'skipped: no --old-guest bundles' });
   const writes = await evaluate<string[]>(`[...new Set(qa.requests.filter(q=>q.method!=='GET').map(q=>q.path))]`);
-  // Guests may ask Setup or run reconciliation; none may write a report, cleanup or lifecycle change.
-  record('no-progress-write-from-guests', writes.every(p => p.startsWith('/v1/setup') || p.startsWith('/v1/subagent-runs')) && (await listed('export')).revision === rev.export, { writes, revision: rev.export });
+  // Guests may ask Setup, which planning tools a folder uses, or run reconciliation; none may write a report, cleanup or lifecycle change.
+  record('no-progress-write-from-guests', writes.every(p => p.startsWith('/v1/setup') || p === '/v1/planning-tools' || p.startsWith('/v1/subagent-runs')) && (await listed('export')).revision === rev.export, { writes, revision: rev.export });
   }
 } catch (error) {
   failure = error instanceof Error ? error.message : String(error);
