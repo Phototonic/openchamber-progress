@@ -3,27 +3,9 @@
 //   --chromium <binary> --artifacts <dir>
 // Built guests are used without --source. Neither mode uses a live profile or paid model.
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 import { GUEST_STATUS_SECTION_HEIGHT_MAX } from '@openchamber/sdk';
 import { javascriptLiteral } from '../../shared/javascript-literal.ts';
-import type { designRefactorQa } from './design-refactor-qa.ts';
-
-/** Retains the established design-refactor driver's Status entry. */
-export async function designStatusQa(q: Parameters<typeof designRefactorQa>[0]) {
-  await q.show(['status'], 280);
-  await q.wait('status', `d.querySelector('[data-testid="counts"]')`);
-  for (const width of [190, 280, 390]) {
-    await q.show(['status'], width);
-    for (const theme of ['light', 'dark'] as const) {
-      await q.theme(theme);
-      const m = await q.guest('status', `const r=d.querySelector('[data-testid="progress-root"]');return {height:r.getBoundingClientRect().height,overflow:d.documentElement.scrollWidth>w.innerWidth+1}`);
-      q.check(`status:${width}:${theme}:fits`, !m.overflow && m.height <= GUEST_STATUS_SECTION_HEIGHT_MAX);
-      q.check(`status:${width}:${theme}:compact`, await q.guest('status', `return !d.querySelector('[data-testid="state-chip"],[data-testid="current-work"],[data-testid="subagent-activity"],[data-testid="more-plans"]')`));
-      await q.shot(`status-${width}-${theme}`, '[data-testid="progress-root"]', 0, Math.ceil(m.height) + 1, 'status');
-    }
-  }
-}
 
 async function main() {
   const arg = (n: string) => { const i = process.argv.indexOf(n); return i < 0 ? undefined : process.argv[i + 1]; };
@@ -450,4 +432,4 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main();
+await main();

@@ -1,13 +1,15 @@
-// Run after build:all: CHROMIUM_PATH=<binary> timeout 120s node --experimental-strip-types
-// tests/browser/plan-document-markdown-qa.ts <artifact-dir> [baseline-bundle-root]
+// Usage, after build:all: node --experimental-strip-types tests/browser/plan-document-markdown-qa.ts
+//   --chromium <path> --artifacts <dir> [--baseline <bundle root>]
+// --baseline serves an older build's guests for comparison and skips the checks they predate.
 // Synthetic SDK host + real service/store + fresh Chromium. No native host or live profile.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { captureDocument } from '../../plugin/document.ts';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
+import { artifactDirectory, option } from './driver-options.ts';
 import { chromiumPath } from './phone-cdp.ts';
 import { startSearchShell } from './plan-task-search-shell.ts';
 
@@ -59,15 +61,13 @@ const largeTableCapture = '# Large table find fixture\n\n| Row | Note |\n| --- |
 const denseNeedle = 'Notes |';
 const denseHits = denseCapture.split(denseNeedle).length - 1;
 const guideCapture = new TextDecoder().decode(readFileSync(new URL('../../docs/ui.md', import.meta.url)).subarray(0, 256 * 1024), { stream: true });
-const output = process.argv[2];
-const comparisonBaseline = !!process.argv[3];
-if (!output) throw Error('Pass a disposable artifact directory.');
-const binary = chromiumPath();
-mkdirSync(output, { recursive: true });
+const output = artifactDirectory('plan-document-markdown-qa.ts --chromium <path> --artifacts <dir> [--baseline <bundle root>]');
+const baseline = option('--baseline'), comparisonBaseline = baseline !== undefined;
+const binary = chromiumPath(option('--chromium'));
 const results: { name: string; pass: boolean; notes?: unknown }[] = [];
 const check = (name: string, pass: unknown, notes?: unknown) => results.push({ name, pass: !!pass, notes });
 
-const fx = await startSearchShell(false, false, 'document-markdown', false, false, { guestRoot: process.argv[3] });
+const fx = await startSearchShell(false, false, 'document-markdown', false, false, { guestRoot: baseline });
 const f = fx.fixture!;
 let stopBrowser: (() => Promise<void>) | undefined;
 let failure: string | undefined;

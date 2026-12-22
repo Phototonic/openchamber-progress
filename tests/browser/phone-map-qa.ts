@@ -302,12 +302,16 @@ try {
   check('board-pinch-out', (await transform('page')).zoom < after.zoom);
   await shot('map-selected', 'page');
   // A background tap clears the selection once.
+  // Clearing removes the inspector below the map. Tap from the top of the page: at its end the shorter page moves
+  // under the finger, and the browser's click then lands on whatever control is there.
+  await guest('page', `d.scrollingElement.scrollTop=0;return true`); await settle('page');
   // A touch snaps to a button within its few-pixel radius, so the point needs 16 px of clear canvas all round.
   const empty = await guest<[number, number] | null>('page', `const v=d.querySelector('${viewport}').getBoundingClientRect(),o=w.frameElement.getBoundingClientRect();const clear=(x,y)=>{const n=d.elementFromPoint(x,y);return !!n&&!!n.closest('${viewport}')&&!n.closest('button')};for(let y=v.top+20;y<v.bottom-20;y+=12)for(let x=v.left+20;x<v.right-20;x+=12){if(clear(x,y)&&[[-16,0],[16,0],[0,-16],[0,16]].every(([dx,dy])=>clear(x+dx,y+dy)))return [o.x+x,o.y+y]}return null`);
   if (!empty) throw new Error('no empty canvas point');
   await tap(empty);
   await wait('page', `!d.querySelector('${inspector}')?.dataset.selected`, 'background tap cleared');
   check('board-background-tap-clears', true);
+  check('board-background-tap-presses-nothing-else', await guest('page', `return d.querySelector('${hook('needs-you-toggle')}').getAttribute('aria-expanded')==='false'`));
   // Toolbar buttons are labelled tap alternatives to the gestures.
   const z = (await transform('page')).zoom;
   await tap(await need('page', hook('map-zoom-in')));

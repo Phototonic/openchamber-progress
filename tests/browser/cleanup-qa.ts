@@ -1,20 +1,21 @@
-// Real Chromium actions through the existing CDP harness; launch cleanup-fixture.ts
-// with --source for source guests. --selection-only and --individual-only isolate
-// the search/bulk and per-plan journeys; default exercises both.
+// Real Chromium actions through the existing CDP harness, over cleanup-fixture.ts and its two
+// disposable built services (run build:all first).
+// Usage: node --experimental-strip-types tests/browser/cleanup-qa.ts [--source] --chromium <path> --artifacts <dir>
+// --source uses source guests. --selection-only and --individual-only isolate the search/bulk and
+// per-plan journeys; default exercises both.
 import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import type nodeAssert from 'node:assert/strict';
 import { countedAssertions } from './counted-assert.ts';
 const assertions = countedAssertions();
 const assert: typeof nodeAssert = assertions.assert;
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-const port = process.argv[2];
-if (!port) throw new Error('usage: cleanup-qa.ts <isolated CDP port>');
-const artifacts = process.argv.includes('--artifacts') ? process.argv[process.argv.indexOf('--artifacts') + 1] : 'evidence/cleanup';
-if (!artifacts) throw Error('--artifacts requires a directory');
-mkdirSync(artifacts, { recursive: true });
+import { startCdpSession } from './cdp-session.ts';
+import { artifactDirectory } from './driver-options.ts';
+const artifacts = artifactDirectory('cleanup-qa.ts [--source] --chromium <path> --artifacts <dir>');
 process.on('uncaughtExceptionMonitor', () => writeFileSync(join(artifacts, 'results.json'), JSON.stringify({ passed: false, failure: 'Driver assertion or browser command failed; inspect private runner output.' }, null, 2) + '\n'));
+const { port, origin } = await startCdpSession('cleanup-fixture.ts', process.argv.includes('--source') ? ['--source'] : []);
 const cdp = (...args: string[]) => execFileSync(process.execPath, ['tests/browser/cdp.ts', port, ...args], { encoding: 'utf8', timeout: 20_000 });
 const evaluate = (code: string) => JSON.parse(cdp('eval', code));
 const guest = (surface: string, code: string) => evaluate(`(()=>{const d=document.querySelector('iframe[data-surface="${surface}"]').contentDocument;${code}})()`);
@@ -93,7 +94,7 @@ function choosePicker(surface: string, id: string) {
 const posts = () => evaluate(`qa.requests.filter(q=>q.method==='POST').length`);
 // CDP subprocesses block this runner's event loop between fetches; do not reuse an
 // idle socket whose close event cannot be processed during those synchronous calls.
-const fixture = (path: string, method = 'GET') => fetch(`http://127.0.0.1:47851${path}`, { method, headers: { connection: 'close' } });
+const fixture = (path: string, method = 'GET') => fetch(`${origin}${path}`, { method, headers: { connection: 'close' } });
 const state = async (plan = 'P-done', store = 0) => (await fixture(`/state?plan=${plan}&store=${store}`)).json();
 function shot(name: string, surface: string, selector?: string) {
   if (selector) guest(surface, `d.querySelector(${javascriptLiteral(selector)})?.scrollIntoView({block:'center'});return true;`);

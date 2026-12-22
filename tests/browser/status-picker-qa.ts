@@ -1,20 +1,20 @@
-// CP-Q1 rendered regression. Run against tests/browser/status-picker-fixture.ts
-// in an isolated Chromium profile; all input goes through the existing CDP harness.
+// Compact-picker rendered regression over tests/browser/status-picker-fixture.ts in an isolated
+// Chromium profile; all input goes through the existing CDP harness. Build the guests first.
+// Usage: node --experimental-strip-types tests/browser/status-picker-qa.ts --chromium <path> --artifacts <dir>
 import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import type nodeAssert from 'node:assert/strict';
 import { countedAssertions } from './counted-assert.ts';
 const assertions = countedAssertions();
 const assert: typeof nodeAssert = assertions.assert;
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { startCdpSession } from './cdp-session.ts';
+import { artifactDirectory } from './driver-options.ts';
 
-const port = process.argv[2];
-if (!port) throw new Error('usage: status-picker-qa.ts <isolated CDP port>');
-const artifacts = process.argv.includes('--artifacts') ? process.argv[process.argv.indexOf('--artifacts') + 1] : 'evidence/cleanup';
-if (!artifacts) throw Error('--artifacts requires a directory');
-mkdirSync(artifacts, { recursive: true });
+const artifacts = artifactDirectory('status-picker-qa.ts --chromium <path> --artifacts <dir>');
 process.on('uncaughtExceptionMonitor', () => writeFileSync(join(artifacts, 'results.json'), JSON.stringify({ passed: false, assertions: assertions.count(), failure: 'Driver assertion or browser command failed; inspect private runner output.' }, null, 2) + '\n'));
+const { port } = await startCdpSession('status-picker-fixture.ts');
 const cdp = (...args: string[]) => execFileSync(process.execPath, ['tests/browser/cdp.ts', port, ...args], { encoding: 'utf8', timeout: 15_000 });
 const evaluate = (code: string) => JSON.parse(cdp('eval', code));
 const guest = (code: string) => evaluate(`(()=>{const d=document.querySelector('iframe').contentDocument;${code}})()`);
@@ -38,20 +38,21 @@ function choose(index: number, expected: string) {
   assert.equal(counts.total, '3');
 }
 function measure(width: number) {
-  const result = guest(`const wrap=d.querySelector('[data-testid="status-plan-selector"]'),button=wrap.querySelector('button'),heading=d.querySelector('[data-testid="status-plan-title"]');const b=button.getBoundingClientRect(),h=heading.getBoundingClientRect(),head=heading.parentElement.getBoundingClientRect();return {headWidth:head.width,titleWidth:h.width,titleBottom:h.bottom,pickerTop:b.top,titleScroll:heading.scrollHeight,titleHeight:heading.clientHeight,titleOverflow:getComputedStyle(heading).overflow,lineClamp:getComputedStyle(heading).webkitLineClamp,width:d.documentElement.clientWidth,scroll:d.documentElement.scrollWidth,overlap:h.right>b.left+1&&h.top<b.bottom&&h.bottom>b.top,height:b.height,buttonWidth:b.width,name:button.getAttribute('aria-label'),title:heading.textContent,automatic:button.textContent.includes('Automatic')};`);
+  const result = guest(`const wrap=d.querySelector('[data-testid="status-plan-selector"]'),button=wrap.querySelector('button'),heading=d.querySelector('[data-testid="status-plan-title"]');const b=button.getBoundingClientRect(),h=heading.getBoundingClientRect(),head=heading.parentElement.getBoundingClientRect();return {headWidth:head.width,titleWidth:h.width,titleTop:h.top,pickerTop:b.top,titleScroll:heading.scrollHeight,titleHeight:heading.clientHeight,titleOverflow:getComputedStyle(heading).overflow,lineClamp:getComputedStyle(heading).webkitLineClamp,lineHeight:parseFloat(getComputedStyle(heading).lineHeight),tooltip:heading.title,width:d.documentElement.clientWidth,scroll:d.documentElement.scrollWidth,overlap:h.right>b.left+1&&h.top<b.bottom&&h.bottom>b.top,height:b.height,buttonWidth:b.width,name:button.getAttribute('aria-label'),title:heading.textContent,automatic:button.textContent.includes('Automatic')};`);
   assert.equal(result.width, width);
   assert.ok(result.scroll <= width, 'no horizontal overflow');
   assert.equal(result.overlap, false, 'title and control do not overlap');
   writeFileSync(join(artifacts, 'target-metrics.json'), JSON.stringify(result, null, 2) + '\n');
   assert.ok(result.height >= 24, 'usable title-picker target');
-  assert.ok(result.titleScroll <= result.titleHeight + 1 && result.titleOverflow === 'visible' && result.lineClamp === 'none', 'title is not clipped or clamped');
+  assert.ok(result.lineClamp === '2' && result.titleHeight <= Math.ceil(2 * result.lineHeight) + 1, 'title takes two lines at most');
+  assert.equal(result.tooltip, result.title, 'tooltip keeps the full title');
   if (result.title === title) {
-    assert.ok(result.titleWidth >= result.headWidth - 1, 'long title spans the head without a reserved picker column');
-    assert.ok(result.pickerTop >= result.titleBottom - 4, 'picker wraps below the long title');
+    assert.ok(result.titleHeight > 1.5 * result.lineHeight, 'long title wraps to its second line');
+    assert.ok(result.pickerTop < result.titleTop + result.lineHeight, 'picker stays beside the first line of a long title');
   }
-  assert.ok(result.name.startsWith(`Featured plan: ${result.title}, `), 'full selected title names the picker');
-  assert.ok(result.name.includes(result.automatic ? 'chosen automatically' : 'chosen.'), 'automatic/manual choice is named');
-  assert.ok(result.name.includes('5 plans; choose another'), 'all-plan context remains accessible');
+  assert.ok(result.name.startsWith(`Featured plan: ${result.title}. `), 'full selected title names the picker');
+  assert.ok(result.name.includes(result.automatic ? '. Automatic. ' : '. Chosen. '), 'automatic/manual choice is named');
+  assert.ok(/\. [1-5]\/5$/.test(result.name), 'position among all plans remains accessible');
   return result;
 }
 function popupFit() {
@@ -70,7 +71,7 @@ assert.deepEqual(initialConsole.entries, []);
 // M and U use the prior fixture's session-a/session-b IDs. All five M plans share
 // one directory here; scope semantics are unchanged. Fifth plan is explicitly finished.
 evaluate(`qa.expanded=true;for(const p of data.extras){p.sessionId='session-a';p.directory=data.projects[0].directory;}data.extras[1].title=${javascriptLiteral(title)};qa.report();true`);
-wait(`d.querySelector('[data-testid="more-plans"]')?.textContent==='+4 more plans'`);
+wait(`d.querySelector('${trigger}')?.getAttribute('aria-label')?.endsWith('/5')`);
 
 const measurements = [];
 for (const width of [280, 360, 480]) {
