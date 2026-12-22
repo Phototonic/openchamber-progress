@@ -53,7 +53,7 @@ function controller(ids = ['plan-a', 'plan-b']) {
     select: async (id: string) => { vc.setUi({ selected: id }); await settle(); },
     route: (fn: typeof route) => { route = fn; },
     /** Any live workspace event that changes what the frame could show. */
-    live: async () => { guest.live.set({ ...guest.live.snapshot, projects: [{ id: `project-${++live}` } as LiveSnapshot['projects'][number]] }); await settle(); },
+    live: async () => { guest.live.set({ ...guest.live.snapshot, projects: [{ id: `project-${++live}`, name: 'Example', directory: '/workspace/example' } as LiveSnapshot['projects'][number]] }); await settle(); },
     timers: page.pendingTimers,
     advance: async (ms: number) => { page.advance(ms); await settle(); },
     frame: async () => { page.flushFrames(); await settle(); },

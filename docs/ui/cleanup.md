@@ -38,7 +38,7 @@ Archive, restore and permanent deletion on the rail and board. The requests, rec
 - **Undo** restores exactly the plans with archive receipts, using each receipt's generation. Deletion has no Undo. After a partial Undo, **Try again** sends the same restores again; otherwise it recounts the skipped and unconfirmed plans and asks again. It never widens the scope.
 - The result survives its own reconciliation read and lasts until the next action or refresh after it was painted. Start and result are announced once, never per plan.
 - Progress and the end of a run are background paints: they wait for a held control or open picker. Explicit actions repaint at once. A deferred focus move is dropped as soon as the person focuses something else.
-- Done, and Tidy's Cancel, Stop and the end of a run, return focus to the Plans menu button, never to a menu row that is gone. Cancel in a selection action returns to that action.
+- Done, Tidy's Cancel, Stop and the end of a run, and a result that ends while one of its controls has focus, return focus to the Plans menu button, never to a menu row that is gone. Cancel in a selection action returns to that action.
 - List reads pause while a run's panel is open, so a store change without an account change is first seen by the read after it.
 
 ## After a request

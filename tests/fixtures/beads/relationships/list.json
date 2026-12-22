@@ -1,0 +1,1809 @@
+{
+  "data": [
+    {
+      "id": "tb-outside",
+      "title": "Task outside",
+      "status": "open",
+      "priority": 0,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:27Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:27Z",
+      "dependency_count": 0,
+      "dependent_count": 2,
+      "comment_count": 0
+    },
+    {
+      "id": "tb-a",
+      "title": "Task a",
+      "status": "open",
+      "priority": 1,
+      "issue_type": "task",
+      "assignee": "alice",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:29Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:29Z",
+      "labels": [
+        "api",
+        "core"
+      ],
+      "dependencies": [
+        {
+          "issue_id": "tb-a",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:29Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 2,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-epic",
+      "title": "Task epic",
+      "status": "open",
+      "priority": 1,
+      "issue_type": "epic",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:26Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:26Z",
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0
+    },
+    {
+      "id": "tb-wblk",
+      "title": "Task wblk",
+      "status": "in_progress",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:48Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:49Z",
+      "started_at": "2026-12-22T12:29:49Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-wblk",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:48Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-wblk",
+          "depends_on_id": "tb-a",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:29:49Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 1,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-mol",
+      "title": "Task mol",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "molecule",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:47Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:47Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-mol",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:48Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-after-gone",
+      "title": "Task after-gone",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:46Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:46Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-after-gone",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:46Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-missp-child",
+      "title": "Task missp-child",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:44Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:44Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-missp-child",
+          "depends_on_id": "tb-missp",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:44Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-missp"
+    },
+    {
+      "id": "tb-missp",
+      "title": "Task missp",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:43Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:43Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-missp",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:43Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-missp",
+          "depends_on_id": "zz-9",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:29:44Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 1,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-extp-child",
+      "title": "Task extp-child",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:42Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:42Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-extp-child",
+          "depends_on_id": "tb-extp",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:43Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-extp"
+    },
+    {
+      "id": "tb-extp",
+      "title": "Task extp",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:41Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:41Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-extp",
+          "depends_on_id": "external:other:cap",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:29:42Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-extp",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:42Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 1,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-miss",
+      "title": "Task miss",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:40Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:40Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-miss",
+          "depends_on_id": "zz-123",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:29:41Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-miss",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:40Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 1,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-ext",
+      "title": "Task ext",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:39Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:39Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-ext",
+          "depends_on_id": "external:other:cap",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:29:40Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-ext",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:39Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 1,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-after-shipped",
+      "title": "Task after-shipped",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:38Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:38Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-after-shipped",
+          "depends_on_id": "tb-st-shipped",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:29:39Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-after-shipped",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:38Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 1,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-st-shipped",
+      "title": "Task st-shipped",
+      "status": "shipped",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:37Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:37Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-st-shipped",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:37Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 1,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-st-triage",
+      "title": "Task st-triage",
+      "status": "triage",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:36Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:37Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-st-triage",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:36Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-st-parked",
+      "title": "Task st-parked",
+      "status": "parked",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:35Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:36Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-st-parked",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:35Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-st-review",
+      "title": "Task st-review",
+      "status": "review",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:34Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:35Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-st-review",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:34Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-st-hooked",
+      "title": "Task st-hooked",
+      "status": "hooked",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:33Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:34Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-st-hooked",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:33Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-st-blocked",
+      "title": "Task st-blocked",
+      "status": "blocked",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:31Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:32Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-st-blocked",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:31Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-after-pin",
+      "title": "Task after-pin",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:29Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:29Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-after-pin",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:29Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-after-pin",
+          "depends_on_id": "tb-pin",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:29:30Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 1,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-pin",
+      "title": "Task pin",
+      "status": "pinned",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:28Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:30Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-pin",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:28Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 1,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-o02",
+      "title": "Long",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "gate",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:27Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:27Z",
+      "await_type": "timer",
+      "timeout": 3240000000000000000,
+      "dependency_count": 0,
+      "dependent_count": 1,
+      "comment_count": 0
+    },
+    {
+      "id": "tb-tao",
+      "title": "Timer",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "gate",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:26Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:26Z",
+      "await_type": "timer",
+      "timeout": 1000000000,
+      "dependency_count": 0,
+      "dependent_count": 1,
+      "comment_count": 0
+    },
+    {
+      "id": "tb-timer2",
+      "title": "Task timer2",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:26Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:26Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-timer2",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:26Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-timer2",
+          "depends_on_id": "tb-o02",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:29:27Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 1,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-timer",
+      "title": "Task timer",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:25Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:25Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-timer",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:25Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-timer",
+          "depends_on_id": "tb-tao",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:29:26Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 1,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-3eu",
+      "title": "Approve",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "gate",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:24Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:24Z",
+      "await_type": "human",
+      "dependency_count": 0,
+      "dependent_count": 1,
+      "comment_count": 0
+    },
+    {
+      "id": "tb-human",
+      "title": "Task human",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:23Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:23Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-human",
+          "depends_on_id": "tb-3eu",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:29:24Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-human",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:24Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 1,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-late-deep",
+      "title": "Task late-deep",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:22Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:22Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-late-deep",
+          "depends_on_id": "tb-late-child",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:23Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-late-child"
+    },
+    {
+      "id": "tb-late",
+      "title": "Task late",
+      "status": "deferred",
+      "priority": 2,
+      "issue_type": "epic",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:21Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:23Z",
+      "defer_until": "2098-12-31T13:00:00Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-late",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:21Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-late-child",
+      "title": "Task late-child",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:21Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:21Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-late-child",
+          "depends_on_id": "tb-late",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:22Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-late"
+    },
+    {
+      "id": "tb-past",
+      "title": "Task past",
+      "status": "deferred",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:19Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:32:36Z",
+      "defer_until": "2026-12-22T12:32:43Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-past",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:20Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-deferred-date",
+      "title": "Task deferred-date",
+      "status": "deferred",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:18Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:19Z",
+      "defer_until": "2098-12-31T13:00:00Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-deferred-date",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:19Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-deferred",
+      "title": "Task deferred",
+      "status": "deferred",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:17Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:18Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-deferred",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:17Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-after-claimed",
+      "title": "Task after-claimed",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:15Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:15Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-after-claimed",
+          "depends_on_id": "tb-claimed",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:29:16Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-after-claimed",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:16Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 1,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-claimed",
+      "title": "Task claimed",
+      "status": "in_progress",
+      "priority": 2,
+      "issue_type": "task",
+      "assignee": "T",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:14Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:15Z",
+      "started_at": "2026-12-22T12:29:15Z",
+      "lease_expires_at": "2026-12-22T12:34:15Z",
+      "heartbeat_at": "2026-12-22T12:29:15Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-claimed",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:14Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 1,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-cond2",
+      "title": "Task cond2",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:12Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:12Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-cond2",
+          "depends_on_id": "tb-done",
+          "type": "conditional-blocks",
+          "created_at": "2026-12-22T12:29:13Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-cond2",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:13Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-cond",
+      "title": "Task cond",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:11Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:11Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-cond",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:11Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-cond",
+          "depends_on_id": "tb-a",
+          "type": "conditional-blocks",
+          "created_at": "2026-12-22T12:29:12Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-wait-all3",
+      "title": "Task wait-all3",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:09Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:09Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-wait-all3",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:10Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-wait-all3",
+          "depends_on_id": "tb-spawn3",
+          "type": "waits-for",
+          "created_at": "2026-12-22T12:29:09Z",
+          "created_by": "T",
+          "metadata": "{\"gate\": \"all-children\"}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-s31",
+      "title": "Task s31",
+      "status": "closed",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:08Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:10Z",
+      "closed_at": "2026-12-22T12:29:10Z",
+      "close_reason": "Closed",
+      "dependencies": [
+        {
+          "issue_id": "tb-s31",
+          "depends_on_id": "tb-spawn3",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:08Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-spawn3"
+    },
+    {
+      "id": "tb-spawn3",
+      "title": "Task spawn3",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:07Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:07Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-spawn3",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:07Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-wait-all2",
+      "title": "Task wait-all2",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:06Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:06Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-wait-all2",
+          "depends_on_id": "tb-spawn2",
+          "type": "waits-for",
+          "created_at": "2026-12-22T12:29:06Z",
+          "created_by": "T",
+          "metadata": "{\"gate\": \"all-children\"}"
+        },
+        {
+          "issue_id": "tb-wait-all2",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:06Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-wait-any2",
+      "title": "Task wait-any2",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:05Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:05Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-wait-any2",
+          "depends_on_id": "tb-spawn2",
+          "type": "waits-for",
+          "created_at": "2026-12-22T12:29:05Z",
+          "created_by": "T",
+          "metadata": "{\"gate\": \"any-children\"}"
+        },
+        {
+          "issue_id": "tb-wait-any2",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:05Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-s22",
+      "title": "Task s22",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:04Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:04Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-s22",
+          "depends_on_id": "tb-spawn2",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:04Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-spawn2"
+    },
+    {
+      "id": "tb-s21",
+      "title": "Task s21",
+      "status": "closed",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:02Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:07Z",
+      "closed_at": "2026-12-22T12:29:07Z",
+      "close_reason": "Closed",
+      "dependencies": [
+        {
+          "issue_id": "tb-s21",
+          "depends_on_id": "tb-spawn2",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:03Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-spawn2"
+    },
+    {
+      "id": "tb-spawn2",
+      "title": "Task spawn2",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:00Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:00Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-spawn2",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:29:01Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-wait-any",
+      "title": "Task wait-any",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:58Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:58Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-wait-any",
+          "depends_on_id": "tb-spawn",
+          "type": "waits-for",
+          "created_at": "2026-12-22T12:28:58Z",
+          "created_by": "T",
+          "metadata": "{\"gate\": \"any-children\"}"
+        },
+        {
+          "issue_id": "tb-wait-any",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:59Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-wait-all",
+      "title": "Task wait-all",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:57Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:57Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-wait-all",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:58Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-wait-all",
+          "depends_on_id": "tb-spawn",
+          "type": "waits-for",
+          "created_at": "2026-12-22T12:28:57Z",
+          "created_by": "T",
+          "metadata": "{\"gate\": \"all-children\"}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-sp2",
+      "title": "Task sp2",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:56Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:56Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-sp2",
+          "depends_on_id": "tb-spawn",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:57Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-spawn"
+    },
+    {
+      "id": "tb-sp1",
+      "title": "Task sp1",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:55Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:55Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-sp1",
+          "depends_on_id": "tb-spawn",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:55Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-spawn"
+    },
+    {
+      "id": "tb-spawn",
+      "title": "Task spawn",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:54Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:54Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-spawn",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:54Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-trk",
+      "title": "Task trk",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:52Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:52Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-trk",
+          "depends_on_id": "tb-a",
+          "type": "tracks",
+          "created_at": "2026-12-22T12:28:53Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-trk",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:52Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-rlt",
+      "title": "Task rlt",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:50Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:50Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-rlt",
+          "depends_on_id": "tb-b",
+          "type": "relates-to",
+          "created_at": "2026-12-22T12:28:51Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-rlt",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:51Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-rel",
+      "title": "Task rel",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:48Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:48Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-rel",
+          "depends_on_id": "tb-a",
+          "type": "related",
+          "created_at": "2026-12-22T12:28:49Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-rel",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:48Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-rel",
+          "depends_on_id": "tb-outside",
+          "type": "discovered-from",
+          "created_at": "2026-12-22T12:28:50Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-sub-deep",
+      "title": "Task sub-deep",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:47Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:47Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-sub-deep",
+          "depends_on_id": "tb-sub-child",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:47Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-sub-child"
+    },
+    {
+      "id": "tb-sub-child",
+      "title": "Task sub-child",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:46Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:46Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-sub-child",
+          "depends_on_id": "tb-sub",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:46Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-sub"
+    },
+    {
+      "id": "tb-sub",
+      "title": "Task sub",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "epic",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:44Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:44Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-sub",
+          "depends_on_id": "tb-outside",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:28:45Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-sub",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:44Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 1,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-needs-outside",
+      "title": "Task needs-outside",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:42Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:42Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-needs-outside",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:43Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-needs-outside",
+          "depends_on_id": "tb-outside",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:28:43Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 1,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-after-done",
+      "title": "Task after-done",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:40Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:40Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-after-done",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:40Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-after-done",
+          "depends_on_id": "tb-done",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:28:41Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 1,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-done",
+      "title": "Task done",
+      "status": "closed",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:38Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:41Z",
+      "closed_at": "2026-12-22T12:28:41Z",
+      "close_reason": "Closed",
+      "dependencies": [
+        {
+          "issue_id": "tb-done",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:39Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 1,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-after-reopened",
+      "title": "Task after-reopened",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:35Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:35Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-after-reopened",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:36Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-after-reopened",
+          "depends_on_id": "tb-reopened",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:28:37Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 1,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-reopened",
+      "title": "Task reopened",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:34Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:38Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-reopened",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:34Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 1,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-two",
+      "title": "Task two",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:31Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:31Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-two",
+          "depends_on_id": "tb-a",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:28:32Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-two",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:32Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-two",
+          "depends_on_id": "tb-b",
+          "type": "blocks",
+          "created_at": "2026-12-22T12:28:33Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 2,
+      "dependent_count": 0,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-b",
+      "title": "Task b",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:30Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:30Z",
+      "dependencies": [
+        {
+          "issue_id": "tb-b",
+          "depends_on_id": "tb-epic",
+          "type": "parent-child",
+          "created_at": "2026-12-22T12:28:30Z",
+          "created_by": "T",
+          "metadata": "{}"
+        },
+        {
+          "issue_id": "tb-b",
+          "depends_on_id": "tb-rlt",
+          "type": "relates-to",
+          "created_at": "2026-12-22T12:28:51Z",
+          "created_by": "T",
+          "metadata": "{}"
+        }
+      ],
+      "dependency_count": 0,
+      "dependent_count": 1,
+      "comment_count": 0,
+      "parent": "tb-epic"
+    },
+    {
+      "id": "tb-lone",
+      "title": "Task lone",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:28Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:28Z",
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0
+    },
+    {
+      "id": "tb-near",
+      "title": "Task near",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "epic",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:27Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:27Z",
+      "dependency_count": 0,
+      "dependent_count": 0,
+      "comment_count": 0
+    }
+  ],
+  "schema_version": 1
+}

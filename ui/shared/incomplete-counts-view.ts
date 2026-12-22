@@ -15,7 +15,7 @@ export const COUNT_CSS = `
 .ap-count-note>.ap-link,.ap-count-reopen{align-self:flex-start;text-align:start;min-height:24px;color:var(--oc-muted)}
 .ap-count-note .ap-row{flex-wrap:wrap;gap:4px 16px}
 .ap-count-note .ap-link{min-height:24px}
-.ap-count-note .ap-link[aria-disabled="true"]{color:var(--oc-muted);cursor:default;text-decoration:none}
+:is(.ap-count-note,.ap-count-error) .ap-link[aria-disabled="true"]{color:var(--oc-muted);cursor:default;text-decoration:none}
 @media(forced-colors:active){.ap-count-note .ap-link:focus-visible,.ap-count-reopen:focus-visible{outline:2px solid Highlight;outline-offset:2px;box-shadow:none}}
 `;
 const failedAt = {
@@ -32,6 +32,8 @@ export class IncompleteCounts {
   private reopened = false;
   private pending = false;
   private error = false;
+  /** The store whose failed read is being retried; its retry stays in place meanwhile, so it keeps focus. */
+  private retrying: string | null = null;
   private announced = '';
   private announcedRefresh = -1;
   private announcementText = '';
@@ -73,7 +75,10 @@ export class IncompleteCounts {
     if (identity !== this.identity) { this.identity = identity; this.expanded = false; this.reopened = false; this.error = false; }
     if (runs?.lossDismissal === 'error' || runs?.lossDismissal === 'conflict' || this.error) this.expanded = true;
     const c = COPY[resolveLanguage('auto', options.locale)];
-    const failed = !!inbox?.model.moreFailed || !!runs?.pageError || !!runs?.historyRequestFailed
+    const loading = !!(inbox?.model.loadingMore || runs?.reconciling || runs?.paging);
+    if (!loading || this.retrying !== store) this.retrying = null;
+    const retrying = this.retrying !== null;
+    const failed = retrying || !!inbox?.model.moreFailed || !!runs?.pageError || !!runs?.historyRequestFailed
       || runs?.read?.recovery.state === 'failed' && runs.read.recovery.reason !== 'capture-disabled';
     const history = !!runs && (runs.read?.recovery.state === 'partial' || runs.read?.recovery.state === 'failed' && runs.read.recovery.reason !== 'capture-disabled' || runs.historyRequestFailed);
     const load = () => {
@@ -82,6 +87,8 @@ export class IncompleteCounts {
       else runs?.loadMore?.();
     };
     const retryFailed = () => {
+      if (retrying) return;
+      this.retrying = store;
       if (inbox?.model.moreFailed) inbox.retry();
       else if (runs?.pageError) runs.loadMore?.();
       else runs?.retryHistory();
@@ -90,8 +97,9 @@ export class IncompleteCounts {
       // A failed read is never hidden inside, or dismissed with, the indicator.
       const at = runs?.read?.readAt ?? options.lastGoodAt;
       const message = at === null ? c.loadFailed : failedAt[resolveLanguage('auto', options.locale)](absoluteTime(new Date(at).toISOString(), options.locale));
-      const line = testid(el('p', 'ap-note', message), 'incomplete-counts-load-error');
-      const retry = testid(el('button', 'ap-link', c.retry), 'incomplete-counts-retry'); retry.type = 'button';
+      const line = testid(el('p', 'ap-note ap-count-error', message), 'incomplete-counts-load-error');
+      const retry = testid(el('button', 'ap-link', retrying ? c.loading : c.retry), 'incomplete-counts-retry'); retry.type = 'button';
+      if (retrying) retry.setAttribute('aria-disabled', 'true');
       retry.addEventListener('click', retryFailed); line.append(' ', retry); root.append(line);
     }
     const canLoad = inbox?.model.canContinue || history || runs?.hasMore && facts.reasons.includes('runs-not-loaded');
@@ -123,8 +131,7 @@ export class IncompleteCounts {
       if (busy) b.setAttribute('aria-disabled', 'true');
       b.addEventListener('click', () => { if (!busy && this.identity === identity) run(); }); actions.append(b);
     };
-    const loading = inbox?.model.loadingMore || runs?.reconciling || runs?.paging;
-    if (canLoad && !failed) action('incomplete-counts-more', loading ? c.loading : c.more, load, !!loading);
+    if (canLoad && !failed) action('incomplete-counts-more', loading ? c.loading : c.more, load, loading);
     action('incomplete-counts-dismiss', c.dismiss, () => {
       if (this.pending) return;
       this.pending = true; this.error = false; this.expanded = true; this.changed();

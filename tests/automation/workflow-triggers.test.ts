@@ -190,7 +190,7 @@ test('Windows selects fast PR/push checks and full release, weekly and manual jo
   const { gate, script } = gateScript('ci');
   const source = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
   assert.match(source, /schedule:\n    - cron: '17 4 \* \* 2'\n  workflow_dispatch:/);
-  for (const output of ['windows', 'windows_full']) {
+  for (const output of ['windows', 'windows_full', 'beads']) {
     assert.ok(gate.includes(`${output}: ` + '${{ steps.decide.outputs.' + output + ' }}'));
   }
   assert.ok(gate.includes('REF: ${{ github.ref }}'));
@@ -279,6 +279,27 @@ test('Windows selects fast PR/push checks and full release, weekly and manual jo
     assert.equal(decide('pull_request', '', 'dev', base, 'feature', '0'.repeat(40)).windows, 'true',
       'failed diff fails open');
     assert.equal(decide('pull_request', '', 'dev', base, 'dev').windows, 'false', 'duplicate head still skips');
+    // The real bd runs for the pull request that changes what its tests cover, whatever the base and head, and never on a push.
+    for (const [file, expected] of [
+      ['service/beads-copy.ts', true], ['shared/beads.ts', true], ['service/command-process.ts', true], ['service/command-resolve.ts', true],
+      ['service/openspec-runfolder.ts', true], ['service/openspec-root.ts', true], ['shared/openspec.ts', true], ['shared/platform.ts', true],
+      ['tests/backend/beads-real.ts', true], ['tests/fixtures/beads/seed.ts', true], ['tests/fixtures/beads-releases/releases.json', true],
+      ['scripts/beads-real.ts', true], ['scripts/host-releases.ts', true], ['scripts/offline.ts', true], ['.github/workflows/ci.yml', true],
+      ['service/main.ts', false], ['service/openspec-cli.ts', false], ['ui/panel/main.ts', false], ['docs/contracts.md', false],
+      ['.github/workflows/codeql.yml', false], ['unknown-config.json', false],
+    ] as const) {
+      git('checkout', '-q', '-B', `case-${index}`, base);
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), 'changed\n');
+      git('add', file); git('commit', '-q', '-m', 'change');
+      const head = git('rev-parse', 'HEAD');
+      for (const [baseRef, headRef] of [['dev', 'feature'], ['main', 'dev'], ['feature', 'dev']] as const)
+        assert.equal(decide('pull_request', '', baseRef, head, headRef).beads, String(expected), `${file} into ${baseRef}`);
+      assert.equal(decide('push', 'refs/heads/main', '', head).beads, 'false');
+    }
+    for (const event of ['schedule', 'workflow_dispatch']) assert.equal(decide(event, 'refs/heads/dev', '', base).beads, 'false', event);
+    assert.equal(decide('pull_request', '', 'dev', base).beads, 'true', 'empty diff fails open');
+    assert.equal(decide('pull_request', '', 'dev', base, 'feature', '0'.repeat(40)).beads, 'true', 'failed diff fails open');
     // No-renames diff must retain the removed backend path.
     git('checkout', '-q', '-B', 'rename-base', base);
     mkdirSync(join(root, 'service'), { recursive: true });

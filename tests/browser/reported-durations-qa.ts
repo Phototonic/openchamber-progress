@@ -473,14 +473,17 @@ try {
     report(17, { op: 'finish', plan, outcome: 'finished', changes: [{ id: 'file', status: 'done' }] });
   }
   await openInsights();
+  const onControl = (id: string) => guest<boolean>('page', `return !!d.activeElement?.closest('[data-testid="${id}"]')`);
   await wait('page', `d.querySelector('[data-testid="insights-next"] button') && d.querySelectorAll('.ap-insights-table tbody th button').length===6`, 'six plans per page', 20000);
   const firstTitles = await guest<string[]>('page', `return [...d.querySelectorAll('.ap-insights-table tbody th button')].map(b=>b.textContent)`);
   await click('page', '[data-testid="insights-next"] button');
   await wait('page', `d.querySelectorAll('.ap-insights-table tbody th button').length===1`, 'last page of seven');
   const lastTitle = await guest<string>('page', `return d.querySelector('.ap-insights-table tbody th button').textContent`);
   check('board:insights-pages-disjoint', !firstTitles.includes(lastTitle));
+  check('board:insights-last-page-focus', await onControl('insights-previous'));
   await click('page', '[data-testid="insights-previous"] button');
   await wait('page', `d.querySelectorAll('.ap-insights-table tbody th button').length===6`, 'previous page restored');
+  check('board:insights-first-page-focus', await onControl('insights-next'));
   const all = await requests();
   check('requests:reads-only-first-page-opt-in-status-never', all.every((q) => q.method === 'GET' || q.path.startsWith('/v1/subagent-runs')) && all.filter((q) => q.durations !== null).every((q) => q.path === '/v1/plan' && !q.cursor && q.frame !== 'status'));
   check('no-console-errors', c.errors.length === 0, c.errors);

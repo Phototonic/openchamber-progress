@@ -4,6 +4,7 @@ import type { CapturePanel, CaptureFailure } from './capture-comparison.ts';
 import type { DocumentState } from '../../shared/progress.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { recovers } from './focus-handoff.ts';
+import type { Handoff } from './view-context.ts';
 import { partRecovery, readAgain } from './notices.ts';
 
 const EN = {
@@ -67,6 +68,8 @@ const SENTENCES: Readonly<Record<InterfaceLanguage, Sentences>> = {
 const when = (value: string, locale: string) => new Date(value).toLocaleString(locale);
 /** Discovery that works again leaves focus on the title of the document it belongs to. */
 const CAPTURE_RECOVERY = readAgain('capture-loading', { ...partRecovery, heading: root => root.querySelector<HTMLElement>('[data-testid="document-heading"]') });
+/** The last older page takes its control away: focus goes on to the line that says so, or to the retry. */
+const CAPTURE_END: Handoff = { heading: root => root.querySelector<HTMLElement>('[data-testid="capture-coverage"]') ?? root.querySelector<HTMLElement>('[data-testid="capture-retry"] button') };
 /** Literal text only: captured markup never reaches an HTML or Markdown renderer. */
 export function captureComparisonBlock(p: CapturePanel, locale: string): HTMLElement {
   const language = resolveLanguage('auto', locale), copy = COPY[language], sentences = SENTENCES[language];
@@ -92,9 +95,15 @@ export function captureComparisonBlock(p: CapturePanel, locale: string): HTMLEle
   }
   section.append(controls);
   const actions = el('div', 'ap-row'), reversed = !!p.before && !!p.after && p.before.id > p.after.id;
-  button(actions,'capture-compare',p.comparing ? copy.comparing : copy.compare,p.compare,'outline',p.comparing || !p.before || !p.after || reversed);
-  button(actions,'capture-refresh',copy.refresh,p.refresh,'ghost',p.loading);
-  if (!p.exhausted && p.hasRead) button(actions,'capture-more',copy.more,p.more,'ghost',p.loading);
+  // Busy, not disabled: a press keeps its focus while it reads. The panel ignores a second press.
+  const reads = (busy: boolean, ...of: Parameters<typeof button>) => {
+    const holder = button(...of);
+    if (busy) holder.querySelector('button')?.setAttribute('aria-disabled', 'true');
+    return holder;
+  };
+  reads(p.comparing, actions,'capture-compare',p.comparing ? copy.comparing : copy.compare,p.compare,'outline',!p.before || !p.after || reversed);
+  reads(p.loading, actions,'capture-refresh',copy.refresh,p.refresh,'ghost');
+  if (!p.exhausted && p.hasRead) recovers(reads(p.loading, actions,'capture-more',copy.more,p.more,'ghost'), CAPTURE_END);
   section.append(actions);
   if (reversed) section.append(el('p','ap-note',copy.reversed));
   if (p.loading) section.append(testid(el('p','ap-note',copy.loading),'capture-loading'));
@@ -102,7 +111,9 @@ export function captureComparisonBlock(p: CapturePanel, locale: string): HTMLEle
   if (p.hasRead && !p.loading && !p.indexFailure && !p.indexError) {
     const count=p.entries.length;
     const message=p.exhausted ? count===0 ? copy.empty : count===1 ? copy.single : copy.end : copy.partial;
-    section.append(testid(el('p','ap-note',message),'capture-coverage'));
+    const line = testid(el('p','ap-note',message),'capture-coverage');
+    line.tabIndex = -1;
+    section.append(line);
   }
   if (p.newer) section.append(testid(el('p','ap-note',copy.newReport),'capture-newer'));
   if (p.comparisonFailure || p.comparisonError) section.append(testid(el('p','ap-note',captureErrorText(p.comparisonFailure, language)),'capture-error'));

@@ -187,14 +187,16 @@ function listFilterToggle(filter: ListFilter, locale: string) {
   return b;
 }
 
-export function surfaceViewSwitch(view: DetailView, change: (view: DetailView) => void, locale: string, newHistory = false, filter?: ListFilter) {
+/** `only`: the views of a reading that is not a plan, with the group's own name. */
+export function surfaceViewSwitch(view: DetailView, change: (view: DetailView) => void, locale: string, newHistory = false, filter?: ListFilter, only?: { modes: readonly DetailView[]; label: string }) {
   const language = resolveLanguage('auto', locale);
   const names = { en: ['Map', 'List', 'Plan view'], ru: ['Карта', 'Список', 'Вид плана'], 'zh-CN': ['依赖图', '列表', '计划视图'] }[language];
   const box = testid(el('div', 'ap-surface-view-switch'), 'plan-view');
-  box.setAttribute('role', 'group'); box.setAttribute('aria-label', names[2]!);
+  box.setAttribute('role', 'group'); box.setAttribute('aria-label', only?.label ?? names[2]!);
   const t = shellCopy(locale);
   const documentLabel = { en: 'Document', ru: 'Документ', 'zh-CN': '文档' }[language];
   for (const [mode, label] of [['map', names[0]!], ['list', names[1]!], ['document', documentLabel], ['history', t.history]] as const) {
+    if (only && !only.modes.includes(mode)) continue;
     const holder = button(box, `plan-view-${mode}`, label, () => change(mode), view === mode ? 'outline' : 'ghost');
     const b = holder.querySelector('button')!;
     b.setAttribute('aria-pressed', String(view === mode)); b.setAttribute('data-map-focus-owner', '');
@@ -209,6 +211,31 @@ export function surfaceViewSwitch(view: DetailView, change: (view: DetailView) =
   row.append(box, listFilterToggle(filter, locale));
   return row;
 }
+
+/**
+ * The way between a plan and the OpenSpec change it follows (docs/ui/openspec.md From a plan): the same two buttons in the plan's
+ * header and in the change's, so that one place on the screen goes both ways and focus stays on it. `change` is the change's own
+ * name, or null where the plan follows none and the second button opens the list.
+ */
+export function readingSwitch(o: { shown: 'plan' | 'openspec'; change: string | null; busy?: boolean; plan(): void; openspec(): void }, language: InterfaceLanguage) {
+  const t = READING_SWITCH[language];
+  const box = testid(el('div', 'ap-surface-view-switch ap-reading-switch'), 'reading-switch');
+  box.setAttribute('role', 'group'); box.setAttribute('aria-label', t.label);
+  for (const [id, text, run] of [['plan', t.plan, o.plan], ['openspec', 'OpenSpec', o.openspec]] as const) {
+    const b = button(box, `reading-switch-${id}`, text, run, o.shown === id ? 'outline' : 'ghost').querySelector('button')!;
+    b.setAttribute('aria-pressed', String(o.shown === id));
+    if (id !== 'openspec') continue;
+    const name = o.change === null ? t.changes : t.change.replace('{name}', () => o.change!);
+    b.title = name; b.setAttribute('aria-label', name);
+    if (o.busy) b.setAttribute('aria-busy', 'true');
+  }
+  return box;
+}
+const READING_SWITCH = {
+  en: { label: 'Show the plan or OpenSpec', plan: 'Plan', change: 'OpenSpec change: {name}', changes: 'OpenSpec changes' },
+  ru: { label: 'Показать план или OpenSpec', plan: 'План', change: 'Изменение OpenSpec: {name}', changes: 'OpenSpec: изменения' },
+  'zh-CN': { label: '显示计划或 OpenSpec', plan: '计划', change: 'OpenSpec 变更：{name}', changes: 'OpenSpec 变更' },
+} satisfies Record<InterfaceLanguage, Record<'label' | 'plan' | 'change' | 'changes', string>>;
 
 /**
  * The plan chooser: the SDK select, its trigger showing the shown plan's title (the selected

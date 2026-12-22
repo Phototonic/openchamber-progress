@@ -87,3 +87,47 @@ test('focus that left the retry is never moved, nor is a retired reading’s', (
     if (name !== 'elsewhere') assert.notEqual(f.page.document.activeElement?.dataset?.testid, 'plan-title', name);
   }
 });
+
+/** Views painted with one frame's hand-off, each from its own module. */
+function views(f: ReturnType<typeof frame>) {
+  const stubs = { 'ui/shared/focus-handoff.ts': f.handoff };
+  const load = (file: string) => loadUi(file, { page: f.page, stubs, globals: { Option: function (text: string, value: string) { return Object.assign(f.page.el('option', '', text), { value }); } } }).exports;
+  const button = (id: string) => { const n = f.page.root.querySelector(`[data-testid="${id}"]`); return n?.tagName === 'BUTTON' ? n : n?.querySelector('button'); };
+  return { load, button, focused: () => f.page.document.activeElement };
+}
+
+test('Older and Latest reports rest on the loading line, then return to themselves, the retry or the task picker', () => {
+  const page = (more: object) => ({ rows: [], missingAttribution: false, nextCursor: null, complete: true, oldest: 1, ...more });
+  const f = frame(), v = views(f), { taskReportView } = v.load('ui/shared/task-report-view.ts');
+  const show = (result: unknown, cursor?: string) => f.paint([f.title(), taskReportView({ items: [] },
+    { taskHistory: { scope: 'scope', item: 'notes', result, cursor }, set() {}, current: () => null }, 'scope', 'en', () => null, () => new Promise(() => {}))]);
+  const press = (id: string) => { v.button(id)!.focus(); };
+  show(page({ nextCursor: 'a' })); press('task-history-older');
+  assert.deepEqual(show('loading', 'a'), { at: 'task-history-loading', note: null });
+  assert.deepEqual(show(page({ nextCursor: 'b' }), 'a'), { at: 'task-history-older', note: null }, 'more to page: the same control');
+  show('loading', 'b');
+  assert.deepEqual(show('unavailable', 'b'), { at: 'task-history-retry', note: null }, 'refused: the retry');
+  show(page({}), 'b'); press('task-history-latest');
+  show('loading');
+  assert.deepEqual(show(page({ nextCursor: 'a' })), { at: 'task-history-select', note: null }, 'neither is left: the task picker');
+  press('task-history-older'); show('loading', 'a'); f.page.document.activeElement.blur();
+  assert.deepEqual(show(page({}), 'a'), { at: null, note: null }, 'a reader who moved on is not pulled back');
+});
+
+test('the saved-version controls keep focus while they read; the last older page leaves it on what it found', () => {
+  const f = frame(), v = views(f), { captureComparisonBlock } = v.load('ui/shared/capture-comparison-view.ts');
+  const entry = (id: number) => ({ id, capturedAt: '2026-01-01T00:00:00Z', revision: id, path: 'plan.md' });
+  const show = (more = {}) => f.paint([f.title(), captureComparisonBlock({ capable: true, open: true, hasRead: true, loading: false, comparing: false,
+    exhausted: false, entries: [entry(1), entry(2)], before: entry(1), after: entry(2), result: null, ...more }, 'en')]);
+  for (const [id, busy] of [['capture-refresh', { loading: true }], ['capture-more', { loading: true }], ['capture-compare', { comparing: true }]] as const) {
+    show(); v.button(id)!.focus();
+    show(busy);
+    assert.equal(v.focused(), v.button(id), `${id}: kept while it reads`);
+    assert.equal(v.button(id)!.getAttribute('aria-disabled'), 'true', `${id}: said to be busy`);
+    show();
+    assert.equal(v.focused(), v.button(id), `${id}: kept afterwards`);
+    assert.equal(v.button(id)!.getAttribute('aria-disabled'), null);
+  }
+  v.button('capture-more')!.focus(); show({ loading: true });
+  assert.deepEqual(show({ exhausted: true }), { at: 'capture-coverage', note: null });
+});

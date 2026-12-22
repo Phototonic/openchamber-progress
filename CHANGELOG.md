@@ -4,6 +4,33 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-23
+
+OpenChamber 2.10.2 and OpenCode 2.2.4 remain the minimum supported versions. Protocol and schema stay at version 2. The manifest declares one more program, `bd`, so the update needs one approval; the extension is off until then.
+
+### Added
+
+- Show a project's Beads epics read-only, and one epic as Map or List, through `bd` 1.4.0, 1.4.1 or 1.4.2 on a short-lived private copy. Every state is `bd`'s own; none counts as plan progress (#432, #433, #436, #437, #440, #442, #445).
+- Switch between a plan and the OpenSpec change it follows from the plan header, on the rail and the board. The change is told by the plan's recorded document alone. List requests accept `named` (#447).
+- **Settings → Planning tools**: Automatic, Always show or Hide for OpenSpec and Beads, kept on the device. Automatic asks the new `POST /v1/planning-tools` read which listed folders hold `openspec` or `.beads` (#446).
+
+### Changed
+
+- Shorten the agent guidance: 3,988 characters for ordinary reporting instead of 12,771, a second skill `agent-progress-coordination` for the rarer operations, and about 8,600 characters in every request instead of 12,257. Ask agents to build a plan from its OpenSpec change's `tasks.md` and to record that file as `source` (#448).
+- List active OpenSpec changes by the time they were last worked on, edits under `specs/` included, and archived ones by the newest archive date (#447, #449).
+- Name a project folder and a worktree apart on the rail (#449).
+- Keep keyboard focus while retries, captures, comparisons and older task reports load (#450).
+
+### Fixed
+
+- Keep folders of other projects readable when OpenChamber cannot list the worktrees of one (#445).
+- Do not take a late height answer for the current one in the Work Status section (#443).
+
+### Verification
+
+- Run the real `bd` 1.4.0, 1.4.1 and 1.4.2 in CI on Linux, Windows and macOS; the three pins carry the maintainer's written exception to the two-week wait (#441).
+- Add `verify:host --beads`: update, approval, Beads issues, Planning tools, and the switch between a plan and its OpenSpec change (#445, #446, #447).
+
 ## [1.13.0] - 2026-12-22
 
 The minimum supported OpenChamber version rises from 2.8.2 to 2.10.2; OpenCode 2.2.4 stays the minimum. Protocol and schema stay at version 2. Two new read-only host capabilities, `knowledge` and `workflows`, need approval after the update; the extension is off until then.

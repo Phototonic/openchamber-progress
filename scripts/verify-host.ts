@@ -2,7 +2,7 @@
  * and by `bun run verify:host`; Linux x64 only.
  *
  *   verify-host.ts [--revision <commit>] [--main <commit>] [--pair minimum|newer|all] [--only <text>] [--cache <folder>] [--summary <file>]
- *     [--pins <folder>] [--pictures <folder> --chromium <file>]
+ *     [--beads <bd program> --chromium <file>] [--pins <folder>] [--pictures <folder> --chromium <file>]
  *
  * Tests a commit, never the working tree. A source commit is first promoted in a disposable clone, exactly as
  * `scripts/promote.ts` would for a release; a commit that already tracks the outputs is tested as it is.
@@ -10,10 +10,11 @@
  * afterwards through `scripts/offline.ts`: loopback only, a synthetic home, no credentials, no model, and no files but the
  * two folders below. What ran there may have changed anything in `work`, so nothing is written or started there by this
  * script once the first of them has run; what it hands over later goes into `given`, which they can only read.
- * The last two options are for `scripts/verify-newest.ts`: other releases than the pinned ones, described the same way,
+ * `--beads` adds Beads issues in the browser, read with that program; it runs offline too, on made-up projects only.
+ * `--pins` and `--pictures` are for `scripts/verify-newest.ts`: other releases than the pinned ones, described the same way,
  * and pictures of the extension inside the running web host. A release rehearsal uses neither. */
 import assert from 'node:assert/strict';
-import { appendFileSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -22,20 +23,22 @@ import { hostReleases, pinFolder, provision, type Pair, type Provisioned } from 
 import { offlineEnvironment, runOffline } from './offline.ts';
 import { revisionKind, trackedOutputs } from './revision-kind.ts';
 import { requirePinnedBun } from './toolchain.ts';
+import type { BeadsIssuesOptions } from '../tests/fixtures/beads-issues-host.ts';
 import type { LifecycleOptions } from '../tests/fixtures/host-lifecycle.ts';
 
 const flags = new Map<string, string>();
 for (let i = 2; i < process.argv.length; i += 2) {
   const [name, value] = [process.argv[i]!, process.argv[i + 1]];
-  if (!['--revision', '--main', '--pair', '--only', '--cache', '--summary', '--pins', '--pictures', '--chromium'].includes(name) || !value) throw new Error(`Unknown or incomplete option: ${name}`);
+  if (!['--revision', '--main', '--pair', '--only', '--cache', '--summary', '--pins', '--pictures', '--chromium', '--beads'].includes(name) || !value) throw new Error(`Unknown or incomplete option: ${name}`);
   flags.set(name, value);
 }
 const selected = flags.get('--pair') ?? 'all', only = flags.get('--only');
 const pins = flags.has('--pins') ? path.resolve(flags.get('--pins')!) : pinFolder;
 const releases: Record<string, Pair> = pins === pinFolder ? hostReleases : JSON.parse(readFileSync(path.join(pins, 'releases.json'), 'utf8'));
 assert.ok(selected === 'all' || Object.hasOwn(releases, selected), `--pair is ${Object.keys(releases).join(', ')} or all`);
-const pictures = flags.get('--pictures'), chromium = flags.get('--chromium');
+const pictures = flags.get('--pictures'), chromium = flags.get('--chromium'), beads = flags.get('--beads');
 assert.ok(!pictures || chromium && existsSync(chromium), '--pictures needs --chromium <file>');
+assert.ok(!beads || existsSync(beads) && chromium && existsSync(chromium), '--beads needs an existing bd program and --chromium <file>');
 const pairs = Object.keys(releases).filter(name => selected === 'all' || name === selected);
 assert.ok(process.platform === 'linux' && process.arch === 'x64', 'Linux x64 required');
 requirePinnedBun();
@@ -137,7 +140,10 @@ try {
     return [name, own] as const;
   }));
   const browser = path.join(given, 'chromium');
-  if (pictures) cpSync(path.dirname(realpathSync(chromium!)), browser, { recursive: true });
+  const browserProgram = chromium && path.join(browser, path.basename(realpathSync(chromium)));
+  if (pictures || beads) cpSync(path.dirname(realpathSync(chromium!)), browser, { recursive: true });
+  const bd = path.join(given, 'bd');
+  if (beads) copyFileSync(beads, bd);
   const check = (command: string[], timeout: number, env: NodeJS.ProcessEnv = {}) => {
     const result = runOffline(offline, command, { cwd: clone, timeout: timeout * 1000, env });
     assert.equal(result.status, 0, result.signal ? `stopped after ${timeout}s` : `exit ${result.status}`);
@@ -219,18 +225,29 @@ try {
         SUBAGENT_ACTIVITY_PHASE: 'regression', SUBAGENT_ACTIVITY_PROFILES: 'builtin', SUBAGENT_ACTIVITY_BACKEND_ONLY: '1',
       }, native.get(name)));
 
+    /** Only a real file at its own place: a link could make this copy something of the account's into the results. */
+    const keep = (picture: string, folder: string) => {
+      mkdirSync(folder, { recursive: true });
+      if (existsSync(picture) && lstatSync(picture).isFile() && realpathSync(picture) === path.join(realpathSync(work), path.relative(work, picture))) copyFileSync(picture, path.join(folder, path.basename(picture)));
+    };
+    if (beads) step(name, `Beads issues in the browser: update from ${previousVersion}, approve, read`, () => {
+      const output = path.join(work, `beads-${name}`), file = path.join(given, 'beads.json'), outcome = path.join(work, `beads-${name}.json`);
+      writeFileSync(file, JSON.stringify({ hostModule, opencode, hostVersion: pair.openchamber.version, opencodeVersion: pair.opencode.version, repository: clone,
+        candidateBranch: 'host-candidate', previousBranch: 'host-previous', candidateVersion: version, previousVersion, chromium: browserProgram!, artifacts: output, bd } satisfies BeadsIssuesOptions));
+      const result = runOffline(offline, node('tests/fixtures/beads-issues-host.ts', file, outcome), { cwd: clone, timeout: 900_000, capture: true });
+      if (pictures && existsSync(output)) for (const picture of readdirSync(output)) if (/^[\w-]+\.png$/.test(picture)) keep(path.join(output, picture), path.join(pictures, `beads-${name}`));
+      if (!existsSync(outcome)) throw new Error(result.signal ? 'stopped after 900s' : `no result, exit ${result.status}`);
+      const { pass, failedAt, failure, checks, seen } = JSON.parse(readFileSync(outcome, 'utf8'));
+      assert.ok(pass, `${failedAt}: ${failure}`);
+      return { checks: checks.length, bd: seen.bd, approval: seen.approval };
+    });
     if (pictures) {
       const output = path.join(work, `pictures-${name}`);
       let taken: Record<string, string> = {};
       step(name, 'pictures: install, approve and configure in the browser', () => {
         const result = runOffline(offline, node('tests/fixtures/managed-companion-host.ts', '--pictures', '--host-module', hostModule, '--opencode-binary', opencode,
-          '--chromium', path.join(browser, path.basename(realpathSync(chromium!))), '--artifacts', output), { cwd: clone, timeout: 400_000, env, capture: true });
-        mkdirSync(pictures, { recursive: true });
-        for (const surface of surfaces) for (const theme of themes) {
-          const picture = path.join(output, `${surface}-${theme}.png`);
-          // Only a real file at its own place: a link could make this copy something of the account's into the results.
-          if (existsSync(picture) && lstatSync(picture).isFile() && realpathSync(picture) === path.join(realpathSync(work), path.relative(work, picture))) copyFileSync(picture, path.join(pictures, path.basename(picture)));
-        }
+          '--chromium', browserProgram!, '--artifacts', output), { cwd: clone, timeout: 400_000, env, capture: true });
+        for (const surface of surfaces) for (const theme of themes) keep(path.join(output, `${surface}-${theme}.png`), pictures);
         const file = path.join(output, 'results.json');
         assert.ok(existsSync(file), result.signal ? 'stopped after 400s' : `no result, exit ${result.status}`);
         const { phase, failure, pictures: results } = JSON.parse(readFileSync(file, 'utf8'));

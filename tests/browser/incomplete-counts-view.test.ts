@@ -29,6 +29,30 @@ test('Retry targets the failed source, independently of normal Load more priorit
   }
 });
 
+test('the retry stays in place, busy, while it reads, and goes only once that worked', () => {
+  const { page, internals: { IncompleteCounts } } = load('incomplete-counts-view');
+  const calls: string[] = [], counter = new IncompleteCounts(() => {});
+  const paint = (state: object, store = 'example') => {
+    const root = page.el('div');
+    counter.paint(root, { facts: { ...counts.emptyCountFacts(), reasons: ['history-not-loaded'] }, store, surface: 'panel', device: null,
+      runs: { read: { readAt: 1000, capture: {}, recovery: { state: 'partial' } }, hasMore: true, loadMore: () => calls.push('page'), ...state },
+      inbox: null, locale: 'en', lastGoodAt: null, refresh: 1 });
+    return root.hook('incomplete-counts-retry');
+  };
+  paint({ pageError: true })!.click();
+  const busy = paint({ paging: true });
+  assert.equal(busy?.getAttribute('aria-disabled'), 'true');
+  busy!.click();
+  assert.deepEqual(calls, ['page'], 'a second press while it reads asks nothing');
+  assert.equal(paint({ pageError: true })?.getAttribute('aria-disabled'), null, 'refused again: ready to press');
+  paint({ pageError: true })!.click();
+  assert.equal(paint({ paging: true }, 'another'), null, 'another store shows nothing of it');
+  assert.equal(paint({ paging: true }), null);
+  paint({ pageError: true })!.click(); paint({ paging: true });
+  assert.equal(paint({}), null, 'read: the retry is gone');
+  assert.equal(paint({ paging: true }), null, 'an ordinary Load more shows no retry');
+});
+
 test('an empty finished and unknown group with a continuation never labels zero with a plus', () => {
   const { page, internals: { groupNode } } = load('census-view');
   for (const locale of ['en', 'ru', 'zh-CN']) {
