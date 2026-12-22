@@ -177,6 +177,18 @@ async function main() {
     await evaluate(`(()=>{const f=frame('status');f.style.background='';f.style.colorScheme='';f.parentElement.style.background='';delete qa.ctx.theme;qa.show('status',390);qa.ready('status',{locale:'en'})})()`);
     await wait(`d.documentElement.dataset.ocTheme==='light'`);
   };
+  /** Rows match the host's 13px text and 11px buttons, and grow with the interface size it sends (its text step, 14px by default). */
+  const followsHostTextSize = async () => {
+    for (const step of [14, 21]) {
+      await evaluate(`qa.show('status',322);qa.ready('status',${javascriptLiteral({ locale: 'en', theme: { mode: 'dark', tokens: { ...dark, fontSize: `${step}px` } } })})`);
+      await wait(`w.getComputedStyle(d.documentElement).fontSize===${javascriptLiteral(`${step}px`)}`);
+      const sizes = await guest<Record<string, number>>(`const px=q=>parseFloat(w.getComputedStyle(d.querySelector(q)).fontSize);return {title:px('[data-testid="status-plan-title"]'),word:px('[data-testid="state-word"]'),counts:px('[data-testid="counts"]'),open:px('[data-testid="open-detail"] button')}`);
+      const near = (got: number, host: number) => Math.abs(got - host * step / 14) < 0.05;
+      check(`host-text-size:${step}`, near(sizes.title, 13) && near(sizes.word, 13) && near(sizes.counts, 13) && near(sizes.open, 11), sizes);
+    }
+    await evaluate(`delete qa.ctx.theme;qa.show('status',390);qa.ready('status',{locale:'en'})`);
+    await wait(`d.documentElement.dataset.ocTheme==='light'`);
+  };
   const narrowStates = async (name: string) => {
     for (const locale of ['en', 'ru', 'zh-CN']) {
       await evaluate(`qa.show('status',190);qa.ready('status',${javascriptLiteral({ locale })})`);
@@ -330,6 +342,7 @@ async function main() {
     await wait(`d.documentElement.lang==='en'`);
     await evaluate(`qa.show('status',322)`); await shot('status-readme-dark');
     await onCard();
+    await followsHostTextSize();
     await evaluate(`qa.show('status',390)`);
     await heightSettled();
     await click('[data-testid="status-plan-selector"] button');
