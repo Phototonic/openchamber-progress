@@ -206,8 +206,9 @@ hint still runs the full fresh path and filesystem checks, including canonical
 presence checks, before offering a review or writing. Invalid metadata without a
 migration hint retains its precise ownership/path refusal; step inspection
 diagnoses metadata behind a migration hint.
-Ordinary Setup reads are bounded and read-only; absent operation progress is
-omitted, not null. Concurrent identical Setup reads share one in-flight status run
+Ordinary Setup reads are bounded and read-only, with one exception: SQLite may
+finish the rollback of a commit whose process was killed (see "Opening Store
+files" in [backend](backend.md)). Absent operation progress is omitted, not null. Concurrent identical Setup reads share one in-flight status run
 and its budget, never a completed result; a read during a mutation still refuses.
 Ordinary capture enable/disable shares the writer fence.
 When `managedMigrationSteps: 1` is advertised, Setup uses authenticated, bodyless

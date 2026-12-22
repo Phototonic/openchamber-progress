@@ -252,6 +252,11 @@ safe too.
 - `createFresh` reserves the file with an exclusive create and closes that
   descriptor before SQLite opens the file. SQLite's commit syncs the file; the
   parent folder is synced afterwards.
+- A process killed in the middle of a commit leaves its rollback journal. A writable connection applies
+  it on its first read; a read-only one fails with `storage`. The service's data requests and the
+  companion open the Store writable. A Setup read of a configured Store that has a journal beside it
+  makes one such open first, because a panel asks for data only after Setup has answered.
+- Never delete, move or copy the database without its `-journal` file.
 - Code that reads a file chosen by a request (document capture, OpenSpec reading)
   refuses the name of a Store file (`isStoreFile`) before opening it.
 
