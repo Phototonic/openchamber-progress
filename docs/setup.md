@@ -449,7 +449,8 @@ Version 1.13.0 asks for two more permissions: **Read project plans and todos** a
 **See workflow runs**. An update from a version before OpenSpec reading also adds the
 [programs the service may start](#openspec-changes-command-permission-and-runtime-folder).
 OpenChamber approves an extension as a whole, so **after the update Agent Progress is
-off until you approve it again**:
+off until you approve it again**. When you press **Update** in Settings, OpenChamber
+opens the review straight away. If you closed it, or updated another way:
 
 1. Open **Settings → Extensions**. The **Agent progress** card says **Needs approval**.
 2. Open the card and choose **Review permissions**.
