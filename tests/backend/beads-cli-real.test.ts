@@ -1,8 +1,6 @@
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBeadsCommands, type BeadsEvent, type BeadsFolderSource, type BeadsRead } from '../../service/beads-cli.ts';
@@ -11,6 +9,7 @@ import {
   BEADS_TESTED_RELEASES, classifyBeads, isBeadsStoreFileName, parseBdBlocked, parseBdList, parseBdReady, parseBdStatuses, parseBeadsGraphReply, parseBeadsMetadata, parseBeadsRootsReply,
   type BdReads, type BeadsReadiness, type BeadsStore,
 } from '../../shared/beads.ts';
+import { SEED, program, seeded, skip, unique } from './beads-real.ts';
 
 // Opt-in: the official `bd` programs, through the service's own resolver, runner, parsers and model.
 //
@@ -20,24 +19,7 @@ import {
 // bd runs with a disposable home and metrics off, on a store that tests/fixtures/beads/seed.sh makes for this test, and it
 // reads a throwaway copy of that. Run the file without a network all the same (`unshare --net` or the like).
 
-const root = process.env.AP_BEADS_REAL_ROOT;
-const skip = root === undefined ? 'AP_BEADS_REAL_ROOT is not set (no real bd to run)' : process.platform !== 'linux' ? 'seed.sh needs bash and GNU date' : false;
-const program = (release: string): string => path.join(root!, release, 'bd');
 const skipOld = skip || (existsSync(program('1.3.4')) ? false : '1.3.4 is not in AP_BEADS_REAL_ROOT');
-const scratch = skip ? '' : mkdtempSync(path.join(realpathSync(tmpdir()), 'beads-real-'));
-after(() => { if (scratch) rmSync(scratch, { recursive: true, force: true }); });
-let counter = 0;
-const unique = (prefix: string): string => { const folder = path.join(scratch, `${prefix}-${++counter}`); mkdirSync(folder, { mode: 0o700 }); return folder; };
-const quiet = { BD_DISABLE_METRICS: '1', BD_DISABLE_EVENT_FLUSH: '1', DOLT_DISABLE_EVENT_FLUSH: '1', DO_NOT_TRACK: '1', GIT_CONFIG_NOSYSTEM: '1' };
-
-/** A new project folder with a store made by `release`. */
-function seeded(release: string, command: string, args: string[]): string {
-  const project = unique('project'), home = unique('home');
-  writeFileSync(path.join(home, '.gitconfig'), '[user]\n name = Synthetic\n email = synthetic@example.invalid\n');
-  const run = spawnSync(command, args, { cwd: project, env: { ...quiet, HOME: home, TMPDIR: home, PATH: '/usr/bin:/bin', BD: program(release) }, encoding: 'utf8', timeout: 100_000 });
-  assert.equal(run.status, 0, run.stderr);
-  return project;
-}
 
 /** A stand-in for the copy unit: known store files, a rebuilt metadata file, and the four folders. */
 function privateFolder(project: string | null): { base: string; folder: BeadsFolderSource & { release(): Promise<void> } } {
@@ -91,7 +73,7 @@ function statesOf(reads: BdReads, now: number): Record<string, BeadsReadiness> {
 }
 
 test('every tested release reads the seeded store alike, and as the recorded replies say', { skip }, async t => {
-  const project = seeded('1.4.2', 'bash', [fileURLToPath(new URL('../fixtures/beads/seed.sh', import.meta.url))]);
+  const project = seeded('1.4.2', 'bash', [SEED]);
   const recorded: BdReads = { issues: value(parseBdList(fixture('list'))), ready: value(parseBdReady(fixture('ready'))), blocked: value(parseBdBlocked(fixture('blocked'))), statuses: value(parseBdStatuses(fixture('statuses'))) };
   const expected = statesOf(recorded, Date.parse('2027-06-01T00:00:00Z'));
   for (const release of BEADS_TESTED_RELEASES) {
