@@ -7,7 +7,7 @@ Deliver capture with the approved OpenChamber extension while retaining explicit
 
 ### Requirement: Approved managed plugin delivery
 
-The extension SHALL declare the existing companion directory through `contributes.opencodePlugin`. It SHALL require OpenChamber `>=2.8.2`, pin `@openchamber/sdk` to 2.8.2 and retain plugin-delivered skill/guidance. Capture MUST NOT require a new permanent global plugin, global configuration edit, consumer build or dependency download.
+The extension SHALL declare the existing companion directory through `contributes.opencodePlugin`. It SHALL require OpenChamber `>=2.8.2`, pin `@openchamber/sdk` to an exact version no older than that floor and retain plugin-delivered skill/guidance. Capture MUST NOT require a new permanent global plugin, global configuration edit, consumer build or dependency download.
 
 #### Scenario: Supported fresh install
 - **WHEN** a user installs the distribution on a fresh supported managed host and approves the requested grants

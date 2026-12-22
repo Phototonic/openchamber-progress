@@ -11,8 +11,10 @@ not current development-branch installation support. See the
 [promotion guide](../CONTRIBUTING.md#versioned-main-promotions-and-releases).
 
 The current distribution requires **OpenChamber 2.8.2 or later** and builds with
-exactly **`@openchamber/sdk` 2.8.2**. The plugin SDK remains 2.1.4; the host floor
-does not change the independent OpenCode requirements. The installer enforces
+exactly **`@openchamber/sdk` 2.9.0**. The build SDK and the host floor are separate
+values, both read from `package.json`: a newer SDK does not raise the floor. The
+plugin SDK remains 2.1.4; the host floor does not change the independent OpenCode
+requirements. The installer enforces
 the declared floor; use an earlier supported Agent Progress release if you
 cannot upgrade OpenChamber.
 
@@ -22,6 +24,24 @@ or platform has been tested. The isolated Linux web 2.7.1 / independent OpenCode
 Earlier global-companion runs do not certify managed delivery. Installer, web UI
 and native results retain distinct scopes; no Windows/Electron certification
 is implied.
+
+### Build SDK newer than the host floor
+
+Guests and service built with SDK 2.9.0 keep to the 2.8.2 host protocol. An offline
+comparison drove both SDK versions' guest clients through the calls this extension
+makes and read every message with the 2.8.2 host schema:
+
+- Loading sends one unprompted message, `hello`, as before; nothing further follows a
+  2.8.2 `ready`. This extension calls none of the features added after 2.8.2, such as
+  provider accounts, session unlinking or project icons.
+- The one difference in a sent message is an undefined `messageId` in `open-session`,
+  which the 2.8.2 schema drops.
+- Values delivered to the guest, the service callback request for marks, session-event
+  parsing and the UI component library are unchanged. Both manifest parsers read the
+  manifest identically and derive the same grants.
+
+This is a contract check, not a host run: before a release, run the isolated 2.8.2
+host gates in the [contributor guide](../CONTRIBUTING.md#package-and-integration-checks).
 
 ### Git install and update transport
 
