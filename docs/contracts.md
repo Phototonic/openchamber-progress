@@ -1249,7 +1249,10 @@ turn the refusal into a version-check failure or a coverage gap.
   in `completeness`; it is never replaced by a file reading presented as
   complete. A command that was not started because the check below refused the
   root's files, or the files of the one change asked for, is told the same way:
-  `command`, `limitedToDefaultSchema` true and the reason. On a page of the
+  `command`, `limitedToDefaultSchema` true and the reason. A failed command adds
+  its own reason (`command-failed`, `command-timed-out`, `output-too-large`,
+  `reply-unusable` or `request-timed-out`), which a refusal never does, so a
+  reader can tell the two apart; `bound-reached` alone says neither. On a page of the
   command route a single change read from files (a name outside the pattern, or
   a change the check refused) does not limit the page: a refused change names
   its file and reason in its own gaps. A file route reply for an untested or
