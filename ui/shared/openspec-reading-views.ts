@@ -6,10 +6,12 @@ import type { ChangeReading as Reading, IncompleteReason, LinkedPlan, PlanRef, T
 import { button, el, testid } from './components.ts';
 import { documentView } from './document-view.ts';
 import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown } from './document-markdown.ts';
+import { recovers } from './focus-handoff.ts';
 import { absoluteTime, relativeAge } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { lifecycleLabel, statusLabel } from './model.ts';
 import { documentChoices, evidenceByTask, groupTasks, labelFor, taskKey, taskListsOmitted, type DocumentChoice, type EvidenceView } from './openspec.ts';
+import { openSpecRecovery } from './openspec-recovery.ts';
 import type { ReadingViewsModule, ReadingViewSlot } from './openspec-shell.ts';
 
 // ---------------------------------------------------------------------------------------------
@@ -108,7 +110,7 @@ function busy(id: string, label: string) {
 function failedLine(id: string, text: string, locale: InterfaceLanguage, retry: () => void) {
   const box = testid(el('div', 'ap-os-failed'), id);
   box.append(el('p', '', text));
-  button(box, `${id}-retry`, say('tryAgain', locale), retry, 'outline');
+  recovers(button(box, `${id}-retry`, say('tryAgain', locale), retry, 'outline'), openSpecRecovery(`[data-testid="${id.replace(/failed$/, 'loading')}"]`, 'openspec-change-name'));
   return box;
 }
 
@@ -264,15 +266,9 @@ function documentBody(slot: ReadingViewSlot, choice: DocumentChoice, label: stri
   speak(slot, 'document', `${choice.id}:${read === null ? 'loading' : read.state}`, read?.state === 'failed' ? say('docFailed', locale) : null);
   if (read === null || read.state === 'loading') { wrap.append(busy('openspec-document-loading', say('docLoading', locale))); return wrap; }
   if (read.state === 'failed') {
-    // Try again shows the read at once and forgets the failure, so failing again is seen and said again.
-    const loading = () => busy('openspec-document-loading', say('docLoading', locale));
+    // Try again forgets the failure, so failing again is said again.
     wrap.append(failedLine('openspec-document-failed', say('docFailed', locale), locale, () => {
       speak(slot, 'document', `${choice.id}:loading`, null);
-      // Focus was on the Try again button that goes away: it stays in the document's place.
-      const box = loading();
-      box.tabIndex = -1;
-      wrap.replaceChildren(box);
-      box.focus();
       access.request(choice.id);
     }));
     return wrap;
@@ -377,7 +373,7 @@ function renderHistory(slot: ReadingViewSlot): HTMLElement {
     const holder = testid(el('div', 'ap-os-failed'), 'openspec-evidence-unavailable');
     holder.append(el('p', '', say('evidenceUnavailable', locale)));
     if (why) holder.append(testid(el('p', 'ap-note', say('evidenceUnverified', locale)), 'openspec-evidence-why'));
-    button(holder, 'openspec-evidence-retry', say('tryAgain', locale), slot.calls.refresh, 'outline');
+    recovers(button(holder, 'openspec-evidence-retry', say('tryAgain', locale), slot.calls.refresh, 'outline'), openSpecRecovery('[data-testid="openspec-evidence-loading"]', 'openspec-change-name'));
     box.append(holder);
     return box;
   }

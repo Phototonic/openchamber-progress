@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { startGuest } from './guest.ts';
 import { storeBusyClock } from './store-busy-clock.ts';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
-import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
+import type { ViewContext, ViewSpec } from '../../ui/shared/view-context.ts';
 import { currentIntent } from '../../ui/shared/intent.ts';
 import type { PlanDetail, PlanView } from '../../ui/shared/model.ts';
 import { INTENT_CANCELLED, INTENT_PENDING, INTENT_REFUSED } from '../fixtures/attention-contracts.ts';

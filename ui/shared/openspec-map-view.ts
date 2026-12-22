@@ -5,9 +5,11 @@
 // dependency-map renderer, which registers itself here (`registerChangeMap`). That renderer is part of the rail and
 // board bundles only, so this slot, which every surface links through the shell, keeps the map code out of Work Status.
 import { button, el, testid } from './components.ts';
+import { recovers } from './focus-handoff.ts';
 import { loadingBlock } from './notices.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { labelFor, projectArtifacts, type ArtifactCard, type ArtifactProjection } from './openspec.ts';
+import { openSpecRecovery } from './openspec-recovery.ts';
 import type { MapSlot, MapViewModule, Placement } from './openspec-shell.ts';
 import type { ChangeReading, Completeness, ReasonCode } from '../../shared/openspec.ts';
 
@@ -295,7 +297,7 @@ export const mapView: MapViewModule = {
     const note = (text: string) => { section.append(testid(el('p', 'ap-note', text), 'openspec-map-unknown')); return section; };
     const read = slot.change.change;
     if (read.state === 'loading') { section.append(loadingBlock(locale)); return section; }
-    if (read.state === 'failed') { note(unknownText(null, locale)); button(section, 'openspec-map-retry', say('tryAgain', locale), slot.calls.refresh, 'ghost'); return section; }
+    if (read.state === 'failed') { note(unknownText(null, locale)); recovers(button(section, 'openspec-map-retry', say('tryAgain', locale), slot.calls.refresh, 'ghost'), openSpecRecovery('[data-testid="openspec-map"] [data-testid="state-loading"]', 'openspec-change-name')); return section; }
     const map = changeMap(read.value.reading, read.value.completeness, locale, slot.placement, slot.change.scopeKey, cardIdsFor(slot.change.scopeKey));
     if (!map.known) return note(map.text);
     if (map.unlock) section.append(testid(el('p', 'ap-note ap-openspec-map-unlock', map.unlock), 'openspec-map-unlock'));

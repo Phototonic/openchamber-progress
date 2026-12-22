@@ -16,8 +16,8 @@ const script = `
 const rows=${JSON.stringify(rows)},items=${JSON.stringify(items)},base=${JSON.stringify(envelope())},theme=${JSON.stringify(theme)};
 const surfaces=['panel','status','page'],frame=s=>document.querySelector('iframe[data-surface="'+s+'"]');
 const send=(s,m)=>frame(s).contentWindow.postMessage({channel:'openchamber.sdk',v:1,...m},'*');
-window.qa={session:null,directory:'/fixture/Alpha',store:'store-1',requests:[],events:[],held:[],hold:null,holdStorage:false,failB:false,errors:[]};
-const ready=s=>send(s,{type:'ready',payload:{theme,locale:'en',surface:s,session:qa.session?{id:qa.session}:null,directory:qa.directory,connection:{account:'fixture',connected:true},settings:{},item:null}});
+window.qa={session:null,directory:'/fixture/Alpha',store:'store-1',requests:[],events:[],held:[],hold:null,holdStorage:false,failB:false,locale:'en',item:null,errors:[]};
+const ready=s=>send(s,{type:'ready',payload:{theme,locale:qa.locale,surface:s,session:qa.session?{id:qa.session}:null,directory:qa.directory,connection:{account:'fixture',connected:true},settings:{},item:s==='panel'?qa.item:null}});
 qa.context=(id,directory='/fixture/Alpha',fullOnly=false)=>{qa.session=id;qa.directory=directory;for(const s of surfaces){ready(s);qa.events.push({surface:s,type:'ready',id});if(!fullOnly){send(s,{type:'directory',payload:{directory}});send(s,{type:'session',payload:{session:id?{id}:null}});}}};
 qa.show=(s,width=360)=>{for(const n of document.querySelectorAll('section'))n.style.display=n.dataset.surface===s?'block':'none';document.querySelector('section[data-surface="'+s+'"]').style.width=width+'px';if(s==='status')frame(s).style.height=Math.ceil(frame(s).contentDocument.querySelector('main')?.getBoundingClientRect().height||240)+'px';};
 qa.release=()=>{qa.hold=null;qa.holdStorage=false;const held=qa.held.splice(0);held.forEach(x=>x.reply());return held.length};

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { HostClient } from '@openchamber/sdk';
-import { EMPTY_LIVE, LiveWorkspace, coverageFor, liveLabel, type KnownWorktree, type LiveSnapshot } from '../../ui/shared/live.ts';
+import { EMPTY_LIVE, HOST_SUBSCRIPTIONS, LiveWorkspace, RESERVED_SUBSCRIPTIONS, coverageFor, liveLabel, type KnownWorktree, type LiveSnapshot } from '../../ui/shared/live.ts';
 import { BoardDerivation, filterOptions, NO_FILTERS, placeOf, projectsFor, type Filters } from '../../ui/shared/scope.ts';
 import { parsePlansPage } from '../../ui/shared/adapter.ts';
 import { plansPage, summary } from './fixtures.ts';
@@ -138,19 +138,20 @@ test('membership arrives without new reports, updates/removes, selects only owni
   h.emit('projects', '', { state: 'ready', projects }); await flush(); assert.equal(h.active.size, 0);
 });
 
-test('project removal and discovery cap keep unknown ownership honest; total host subscriptions never exceed 32', async () => {
+test('project removal and discovery cap keep unknown ownership honest; workspace streams leave the reserved host subscriptions free', async () => {
   const h = harness(); h.ws.start(); await flush();
   const many = Array.from({ length: 40 }, (_, i) => ({ id: `p${i}`, name: `Project ${i}`, directory: `/synthetic/p${i}` }));
   h.emit('projects', '', { state: 'ready', projects: many });
   h.ws.want(many.map((p) => p.id)); await flush();
-  assert.equal(h.ws.subscriptionCount, 32); assert.equal(h.peak, 32);
-  assert.equal(h.ws.snapshot.worktrees.size, 15); assert.equal(h.ws.snapshot.capped.length, 24);
+  assert.deepEqual([HOST_SUBSCRIPTIONS, RESERVED_SUBSCRIPTIONS], [32, 2], 'one for project knowledge, one for workflow runs');
+  assert.equal(h.ws.subscriptionCount, 30); assert.equal(h.peak, 30);
+  assert.deepEqual([...h.ws.snapshot.worktrees.keys()], many.slice(0, 13).map((p) => p.id), 'the first projects keep worktree discovery'); assert.equal(h.ws.snapshot.capped.length, 24);
   const retired = h.calls.find((c) => c.kind === 'worktrees' && c.id === 'p0')!;
   h.emit('projects', '', { state: 'ready', projects: many.slice(20) }); await flush();
   retired.cb({ state: 'ready', worktrees: [wa] });
-  assert.ok(!h.ws.snapshot.worktrees.has('p0')); assert.ok(h.peak <= 32);
+  assert.ok(!h.ws.snapshot.worktrees.has('p0')); assert.ok(h.peak <= 30);
   h.ws.restart(); await flush(); h.emit('projects', '', { state: 'ready', projects: many }); await flush();
-  assert.ok(h.peak <= 32);
+  assert.ok(h.peak <= 30);
   h.ws.dispose(); await flush(); assert.equal(h.active.size, 0);
 });
 

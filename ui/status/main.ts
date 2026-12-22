@@ -1,7 +1,9 @@
 import { mountSelect } from '@openchamber/sdk/ui';
-import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
+import { RECENT_SCOPES, startView } from '../shared/app.ts';
+import type { ViewContext } from '../shared/view-context.ts';
 import { age, button, el, testid } from '../shared/components.ts';
-import { emptyBlock, failureBlock, loadingBlock, retryRead } from '../shared/notices.ts';
+import { emptyBlock, failureBlock, loadingBlock, readRecovery, retryRead } from '../shared/notices.ts';
+import { recovers } from '../shared/focus-handoff.ts';
 import { allDone, planStatusWord, statusSeparator } from '../shared/plan-header.ts';
 import { PANEL_SURFACE_ID } from '../shared/config.ts';
 import { clockTime, formatCount, plural } from '../shared/format.ts';
@@ -15,6 +17,7 @@ import { contextListScope, contextScope, projectsFor } from '../shared/scope.ts'
 import { segmentedBar } from '../shared/primitives.ts';
 import { StatusSelection } from './selection.ts';
 import { projectStatus, type StatusProjection } from './projection.ts';
+import { FoldedSummary } from './folded-summary.ts';
 import { afterAnimationFrames, HeightSync } from '../shared/height.ts';
 import { scopeInbox } from '../shared/inbox.ts';
 import { planStatus, type PlanStatus } from '../shared/plan-status.ts';
@@ -60,6 +63,7 @@ const messages = {
     unavailable: '无法加载任务详情，请重试。', invalid: '就绪状态不可用。', incomplete: '部分前置任务不在此计划中。', focus: '受阻和进行中的任务',
   },
 } satisfies Record<InterfaceLanguage, Record<string, string | ((...args: never[]) => string)>>;
+const folded = new FoldedSummary();
 let heights: HeightSync | null = null;
 let reportAgeShown = false;
 let statusShown: PlanStatus | null = null;
@@ -103,12 +107,15 @@ startView<Ui>({
   scope: ({ session, directory }) => contextListScope(session?.id, directory),
   // The source-wide Needs you count only (no waiting times): its line opens the rail's inbox.
   needsYou: 'count',
-  onContext: (vc) => { enter(vc); },
+  onContext: (vc) => { enter(vc); folded.moved(vc); },
+  hostReadsReset: (vc) => { folded.reset(vc); },
+  readFailed: (vc) => { folded.updated(vc, primary(vc)); },
   refreshed: (vc) => {
     // Successful unchanged polls still cross wall-clock boundaries (the one-hour age line and
     // the seven-day Idle word). Invalidate only when either differs from the last paint,
     // through the data guard.
     const plan = primary(vc);
+    folded.refreshed(vc, plan);
     if (wantsReportAge(vc, plan) !== reportAgeShown || featuredStatus(vc, plan) !== statusShown) vc.invalidate();
   },
   wantProjects: (vc) => {
@@ -234,7 +241,7 @@ startView<Ui>({
     if (failure) {
       const failed = testid(el('div', 'ap-note', t.stale(clockTime(vc.lastGoodAt ?? env.now, env.locale))), 'stale-banner');
       failed.setAttribute('role', 'status');
-      button(failed, 'status-retry', compact.retry, retryRead(vc), 'ghost');
+      recovers(button(failed, 'status-retry', compact.retry, retryRead(vc), 'ghost'), readRecovery);
       box.append(failed);
     }
     if (p.detailUnavailable) box.append(testid(el('p', 'ap-note', compact.detailFailed), 'status-detail-unavailable'));
@@ -249,6 +256,7 @@ startView<Ui>({
     root.append(actions);
   },
   afterPaint(root, vc) {
+    folded.updated(vc, primary(vc));
     // Asked once per paint; re-sent a bounded number of times if the host leaves the frame unchanged.
     if (!heights) {
       const sync = heights = new HeightSync({ send: (h) => vc.host.setHeight(h), actual: () => innerHeight, visible: () => document.visibilityState !== 'hidden', afterFrames: afterAnimationFrames });

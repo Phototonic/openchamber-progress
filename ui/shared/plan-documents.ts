@@ -2,7 +2,7 @@
 import type { DocumentBody, HistoryEntry, PlanView, StoreRead } from './model.ts';
 import { PlanReadingMemory } from './refresh.ts';
 import { readDocument, readHistory, type ServiceHost } from './source.ts';
-import type { Loadable } from './app.ts';
+import type { Loadable } from './view-context.ts';
 
 type HistoryReading = { entries: HistoryEntry[]; gap?: boolean; truncated: boolean };
 /** What the recorded documents and histories need to know of the frame, and what they tell it. */

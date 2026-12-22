@@ -1,7 +1,7 @@
 // What a surface says instead of, or about, a plan: loading, failed, stale and empty states, the quiet
 // plans notice, and the diagnostics under Troubleshooting.
 import { mountBanner, mountEmpty, mountSpinner } from '@openchamber/sdk/ui';
-import type { Loadable, ViewContext } from './app.ts';
+import type { Handoff, Loadable, ViewContext } from './view-context.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { absoluteTime, clockTime } from './format.ts';
 import { attention, type Attention, type InvalidReason } from './readiness.ts';
@@ -13,6 +13,7 @@ import { quietCopy } from './quiet-plans.ts';
 import { button, el, recordedLabel, testid, type Env } from './components.ts';
 import type { Paint } from './reading-ui.ts';
 import { say, type CopyKey } from './view-copy.ts';
+import { recovers } from './focus-handoff.ts';
 
 export function quietNotice<U>(vc: ViewContext<U>) {
   const t = quietCopy(vc.env.locale), q = vc.quiet;
@@ -21,7 +22,7 @@ export function quietNotice<U>(vc: ViewContext<U>) {
   if (!text) return null;
   const box = testid(el('div', 'ap-note'), 'quiet-filter-note');
   const status = el('span', '', text); status.setAttribute('role', 'status'); box.append(status);
-  if (q.error === 'read' && !q.saving) button(box, 'quiet-filter-retry', t.retry, q.retry, 'ghost');
+  if (q.error === 'read' && !q.saving) recovers(button(box, 'quiet-filter-retry', t.retry, q.retry, 'ghost'), { heading: recoveredHeading, notice: deviceRecoveredNotice(vc) });
   return box;
 }
 
@@ -61,7 +62,7 @@ export function quietCheck<U>(vc: ViewContext<U>) {
 }
 
 /** Plain loading/error line for an on-demand part of a view. */
-export function partState(id: string, what: string, value: Loadable<unknown> | null, retry?: () => void, locale: InterfaceLanguage = 'en') {
+export function partState(id: string, what: string, value: Loadable<unknown> | null, retry?: () => void, locale: InterfaceLanguage = 'en', recovered: Handoff = partRecovery) {
   const slot = testid(el('div', 'ap-row ap-note'), id);
   slot.setAttribute('role', 'status');
   if (!value || value.state === 'loading') {
@@ -72,7 +73,8 @@ export function partState(id: string, what: string, value: Loadable<unknown> | n
       const b = el('button', 'ap-link', say('Try again', locale));
       b.type = 'button';
       b.addEventListener('click', retry);
-      slot.append(b);
+      // The part's own line stays while it is read again: only its content is a recovery.
+      slot.append(recovers(b, { ...recovered, heading: root => root.querySelector(`[data-testid="${id}"]`) ? null : recovered.heading!(root) }));
     }
   }
   return slot;
@@ -242,6 +244,12 @@ export const recoveredNotice = (vc: { env?: Pick<Env, 'locale'> }, locale: Inter
 /** The device-store retry's outcome: saved choices, not progress, came back. */
 export const deviceRecoveredNotice = (vc: { env?: Pick<Env, 'locale'> }) => (_h: HTMLElement, currentLocale: InterfaceLanguage = (vc.env?.locale as InterfaceLanguage | undefined) ?? 'en') =>
   say('Choices on this device are available again', currentLocale);
+export const setupRecovery: Handoff = { heading: root => root.querySelector<HTMLElement>('[data-testid="setup-status-heading"]'),
+  notice: (_h, locale = 'en') => say('Setup status is available again', locale) };
+/** Where a recovered list read leaves focus, whether Try again or an ordinary refresh brought it back. */
+export const readRecovery: Handoff = { heading: recoveredHeading, notice: recoveredNotice({}) };
+/** Where a recovered part of a plan leaves focus: the plan's title. */
+export const partRecovery: Handoff = { heading: root => root.querySelector<HTMLElement>('[data-testid="plan-title"]') ?? recoveredHeading(root), notice: recoveredNotice({}) };
 export const retryRead = (vc: { handoff: (h: { heading: (root: HTMLElement) => HTMLElement | null; notice: (heading: HTMLElement, locale?: InterfaceLanguage) => string }) => void; retry: () => void; env?: Pick<Env, 'locale'> }, locale: InterfaceLanguage = 'en') => () => {
   vc.handoff({ heading: recoveredHeading, notice: recoveredNotice(vc, locale) });
   vc.retry();
@@ -259,7 +267,7 @@ export function failureBlock(failure: ReadFailure, onRetry?: () => void, locale:
   const copy = failureCopy(failure.kind, locale);
   const body = rail && failure.kind === 'setup-refused' ? RAIL_SETUP_REFUSED[locale] : copy.body;
   mountBanner(slot, { tone: failure.kind === 'disconnected' || failure.kind === 'paused' || failure.kind === 'busy' ? 'warning' : 'error', title: copy.title, body, action: onRetry ? { label: say('Try again', locale), onClick: onRetry } : undefined });
-  return slot;
+  return recovers(slot, readRecovery);
 }
 
 /** Last good data stays visible, plainly marked as not current. */
@@ -267,7 +275,7 @@ export function staleBlock(failure: ReadFailure, lastGoodAt: number, locale: Int
   const slot = testid(el('div'), 'stale-banner');
   slot.setAttribute('role', 'status');
   mountBanner(slot, { tone: 'warning', title: say('Showing progress from {time}', locale, { time: clockTime(lastGoodAt, locale) }), body: say('{failure}. This may be out of date.', locale, { failure: failureCopy(failure.kind, locale).title }), action: { label: say('Try again', locale), onClick: onRetry } });
-  return slot;
+  return recovers(slot, readRecovery);
 }
 
 /** Authoritative empty or unscoped state; compact for Work Status, centered kit empty elsewhere. */

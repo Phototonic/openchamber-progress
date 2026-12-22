@@ -1,6 +1,6 @@
 // The frame of an OpenSpec change's map: its layout, controller and view, and the measured canvas.
 import type { PlanGraphItem } from '../../shared/progress.ts';
-import type { ViewContext } from './app.ts';
+import type { ViewContext } from './view-context.ts';
 import { el, testid } from './components.ts';
 import { mapCoarsePointer, mapFitLimit, mapFrameInset, type MapInteractionBinding } from './dependency-map-canvas.ts';
 import { CARD_METRICS, PAD } from './dependency-map-drawing.ts';

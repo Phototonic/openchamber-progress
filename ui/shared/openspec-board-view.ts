@@ -10,10 +10,12 @@ import {
   type ChangeIdentity, type ChangeSummary, type Completeness, type Gap, type ReasonCode, type RouteInfo, type RouteReason, type StageOrUnknown, type VersionCheckFailure,
 } from '../../shared/openspec.ts';
 import { button, el, markLineStarts, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
+import { recovers } from './focus-handoff.ts';
 import { loadingBlock } from './notices.ts';
 import { absoluteTime } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { icon } from './primitives.ts';
+import { openSpecRecovery, READ_AGAIN } from './openspec-recovery.ts';
 import { artifactProgress, groupByStage, labelFor, taskProgress, uncheckedTasks, type Label } from './openspec.ts';
 import { identityKey, type BoardViewModule, type ChangeHeaderSlot, type ListPage, type OpenSpecCalls, type Read, type ScopeFacts, type ScopeOption, type StageBoardSlot, type StageReading } from './openspec-shell.ts';
 
@@ -65,6 +67,7 @@ export const boardViewStrings = {
   whyVersionMismatchUnknown: t('openspec and its package give different version numbers', 'openspec и его пакет указывают разные версии', 'openspec 报告的版本与安装包中的版本不一致'),
   whyFolder: t('openspec cannot be used for this folder', 'openspec нельзя использовать для этой папки', '无法对此文件夹使用 openspec'),
   whyFailed: t('openspec stopped with an error', 'openspec завершился с ошибкой', 'openspec 运行出错'),
+  whyNotStarted: t('openspec was not started because of a file it would read', 'openspec не запускался из-за файла, который он стал бы читать', '由于 openspec 会读取的某个文件，未启动 openspec'),
   whyVersionFailed: t('the openspec version check failed', 'не удалось проверить версию openspec', 'openspec 版本检查失败'),
   whyVersionTimedOut: t('the openspec version check timed out', 'истекло время ожидания проверки версии openspec', 'openspec 版本检查超时'),
   whyVersionOverflow: t('the openspec version check returned too much data', 'проверка версии openspec вернула слишком много данных', 'openspec 版本检查返回的数据过多'),
@@ -75,7 +78,7 @@ export const boardViewStrings = {
   refresh: t('Refresh', 'Обновить', '刷新'),
   justNow: t('just now', 'только что', '刚刚'),
   minutesAgo: t('{n} min ago', '{n} мин назад', '{n} 分钟前'),
-  refreshed: t('OpenSpec changes read again', 'Изменения OpenSpec прочитаны заново', '已重新读取 OpenSpec 变更'),
+  refreshed: READ_AGAIN,
   chooserName: t('Change {name}, {stage}. Choose another change', 'Изменение {name}, {stage}. Выбрать другое изменение', '变更 {name}，{stage}。选择其他变更'),
   // Not in the approved table: continuation, the reason a chosen change was not opened, and the route of an archived
   // change, which is always read from its files (the approved files sentence, said of the archived change).
@@ -139,8 +142,12 @@ export function routeSentence(route: RouteInfo, locale: InterfaceLanguage, reaso
   if (route.kind === 'command' && !route.limitedToDefaultSchema && route.version !== null) return say('byCommand', locale, { v: route.version });
   if (reasons.includes('archived-from-files')) return say('byFilesArchived', locale);
   const files = say('byFiles', locale);
-  // A command that was used and stopped with an error: what the files gave is shown beside it.
-  if (route.kind === 'command') return `${files}${reasonJoin(locale)}${say('whyFailed', locale)}`;
+  if (route.kind === 'command') {
+    // Its own failure comes first: the files read in its place can add their own reasons. Without one it never started,
+    // because a file it would read was refused, or its name is one the command never receives.
+    const why = reasons.some(r => isVersionCheckFailure(r) || r === 'request-timed-out') ? 'whyFailed' : reasons.some(r => FILE_REASONS.includes(r)) ? 'whyNotStarted' : null;
+    return why === null ? files : `${files}${reasonJoin(locale)}${say(why, locale)}`;
+  }
   if (route.reason === 'version-check-failed') {
     const cause = reasons.find(isVersionCheckFailure);
     return `${files}${reasonJoin(locale)}${say(cause ? VERSION_FAILURE_WORDS[cause] : 'whyVersionFailed', locale)}`;
@@ -355,11 +362,13 @@ function rowsList(changes: ChangeSummary[], slot: StageBoardSlot, stage: StageOr
   return ul;
 }
 
-function failedBlock(id: string, retryId: string, retry: () => void, locale: InterfaceLanguage) {
+const STAGE_LOADING = '[data-testid="openspec-stage-board"] [data-testid="state-loading"]';
+
+function failedBlock(id: string, retryId: string, retry: () => void, locale: InterfaceLanguage, ...landing: string[]) {
   const box = testid(el('div', 'ap-os-state'), id);
   box.setAttribute('role', 'alert');
   box.append(el('p', 'ap-note', say('readFailed', locale)));
-  button(box, retryId, say('tryAgain', locale), retry, 'outline');
+  recovers(button(box, retryId, say('tryAgain', locale), retry, 'outline'), openSpecRecovery(STAGE_LOADING, ...landing));
   return box;
 }
 
@@ -368,7 +377,7 @@ function continuation(page: ListPage, archived: boolean, slot: StageBoardSlot): 
   const { locale } = slot;
   const prefix = archived ? 'openspec-archived-more' : 'openspec-more';
   if (page.more === 'loading') return loadingBlock(locale);
-  if (typeof page.more === 'object') return failedBlock(`${prefix}-failed`, `${prefix}-retry`, () => slot.stage.more(archived), locale);
+  if (typeof page.more === 'object') return failedBlock(`${prefix}-failed`, `${prefix}-retry`, () => slot.stage.more(archived), locale, ...(archived ? ['openspec-archived-toggle'] : []));
   if (page.next === null) return null;
   const box = el('div', 'ap-os-more');
   button(box, prefix, say('showMore', locale), () => slot.stage.more(archived), 'ghost');
@@ -418,7 +427,7 @@ function archivedGroup(changes: ChangeSummary[], slot: StageBoardSlot): HTMLElem
     if (stage.archived === null) stage.openArchived();
   });
   if (read?.state === 'loading') fold.append(loadingBlock(locale));
-  else if (read?.state === 'failed') fold.append(failedBlock('openspec-archived-failed', 'openspec-archived-retry', slot.calls.refreshList, locale));
+  else if (read?.state === 'failed') fold.append(failedBlock('openspec-archived-failed', 'openspec-archived-retry', slot.calls.refreshList, locale, 'openspec-archived-toggle'));
   else if (page) {
     // The archive is its own listing: its count is qualified here, by the same rules as the route line's.
     const notRead = unreadFiles(page.changes.flatMap(c => c.gaps));

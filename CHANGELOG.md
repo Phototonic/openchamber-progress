@@ -4,6 +4,40 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-22
+
+The minimum supported OpenChamber version rises from 2.8.2 to 2.10.2; OpenCode 2.2.4 stays the minimum. Protocol and schema stay at version 2. Two new read-only host capabilities, `knowledge` and `workflows`, need approval after the update; the extension is off until then.
+
+### Added
+
+- Name the OpenChamber plans a session came from in the panel and board, and show a project's OpenChamber plans and to-dos read-only on the board (#420, #423).
+- Show the OpenChamber workflow runs of the session on screen, with phase, agents and a way to open the exact run. They never count as plan progress (#424).
+- Show a progress report in the chat as a card that opens exactly its plan (#425).
+- Show the task count and reading time beside the folded Work Status section on hosts that report `features.statusSummary` (#426).
+- Show the size of the progress database in Setup, compact it with SQLite's `VACUUM`, and remove old clean-up backups after a confirmation (#417).
+
+### Changed
+
+- Require OpenChamber 2.10.2. Build with `@openchamber/sdk` 2.11.1 and `@opencode/plugin` 2.5.1. Two host subscriptions are reserved for the new reads, so linked-worktree discovery covers 13 projects on the board and 25 in the sidebar (#420, #426).
+- Match the Work Status section to the host's own sidebar sections, plain and as cards, and follow the interface size (#418).
+- Keep keyboard focus when an error clears by itself and during OpenSpec retries, and say when an OpenSpec command was not started (#416, #419).
+
+### Fixed
+
+- Mark an open sub-agent run as replaced when later evidence for the same child session stands for it, so a continued sub-agent no longer stays on Running (#421).
+- Make **Show current session** work on OpenChamber 2.10 and later, which ties the open panel to the clicked session. For a session of another project, ask to close and reopen the panel (#427).
+- Recover the Store after a process was killed in the middle of a commit, and start a companion that met a locked Store with a later report (#417).
+- Keep Needs you open on the board when the choices saved on the device cannot be read (#419).
+
+### Removed
+
+- Unused legacy setup rendering, helpers, styles and copy (#416, #419).
+
+### Verification
+
+- Run the release, update, marks and mention journeys on both pinned hosts, and add the advisory `verify:newest` check with pictures against the newest published OpenChamber (#422, #427).
+- Let the maintainer record a written exception to the two-week wait for one pinned host version. OpenChamber 2.10.2 and 2.11.1 and OpenCode 2.6.6 carry one for this release (#420, #422).
+
 ## [1.12.2] - 2026-12-22
 
 OpenChamber 2.8.2 and OpenCode 2.2.4 remain the minimum supported versions. Protocol and schema stay at version 2, with no new permission.
