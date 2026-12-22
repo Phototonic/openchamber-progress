@@ -1,7 +1,7 @@
 // What a surface says instead of, or about, a plan: loading, failed, stale and empty states, the quiet
 // plans notice, and the diagnostics under Troubleshooting.
 import { mountBanner, mountEmpty, mountSpinner } from '@openchamber/sdk/ui';
-import type { Handoff, Loadable, ViewContext } from './app.ts';
+import type { Handoff, Loadable, ViewContext } from './view-context.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { absoluteTime, clockTime } from './format.ts';
 import { attention, type Attention, type InvalidReason } from './readiness.ts';

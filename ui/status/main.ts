@@ -1,5 +1,6 @@
 import { mountSelect } from '@openchamber/sdk/ui';
-import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
+import { RECENT_SCOPES, startView } from '../shared/app.ts';
+import type { ViewContext } from '../shared/view-context.ts';
 import { age, button, el, testid } from '../shared/components.ts';
 import { emptyBlock, failureBlock, loadingBlock, readRecovery, retryRead } from '../shared/notices.ts';
 import { recovers } from '../shared/focus-handoff.ts';

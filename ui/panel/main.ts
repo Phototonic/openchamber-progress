@@ -1,5 +1,6 @@
 import { restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
-import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
+import { RECENT_SCOPES, startView } from '../shared/app.ts';
+import type { ViewContext } from '../shared/view-context.ts';
 import { RecentMemory } from '../shared/refresh.ts';
 import { button, el, narrowSurface, testid } from '../shared/components.ts';
 import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, quietNotice, deviceRecoveredNotice, recoveredHeading, recoveredNotice, readRecovery, retryRead, staleBlock, quietEmpty } from '../shared/notices.ts';

@@ -9,7 +9,7 @@ import { startGuest } from './guest.ts';
 import { loadUi } from './ui-modules.ts';
 import * as source from '../../ui/shared/source.ts';
 import { contextListScope } from '../../ui/shared/scope.ts';
-import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
+import type { ViewContext, ViewSpec } from '../../ui/shared/view-context.ts';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import { GUEST_REQUEST_TIMEOUT_MS } from '@openchamber/sdk';
 import type { ReadFailure } from '../../ui/shared/source.ts';

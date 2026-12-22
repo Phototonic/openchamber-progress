@@ -4,7 +4,7 @@ import { retireReadingUi } from './reading-ui.ts';
 import type { ReadingState } from './model.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { anchorOf, applyAnchor, COMPLETE_TASKS, coverageFocus, coverageLanding, emptyFocus, FOCUSABLE, focusKey, focusOwner, LIST_FILTER, logicalOf, READING, restoreLogical, TASKS_HEADING, type Anchor, type FocusKey, type Logical } from './focus-targets.ts';
-import type { ReadingView } from './app.ts';
+import type { ReadingView } from './view-context.ts';
 
 /** What reading continuity needs to know of the frame, and what it tells it. */
 interface ReadingContinuityDeps {

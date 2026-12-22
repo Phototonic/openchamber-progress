@@ -1,5 +1,5 @@
 import { button, el, testid } from './components.ts';
-import type { ViewContext } from './app.ts';
+import type { ViewContext } from './view-context.ts';
 import type { PlanView } from './model.ts';
 import { cleanupClosed, cleanupFeedback, tidyCopy, selectionCopy, type PlanSelection, type TidyState } from './cleanup.ts';
 import { resolveLanguage } from './i18n.ts';

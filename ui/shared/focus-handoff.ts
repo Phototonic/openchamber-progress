@@ -1,7 +1,7 @@
 // Focus hand-off after a control that removes itself by acting (docs/ui/shared.md, Repainting).
 import type { InterfaceLanguage } from './i18n.ts';
 import { CSS_ESCAPE, FOCUSABLE, focusKey, focusOwner, type FocusKey } from './focus-targets.ts';
-import type { Handoff } from './app.ts';
+import type { Handoff } from './view-context.ts';
 
 const HANDOFF_EN = { focusSuffix: (notice: string, name: string) => `${notice}, so focus moved to ${name}.` };
 const HANDOFF_RU: typeof HANDOFF_EN = { focusSuffix: (notice, name) => `${notice}; фокус перемещён к разделу «${name}».` };

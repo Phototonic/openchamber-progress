@@ -3,7 +3,7 @@
 // updates or removes a permanent global plugin.
 import { mountBanner, mountCheckbox, mountTextField } from '@openchamber/sdk/ui';
 import type { SetupAction } from './adapter.ts';
-import type { ViewContext } from './app.ts';
+import type { ViewContext } from './view-context.ts';
 import { button, el, testid } from './components.ts';
 import { recovers } from './focus-handoff.ts';
 import { partState, setupRecovery } from './notices.ts';

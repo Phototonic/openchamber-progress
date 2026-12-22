@@ -8,7 +8,7 @@ import { scopeInbox, type InboxModel, type InboxPanel } from './inbox.ts';
 import { hiddenItemKey, type ViewSurface } from './device-view-state.ts';
 import { canOpen, coverageFor } from './live.ts';
 import { elapsedAt, type BlockerCategory, type InboxRowView, type PlanView } from './model.ts';
-import type { Handoff, ReadingView } from './app.ts';
+import type { Handoff, ReadingView } from './view-context.ts';
 import { recovers } from './focus-handoff.ts';
 import { deviceRecoveredNotice, recoveredHeading, recoveredNotice } from './notices.ts';
 import { warningLine } from './primitives.ts';

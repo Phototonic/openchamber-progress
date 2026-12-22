@@ -1,6 +1,6 @@
 // The Insights page: measurements of the closed plans the board shows, six at a time.
 import { readPlanInsights } from '../shared/source.ts';
-import type { ViewContext } from '../shared/app.ts';
+import type { ViewContext } from '../shared/view-context.ts';
 import { button, el, testid } from '../shared/components.ts';
 import { recovers } from '../shared/focus-handoff.ts';
 import { loadingBlock, recoveredNotice } from '../shared/notices.ts';
