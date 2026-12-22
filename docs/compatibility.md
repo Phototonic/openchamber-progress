@@ -150,6 +150,9 @@ Normal setup approves **Add a plugin to OpenCode** and then chooses a private St
   first ordinary data read. Status reads made only by Setup can show the old one until then.
 - **Not now** on a new permission leaves the new files installed and the whole extension off. It is not a
   rollback: the old version does not come back.
+- **Between a Git update and the new approval** the host hides every entry and mark, unloads the companion
+  and stops the old service, but keeps the permissions it had granted. On 2.10.2 a direct call to the host's
+  service route can therefore still start the new service. Nothing the user sees makes that call.
 - **Update offers.** The host decides them. A fixed tag or branch does not follow others, a new commit
   with the same version gives no offer, and a check installs nothing. A failed update keeps the old
   bytes and state. Agent Progress makes no version request of its own. The compatibility route from
@@ -158,6 +161,7 @@ Normal setup approves **Add a plugin to OpenCode** and then chooses a private St
 The real web journeys run with `tests/fixtures/managed-companion-host.ts` and
 `tests/fixtures/native-extension-updates-host.ts`, each with a fresh synthetic home, a loopback-only
 network and a scripted provider. They passed on Linux web, not on desktop or Windows.
+The update journey starts from the released 1.12.2 package, so the repository needs its `v1.12.2` tag.
 
 ## Real-host checks
 
