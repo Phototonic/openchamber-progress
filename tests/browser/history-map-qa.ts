@@ -17,7 +17,11 @@ await checkReadingSurfaces(fx => {
   write('revise', { items: [...items, { ...reused, title: 'Replacement check' }] });
 }, async ({ frame, run, guest, wait, click, key, hook, node, screenshot, enableTouch, tap, fx }) => {
   if (frame === 'panel') await enableTouch();
-  await run(`qa.show(['${frame}'],${frame === 'panel' ? 360 : 1200})`);
+  // A settled map is not read again, and it may settle before History opens: reload with its reads failing.
+  await guest('w.__before=true');
+  await run(`qa.fail=[{frame:'${frame}',path:'/v1/plan-graph'}];qa.show(['${frame}'],${frame === 'panel' ? 360 : 1200});qa.reload('${frame}')`);
+  await wait('!w.__before && d.body != null');
+  if (frame === 'page') await click('[data-testid="plan-row-P-map"][data-source="source-alpha"]');
   const history = hook('plan-view-history') + ' button';
   await click(history);
   // The board updates the shared plan before the rail becomes visible again.
@@ -33,10 +37,10 @@ await checkReadingSurfaces(fx => {
     assert.equal(await guest(node(history) + ".getAttribute('aria-pressed')"), 'true');
   };
   const selected = (id: string) => node(hook('map-card-' + id)) + "?.getAttribute('aria-current') === 'true'";
-  await run(`qa.fail=[{frame:'${frame}',path:'/v1/plan-graph',once:true}]`);
   await guest(node(hook(origin)) + '.focus()');
   await key('Enter');
   await wait(node(hook(origin)) + "?.parentElement.textContent.includes('could not be verified')");
+  await run('qa.fail=[]');
   await checkReturn(origin);
   await guest(node(hook(origin)) + '.focus()');
   await key('Enter');
