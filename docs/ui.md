@@ -45,6 +45,7 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `model.ts`, `progress-projection.ts`, `dependency-derivation.ts`, `readiness.ts` | Pure view model and readiness |
 | `components.ts`, `primitives.ts`, `overlay.ts`, `*style.ts`, `phone-layout.ts` | Small DOM pieces and styles |
 | `progress-shell.ts`, `reading-ui.ts` | Frame around a plan: menus, panels, open explanations |
+| `plan-pane.ts` | One builder of Map, List, Document and History for the rail and the board |
 | `plan-detail.ts`, `plan-header.ts`, `plan-links.ts`, `task-rows.ts`, `completion-view.ts` | One plan's task list, heading, sessions and rows |
 | `document-view.ts`, `history-view.ts`, `notices.ts`, `view-copy.ts` | Document, History, loading and failure notices, and their words |
 | `live.ts`, `scope.ts`, `census*.ts`, `runs.ts`, `subagents.ts` | Host sessions, placement and sub-agents |

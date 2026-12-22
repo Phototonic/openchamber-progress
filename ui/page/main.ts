@@ -1,14 +1,11 @@
-import { historyMapReading, restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
+import { restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
 import { closedPlanInsights } from '../shared/closed-plan-insights.ts';
-import { taskHistoryReading } from '../shared/task-history-reading.ts';
-import { revisionHistory } from '../shared/revision-history-reading.ts';
 import { mountLiveSelect, preserveLiveSelects } from '../shared/live-select.ts';
 import { startView, type ViewContext } from '../shared/app.ts';
 import { button, el, narrowSurface, testid } from '../shared/components.ts';
-import { documentBlock, documentView } from '../shared/document-view.ts';
 import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, partState, retryRead, staleBlock, quietCheck, quietEmpty, quietNotice } from '../shared/notices.ts';
-import { planDetail } from '../shared/plan-detail.ts';
-import { planPicker, listFilterFor } from '../shared/plan-header.ts';
+import { planPane } from '../shared/plan-pane.ts';
+import { planPicker } from '../shared/plan-header.ts';
 import { peopleBlock } from '../shared/plan-links.ts';
 import { ProgressShell } from '../shared/progress-shell.ts';
 import { revealCurrentTask } from '../shared/task-rows.ts';
@@ -33,7 +30,7 @@ import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
 import { createMapFrame } from '../shared/dependency-map-frame.ts';
 import { missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-speech.ts';
-import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView } from '../shared/default-view.ts';
+import { DefaultViewChoice, resolveDefaultView, viewReadingKey } from '../shared/default-view.ts';
 import { moreMenu, warningLine, type MoreMenuItem } from '../shared/primitives.ts';
 import { CompactInbox, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
@@ -954,82 +951,44 @@ function openHit(vc: ViewContext<Ui>, v: SearchViewState, hit: SearchHitView, ta
   vc.setUi({ selected: hit.plan.key, tab: 'progress', reveal: nextReveal() });
 }
 
-/** Progress / Document / History of one selected plan (board browsing and search alike). */
+/** One selected plan's views (board browsing and search alike). */
 function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, compareSession: string | null) {
   const { env, ui } = vc;
   // Keep count observations current even when a surface panel replaces the ordinary DOM.
   const runRequest = vc.read && (ui.tab === 'progress' || ui.tab === 'map') ? runClaim(vc.read, plan.ownerSessionId, plan) : null;
   const census = trusted(plan, env) ? censusFor(plan.ownerSessionId, plan.directory, vc.live) : null;
+  // One run visit for this plan's verified coordinator, shared by the separate roster and map cards.
   const runs = runRequest && trusted(plan, env) ? vc.runs(runRequest, census ?? undefined) : null;
   if (surface(detail, vc, plan)) { detail.append(cleanupBlock(vc, plan)); return; }
-  const navigation = historyMapReading(vc, plan, item => { boardMap.enter(item); chooseTab(vc, 'map'); }, () => chooseTab(vc, 'history'));
-  const change = (mode: DetailView) => {
-    if (mode === 'history' && navigation?.visiting) { navigation.back(); return; }
-    navigation?.cancel();
-    if (mode === 'list' && ui.tab === 'map') { boardMap.leave(true); return; }
-    if (mode === 'map') boardMap.enter(); else boardMap.leave();
-    chooseTab(vc, mode === 'list' ? 'progress' : mode);
-  };
-  const retrospective = taskHistoryReading(vc, plan, () => chooseTab(vc, 'history'), navigation?.link);
-  const viewSwitch = shell.switchView(ui.tab === 'progress' ? 'list' : ui.tab, change, env.locale, listFilterFor(vc.reading, plan, vc.detail(plan), viewChoice.current.pending));
-  if (ui.tab !== 'map') detail.append(viewSwitch);
-  detail.dataset.readingMode = ui.tab;
-  const docHooks = { get: () => vc.document(plan), request: () => vc.requestDocument(plan) };
-  // One run visit for this plan's verified coordinator, shared by the separate roster and map cards.
-  // One line under the plan that expands in place; a failed run read stays visible beside it.
-  const roster = () => (census && vc.read ? subagentLine({
-    surface: 'page', plan, census, facts: planFacts(plan, vc.detail(plan), env.boundSource),
-    runs, verified: true, currentSession: null, liveSeq: vc.live.seq, env,
-  }) : null);
-  if (ui.tab === 'map') {
-    const host = testid(el('div', 'ap-map-host'), 'map-host');
-    detail.append(host);
-    const result = boardMap.paint(host, vc, { plan, viewSwitch, scope: readingScope(vc), runs: runRequest ? { request: runRequest.request, panel: runs } : null, census: censusFor(plan.ownerSessionId, plan.directory, vc.live) });
-    navigation?.map(host, result);
-  } else if (ui.tab === 'document') {
-    const document = documentBlock(plan, env, 'inline', docHooks);
-    const comparison = vc.read ? captureComparisonBlock(captures.claim({
+  planPane(detail, vc, plan, {
+    view: ui.tab === 'progress' ? 'list' : ui.tab, choose: view => chooseTab(vc, view === 'list' ? 'progress' : view),
+    pending: viewChoice.current.pending, shell, map: boardMap, mapShown: ui.tab === 'map', switchable: true, scope: readingScope(vc), compareSession,
+    runs: runRequest ? { request: runRequest.request, panel: runs } : null,
+    census: () => censusFor(plan.ownerSessionId, plan.directory, vc.live),
+    comparison: () => vc.read && captureComparisonBlock(captures.claim({
       owner: JSON.stringify([ownerOf(vc),vc.ui.search?.key ?? null,vc.ui.filters]),
       request: { storeId: vc.read.storeId, binding: vc.read.binding, source: plan.sourceId, plan: plan.id, cleanupRev: plan.cleanup?.revision ?? 0 },
       revision: plan.revision, capable: vc.health?.documentCaptureComparison === 1,
-    }), env.locale) : undefined;
-    detail.append(documentView(detail, env.locale, shell.documentBack(change), document, comparison ?? undefined));
-  } else if (ui.tab === 'history') {
-    const article = testid(el('article', 'ap-plan'), `plan-${plan.id}`);
-    article.dataset.source = plan.sourceId;
-    if (!vc.history(plan)) vc.requestHistory(plan);
-    const notice = navigation.historyNotice();
-    if (notice) article.append(notice);
-    // Full-page History only: the digest sits above the existing metadata Revisions.
-    const panel = shownDigest = vc.digest(plan);
-    if (panel) {
-      shell.reviewedThrough(panel.reviewedThrough);
-      article.append(digestBlock(panel, env, (item, title) => { pendingTask = { key: plan.key, item, title, stage: 'detail', origin: 'history' }; panel.announce(said(messages.en.opening(title), messages.ru.opening(title), messages['zh-CN'].opening(title))); }, navigation.link));
-    }
-    const current = vc.detail(plan);
-    if (vc.health?.planInsights === 1 && current?.state === 'ready') {
-      const insights = closedPlanInsights(plan, current.value, env.locale);
-      if (insights) article.append(insights);
-    }
-    const task = current?.state === 'ready' && retrospective.taskPicker(current.value);
-    if (task) article.append(task);
-    article.append(revisionHistory(vc, plan, navigation?.link));
-    detail.append(article);
-  } else {
-    // D8 wiring (S2-H): pass `pending: true` while this reading's default view is undecided, so
-    // only the loading placeholder paints (no complete rows) until Progress or Map is settled.
-    const article = planDetail(plan, env, {
-      detail: vc.detail(plan), retryDetail: vc.retry, document: docHooks,
-      taskHistory: retrospective.open,
-    }, { document: 'omit', compareSession, reading: vc.reading, pending: viewChoice.current.pending, shell: true });
-    // An explicit task focus/reveal or pointer selection here is what the Map tab opens on.
-    boardMap.listTargets(article);
-    detail.append(article);
-    // Rooted in this plan's verified coordinator session; a plan from another setup borrows nothing.
-  }
-  const r = roster(); if (r) detail.append(r);
-  // Incomplete-count indicator mounts last, after the roster.
-  detail.append(cleanupBlock(vc, plan));
+    }), env.locale),
+    historyLead: (article, link) => {
+      const panel = shownDigest = vc.digest(plan);
+      if (panel) {
+        shell.reviewedThrough(panel.reviewedThrough);
+        article.append(digestBlock(panel, env, (item, title) => { pendingTask = { key: plan.key, item, title, stage: 'detail', origin: 'history' }; panel.announce(said(messages.en.opening(title), messages.ru.opening(title), messages['zh-CN'].opening(title))); }, link));
+      }
+      const current = vc.detail(plan);
+      if (vc.health?.planInsights === 1 && current?.state === 'ready') {
+        const insights = closedPlanInsights(plan, current.value, env.locale);
+        if (insights) article.append(insights);
+      }
+    },
+    // One line under the plan that expands in place; a failed run read stays visible beside it. Rooted in
+    // this plan's verified coordinator session; a plan from another setup borrows nothing.
+    roster: () => census && vc.read ? subagentLine({
+      surface: 'page', plan, census, facts: planFacts(plan, vc.detail(plan), env.boundSource),
+      runs, verified: true, currentSession: null, liveSeq: vc.live.seq, env,
+    }) : null,
+  });
 }
 
 function filterBar(filters: Filters, options: { projects: Option[]; worktrees: Option[]; sessions: Option[] }, setFilter: (patch: Partial<Filters>) => void, locale: string) {
