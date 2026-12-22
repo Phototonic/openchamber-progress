@@ -92,6 +92,8 @@ const withoutTurnObservations = (r: StoreRead): StoreRead => r.plans.some(p => p
   ? { ...r, plans: r.plans.map(({ turnObservation: _turn, ...p }) => p) } : r;
 export const RETRY_MS = 8000;
 export const RECENT_SCOPES = 8;
+/** Plans whose details and confirmed tokens stay cached after the reader leaves them. */
+const PART_PLANS = 8;
 /** Cadence of the one in-place label ticker (ages and whole-minute elapsed times). */
 const LABEL_TICK_MS = 30_000;
 // A repaint replaces the root, which would restart each reported-progress animation. Starting them
@@ -629,6 +631,21 @@ export function startView<U>(spec: ViewSpec<U>) {
   // Reported durations belong to the selected rail/board reading, never Work Status.
   const asksDurations = spec.surface !== 'status';
   let listReads = 0;
+  /** A shown plan whose detail or token refresh failed repaints so it is retried; one the reader left never does. */
+  const wantedDetailFailed = () => {
+    const vc = context();
+    return !!vc.read && spec.wantDetails(vc).some(p => { const d = details.get(p.key); return d?.value.state === 'error' || d?.tokenRead !== undefined; });
+  };
+  /** Keeps the most recently shown plans' details and confirmed tokens; a wanted plan or a read in flight is never evicted. */
+  function trimDetails(vc: ViewContext<U>) {
+    const wanted = new Set([...spec.wantDetails(vc), ...spec.refreshDetails?.(vc) ?? []].map(p => p.key));
+    for (const key of wanted) { const d = details.get(key); if (d) { details.delete(key); details.set(key, d); } }
+    const busy = (key: string) => { const d = details.get(key); return wanted.has(key) || headReads.has(key) || d?.value.state === 'loading' || !!d?.refreshing; };
+    for (const cache of [details, confirmedTokens]) for (const key of cache.keys()) {
+      if (cache.size <= PART_PLANS) break;
+      if (!busy(key)) cache.delete(key);
+    }
+  }
   const documents = new PlanReadingMemory<Loadable<DocumentBody>>();
   const histories = new PlanReadingMemory<Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }>>();
   let setup: Loadable<SetupView> | null = null;
@@ -1184,7 +1201,7 @@ export function startView<U>(spec: ViewSpec<U>) {
           if (result.relations) adoptSearchRelations(result.relations);
           refreshDetails(generation, false);
         }
-        if (failure || [...details.values()].some((d) => d.value.state === 'error')) versions.data++;
+        if (failure || wantedDetailFailed()) versions.data++;
         // Same setup recheck as a list refresh: a pending reload notice clears once the service observes it.
         if (setupRefreshDue()) loadSetup();
         failure = null; lastGoodAt = Date.now();
@@ -1280,7 +1297,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (cancellation?.afterRefresh()) versions.data++;
       refreshDetails(generation);
       // A failed waiting-delegation refresh is retried on the same terms.
-      if ([...details.values()].some((d) => d.value.state === 'error' || d.tokenRead !== undefined)) versions.data++;
+      if (wantedDetailFailed()) versions.data++;
       // Only a complete, current-generation list read for a real scope is remembered.
       // Turn observations are evidence for this reply only: a remembered scope never repaints one.
       if (scope && nextRead && identity) { const kept = withoutTurnObservations(nextRead); memory.set(memoryKey(key), { read: kept, sig: kept === nextRead ? sig : JSON.stringify([key, nextHealth, kept]), health: nextHealth, at: Date.now() }); }
@@ -2018,6 +2035,12 @@ export function startView<U>(spec: ViewSpec<U>) {
   // A detail refresh may paint a loading gap before rebuilding the same task preview.
   let taskSelection: { reading: Reading | null; item: string | undefined; generation: string | undefined; value: string; start: number; end: number; direction: 'forward' | 'backward' | 'none'; top: number } | null = null;
   let scrolls = new Map<string, { top: number; beforeGap: number }>();
+  /** The one timer that re-checks a held background paint. */
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  function wakeAfter(ms: number) {
+    if (holdTimer) clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => { holdTimer = null; schedule(); }, ms);
+  }
   function render() {
     if (!ctx || disposed) return;
     cancellation?.sync();
@@ -2035,9 +2058,10 @@ export function startView<U>(spec: ViewSpec<U>) {
     // independent SDK picker, they must not stall freshness/capture/cleanup updates,
     // including while one of their nested SDK selects is expanded.
     if (contextGeneration === paintedContextGeneration && versions.ui === paintedUi && [...mount!.querySelectorAll('[aria-haspopup][aria-expanded="true"]')].some(popup => !popup.closest('[data-live-popup]') && !popup.closest('.ap-more'))) {
-      setTimeout(schedule, 300);
+      wakeAfter(300);
       return;
     }
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
     // A passive default resolution is a background paint, not an explicit UI
     // activation: honor the existing open-picker boundary before applying it.
     const presentation = spec.prepareUi?.(context());
@@ -2316,6 +2340,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (vc.read) loadDetails(spec.wantDetails(vc));
     const keep = spec.retainParts?.(vc);
     if (keep) retainParts(keep);
+    if (vc.read) trimDetails(vc);
     spec.afterPaint?.(root, vc, pageScroll, previousFocus);
     openspec?.afterPaint(root);
     // Last: it only fills in what the frame's own focus restoration above did not carry across.
@@ -2574,6 +2599,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     html.dataset.apHidden = '';
     gate.stop();
     if (timer) clearTimeout(timer);
+    if (holdTimer) clearTimeout(holdTimer);
     planLabels();
     live.dispose();
     memory.clear();
