@@ -18,7 +18,7 @@ import {
   OPENSPEC_LIMITS, TEXT_CAPS, blockedTaskCounts, capText, cleanReadingText, isEntryName, isOpenSpecName, isPlainVersion, isRelativePath, isTestedRelease, isVersionCheckFailure,
   type ApplyState, type CommandApply, type CommandArtifact, type CommandListRow, type CommandResolver, type CommandResult,
   type CommandRefusal, type CommandRoute, type CommandStatus, type ConfinedReader, type ConfinedRoot, type IncompleteReason, type OpenRoot, type ReadScope,
-  type RunFolderClearResult, type RunFolderDiagnostic, type ServiceOnlyStore, type TaskCounts, type VersionCheckFailure,
+  type RouteReason, type RunFolderClearResult, type RunFolderDiagnostic, type ServiceOnlyStore, type TaskCounts, type VersionCheckFailure,
 } from '../shared/openspec.ts';
 import {
   STOP_LIMITS, comparable, createProcessRunner, pathOf, systemResolvePath,
@@ -90,7 +90,7 @@ export interface RunnerOptions {
   observe?: (event: RunnerEvent) => void;
 }
 
-export type CommandRunner = CommandRoute & Pick<ProcessRunner, 'drain' | 'shutdown'>;
+export type CommandRunner = CommandRoute & Pick<ProcessRunner<RouteReason>, 'drain' | 'shutdown'>;
 
 // ---------------------------------------------------------------------------------------------
 // Pure helpers: reported paths
@@ -311,7 +311,7 @@ export function taskCountsOf(apply: CommandApply, status?: Pick<CommandStatus, '
 // ---------------------------------------------------------------------------------------------
 
 type RunFacts = { directory: string; linkSpellings: readonly string[] };
-type Outcome = CommandOutcome<unknown, IncompleteReason>;
+type Outcome = CommandOutcome<unknown, RouteReason, IncompleteReason>;
 
 type VersionVerdict = { state: 'ok'; version: string } | ({ state: 'unsupported' } & CommandRefusal);
 type Cached = VersionVerdict | { state: 'failed'; reason: VersionCheckFailure; expires: number };
@@ -334,7 +334,7 @@ export function createCommandRunner(options: RunnerOptions): CommandRunner {
   }
   const resolvePath = options.resolvePath ?? systemResolvePath;
   const runner = createProcessRunner({
-    platform, env, resolver,
+    platform, env, resolver, programs: ['openspec', 'node'],
     passed: flavor === 'win32' ? WINDOWS_PASSED : POSIX_PASSED,
     switches: ENVIRONMENT_SWITCHES,
     reportsError: reply => isObject(reply) && reportsError(reply),

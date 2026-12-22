@@ -29,6 +29,12 @@ export const MAX_SEARCH_ENTRIES = 256;
 /** A folder with this name holds version-manager shims, never the program itself. */
 const SHIM_FOLDER = 'shims';
 
+export type ResolvedProgram = Extract<ResolvedCommand, { ok: true }>;
+/** Resolves one tool. `Refusal` holds that tool's own reason codes. */
+export interface ToolResolver<Refusal extends string> {
+  resolve(input: ResolveInput): Promise<ResolvedProgram | { ok: false; reason: Refusal; version?: string }>;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Leading bytes
 // ---------------------------------------------------------------------------------------------

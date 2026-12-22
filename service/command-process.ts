@@ -9,6 +9,7 @@
 //
 // Rules in order of importance:
 //   * Start only the resolved program and its leading arguments; refuse a `.cmd` or `.bat` program even if given.
+//   * Start only a program named in `STARTABLE_PROGRAMS`, and only through `prepare`, which checks it.
 //   * The child's environment equals an allowlist built here; nothing else is inherited.
 //   * Stop on Linux and macOS by signalling the child's own process group; on Windows with the system's own
 //     `taskkill`, by full path, only for the integer id of a child that has not reported its exit, never after exit
@@ -19,9 +20,15 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { realpath as realpathCallback } from 'node:fs';
 import path from 'node:path';
-import type { CommandResolver, ResolvedCommand, RouteReason } from '../shared/openspec.ts';
-import { localForm } from './command-resolve.ts';
+import { localForm, type ResolvedProgram, type ToolResolver } from './command-resolve.ts';
 import { isSupportedDirectory, nodeDialect } from './openspec-root.ts';
+
+/**
+ * Every program name this service may start. `taskkill` is not here: it is started by full path, only to stop a command. A new
+ * name also needs the manifest's `permissions.exec`; a static check holds this list to its exact text.
+ */
+export const STARTABLE_PROGRAMS = ['openspec', 'node'] as const;
+export type StartableProgram = typeof STARTABLE_PROGRAMS[number];
 
 export type Flavor = 'posix' | 'win32';
 export const pathOf = (flavor: Flavor) => (flavor === 'win32' ? path.win32 : path.posix);
@@ -31,7 +38,7 @@ export const comparable = (flavor: Flavor, value: string): string => (flavor ===
 export const DEFAULT_WINDOWS_EXTENSIONS = ['.com', '.exe', '.bat', '.cmd'] as const;
 
 export interface RunnerLimits {
-  /** Per command. */
+  /** Per command, unless the command names its own. */
   deadlineMs: number;
   outputBytes: number;
   /** Commands that run at once, across all roots. */
@@ -103,29 +110,37 @@ export interface CommandFolder {
 }
 /** The failures of the run itself; a caller's mapping may add its own. */
 export type ProcessFailure = 'request-timed-out' | 'command-timed-out' | 'command-failed' | 'output-too-large' | 'reply-unusable';
-export type CommandOutcome<Value, Reason extends string = never> =
+/** `Refusal`: why a command cannot be used. `Reason`: failures the caller's mapping adds. */
+export type CommandOutcome<Value, Refusal extends string, Reason extends string = never> =
   | { kind: 'ok'; value: Value }
-  | { kind: 'unsupported'; reason: RouteReason; version?: string }
+  | { kind: 'unsupported'; reason: Refusal | 'form-not-supported'; version?: string }
   | { kind: 'failed'; reason: ProcessFailure | Reason }
   | { kind: 'conflict' };
 
-export interface Prepared { program: string; leading: string[]; env: Record<string, string>; resolved: Extract<ResolvedCommand, { ok: true }> }
+/** What `prepare` checked. Only the runner that made it accepts it. */
+export interface Prepared { readonly program: string; readonly leading: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly resolved: ResolvedProgram }
 
-export interface CommandSpec<Folder extends CommandFolder, Value, Reason extends string = never> {
+export interface CommandSpec<Folder extends CommandFolder, Value, Refusal extends string, Reason extends string = never> {
   prepared: Prepared;
-  args: string[];
+  args: readonly string[];
   signal?: AbortSignal;
+  /** This command's own bounds, in place of the runner's. */
+  limits?: Partial<Pick<RunnerLimits, 'deadlineMs' | 'outputBytes'>>;
   /** Makes the folder the command starts in. A refusal starts nothing. */
-  acquire(): Promise<{ ok: true; run: Folder } | { ok: false; reason: RouteReason }>;
+  acquire(): Promise<{ ok: true; run: Folder } | { ok: false; reason: Refusal }>;
+  /** Values that depend on the folder, such as a private home. Added to the prepared environment, over it. */
+  environment?(run: Folder): Readonly<Record<string, string>>;
   /** Maps the parsed reply while the folder still exists. A throw makes the reply unusable. */
   map(reply: unknown, run: Folder): Promise<{ ok: true; value: Value } | { ok: false; reason: ProcessFailure | Reason }>;
 }
 
-export interface ProcessRunnerOptions {
+export interface ProcessRunnerOptions<Refusal extends string> {
   platform: 'posix' | 'windows';
   /** The service's own environment: the source of the allowlisted variables and of the search path. */
   env: NodeJS.ProcessEnv;
-  resolver: CommandResolver;
+  resolver: ToolResolver<Refusal>;
+  /** The programs this runner's tool may start. */
+  programs: readonly StartableProgram[];
   /** Variables copied from the service's environment when set, and values that are always set. The child gets these and the search path, nothing else. */
   passed: readonly string[];
   switches: Readonly<Record<string, string>>;
@@ -141,10 +156,10 @@ export interface ProcessRunnerOptions {
   observe?: (event: ProcessEvent) => void;
 }
 
-export interface ProcessRunner {
+export interface ProcessRunner<Refusal extends string> {
   /** Resolve the program and build its environment. Search-path entries, and the program itself, inside an excluded folder are not used. */
-  prepare(excluded: readonly string[]): Promise<{ ok: true; value: Prepared } | { ok: false; outcome: Extract<CommandOutcome<never>, { kind: 'unsupported' }> }>;
-  execute<Folder extends CommandFolder, Value, Reason extends string = never>(spec: CommandSpec<Folder, Value, Reason>): Promise<CommandOutcome<Value, Reason>>;
+  prepare(excluded: readonly string[]): Promise<{ ok: true; value: Prepared } | { ok: false; outcome: Extract<CommandOutcome<never, Refusal>, { kind: 'unsupported' }> }>;
+  execute<Folder extends CommandFolder, Value, Reason extends string = never>(spec: CommandSpec<Folder, Value, Refusal, Reason>): Promise<CommandOutcome<Value, Refusal, Reason>>;
   /** Whether `shutdown` was called. */
   closing(): boolean;
   /** Resolves when every background clean-up (stopping, waiting for exit, run-folder removal) has finished. */
@@ -222,7 +237,7 @@ function parsesAsJson(chunks: readonly Uint8Array[]): boolean {
   try { JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); return true; } catch { return false; }
 }
 
-export function createProcessRunner(options: ProcessRunnerOptions): ProcessRunner {
+export function createProcessRunner<Refusal extends string>(options: ProcessRunnerOptions<Refusal>): ProcessRunner<Refusal> {
   const { platform, env, resolver, limits } = options;
   const flavor: Flavor = platform === 'windows' ? 'win32' : 'posix';
   const P = pathOf(flavor);
@@ -232,6 +247,8 @@ export function createProcessRunner(options: ProcessRunnerOptions): ProcessRunne
   const observe = (event: ProcessEvent): void => { try { options.observe?.(event); } catch { /* ignored */ } };
   const stopFs: StopFileSystem = options.stopFs ?? nodeDialect();
   const resolvePath = options.resolvePath ?? systemResolvePath;
+  const programs: readonly string[] = STARTABLE_PROGRAMS.filter(name => options.programs.includes(name));
+  const issued = new WeakSet<Prepared>();
   const background = new Set<Promise<void>>();
   /** Commands that were started and whose clean-up is not finished (a leader that exited may leave a member of its group holding the output), the reads in progress, and whether the service is ending. */
   const running = new Set<Live>();
@@ -264,7 +281,7 @@ export function createProcessRunner(options: ProcessRunnerOptions): ProcessRunne
 
   // ---- Preparing a command --------------------------------------------------------------------
 
-  async function prepare(excluded: readonly string[]): ReturnType<ProcessRunner['prepare']> {
+  async function prepare(excluded: readonly string[]): ReturnType<ProcessRunner<Refusal>['prepare']> {
     const searchPath = lookup(env, flavor, 'PATH') ?? '';
     const pathext = lookup(env, flavor, 'PATHEXT');
     const extensions = flavor === 'win32' ? (plainText(pathext) ? pathext.split(';').filter(Boolean) : [...DEFAULT_WINDOWS_EXTENSIONS]) : [];
@@ -278,11 +295,16 @@ export function createProcessRunner(options: ProcessRunnerOptions): ProcessRunne
     if (!P.isAbsolute(resolved.program) || (flavor === 'win32' && !/\.exe$/i.test(resolved.program))) return { ok: false, outcome: refusedForm };
     const base = P.basename(resolved.program);
     const stem = flavor === 'win32' ? base.replace(/\.exe$/i, '').toLowerCase() : base;
-    const nodeAlias = flavor === 'posix' && stem === 'nodejs' && resolved.form === 'node-script' && resolved.leadingArguments.length === 1;
-    if (stem !== 'node' && stem !== 'openspec' && !nodeAlias) return { ok: false, outcome: refusedForm };
+    const nodeAlias = programs.includes('node') && flavor === 'posix' && stem === 'nodejs' && resolved.form === 'node-script' && resolved.leadingArguments.length === 1;
+    if (!programs.includes(stem) && !nodeAlias) return { ok: false, outcome: refusedForm };
     if (resolved.leadingArguments.length > 1 || resolved.leadingArguments.some(arg => !P.isAbsolute(arg) || !/\.(?:js|mjs|cjs)$/i.test(arg))) return { ok: false, outcome: refusedForm };
     const filtered = await filterSearchPath(flavor, searchPath, excluded, resolvePath);
-    return { ok: true, value: { program: resolved.program, leading: [...resolved.leadingArguments], env: buildEnvironment(flavor, env, filtered, options.passed, options.switches), resolved } };
+    const value: Prepared = Object.freeze({
+      program: resolved.program, leading: Object.freeze([...resolved.leadingArguments]),
+      env: Object.freeze(buildEnvironment(flavor, env, filtered, options.passed, options.switches)), resolved,
+    });
+    issued.add(value);
+    return { ok: true, value };
   }
 
   // ---- Stopping -------------------------------------------------------------------------------
@@ -364,7 +386,8 @@ export function createProcessRunner(options: ProcessRunnerOptions): ProcessRunne
   // ---- Running one command --------------------------------------------------------------------
 
   /** While the service is ending nothing new starts; a read in progress is tracked so that the end can wait for it. */
-  async function execute<Folder extends CommandFolder, Value, Reason extends string>(spec: CommandSpec<Folder, Value, Reason>): Promise<CommandOutcome<Value, Reason>> {
+  async function execute<Folder extends CommandFolder, Value, Reason extends string>(spec: CommandSpec<Folder, Value, Refusal, Reason>): Promise<CommandOutcome<Value, Refusal, Reason>> {
+    if (!issued.has(spec.prepared)) throw new TypeError('a command must be prepared by this runner');
     if (closing) return { kind: 'failed', reason: 'command-failed' };
     const work = attempts(spec);
     inflight.add(work);
@@ -387,7 +410,7 @@ export function createProcessRunner(options: ProcessRunnerOptions): ProcessRunne
    * request's own timer (an ended request starts nothing), under the same per-command deadline and output limit, and the first
    * attempt's output is already gone, so the reply budget is untouched.
    */
-  async function attempts<Folder extends CommandFolder, Value, Reason extends string>(spec: CommandSpec<Folder, Value, Reason>): Promise<CommandOutcome<Value, Reason>> {
+  async function attempts<Folder extends CommandFolder, Value, Reason extends string>(spec: CommandSpec<Folder, Value, Refusal, Reason>): Promise<CommandOutcome<Value, Refusal, Reason>> {
     const first: Attempt = { retryable: false };
     const outcome = await start(spec, first);
     if (!first.retryable || closing || spec.signal?.aborted) return outcome;
@@ -397,8 +420,10 @@ export function createProcessRunner(options: ProcessRunnerOptions): ProcessRunne
     return start(spec, { retryable: false });
   }
 
-  async function start<Folder extends CommandFolder, Value, Reason extends string>(spec: CommandSpec<Folder, Value, Reason>, attempt: Attempt): Promise<CommandOutcome<Value, Reason>> {
-    type Outcome = CommandOutcome<Value, Reason>;
+  async function start<Folder extends CommandFolder, Value, Reason extends string>(spec: CommandSpec<Folder, Value, Refusal, Reason>, attempt: Attempt): Promise<CommandOutcome<Value, Refusal, Reason>> {
+    type Outcome = CommandOutcome<Value, Refusal, Reason>;
+    const deadlineMs = spec.limits?.deadlineMs ?? limits.deadlineMs;
+    const outputBytes = spec.limits?.outputBytes ?? limits.outputBytes;
     if (spec.signal?.aborted) return { kind: 'failed', reason: 'request-timed-out' };
     const free = await acquireSlot(spec.signal);
     if (free === null) return { kind: 'failed', reason: 'request-timed-out' };
@@ -415,6 +440,7 @@ export function createProcessRunner(options: ProcessRunnerOptions): ProcessRunne
       run = acquired.run;
     } catch {
       freeOnce();
+      observe({ kind: 'failed', detail: 'start', exitCode: null, elapsedMs: 0, stdoutBytes: 0 });
       return { kind: 'failed', reason: 'command-failed' };
     }
 
@@ -435,7 +461,7 @@ export function createProcessRunner(options: ProcessRunnerOptions): ProcessRunne
     const startedAt = Date.now();
     try {
       child = spawn(spec.prepared.program, [...spec.prepared.leading, ...spec.args], {
-        cwd: run.directory, env: spec.prepared.env, shell: false, detached: flavor === 'posix', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+        cwd: run.directory, env: { ...spec.prepared.env, ...spec.environment?.(run) }, shell: false, detached: flavor === 'posix', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
       });
     } catch {
       // Nothing was started, so nothing can still be using the folder.
@@ -457,13 +483,13 @@ export function createProcessRunner(options: ProcessRunnerOptions): ProcessRunne
         done = true; clearTimeout(timer); spec.signal?.removeEventListener('abort', onAbort); resolve(value);
       };
       const onAbort = (): void => finish({ kind: 'stop', cause: 'request' });
-      const timer = setTimeout(() => finish({ kind: 'stop', cause: 'deadline' }), limits.deadlineMs);
+      const timer = setTimeout(() => finish({ kind: 'stop', cause: 'deadline' }), deadlineMs);
       spec.signal?.addEventListener('abort', onAbort, { once: true });
       if (spec.signal?.aborted) finish({ kind: 'stop', cause: 'request' });
       child.stdout?.on('data', chunk => {
         if (done) return;
         bytes += chunk.length;
-        if (bytes > limits.outputBytes) { chunks.length = 0; finish({ kind: 'stop', cause: 'output' }); return; }
+        if (bytes > outputBytes) { chunks.length = 0; finish({ kind: 'stop', cause: 'output' }); return; }
         chunks.push(chunk);
       });
       child.stdout?.on('end', () => { live.stdoutEnded = true; });
