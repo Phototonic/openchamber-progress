@@ -1484,8 +1484,9 @@ tuning estimates only; see evidence/backend/token-budget.md. No extra LLM calls.
 
 Activation keeps at most128 pending source/session flags and256 recent qualifying
 source/session/message/call IDs per loaded instance; host IDs are bounded512
-characters and lexical path metadata4096. Only native2.1.4 successful single-file
-`write`/`edit` operations on conventional plan paths or one spec change's
+characters and lexical path metadata4096. Only successful single-file
+`write`/`edit` operations, in the structured form of OpenCode 2.2 or as the one fixed
+success line of 2.3.0 and later, on conventional plan paths or one spec change's
 `tasks.md`/`proposal.md` qualify (not archives, spec deltas or design notes).
 Paths outside the writer's directory require a host-listed root/worktree of
 the writer's project. The host list is requested only for a plan-shaped candidate,
@@ -1506,8 +1507,9 @@ or parent; only qualifying plan writes retain the direct-parent relay. The exist
 128-recipient/256-call caps, one-shot consumption by the next context whose latest
 message has a valid carrier (a request without one leaves the hint pending) and
 synchronous duplicate/disable/disposal checks apply to all reasons, with no extra queues,
-per-tool history or progress lookup. A shared inner/outer Code Mode call identity
-may conservatively lose a second reason rather than create more history.
+per-tool history or progress lookup. Where a host shares one call identity between a Code
+Mode script and its inner calls (before OpenCode 2.3.1), that may conservatively lose a
+second reason rather than create more history.
 
 Dispatch wording conditionally tells coordinators of planned or multi-step work
 to start an unmirrored plan now (`op=start`, complete real task structure) before
@@ -2131,8 +2133,11 @@ are not migrated.
 
 Durable intent persists caller source/session IDs only. Binding resolves those
 IDs through the existing `sessions` identity owner populated by native capture;
-it does not retain another Actor/directory snapshot. Declining an after-hook at
-the lookup cap still transactionally records an unconfirmed disposition and
+it does not retain another Actor/directory snapshot. One message can dispatch many
+sub-agents and all of them can return at once, so identity checks wait in order for
+one of the two host reads: at most 32 wait, and waiting and reading together take at
+most one second. Declining an after-hook at
+that cap or deadline still transactionally records an unconfirmed disposition and
 retires its reservation, so restart cannot strand next-dispatch authority.
 
 Run capture may add verified native session identity to that existing identity

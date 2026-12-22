@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import type { Store } from '../../shared/store.ts';
 import type { OpenCode } from '@opencode/client';
 
-export async function nativeDelegationReporting(f:{root:string;client:ReturnType<typeof OpenCode.make>;store:Store;coordinator:string;jobs:Record<string,any>;records():any[];prompt(id:any,calls:any[],ended?:boolean):Promise<void>;reportTool(input:any):Promise<void>;spawnCall(id:string,extra?:any):any;childFor(id:string):string;wait(condition:()=>Promise<boolean>|boolean,label:string,timeout?:number):Promise<void>;waitForTerminal(sessionID:string):Promise<void>;checks:Record<string,any>;stage(value:string):void}){
+export async function nativeDelegationReporting(f:{root:string;client:ReturnType<typeof OpenCode.make>;store:Store;coordinator:string;jobs:Record<string,any>;records():any[];prompt(id:any,calls:any[],ended?:boolean):Promise<void>;reportTool(input:any):Promise<void>;spawnCall(id:string,extra?:any):any;childFor(id:string):string;wait(condition:()=>Promise<boolean>|boolean,label:string,timeout?:number):Promise<void>;waitForTerminal(sessionID:string):Promise<void>;detached:boolean;ended(call:string):Promise<void>;checks:Record<string,any>;stage(value:string):void}){
   const plan='parallel-reporting',source='source-alpha';
   const detail=()=>f.store.get(source,plan)!;
   const declaration=(oid:string,task:string)=>f.reportTool({op:'delegate',plan,oid,rev:detail().revision,assign:[task]});
@@ -21,13 +21,15 @@ export async function nativeDelegationReporting(f:{root:string;client:ReturnType
   delete f.jobs.firstReportingCall;
   const a=f.childFor('parallel-reporter-a');assert.ok(a);
   await f.wait(()=>detail().items[0]!.assigneeSessionId===a,'parallel-a-bound');
+  if(f.detached)await f.ended('parallel-reporter-a');
   f.stage('native-parallel-b');
   await declaration('declare-b','task-b');
-  // B's real first execution waits for A's actual report receipt, not a sleep.
-  // Its foreground dispatch cannot return/bind until that receipt exists.
+  // B's real first execution waits for A's actual report receipt, not a sleep. A host that waits for its children
+  // cannot return or bind B's dispatch until that receipt exists; a detached one has bound B before A reports.
   f.jobs.firstReportingJob={generation:'parallel-barrier',waitForReport:'parallel-a-working'};
   await f.prompt(f.coordinator,[f.spawnCall('parallel-reporter-b',{agent:'reporting-worker'})],false);
-  await f.wait(()=>!!f.store.db.prepare('SELECT 1 FROM runs_intents WHERE source=? AND parent=? AND dispatch IS NOT NULL').get(source,f.coordinator),'parallel-b-reserved');
+  if(f.detached)await f.wait(()=>detail().items[1]!.assigneeSessionId!==undefined,'parallel-b-bound-while-running');
+  else await f.wait(()=>!!f.store.db.prepare('SELECT 1 FROM runs_intents WHERE source=? AND parent=? AND dispatch IS NOT NULL').get(source,f.coordinator),'parallel-b-reserved');
   await f.wait(()=>f.records().some(r=>r.type==='dispatch'&&r.waitingForReport==='parallel-a-working'),'parallel-b-dispatch');
   f.stage('native-parallel-a-report');
   const before=detail().revision;
@@ -37,9 +39,10 @@ export async function nativeDelegationReporting(f:{root:string;client:ReturnType
   f.stage('native-parallel-b-binding');
   const b=f.childFor('parallel-reporter-b');assert.ok(b);
   await f.wait(()=>detail().items[1]!.assigneeSessionId===b,'parallel-b-bound-after-a-report');
-  assert.equal(detail().revision,before+2);
+  assert.equal(detail().revision,before+(f.detached?1:2));
   const events=f.records(),reportIndex=events.findIndex(r=>r.type==='report-reply'&&r.callID==='parallel-a-working'),returnIndex=events.findIndex(r=>r.type==='after'&&r.callID==='parallel-reporter-b');
-  assert.ok(reportIndex>=0&&returnIndex>reportIndex,'A report precedes B dispatch return');
+  assert.ok(reportIndex>=0&&returnIndex>=0&&(f.detached?returnIndex<reportIndex:returnIndex>reportIndex),'A reports while B still runs');
+  if(f.detached)await f.ended('parallel-reporter-b');
   await childReport(b,'parallel-b-read',{op:'read',plan});
   assert.ok(f.records().some(r=>r.type==='dispatch'&&r.sessionID===b&&r.calls.includes('parallel-b-read')&&r.assignedBrief));
   await childReport(b,'parallel-b-working',{op:'change',plan,oid:'parallel-working-b',rev:detail().revision,changes:[{id:'task-b',status:'working'}]});

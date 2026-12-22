@@ -665,6 +665,12 @@ Unknown tools, shell/opaque patches and arbitrary/non-Markdown paths are not
 inferred as plan documents. Structured plans need no file. There is no new
 service/RPC field, durable hint state, prompt configuration or global gate.
 
+A file write qualifies only as a completed `write` or `edit` whose result is a known
+success: the structured result of OpenCode 2.2, or from 2.3.0 the tool's one fixed success
+line, matched whole and naming the requested file (for `edit` also the one file listed in
+its metadata). Failed, refused, partial, multi-file and unknown results never qualify.
+Document content and diffs are not read, and no result text is stored or logged.
+
 A qualifying write leaves independent writer and verified direct-parent flags,
 at most two recipients. Only that exact parent is looked up: returned ID must
 match, project IDs must match, and absolute directories must be lexically
@@ -810,8 +816,8 @@ stay silent. Transport origin is not a discriminator: structuredContent and JSON
 text without outputSchema may yield identical parsed native objects. String output,
 including JSON text retained under an output schema, remains unrecognized; the
 plugin never parses content text. Code Mode inner hook names can qualify, but
-`execute` itself cannot. Shared call identity can coalesce/lose a reason rather
-than broaden history. Hints conditionally ask about unreported canonical state,
+`execute` itself cannot. Where a host shares one call identity between a script and
+its inner calls, that can coalesce/lose a reason rather than broaden history. Hints conditionally ask about unreported canonical state,
 never assert work start, review/owner approval, assignment or completion, and never
 map issue state to plan status. No receipt correlation or compliance promise exists.
 
@@ -3435,7 +3441,9 @@ constant-size unmatched child intervals, 64 pending/running recovery jobs,
 64 native calls and a 10-second cooperative elapsed budget per attempt. Root and page reads
 are cancelled at the deadline. An unresponsive host read keeps its physical slot
 until it settles. A retry for that root stays pending while other roots can use
-the remaining slot. Each companion permits at most two outstanding reads. Native list
+the remaining slot. Each companion permits at most two outstanding reads. Up to 32
+identity checks wait for one, for at most one second including the read; a check that
+cannot run leaves its dispatch unconfirmed and discloses the gap. Native list
 pages are at most 50. Metadata descriptions/titles are flattened and capped at
 200 JavaScript code units, child agent metadata at 80. Error types are safe
 80-character tokens or `unknown`. No prompts, transcripts, outputs, raw events,
