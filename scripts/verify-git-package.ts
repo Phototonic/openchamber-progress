@@ -9,8 +9,8 @@ import { createServer } from 'node:net';
 import { createHash } from 'node:crypto';
 import { RELEASE } from '../shared/release.ts';
 import {hostPackageVersion} from './host-package-version.ts';
-import { MINIMUM_HOST } from './supported-versions.ts';
 import { verifyCompanionEntry } from './companion-entry.ts';
+import { expectedHost, hostSelection } from './host-releases.ts';
 import { isolatedEnvironment } from '../tests/fixtures/managed.ts';
 import { writeGuestGitRemote } from '../tests/fixtures/guest-git-remote.ts';
 import { outputs } from './build-all.ts';
@@ -24,7 +24,7 @@ const source='https://progress-fixture.example/Phototonic/openchamber-progress.g
 const hostModule=process.env.AGENT_PROGRESS_HOST_MODULE;
 assert.ok(hostModule&&path.isAbsolute(hostModule),'explicit isolated host install.js required');
 const openchamberVersion=hostPackageVersion(hostModule);
-assert.equal(openchamberVersion,MINIMUM_HOST,'acceptance must exercise the minimum supported host');
+assert.equal(openchamberVersion,expectedHost(),'acceptance must exercise the minimum supported host');
 
 // Re-exec before importing the host: even incidental host state sees only fixture HOME/XDG.
 if(process.argv[2]!=='--worker'){
@@ -34,7 +34,7 @@ if(process.argv[2]!=='--worker'){
   try{
     for(const dir of ['home','config','data','cache','state','runtime','tmp'])mkdirSync(`${root}/${dir}`,{mode:0o700});
     const result=spawnSync(process.execPath,['--experimental-strip-types',fileURLToPath(import.meta.url),'--worker',candidate,root],{
-      env:{PATH:process.env.PATH??'/usr/bin:/bin',HOME:`${root}/home`,XDG_CONFIG_HOME:`${root}/config`,XDG_DATA_HOME:`${root}/data`,XDG_CACHE_HOME:`${root}/cache`,XDG_STATE_HOME:`${root}/state`,XDG_RUNTIME_DIR:`${root}/runtime`,TMPDIR:`${root}/tmp`,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_SYSTEM:'/dev/null',GIT_TERMINAL_PROMPT:'0',GIT_ASKPASS:'/bin/false',AGENT_PROGRESS_HOST_MODULE:hostModule},
+      env:{PATH:process.env.PATH??'/usr/bin:/bin',HOME:`${root}/home`,XDG_CONFIG_HOME:`${root}/config`,XDG_DATA_HOME:`${root}/data`,XDG_CACHE_HOME:`${root}/cache`,XDG_STATE_HOME:`${root}/state`,XDG_RUNTIME_DIR:`${root}/runtime`,TMPDIR:`${root}/tmp`,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_SYSTEM:'/dev/null',GIT_TERMINAL_PROMPT:'0',GIT_ASKPASS:'/bin/false',AGENT_PROGRESS_HOST_MODULE:hostModule,...hostSelection()},
       encoding:'utf8',timeout:120_000,maxBuffer:4_000_000,
     });
     process.stdout.write(result.stdout??'');process.stderr.write(result.stderr??'');assert.equal(result.status,0,'isolated Git gate failed');

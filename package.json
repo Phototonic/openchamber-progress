@@ -37,6 +37,7 @@
     "build:backend": "bun scripts/build.ts",
     "build:all": "node --experimental-strip-types scripts/build-all.ts",
     "build": "bun run build:all",
+    "verify:host": "node --experimental-strip-types scripts/verify-host.ts",
     "promote": "node --experimental-strip-types scripts/promote.ts",
     "package": "bun run build:all && node --experimental-strip-types scripts/package.ts",
     "verify:package": "bun run build:all && node --experimental-strip-types scripts/verify-package.ts",

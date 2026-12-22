@@ -9,6 +9,7 @@ import { parseManifestJson } from '@openchamber/sdk/schemas';
 import { compareSessionPlanMarks, SESSION_PLAN_MARK_LIMITS as LIMITS } from '../../service/session-plan-marks-contract.ts';
 import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
 import { fixtureMark, MARK_OVER_CAP, MARK_PROBE_PAYLOAD, MARK_SNAPSHOTS, MARK_TIME, MARK_WINNERS } from '../fixtures/session-plan-marks.ts';
+import { expectedHost } from '../../scripts/host-releases.ts';
 
 function manifestPair(parse: typeof parseManifestJson) {
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
@@ -60,7 +61,7 @@ test('the oldest supported OpenChamber host modules enforce grant, target, remov
   assert.ok(ownerManifest);
   const { name, version } = JSON.parse(readFileSync(ownerManifest, 'utf8'));
   assert.equal(name, '@openchamber/web');
-  assert.equal(version, MINIMUM_HOST);
+  assert.equal(version, expectedHost());
   const resolve = createRequire(moduleFile).resolve;
   const sibling = (file: string) => pathToFileURL(path.join(path.dirname(moduleFile), file)).href;
   const [sdk, schemas, grant, registry, callbacks] = await Promise.all([
