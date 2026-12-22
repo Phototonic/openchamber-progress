@@ -81,7 +81,7 @@ export const DRIVERS: BrowserDriver[] = [
   { id: 'status-picker', file: 'status-picker-qa.ts', build: 'guests', seconds: 20, timeout: 120 },
   { id: 'subagent-activity', file: 'subagent-activity-qa.ts', args: SOURCE, seconds: 60, timeout: 240 },
   { id: 'summary-text-panel', file: 'summary-text-panel-qa.ts', args: SOURCE, seconds: 7, timeout: 90 },
-  { id: 'surface-shell', file: 'surface-shell-qa.ts', args: SOURCE, seconds: 53, timeout: 240 },
+  { id: 'surface-shell', file: 'surface-shell-qa.ts', args: SOURCE, build: 'guests', seconds: 53, timeout: 240 },
   { id: 'task-assignment-state', file: 'task-assignment-state-qa.ts', env: { ASSIGNMENT_SCREENSHOT: '{artifacts}/assignment.png' }, build: 'guests', seconds: 7, timeout: 90 },
   { id: 'task-discovery-origin', file: 'task-discovery-origin-qa.ts', env: { DISCOVERY_SCREENSHOT: '{artifacts}/discovery.png' }, build: 'guests', seconds: 4, timeout: 90 },
   { id: 'task-report-history', file: 'task-report-history-qa.ts', env: { TASK_HISTORY_SCREENSHOT: '{artifacts}/task-history.png' }, build: 'guests', seconds: 4, timeout: 90 },
