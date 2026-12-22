@@ -113,6 +113,7 @@ interface EpicState { key: string; id: string; name: string; store: BeadsStoreId
 
 /** A refused store that says nothing about whose data it is: what was read stays, with the reason above it. */
 const PASSING: ReadonlySet<BeadsReason> = new Set(['store-changing', 'copy-failed', 'version-check-failed']);
+const rootsKey = (closed: boolean): string => JSON.stringify(['roots', closed]);
 const stillOurs = (store: BeadsStore): boolean => store.state === 'ready' || (store.state === 'refused' && PASSING.has(store.reason));
 
 export class BeadsReading {
@@ -263,19 +264,29 @@ export class BeadsReading {
 
   private readRoots(closed: boolean, asked = false): void {
     if (this.directory === null || this.scopeProblem !== null) return;
-    const held = { ...(closed ? this.finished : this.roots) ?? unread<BeadsRootsReply>(), busy: true };
-    if (closed) this.finished = held; else this.roots = held;
-    this.read(JSON.stringify(['roots', closed]), host => readBeadsRoots(host, this.hooks.health(), { ...this.request(), ...(closed ? { closed: true } : {}) }), result => {
-      const next = this.settle(held, result);
-      if (closed) { this.finished = next; return; }
-      this.roots = next;
-      // The epic beside the list was read from a store that is not this project's any more.
+    if (closed) this.finished = { ...this.finished ?? unread<BeadsRootsReply>(), busy: true }; else this.roots = { ...this.roots, busy: true };
+    this.read(rootsKey(closed), host => readBeadsRoots(host, this.hooks.health(), { ...this.request(), ...(closed ? { closed: true } : {}) }), result => {
       const store = result.ok ? result.reply.store : null;
+      if (closed) {
+        this.finished = this.settle(this.finished!, result);
+        // Finished epics of another store than the list: the list is the older reading.
+        if (!this.roots.busy && this.apart(this.roots.reply?.store, store)) this.readRoots(false);
+        return;
+      }
+      this.roots = this.settle(this.roots, result);
+      if (!result.ok && this.apart(this.roots.reply?.store, this.finished?.reply?.store ?? null)) this.roots = { ...this.roots, reply: null };
+      if (this.finished && store) {
+        if (!stillOurs(store)) { this.gate.begin(rootsKey(true)); this.finished = null; }
+        else if (this.apart(this.finished.reply?.store, store)) { this.finished = null; this.readRoots(true); }
+      }
+      // The epic beside the list was read from a store that is not this project's any more.
       if (this.epic && store && (store.state === 'ready' ? !this.sameStore(store.id) : !stillOurs(store))) { this.closeEpic(); this.replaced = store.state === 'ready'; }
       if (asked) this.report(result, result.ok ? result.reply : null);
     });
   }
   private account(): string { return this.hooks.context().account ?? ''; }
+  /** Two readings of two different stores. A refused or missing store is not told apart here. */
+  private apart(a: BeadsStore | null | undefined, b: BeadsStore | null): boolean { return a?.state === 'ready' && b?.state === 'ready' && beadsStoreKey('', a.id) !== beadsStoreKey('', b.id); }
   private sameStore(id: BeadsStoreId): boolean { return !!this.epic && beadsStoreKey('', this.epic.store) === beadsStoreKey('', id); }
 
   private readEpic(epic: EpicState, asked = false): void {

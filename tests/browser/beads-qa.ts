@@ -148,6 +148,14 @@ async function flow() {
   done('refusals and an unproven reading');
 }
 
+/** Gives the frame another width and waits until the map has measured it. */
+async function resize(by: number): Promise<void> {
+  const width = await page.guest<number>(`return d.querySelector('.ap-map-stage .ap-map-canvas').clientWidth`);
+  await page.evaluate(`frame(${js(page.surface)}).style.width='${page.width + by}px'`);
+  await page.wait(`d.querySelector('.ap-map-stage .ap-map-canvas').clientWidth!==${width}`, 'the map has another width');
+  await sleep(150);
+}
+
 async function map() {
   for (const at of [RAIL, BOARD]) {
     say(`map ${at.placement}`);
@@ -167,6 +175,13 @@ async function map() {
     await page.press('Enter');
     await page.exists(hook('map-inspector'));
     assert.equal(await page.guest(`return d.querySelector('[data-testid="map-inspector"]').dataset.selected`), drawn.cards[STORE]!.key, page.phase);
+    // Another size measures the map again. What the reader opened or closed on the map since its last full paint stands.
+    await resize(-24);
+    assert.equal(await page.guest(`return d.querySelector('[data-testid="map-inspector"]')?.dataset.selected??null`), drawn.cards[STORE]!.key, `${page.phase}: another size keeps the selection`);
+    await page.press('Escape'); await page.gone(hook('map-inspector'));
+    await resize(0);
+    assert.equal(await page.present(hook('map-inspector')), false, `${page.phase}: and does not open it again`);
+    await page.guest(`d.querySelector('.ap-map-card[data-task=${js(drawn.cards[STORE]!.key)}]').focus();return 1`); await page.press('Enter'); await page.exists(hook('map-inspector'));
     assert.match(await page.text(hook('beads-releases')) ?? '', /Finishing this releases Send saved changes/, page.phase);
     await page.guest(`d.querySelector('[data-testid="beads-releases"] button').focus();return 1`);
     await page.press('Enter');
