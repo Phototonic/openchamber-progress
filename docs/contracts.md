@@ -890,15 +890,23 @@ explicit page), never manufactured source/oid/rev parameters.
 Selection returns at most **3** candidates in binary plan-key order and stops at
 a fourth with omissions/incomplete coverage. Helpers receive at most **20** assigned
 IDs per candidate; larger scopes are omitted completely, never partially represented.
-Each lookup admits at most **64** source-plan slot attempts (including exhaustion),
+Each lookup admits at most **64** open-plan slot attempts (including exhaustion),
 **1 MiB** per snapshot and **8 MiB** total JSON, with byte admission in SQL before
 text is returned. Validation bounds remain **1000** items and **64** links per plan.
-Excluded lifecycles still consume scan work, not candidate slots. The result includes
-`work:{planSlots,snapshots,inputBytes}` and fixed `limit` metadata (`slots`, `bytes`,
-`time`, `candidates` or null). These counters are diagnostic, not child task scope.
+SQLite passes over closed plans (finished, cancelled, failed, archived or deleted)
+before a slot is spent or text is returned, so retained history cannot use up the
+slots. Closed plans are not validated: damage in one does not reject the lookup.
+A plan that is not provably closed (unknown lifecycle, unreadable JSON, over 8 MiB)
+stays open, takes a slot and is still rejected as corrupt.
+The result includes `work:{planSlots,snapshots,inputBytes}` and fixed `limit`
+metadata (`slots`, `bytes`, `time`, `candidates` or null). The counters cover open
+plans and the exhaustion lookup, not closed plans passed over. They are diagnostic,
+not child task scope.
 
 A **100 ms cooperative scan budget** is checked between bounded steps using a
-monotonic clock (injectable for tests). Already proven candidates may survive a
+monotonic clock (injectable for tests). Closed plans are passed one row per
+statement, each within this budget. A history too large to pass in that time stops
+with `limit:'time'`, not a complete answer. Already proven candidates may survive a
 budget stop only as incomplete/unconfirmed results; zero candidates means no capsule.
 SQLite's existing busy ceiling is at most **1 s**. Neither budget is a hard total
 latency guarantee: a synchronous admitted parse or busy wait can exceed the scan
