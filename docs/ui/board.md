@@ -20,20 +20,20 @@
 
 - From 820 px the list sits beside the detail. Below it, rows collapse into a chooser named by plan title and active count. Selecting a plan there brings its detail into view once, unless the reader has scrolled or moved focus.
 - The bar has search, **Filters**, **Needs you** and **Settings** (Language, Setup, Troubleshooting). Settings stays available in empty, setup and failed states.
-- The **Plans menu** ends the list header: Select plans, Tidy, Insights, [Project knowledge](#project-knowledge) and OpenSpec changes. It is painted only with the plan list. The plan's **More** holds plan actions only.
+- The **Plans menu** ends the list header: Select plans, Tidy, Insights, [Plans & to-dos](#plans--to-dos) and OpenSpec changes. It is painted only with the plan list. The plan's **More** holds plan actions only.
 - During search the results own navigation and the chooser is absent.
 
 ![The board's Plans menu open from the plan list header in dark theme: Select plans, Archive closed plans…, Insights and, last, OpenSpec changes (synthetic example)](../images/board-plans-menu-openspec.png)
 
-## Project knowledge
+## Plans & to-dos
 
-**Project knowledge** shows one project's OpenChamber plans and to-dos in place of the plan detail, beside the reported plans. It is read-only: nothing can be created, ticked or synced.
+**Plans & to-dos** shows one project's OpenChamber plans and to-dos in place of the plan detail, beside the reported plans. It is read-only: nothing can be created, ticked or synced.
 
-- **Plans & to-dos** beside a project's name in the plan list opens it. It appears only for the project of the selected plan (on an empty board, of the host's folder) and only when that project has entries: other projects are not read to find out. Below 820 px, where the rows are hidden, the same entry stands under the chooser. **Project knowledge** in the Plans menu opens it for any project. Both are absent without a listed project, during a search and when the host does not offer the reading.
+- The entry beside a project's name in the plan list opens it. A project gets one once it is known to have plans or to-dos. Only the project of the selected plan is read (on an empty board, of the host's folder), and what was found is kept in the frame's memory for the visit, so entries do not come and go with the selection. Below 820 px, where the rows are hidden, the selected plan's project has it under the chooser. The Plans menu opens it for any project. All are absent without a listed project, during a search and when the host does not offer the reading.
 
-- It opens on the project of the project filter, else of the selected plan, else of the host's folder, else the first one. **Project** switches; only the project shown is followed. Entries are never joined across projects: two checkouts of one repository return the same entries, and unrelated projects can reuse a `shared:` ID.
+- It opens on the project of the project filter, else of the selected plan, else of the host's folder, else the first one. **Project** switches; only the project shown is followed. While it is open, that project is marked in the list and no plan is selected. Entries are never joined across projects: two checkouts of one repository return the same entries, and unrelated projects can reuse a `shared:` ID.
 - **Ready, Blocked, Done** follow OpenChamber: a to-do is blocked while any to-do in `dependsOn` is open, and an unknown ID counts as met. **Waits for** names the open ones. They use the task marks. A plan's to-dos stand together under its name.
-- To-dos come first; from 640 px of width the plans stand beside them. Done to-dos, and plans with every step ticked, are folded at first.
+- To-dos come first; from 640 px of width the plans stand beside them. Done to-dos, and plans with every step ticked, are folded at first. Plans under way come first, then those not started, then those without steps.
 - A plan's thin bar and count are the plan file's own ticks. The tooltip and the spoken text say so. They never join a reported count. A plan without checkboxes has neither.
 - An empty project is one line, and only when the host vouches for it. An incomplete list says so, with its numbers when they are known. Each group shows 20 entries, then **Show all**.
 - Opening it, or switching project, asks the host once, because it notices a plan edited as a file only when asked. Later edits of that kind can arrive late.

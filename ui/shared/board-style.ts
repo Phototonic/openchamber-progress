@@ -10,11 +10,15 @@ export const BOARD_CSS = `
 .ap-board-project-head{display:flex;align-items:baseline;gap:4px 12px;padding:0 8px 2px}
 .ap-board-project-head>.ap-h{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
 .ap-board-project-head>.ap-link{flex:none;color:var(--oc-muted)}
-.ap-board-project-head>.ap-link:is(:hover,[aria-current]){color:var(--oc-fg)}
+.ap-board-project-head>:is(.ap-link:hover,[aria-current]){color:var(--oc-fg)}
+.ap-board-project-head:has([aria-current]){padding-block:6px;border-radius:var(--oc-radius,8px);background:var(--oc-hover)}
+.ap-board-project-head:has([aria-current])>.ap-h{color:var(--oc-fg)}
+@media(forced-colors:active){.ap-board-project-head:has([aria-current]){outline:1px solid Highlight}}
 .ap-plan-list .ap-knowledge-entry{display:none}
 .ap-knowledge{gap:14px;container-type:inline-size}
 .ap-knowledge-head{gap:6px 10px}
-.ap-knowledge-head>[data-testid="project-plans-back"]{margin-inline-start:auto}
+.ap-knowledge-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:1 1 16rem;min-width:0}
+.ap-knowledge-tools>[data-testid="project-plans-back"]{flex:none}
 .ap-knowledge-project{min-width:0;max-width:min(24rem,100%)}
 .ap-knowledge-parts{display:grid;grid-template-columns:minmax(0,1fr);gap:20px 32px;align-items:start}
 @container(min-width:640px){.ap-knowledge-parts:has(>:nth-child(2)){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}

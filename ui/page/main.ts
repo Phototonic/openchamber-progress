@@ -497,7 +497,8 @@ startView<Ui>({
     // Without a chooser the narrow board hides its rows only here: Back leads to them.
     if (chooser || knowledge) board.classList.add('ap-has-chooser');
     const list = planList(visible, plan, env, (key) => vc.setUi({ selected: key, reveal: nextReveal() }), ui.archived, b, heading => libraryHead(vc, ...(chooser ? [chooser] : []), heading),
-      project => !selection.mode && project === `p:${knowledgeProject(vc)}` ? projectPlansLink(vc, knowledgeProject(vc), id => openKnowledge(vc, id)) : null);
+      project => !selection.mode && project.startsWith('p:') ? projectPlansLink(vc, project.slice(2), id => openKnowledge(vc, id)) : null,
+      knowledge ? `p:${projectPlansProject()}` : null);
     // The narrow board hides the project rows, so the entry stands under the chooser there.
     const entry = knowledge || selection.mode ? null : projectPlansLink(vc, knowledgeProject(vc), id => openKnowledge(vc, id), true);
     if (entry) list.querySelector('.ap-plan-list-head')?.after(entry);

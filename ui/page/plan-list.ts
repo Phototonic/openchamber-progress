@@ -255,8 +255,9 @@ function paintRowAttention(row: HTMLElement, plan: PlanView, locale: string) {
  * "Finished · N" disclosure (D7; failed plans stay prominent); Archived plans shows every row.
  * Folds belong to this board reading; collapsing never deselects, archives or filters.
  * `lead`: the library's header row around the heading, if it has one. `aside`: what stands beside a project's name.
+ * `shown`: the project whose own plans take the place of the plan detail; it is marked instead of a plan.
  */
-export function planList(plans: PlanView[], selected: PlanView | null, env: Env, onSelect: (key: string) => void, archived: boolean, b: typeof board, lead: (heading: HTMLElement) => HTMLElement | null, aside: (project: string) => HTMLElement | null = () => null) {
+export function planList(plans: PlanView[], selected: PlanView | null, env: Env, onSelect: (key: string) => void, archived: boolean, b: typeof board, lead: (heading: HTMLElement) => HTMLElement | null, aside: (project: string) => HTMLElement | null = () => null, shown: string | null = null) {
   const t = copy(env.locale);
   const wrap = testid(el('nav', 'ap-plan-list'), 'plan-list');
   wrap.dataset.retainKey = 'plan-list';
@@ -281,7 +282,8 @@ export function planList(plans: PlanView[], selected: PlanView | null, env: Env,
     section.dataset.project = key;
     section.dataset.retainKey = `project:${key}`;
     const name = el('h3', 'ap-h', g.label), extra = aside(key);
-    if (extra) { const row = el('div', 'ap-board-project-head'); row.append(name, extra); section.append(row); } else section.append(name);
+    if (key === shown) (extra ?? name).setAttribute('aria-current', 'true');
+    if (extra || key === shown) { const row = el('div', 'ap-board-project-head'); row.append(name, ...(extra ? [extra] : [])); section.append(row); } else section.append(name);
     const { current, finished } = g;
     if (current.length) section.append(planRows(current, selected, env, onSelect, t.plansIn(g.label), `${key}:current`));
     if (finished.length) {

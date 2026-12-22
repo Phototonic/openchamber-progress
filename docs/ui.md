@@ -9,7 +9,7 @@ Read [shared rules](ui/shared.md) first, then the guide for the part you change.
 | Refresh, polling, caches, repaint, focus restoration, storage, source trust, failure states, menus, overlays, test hooks | [Shared rules](ui/shared.md) |
 | Title line, **From plan**, state word, quiet plans, turn note, Finish as cancelled, sidebar marks | [Plan header and status](ui/plan-header.md) |
 | Rail scope, plan choice, More menu, footer bar and sheets | [Right rail](ui/rail.md) |
-| Plan list, projects, Filters, Plans menu, Insights, Project knowledge | [Board](ui/board.md) |
+| Plan list, projects, Filters, Plans menu, Insights, Plans & to-dos | [Board](ui/board.md) |
 | Search form, scope, results and freshness | [Board search](ui/search.md) |
 | Compact card, Automatic choice, height | [Work Status](ui/work-status.md) |
 | Task rows, readiness, assignments, motion, elapsed time and durations | [Tasks](ui/tasks.md) |

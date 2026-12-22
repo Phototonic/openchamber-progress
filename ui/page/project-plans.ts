@@ -1,4 +1,4 @@
-// "Project knowledge" on the board: one project's own OpenChamber plans and to-dos, read-only, beside the reported plans.
+// "Plans & to-dos" on the board: one project's own OpenChamber plans and to-dos, read-only, beside the reported plans.
 // Nothing here is task evidence, and nothing here is written, stored or sent. State lives in this frame only.
 import type { ViewContext } from '../shared/app.ts';
 import { button, el, testid } from '../shared/components.ts';
@@ -14,7 +14,7 @@ import { ownerOf, type Ui } from './board-state.ts';
 
 const PROJECT_PLANS_COPY = {
   en: {
-    title: 'Project knowledge', hint: 'OpenChamber’s own plans and to-dos', entry: 'Plans & to-dos', entryIn: (project: string) => `Plans & to-dos in ${project}`, project: 'Project', back: 'Back to plans', about: 'About project knowledge',
+    title: 'Plans & to-dos', hint: 'OpenChamber’s own plans and to-dos', entryIn: (project: string) => `Plans & to-dos in ${project}`, project: 'Project', back: 'Back to plans', about: 'About plans & to-dos',
     help: 'Plans and to-dos kept in OpenChamber, shown read-only. They don’t change the progress agents report. A plan edited as a file can show up late.',
     plans: 'Plans', todos: 'To-dos', ready: 'Ready', blocked: 'Blocked', done: 'Done', shared: 'In the repository',
     steps: (done: string, total: string) => `${done} of ${total} steps ticked in the plan`,
@@ -22,10 +22,10 @@ const PROJECT_PLANS_COPY = {
     empty: 'No plans or to-dos in this project.', nothing: 'Nothing to show, but the list may be incomplete.',
     partial: (plans: string, plansTotal: string, todos: string, todosTotal: string) => `Incomplete: showing ${plans} of ${plansTotal} plans and ${todos} of ${todosTotal} to-dos.`,
     unproven: 'This list may be incomplete.', unknown: 'A ready to-do may be waiting for one that isn’t shown.',
-    loading: 'Loading…', failed: 'Project knowledge couldn’t be loaded.', stale: 'Couldn’t refresh; this may be out of date.', retry: 'Try again', missing: 'This project is no longer in OpenChamber.', untitled: 'Untitled to-do',
+    loading: 'Loading…', failed: 'Plans and to-dos couldn’t be loaded.', stale: 'Couldn’t refresh; this may be out of date.', retry: 'Try again', missing: 'This project is no longer in OpenChamber.', untitled: 'Untitled to-do',
   },
   ru: {
-    title: 'Project knowledge', hint: 'Собственные планы и дела OpenChamber', entry: 'Планы и дела', entryIn: (project: string) => `Планы и дела: ${project}`, project: 'Проект', back: 'Назад к планам', about: 'О Project knowledge',
+    title: 'Планы и дела', hint: 'Собственные планы и дела OpenChamber', entryIn: (project: string) => `Планы и дела: ${project}`, project: 'Проект', back: 'Назад к планам', about: 'О планах и делах',
     help: 'Планы и дела из OpenChamber, только для чтения. Они не меняют прогресс, о котором сообщают агенты. Правка плана прямо в файле может появиться с задержкой.',
     plans: 'Планы', todos: 'Дела', ready: 'Можно начинать', blocked: 'Ждут', done: 'Готово', shared: 'В репозитории',
     steps: (done: string, total: string) => `Отмечено в самом плане: ${done} из ${total} шагов`,
@@ -33,10 +33,10 @@ const PROJECT_PLANS_COPY = {
     empty: 'В этом проекте нет планов и дел.', nothing: 'Показать нечего, но список может быть неполным.',
     partial: (plans: string, plansTotal: string, todos: string, todosTotal: string) => `Список неполный: планы — ${plans} из ${plansTotal}, дела — ${todos} из ${todosTotal}.`,
     unproven: 'Список может быть неполным.', unknown: 'Дело из группы «Можно начинать» может ждать другого, которого здесь не видно.',
-    loading: 'Загрузка…', failed: 'Не удалось загрузить Project knowledge.', stale: 'Не удалось обновить; данные могли устареть.', retry: 'Попробовать снова', missing: 'Этого проекта больше нет в OpenChamber.', untitled: 'Дело без названия',
+    loading: 'Загрузка…', failed: 'Не удалось загрузить планы и дела.', stale: 'Не удалось обновить; данные могли устареть.', retry: 'Попробовать снова', missing: 'Этого проекта больше нет в OpenChamber.', untitled: 'Дело без названия',
   },
   'zh-CN': {
-    title: '项目知识', hint: 'OpenChamber 自己的计划和待办', entry: '计划和待办', entryIn: (project: string) => `计划和待办：${project}`, project: '项目', back: '返回计划', about: '关于项目知识',
+    title: '计划和待办', hint: 'OpenChamber 自己的计划和待办', entryIn: (project: string) => `计划和待办：${project}`, project: '项目', back: '返回计划', about: '关于计划和待办',
     help: '保存在 OpenChamber 中的计划和待办，此处只读。它们不会改变智能体报告的进度。直接编辑计划文件时，更新可能延迟显示。',
     plans: '计划', todos: '待办', ready: '可以开始', blocked: '受阻', done: '已完成', shared: '在仓库中',
     steps: (done: string, total: string) => `计划自身已勾选 ${done}/${total} 步`,
@@ -44,7 +44,7 @@ const PROJECT_PLANS_COPY = {
     empty: '此项目没有计划或待办。', nothing: '没有可显示的内容，但列表可能不完整。',
     partial: (plans: string, plansTotal: string, todos: string, todosTotal: string) => `列表不完整：显示 ${plans}/${plansTotal} 个计划，${todos}/${todosTotal} 个待办。`,
     unproven: '此列表可能不完整。', unknown: '“可以开始”中的待办可能在等待未显示的待办。',
-    loading: '正在加载…', failed: '无法加载项目知识。', stale: '无法刷新，内容可能已过时。', retry: '重试', missing: '此项目已不在 OpenChamber 中。', untitled: '未命名待办',
+    loading: '正在加载…', failed: '无法加载计划和待办。', stale: '无法刷新，内容可能已过时。', retry: '重试', missing: '此项目已不在 OpenChamber 中。', untitled: '未命名待办',
   },
 } satisfies Record<InterfaceLanguage, Record<string, string | ((...values: string[]) => string)>>;
 type Copy = (typeof PROJECT_PLANS_COPY)[InterfaceLanguage];
@@ -79,18 +79,26 @@ function show(vc: ViewContext<Ui>, project: { id: string; name: string }) {
   vc.knowledge?.refresh();
 }
 
+/** The projects found to have entries during this visit, so that a way in does not come and go with the selection. In memory only. */
+let found: { owner: string; projects: Set<string> } | null = null;
+function hasEntries(vc: ViewContext<Ui>, projectId: string) {
+  const owner = ownerOf(vc), reading = vc.knowledge!.of(projectId);
+  if (found?.owner !== owner) found = { owner, projects: new Set() };
+  if (reading.data && (reading.data.plans.length || reading.data.todos.length)) found.projects.add(projectId);
+  else if (reading.status === 'missing' || provenEmpty(reading)) found.projects.delete(projectId);
+  return found.projects.has(projectId);
+}
 /**
- * The visible way in: beside the followed project's name in the plan list, or on a line of its own where the rows are
- * hidden (`alone`). Only when that project has something; other projects are not read to find out.
+ * The visible way in: beside a project's name in the plan list, or on a line of its own where the rows are hidden
+ * (`alone`). Only for a project known to have something; the others are not read to find out.
  */
 export function projectPlansLink(vc: ViewContext<Ui>, projectId: string | null, choose: (id: string) => void, alone = false): HTMLElement | null {
-  const project = projects(vc).find(p => p.id === projectId), data = projectId === null ? null : vc.knowledge?.of(projectId).data;
-  if (!project || !data || !data.plans.length && !data.todos.length) return null;
+  const project = projects(vc).find(p => p.id === projectId);
+  if (!project || !projectPlansOffered(vc) || !hasEntries(vc, project.id)) return null;
   const t: Copy = PROJECT_PLANS_COPY[vc.env.locale];
-  const link = testid(el('button', 'ap-link', alone ? t.entryIn(project.name) : t.entry), alone ? 'project-knowledge-entry-alone' : 'project-knowledge-entry');
+  const link = testid(el('button', 'ap-link', alone ? t.entryIn(project.name) : t.title), alone ? 'project-knowledge-entry-alone' : 'project-knowledge-entry');
   link.type = 'button'; link.title = t.hint;
   if (!alone) link.setAttribute('aria-label', t.entryIn(project.name));
-  if (showingProjectPlans(vc)) link.setAttribute('aria-current', 'true');
   link.addEventListener('click', () => choose(project.id));
   if (!alone) return link;
   const line = el('div', 'ap-knowledge-entry'); line.append(link);
@@ -105,8 +113,11 @@ export function projectPlansView(vc: ViewContext<Ui>, leave: () => void): HTMLEl
   heading.id = 'ap-project-plans-h'; heading.tabIndex = -1;
   section.setAttribute('aria-labelledby', heading.id);
   const head = el('div', 'ap-row ap-knowledge-head');
-  head.append(heading, info('project-plans', t.about, t.help), chooser(vc, state, t));
-  button(head, 'project-plans-back', t.back, leave, 'ghost');
+  // The picker and Back wrap together, so neither is left alone on a line.
+  const tools = el('div', 'ap-knowledge-tools');
+  tools.append(chooser(vc, state, t));
+  button(tools, 'project-plans-back', t.back, leave, 'ghost');
+  head.append(heading, info('project-plans', t.about, t.help), tools);
   section.append(head);
 
   const reading = vc.knowledge!.of(state.project.id), data = reading.data;
@@ -206,7 +217,9 @@ function plansPart(vc: ViewContext<Ui>, state: Open, data: KnowledgeData, t: Cop
     }
     return shown(state, group, plans).length < plans.length ? [box, rest(vc, state, group, label, plans.length, t)] : [box];
   };
-  const active = data.plans.filter(p => !finished(p)), done = data.plans.filter(finished);
+  // Under way, not started, then those without steps; the host's order within each.
+  const rank = (p: KnowledgePlan) => p.progress?.total ? p.progress.done ? 0 : 1 : 2;
+  const active = data.plans.filter(p => !finished(p)).sort((a, b) => rank(a) - rank(b)), done = data.plans.filter(finished);
   part.append(el('h3', 'ap-h', `${t.plans} · ${number(data.plansTotal)}`));
   if (active.length) part.append(...rows('plans', t.plans, active));
   if (done.length) part.append(...fold(vc, state, 'plans', `${t.done} · ${number(done.length)}`, () => rows('finished', t.done, done)));

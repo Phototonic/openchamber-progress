@@ -28,6 +28,8 @@ const books: Record<string, Book> = {
   path_beta: { plans: [hostPlan('shared:roadmap.md', 'Booking roadmap', { source: 'shared', sessionId: SESSION.beta })], todos: [hostTodo('b1', 'Ask for a test account')] },
   path_empty: { plans: [], todos: [] },
 };
+/** "Counts may be incomplete" is not for this view, or for a project without entries, to cause. */
+const noCountNote = async () => assert.deepEqual(await w.guest(`return [...d.querySelectorAll('[data-testid="incomplete-counts"]')].map(n=>n.dataset.reasons)`), []);
 const openView = async () => { await w.click(menu); await w.click(entry); await wait(`!!${w.by(view)}`); };
 const stateIs = (text: string) => wait(`${w.by(state)}?.querySelector('span')?.textContent===${js(text)}`);
 async function choose(name: string) {
@@ -47,16 +49,22 @@ await w.run(async () => {
   assert.deepEqual(await w.texts(visible), ['Plans & to-dos'], 'one quiet entry, beside the project on screen');
   assert.ok((await w.accessible()).some(n => n.role === 'button' && n.name === 'Plans & to-dos in Studio website'));
   assert.equal(await w.guest(`return ${w.by(alone)}.checkVisibility()`), false);
+  await noCountNote();
   await w.shot('page-default');
   await w.guest(`${reported('Collect the planting notes')}.click()`);
   await wait(`${w.by(hook('surface-header'))}?.textContent.includes('Collect the planting notes')`); await w.settle();
-  assert.equal(await w.text(visible), null, 'no entry for a project without plans and to-dos');
+  const offeredIn = () => w.guest<string[]>(`return [...d.querySelectorAll('[data-testid="board-project"]')].filter(n=>n.querySelector(${js(visible)})).map(n=>n.querySelector('h3').textContent)`);
+  assert.deepEqual(await offeredIn(), ['Studio website'], 'once found it stays, and a project without plans and to-dos has none');
+  await noCountNote();
+  await w.guest(`${reported('Add a calendar export')}.click()`);
+  await wait(`d.querySelectorAll(${js(visible)}).length===2`);
+  assert.deepEqual(await offeredIn(), ['Studio website', 'Booking app']);
   await w.guest(`${reported('Refresh the studio website')}.click()`);
   await w.focus(visible); await w.press('Enter');
   await wait(`!!${w.by(group('ready'))}`);
   assert.equal(await w.focused(), 'project-plans-heading');
   await w.focus(back); await w.press('Enter'); await wait(`!${w.by(view)}`);
-  w.checks.push('one visible entry beside the project, only when that project has something');
+  w.checks.push('one visible entry beside each project known to have something; it stays when the selection moves on');
 
   w.phase('open by keyboard');
   await w.focus(menu); await w.press('Enter'); await wait(`!!${w.by(entry)}`);
@@ -65,8 +73,8 @@ await w.run(async () => {
   assert.equal(await w.focused(), 'project-plans-heading');
   assert.deepEqual(await w.texts('[data-testid="board-project"] [role=option]'), rowsBefore, 'the reported plans stay beside it');
   assert.equal(await w.guest(`return d.querySelectorAll('[data-testid="board-project"] [role=option][aria-selected=true]').length`), 0);
-  assert.deepEqual(await w.texts(hook('project-plan')), ['Ideas for the gallery', 'Launch the new website', 'Spring roadmap']);
-  assert.deepEqual(await w.texts(`${hook('project-plans-plans')}>li`), ['Ideas for the gallery', 'Launch the new website2/42 of 4 steps ticked in the plan', 'Spring roadmapIn the repository0/30 of 3 steps ticked in the plan']);
+  assert.deepEqual(await w.texts(hook('project-plan')), ['Launch the new website', 'Spring roadmap', 'Ideas for the gallery'], 'under way, not started, without steps');
+  assert.deepEqual(await w.texts(`${hook('project-plans-plans')}>li`), ['Launch the new website2/42 of 4 steps ticked in the plan', 'Spring roadmapIn the repository0/30 of 3 steps ticked in the plan', 'Ideas for the gallery']);
   assert.deepEqual(await w.guest(`return [...d.querySelectorAll(${js(hook('project-plan-steps'))})].map(n=>n.title)`), ['2 of 4 steps ticked in the plan', '0 of 3 steps ticked in the plan']);
   assert.equal(await w.guest(`return d.querySelectorAll(${js(`${view} .ap-mini-bar`)}).length`), 2, 'no checkboxes, no bar');
   assert.deepEqual(await w.guest(`return ['ready','blocked'].map(g=>[...new Set([...d.querySelectorAll('[data-testid="project-plans-'+g+'"] .ap-mark')].map(n=>n.dataset.status))].join())`), ['ready', 'blocked']);
@@ -75,9 +83,14 @@ await w.run(async () => {
   assert.deepEqual(await w.texts(`${group('ready')} .ap-knowledge-text`), ['Tidy up the image folder', 'Build the booking page', 'Write the launch post']);
   assert.deepEqual(await w.texts(`${group('blocked')} .ap-knowledge-text`), ['Test the booking page on a phone', 'Publish the site']);
   assert.deepEqual(await w.texts(hook('project-todo-waits')), ['Waits for: Build the booking page', 'Waits for: Test the booking page on a phone, Write the launch post']);
+  // The project is marked in the list, no plan is, and nothing else looks chosen.
+  assert.deepEqual(await w.guest(`return [...d.querySelectorAll('[data-testid="plan-list"] [aria-current=true]')].map(n=>n.closest('[data-testid="board-project"]').querySelector('h3').textContent)`), ['Studio website']);
+  await w.settle();
+  assert.equal(await w.guest(`return new Set([...d.querySelectorAll('[data-testid="board-project"] [role=option]')].map(n=>w.getComputedStyle(n).backgroundColor)).size`), 1, 'every plan row looks the same');
+  await noCountNote();
   assert.equal(await w.text(state), null, 'a complete list says nothing about itself');
   const tree = await w.accessible();
-  for (const [role, name] of [['region', 'Project knowledge'], ['heading', 'Plans · 4'], ['heading', 'To-dos · 6'], ['heading', 'Ready · 3'], ['heading', 'Blocked · 2'], ['list', 'Ready'], ['list', 'Blocked'], ['button', 'Back to plans']]) assert.ok(tree.some(n => n.role === role && n.name === name), `${role} ${name}`);
+  for (const [role, name] of [['region', 'Plans & to-dos'], ['heading', 'Plans · 4'], ['heading', 'To-dos · 6'], ['heading', 'Ready · 3'], ['heading', 'Blocked · 2'], ['list', 'Ready'], ['list', 'Blocked'], ['button', 'Back to plans']]) assert.ok(tree.some(n => n.role === role && n.name === name), `${role} ${name}`);
   assert.equal(tree.filter(n => n.role === 'button' && n.name === 'Done · 1' && n.state.expanded === false).length, 2);
   await w.shot('page-knowledge', { full: true });
   await w.focus(done); await w.press(' ');
@@ -172,9 +185,9 @@ await w.run(async () => {
   w.checks.push('an older host has no entry');
 
   for (const [locale, width, phone, dark, title, ready, waits, empty] of [
-    ['en', 390, true, true, 'Project knowledge', 'Ready · 3', 'Waits for: Build the booking page', 'No plans or to-dos in this project.'],
-    ['ru', 390, true, false, 'Project knowledge', 'Можно начинать · 3', 'Ждёт: Build the booking page', 'В этом проекте нет планов и дел.'],
-    ['zh-CN', 280, false, true, '项目知识', '可以开始 · 3', '等待：Build the booking page', '此项目没有计划或待办。'],
+    ['en', 390, true, true, 'Plans & to-dos', 'Ready · 3', 'Waits for: Build the booking page', 'No plans or to-dos in this project.'],
+    ['ru', 390, true, false, 'Планы и дела', 'Можно начинать · 3', 'Ждёт: Build the booking page', 'В этом проекте нет планов и дел.'],
+    ['zh-CN', 280, false, true, '计划和待办', '可以开始 · 3', '等待：Build the booking page', '此项目没有计划或待办。'],
   ] as const) {
     w.phase(`${locale} ${width}`);
     await w.open({ surface: 'page', width, phone, dark, locale, books });
@@ -184,7 +197,9 @@ await w.run(async () => {
     assert.equal(await w.text(heading), title);
     assert.equal(await w.text(`${view} h4`), ready);
     assert.equal(await w.text(hook('project-todo-waits')), waits);
-    await w.fits(view);
+    await w.fits(view); await noCountNote();
+    assert.ok(await w.guest(`return [...d.querySelectorAll('.ap-knowledge-plan')].every(n=>{const c=n.querySelector('.ap-knowledge-count')?.getBoundingClientRect(),r=d.createRange();r.selectNodeContents(n.querySelector('.ap-knowledge-title'));const t=r.getClientRects()[0];return !c||Math.abs(c.top+c.height/2-t.top-t.height/2)<4})`), `${locale}: a count sits on the line of its title`);
+    assert.ok(await w.guest(`const b=${w.by(back)}.getBoundingClientRect(),p=${w.by(hook('project-plans-project'))}.getBoundingClientRect();return Math.abs(b.top+b.height/2-p.top-p.height/2)<4`), `${locale}: Back shares the line of the project picker`);
     const top = await w.guest<number>(`return ${w.by(heading)}.getBoundingClientRect().top`);
     assert.ok(top >= 0 && top < 850, `${locale}: the view is on screen after opening (${top})`);
     await w.shot(`page-${width}-${locale}`, { full: true });
