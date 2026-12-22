@@ -1,5 +1,5 @@
 // The rail footer's two entries and their sheets, and the board's one sub-agent line, on the
-// fake page (docs/ui.md, Surfaces › Rail footer bar). Rendered behaviour (stickiness, insets, focus in a real
+// fake page (docs/ui/rail.md, Rail footer bar). Rendered behaviour (stickiness, insets, focus in a real
 // browser) is checked by the rendered drivers named there.
 import test from 'node:test';
 import assert from 'node:assert/strict';

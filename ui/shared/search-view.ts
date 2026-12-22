@@ -1,4 +1,4 @@
-// Board search DOM (docs/ui.md "Search"): the labelled form, explicit scope, chips, honest counts and
+// Board search DOM (docs/ui/search.md): the labelled form, explicit scope, chips, honest counts and
 // coverage, grouped results and explicit actions. Untrusted titles land through textContent only.
 import { mountSearchField, mountSpinner, type SelectOption } from '@openchamber/sdk/ui';
 import { mountLiveSelect } from './live-select.ts';
@@ -70,7 +70,7 @@ export interface BoardBarHooks {
 }
 
 /**
- * The board bar (docs/ui.md Board search): one labelled search field and a Filters trigger; Current /
+ * The board bar (docs/ui/search.md): one labelled search field and a Filters trigger; Current /
  * Archived and Hide quiet plans are inside Filters. Typing changes only the draft (no request, no repaint); Enter in the field
  * submits, never during IME composition. No document-level key handling. Filters is a nonmodal
  * dialog in normal Tab order after its trigger: plan and task status and recorded source (drafts

@@ -210,7 +210,7 @@ try {
     await wait(`d.querySelector('[data-testid="setup-review"]')`, 'begin review');
   };
   const confirmByKeyboard = async () => {
-    // Space toggles the acknowledgement; Enter on Confirm submits (docs/ui.md Setup keyboard contract).
+    // Space toggles the acknowledgement; Enter on Confirm submits (docs/ui/setup.md, Focus).
     await guest(`d.querySelector('[data-testid="setup-ack"] [role="checkbox"],[data-testid="setup-ack"] input')?.focus();return true`);
     await key(' ');
     await wait(`d.querySelector('[data-testid="setup-confirm"] button')?.getAttribute('aria-disabled')==='false'`, 'confirm enabled');

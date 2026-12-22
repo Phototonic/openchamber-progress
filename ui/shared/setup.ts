@@ -621,7 +621,7 @@ function legacySetupBlock<U>(vc: Host<U>, options: { compact?: boolean } = {}) {
 
   // Control confirmation: restates the configured folders and consequences. Like the cleanup
   // confirmation, Cancel receives focus; Cancel, Escape and a confirmed result return focus once to
-  // the opener, or to the setup status heading when the result replaced it (docs/ui.md Setup).
+  // the opener, or to the setup status heading when the result replaced it (docs/ui/setup.md).
   if (s.confirm && info?.targets) {
     const c = s.confirm;
     const back = () => vc.handoff({ to: OPENER[c], heading: (root) => root.querySelector<HTMLElement>('[data-testid="setup-status-heading"]') });
@@ -1167,7 +1167,7 @@ function readProgress(vc: Host<unknown>) {
   const info = vc.setup?.state === 'ready' ? vc.setup.value : null;
   return currentProgress(stepDriver?.state.progress ?? null, info?.delivery?.freshProgress ?? info?.delivery?.migrationProgress);
 }
-/** Where focus goes when a settled run removes the control it was on (docs/ui.md Restoration). */
+/** Where focus goes when a settled run removes the control it was on (docs/ui/shared.md Repainting). */
 /** The control that starts a journey of this family (a fresh review starts from Review configuration). */
 const OPENER_HOOK: Record<StepFamily, string> = { migration: 'setup-migrate', fresh: 'setup-inspect' };
 function stepHandoff(vc: Host<unknown>, stop: StepStop) {

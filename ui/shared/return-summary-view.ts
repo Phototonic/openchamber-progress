@@ -1,4 +1,4 @@
-// "Since you last looked" line and its in-place details for the rail and Work Status (docs/ui.md).
+// "Since you last looked" line and its in-place details for the rail and Work Status (docs/ui/document-history.md).
 // Presentation only: one ReturnSummaryPanel in, DOM out. All reading, acknowledgement and storage
 // authority stays with the return-summary owner; titles land through textContent. No animation,
 // timer or live region here (an owner with a persistent announcer can speak `returnSummaryOutcome`).

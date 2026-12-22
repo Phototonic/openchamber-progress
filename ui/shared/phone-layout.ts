@@ -1,4 +1,4 @@
-// Phone presentation for the rail panel and the full page (docs/ui.md, Phone layout).
+// Phone presentation for the rail panel and the full page (docs/ui/language-accessibility.md, Phone layout).
 // One owner: optional host device hints become document attributes/variables
 // (PHONE_LAYOUT_HOOKS) and the CSS below reads them, with responsive media queries and
 // env() as the fallback when a host omits them. Hints are presentation only: never identity,

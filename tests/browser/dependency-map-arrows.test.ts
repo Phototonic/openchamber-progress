@@ -1,5 +1,5 @@
 // Dependency-map arrow state: pure classification, picture eligibility, motion permission, the
-// rendering-cost bounds and the waiting-inspector sentence (docs/ui.md, Dependency map › Arrows).
+// rendering-cost bounds and the waiting-inspector sentence (docs/ui/map.md, Arrows).
 // Rendered behaviour (beads, bar, phase, fallback in the browser) is in dependency-map-final-qa.ts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -23,7 +23,7 @@ for (const surface of ['page', 'panel', 'status']) {
 let fx: Awaited<ReturnType<typeof startSearchShell>> | undefined;
 let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
 /**
- * docs/ui.md, Canvas height. On a fine pointer the rail grows with its content at readable zoom (80%) plus a
+ * docs/ui/map.md, Opening view and canvas. On a fine pointer the rail grows with its content at readable zoom (80%) plus a
  * 32 px margin above and below, from a 320 px floor up to 60% of the rail viewport, and the floor wins on a short
  * rail. A coarse pointer caps it at 300 px. The plans here have no dependencies, so their 100 px cards stack one
  * per row, 25 px apart. The 100-task plan may pack several per row on a wide rail, but is past the ceiling anyway.

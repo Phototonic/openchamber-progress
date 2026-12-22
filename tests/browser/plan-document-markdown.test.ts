@@ -19,7 +19,7 @@ test('block and inline tokens share a fresh budget for each document', () => {
 });
 
 test('a near-limit real guide still parses as formatted Markdown', () => {
-  const bytes = readFileSync(new URL('../../docs/ui.md', import.meta.url)).subarray(0, 256 * 1024);
+  const bytes = readFileSync(new URL('../../docs/contracts.md', import.meta.url)).subarray(0, 256 * 1024);
   assert.ok(bytes.length >= 200 * 1024);
   const text = new TextDecoder().decode(bytes, { stream: true });
   const tokens = parseDocumentMarkdown(text);

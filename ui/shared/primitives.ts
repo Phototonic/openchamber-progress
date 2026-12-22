@@ -1,4 +1,4 @@
-// Presentation primitives shared by the three surfaces (docs/ui.md Shared primitives): status
+// Presentation primitives shared by the three surfaces (docs/ui/shared.md Shared primitives): status
 // marks, state chips, the segmented progress bar, the ⓘ info disclosure, the ⋯ plan-actions menu
 // and compact warnings. Presentation only: no reads, timers, storage or reading state. Every
 // string lands through textContent; colours come from host tokens in style.ts.

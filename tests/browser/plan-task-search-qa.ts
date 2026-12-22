@@ -951,7 +951,7 @@ try {
       const mark = await evaluate<number>('qa.replies.length'), layouts = await guest<number>(surface, 'return w.mapPreview.cpu.layouts');
       await wait(surface, `qa.replies.slice(${mark}).filter(r=>r.frame==='${surface}'&&r.path==='/v1/plans'&&r.status===200).length>=2`, 'two completed unchanged polls');
       const idle = await evaluate<any[]>(`qa.replies.slice(${mark}).filter(r=>r.frame==='${surface}')`);
-      // At most one first-page head per completed poll for the one plan with ready detail (docs/ui.md, Waiting delegation notes).
+      // At most one first-page head per completed poll for the one plan with ready detail (docs/ui/subagents.md, Waiting delegation notes).
       const completedPolls = idle.filter(r => r.path === '/v1/plans' && r.status === 200).length, idleHeads = idle.filter(r => r.path === '/v1/plan' && r.head).length;
       check(`map-large:${name}:unchanged-polls-no-graph-detail-layout`, !idle.some(r=>r.path==='/v1/plan'&&!r.head||r.path==='/v1/plan-graph') && idleHeads <= completedPolls && await guest<number>(surface, 'return w.mapPreview.cpu.layouts') === layouts, undefined, { completedPolls, heads: idleHeads });
       // A real paged read is held across visibility retirement, then released. A visible peer's
@@ -1006,11 +1006,11 @@ try {
     const cardText = (id: string) => guest<string>('page', `const n=d.querySelector('[data-testid="map-card-${id}"]');return (n?.innerText??'')+' '+(n?.getAttribute('aria-label')??'')`);
     // Read claims on cards and the named current-work summary, not explanatory notices saying
     // that Ready/Unlocks guidance is intentionally absent on stale or closed pictures. Cards carry the unlock count ("Unlocks 1 task") in their
-    // accessible description; the "Unlocks next" chip is no longer a card row (docs/ui.md, Dependency map › Cards).
+    // accessible description; the "Unlocks next" chip is no longer a card row (docs/ui/map.md, Cards and words).
     const guidanceText = () => guest<string>('page', `return [...d.querySelectorAll('[data-testid="map-summary"] [aria-label="Current work"],[data-task]')].map(n=>[n.innerText,n.getAttribute('aria-label'),n.getAttribute('aria-description')].join(' ')).join(' ')`);
     check('render:current-active-guidance-text', /\bReady\b/.test(await cardText('C')) && /Unlocks \d+ tasks?/i.test(await guidanceText()));
     // The map has no count row of its own; its accessible region name carries the whole plan's total and counts by state
-    // (docs/ui.md, Dependency map › Header and help). 9 tasks: 1 done, 1 skipped, 7 remaining (5 not started, 1 in progress, 1 blocked).
+    // (docs/ui/map.md, Toolbar, filters and help). 9 tasks: 1 done, 1 skipped, 7 remaining (5 not started, 1 in progress, 1 blocked).
     const fullCounts = () => guest<string>('page', `return d.querySelector('${region}')?.getAttribute('aria-label')??''`);
     const countsMatch = (text: string) => /\b9 tasks\b/.test(text) && /\b1 done\b/.test(text) && /\b1 skipped\b/.test(text) && /\b5 not started\b/.test(text) && /\b1 in progress\b/.test(text) && /\b1 blocked\b/.test(text);
     check('render:full-plan-count-text', countsMatch(await fullCounts()));
@@ -1348,7 +1348,7 @@ try {
         const w = await walkChecks('K1', 'panel', 'rail-360-light-active-plan');
         const ids = w.list.map((x: any) => x.testid);
         for (const hook of ['plan-selector', 'plan-view-map', 'plan-view-list', 'list-filter-unfinished']) kcheck('K1', 'panel', `reachable:${hook}`, ids.includes(hook), undefined, ids);
-        // Retired secondary controls are not hidden Tab stops (docs/ui.md, Secondary controls).
+        // Retired secondary controls are not hidden Tab stops (docs/ui/tasks.md, Progress list).
         kcheck('K1', 'panel', 'retired-controls-not-mounted', await guest<boolean>('panel', `return !d.querySelector('[data-testid="focus-controls"],[data-testid="focus-participant"],[data-testid="focus-order"],[data-testid="focus-expand-all"],[data-testid="focus-collapse-all"],[data-testid^="task-copy-"]')`));
         kcheck('K1', 'panel', 'reachable:canonical-task-disclosures', ids.some((t: string) => t?.startsWith('item-toggle-')), undefined, ids);
         kcheck('K1', 'panel', 'reachable:attention-folds', ids.includes('progress-group-done') && ids.includes('progress-group-skipped'), undefined, ids);
@@ -1644,7 +1644,7 @@ try {
         await wait('panel', `d.querySelector('[data-testid="cleanup-error"]')`, 'cleanup error');
         const se = await focusState();
         inventory['rail-after-archive-error'] = { focus: se, planBefore: pickedB, planAfter: await railPlan(), error: await guest<string>('panel', `return d.querySelector('[data-testid="cleanup-error"]')?.closest('[data-testid]')?.dataset.testid??''`) };
-        // docs/ui.md Finished-plan cleanup › Invalidation: a failed/ambiguous action clears the affected selection and re-reads.
+        // docs/ui/cleanup.md, After a request: a failed/ambiguous action clears the affected selection and re-reads.
         await kexpect('K6', 'panel', 'archive-error:focus-not-stranded', notStranded(se), ['Focus moves to the cleanup error message'], se);
         await focusShot('rail-focus-light-cleanup-error', 'panel', 120, 120);
         if (await railPlan() !== pickedB) await openPicker('panel', 'plan-selector', 'Disposable finished plan B');
@@ -2225,7 +2225,7 @@ try {
       /** Scroll bounds after a paint: a removal in the last screenful shortens the page and the browser clamps. */
       const bounds = (surface: string) => guest<{ scroll: number; max: number; clampedAtEnd: boolean }>(surface, `const e=d.scrollingElement,max=e.scrollHeight-w.innerHeight;return {scroll:Math.round(e.scrollTop),max:Math.round(max),clampedAtEnd:e.scrollTop>=max-1}`);
       /**
-       * S6 reading-anchor expectation (docs/ui.md Restoration; plan amendment M3, physical rule). Geometry
+       * S6 reading-anchor expectation (docs/ui/shared.md Repainting; plan amendment M3, physical rule). Geometry
        * of the same surviving anchor row: `needed` is the scroll that would keep its viewport offset. Only
        * when `needed` exceeds the page's new maximum (whether the page shrank or grew) does the browser's
        * end-of-page clamp bound the rule: then scroll must sit at the new maximum and
@@ -2426,7 +2426,7 @@ try {
         if (sample) { loads.push(elapsed); streams.push({ requests: reads.length, bytes: reads.reduce((n, r) => n + r.bytes, 0), httpMs: reads.reduce((n, r) => n + r.ms, 0) }); }
       }
       const load = stats(loads); loadMetrics[surface] = { ...load, streams }; budget(`${surface}:complete-ready-load`, load, 2000);
-      // The current List has attention groups, not a Plan order control (docs/ui.md, Secondary controls).
+      // The current List has attention groups, not a Plan order control (docs/ui/tasks.md, Progress list).
       // Wire coverage still includes the structural groups (50 pages and the full graph probe).
       const counts = await guest<any>(surface, `const a=d.querySelector('${plan}');return {tasks:a.querySelectorAll('.ap-items li[data-testid^="item-T-"]').length,counts:{...d.querySelector('[data-testid="counts"]').dataset},nodes:a.querySelectorAll('*').length}`);
       dom[surface] = counts;
@@ -2600,7 +2600,7 @@ try {
     await searchFor('Ship export bundle', true);
     await click('page', H('P-0005-ship'));
     await progressUi.list('page');
-    // Whole-plan previews open from the plan's More menu (docs/ui.md, Plan menus).
+    // Whole-plan previews open from the plan's More menu (docs/ui/rail.md, Order and panels).
     await wait('page', `d.querySelector('[data-testid="more-trigger"]')`, 'capture fixture detail');
     for (const mode of ['handoff', 'progress']) {
       await click('page', '[data-testid="more-trigger"]');
@@ -2634,10 +2634,10 @@ try {
     await sleep(6600);
     const unchanged = await reqs(`r.frame==='page'&&r.at>=${mark}`);
     // Unchanged polls are one `/v1/search-state` each, plus the documented background reads: the selected plan's first-page head
-    // (delegation overlay; docs/ui.md, Waiting delegation notes) and one Needs you recheck page while loaded inbox pages exist (docs/ui.md, Needs you inbox:
+    // (delegation overlay; docs/ui/subagents.md, Waiting delegation notes) and one Needs you recheck page while loaded inbox pages exist (docs/ui/needs-you.md, Reading it:
     // re-traversed one continuation page per refresh in the background data lane, which also repaints). Never a list read, a detail
     // continuation page, a durations/detail first page or a second head or recheck within one poll. An unchanged poll does not
-    // repaint (docs/ui.md, Controller › Repaint: "Only when data, live state, context or UI state changed"); the documented repaints
+    // repaint (docs/ui/shared.md, Repainting: "only when data, live state, context or view state changed"); the documented repaints
     // are a recheck's busy mark and its settle (background data lane), so no recheck means no repaint of search-state polls.
     const pollCount = unchanged.filter(r => r.path === '/v1/search-state').length;
     const heads = unchanged.filter(r => r.path === '/v1/plan'), rechecks = unchanged.filter(r => r.path === '/v1/needs-you');
@@ -2674,7 +2674,7 @@ try {
     const planReads = (plan: string) => reqs(`r.frame==='page'&&r.path==='/v1/plan'&&r.query?.plan==='${plan}'`);
     // The selected plan's first page is also re-read by the frame's own head poll (`refreshDetails`, with the delegation overlay
     // but never `reportedDurations`, a cursor or an item download). Only a detail read asks for `reportedDurations=1` on its first
-    // page (docs/ui.md, Reported durations › Request), so retention is judged on those reads and the polls are bounded apart.
+    // page (docs/ui/tasks.md, Reported durations), so retention is judged on those reads and the polls are bounded apart.
     const detailReads = async (plan: string) => (await planReads(plan)).filter((r: any) => r.query?.reportedDurations === '1');
     const headPolls = async (plan: string) => (await planReads(plan)).filter((r: any) => r.query?.reportedDurations !== '1');
     // B1: in one search run, a held multi-page detail read of a plan outside the loaded list, then
@@ -2972,7 +2972,7 @@ try {
     race('F3:hidden-retires-action-and-polls-nothing', whileHidden.length === 0, ['Zero requests in 7 s hidden (search, freshness and list)'], whileHidden.map((r: any) => r.path));
     await setHidden(false); await sleep(400);
     const afterShow = (await reqs(`r.frame==='page'`)).slice(mark);
-    // A hidden frame does not paint (docs/ui.md), so the stopped search shows once the frame is back.
+    // A hidden frame does not paint (docs/ui/shared.md, Refresh and memory), so the stopped search shows once the frame is back.
     race('F3:hidden-stop-shown-when-visible', await stop() === 'hidden');
     race('F3:visible-no-automatic-continuation', !afterShow.some((r: any) => r.path === '/v1/search'), ['Showing the frame again starts no search window; Continue is explicit'], afterShow.map((r: any) => r.path));
     await more('continue after hidden');

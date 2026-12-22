@@ -5,7 +5,7 @@ Guidance for AI coding agents working in this repository. Humans should read [CO
 ## Project shape
 
 - TypeScript is the source of truth. `dev` carries source only; Git installs use generated JavaScript tracked on `main` and release tags.
-- Durable behaviour and architecture contracts live in `docs/` (`contracts.md`, `backend.md`, `ui.md`, `setup.md`, `compatibility.md`). When you change behaviour, update the relevant doc in the same change. Do not relax a documented safety contract to make a check pass; raise the conflict instead.
+- Durable behaviour and architecture contracts live in `docs/` (`contracts.md`, `backend.md`, `ui.md` with `ui/`, `setup.md`, `compatibility.md`). When you change behaviour, update the relevant doc in the same change. Do not relax a documented safety contract to make a check pass; raise the conflict instead.
 
 ## Built outputs
 

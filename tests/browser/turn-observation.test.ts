@@ -1,4 +1,4 @@
-// Guest side of the turn observation (docs/contracts.md "Turn observation", docs/ui.md): reply
+// Guest side of the turn observation (docs/contracts.md "Turn observation", docs/ui/plan-header.md): reply
 // validation against each enclosing row, localized copy, pin checks, and the board-search selection
 // holder driven by the production SearchController over a REAL in-process service and Store.
 import assert from 'node:assert/strict';

@@ -12,10 +12,10 @@ interface Driver extends ProgressDriver {
 /**
  * Reading-owned state must survive a benign repaint, but never A→B→A or authority changes.
  * The shipped shell mounts three kinds of it: an open ⓘ explanation inside an expanded task row, the List's
- * Show all / Unfinished choice (docs/ui.md, Task view › Reading identity) and the Sessions panel opened from
- * More (ui/shared/components.ts, reading-keyed; docs/ui.md, plan header Settings and More). The Task view, order,
- * participant filter, expand/collapse and per-task Copy details are no longer mounted (docs/ui.md, Progress list ›
- * Secondary controls), so they have no state left to retire.
+ * Show all / Unfinished choice (docs/ui/shared.md, Repainting) and the Sessions panel opened from
+ * More (ui/shared/components.ts, reading-keyed; docs/ui/rail.md, Order and panels). The Task view, order,
+ * participant filter, expand/collapse and per-task Copy details are no longer mounted (docs/ui/tasks.md, Progress list ›
+ * Not mounted), so they have no state left to retire.
  */
 export async function progressRetirementQa(d: Driver) {
   const ui = progressInput(d);

@@ -1,4 +1,4 @@
-// Board-only plan/task search (docs/ui.md "Search"). DOM-free, so the browser-logic tests drive it
+// Board-only plan/task search (docs/ui/search.md). DOM-free, so the browser-logic tests drive it
 // directly. One controller per board frame; at most one search traversal ("run") is current.
 // - explicit actions only: Search, Load more, Continue searching, Retry, Refresh search; each issues
 //   at most SEARCH_WINDOWS sequential bounded windows and stops at page fill, exhaustion or failure

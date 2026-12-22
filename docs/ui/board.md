@@ -1,0 +1,34 @@
+# Board
+
+`ui/page` is the full-page library of plans. Rules for all views are in [shared rules](shared.md); search has its [own guide](search.md).
+
+## Scope
+
+- It reads all plans (50 per page, up to 10 pages) and is independent of the host's selected session. Host session changes never narrow the list or reset filters.
+- The session filter goes to the service. Project and worktree filters are local. Location choices are built when Filters opens.
+- Current and Archived plans never share a cache key. An older service is not asked for archived plans, and that is never shown as an empty archive.
+
+## Plan list
+
+- Each project is one listbox. A row has a named status mark, title, whole-plan count and a decorative bar. Location, owner session and live state are in its name. Failed, Cancelled, Unverified setup and Other setup stay visible as badges.
+- In Current plans each project's Finished and Cancelled plans fold into **Finished · N**, closed at first. N counts loaded plans, not the library. The list header counts active plans only, so failed ones are left out. Failed plans stay outside the fold. Selecting a folded plan opens its fold once; closing the fold never deselects, archives or filters. A new scope or search starts with folds closed. Archived plans has no folds.
+- **Continuity.** A background paint keeps the same connected list. Recency, counts, age and live text update inside it, and arrow keys follow the new order. Only membership, selection, title, group, language or badge changes rebuild a listbox. The selected option itself is never moved. A new account, store, binding, filter, mode or search replaces the reading at once.
+- A listbox takes its active option only from a selected plan in that exact list. Enter without an active option does nothing. When a focused plan moves into a closed Finished fold, focus moves once to the fold's button with one explanation.
+- **Needs you badges** count visible, count-authoritative inbox rows. Zero has none. The plus means that this plan's items may not all be read, never that older plans are unloaded.
+
+## Layout and menus
+
+- From 820 px the list sits beside the detail. Below it, rows collapse into a chooser named by plan title and active count. Selecting a plan there brings its detail into view once, unless the reader has scrolled or moved focus.
+- The bar has search, **Filters**, **Needs you** and **Settings** (Language, Setup, Troubleshooting). Settings stays available in empty, setup and failed states.
+- The **Plans menu** ends the list header: Select plans, Tidy, Insights and OpenSpec changes. It is painted only with the plan list. The plan's **More** holds plan actions only.
+- During search the results own navigation and the chooser is absent.
+
+![The board's Plans menu open from the plan list header in dark theme: Select plans, Archive closed plans…, Insights and, last, OpenSpec changes (synthetic example)](../images/board-plans-menu-openspec.png)
+
+## Closed-plan Insights
+
+**Insights** compares up to six closed plans per page under the current filters, one page read at a time. If the page or filters change during a read, the page then shown is read next. An unknown duration reads **Unknown** and a measured zero **0 min**. Partial blocked time says **Covered revisions only**. Two tasks blocked for the same minute give two task-minutes. Selecting a title opens its History. There the median reported span of completed tasks always stands beside how many of them have timing evidence. Missed-report rates and reporter rankings are not offered, because the store does not keep the evidence. See the [contract](../contracts.md#closed-plan-insights).
+
+![Closed plans with their reported spans, blocked task time and revision coverage](../images/closed-plan-insights.png)
+
+![The same plans stacked on a phone, including unknown timing and measured zero](../images/closed-plan-insights-phone.png)
