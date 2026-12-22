@@ -14,12 +14,6 @@ export const record = (v: unknown): v is Record<string, unknown> => !!v && typeo
 const directory = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && v.length <= 4096 && !v.includes('\0');
 const stamp = (v: unknown) => typeof v === 'string' && v.length === 24 && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v ? Date.parse(v) : NaN;
 
-export function readTurnFacts<T>(store: Store, action: () => T): T {
-  store.db.exec('BEGIN');
-  try { const result = action(); store.db.exec('COMMIT'); return result; }
-  catch (error) { try { store.db.exec('ROLLBACK'); } catch { /* original diagnostic wins */ } throw error; }
-}
-
 export function turnScope(store: Store, identity?: Pick<Envelope, 'storeId' | 'sourceBinding' | 'captureEnabled'>) {
   const source = store.verifiedReadSource();
   if (!identifier(source) || (identity && (!identity.captureEnabled || !identity.sourceBinding.verified || identity.sourceBinding.sourceId !== source))) return;

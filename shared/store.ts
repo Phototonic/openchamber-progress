@@ -394,6 +394,14 @@ export class Store {
   verifiedReadSource(): string | null {
     return this.readBinding.verified ? this.readBinding.sourceId : null;
   }
+  /** One consistent snapshot for a service projection that queries `db` itself.
+   * It never nests: inside another transaction BEGIN fails and that transaction stays open.
+   * Errors, a busy BEGIN included, reach the caller as thrown, and the schema version is its own check. */
+  read<T>(action: () => T): T {
+    this.db.exec('BEGIN');
+    try { const value = action(); this.db.exec('COMMIT'); return value; }
+    catch (error) { try { this.db.exec('ROLLBACK'); } catch { /* original diagnostic wins */ } throw error; }
+  }
   private transaction<T>(write: boolean, action: () => T): T {
     try { this.db.exec(write ? 'BEGIN IMMEDIATE' : 'BEGIN'); }
     catch (e) { throw storageError(e); }
