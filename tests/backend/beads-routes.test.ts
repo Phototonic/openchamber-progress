@@ -8,7 +8,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { BeadsCheck, BeadsFolderSource, BeadsRead } from '../../service/beads-cli.ts';
+import { createBeadsCommands, type BeadsCheck, type BeadsFolderSource, type BeadsRead } from '../../service/beads-cli.ts';
 import { createBeadsCopies, nodeBeadsCopyFs, type BeadsCopyResult } from '../../service/beads-copy.ts';
 import { createBeadsLog, formatBeadsDiagnostic } from '../../service/beads-diagnostics.ts';
 import type { BeadsReading } from '../../service/beads-model.ts';
@@ -23,7 +23,7 @@ import { RUNTIME_FOLDER, type RuntimeEnvironment } from '../../shared/openspec.t
 import { Store } from '../../shared/store.ts';
 import { createFixtureBinding } from '../fixtures/managed.ts';
 import { DATA_FILES, METADATA, TABLE, plantStore, nomsOf, snapshot } from './beads-fixture.ts';
-import { installBd } from './beads-standin.ts';
+import { installBd, type BdRecord } from './beads-standin.ts';
 
 // The two Beads routes over real HTTP: first with stand-ins for the store, the copies and the commands, then with the real
 // finder and copies on synthetic stores, and last the service entry itself. No real `bd` runs here, see beads-routes-real.test.ts.
@@ -449,6 +449,27 @@ test('projects with different stores at once each get their own, two copies at a
     assert.equal(graphOf(await h.graph({ directory: dirs[1]![1], store: ids.get('two') }), ids.get('two')).result.state, 'read');
   });
   assert.deepEqual(dirs.map(([, dir]) => snapshot(dir)), before);
+});
+
+test('commands never overlap in one copy, however many requests share it', { skip: skipWindows, timeout: 30_000 }, async () => {
+  const bd = installBd(folder('bin'), Object.fromEntries(['version', 'list', 'ready', 'blocked', 'statuses'].map(name => [name, { waitMs: 60 }])));
+  const commands = createBeadsCommands({
+    env: { PATH: '/usr/bin' }, resolvePath: async file => file,
+    resolver: { resolve: async () => ({ ok: true, form: 'native', program: bd.program, leadingArguments: [], manifestVersion: null, fingerprint: 'one' }) },
+  });
+  const service = createBeadsService({ stores: createBeadsStores(), copies: createBeadsCopies({ environment: environment(folder('state')) }), commands });
+  const dirs = [project('one'), project('two')];
+  await withRoutes(service, async h => {
+    for (const reply of await Promise.all(dirs.flatMap(directory => [h.roots({ directory }), h.roots({ directory, closed: true }), h.roots({ directory })]))) assert.equal(rootsOf(reply).completeness.complete, true);
+  });
+  // Every copy has a working folder of its own.
+  const inCopy = new Map<string, BdRecord[]>();
+  for (const record of bd.records()) inCopy.set(record.cwd, [...inCopy.get(record.cwd) ?? [], record]);
+  assert.deepEqual([...inCopy.values()].map(records => records.length).sort(), [2, 8, 8], 'one version check, and four reads for each store');
+  for (const records of inCopy.values()) records.forEach((record, n) => {
+    assert.equal(record.at, n % 2 === 0 ? 'start' : 'end');
+    if (n % 2 === 1) assert.deepEqual(record.args, records[n - 1]!.args);
+  });
 });
 
 test('a store that is replaced between the check, the copy and the read is a conflict', { skip: skipWindows }, async () => {

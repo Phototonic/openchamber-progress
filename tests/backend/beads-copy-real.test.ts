@@ -9,7 +9,7 @@ import { createBeadsStores, type FoundBeadsStore } from '../../service/beads-sto
 import { BEADS_COMMANDS, BEADS_ENVIRONMENT, BEADS_RUN_FOLDER, BEADS_SCHEMA_MIGRATION, BEADS_TESTED_RELEASES, type BeadsCommand } from '../../shared/beads.ts';
 import { RUNTIME_FOLDER } from '../../shared/openspec.ts';
 import { nomsOf, snapshot } from './beads-fixture.ts';
-import { foldersIn, inProject, initialized, program, runtimeIn, skip, unique, userIn } from './beads-real.ts';
+import { foldersIn, inProject, initialized, program, runtimeIn, skip, unique, userIn, withoutPaths } from './beads-real.ts';
 
 // Opt-in (see beads-real.ts): real stores and the real `bd`, to prove that a private copy answers as the store itself does,
 // and that nothing of it stays.
@@ -26,9 +26,9 @@ for (const release of BEADS_TESTED_RELEASES) test(`a private copy answers as the
   for (const folder of [home, project, state, neutral]) mkdirSync(folder, { recursive: true, mode: 0o700 });
   const bd = (args: readonly string[], cwd: string, environment: Record<string, string>) => new Promise<string>((resolve, reject) => {
     execFile(command, [...args], { cwd, env: { ...userIn(home), ...BEADS_ENVIRONMENT, ...environment }, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
-      (error, stdout, stderr) => error ? reject(new Error(`bd ${args.join(' ')} failed (${stage}): ${stderr.slice(-4000)}`)) : resolve(stdout));
+      (error, stdout, stderr) => error ? reject(new Error(`bd ${args.join(' ')} failed (${stage}): ${withoutPaths(stderr.slice(-4000))}`)) : resolve(stdout));
   });
-  /** Named in a failure. The stores are synthetic, so `bd`'s own words may be shown. */
+  /** Named in a failure. */
   let stage = 'made';
   const inProject = (...args: string[]) => bd(args, project, {});
   const titles = (reply: string): string[] => (JSON.parse(reply) as { data: { title: string }[] }).data.map(row => row.title).sort();
@@ -39,14 +39,16 @@ for (const release of BEADS_TESTED_RELEASES) test(`a private copy answers as the
   const found = async (): Promise<FoundBeadsStore> => { const search = await stores.find({ directory: project }); assert.ok(search.state === 'ready', JSON.stringify(search)); return search.store; };
   /** Folders that `bd` made in the homes of its copies. One that the removal does not know would keep the copy. */
   const homes = new Set<string>();
-  /** The replies from a private copy, all commands at once in it. */
+  /** The replies from a private copy, one command after the other, as the service does it: see "Commands and versions" in docs/contracts.md. */
   const read = async (copy: BeadsCopy, commands: readonly BeadsCommand[]): Promise<string[]> => {
     try {
-      return await Promise.all(commands.map(async name => {
+      const replies: string[] = [];
+      for (const name of commands) {
         const use = await copy.acquire();
         assert.ok(use.ok);
-        try { return await bd(BEADS_COMMANDS[name], use.run.directory, use.run.environment); } finally { for (const folder of foldersIn(use.run.environment.HOME!)) homes.add(folder); await use.run.release(true); }
-      }));
+        try { replies.push(await bd(BEADS_COMMANDS[name], use.run.directory, use.run.environment)); } finally { for (const folder of foldersIn(use.run.environment.HOME!)) homes.add(folder); await use.run.release(true); }
+      }
+      return replies;
     } finally { await copy.release(); }
   };
 
@@ -170,6 +172,23 @@ test('a project and a runtime folder named through a link are the same store, an
   assert.deepEqual(runsIn(state), []);
 });
 
+test('files that a copy has open do not keep bd from writing or collecting', { skip }, async () => {
+  const project = initialized('1.4.2', 'demo'), bd = inProject(project, '1.4.2');
+  const search = await createBeadsStores().find({ directory: project });
+  assert.ok(search.state === 'ready', JSON.stringify(search));
+  for (const args of [['create', '--title', 'One'], ['gc', '--force'], ['create', '--title', 'Two'], ['gc', '--force'], ['create', '--title', 'Three']]) {
+    const contents = await search.store.contents();
+    assert.ok(contents.state === 'listed' && contents.files.length > 1, JSON.stringify(contents.state));
+    const opened = await Promise.all(contents.files.map(file => search.store.open(file)));
+    try {
+      assert.ok(opened.every(file => file.state === 'open'));
+      bd(args);
+    } finally { for (const file of opened) if (file.state === 'open') await file.handle.close(); }
+    const after = await search.store.contents();
+    assert.ok(after.state === 'listed' && after.mark !== contents.mark, args[0]);
+  }
+});
+
 test('a copy that a scanner or bd still holds is reported, and removed once it is let go', { skip: skip || (windows ? false : 'only Windows refuses to remove a file in use') }, async t => {
   const project = initialized('1.4.2', 'demo'), state = unique('state');
   const left: string[] = [];
@@ -179,7 +198,7 @@ test('a copy that a scanner or bd still holds is reported, and removed once it i
   const before = snapshot(project);
   /** Starts a program that says a word once it holds something, and lets go when its input ends. */
   const holder = async (command: string, args: readonly string[], options: { cwd: string; env: Record<string, string> }, ready: (child: ReturnType<typeof spawn>) => Promise<unknown>) => {
-    const child = spawn(command, args, { ...options, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
+    const child = spawn(command, args, { ...options, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     const exited = once(child, 'exit');
     t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
     await ready(child);
@@ -190,11 +209,19 @@ test('a copy that a scanner or bd still holds is reported, and removed once it i
     scanner: (_directory, environment) => holder('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       "$ErrorActionPreference = 'Stop'; $f = [IO.File]::Open($env:AP_HELD, 'Open', 'Read', 'None'); [Console]::Out.WriteLine('held'); [void][Console]::In.ReadToEnd(); $f.Dispose()"],
     { cwd: state, env: { ...userIn(unique('scanner')), AP_HELD: path.join(environment.BEADS_DIR!, 'metadata.json') } }, child => once(child.stdout!, 'data')),
-    // `bd batch` takes its lock in the store and waits for its input.
-    bd: (directory, environment) => holder(program('1.4.2'), ['batch'], { cwd: directory, env: { ...userIn(environment.HOME!), ...BEADS_ENVIRONMENT, ...environment } }, async () => {
-      const lock = path.join(environment.BEADS_DIR!, 'embeddeddolt.gate.lock');
-      for (let n = 0; n < 300 && !existsSync(lock); n++) await new Promise(resolve => setTimeout(resolve, 100));
-      assert.ok(existsSync(lock));
+    // `bd batch` opens the store and waits for its input. Its first lock comes long before that, and a store that goes while
+    // it is being opened ends it, so it has to have settled: nothing in the copy has changed for two seconds.
+    bd: (directory, environment) => holder(program('1.4.2'), ['batch'], { cwd: directory, env: { ...userIn(environment.HOME!), ...BEADS_ENVIRONMENT, ...environment } }, async child => {
+      const lock = path.join(environment.BEADS_DIR!, 'embeddeddolt', 'demo', '.dolt', 'noms', 'LOCK');
+      const look = (): string => existsSync(lock) ? readdirSync(path.dirname(environment.BEADS_DIR!), { recursive: true, encoding: 'utf8' }).sort().join() : '';
+      let last = '', quiet = 0;
+      for (let n = 0; n < 300 && quiet < 20; n++) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        const now = look();
+        quiet = now !== '' && now === last ? quiet + 1 : 0;
+        last = now;
+      }
+      assert.deepEqual([quiet, child.exitCode], [20, null], 'bd holds the copy');
     }),
   };
   for (const [name, hold] of Object.entries(holds)) {

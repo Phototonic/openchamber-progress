@@ -35,6 +35,10 @@ export function userIn(home: string): Record<string, string> {
   return { ...Object.fromEntries(system), ...inside };
 }
 
+/** What a program said, for the log of a test: every path is cut to its last name. */
+export const withoutPaths = (text: string): string =>
+  text.replace(/(?:\b[A-Za-z]:|(?<![\w.<>:/-])(?=\/))(?:[\\/]+[^\\/\s"':]+)*[\\/]+([^\\/\s"':]+)/g, '<path>/$1');
+
 /** The folders below `directory`, relative and sorted: what `bd` made in a home. */
 export const foldersIn = (directory: string): string[] =>
   readdirSync(directory, { recursive: true, withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => path.relative(directory, path.join(entry.parentPath, entry.name)).replaceAll('\\', '/')).sort();
@@ -47,7 +51,7 @@ export function inProject(project: string, release: string): (args: readonly str
   const env = { ...userIn(home), ...quiet };
   return args => {
     const run = spawnSync(program(release), args, { cwd: project, env, encoding: 'utf8', timeout: 60_000, windowsHide: true });
-    assert.equal(run.status, 0, `bd ${args[0]}: ${run.error?.message ?? run.stderr}`);
+    assert.equal(run.status, 0, `bd ${args[0]}: ${withoutPaths(run.error?.message ?? run.stderr)}`);
   };
 }
 /** A new project folder with an empty store made by `release`. */
