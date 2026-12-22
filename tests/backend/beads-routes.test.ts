@@ -525,20 +525,18 @@ for (const host of [fs, fs.promises]) for (const name of Object.keys(host)) {
   host[name] = Object.assign(function (...args) { const file = String(args[0]); if (name.startsWith('mkdir') || file.includes('.beads')) note(name + ' ' + file); return own.apply(this, args); }, own);
 }
 syncBuiltinESMExports();
-const { SWITCHED_ON: program } = process.env;
+const { STAND_IN: program } = process.env;
 if (program) registerHooks({ load(url, context, next) {
   const loaded = next(url, context);
   if (!url.endsWith('/service/main.ts')) return loaded;
-  let source = String(loaded.source);
-  for (const [from, to] of [
-    ['const BEADS_ISSUES:boolean=false;', 'const BEADS_ISSUES:boolean=true;'],
-    ['createBeadsCommands({observe})', 'createBeadsCommands({observe,resolver:{resolve:async()=>({ok:true,form:"native",program:' + JSON.stringify(program) + ',leadingArguments:[],manifestVersion:null,fingerprint:"stand-in"})}})'],
-  ]) { if (!source.includes(from)) throw new Error('the entry changed'); source = source.replace(from, to); }
-  return { ...loaded, source };
+  const source = String(loaded.source), built = 'createBeadsCommands({observe})';
+  if (!source.includes(built)) throw new Error('the entry changed');
+  return { ...loaded, source: source.replace(built, 'createBeadsCommands({observe,resolver:{resolve:async()=>({ok:true,form:"native",program:' + JSON.stringify(program) + ',leadingArguments:[],manifestVersion:null,fingerprint:"stand-in"})}})') };
 } });
 `;
 
-async function entry(switchedOn: boolean) {
+/** The service entry in a process of its own. `standIn` puts the scripted `bd` in the place of the one the service would find on its search path, which holds none. */
+async function entry(standIn: boolean) {
   mkdirSync('/tmp/opencode', { recursive: true });
   const root = mkdtempSync('/tmp/opencode/beads-routes-');
   const { env } = createFixtureBinding(root);
@@ -552,7 +550,7 @@ async function entry(switchedOn: boolean) {
   const { port } = reservation.address() as { port: number };
   reservation.close(); await once(reservation, 'close');
   const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', path.resolve(import.meta.dirname, '../../service/main.ts')], {
-    env: { ...env, PATH: `${bin}${path.delimiter}/usr/bin`, OPENCHAMBER_SERVICE_PORT: String(port), OPENCHAMBER_SERVICE_TOKEN: TOKEN, NODE_OPTIONS: `--import=${pathToFileURL(observer).href}`, OBSERVER_LOG: log, ...(switchedOn ? { SWITCHED_ON: bd.program } : {}) },
+    env: { ...env, PATH: path.join(root, 'none'), OPENCHAMBER_SERVICE_PORT: String(port), OPENCHAMBER_SERVICE_TOKEN: TOKEN, NODE_OPTIONS: `--import=${pathToFileURL(observer).href}`, OBSERVER_LOG: log, ...(standIn ? { STAND_IN: bd.program } : {}) },
     stdio: ['ignore', 'ignore', 'pipe'],
   });
   let stderr = '';
@@ -581,26 +579,39 @@ async function entry(switchedOn: boolean) {
   return { root, env, dir, bd, child, request, stop, clean, stderr: () => stderr, observed: () => readFileSync(log, 'utf8').split('\n').filter(Boolean) };
 }
 
-test('the switch is off, and `bd` is not declared while it is', () => {
-  const main = readFileSync(new URL('../../service/main.ts', import.meta.url), 'utf8');
-  assert.match(main, /^const BEADS_ISSUES:boolean=false;$/m);
-  assert.match(main, /const beads=BEADS_ISSUES\?createBeadsService\(/);
+test('the manifest declares `bd` beside what the OpenSpec reads need', () => {
   const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-  assert.deepEqual(manifest.openchamber.contributes.service.permissions, { exec: ['openspec', 'node', 'taskkill'] });
+  assert.deepEqual(manifest.openchamber.contributes.service.permissions, { exec: ['openspec', 'bd', 'node', 'taskkill'] });
 });
 
-test('the service as it is shipped has no Beads route or flag, looks for no `.beads`, starts no bd and makes no folder', { skip: skipWindows, timeout: 40_000 }, async () => {
+test('nothing happens before a Beads view asks, and a project without `.beads` or a machine without `bd` costs a look and no process, folder or word', { skip: skipWindows, timeout: 40_000 }, async () => {
   const s = await entry(false);
+  const started = (): string[] => s.observed().filter(line => line.startsWith('process ') || line.includes(RUNTIME_FOLDER.name));
+  const looked = (): string[] => s.observed().filter(line => line.includes('.beads'));
   try {
-    assert.equal(BEADS_HEALTH_FLAG in (await s.request('/health')).body, false);
-    for (const [route, body] of [[BEADS_ROUTES.roots, { directory: s.dir }], [BEADS_ROUTES.graph, { directory: s.dir, store: idOf(), root: ROOT }]] as const) assert.notEqual((await s.request(route, body)).status, 200);
-    assert.deepEqual(s.observed().filter(line => line.startsWith('process ') || line.includes('.beads') || line.includes(RUNTIME_FOLDER.name)), []);
+    // A person who never opens Beads issues: what the interface reads anyway.
+    for (const route of ['/health', '/v1/plans', '/v1/setup']) assert.equal((await s.request(route)).status, 200, route);
+    assert.equal((await s.request('/health')).body[BEADS_HEALTH_FLAG], BEADS_FLAG_REVISION);
+    assert.deepEqual([started(), looked()], [[], []]);
+
+    const plain = path.join(s.root, 'plain'); mkdirSync(plain);
+    const began = performance.now(), none = await s.request(BEADS_ROUTES.roots, { directory: plain }), took = performance.now() - began;
+    assert.deepEqual(none.body, { store: { state: 'none' }, roots: [], loose: null, completeness: { complete: true, reasons: [] } });
+    assert.ok(took < 1000, `${took} ms`);
+    assert.deepEqual(started(), []);
+    // Only its own `.beads` was looked for, once, and nothing above the project.
+    assert.ok(looked().length > 0 && looked().every(line => line.includes(path.join(realpathSync(plain), '.beads'))), JSON.stringify(looked()));
+
+    const missing = await s.request(BEADS_ROUTES.roots, { directory: s.dir });
+    assert.deepEqual([missing.status, missing.body.store], [200, { state: 'refused', reason: 'command-not-found', version: null }]);
+    assert.deepEqual(started(), []);
     assert.deepEqual(s.bd.records(), []);
     assert.equal(existsSync(path.join(s.env.XDG_STATE_HOME!, RUNTIME_FOLDER.name)), false);
+    assert.equal(s.stderr(), '');
   } finally { await s.clean(); }
 });
 
-test('switched on, the service clears old copies with the first request, answers, and ends in the middle of a read without a trace', { skip: skipWindows, timeout: 60_000 }, async () => {
+test('the service clears old copies with the first request, answers, and ends in the middle of a read without a trace', { skip: skipWindows, timeout: 60_000 }, async () => {
   const s = await entry(true);
   try {
     const runs = path.join(s.env.XDG_STATE_HOME!, RUNTIME_FOLDER.name, BEADS_RUN_FOLDER.parentName), old = path.join(runs, 'a'.repeat(32));
