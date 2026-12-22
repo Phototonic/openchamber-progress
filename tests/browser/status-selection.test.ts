@@ -49,7 +49,7 @@ function railSpec() {
   const js = ts.transpileModule(readFileSync(new URL('../../ui/panel/main.ts', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  runInNewContext(js, { exports: {}, require: (name: string) => {
+  runInNewContext(js, { exports: {}, document: { querySelector: () => null, addEventListener() {} }, require: (name: string) => {
     switch (name) {
       case '../shared/app.ts': return { RECENT_SCOPES: 8, startView: (value: typeof spec) => { spec = value; } };
       case '../shared/scope.ts': return scopeModule;
