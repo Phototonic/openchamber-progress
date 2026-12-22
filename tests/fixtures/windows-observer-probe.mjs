@@ -16,6 +16,9 @@ if(!isMainThread){
     let body='';for await(const part of req)body+=part;
     const request=JSON.parse(body||'{}');
     if(request.expectation){res.end('{"ok":true}');return;}
+    if(request.exit!==undefined)process.exit(request.exit);
+    if(request.killed)process.kill(process.pid,'SIGKILL');
+    if(request.crash){setImmediate(()=>{throw Object.assign(new TypeError(request.crash),{code:'ERR_FIXTURE_CRASH'});});return;}
     if(request.disconnect){req.socket.destroy();return;}
     if(request.invalidReply){res.end('not JSON: '+request.invalidReply);return;}
     if(request.mainThread){

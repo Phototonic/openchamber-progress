@@ -132,6 +132,67 @@ test('V7 slot budget precedes eligibility; no history/contribution/document/sour
   } finally { f.cleanup(); }
 });
 
+test('V7 closed plans use no slot, so an active plan behind a long history is still found', () => {
+  const f = fixture();
+  try {
+    f.store.db.exec('BEGIN');
+    for (let i = 0; i < 300; i++) f.seed(`P-${String(i).padStart(3, '0')}`, { lifecycle: (['finished', 'cancelled', 'failed'] as const)[i % 3] });
+    f.store.db.exec('COMMIT');
+    const child = { items: [{ id: 'I1', title: 'Hidden', kind: 'task', status: 'pending', assigneeSessionId: 'C1' }], links: [{ sessionId: 'C1', itemIds: ['I1'] }] } as const;
+    f.seed('z-active', child as unknown as Partial<PlanState>);
+    // No cleanup table yet, then a store with several hundred archived and deleted plans.
+    for (const cleanup of [false, true]) {
+      if (cleanup) {
+        f.seed('z-archive-me', { lifecycle: 'finished' });
+        f.store.cleanup('archive', { storeId: f.request.storeId, source: f.source.id, plan: 'z-archive-me', rev: 1, cleanupRev: 0, oid: 'archive' });
+        const hide = f.store.db.prepare("INSERT INTO cleanup_state VALUES(?,?,?,1,'o','h','{}')");
+        f.store.db.exec('BEGIN');
+        for (let i = 0; i < 200; i++) { f.seed(`Q-${i}`); hide.run(f.source.id, `Q-${i}`, i % 2 ? 'archived' : 'deleted'); }
+        f.store.db.exec('COMMIT');
+      }
+      for (const [who, scope] of [[{}, 'coordinator'], [f.child, 'assigned']] as const) {
+        const result = f.read(who)!;
+        assert.deepEqual(result.candidates.map(c => [c.plan, c.scope]), [['z-active', scope]]);
+        assert.equal(result.incomplete, false); assert.equal(result.limit, null);
+        // One open plan and the exhaustion lookup; closed plans appear in no counter.
+        assert.equal(result.work.planSlots, 2); assert.equal(result.work.snapshots, 1);
+      }
+    }
+  } finally { f.cleanup(); }
+});
+
+test('V7 the scan budget is checked between closed plans and stops as time, never as a complete empty answer', () => {
+  const f = fixture();
+  try {
+    f.store.db.exec('BEGIN');
+    for (let i = 0; i < 300; i++) f.seed(`P-${String(i).padStart(3, '0')}`, { lifecycle: 'finished' });
+    f.store.db.exec('COMMIT');
+    f.seed('z-active');
+    let clock = 0, calls = 0;
+    const result = f.read({}, () => { calls++; return clock++; })!;
+    assert.equal(result.limit, 'time'); assert.equal(result.incomplete, true); assert.deepEqual(result.candidates, []);
+    assert.equal(calls, RESUME_LIMITS.scanMs + 1); assert.equal(result.work.planSlots, 0);
+  } finally { f.cleanup(); }
+});
+
+test('V7 damaged closed plans cannot hide an active one; anything not provably closed is still corrupt', () => {
+  const f = fixture();
+  try {
+    const active = f.seed('z-active');
+    const put = (value: string) => f.store.db.prepare('INSERT INTO plans VALUES(?,?,1,?) ON CONFLICT(source,id) DO UPDATE SET snapshot=excluded.snapshot').run(f.source.id, 'P-bad', value);
+    const closed = { ...active, id: 'P-bad', lifecycle: 'finished' };
+    for (const value of [{ ...closed, title: '' }, { ...closed, items: null }, { ...closed, padding: 'x'.repeat(RESUME_LIMITS.snapshotBytes) }]) {
+      put(JSON.stringify(value));
+      assert.deepEqual(f.read()!.candidates.map(c => c.plan), ['z-active']);
+    }
+    f.store.db.exec('PRAGMA ignore_check_constraints=ON');
+    for (const value of ['{"lifecycle":"finished"', '[]', JSON.stringify({ ...closed, lifecycle: 'Finished' }), JSON.stringify({ ...closed, lifecycle: undefined })]) {
+      put(value);
+      assert.throws(() => f.read(), /corrupt/);
+    }
+  } finally { f.cleanup(); }
+});
+
 test('V7 SQL byte admission: per-snapshot fail closed, total admitted JSON partial at 8 MiB', () => {
   const f = fixture();
   try {

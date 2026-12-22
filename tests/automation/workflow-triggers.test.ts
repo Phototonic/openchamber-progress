@@ -197,6 +197,8 @@ test('Windows selects fast PR/push checks and full release, weekly and manual jo
   const windows = source.split('\n  windows-native:\n')[1].split('\n  publish:\n')[0];
   assert.ok(windows.includes("AP_WINDOWS_FULL: ${{ needs.gate.outputs.windows_full == 'true' && '1' || '0' }}"));
   assert.match(windows, /name: Fetch released Windows migration fixture\n        if: env.AP_WINDOWS_FULL == '1'\n        run: git fetch --no-tags origin tag v1\.1\.1/);
+  // Repeated manual runs of one commit must not cancel each other while queued.
+  assert.ok(windows.includes("-windows-native-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id) || github.sha }}"));
   assert.match(windows, /\$runs = @\('windows-platform', 'windows-service', 'windows-openspec', 'openspec-cli-real'\)/);
   assert.match(windows, /\$observerTest = if \(\$run\.File -eq 'windows-service'\) \{ ' tests\/backend\/windows-service-observer\.test\.ts' \}/);
   assert.match(windows, /--test-concurrency=1 tests\/backend\/\$\(\$run\.File\)\.test\.ts\$observerTest/);

@@ -106,3 +106,11 @@ test('document Find folds case per character, independent of neighbouring letter
   // A length-changing lower case (İ → i̇) folds to one character, keeping offsets.
   assert.deepEqual(findOffsets(foldText('İstanbul'), foldText('istanbul')), [0]);
 });
+
+test('an unchanged document is parsed once across repaints, and only a few texts are kept', () => {
+  const first = parseDocumentMarkdown('# Same');
+  assert.equal(parseDocumentMarkdown('# Same'), first);
+  for (const n of [1, 2, 3]) parseDocumentMarkdown(`# Other ${n}`);
+  assert.notEqual(parseDocumentMarkdown('# Same'), first);
+  assert.deepEqual(parseDocumentMarkdown('# Same')?.map(t => t.type), first?.map(t => t.type));
+});

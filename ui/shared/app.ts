@@ -24,7 +24,7 @@ import type { CleanupAction, SetupAction } from './adapter.ts';
 import { cleanupClosed, cleanupEligible, cleanupMatches, cleanupTarget, initialCleanup, runTidy, tidyConfirmation, selectionConfirmation, selectionTargets, type SelectionRequest, type CleanupPlan, type CleanupScan, type CleanupState, type CleanupTarget } from './cleanup.ts';
 import { beginInfoPaint, commitInfoPaint, el, refreshLabels, retireReadingUi, type Env } from './components.ts';
 import { LiveWorkspace, projectFor, sessionLabel, type LiveSnapshot } from './live.ts';
-import { progressItem, progressTargetState, progressTargetRead, type ProgressItem, type ProgressContextState } from './session-context.ts';
+import { progressItem, progressTargetState, progressTargetRead, type MentionItem, type ProgressItem, type ProgressContextState } from './session-context.ts';
 import type { DocumentBody, HealthView, HistoryEntry, PlanActivityState, PlanActivityView, PlanDetail, PlanView, ReadingState, SetupTargets, SetupView, StoreRead } from './model.ts';
 import { LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
 import { PlanReadingMemory, RecentMemory, RefreshGate } from './refresh.ts';
@@ -34,7 +34,7 @@ import { returnSummaryOutcome } from './return-summary-view.ts';
 import type { ReturnSummaryPanel } from './return-summary-contract.ts';
 import { RunsController, type RunsClaim, type RunsPanel } from './runs.ts';
 import { CheckpointStore, type CheckpointIdentity } from './change-digest-checkpoint.ts';
-import { cleanupCall, userCancelCall, MAX_LIST_PAGES, checkedRelations, readDetail, readPlanHead, readDocument, readHistory, readPlanActivity, readList, setupCall, type DetailResult, type DetailSnapshot, type InboxDemand, type ListScope, type ReadFailure, type FreshnessResult, type RelationFreshness, type ServiceHost, type SetupResult } from './source.ts';
+import { cleanupCall, userCancelCall, MAX_LIST_PAGES, checkedRelations, readDetail, readPlanHead, readDocument, readHistory, readPlanActivity, readList, setupCall, type DetailResult, type DetailSnapshot, type InboxDemand, type ListScope, type PlanHeadResult, type ReadFailure, type FreshnessResult, type RelationFreshness, type ServiceHost, type SetupResult } from './source.ts';
 import { delegationVersion } from './adapter.ts';
 import { InboxController, type InboxPanel } from './inbox.ts';
 import { childAttention } from './child-plan-progress.ts';
@@ -92,6 +92,10 @@ const withoutTurnObservations = (r: StoreRead): StoreRead => r.plans.some(p => p
   ? { ...r, plans: r.plans.map(({ turnObservation: _turn, ...p }) => p) } : r;
 export const RETRY_MS = 8000;
 export const RECENT_SCOPES = 8;
+/** Longest a background paint waits for one unchanged text selection (or a selecting drag) inside the frame. */
+export const SELECTION_HOLD_MS = 15_000;
+/** Plans whose details and confirmed tokens stay cached after the reader leaves them. */
+const PART_PLANS = 8;
 /** Cadence of the one in-place label ticker (ages and whole-minute elapsed times). */
 const LABEL_TICK_MS = 30_000;
 // A repaint replaces the root, which would restart each reported-progress animation. Starting them
@@ -501,15 +505,41 @@ export function startView<U>(spec: ViewSpec<U>) {
   let pressedTarget: Element | null = null;
   let cancelledClick: number | null = null;
   const CLICK_CONTROL = 'button,a,input,select,textarea,summary,[role="option"],[role="menuitem"]';
+  /**
+   * Text being selected or already selected inside the root: a repaint would wipe it. `textPress`: a press on
+   * selectable text that may become a selecting drag. `textHold`: when the current selection last changed;
+   * `over` once its time is up or the reader moved on to a control. A changed selection starts a new hold.
+   */
+  type TextHold = { since: number; over: boolean } | null;
+  let textPress: object | null = null, textHold: TextHold = null, pressHold: TextHold = null;
+  const textSelected = () => {
+    const s = document.getSelection?.();
+    return !!s && !s.isCollapsed && s.rangeCount > 0 && s.getRangeAt(0).intersectsNode(mount!);
+  };
+  /** Milliseconds a background paint still waits for the reader's text selection; 0 paints now. */
+  function selectionWait() {
+    if (!textPress && !textSelected()) { textHold = null; return 0; }
+    textHold ??= { since: performance.now(), over: false };
+    const left = textHold.since + SELECTION_HOLD_MS - performance.now();
+    if (left <= 0) textHold.over = true;
+    return textHold.over ? 0 : left;
+  }
   document.addEventListener('pointerdown', e => {
     const target = e.target as Element;
     cancelledClick = null;
-    pressedTarget = e.button === 0 && target?.closest?.('#root') && target.closest(CLICK_CONTROL) ? target : null;
+    const inside = e.button === 0 && !!target?.closest?.('#root'), control = inside && !!target.closest(CLICK_CONTROL);
+    pressedTarget = control ? target : null;
+    pressHold = textHold;
+    // The map canvas and other unselectable surfaces keep painting while they are dragged.
+    textPress = inside && !control && getComputedStyle(target).userSelect !== 'none' ? {} : null;
     // A release outside this iframe must still reach the press owner. If capture
     // cannot be acquired, do not leave an unbounded paint deferral behind.
     if (pressedTarget) { try { pressedTarget.setPointerCapture(e.pointerId); } catch { pressedTarget = null; } }
   }, { capture: true, signal: popupInput.signal });
   const releasePress = (event?: Event) => {
+    const press = textPress;
+    // pointerup precedes click: the row under it stays until its own handler has run.
+    if (press) requestAnimationFrame(() => { if (textPress === press) { textPress = null; schedule(); } });
     if (!pressedTarget) return;
     const target = pressedTarget;
     if (event?.type === 'pointerup') {
@@ -529,6 +559,18 @@ export function startView<U>(spec: ViewSpec<U>) {
   document.addEventListener('pointercancel', releasePress, { capture: true, signal: popupInput.signal });
   document.addEventListener('lostpointercapture', releasePress, { capture: true, signal: popupInput.signal });
   window.addEventListener('blur', releasePress, { signal: popupInput.signal });
+  document.addEventListener('selectionchange', () => {
+    const held = textHold;
+    textHold = textPress || textSelected() ? { since: performance.now(), over: false } : null;
+    if (held && !textHold) schedule();
+  }, { signal: popupInput.signal });
+  // Using a control ends the hold, so its result is never kept waiting by text left selected elsewhere. A press that
+  // itself selected the text (a drag across a row's title) is not such a use; a keyboard click (detail 0) is.
+  const endTextHold = (e: Event) => {
+    if (!textHold || textHold.over || !(e.target as Element | null)?.closest?.(CLICK_CONTROL) || e.type === 'click' && (e as MouseEvent).detail > 0 && textHold !== pressHold) return;
+    textHold.over = true; schedule();
+  };
+  for (const type of ['click', 'input', 'change'] as const) document.addEventListener(type, endTextHold, { capture: true, signal: popupInput.signal });
   const pointerMoved = (e: PointerEvent) => {
     const moved = pointer !== null && (pointer.x !== e.clientX || pointer.y !== e.clientY);
     pointer = { x: e.clientX, y: e.clientY };
@@ -629,7 +671,23 @@ export function startView<U>(spec: ViewSpec<U>) {
   // Reported durations belong to the selected rail/board reading, never Work Status.
   const asksDurations = spec.surface !== 'status';
   let listReads = 0;
-  const documents = new PlanReadingMemory<Loadable<DocumentBody>>();
+  /** A shown plan whose detail or token refresh failed repaints so it is retried; one the reader left never does. */
+  const wantedDetailFailed = () => {
+    const vc = context();
+    return !!vc.read && spec.wantDetails(vc).some(p => { const d = details.get(p.key); return d?.value.state === 'error' || d?.tokenRead !== undefined; });
+  };
+  /** Keeps the most recently shown plans' details and confirmed tokens; a wanted plan or a read in flight is never evicted. */
+  function trimDetails(vc: ViewContext<U>) {
+    const wanted = new Set([...spec.wantDetails(vc), ...spec.refreshDetails?.(vc) ?? []].map(p => p.key));
+    for (const key of wanted) { const d = details.get(key); if (d) { details.delete(key); details.set(key, d); } }
+    const busy = (key: string) => { const d = details.get(key); return wanted.has(key) || headReads.has(key) || d?.value.state === 'loading' || !!d?.refreshing; };
+    for (const cache of [details, confirmedTokens]) for (const key of cache.keys()) {
+      if (cache.size <= PART_PLANS) break;
+      if (!busy(key)) cache.delete(key);
+    }
+  }
+  /** `capture`: of a loaded body, the capture its text came from; of a read in flight, the listed one it was asked for. */
+  const documents = new PlanReadingMemory<{ capture: number | undefined; value: Loadable<DocumentBody> }>();
   const histories = new PlanReadingMemory<Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }>>();
   let setup: Loadable<SetupView> | null = null;
   let detailQueue: Promise<void> = Promise.resolve();
@@ -951,7 +1009,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     cacheGeneration++; detailQueue = Promise.resolve();
     if (preview) preview = freshPreview(preview.binding, preview.mode, preview.opener);
     for (const [key, value] of details) if (value.value.state === 'loading') details.delete(key); else if (value.refreshing) details.set(key, { ...value, refreshing: undefined });
-    for (const cache of [documents, histories]) cache.deleteWhere(entry => entry.value.state === 'loading');
+    documents.deleteWhere(entry => entry.value.value.state === 'loading');
+    histories.deleteWhere(entry => entry.value.state === 'loading');
   };
   const resetCaches = (sameReturnVisit = false) => {
     cancellation?.retire(); retireParts(); details.clear(); confirmedTokens.clear(); documents.clear(); histories.clear(); memory.clear(); runs?.retire(); inbox?.retire('reset');
@@ -1131,11 +1190,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     // onReady requests the initial refresh once account/locale/surface authority is available.
     if (!ctx || disposed) return;
     if (item.kind === 'mention') {
-      if (mentionDetail) return;
-      const address = item;
-      const own = () => generation === gate.current && item === address && !disposed;
-      const result = await readDetail(guardedHost(own), address, undefined, undefined, false, false, true);
-      if (own()) { mentionDetail = result; bump(); }
+      await refreshMention(item, generation);
       return;
     }
     // The sequence owns one final invalidation/re-read, never one per plan.
@@ -1184,7 +1239,7 @@ export function startView<U>(spec: ViewSpec<U>) {
           if (result.relations) adoptSearchRelations(result.relations);
           refreshDetails(generation, false);
         }
-        if (failure || [...details.values()].some((d) => d.value.state === 'error')) versions.data++;
+        if (failure || wantedDetailFailed()) versions.data++;
         // Same setup recheck as a list refresh: a pending reload notice clears once the service observes it.
         if (setupRefreshDue()) loadSetup();
         failure = null; lastGoodAt = Date.now();
@@ -1280,7 +1335,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (cancellation?.afterRefresh()) versions.data++;
       refreshDetails(generation);
       // A failed waiting-delegation refresh is retried on the same terms.
-      if ([...details.values()].some((d) => d.value.state === 'error' || d.tokenRead !== undefined)) versions.data++;
+      if (wantedDetailFailed()) versions.data++;
       // Only a complete, current-generation list read for a real scope is remembered.
       // Turn observations are evidence for this reply only: a remembered scope never repaints one.
       if (scope && nextRead && identity) { const kept = withoutTurnObservations(nextRead); memory.set(memoryKey(key), { read: kept, sig: kept === nextRead ? sig : JSON.stringify([key, nextHealth, kept]), health: nextHealth, at: Date.now() }); }
@@ -1309,6 +1364,38 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
     schedule();
     plan(failure ? RETRY_MS : REFRESH_MS);
+  }
+
+  /**
+   * A mentioned plan on the frame's own cadence. A loaded one re-reads only its head and the whole detail when
+   * that head moved; a failure is retried like any other read. A transient failure keeps the loaded reading, marked
+   * out of date; a citation the service no longer knows withdraws it.
+   */
+  async function refreshMention(address: MentionItem, generation: number) {
+    if (document.visibilityState === 'hidden') return; // becoming visible reads it
+    const own = () => generation === gate.current && item === address && !disposed && document.visibilityState !== 'hidden';
+    const shown = mentionDetail?.ok ? mentionDetail : null;
+    /** `stale`: why the loaded reading could not be refreshed. */
+    const settle = (next: DetailResult, stale: ReadFailure | null = null) => {
+      const same = next === mentionDetail || !next.ok && mentionDetail?.ok === false && next.failure.kind === mentionDetail.failure.kind;
+      if (!same || stale?.kind !== failure?.kind) versions.data++;
+      mentionDetail = next; failure = stale;
+      if (next.ok && !stale) lastGoodAt = Date.now();
+      schedule(); plan(next.ok && !stale ? REFRESH_MS : RETRY_MS);
+    };
+    if (shown) {
+      const head = await readPlanHead(guardedHost(own), shown.plan, false, true, true, address);
+      if (!own()) return;
+      if (!head.ok && head.failure.kind !== 'not-found') { settle(shown, head.failure); return; }
+      if (head.ok && sameMentionHead(shown, head)) {
+        settle(withFreshRelations(shown, { key: head.plan.key, revision: head.plan.revision, cleanupRev: head.plan.cleanup?.revision ?? 0, value: head.relations ?? null }));
+        return;
+      }
+    }
+    const result = await readDetail(guardedHost(own), address, undefined, undefined, false, false, true);
+    if (!own()) return;
+    if (!result.ok && shown && result.failure.kind !== 'not-found') settle(shown, result.failure);
+    else settle(result);
   }
 
   function plan(ms: number) {
@@ -1644,6 +1731,12 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
   }
 
+  function sameMentionHead(shown: Extract<DetailResult, { ok: true }>, head: Extract<PlanHeadResult, { ok: true }>) {
+    const { envelope, plan: p } = head, at = shown.snapshot?.identity;
+    return p.revision === shown.plan.revision && (p.cleanup?.revision ?? 0) === (shown.plan.cleanup?.revision ?? 0) &&
+      (!at || at.storeId === envelope.storeId && at.binding.sourceId === envelope.binding.sourceId && at.binding.verified === envelope.binding.verified && shown.snapshot!.captureEnabled === envelope.captureEnabled) &&
+      !!shown.sourceVerified === envelope.sources.some(s => s.id === p.sourceId && s.verified);
+  }
   function withFreshRelations(result: DetailResult, observed?: RelationFreshness): DetailResult {
     if (!result.ok || !observed || result.plan.key !== observed.key || result.plan.revision !== observed.revision ||
       (result.plan.cleanup?.revision ?? 0) !== observed.cleanupRev) return result;
@@ -1731,6 +1824,17 @@ export function startView<U>(spec: ViewSpec<U>) {
   }
 
   const docPin = (p: PlanView) => `${p.document.captureId ?? 'none'}:${p.document.state}:${p.revision}`;
+  /**
+   * The document reading for the listed plan. Text of the listed capture, or the read fetching it, outlives a report
+   * that kept the capture. Anything else (a failure, a missing text, another capture's body) belongs to its revision.
+   */
+  const documentOf = (p: PlanView): Loadable<DocumentBody> | null => {
+    const entry = documents.get(p.key);
+    if (!entry) return null;
+    const { capture, value } = entry.value;
+    const kept = capture !== undefined && capture === p.document.captureId && (value.state === 'loading' || value.state === 'ready' && value.value.text !== null);
+    return kept || entry.pin === docPin(p) ? value : null;
+  };
 
   let setupSerial = 0;
   let setupNeedsRefresh = false;
@@ -1848,21 +1952,21 @@ export function startView<U>(spec: ViewSpec<U>) {
       sessionSubscriptions: live.sessionSubscriptionCount,
       handoff: (h) => { const from = focusKey(mount!); handoff = from ? { ...h, from } : null; },
       detail: (p) => { const c = details.get(p.key); return c ? c.value : null; },
-      document: (p) => documents.read(p.key, docPin(p)) ?? null,
+      document: (p) => documentOf(p),
       requestDocument: (p) => {
         if (!canReadPart() || !read) return;
         const pin = docPin(p);
-        const existing = documents.read(p.key, pin);
+        const existing = documentOf(p);
         if (languagePaint && existing) return;
         if (existing && existing.state !== 'error') return;
         const pending: Loadable<DocumentBody> = { state: 'loading' };
-        documents.remember(p.key, pin, pending);
+        documents.remember(p.key, pin, { capture: p.document.captureId, value: pending });
         const id = identity;
         const generation = cacheGeneration;
-        const own = () => !disposed && id === identity && generation === cacheGeneration && documents.read(p.key, pin) === pending;
+        const own = () => !disposed && id === identity && generation === cacheGeneration && documents.get(p.key)?.value.value === pending;
         void readDocument(guardedHost(own), p, read).then((r) => {
           if (!own()) return;
-          documents.remember(p.key, pin, r.ok ? { state: 'ready', value: r.body } : { state: 'error', failure: r.failure });
+          documents.remember(p.key, pin, r.ok ? { capture: r.body.captureId, value: { state: 'ready', value: r.body } } : { capture: undefined, value: { state: 'error', failure: r.failure } });
           bump();
         });
         bump();
@@ -2018,6 +2122,12 @@ export function startView<U>(spec: ViewSpec<U>) {
   // A detail refresh may paint a loading gap before rebuilding the same task preview.
   let taskSelection: { reading: Reading | null; item: string | undefined; generation: string | undefined; value: string; start: number; end: number; direction: 'forward' | 'backward' | 'none'; top: number } | null = null;
   let scrolls = new Map<string, { top: number; beforeGap: number }>();
+  /** The one timer that re-checks a held background paint. */
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  function wakeAfter(ms: number) {
+    if (holdTimer) clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => { holdTimer = null; schedule(); }, ms);
+  }
   function render() {
     if (!ctx || disposed) return;
     cancellation?.sync();
@@ -2027,17 +2137,24 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (key === paintedKey) { refreshReturnSummary(); return; }
     // Replacing a pressed control suppresses its native click. Defer only background
     // paints; navigation, authority changes and explicit UI actions still retire now.
-    if (contextGeneration === paintedContextGeneration && versions.ui === paintedUi && pressedTarget?.isConnected) return;
+    const background = contextGeneration === paintedContextGeneration && versions.ui === paintedUi;
+    // A hidden frame shows no one its background changes: they paint once, when it is visible again.
+    if (background && document.visibilityState === 'hidden') return;
+    if (background && pressedTarget?.isConnected) return;
     // A background change must not close a picker the user has open; it paints once the
     // popup closes, including same-session metadata. Navigation and authority/UI
     // changes paint immediately; versions.ctx also includes non-navigation updates.
     // View-owned live popups (More and Filters) update their controls across paints. Unlike an
     // independent SDK picker, they must not stall freshness/capture/cleanup updates,
     // including while one of their nested SDK selects is expanded.
-    if (contextGeneration === paintedContextGeneration && versions.ui === paintedUi && [...mount!.querySelectorAll('[aria-haspopup][aria-expanded="true"]')].some(popup => !popup.closest('[data-live-popup]') && !popup.closest('.ap-more'))) {
-      setTimeout(schedule, 300);
+    if (background && [...mount!.querySelectorAll('[aria-haspopup][aria-expanded="true"]')].some(popup => !popup.closest('[data-live-popup]') && !popup.closest('.ap-more'))) {
+      wakeAfter(300);
       return;
     }
+    // Nor may it wipe text the reader is selecting or about to copy; that hold is limited in time.
+    const hold = background ? selectionWait() : 0;
+    if (hold > 0) { wakeAfter(hold); return; }
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
     // A passive default resolution is a background paint, not an explicit UI
     // activation: honor the existing open-picker boundary before applying it.
     const presentation = spec.prepareUi?.(context());
@@ -2316,6 +2433,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (vc.read) loadDetails(spec.wantDetails(vc));
     const keep = spec.retainParts?.(vc);
     if (keep) retainParts(keep);
+    if (vc.read) trimDetails(vc);
     spec.afterPaint?.(root, vc, pageScroll, previousFocus);
     openspec?.afterPaint(root);
     // Last: it only fills in what the frame's own focus restoration above did not carry across.
@@ -2536,7 +2654,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       digests?.visible();
       if (ctx && setupNeedsRefresh) loadSetup();
       retry();
-      if (detailsDeferred) { detailsDeferred = false; bump(); }
+      if (detailsDeferred) { detailsDeferred = false; bump(); } else schedule();
     } else {
       retireSetupSteps();
       setupNeedsRefresh = true;
@@ -2574,6 +2692,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     html.dataset.apHidden = '';
     gate.stop();
     if (timer) clearTimeout(timer);
+    if (holdTimer) clearTimeout(holdTimer);
     planLabels();
     live.dispose();
     memory.clear();

@@ -192,7 +192,9 @@ jobs:
       AP_OPENSPEC_REAL_ROOT: ${{ github.workspace }}\.temp\openspec-real
       AP_OPENSPEC_WINDOWS_STANDALONE_ROOT: ${{ github.workspace }}\.temp\openspec-windows-standalone
     concurrency:
-      group: ${{ github.workflow }}-windows-native-${{ github.event.pull_request.number || github.sha }}
+      # Manual runs never share a group, so one commit can be dispatched several
+      # times at once to look for an intermittent failure.
+      group: ${{ github.workflow }}-windows-native-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id) || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Get source code

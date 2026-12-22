@@ -102,7 +102,7 @@ function controller(board = false, beforeUiChange?: (previous: Ui, next: Ui) => 
   runInNewContext(ts.transpileModule(readFileSync(new URL('../../ui/shared/app.ts', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports, document, window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } },
-    AbortController, requestAnimationFrame: (fn: () => void) => queueMicrotask(fn), queueMicrotask, performance, console,
+    AbortController, getComputedStyle: (n: any) => ({ userSelect: n.userSelect }), requestAnimationFrame: (fn: () => void) => queueMicrotask(fn), queueMicrotask, performance, console,
     setTimeout: (fn: () => void, ms: number) => { const id = ++timerId; timers.set(id, { fn, ms }); return id; },
     clearTimeout: (id: number) => { timers.delete(id); },
     require: (name: string) => {
@@ -236,6 +236,77 @@ test('the same mention retries after a failed point read but does not refresh a 
     assert.equal(c.vc.mentionReading?.state, 'ready');
     c.listeners.item(mention); await settle();
     assert.equal(attempts, 2);
+  } finally { c.stop(); }
+});
+
+test('a failed mention is retried on the refresh cadence and by Try again, without repainting the same failure', async () => {
+  const c = controller();
+  let down = true, attempts = 0;
+  c.intercept((q, next) => { if (q.query?.mention) attempts++; return q.query?.mention && down ? Promise.resolve(response({ error: 'storage' }, 503)) : next(); });
+  try {
+    c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
+    assert.equal(c.vc.mentionReading?.state, 'error');
+    const paints = c.paints.length;
+    c.tick(8000); await settle();
+    assert.equal(attempts, 2);
+    assert.equal(c.paints.length, paints, 'the same failure is not painted again');
+    down = false;
+    c.vc.retry(); await settle();
+    assert.equal(c.vc.mentionReading?.state, 'ready');
+    assert.equal(attempts, 3);
+    assert.deepEqual([...new Set(c.requests.map(q => q.path))], ['/v1/plan'], 'the active session is never read');
+  } finally { c.stop(); }
+});
+
+test('a loaded mention re-reads its head only, and its detail once that head changes', async () => {
+  const c = controller();
+  let current: typeof row = row, reads = 0, down: number | null = null;
+  c.intercept((q, next) => {
+    if (!q.query?.mention) return next();
+    reads++;
+    return Promise.resolve(down ? response({ error: down === 404 ? 'not-found' : 'storage' }, down) : response(planPage(current, items, [])));
+  });
+  const shown = () => c.vc.mentionReading?.state === 'ready' ? c.vc.mentionReading.value.plan.revision : null;
+  try {
+    c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
+    assert.equal(shown(), row.revision);
+    const paints = c.paints.length;
+    for (let i = 0; i < 3; i++) { c.tick(3000); await settle(); }
+    assert.equal(reads, 4, 'one page per unchanged refresh');
+    assert.equal(c.paints.length, paints);
+    current = { ...row, revision: row.revision + 1 };
+    c.tick(3000); await settle();
+    assert.equal(shown(), row.revision + 1);
+    assert.equal(reads, 6);
+    down = 503;
+    c.tick(3000); await settle();
+    assert.equal(shown(), row.revision + 1, 'a transient failure keeps the loaded plan');
+    assert.equal(c.vc.failure?.kind, 'unavailable'); assert.ok(c.vc.lastGoodAt);
+    down = null;
+    c.tick(8000); await settle();
+    assert.equal(c.vc.failure, null);
+    down = 404;
+    c.tick(3000); await settle();
+    assert.equal(c.vc.mentionReading?.state, 'error', 'a citation the service no longer knows withdraws the plan');
+    assert.equal(c.vc.failure, null);
+  } finally { c.stop(); }
+});
+
+test('leaving a loaded mention mid-refresh publishes nothing', async () => {
+  const c = controller(), held = deferred<GuestRequestResult>();
+  let hold = false;
+  c.intercept((q, next) => q.query?.mention && hold ? held.promise : next());
+  try {
+    c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
+    hold = true;
+    c.tick(3000); await settle();
+    c.vc.progressReset!(); await settle();
+    const paints = c.paints.length, requests = c.requests.length;
+    held.resolve(response(planPage({ ...row, revision: row.revision + 1 }, items, []))); await settle();
+    assert.equal(c.vc.mentionReading, undefined);
+    assert.equal(c.vc.failure, null);
+    assert.equal(c.paints.length, paints);
+    assert.equal(c.requests.filter(q => q.query?.mention).length, c.requests.slice(0, requests).filter(q => q.query?.mention).length, 'no follow-up detail read');
   } finally { c.stop(); }
 });
 
@@ -771,7 +842,7 @@ test('background paints preserve a pressed control until release; authority chan
     assert.equal(c.paints.length, before, 'background read cannot replace the pressed target');
     c.listeners['document:pointerup'](); await settle();
     assert.ok(c.paints.length > before, 'release resumes the pending paint');
-    c.listeners['document:pointerdown']({ button: 0, target: { closest: (selector: string) => selector === '#root' ? {} : null, isConnected: true } });
+    c.listeners['document:pointerdown']({ button: 0, target: { userSelect: 'none', closest: (selector: string) => selector === '#root' ? {} : null, isConnected: true } });
     const beforeDrag = c.paints.length;
     c.intercept(async (q, next) => q.path === '/v1/plans' ? response(plansPage([row])) : next());
     c.vc.retry(); await settle();

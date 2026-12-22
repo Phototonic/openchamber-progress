@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import { TurnObservations } from '../../service/turn-observations.ts';
-import { TURN_OBSERVATION_LIMITS as L } from '../../service/turn-observation-evidence.ts';
+import { matchedTurnPlans, TURN_OBSERVATION_LIMITS as L } from '../../service/turn-observation-evidence.ts';
 import type { Envelope, ItemInput, Page, PlanRead, PlanSummaryRead, SearchState, TurnObservation } from '../../shared/progress.ts';
 import { Store } from '../../shared/store.ts';
 import { productionFixture } from '../fixtures/production.ts';
@@ -246,6 +246,39 @@ test('discovery and stored ordering are bounded, and eviction cannot revive an o
   await f.restart();
   await f.send({ ...early, requestId: 'retry-evicted' });
   assert.equal((await f.freshness('P-000')).data[0].turnObservation, undefined);
+});
+
+test('closed plans use no discovery slot, but passing over them is bounded in time', async t => {
+  const f = await setup(t);
+  f.start('Z-active');
+  const base = f.store.get(f.source.id, 'Z-active')!;
+  const seed = f.store.db.prepare('INSERT INTO plans VALUES(?,?,1,?)');
+  const closed = ['finished', 'cancelled', 'failed'];
+  f.store.db.exec('BEGIN');
+  for (let i = 0; i < 300; i++) seed.run(f.source.id, `P-${i}`, JSON.stringify({ ...base, id: `P-${i}`, lifecycle: closed[i % 3] }));
+  f.store.db.exec('COMMIT');
+  const find = () => f.send(f.event('turn-finished')).then(() => f.freshness('Z-active')).then(r => r.data[0].turnObservation);
+  visible(await find(), 'main', 'turn-finished', 5, 1);
+  // The first archive installs the cleanup tables; the rest only need their recorded state.
+  f.store.cleanup('archive', { storeId: f.storeId, source: f.source.id, plan: 'P-0', rev: 1, cleanupRev: 0, oid: 'archive' });
+  const hide = f.store.db.prepare("INSERT INTO cleanup_state VALUES(?,?,?,1,'o','h','{}')");
+  f.store.db.exec('BEGIN');
+  for (let i = 0; i < 200; i++) {
+    seed.run(f.source.id, `Q-${i}`, JSON.stringify({ ...base, id: `Q-${i}` }));
+    hide.run(f.source.id, `Q-${i}`, i % 2 ? 'archived' : 'deleted');
+  }
+  f.store.db.exec('COMMIT');
+  visible(await find(), 'main', 'turn-finished', 5, 1);
+  const event = { eventId: 'direct', sessionId: f.actor.sessionId, parentId: null, directory: f.actor.directory, at: Date.now() + 60_000, kind: 'turn-finished' } as const;
+  const match = (now: () => number) => matchedTurnPlans(f.store.db, { source: f.source.id, storeId: f.storeId, key: '' }, f.actor, event, { remaining: L.inputBytes }, now);
+  assert.deepEqual(match(() => 0).map(m => m.observation.plan), ['Z-active']);
+  // An unreadable plan ahead of the active one is passed over, not fatal.
+  f.store.db.exec('PRAGMA ignore_check_constraints=ON');
+  seed.run(f.source.id, 'A-unreadable', '{');
+  assert.deepEqual(match(() => 0).map(m => m.observation.plan), ['Z-active']);
+  let clock = 0;
+  assert.deepEqual(match(() => clock++), []);
+  assert.equal(clock, 1 + L.scanMs * 2); // One reading for the unreadable open plan, two for each closed one.
 });
 
 test('corrupt, oversized and missing cache data do not affect ordinary reads', async t => {
