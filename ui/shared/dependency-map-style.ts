@@ -251,7 +251,7 @@ export const MAP_CSS = `
 .ap-map-card-status[data-mark="blocked"] .ap-map-card-word{color:var(--oc-warning-text,var(--oc-warning))}
 .ap-map-card-title{flex:0 1 auto;min-height:0;max-height:2lh;font-size:14px;font-weight:600;line-height:18px;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 /* A change's card without a prerequisite line has room for a third title line; a plan's card keeps two. */
-.ap-map-card[data-card]:not([data-after],[data-wraps]) .ap-map-card-title{max-height:3lh;-webkit-line-clamp:3}
+.ap-map-card[data-card]:not([data-after]):not([data-wraps]) .ap-map-card-title{max-height:3lh;-webkit-line-clamp:3}
 .ap-map-card[data-wraps] .ap-map-card-status{align-items:flex-start}
 .ap-map-card[data-wraps] .ap-map-card-word{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-height:2lh;white-space:normal;overflow-wrap:anywhere}
 .ap-map-card-foot{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;font-size:11px;line-height:16px;color:var(--oc-muted)}
