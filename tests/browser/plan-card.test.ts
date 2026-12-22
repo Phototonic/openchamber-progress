@@ -116,6 +116,27 @@ test('a plan of another session opens by its own address and Show current sessio
   } finally { f.stop(); }
 });
 
+test('the same card opens its plan again after the plan left the list, but not after another choice or a reset', async () => {
+  const rows: Row[] = [...two(), { plan: plan('kept', 'A') }], f = rail(rows);
+  try {
+    f.ready('A', card('kept')); await settle();
+    assert.equal(f.title(), 'Title of kept'); assert.equal(f.scope(), null);
+    rows[2].state = 'archived';
+    f.page.document.fire('visibilitychange'); await settle();
+    assert.match(f.title()!, /first|second/, 'the list no longer has it');
+    f.send('item', card('kept')); await settle();
+    assert.equal(f.title(), 'Title of kept', 'never another plan in its place');
+    assert.ok(f.scope());
+    f.click('session-action-reset'); await settle();
+    f.send('item', card('kept')); await settle();
+    assert.match(f.title()!, /first|second/, 'a repeat does not undo Show current session');
+    f.send('item', card('first')); await settle();
+    f.send('session', { id: 'B' }); await settle();
+    f.send('item', card('first')); await settle();
+    assert.equal(f.scope(), null, 'nor follow the reader into another chat');
+  } finally { f.stop(); }
+});
+
 test('an archived plan opens; a deleted or unknown one says so and shows no other plan', async () => {
   const f = rail([...two(), { plan: plan('kept', 'A'), state: 'archived' }, { plan: plan('dropped', 'A'), state: 'deleted' },
     { plan: plan('dropped', 'B', { sourceId: OTHER_SRC }) }]);

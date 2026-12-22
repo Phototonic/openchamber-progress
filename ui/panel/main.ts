@@ -288,6 +288,10 @@ startView<Ui>({
     const plan = source && scope.kind !== 'none' ? visibleChoices(scope.plans, vc).find(p => p.id === id && p.sourceId === source) : null;
     return plan ? () => { shell.showView(vc); choosePlan(vc, plan.key); } : null;
   },
+  choiceLeft: (vc) => {
+    const scope = contextScope(vc.read?.plans ?? [], vc.session?.id, vc.directory);
+    return scope.kind === 'none' || !visibleChoices(scope.plans, vc).some(p => p.key === vc.ui.selected);
+  },
   // The selected session's own project first: its sub-agents need no reported plan to be listed.
   wantProjects: ({ read, live, directory, session }) => {
     if (!read) return [];

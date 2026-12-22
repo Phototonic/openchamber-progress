@@ -306,6 +306,8 @@ export interface ViewSpec<U> {
   bulkCleanupAvailable?: (vc: ViewContext<U>) => boolean;
   /** Rail only: how to select the plan a chat card names, when this session's list shows it; null otherwise. */
   cardPlan?: (vc: ViewContext<U>, plan: string) => (() => void) | null;
+  /** Rail only: the selected plan is no longer in the list, so another one is shown without the reader choosing it. */
+  choiceLeft?: (vc: ViewContext<U>) => boolean;
   /** `confirmed`: keys whose cleanup receipt succeeded, each with the cleanup generation the receipt returned; given only when a cleanup action ended. */
   forgetPlans?: (keys: Set<string>, ui: U, vc: ViewContext<U>, confirmed?: ReadonlyMap<string, number>, returned?: ReadonlySet<string>) => Partial<U>;
   /**
@@ -369,6 +371,8 @@ export function startView<U>(spec: ViewSpec<U>) {
   const sessionAction = () => item.kind === 'target' || item.kind === 'invalid';
   /** Delivered item the user explicitly reset away from in this frame; never stored. */
   let resetItem: string | null = null;
+  /** Session in whose list a card's plan was selected, until the reader resets or moves on. */
+  let cardSession: string | null = null;
   let itemBeforeReady = false;
   const targetState = () => item.kind === 'invalid' ? 'invalid' as const : item.kind === 'target' ? progressTargetState(item.target, live.snapshot) : null;
   let health: HealthView | null = null;
@@ -888,7 +892,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     const own = () => generation === gate.current && item === card && !disposed && document.visibilityState !== 'hidden';
     if (!own()) return;
     const choose = failure ? null : spec.cardPlan?.(context(), card.plan);
-    if (choose) { settleCard(card); choose(); schedule(); plan(REFRESH_MS); return; }
+    if (choose) { settleCard(card); cardSession = session?.id ?? null; choose(); schedule(); plan(REFRESH_MS); return; }
     const found = failure ? { failure } : await locateCardPlan(guardedHost(own), card.plan, read);
     if (!own()) return;
     if ('target' in found) {
@@ -1296,6 +1300,9 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (moved) contextChanged(); else schedule();
   };
 
+  /** The card's plan was archived or removed since: its card must not leave another plan showing in its place. */
+  const cardLeft = (card: ProgressItem) => card.kind === 'card' && cardSession !== null && cardSession === session?.id && !!ctx && !!read && !failure
+    && !spec.cardPlan?.(context(), card.plan) && !!spec.choiceLeft?.(context());
   const applyItem = (value: unknown) => {
     if (spec.surface !== 'panel') return;
     const next = progressItem(value);
@@ -1303,20 +1310,20 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (resetItem !== null) {
       // The host may keep re-delivering the item the user reset away from (ready snapshots,
       // theme updates, an ordinary reopen). Only a different or cleared item ends the reset.
-      if (key === resetItem) return;
-      resetItem = null;
+      if (key === resetItem && !cardLeft(next)) return;
+      resetItem = null; cardSession = null;
     }
     if (key === JSON.stringify(item) && !((item.kind === 'mention' || item.kind === 'card') && mentionDetail?.ok === false)) return;
     // A plan the open rail already lists needs no new read.
     const choose = next.kind === 'card' && item.kind === 'ordinary' && ctx && !failure ? spec.cardPlan?.(context(), next.plan) : null;
-    if (choose) { resetItem = key; choose(); return; }
+    if (choose) { resetItem = key; cardSession = session?.id ?? null; choose(); return; }
     item = next;
     if (ctx) changeItem();
   };
   /** Explicit local return to the host's current session: frame-local, no host or store write. */
   const resetProgress = (pinned: string) => {
     if (disposed || !ctx || spec.surface !== 'panel' || item.kind === 'ordinary' || JSON.stringify(item) !== pinned) return;
-    resetItem = pinned;
+    resetItem = pinned; cardSession = null;
     item = { kind: 'ordinary' };
     // The context transition cancels hand-offs; keep the one this activation just requested.
     handoffs.keepThrough(changeItem);
