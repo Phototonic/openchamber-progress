@@ -202,6 +202,12 @@ test('a namesake in several other setups opens none of them', async () => {
   const both = await locate(['x', 'y']), gone = await locate(['x'], ['own']);
   assert.ok('failure' in both && cardProblem(both.failure, 'en') === CARD_COPY.en.ambiguous);
   assert.ok('failure' in gone && cardProblem(gone.failure, 'en') === CARD_COPY.en.gone);
+  // More setups than one request may ask for.
+  const many = ['own', ...Array.from({ length: 120 }, (_, i) => `s${i}`)].map(id => ({ ...read.sources[0], id }));
+  for (const id of ['s3', 's60', 's119']) assert.deepEqual(await locate([id], [], many), { target: { sourceId: id, id: 'p' } });
+  const apart = await locate(['s3', 's119'], [], many), none = await locate([], [], many);
+  assert.ok('failure' in apart && cardProblem(apart.failure, 'en') === CARD_COPY.en.ambiguous);
+  assert.ok('failure' in none && cardProblem(none.failure, 'en') === CARD_COPY.en.gone);
 });
 
 test('a failed read offers Try again and then opens the plan; leaving before the answer changes nothing', async () => {
