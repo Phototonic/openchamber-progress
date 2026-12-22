@@ -165,6 +165,10 @@ async function flow() {
     await page.fresh(RAIL); await page.openEntry();
     assert.match(await page.text(`${hook('beads-none')},${hook('beads-problem')}`) ?? '', words);
     assert.equal(await page.present(hook('beads-epic-row')), false);
+    // The wide board does not ask for a choice there is not.
+    await page.fresh(BOARD); await page.openEntry();
+    assert.match(await page.text(`${hook('beads-none')},${hook('beads-problem')}`) ?? '', words);
+    assert.equal(await page.present('.ap-detail'), false, `${page.phase}: nothing to choose, so no place for it`);
   }
   state.world = release({ reasons: ['request-timed-out'] });
   await open(RAIL); await page.view('list');

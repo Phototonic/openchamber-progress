@@ -866,7 +866,7 @@ function readingBoard(root: HTMLElement, vc: ViewContext<Ui>, kind: 'openspec' |
   const detail = testid(el('section', 'ap-detail'), `${kind}-detail`);
   detail.setAttribute('aria-label', copy(vc.env.locale).detail);
   detail.append(parts.detail);
-  board.append(detail);
+  if (parts.detail.childElementCount) board.append(detail);
   root.append(board);
 }
 

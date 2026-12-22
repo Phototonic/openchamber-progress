@@ -23,7 +23,7 @@ Map is drawn by `dependency-map-supplied*.ts`, which it shares with OpenSpec cha
 
 - The entry stands beside OpenSpec changes: in **More** on the rail and in the Plans menu on the board. Only one of the two is open at a time. Back, Escape, the 820 px breakpoint and what closes the reading are as for [OpenSpec changes](openspec.md#entry-and-leaving).
 - Only a folder the host lists exactly is read. The rail reads the session's folder. The board starts on its own folder, else the first listed, and **Show Beads issues of** changes it.
-- A project without Beads says one line, **This project does not use Beads.** The entry itself makes no claim about it: nothing is read before it is opened.
+- A project without Beads says one line, **This project does not use Beads.** The wide board then has no second column, as there is no epic to choose. The entry itself makes no claim about it: nothing is read before it is opened.
 
 ## Reading and Refresh
 

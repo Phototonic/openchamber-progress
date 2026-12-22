@@ -435,7 +435,9 @@ export class BeadsReading {
         (epic.view === 'map' ? mapView : listView).render(shown));
     })() : null;
     if (slot.placement !== 'board') return { column: null, detail: detail ?? list() };
-    const empty = () => { const box = part('empty', epicsView.renderEmpty(locale)); box.classList.add('ap-beads-empty'); return box; };
+    // Without a store that was read there is no epic to choose; while it is being read there may be one.
+    const choosable = !slot.scope.unavailable && (this.roots.reply ? this.roots.reply.store.state === 'ready' : !this.roots.failed);
+    const empty = () => { const box = part('empty', ...(choosable ? [epicsView.renderEmpty(locale)] : [])); box.classList.add('ap-beads-empty'); return box; };
     return { column: list(), detail: detail ?? empty() };
   }
 
