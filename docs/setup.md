@@ -462,8 +462,9 @@ Agents cannot report, and what they do meanwhile is not recorded, so update when
 is in the middle of a plan. **Not now** changes nothing else: the new version stays
 installed, the old one does not come back, and your progress history stays on disk.
 
-Update OpenChamber to 2.10.2 or later **first**. An older OpenChamber refuses the new
-version and keeps the installed one working.
+Update OpenChamber to 2.10.2 or later **first**. An older OpenChamber refuses a Git
+or ZIP update and keeps the installed version working. A folder install has no such
+protection: do not replace its files before OpenChamber is updated.
 
 Agent Progress does not fetch version metadata or display its own update notice.
 The temporary update endpoint is no longer served. An older frame treats the 404
