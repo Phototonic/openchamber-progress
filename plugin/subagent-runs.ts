@@ -1,10 +1,15 @@
 import type { Plugin } from '@opencode/plugin';
 import { randomUUID } from 'node:crypto';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { Store } from '../shared/store.ts';
-import { identifier, type Actor } from '../shared/progress.ts';
-import { RUN_LIMITS, safeErrorType, type DispatchKey, type ExecutionObservation, type HistoricalSession } from '../shared/subagent-runs.ts';
+import { identifier, ProgressError, type Actor } from '../shared/progress.ts';
+import { RUN_LIMITS, safeErrorType, type DispatchKey, type ExecutionObservation, type HistoricalSession, type RecoveryJob } from '../shared/subagent-runs.ts';
 
 const integerTime=(v:unknown):v is number=>Number.isSafeInteger(v)&&Number(v)>=0;
+/** The Store was locked: our own write did not happen, which says nothing about host events. */
+const contended=(e:unknown)=>e instanceof ProgressError&&e.code==='busy';
+/** Recovered sessions written under one lock, then the host's event loop gets a turn. */
+const PUBLISH_BATCH=25;
 const object=(v:unknown):v is Record<string,any>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 /** Passive projection on the existing delegation hook/event owner. No result text is parsed. */
 export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceId:string;identity(id:string,alive:()=>boolean,signal:AbortSignal):Promise<Actor>;now?:()=>number;alive?:()=>boolean}) {
@@ -21,8 +26,19 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
   const valid=(e:any)=>['subagent','task'].includes(e.tool)&&[e.sessionID,e.messageID,e.id].every(identifier);
   // Failure is fixed metadata only; observation must never abort a native tool.
   const observationStarted=()=>{epoch=store.beginRunObservation();generation=store.runControl().generation;producer=randomUUID();};
-  const currentEpoch=()=>{if(store.runControl().generation!==generation||store.runObservationInterrupted(epoch))observationStarted();return epoch;};
-  const unavailable=()=>{if(!active())return;try{store.runCaptureUnavailable();epoch=store.runObservationEpoch();producer=randomUUID();}catch{}};
+  // An event this owner could not record. Kept until the loss itself is durable,
+  // so a lock or an unverified binding can delay the disclosure but not drop it.
+  let missed=false;
+  const recordLoss=()=>{store.runCaptureUnavailable();epoch=store.runObservationEpoch();producer=randomUUID();missed=false;};
+  const currentEpoch=()=>{if(missed)recordLoss();if(store.runControl().generation!==generation||store.runObservationInterrupted(epoch))observationStarted();return epoch;};
+  const unavailable=()=>{if(disposed||abort.signal.aborted)return;missed=true;if(!active())return;try{recordLoss();}catch{}};
+  // A claimed recovery job must end even when its last write met a lock.
+  let unfinished:{job:RecoveryJob;state:'complete'|'partial'|'failed'}|undefined;
+  const claim=(root:string,requestId:string)=>{const job=store.claimRunRecovery(sourceId,root,requestId);if(job)unfinished={job,state:'failed'};return job;};
+  const settle=(state=unfinished?.state)=>{
+    if(!unfinished||!state)return;
+    unfinished.state=state;store.finishRunRecovery(unfinished.job,state);unfinished=undefined;
+  };
   async function nativeRead<T>(read:(signal:AbortSignal)=>Promise<T>,timeoutMs:number) {
     if(physicalReads>=2)throw Error('capture-unavailable');
     const controller=new AbortController(),signal=AbortSignal.any([controller.signal,abort.signal]);
@@ -55,16 +71,15 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
     return nativeRead(signal=>options.identity(id,()=>active()&&!signal.aborted,signal),1000);
   }
   async function before(e:any) {
-    if(!valid(e)||!active())return;
+    if(!valid(e))return;if(!active()){unavailable();return;}
     try{
       const c=store.runControl();if(!c.enabled)return;
-      const at=now(),observedEpoch=currentEpoch();const actor=await identity(e.sessionID);if(!active()||store.runControl().generation!==c.generation)return;
+      const at=now(),observedEpoch=currentEpoch();const actor=await identity(e.sessionID);if(!active())throw Error('capture-unavailable');if(store.runControl().generation!==c.generation)return;
       if(actor.directory!==ctx.location.directory||!actor.ancestry)return;
       store.beforeRun(key(e),actor,e.tool,e.input,at,observedEpoch);
     }catch{unavailable();}
   }
   async function resolveAfter(e:any) {
-    if(!valid(e)||!active())return;
     try{
       const c=store.runControl();if(!c.enabled)return;
       const output=e.status==='completed'&&object(e.result?.output)?e.result.output:undefined;
@@ -72,12 +87,12 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
         store.afterRun(key(e),c.generation,undefined,e.status==='error'?'failed-unconfirmed':'unconfirmed');return;
       }
       const child=await identity(output.sessionID);
-      if(!active())return;if(child.directory!==ctx.location.directory)throw Error('capture-unavailable');
+      if(!active()||child.directory!==ctx.location.directory)throw Error('capture-unavailable');
       store.afterRun(key(e),c.generation,child,'returned');
-    }catch{if(!active())return;try{store.afterRun(key(e),store.runControl().generation,undefined,'unconfirmed');}catch{}unavailable();}
+    }catch{if(active())try{store.afterRun(key(e),store.runControl().generation,undefined,'unconfirmed');}catch{}unavailable();}
   }
   function after(e:any) {
-    if(!valid(e)||!active())return;
+    if(!valid(e))return;if(!active()){unavailable();return;}
     if(lookups.size>=2){
       // Declining identity work still closes this admitted call and consumes any
       // reserved intent in the Store's transaction; it must not strand authority.
@@ -87,9 +102,11 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
     const job=resolveAfter(e);lookups.add(job);void job.finally(()=>lookups.delete(job));
   }
   function event(e:any) {
-    if(!active())return;
+    // The host streams every message part here. Type and shape are free to check;
+    // authority reads the binding, so only an event that would be recorded pays it.
     if(e.type==='session.tool.failed') {
       const d=e.data;if(!object(d)||![d.sessionID,d.assistantMessageID,d.id].every(identifier)||e.location!==undefined&&e.location?.directory!==ctx.location.directory)return;
+      if(!active()){unavailable();return;}
       try{store.afterRun({source:sourceId,parent:d.sessionID,message:d.assistantMessageID,call:d.id},store.runControl().generation,undefined,'failed-unconfirmed');}catch{unavailable();}return;
     }
     if(!e.type?.startsWith('session.execution.'))return;
@@ -98,13 +115,18 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
     // candidate until after-hook/child-handoff identity proves native lineage.
     if(!['started','succeeded','failed','interrupted'].includes(state)||!object(d)||!identifier(d.sessionID)||!identifier(e.id)||!Number.isSafeInteger(e.created)||e.created<0||!Number.isSafeInteger(e.durable?.seq)||e.durable.seq<0||e.durable.aggregateID!==d.sessionID||e.location!==undefined&&e.location?.directory!==ctx.location.directory)return;
     const observation:ExecutionObservation={source:sourceId,child:d.sessionID,id:e.id,sequence:e.durable.seq,at:e.created,state:state==='started'?'running':state,errorType:state==='failed'?safeErrorType(d.error?.type):null,interruptionReason:state==='interrupted'&&['user','shutdown','superseded','inactivity'].includes(d.reason)?d.reason:state==='interrupted'?'unknown':null};
+    if(!active()){unavailable();return;}
     try{epoch=store.observeExecution(observation,currentEpoch());}catch{unavailable();}
   }
   async function drain() {
     if(!active())return;
-    try{store.maintainRunRecovery(sourceId,ctx.location.directory,producer);}catch{unavailable();return;}
+    if(missed)unavailable();
+    // Maintenance reads and writes only this owner's queue. A lock here missed no
+    // host event, so the next tick tries again and running work stays observed.
+    try{store.maintainRunRecovery(sourceId,ctx.location.directory,producer);}catch(error){if(!contended(error))unavailable();return;}
     if(draining)return;draining=true;
     try{
+      settle();
       if(physicalReads>=2)return;
       const request=store.pendingRunRecoveryAt(sourceId,ctx.location.directory,lastRecoveryPosition,[...physicalRecoveryRoots]);if(!request)return;
       lastRecoveryPosition=request.position;
@@ -116,12 +138,11 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
       try{nativeRoot=await recoveryRead(root,signal=>ctx.session.get({sessionID:root as any},{signal}),remaining());}
       catch(error){
         if(!active())return;
-        const job=store.claimRunRecovery(sourceId,root,requestId);
-        if(job)store.finishRunRecovery(job,error===deadlineExpired?'partial':'failed');
+        if(claim(root,requestId))settle(error===deadlineExpired?'partial':'failed');
         return;
       }
       if(!active()||nativeRoot.id!==root||nativeRoot.location.directory!==ctx.location.directory)return;
-      const job=store.claimRunRecovery(sourceId,root,requestId);if(!job)return;
+      const job=claim(root,requestId);if(!job)return;
       const alive=()=>active()&&store.runRecoveryAlive(job);
       try{
         const work=store.runRecoveryWork(job),queue=work.queue,seen=new Set(work.seen);
@@ -139,8 +160,8 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
             catch(error){if(error!==deadlineExpired)throw error;paused=true;break;}
             if(!alive())return;
             if(!Array.isArray(page?.data)||page.data.length>50){incomplete=true;break;}
+            const admitted:HistoricalSession[]=[];
             for(const s of page.data){
-              if(!alive())return;
               if(!identifier(s?.id)||s.parentID!==parent.id||s.location?.directory!==ctx.location.directory||s.projectID!==nativeRoot.projectID){incomplete=true;continue;}
               if(seen.has(s.id))continue;
               const t=s.time;
@@ -149,8 +170,16 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
               // published identities before counting the newly admitted tail.
               if(discovered>=RUN_LIMITS.traversal){paused=true;break;}
               seen.add(s.id);discovered++;
-              const projected:HistoricalSession={id:s.id,parent:parent.id,agent:s.agent??null,title:s.title??null,createdAt:t.created,updatedAt:t.updated,idleAt:integerTime(t.idle)?t.idle:null,outcome:['succeeded','failed','interrupted'].includes(String(s.outcome))?s.outcome as HistoricalSession['outcome']:null};
-              store.publishRunHistory(job,projected);queue.push({id:s.id,depth:parent.depth+1});
+              admitted.push({id:s.id,parent:parent.id,agent:s.agent??null,title:s.title??null,createdAt:t.created,updatedAt:t.updated,idleAt:integerTime(t.idle)?t.idle:null,outcome:['succeeded','failed','interrupted'].includes(String(s.outcome))?s.outcome as HistoricalSession['outcome']:null});
+            }
+            // Continuation work is saved only after every admitted session is
+            // published, so stopping between batches leaves the rest to a retry.
+            for(let i=0;i<admitted.length;i+=PUBLISH_BATCH){
+              const batch=admitted.slice(i,i+PUBLISH_BATCH);
+              if(!store.publishRunHistory(job,batch,active))return;
+              for(const s of batch)queue.push({id:s.id,depth:parent.depth+1});
+              await nextTurn();
+              if(disposed||abort.signal.aborted)return;
             }
             if(paused)break;
             const next=page.cursor?.next;
@@ -167,12 +196,12 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
             store.saveRunRecoveryWork(job,queue.length
               ?{queue,seen:[...seen],...(incomplete?{incomplete:true}:{})}
               :{queue:[{id:root,depth:0}],seen:[root]});
-            store.finishRunRecovery(job,'partial');
-          }else store.finishRunRecovery(job,'complete');
+            settle('partial');
+          }else settle('complete');
         }
-      }catch{if(alive())store.finishRunRecovery(job,'failed');}
-    }catch{unavailable();}finally{draining=false;}
+      }catch{if(active())settle();}
+    }catch(error){if(!contended(error))unavailable();}finally{draining=false;}
   }
   const timer=setInterval(()=>{void drain();},3000);timer.unref();
-  return {before,after,event,drain,currentEpoch,observationStarted,unavailable,settled:async()=>{await Promise.all([...lookups]);},dispose(){if(disposed)return;disposed=true;try{store.beginRunObservation();}catch{}abort.abort();clearInterval(timer);}};
+  return {before,after,event,drain,currentEpoch,observationStarted,unavailable,settled:async()=>{await Promise.all([...lookups]);},dispose(){if(disposed)return;if(missed)unavailable();disposed=true;try{store.beginRunObservation();}catch{}abort.abort();clearInterval(timer);}};
 }

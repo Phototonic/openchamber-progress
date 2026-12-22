@@ -2736,7 +2736,17 @@ Before configuration it keeps only dormant boundary-driven registration, with no
 Store, capture, delegation observation or verified guidance. Concurrent eligible
 context/report boundaries coalesce initialization. A runtime pins its verified
 selection; changed/disappeared identity retires it rather than selecting another
-Store. Disposal retires authority synchronously before awaiting hook teardown;
+Store. Every report, status read and recorded host event reads that selection again
+first; events and calls the companion never records are dropped before the read.
+Retirement needs a read that finished and proved the selection changed, removed
+(including a path missing part-way through the read) or invalid. A read the system
+refused for now (`EMFILE`, `ENFILE`, `EIO`, `EAGAIN`, `EBUSY`, and on Windows
+`EPERM`/`EACCES`, which it also reports for a file being replaced or held open)
+proves neither: that call is refused and writes nothing, a report returns `busy`,
+advisory guidance is withheld as if capture were off, and a later call verifies
+again. A recordable event refused this way is disclosed as capture loss once the
+selection is verified. Any other failure retires. A failure while the companion is
+still verifying and registering its selection ends that load. Disposal retires authority synchronously before awaiting hook teardown;
 held initialization and reports recheck authority before publishing a load or
 appending report/capture data. This preserves fixed report failures, not graceful
 session cancellation. Restricted effective tools remain restricted.
@@ -3580,17 +3590,32 @@ budget). Each attempt still admits at most 2,000 records/64 calls/10 seconds.
 A page interrupted by the budget retains its cursor, so continuation deduplicates
 the accepted prefix without dropping the unconsumed tail. Skipped or out-of-scope
 metadata leaves coverage partial while recovery advances to later pages and parents.
+Recovered sessions are published at most 25 to a transaction, each of which checks
+the claim, capture generation and binding under its own write lock before writing;
+the host's event loop runs between them. Stopping between batches writes nothing
+more and saves no continuation past an unpublished session, so a retry reaches it.
 Once the remaining work is exhausted, an explicit retry can revisit gaps from the
 root. A pending root from another location retains its request while other roots
 take their turns. Only an offered explicit token
 advances partial/failed history. A local producer lease fences abandoned claims;
 its 10-second takeover threshold is queue ownership, not model liveness or a
-Running-state expiry. Unresolved retained runs get one metadata recovery attempt
+Running-state expiry. Its owner checks the lease about every three seconds and
+renews it once it is four seconds old, so one whole missed check still leaves it
+current; a check with nothing to renew, claim or take over takes no write lock.
+Unresolved retained runs get one metadata recovery attempt
 per producer generation. Recovered native idle/outcome cannot identify an unseen
 resumed execution: ambiguous evidence is a separate historical session observation,
 never dispatch success. Ordinary GETs and settled automatic POSTs do not repeat
 recovery or update recorded times. Deleting a plan removes association/intent
 without erasing independent run/claim facts or promising secure erasure.
+
+Capture loss means a host event or hook could not be recorded. A Store lock that
+refuses recovery-queue maintenance or publication missed no event: it records no
+loss, keeps the current observation and is retried on a later check, which also
+ends a claim whose last write was refused. A lock that refuses an event or hook
+write does record loss. When the lock refuses that record too, the owner keeps it
+and writes it before its next observation, so the gap is delayed, never dropped,
+while that owner lives.
 
 ## Task discovery origins
 

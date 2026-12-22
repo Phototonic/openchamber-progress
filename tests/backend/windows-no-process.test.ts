@@ -160,10 +160,14 @@ test('Windows setup, service and companion paths start no process',{skip:process
     const receipt=JSON.parse((await execute({op:'start',plan:'P-win',oid:'start',rev:0,title:'Synthetic',items:[{id:'work',kind:'task',title:'Work'}]},{sessionID:'ses_fixture',agent:'build',messageID:'msg',id:'call'})).content);
     assert.equal(receipt.rev,1,'a guarded report succeeds');
     phase('guarded report');
-    const beforeHooks=bindingReads();
-    for(const name of ['execute.before','execute.after'])
-      for(const fn of hooks.get(name)??[])try{await fn({sessionID:'ses_fixture',callID:'call_hook',tool:'bash',input:{},output:{}});}catch{/* only the hook's guard matters */}
-    assert.ok(bindingReads()>beforeHooks,'tool hooks re-checked the binding');
+    const toolHooks=async(tool:string)=>{
+      const before=bindingReads();
+      for(const name of ['execute.before','execute.after'])
+        for(const fn of hooks.get(name)??[])try{await fn({sessionID:'ses_fixture',messageID:'msg_hook',id:'call_hook',tool,input:{},status:'error'});}catch{/* only the hook's guard matters */}
+      return bindingReads()-before;
+    };
+    assert.equal(await toolHooks('bash'),0,'a call the companion never records does not read the binding');
+    assert.ok(await toolHooks('subagent')>0,'tool hooks re-checked the binding');
     phase('tool hooks');
     const status:any=await inspect();assert.equal(status.toolAvailable,true);
     phase('status inspect');
