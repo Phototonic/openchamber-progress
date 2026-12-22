@@ -1,4 +1,4 @@
-# Setup and cleanup screens
+# Setup screens
 
 What the Setup panel must show, send and refuse. The routes and their replies are in the [contract](../contracts.md#managed-delivery-revision-1), the installation lifecycle is in the [setup guide](../setup.md), and step recovery is in [managed steps](../../setup/managed-steps.md).
 
