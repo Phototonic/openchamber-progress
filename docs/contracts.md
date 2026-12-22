@@ -1802,7 +1802,9 @@ only its blocking links to other shown issues. A link's `target` is `inside`,
 `outside`, `not-listed` or `other-project`. An outside target of a link that does
 not block is named by its id only. `result` is `read` with the graph,
 `root-not-listed` (the whole list was read and does not hold the id) or
-`not-read`, with the cause in completeness.
+`not-read`, with the cause in completeness. `root-not-listed` never comes with a
+reason that withdraws readiness (below): when any read failed, was shortened or
+passed a limit, the reply is `not-read`, and the interface refuses anything else.
 
 ### Beads identity
 
@@ -1889,6 +1891,8 @@ not a sandbox: `bd` still parses the store's content with the user's rights.
 ### Commands and versions
 
 Exactly the releases 1.4.0, 1.4.1 and 1.4.2 are used, with store schema 74.
+1.4.1 and 1.4.2 must name that schema in their version reply; 1.4.0 does not
+report one.
 Another release is `version-not-tested`, and nothing is copied for it. A store
 that `bd` would first have to migrate is `store-schema-mismatch`; it is never
 migrated. `bd` is resolved, started, limited and stopped by the rules of the
@@ -1924,7 +1928,8 @@ or to explain a wait. The rule is `classifyBeads`, pure and shared.
 | `bd` lists it as ready and nothing below applies | `ready` |
 | `blocks`, open target, also outside the root; a reopened blocker | `waiting`: `blocker` |
 | Inherited from a blocked ancestor | `waiting`, with the ancestor's cause and `through` naming the ancestor that carries it; `parent` when the list does not show the cause |
-| `waits-for` | `waiting`: `children`, `all` or `any` |
+| `waits-for`, awaited children still open, whatever became of the spawner | `waiting`: `children`, `all` or `any` |
+| `waits-for` that also blocks on its spawner, spawner open | `waiting`: `blocker` naming the spawner, and `children` too while they hold it |
 | Gate | `waiting`: `gate` with its kind; `expired` when a timer ran out, which blocks until `bd`'s own gate check |
 | Status `deferred`, own date ahead, or a direct parent's date ahead | `waiting`: `deferred`, with the date when there is one |
 | `in_progress`, `closed` | `in-progress`, `closed` |
@@ -1945,9 +1950,18 @@ answer:
 | `blocker-in-other-project` | Only a blocker in another project is left, or `bd` calls it ready beside one |
 | `blocker-not-listed` | `bd` calls it ready although it names a blocker the list does not hold: missing, or one `bd` hides |
 | `ready-contradicted` | `bd` calls it ready beside an open blocker, open awaited children, a date ahead or a blocked ancestor |
-| `blocked-contradicted` | `bd` calls it blocked by something its links do not show |
+| `blocked-contradicted` | `bd` calls it blocked by something its links do not show, or by a listed parent that nothing holds back |
 | `status-unknown` | A status name without a known category |
 | `unexplained` | Open, in neither list, and nothing explains it |
+
+`bd blocked` does not always name the cause of a `waits-for` block. It never
+names a closed or pinned spawner whose children are still open: the issue is then
+in neither list, or its parent is named, even one that is ready. It names an open
+spawner without open children although an ancestor is what blocks. For an issue
+`bd` does not call ready, the links therefore complete the explanation. A spawner
+`bd` names although no open child is listed is repeated as `children` only when
+nothing else explains the block, since `bd` hides some children. An issue's own
+causes are shown before inherited ones, as `bd` does.
 
 A doubt about an ancestor holds for every open issue below it and names that
 ancestor: `bd` reports a child of an issue that waits on another project as

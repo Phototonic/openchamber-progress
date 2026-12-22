@@ -143,6 +143,32 @@ test('a wrong "ready" is never repeated: open blockers, blocked parents, dates a
   assert.deepEqual(spawn('not json', [child('s1', 's'), child('s2', 's', { status: 'closed' })]), unknown('ready-contradicted', 's'));
 });
 
+test('waits-for is judged by the children, and by the spawner only when the link also blocks on it', () => {
+  const file = (name: string): string => readFileSync(new URL(`../fixtures/beads/waits-for/${name}.json`, import.meta.url), 'utf8');
+  const found = classifyBeads({ issues: value(parseBdList(file('list'))), ready: value(parseBdReady(file('ready'))), blocked: value(parseBdBlocked(file('blocked'))), statuses: null }, NOW);
+  const kids = (issue: string, children: 'all' | 'any' = 'all', through: string | null = null): BeadsWait => ({ kind: 'children', issue, children, through });
+  const expected: Record<string, BeadsReadiness> = {
+    // bd never names a closed or pinned spawner: it leaves the issue out of both lists, or names its parent, even a ready one.
+    'wf-alone-closed': waiting(kids('wf-closed')), 'wf-alone-pinned': waiting(kids('wf-pinned')), 'wf-nested-closed': waiting(kids('wf-closed')), 'wf-nested-pinned': waiting(kids('wf-pinned')),
+    'wf-below-closed': waiting(kids('wf-closed', 'all', 'wf-alone-closed')), 'wf-deep-pinned': waiting(kids('wf-pinned', 'all', 'wf-alone-pinned')),
+    'wf-also-bare': waiting(blocker('wf-bare')), 'wf-also-full': waiting(blocker('wf-full'), kids('wf-full')), 'wf-also-any': waiting(blocker('wf-mixed')), 'wf-also-closed': waiting(kids('wf-closed')),
+    'wf-below-also': waiting(blocker('wf-full', 'wf-also-full'), kids('wf-full', 'all', 'wf-also-full')),
+    // bd names an open spawner without children although the parent is what blocks. Own causes come before inherited ones.
+    'wf-idle': waiting(blocker('wf-x', 'wf-p')), 'wf-below-idle': waiting(blocker('wf-x', 'wf-p')), 'wf-both': waiting(kids('wf-closed')),
+    'wf-top': ready, 'wf-closed-kid': ready,
+  };
+  for (const [id, state] of Object.entries(expected)) assert.deepEqual(found.get(id), state, id);
+});
+
+test('bd names a parent or a spawner and the list shows no cause there', () => {
+  const nested = (id: string, parent: string) => row(id, { dependencies: [link(id, parent, 'parent-child')] });
+  assert.deepEqual(states([row('p'), nested('c', 'p')], ['p'], { c: ['p'] })('c'), unknown('blocked-contradicted', 'p'));
+  // Children bd hides can still hold it: its own answer stands.
+  const waiter = row('w', { dependencies: [link('w', 's', 'waits-for')] });
+  assert.deepEqual(states([row('s'), waiter, nested('c', 'w')], ['s'], { w: ['s'], c: ['w'] })('c'), waiting({ kind: 'children', issue: 's', children: 'all', through: 'w' }));
+  assert.deepEqual(states([row('s', { status: 'closed' }), waiter], [])('w'), unknown('unexplained'));
+});
+
 test('a block that the list does not explain is not dressed up', () => {
   assert.deepEqual(states([row('x-1')], [], { 'x-1': ['x-7'] })('x-1'), unknown('blocked-contradicted', 'x-7'));
   assert.deepEqual(states([row('x-1', { status: 'closed' }), row('x-2', { dependencies: [link('x-2', 'x-1')] })], [], { 'x-2': ['x-1'] })('x-2'), unknown('blocked-contradicted', 'x-1'));
@@ -245,7 +271,10 @@ test('the version check names one refusal', () => {
   assert.deepEqual(check({ version: '1.3.4', latest_schema_migration: 66 }), { ok: false, reason: 'version-not-tested', version: '1.3.4' });
   assert.deepEqual(check({ version: '1.4.2-dev', latest_schema_migration: 74 }), { ok: false, reason: 'version-not-plain', version: null });
   assert.deepEqual(check({ version: '1.4.2', latest_schema_migration: 75 }), { ok: false, reason: 'schema-not-tested', version: null });
-  for (const data of [null, {}, { version: 1, latest_schema_migration: 74 }, { version: '1.4.2' }, { error: '/home/someone/x' }]) assert.deepEqual(check(data), { ok: false, reason: 'version-check-failed', version: null });
+  // As the real programs answer: 1.4.0 names no schema, 1.4.1 and 1.4.2 do.
+  assert.deepEqual(check({ version: '1.4.0', branch: 'HEAD', build: '98652e20e' }), { ok: true, version: '1.4.0' });
+  assert.deepEqual(check({ version: '1.4.0', latest_schema_migration: 75 }), { ok: false, reason: 'schema-not-tested', version: null });
+  for (const data of [null, {}, { version: 1, latest_schema_migration: 74 }, { version: '1.4.1' }, { version: '1.4.0', latest_schema_migration: null }, { version: '1.4.2' }, { error: '/home/someone/x' }]) assert.deepEqual(check(data), { ok: false, reason: 'version-check-failed', version: null });
 });
 
 test('the metadata file decides what may be read, and names that could be paths are refused', () => {
@@ -344,6 +373,8 @@ test('a graph that was not read says why, and a refused store carries its one re
   accept({ store: { state: 'refused', reason: 'store-outside-projects', version: null }, result: { state: 'not-read' }, completeness: beadsCompleteness(['store-outside-projects']) });
   accept({ store: { state: 'refused', reason: 'version-not-tested', version: '1.3.4' }, result: { state: 'not-read' }, completeness: beadsCompleteness(['version-not-tested']) });
   refuse({ store, result: { state: 'not-read' }, completeness: beadsCompleteness() });
+  // Not finding an id proves nothing when a read was not whole; reasons that leave the list whole do not matter.
+  for (const reason of BEADS_REASONS) (withdrawsReadiness(reason) ? refuse : accept)({ store, result: { state: 'root-not-listed' }, completeness: beadsCompleteness([reason]) });
   refuse({ store, result: { state: 'not-read' }, completeness: beadsCompleteness(['store-too-large']) });
   refuse({ store: { state: 'refused', reason: 'store-too-large', version: null }, result: { state: 'not-read' }, completeness: beadsCompleteness(['copy-failed']) });
   refuse({ store: { state: 'refused', reason: 'version-not-tested', version: '1.4.2' }, result: { state: 'not-read' }, completeness: beadsCompleteness(['version-not-tested']) });
