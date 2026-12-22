@@ -138,7 +138,13 @@ function routeTerminal(db:DatabaseSync,e:ExecutionObservation,observed:number[])
   // An observed later start is an interval boundary even while its dispatch
   // identity is unresolved. A later dispatch alone is not execution evidence.
   const pending=candidate(db,e.source,e.child)?.start;
-  if(pending&&pending.sequence>start.sequence&&pending.sequence<e.sequence){if(pending.at>e.at)loss(db);return {handled:false};}
+  if(pending&&pending.sequence>start.sequence&&pending.sequence<e.sequence){
+    if(pending.at>e.at)loss(db);
+    // The host continued this child after a gap and that work has now ended. The end is not this
+    // run's, so ask once for the session's own result instead of leaving the run open forever.
+    else if(r.ran.endedAt===null)refreshGapOutcome(db,r,e);
+    return {handled:false};
+  }
   const next=nextStart(db,start);
   if(next&&next.sequence<=e.sequence){loss(db);return {handled:false};}
   if(e.at<start.at||next&&(next.at<start.at||e.at>next.at)){loss(db);return {handled:false};}

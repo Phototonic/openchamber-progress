@@ -6,7 +6,8 @@ import { mountButton, mountSpinner } from '@openchamber/sdk/ui';
 import type { DigestPanel } from './change-digest.ts';
 import { digestStatusText, reviewCopy } from './change-digest.ts';
 import { age, el, glyph, testid, type Env } from './components.ts';
-import { failureCopy } from './notices.ts';
+import { recovers } from './focus-handoff.ts';
+import { failureCopy, partRecovery, readAgain } from './notices.ts';
 import { plural } from './format.ts';
 import { statusLabel, type Counts, type DigestEvents, type DigestFacet, type DigestFacts, type DigestReference, type DigestScope, type DigestTask, type DigestView } from './model.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
@@ -224,6 +225,9 @@ function unavailableText(panel: DigestPanel, language: InterfaceLanguage): { tex
   }
 }
 
+/** Refresh goes away while the digest is read and comes back with it. A digest that offers none says why; focus is on the plan's title then. */
+const DIGEST_RECOVERY = readAgain('digest-loading', { heading: partRecovery.heading });
+
 export function digestBlock(panel: DigestPanel, env: Env, onViewTask: (itemId: string, title: string) => void, mapLink?: HistoryMapLink) {
   const language = resolveLanguage('auto', env.locale), copy = COPY[language], ru = language === 'ru', zh = language === 'zh-CN';
   const section = testid(el('section', 'ap-section ap-digest'), 'change-digest');
@@ -232,6 +236,7 @@ export function digestBlock(panel: DigestPanel, env: Env, onViewTask: (itemId: s
   section.setAttribute('aria-labelledby', heading.id);
   section.append(heading);
   const d = panel.digest;
+  const refresh = (row: HTMLElement) => recovers(action(row, 'digest-refresh', copy.refresh, () => panel.refresh(), panel.canRefresh), DIGEST_RECOVERY);
   section.dataset.state = panel.state === 'ready' ? d!.availability : panel.state;
   section.dataset.review = panel.review;
   if (panel.unavailable) section.dataset.reason = panel.unavailable.reason === 'checkpoint' ? `checkpoint-${panel.unavailable.checkpoint}` : panel.unavailable.reason;
@@ -250,7 +255,7 @@ export function digestBlock(panel: DigestPanel, env: Env, onViewTask: (itemId: s
     const { text, retry } = unavailableText(panel, language);
     section.append(testid(el('p', 'ap-digest-warn', text), 'digest-unavailable'));
     const row = el('div', 'ap-row');
-    if (retry) action(row, 'digest-refresh', copy.refresh, () => panel.refresh(), panel.canRefresh);
+    if (retry) refresh(row);
     if (row.childNodes.length) section.append(row);
     section.append(status);
     return section;
@@ -322,7 +327,7 @@ export function digestBlock(panel: DigestPanel, env: Env, onViewTask: (itemId: s
   const actions = testid(el('div', 'ap-row ap-digest-actions'), 'digest-actions');
   const reviewed = panel.review === 'saved' || (panel.reviewedThrough !== null && panel.reviewedThrough >= digest.interval.to);
   const mark = action(actions, 'digest-mark-reviewed', reviewed ? copy.reviewed : panel.review === 'pending' ? copy.saving : copy.mark, (event) => panel.markReviewed({ isTrusted: event.isTrusted }), panel.canReview, 'default');
-  action(actions, 'digest-refresh', copy.refresh, () => panel.refresh(), panel.canRefresh);
+  refresh(actions);
   section.append(actions);
   const to = digest.interval.to;
   // The scope statement is the control's own tooltip and accessible description, not a separate line.

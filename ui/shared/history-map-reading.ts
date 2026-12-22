@@ -1,4 +1,4 @@
-import type { ReadingView, ViewContext } from './app.ts';
+import type { ReadingView, ViewContext } from './view-context.ts';
 import type { DigestReference } from '../../shared/change-digest.ts';
 import type { HistoryMapVisit, PlanView } from './model.ts';
 import type { MapSnapshot } from './dependency-map.ts';

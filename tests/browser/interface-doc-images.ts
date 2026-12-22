@@ -266,6 +266,7 @@ try {
     document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');document.body.style.background='#191b20';
     const W=${js(workspace)};
     qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:W.projects}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:'ready',worktrees:W.worktrees[q.projectId]||[]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:[{directory:${js(studio.realRoot)},state:'ready'}],sessions:[]};
+    qa.knowledge=projectId=>({kind:'knowledge',projectId,state:'ready',plansTotal:0,todosTotal:0,complete:true,plans:[],todos:[]});
     qa.context('M');qa.dark();qa.ready(undefined,{locale:'en',directory:${js(studio.realRoot)}});return true})()`);
 
   // Rail: More with the OpenSpec entry after Sessions, then the stage board and a change's List with the agents' lines.
@@ -281,7 +282,7 @@ try {
   await wait('panel', `d.querySelectorAll('[data-testid="openspec-agent-line"]').length>=2`);
   await keep('panel', 'rail-openspec-list', has('openspec-list'), hook('surface-panel-openspec'), { width: 390, height: 680 });
 
-  // Board: the Plans menu ends with the entry; then the stage board beside an open change's Map.
+  // Board: the Plans menu with OpenChamber's own plans, which a host that offers them adds, and the entry last; then the stage board beside an open change's Map.
   await place('page', 1280, 900);
   await wait('page', `${has('plans-trigger')}&&!!d.querySelector('[data-testid="map-card-task-b"]')`);
   await press('page', hook('plans-trigger'), has('board-openspec'));

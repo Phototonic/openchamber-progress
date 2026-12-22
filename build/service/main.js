@@ -208,8 +208,21 @@ var createServiceHost = ({ env }) => {
     setInstructions: (directory, text) => call("instructions.set", { directory, text }),
     emit: (topic, data) => call("panels.emit", { topic, data }),
     readSettings: () => call("settings.read", {}).then(({ settings }) => settings),
+    readLocale: () => call("locale.read", {}).then(({ locale }) => locale),
+    opencodePlugin: {
+      getOptions: () => call("opencodePlugin.getOptions", {}),
+      setOptions: (options, update) => {
+        const input = { options };
+        if (update?.unset !== undefined)
+          input.unset = update.unset;
+        if (update?.replace !== undefined)
+          input.replace = update.replace;
+        return call("opencodePlugin.setOptions", input);
+      }
+    },
     needsConfiguration: (message) => call("status.set", { needsConfiguration: message }),
     setMark: (target, mark) => call("marks.set", { target, mark }),
+    notify: (input) => call("notifications.send", input),
     providerAccounts: {
       list: () => call("providerAccounts.list", {}).then(({ providers }) => providers),
       activate: (input) => call("providerAccounts.activate", input)
@@ -218,6 +231,8 @@ var createServiceHost = ({ env }) => {
 };
 // node_modules/@openchamber/sdk/dist/file-editor.js
 var patternExpressions = new Map;
+// node_modules/@openchamber/sdk/dist/opencode-plugin.js
+var RESERVED_OPTION_KEYS = new Set(["prototype", "constructor"]);
 // node_modules/@openchamber/sdk/dist/contract.js
 var GUEST_FILE_STAT_KINDS = ["file", "directory", "other", "missing"];
 var GUEST_GENERATE_LATE_KEEP_MS = 60 * 60000;
@@ -242,6 +257,7 @@ var HOST_REQUEST_ERROR_CODES = [
   "DENIED",
   "NO_MODEL",
   "MODEL_FAILED",
+  "TOO_MANY_NOTIFICATIONS",
   "UNSUPPORTED"
 ];
 var SERVICE_STATUS_VALUES = ["stopped", "starting", "ready", "failed"];
@@ -251,11 +267,14 @@ var fileStatKindSet = new Set(GUEST_FILE_STAT_KINDS);
 var HOST_PUSH_TYPES = new Set([
   "workspace",
   "shells",
+  "knowledge",
+  "workflow-runs",
   "ready",
   "directory",
   "session",
   "connection",
   "settings",
+  "opencode-plugin-options",
   "session-lifecycle",
   "item",
   "resolve",
@@ -296,7 +315,7 @@ var SURFACE_CONTROLLERS = ["none", "agent", "user"];
 var CONTROLLERS = new Set(SURFACE_CONTROLLERS);
 // service/server.ts
 import http from "node:http";
-import path21 from "node:path";
+import path23 from "node:path";
 
 // service/mentions.ts
 import { setImmediate } from "node:timers/promises";
@@ -3080,10 +3099,20 @@ function budgetReadRow(run) {
   }
   if (!fits())
     run.accepted = null;
-  const { latestForChild, ...stored } = run;
+  const { latestForChild, superseded, ...stored } = run;
   row(JSON.stringify(stored));
-  requireProgress(typeof latestForChild === "boolean" && fits(), "corrupt");
+  requireProgress(typeof latestForChild === "boolean" && typeof superseded === "boolean" && fits(), "corrupt");
 }
+var STATE = "json_extract(payload,'$.ran.state')";
+var SUPERSEDED = `(r.message IS NOT NULL AND json_extract(r.payload,'$.ran.state')='running' AND (
+  EXISTS(SELECT 1 FROM runs_rows d WHERE d.source=r.source AND d.child=r.child AND d.message IS NOT NULL AND d.id!=r.id
+    AND coalesce(json_extract(d.payload,'$._startEvent[1]'),CASE WHEN json_extract(d.payload,'$.ran.state')='running' THEN json_extract(d.payload,'$.ran.sequence') END)
+      >coalesce(json_extract(r.payload,'$._startEvent[1]'),json_extract(r.payload,'$.ran.sequence')))
+  OR EXISTS(SELECT 1 FROM runs_rows h WHERE h.source=r.source AND h.child=r.child AND h.message IS NULL AND h.terminal=1
+    AND json_extract(h.payload,'$.ran.endedAt')>json_extract(r.payload,'$.ran.startedAt')
+    AND NOT EXISTS(SELECT 1 FROM runs_candidates c WHERE c.source=h.source AND c.child=h.child
+      AND json_extract(c.payload,'$.start.at')>json_extract(h.payload,'$.ran.endedAt')
+      AND coalesce(json_extract(c.payload,'$.end.sequence'),-1)<json_extract(c.payload,'$.start.sequence')))))`;
 function captureState(enabled, f, now) {
   const capture = { enabled, state: f ? "last-known" : "unavailable", loss: f?.loss === 1 };
   if (f?.version === 2) {
@@ -3124,13 +3153,15 @@ function readRuns(db, binding, r, now = Date.now()) {
   const placeholders = scope.ids.map(() => "?").join(",");
   const where = `source=? AND parent IN (${placeholders})`;
   const args = [r.source, ...scope.ids];
-  const counts = db.prepare(`SELECT count(DISTINCT child) AS children,sum(message IS NOT NULL) AS runs,sum(message IS NULL) AS history,
-    sum(json_extract(payload,'$.ran.state')='running') AS running,sum(json_extract(payload,'$.ran.state')='succeeded') AS succeeded,
-    sum(json_extract(payload,'$.ran.state')='failed') AS failed,sum(json_extract(payload,'$.ran.state')='interrupted') AS interrupted,sum(json_extract(payload,'$.ran.state')='unknown') AS unknown FROM runs_rows WHERE ${where}`).get(...args);
+  const scoped = `scoped AS (SELECT r.*,${SUPERSEDED} AS superseded FROM runs_rows r WHERE ${where})`;
+  const counts = db.prepare(`WITH ${scoped} SELECT count(DISTINCT child) AS children,sum(message IS NOT NULL) AS runs,sum(message IS NULL) AS history,
+    sum(${STATE}='running' AND NOT superseded) AS running,sum(json_extract(payload,'$.ran.state')='succeeded') AS succeeded,
+    sum(json_extract(payload,'$.ran.state')='failed') AS failed,sum(json_extract(payload,'$.ran.state')='interrupted') AS interrupted,sum(json_extract(payload,'$.ran.state')='unknown') AS unknown FROM scoped`).get(...args);
   for (const key of ["children", "runs", "running", "succeeded", "failed", "interrupted", "unknown"])
     out.counts[key] = Number(counts[key] ?? 0);
   out.counts.historicalSessions = Number(counts.history ?? 0);
-  const useful = "coalesce((json_extract(payload,'$.ran.state')='running' OR (? IS NOT NULL AND (json_extract(payload,'$.planContext.plan')=? OR json_extract(payload,'$.accepted.plan')=? OR EXISTS(SELECT 1 FROM plans p,json_each(p.snapshot,'$.links') l WHERE p.source=runs_rows.source AND p.id=? AND json_extract(l.value,'$.sessionId')=runs_rows.child)))),0)";
+  const live = `(${STATE}='running' AND NOT superseded)`;
+  const useful = `coalesce((${live} OR (? IS NOT NULL AND (json_extract(payload,'$.planContext.plan')=? OR json_extract(payload,'$.accepted.plan')=? OR EXISTS(SELECT 1 FROM plans p,json_each(p.snapshot,'$.links') l WHERE p.source=runs_rows.source AND p.id=? AND json_extract(l.value,'$.sessionId')=runs_rows.child)))),0)`;
   const selection = `${out.view === "history" ? "NOT " : ""}${useful}`;
   const identityKey = hash2([r.storeId, binding, r.source, r.root, r.plan ?? null, r.cleanupRev ?? null, out.view]);
   let offset = 0;
@@ -3145,15 +3176,17 @@ function readRuns(db, binding, r, now = Date.now()) {
     requireProgress(obj(c) && Object.keys(c).length === 3 && c.key === identityKey && c.revision === out.revision && integer2(c.offset) && c.offset <= RUN_LIMITS.total, "conflict");
     offset = c.offset;
   }
-  const rows = db.prepare(`WITH ranked AS (SELECT *,row_number() OVER (PARTITION BY child ORDER BY
+  const rows = db.prepare(`WITH ${scoped},ranked AS (SELECT *,row_number() OVER child_evidence AS child_rank,first_value(superseded) OVER child_evidence AS replaced FROM scoped
+    WINDOW child_evidence AS (PARTITION BY child ORDER BY
       (message IS NOT NULL) DESC,
       CASE WHEN message IS NOT NULL THEN coalesce(json_extract(payload,'$.ran.startedAt'),at) ELSE coalesce(json_extract(payload,'$.ran.endedAt'),json_extract(payload,'$.ran.updatedAt')) END DESC,
       CASE WHEN message IS NOT NULL THEN at ELSE 0 END DESC,
       CASE WHEN message IS NOT NULL THEN coalesce(json_extract(payload,'$.ran.sequence'),-1) ELSE -1 END DESC,
-      (json_extract(payload,'$.ran.state')='running') DESC,at DESC,id) AS child_rank FROM runs_rows WHERE ${where})
-    SELECT CASE WHEN length(CAST(payload AS BLOB))<=4096 THEN payload END AS payload,child IS NOT NULL AND child_rank=1 AS latest
-    FROM ranked AS runs_rows WHERE ${selection} ORDER BY (json_extract(payload,'$.ran.state')='running') DESC,at DESC,id LIMIT ? OFFSET ?`).all(...args, r.plan ?? null, r.plan ?? null, r.plan ?? null, r.plan ?? null, RUN_LIMITS.page + 1, offset);
-  out.data = rows.slice(0, RUN_LIMITS.page).map((v) => ({ ...row(v.payload), latestForChild: v.latest === 1 }));
+      (json_extract(payload,'$.ran.state')='running') DESC,at DESC,id))
+    SELECT CASE WHEN length(CAST(payload AS BLOB))<=4096 THEN payload END AS payload,superseded,
+      child IS NOT NULL AND CASE WHEN replaced THEN message IS NULL ELSE child_rank=1 END AS latest
+    FROM ranked AS runs_rows WHERE ${selection} ORDER BY ${live} DESC,at DESC,id LIMIT ? OFFSET ?`).all(...args, r.plan ?? null, r.plan ?? null, r.plan ?? null, r.plan ?? null, RUN_LIMITS.page + 1, offset);
+  out.data = rows.slice(0, RUN_LIMITS.page).map((v) => ({ ...row(v.payload), latestForChild: v.latest === 1, superseded: v.superseded === 1 }));
   if (r.plan) {
     const snapshot = db.prepare(`SELECT CASE WHEN json_type(snapshot,'$.items')='array' AND json_array_length(snapshot,'$.items')<=1000
       AND json_type(snapshot,'$.links')='array' AND json_array_length(snapshot,'$.links')<=64 THEN
@@ -3531,6 +3564,8 @@ function routeTerminal(db, e, observed) {
   if (pending && pending.sequence > start.sequence && pending.sequence < e.sequence) {
     if (pending.at > e.at)
       loss(db);
+    else if (r.ran.endedAt === null)
+      refreshGapOutcome(db, r, e);
     return { handled: false };
   }
   const next = nextStart(db, start);
@@ -4395,6 +4430,201 @@ function delegationRevision(db, binding, intent, budget) {
 // shared/store-mutations.ts
 import path3 from "node:path";
 
+// shared/openspec.ts
+var OPENSPEC_LIMITS = {
+  replyBytes: 512 * 1024,
+  activeChangesPerPage: 8,
+  archivedChangesPerPage: 50,
+  filesPerChange: 200,
+  tasksPerChange: 1000,
+  walkEntries: 2000,
+  walkDepth: 8,
+  documentBytes: LIMITS.documentBytes,
+  directoryChars: 4096,
+  relativePathChars: 1024,
+  entryNameChars: 255,
+  commandDeadlineMs: 1e4,
+  requestDeadlineMs: 15000,
+  commandOutputBytes: 4 * 1024 * 1024,
+  concurrentCommands: 2,
+  manifestBytes: 64 * 1024,
+  scriptHeadBytes: 256,
+  executableHeadBytes: 64,
+  manifestSearchFolders: 3
+};
+if (OPENSPEC_LIMITS.replyBytes >= LIMITS.responseBytes)
+  throw new Error("OpenSpec reply budget must stay below the service reply limit");
+var TRUNCATION_MARK = "…";
+var TEXT_CAPS = {
+  label: 80,
+  artifactId: 128,
+  heading: 256,
+  taskText: 1024,
+  filePath: OPENSPEC_LIMITS.relativePathChars,
+  documentPage: 32 * 1024,
+  schemaName: 128
+};
+function capText(value, cap) {
+  if (!Number.isSafeInteger(cap) || cap < 1)
+    throw new RangeError("cap");
+  if (value.length <= cap)
+    return { text: value, truncated: false };
+  let end = cap - TRUNCATION_MARK.length;
+  if (end > 0 && /[\ud800-\udbff]/.test(value[end - 1]))
+    end -= 1;
+  return { text: value.slice(0, Math.max(0, end)) + TRUNCATION_MARK, truncated: true };
+}
+var UNSAFE_READING_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+function cleanReadingText(value, cap) {
+  const cleaned = value.replace(UNSAFE_READING_CHARS, " ");
+  return { ...capText(cleaned, cap), altered: cleaned !== value };
+}
+var encoder = new TextEncoder;
+var jsonBytes = (value) => encoder.encode(JSON.stringify(value)).length;
+function takeWithinBudget(items, baseBytes, limit = OPENSPEC_LIMITS.replyBytes) {
+  let used = baseBytes;
+  const kept = [];
+  for (const item of items) {
+    const next = jsonBytes(item) + (kept.length ? 1 : 0);
+    if (used + next > limit)
+      break;
+    used += next;
+    kept.push(item);
+  }
+  return { items: kept, omitted: items.length - kept.length };
+}
+var NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+var isOpenSpecName = (value) => typeof value === "string" && NAME_PATTERN.test(value);
+var isArtifactId = (value) => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);
+function isEntryName(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= OPENSPEC_LIMITS.entryNameChars && value !== "." && value !== ".." && !/[\0/\\]/.test(value);
+}
+function isRelativePath(value, maxChars = OPENSPEC_LIMITS.relativePathChars) {
+  if (typeof value !== "string" || value.length === 0 || value.length > maxChars)
+    return false;
+  if (/[\0\\:]/.test(value) || value.startsWith("/"))
+    return false;
+  return value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+}
+var PLAIN_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
+var PLAIN_VERSION_MAX_CHARS = 50;
+function parsePlainVersion(value) {
+  if (typeof value !== "string" || value.length > PLAIN_VERSION_MAX_CHARS || !PLAIN_VERSION_PATTERN.test(value))
+    return null;
+  const [major, minor, patch] = value.split(".").map(Number);
+  return [major, minor, patch].every(Number.isSafeInteger) ? { major, minor, patch } : null;
+}
+var isPlainVersion = (value) => parsePlainVersion(value) !== null;
+var TESTED_RELEASES = ["2.2.0", "2.3.0"];
+function isTestedRelease(value) {
+  return parsePlainVersion(value) !== null && TESTED_RELEASES.includes(value);
+}
+var ROUTE_REASONS = [
+  "command-not-found",
+  "command-disabled",
+  "form-not-supported",
+  "version-not-tested",
+  "version-not-plain",
+  "version-mismatch",
+  "version-check-failed",
+  "link-not-created",
+  "runtime-folder-unusable",
+  "runtime-folder-in-root"
+];
+var VERSION_CHECK_FAILURES = ["command-failed", "command-timed-out", "output-too-large", "reply-unusable"];
+var isVersionCheckFailure = (value) => VERSION_CHECK_FAILURES.includes(value);
+var INCOMPLETE_REASONS = [
+  ...VERSION_CHECK_FAILURES,
+  "request-timed-out",
+  "file-unreadable",
+  "file-oversized",
+  "file-not-text",
+  "file-linked",
+  "path-refused",
+  "schema-unresolved",
+  "schema-not-default",
+  "bound-reached",
+  "budget-reached"
+];
+var STATE_REASONS = [
+  "no-openspec-folder",
+  "openspec-folder-unusable",
+  "store-not-registered",
+  "stores-need-command",
+  "archived-from-files",
+  "recorded-path-ambiguous",
+  "moved-with-archive",
+  "source-unverified",
+  "store-unavailable"
+];
+var REASON_CODES = [...ROUTE_REASONS, ...INCOMPLETE_REASONS, ...STATE_REASONS, "conflict"];
+var FACT_ONLY_REASONS = new Set(["archived-from-files", "moved-with-archive", "stores-need-command", "recorded-path-ambiguous", "source-unverified"]);
+var isOpenSpecFactOnlyReason = (reason) => FACT_ONLY_REASONS.has(reason);
+var STAGES = ["planning", "ready", "in-progress", "complete", "archived"];
+var isStage = (value) => STAGES.includes(value);
+function stageOf(facts) {
+  if (facts.archived)
+    return "archived";
+  const counts = [facts.tasksTotal, facts.tasksChecked];
+  if (!facts.known || !counts.every((n) => Number.isSafeInteger(n) && n >= 0) || facts.tasksChecked > facts.tasksTotal)
+    return "unknown";
+  if (facts.requiredArtifactMissing)
+    return "planning";
+  if (facts.tasksTotal > 0 && facts.tasksChecked === facts.tasksTotal)
+    return "complete";
+  if (facts.tasksChecked > 0)
+    return "in-progress";
+  return "ready";
+}
+var ROOT_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
+var isRootToken = (value) => typeof value === "string" && ROOT_TOKEN_PATTERN.test(value);
+var ARCHIVE_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}-/;
+function archiveChangeName(entry) {
+  const name = entry.replace(ARCHIVE_DATE_PREFIX, "");
+  return name.length > 0 ? name : null;
+}
+function isChangeIdentity(value) {
+  if (!value || typeof value !== "object")
+    return false;
+  const { origin, name, archive } = value;
+  const originOk = !!origin && typeof origin === "object" && (origin.kind === "worktree" || origin.kind === "store" && isOpenSpecName(origin.storeId));
+  if (!originOk || !isEntryName(name))
+    return false;
+  if (archive === null)
+    return true;
+  return isEntryName(archive) && archiveChangeName(archive) === name;
+}
+var BUDGETED_CHANGE_LISTS = ["applyRequires", "applyMissing", "taskFiles", "artifacts", "documents", "tasks"];
+var OPENSPEC_ROUTES = {
+  changes: "/v1/openspec/changes",
+  change: "/v1/openspec/change",
+  document: "/v1/openspec/document",
+  evidence: "/v1/openspec/evidence"
+};
+var OPENSPEC_HEALTH_FLAG = "openspecChanges";
+var OPENSPEC_FLAG_REVISION = 1;
+var FORBIDDEN_WIRE_KEYS = ["canonicalPath", "realPath", "resolvedPath", "absolutePath", "confinementBase", "rootPath", "runFolder", "linkPath", "linkSpellings"];
+var FORBIDDEN_REPLY_KEYS = [...FORBIDDEN_WIRE_KEYS, "directory"];
+var RUN_FOLDER_DIAGNOSTICS = ["not-exited", "entry-not-run-link", "extra-entries", "name-not-pattern", "entry-busy", "link-not-removed"];
+var RUNTIME_FOLDER = {
+  name: "agent-progress-runtime",
+  runsName: "runs",
+  linkName: "openspec",
+  namePattern: /^[0-9a-f]{32}$/,
+  nameBytes: 16,
+  clearMarginMs: 60000
+};
+var RUN_FOLDER_CLEAR_AFTER_MS = OPENSPEC_LIMITS.requestDeadlineMs + RUNTIME_FOLDER.clearMarginMs;
+var isRunFolderName = (value) => typeof value === "string" && RUNTIME_FOLDER.namePattern.test(value);
+function blockedTaskCounts(apply, status) {
+  if (apply.state !== "blocked" || apply.trackedFiles.length > 0)
+    return null;
+  if (status && status.applyRequires.length > 0 && status.applyRequires.every((id) => status.artifacts.find((artifact) => artifact.id === id)?.files.length === 0)) {
+    return { tracking: "not-written", checked: 0, total: null, exact: true };
+  }
+  return { tracking: "tracked", checked: 0, total: null, exact: false };
+}
+
 // shared/task-discovery.ts
 var tasks2 = "SELECT json_extract(value,'$.id') FROM json_each(NEW.snapshot,'$.items') WHERE json_extract(value,'$.kind')='task'";
 var schema = {
@@ -4930,7 +5160,7 @@ function cancelPlan(db, readBinding, value) {
     return receipt;
   });
 }
-function applyMutation(db, readBinding, value, actor, capture, child, binding) {
+function applyMutation(db, readBinding, value, actor, capture, child, binding, card = false) {
   const r = parseRequest(value);
   requireProgress(r.op !== "read" && r.op !== "delegate");
   const hash = digest(canonical({ request: r, session: actor.sessionId, source: actor.sourceId, ...binding ? { binding } : {} }));
@@ -5133,7 +5363,7 @@ function applyMutation(db, readBinding, value, actor, capture, child, binding) {
       db.prepare("INSERT INTO sessions VALUES(?,?,?) ON CONFLICT(source,id) DO UPDATE SET actor=excluded.actor").run(actor.sourceId, child.sessionId, JSON.stringify(child));
     const contribution = { revision: p.revision, reporterSessionId: actor.sessionId, reporterAgent: actor.agent, attributedSessionId: r.attributed ?? actor.sessionId, mode: r.attributed ? "parent-relay" : "direct", itemIds: changed ?? [], reportedAt: now };
     db.prepare("INSERT INTO contributions VALUES(?,?,?,?)").run(actor.sourceId, r.plan, p.revision, JSON.stringify(contribution));
-    return saveReceipt({ plan: r.plan, rev: p.revision, structuralRev: p.structuralRevision, ...changed ? { changed } : {} });
+    return saveReceipt({ plan: r.plan, rev: p.revision, structuralRev: p.structuralRevision, ...changed ? { changed } : {}, ...card ? cardFacts(p) : {} });
     function saveReceipt(receipt) {
       save(receipt);
       pruneUploads(db, actor.sourceId, r.plan, receipt.rev);
@@ -5143,6 +5373,10 @@ function applyMutation(db, readBinding, value, actor, capture, child, binding) {
       receiptStatement.run(actor.sourceId, r.plan, r.oid, hash, JSON.stringify(receipt));
     }
   })();
+}
+function cardFacts(p) {
+  const { done, total } = countItems(p.items);
+  return { title: capText(p.title.replace(/\s+/g, " ").trim(), 80).text, ...total ? { done: `${done}/${total}` } : {} };
 }
 function assignmentIDs(p, ids) {
   requireProgress(new Set(ids).size === ids.length && ids.every((id) => p.items.some((i) => i.id === id && i.kind === "task")));
@@ -6415,7 +6649,7 @@ class Store {
     return cancelPlan(this.db, this.readBinding, value);
   }
   apply(value, actor, capture, child, binding) {
-    return this.transaction(true, () => applyMutation(this.db, this.readBinding, value, actor, capture, child, binding));
+    return this.transaction(true, () => applyMutation(this.db, this.readBinding, value, actor, capture, child, binding, true));
   }
 }
 
@@ -7697,14 +7931,36 @@ function scan(store, detail, now, options, durationDetail) {
   return { blockedTiming: result };
 }
 
+// shared/storage-care.ts
+var STORAGE_CARE = 1;
+var STORAGE_ROUTES = { read: "/v1/setup/storage", compact: "/v1/setup/compact", removeBackups: "/v1/setup/remove-backups" };
+var BACKUP_LIST = 200;
+var BACKUP_NAME = /^cleanup-backup-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.sqlite$/;
+function body(value, keys) {
+  requireProgress(value && typeof value === "object" && !Array.isArray(value));
+  const r = value;
+  requireProgress(Object.keys(r).every((k) => keys.includes(k)) && identifier(r.storeId));
+  requireProgress(r.confirmed === true);
+  return r;
+}
+function parseCompact(value) {
+  return { storeId: body(value, ["storeId", "confirmed"]).storeId };
+}
+function parseRemoveBackups(value) {
+  const r = body(value, ["storeId", "confirmed", "names"]), names = r.names;
+  requireProgress(Array.isArray(names) && names.length > 0 && names.length <= BACKUP_LIST && new Set(names).size === names.length && names.every((name) => typeof name === "string" && BACKUP_NAME.test(name)));
+  return { storeId: r.storeId, names };
+}
+
 // service/request-worker.ts
-import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
-import path19 from "node:path";
+import { Worker as Worker2, isMainThread as isMainThread2, parentPort as parentPort2, workerData as workerData2 } from "node:worker_threads";
+import path21 from "node:path";
 import { randomUUID as randomUUID9 } from "node:crypto";
+import { setTimeout as delay2 } from "node:timers/promises";
 
 // service/setup-controller.ts
-import { existsSync as existsSync3, readFileSync as readFileSync5, realpathSync as realpathSync8, lstatSync as lstatSync10, writeFileSync as writeFileSync3, renameSync as renameSync3, unlinkSync as unlinkSync4, closeSync as closeSync6, openSync as openSync6 } from "node:fs";
-import path13 from "node:path";
+import { existsSync as existsSync3, readFileSync as readFileSync5, realpathSync as realpathSync8, lstatSync as lstatSync12, writeFileSync as writeFileSync3, renameSync as renameSync3, unlinkSync as unlinkSync5, closeSync as closeSync6, openSync as openSync6 } from "node:fs";
+import path15 from "node:path";
 import { homedir as homedir4 } from "node:os";
 import { randomUUID as randomUUID7 } from "node:crypto";
 
@@ -8795,14 +9051,320 @@ async function withSetupWriter(run, targets) {
   }
 }
 
+// service/storage-care.ts
+import { lstatSync as lstatSync11, readdirSync as readdirSync3, unlinkSync as unlinkSync4 } from "node:fs";
+import path14 from "node:path";
+import { setImmediate as turn, setTimeout as delay } from "node:timers/promises";
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+
+// service/compact-store.ts
+import { accessSync, constants as constants3, lstatSync as lstatSync10, statfsSync, statSync as statSync2 } from "node:fs";
+import { tmpdir } from "node:os";
+import path13 from "node:path";
+class CompactionUnknown extends Error {
+}
+
+class CompactionRefusal extends Error {
+  code;
+  neededBytes;
+  constructor(code, neededBytes) {
+    super(code);
+    this.code = code;
+    this.neededBytes = neededBytes;
+  }
+}
+function compactionRefusal(e) {
+  if (e instanceof CompactionRefusal)
+    return e;
+  if (e instanceof PlatformError)
+    return new CompactionRefusal("binding");
+  const { errcode, code } = e;
+  if ((errcode ?? 0) % 256 === 13 || code === "ENOSPC")
+    return new CompactionRefusal("space");
+  if ([3, 8, 14].includes((errcode ?? 0) % 256) || ["EACCES", "EPERM", "EROFS"].includes(code ?? ""))
+    return new CompactionRefusal("permission");
+  const known = storageError(e).code;
+  return new CompactionRefusal(known === "busy" || known === "corrupt" || known === "conflict" || known === "binding" || known === "schema" ? known : "storage");
+}
+function storeSize(db, file) {
+  const read = (pragma) => Number(Object.values(db.prepare(`PRAGMA ${pragma}`).get())[0]);
+  const used = (read("page_count") - read("freelist_count")) * read("page_size");
+  const bytes = lstatSync10(file).size;
+  return { bytes, used, reclaimable: Math.max(0, bytes - used) };
+}
+function sqliteTemporaryFolder(env = process.env) {
+  if (windows)
+    return tmpdir();
+  for (const dir of [env.SQLITE_TMPDIR, env.TMPDIR, "/var/tmp", "/usr/tmp", "/tmp"]) {
+    if (!dir)
+      continue;
+    try {
+      if (statSync2(dir).isDirectory()) {
+        accessSync(dir, constants3.W_OK | constants3.X_OK);
+        return dir;
+      }
+    } catch {}
+  }
+  return ".";
+}
+function freeSpace(dir) {
+  const s = statfsSync(dir);
+  return { bytes: s.bavail * s.bsize, volume: `${s.type}:${s.bsize}:${s.blocks}` };
+}
+var SPARE_BYTES = 64 * 1024 * 1024;
+function requireSpace(file, used, free) {
+  const copy = Math.ceil(used * 1.1), store = free(path13.dirname(file)), temporary = free(sqliteTemporaryFolder());
+  const shared = store.volume === temporary.volume, needed = (shared ? 2 * copy : copy) + SPARE_BYTES;
+  if (store.bytes < needed || temporary.bytes < needed)
+    throw new CompactionRefusal("space", needed);
+}
+function requireSound(db) {
+  requireProgress(db.prepare("PRAGMA integrity_check(1)").get()?.integrity_check === "ok" && db.prepare("PRAGMA foreign_key_check").all().length === 0, "corrupt");
+}
+var schemaVersion = (db) => Number(db.prepare("PRAGMA schema_version").get().schema_version);
+function committed(file, version) {
+  let store;
+  try {
+    store = new Store(file, { busyMs: 5000 });
+    if (schemaVersion(store.db) === version)
+      return false;
+    if (Number(store.db.prepare("PRAGMA freelist_count").get().freelist_count) === 0)
+      return true;
+  } catch {} finally {
+    store?.close();
+  }
+  throw new CompactionUnknown;
+}
+function compactStore(file, storeId, compacting = () => {}, free = freeSpace) {
+  let store;
+  try {
+    store = new Store(file, { busyMs: 5000 });
+    const { db } = store;
+    requireProgress(db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id === storeId, "conflict");
+    if (db.prepare("PRAGMA journal_mode").get()?.journal_mode !== "delete")
+      throw new CompactionRefusal("journal-mode");
+    requireSound(db);
+    const { bytes: before, used } = storeSize(db, file);
+    requireSpace(file, used, free);
+    db.exec("PRAGMA synchronous=EXTRA");
+    compacting();
+    const version = schemaVersion(db);
+    try {
+      db.exec("VACUUM");
+    } catch (e) {
+      store.close();
+      store = undefined;
+      if (e.errcode % 256 === 5 || !committed(file, version))
+        throw e;
+    }
+    try {
+      return { before, after: lstatSync10(file).size };
+    } catch {
+      throw new CompactionUnknown;
+    }
+  } catch (e) {
+    throw e instanceof CompactionUnknown ? e : compactionRefusal(e);
+  } finally {
+    store?.close();
+  }
+}
+
+// service/storage-care.ts
+var KIND = "agent-progress-compaction";
+var isCompactionWorker = () => !isMainThread && workerData?.kind === KIND;
+function runCompactionWorker() {
+  const { file, storeId, targets } = workerData, send = (message) => parentPort.postMessage(message);
+  let result;
+  try {
+    result = { state: "done", ...withPlatformWriterTargets(targets, () => {
+      requirePlatformStoreFence(file);
+      return compactStore(file, storeId, () => send({ compacting: true }));
+    }) };
+  } catch (e) {
+    const { code, neededBytes } = compactionRefusal(e);
+    result = e instanceof CompactionUnknown ? { state: "unknown" } : { state: "refused", code, ...neededBytes === undefined ? {} : { neededBytes } };
+  }
+  send({ result });
+}
+function findBackups(directory) {
+  return readdirSync3(directory).filter((name) => BACKUP_NAME.test(name)).flatMap((name) => {
+    const s = lstatSync11(path14.join(directory, name), { bigint: true, throwIfNoEntry: false });
+    if (!s?.isFile() || s.nlink !== 1n || !windows && s.uid !== BigInt(process.getuid()))
+      return [];
+    return [{ name, bytes: Number(s.size), createdAt: new Date(Number(s.mtimeMs)).toISOString(), identity: [s.dev, s.ino, s.size, s.mtimeNs].join(":") }];
+  }).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.name.localeCompare(b.name)).slice(0, BACKUP_LIST);
+}
+var REPLY_MS = 8000;
+var READ_WAIT_MS = 1000;
+var SETUP_WAIT_MS = 5000;
+
+class StorageCare {
+  owner;
+  entry;
+  compaction = { state: "idle" };
+  running;
+  last;
+  listed = new Map;
+  constructor(owner, entry) {
+    this.owner = owner;
+    this.entry = entry;
+  }
+  async read() {
+    if (this.running && this.last)
+      return { ...this.last, compaction: this.compaction };
+    try {
+      return this.observe(await this.store());
+    } catch (e) {
+      if (e instanceof ProgressError && e.code === "busy" && this.last)
+        return { ...this.last, compaction: this.compaction };
+      throw e;
+    }
+  }
+  async afterwards() {
+    try {
+      return await this.read();
+    } catch {
+      return { ...this.last, compaction: this.compaction };
+    }
+  }
+  observe(store) {
+    let size, found;
+    try {
+      size = storeSize(store.db, store.file);
+      found = findBackups(path14.dirname(store.file));
+    } catch (e) {
+      throw storageError(e);
+    }
+    this.listed.clear();
+    for (const { name, identity } of found)
+      this.listed.set(name, identity);
+    this.last = {
+      storeId: this.storeId(store),
+      bytes: size.bytes,
+      reclaimableBytes: size.reclaimable,
+      backups: found.map(({ identity: _, ...backup }) => backup)
+    };
+    return { ...this.last, compaction: this.compaction };
+  }
+  async compact(storeId) {
+    if (!this.running) {
+      const store = await this.store(), { file } = store;
+      requireProgress(this.observe(store).storeId === storeId, "conflict");
+      if (!this.running)
+        this.running = this.run(file, storeId).finally(() => {
+          this.running = undefined;
+        });
+    } else
+      requireProgress(this.last?.storeId === storeId, "conflict");
+    await this.settled(REPLY_MS);
+    return this.afterwards();
+  }
+  async removeBackups(storeId, names) {
+    requireProgress(!this.running, "busy");
+    const store = await this.store(), directory = path14.dirname(store.file);
+    requireProgress(this.storeId(store) === storeId, "conflict");
+    let removed = 0;
+    try {
+      await withSetupWriter(() => {
+        const found = new Map(findBackups(directory).map((b) => [b.name, b.identity]));
+        requireProgress(names.every((name) => found.has(name) && found.get(name) === this.listed.get(name)), "conflict");
+        for (const name of names) {
+          try {
+            unlinkSync4(path14.join(directory, name));
+          } catch (e) {
+            throw compactionRefusal(e);
+          }
+          removed++;
+          this.listed.delete(name);
+          if (this.last)
+            this.last.backups = this.last.backups.filter((b) => b.name !== name);
+        }
+      }, this.owner.writerTargets());
+    } catch (e) {
+      if (!removed)
+        throw e;
+    }
+    return this.afterwards();
+  }
+  async rewriting() {
+    if (this.compacting)
+      await this.settled(READ_WAIT_MS);
+    return this.compacting;
+  }
+  get compacting() {
+    return this.compaction.state === "running" && this.compaction.phase === "compacting";
+  }
+  async setupTurn() {
+    await this.settled(SETUP_WAIT_MS);
+    return !this.running;
+  }
+  async settled(ms) {
+    if (!this.running)
+      return;
+    const wait = new AbortController;
+    try {
+      await Promise.race([this.running, delay(ms, undefined, { signal: wait.signal, ref: false }).catch(() => {})]);
+    } finally {
+      wait.abort();
+    }
+    await turn();
+  }
+  async store() {
+    const { store, error } = await this.owner.currentForRequest();
+    if (!store)
+      throw new ProgressError(error);
+    return store;
+  }
+  storeId(store) {
+    return String(store.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get().store_id);
+  }
+  async run(file, storeId) {
+    this.compaction = { state: "running", phase: "checking" };
+    let result = { state: "refused", code: "storage" };
+    try {
+      const targets = this.owner.writerTargets();
+      let release;
+      try {
+        release = await acquireWriterSlots(targets);
+      } catch {
+        result = { state: "refused", code: "busy" };
+        return;
+      }
+      try {
+        await new Promise((resolve) => {
+          const worker = new Worker(this.entry, { workerData: { kind: KIND, file, storeId, targets } });
+          worker.on("message", (message) => {
+            if ("result" in message)
+              result = message.result;
+            else {
+              this.compaction = { state: "running", phase: "compacting" };
+              result = { state: "unknown" };
+            }
+          });
+          worker.once("error", () => {});
+          worker.once("exit", () => resolve());
+        });
+      } finally {
+        await release();
+      }
+    } catch {} finally {
+      this.compaction = result;
+      if (result.state === "done" && this.last) {
+        const freed = result.before - result.after;
+        this.last = { ...this.last, bytes: result.after, reclaimableBytes: Math.max(0, this.last.reclaimableBytes - freed) };
+      }
+    }
+  }
+}
+
 // service/setup-controller.ts
 function refuseMigrationPresence(configRoot, file, action) {
-  if (lstatSync10(path13.join(path13.dirname(file), "migration.json"), { throwIfNoEntry: false }))
+  if (lstatSync12(path15.join(path15.dirname(file), "migration.json"), { throwIfNoEntry: false }))
     throw new SetupError("managed-action-required");
-  const legacy = lstatSync10(path13.join(configRoot, "plugins", "agent-progress"), { throwIfNoEntry: false });
+  const legacy = lstatSync12(path15.join(configRoot, "plugins", "agent-progress"), { throwIfNoEntry: false });
   if (legacy && action === "inspect")
     throw new SetupError("managed-action-required");
-  if (legacy && (!legacy.isDirectory() || legacy.isSymbolicLink() || lstatSync10(file, { throwIfNoEntry: false })))
+  if (legacy && (!legacy.isDirectory() || legacy.isSymbolicLink() || lstatSync12(file, { throwIfNoEntry: false })))
     throw new SetupError("managed-migration-conflict");
   if (legacy)
     throw new SetupError("managed-action-required");
@@ -8830,21 +9392,27 @@ class SetupController {
   worker;
   workerEntry;
   workerHealth;
+  storage;
   get managed() {
     return !!this.managedEnv;
   }
   writerTargets(body) {
     const root = body?.storeRoot;
-    const database = typeof root === "string" && path13.isAbsolute(root) ? path13.join(root, "progress.sqlite") : this.binding?.database;
+    const database = typeof root === "string" && path15.isAbsolute(root) ? path15.join(root, "progress.sqlite") : this.binding?.database;
     return this.managedEnv ? setupWriterTargets(this.managedEnv, database) : [
-      writerTarget("scope", path13.dirname(this.bindingFile)),
-      ...database ? [writerTarget("store", path13.dirname(database))] : []
+      writerTarget("scope", path15.dirname(this.bindingFile)),
+      ...database ? [writerTarget("store", path15.dirname(database))] : []
     ];
   }
   async request(request, startedAt = process.hrtime.bigint()) {
     if (!this.managedEnv)
       throw new SetupError("managed-service-required");
     this.worker ??= new SetupRequestWorker(this.workerEntry);
+    if (request.action !== "status") {
+      const turn = this.worker.statusTurn();
+      if (turn)
+        await turn;
+    }
     const payload = request.action === "status" || request.action === "capture" || request.action === "health" ? undefined : this.readonlyPayload();
     const reply = await this.worker.run(this.managedEnv, payload, request.action === "status" || request.action === "capture" ? { ...request, descriptor: this.expectedDescriptor } : request, startedAt);
     if (reply.ok && reply.descriptor)
@@ -8862,6 +9430,7 @@ class SetupController {
   }
   constructor(privateFile, readonlyPayload, _legacyDefault, suggestionContext, workerEntry = new URL("./main.ts", import.meta.url)) {
     this.workerEntry = workerEntry;
+    this.storage = new StorageCare(this, workerEntry);
     this.readonlyPayload = readonlyPayload;
     this.suggestionContext = suggestionContext;
     if (typeof privateFile !== "string") {
@@ -8870,7 +9439,7 @@ class SetupController {
       return;
     }
     this.bindingFile = privateFile;
-    if (lstatSync10(privateFile, { throwIfNoEntry: false })) {
+    if (lstatSync12(privateFile, { throwIfNoEntry: false })) {
       try {
         this.binding = readBinding(privateFile);
         this.expectedDescriptor = digest(readFileSync5(privateFile));
@@ -8900,6 +9469,8 @@ class SetupController {
     return { store: this.store, error: this.fixedError?.code ?? this.error, configured: !!this.binding };
   }
   async currentForRequest() {
+    if (this.storage.compacting && await this.storage.rewriting())
+      return { store: undefined, error: "busy", configured: true };
     return this.managedEnv && this.expectationPending ? withSetupWriter(() => this.current(), this.writerTargets()) : this.current();
   }
   health() {
@@ -8993,7 +9564,7 @@ class SetupController {
   }
   targets() {
     const b = this.binding;
-    return b ? { configRoot: b.source.configRoot, dataRoot: b.source.dataRoot, storeRoot: path13.dirname(b.database), confirmed: true } : undefined;
+    return b ? { configRoot: b.source.configRoot, dataRoot: b.source.dataRoot, storeRoot: path15.dirname(b.database), confirmed: true } : undefined;
   }
   status(includeSuggestions = false) {
     if (this.managedEnv)
@@ -9064,7 +9635,7 @@ class SetupController {
     }
     if (!targets.confirmed)
       throw new SetupError("confirmation-required");
-    requirePlatformStoreFence(path13.join(targets.storeRoot, "progress.sqlite"));
+    requirePlatformStoreFence(path15.join(targets.storeRoot, "progress.sqlite"));
     if (["disable", "enable", "remove-capture"].includes(action)) {
       const current = this.targets();
       if (!current || !(windows ? sameWindowsDirectory(current.configRoot, targets.configRoot) && sameWindowsDirectory(current.dataRoot, targets.dataRoot) && sameWindowsDirectory(current.storeRoot, targets.storeRoot) : current.configRoot === targets.configRoot && current.dataRoot === targets.dataRoot && current.storeRoot === targets.storeRoot))
@@ -9073,7 +9644,7 @@ class SetupController {
     if (action === "install" || action === "update") {
       this.validateDescriptor();
       lifecycle("inspect", targets);
-      const database = path13.join(targets.storeRoot, "progress.sqlite");
+      const database = path15.join(targets.storeRoot, "progress.sqlite");
       if (existsSync3(database)) {
         const probe = new Store(database, { readOnly: true });
         try {
@@ -9085,7 +9656,7 @@ class SetupController {
     }
     const result = lifecycle(action, targets, action === "install" || action === "update" ? this.readonlyPayload() : undefined);
     if (action === "install" || action === "update") {
-      const b = readBinding(path13.join(targets.configRoot, "plugins/agent-progress/progress-binding.json"));
+      const b = readBinding(path15.join(targets.configRoot, "plugins/agent-progress/progress-binding.json"));
       try {
         this.persist(b);
         this.load(b);
@@ -9248,7 +9819,7 @@ class SetupController {
       throw new ProgressError("source-unverified");
     if (storeRoot !== undefined && managedPath(storeRoot) !== targets.storeRoot)
       throw new SetupError("managed-selection-conflict");
-    const file = managedBindingFile(this.managedEnv), stat = lstatSync10(b.database), descriptor = lstatSync10(file);
+    const file = managedBindingFile(this.managedEnv), stat = lstatSync12(b.database), descriptor = lstatSync12(file);
     const expected = digest(JSON.stringify({
       nonce: this.reviewNonce,
       controlOnly: true,
@@ -9264,11 +9835,11 @@ class SetupController {
     this.checked = true;
     if (freshOnly) {
       const env = this.managedEnv, home = env.HOME ?? homedir4();
-      const config = env.XDG_CONFIG_HOME ?? path13.join(home, ".config"), data = env.XDG_DATA_HOME ?? path13.join(home, ".local/share");
+      const config = env.XDG_CONFIG_HOME ?? path15.join(home, ".config"), data = env.XDG_DATA_HOME ?? path15.join(home, ".local/share");
       const inputs = [config, data, ...env.XDG_CONFIG_HOME === undefined || env.XDG_DATA_HOME === undefined ? [home] : []];
-      if (!env.OPENCODE_DB && !env.OPENCODE_CONFIG_DIR && inputs.every((p) => path13.isAbsolute(p) && p.length <= 4096 && !p.includes("\x00") && !/^[\\/]{2}/.test(p))) {
+      if (!env.OPENCODE_DB && !env.OPENCODE_CONFIG_DIR && inputs.every((p) => path15.isAbsolute(p) && p.length <= 4096 && !p.includes("\x00") && !/^[\\/]{2}/.test(p))) {
         try {
-          refuseMigrationPresence(path13.join(config, "opencode"), path13.join(data, "opencode", "agent-progress-managed", "progress-binding.json"), freshOnly);
+          refuseMigrationPresence(path15.join(config, "opencode"), path15.join(data, "opencode", "agent-progress-managed", "progress-binding.json"), freshOnly);
         } catch (e) {
           if (e instanceof SetupError)
             throw e;
@@ -9288,19 +9859,19 @@ class SetupController {
     if (this.expectedDescriptor !== null && (!b || digest(readFileSync5(file)) !== this.expectedDescriptor))
       throw new ManagedBindingError("managed-binding-modified");
     const retained = b ?? record?.binding ?? legacy?.binding;
-    const selected = managedPath(storeRoot ?? (retained ? path13.dirname(retained.database) : managedDefaultStoreRoot(roots.dataRoot)), true);
-    if ([roots.configRoot, roots.dataRoot, path13.dirname(file)].includes(selected))
+    const selected = managedPath(storeRoot ?? (retained ? path15.dirname(retained.database) : managedDefaultStoreRoot(roots.dataRoot)), true);
+    if ([roots.configRoot, roots.dataRoot, path15.dirname(file)].includes(selected))
       throw new SetupError("managed-selection-conflict");
     const targets = { ...roots, storeRoot: selected, confirmed: true };
-    if (retained && path13.dirname(retained.database) !== selected)
+    if (retained && path15.dirname(retained.database) !== selected)
       throw new SetupError(legacy || record ? "managed-migration-conflict" : "managed-selection-conflict");
     if (!legacy)
       lifecycle("inspect", targets);
-    if (lstatSync10(selected, { throwIfNoEntry: false }) && !isOwned(selected))
+    if (lstatSync12(selected, { throwIfNoEntry: false }) && !isOwned(selected))
       throw new SetupError("store-permissions");
     let storeId = null, sourceId = null, sources = [], enabled = null;
-    const database = path13.join(selected, "progress.sqlite");
-    if (lstatSync10(database, { throwIfNoEntry: false })) {
+    const database = path15.join(selected, "progress.sqlite");
+    if (lstatSync12(database, { throwIfNoEntry: false })) {
       const store = new Store(database, { readOnly: true });
       try {
         store.subagentRunStorage();
@@ -9320,7 +9891,7 @@ class SetupController {
     } else if (b)
       throw new ProgressError("storage");
     const identity = (p) => {
-      const s = lstatSync10(p, { throwIfNoEntry: false });
+      const s = lstatSync12(p, { throwIfNoEntry: false });
       return s ? [s.dev, s.ino, s.mode, s.uid] : null;
     };
     const expected = digest(JSON.stringify({
@@ -9357,7 +9928,7 @@ class SetupController {
       throw new SetupError("confirmation-required");
     if (r.expected !== candidate.review.expected)
       throw new SetupError("managed-review-stale");
-    requirePlatformStoreFence(path13.join(candidate.targets.storeRoot, "progress.sqlite"));
+    requirePlatformStoreFence(path15.join(candidate.targets.storeRoot, "progress.sqlite"));
     if (action === "managed-migrate")
       return this.migrate(candidate);
     if (!["managed-configure", "managed-enable", "managed-disable"].includes(action))
@@ -9374,7 +9945,7 @@ class SetupController {
     if (candidate.binding)
       return { ...this.managedStatus(), action };
     const file = createManagedBindingDirectory(this.managedEnv);
-    const lock = path13.join(path13.dirname(file), ".configuration-lock");
+    const lock = path15.join(path15.dirname(file), ".configuration-lock");
     let locked = false, failed = false;
     try {
       try {
@@ -9391,11 +9962,11 @@ class SetupController {
       if (latest.review.expected !== candidate.review.expected)
         throw new SetupError("managed-review-stale");
       const { targets } = candidate;
-      if (!lstatSync10(targets.storeRoot, { throwIfNoEntry: false }))
+      if (!lstatSync12(targets.storeRoot, { throwIfNoEntry: false }))
         privateDirectory(targets.storeRoot, true);
       if (!isOwned(targets.storeRoot) || !privatePaths([targets.storeRoot]))
         throw new SetupError("store-permissions");
-      const store = new Store(path13.join(targets.storeRoot, "progress.sqlite"), { create: true });
+      const store = new Store(path15.join(targets.storeRoot, "progress.sqlite"), { create: true });
       let b, storeFailed = false;
       try {
         store.subagentRunStorage();
@@ -9424,8 +9995,8 @@ class SetupController {
     } finally {
       if (locked)
         try {
-          unlinkSync4(lock);
-          syncDirectory(path13.dirname(file));
+          unlinkSync5(lock);
+          syncDirectory(path15.dirname(file));
         } catch (e) {
           if (!failed)
             throw e;
@@ -9444,14 +10015,14 @@ class SetupController {
     const retained = prior?.binding ?? legacy.binding;
     if (legacy && candidate.binding?.installId === legacy.binding.installId)
       throw new SetupError("managed-migration-conflict");
-    if (candidate.binding && !sameMigrationTarget(candidate.binding, retained) || path13.dirname(retained.database) !== candidate.targets.storeRoot)
+    if (candidate.binding && !sameMigrationTarget(candidate.binding, retained) || path15.dirname(retained.database) !== candidate.targets.storeRoot)
       throw new SetupError("managed-migration-conflict");
     if (legacy && (!sameMigrationTarget(legacy.binding, retained) || prior && legacy.binding.installId !== prior.legacyInstallId))
       throw new SetupError("managed-migration-conflict");
     if (!legacy && (!prior || prior.phase === "pending" && !removalRecorded(prior)))
       throw new SetupError("managed-migration-pending");
     this.migrationStage = "managed-state-create";
-    const file = createManagedBindingDirectory(env), lock = path13.join(path13.dirname(file), ".configuration-lock");
+    const file = createManagedBindingDirectory(env), lock = path15.join(path15.dirname(file), ".configuration-lock");
     let locked = false, failed = false;
     try {
       this.migrationStage = "lock";
@@ -9509,8 +10080,8 @@ class SetupController {
     } finally {
       if (locked)
         try {
-          unlinkSync4(lock);
-          syncDirectory(path13.dirname(file));
+          unlinkSync5(lock);
+          syncDirectory(path15.dirname(file));
         } catch (e) {
           if (!failed) {
             this.migrationStage = "lock";
@@ -9529,12 +10100,12 @@ class SetupController {
   validateDescriptorInner() {
     if (!this.canPersist)
       throw new SetupError("service-binding-collision");
-    const parent = path13.dirname(this.bindingFile);
-    if (!lstatSync10(parent).isDirectory() || !windows && realpathSync8(parent) !== parent)
+    const parent = path15.dirname(this.bindingFile);
+    if (!lstatSync12(parent).isDirectory() || !windows && realpathSync8(parent) !== parent)
       throw new SetupError("service-binding-collision");
     if (windows && (!sameWindowsDirectory(windowsPath(parent), parent) || !privatePaths([parent])))
       throw new SetupError("service-binding-collision");
-    const stat = lstatSync10(this.bindingFile, { throwIfNoEntry: false });
+    const stat = lstatSync12(this.bindingFile, { throwIfNoEntry: false });
     if (stat) {
       if (windows && (!sameWindowsObject(windowsPath(this.bindingFile), this.bindingFile) || !privatePaths([this.bindingFile])))
         throw new SetupError("service-binding-modified");
@@ -9550,7 +10121,7 @@ class SetupController {
     writeFileSync3(file, text, { mode: 384, flag: "wx" });
     syncFile(file);
     renameSync3(file, this.bindingFile);
-    syncDirectory(path13.dirname(file));
+    syncDirectory(path15.dirname(file));
     this.expectedDescriptor = digest(text);
   }
 }
@@ -9565,8 +10136,8 @@ function migrationActionCode(e) {
 }
 
 // setup/managed-inspection.ts
-import { lstatSync as lstatSync11, readFileSync as readFileSync6, readdirSync as readdirSync3 } from "node:fs";
-import path15 from "node:path";
+import { lstatSync as lstatSync13, readFileSync as readFileSync6, readdirSync as readdirSync4 } from "node:fs";
+import path17 from "node:path";
 import { randomUUID as randomUUID8 } from "node:crypto";
 
 // setup/managed-diagnostic.ts
@@ -9594,7 +10165,7 @@ function managedDiagnostic(error) {
 // setup/managed-volume-identity-linux.ts
 import { createHash as createHash9 } from "node:crypto";
 import fs from "node:fs";
-import { posix as path14 } from "node:path";
+import { posix as path16 } from "node:path";
 var BTRFS_MAGIC = 0x9123683en;
 var SUBVOLUME_ROOT_INODE = 256n;
 var MOUNTINFO = "/proc/self/mountinfo";
@@ -9786,7 +10357,7 @@ function mountBlock(probe, source) {
   probe.rule = "block-source";
   need4(absolute(source) && source.startsWith("/dev/"));
   const node = probe.realpath(source);
-  const name = path14.basename(node);
+  const name = path16.basename(node);
   need4(blockNamePattern.test(name) && node === `/dev/${name}`);
   const stat = probe.lstat(node);
   need4(stat && stat.isBlockDevice());
@@ -9795,7 +10366,7 @@ function mountBlock(probe, source) {
   const sys = probe.realpath(`/sys/dev/block/${number}`);
   need4(sys.startsWith("/sys/devices/") && !sys.startsWith("/sys/devices/virtual/"));
   probe.rule = "block-sysfs-number";
-  need4(path14.basename(sys) === name && probe.attr(`${sys}/dev`) === number);
+  need4(path16.basename(sys) === name && probe.attr(`${sys}/dev`) === number);
   return { node, name, sys, number };
 }
 function singleMember(probe, uuid, block) {
@@ -9846,7 +10417,7 @@ function backing(probe, mount) {
   const block = mountBlock(probe, mount.source);
   const part = partition(probe, block.sys);
   probe.rule = "block-slaves";
-  need4([...probe.entries(`${part.number ? path14.dirname(block.sys) : block.sys}/slaves`, 0)].length === 0);
+  need4([...probe.entries(`${part.number ? path16.dirname(block.sys) : block.sys}/slaves`, 0)].length === 0);
   let uuid;
   probe.rule = "btrfs-filesystem-lookup";
   for (const entry of probe.entries(BTRFS_SYS, MAX_FILESYSTEMS)) {
@@ -9899,7 +10470,7 @@ function observe(target, probe) {
   while (!anchorStat?.isDirectory()) {
     need4(!anchorStat || anchor === target.path && target.kind === "file");
     need4(anchor !== "/");
-    anchor = path14.dirname(anchor);
+    anchor = path16.dirname(anchor);
     anchorStat = probe.lstat(anchor);
   }
   const dir = anchorStat;
@@ -9921,7 +10492,7 @@ function observe(target, probe) {
       need4(rootId === id);
       probe.rule = "subvolume-path";
       const chain = new Map([[mount.point, root]]);
-      for (let current = anchor;current !== mount.point; current = path14.dirname(current)) {
+      for (let current = anchor;current !== mount.point; current = path16.dirname(current)) {
         const s = probe.lstat(current);
         need4(s && s.isDirectory() && s.dev === root.dev && s.ino !== SUBVOLUME_ROOT_INODE);
         chain.set(current, s);
@@ -9938,7 +10509,7 @@ function observe(target, probe) {
       }
       targetStat(probe, target);
       if (!stat)
-        for (let current = path14.dirname(target.path);current !== anchor; current = path14.dirname(current)) {
+        for (let current = path16.dirname(target.path);current !== anchor; current = path16.dirname(current)) {
           need4(!probe.lstat(current));
         }
       probe.check();
@@ -9968,15 +10539,15 @@ function batch(paths, database) {
     windowsPaths(unique, true, database);
 }
 function snapshot(file) {
-  const s = lstatSync11(file, { bigint: true });
+  const s = lstatSync13(file, { bigint: true });
   return [s.dev, s.ino, s.birthtimeNs, s.size, s.mtimeNs, s.ctimeNs, s.mode, s.nlink].join(":");
 }
 function claim(file) {
   managedPath(file, true);
-  const s = lstatSync11(file, { bigint: true, throwIfNoEntry: false });
+  const s = lstatSync13(file, { bigint: true, throwIfNoEntry: false });
   if (!s)
     return { path: file, kind: "absent", object: null, digest: null };
-  need5(s.isFile() && !s.isSymbolicLink() && s.nlink === 1n && privatePaths([path15.dirname(file), file]), "managed-migration-conflict");
+  need5(s.isFile() && !s.isSymbolicLink() && s.nlink === 1n && privatePaths([path17.dirname(file), file]), "managed-migration-conflict");
   if (s.size > BigInt(MANAGED_STEP_LIMITS.journalBytes))
     throw new SetupError("managed-step-limit");
   const before = snapshot(file), hash = digest(readFileSync6(file));
@@ -9984,21 +10555,21 @@ function claim(file) {
   return { path: file, kind: "file", object: { device: String(s.dev), inode: String(s.ino), birthNs: String(s.birthtimeNs) }, digest: hash };
 }
 function basePaths(roots) {
-  const root = path15.join(roots.dataRoot, "agent-progress-managed");
-  return [roots.configRoot, roots.dataRoot, root, path15.join(root, ".ownership.json"), path15.join(root, "progress-binding.json"), path15.join(root, "migration.json")];
+  const root = path17.join(roots.dataRoot, "agent-progress-managed");
+  return [roots.configRoot, roots.dataRoot, root, path17.join(root, ".ownership.json"), path17.join(root, "progress-binding.json"), path17.join(root, "migration.json")];
 }
 function storePaths(binding) {
   return [
-    path15.dirname(binding.database),
+    path17.dirname(binding.database),
     binding.database,
     ...SQLITE_SIDECAR_SUFFIXES.map((s) => binding.database + s),
     managedExpectationFile(binding),
-    path15.join(path15.dirname(binding.database), "installation-history.jsonl")
+    path17.join(path17.dirname(binding.database), "installation-history.jsonl")
   ];
 }
 function volumeTarget(binding, file, initialPair = false, layoutKind) {
   return withOptionalSqliteSidecar(binding.database, file, () => observeVolumeTarget(binding, file, initialPair, layoutKind), () => {
-    managedPath(path15.dirname(file));
+    managedPath(path17.dirname(file));
     return { path: file, kind: "absent", object: null };
   });
 }
@@ -10010,13 +10581,13 @@ function observeVolumeTarget(binding, file, initialPair, layoutKind) {
       return;
     throw error;
   }
-  const stat = lstatSync11(file, { bigint: true, throwIfNoEntry: false });
+  const stat = lstatSync13(file, { bigint: true, throwIfNoEntry: false });
   if (!stat)
     return { path: file, kind: "absent", object: null };
   const { configRoot, dataRoot } = binding.source;
   const publicRoot = file === configRoot || file === dataRoot;
-  const directory = layoutKind !== undefined ? layoutKind === "directory" : publicRoot || file === path15.dirname(binding.database) || file === path15.join(dataRoot, "agent-progress-managed") || file === path15.join(configRoot, "plugins", "agent-progress");
-  const paired = initialPair && file === path15.join(dataRoot, "agent-progress-managed", "migration.json");
+  const directory = layoutKind !== undefined ? layoutKind === "directory" : publicRoot || file === path17.dirname(binding.database) || file === path17.join(dataRoot, "agent-progress-managed") || file === path17.join(configRoot, "plugins", "agent-progress");
+  const paired = initialPair && file === path17.join(dataRoot, "agent-progress-managed", "migration.json");
   if (stat.isSymbolicLink() || (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== (paired ? 2n : 1n)) || !(publicRoot ? isOwned(file) : privatePaths([file])))
     return;
   return { path: file, kind: directory ? "directory" : "file", object: { device: String(stat.dev), inode: String(stat.ino), birthNs: String(stat.birthtimeNs) } };
@@ -10049,8 +10620,8 @@ function validateManagedFixedPlacement(journal, read, initialPair = false) {
   for (const file of managedVolumeFixedPaths(journal)) {
     if (!volume.paths.some((p) => p.path === file))
       continue;
-    const managedRoot = path15.join(journal.source.dataRoot, "agent-progress-managed");
-    if (m.format === 2 && file !== managedRoot && path15.dirname(file) !== managedRoot && file !== managedExpectationFile(journal))
+    const managedRoot = path17.join(journal.source.dataRoot, "agent-progress-managed");
+    if (m.format === 2 && file !== managedRoot && path17.dirname(file) !== managedRoot && file !== managedExpectationFile(journal))
       continue;
     if (m.format === 3 && [m.fresh.directory.path, m.fresh.database.path, ...m.fresh.sidecars.map((c) => c.path)].includes(file))
       continue;
@@ -10086,19 +10657,19 @@ function paths(session) {
   ];
 }
 function container(env) {
-  const file = managedBindingFile(env), root = path15.dirname(file);
-  if (lstatSync11(root, { throwIfNoEntry: false })) {
-    const names = readdirSync3(root);
+  const file = managedBindingFile(env), root = path17.dirname(file);
+  if (lstatSync13(root, { throwIfNoEntry: false })) {
+    const names = readdirSync4(root);
     need5(!names.includes(".configuration-lock"), "managed-configuration-busy");
     need5(!names.some((n) => n.startsWith("migration.json.stage-") || n.startsWith("progress-binding.json.stage-")), "managed-migration-conflict");
-    need5(lstatSync11(path15.join(root, ".ownership.json"), { throwIfNoEntry: false })?.nlink === 1, "managed-binding-invalid");
+    need5(lstatSync13(path17.join(root, ".ownership.json"), { throwIfNoEntry: false })?.nlink === 1, "managed-binding-invalid");
   }
   return file;
 }
 function sameDiscovery(env, session) {
   need5(canonical(managedSourceRoots(env)) === canonical(session.roots));
   for (const root of Object.values(session.roots))
-    need5(lstatSync11(root).isDirectory() && isOwned(root), "path-unverified");
+    need5(lstatSync13(root).isDirectory() && isOwned(root), "path-unverified");
   need5(canonical(claim(container(env))) === canonical(session.selection));
   need5(canonical(claim(migrationFile(env))) === canonical(session.record));
 }
@@ -10128,7 +10699,7 @@ function validateCandidate(session, payload, read) {
 }
 function reviewFor(session, observed) {
   const journal = session.candidate;
-  const s = lstatSync11(journal.database, { bigint: true });
+  const s = lstatSync13(journal.database, { bigint: true });
   const expected = digest(canonical({
     nonce: session.nonce,
     targetDigest: managedTargetDigest(journal),
@@ -10139,7 +10710,7 @@ function reviewFor(session, observed) {
     database: { device: String(s.dev), inode: String(s.ino), birthNs: String(s.birthtimeNs) },
     capture: observed.state
   }));
-  return { expected, targets: { ...session.roots, storeRoot: path15.dirname(journal.database) }, storeId: journal.storeId, sourceId: journal.source.id };
+  return { expected, targets: { ...session.roots, storeRoot: path17.dirname(journal.database) }, storeId: journal.storeId, sourceId: journal.source.id };
 }
 function validateManagedInspectionReview(env, payload, session, read = readLinuxManagedVolumeIdentity) {
   need5(session.stage === MANAGED_INSPECTION_STEPS.length && session.review && session.candidate, "managed-inspection-expired");
@@ -10163,7 +10734,7 @@ function inspectManagedStep(env, payload, prior, storeRoot, read = readLinuxMana
       const roots = managedSourceRoots(env);
       batch(basePaths(roots));
       for (const root of Object.values(roots))
-        need5(lstatSync11(root).isDirectory() && isOwned(root), "path-unverified");
+        need5(lstatSync13(root).isDirectory() && isOwned(root), "path-unverified");
       const file = container(env);
       session = {
         nonce: randomUUID8(),
@@ -10205,19 +10776,19 @@ function inspectManagedStep(env, payload, prior, storeRoot, read = readLinuxMana
       need5(!selected || !retained || canonical(selected) === canonical(managedJournalBinding(retained)), "managed-migration-conflict");
       need5(session.prior?.phase !== "complete", "managed-step-conflict");
       if (retained && session.storeRoot !== undefined)
-        need5(session.storeRoot === path15.dirname(retained.database), "managed-selection-conflict");
+        need5(session.storeRoot === path17.dirname(retained.database), "managed-selection-conflict");
     } else if (stage === "legacy-discovery") {
       if (session.operation)
         session.candidate = structuredClone(session.operation);
       else {
-        const legacy = path15.join(session.roots.configRoot, "plugins", "agent-progress");
+        const legacy = path17.join(session.roots.configRoot, "plugins", "agent-progress");
         managedPath(legacy, true);
-        if (lstatSync11(legacy, { throwIfNoEntry: false })) {
+        if (lstatSync13(legacy, { throwIfNoEntry: false })) {
           session.discovered = discoverMigrationPaths(session.roots);
           if (session.binding)
             need5(session.binding.installId !== session.discovered.binding.installId && session.binding.database === session.discovered.binding.database && session.binding.storeId === session.discovered.binding.storeId && canonical(session.binding.source) === canonical(session.discovered.binding.source), "managed-migration-conflict");
           if (session.storeRoot !== undefined)
-            need5(session.storeRoot === path15.dirname(session.discovered.binding.database), "managed-selection-conflict");
+            need5(session.storeRoot === path17.dirname(session.discovered.binding.database), "managed-selection-conflict");
           if (session.prior)
             need5(session.prior.legacyInstallId === session.discovered.binding.installId && session.prior.binding.database === session.discovered.binding.database && session.prior.binding.storeId === session.discovered.binding.storeId && canonical(session.prior.binding.source) === canonical(session.discovered.binding.source), "managed-migration-conflict");
         } else
@@ -10234,7 +10805,7 @@ function inspectManagedStep(env, payload, prior, storeRoot, read = readLinuxMana
         if (discovered) {
           const current = discoverMigrationPaths(session.roots);
           need5(canonical(current) === canonical(discovered));
-          evidence = migrationEvidence({ ...session.roots, storeRoot: path15.dirname(discovered.binding.database), confirmed: true });
+          evidence = migrationEvidence({ ...session.roots, storeRoot: path17.dirname(discovered.binding.database), confirmed: true });
           need5(evidence.legacy.ownership === discovered.ownership);
         }
         const binding = session.prior?.binding ?? session.binding ?? { ...evidence.binding, installId: `managed-${digest(JSON.stringify([evidence.binding.storeId, evidence.binding.source]))}`, version: payload.version };
@@ -10244,7 +10815,7 @@ function inspectManagedStep(env, payload, prior, storeRoot, read = readLinuxMana
           kind: "removal-receipt",
           ownership: null,
           ownershipDigest: null,
-          claims: [{ path: path15.join(session.roots.configRoot, "plugins", "agent-progress"), kind: "absent", object: null, digest: null }],
+          claims: [{ path: path17.join(session.roots.configRoot, "plugins", "agent-progress"), kind: "absent", object: null, digest: null }],
           receipt
         };
         const plan = evidence?.plan ?? ["prepare", "expectation", "publish-binding", "enable", "reconcile"].map((name) => ({ name, batch: 0 }));
@@ -10298,7 +10869,7 @@ function inspectManagedStep(env, payload, prior, storeRoot, read = readLinuxMana
 }
 function managedFreshObjectClaim(file, directory = false) {
   managedPath(file, true);
-  const s = lstatSync11(file, { bigint: true, throwIfNoEntry: false });
+  const s = lstatSync13(file, { bigint: true, throwIfNoEntry: false });
   if (!s)
     return { path: file, kind: "absent", object: null, digest: null };
   need5(!s.isSymbolicLink() && (directory ? s.isDirectory() : s.isFile() && s.nlink === 1n) && privatePaths([file]), "managed-migration-conflict");
@@ -10306,7 +10877,7 @@ function managedFreshObjectClaim(file, directory = false) {
 }
 function freshSidecarClaim(database, file) {
   return withOptionalSqliteSidecar(database, file, () => managedFreshObjectClaim(file), () => {
-    managedPath(path15.dirname(file));
+    managedPath(path17.dirname(file));
     return { path: file, kind: "absent", object: null, digest: null };
   });
 }
@@ -10314,23 +10885,23 @@ function freshPaths(s) {
   return [
     ...basePaths(s.roots),
     s.storeRoot,
-    path15.join(s.storeRoot, "progress.sqlite"),
-    ...SQLITE_SIDECAR_SUFFIXES.map((x) => path15.join(s.storeRoot, "progress.sqlite") + x),
-    path15.join(s.roots.configRoot, "plugins", "agent-progress"),
+    path17.join(s.storeRoot, "progress.sqlite"),
+    ...SQLITE_SIDECAR_SUFFIXES.map((x) => path17.join(s.storeRoot, "progress.sqlite") + x),
+    path17.join(s.roots.configRoot, "plugins", "agent-progress"),
     ...s.candidate ? managedJournalPaths(s.candidate) : []
   ];
 }
 function freshDiscovery(env, s) {
   need5(canonical(managedSourceRoots(env)) === canonical(s.roots));
   for (const root of Object.values(s.roots))
-    need5(lstatSync11(root).isDirectory() && isOwned(root), "path-unverified");
+    need5(lstatSync13(root).isDirectory() && isOwned(root), "path-unverified");
   need5(canonical(claim(container(env))) === canonical(s.selection));
   need5(canonical(claim(migrationFile(env))) === canonical(s.record));
-  const legacy = managedPath(path15.join(s.roots.configRoot, "plugins", "agent-progress"), true);
-  need5(!lstatSync11(legacy, { throwIfNoEntry: false }), "managed-migration-required");
+  const legacy = managedPath(path17.join(s.roots.configRoot, "plugins", "agent-progress"), true);
+  need5(!lstatSync13(legacy, { throwIfNoEntry: false }), "managed-migration-required");
 }
 function observeManagedFreshStore(j, mode = "strict", read = readLinuxManagedVolumeIdentity, options = {}) {
-  const m = j.migration, f = m.fresh, dir = managedFreshObjectClaim(path15.dirname(j.database), true), db = managedFreshObjectClaim(j.database);
+  const m = j.migration, f = m.fresh, dir = managedFreshObjectClaim(path17.dirname(j.database), true), db = managedFreshObjectClaim(j.database);
   const sidecars = f.sidecars.map((c) => freshSidecarClaim(j.database, c.path));
   const expectedDir = m.created.directory ?? f.directory, expectedDb = m.created.database ?? f.database;
   const ignoreDevice = mode === "selected-status" && m.state === "complete";
@@ -10353,7 +10924,7 @@ function observeManagedFreshStore(j, mode = "strict", read = readLinuxManagedVol
     need5(expectedDb.kind === "absent" && sidecars.every((c) => c.kind === "absent"), "managed-migration-conflict");
     compare(db, expectedDb, false);
     if (dir.kind === "directory")
-      need5(readdirSync3(dir.path).length === 0, "foreign-files");
+      need5(readdirSync4(dir.path).length === 0, "foreign-files");
     return { state: "unknown", observedAt: null };
   }
   const initialized = expectedDb.kind === "absent";
@@ -10430,16 +11001,16 @@ function inspectManagedFreshStep(env, payload, prior, storeRoot, read = readLinu
     const roots = managedSourceRoots(env), selected = storeRoot ?? managedDefaultStoreRoot(roots.dataRoot);
     batch([...basePaths(roots), selected]);
     const target = managedPath(selected, true);
-    need5(![roots.configRoot, roots.dataRoot, path15.join(roots.dataRoot, "agent-progress-managed")].includes(target), "managed-selection-conflict");
+    need5(![roots.configRoot, roots.dataRoot, path17.join(roots.dataRoot, "agent-progress-managed")].includes(target), "managed-selection-conflict");
     for (const root of Object.values(roots))
-      need5(lstatSync11(root).isDirectory() && isOwned(root), "path-unverified");
+      need5(lstatSync13(root).isDirectory() && isOwned(root), "path-unverified");
     s = { family: 2, nonce: randomUUID8(), cursor: randomUUID8(), stage: 1, roots, storeRoot: target, ...storeRoot !== undefined ? { explicitStoreRoot: true } : {}, selection: claim(container(env)), record: claim(migrationFile(env)) };
     return { session: s, progress: null, inspection: { state: "incomplete", stage: "roots", cursor: s.cursor } };
   }
   s = structuredClone(prior);
   need5(s.family === 2 && s.stage > 0 && s.stage < MANAGED_FRESH_INSPECTION_STEPS.length, "managed-inspection-expired");
   const stage = MANAGED_FRESH_INSPECTION_STEPS[s.stage];
-  batch(freshPaths(s), path15.join(s.storeRoot, "progress.sqlite"));
+  batch(freshPaths(s), path17.join(s.storeRoot, "progress.sqlite"));
   need5(canonical(managedSourceRoots(env)) === canonical(s.roots));
   need5(canonical(claim(container(env))) === canonical(s.selection) && canonical(claim(migrationFile(env))) === canonical(s.record));
   if (stage === "managed-state") {
@@ -10447,8 +11018,8 @@ function inspectManagedFreshStep(env, payload, prior, storeRoot, read = readLinu
       s.operation = readManagedFreshStepJournal(env);
       need5(s.operation, "managed-journal-unsupported");
       if (s.explicitStoreRoot)
-        need5(s.storeRoot === path15.dirname(s.operation.database), "managed-selection-conflict");
-      s.storeRoot = path15.dirname(s.operation.database);
+        need5(s.storeRoot === path17.dirname(s.operation.database), "managed-selection-conflict");
+      s.storeRoot = path17.dirname(s.operation.database);
       s.candidate = structuredClone(s.operation);
     } else
       need5(s.selection.kind === "absent", "managed-step-conflict");
@@ -10456,15 +11027,15 @@ function inspectManagedFreshStep(env, payload, prior, storeRoot, read = readLinu
     freshDiscovery(env, s);
   else if (stage === "store") {
     if (!s.operation) {
-      const database = path15.join(s.storeRoot, "progress.sqlite"), directory = managedFreshObjectClaim(s.storeRoot, true), db = managedFreshObjectClaim(database);
+      const database = path17.join(s.storeRoot, "progress.sqlite"), directory = managedFreshObjectClaim(s.storeRoot, true), db = managedFreshObjectClaim(database);
       const sidecars = SQLITE_SIDECAR_SUFFIXES.map((x) => freshSidecarClaim(database, database + x));
       let storeId = randomUUID8(), source = { id: randomUUID8(), ...s.roots, verified: true }, sourceMode = "create", captureState = "unknown";
       if (db.kind === "absent") {
         need5(sidecars.every((c) => c.kind === "absent"), "managed-migration-conflict");
         if (directory.kind === "directory")
-          need5(readdirSync3(s.storeRoot).length === 0, "foreign-files");
+          need5(readdirSync4(s.storeRoot).length === 0, "foreign-files");
         else
-          need5(lstatSync11(path15.dirname(s.storeRoot), { throwIfNoEntry: false })?.isDirectory(), "managed-path-unverified");
+          need5(lstatSync13(path17.dirname(s.storeRoot), { throwIfNoEntry: false })?.isDirectory(), "managed-path-unverified");
       } else {
         const store = new Store(database, { readOnly: true });
         try {
@@ -10509,7 +11080,7 @@ function inspectManagedFreshStep(env, payload, prior, storeRoot, read = readLinu
           capture: captureState,
           selection: s.selection,
           journal: s.record,
-          legacy: { path: path15.join(s.roots.configRoot, "plugins", "agent-progress"), kind: "absent", object: null, digest: null }
+          legacy: { path: path17.join(s.roots.configRoot, "plugins", "agent-progress"), kind: "absent", object: null, digest: null }
         },
         created: { directory: null, database: null },
         intent: null,
@@ -10544,25 +11115,25 @@ function inspectManagedFreshStep(env, payload, prior, storeRoot, read = readLinu
 }
 
 // setup/managed-step-engine.ts
-import path17 from "node:path";
+import path19 from "node:path";
 
 // setup/managed-step-effects.ts
-import { lstatSync as lstatSync12, readFileSync as readFileSync7, readdirSync as readdirSync4 } from "node:fs";
-import path16 from "node:path";
+import { lstatSync as lstatSync14, readFileSync as readFileSync7, readdirSync as readdirSync5 } from "node:fs";
+import path18 from "node:path";
 function need6(value, code = "managed-step-conflict") {
   if (!value)
     throw new SetupError(code);
 }
 function snapshot2(file) {
-  const s = lstatSync12(file, { bigint: true });
+  const s = lstatSync14(file, { bigint: true });
   return [s.dev, s.ino, s.birthtimeNs, s.size, s.mtimeNs, s.ctimeNs, s.mode, s.nlink].join(":");
 }
 function fileClaim(file) {
   managedPath(file, true);
-  const s = lstatSync12(file, { bigint: true, throwIfNoEntry: false });
+  const s = lstatSync14(file, { bigint: true, throwIfNoEntry: false });
   if (!s)
     return { path: file, kind: "absent", object: null, digest: null };
-  need6(s.isFile() && !s.isSymbolicLink() && s.nlink === 1n && privatePaths([path16.dirname(file), file]), "managed-migration-conflict");
+  need6(s.isFile() && !s.isSymbolicLink() && s.nlink === 1n && privatePaths([path18.dirname(file), file]), "managed-migration-conflict");
   need6(s.size <= BigInt(MANAGED_STEP_LIMITS.journalBytes), "managed-step-limit");
   const before = [s.dev, s.ino, s.birthtimeNs, s.size, s.mtimeNs, s.ctimeNs, s.mode, s.nlink].join(":"), hash = digest(readFileSync7(file));
   need6(before === snapshot2(file), "managed-migration-conflict");
@@ -10586,7 +11157,7 @@ function observeCapture(journal) {
   }
 }
 function createdObject(file, directory = false) {
-  const s = lstatSync12(file, { bigint: true });
+  const s = lstatSync14(file, { bigint: true });
   need6(!s.isSymbolicLink() && (directory ? s.isDirectory() : s.isFile() && s.nlink === 1n), "managed-migration-conflict");
   return { path: file, kind: directory ? "directory" : "file", object: { device: String(s.dev), inode: String(s.ino), birthNs: String(s.birthtimeNs) }, digest: null };
 }
@@ -10612,8 +11183,8 @@ function validateManagedStepTargetFacts(env, payload, journal, created, read = r
   need6(payload.plugin && payload.guidance && payload.version === m.expectation.version && activationFingerprint({ ...binding, version: payload.version }, Buffer.from(payload.plugin), Buffer.from(payload.guidance)) === m.expectation.fingerprint, "managed-review-stale");
   const selector = managedBindingFile(env), expectedFile = managedExpectationFile(journal);
   for (const file of [selector, expectedFile]) {
-    if (lstatSync12(path16.dirname(file), { throwIfNoEntry: false }))
-      need6(!readdirSync4(path16.dirname(file)).some((n) => n.startsWith(path16.basename(file) + ".stage-")), "managed-migration-conflict");
+    if (lstatSync14(path18.dirname(file), { throwIfNoEntry: false }))
+      need6(!readdirSync5(path18.dirname(file)).some((n) => n.startsWith(path18.basename(file) + ".stage-")), "managed-migration-conflict");
     fileClaim(file);
   }
   const selected = readManagedBinding(env), expected = readManagedExpectation(journal);
@@ -10624,11 +11195,11 @@ function validateManagedStepTargetFacts(env, payload, journal, created, read = r
     need6(selected, "managed-migration-conflict");
   let capture;
   if (m.format === 3) {
-    need6(!lstatSync12(m.fresh.legacy.path, { throwIfNoEntry: false }), "managed-migration-conflict");
+    need6(!lstatSync14(m.fresh.legacy.path, { throwIfNoEntry: false }), "managed-migration-conflict");
     capture = freshCapture(journal, created, read, initialPair);
-    if (m.fresh.storeMode === "create" && lstatSync12(path16.dirname(journal.database), { throwIfNoEntry: false })) {
-      const allowed = new Set([path16.basename(journal.database), ...["-journal", "-wal", "-shm"].map((s) => path16.basename(journal.database) + s), path16.basename(expectedFile)]);
-      need6(readdirSync4(path16.dirname(journal.database)).every((n) => allowed.has(n)), "foreign-files");
+    if (m.fresh.storeMode === "create" && lstatSync14(path18.dirname(journal.database), { throwIfNoEntry: false })) {
+      const allowed = new Set([path18.basename(journal.database), ...["-journal", "-wal", "-shm"].map((s) => path18.basename(journal.database) + s), path18.basename(expectedFile)]);
+      need6(readdirSync5(path18.dirname(journal.database)).every((n) => allowed.has(n)), "foreign-files");
       if (!completed(journal, "enable") && m.step?.name !== "enable")
         need6(capture.state !== "on", "managed-step-unsettled");
     }
@@ -10712,7 +11283,7 @@ function managedStepEffectCommitted(env, payload, journal, created, read = readL
   if (m.step.name === "expectation" || m.step.name === "publish-binding")
     committed = publication(journal, env, read).committed;
   else if (m.format === 3 && ["store-directory", "create-store"].includes(m.step.name)) {
-    const directory = m.step.name === "store-directory", file = directory ? path16.dirname(journal.database) : journal.database;
+    const directory = m.step.name === "store-directory", file = directory ? path18.dirname(journal.database) : journal.database;
     need6(canonical(m.intent.before) === canonical([{ path: file, kind: "absent", object: null, digest: null }]) && canonical(m.intent.after) === canonical([{ path: file, kind: directory ? "directory" : "file", object: null, digest: null }]));
     committed = directory ? !!created?.directory : capture.state === "off";
   } else if (m.format === 3 && m.step.name === "register-source") {
@@ -10728,7 +11299,7 @@ function managedStepEffectCommitted(env, payload, journal, created, read = readL
   else if (m.step.name === "remove-selector" || m.step.name === "remove-discovery") {
     const layout = validateMigrationRemoval(journal, read), file = layout.file(m.step);
     need6(file && layout.intentFor(file));
-    committed = !lstatSync12(file, { throwIfNoEntry: false });
+    committed = !lstatSync14(file, { throwIfNoEntry: false });
   } else {
     need6(m.intent.before.length === 0 && m.intent.after.length === 0);
     committed = m.step.name === "reconcile" || capture.state === (m.step.name === "enable" ? "on" : "off");
@@ -10759,12 +11330,12 @@ function applyManagedStepEffect(env, payload, journal, freshCapture = false, rea
     validatePublishedManagedIntent(env, journal);
   };
   if (m.format === 3 && m.step.name === "store-directory") {
-    privateDirectory(path16.dirname(journal.database), false, { exclusive: true, validate });
-    return { directory: createdObject(path16.dirname(journal.database), true) };
+    privateDirectory(path18.dirname(journal.database), false, { exclusive: true, validate });
+    return { directory: createdObject(path18.dirname(journal.database), true) };
   }
   if (m.format === 3 && m.step.name === "create-store") {
     let committed = false;
-    if (lstatSync12(journal.database, { throwIfNoEntry: false })) {
+    if (lstatSync14(journal.database, { throwIfNoEntry: false })) {
       committed = managedStepEffectCommitted(env, payload, journal, undefined, read).committed;
       validatePublishedManagedIntent(env, journal);
       need6(committed, "managed-step-unsettled");
@@ -10811,15 +11382,15 @@ function applyManagedStepEffect(env, payload, journal, freshCapture = false, rea
 
 // setup/managed-step-engine.ts
 function readOperation(env, version, observeInitial = false) {
-  const roots = managedSourceRoots(env), root = path17.join(roots.dataRoot, "agent-progress-managed");
+  const roots = managedSourceRoots(env), root = path19.join(roots.dataRoot, "agent-progress-managed");
   if (windows)
     windowsPaths([
       roots.configRoot,
       roots.dataRoot,
       root,
-      path17.join(root, ".ownership.json"),
-      path17.join(root, "migration.json"),
-      path17.join(root, "progress-binding.json")
+      path19.join(root, ".ownership.json"),
+      path19.join(root, "migration.json"),
+      path19.join(root, "progress-binding.json")
     ], true);
   return (observeInitial ? observeInitialJournalSave(env, version)?.journal : undefined) ?? (version === 2 ? readManagedFreshStepJournal(env) : readManagedStepJournal(env));
 }
@@ -11160,8 +11731,8 @@ function control(env, payload, request, budget, hint, session, remember, read) {
 }
 
 // setup/managed-observation.ts
-import { lstatSync as lstatSync13, readFileSync as readFileSync8 } from "node:fs";
-import path18 from "node:path";
+import { lstatSync as lstatSync15, readFileSync as readFileSync8 } from "node:fs";
+import path20 from "node:path";
 function selected(env, expectedDescriptor) {
   const binding = readManagedBinding(env), descriptor = binding ? digest(readFileSync8(managedBindingFile(env))) : null;
   if (expectedDescriptor && descriptor !== expectedDescriptor)
@@ -11169,17 +11740,17 @@ function selected(env, expectedDescriptor) {
   return { binding, descriptor };
 }
 function selection(env, expectedDescriptor, family) {
-  const roots = managedSourceRoots(env), root = path18.join(roots.dataRoot, "agent-progress-managed");
+  const roots = managedSourceRoots(env), root = path20.join(roots.dataRoot, "agent-progress-managed");
   if (windows)
     windowsPaths([
       root,
-      path18.join(root, ".ownership.json"),
-      path18.join(root, "progress-binding.json"),
-      path18.join(root, "migration.json"),
-      path18.join(roots.configRoot, "plugins", "agent-progress")
+      path20.join(root, ".ownership.json"),
+      path20.join(root, "progress-binding.json"),
+      path20.join(root, "migration.json"),
+      path20.join(roots.configRoot, "plugins", "agent-progress")
     ], true);
-  const legacy = !!lstatSync13(path18.join(roots.configRoot, "plugins", "agent-progress"), { throwIfNoEntry: false });
-  const file = path18.join(root, "migration.json"), stat = lstatSync13(file, { throwIfNoEntry: false });
+  const legacy = !!lstatSync15(path20.join(roots.configRoot, "plugins", "agent-progress"), { throwIfNoEntry: false });
+  const file = path20.join(root, "migration.json"), stat = lstatSync15(file, { throwIfNoEntry: false });
   if (!stat)
     family?.(!legacy);
   let journal, prior, initialPair = false;
@@ -11224,9 +11795,13 @@ function selection(env, expectedDescriptor, family) {
     throw new SetupError("managed-selection-conflict");
   return { binding, descriptor, journal, prior, legacy, roots, initialPair };
 }
+function recoverStore(binding) {
+  if (lstatSync15(`${binding.database}-journal`, { throwIfNoEntry: false })?.size)
+    new Store(binding.database).close();
+}
 function storePaths2(binding) {
   if (windows)
-    windowsPaths([path18.dirname(binding.database), binding.database, ...SQLITE_SIDECAR_SUFFIXES.map((s) => binding.database + s), managedExpectationFile(binding)], true, binding.database);
+    windowsPaths([path20.dirname(binding.database), binding.database, ...SQLITE_SIDECAR_SUFFIXES.map((s) => binding.database + s), managedExpectationFile(binding)], true, binding.database);
 }
 function observationDiagnostic(error) {
   const filesystem = error instanceof Error && ["EACCES", "EPERM", "EIO", "ENOSPC", "EEXIST", "EBUSY", "ENOENT", "ENOTDIR", "EROFS", "EMFILE", "ENFILE"].includes(error.code ?? "");
@@ -11265,7 +11840,7 @@ function readSetup(env, expectedDescriptor, read, family) {
     verified: false,
     installed: false,
     captureEnabled: null,
-    targets: b ? { configRoot: b.source.configRoot, dataRoot: b.source.dataRoot, storeRoot: path18.dirname(b.database) } : null,
+    targets: b ? { configRoot: b.source.configRoot, dataRoot: b.source.dataRoot, storeRoot: path20.dirname(b.database) } : null,
     version: null,
     activation: "unknown",
     separateLifecycle: false,
@@ -11295,6 +11870,8 @@ function readSetup(env, expectedDescriptor, read, family) {
     return { status: base, descriptor, journal, subagentRuns: false };
   const unavailable = structuredClone(base);
   try {
+    if (b)
+      recoverStore(b);
     if (journal?.migration.format === 3) {
       if (windows)
         windowsPaths(managedJournalPaths(journal), true, journal.database);
@@ -11371,7 +11948,7 @@ function controlManagedCapture(env, enabled, expectedDescriptor) {
 
 // service/request-worker.ts
 function isSetupRequestWorker() {
-  return !isMainThread && workerData?.kind === "agent-progress-setup-request";
+  return !isMainThread2 && workerData2?.kind === "agent-progress-setup-request";
 }
 var diagnostic2 = managedDiagnostic;
 function correlatedManagedReply(request, value) {
@@ -11406,9 +11983,9 @@ function stepResponse(version, fields) {
   return { version, ...fields };
 }
 function runSetupRequestWorker() {
-  if (!isSetupRequestWorker() || !parentPort)
+  if (!isSetupRequestWorker() || !parentPort2)
     throw new Error("managed-step-unsupported");
-  const input = workerData;
+  const input = workerData2;
   const budget = new PlatformRequestBudget(input.startedAt, input.fence);
   let setup;
   let value, code;
@@ -11532,15 +12109,17 @@ function runSetupRequestWorker() {
   const accounting = { securitySpawns: budget.securitySpawns, elapsedMs: budget.elapsedMs };
   const result = code ? { ok: false, code, accounting, ...refusal ? { refusal: { ...refusal, accounting } } : {} } : { ok: true, value, accounting, ...health ? { health } : {}, ...descriptor !== undefined ? { descriptor } : {} };
   if (Buffer.byteLength(JSON.stringify(result)) > MANAGED_STEP_LIMITS.responseBytes || inspection && Buffer.byteLength(JSON.stringify(inspection)) > MANAGED_STEP_LIMITS.journalBytes || journal && Buffer.byteLength(JSON.stringify(journal)) > MANAGED_STEP_LIMITS.journalBytes)
-    parentPort.postMessage({ requestId: input.requestId, result: { ok: false, code: "managed-step-limit", accounting } });
+    parentPort2.postMessage({ requestId: input.requestId, result: { ok: false, code: "managed-step-limit", accounting } });
   else
-    parentPort.postMessage({ requestId: input.requestId, result, ...!code && inspection ? { inspection } : {}, ...!code && journal ? { journal } : {} });
-  parentPort.close();
+    parentPort2.postMessage({ requestId: input.requestId, result, ...!code && inspection ? { inspection } : {}, ...!code && journal ? { journal } : {} });
+  parentPort2.close();
 }
+var STATUS_WAIT_MS = 2000;
 
 class SetupRequestWorker {
   active = false;
   statusRun;
+  waiting = false;
   entry;
   inspection;
   journal;
@@ -11549,6 +12128,17 @@ class SetupRequestWorker {
   }
   get busy() {
     return this.active;
+  }
+  statusTurn() {
+    const reading = this.statusRun?.promise;
+    if (!reading || this.waiting)
+      return;
+    this.waiting = true;
+    const wait = new AbortController;
+    return Promise.race([reading, delay2(STATUS_WAIT_MS, undefined, { signal: wait.signal, ref: false }).catch(() => {})]).then(() => {}).finally(() => {
+      this.waiting = false;
+      wait.abort();
+    });
   }
   run(env, payload, request, startedAt = process.hrtime.bigint()) {
     const budget = new PlatformRequestBudget(startedAt);
@@ -11569,7 +12159,7 @@ class SetupRequestWorker {
     const journal = this.journal?.context === scope ? this.journal.value : undefined;
     let targets;
     try {
-      targets = setupWriterTargets(env, journal?.database ?? saved?.candidate?.database ?? (saved && "family" in saved ? path19.join(saved.storeRoot, "progress.sqlite") : undefined));
+      targets = setupWriterTargets(env, journal?.database ?? saved?.candidate?.database ?? (saved && "family" in saved ? path21.join(saved.storeRoot, "progress.sqlite") : undefined));
     } catch (error) {
       this.active = false;
       return Promise.resolve(refused(diagnostic2(error)));
@@ -11611,7 +12201,7 @@ class SetupRequestWorker {
         let worker;
         try {
           budget.require();
-          worker = new Worker(this.entry, { workerData: {
+          worker = new Worker2(this.entry, { workerData: {
             kind: "agent-progress-setup-request",
             requestId,
             env,
@@ -12093,201 +12683,6 @@ function delegationView(store, envelope, plan, now = new Date, plural = false) {
       return { token };
     return plural ? { token, labelledView: { ...body, labelledDelegations: LABELLED_DELEGATIONS, result: labelledResult } } : { token, view: { ...body, delegationIntent: 1, result } };
   });
-}
-
-// shared/openspec.ts
-var OPENSPEC_LIMITS = {
-  replyBytes: 512 * 1024,
-  activeChangesPerPage: 8,
-  archivedChangesPerPage: 50,
-  filesPerChange: 200,
-  tasksPerChange: 1000,
-  walkEntries: 2000,
-  walkDepth: 8,
-  documentBytes: LIMITS.documentBytes,
-  directoryChars: 4096,
-  relativePathChars: 1024,
-  entryNameChars: 255,
-  commandDeadlineMs: 1e4,
-  requestDeadlineMs: 15000,
-  commandOutputBytes: 4 * 1024 * 1024,
-  concurrentCommands: 2,
-  manifestBytes: 64 * 1024,
-  scriptHeadBytes: 256,
-  executableHeadBytes: 64,
-  manifestSearchFolders: 3
-};
-if (OPENSPEC_LIMITS.replyBytes >= LIMITS.responseBytes)
-  throw new Error("OpenSpec reply budget must stay below the service reply limit");
-var TRUNCATION_MARK = "…";
-var TEXT_CAPS = {
-  label: 80,
-  artifactId: 128,
-  heading: 256,
-  taskText: 1024,
-  filePath: OPENSPEC_LIMITS.relativePathChars,
-  documentPage: 32 * 1024,
-  schemaName: 128
-};
-function capText(value, cap) {
-  if (!Number.isSafeInteger(cap) || cap < 1)
-    throw new RangeError("cap");
-  if (value.length <= cap)
-    return { text: value, truncated: false };
-  let end = cap - TRUNCATION_MARK.length;
-  if (end > 0 && /[\ud800-\udbff]/.test(value[end - 1]))
-    end -= 1;
-  return { text: value.slice(0, Math.max(0, end)) + TRUNCATION_MARK, truncated: true };
-}
-var UNSAFE_READING_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
-function cleanReadingText(value, cap) {
-  const cleaned = value.replace(UNSAFE_READING_CHARS, " ");
-  return { ...capText(cleaned, cap), altered: cleaned !== value };
-}
-var encoder = new TextEncoder;
-var jsonBytes = (value) => encoder.encode(JSON.stringify(value)).length;
-function takeWithinBudget(items, baseBytes, limit = OPENSPEC_LIMITS.replyBytes) {
-  let used = baseBytes;
-  const kept = [];
-  for (const item of items) {
-    const next = jsonBytes(item) + (kept.length ? 1 : 0);
-    if (used + next > limit)
-      break;
-    used += next;
-    kept.push(item);
-  }
-  return { items: kept, omitted: items.length - kept.length };
-}
-var NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-var isOpenSpecName = (value) => typeof value === "string" && NAME_PATTERN.test(value);
-var isArtifactId = (value) => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);
-function isEntryName(value) {
-  return typeof value === "string" && value.length > 0 && value.length <= OPENSPEC_LIMITS.entryNameChars && value !== "." && value !== ".." && !/[\0/\\]/.test(value);
-}
-function isRelativePath(value, maxChars = OPENSPEC_LIMITS.relativePathChars) {
-  if (typeof value !== "string" || value.length === 0 || value.length > maxChars)
-    return false;
-  if (/[\0\\:]/.test(value) || value.startsWith("/"))
-    return false;
-  return value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
-}
-var PLAIN_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
-var PLAIN_VERSION_MAX_CHARS = 50;
-function parsePlainVersion(value) {
-  if (typeof value !== "string" || value.length > PLAIN_VERSION_MAX_CHARS || !PLAIN_VERSION_PATTERN.test(value))
-    return null;
-  const [major, minor, patch] = value.split(".").map(Number);
-  return [major, minor, patch].every(Number.isSafeInteger) ? { major, minor, patch } : null;
-}
-var isPlainVersion = (value) => parsePlainVersion(value) !== null;
-var TESTED_RELEASES = ["2.2.0", "2.3.0"];
-function isTestedRelease(value) {
-  return parsePlainVersion(value) !== null && TESTED_RELEASES.includes(value);
-}
-var ROUTE_REASONS = [
-  "command-not-found",
-  "command-disabled",
-  "form-not-supported",
-  "version-not-tested",
-  "version-not-plain",
-  "version-mismatch",
-  "version-check-failed",
-  "link-not-created",
-  "runtime-folder-unusable",
-  "runtime-folder-in-root"
-];
-var VERSION_CHECK_FAILURES = ["command-failed", "command-timed-out", "output-too-large", "reply-unusable"];
-var isVersionCheckFailure = (value) => VERSION_CHECK_FAILURES.includes(value);
-var INCOMPLETE_REASONS = [
-  ...VERSION_CHECK_FAILURES,
-  "request-timed-out",
-  "file-unreadable",
-  "file-oversized",
-  "file-not-text",
-  "file-linked",
-  "path-refused",
-  "schema-unresolved",
-  "schema-not-default",
-  "bound-reached",
-  "budget-reached"
-];
-var STATE_REASONS = [
-  "no-openspec-folder",
-  "openspec-folder-unusable",
-  "store-not-registered",
-  "stores-need-command",
-  "archived-from-files",
-  "recorded-path-ambiguous",
-  "moved-with-archive",
-  "source-unverified",
-  "store-unavailable"
-];
-var REASON_CODES = [...ROUTE_REASONS, ...INCOMPLETE_REASONS, ...STATE_REASONS, "conflict"];
-var FACT_ONLY_REASONS = new Set(["archived-from-files", "moved-with-archive", "stores-need-command", "recorded-path-ambiguous", "source-unverified"]);
-var isOpenSpecFactOnlyReason = (reason) => FACT_ONLY_REASONS.has(reason);
-var STAGES = ["planning", "ready", "in-progress", "complete", "archived"];
-var isStage = (value) => STAGES.includes(value);
-function stageOf(facts) {
-  if (facts.archived)
-    return "archived";
-  const counts = [facts.tasksTotal, facts.tasksChecked];
-  if (!facts.known || !counts.every((n) => Number.isSafeInteger(n) && n >= 0) || facts.tasksChecked > facts.tasksTotal)
-    return "unknown";
-  if (facts.requiredArtifactMissing)
-    return "planning";
-  if (facts.tasksTotal > 0 && facts.tasksChecked === facts.tasksTotal)
-    return "complete";
-  if (facts.tasksChecked > 0)
-    return "in-progress";
-  return "ready";
-}
-var ROOT_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
-var isRootToken = (value) => typeof value === "string" && ROOT_TOKEN_PATTERN.test(value);
-var ARCHIVE_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}-/;
-function archiveChangeName(entry) {
-  const name = entry.replace(ARCHIVE_DATE_PREFIX, "");
-  return name.length > 0 ? name : null;
-}
-function isChangeIdentity(value) {
-  if (!value || typeof value !== "object")
-    return false;
-  const { origin, name, archive } = value;
-  const originOk = !!origin && typeof origin === "object" && (origin.kind === "worktree" || origin.kind === "store" && isOpenSpecName(origin.storeId));
-  if (!originOk || !isEntryName(name))
-    return false;
-  if (archive === null)
-    return true;
-  return isEntryName(archive) && archiveChangeName(archive) === name;
-}
-var BUDGETED_CHANGE_LISTS = ["applyRequires", "applyMissing", "taskFiles", "artifacts", "documents", "tasks"];
-var OPENSPEC_ROUTES = {
-  changes: "/v1/openspec/changes",
-  change: "/v1/openspec/change",
-  document: "/v1/openspec/document",
-  evidence: "/v1/openspec/evidence"
-};
-var OPENSPEC_HEALTH_FLAG = "openspecChanges";
-var OPENSPEC_FLAG_REVISION = 1;
-var FORBIDDEN_WIRE_KEYS = ["canonicalPath", "realPath", "resolvedPath", "absolutePath", "confinementBase", "rootPath", "runFolder", "linkPath", "linkSpellings"];
-var FORBIDDEN_REPLY_KEYS = [...FORBIDDEN_WIRE_KEYS, "directory"];
-var RUN_FOLDER_DIAGNOSTICS = ["not-exited", "entry-not-run-link", "extra-entries", "name-not-pattern", "entry-busy", "link-not-removed"];
-var RUNTIME_FOLDER = {
-  name: "agent-progress-runtime",
-  runsName: "runs",
-  linkName: "openspec",
-  namePattern: /^[0-9a-f]{32}$/,
-  nameBytes: 16,
-  clearMarginMs: 60000
-};
-var RUN_FOLDER_CLEAR_AFTER_MS = OPENSPEC_LIMITS.requestDeadlineMs + RUNTIME_FOLDER.clearMarginMs;
-var isRunFolderName = (value) => typeof value === "string" && RUNTIME_FOLDER.namePattern.test(value);
-function blockedTaskCounts(apply, status) {
-  if (apply.state !== "blocked" || apply.trackedFiles.length > 0)
-    return null;
-  if (status && status.applyRequires.length > 0 && status.applyRequires.every((id) => status.artifacts.find((artifact) => artifact.id === id)?.files.length === 0)) {
-    return { tracking: "not-written", checked: 0, total: null, exact: true };
-  }
-  return { tracking: "tracked", checked: 0, total: null, exact: false };
 }
 
 // service/openspec-files.ts
@@ -13175,8 +13570,8 @@ async function checkChangeFiles(reader, root, name) {
 
 // service/openspec-root.ts
 import { createHmac as createHmac3, randomBytes as randomBytes3, timingSafeEqual } from "node:crypto";
-import { constants as constants3, promises as fsp, realpath as realpathCallback } from "node:fs";
-import path20 from "node:path";
+import { constants as constants4, promises as fsp, realpath as realpathCallback } from "node:fs";
+import path22 from "node:path";
 var codeOf = (error) => typeof error === "object" && error !== null && typeof error.code === "string" ? error.code : "";
 function toStat(s) {
   return {
@@ -13206,11 +13601,11 @@ function nodeDialect() {
     },
     realpath: (file) => new Promise((resolve, reject) => realpathCallback.native(file, (error, resolved) => error ? reject(error) : resolve(resolved))),
     async open(file) {
-      let flags = constants3.O_RDONLY;
+      let flags = constants4.O_RDONLY;
       if (!win) {
-        if (constants3.O_NOFOLLOW === undefined || constants3.O_NONBLOCK === undefined)
+        if (constants4.O_NOFOLLOW === undefined || constants4.O_NONBLOCK === undefined)
           throw Object.assign(new Error("unsupported"), { code: "ENOSYS" });
-        flags |= constants3.O_NOFOLLOW | constants3.O_NONBLOCK | (constants3.O_NOCTTY ?? 0);
+        flags |= constants4.O_NOFOLLOW | constants4.O_NONBLOCK | (constants4.O_NOCTTY ?? 0);
       }
       const handle = await fsp.open(file, flags);
       return {
@@ -13243,8 +13638,8 @@ function nodeDialect() {
       let dir;
       try {
         if (process.platform === "linux") {
-          const flags = constants3.O_RDONLY | (constants3.O_DIRECTORY ?? 0) | (constants3.O_NOFOLLOW ?? 0);
-          if (constants3.O_DIRECTORY === undefined || constants3.O_NOFOLLOW === undefined)
+          const flags = constants4.O_RDONLY | (constants4.O_DIRECTORY ?? 0) | (constants4.O_NOFOLLOW ?? 0);
+          if (constants4.O_DIRECTORY === undefined || constants4.O_NOFOLLOW === undefined)
             throw Object.assign(new Error("unsupported"), { code: "ENOSYS" });
           try {
             handle = await fsp.open(directory, flags);
@@ -13317,7 +13712,7 @@ function localCanonical(flavor, resolved) {
   const plain = resolved.startsWith("\\\\?\\") ? resolved.slice(4) : resolved;
   return /^[A-Za-z]:[\\/]/.test(plain) ? plain : null;
 }
-var pathOf = (flavor) => flavor === "win32" ? path20.win32 : path20.posix;
+var pathOf = (flavor) => flavor === "win32" ? path22.win32 : path22.posix;
 var samePath = (flavor, a, b) => flavor === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 var byCodeUnit2 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 var failureOf = (error) => {
@@ -14977,7 +15372,7 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
     const admittedAt = process.hrtime.bigint();
     let stepRoute = false, stepVersion = 1, stepStage = "journal";
     const stepRefusal = (code, accounting = { securitySpawns: 0, elapsedMs: Number(process.hrtime.bigint() - admittedAt) / 1e6 }) => answer(managedStepHttpStatus(code), { version: stepVersion, disposition: "refused", inspection: null, progress: null, error: { stage: stepStage, code }, accounting });
-    let historyProjection = false, cleanupRoute = false, digestRoute = false, searchRoute = false, comparisonRoute = false, runsRoute = false, graphRoute = false, mentionRoute = false, inboxRoute = false, delegationRoute = false;
+    let historyProjection = false, cleanupRoute = false, digestRoute = false, searchRoute = false, comparisonRoute = false, runsRoute = false, graphRoute = false, mentionRoute = false, inboxRoute = false, delegationRoute = false, storageRoute = false;
     try {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname === SESSION_EVENTS_PATH) {
@@ -15175,6 +15570,7 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           return answer(503, { error: active.error ?? "storage" });
         return answer(200, active.store.cleanup(action, request));
       }
+      storageRoute = Object.values(STORAGE_ROUTES).some((route) => route === url.pathname);
       if (url.pathname === "/v1/setup" || url.pathname.startsWith("/v1/setup/")) {
         if (url.search)
           return answer(404, { error: "not-found" });
@@ -15187,8 +15583,34 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
             return answer(400, { error: "body-not-allowed" });
           if (!setup.managed)
             return answer(200, setup.status(true));
+          if (!await setup.storage.setupTurn())
+            return answer(503, { error: "busy" });
           const reply = await setup.request({ action: "status" }, admittedAt);
           return reply.ok ? answer(200, reply.value) : answer(managedStepHttpStatus(reply.code), { error: reply.code });
+        }
+        if (url.pathname === STORAGE_ROUTES.read) {
+          if (req.method !== "GET")
+            return answer(405, { error: "method-not-allowed" });
+          if (req.headers["content-length"] && req.headers["content-length"] !== "0" || req.headers["transfer-encoding"])
+            return answer(400, { error: "body-not-allowed" });
+          return answer(200, await setup.storage.read());
+        }
+        if (url.pathname === STORAGE_ROUTES.compact || url.pathname === STORAGE_ROUTES.removeBackups) {
+          if (req.method !== "POST")
+            return answer(405, { error: "method-not-allowed" });
+          const bytes = await readBody(req, LIMITS.requestBytes);
+          if (!bytes)
+            return answer(413, { error: "request-too-large" });
+          let body;
+          try {
+            body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+          } catch {
+            throw new ProgressError("invalid");
+          }
+          if (url.pathname === STORAGE_ROUTES.compact)
+            return answer(200, await setup.storage.compact(parseCompact(body).storeId));
+          const { storeId, names } = parseRemoveBackups(body);
+          return answer(200, await setup.storage.removeBackups(storeId, names));
         }
         const action = url.pathname.slice("/v1/setup/".length);
         if (!["inspect", "install", "update", "disable", "enable", "remove-capture", "managed-inspect", "managed-configure", "managed-migrate", "managed-enable", "managed-disable", "managed-step"].includes(action))
@@ -15245,6 +15667,7 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           ok: true,
           ...health,
           ...setup?.managed ? { managedMigrationSteps: 1, managedFreshSteps: 1 } : {},
+          ...setup && health.ready ? { storageCare: STORAGE_CARE } : {},
           ...health.ready ? { planComposerHandoff: 1, planInsights: 1, taskHistory: 1, historyCounts: 1, planGraph: 1, planRelations: PLAN_RELATIONS, childPlanProgress: 1, planCleanup: 1, planCleanupActive: 1, planUserCancel: PLAN_USER_CANCEL, planChangeDigests: 1, planTaskSearch: 1, needsYouInbox: 1, delegationIntent: 1, labelledDelegations: 1, documentCaptureComparison: 1, reportedDurations: 1, ...openspecFacade ? { [OPENSPEC_HEALTH_FLAG]: OPENSPEC_FLAG_REVISION } : {}, ...subagentRuns ? { subagentRuns: 1 } : {} } : {},
           protocolVersion: VERSION,
           schemaVersion: VERSION,
@@ -15270,7 +15693,7 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           else
             active.store.setEnabled(enabled);
           return answer(200, { ok: true, captureEnabled: enabled });
-        }, setup ? setup.writerTargets() : store ? [writerTarget("store", path21.dirname(store.file))] : []);
+        }, setup ? setup.writerTargets() : store ? [writerTarget("store", path23.dirname(store.file))] : []);
       }
       if (req.method !== "GET")
         return answer(405, { error: "method-not-allowed" });
@@ -15471,6 +15894,10 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
     } catch (e) {
       if (stepRoute)
         return stepRefusal(managedDiagnostic(e));
+      if (storageRoute) {
+        const code = managedDiagnostic(e) === "managed-step-port-busy" ? "busy" : e instanceof CompactionRefusal ? e.code : platformErrorCode(e) ?? storageError(e).code;
+        return answer(code === "invalid" ? 400 : code === "conflict" ? 409 : 503, { error: code });
+      }
       const workerCode = managedDiagnostic(e);
       if (workerCode === "managed-step-port-busy" || workerCode === "managed-step-unsettled")
         return answer(503, { error: workerCode });
@@ -15506,14 +15933,14 @@ function cancelStorageCode(code) {
 }
 
 // shared/release.ts
-var RELEASE = "1.12.2";
+var RELEASE = "1.13.0";
 
 // service/turn-observations.ts
-import { closeSync as closeSync7, constants as constants4, fstatSync as fstatSync4, lstatSync as lstatSync15, openSync as openSync7, readSync as readSync3, realpathSync as realpathSync9 } from "node:fs";
-import path22 from "node:path";
+import { closeSync as closeSync7, constants as constants5, fstatSync as fstatSync4, lstatSync as lstatSync17, openSync as openSync7, readSync as readSync3, realpathSync as realpathSync9 } from "node:fs";
+import path24 from "node:path";
 
 // service/turn-observation-evidence.ts
-import { lstatSync as lstatSync14 } from "node:fs";
+import { lstatSync as lstatSync16 } from "node:fs";
 var TURN_OBSERVATION_LIMITS = { slots: 64, snapshotBytes: 1024 * 1024, inputBytes: 8 * 1024 * 1024, scanMs: 100, records: 256, cacheBytes: 512 * 1024 };
 var integer7 = (v, min = 0) => Number.isSafeInteger(v) && Number(v) >= min;
 var record4 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
@@ -15546,7 +15973,7 @@ function turnScope(store, identity) {
   }
   if (!proof)
     return;
-  const object = lstatSync14(store.file, { bigint: true });
+  const object = lstatSync16(store.file, { bigint: true });
   if (!object.isFile() || object.isSymbolicLink() || windows && object.ino === 0n)
     return;
   return { source, storeId: meta.store_id, key: digest(JSON.stringify([store.file, `${object.dev}:${object.ino}`, meta.store_id, source, row.config_root, row.data_root, proof])) };
@@ -15734,19 +16161,19 @@ function parseCache(bytes) {
   return { scope: v.scope, cutoff, events, sessions, plans };
 }
 function cacheLocation(dir) {
-  if (!path22.isAbsolute(dir) || path22.resolve(dir) !== dir || (windows ? windowsPath(dir) !== dir : realpathSync9(dir) !== dir) || !lstatSync15(dir).isDirectory() || !privatePaths([dir]))
+  if (!path24.isAbsolute(dir) || path24.resolve(dir) !== dir || (windows ? windowsPath(dir) !== dir : realpathSync9(dir) !== dir) || !lstatSync17(dir).isDirectory() || !privatePaths([dir]))
     throw new Error("turn-cache-unavailable");
-  return path22.join(dir, FILE);
+  return path24.join(dir, FILE);
 }
 function load(file) {
-  const stat = lstatSync15(file, { bigint: true, throwIfNoEntry: false });
+  const stat = lstatSync17(file, { bigint: true, throwIfNoEntry: false });
   if (!stat)
     return;
   if (!stat.isFile() || stat.nlink !== 1n || !privatePaths([file]))
     throw new Error("turn-cache-unavailable");
   if (stat.size > BigInt(TURN_OBSERVATION_LIMITS.cacheBytes))
     return null;
-  const fd = openSync7(file, constants4.O_RDONLY | (windows ? 0 : constants4.O_NOFOLLOW | constants4.O_NONBLOCK));
+  const fd = openSync7(file, constants5.O_RDONLY | (windows ? 0 : constants5.O_NOFOLLOW | constants5.O_NONBLOCK));
   try {
     const opened = fstatSync4(fd, { bigint: true });
     if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino || opened.size !== stat.size)
@@ -15768,7 +16195,7 @@ function save2(file, state) {
   const payload = { version: 1, scope: state.scope, cutoff: state.cutoff, events: [...state.events], sessions: [...state.sessions], plans: [...state.plans] };
   if (Buffer.byteLength(JSON.stringify(payload)) > TURN_OBSERVATION_LIMITS.cacheBytes)
     throw new Error("turn-cache-unavailable");
-  publishPrivateJson(file, payload, !!lstatSync15(file, { throwIfNoEntry: false }));
+  publishPrivateJson(file, payload, !!lstatSync17(file, { throwIfNoEntry: false }));
 }
 function retire(state, session, at) {
   for (const [plan, p] of state.plans) {
@@ -16111,7 +16538,7 @@ class SessionPlanMarkPublisher {
 }
 
 // service/session-plan-mark-source.ts
-import { lstatSync as lstatSync16 } from "node:fs";
+import { lstatSync as lstatSync18 } from "node:fs";
 
 // service/session-plan-marks.ts
 import { channel } from "node:diagnostics_channel";
@@ -16238,7 +16665,7 @@ function projectSessionPlanMarks(store, bindingGeneration, now = Date.now()) {
 var unbound2 = { scope: null, marks: [] };
 var MAX_PROJECTION_AGE_MS = 30000;
 function descriptorKey(path) {
-  const s = lstatSync16(path, { bigint: true });
+  const s = lstatSync18(path, { bigint: true });
   return [s.dev, s.ino, s.birthtimeNs, s.mode, s.uid, s.size, s.mtimeNs, s.ctimeNs].join(":");
 }
 
@@ -16619,12 +17046,12 @@ function doneDates(store, storeId, summary) {
 // service/openspec-cli.ts
 import { spawn as nodeSpawn } from "node:child_process";
 import { realpath as realpathCallback2 } from "node:fs";
-import path24 from "node:path";
+import path26 from "node:path";
 
 // service/openspec-resolve.ts
 import { createHash as createHash13 } from "node:crypto";
-import { constants as constants5, promises as fsp2 } from "node:fs";
-import path23 from "node:path";
+import { constants as constants6, promises as fsp2 } from "node:fs";
+import path25 from "node:path";
 var PACKAGE_NAME = "@fission-ai/openspec";
 var NODE_SHEBANG = "#!/usr/bin/env node";
 var MAX_SEARCH_ENTRIES = 256;
@@ -16647,7 +17074,7 @@ function nativeFormat(head, platform) {
   }
   return null;
 }
-var pathOf2 = (flavor) => flavor === "win32" ? path23.win32 : path23.posix;
+var pathOf2 = (flavor) => flavor === "win32" ? path25.win32 : path25.posix;
 function localForm(flavor, resolved) {
   if (typeof resolved !== "string" || resolved.length === 0 || resolved.length > OPENSPEC_LIMITS.directoryChars || resolved.includes("\x00"))
     return null;
@@ -16690,7 +17117,7 @@ function systemResolverDialect() {
     ...nodeDialect(),
     async executable(file) {
       try {
-        await fsp2.access(file, constants5.X_OK);
+        await fsp2.access(file, constants6.X_OK);
         return true;
       } catch {
         return false;
@@ -16975,7 +17402,7 @@ ${s === null ? "gone" : [s.kind, s.dev, s.ino, s.size, s.ctimeNs, s.birthtimeNs,
 }
 
 // service/openspec-cli.ts
-var pathOf3 = (flavor) => flavor === "win32" ? path24.win32 : path24.posix;
+var pathOf3 = (flavor) => flavor === "win32" ? path26.win32 : path26.posix;
 function storeArguments(store) {
   return store === null ? [] : ["--store", store];
 }
@@ -17357,8 +17784,8 @@ function createCommandRunner(options) {
     const systemRoot = lookup(env, flavor, "SystemRoot");
     if (!isSupportedDirectory(systemRoot, "win32"))
       return null;
-    const folder = path24.win32.join(systemRoot, "System32");
-    const tool = path24.win32.join(folder, "taskkill.exe");
+    const folder = path26.win32.join(systemRoot, "System32");
+    const tool = path26.win32.join(folder, "taskkill.exe");
     let found;
     try {
       found = await stopFs.lstat(tool);
@@ -17914,7 +18341,7 @@ function formatOpenSpecDiagnostic(event) {
 import { randomBytes as randomBytes4 } from "node:crypto";
 import { homedir as homedir5 } from "node:os";
 import { promises as fsp3, realpath as realpathCallback3 } from "node:fs";
-import path25 from "node:path";
+import path27 from "node:path";
 var codeOf2 = (error) => typeof error === "object" && error !== null && typeof error.code === "string" ? error.code : "";
 function nodeRunFs() {
   const win = process.platform === "win32";
@@ -17968,7 +18395,7 @@ function runtimeEnvironmentFromProcess(protectedFolders, env = process.env, plat
     result.localAppData = env.LOCALAPPDATA;
   return result;
 }
-var pathOf4 = (flavor) => flavor === "win32" ? path25.win32 : path25.posix;
+var pathOf4 = (flavor) => flavor === "win32" ? path27.win32 : path27.posix;
 var foldCase = (flavor, value) => flavor === "win32" ? value.toLowerCase() : value;
 var samePath2 = (flavor, a, b) => foldCase(flavor, a) === foldCase(flavor, b);
 function localForm2(flavor, resolved) {
@@ -18385,7 +18812,7 @@ function createRunFolders(options) {
 }
 
 // service/openspec-protected.ts
-import path26 from "node:path";
+import path28 from "node:path";
 var PROTECTED_FOLDERS_UNAVAILABLE = "agent-progress-protected-folders-unavailable";
 var printed = false;
 var printOnce = (code) => {
@@ -18397,7 +18824,7 @@ var printOnce = (code) => {
 function protectedFolders(env = process.env, report = printOnce) {
   try {
     const binding = readManagedBinding(env);
-    return [path26.dirname(managedBindingFile(env)), managedDefaultStoreRoot(managedSourceRoots(env).dataRoot), ...binding ? [path26.dirname(binding.database)] : []];
+    return [path28.dirname(managedBindingFile(env)), managedDefaultStoreRoot(managedSourceRoots(env).dataRoot), ...binding ? [path28.dirname(binding.database)] : []];
   } catch (error) {
     report(error instanceof ManagedBindingError || error instanceof PlatformError ? error.code : PROTECTED_FOLDERS_UNAVAILABLE);
     throw error;
@@ -18409,6 +18836,8 @@ var COMMAND_SHUTDOWN_BOUND_MS = 2500;
 var SHUTDOWN_BOUND_MS = 4000;
 if (isSetupRequestWorker()) {
   runSetupRequestWorker();
+} else if (isCompactionWorker()) {
+  runCompactionWorker();
 } else {
   let setup;
   let marks;

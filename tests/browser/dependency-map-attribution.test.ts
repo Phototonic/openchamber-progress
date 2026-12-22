@@ -119,6 +119,7 @@ test('map proof: revision, delegation, latest child, scope and roster independen
       'another child running': v => { row(v).childSessionId = 'other'; },
       'missing latest mark / old service': v => { delete (row(v) as Partial<ReturnType<typeof row>>).latestForChild; },
       'unloaded latest': v => { row(v).latestForChild = false; },
+      'run replaced by a newer record': v => { row(v).latestForChild = false; row(v).superseded = true; },
       'conflicting latest': v => { v.runs!.more = [{ ...row(v), id: 'duplicate' }]; },
       'latest mark disagrees with execution order': v => { const r = structuredClone(row(v)); r.id = 'newer'; r.latestForChild = false; r.ran.startedAt! += 100; v.runs!.more = [r]; },
       'failed run read': v => { v.runs!.state = 'error'; },

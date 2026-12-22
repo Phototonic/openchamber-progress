@@ -1,16 +1,17 @@
 {
   "name": "openchamber-agent-progress-probe",
-  "version": "1.12.2",
+  "version": "1.13.0",
   "private": true,
   "license": "MIT",
   "type": "module",
   "openchamber": {
     "apiVersion": 1,
-    "engines": { "openchamber": ">=2.8.2" },
+    "engines": { "openchamber": ">=2.10.2" },
     "contributes": {
       "opencodePlugin": "build/companion",
       "tools": [
-        { "match": "agent_progress_report", "name": "Agent progress report", "icon": "list-check-2", "output": "text" }
+        { "match": "agent_progress_report", "name": "Agent progress report", "icon": "list-check-2", "subtitle": "{output.title} {output.done}", "output": "card",
+          "card": { "label": "{output.done} done", "title": "{output.title}", "open": { "label": "Open", "item": "{output.plan} {output.rev}" } } }
       ],
       "panel": { "id": "agent-progress-probe", "name": "Agent progress", "icon": "checkbox-circle", "entry": "ui/panel/index.html", "mobile": true },
       "statusSection": { "entry": "ui/status/index.html", "title": "Agent progress", "height": 160 },
@@ -24,7 +25,7 @@
       "mentions": { "label": "Agent progress" },
       "marks": true,
       "attach": false,
-      "capabilities": ["sessions"],
+      "capabilities": ["sessions", "knowledge", "workflows"],
       "service": { "entry": "build/service/main.js", "runtime": "host", "permissions": { "exec": ["openspec", "node", "taskkill"] } },
       "sessionEvents": { "events": ["turn-finished", "turn-failed", "turn-started"] }
     }
@@ -38,6 +39,7 @@
     "build:all": "node --experimental-strip-types scripts/build-all.ts",
     "build": "bun run build:all",
     "verify:host": "node --experimental-strip-types scripts/verify-host.ts",
+    "verify:newest": "node --experimental-strip-types scripts/verify-newest.ts",
     "promote": "node --experimental-strip-types scripts/promote.ts",
     "package": "bun run build:all && node --experimental-strip-types scripts/package.ts",
     "verify:package": "bun run build:all && node --experimental-strip-types scripts/verify-package.ts",
@@ -46,8 +48,8 @@
     "check": "bun run build:all && bun run typecheck && node --experimental-strip-types --test tests/backend/*.test.ts && node --experimental-strip-types scripts/package.ts && node --experimental-strip-types scripts/verify-package.ts"
   },
   "dependencies": {
-    "@openchamber/sdk": "2.9.0",
-    "@opencode/plugin": "2.4.5",
+    "@openchamber/sdk": "2.11.1",
+    "@opencode/plugin": "2.5.1",
     "markdown-it": "15.0.3"
   },
   "overrides": {

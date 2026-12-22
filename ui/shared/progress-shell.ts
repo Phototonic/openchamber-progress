@@ -1,5 +1,5 @@
 // The frame around a plan reading: its header, Settings and More menus, summary dialog and temporary panels.
-import type { SummaryMode, SummaryView, ViewContext } from './app.ts';
+import type { Handoff, SummaryMode, SummaryView, ViewContext } from './view-context.ts';
 import { languageMessages, resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { coverageFor } from './live.ts';
 import { participants, summarize, type PlanView } from './model.ts';
@@ -13,6 +13,7 @@ import { planSpanLabel } from './reported-durations-view.ts';
 import { turnObservationFor, turnObservationText, type TurnObservationView } from './turn-observation.ts';
 import { completionOffer, dependencyTasksOf, NO_OFFER, type CompletionOffer } from './completion-view.ts';
 import { age, button, el, markLineStarts, quietAge, testid } from './components.ts';
+import { recovers } from './focus-handoff.ts';
 import { quietAbout } from './notices.ts';
 import { planHeader, planLocation, planStatusLine, progressBlock, shellCopy, surfaceViewSwitch, type ListFilter } from './plan-header.ts';
 import { linkedWorkChips, navButton } from './plan-links.ts';
@@ -40,6 +41,8 @@ export class ProgressShell {
   }
   /** The part of the reading key that is not the plan: what the OpenSpec panel lives and dies with. */
   private base = '';
+  /** Nothing was read yet, or nothing is recorded: the reading so far, whose Setup or Troubleshooting outlives the first plan. */
+  private awaited: { context: string; store: string } | null = null;
   private menu: ReturnType<typeof moreMenu> | null = null;
   private settings: ReturnType<typeof moreMenu> | null = null;
   private focus: 'heading' | 'more' | 'settings' | 'document' | 'document-heading' | null = null;
@@ -54,16 +57,16 @@ export class ProgressShell {
   private go: ((view: DetailView) => void) | null = null;
   private review: { key: string; revision: number | null } | null = null;
   private newHistory = false;
-  reset(keepSetup = false, keepOpenSpec = false) {
+  reset(keepSetup = false, keepOpenSpec = false, keepPanel = false) {
     // Same-reading data refreshes (including capture changes) keep Setup usable.
     // Reconcile still closes Setup and More if the account, authority or selection changes.
     // The OpenSpec panel belongs to the session and the worktree, not to the plan, so a refresh or a plan appearing keeps it too:
     // the reading ends only when its own context does.
     const keepChanges = this.panel === 'openspec' && (keepSetup || keepOpenSpec);
     if (keepSetup && this.panel === 'setup') this.closePanel?.('setup');
-    else if (!keepChanges) { this.setPanel(null); this.closePanel = undefined; }
+    else if (!keepChanges && !keepPanel) { this.setPanel(null); this.closePanel = undefined; }
     if (!keepSetup) { this.key = ''; this.menu?.dispose(); this.menu = null; this.settings?.dispose(); this.settings = null; }
-    this.review = null; this.newHistory = false; this.focus = null; this.previousView = 'list'; this.go = null;
+    this.review = null; this.newHistory = false; if (!keepPanel) this.focus = null; this.previousView = 'list'; this.go = null;
   }
   get activePanel() { return this.panel; }
   /** An action that opens a surface panel for this reading, as the Settings menu does; it does nothing once the reading changes. */
@@ -72,10 +75,18 @@ export class ProgressShell {
     return () => this.open(vc, kind, key, openPanel, from);
   }
   /** Reconcile selection before callers decide which view is active, not only during paint. */
-  reconcile<U>(vc: ViewContext<U>, plan: PlanView | null, options: { board?: boolean; scope?: string } = {}) {
+  reconcile<U>(vc: ViewContext<U>, plan: PlanView | null, options: { board?: boolean; scope?: string; awaiting?: boolean } = {}) {
     const base = JSON.stringify([vc.ctx.connection?.account, vc.identity, options.board ? null : vc.session?.id, options.scope]);
     const key = JSON.stringify([vc.ctx.connection?.account, vc.identity, options.board ? null : vc.session?.id, options.scope, plan?.key]);
-    if (key !== this.key) { this.reset(false, base === this.base); this.key = key; this.base = base; }
+    // The first list, or the first plan where there was none, takes nothing away from Setup or Troubleshooting.
+    const context = JSON.stringify([vc.ctx.connection?.account, options.board ? null : [vc.session?.id, vc.directory], options.scope]), store = vc.identity;
+    const lasting = this.panel === 'setup' || this.panel === 'troubleshooting';
+    if (key !== this.key) {
+      const arrived = lasting && this.awaited?.context === context && (!this.awaited.store || this.awaited.store === store);
+      this.reset(false, base === this.base, arrived); this.key = key; this.base = base;
+      // The rail's folder is not in the key: without a plan to replace, its change alone ends the panel here.
+    } else if (lasting && this.awaited && this.awaited.context !== context) this.setPanel(null);
+    this.awaited = options.awaiting ? { context, store } : null;
     this.board = !!options.board;
     // The reading the overlays belong to: a change of it closes whatever is open (docs/ui/shared.md Overlays).
     vc.overlay.setReading(this.key);
@@ -196,6 +207,8 @@ export class ProgressShell {
   }
   paint<U>(root: HTMLElement, vc: ViewContext<U>, plan: PlanView | null, options: {
     board?: boolean; scope?: string; picker?: HTMLElement | null;
+    /** Nothing was read yet, or nothing is recorded: for the rail, in its session. */
+    awaiting?: boolean;
     /** Board Archived plans: a historical reading keeps its lifecycle badge and no state word. */
     archived?: boolean;
     /** Rail only: its More (with Hide quiet plans and Settings, also without a plan) goes into `railActions`. */
@@ -204,6 +217,8 @@ export class ProgressShell {
     openPanel?: (kind: SurfacePanel) => void;
     /** Board search: the selection's own freshness observation. Otherwise the current list row's. */
     turn?: TurnObservationView | null;
+    /** The OpenChamber plans the session came from (session-plan-link.ts): the last fact of the meta line. */
+    origin?: HTMLElement | null;
     renderPanel: (kind: SurfacePanel) => HTMLElement;
     closePanel?: (kind: SurfacePanel) => void;
   }) {
@@ -297,6 +312,7 @@ export class ProgressShell {
       if (plan.sourceId !== vc.env.boundSource) meta.append(warningBadge(say('From another OpenCode setup', vc.env.locale), 'info'));
       if (vc.env.unverifiedSources.has(plan.sourceId)) meta.append(warningBadge(say('OpenCode install not connected', vc.env.locale)));
       if (linked && !(lead && options.railActions)) meta.append(linked);
+      if (options.origin) meta.append(options.origin);
       markLineStarts(meta);
       // Turn observation (docs/ui/plan-header.md): only for a current successful reading with recording on.
       const turn = !vc.failure && vc.read?.captureEnabled !== false ? turnObservationFor(plan, options.turn === undefined ? plan.turnObservation : options.turn) : null;
@@ -348,6 +364,12 @@ export class ProgressShell {
   }
 }
 
+/** The text is read again in its open dialog: focus rests on the status line, then goes to the dialog's heading. */
+const SUMMARY_RECOVERY: Handoff = {
+  waiting: root => root.querySelector<HTMLElement>('[data-testid="summary-status"]'),
+  heading: root => root.querySelector('[data-testid="summary-text"]') ? root.querySelector<HTMLElement>('[data-overlay-heading]') : null,
+};
+
 /**
  * The body of the summary dialog, opened from More (Copy update, Handoff note). Plain selectable
  * Markdown; async state and all action authority stay in the controller. The dialog's own Close
@@ -382,7 +404,7 @@ function summaryBody(view: SummaryView, state: NonNullable<SummaryView['preview'
   }
   const controls = el('div', 'ap-row');
   action(controls, 'summary-copy', say('Copy Markdown', locale), view.copy, state.text === null || state.copying);
-  if (state.canRetry) action(controls, 'summary-retry', say('Retry', locale), view.retry);
+  if (state.canRetry) { const retry = action(controls, 'summary-retry', say('Retry', locale), view.retry); if (retry) recovers(retry, SUMMARY_RECOVERY); }
   if (state.canSummaryOnly) action(controls, 'summary-only', say('Preview summary only', locale), view.summaryOnly);
   out.push(controls);
   return out;

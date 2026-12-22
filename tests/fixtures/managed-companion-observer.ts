@@ -16,6 +16,15 @@ export default Plugin.define({id:'managed-fixture-observer',async setup(ctx){
     record({type:'context',session:e.sessionID,reportTool:Object.hasOwn(e.tools,'agent_progress_report'),guidance:e.system.join('\n').split('# Agent progress (companion)').length-1});
     if(existsSync(`${root}/jobs.json`))e.system.push({type:'text',text:`MANAGED_FIXTURE_ID:${e.sessionID}`});
   });
+  // OpenCode can run a child in the background: its call then returns, and the companion binds the child, while the child
+  // still runs. Release QA holds that return here, before the companion's own hook, so that the reservation stays observable.
+  await ctx.tool.hook('execute.after',async e=>{
+    if(e.tool!=='subagent')return;
+    for(const end=Date.now()+30000;existsSync(`${root}/hold-binding`);){
+      if(Date.now()>=end)throw new Error('Synthetic binding barrier deadline');
+      await new Promise(r=>setTimeout(r,25));
+    }
+  });
   await ctx.tool.hook('execute.after',e=>{
     if(e.tool!=='agent_progress_report')return;
     let receipt:{rev?:number;error?:string}={};try{receipt=JSON.parse((e as any).result?.content??'{}');}catch{}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
+import type { ViewContext, ViewSpec } from '../../ui/shared/view-context.ts';
 import { EMPTY_LIVE } from '../../ui/shared/live.ts';
 import type { PlanView } from '../../ui/shared/model.ts';
 import { contextScope } from '../../ui/shared/scope.ts';
@@ -34,7 +34,7 @@ test('actual Status height: each disclosure layout requests once; repaints and r
     },
     afterAnimationFrames: (_n: number, fn: () => void) => { const j = { fn, live: true }; jobs.push(j); return () => { j.live = false; }; },
   }) } });
-  const vc = { host: { setHeight: async (h: number) => { sent.push(h); frame = h; } } } as ViewContext<Ui>;
+  const vc = { ctx: {}, host: { setHeight: async (h: number) => { sent.push(h); frame = h; } } } as ViewContext<Ui>;
   const setHeight = (n: FakeElement, height: number) => { n.box = { ...n.box, height }; };
   const root = () => { const n = page.el('main'); setHeight(n, 200); return n; };
   let previous = root();

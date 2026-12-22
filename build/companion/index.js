@@ -7414,7 +7414,12 @@ var CredentialInfo = Struct({
   id: ID2,
   label: String5,
   method: Literals(["key", "oauth", "external"]),
-  status: optional3(Status)
+  status: optional3(Status),
+  experimental: optional3(Struct({
+    identity: optional3(String5).annotate({
+      description: "Experimental: may change without compatibility guarantees. The identity this sign-in belongs to, shared by every provider and MCP server that uses it, so removing it signs all of them out."
+    })
+  }))
 }).annotate({ identifier: "Connection.CredentialInfo" });
 var EnvInfo = Struct({
   type: Literal2("env"),
@@ -7713,7 +7718,12 @@ var Info5 = Struct({
   activation: Activation,
   package: Package,
   compatibility: ProviderCompatibility.pipe(optional3),
-  ...Overlays
+  ...Overlays,
+  experimental: Struct({
+    identity: String5.pipe(optional3).annotate({
+      description: "Experimental: may change without compatibility guarantees. The configured identity whose token this provider sends, independent of integrationID."
+    })
+  }).pipe(optional3)
 }).annotate({ identifier: "Provider.Info" }).pipe(statics(() => ({
   empty: (id) => ({ id, name: id, activation: "auto", package: "" })
 })));
@@ -7731,6 +7741,12 @@ var FreeformFormat = Literals(Freeform.members.map((member) => member.fields.typ
   identifier: "Tool.FreeformFormat"
 });
 var CallID = String5.pipe(brand("Tool.CallID"));
+
+class RegistrationError extends TaggedError3()("Tool.RegistrationError", {
+  name: String5,
+  message: String5
+}) {
+}
 
 class Error4 extends TaggedError3()("Tool.Error", {
   message: String5,
@@ -7822,6 +7838,10 @@ var Speed = Struct({
   id: String5,
   faster: Boolean3
 }).annotate({ identifier: "Model.Speed" });
+var Promotion = Struct({
+  factor: Finite,
+  until: String5
+}).annotate({ identifier: "Model.Promotion" });
 var Info6 = Struct({
   id: ID6,
   modelID: ID6,
@@ -7835,7 +7855,7 @@ var Info6 = Struct({
   ...Overlays2,
   capabilities: Capabilities,
   variants: ArraySchema(Variant),
-  experimental: Struct({ speed: Speed.pipe(optional3) }).pipe(optional3),
+  experimental: Struct({ speed: Speed.pipe(optional3), promotion: Promotion.pipe(optional3) }).pipe(optional3),
   time: Struct({
     released: Finite
   }),
@@ -7950,15 +7970,45 @@ var ID9 = String5.check(isStartingWith("art_")).pipe(brand("Artifact.ID"), annot
   create: () => schema.make("art_" + ascending())
 })));
 var ProviderID = Trim.check(isNonEmpty()).pipe(brand("Artifact.ProviderID"), annotate2({ identifier: "Artifact.ProviderID" }));
-var Capability = Literals(["static", "server-code", "sqlite", "durable-objects"]).annotate({
+var Capability = Literals([
+  "static",
+  "spa",
+  "server-code",
+  "sqlite",
+  "kv",
+  "blob",
+  "cron",
+  "durable-objects"
+]).annotate({
   identifier: "Artifact.Capability"
+});
+var Visibility = Literals(["local", "private", "public"]).annotate({
+  identifier: "Artifact.Visibility"
 });
 var Provider = Struct({
   id: ProviderID,
   name: String5,
   capabilities: ArraySchema(Capability),
+  audiences: ArraySchema(Visibility),
+  defaultAudience: Visibility,
   default: Boolean3
 }).annotate({ identifier: "Artifact.Provider" });
+var Binding = Struct({
+  name: String5,
+  kind: Literals(["sqlite", "kv", "blob"]),
+  migrations: ArraySchema(String5).pipe(optional3)
+}).annotate({ identifier: "Artifact.Binding" });
+var Cron = Struct({
+  schedule: String5,
+  path: String5.pipe(optional3)
+}).annotate({ identifier: "Artifact.Cron" });
+var Manifest = Struct({
+  assets: String5.pipe(optional3),
+  spa: Boolean3,
+  server: String5.pipe(optional3),
+  bindings: ArraySchema(Binding),
+  crons: ArraySchema(Cron)
+}).annotate({ identifier: "Artifact.Manifest" });
 var Time = Struct({
   created: Finite,
   updated: Finite
@@ -7970,17 +8020,21 @@ var Info8 = Struct({
   title: String5,
   entry: String5,
   url: String5,
+  visibility: Visibility.pipe(optional3),
   time: Time
 }).annotate({ identifier: "Artifact.Info" });
 var Content2 = Struct({
   info: Info8,
-  files: Record(String5, String5)
+  files: Record(String5, String5),
+  omitted: Record(String5, Finite),
+  source: Literals(["live", "snapshot"])
 }).annotate({ identifier: "Artifact.Content" });
 var CreateInput2 = Struct({
   title: String5,
   files: Record(String5, String5),
   entry: String5.pipe(optional3),
   provider: ProviderID.pipe(optional3),
+  visibility: Visibility.pipe(optional3),
   sessionID: SessionID.pipe(optional3)
 }).annotate({ identifier: "Artifact.CreateInput" });
 var UpdateInput = Struct({
@@ -8058,6 +8112,9 @@ class RemoteConfig extends Class3("Mcp.RemoteConfig")({
   url: String5,
   headers: Record(String5, String5).pipe(optional3),
   oauth: Union2([OAuthConfig, Literal2(false)]).pipe(optional3),
+  identity: String5.pipe(optional3).annotate({
+    description: "ID of an entry in `identities` whose token is sent as `Authorization: Bearer <token>`, instead of the server's own OAuth. Requires the identities flag."
+  }),
   disabled: Boolean3.pipe(optional3),
   codemode: Boolean3.pipe(optional3).annotate({
     description: "Expose this server's tools through Code Mode. Defaults to true."
@@ -8065,7 +8122,7 @@ class RemoteConfig extends Class3("Mcp.RemoteConfig")({
   timeout: TimeoutConfig.pipe(optional3),
   protocol: Protocol.pipe(optional3),
   pool: Boolean3.pipe(optional3).annotate({
-    description: 'Share one connection to this server across every directory that configures it identically, instead of one per directory. Only connections that negotiate the 2026-07-28 revision are shared; an unset "protocol" becomes "auto", and "legacy" never shares. Defaults to false.'
+    description: 'Share one connection to this server across every directory that configures it identically, instead of one per directory. Only connections that negotiate the 2026-07-28 revision are shared; an unset "protocol" becomes "auto", and "legacy" never shares. Defaults to true.'
   })
 }) {
 }
@@ -8120,18 +8177,21 @@ var ResourceCatalog = Struct({
   resources: ArraySchema(Resource),
   templates: ArraySchema(ResourceTemplate)
 }).annotate({ identifier: "Mcp.ResourceCatalog" });
+var Meta = Record(String5, Json2);
 var ResourceContentPart = Union2([
   Struct({
     type: Literal2("text"),
     uri: String5,
     text: String5,
-    mimeType: optional3(String5)
+    mimeType: optional3(String5),
+    _meta: optional3(Meta)
   }),
   Struct({
     type: Literal2("blob"),
     uri: String5,
     blob: String5,
-    mimeType: optional3(String5)
+    mimeType: optional3(String5),
+    _meta: optional3(Meta)
   })
 ]).pipe(toTaggedUnion("type"), annotate2({ identifier: "Mcp.ResourceContentPart" }));
 var ResourceContent = Struct({
@@ -8139,6 +8199,12 @@ var ResourceContent = Struct({
   uri: String5,
   contents: ArraySchema(ResourceContentPart)
 }).annotate({ identifier: "Mcp.ResourceContent" });
+var AppCallResult = Struct({
+  isError: Boolean3,
+  content: ArraySchema(Meta),
+  structuredContent: optional3(Json2),
+  _meta: optional3(Meta)
+}).annotate({ identifier: "Mcp.AppCallResult" });
 // node_modules/@opencode/schema/dist/pty.js
 var IDSchema2 = String5.check(isStartingWith("pty")).pipe(brand("PtyID"), annotate2({ identifier: "Pty.ID" }));
 var ID10 = IDSchema2.pipe(statics((schema) => {
@@ -10079,7 +10145,7 @@ function readManagedBinding(env = process.env) {
 }
 
 // shared/release.ts
-var RELEASE = "1.12.2";
+var RELEASE = "1.13.0";
 
 // shared/cleanup.ts
 import { DatabaseSync } from "node:sqlite";
@@ -11882,10 +11948,20 @@ function budgetReadRow(run) {
   }
   if (!fits())
     run.accepted = null;
-  const { latestForChild, ...stored } = run;
+  const { latestForChild, superseded, ...stored } = run;
   row(JSON.stringify(stored));
-  requireProgress(typeof latestForChild === "boolean" && fits(), "corrupt");
+  requireProgress(typeof latestForChild === "boolean" && typeof superseded === "boolean" && fits(), "corrupt");
 }
+var STATE = "json_extract(payload,'$.ran.state')";
+var SUPERSEDED = `(r.message IS NOT NULL AND json_extract(r.payload,'$.ran.state')='running' AND (
+  EXISTS(SELECT 1 FROM runs_rows d WHERE d.source=r.source AND d.child=r.child AND d.message IS NOT NULL AND d.id!=r.id
+    AND coalesce(json_extract(d.payload,'$._startEvent[1]'),CASE WHEN json_extract(d.payload,'$.ran.state')='running' THEN json_extract(d.payload,'$.ran.sequence') END)
+      >coalesce(json_extract(r.payload,'$._startEvent[1]'),json_extract(r.payload,'$.ran.sequence')))
+  OR EXISTS(SELECT 1 FROM runs_rows h WHERE h.source=r.source AND h.child=r.child AND h.message IS NULL AND h.terminal=1
+    AND json_extract(h.payload,'$.ran.endedAt')>json_extract(r.payload,'$.ran.startedAt')
+    AND NOT EXISTS(SELECT 1 FROM runs_candidates c WHERE c.source=h.source AND c.child=h.child
+      AND json_extract(c.payload,'$.start.at')>json_extract(h.payload,'$.ran.endedAt')
+      AND coalesce(json_extract(c.payload,'$.end.sequence'),-1)<json_extract(c.payload,'$.start.sequence')))))`;
 function captureState(enabled, f, now) {
   const capture = { enabled, state: f ? "last-known" : "unavailable", loss: f?.loss === 1 };
   if (f?.version === 2) {
@@ -11926,13 +12002,15 @@ function readRuns(db, binding, r, now = Date.now()) {
   const placeholders = scope.ids.map(() => "?").join(",");
   const where = `source=? AND parent IN (${placeholders})`;
   const args = [r.source, ...scope.ids];
-  const counts = db.prepare(`SELECT count(DISTINCT child) AS children,sum(message IS NOT NULL) AS runs,sum(message IS NULL) AS history,
-    sum(json_extract(payload,'$.ran.state')='running') AS running,sum(json_extract(payload,'$.ran.state')='succeeded') AS succeeded,
-    sum(json_extract(payload,'$.ran.state')='failed') AS failed,sum(json_extract(payload,'$.ran.state')='interrupted') AS interrupted,sum(json_extract(payload,'$.ran.state')='unknown') AS unknown FROM runs_rows WHERE ${where}`).get(...args);
+  const scoped = `scoped AS (SELECT r.*,${SUPERSEDED} AS superseded FROM runs_rows r WHERE ${where})`;
+  const counts = db.prepare(`WITH ${scoped} SELECT count(DISTINCT child) AS children,sum(message IS NOT NULL) AS runs,sum(message IS NULL) AS history,
+    sum(${STATE}='running' AND NOT superseded) AS running,sum(json_extract(payload,'$.ran.state')='succeeded') AS succeeded,
+    sum(json_extract(payload,'$.ran.state')='failed') AS failed,sum(json_extract(payload,'$.ran.state')='interrupted') AS interrupted,sum(json_extract(payload,'$.ran.state')='unknown') AS unknown FROM scoped`).get(...args);
   for (const key of ["children", "runs", "running", "succeeded", "failed", "interrupted", "unknown"])
     out.counts[key] = Number(counts[key] ?? 0);
   out.counts.historicalSessions = Number(counts.history ?? 0);
-  const useful = "coalesce((json_extract(payload,'$.ran.state')='running' OR (? IS NOT NULL AND (json_extract(payload,'$.planContext.plan')=? OR json_extract(payload,'$.accepted.plan')=? OR EXISTS(SELECT 1 FROM plans p,json_each(p.snapshot,'$.links') l WHERE p.source=runs_rows.source AND p.id=? AND json_extract(l.value,'$.sessionId')=runs_rows.child)))),0)";
+  const live = `(${STATE}='running' AND NOT superseded)`;
+  const useful = `coalesce((${live} OR (? IS NOT NULL AND (json_extract(payload,'$.planContext.plan')=? OR json_extract(payload,'$.accepted.plan')=? OR EXISTS(SELECT 1 FROM plans p,json_each(p.snapshot,'$.links') l WHERE p.source=runs_rows.source AND p.id=? AND json_extract(l.value,'$.sessionId')=runs_rows.child)))),0)`;
   const selection = `${out.view === "history" ? "NOT " : ""}${useful}`;
   const identityKey = hash3([r.storeId, binding, r.source, r.root, r.plan ?? null, r.cleanupRev ?? null, out.view]);
   let offset = 0;
@@ -11947,15 +12025,17 @@ function readRuns(db, binding, r, now = Date.now()) {
     requireProgress(obj(c) && Object.keys(c).length === 3 && c.key === identityKey && c.revision === out.revision && integer3(c.offset) && c.offset <= RUN_LIMITS.total, "conflict");
     offset = c.offset;
   }
-  const rows = db.prepare(`WITH ranked AS (SELECT *,row_number() OVER (PARTITION BY child ORDER BY
+  const rows = db.prepare(`WITH ${scoped},ranked AS (SELECT *,row_number() OVER child_evidence AS child_rank,first_value(superseded) OVER child_evidence AS replaced FROM scoped
+    WINDOW child_evidence AS (PARTITION BY child ORDER BY
       (message IS NOT NULL) DESC,
       CASE WHEN message IS NOT NULL THEN coalesce(json_extract(payload,'$.ran.startedAt'),at) ELSE coalesce(json_extract(payload,'$.ran.endedAt'),json_extract(payload,'$.ran.updatedAt')) END DESC,
       CASE WHEN message IS NOT NULL THEN at ELSE 0 END DESC,
       CASE WHEN message IS NOT NULL THEN coalesce(json_extract(payload,'$.ran.sequence'),-1) ELSE -1 END DESC,
-      (json_extract(payload,'$.ran.state')='running') DESC,at DESC,id) AS child_rank FROM runs_rows WHERE ${where})
-    SELECT CASE WHEN length(CAST(payload AS BLOB))<=4096 THEN payload END AS payload,child IS NOT NULL AND child_rank=1 AS latest
-    FROM ranked AS runs_rows WHERE ${selection} ORDER BY (json_extract(payload,'$.ran.state')='running') DESC,at DESC,id LIMIT ? OFFSET ?`).all(...args, r.plan ?? null, r.plan ?? null, r.plan ?? null, r.plan ?? null, RUN_LIMITS.page + 1, offset);
-  out.data = rows.slice(0, RUN_LIMITS.page).map((v) => ({ ...row(v.payload), latestForChild: v.latest === 1 }));
+      (json_extract(payload,'$.ran.state')='running') DESC,at DESC,id))
+    SELECT CASE WHEN length(CAST(payload AS BLOB))<=4096 THEN payload END AS payload,superseded,
+      child IS NOT NULL AND CASE WHEN replaced THEN message IS NULL ELSE child_rank=1 END AS latest
+    FROM ranked AS runs_rows WHERE ${selection} ORDER BY ${live} DESC,at DESC,id LIMIT ? OFFSET ?`).all(...args, r.plan ?? null, r.plan ?? null, r.plan ?? null, r.plan ?? null, RUN_LIMITS.page + 1, offset);
+  out.data = rows.slice(0, RUN_LIMITS.page).map((v) => ({ ...row(v.payload), latestForChild: v.latest === 1, superseded: v.superseded === 1 }));
   if (r.plan) {
     const snapshot = db.prepare(`SELECT CASE WHEN json_type(snapshot,'$.items')='array' AND json_array_length(snapshot,'$.items')<=1000
       AND json_type(snapshot,'$.links')='array' AND json_array_length(snapshot,'$.links')<=64 THEN
@@ -12333,6 +12413,8 @@ function routeTerminal(db, e, observed) {
   if (pending && pending.sequence > start.sequence && pending.sequence < e.sequence) {
     if (pending.at > e.at)
       loss(db);
+    else if (r.ran.endedAt === null)
+      refreshGapOutcome(db, r, e);
     return { handled: false };
   }
   const next = nextStart(db, start);
@@ -12752,6 +12834,102 @@ function delegationRevision(db, binding, intent, budget) {
 
 // shared/store-mutations.ts
 import path5 from "node:path";
+
+// shared/openspec.ts
+var OPENSPEC_LIMITS = {
+  replyBytes: 512 * 1024,
+  activeChangesPerPage: 8,
+  archivedChangesPerPage: 50,
+  filesPerChange: 200,
+  tasksPerChange: 1000,
+  walkEntries: 2000,
+  walkDepth: 8,
+  documentBytes: LIMITS.documentBytes,
+  directoryChars: 4096,
+  relativePathChars: 1024,
+  entryNameChars: 255,
+  commandDeadlineMs: 1e4,
+  requestDeadlineMs: 15000,
+  commandOutputBytes: 4 * 1024 * 1024,
+  concurrentCommands: 2,
+  manifestBytes: 64 * 1024,
+  scriptHeadBytes: 256,
+  executableHeadBytes: 64,
+  manifestSearchFolders: 3
+};
+if (OPENSPEC_LIMITS.replyBytes >= LIMITS.responseBytes)
+  throw new Error("OpenSpec reply budget must stay below the service reply limit");
+var TRUNCATION_MARK = "…";
+var TEXT_CAPS = {
+  label: 80,
+  artifactId: 128,
+  heading: 256,
+  taskText: 1024,
+  filePath: OPENSPEC_LIMITS.relativePathChars,
+  documentPage: 32 * 1024,
+  schemaName: 128
+};
+function capText(value, cap) {
+  if (!Number.isSafeInteger(cap) || cap < 1)
+    throw new RangeError("cap");
+  if (value.length <= cap)
+    return { text: value, truncated: false };
+  let end = cap - TRUNCATION_MARK.length;
+  if (end > 0 && /[\ud800-\udbff]/.test(value[end - 1]))
+    end -= 1;
+  return { text: value.slice(0, Math.max(0, end)) + TRUNCATION_MARK, truncated: true };
+}
+var encoder2 = new TextEncoder;
+var ROUTE_REASONS = [
+  "command-not-found",
+  "command-disabled",
+  "form-not-supported",
+  "version-not-tested",
+  "version-not-plain",
+  "version-mismatch",
+  "version-check-failed",
+  "link-not-created",
+  "runtime-folder-unusable",
+  "runtime-folder-in-root"
+];
+var VERSION_CHECK_FAILURES = ["command-failed", "command-timed-out", "output-too-large", "reply-unusable"];
+var INCOMPLETE_REASONS = [
+  ...VERSION_CHECK_FAILURES,
+  "request-timed-out",
+  "file-unreadable",
+  "file-oversized",
+  "file-not-text",
+  "file-linked",
+  "path-refused",
+  "schema-unresolved",
+  "schema-not-default",
+  "bound-reached",
+  "budget-reached"
+];
+var STATE_REASONS = [
+  "no-openspec-folder",
+  "openspec-folder-unusable",
+  "store-not-registered",
+  "stores-need-command",
+  "archived-from-files",
+  "recorded-path-ambiguous",
+  "moved-with-archive",
+  "source-unverified",
+  "store-unavailable"
+];
+var REASON_CODES = [...ROUTE_REASONS, ...INCOMPLETE_REASONS, ...STATE_REASONS, "conflict"];
+var FACT_ONLY_REASONS = new Set(["archived-from-files", "moved-with-archive", "stores-need-command", "recorded-path-ambiguous", "source-unverified"]);
+var FORBIDDEN_WIRE_KEYS = ["canonicalPath", "realPath", "resolvedPath", "absolutePath", "confinementBase", "rootPath", "runFolder", "linkPath", "linkSpellings"];
+var FORBIDDEN_REPLY_KEYS = [...FORBIDDEN_WIRE_KEYS, "directory"];
+var RUNTIME_FOLDER = {
+  name: "agent-progress-runtime",
+  runsName: "runs",
+  linkName: "openspec",
+  namePattern: /^[0-9a-f]{32}$/,
+  nameBytes: 16,
+  clearMarginMs: 60000
+};
+var RUN_FOLDER_CLEAR_AFTER_MS = OPENSPEC_LIMITS.requestDeadlineMs + RUNTIME_FOLDER.clearMarginMs;
 
 // shared/task-discovery.ts
 var tasks2 = "SELECT json_extract(value,'$.id') FROM json_each(NEW.snapshot,'$.items') WHERE json_extract(value,'$.kind')='task'";
@@ -13328,7 +13506,7 @@ function cancelPlan(db, readBinding, value) {
     return receipt;
   });
 }
-function applyMutation(db, readBinding, value, actor, capture, child, binding) {
+function applyMutation(db, readBinding, value, actor, capture, child, binding, card = false) {
   const r = parseRequest(value);
   requireProgress(r.op !== "read" && r.op !== "delegate");
   const hash = digest(canonical({ request: r, session: actor.sessionId, source: actor.sourceId, ...binding ? { binding } : {} }));
@@ -13531,7 +13709,7 @@ function applyMutation(db, readBinding, value, actor, capture, child, binding) {
       db.prepare("INSERT INTO sessions VALUES(?,?,?) ON CONFLICT(source,id) DO UPDATE SET actor=excluded.actor").run(actor.sourceId, child.sessionId, JSON.stringify(child));
     const contribution = { revision: p.revision, reporterSessionId: actor.sessionId, reporterAgent: actor.agent, attributedSessionId: r.attributed ?? actor.sessionId, mode: r.attributed ? "parent-relay" : "direct", itemIds: changed ?? [], reportedAt: now };
     db.prepare("INSERT INTO contributions VALUES(?,?,?,?)").run(actor.sourceId, r.plan, p.revision, JSON.stringify(contribution));
-    return saveReceipt({ plan: r.plan, rev: p.revision, structuralRev: p.structuralRevision, ...changed ? { changed } : {} });
+    return saveReceipt({ plan: r.plan, rev: p.revision, structuralRev: p.structuralRevision, ...changed ? { changed } : {}, ...card ? cardFacts(p) : {} });
     function saveReceipt(receipt) {
       save(receipt);
       pruneUploads(db, actor.sourceId, r.plan, receipt.rev);
@@ -13541,6 +13719,10 @@ function applyMutation(db, readBinding, value, actor, capture, child, binding) {
       receiptStatement.run(actor.sourceId, r.plan, r.oid, hash, JSON.stringify(receipt));
     }
   })();
+}
+function cardFacts(p) {
+  const { done, total } = countItems(p.items);
+  return { title: capText(p.title.replace(/\s+/g, " ").trim(), 80).text, ...total ? { done: `${done}/${total}` } : {} };
 }
 function assignmentIDs(p, ids) {
   requireProgress(new Set(ids).size === ids.length && ids.every((id) => p.items.some((i) => i.id === id && i.kind === "task")));
@@ -14813,7 +14995,7 @@ class Store {
     return cancelPlan(this.db, this.readBinding, value);
   }
   apply(value, actor, capture, child, binding) {
-    return this.transaction(true, () => applyMutation(this.db, this.readBinding, value, actor, capture, child, binding));
+    return this.transaction(true, () => applyMutation(this.db, this.readBinding, value, actor, capture, child, binding, true));
   }
 }
 
@@ -16225,6 +16407,7 @@ function setupLegacy(ctx, file) {
     return b;
   }, false);
 }
+var START_RETRY_MS = 5000;
 async function setupCompanion(ctx, read, managed) {
   let b, store, active = false, retired = false;
   const abort = new AbortController;
@@ -16232,6 +16415,8 @@ async function setupCompanion(ctx, read, managed) {
   let deactivate;
   let delegation;
   let firstContext;
+  let skill;
+  let retryAt = 0;
   let dormant;
   function alive() {
     return !retired && !abort.signal.aborted;
@@ -16279,11 +16464,14 @@ async function setupCompanion(ctx, read, managed) {
       return result;
     }
   }
-  async function cleanup() {
-    const pending = [delegation?.dispose(), deactivate?.(), dormant?.dispose()];
+  async function cleanup(keepDormant = false) {
+    const pending = [delegation?.dispose(), deactivate?.(), ...keepDormant ? [skill?.dispose()] : [dormant?.dispose()]];
     delegation = undefined;
     deactivate = undefined;
-    dormant = undefined;
+    skill = undefined;
+    firstContext = undefined;
+    if (!keepDormant)
+      dormant = undefined;
     try {
       await Promise.allSettled(pending);
     } finally {
@@ -16307,7 +16495,15 @@ async function setupCompanion(ctx, read, managed) {
       if (!selected)
         return false;
       b = selected;
-      store = new Store(b.database);
+      const locked = () => {
+        retryAt = performance.now() + START_RETRY_MS;
+        return new ProgressError("busy");
+      };
+      try {
+        store = new Store(b.database);
+      } catch (e) {
+        throw storageError(e).code === "busy" ? locked() : e;
+      }
       try {
         verifyStore(store, b);
         store.bindReads(b.source.id, b.source.verified);
@@ -16315,7 +16511,7 @@ async function setupCompanion(ctx, read, managed) {
           requireProgress(alive(), "storage");
           requireProgress(canonical(read()) === canonical(b), "binding");
         };
-        await ctx.skill.transform((editor) => editor.add({ id: ID12.make("agent-progress"), name: Name2.make("Agent progress"), description: "Load when writing, receiving or coordinating a plan, and before dispatching sub-agents.", path: Info12.fields.path.make(fileURLToPath2(new URL("./SKILL.md", import.meta.url))), content: GUIDANCE }));
+        skill = await ctx.skill.transform((editor) => editor.add({ id: ID12.make("agent-progress"), name: Name2.make("Agent progress"), description: "Load when writing, receiving or coordinating a plan, and before dispatching sub-agents.", path: Info12.fields.path.make(fileURLToPath2(new URL("./SKILL.md", import.meta.url))), content: GUIDANCE }));
         check();
         const control = store.db.prepare("SELECT enabled FROM meta WHERE singleton=1");
         deactivate = await registerActivation(ctx, b.source, () => {
@@ -16345,6 +16541,10 @@ async function setupCompanion(ctx, read, managed) {
         active = true;
         return true;
       } catch (e) {
+        if (alive() && storageError(e).code === "busy") {
+          await cleanup(true);
+          throw locked();
+        }
         retired = true;
         abort.abort();
         await cleanup();
@@ -16362,7 +16562,7 @@ async function setupCompanion(ctx, read, managed) {
   }
   try {
     dormant = await ctx.session.hook("context", async (event) => {
-      if (active || !alive())
+      if (active || !alive() || performance.now() < retryAt)
         return;
       try {
         if (await initialize())
@@ -16467,7 +16667,12 @@ async function setupCompanion(ctx, read, managed) {
       guard();
       return { protocolVersion: 2, version: managed ? RELEASE : b.version, storeId: b.storeId, sourceId: b.source.id, captureEnabled: store.list({ limit: 1 }).captureEnabled, toolAvailable: !!tool, codemodeDisabled: tool?.options?.codemode === false };
     } });
-    await initialize();
+    try {
+      await initialize();
+    } catch (e) {
+      if (!alive() || !(e instanceof ProgressError) || e.code !== "busy")
+        throw e;
+    }
     return async () => {
       retired = true;
       abort.abort();
