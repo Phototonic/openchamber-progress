@@ -227,7 +227,7 @@ test('pending delegation conflict carries the parallel recipe without replacing 
   assert.deepEqual(await f.report({...first,oid:'second'}),{error:'conflict',hint:PARALLEL_DELEGATION_HINT});
   assert.equal((await f.report(first)).delegation.state,'pending');
   assert.deepEqual(await f.report({...first,oid:'stale',rev:0}),{error:'conflict',rev:1},'unrelated revision conflicts do not claim a pending-intent cause');
-  assert.ok(parts(await f.next())[0].text.includes(PARALLEL_DELEGATION_HINT));
+  assert.ok(parts(await f.next())[0].text.includes('agent-progress-coordination before delegating'));
 }));
 
 for(const recovery of ['redeclare','link','binding'] as const)

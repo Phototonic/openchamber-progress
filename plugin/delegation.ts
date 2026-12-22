@@ -3,7 +3,7 @@ import type { Store } from '../shared/store.ts';
 import type { Actor } from '../shared/progress.ts';
 import { createRunCapture } from './subagent-runs.ts';
 
-export const PARALLEL_DELEGATION_HINT='For parallel assignments, give each op=delegate a distinct label and disjoint tasks. Start your native subagent description with its exact [ap:LABEL] prefix (e.g. [ap:lint] Check lint); the label selects intent, not child identity. Do not mix labelled and unlabelled declarations. When labels are unsupported, do not strip the field and retry: explicitly link each verified returned child, or deliberately use the single unlabelled workflow.';
+export { PARALLEL_DELEGATION_HINT } from './guidance.ts';
 
 /** Durable next-dispatch authority and passive capture share one hook/event owner.
  * Call IDs, not assistant-message census or elapsed time, reserve intent. */

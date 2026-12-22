@@ -62,7 +62,7 @@ test('description keeps the checklist and executable prerequisite example inside
     assert.ok(example && example.index + example[0].length <= 2048);
     assert.ok(JSON.parse(example[1]).items[1].dependencies.length);
     for (const text of [f.skill.content]) assert.ok(text.startsWith(REPORT_CHECKLIST));
-    assert.match(f.skill.description, /writing, receiving or coordinating a plan.*before dispatching sub-agents/);
+    assert.match(f.skill.description, /before the first progress report of a plan you write, receive or coordinate, OpenSpec changes included/);
   });
 });
 
