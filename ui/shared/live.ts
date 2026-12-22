@@ -200,14 +200,19 @@ const ACTIVE = new Set<Activity>(['running', 'retrying', 'waiting-permission', '
 /** Transition records per session stream: the host lists at most 2,000 sessions. */
 const SEEN_LIMIT = 4000;
 
+/** OpenChamber accepts this many live subscriptions per frame, counted over every kind. */
+export const HOST_SUBSCRIPTIONS = 32;
+/** Kept free of workspace streams: one for project knowledge and one for workflow runs (host-reads.ts). */
+export const RESERVED_SUBSCRIPTIONS = 2;
+
 type Unsub = () => void;
 type Subscription = { release: Promise<Unsub | null> };
 type WorkspaceHost = Pick<HostClient, 'onProjects' | 'onWorktrees' | 'onSessions'>;
 
 /**
- * One projects stream, at most maxSessions session streams, and the remaining slots
- * (of 32) for configured-project worktree discovery. Discovery never opens projects or
- * subscribes to all sessions. Unwatched projects remain unknown, not negative evidence.
+ * One projects stream, at most maxSessions session streams, and the remaining unreserved
+ * slots for configured-project worktree discovery, in the host's project order. Discovery never
+ * opens projects or subscribes to all sessions. Unwatched projects remain unknown, not negative evidence.
  */
 export class LiveWorkspace {
   private snap: LiveSnapshot = { ...EMPTY_LIVE, worktrees: new Map(), sessions: new Map() };
@@ -286,7 +291,7 @@ export class LiveWorkspace {
       });
     }
     const projects = this.snap.projects;
-    const discover = projects.slice(0, 31 - this.maxSessions).map((p) => p.id);
+    const discover = projects.slice(0, HOST_SUBSCRIPTIONS - RESERVED_SUBSCRIPTIONS - 1 - this.maxSessions).map((p) => p.id);
     const wanted = this.wanted.filter((id) => projects.some((p) => p.id === id));
     const keep = wanted.slice(0, this.maxSessions);
     const capped = wanted.slice(this.maxSessions);

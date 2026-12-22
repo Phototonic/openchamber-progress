@@ -180,7 +180,7 @@ export interface ReadingView extends ReadingState {
 
 export interface ViewSpec<U> {
   surface: Surface;
-  /** Session stream budget; remaining host slots are used for worktree discovery (total ≤32). */
+  /** Session stream budget; live.ts gives the remaining unreserved host slots to worktree discovery. */
   maxSessionSubscriptions: number;
   initialUi: () => U;
   /** Server-side list scope for the current context; null reads health only. */

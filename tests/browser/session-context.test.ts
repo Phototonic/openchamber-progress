@@ -454,7 +454,7 @@ test('native manifest action adds no payload or capability and leaves both backg
     { id: 'insert-handoff', label: 'Insert handoff', where: 'session', mode: 'background' },
     { id: 'insert-progress-update', label: 'Insert progress update', where: 'session', mode: 'background' },
   ]);
-  assert.deepEqual(manifest.capabilities, ['sessions']); assert.deepEqual(manifest.background, { entry: 'background/index.html' });
+  assert.deepEqual(manifest.capabilities, ['sessions', 'knowledge', 'workflows']); assert.deepEqual(manifest.background, { entry: 'background/index.html' });
 });
 
 test('a previously readable action clears data when access or setup is withdrawn, not a stale alternate source', async () => {

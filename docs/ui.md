@@ -52,8 +52,35 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `plan-detail.ts`, `plan-header.ts`, `plan-links.ts`, `task-rows.ts`, `completion-view.ts` | One plan's task list, heading, sessions and rows |
 | `document-view.ts`, `history-view.ts`, `notices.ts`, `view-copy.ts` | Document, History, loading and failure notices, and their words |
 | `live.ts`, `scope.ts`, `census*.ts`, `runs.ts`, `subagents.ts` | Host sessions, placement and sub-agents |
+| `host-reads.ts` | OpenChamber's own project knowledge and workflow runs |
 | `dependency-map*.ts` | Map logic, layout, interaction and renderer |
 | `search*.ts`, `cleanup*.ts`, `inbox*.ts`, `change-digest*.ts`, `capture-comparison*.ts`, `return-summary*.ts`, `summary.ts` | One feature each: logic, and its view where split |
 | `openspec*.ts` | OpenSpec model, shell and its four views |
 | `setup*.ts`, `managed-copy.ts`, `storage-care.ts`, `reporting-health*.ts` | Setup, its Storage part and Troubleshooting |
 | `i18n.ts`, `language.ts`, `format.ts` | Language and formatting |
+
+## Host subscriptions
+
+OpenChamber accepts 32 live subscriptions per frame, counted over every kind, and refuses the next one.
+`live.ts` uses at most 30: one for the project list, the surface's session streams (Board 16, sidebar 4,
+Work status 2) and the rest for finding worktrees. The other two (`RESERVED_SUBSCRIPTIONS`) stay free for
+one project's knowledge and one session's workflow runs.
+
+Worktrees are therefore looked up for the first 13 configured projects on the Board, 25 in the sidebar and
+27 in Work status, in OpenChamber's project order. For a later project, a plan recorded in one of its linked
+worktrees is matched to it only through a session the host lists; otherwise its project stays unknown.
+Plans recorded in the project's main folder are not affected.
+
+## Project knowledge and workflow runs
+
+`host-reads.ts` is the only place that calls these host reads. It checks and bounds every snapshot.
+
+- `watchKnowledge` and `watchWorkflowRuns` follow **one** project or session, the one on screen, and hold one
+  slot each. Changing it drops the old data at once and ignores late replies. Dispose them with the frame,
+  and call `restart` wherever `LiveWorkspace.restart` is called.
+- A reading says what it is: `loading`, `ready`, `failed` (with the last data, if the host kept any),
+  `unavailable` (workflows are switched off), `missing` (project or session gone), `not-approved` or
+  `unsupported`. Show "none" only when `provenEmpty` is true.
+- `coverage` is `partial` when entries are missing and `unproven` when the host does not vouch for the list.
+- A project ID encodes the project's folder path. Never put one in a handoff, an export, a log, a URL or
+  stored state, and never show the host's own error message.

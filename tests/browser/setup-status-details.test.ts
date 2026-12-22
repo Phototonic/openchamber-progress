@@ -105,9 +105,9 @@ for (const action of ['managed-enable', 'managed-disable', 'managed-migrate'] as
 // Surfaces that reuse the shared copy: the catalogs and the support summary are pinned to their text
 // before this change (sha-256 of the JSON), so any edit to them is deliberate.
 const PINS = {
-  en: '1b39f3079840eca50146dd25ef5af7b792169d671cc4bb0d0b47734ebdcd84ac',
-  ru: 'c004063039a5daeed35c1f4fbe008a08f2f1e2e731de516ff6b76037af2c8177',
-  'zh-CN': 'a8642f7f936104f2529bb0d06439c1e8b7b06b82d345fdfbd56aef1a6411bbd4',
+  en: '0dde55339d357e2252b223c3db4c0a086f4b0f8b79d714d00660d2159a8f90b2',
+  ru: '388aac2c83ed6dfb23a3cf823853ed2bdc04c46483345bc499b96a10e1757a4a',
+  'zh-CN': '30ddcbb8a8a41e0726d71728f8ff277aff814a12f835206841d299126d1fb248',
 } as const;
 for (const locale of LOCALES) test(`shared managed copy ${locale} (Advanced details, Reporting health, review steps) is byte-for-byte unchanged`, () => {
   assert.equal(hash(copy.managedCopy(locale)), PINS[locale]);
@@ -123,15 +123,15 @@ test('the copied support summary is byte-for-byte unchanged', () => {
 // The review and confirmation steps: the whole card's text, per action and language, pinned to what it
 // read before this change (sha-256 of the node lines).
 const CARD_PINS: Record<string, string> = {
-  'managed-enable/en': 'f2b21f6abb94e0cd7bae6f0f0044cae1ad1a026f2b6f4bb12d84e38e4b3df044',
-  'managed-enable/ru': '3f2db1542891febdd613b639133a2a20d2af5b6507a282ace4a05a91614b4972',
-  'managed-enable/zh-CN': '0a6b7049d01767c6395dfd1ca3eb42cd5bfbf5a9c563879154637eae699985b8',
-  'managed-disable/en': '668fd4e3eaa5d4a578e22fceef42aae74efe2f835d16337232fc72c77e3f5964',
-  'managed-disable/ru': 'e3618d5d3e1235453baf32459374989cf64160107e16857e9597ce2814a36c23',
-  'managed-disable/zh-CN': '9c907dd4136f05dbef8c46f5c5c6dfe2b5e0d2744703b1e9a74ed031a8b2443f',
-  'managed-migrate/en': '71a8344614c3a486d40c4aa8f31208bcc0b1160a074143a3a49620777b04ac4d',
-  'managed-migrate/ru': '1e9273be422b8d24ea8afade1c85b075fc2c1225083c43cf7c3cc8a8bf3662a2',
-  'managed-migrate/zh-CN': 'c59528fdb3dead7255bdc09963e95942a574bd17af77ee32ddbe38670edfb9cf',
+  'managed-enable/en': '65acee9c847ac6d77ea5b6c879c2a9d524b5420c9bb17c3e7a8efa9daf89a06a',
+  'managed-enable/ru': 'ccdc3f5808371b86a334ca8d583db4a403195aab29d2a695226ac4c830619e51',
+  'managed-enable/zh-CN': 'e5ec42ac5cc75dd6447f6f3c30113f37cd828389c1512dfeac299797d86135f8',
+  'managed-disable/en': '5390077570ba4ed02ec0d39da909ef3509dc45fa89f2461e61b1007ddb8ded60',
+  'managed-disable/ru': '09e6dddc2696dee561c705d010f82de4941f40880d29fcda2189c1bfbd60f25d',
+  'managed-disable/zh-CN': '8fab0491013761385c721a8abbd9b4d5532cbadb6880faa0f645ef18b8cecfcb',
+  'managed-migrate/en': '2fcf93e8bf2e53511d322842adee672aa47f5a4ba90d57cdc32412bf19ad89ba',
+  'managed-migrate/ru': '9f6aafaf7d45ee501642f98298def8965ff9162e25ba07ccc0e90fde5406459a',
+  'managed-migrate/zh-CN': '1d4de551c0695f27d6807baf60a83eca75f440ca4f53e517c7480dcd81d841d5',
 };
 for (const action of ['managed-enable', 'managed-disable', 'managed-migrate'] as const) for (const locale of LOCALES) test(`review card ${action}/${locale} reads byte-for-byte as before`, () => {
   const shown = renderSetup({locale, review: action, open: () => {}});

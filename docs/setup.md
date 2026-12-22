@@ -2,7 +2,7 @@
 
 ## Install, review, confirm
 
-Use **OpenChamber 2.8.2 or later**. Older hosts refuse this distribution; use an
+Use **OpenChamber 2.10.2 or later**. Older hosts refuse this distribution; use an
 earlier Agent Progress release supported by your host if you cannot update
 OpenChamber. Install Agent Progress through **Settings →
 Extensions**, using the repository Git URL or a release ZIP. No consumer build,
@@ -10,7 +10,13 @@ dependency installation or permanent global plugin is needed. Git installs execu
 the committed JavaScript. The extension contributes `build/companion`, including
 the existing report tool, inline skill and native guidance.
 
-Approval includes **Add a plugin to OpenCode** and **Allow and enable**. Plugin
+OpenChamber lists every permission in one dialog; **Allow and enable** approves all
+of them, and without it nothing of the extension runs. The dialog includes **Read
+project plans and todos** and **See workflow runs**. Agent Progress reads these only
+for the project and session on screen and changes nothing in them. Notes and agent
+memory stay private. See [what each permission is for](contracts.md#host-permissions).
+
+The dialog also includes **Add a plugin to OpenCode**. Plugin
 code runs inside OpenCode with the account's full access, like the extension's
 service. Declining approval or a host policy refusal is not bypassed. Installation
 approval alone does not authorize selecting existing progress data. Reports are
@@ -436,13 +442,34 @@ grants, scopes, installation storage, device language, private binding and histo
 Synthetic host account/settings records and the paused flag were retained too;
 this is not real integration/OAuth retention certification. Paused-state retention
 was additionally checked through an explicit updater-module call, not a UI offer.
-When an update requests an added capability, the host opens its approval dialog.
-**Not now does not roll back the package**: in the tested host the new files/version
-were already installed, while the new capability remained ungranted and its use
-was refused. **Review permissions → Allow and enable** grants it later. The
-release that adds OpenSpec reading is such an update: it widens the declared
-programs, so it needs the one review described in
-[OpenSpec changes](#openspec-changes-command-permission-and-runtime-folder).
+An update that asks for more needs one new approval, described next.
+
+### Approve new permissions after an update
+
+Version 1.13.0 needs OpenChamber 2.10.2 or later and asks for two more permissions: **Read project plans and todos** and
+**See workflow runs**. An update from a version before OpenSpec reading also adds the
+[programs the service may start](#openspec-changes-command-permission-and-runtime-folder).
+OpenChamber approves an extension as a whole, so **after the update Agent Progress is
+off until you approve it again**. When you press **Update** in Settings, OpenChamber
+opens the review straight away. If you closed it, or updated another way:
+
+1. Open **Settings → Extensions**. The **Agent progress** card says **Needs approval**.
+2. Open the card and choose **Review permissions**.
+3. Read the list and choose **Allow and enable**. The icon, the board and reporting come
+   back with your earlier plans. No new Setup is needed.
+
+Until then the sidebar icon, the board, the Work status section and the sidebar marks are
+gone. An Agent Progress panel that was open during the update only says **Loading...**.
+Agents cannot report, and what they do meanwhile is not recorded, so update when no agent
+is in the middle of a plan. **Not now** changes nothing else: the new version stays
+installed, the old one does not come back, and your progress history stays on disk.
+
+**Update OpenChamber to 2.10.2 or later first.** An older OpenChamber refuses the new
+version. OpenChamber 2.9.0 and later say which version is needed. OpenChamber 2.8.2 does
+not: its answer is only a list of permissions, starting with `contributes.capabilities may
+list`. Both mean the same: update OpenChamber, then try again. Until you do, the Agent
+Progress version you already have keeps working. The exception is a folder that you replace
+in place: change its files only after OpenChamber is updated.
 
 Agent Progress does not fetch version metadata or display its own update notice.
 The temporary update endpoint is no longer served. An older frame treats the 404
@@ -510,11 +537,8 @@ The release that adds OpenSpec reading declares the programs the service may
 start: `openspec`, `node` and `taskkill`. OpenChamber shows all three in its
 approval dialog under **Run a local service**. Because the host compares the
 approved scope as a whole, an installation approved for an earlier release must
-choose **Review permissions → Allow and enable** once after updating. Until it
-does, the host refuses the service and the progress views show their ordinary
-service-unavailable state, not an empty library; **Not now** does not roll the
-package back. The extension asks for no approval of its own, and no other host
-capability is added.
+[approve once more after updating](#approve-new-permissions-after-an-update).
+The extension asks for no approval of its own.
 
 What is actually started, and the only thing, is:
 
@@ -719,7 +743,7 @@ Follow [CONTRIBUTING](https://github.com/Phototonic/openchamber-progress/blob/ma
 for full-history disposable CI, nine-entry parity, SDK validation and release policy.
 Never clear existing archives to make CI run. Actual host folder/ZIP/Git and native
 runtime gates remain separate from portable checks. Use the isolated
-OpenChamber 2.8.2 web package's `build/server/lib/guests/install.js` for the
+OpenChamber 2.10.2 web package's `build/server/lib/guests/install.js` for the
 positive installer gates.
 
 ```sh

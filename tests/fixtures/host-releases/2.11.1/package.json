@@ -1,9 +1,9 @@
 {
-  "name": "host-release-2-8-2",
+  "name": "host-release-2-11-1",
   "version": "0.0.0",
   "private": true,
   "description": "Installs exactly one released OpenChamber web host for the host release checks. Install only through scripts/host-releases.ts, which verifies the archive first",
   "dependencies": {
-    "@openchamber/web": "file:openchamber-web-2.8.2.tgz"
+    "@openchamber/web": "file:openchamber-web-2.11.1.tgz"
   }
 }

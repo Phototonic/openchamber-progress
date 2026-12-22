@@ -18,10 +18,10 @@ contributors are in [CONTRIBUTING.md](../CONTRIBUTING.md#local-development).
 
 | Part | Version |
 | --- | --- |
-| OpenChamber | 2.8.2 or later. The installer enforces it. |
+| OpenChamber | 2.10.2 or later. An older one refuses the package and keeps the installed version; 2.8.2 does so with an [unclear message](setup.md#approve-new-permissions-after-an-update). |
 | OpenCode | 2.2.4 or later |
-| Build SDK | exactly `@openchamber/sdk` 2.9.0 |
-| Companion build | exactly `@opencode/plugin` 2.4.5 |
+| Build SDK | exactly `@openchamber/sdk` 2.10.2 |
+| Companion build | exactly `@opencode/plugin` 2.5.1 |
 
 - The versions are separate values. A newer build SDK does not raise the OpenChamber floor, and a newer
   plugin package does not raise the OpenCode requirement.
@@ -34,31 +34,25 @@ contributors are in [CONTRIBUTING.md](../CONTRIBUTING.md#local-development).
   certifies desktop builds, macOS, a relay, a remote host or a physical phone. The owner accepted the
   phone surfaces for release without a physical-phone check first.
 
-### Build SDK newer than the host floor
+### Build SDK and host floor
 
-Guests and service keep to the 2.8.2 host protocol. An offline comparison sent this extension's calls
-through both SDK versions and read them with the 2.8.2 schema:
-
-- Loading sends one message without being asked, `hello`. Nothing else follows a 2.8.2 `ready`.
-- The one difference is an undefined `messageId` in `open-session`, which 2.8.2 drops.
-- Both manifest parsers read the manifest the same way and derive the same grants.
-- The extension calls no feature added after 2.8.2. Do not add such a call without a fallback.
+Both are 2.10.2, the first OpenChamber version that knows both the project knowledge and the workflow run
+permission. When the SDK moves ahead of the floor again, compare its messages with the floor's schema and do not call a newer
+feature without a fallback.
 
 ### Companion build newer than the oldest OpenCode
 
-The companion bundles small parts of `@opencode/plugin` 2.4.5 and still targets OpenCode 2.2.4. Every
+The companion bundles small parts of `@opencode/plugin` 2.5.1 and still targets OpenCode 2.2.4. Every
 hook, event and registration it uses exists in 2.2.4. It does not read the optional tool details that
-newer versions add. The activation tests pass on both adapters, with a fake host.
-
-Both comparisons are contract checks, not host runs. Before a release, run the
-[host gates](../CONTRIBUTING.md#package-and-integration-checks).
+newer versions add. The [host release rehearsal](#host-release-rehearsal) runs it on 2.2.4.
+OpenChamber 2.10.2 itself is built with OpenCode 2.5.1 and also starts 2.2.4.
 
 ### Host release rehearsal
 
 [`bun run verify:host`](../CONTRIBUTING.md#rehearse-a-release-on-real-hosts) ran on Linux x64 on
-2026-12-22 against `dev` source for 1.12.2, updating from 1.12.0, with official release builds and
-without a network, browser or model. **OpenChamber 2.8.2 with OpenCode 2.2.4** (the oldest pair) and
-**OpenChamber 2.9.0 with OpenCode 2.4.5** each passed all 17 checks: folder, ZIP and Git installers,
+2026-12-22 against a test build of the 1.13 source, numbered 1.13.0 and updating from 1.12.2, with official
+release builds and without a network, browser or model. **OpenChamber 2.10.2 with OpenCode 2.2.4** (the oldest pair) and
+**OpenChamber 2.11.1 with OpenCode 2.6.6** each passed all 17 checks: folder, ZIP and Git installers,
 first install, update and uninstall on a running host, the native-only backend tests, and refusal of
 three damaged packages. The browser interface, desktop builds, Windows and macOS are not covered.
 
@@ -86,21 +80,35 @@ uses the real installer with one local repository. It does not certify network p
 Git server. The README gives a Git URL to copy, not an install button, because GitHub removes links with a
 custom scheme.
 
+### Project knowledge and workflow runs
+
+Both need OpenChamber 2.10.2 and one new approval; see
+[Approve new permissions after an update](setup.md#approve-new-permissions-after-an-update) and
+[Host permissions](contracts.md#host-permissions). Seen on isolated 2.10.2 web:
+
+- Approval is all or nothing. After the update the whole extension is off until the user approves it again:
+  no icon, board, service, companion or marks. The only sign is **Needs approval** on its card. To approve,
+  open **Settings → Extensions → Agent progress → Review permissions → Allow and enable**.
+- Workflow runs are `unavailable` while the workflow feature is off, and for a session on a paired machine
+  they are not supported.
+- Changing one frame's project, session or server can end its subscriptions without a message.
+- Step progress of a plan that an agent edits as a file appears on the next change in Project knowledge,
+  window focus or reconnect.
+
 ### Turn observation approval
 
 An update from a version without the turn subscription widens **Run a local service**: OpenChamber may
 tell the service that a turn starts, finishes or fails in any project. It is metadata only and does not
 ask to **Read what the agent says in the background**. Choose **Review permissions → Allow and enable**.
-Deferring does not roll back the update or restore the old approval, so views that need the service may
-be unavailable until then. Older services omit the note and older readers ignore it. Removing the feature
-leaves only a disposable cache; reports and the Store schema need no rollback.
+Deferring does not roll back the update or restore the old approval, so the extension stays off until
+then. Older services omit the note and older readers ignore it. Removing the feature leaves only a disposable cache; reports and the Store schema need no rollback.
 
 ### Sidebar marks
 
-OpenChamber derives the `marks` capability from `contributes.marks`. An update from 1.8.0 asks for one
-approval; deferring keeps the update without marks. Marks exist only while the service runs. The host
+OpenChamber derives the `marks` capability from `contributes.marks`. It is part of the
+one approval. Marks exist only while the service runs. The host
 removes them when it stops the service, and the service rebuilds them from a fresh read. Known limits,
-seen on isolated 2.8.2 web:
+first seen on isolated 2.8.2 web:
 
 - In the compact sidebar row the host's hover buttons cover the marks, so a pointer cannot hover or
   click them. Keyboard focus shows the tooltip.
@@ -140,8 +148,8 @@ Normal setup approves **Add a plugin to OpenCode** and then chooses a private St
   does not prove which cached copy ran.
 - **Expected version.** After an update, the service publishes the new expected companion version on its
   first ordinary data read. Status reads made only by Setup can show the old one until then.
-- **Not now** on a new permission leaves the new files installed and the new permission refused. It is
-  neither a rollback nor a promise that old code runs.
+- **Not now** on a new permission leaves the new files installed and the whole extension off. It is not a
+  rollback: the old version does not come back.
 - **Update offers.** The host decides them. A fixed tag or branch does not follow others, a new commit
   with the same version gives no offer, and a check installs nothing. A failed update keeps the old
   bytes and state. Agent Progress makes no version request of its own. The compatibility route from
@@ -200,8 +208,16 @@ makes one scripted send. The bindings are fixture setup, not proof of discovery 
 
 To check refusal on a host below the floor, run
 `scripts/verify-host-package.ts <candidate-folder> --expect-refusal` with `AGENT_PROGRESS_HOST_MODULE`
-set to the older host's unmodified `install.js`. The folder and the ZIP must both get `host-too-old` with
-the declared floor, and nothing may be registered.
+set to the older host's unmodified `install.js`. The folder and the ZIP must both get exactly the refusal
+that version gives, and nothing may be registered:
+
+| Host | Refusal |
+| --- | --- |
+| 2.8.2 | `invalid-manifest` with its own list of permissions; it does not name a version |
+| 2.9.0 to 2.10.1 | `host-too-old` with `2.10.2` |
+
+The real 2.8.2 and 2.9.0 installers were run; the others were checked with their published SDK's manifest
+reader. [`host-refusal.ts`](../scripts/host-refusal.ts) holds these answers and rejects any other.
 
 ### Current native sub-agent regression
 
@@ -263,10 +279,10 @@ and the [backend guide](backend.md#openspec-change-reading). What a person must 
 
 The manifest declares `exec: ["openspec", "node", "taskkill"]`. The host shows the list and compares the
 approved scope as a whole, so an installation approved for a release without it reviews permissions once.
-Until then the new files are installed and the service is refused. The list is shown for review; it does
+Until then the new files are installed and the extension is off. The list is shown for review; it does
 **not** confine the process, so the service enforces its own limits and must not rely on the list.
 `taskkill` is listed on every system but runs only on Windows. `tests/backend/openspec-grant-scope.test.ts`
-passed against an extracted 2.8.2 host package. The review in a native desktop session is not verified.
+passed against an extracted 2.10.2 host package. The review in a native desktop session is not verified.
 
 ### Tested releases and how a release enters
 
@@ -538,7 +554,7 @@ click, so after that reset the same session's action looks like a repeat and doe
 rail closes or another session's action is used. This limit has no upstream issue.
 See [session entry](ui/summaries-sessions.md#native-session-entry-and-optional-host-context). Agent and
 resource titles from the host are information, not authority. There is no link to Workflows, because the
-SDK gives no supported destination.
+SDK can open one known run but not the Workflows list.
 
 ### Labelled delegation rollback
 

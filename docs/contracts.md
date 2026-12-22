@@ -1,12 +1,41 @@
 # Production contract v2
 
+## Host permissions
+
+OpenChamber asks for everything the manifest needs in one approval, and gives
+nothing until all of it is approved. After an update that needs more, the
+extension stays off until it is approved again; see
+[Approve new permissions after an update](setup.md#approve-new-permissions-after-an-update).
+
+| Grant | What it is used for |
+| --- | --- |
+| `sessions` | Names, places and activity of projects, worktrees and sessions |
+| `knowledge` | Plans and to-dos in OpenChamber's Project knowledge, and opening a plan there |
+| `workflows` | Workflow run summaries of a session, and opening a run in OpenChamber |
+| `service`, `opencodePlugin`, `marks` | The progress service, the companion and the sidebar marks |
+
+`knowledge` and `workflows` are read-only host grants. OpenChamber's grants are
+wide: every added project, and every session of this server. The interface uses
+less:
+
+- It reads knowledge only for the project on screen and runs only for the
+  session on screen, and drops them when either changes.
+- It changes nothing: no plan, to-do or run is created, edited, started,
+  approved, answered or stopped. Opening a plan or run only shows it in
+  OpenChamber's own panel, after a press.
+- The host never gives an extension notes, agent memory, run scripts, prompts,
+  answers, logs or results.
+- Only the interface reads them. They are not sent to the service, the companion
+  or the store. A project ID encodes the project's folder path, so it never
+  enters a handoff, an export, a log or stored state.
+
+[`host-reads.ts`](ui.md#project-knowledge-and-workflow-runs) is the only module
+that makes these calls.
+
 ## Host sidebar marks
 
-OpenChamber 2.8.2 derives the additional `marks` grant from
-`contributes.marks: true`. The existing `sessions`, `service` and
-`opencodePlugin` grants and scoped service permissions are unchanged. Prior
-approval does not cover marks; approving the widened release needs no separate
-companion approval. Deferring the review does not roll back the package.
+OpenChamber derives the `marks` grant from `contributes.marks: true`; it is
+part of the one approval described in [Host permissions](#host-permissions).
 
 For a verified selected Store/source, the service may publish one mark per
 recorded owning session. It selects visible active plans reported less than
@@ -190,7 +219,7 @@ checkpoints keep their existing contract. Older guests make no activity read.
 
 ## Plan composer handoff revision 1
 
-The package requires **OpenChamber >=2.8.2** and is built against SDK **2.9.0**
+The package requires **OpenChamber >=2.10.2** and is built against SDK **2.10.2**
 (this section was introduced when the floor was 2.7.1). Older hosts refuse installation with their normal host-version feedback,
 rather than installing with omitted contributions. This floor does not certify
 every newer host or mobile/Electron configuration.
@@ -1411,10 +1440,8 @@ declares `service.permissions.exec: ["openspec", "node", "taskkill"]`; earlier
 releases declare `permissions: {}`. The host shows the list in its approval
 dialog and compares it, as part of the service scope, for equality, so an
 installation approved for an earlier release reviews permissions once after
-updating; until then the host refuses the service (the interface shows its
-existing service-unavailable state, so a reading never says approval is
-missing). The extension adds no consent of its own and declares no other host
-capability. The host does not confine a started process, so the service
+updating; until then the host keeps the extension off. The extension adds no
+consent of its own. Its other grants are in [Host permissions](#host-permissions). The host does not confine a started process, so the service
 confines itself, as below. What is actually started, and the only thing:
 
 - the `openspec` command, directly when it is a native program;
@@ -3395,7 +3422,7 @@ writing reports, host state or preferences. Retained-item replays must not undo
 that reset; a different valid target or cleared host item ends replay suppression.
 Visibility/chat changes alone never reset the pinned target. OpenChamber clears
 the action item on close
-([v2.8.2 `usePanelItem.ts`](https://github.com/openchamber/openchamber/blob/v2.8.2/packages/ui/src/components/layout/usePanelItem.ts#L13-L26)),
+([v2.10.2 `usePanelItem.ts`](https://github.com/openchamber/openchamber/blob/v2.10.2/packages/ui/src/components/layout/usePanelItem.ts#L28-L33)),
 so ordinary reopening returns to current-session scope without the local reset.
 While the rail stays open the local reset is the way back, and an identical item
 after it is ambiguous until the host clears or changes it; see
