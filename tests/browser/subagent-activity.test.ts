@@ -14,7 +14,7 @@ import { parsePlanPage, parsePlansPage, parseRunRead, parseDismissLossReply } fr
 import { participantIndex, type PlanDetail, type PlanView } from '../../ui/shared/model.ts';
 import { refreshLabels } from '../../ui/shared/components.ts';
 import { RunsController, type RunsPanel } from '../../ui/shared/runs.ts';
-import { EARLIER_STEP, ExecutionBaselines, entryChip, hostRan, rosterFor, ranOf, type RosterInput } from '../../ui/shared/subagents.ts';
+import { EARLIER_STEP, ExecutionBaselines, entryChip, hostRan, latestChildRuns, rosterFor, ranOf, type RosterInput } from '../../ui/shared/subagents.ts';
 import { earlierPager, inSubagentGroup, separateNote, subagentCards, subagentEntryText } from '../../ui/shared/census-view.ts';
 import type { DismissLossReply, DismissLossRequest, RunRead, RunRequest, RunRow } from '../../shared/subagent-runs.ts';
 import { seedRunReadFixture } from '../fixtures/subagent-activity-runs.ts';
@@ -1277,6 +1277,64 @@ test('latest run per child: a payload without latestForChild withholds per-child
   const a = run('running', { childSessionId: 'J', latestForChild: true, accepted: tasks }), b = run('succeeded', { childSessionId: 'J', latestForChild: true, accepted: tasks });
   const rj = rosterFor(input({ census: censusFor('A', alpha.directory, snap([rec('A', null), rec('J', 'A', { activity: 'waiting-question' })])), runs: panel(readOf([a, b])) }))!;
   assert.ok([...rj.featured, ...rj.earlier].filter((x) => x.sessionId === 'J').every((x) => x.accepted === null && x.ran.kind !== 'waiting'));
+});
+
+// A run whose end was never recorded, and the later record of the same child (docs/ui/subagents.md, Time and state).
+const replaced = (state: RunRow['ran']['state'] = 'succeeded') => {
+  const accepted = { plan: plan.id, revision: 3, items: [{ id: 'task-1', status: 'working' as const }], omittedItems: 0 };
+  const open = run('running', { childSessionId: 'K', superseded: true, latestForChild: false, accepted });
+  const later = run(state, { childSessionId: 'K', superseded: false, latestForChild: true, accepted, kind: 'historical-session', dispatch: null, planContext: null,
+    ran: { dispatchState: 'historical', provenance: 'native-session', startedAt: null, endedAt: T0 + 65_000, updatedAt: T0 + 65_050, eventId: null, sequence: null } });
+  return { open, later, read: (rows: RunRow[]) => readOf(rows, { runs: 1, historicalSessions: 1, children: 1, running: 0, [state]: 1 }) };
+};
+test('a replaced run is never a live card or a running count; the later record speaks for the child', () => {
+  const { open, later, read } = replaced();
+  for (const activity of ['running', 'idle', 'waiting-question'] as const) {
+    const census = ready(censusFor('A', alpha.directory, snap([rec('A', null), rec('K', 'A', { activity })])));
+    const r = rosterFor(input({ census, runs: panel(read([open, later])) }))!;
+    assert.deepEqual(r.summary.map((s) => s.text), ['1 finished'], activity);
+    const rows = [...r.featured, ...r.earlier], old = rows.find((e) => e.runId === open.id)!, last = rows.find((e) => e.runId === later.id)!;
+    assert.deepEqual([old.ran.kind, old.ran.chip, old.ran.label, old.now, old.accepted, old.ran.duration, old.ran.notSeen], ['unknown', 'replaced', 'Replaced by a newer record', null, null, null, undefined]);
+    assert.deepEqual(old.ran.time, { at: T0 + 100, prefix: 'started ', kind: 'start' }, 'its proven start, and no end');
+    assert.deepEqual([last.ran.chip, last.accepted?.tasks.length], ['finished', 1], 'task facts follow the later record');
+    assert.ok(inSubagentGroup(old), 'kept in the quiet group');
+  }
+  const gone = rosterFor(input({ census: ready(censusFor('A', alpha.directory, snap([rec('A', null)]))), runs: panel(read([open, later])) }))!;
+  assert.ok([...gone.featured, ...gone.earlier].every((e) => !e.ran.notSeen), 'a replaced run claims nothing about now');
+});
+test('a replaced run stays quiet while the later record is not loaded, on every surface', () => {
+  const { open, read } = replaced();
+  for (const surface of ['panel', 'status', 'page'] as const) {
+    const r = rosterFor(input({ surface, census: censusFor('A', alpha.directory, snap([rec('A', null)])), runs: panel(read([open]), [], { hasMore: true }) }))!;
+    assert.deepEqual(r.summary.filter((s) => s.kind === 'running' || s.kind === 'unknown'), [], surface);
+    assert.equal(r.featured.filter((e) => e.ran.kind === 'active').length, 0);
+  }
+});
+test('a run resumed by a newer call is one running child', () => {
+  const open = run('running', { childSessionId: 'K', superseded: true, latestForChild: false }), next = run('running', { childSessionId: 'K', superseded: false, latestForChild: true, ran: { startedAt: T0 + 60_000, sequence: 7 } });
+  const r = rosterFor(input({ census: ready(censusFor('A', alpha.directory, snap([rec('A', null), rec('K', 'A', { activity: 'running' })]))), runs: panel(readOf([next, open], { running: 1 })) }))!;
+  assert.deepEqual(r.summary.map((s) => s.text), ['1 running']);
+  assert.deepEqual(r.featured.filter((e) => e.ran.kind === 'active').map((e) => e.runId), [next.id]);
+});
+test('the latest record of a child: a session summary wins only over a replaced run', () => {
+  const { open, later } = replaced();
+  const earlier = run('succeeded', { childSessionId: 'K', superseded: false, latestForChild: false, ran: { startedAt: T0 - 5000, endedAt: T0 - 4000 } });
+  assert.equal(latestChildRuns([earlier, open, later]).get('K'), later);
+  assert.equal(latestChildRuns([{ ...open, superseded: false }, later]).has('K'), false, 'a mark that the evidence does not support is not used');
+  const newer = run('running', { childSessionId: 'K', superseded: false, latestForChild: false, ran: { startedAt: T0 + 90_000 } });
+  assert.equal(latestChildRuns([open, later, newer]).has('K'), false);
+});
+test('the replaced mark is accepted only on an open older record; a service without it changes nothing', () => {
+  const { open, later, read } = replaced(), q = lossRequest(read([open, later]));
+  const parse = (rows: RunRow[]) => parseRunRead(JSON.stringify({ ...read(rows), data: rows }), q).data;
+  assert.deepEqual(parse([open, later]).map((r) => r.superseded), [true, false]);
+  for (const bad of [{ superseded: 1 }, { latestForChild: true }, { childSessionId: null }, { ran: { ...open.ran, state: 'succeeded' } }]) assert.throws(() => parse([{ ...open, ...bad } as RunRow]), /replaced-run mark/, JSON.stringify(bad));
+  const { superseded, ...older } = open;
+  assert.equal(ranOf(parse([older as RunRow])[0], null).chip, 'running');
+});
+test('a replaced run is named in every language', () => {
+  const { open } = replaced();
+  assert.deepEqual((['en', 'ru', 'zh-CN'] as const).map((l) => ranOf(open, null, {}, l).label), ['Replaced by a newer record', 'Заменён более новой записью', '已由较新的记录取代']);
 });
 
 // Sub-agent cards (docs/ui/subagents.md, Cards): one presentation chip per row, the quiet group follows the

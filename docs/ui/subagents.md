@@ -28,15 +28,17 @@ None is inferred from another. A finished run is not a finished task, and a clai
 
 ## Cards
 
-- A card has a title, one state chip and one line: parent, agent type, time. Order: waiting, failed, running, idle, interrupted, then unknown. A launch that was not confirmed is counted as unknown and sits in the quiet group; **Failed** is only for runs counted as failed.
+- A card has a title, one state chip and one line: parent, agent type, time. Order: waiting, failed, running, idle, interrupted, then unknown. A launch that was not confirmed is counted as unknown and sits in the quiet group; a replaced run sits there uncounted; **Failed** is only for runs counted as failed.
 - **not seen in OpenChamber now** qualifies a recorded Running run whose child is absent from a complete, current census. Missing, stale, truncated or conflicting data never proves absence. The qualifier changes no outcome or count.
 - An opened card lists Run, Says and Task with clock times. "not matched to one run" and **No link to this plan recorded** are said where they apply. A failure shows a safe error-type token, never a message.
 - The quiet group holds finished and unknown recorded runs. Its pager stays while the service holds a cursor, so every recorded row can be reached. Focus stays on the pager as rows arrive. Pages and history are read only on request.
 
 ## Time and state
 
-- **Nothing expires.** Ages are host times. "Started" and a duration need a proven start; otherwise the words are "request sent" and "after dispatch". The time a frame received a snapshot is never shown. A Running row stays Running until a terminal event or a different host activity. There is no per-row timer or heartbeat.
+- **Nothing expires.** Ages are host times. "Started" and a duration need a proven start; otherwise the words are "request sent" and "after dispatch". The time a frame received a snapshot is never shown. A Running row stays Running until a terminal event, a newer record of the same child or a different host activity. There is no per-row timer or heartbeat.
 - "Idle now; outcome unknown" needs an active → idle change that this window saw *after* it first showed that execution. A first idle snapshot, a cached value, a reload or an earlier execution proves nothing.
+- **Replaced.** A run whose end was never recorded, for example because OpenCode restarted, stops being Running once the service marks it `superseded`: a newer record of exactly that child session stands for it. It says **Replaced by a newer record**, shows its proven start and no end, sits in the quiet group and is in no count on any surface or the map. The newer record carries the child's task facts and current activity. Both stay in history.
+- With no newer record the run stays Running: the stored facts cannot tell a restart from another OpenChamber window or project starting to record, so no "last seen" claim is made.
 - **Coverage gate.** Host activity counts only from a ready snapshot with complete directory coverage, including a reload of the same subscription without failed directories. Otherwise host words are withheld, affected counts get a plus, and recorded facts stay.
 - **Correlation.** Only the child ID on a run record joins it to a host session. An unconfirmed launch and a new host child stay separate cards. Task facts and host activity go only to the row the service marks `latestForChild`. If that row is not loaded or marks disagree, no row gets them.
 - **Running again now** needs an idle → active change seen after the latest run ended. A Running value that the host still holds from the ended run is not a resume. The recorded run is not rewritten.
