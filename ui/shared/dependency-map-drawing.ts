@@ -132,7 +132,7 @@ export function arrowCuesEligible(plan: Pick<PlanView, 'lifecycle' | 'cleanup'>,
   return plan.lifecycle === 'active' && (plan.cleanup?.state ?? 'visible') === 'visible' && picture.current && picture.state === 'ready';
 }
 /**
- * Shipped rendering-cost bounds for arrow motion (docs/ui.md, Dependency map › Arrows). Full-plan
+ * Shipped rendering-cost bounds for arrow motion (docs/ui/map.md, Arrows). Full-plan
  * task arrows and eligible visible flows are inclusive ceilings; zoom is the inclusive minimum.
  * The contract's outer bounds are 300 arrows, 24 flows and 50% zoom; these may only be tighter.
  */
