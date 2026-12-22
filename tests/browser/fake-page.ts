@@ -3,7 +3,12 @@
 // moved node leaves its old parent, removing the focused subtree sends focus to the body, a disabled
 // button ignores clicks) and throws on a selector it does not model, so a test cannot pass on a gap.
 // Real layout, painting, accessibility trees and input belong to the rendered `*-qa.ts` drivers.
-import { inspect } from 'node:util';
+//
+// Everything that links into the page keeps its links and state in private fields. To word a failed
+// `assert.equal(a, b)`, Node prints both objects with every own property, 1,000 levels deep, and
+// ignores custom inspection: on linked nodes that never ends and takes all memory. What it prints here
+// is a short label (`FakeElement [<button data-testid="save"> "Save"] { serial: 12 }`), and the serial
+// number keeps two different nodes unequal for `deepEqual` too.
 
 // --- events ----------------------------------------------------------------------------------------
 
@@ -26,27 +31,29 @@ export class FakeEvent {
 
 const NOT_BUBBLING = new Set(['focus', 'blur', 'toggle', 'load', 'scroll', 'pointerenter', 'pointerleave', 'mouseenter', 'mouseleave', 'resize']);
 
+let serials = 0;
 /** Listener bookkeeping for elements, the document, the window and media queries. */
 export class FakeEventTarget {
-  private registrations: Registration[] = [];
+  readonly serial = ++serials;
+  #registrations: Registration[] = [];
   addEventListener(type: string, listener: Listener | null, options: boolean | { capture?: boolean; once?: boolean; signal?: AbortSignal; passive?: boolean } = {}) {
     if (!listener) return;
     const given = typeof options === 'boolean' ? { capture: options } : options;
     const { capture = false, once = false, signal } = given as { capture?: boolean; once?: boolean; signal?: AbortSignal };
-    if (signal?.aborted || this.registrations.some(r => r.type === type && r.listener === listener && r.capture === capture)) return;
-    this.registrations.push({ type, listener, capture, once });
+    if (signal?.aborted || this.#registrations.some(r => r.type === type && r.listener === listener && r.capture === capture)) return;
+    this.#registrations.push({ type, listener, capture, once });
     signal?.addEventListener('abort', () => this.removeEventListener(type, listener, capture));
   }
   removeEventListener(type: string, listener: Listener | null, options: boolean | { capture?: boolean } = {}) {
     const capture = typeof options === 'boolean' ? options : options.capture ?? false;
-    this.registrations = this.registrations.filter(r => r.type !== type || r.listener !== listener || r.capture !== capture);
+    this.#registrations = this.#registrations.filter(r => r.type !== type || r.listener !== listener || r.capture !== capture);
   }
   /** How many listeners wait for this event here. */
-  listenerCount(type: string) { return this.registrations.filter(r => r.type === type).length; }
+  listenerCount(type: string) { return this.#registrations.filter(r => r.type === type).length; }
   /** Runs the listeners in order. One that throws fails the test instead of being reported to the window. */
   protected notify(event: FakeEvent, capture: boolean) {
-    for (const r of [...this.registrations]) {
-      if (r.type !== event.type || r.capture !== capture || !this.registrations.includes(r)) continue;
+    for (const r of [...this.#registrations]) {
+      if (r.type !== event.type || r.capture !== capture || !this.#registrations.includes(r)) continue;
       if (r.once) this.removeEventListener(r.type, r.listener, r.capture);
       event.currentTarget = this;
       if (typeof r.listener === 'function') r.listener.call(this, event); else r.listener.handleEvent(event);
@@ -167,24 +174,28 @@ const matchesAny = (n: FakeElement, list: Step[][], scope: FakeElement | null) =
 // --- nodes -----------------------------------------------------------------------------------------
 
 export class FakeNode extends FakeEventTarget {
-  readonly ownerDocument: FakeDocument;
-  parentNode: FakeNode | null = null;
-  childNodes: FakeNode[] = [];
-  constructor(owner: FakeDocument) { super(); this.ownerDocument = owner; }
+  readonly #owner: FakeDocument;
+  #parent: FakeNode | null = null;
+  #children: FakeNode[] = [];
+  constructor(owner: FakeDocument) { super(); this.#owner = owner; }
+  get ownerDocument() { return this.#owner; }
+  get parentNode(): FakeNode | null { return this.#parent; }
+  /** A copy, so a test cannot change the tree through it. */
+  get childNodes(): FakeNode[] { return [...this.#children]; }
   get parentElement(): FakeElement | null { return this.parentNode instanceof FakeElement ? this.parentNode : null; }
-  get firstChild(): FakeNode | null { return this.childNodes[0] ?? null; }
-  get lastChild(): FakeNode | null { return this.childNodes.at(-1) ?? null; }
+  get firstChild(): FakeNode | null { return this.#children[0] ?? null; }
+  get lastChild(): FakeNode | null { return this.#children.at(-1) ?? null; }
   get nextSibling(): FakeNode | null { return this.sibling(1); }
   get previousSibling(): FakeNode | null { return this.sibling(-1); }
-  private sibling(step: number) { const all = this.parentNode?.childNodes; return all?.[all.indexOf(this) + step] ?? null; }
+  private sibling(step: number) { if (!this.#parent) return null; const all = this.#parent.#children; return all[all.indexOf(this) + step] ?? null; }
   getRootNode(): FakeNode { let n: FakeNode = this; while (n.parentNode) n = n.parentNode; return n; }
   get isConnected(): boolean { return this.getRootNode() === this.ownerDocument.documentElement; }
   contains(n: unknown): boolean { for (let x = n instanceof FakeNode ? n : null; x; x = x.parentNode) if (x === this) return true; return false; }
   hasChildNodes() { return this.childNodes.length > 0; }
-  get textContent(): string { return this.childNodes.map(n => n.textContent).join(''); }
+  get textContent(): string { return this.#children.map(n => n.textContent).join(''); }
   set textContent(text: string) { this.ownerDocument.textWrites.push({ node: this, text: String(text ?? '') }); this.replaceChildren(...((text ?? '') === '' ? [] : [String(text)])); }
   /** The elements below this one, in document order. */
-  descendants(): FakeElement[] { return this.childNodes.flatMap(n => n instanceof FakeElement ? [n, ...n.descendants()] : []); }
+  descendants(): FakeElement[] { return this.#children.flatMap(n => n instanceof FakeElement ? [n, ...n.descendants()] : []); }
 
   private adopt(nodes: (FakeNode | string)[]): FakeNode[] {
     return nodes.flatMap((n): FakeNode[] => n instanceof FakeFragment ? [...n.childNodes] : n instanceof FakeNode ? [n] : [new FakeText(this.ownerDocument, String(n))]);
@@ -195,16 +206,16 @@ export class FakeNode extends FakeEventTarget {
       if (n.contains(this)) throw new Error('A node cannot contain itself.');
       if (n === before) before = n.nextSibling;
       n.detach(keepFocus);
-      this.childNodes.splice(before ? this.childNodes.indexOf(before) : this.childNodes.length, 0, n);
-      n.parentNode = this;
+      this.#children.splice(before ? this.#children.indexOf(before) : this.#children.length, 0, n);
+      n.#parent = this;
     }
   }
   /** Leaves the parent. Focus inside the leaving subtree goes back to the body, without a blur event. */
   private detach(keepFocus = false) {
-    if (!this.parentNode) return;
+    if (!this.#parent) return;
     const holdsFocus = !keepFocus && this.contains(this.ownerDocument.activeElement);
-    this.parentNode.childNodes = this.parentNode.childNodes.filter(n => n !== this);
-    this.parentNode = null;
+    this.#parent.#children = this.#parent.#children.filter(n => n !== this);
+    this.#parent = null;
     if (holdsFocus) this.ownerDocument.dropFocus();
   }
   append(...nodes: (FakeNode | string)[]) { this.place(this.adopt(nodes), null); }
@@ -226,19 +237,22 @@ export class FakeNode extends FakeEventTarget {
 }
 
 export class FakeText extends FakeNode {
-  data: string;
-  readonly nodeType = 3; readonly nodeName = '#text';
-  constructor(owner: FakeDocument, data: string) { super(owner); this.data = data; }
+  #data: string;
+  constructor(owner: FakeDocument, data: string) { super(owner); this.#data = data; }
+  get nodeType() { return 3; }
+  get nodeName() { return '#text'; }
+  get data() { return this.#data; }
+  set data(text: string) { this.#data = text; }
   get textContent() { return this.data; }
   set textContent(text: string) { this.data = text ?? ''; }
   get nodeValue() { return this.data; }
   set nodeValue(text: string) { this.data = text; }
   cloneNode() { return new FakeText(this.ownerDocument, this.data); }
-  [inspect.custom]() { return JSON.stringify(this.data); }
+  get [Symbol.toStringTag]() { return JSON.stringify(this.#data.slice(0, 60)); }
 }
 
 export class FakeFragment extends FakeNode {
-  readonly nodeType = 11;
+  get nodeType() { return 11; }
   get children() { return this.childNodes.filter((n): n is FakeElement => n instanceof FakeElement); }
   querySelectorAll(selector: string) { const list = compile(selector); return this.descendants().filter(n => matchesAny(n, list, null)); }
   querySelector(selector: string) { return this.querySelectorAll(selector)[0] ?? null; }
@@ -275,39 +289,58 @@ export interface FakeElement extends Record<keyof typeof STRINGS, string>, Recor
 const FOCUSABLE_TAGS = new Set(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'SUMMARY']);
 export interface Box { left: number; top: number; width: number; height: number }
 
+/** Plain properties of an element and what they start as. */
+const STATE = {
+  value: '', checked: false, indeterminate: false, selected: false, rows: 0, cols: 0, spellcheck: true, draggable: false,
+  selectionStart: 0, selectionEnd: 0, selectionDirection: 'none', scrollTop: 0, scrollLeft: 0, scrollWidth: 0, scrollHeight: 0,
+  clientWidth: 0, clientHeight: 0, offsetWidth: 0, offsetHeight: 0, offsetTop: 0, offsetLeft: 0,
+};
+type State = typeof STATE;
+export interface FakeElement extends State {}
+
 export class FakeElement extends FakeNode {
-  readonly nodeType = 1;
-  readonly tagName: string;
-  readonly namespaceURI: string;
-  readonly dataset = datasetOf(this);
-  readonly style = new FakeStyle();
-  private attrs = new Map<string, string>();
-  value = ''; checked = false; indeterminate = false; selected = false; rows = 0; cols = 0; spellcheck = true; draggable = false;
-  selectionStart = 0; selectionEnd = 0; selectionDirection = 'none';
-  scrollTop = 0; scrollLeft = 0; scrollWidth = 0; scrollHeight = 0;
-  clientWidth = 0; clientHeight = 0; offsetWidth = 0; offsetHeight = 0; offsetTop = 0; offsetLeft = 0;
-  /** What `getBoundingClientRect` answers. */
-  box: Box = { left: 0, top: 0, width: 0, height: 0 };
-  /** The arguments of each `scrollIntoView` call, in order. */
-  scrolledIntoView: unknown[] = [];
-  private captured = new Set<number>();
+  readonly #tag: string;
+  readonly #namespace: string;
+  readonly #dataset = datasetOf(this);
+  readonly #style = new FakeStyle();
+  readonly #attrs = new Map<string, string>();
+  readonly #captured = new Set<number>();
+  readonly #scrolled: unknown[] = [];
+  #state = STATE;
+  #box: Box = { left: 0, top: 0, width: 0, height: 0 };
+  static {
+    for (const key of Object.keys(STATE) as (keyof State)[]) Object.defineProperty(this.prototype, key, {
+      configurable: true, get(this: FakeElement) { return this.#state[key]; },
+      set(this: FakeElement, value: never) { if (this.#state === STATE) this.#state = { ...STATE }; this.#state[key] = value; },
+    });
+  }
 
   constructor(owner: FakeDocument, tag: string, namespace = 'http://www.w3.org/1999/xhtml') {
     super(owner);
-    this.namespaceURI = namespace;
-    this.tagName = namespace.endsWith('xhtml') ? tag.toUpperCase() : tag;
+    this.#namespace = namespace;
+    this.#tag = namespace.endsWith('xhtml') ? tag.toUpperCase() : tag;
   }
+  get nodeType() { return 1; }
+  get tagName() { return this.#tag; }
+  get namespaceURI() { return this.#namespace; }
+  get dataset() { return this.#dataset; }
+  get style() { return this.#style; }
+  /** What `getBoundingClientRect` answers. */
+  get box() { return this.#box; }
+  set box(box: Box) { this.#box = box; }
+  /** The arguments of each `scrollIntoView` call, in order. */
+  get scrolledIntoView() { return this.#scrolled; }
   get nodeName() { return this.tagName; }
   get localName() { return this.tagName.toLowerCase(); }
 
   // attributes
-  setAttribute(name: string, value: unknown) { this.attrs.set(name.toLowerCase(), String(value)); }
-  getAttribute(name: string) { return this.attrs.get(name.toLowerCase()) ?? null; }
-  hasAttribute(name: string) { return this.attrs.has(name.toLowerCase()); }
-  removeAttribute(name: string) { this.attrs.delete(name.toLowerCase()); }
+  setAttribute(name: string, value: unknown) { this.#attrs.set(name.toLowerCase(), String(value)); }
+  getAttribute(name: string) { return this.#attrs.get(name.toLowerCase()) ?? null; }
+  hasAttribute(name: string) { return this.#attrs.has(name.toLowerCase()); }
+  removeAttribute(name: string) { this.#attrs.delete(name.toLowerCase()); }
   toggleAttribute(name: string, on = !this.hasAttribute(name)) { if (!on) this.removeAttribute(name); else if (!this.hasAttribute(name)) this.setAttribute(name, ''); return on; }
-  getAttributeNames() { return [...this.attrs.keys()]; }
-  get attributes() { return [...this.attrs].map(([name, value]) => ({ name, value })); }
+  getAttributeNames() { return [...this.#attrs.keys()]; }
+  get attributes() { return [...this.#attrs].map(([name, value]) => ({ name, value })); }
   get classList() {
     const names = () => this.className.split(/\s+/).filter(Boolean);
     const write = (next: string[]) => { this.className = [...new Set(next)].join(' '); };
@@ -324,8 +357,8 @@ export class FakeElement extends FakeNode {
   // tree
   get children() { return this.childNodes.filter((n): n is FakeElement => n instanceof FakeElement); }
   get childElementCount() { return this.children.length; }
-  get firstElementChild() { return this.children[0] ?? null; }
-  get lastElementChild() { return this.children.at(-1) ?? null; }
+  get firstElementChild(): FakeElement | null { return this.children[0] ?? null; }
+  get lastElementChild(): FakeElement | null { return this.children.at(-1) ?? null; }
   get nextElementSibling(): FakeElement | null { const all = this.parentElement?.children; return all?.[all.indexOf(this) + 1] ?? null; }
   get previousElementSibling(): FakeElement | null { const all = this.parentElement?.children; return all?.[all.indexOf(this) - 1] ?? null; }
   /** For comparing two paintings; it is not parsed back, so the page cannot assign it. */
@@ -374,9 +407,9 @@ export class FakeElement extends FakeNode {
   }
   select() { this.setSelectionRange(0, this.value.length); }
   setSelectionRange(start: number, end: number, direction = 'none') { this.selectionStart = start; this.selectionEnd = end; this.selectionDirection = direction; }
-  setPointerCapture(id: number) { this.captured.add(id); }
-  hasPointerCapture(id: number) { return this.captured.has(id); }
-  releasePointerCapture(id: number) { if (this.captured.delete(id)) this.fire('lostpointercapture', { pointerId: id }); }
+  setPointerCapture(id: number) { this.#captured.add(id); }
+  hasPointerCapture(id: number) { return this.#captured.has(id); }
+  releasePointerCapture(id: number) { if (this.#captured.delete(id)) this.fire('lostpointercapture', { pointerId: id }); }
 
   /** Pointer and mouse input carries the primary button, one pointer and the middle of the element's box unless given. */
   override fire(type: string, init: EventInit = {}) {
@@ -396,8 +429,11 @@ export class FakeElement extends FakeNode {
     if (to.left !== undefined) this.scrollLeft = to.left;
     if (to.top !== undefined) this.scrollTop = to.top;
   }
-  /** Short, so a failed comparison prints the element and not the whole page. */
-  [inspect.custom]() { return `<${this.localName}${this.attributes.map(a => ` ${a.name}=${JSON.stringify(a.value)}`).join('')}> ${JSON.stringify(this.textContent.slice(0, 60))}`; }
+  /** What a failed comparison prints: the tag, what names the element, and the start of its text. */
+  get [Symbol.toStringTag]() {
+    const named = ['id', 'data-testid', 'class', 'role', 'aria-label'].flatMap(name => this.hasAttribute(name) ? [` ${name}="${this.getAttribute(name)!.slice(0, 60)}"`] : []);
+    return `<${this.localName}${named.join('')}> ${JSON.stringify(this.textContent.slice(0, 60))}`;
+  }
 }
 for (const [property, name] of Object.entries(STRINGS)) Object.defineProperty(FakeElement.prototype, property, {
   configurable: true, get(this: FakeElement) { return this.getAttribute(name) ?? ''; }, set(this: FakeElement, value: unknown) { this.setAttribute(name, value); },
@@ -407,25 +443,32 @@ for (const [property, name] of Object.entries(BOOLEANS)) Object.defineProperty(F
 });
 
 export class FakeDocument extends FakeEventTarget {
-  readonly defaultView: FakeWindow;
-  readonly documentElement: FakeElement;
-  readonly head: FakeElement;
-  readonly body: FakeElement;
+  readonly #view: FakeWindow;
+  readonly #root: FakeElement;
+  readonly #head: FakeElement;
+  readonly #body: FakeElement;
+  readonly #textWrites: { node: FakeNode; text: string }[] = [];
+  #focused: FakeElement | null = null;
+  #pointerOver: FakeElement | null = null;
   visibilityState: 'visible' | 'hidden' = 'visible';
   /** Whether this frame owns the keyboard: what `hasFocus()` answers. */
   frameFocused = true;
-  readonly textWrites: { node: FakeNode; text: string }[] = [];
-  private focused: FakeElement | null = null;
   constructor(view: FakeWindow) {
     super();
-    this.defaultView = view;
-    this.documentElement = this.createElement('html');
-    this.head = this.createElement('head');
-    this.body = this.createElement('body');
-    this.documentElement.append(this.head, this.body);
+    this.#view = view;
+    this.#root = this.createElement('html');
+    this.#head = this.createElement('head');
+    this.#body = this.createElement('body');
+    this.#root.append(this.#head, this.#body);
   }
+  get defaultView() { return this.#view; }
+  get documentElement() { return this.#root; }
+  get head() { return this.#head; }
+  get body() { return this.#body; }
+  /** Every text an element was given, in order. */
+  get textWrites() { return this.#textWrites; }
   get hidden() { return this.visibilityState === 'hidden'; }
-  get activeElement(): FakeElement { return this.focused ?? this.body; }
+  get activeElement(): FakeElement { return this.#focused ?? this.body; }
   get scrollingElement() { return this.documentElement; }
   hasFocus() { return this.frameFocused; }
   createElement(tag: string) { return new FakeElement(this, tag); }
@@ -438,22 +481,23 @@ export class FakeDocument extends FakeEventTarget {
   contains(n: unknown) { return n === this || this.documentElement.contains(n); }
   getSelection() { return this.defaultView.selection; }
   /** The element the last pointer event went to. */
-  pointerOver: FakeElement | null = null;
+  get pointerOver() { return this.#pointerOver; }
+  set pointerOver(n: FakeElement | null) { this.#pointerOver = n; }
   /** The last element painted whose box holds the point; without scripted boxes, the one under the pointer. */
   elementFromPoint(x: number, y: number) {
     return this.documentElement.descendants().filter(({ box }) => x >= box.left && x < box.left + box.width && y >= box.top && y < box.top + box.height).at(-1) ?? this.pointerOver;
   }
   /** The browser's focus steps. Tests and the page use `focus()` and `blur()` on an element. */
   moveFocus(next: FakeElement | null) {
-    const old = this.focused;
+    const old = this.#focused;
     if (old === next) return;
-    this.focused = null;
+    this.#focused = null;
     if (old) { old.fire('blur', { relatedTarget: next }); old.fire('focusout', { relatedTarget: next }); }
-    if (!next || this.focused) return;
-    this.focused = next;
+    if (!next || this.#focused) return;
+    this.#focused = next;
     next.fire('focus', { relatedTarget: old }); next.fire('focusin', { relatedTarget: old });
   }
-  dropFocus() { this.focused = null; }
+  dropFocus() { this.#focused = null; }
 }
 
 /** The page's selection, as a test scripts it. */
@@ -477,20 +521,22 @@ class FakeMediaQuery extends FakeEventTarget {
 export class FakeWindow extends FakeEventTarget {
   innerWidth = 1024; innerHeight = 768; devicePixelRatio = 1;
   frameElement: unknown = null;
-  readonly selection = new FakeSelection();
-  readonly document: FakeDocument = new FakeDocument(this);
-  private queries = new Map<string, FakeMediaQuery>();
+  readonly #selection = new FakeSelection();
+  readonly #document: FakeDocument = new FakeDocument(this);
+  readonly #queries = new Map<string, FakeMediaQuery>();
+  get selection() { return this.#selection; }
+  get document() { return this.#document; }
   /** No media query matches until a test says so with `setMedia`. */
   matchMedia = (query: string) => {
-    if (!this.queries.has(query)) this.queries.set(query, new FakeMediaQuery(query));
-    return this.queries.get(query)!;
+    if (!this.#queries.has(query)) this.#queries.set(query, new FakeMediaQuery(query));
+    return this.#queries.get(query)!;
   };
   setMedia(query: string, matches: boolean) {
     const q = this.matchMedia(query);
     if (q.matches === matches) return;
     q.matches = matches; q.fire('change', { matches, media: query });
   }
-  getSelection = () => this.selection;
+  getSelection = () => this.#selection;
 }
 
 // --- the page --------------------------------------------------------------------------------------

@@ -68,3 +68,34 @@ test('the page behaves as the browser does where the interface depends on it', (
   page.advance(15); assert.deepEqual(ran, [10, 15]);
   page.reach(20); assert.deepEqual(ran, [10, 15, 20]);
 });
+
+test('a failed comparison of elements names them at once, instead of printing the page', () => {
+  const page = createPage(), list = page.el('ul');
+  page.body.append(list);
+  for (let i = 0; i < 4000; i++) {
+    const row = page.el('li', 'row'), button = page.el('button', '', `Plan ${i}`);
+    row.dataset.testid = `row-${i}`; button.id = `open-${i}`;
+    button.addEventListener('click', () => list.append(row));
+    row.append(button); list.append(row);
+  }
+  const [first, second] = list.children as [typeof list, typeof list];
+  first.querySelector('button')!.focus();
+  page.document.pointerOver = second;
+  const message = (compare: () => void) => {
+    const start = performance.now();
+    let text = '';
+    assert.throws(compare, (error: Error) => { text = error.message; return error instanceof assert.AssertionError; });
+    assert.ok(performance.now() - start < 500, `took ${performance.now() - start} ms`);
+    assert.ok(text.length < 5000, `${text.length} characters`);
+    return text;
+  };
+  for (const text of [message(() => assert.equal(first, second)), message(() => assert.deepEqual(first, second)), message(() => assert.deepEqual([first], [second]))]) {
+    assert.match(text, /<li data-testid="row-0" class="row"> "Plan 0"/); assert.match(text, /data-testid="row-1"/);
+  }
+  assert.match(message(() => assert.notEqual(first, first)), /data-testid="row-0"/);
+  assert.match(message(() => assert.notDeepEqual(first, first)), /data-testid="row-0"/);
+  assert.match(message(() => assert.equal(first, null)), /data-testid="row-0"/);
+  assert.match(message(() => assert.deepEqual({ entry: first, all: [second] }, { entry: second, all: [first] })), /data-testid="row-1"/);
+  assert.match(message(() => assert.equal(first.firstChild!.firstChild, second)), /FakeText \["Plan 0"\]/);
+  for (const linked of [page.document, page.window, page, page.window.selection, first.fire('click')]) message(() => assert.equal(linked, null));
+});

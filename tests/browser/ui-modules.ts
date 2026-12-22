@@ -120,7 +120,7 @@ export function loadUi(entry: string, options: LoadOptions = {}) {
   const page = options.page ?? createPage();
   const stubs = options.stubs ?? {};
   const globals: Record<string, unknown> = { ...page.globals, ...options.globals };
-  globals.globalThis = Object.assign(Object.create(page.window), page.globals, options.globals);
+  globals.globalThis = { ...globals };
   const names = Object.keys(globals), values = Object.values(globals);
   const modules = new Map<string, Exports>(), scopes = new Map<string, Exports>(), used = new Set<string>();
 
