@@ -1777,7 +1777,17 @@ malformed body is `invalid`. Failures are `{error: code}` with `invalid` (400),
 `unauthorized` (401), `not-found` (404, only for a request that does not come
 from the loopback origin), `wrong-method` (405), `conflict` (409: the store is
 not the one the request names, or it was replaced during the read), `busy` or
-`unavailable` (503), as for the OpenSpec routes.
+`unavailable` (503), as for the OpenSpec routes. `busy` is not used at present:
+a request that has to wait for its turn waits within its own time.
+
+**One request.** The store is found afresh and compared with the one the request
+names, `bd` is checked, the freshness mark is taken, the reading kept for that
+mark is used or a copy is made and read, and the store is found once more before
+the answer. A store that turns out to be another one at any of these steps is a
+`conflict`, and nothing that was read is returned. One limit of 20 seconds covers
+all of it. When it passes before the version of `bd` is known, the answer is
+`unavailable`; after that it is the store without a list and with
+`request-timed-out`. A client that disconnects ends its request.
 
 `store` is one of three: `ready` (identity, plain version, and whether it lies in
 the project, in a linked worktree's main checkout or in another listed folder);
@@ -1825,19 +1835,25 @@ The service finds the store itself with the confined reader's rules (bounded,
 regular files with a single hard link, no link along the way) and never lets
 `bd` search.
 
-- `.beads` directly inside the directory. For a linked worktree, the `.beads` of
-  its main checkout, which is always allowed.
+- `.beads` directly inside the directory. For a linked worktree, its own `.beads`
+  counts first when it holds a redirect file or data; otherwise the `.beads` of its
+  main checkout, which is always allowed. A folder is the main checkout only when
+  Git's record of the worktree there names the worktree back.
 - `.beads/redirect` (at most 4,096 bytes) is followed once. A store outside both
   the directory and its main checkout is read only when it lies directly in a
   folder of `listed`; otherwise it is `store-outside-projects` and nothing in it
-  is opened.
+  is opened. A redirect with only comments or blank lines is no redirect. One
+  whose own metadata names another database than the store it leads to is
+  `redirect-unusable`.
 - `.beads/metadata.json` (at most 64 KiB) must say `backend: "dolt"` and
   `dolt_mode: "embedded"` exactly (`store-not-embedded`), a usable `project_id`,
   and a database name of letters, digits, `_` and `-` (`database-name-refused`).
   A server mode is never contacted, whatever address the file names.
 - The data is `.beads/embeddeddolt/<database>/.dolt/noms`. A checkout that has the
-  tracked files but no data is `store-not-created`. A link anywhere on the way is
-  `store-linked`.
+  tracked files but no data is `store-not-created`, and tables without a manifest
+  are `store-layout-unknown`. A link anywhere on the way is `store-linked`, and so
+  is a data file with a second hard link. Hard-linked metadata is
+  `metadata-unusable`.
 - The JSONL export is not read, not even when nothing else works: it can be old
   and holds no answer about readiness.
 
@@ -1860,9 +1876,15 @@ folders are separate and unchanged: those hold only a link and no copied data.
   they can change the answer, name another store or hold tokens.
 - **Bounds.** 256 MiB (`store-too-large`) and 4,096 files
   (`store-too-many-files`), checked before copying and again while copying.
-- **One moment.** Names, sizes and file ids are compared before and after. A
-  store that changed is copied again, five times at most, then it is
+- **One moment.** Names, sizes, file ids and change times are compared before and
+  after. A store that changed is copied again, five times at most, then it is
   `store-changing`. All reads of a request use one copy.
+- **How many.** At most two copies exist at once over all requests; the next one
+  waits. A place is free again when the copy was removed (or its removal failed and
+  is left for a later attempt), so a command that cannot be ended keeps its place
+  too. Requests that see the same store, program
+  and freshness mark share one copy and its reads. These go on while any of them
+  waits, for 20 seconds at most.
 - **Place and permissions.** A folder of its own with a random name (16 bytes,
   hexadecimal) under `beads-runs` in the service runtime folder, whose placement
   checks are the ones of the OpenSpec section. Every folder is 0700 and every
@@ -1882,8 +1904,10 @@ folders are separate and unchanged: those hold only a link and no copied data.
 - **Freshness.** The mark is the names, sizes, file ids and change times of the
   files that would be copied and of the metadata and redirect files. While it is
   unchanged, the last parsed reads are served from memory without a copy or a
-  command; states that depend on a date are worked out again. `bd`'s commit id is
-  no mark, since a write can leave it unchanged. Nothing polls or watches.
+  command; states that depend on a date are worked out again. Only reads without
+  any reason in completeness are kept, per program file and for the four stores
+  looked at last. `bd`'s commit id is no mark, since a write can leave it
+  unchanged. Nothing polls or watches.
 
 The copy keeps the project's store safe from `bd` and from planted links. It is
 not a sandbox: `bd` still parses the store's content with the user's rights.
@@ -1906,6 +1930,9 @@ bd --readonly ready --limit 0 --brief --json
 bd --readonly blocked --json
 bd --readonly statuses --json
 ```
+
+The reads of one copy run one after another, because each `bd` takes an exclusive
+lock on it.
 
 The environment is built from nothing: `BEADS_DIR` is the copy, the home, working
 and temporary folders are the run folder's, and `BEADS_ENVIRONMENT` turns metrics

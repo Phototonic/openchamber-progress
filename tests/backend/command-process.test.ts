@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
-  STARTABLE_PROGRAMS, STOP_LIMITS, createProcessRunner,
+  ERROR_TEXT_BYTES, STARTABLE_PROGRAMS, STOP_LIMITS, createProcessRunner,
   type CommandFolder, type CommandSpec, type Prepared, type ProcessEvent, type ProcessRunnerOptions, type StartableProgram,
 } from '../../service/command-process.ts';
 
@@ -19,7 +19,14 @@ writeFileSync(script, `
 const [what, value] = process.argv.slice(2);
 if (what === 'bytes') process.stdout.write(JSON.stringify('x'.repeat(Number(value) - 2)));
 else if (what === 'wait') setTimeout(() => process.stdout.write('"done"'), Number(value));
-else process.stdout.write(JSON.stringify({ cwd: process.cwd(), env: process.env }));
+else if (what === 'say') {
+  // Pieces of error output, each written on its own, then the exit code; optionally a member that keeps the error output open.
+  const { pieces, code, fill, hold } = JSON.parse(value);
+  if (fill) require('node:fs').writeSync(2, 'x'.repeat(fill));
+  if (hold) require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: ['ignore', 'ignore', 'inherit'] });
+  const next = () => { const piece = pieces.shift(); if (piece === undefined) { if (code === 0) process.stdout.write('"fine"'); process.exitCode = code; if (hold) process.exit(code); return; } process.stderr.write(piece, () => setTimeout(next, 20)); };
+  next();
+} else process.stdout.write(JSON.stringify({ cwd: process.cwd(), env: process.env }));
 `);
 
 type Refusal = 'command-not-found' | 'store-refused';
@@ -52,8 +59,8 @@ function rig(change: Partial<ProcessRunnerOptions<Refusal>> = {}) {
     assert.ok(result.ok, JSON.stringify(result));
     return result.value;
   };
-  const run = async (args: string[], more: Partial<CommandSpec<Folder, unknown, Refusal>> = {}) =>
-    runner.execute<Folder, unknown>({ prepared: await prepared(), args, acquire, map: async value => ({ ok: true, value }), ...more });
+  const run = async <Reason extends string = never>(args: string[], more: Partial<CommandSpec<Folder, unknown, Refusal, Reason>> = {}) =>
+    runner.execute<Folder, unknown, Reason>({ prepared: await prepared(), args, acquire, map: async value => ({ ok: true, value }), ...more });
   return { runner, events, folders, run, prepared, released: () => released };
 }
 
@@ -118,4 +125,49 @@ test('a refused folder starts nothing, keeps the caller\'s reason and frees the 
   assert.deepEqual(await run(['show'], { acquire: async () => { throw new Error('synthetic'); } }), { kind: 'failed', reason: 'command-failed' });
   assert.deepEqual(events, [{ kind: 'failed', detail: 'start', exitCode: null, elapsedMs: 0, stdoutBytes: 0 }]);
   assert.equal((await run(['show'], { limits: { outputBytes: 100_000 } })).kind, 'ok');
+});
+
+test('a caller may name one failure by a fixed text on the error output; nothing of the output comes back and it is not tried again', { skip }, async () => {
+  const errorText = { text: 'the fixed text', reason: 'known-failure' as const };
+  const { run, runner, events, folders, released } = rig();
+  const say = async (told: object, more: object = { errorText }) => {
+    events.length = 0;
+    const outcome = await run<'known-failure'>(['say', JSON.stringify({ pieces: [], code: 1, ...told })], more);
+    await runner.drain();
+    return { outcome, starts: 1 + events.filter(event => event.kind === 'retry').length };
+  };
+  const known = { outcome: { kind: 'failed', reason: 'known-failure' }, starts: 1 }, plain = { outcome: { kind: 'failed', reason: 'command-failed' }, starts: 2 };
+  assert.deepEqual(await say({ pieces: ['Error: /secret/path: the fixed text: more\n'] }), known);
+  assert.ok(!JSON.stringify(events).includes('secret'));
+  assert.deepEqual(await say({ pieces: ['é the fix', 'ed te', 'xt'] }), known, 'split over writes, after a character of two bytes');
+  assert.deepEqual(await say({ pieces: ['the fixed te', 'the fixed'] }), plain);
+  assert.deepEqual(await say({ pieces: ['the fixed text'], code: 0 }), { outcome: { kind: 'ok', value: 'fine' }, starts: 1 }, 'a command that succeeds is not judged by its warnings');
+  assert.deepEqual(await say({ pieces: ['the fixed text'] }, {}), plain, 'not asked for, not looked at');
+  // More than a pipe holds: the command still ends, and only the first part is searched.
+  assert.deepEqual(await say({ fill: ERROR_TEXT_BYTES * 4, pieces: ['the fixed text'] }), plain);
+  assert.deepEqual(await say({ fill: ERROR_TEXT_BYTES - 14, pieces: ['the fixed text'] }), known);
+  assert.equal(released(), folders.length);
+});
+
+test('the error output is connected only for a caller that names a text, and a member that holds it open is ended', { skip }, async () => {
+  const stdio: unknown[] = [];
+  const spawn: ProcessRunnerOptions<Refusal>['spawn'] = (_program, _args, options) => { stdio.push(options.stdio); throw new Error('not started'); };
+  const watched = rig({ spawn });
+  await watched.run(['show']);
+  await watched.run<'known'>(['show'], { errorText: { text: 'x', reason: 'known' } });
+  assert.deepEqual(stdio, [['ignore', 'pipe', 'ignore'], ['ignore', 'pipe', 'pipe']]);
+
+  const { run, runner, events, released } = rig();
+  const begin = performance.now();
+  assert.deepEqual(await run<'known'>(['say', JSON.stringify({ pieces: [], code: 0, hold: true })], { errorText: { text: 'x', reason: 'known' }, limits: { deadlineMs: 700 } }), { kind: 'failed', reason: 'command-timed-out' });
+  await runner.drain();
+  assert.ok(performance.now() - begin < 10_000);
+  assert.deepEqual(events.filter(event => event.kind === 'stop'), [{ kind: 'stop', how: 'group', cause: 'deadline' }]);
+  assert.equal(released(), 1);
+});
+
+test('a caller may read the output itself, and a reading that throws makes the reply unusable', { skip }, async () => {
+  const { run } = rig();
+  assert.deepEqual(await run(['bytes', '6'], { parse: text => ({ text }) }), { kind: 'ok', value: { text: '"xxxx"' } });
+  assert.deepEqual(await run(['bytes', '6'], { parse: () => { throw new Error('synthetic'); } }), { kind: 'failed', reason: 'reply-unusable' });
 });

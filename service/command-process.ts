@@ -4,7 +4,8 @@
 // arguments, never through a shell, with closed input, an explicit environment and a folder supplied by the caller as
 // the working directory (never a worktree or a store). Every command has a hard deadline, its output is capped, and a
 // command that is stopped is stopped together with what it started. What comes back is untrusted: it must be one JSON
-// document, and its meaning is the caller's to check. The caller also owns the arguments, the version rules and the
+// document, and its meaning is the caller's to check. Error output is discarded; a caller may ask whether it held one
+// fixed text, and gets that yes or no and nothing of the output. The caller also owns the arguments, the version rules and the
 // folder a command starts in; this module knows no tool's commands or replies.
 //
 // Rules in order of importance:
@@ -25,9 +26,10 @@ import { isSupportedDirectory, nodeDialect } from './openspec-root.ts';
 
 /**
  * Every program name this service may start. `taskkill` is not here: it is started by full path, only to stop a command. A new
- * name also needs the manifest's `permissions.exec`; a static check holds this list to its exact text.
+ * name also needs the manifest's `permissions.exec` before anything uses it (`bd` is declared when Beads is switched on); a static
+ * check holds this list to its exact text.
  */
-export const STARTABLE_PROGRAMS = ['openspec', 'node'] as const;
+export const STARTABLE_PROGRAMS = ['openspec', 'node', 'bd'] as const;
 export type StartableProgram = typeof STARTABLE_PROGRAMS[number];
 
 export type Flavor = 'posix' | 'win32';
@@ -55,6 +57,8 @@ export interface RunnerLimits {
   retryDelayMs: number;
 }
 export const STOP_LIMITS = { graceMs: 1000, taskkillDeadlineMs: 3000, slotBackstopMs: 10_000, quickFailMs: 2000, retryDelayMs: 100 } as const;
+/** How much of the error output is searched for a caller's text. The rest is read and dropped, so the command never waits for a reader. */
+export const ERROR_TEXT_BYTES = 64 * 1024;
 
 // ---------------------------------------------------------------------------------------------
 // Injected interfaces
@@ -68,6 +72,8 @@ export interface ChildLike {
     on(event: 'end' | 'error', listener: () => void): unknown;
     destroy(): unknown;
   } | null;
+  /** Present only when the command's error output is searched. */
+  readonly stderr?: ChildLike['stdout'];
   on(event: 'exit', listener: (code: number | null, signal: string | null) => void): unknown;
   on(event: 'close', listener: () => void): unknown;
   on(event: 'error', listener: (error: Error) => void): unknown;
@@ -79,7 +85,7 @@ export interface SpawnOptions {
   shell: false;
   detached: boolean;
   windowsHide: true;
-  stdio: ['ignore', 'pipe', 'ignore'] | 'ignore';
+  stdio: ['ignore', 'pipe', 'ignore' | 'pipe'] | 'ignore';
 }
 /** The only place a process is started. Tests supply their own. */
 export type SpawnFunction = (program: string, args: readonly string[], options: SpawnOptions) => ChildLike;
@@ -130,6 +136,13 @@ export interface CommandSpec<Folder extends CommandFolder, Value, Refusal extend
   acquire(): Promise<{ ok: true; run: Folder } | { ok: false; reason: Refusal }>;
   /** Values that depend on the folder, such as a private home. Added to the prepared environment, over it. */
   environment?(run: Folder): Readonly<Record<string, string>>;
+  /**
+   * Names one failure by a fixed ASCII text on the error output: a command that exits with an error after saying it ends with
+   * `reason` and is not started again. Without this the error output is not even connected.
+   */
+  errorText?: { text: string; reason: Reason };
+  /** Reads the output, a whole and valid UTF-8 text; `JSON.parse` when omitted. A throw makes the reply unusable. */
+  parse?(text: string): unknown;
   /** Maps the parsed reply while the folder still exists. A throw makes the reply unusable. */
   map(reply: unknown, run: Folder): Promise<{ ok: true; value: Value } | { ok: false; reason: ProcessFailure | Reason }>;
 }
@@ -228,8 +241,28 @@ interface Live {
   child: ChildLike;
   exited: boolean;
   stdoutEnded: boolean;
+  /** True from the start when the error output is not connected. */
+  stderrEnded: boolean;
   exitWaiters: (() => void)[];
   stopping: boolean;
+}
+
+/**
+ * Whether a stream of bytes holds `text`. It keeps no more than what could be the start of the text at the end of a chunk, and
+ * nothing once the answer is known.
+ */
+function textSearch(text: string, limit: number): { add(chunk: Uint8Array): void; found(): boolean } {
+  let found = false, tail = '', left = limit;
+  return {
+    add(chunk) {
+      if (found || left <= 0) return;
+      const seen = tail + Buffer.from(chunk.subarray(0, left)).toString('latin1');
+      left -= chunk.length;
+      found = seen.includes(text);
+      tail = found || left <= 0 || text.length < 2 ? '' : seen.slice(1 - text.length);
+    },
+    found: () => found,
+  };
 }
 
 /** Whether the collected stdout is a JSON document: a command that printed one has answered, whatever its exit code. */
@@ -332,8 +365,8 @@ export function createProcessRunner<Refusal extends string>(options: ProcessRunn
     const { child } = live;
     const pid = child.pid;
     // A member of the group may outlive its leader while it holds the output pipe open.
-    const membersMayLive = !live.exited || !live.stdoutEnded;
-    try { child.stdout?.destroy(); } catch { /* already closed */ }
+    const membersMayLive = !live.exited || !live.stdoutEnded || !live.stderrEnded;
+    for (const stream of [child.stdout, child.stderr]) try { stream?.destroy(); } catch { /* already closed */ }
     if (flavor === 'posix') {
       const signal = (name: NodeJS.Signals): void => {
         try {
@@ -461,19 +494,20 @@ export function createProcessRunner<Refusal extends string>(options: ProcessRunn
     const startedAt = Date.now();
     try {
       child = spawn(spec.prepared.program, [...spec.prepared.leading, ...spec.args], {
-        cwd: run.directory, env: { ...spec.prepared.env, ...spec.environment?.(run) }, shell: false, detached: flavor === 'posix', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+        cwd: run.directory, env: { ...spec.prepared.env, ...spec.environment?.(run) }, shell: false, detached: flavor === 'posix', windowsHide: true, stdio: ['ignore', 'pipe', spec.errorText === undefined ? 'ignore' : 'pipe'],
       });
     } catch {
       // Nothing was started, so nothing can still be using the folder.
       observe({ kind: 'failed', detail: 'start', exitCode: null, elapsedMs: Date.now() - startedAt, stdoutBytes: 0 });
       return finishWith({ kind: 'failed', reason: 'command-failed' });
     }
-    const live: Live = { child, exited: false, stdoutEnded: false, exitWaiters: [], stopping: false };
+    const live: Live = { child, exited: false, stdoutEnded: false, stderrEnded: !child.stderr, exitWaiters: [], stopping: false };
     running.add(live);
     tracked = live;
     const markExited = (): void => { live.exited = true; for (const waiter of live.exitWaiters.splice(0)) waiter(); };
     const chunks: Uint8Array[] = [];
     let bytes = 0;
+    const search = spec.errorText === undefined ? null : textSearch(spec.errorText.text, ERROR_TEXT_BYTES);
 
     const verdict = await new Promise<Verdict>(resolve => {
       let done = false;
@@ -494,6 +528,11 @@ export function createProcessRunner<Refusal extends string>(options: ProcessRunn
       });
       child.stdout?.on('end', () => { live.stdoutEnded = true; });
       child.stdout?.on('error', () => undefined);
+      if (search !== null) {
+        child.stderr?.on('data', chunk => { if (!done) search.add(chunk); });
+        child.stderr?.on('end', () => { live.stderrEnded = true; });
+        child.stderr?.on('error', () => undefined);
+      }
       child.on('exit', code => { exitCode = code; markExited(); });
       child.on('error', () => { if (child.pid === undefined) markExited(); finish({ kind: 'error' }); });
       child.on('close', () => { markExited(); finish({ kind: 'closed', code: exitCode }); });
@@ -528,6 +567,7 @@ export function createProcessRunner<Refusal extends string>(options: ProcessRunn
       track(settleAfter(null));
       const elapsedMs = Date.now() - startedAt;
       observe({ kind: 'failed', detail: verdict.kind === 'error' ? 'error' : 'exit', exitCode: verdict.kind === 'error' ? null : verdict.code, elapsedMs, stdoutBytes: bytes });
+      if (spec.errorText !== undefined && verdict.kind === 'closed' && verdict.code !== null && search?.found()) return { kind: 'failed', reason: spec.errorText.reason };
       // Only an exit with a number, soon after the start, with nothing on stdout that parses as JSON, may be tried once more.
       attempt.retryable = verdict.kind === 'closed' && typeof verdict.code === 'number' && elapsedMs <= limits.quickFailMs && !parsesAsJson(chunks);
       return { kind: 'failed', reason: 'command-failed' };
@@ -539,7 +579,7 @@ export function createProcessRunner<Refusal extends string>(options: ProcessRunn
       if (!await run.unchanged()) outcome = { kind: 'conflict' };
       else {
         let reply: unknown;
-        try { reply = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); } catch { return finishWith({ kind: 'failed', reason: 'reply-unusable' }); }
+        try { reply = (spec.parse ?? JSON.parse)(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); } catch { return finishWith({ kind: 'failed', reason: 'reply-unusable' }); }
         if (options.reportsError(reply)) {
           observe({ kind: 'failed', detail: 'error-reply', exitCode: 0, elapsedMs: Date.now() - startedAt, stdoutBytes: bytes });
           return finishWith({ kind: 'failed', reason: 'command-failed' });
