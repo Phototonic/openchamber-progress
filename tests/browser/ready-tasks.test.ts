@@ -5,7 +5,7 @@ import { storeBusyClock } from './store-busy-clock.ts';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import { countItems, type Item, type PlanSummary } from '../../shared/progress.ts';
 import { parsePlanPage, parsePlansPage } from '../../ui/shared/adapter.ts';
-import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
+import type { ViewContext, ViewSpec } from '../../ui/shared/view-context.ts';
 import { summarize, type Lifecycle, type PlanDetail, type PlanView } from '../../ui/shared/model.ts';
 import { assignment, readiness, type Readiness } from '../../ui/shared/readiness.ts';
 import * as source from '../../ui/shared/source.ts';

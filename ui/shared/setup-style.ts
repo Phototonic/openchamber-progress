@@ -34,6 +34,15 @@ export const SETUP_CSS = `
 .ap-setup-folder-default{overflow-wrap:anywhere;margin-block-start:4px}
 [data-testid="setup-folder-hint"]:not(:empty){margin-block-start:6px}
 .ap-fresh-facts dd{overflow-wrap:anywhere}
+.ap-storage{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0;border-top:1px solid var(--oc-border);padding-top:12px}
+.ap-storage>*{max-inline-size:min(66ch,100%);overflow-wrap:anywhere}
+.ap-storage>.ap-cleanup-confirm,.ap-storage-backups{align-self:stretch}
+.ap-storage-words{display:flex;flex-direction:column;gap:6px;font-size:13px}
+.ap-storage-sub{font-size:13px;font-weight:600;margin:6px 0 0}
+.ap-storage-backups{list-style:none;margin:0;padding:0}
+.ap-storage-backups li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;padding:6px 0;font-size:13px}
+.ap-storage-backups li+li{border-top:1px solid var(--oc-border)}
+.ap-storage [tabindex="-1"]:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
 `;
 export function ensureSetupStyle() {
   if (typeof document === 'undefined' || document.getElementById('ap-setup-style')) return;

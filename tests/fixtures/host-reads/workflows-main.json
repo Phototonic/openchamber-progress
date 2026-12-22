@@ -1,0 +1,213 @@
+{
+  "kind": "workflow-runs",
+  "sessionId": "ses_synthetic0001",
+  "state": "ready",
+  "runsTotal": 6,
+  "complete": true,
+  "runs": [
+    {
+      "id": "wf_synthetic0001",
+      "sessionId": "ses_synthetic0001",
+      "name": "demo-review",
+      "description": "Synthetic review of two files",
+      "state": "completed",
+      "attempt": 1,
+      "createdAt": 1797924467602,
+      "startedAt": 1797924467606,
+      "endedAt": 1797924488683,
+      "currentPhase": "Report",
+      "phases": [
+        "Review",
+        "Decide",
+        "Report"
+      ],
+      "agentsTotal": 3,
+      "agents": [
+        {
+          "index": 0,
+          "phase": "Review",
+          "state": "completed",
+          "sessionId": "ses_synthetic0002",
+          "startedAt": 1797924467689,
+          "endedAt": 1797924470208
+        },
+        {
+          "index": 1,
+          "phase": "Review",
+          "state": "completed",
+          "sessionId": "ses_synthetic0003",
+          "startedAt": 1797924467689,
+          "endedAt": 1797924470207
+        },
+        {
+          "index": 2,
+          "phase": "Report",
+          "state": "completed",
+          "sessionId": "ses_synthetic0004",
+          "startedAt": 1797924488621,
+          "endedAt": 1797924488679
+        }
+      ]
+    },
+    {
+      "id": "wf_synthetic0002",
+      "sessionId": "ses_synthetic0001",
+      "name": "demo-fail",
+      "description": "Synthetic failure",
+      "state": "completed",
+      "attempt": 1,
+      "createdAt": 1797924491066,
+      "startedAt": 1797924491069,
+      "endedAt": 1797924492426,
+      "currentPhase": "Only",
+      "phases": [
+        "Only"
+      ],
+      "agentsTotal": 2,
+      "agents": [
+        {
+          "index": 0,
+          "phase": "Only",
+          "state": "completed",
+          "sessionId": "ses_synthetic0005",
+          "startedAt": 1797924491150,
+          "endedAt": 1797924492362
+        },
+        {
+          "index": 1,
+          "phase": "Only",
+          "state": "completed",
+          "sessionId": "ses_synthetic0006",
+          "startedAt": 1797924492366,
+          "endedAt": 1797924492422
+        }
+      ]
+    },
+    {
+      "id": "wf_synthetic0003",
+      "sessionId": "ses_synthetic0001",
+      "name": "demo-review",
+      "description": "Synthetic review of two files",
+      "state": "stopped",
+      "attempt": 1,
+      "createdAt": 1797924499502,
+      "startedAt": 1797924499505,
+      "endedAt": 1797924501025,
+      "currentPhase": "Review",
+      "phases": [
+        "Review",
+        "Decide",
+        "Report"
+      ],
+      "agentsTotal": 2,
+      "agents": [
+        {
+          "index": 0,
+          "phase": "Review",
+          "state": "stopped",
+          "sessionId": "ses_synthetic0007",
+          "startedAt": 1797924499593,
+          "endedAt": 1797924501010
+        },
+        {
+          "index": 1,
+          "phase": "Review",
+          "state": "stopped",
+          "sessionId": "ses_synthetic0008",
+          "startedAt": 1797924499594,
+          "endedAt": 1797924501010
+        }
+      ]
+    },
+    {
+      "id": "wf_synthetic0004",
+      "sessionId": "ses_synthetic0001",
+      "name": "demo-fail",
+      "description": "Synthetic failure",
+      "state": "completed",
+      "attempt": 2,
+      "createdAt": 1797924515452,
+      "startedAt": 1797924520995,
+      "endedAt": 1797924521142,
+      "currentPhase": "Finish",
+      "phases": [
+        "Prepare",
+        "Finish"
+      ],
+      "agentsTotal": 2,
+      "agents": [
+        {
+          "index": 0,
+          "phase": "Prepare",
+          "state": "completed",
+          "sessionId": "ses_synthetic0009",
+          "startedAt": 1797924515525,
+          "endedAt": 1797924515594
+        },
+        {
+          "index": 1,
+          "phase": "Finish",
+          "state": "completed",
+          "sessionId": "ses_synthetic0010",
+          "startedAt": 1797924521083,
+          "endedAt": 1797924521138
+        }
+      ]
+    },
+    {
+      "id": "wf_synthetic0005",
+      "sessionId": "ses_synthetic0001",
+      "name": "demo-review",
+      "description": "Synthetic review of two files",
+      "state": "declined",
+      "attempt": 0,
+      "createdAt": 1797924524050,
+      "startedAt": null,
+      "endedAt": 1797924524932,
+      "currentPhase": null,
+      "phases": [
+        "Review",
+        "Decide",
+        "Report"
+      ],
+      "agentsTotal": 0,
+      "agents": []
+    },
+    {
+      "id": "wf_synthetic0006",
+      "sessionId": "ses_synthetic0001",
+      "name": "demo-review",
+      "description": "Synthetic review of two files",
+      "state": "waiting",
+      "attempt": 2,
+      "createdAt": 1797924617499,
+      "startedAt": 1797924810084,
+      "endedAt": null,
+      "currentPhase": "Decide",
+      "phases": [
+        "Review",
+        "Decide",
+        "Report"
+      ],
+      "agentsTotal": 2,
+      "agents": [
+        {
+          "index": 0,
+          "phase": "Review",
+          "state": "completed",
+          "sessionId": "ses_synthetic0011",
+          "startedAt": 1797924810193,
+          "endedAt": 1797924810708
+        },
+        {
+          "index": 1,
+          "phase": "Review",
+          "state": "completed",
+          "sessionId": "ses_synthetic0012",
+          "startedAt": 1797924810193,
+          "endedAt": 1797924810706
+        }
+      ]
+    }
+  ]
+}

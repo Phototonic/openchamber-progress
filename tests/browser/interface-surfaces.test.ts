@@ -329,6 +329,24 @@ test('panel: a pinned scope offers a localized Show current session that hands f
   assert.equal(h.root.querySelector('[data-testid^="session-action-"]'), null, 'ordinary opening has no pinned line or reset');
 });
 
+test('panel: a pin the host kept says how to leave it and never claims the current session', () => {
+  const h = surfaceHarness('panel');
+  const copy = { en: 'To follow the active chat, close and reopen this panel.', ru: 'Чтобы видеть текущий чат, закройте и снова откройте панель.', 'zh-CN': '要跟随当前聊天，请关闭并重新打开此面板。' };
+  for (const locale of ['en', 'ru', 'zh-CN'] as const) {
+    let handoff: any = null;
+    const shared = { env: { locale }, session: { id: 'A' }, progressAction: true, progressContext: null };
+    h.paint(emptyContext('panel', { ...shared, progressReset: () => {}, handoff: (value: any) => { handoff = value; } }));
+    assert.equal(h.root.querySelector('[data-testid="session-action-held"]'), null, `${locale}: not before the host answered`);
+    h.root.querySelector('[data-testid="session-action-reset"] button')!.click();
+    h.paint(emptyContext('panel', { ...shared, progressHeld: true }));
+    const held = h.root.querySelector('[data-testid="session-action-held"]')!;
+    assert.equal(held.textContent, copy[locale]);
+    assert.equal(h.root.querySelector('[data-testid="session-action-reset"]'), null, `${locale}: no button that changes nothing`);
+    assert.equal(handoff.heading(h.root), held, `${locale}: focus lands on the way out`);
+    assert.equal(handoff.notice(held, locale), '', `${locale}: nothing false is announced`);
+  }
+});
+
 test('status fraction and accessible whole-plan summary rerender without chips', () => {
   const h = surfaceHarness('status');
   const projection = { summary: { total: 8, done: 3, remaining: 4, skipped: 1, working: 1, blocked: 1 }, reported: { working: 1, blocked: 1, skipped: 1, pending: 3 }, ready: 2, waiting: 1, detailUnavailable: true, readiness: { state: 'invalid' } };

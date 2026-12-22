@@ -3,16 +3,18 @@
 // updates or removes a permanent global plugin.
 import { mountBanner, mountCheckbox, mountTextField } from '@openchamber/sdk/ui';
 import type { SetupAction } from './adapter.ts';
-import type { ViewContext } from './app.ts';
+import type { ViewContext } from './view-context.ts';
 import { button, el, testid } from './components.ts';
-import { partState } from './notices.ts';
-import type { CompanionUpdateView, SetupSuggestions, SetupTargets, SetupView } from './model.ts';
+import { recovers } from './focus-handoff.ts';
+import { partState, setupRecovery } from './notices.ts';
+import type { SetupTargets, SetupView } from './model.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { freshFolderCopy, freshFolderRefusalText, managedCopy, managedErrorText, managedFamilyStepCopy, managedFreshCopy } from './managed-copy.ts';
 import { MANAGED_MIGRATION_STEPS, type ManagedFreshStepProgress, type ManagedFreshStepRef, type ManagedSetupStepProgress, type ManagedSetupStepRequest } from '../../shared/managed-steps.ts';
 import type { ManagedDelivery, ManagedFreshReview } from '../../shared/progress.ts';
 import { StepDriver, canAbandon, type SetupStepDriver, currentProgress, freshStepGroups, isFreshProgress, isFreshReview, managedStepCall, nextAction, progressFamily, type StepAction, type StepFamily, type StepStop } from './setup-steps.ts';
 import { ensureSetupStyle } from './setup-style.ts';
+import { retireStorage, storageSection } from './storage-care.ts';
 
 export type SetupPhase = 'unconfigured' | 'recovery' | 'reload-required' | 'removed' | 'disabled' | 'installed';
 
@@ -225,146 +227,32 @@ export const setupDiagnosticText = (code: string, locale = 'en', family: StepFam
   return Object.hasOwn(diagnostics,code) ? diagnostics[code] : Object.hasOwn(errors,code) ? errors[code] : family==='fresh' ? managedFreshCopy(locale).unavailable : managedCopy(locale).failed;
 };
 
-export const PRIVILEGE_TEXT = 'The progress service runs on this computer with your full user access. The companion records progress only when an agent reports it; it never reads conversations.';
-export const LIFECYCLE_TEXT = 'Capture is separate from this extension: it keeps running if you close, pause or uninstall the extension. Remove capture here before uninstalling this extension; uninstalling the extension alone leaves capture installed (the companion’s remove utility also works afterwards). Recorded history is always kept.';
-
 const en = {
-  privilege: PRIVILEGE_TEXT, lifecycle: LIFECYCLE_TEXT,
   unknownError: (code:string) => `Setup could not finish (${code}).`,
-  configHelp: 'Absolute path to your OpenCode global config folder', dataHelp: 'Absolute path to your OpenCode data folder', storeHelp: 'A private folder outside your projects; created if missing',
-  storeHint: 'Suggested inside the OpenCode data folder; created private if missing', resolvedHint: 'Found on this computer; not yet confirmed as your OpenCode folder', usualHint: 'Usual location on this computer; not found there or not confirmed',
-  newerTitle: 'Installed companion is newer than this extension',
-  newerBody: (installed:string,bundled:string) => `Installed ${installed} · bundled ${bundled}. Nothing changes on its own. Choosing the bundled version would go back to an older companion; updating this extension is usually the better fix.`,
-  rebuildTitle: 'Different companion build available', rebuildBody: (version:string) => `This extension bundles a different build of version ${version}. Nothing changes until you review and confirm.`,
-  upgradeTitle: 'Companion update available', upgradeBody: (installed:string,bundled:string) => `Installed ${installed} → bundled ${bundled}. Nothing changes until you review and confirm.`,
-  review: 'Review', reviewUpdate: 'Review update', installedVersion: 'Installed version', bundledVersion: 'Bundled version',
-  noComparison: 'The service has not compared the bundled companion with the installed one, so this review cannot say which version updating selects.',
-  same: 'The bundled companion has the same files as the installed one, so updating changes nothing.',
-  rebuild: 'Same version number, different files: updating selects the bundled files.',
-  downgrade: 'The bundled companion is older than the installed one. Choosing it goes back to that version.',
-  updateEffect: 'Updating keeps these folders, your plans and history, and switches only the companion files. Agents use the new files once OpenCode loads the companion again.',
-  switchEffect: 'Switching keeps these folders, your plans and history, and changes only the companion files. Agents use them once OpenCode loads the companion again.',
-  reload: 'OpenCode has not loaded the current companion files yet. Restart OpenCode when convenient so agents use them; sessions already running may keep earlier files until then. This view does not restart anything.',
-  foldersNeeded: 'Folders needed', unchanged: 'Setup did not change anything', partial: 'Setup only partly finished', dismiss: 'Dismiss',
-  done: 'Done.', disabled: 'Capture is off.', enabled: 'Capture is on.', removedNotice: 'Capture removed. History is kept.',
-  reviewInstall: 'Review before installing', reviewOlder: 'Review before switching to the older companion', reviewUpdating: 'Review before updating',
-  alreadyInstalled: 'A companion is already installed in these folders. Use update instead.',
-  ackInstall: 'I reviewed these folders and want to install the companion', ackOlder: 'I reviewed these folders and want to switch to the older bundled companion', ackUpdate: 'I reviewed these folders and want to update the companion',
-  install: 'Install', useBundled: 'Use bundled version', update: 'Update', cancel: 'Cancel', companion: 'Companion', data: 'OpenCode data', store: 'Progress store',
-  setupStatus: 'setup status', folderSuggestions: 'folder suggestions',
-  disableQuestion: 'Turn off capture?', enableQuestion: 'Turn capture back on?', removeQuestion: 'Remove capture?',
-  disableEffect: 'Agents stop recording progress in every open OpenCode session using this setup. Existing plans and history stay.',
-  enableEffect: 'Agents can record progress again. Nothing else changes.',
-  removeEffect: 'Capture is turned off first, then the companion files are removed. Do this before uninstalling this extension; uninstalling the extension alone leaves capture installed. Plans, revisions and captured documents stay in the progress store. Changed files are left untouched.',
-  disable: 'Turn off capture', enable: 'Turn on capture', remove: 'Remove capture',
-  setupTitle: 'Set up agent progress', chooseFolders: 'Choose your OpenCode global config and data folders and a private folder for the progress store. Nothing is written until you review and confirm.',
-  looking: 'Looking for your OpenCode folders on this computer…', notDetected: 'Your OpenCode folders could not be detected on this computer. Enter them below.',
-  configFolder: 'OpenCode config folder', dataFolder: 'OpenCode data folder', storeFolder: 'Progress store folder', check: 'Check these folders',
-  on: 'Capture is on', off: 'Capture is off', installed: 'Companion installed', removed: 'Capture removed', interrupted: 'Setup was interrupted',
-  removedEffect: 'The companion files were removed and capture is off. Recorded plans and history are kept in the progress store.',
-  recovery: (count:number) => `An interrupted setup left ${count} staged item(s). Nothing was cleaned up automatically. Run the same update again to finish it, or check the folders.`,
   unverified: 'These folders are not a verified OpenCode setup, so sessions cannot be linked across agents.',
-  enableBack: 'Turn capture back on', updateCompanion: 'Update companion', reinstall: 'Install again',
   removedNote: 'Capture was removed, so no new progress is being recorded. Use Install again under Setup to record again.',
   disabledNote: 'Capture is off, so no new progress is being recorded. Turn it back on under Setup.',
   unknownNote: 'Capture is off, so no new progress is being recorded.',
-  sameFiles: (version:string) => `${version} · same files as installed`, utility: 'Folder utility',
-  utilityVersion: (version:string) => `${version} · loader and remove script from when the companion was installed; updates keep it`,
 };
 const ru: typeof en = {
-  privilege: 'Сервис прогресса работает на этом компьютере с полными правами вашей учётной записи. Компаньон записывает прогресс только по явному отчёту агента; он никогда не читает переписку.',
-  lifecycle: 'Запись работает отдельно от расширения: она продолжается, если закрыть, приостановить или удалить расширение. Удалите запись здесь до удаления расширения; удаление только расширения оставляет запись установленной (утилита удаления компаньона работает и после этого). Записанная история всегда сохраняется.',
   unknownError: (code) => `Не удалось завершить настройку (${code}).`,
-  configHelp: 'Абсолютный путь к глобальной папке конфигурации OpenCode', dataHelp: 'Абсолютный путь к папке данных OpenCode', storeHelp: 'Приватная папка вне проектов; будет создана, если отсутствует',
-  storeHint: 'Предложена внутри папки данных OpenCode; будет создана приватной, если отсутствует', resolvedHint: 'Найдена на этом компьютере; ещё не подтверждена как ваша папка OpenCode', usualHint: 'Обычное расположение на этом компьютере; папка не найдена или не подтверждена',
-  newerTitle: 'Установленный компаньон новее, чем в этом расширении',
-  newerBody: (installed,bundled) => `Установлен ${installed} · в комплекте ${bundled}. Ничего не меняется автоматически. Выбор комплектной версии вернёт более старый компаньон; обычно лучше обновить расширение.`,
-  rebuildTitle: 'Доступна другая сборка компаньона', rebuildBody: (version) => `В расширении другая сборка версии ${version}. Ничего не изменится без проверки и подтверждения.`,
-  upgradeTitle: 'Доступно обновление компаньона', upgradeBody: (installed,bundled) => `Установлен ${installed} → в комплекте ${bundled}. Ничего не изменится без проверки и подтверждения.`,
-  review: 'Проверить', reviewUpdate: 'Проверить обновление', installedVersion: 'Установленная версия', bundledVersion: 'Версия в комплекте',
-  noComparison: 'Сервис не сравнил комплектный и установленный компаньон, поэтому здесь нельзя определить, какую версию выберет обновление.',
-  same: 'Файлы комплектного и установленного компаньона совпадают; обновление ничего не изменит.',
-  rebuild: 'Номер версии совпадает, но файлы различаются: обновление выберет комплектные файлы.',
-  downgrade: 'Комплектный компаньон старее установленного. Его выбор вернёт эту старую версию.',
-  updateEffect: 'Обновление сохраняет папки, планы и историю; меняются только файлы компаньона. Агенты начнут использовать новые файлы после повторной загрузки компаньона в OpenCode.',
-  switchEffect: 'Переключение сохраняет папки, планы и историю; меняются только файлы компаньона. Агенты начнут использовать их после повторной загрузки компаньона в OpenCode.',
-  reload: 'OpenCode ещё не загрузил текущие файлы компаньона. Перезапустите OpenCode, когда удобно, чтобы агенты использовали их; работающие сессии до этого могут использовать прежние файлы. Этот интерфейс ничего не перезапускает.',
-  foldersNeeded: 'Нужно указать папки', unchanged: 'Настройка ничего не изменила', partial: 'Настройка завершена лишь частично', dismiss: 'Скрыть',
-  done: 'Готово.', disabled: 'Запись выключена.', enabled: 'Запись включена.', removedNotice: 'Запись удалена. История сохранена.',
-  reviewInstall: 'Проверка перед установкой', reviewOlder: 'Проверка перед переходом на старый компаньон', reviewUpdating: 'Проверка перед обновлением',
-  alreadyInstalled: 'В этих папках уже установлен компаньон. Используйте обновление.',
-  ackInstall: 'Я проверил папки и хочу установить компаньон', ackOlder: 'Я проверил папки и хочу перейти на старый комплектный компаньон', ackUpdate: 'Я проверил папки и хочу обновить компаньон',
-  install: 'Установить', useBundled: 'Использовать комплектную версию', update: 'Обновить', cancel: 'Отмена', companion: 'Компаньон', data: 'Данные OpenCode', store: 'Хранилище прогресса',
-  setupStatus: 'состояние настройки', folderSuggestions: 'предлагаемые папки',
-  disableQuestion: 'Выключить запись?', enableQuestion: 'Включить запись снова?', removeQuestion: 'Удалить запись?',
-  disableEffect: 'Агенты перестанут записывать прогресс во всех открытых сессиях OpenCode с этой настройкой. Существующие планы и история сохранятся.',
-  enableEffect: 'Агенты снова смогут записывать прогресс. Больше ничего не изменится.',
-  removeEffect: 'Сначала запись выключается, затем удаляются файлы компаньона. Сделайте это до удаления расширения; удаление только расширения оставляет запись установленной. Планы, ревизии и сохранённые документы остаются в хранилище прогресса. Изменённые файлы остаются нетронутыми.',
-  disable: 'Выключить запись', enable: 'Включить запись', remove: 'Удалить запись',
-  setupTitle: 'Настроить прогресс агентов', chooseFolders: 'Выберите глобальные папки конфигурации и данных OpenCode и приватную папку хранилища прогресса. Ничего не будет записано без проверки и подтверждения.',
-  looking: 'Поиск папок OpenCode на этом компьютере…', notDetected: 'Не удалось определить папки OpenCode на этом компьютере. Укажите их ниже.',
-  configFolder: 'Папка конфигурации OpenCode', dataFolder: 'Папка данных OpenCode', storeFolder: 'Папка хранилища прогресса', check: 'Проверить эти папки',
-  on: 'Запись включена', off: 'Запись выключена', installed: 'Компаньон установлен', removed: 'Запись удалена', interrupted: 'Настройка прервана',
-  removedEffect: 'Файлы компаньона удалены, запись выключена. Записанные планы и история сохранены в хранилище прогресса.',
-  recovery: (count) => `После прерванной настройки осталось подготовленных элементов: ${count}. Автоматической очистки не было. Повторите то же обновление для завершения или проверьте папки.`,
   unverified: 'Не подтверждено, что эти папки относятся к OpenCode, поэтому сессии разных агентов нельзя связать.',
-  enableBack: 'Включить запись снова', updateCompanion: 'Обновить компаньон', reinstall: 'Установить снова',
   removedNote: 'Запись удалена, поэтому новый прогресс не записывается. Выберите «Установить снова» в настройке для возобновления записи.',
   disabledNote: 'Запись выключена, поэтому новый прогресс не записывается. Включите её в настройке.',
   unknownNote: 'Запись выключена, поэтому новый прогресс не записывается.',
-  sameFiles: (version) => `${version} · файлы совпадают с установленными`, utility: 'Утилита папки',
-  utilityVersion: (version) => `${version} · загрузчик и скрипт удаления со времени установки компаньона; обновления сохраняют их`,
 };
 const zh: typeof en = {
-  privilege: '进度服务在此计算机上运行，拥有你的完整用户权限。companion 仅在智能体报告时记录进度；它不会读取对话。',
-  lifecycle: '采集独立于此扩展：关闭、暂停或卸载扩展后仍会运行。卸载扩展前请在此移除采集；仅卸载扩展会保留采集功能（之后也可使用 companion 的移除工具）。已记录的历史始终保留。',
   unknownError: (code) => `设置无法完成（${code}）。`,
-  configHelp: 'OpenCode 全局配置文件夹的绝对路径', dataHelp: 'OpenCode 数据文件夹的绝对路径', storeHelp: '项目之外的私有文件夹；不存在时创建',
-  storeHint: '建议放在 OpenCode 数据文件夹内；不存在时创建为私有文件夹', resolvedHint: '已在此计算机上找到；尚未确认是你的 OpenCode 文件夹', usualHint: '此计算机上的常见位置；未找到或尚未确认',
-  newerTitle: '已安装的 companion 比此扩展附带的版本较新',
-  newerBody: (installed,bundled) => `已安装 ${installed} · 附带 ${bundled}。不会自行更改。选择附带版本会退回较旧的 companion；通常更好的做法是更新此扩展。`,
-  rebuildTitle: '有不同构建的 companion 可用', rebuildBody: (version) => `此扩展附带的是版本 ${version} 的另一种构建。在你审阅并确认之前不会更改。`,
-  upgradeTitle: '有 companion 更新可用', upgradeBody: (installed,bundled) => `已安装 ${installed} → 附带 ${bundled}。在你审阅并确认之前不会更改。`,
-  review: '审阅', reviewUpdate: '审阅更新', installedVersion: '已安装版本', bundledVersion: '附带版本',
-  noComparison: '服务尚未比较附带和已安装的 companion，因此此次审阅无法确定更新会选择哪个版本。',
-  same: '附带的 companion 与已安装文件相同，更新不会更改任何内容。',
-  rebuild: '版本号相同，但文件不同：更新会选择附带的文件。',
-  downgrade: '附带的 companion 比已安装版本旧。选择它会退回该版本。',
-  updateEffect: '更新会保留这些文件夹、计划和历史，只切换 companion 文件。OpenCode 再次加载 companion 后智能体才会使用新文件。',
-  switchEffect: '切换会保留这些文件夹、计划和历史，只更改 companion 文件。OpenCode 再次加载 companion 后智能体才会使用这些文件。',
-  reload: 'OpenCode 尚未加载当前 companion 文件。方便时请重启 OpenCode，使智能体使用这些文件；已运行的会话在此之前可能继续使用旧文件。此视图不会重启任何内容。',
-  foldersNeeded: '需要填写文件夹', unchanged: '设置未更改任何内容', partial: '设置仅部分完成', dismiss: '关闭',
-  done: '已完成。', disabled: '采集已关闭。', enabled: '采集已开启。', removedNotice: '已移除采集，历史记录保留。',
-  reviewInstall: '安装前审阅', reviewOlder: '切换到较旧 companion 前审阅', reviewUpdating: '更新前审阅',
-  alreadyInstalled: '这些文件夹中已安装 companion，请改用更新。',
-  ackInstall: '我已审阅这些文件夹，并希望安装 companion', ackOlder: '我已审阅这些文件夹，并希望切换到附带的较旧 companion', ackUpdate: '我已审阅这些文件夹，并希望更新 companion',
-  install: '安装', useBundled: '使用附带版本', update: '更新', cancel: '取消', companion: 'Companion', data: 'OpenCode 数据', store: '进度存储',
-  setupStatus: '设置状态', folderSuggestions: '文件夹建议',
-  disableQuestion: '关闭采集？', enableQuestion: '重新开启采集？', removeQuestion: '移除采集？',
-  disableEffect: '使用此设置的所有已打开 OpenCode 会话中的智能体将停止记录进度。现有计划和历史会保留。',
-  enableEffect: '智能体可以再次记录进度。其他内容不变。',
-  removeEffect: '先关闭采集，再移除 companion 文件。卸载此扩展前请执行此操作；仅卸载扩展会保留采集功能。计划、修订和已采集文档会保留在进度存储中。已修改的文件保持原样。',
-  disable: '关闭采集', enable: '开启采集', remove: '移除采集',
-  setupTitle: '设置智能体进度', chooseFolders: '请选择 OpenCode 全局配置及数据文件夹，以及用于进度存储的私有文件夹。审阅并确认前不会写入任何内容。',
-  looking: '正在此计算机上查找 OpenCode 文件夹…', notDetected: '无法在此计算机上检测到 OpenCode 文件夹，请在下方输入。',
-  configFolder: 'OpenCode 配置文件夹', dataFolder: 'OpenCode 数据文件夹', storeFolder: '进度存储文件夹', check: '检查这些文件夹',
-  on: '采集已开启', off: '采集已关闭', installed: 'companion 已安装', removed: '采集已移除', interrupted: '设置已中断',
-  removedEffect: 'companion 文件已移除，采集已关闭。已记录的计划和历史保留在进度存储中。',
-  recovery: (count) => `中断的设置留下了 ${count} 个暂存项。未自动清理任何内容，请再次运行相同的更新以完成，或检查这些文件夹。`,
   unverified: '这些文件夹尚未验证为 OpenCode 配置，因此无法跨智能体关联会话。',
-  enableBack: '重新开启采集', updateCompanion: '更新 companion', reinstall: '重新安装',
   removedNote: '采集已移除，因此不会记录新进度。请在设置中选择“重新安装”以再次记录。',
   disabledNote: '采集已关闭，因此不会记录新进度。请在设置中重新开启。',
   unknownNote: '采集已关闭，因此不会记录新进度。',
-  sameFiles: (version) => `${version} · 文件与已安装版本相同`, utility: '文件夹工具',
-  utilityVersion: (version) => `${version} · 安装 companion 时的加载器和移除脚本；更新会保留它们`,
 };
 const textFor = (locale:string) => {
   const l = resolveLanguage('auto',locale);
   return l==='ru'?ru:l==='zh-CN'?zh:en;
 };
 
-const STORE_SUFFIX = 'openchamber-progress';
 /** A form-level absolute-path check; the service owns canonicalization and safety checks. */
 export const absoluteSetupPath = (value: string) => value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value);
 function freshFolderInputIssue(path: string) {
@@ -374,198 +262,21 @@ function freshFolderInputIssue(path: string) {
   // remains the authority; this must not add a new path refusal.
   return /^(?:\/+|[A-Za-z]:[\\/]+)$/.test(path) ? 'root' : null;
 }
-/** The store folder suggested for a data folder: `<data>/openchamber-progress` (a folder of its own). */
-export const deriveStore = (dataRoot: string) => {
-  const d = dataRoot.trim();
-  if (!d) return '';
-  const windows = /^[A-Za-z]:[\\/]/.test(d);
-  const separator = windows && d.includes('\\') ? '\\' : '/';
-  return `${d.replace(windows ? /[\\/]+$/ : /\/+$/, '')}${separator}${STORE_SUFFIX}`;
-};
-
-/**
- * Prefill the unconfigured form. Precedence: configured targets (no form at all) > the user's own
- * edits, including a deliberate clear > suggestions. Only untouched fields change; an unknown (null)
- * hint never wipes an earlier prefill. The store follows the data folder only while the store is
- * untouched, so a store folder the user chose or cleared is never overwritten.
- */
-export function applySuggestions(s: Pick<SetupUi, 'form' | 'edited'>, hints: SetupSuggestions | undefined) {
-  if (!s.edited.configRoot && hints?.configRoot) s.form.configRoot = hints.configRoot.value;
-  if (!s.edited.dataRoot && hints?.dataRoot) s.form.dataRoot = hints.dataRoot.value;
-  if (!s.edited.storeRoot) {
-    const fromHint = !s.edited.dataRoot && hints?.storeRoot ? hints.storeRoot.value : null;
-    const derived = fromHint ?? deriveStore(s.form.dataRoot);
-    if (derived || !s.form.storeRoot) s.form.storeRoot = derived;
-  }
-}
-
-/** Plain-language provenance for a field's current value. Never claims a verified OpenCode setup. */
-export function fieldHint(key: keyof SetupTargets, s: Pick<SetupUi, 'form' | 'edited'>, hints: SetupSuggestions | undefined, locale = 'en') {
-  const text = textFor(locale);
-  const plain = {configRoot:text.configHelp,dataRoot:text.dataHelp,storeRoot:text.storeHelp};
-  if (s.edited[key] || !s.form[key]) return plain[key];
-  if (key === 'storeRoot') return text.storeHint;
-  const h = hints?.[key];
-  if (h && h.value === s.form[key]) {
-    return h.state === 'resolved'
-      ? text.resolvedHint
-      : text.usualHint;
-  }
-  return plain[key];
-}
-
-/** The service's latest bundled-companion comparison, with the installed version it describes. */
-export interface BundledComparison { update: CompanionUpdateView; version: string }
-
-/** The comparison in a setup read, or null when it makes none (absent, not ready, no version). */
-export const bundledComparison = (s: SetupView | null | undefined): BundledComparison | null => (s?.update && s.version ? { update: s.update, version: s.version } : null);
 
 export interface SetupUi {
   actionFailure?: SetupView['lastAction'] | null;
   managedReview?: { action: Extract<SetupAction, `managed-${string}`>; result: SetupView; opener: string } | null;
   managedRequest?: number;
   form: SetupTargets;
-  /** Fields the user has typed in (a cleared field counts); prefill never touches these. */
-  edited: Record<keyof SetupTargets, boolean>;
-  /** Inspect reply and the exact folders it describes; confirmation applies to these only. */
-  review: { action: 'install' | 'update'; targets: SetupTargets | null; result: SetupView } | null;
-  confirm: Extract<SetupAction, 'disable' | 'enable' | 'remove-capture'> | null;
   ack: boolean;
   busy: boolean;
   error: string | null;
   notice: 'done' | 'disabled' | 'enabled' | 'removedNotice' | null;
-  /** Where the last action started: the update notice in the reading order, or the setup surface. */
-  from: 'notice' | 'setup';
 }
 
-type Confirm = NonNullable<SetupUi['confirm']>;
-/** The status action that opened each confirmation (its focus returns there). */
-const OPENER: Record<Confirm, string> = { disable: 'setup-disable', enable: 'setup-enable', 'remove-capture': 'setup-remove' };
-
-export const initialSetupUi = (): SetupUi => ({ form: { configRoot: '', dataRoot: '', storeRoot: '' }, edited: { configRoot: false, dataRoot: false, storeRoot: false }, review: null, confirm: null, ack: false, busy: false, error: null, notice: null, from: 'setup' });
+export const initialSetupUi = (): SetupUi => ({ form: { configRoot: '', dataRoot: '', storeRoot: '' }, ack: false, busy: false, error: null, notice: null });
 
 type Host<U> = ViewContext<U & { setup: SetupUi }>;
-
-export type UpdateKind = 'upgrade' | 'rebuild' | 'downgrade';
-export interface UpdateNotice { kind: UpdateKind; tone: 'info' | 'warning'; title: string; body: string; action: string }
-
-/**
- * Plain-language notice when the bundled companion differs from the installed one. `current` and an
- * absent comparison show nothing: absence is no claim either way. A same-version rebuild is never
- * called newer, and a newer installed companion is a warning, never an upgrade prompt.
- */
-export function updateNotice(s: SetupView | null | undefined, locale = 'en'): UpdateNotice | null {
-  if (s?.delivery) return null;
-  const text = textFor(locale);
-  const u = s?.update;
-  if (!s?.version || !u || u.state === 'current') return null;
-  if (u.state === 'newer-installed') {
-    return { kind: 'downgrade', tone: 'warning', title: text.newerTitle, body: text.newerBody(s.version,u.candidateVersion), action: text.review };
-  }
-  if (u.candidateVersion === s.version) {
-    return { kind: 'rebuild', tone: 'info', title: text.rebuildTitle, body: text.rebuildBody(s.version), action: text.reviewUpdate };
-  }
-  return { kind: 'upgrade', tone: 'info', title: text.upgradeTitle, body: text.upgradeBody(s.version,u.candidateVersion), action: text.reviewUpdate };
-}
-
-/**
- * Version facts for a review: the installed version from the inspect reply and, for an update, the
- * bundled version from the frame's latest setup read (inspect replies carry no comparison). A
- * comparison for another installed version is out of date, and a missing one makes no claim, so a
- * refused action whose re-read drops the comparison also drops it from the open review.
- */
-export function reviewVersions(review: NonNullable<SetupUi['review']>, snap: BundledComparison | null, locale = 'en'): { rows: [string, string][]; kind: UpdateKind | 'same' | null; note: string | null } {
-  const text = textFor(locale);
-  const installed = review.result.version;
-  const rows: [string, string][] = installed ? [[text.installedVersion, installed]] : [];
-  if (review.action !== 'update') return { rows, kind: null, note: null };
-  if (!snap || !installed || snap.version !== installed) {
-    return { rows, kind: null, note: text.noComparison };
-  }
-  rows.push([text.bundledVersion, snap.update.candidateVersion]);
-  if (snap.update.state === 'current') return { rows, kind: 'same', note: text.same };
-  const kind = updateNotice({ ...review.result, update: snap.update })!.kind;
-  const note = kind === 'rebuild' ? text.rebuild
-    : kind === 'downgrade' ? text.downgrade : null;
-  return { rows, kind, note };
-}
-
-/** Shared setup state, actions and their bookkeeping for one place (`from`) in the frame. */
-function controls<U>(vc: Host<U>, from: SetupUi['from']) {
-  const set = (patch: Partial<SetupUi>) => vc.updateUi((u) => ({ setup: { ...u.setup, ...patch } }) as Partial<U & { setup: SetupUi }>);
-  const run = async (action: SetupAction, targets: SetupTargets | null, confirmed: boolean, after: (r: SetupView) => Partial<SetupUi>) => {
-    set({ busy: true, error: null, notice: null, from });
-    const r = await vc.runSetup(action, targets, confirmed);
-    if (r.ok) set({ busy: false, ...after(r.setup) });
-    else set({ busy: false, error: r.code });
-  };
-  /** Update review over the configured folders. */
-  const reviewUpdate = () => {
-    void run('inspect', null, false, (res) => ({ review: { action: 'update', targets: null, result: res }, ack: false }));
-  };
-  return { set, run, reviewUpdate };
-}
-
-/** Setup feedback banners; `onDismiss` lets them be closed where no other control would clear them. */
-function banners(parent: ParentNode, s: SetupUi, locale: string, onDismiss?: () => void) {
-  const text = textFor(locale);
-  if (s.error) {
-    const slot = testid(el('div'), 'setup-error');
-    slot.dataset.code = diagnosticCode(s.error);
-    slot.setAttribute('role', 'alert');
-    mountBanner(slot, { tone: 'error', title: s.error === 'missing-folders' ? text.foldersNeeded : text.unchanged, body: setupErrorText(s.error,locale), ...(onDismiss ? { action: { label: text.dismiss, onClick: onDismiss } } : {}) });
-    if (s.error === 'service-binding-unavailable' || s.error === 'service-binding-unavailable-capture-disabled') (slot.querySelector('.oc-sdk-banner-title') as HTMLElement | null)?.replaceChildren(text.partial);
-    parent.append(slot);
-  }
-  if (s.notice) {
-    const slot = testid(el('div'), 'setup-notice');
-    slot.setAttribute('role', 'status');
-    mountBanner(slot, { tone: 'success', title: text[s.notice], ...(onDismiss ? { action: { label: text.dismiss, onClick: onDismiss } } : {}) });
-    parent.append(slot);
-  }
-}
-
-/** Review step: shown before any install/update confirmation. */
-function reviewCard<U>(vc: Host<U>, c: ReturnType<typeof controls<U>>) {
-  const locale = vc.env.locale;
-  const text = textFor(locale);
-  const s = vc.ui.setup;
-  const r = s.review!;
-  const versions = reviewVersions(r, bundledComparison(vc.setup?.state === 'ready' ? vc.setup.value : null),locale);
-  const back = versions.kind === 'downgrade';
-  const card = testid(el('div', 'ap-setup-card'), 'setup-review');
-  card.dataset.action = r.action;
-  if (versions.kind) card.dataset.kind = versions.kind;
-  card.append(el('h3', 'ap-setup-title', r.action === 'install' ? text.reviewInstall : back ? text.reviewOlder : text.reviewUpdating));
-  const t = r.result.targets!;
-  card.append(facts([...targetRows(t,locale), ...versions.rows]));
-  if (versions.note) card.append(testid(el('p', back ? 'ap-doc-warn' : 'ap-note', versions.note), 'setup-review-versions'));
-  if (r.result.installed && r.action === 'install') card.append(el('p', 'ap-doc-warn', text.alreadyInstalled));
-  if (r.action === 'update') card.append(el('p', 'ap-note', back ? text.switchEffect : text.updateEffect));
-  for (const d of r.result.diagnostics.filter((x) => x !== 'targets-unverified')) card.append(el('p', 'ap-note', setupDiagnosticText(d,locale)));
-  disclosure(card,locale);
-  const ack = testid(el('div'), 'setup-ack');
-  const label = r.action === 'install' ? text.ackInstall
-    : back ? text.ackOlder : text.ackUpdate;
-  mountCheckbox(ack, { label, checked: s.ack, onChange: (checked) => c.set({ ack: checked }) });
-  card.append(ack);
-  const row = el('div', 'ap-row');
-  button(row, 'setup-confirm', r.action === 'install' ? text.install : back ? text.useBundled : text.update, () => {
-    void c.run(r.action, r.targets, true, (res) => ({ review: null, ack: false, notice: res.activation === 'reload-required' ? null : 'done' }));
-  }, 'default', !s.ack || s.busy || (r.action === 'install' && r.result.installed));
-  button(row, 'setup-cancel', text.cancel, () => c.set({ review: null, ack: false, error: null }), 'ghost', s.busy);
-  card.append(row);
-  return card;
-}
-
-/** The update notice as a kit banner; `onReview` adds its action (the reading-order notice). */
-function updateBanner(id: string, n: UpdateNotice, onReview?: () => void) {
-  const slot = testid(el('div'), id);
-  slot.dataset.kind = n.kind;
-  mountBanner(slot, { tone: n.tone, title: n.title, body: n.body, ...(onReview ? { action: { label: n.action, onClick: onReview } } : {}) });
-  slot.querySelector('.oc-sdk-banner-action button')?.setAttribute('data-testid', `${id}-review`);
-  return slot;
-}
 
 function facts(rows: [string, string][]) {
   const dl = el('dl', 'ap-facts ap-setup-facts');
@@ -573,179 +284,9 @@ function facts(rows: [string, string][]) {
   return dl;
 }
 
-const targetRows = (t: SetupTargets, locale:string): [string, string][] => [
-  [textFor(locale).companion, `${t.configRoot}/plugins/agent-progress`],
-  [textFor(locale).data, t.dataRoot],
-  [textFor(locale).store, t.storeRoot],
-];
-
-function disclosure(parent: Element, locale:string) {
-  const box = testid(el('div', 'ap-setup-disclose'), 'setup-disclosure');
-  box.append(el('p', '', textFor(locale).privilege), el('p', '', textFor(locale).lifecycle));
-  parent.append(box);
-}
-
 /** The setup surface. `compact` is used inside the rail. */
 export function setupBlock<U>(vc: Host<U>, options: { compact?: boolean } = {}) {
   return managedSetupBlock(vc, options);
-}
-
-/** Retained legacy rendering helpers are not a normal installation path. */
-function legacySetupBlock<U>(vc: Host<U>, options: { compact?: boolean } = {}) {
-  const locale = vc.env.locale;
-  const text = textFor(locale);
-  const wrap = testid(el('section', 'ap-setup'), 'setup-panel');
-  const s = vc.ui.setup;
-  const c = controls(vc, 'setup');
-  const { set, run } = c;
-  // Feedback and a review started from the update notice stay with the notice (reloadNote).
-  const mine = s.from !== 'notice';
-  const state = vc.setup;
-  if (!state) vc.requestSetup();
-  // The service already says it is not set up: the form is usable at once; folder hints from the
-  // setup reply fill untouched fields when (or if) they arrive.
-  const early = (!state || state.state !== 'ready') && vc.health?.ready === false;
-  if ((!state || state.state !== 'ready') && !early) {
-    wrap.append(partState('setup-loading', text.setupStatus, state, vc.requestSetup,locale));
-    return wrap;
-  }
-  const info = state && state.state === 'ready' ? state.value : null;
-  const phase: SetupPhase = info ? setupPhase(info) : 'unconfigured';
-  wrap.dataset.phase = phase;
-
-  if (mine) banners(wrap, s,locale);
-
-  if (mine && s.review) {
-    wrap.append(reviewCard(vc, c));
-    return wrap;
-  }
-
-  // Control confirmation: restates the configured folders and consequences. Like the cleanup
-  // confirmation, Cancel receives focus; Cancel, Escape and a confirmed result return focus once to
-  // the opener, or to the setup status heading when the result replaced it (docs/ui/setup.md).
-  if (s.confirm && info?.targets) {
-    const c = s.confirm;
-    const back = () => vc.handoff({ to: OPENER[c], heading: (root) => root.querySelector<HTMLElement>('[data-testid="setup-status-heading"]') });
-    const cancel = () => { back(); set({ confirm: null }); };
-    const card = testid(el('div', 'ap-setup-card'), `setup-confirm-${c}`);
-    const title = { disable: text.disableQuestion, enable: text.enableQuestion, 'remove-capture': text.removeQuestion }[c];
-    const body = {
-      disable: text.disableEffect,
-      enable: text.enableEffect,
-      'remove-capture': text.removeEffect,
-    }[c];
-    card.append(el('h3', 'ap-setup-title', title), el('p', '', body), facts(targetRows(info.targets,locale)));
-    const row = el('div', 'ap-row');
-    button(row, 'setup-confirm', { disable: text.disable, enable: text.enable, 'remove-capture': text.remove }[c], () => {
-      back();
-      void run(c, null, true, () => ({ confirm: null, notice: ({ disable: 'disabled', enable: 'enabled', 'remove-capture': 'removedNotice' } as const)[c] }));
-    }, c === 'enable' ? 'default' : 'destructive', s.busy);
-    button(row, 'setup-cancel', text.cancel, cancel, 'ghost', s.busy);
-    card.append(row);
-    card.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !s.busy) { event.preventDefault(); cancel(); } });
-    wrap.append(card);
-    return wrap;
-  }
-
-  if (phase === 'unconfigured') {
-    const hints = info?.suggestions;
-    applySuggestions(s, hints);
-    // The setup panel's heading in every phase (a focus target after Try again recovers into setup).
-    const heading = testid(el('h3', 'ap-setup-title', text.setupTitle), 'setup-status-heading');
-    heading.tabIndex = -1;
-    wrap.append(heading);
-    wrap.append(el('p', 'ap-note', text.chooseFolders));
-    if (!info) {
-      if (state?.state === 'error') wrap.append(partState('setup-loading', text.folderSuggestions, state, vc.requestSetup,locale));
-      else wrap.append(testid(el('p', 'ap-note', text.looking), 'setup-hints-loading'));
-    } else if (!hints || (!hints.configRoot && !hints.dataRoot)) {
-      wrap.append(testid(el('p', 'ap-note', text.notDetected), 'setup-hints-unknown'));
-    }
-    for (const d of (info?.diagnostics ?? []).filter((x) => x !== 'targets-unverified')) wrap.append(el('p', 'ap-doc-warn', setupDiagnosticText(d,locale)));
-    const form = testid(el('div', 'ap-setup-form'), 'setup-form');
-    const fields = {} as Record<keyof SetupTargets, ReturnType<typeof mountTextField>>;
-    const field = (key: keyof SetupTargets, label: string) => {
-      const holder = testid(el('div'), `setup-${key}`);
-      holder.dataset.hint = s.edited[key] || !s.form[key] ? 'none' : key === 'storeRoot' ? 'derived' : hints?.[key]?.value === s.form[key] ? hints[key]!.state : 'none';
-      // Typing updates the form in place (no repaint, caret untouched). A typed or cleared field is the
-      // user's from then on; the store keeps following the data folder only while it is untouched.
-      fields[key] = mountTextField(holder, {
-        label, value: s.form[key], mono: true, helper: fieldHint(key, s, hints,locale),
-        onChange: (value) => {
-          const setup = vc.ui.setup;
-          setup.form[key] = value;
-          setup.edited[key] = true;
-          holder.dataset.hint = 'none';
-          fields[key].update({ value, helper: fieldHint(key, setup, hints,vc.env.locale) });
-          if (key === 'dataRoot' && !setup.edited.storeRoot) {
-            setup.form.storeRoot = deriveStore(value);
-            fields.storeRoot.update({ value: setup.form.storeRoot, helper: fieldHint('storeRoot', setup, hints,vc.env.locale) });
-            const storeHolder = form.querySelector<HTMLElement>('[data-testid=setup-storeRoot]');
-            if (storeHolder) storeHolder.dataset.hint = setup.form.storeRoot ? 'derived' : 'none';
-          }
-        },
-      });
-      const input = holder.querySelector('input');
-      input?.setAttribute('data-keep', `setup-${key}`);
-      input?.setAttribute('data-fixed', 'form'); // the form state is authoritative (a late prefill must land)
-      input?.setAttribute('spellcheck', 'false');
-      form.append(holder);
-    };
-    field('configRoot', text.configFolder);
-    field('dataRoot', text.dataFolder);
-    field('storeRoot', text.storeFolder);
-    wrap.append(form);
-    const row = el('div', 'ap-row');
-    button(row, 'setup-inspect', text.check, () => {
-      const f = vc.ui.setup.form;
-      const targets = { configRoot: f.configRoot.trim(), dataRoot: f.dataRoot.trim(), storeRoot: f.storeRoot.trim() };
-      if (!Object.values(targets).every(absoluteSetupPath)) { set({ error: 'missing-folders' }); return; }
-      // Folders that already hold the companion (e.g. this extension was reinstalled and lost its
-      // binding) are re-bound by updating; installing over them is refused.
-      void run('inspect', targets, false, (res) => ({ review: { action: res.installed ? 'update' : 'install', targets, result: res }, ack: false }));
-    }, 'default', s.busy);
-    wrap.append(row);
-    if (!options.compact) disclosure(wrap,locale);
-    return wrap;
-  }
-  if (!info) return wrap; // not reached: every other phase comes from a setup reply
-
-  const status = testid(el('div', 'ap-setup-card'), 'setup-status');
-  const headline = {
-    installed: text.on, disabled: text.off, 'reload-required': text.installed, removed: text.removed, recovery: text.interrupted, unconfigured: '',
-  }[phase];
-  const heading = testid(el('h3', 'ap-setup-title', headline), 'setup-status-heading');
-  heading.tabIndex = -1; // focus target when a confirmed action replaced its opener, never a Tab stop
-  status.append(heading);
-  // The comparison is independent of the setup phase: an update can be available while a reload is
-  // still pending, and the two notes stay distinct.
-  const update = updateNotice(info,locale);
-  if (update) status.append(updateBanner('setup-update-notice', update));
-  if (phase === 'reload-required') status.append(testid(el('p', 'ap-doc-warn', text.reload), 'setup-reload'));
-  if (phase === 'removed') status.append(el('p', 'ap-note', text.removedEffect));
-  if (phase === 'recovery' && info.recovery) {
-    status.append(testid(el('p', 'ap-doc-warn', text.recovery(info.recovery.stagedPackages + info.recovery.stagedActivations + info.recovery.stagedReleases)), 'setup-recovery'));
-  }
-  if (!info.verified) status.append(el('p', 'ap-doc-warn', text.unverified));
-  if (info.targets) status.append(facts([...targetRows(info.targets,locale), ...versionRows(info,locale)]));
-  for (const d of info.diagnostics) status.append(el('p', 'ap-note', setupDiagnosticText(d,locale)));
-  const row = el('div', 'ap-row');
-  const confirm = (kind: Confirm) => { vc.handoff({ to: 'setup-cancel' }); set({ confirm: kind, error: null, notice: null }); };
-  if (info.installed && info.captureEnabled !== false) button(row, 'setup-disable', text.disable, () => confirm('disable'), 'outline', s.busy);
-  if (info.installed && info.captureEnabled === false) button(row, 'setup-enable', text.enableBack, () => confirm('enable'), 'outline', s.busy);
-  if (info.installed) {
-    button(row, 'setup-update', update?.action ?? text.updateCompanion, c.reviewUpdate, update?.kind === 'upgrade' || update?.kind === 'rebuild' ? 'outline' : 'ghost', s.busy);
-    button(row, 'setup-remove', text.remove, () => confirm('remove-capture'), 'ghost', s.busy);
-  } else if (info.targets) {
-    const targets = info.targets;
-    button(row, 'setup-reinstall', text.reinstall, () => {
-      void run('inspect', targets, false, (res) => ({ review: { action: 'install', targets, result: res }, ack: false }));
-    }, 'outline', s.busy);
-  }
-  status.append(row);
-  wrap.append(status);
-  if (!options.compact) disclosure(wrap,locale);
-  return wrap;
 }
 
 /**
@@ -763,22 +304,8 @@ export function captureOffNote(setup: ViewContext<unknown>['setup'], locale='en'
 }
 
 /**
- * Version facts for the configured setup: the selected installed version, the bundled one when the
- * service compared them, and the folder's utility from the install when it differs.
- */
-function versionRows(info: SetupView, locale:string): [string, string][] {
-  const text = textFor(locale);
-  const rows: [string, string][] = [];
-  const u = info.update;
-  if (info.version) rows.push([text.installedVersion, info.version]);
-  if (u) rows.push([text.bundledVersion, u.state === 'current' ? text.sameFiles(u.candidateVersion) : u.candidateVersion]);
-  if (u?.rootVersion && u.rootVersion !== info.version) rows.push([text.utility, text.utilityVersion(u.rootVersion)]);
-  return rows;
-}
-
-/**
  * Managed Setup observations in the progress reading order. Delivery is not activation;
- * differing bytes warn only. Legacy recovery keeps its separate review/reload semantics below.
+ * differing bytes warn only.
  */
 export function reloadNote<U>(vc: Host<U>) {
   const locale = vc.env.locale;
@@ -793,26 +320,6 @@ export function reloadNote<U>(vc: Host<U>) {
     return warning;
   }
   return null;
-}
-
-function legacyReloadNote<U>(vc: Host<U>) {
-  const locale = vc.env.locale;
-  const out = document.createDocumentFragment();
-  const s = vc.ui.setup;
-  const info = vc.setup?.state === 'ready' ? vc.setup.value : null;
-  const c = controls(vc, 'notice');
-  const reviewing = s.from === 'notice' && !!s.review;
-  if (s.from === 'notice') banners(out, s,locale, reviewing ? undefined : () => c.set({ error: null, notice: null }));
-  if (reviewing) {
-    const wrap = testid(el('section', 'ap-setup'), 'update-review-panel');
-    wrap.append(reviewCard(vc, c));
-    out.append(wrap);
-  } else {
-    const n = updateNotice(info,locale);
-    if (n) out.append(updateBanner('update-notice', n, () => { if (!vc.ui.setup.busy) c.reviewUpdate(); }));
-  }
-  if (info?.activation === 'reload-required') out.append(testid(el('p', 'ap-doc-warn', textFor(locale).reload), 'setup-reload'));
-  return out.childNodes.length ? out : null;
 }
 
 /**
@@ -908,7 +415,7 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
     const known = stepDriver?.state.progress;
     const details = known && known.state !== 'complete' ? setupStatusDetails(locale) : null;
     if (known && details) wrap.append(migrationCard(vc, stepsFor(vc), known, details));
-    wrap.append(partState('setup-loading',text.title,state,vc.requestSetup,vc.env.locale));
+    wrap.append(partState('setup-loading',text.title,state,vc.requestSetup,vc.env.locale,setupRecovery));
     if (details) wrap.append(details);
     return wrap;
   }
@@ -1075,7 +582,7 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
     hint.id = 'setup-folder-hint';
     hint.setAttribute('role','status');
     mountTextField(holder,{label:text.store,value:s.form.storeRoot,mono:true,onChange:value=>{
-      s.form.storeRoot=value;s.edited.storeRoot=true;
+      s.form.storeRoot=value;
       showHint(value);
     }});
     const input = holder.querySelector('input');
@@ -1135,7 +642,7 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
     }
     else if (info.captureEnabled === false && !unfinished && (!freshShown || progress?.state==='complete')) action('setup-enable',text.enable,'managed-enable');
   }
-  if (d.migration === 'unavailable') button(row,'setup-retry',text.retry,vc.requestSetup,'outline',s.busy);
+  if (d.migration === 'unavailable') recovers(button(row,'setup-retry',text.retry,vc.requestSetup,'outline',s.busy),setupRecovery);
   if (row.childElementCount) wrap.append(row);
   const disclosure=testid(el('div','ap-setup-disclose'),'setup-disclosure');
   if (slim) {
@@ -1145,6 +652,8 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
     if (guide) disclosure.append(guide);
   } else for (const body of [text.privilege,text.lifecycle,text.reach]) disclosure.append(el('p','ap-note',body));
   details.append(disclosure);
+  const storage = slim && info.verified && !unfinished ? storageSection(vc, info.reportingIdentity?.storeId) : null;
+  if (storage) wrap.append(storage);
   wrap.append(details);
   return wrap;
 }
@@ -1155,7 +664,7 @@ let stepView: Host<unknown> | null = null;
 let stepDriver: SetupStepDriver | null = null;
 let setupVisit = 0;
 /** Called on panel close, visibility loss or disposal, without waiting for the next paint. */
-export function retireSetupSteps() { setupVisit++; stepDriver?.retire(); }
+export function retireSetupSteps() { setupVisit++; stepDriver?.retire(); retireStorage(); }
 /** Alert keys already announced in this frame, so a full repaint does not repeat them. */
 const announced = new Set<string>();
 /** Host account, surface, session and directory; null while hidden. A change retires the driver. */

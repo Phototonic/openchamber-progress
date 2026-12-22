@@ -1,12 +1,44 @@
 # Production contract v2
 
+## Host permissions
+
+OpenChamber asks for everything the manifest needs in one approval, and gives
+nothing until all of it is approved. After an update that needs more, the
+extension stays off until it is approved again; see
+[Approve new permissions after an update](setup.md#approve-new-permissions-after-an-update).
+
+| Grant | What it is used for |
+| --- | --- |
+| `sessions` | Names, places and activity of projects, worktrees and sessions |
+| `knowledge` | Plans and to-dos in OpenChamber's Project knowledge, and opening a plan there |
+| `workflows` | Workflow run summaries of a session, and opening a run in OpenChamber |
+| `service`, `opencodePlugin`, `marks` | The progress service, the companion and the sidebar marks |
+
+`knowledge` and `workflows` are read-only host grants. OpenChamber's grants are
+wide: every added project, and every session of this server. The interface uses
+less:
+
+- It reads knowledge only for the project on screen and runs only for the
+  session on screen, and drops them when either changes.
+- It changes nothing: no plan, to-do or run is created, edited, started,
+  approved, answered or stopped. Opening a plan or run only shows it in
+  OpenChamber's own panel, after a press.
+- None of it is progress. A plan's ticked steps are that plan's own count, a
+  to-do is not a reported task, and the session stored on a plan is only the last
+  one it was sent to, unchecked. They change no task, count, plan state or handoff.
+- The host never gives an extension notes, agent memory, run scripts, prompts,
+  answers, logs or results.
+- Only the interface reads them. They are not sent to the service, the companion
+  or the store. A project ID encodes the project's folder path, so it never
+  enters a handoff, an export, a log or stored state.
+
+[`host-reads.ts`](ui.md#project-knowledge-and-workflow-runs) is the only module
+that makes these calls.
+
 ## Host sidebar marks
 
-OpenChamber 2.8.2 derives the additional `marks` grant from
-`contributes.marks: true`. The existing `sessions`, `service` and
-`opencodePlugin` grants and scoped service permissions are unchanged. Prior
-approval does not cover marks; approving the widened release needs no separate
-companion approval. Deferring the review does not roll back the package.
+OpenChamber derives the `marks` grant from `contributes.marks: true`; it is
+part of the one approval described in [Host permissions](#host-permissions).
 
 For a verified selected Store/source, the service may publish one mark per
 recorded owning session. It selects visible active plans reported less than
@@ -73,6 +105,40 @@ Setup replies optionally include `reportingIdentity: {storeId, sourceId, verifie
 The board's explicit reporting check performs one setup GET and at most one first-page selected-plan GET, without following cursors. A stored revision is evidence of recorded progress, not independent receipt verification, recent agent activity, tool availability or completion. No selection means no selected report checked; filtered or incomplete history never proves no reports exist. No new polling, endpoint, report write or model call is involved.
 
 Support text reconstructs fixed status fields and a bounded numeric version only. Paths, source/store/plan/session identifiers, timestamps, fingerprints, user text, arbitrary diagnostics and raw errors are excluded. Platform and per-session tool availability remain unknown. Preview and explicit copy are local; clipboard failure offers manual selection. Context changes, close, hide and disposal retire pending observations and copy feedback.
+
+## Storage care (`storageCare:1`)
+
+Ready health of a service with Setup advertises `storageCare:1` (`shared/storage-care.ts`).
+Protocol/schema remain 2. Routes are authenticated and strict: unknown fields,
+query strings and other methods are refused. Nothing here deletes a plan, a
+revision or a captured document, and nothing runs without a request.
+
+- **GET `/v1/setup/storage`** returns `storeId`, `bytes` (the database file),
+  `reclaimableBytes`, `backups` and `compaction`. `backups` holds at most 200
+  clean-up backups, oldest first, each with `name`, `bytes` and `createdAt`.
+  Guests ask only while Setup is open.
+- **POST `/v1/setup/compact`** `{storeId, confirmed:true}` rewrites the database
+  without its free space. It answers with the same shape once the work ends or
+  after about eight seconds. `compaction.state` is `idle`, `running` (with `phase`
+  `checking` or `compacting`), `done` (with `before` and `after` bytes),
+  `refused` (with a `code`) or `unknown`. A second request joins a running one. The state lives
+  in the service's memory and starts again at `idle`.
+- A refusal changed nothing. Codes: `busy`, `corrupt` (the full integrity or
+  foreign-key check failed, and no repair is attempted), `space` (with
+  `neededBytes`), `permission`, `journal-mode`, `conflict`, `binding`, `schema`
+  and `storage`. `unknown`, or `idle` after `running` because the service started
+  again, means that the Store is as before or already compacted, never between.
+- During the rewrite, data requests answer `503 {"error":"busy"}`, and so does
+  `GET /v1/setup` once it has waited five seconds. Reports wait
+  up to one second and then answer `busy`: not recorded, nothing lost, and the
+  same input with the same operation ID may be sent again.
+- **POST `/v1/setup/remove-backups`** `{storeId, names, confirmed:true}` deletes
+  listed backups for good. Each name must have the exact form
+  `cleanup-backup-<uuid>.sqlite`, must have been in this service's last list, and
+  must still be the same ordinary file (one name, no symlink, this account's) in
+  the Store folder. Otherwise the whole request is `409 conflict` and removes
+  nothing. An error reply means that nothing was removed. If the system stops
+  half-way, the reply is 200 and `backups` lists what is left. A guest asks for a confirmation that says it cannot be undone.
 
 ## Recorded document comparison (additive revision 1)
 
@@ -156,9 +222,9 @@ checkpoints keep their existing contract. Older guests make no activity read.
 
 ## Plan composer handoff revision 1
 
-The package requires **OpenChamber >=2.8.2** and is built against SDK **2.9.0**
-(this section was introduced when the floor was 2.7.1). Older hosts refuse installation with their normal host-version feedback,
-rather than installing with omitted contributions. This floor does not certify
+The package requires **OpenChamber >=2.10.2** and is built against SDK **2.11.1**.
+Older hosts refuse installation rather than installing with omitted contributions
+([what they say](setup.md#approve-new-permissions-after-an-update)). This floor does not certify
 every newer host or mobile/Electron configuration.
 
 Ready health advertises `planComposerHandoff:1`; absence means unavailable, not
@@ -1249,7 +1315,10 @@ turn the refusal into a version-check failure or a coverage gap.
   in `completeness`; it is never replaced by a file reading presented as
   complete. A command that was not started because the check below refused the
   root's files, or the files of the one change asked for, is told the same way:
-  `command`, `limitedToDefaultSchema` true and the reason. On a page of the
+  `command`, `limitedToDefaultSchema` true and the reason. A failed command adds
+  its own reason (`command-failed`, `command-timed-out`, `output-too-large`,
+  `reply-unusable` or `request-timed-out`), which a refusal never does, so a
+  reader can tell the two apart; `bound-reached` alone says neither. On a page of the
   command route a single change read from files (a name outside the pattern, or
   a change the check refused) does not limit the page: a refused change names
   its file and reason in its own gaps. A file route reply for an untested or
@@ -1374,10 +1443,8 @@ declares `service.permissions.exec: ["openspec", "node", "taskkill"]`; earlier
 releases declare `permissions: {}`. The host shows the list in its approval
 dialog and compares it, as part of the service scope, for equality, so an
 installation approved for an earlier release reviews permissions once after
-updating; until then the host refuses the service (the interface shows its
-existing service-unavailable state, so a reading never says approval is
-missing). The extension adds no consent of its own and declares no other host
-capability. The host does not confine a started process, so the service
+updating; until then the host keeps the extension off. The extension adds no
+consent of its own. Its other grants are in [Host permissions](#host-permissions). The host does not confine a started process, so the service
 confines itself, as below. What is actually started, and the only thing:
 
 - the `openspec` command, directly when it is a native program;
@@ -2354,7 +2421,8 @@ latest-operation hash/receipt. Original source files, unrelated/source-isolated
 plans, shared sessions and installation history stay intact. **Not secure erasure:**
 SQLite free pages, journals, backups and filesystem snapshots may retain content.
 The first-use recovery backup may contain the deleted plan. Do not imply an undo
-button or silently purge those files.
+button or silently purge those files. The only removal is the confirmed action in
+Setup described under [Storage care](#storage-care-storagecare1).
 
 Persistent guards fence both already-loaded and newly opened older schema2
 writers regardless of lifecycle. While archived, every report operation (start,
@@ -3035,7 +3103,14 @@ process/location. No HTTP acknowledgement route or DTO/code-string change exists
 
 `agent_progress_report`, namespace agent_progress, codemode:false; guidance id
 agent-progress. Input Request / REPORT_SCHEMA in shared/progress.ts. Mutations
-require plan, oid and rev (start rev0). Receipt `{plan,rev,structuralRev,changed?}`;
+require plan, oid and rev (start rev0). Receipt `{plan,rev,structuralRev,changed?}`,
+and for a committed plan mutation also the two facts its chat card shows: `title`
+(the plan title on one line, at most 80 code units, cut with …) and `done`
+(`"4/9"`: done of actionable tasks as saved by that report; absent without
+actionable tasks). They are stored with the receipt, so the same oid always
+returns the same answer, also after a later rename; receipts stored by older
+versions replay without them. `stage`, `handoff`, `delegate`, reads and errors
+never carry them;
 errors `{error,rev?,hint?}` (safe optional hint only for invalid tool requests).
 Read without page returns compact plan/revision/lifecycle/
 counts/documentState/detailPageSize without items; explicit 0-based page returns
@@ -3351,18 +3426,23 @@ the stricter identity/location requirements for automatic dispatch binding.
 ## Native session reading reset
 
 The panel's native session action is a reading context, not report authority.
-Its explicit localized **Show current session** reset is frame-local: it retires
-pinned reads/selections and adopts the host's current session/directory without
-writing reports, host state or preferences. Retained-item replays must not undo
-that reset; a different valid target or cleared host item ends replay suppression.
-Visibility/chat changes alone never reset the pinned target. OpenChamber 2.8.2
-clears the action item on close
-([v2.8.2 `usePanelItem.ts`](https://github.com/openchamber/openchamber/blob/v2.8.2/packages/ui/src/components/layout/usePanelItem.ts#L13-L26)),
+Its explicit localized **Show current session** reset retires pinned
+reads/selections and adopts the host's current session/directory without writing
+reports, stored host state or preferences. It may claim the current session only
+when the host's own `session` is not the pinned one, or after the host has cleared
+the item. From 2.10 the host ties an open rail to the clicked session and names it
+in `ready.session`, so the reset then asks the host to open this panel again
+(`openSurface`) and stays pinned until the item is cleared. If the host answers
+without clearing it, as for a session of another project, or refuses, the reset is
+withdrawn and the view says to close and reopen the panel. In the other cases,
+including a mention and a report card, the reset is frame-local; retained-item replays must not undo
+it, and a different valid target or cleared host item ends replay suppression.
+Visibility/chat changes alone never reset the pinned target. OpenChamber clears
+the action item on close
+([v2.10.2 `usePanelItem.ts`](https://github.com/openchamber/openchamber/blob/v2.10.2/packages/ui/src/components/layout/usePanelItem.ts#L28-L33)),
 so ordinary reopening returns to current-session scope without the local reset.
-OpenChamber 2.7.1 retained its item on ordinary reopening. The local reset
-remains available without closing the rail, and an identical item remains
-ambiguous until the host clears or changes it; see
-[upstream issue #6938](https://github.com/openchamber/openchamber/issues/6938) and
+After a frame-local reset an identical item is ambiguous until the host clears or
+changes it; see
 [the UI contract](ui/summaries-sessions.md#native-session-entry-and-optional-host-context).
 
 ## Sub-agent runs revision 1 — read seam
@@ -3401,7 +3481,8 @@ read using real Store operations (mixed runs and a separate historical session).
   they are not lifetime execution counts or plan-task counts. Useful rows are
   running or associated with the selected plan; history contains the remainder.
   Ordering is running first, then descending dispatch/session creation time,
-  then stable ID. Summaries cover the bounded proven retained subtree, not only
+  then stable ID. A superseded row (below) is not running here: it is in no state
+  count, is not useful by itself and is not ordered first. Summaries cover the bounded proven retained subtree, not only
   the page. Incomplete history/traversal or capture loss is explicit.
 - A row distinguishes dispatch identity `(source,parent,message,call)` from its
   optional verified child. Structured after-hook disposition does not imply
@@ -3418,12 +3499,32 @@ read using real Store operations (mixed runs and a separate historical session).
   is -1). History compares end (else update time). Exact evidence ties use the
   normal page order (running first, creation time descending, stable ID ascending).
   This is retained-scope metadata, not a promise of complete native history;
-  existing coverage/traversal disclosures still apply.
+  existing coverage/traversal disclosures still apply. One exception: when the
+  winning dispatch is superseded by the child's session summary, that summary is
+  the latest row.
+- Every returned `RunRow` also has `superseded: boolean` (required, read-only,
+  never persisted). It is true for a dispatch still recorded as running when later
+  evidence for exactly the same source and child session replaces it. Either:
+  1. another recorded dispatch of the child has a proven start with a greater native
+     sequence. That run then stands for the child, running or ended; or
+  2. the child's session summary has a known outcome and an end later than this run's
+     proven start, and no newer start without an end is held for the child.
+
+  The stored row keeps its state and gains no end or outcome, and history returns both
+  rows. A newer dispatch that was not seen to start, a newer start without a recorded
+  run, an idle or silent host, an elapsed time, a restart and a changed observation
+  epoch are not evidence: the run stays running. A session runs one execution at a time
+  within one process, but a second process on the same database can repeat it. A
+  superseded mark therefore says that a newer record stands for the child, not that
+  no process still works on it.
+- When a terminal event arrives for work the host continued after an unrecorded end
+  (a newer unassociated start precedes it), it closes no dispatch. It asks once for the
+  child's session summary through the existing bounded recovery job.
 - `planContext` means **dispatched during this plan**, not assignment.
   `claimed` is reserved for an optional explicitly authored child report;
   `accepted` is reserved for existing explicitly reported task facts. Both are
   nullable; their absence is ordinary. The entire enriched row, including
-  `latestForChild` and the fixed accepted envelope, fits the row byte budget.
+  `latestForChild`, `superseded` and the fixed accepted envelope, fits the row byte budget.
   Optional agent/description hints are dropped first under read-time pressure,
   then accepted items are omitted with `omittedItems` counting undisplayed facts;
   if even the minimum envelope cannot fit, `accepted` is null. Stored records,

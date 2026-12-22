@@ -3,7 +3,7 @@ import { recordedLabel } from './components.ts';
 import { readTaskHistory } from './source.ts';
 import { taskReportView, openTaskReport } from './task-report-view.ts';
 import type { PlanView, PlanDetail } from './model.ts';
-import type { ViewContext } from './app.ts';
+import type { ViewContext } from './view-context.ts';
 
 export function taskHistoryReading<U>(vc: ViewContext<U>, plan: PlanView, showHistory: () => void, mapLink?: HistoryMapLink) {
   const historyRequest = vc.read && vc.health?.taskHistory === 1 && vc.env.view.fresh

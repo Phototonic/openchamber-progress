@@ -6,6 +6,7 @@ import { RELEASE } from '../shared/release.ts';
 import { SetupError } from '../setup/lifecycle.ts';
 import { PlatformError } from '../shared/platform.ts';
 import { isSetupRequestWorker, runSetupRequestWorker } from './request-worker.ts';
+import { isCompactionWorker, runCompactionWorker } from './storage-care.ts';
 import { TurnObservations } from './turn-observations.ts';
 import { SessionPlanMarkPublisher } from './session-plan-mark-publisher.ts';
 import { SessionPlanMarkSource } from './session-plan-mark-source.ts';
@@ -22,6 +23,8 @@ const COMMAND_SHUTDOWN_BOUND_MS=2500,SHUTDOWN_BOUND_MS=4000;
 
 if(isSetupRequestWorker()) {
   runSetupRequestWorker();
+} else if(isCompactionWorker()) {
+  runCompactionWorker();
 } else {
 let setup: SetupController | undefined;
 let marks: SessionPlanMarkPublisher | undefined;

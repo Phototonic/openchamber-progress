@@ -68,6 +68,22 @@ test('malformed device records fail closed without repair; failed writes never h
   assert.equal(f.state.expanded('panel'), false);
   assert.equal(f.state.error, 'write');
 });
+test('a later read that fails keeps what is open, and forgets hidden items and notices', async () => {
+  const f = fixture(); await f.state.refresh(true);
+  await f.state.setExpanded('page', true); await f.state.hide(key(1)); await f.state.dismiss('page', 'store/reasons');
+  const get = f.storage.get;
+  f.storage.get = async () => { throw Error('refused'); };
+  await f.state.refresh(true);
+  assert.equal(f.state.error, 'read');
+  assert.equal(f.state.expanded('page'), true, 'the open list shows the error and its retry');
+  assert.equal(f.state.expanded('panel'), false);
+  assert.equal(f.state.hidden(key(1)), false); assert.equal(f.state.canHide, false);
+  assert.equal(f.state.dismissed('page', 'store/reasons'), false);
+  f.storage.get = get;
+  await f.state.refresh(true);
+  assert.equal(f.state.error, null);
+  assert.equal(f.state.expanded('page'), true); assert.equal(f.state.hidden(key(1)), true);
+});
 test('hidden identity follows details revision, not unrelated plan revision or another store', async () => {
   const w = parseNeedsYouWindow(structuredClone(INBOX_MEMBERSHIP), { storeId: INBOX_MEMBERSHIP.storeId, binding: INBOX_MEMBERSHIP.sourceBinding }, null, true, 1);
   const row = w.rows[0], f = fixture(); await f.state.refresh(true);

@@ -1,5 +1,6 @@
 // Test-only entry; bundled only into a disposable preview, never a production guest.
-import { startView, type ViewContext } from '../../ui/shared/app.ts';
+import { startView } from '../../ui/shared/app.ts';
+import type { ViewContext } from '../../ui/shared/view-context.ts';
 import { contextListScope, contextScope } from '../../ui/shared/scope.ts';
 import { DependencyMap, mapReadingKey, type MapClaim, type MapPicture } from '../../ui/shared/dependency-map.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';

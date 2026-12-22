@@ -242,7 +242,7 @@ test('released v1.0.0 creates populated stores that upgrade without losing run e
         store.installSubagentRuns();const migrated=durableSnapshot(store.db),view=store.subagentRuns(original.r,5000);
         for(const [table,rows] of Object.entries(before.data))if(table!=='runs_format')assert.deepEqual(migrated.data[table],rows,table);
         assert.equal(view.runFormat,2);assert.equal(view.revision,original.view.revision+1);
-        assert.deepEqual(view.data,original.view.data);assert.deepEqual(view.counts,original.view.counts);
+        assert.deepEqual(view.data.map(({superseded,...r})=>r),original.view.data);assert.ok(view.data.every(r=>r.superseded===false));assert.deepEqual(view.counts,original.view.counts);
         assert.equal(view.counts.runs,2);assert.equal(view.counts.succeeded,1);assert.equal(view.counts.running,1);
         assert.equal(view.capture.loss,loss);assert.deepEqual(view.capture.lossNotice,{sequence:0,lastLossAt:null,dismissedThrough:0,attention:false});
         assert.equal(view.coverage.reasons.includes('capture-loss'),loss);

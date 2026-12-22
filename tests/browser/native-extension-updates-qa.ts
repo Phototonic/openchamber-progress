@@ -13,7 +13,8 @@ export async function nativeUpdatesBrowser(options:Parameters<typeof managedBrow
     await click(text('Extensions'));await wait(()=>evaluate('document.body.innerText'),v=>v.includes('Add extension'),'Extensions settings');
     await wait(async()=>events.slice(start).some(e=>e.method==='Network.responseReceived'&&e.params.response.url.endsWith('/api/guests/updates/check')),Boolean,'automatic Settings check settled');
   };
-  const close=async()=>{await key('Escape');};
+  // Settings fade out. Reopening them before they are gone would act on the closing copy.
+  const close=async()=>{await key('Escape');await wait(()=>evaluate(`!(${text('Close settings')})&&!(${text('Check for updates')})`),Boolean,'Settings closed');};
   const check=async()=>{
     await settings();
     await wait(()=>evaluate(`[...document.querySelectorAll('button')].some(e=>e.checkVisibility()&&e.title==='Check for updates'&&!e.disabled)`),Boolean,'check action enabled after automatic check');
@@ -25,8 +26,9 @@ export async function nativeUpdatesBrowser(options:Parameters<typeof managedBrow
   // Locate the smallest visible container holding this extension's name AND
   // its action. This stays scoped even when other extensions offer updates.
   const card=(action:string)=>`(()=>{const b=[...document.querySelectorAll('button')].filter(e=>e.checkVisibility()&&e.textContent.trim()===${literal(action)});return b.find(e=>{let p=e.parentElement;for(let n=0;p&&n<6;n++,p=p.parentElement){if(p.innerText.includes('Agent progress'))return !p.innerText.includes('Add extension');}return false;})})()`;
+  const row=`[...document.querySelectorAll('button')].find(e=>e.checkVisibility()&&e.innerText.includes('Agent progress')&&/v[0-9]/.test(e.innerText))`;
   const available=async()=>{
-    if(!await evaluate(`!!(${card('Update')})`))await click(`[...document.querySelectorAll('button')].find(e=>e.checkVisibility()&&e.innerText.includes('Agent progress')&&/v[0-9]/.test(e.innerText))`);
+    if(!await evaluate(`!!(${card('Update')})`))await click(row);
     await wait(()=>evaluate(`!!(${card('Update')})`),Boolean,'fixture Update available action');await browser.shot('update-available');
   };
   const update=async(version:string,approval:boolean)=>{
@@ -35,9 +37,22 @@ export async function nativeUpdatesBrowser(options:Parameters<typeof managedBrow
     if(approval){await wait(()=>evaluate('document.body.innerText'),v=>v.includes('Allow and enable')&&v.includes(version),'new capability approval dialog');}
     else {await wait(()=>evaluate('document.body.innerText'),v=>v.includes(version)&&!v.includes('Update available')&&!v.includes('Allow and enable'),'same-permission update settled without approval');}
   };
+  /** Presses Update as a person does and reports whether the host asks for the new permissions by itself. */
+  const updateAndWatch=async()=>{
+    await available();const start=events.length;await click(card('Update'));
+    await wait(async()=>events.slice(start).some(e=>e.method==='Network.responseReceived'&&e.params.response.url.endsWith('/api/guests/agent-progress-probe/update')&&e.params.response.status===200),Boolean,'native update response');
+    const asks=()=>evaluate<boolean>('document.body.innerText.includes("Allow and enable")');
+    for(const end=Date.now()+10000;Date.now()<end&&!await asks();)await new Promise(r=>setTimeout(r,100));
+    const opened=await asks();
+    if(opened)await wait(()=>evaluate(`!document.getAnimations().some(a=>a.playState==='running'&&Number.isFinite(a.effect?.getComputedTiming().endTime))`),Boolean,'permission review settled');
+    return {opened,text:await evaluate<string>('document.body.innerText')};
+  };
   const defer=async()=>{await browser.shot('permission-deferred');await click(text('Not now'));await wait(()=>evaluate('document.body.innerText'),v=>!v.includes('Allow and enable'),'approval deferred');};
   const approve=async()=>{
-    if(!await evaluate('document.body.innerText.includes("Allow and enable")'))await click(card('Review permissions'));
+    if(!await evaluate('document.body.innerText.includes("Allow and enable")')){
+      if(!await evaluate(`!!(${card('Review permissions')})`))await click(row);
+      await click(card('Review permissions'));
+    }
     await wait(()=>evaluate('document.body.innerText'),v=>v.includes('Allow and enable'),'approval review');await browser.shot('permission-approved');await click(text('Allow and enable'));
     await wait(()=>evaluate('document.body.innerText'),v=>!v.includes('Allow and enable'),'approval accepted');
   };
@@ -73,7 +88,7 @@ export async function nativeUpdatesBrowser(options:Parameters<typeof managedBrow
     if(!await guestContext('page'))await click(`[...document.querySelectorAll('button')].find(e=>e.checkVisibility()&&e.textContent.trim()==='Agent progress')`);
     await wait(()=>browser.guest('page',`!!document.querySelector(${literal(selector)})`),Boolean,'visible requested failure state');await browser.shot(name);
   };
-  return {...browser,settings,close,check,available,update,defer,approve,language,russianViews,contexts,routeRequests,openRail,openBoard,stateShot,
+  return {...browser,settings,close,check,available,update,updateAndWatch,defer,approve,language,russianViews,contexts,routeRequests,openRail,openBoard,stateShot,
     noNotices:async()=>{
       const inspect=async(surface:string)=>{
         await wait(()=>browser.guest(surface,'!!document.querySelector("[data-testid=plan-title],[data-testid=status-plan-title],[data-testid=plan-list-heading]")&&!document.querySelector("[data-testid=state-loading],[data-testid=detail-loading]")'),Boolean,`${surface} loaded before notice inspection`);
@@ -87,5 +102,10 @@ export async function nativeUpdatesBrowser(options:Parameters<typeof managedBrow
       await inspect('status');
       await openBoard();await inspect('page');
     },
+    /** What the host itself shows of the extension. */
+    entries:()=>evaluate<{rail:boolean;page:boolean;status:boolean}>(`({rail:!!document.querySelector('button[data-context-surface="plugin:agent-progress-probe"]')?.checkVisibility(),
+      page:[...document.querySelectorAll('button')].some(e=>e.checkVisibility()&&e.textContent.trim()==='Agent progress'),
+      status:[...document.querySelectorAll('iframe')].some(e=>e.checkVisibility()&&/agent.progress/i.test(e.title))})`),
+    needsApproval:async()=>{await wait(()=>evaluate(`/Needs approval/i.test((${row})?.innerText??'')`),Boolean,'Needs approval on the extension card');},
     hostText:()=>evaluate<string>('document.body.innerText')};
 }

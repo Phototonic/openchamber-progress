@@ -9,11 +9,12 @@ import { networkInterfaces } from 'node:os';
 import { createHash } from 'node:crypto';
 import { OpenCode } from '@opencode/client';
 import { hostPackageVersion } from '../../scripts/host-package-version.ts';
-import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
+import { expectedHost, expectedOpenCode, hostSelection } from '../../scripts/host-releases.ts';
 import { isolatedEnvironment } from './managed.ts';
 import { readManagedBinding, managedBindingFile, managedExpectationFile } from '../../shared/managed-binding.ts';
 import { Store } from '../../shared/store.ts';
 import { nativeUpdatesBrowser } from '../browser/native-extension-updates-qa.ts';
+import { nativeOpenCode } from './native-opencode.ts';
 import { requireRuntimeVersion } from './runtime-version.ts';
 import { writeGuestGitRemote } from './guest-git-remote.ts';
 
@@ -25,7 +26,9 @@ const hostEntry=fs.realpathSync(hostModule);
 const serverEntry=path.basename(hostEntry)==='install.js'?path.resolve(path.dirname(hostEntry),'../../index.js'):hostEntry;
 const hostDir=path.resolve(path.dirname(serverEntry),'lib/guests');
 const hostVersion=hostPackageVersion(serverEntry);
-assert.equal(hostVersion,MINIMUM_HOST,`OpenChamber ${MINIMUM_HOST} host package required`);
+assert.equal(hostVersion,expectedHost(),`OpenChamber ${expectedHost()} host package required`);
+/** The last release that did not ask for project plans and workflow runs. */
+const released='1.12.2';
 const output=path.resolve(artifacts);fs.mkdirSync(output,{recursive:true});
 const write=(name:string,value:unknown)=>fs.writeFileSync(`${output}/${name}.json`,JSON.stringify(value,null,2)+'\n');
 const hash=(file:string)=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -37,7 +40,7 @@ if(arg('--fallback-server')) {
   try{
     const {startWebUiServer}=await import(pathToFileURL(serverEntry).href);server=await startWebUiServer({port:0,host:'127.0.0.1',apiOnly:false,attachSignals:false});
     for(const end=Date.now()+100000;!server.isReady();){assert.ok(Date.now()<end,'fallback ready');await new Promise(r=>setTimeout(r,50));}
-    const info=server.getOpenCodeProcessInfo();assert.equal(info.managed,true);fs.writeFileSync(arg('--fallback-server')!,JSON.stringify({webPort:server.getPort(),nativePid:info.pid,nativePort:info.port}));
+    const info=nativeOpenCode(server,binary,process.env.HOME!);fs.writeFileSync(arg('--fallback-server')!,JSON.stringify({webPort:server.getPort(),nativePid:info.pid,nativePort:info.port}));
   }catch{fs.writeFileSync(arg('--fallback-server')!,JSON.stringify({failed:true}));await server?.stop();process.exit(1);}
 }else if(!arg('--worker')) {
   const root=fs.mkdtempSync('/tmp/opencode/native-extension-updates-host-');let child:ReturnType<typeof spawn>|undefined;
@@ -45,12 +48,16 @@ if(arg('--fallback-server')) {
     const env=isolatedEnvironment(root);
     assert.equal(fs.existsSync('/etc/opencode'),false,'system config disallows fixture');
     for(let dir=path.dirname(root);;dir=path.dirname(dir)){for(const name of ['opencode.json','opencode.jsonc','.opencode','AGENTS.md','CLAUDE.md'])assert.equal(fs.existsSync(path.join(dir,name)),false,'ancestor config disallows fixture');if(dir===path.dirname(dir))break;}
-    const version=spawnSync(binary,['--version'],{env,encoding:'utf8',timeout:15000});assert.equal(version.status,0);assert.equal(requireRuntimeVersion('opencode',version.stdout),'2.2.7');
+    const version=spawnSync(binary,['--version'],{env,encoding:'utf8',timeout:15000});assert.equal(version.status,0);assert.equal(requireRuntimeVersion('opencode',version.stdout),expectedOpenCode());
     for(const dir of ['project/docs/plans','config/opencode/plugins/managed-fixture','data/opencode','work'])fs.mkdirSync(`${root}/${dir}`,{recursive:true,mode:0o700});
     const tracked=spawnSync('/usr/bin/git',['ls-files','-z'],{encoding:'utf8',timeout:10000});assert.equal(tracked.status,0);
     // Standalone prerequisite: bun run build:all. Source revisions do not track
     // these entries, but the disposable host fixture must contain their bytes.
     for(const file of new Set([...tracked.stdout.split('\0').filter(Boolean),...entries])){assert.ok(!path.isAbsolute(file)&&!file.split('/').includes('..'));fs.mkdirSync(path.dirname(`${root}/work/${file}`),{recursive:true});fs.copyFileSync(file,`${root}/work/${file}`);}
+    // The exact released package, with the outputs its tag tracks. People update from this one.
+    fs.mkdirSync(`${root}/released`);
+    const packed=spawnSync('/usr/bin/git',['archive','--format=tar',`--output=${root}/released.tar`,`v${released}`],{encoding:'utf8',timeout:30000});assert.equal(packed.status,0,`tag v${released} is available locally`);
+    assert.equal(spawnSync('/usr/bin/tar',['-xf',`${root}/released.tar`,'-C',`${root}/released`],{timeout:30000}).status,0);
     const observer=`${root}/config/opencode/plugins/managed-fixture`;
     const built=spawnSync('bun',['build','tests/fixtures/managed-companion-observer.ts','--target=node','--format=esm',`--outfile=${observer}/index.js`],{encoding:'utf8',timeout:30000});assert.equal(built.status,0);
     fs.writeFileSync(`${observer}/package.json`,JSON.stringify({name:'synthetic-managed-observer',type:'module',exports:{'.':'./index.js'}}));
@@ -58,7 +65,7 @@ if(arg('--fallback-server')) {
     fs.writeFileSync(`${root}/project/docs/plans/synthetic.md`,'# Managed acceptance\nTwo synthetic tasks.\n');
     for(const dir of [`${root}/home/.config/openchamber`,`${root}/config/openchamber`]){fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.writeFileSync(`${dir}/settings.json`,JSON.stringify({projects:[{id:'fixture-project',path:`${root}/project`,label:'Synthetic project',addedAt:1,lastOpenedAt:1}],activeProjectId:'fixture-project'}));}
     const log=fs.openSync(`${root}/worker.log`,'w');
-    try{child=spawn('/usr/bin/unshare',['-Urn','/bin/sh','-ec','/usr/sbin/ip link set lo up; test -z "$(/usr/sbin/ip route show default)"; exec "$@"','native-updates-fixture',process.execPath,'--experimental-strip-types',fileURLToPath(import.meta.url),...process.argv.slice(2),'--worker',root,'--parent-network',fs.readlinkSync('/proc/self/ns/net')],{env:{...env,OPENCODE_BINARY:binary,OPENCHAMBER_RELAY_HOST:'off',MANAGED_FIXTURE_ROOT:root,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_SYSTEM:'/dev/null',GIT_TERMINAL_PROMPT:'0',GIT_ASKPASS:'/bin/false'},detached:true,stdio:['ignore',log,log]});}finally{fs.closeSync(log);}
+    try{child=spawn('/usr/bin/unshare',['-Urn','/bin/sh','-ec','/usr/sbin/ip link set lo up; test -z "$(/usr/sbin/ip route show default)"; exec "$@"','native-updates-fixture',process.execPath,'--experimental-strip-types',fileURLToPath(import.meta.url),...process.argv.slice(2),'--worker',root,'--parent-network',fs.readlinkSync('/proc/self/ns/net')],{env:{...env,...hostSelection(),OPENCODE_BINARY:binary,OPENCHAMBER_RELAY_HOST:'off',MANAGED_FIXTURE_ROOT:root,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_SYSTEM:'/dev/null',GIT_TERMINAL_PROMPT:'0',GIT_ASKPASS:'/bin/false'},detached:true,stdio:['ignore',log,log]});}finally{fs.closeSync(log);}
     const kill=()=>{try{process.kill(-child!.pid!,'SIGKILL');}catch(e){if((e as NodeJS.ErrnoException).code!=='ESRCH')throw e;}};
     const timer=setTimeout(kill,850000);let code:number|null;
     try{[code]=await once(child,'exit');}finally{clearTimeout(timer);kill();}
@@ -89,23 +96,31 @@ if(arg('--fallback-server')) {
   const operations=()=>fs.existsSync(commands)?fs.readFileSync(commands,'utf8').trim().split('\n').filter(Boolean).map(s=>JSON.parse(s)):[];
   const fetches=()=>operations().filter(c=>c.op==='fetch').length;
   try {
-    git(['init','--initial-branch=main']);const manifest=JSON.parse(fs.readFileSync(`${work}/package.json`,'utf8')),baseline=manifest.version;
+    const candidate=`${root}/candidate`;fs.renameSync(work,candidate);fs.renameSync(`${root}/released`,work);
+    git(['init','--initial-branch=main']);const manifest=JSON.parse(fs.readFileSync(`${candidate}/package.json`,'utf8'));
+    // Before the version is raised for a release, the candidate still carries the released number.
+    const [major,minor]=released.split('.').map(Number),baseline=manifest.version===released?`${major}.${minor!+1}.0`:manifest.version;
     const next=(n:number)=>{const [a,b,c]=baseline.split('.').map(Number);return `${a}.${b}.${c+n}`;};
     const publishRefs=(...refs:string[])=>git(['fetch','--no-tags',work,...refs.map(ref=>{const full=`refs/${ref===`v${baseline}`?'tags':'heads'}/${ref}`;return `${full}:${full}`;})],bare);
-    const initial=commit('Synthetic baseline');git(['tag',`v${baseline}`]);git(['branch','dev']);git(['init','--bare','--initial-branch=main',bare],root);git(['remote','add','origin',`file://${bare}`]);publishRefs('main','dev',`v${baseline}`);
+    const initial=commit('Released package');git(['init','--bare','--initial-branch=main',bare],root);git(['remote','add','origin',`file://${bare}`]);publishRefs('main');
     process.env.OPENCHAMBER_GIT_BINARY=wrapper;
     const buildVersion=(version:string,added=false)=>{
-      const m=JSON.parse(fs.readFileSync(`${work}/package.json`,'utf8'));m.version=version;if(added)m.openchamber.contributes.capabilities=['sessions','model'];fs.writeFileSync(`${work}/package.json`,JSON.stringify(m,null,2)+'\n');
+      const m=JSON.parse(fs.readFileSync(`${work}/package.json`,'utf8'));m.version=version;if(added)m.openchamber.contributes.capabilities=[...new Set([...m.openchamber.contributes.capabilities,'model'])];fs.writeFileSync(`${work}/package.json`,JSON.stringify(m,null,2)+'\n');
       const release=`${work}/shared/release.ts`;fs.writeFileSync(release,fs.readFileSync(release,'utf8').replace(/export const RELEASE = '[^']+'/,`export const RELEASE = '${version}'`));
       fs.symlinkSync(fileURLToPath(new URL('../../node_modules',import.meta.url)),`${work}/node_modules`,'dir');
       try{const built=spawnSync('bun',['scripts/build.ts'],{cwd:work,env,encoding:'utf8',timeout:30000});assert.equal(built.status,0,'synthetic version build');}finally{fs.rmSync(`${work}/node_modules`);}
       assert.equal(JSON.parse(fs.readFileSync(`${work}/build/companion/package.json`,'utf8')).version,version);
       const revision=commit(`Synthetic built ${version}`);publishRefs(git(['branch','--show-current']));(results.fixtureBuilds??=[]).push({version,revision,bundles:Object.fromEntries(entries.map(e=>[e,hash(`${work}/${e}`)]))});return revision;
     };
-    write('versions',{host:hostVersion,opencode:'2.2.7',node:process.version,bun:spawnSync('bun',['--version'],{encoding:'utf8',timeout:5000}).stdout.trim(),chromium:spawnSync(chromium,['--version'],{env,encoding:'utf8',timeout:5000}).stdout.trim(),sourceRevision:spawnSync('/usr/bin/git',['rev-parse','HEAD'],{encoding:'utf8',timeout:5000}).stdout.trim(),candidateBundles:results.bundles,fixtureInitialCommit:initial,seams:['constrained Git executable maps one origin to a local bare remote; no DNS override','synthetic version builds in disposable projection','local scripted provider; no paid model']});
+    const publishCandidate=()=>{
+      for(const name of fs.readdirSync(work))if(name!=='.git')fs.rmSync(`${work}/${name}`,{recursive:true});
+      fs.cpSync(candidate,work,{recursive:true});
+      if(manifest.version===baseline){commit(`Candidate ${baseline}`);publishRefs('main');}else buildVersion(baseline);
+      git(['tag',`v${baseline}`]);git(['branch','dev']);publishRefs('dev',`v${baseline}`);
+    };
+    write('versions',{host:hostVersion,opencode:expectedOpenCode(),node:process.version,bun:spawnSync('bun',['--version'],{encoding:'utf8',timeout:5000}).stdout.trim(),chromium:spawnSync(chromium,['--version'],{env,encoding:'utf8',timeout:5000}).stdout.trim(),sourceRevision:spawnSync('/usr/bin/git',['rev-parse','HEAD'],{encoding:'utf8',timeout:5000}).stdout.trim(),candidateBundles:results.bundles,fixtureInitialCommit:initial,seams:['constrained Git executable maps one origin to a local bare remote; no DNS override','synthetic version builds in disposable projection','local scripted provider; no paid model']});
     phase='start-host';const {startWebUiServer}=await import(pathToFileURL(serverEntry).href);server=await startWebUiServer({port:0,host:'127.0.0.1',apiOnly:false,attachSignals:false});await wait(async()=>server.isReady(),Boolean,'owned host ready',100000);
-    const info=server.getOpenCodeProcessInfo();assert.equal(info.managed,true);remember(info.pid);
-    const vars=Object.fromEntries(fs.readFileSync(`/proc/${info.pid}/environ`,'utf8').split('\0').filter(Boolean).map(v=>{const i=v.indexOf('=');return[v.slice(0,i),v.slice(i+1)];}));assert.equal(vars.HOME,env.HOME);
+    const info=nativeOpenCode(server,binary,env.HOME!),vars=info.env;remember(info.pid);
     const headers={authorization:`Basic ${Buffer.from(`opencode:${vars.OPENCODE_PASSWORD||vars.OPENCODE_SERVER_PASSWORD}`).toString('base64')}`},url=`http://127.0.0.1:${server.getPort()}`,location={directory:`${root}/project`};
     const client=OpenCode.make({baseUrl:`http://127.0.0.1:${info.port}`,headers});
     const api=async(method:string,route:string,body?:unknown)=>{const r=await fetch(url+route,{method,headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});assert.ok(r.ok,`owned ${method} ${route} status ${r.status}`);const text=await r.text();return text?JSON.parse(text):null;};
@@ -128,8 +143,34 @@ if(arg('--fallback-server')) {
     const prompt=async(input:any)=>{fs.writeFileSync(`${root}/step.json`,JSON.stringify({name:'agent_progress_report',input}));await client.session.prompt({sessionID:main.id,text:'Run the synthetic local fixture.'},{signal:AbortSignal.timeout(15000)});await client.session.wait({sessionID:main.id},{signal:AbortSignal.timeout(20000)});};
     await prompt({op:'start',plan:'P-managed',oid:'start',rev:0,title:'Managed acceptance plan',source:'docs/plans/synthetic.md',items:[{id:'a',title:'First task',kind:'task',status:'done'},{id:'b',title:'Second task',kind:'task',status:'working'}]});results.beforeViews=await browser.views(1,2,1);
     for(const name of ['rail','status','board'])fs.copyFileSync(`${output}/${name}-r1.png`,`${output}/${name}-en.png`);
-    await browser.russianViews();check('three-view-russian-captures',true);
     const {readServicePid}=await import(pathToFileURL(`${hostDir}/service.js`).href);
+    phase='update-from-release';
+    const revisions=()=>store!.history(binding.source.id,'P-managed').data.length,before=await row(),grantedBefore=[...before.capabilities.granted].sort(),releasedService=readServicePid(id);
+    const entriesBefore=await browser.entries();check('released-version-shown',Object.values(entriesBefore).every(Boolean));
+    check('released-version-installed',before.version===released&&grantedBefore.join()==='marks,opencodePlugin,service,sessions');
+    assert.ok(releasedService);remember(releasedService);
+    publishCandidate();await browser.settings();await browser.check();
+    const pressed=await browser.updateAndWatch();await browser.shot('release-update-pressed');
+    const waiting=await row(),requested=[...waiting.capabilities.requested].sort();
+    write('release-update',{from:released,to:waiting.version,reviewOpenedByItself:pressed.opened,grantedBefore,requested,grantedWhileWaiting:[...waiting.capabilities.granted].sort()});
+    check('release-update-asks-for-two-more',waiting.version===baseline&&requested.join()==='knowledge,marks,opencodePlugin,service,sessions,workflows');
+    check('release-update-review-opens-by-itself',pressed.opened);
+    check('release-update-names-the-new-permissions',['Read project plans and todos','See workflow runs'].every(name=>pressed.text.includes(name)));
+    await browser.defer();await browser.shot('release-update-not-now');await browser.close();
+    check('release-update-not-approved',['knowledge','workflows'].every(name=>!waiting.capabilities.granted.includes(name)));
+    await wait(inventory,v=>!v.data.some(p=>p.id==='agent-progress'&&p.state.status==='active'),'companion gone until approval');
+    const entriesWhileWaiting=await browser.entries(),marksWhileWaiting=(await api('GET','/api/guests/marks')).marks.filter((m:any)=>m.guestId===id).length;
+    check('release-update-shows-nothing',!Object.values(entriesWhileWaiting).some(Boolean)&&marksWhileWaiting===0);check('release-update-old-service-stopped',!fs.existsSync(`/proc/${releasedService}`));
+    await prompt({op:'revise',plan:'P-managed',oid:'while-inactive',rev:1,title:'Must not be recorded'});
+    check('release-update-inactive-records-nothing',revisions()===1&&store.get(binding.source.id,'P-managed')?.revision===1);await browser.shot('release-update-inactive');
+    await browser.settings();await browser.needsApproval();await browser.shot('release-update-needs-approval');
+    await browser.approve();await browser.close();await active();
+    check('release-update-approved',[...(await row()).capabilities.granted].sort().join()===requested.join());
+    check('release-update-binding-kept',JSON.stringify(readManagedBinding(env))===JSON.stringify(binding));
+    await browser.selectSession('Managed acceptance');results.approvedViews=await browser.views(1,2,1);check('release-update-history-kept',revisions()===1);
+    await prompt({op:'revise',plan:'P-managed',oid:'after-approval',rev:1,title:'Managed acceptance plan'});
+    check('release-update-reports-again',revisions()===2);results.reportedViews=await browser.views(1,2,2);
+    phase='russian-views';await browser.russianViews();check('three-view-russian-captures',true);
     const contextsBefore=await browser.contexts(),beforeRow=await row(),serviceBefore=readServicePid(id);assert.ok(serviceBefore);remember(serviceBefore);
     const persist=`${root}/home/.config/openchamber/extensions.json`,auth=`${root}/home/.config/openchamber/guest-auth.json`;
     const {readExtensionStore}=await import(pathToFileURL(`${hostDir}/persist.js`).href);
@@ -152,16 +193,16 @@ if(arg('--fallback-server')) {
     fs.writeFileSync(`${work}/fixture-marker.txt`,'same-version changed bytes\n');commit('Synthetic same-version change');publishRefs('main');await browser.check();check('same-version-no-offer',!(await row()).update);
     phase='higher-version-update';const builtRevision=buildVersion(next(1));await browser.check();await browser.available();check('check-does-not-install',(await row()).version===baseline);await browser.update(next(1),false);
     check('native-update-installed',(await row()).version===next(1));assert.deepEqual(await readExtensionStore(persist),trustBefore,'grants/scopes/storage/paused unchanged');assert.deepEqual(await getGuestAuth(id,auth),authBefore);
-    await browser.close();await active();const firstSetup=await service('/v1/setup'),serviceAfter=readServicePid(id);assert.ok(serviceAfter);remember(serviceAfter);check('service-generation-replaced',serviceBefore!==serviceAfter&&!fs.existsSync(`/proc/${serviceBefore}`));check('binding-retained',JSON.stringify(readManagedBinding(env))===JSON.stringify(binding));check('history-retained',store.history(binding.source.id,'P-managed').data.length===1);
+    await browser.close();await active();const firstSetup=await service('/v1/setup'),serviceAfter=readServicePid(id);assert.ok(serviceAfter);remember(serviceAfter);check('service-generation-replaced',serviceBefore!==serviceAfter&&!fs.existsSync(`/proc/${serviceBefore}`));check('binding-retained',JSON.stringify(readManagedBinding(env))===JSON.stringify(binding));check('history-retained',revisions()===2);
     // An active inventory entry can still be the old companion while OpenCode
     // reconciles watched sources. Require the new observation without a report or reload.
     const afterSetup=firstSetup.body.delivery?.observation==='matching'?firstSetup:
       await wait(()=>service('/v1/setup'),reply=>reply.body.delivery?.observation==='matching','watched companion observes replacement');
     check('watched-update-observation-matches',afterSetup.body.delivery?.observation==='matching');
-    results.afterViews=await browser.views(1,2,1);const contextsAfter=await browser.contexts();
+    results.afterViews=await browser.views(1,2,2);const contextsAfter=await browser.contexts();
     check('device-language-retained',await browser.guest('page','document.documentElement.lang')==='ru');await browser.language('page','en');
-    check('loaded-board-context-replaced',contextsBefore.page!==null&&contextsAfter.page!==null&&contextsBefore.page!==contextsAfter.page);
     write('lifecycle',{beforePackageRevision:beforeRow.revision??0,afterPackageRevision:(await row()).revision??0,contextsBefore,contextsAfter,managedObservation:afterSetup.body.delivery?.observation,matchingReportCounts:true,serviceGenerationReplaced:true,previousServiceExited:true,newServiceOnAccess:true,fixtureBuiltRevision:builtRevision,frameBoundary:'board continuously mounted at replacement; rail/status checked on subsequent access',callerOwnedConfig:'separate fallback.json from fresh processes after the browser journey'});
+    check('loaded-board-context-replaced',contextsBefore.page!==null&&contextsAfter.page!==null&&contextsBefore.page!==contextsAfter.page);
     write('retention',{samePermissions:{grants:true,scopes:true,pausedFlag:true,storageIdentity:true,syntheticAccount:true,syntheticSettings:true,privateBinding:true,history:true,deviceLanguage:true},accountInput:'published host auth-store API seed; no integration/OAuth setup',language:'real SDK device-storage preference selected in UI before update; Russian retained after remount'});
     // Exercise paused state independently: disabled remains disabled after replacement.
     await api('PUT',`/api/guests/${id}/enabled`,{enabled:false});const paused=await readExtensionStore(persist);const {updateGuest,checkAllGuestUpdates,clearGuestUpdateCache,UPDATE_CHECK_TTL_MS}=await import(pathToFileURL(`${hostDir}/updates.js`).href);const {listInstalledGuests}=await import(pathToFileURL(`${hostDir}/catalog.js`).href);
@@ -172,7 +213,7 @@ if(arg('--fallback-server')) {
     // gate cannot accidentally launch generation during this denial probe.
     const refused=await fetch(`${url}/api/guests/${id}/generate`,{method:'POST',headers:{'content-type':'application/json'},body:'{}',signal:AbortSignal.timeout(3000)}),refusal=await refused.json();check('unapproved-capability-use-refused',refused.status===400&&refusal.error==='NOT_GRANTED');
     await browser.approve();const approved=await row();check('approved-capability-granted',approved.capabilities.granted.includes('model'));write('approval',{deferred:{version:deferred.version,capabilities:deferred.capabilities,enabled:deferred.enabled,capabilityUse:{status:refused.status,error:refusal.error}},approved:{version:approved.version,capabilities:approved.capabilities},deferralIsRollback:false,generationInvoked:false});
-    await browser.close();await active();await prompt({op:'change',plan:'P-managed',oid:'after-update',rev:1,changes:[{id:'b',status:'done'}]});results.finalViews=await browser.views(2,2,2);
+    await browser.close();await active();await prompt({op:'change',plan:'P-managed',oid:'after-update',rev:2,changes:[{id:'b',status:'done'}]});results.finalViews=await browser.views(2,2,3);
     phase='managed-observations';
     const reload=async()=>{
       const sessions=await client.session.list({limit:100},{signal:AbortSignal.timeout(3000)});
@@ -191,14 +232,14 @@ if(arg('--fallback-server')) {
       // Keep the service's baseline alive while explicit reload loads changed
       // same-version companion bytes. This is warning-only integrity evidence.
       fs.appendFileSync(companion,'\n// Synthetic loaded-byte difference\n');await reload();
-      await prompt({op:'revise',plan:'P-managed',oid:'different-report',rev:2,title:'Managed acceptance plan'});check('different-load-still-reports',(await service('/v1/setup')).body.delivery.observation==='different'&&store.get(binding.source.id,'P-managed')?.revision===3);await observationShots('managed-different');
+      await prompt({op:'revise',plan:'P-managed',oid:'different-report',rev:3,title:'Managed acceptance plan'});check('different-load-still-reports',(await service('/v1/setup')).body.delivery.observation==='different'&&store.get(binding.source.id,'P-managed')?.revision===4);await observationShots('managed-different');
     }finally{fs.writeFileSync(companion,companionBytes);await reload();}
-    write('observations',{nativePostUpdate:afterSetup.body.delivery.observation,unknown:{observed:true,seam:'invalid synthetic expectation file; not spontaneous update behavior'},different:{observed:true,seam:'appended fixture companion comment plus explicit owned location reload with old service baseline',reportRevision:3,warningOnly:true},gracefulCancellationGuaranteed:false});
+    write('observations',{nativePostUpdate:afterSetup.body.delivery.observation,unknown:{observed:true,seam:'invalid synthetic expectation file; not spontaneous update behavior'},different:{observed:true,seam:'appended fixture companion comment plus explicit owned location reload with old service baseline',reportRevision:4,warningOnly:true},gracefulCancellationGuaranteed:false});
     phase='service-failure';const serviceEntry=`${installed}/build/service/main.js`,serviceBytes=fs.readFileSync(serviceEntry);const {stopGuestService}=await import(pathToFileURL(`${hostDir}/service.js`).href);
     try{
       await stopGuestService(id);fs.writeFileSync(serviceEntry,'throw new Error("Synthetic owned service failure");\n');await browser.stateShot('service-failure-en','[data-testid="state-unavailable"]');await browser.language('page','ru');await browser.shot('service-failure-ru');await browser.language('page','en');
     }finally{await stopGuestService(id);fs.writeFileSync(serviceEntry,serviceBytes);}
-    check('service-fault-retains-history',store.history(binding.source.id,'P-managed').data.length===3);
+    check('service-fault-retains-history',revisions()===4);
     write('requests',{gitOperations:operations(),cache:cadence,extensionUpdateRequests:browser.routeRequests(),externalProviderRequests:fs.readFileSync(`${root}/events.jsonl`,'utf8').split('\n').filter(l=>l.includes('forbidden-http')).length,publicReachabilityProven:false});
     check('no-provider-transport',!fs.readFileSync(`${root}/events.jsonl`,'utf8').includes('forbidden-http'));check('empty-final-credentials',(await client.credential.list()).length===0);await browser.noNotices();
     check('no-uncaught-browser-exceptions',browser.console().exceptions===0);
@@ -229,8 +270,8 @@ if(arg('--fallback-server')) {
     await fallbackPrompt(0);await admitFallbackRead();const fallbackAfterTurn=await matchingFallback();
     check('fallback-after-next-turn-matches',fallbackAfterTurn.delivery.expectedVersion===next(3));
     check('fallback-report-works',store.get(binding.source.id,'P-fallback-update')?.revision===1);
-    await server.stop();server=undefined;await startFallback();await fallbackPrompt(1);await admitFallbackRead();const fallbackRestarted=await matchingFallback();check('fallback-explicit-restart-matches',fallbackRestarted.delivery.expectedVersion===next(3));check('caller-config-not-edited',fs.readFileSync(caller,'utf8')==='{}');check('fallback-history-retained',store.history(binding.source.id,'P-managed').data.length===3&&store.history(binding.source.id,'P-fallback-update').data.length===2);
-    write('fallback',{boundary:'real API Git replacement on separate caller-owned-config host processes; no UI consent shortcut (unchanged approved capabilities)',beforeVersion:next(2),afterVersion:next(3),beforeObservation:fallbackBefore.delivery.observation,afterReplacementObservation:fallbackAfter.delivery.observation,afterNextTurnObservation:fallbackAfterTurn.delivery.observation,afterExplicitRestartObservation:fallbackRestarted.delivery.observation,callerConfigUnchanged:true,retainedMainHistoryRevisions:3,fallbackHistoryRevisions:2,automaticRestartPerformed:false});
+    await server.stop();server=undefined;await startFallback();await fallbackPrompt(1);await admitFallbackRead();const fallbackRestarted=await matchingFallback();check('fallback-explicit-restart-matches',fallbackRestarted.delivery.expectedVersion===next(3));check('caller-config-not-edited',fs.readFileSync(caller,'utf8')==='{}');check('fallback-history-retained',revisions()===4&&store.history(binding.source.id,'P-fallback-update').data.length===2);
+    write('fallback',{boundary:'real API Git replacement on separate caller-owned-config host processes; no UI consent shortcut (unchanged approved capabilities)',beforeVersion:next(2),afterVersion:next(3),beforeObservation:fallbackBefore.delivery.observation,afterReplacementObservation:fallbackAfter.delivery.observation,afterNextTurnObservation:fallbackAfterTurn.delivery.observation,afterExplicitRestartObservation:fallbackRestarted.delivery.observation,callerConfigUnchanged:true,retainedMainHistoryRevisions:4,fallbackHistoryRevisions:2,automaticRestartPerformed:false});
     check('fallback-no-provider-transport',!fs.readFileSync(`${root}/events.jsonl`,'utf8').includes('forbidden-http'));
     results.limits=['Final merged-byte QA required; this execution records supplied bundle hashes','Ref matrix and failed-update preservation use separate actual installer gate','Desktop/Windows/macOS not tested','Continuously loaded board remount measured; rail/status read again on subsequent access; no all-session cancellation guarantee'];
     check('no-retired-route-requests',updateRequests===0);results.pass=true;phase='complete';

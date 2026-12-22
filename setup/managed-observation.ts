@@ -64,6 +64,12 @@ function selection(env:NodeJS.ProcessEnv,expectedDescriptor?:string|null,family?
   if(binding&&retained&&canonical(binding)!==canonical(retained))throw new SetupError('managed-selection-conflict');
   return {binding,descriptor,journal,prior,legacy,roots,initialPair};
 }
+/** A writer that was stopped in the middle of a commit leaves its rollback journal, and a read-only connection cannot
+ * apply it. An ordinary connection does so on its first read. Without this, a panel would stay refused: it asks for
+ * data only after Setup has answered. */
+function recoverStore(binding:Binding) {
+  if(lstatSync(`${binding.database}-journal`,{throwIfNoEntry:false})?.size)new Store(binding.database).close();
+}
 function storePaths(binding:Binding) {
   if(windows)windowsPaths([path.dirname(binding.database),binding.database,...SQLITE_SIDECAR_SUFFIXES.map(s=>binding.database+s),managedExpectationFile(binding)],true,binding.database);
 }
@@ -105,6 +111,7 @@ function readSetup(env:NodeJS.ProcessEnv,expectedDescriptor:string|null|undefine
   // or promote partial observations into capture/identity authority.
   const unavailable=structuredClone(base);
   try{
+    if(b)recoverStore(b);
     if(journal?.migration.format===3){
       if(windows)windowsPaths(managedJournalPaths(journal),true,journal.database);
       // selection() already checked that a present binding matches this journal.

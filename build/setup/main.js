@@ -2218,10 +2218,20 @@ function budgetReadRow(run) {
   }
   if (!fits())
     run.accepted = null;
-  const { latestForChild, ...stored } = run;
+  const { latestForChild, superseded, ...stored } = run;
   row(JSON.stringify(stored));
-  requireProgress(typeof latestForChild === "boolean" && fits(), "corrupt");
+  requireProgress(typeof latestForChild === "boolean" && typeof superseded === "boolean" && fits(), "corrupt");
 }
+var STATE = "json_extract(payload,'$.ran.state')";
+var SUPERSEDED = `(r.message IS NOT NULL AND json_extract(r.payload,'$.ran.state')='running' AND (
+  EXISTS(SELECT 1 FROM runs_rows d WHERE d.source=r.source AND d.child=r.child AND d.message IS NOT NULL AND d.id!=r.id
+    AND coalesce(json_extract(d.payload,'$._startEvent[1]'),CASE WHEN json_extract(d.payload,'$.ran.state')='running' THEN json_extract(d.payload,'$.ran.sequence') END)
+      >coalesce(json_extract(r.payload,'$._startEvent[1]'),json_extract(r.payload,'$.ran.sequence')))
+  OR EXISTS(SELECT 1 FROM runs_rows h WHERE h.source=r.source AND h.child=r.child AND h.message IS NULL AND h.terminal=1
+    AND json_extract(h.payload,'$.ran.endedAt')>json_extract(r.payload,'$.ran.startedAt')
+    AND NOT EXISTS(SELECT 1 FROM runs_candidates c WHERE c.source=h.source AND c.child=h.child
+      AND json_extract(c.payload,'$.start.at')>json_extract(h.payload,'$.ran.endedAt')
+      AND coalesce(json_extract(c.payload,'$.end.sequence'),-1)<json_extract(c.payload,'$.start.sequence')))))`;
 function captureState(enabled, f, now) {
   const capture = { enabled, state: f ? "last-known" : "unavailable", loss: f?.loss === 1 };
   if (f?.version === 2) {
@@ -2262,13 +2272,15 @@ function readRuns(db, binding, r, now = Date.now()) {
   const placeholders = scope.ids.map(() => "?").join(",");
   const where = `source=? AND parent IN (${placeholders})`;
   const args = [r.source, ...scope.ids];
-  const counts = db.prepare(`SELECT count(DISTINCT child) AS children,sum(message IS NOT NULL) AS runs,sum(message IS NULL) AS history,
-    sum(json_extract(payload,'$.ran.state')='running') AS running,sum(json_extract(payload,'$.ran.state')='succeeded') AS succeeded,
-    sum(json_extract(payload,'$.ran.state')='failed') AS failed,sum(json_extract(payload,'$.ran.state')='interrupted') AS interrupted,sum(json_extract(payload,'$.ran.state')='unknown') AS unknown FROM runs_rows WHERE ${where}`).get(...args);
+  const scoped = `scoped AS (SELECT r.*,${SUPERSEDED} AS superseded FROM runs_rows r WHERE ${where})`;
+  const counts = db.prepare(`WITH ${scoped} SELECT count(DISTINCT child) AS children,sum(message IS NOT NULL) AS runs,sum(message IS NULL) AS history,
+    sum(${STATE}='running' AND NOT superseded) AS running,sum(json_extract(payload,'$.ran.state')='succeeded') AS succeeded,
+    sum(json_extract(payload,'$.ran.state')='failed') AS failed,sum(json_extract(payload,'$.ran.state')='interrupted') AS interrupted,sum(json_extract(payload,'$.ran.state')='unknown') AS unknown FROM scoped`).get(...args);
   for (const key of ["children", "runs", "running", "succeeded", "failed", "interrupted", "unknown"])
     out.counts[key] = Number(counts[key] ?? 0);
   out.counts.historicalSessions = Number(counts.history ?? 0);
-  const useful = "coalesce((json_extract(payload,'$.ran.state')='running' OR (? IS NOT NULL AND (json_extract(payload,'$.planContext.plan')=? OR json_extract(payload,'$.accepted.plan')=? OR EXISTS(SELECT 1 FROM plans p,json_each(p.snapshot,'$.links') l WHERE p.source=runs_rows.source AND p.id=? AND json_extract(l.value,'$.sessionId')=runs_rows.child)))),0)";
+  const live = `(${STATE}='running' AND NOT superseded)`;
+  const useful = `coalesce((${live} OR (? IS NOT NULL AND (json_extract(payload,'$.planContext.plan')=? OR json_extract(payload,'$.accepted.plan')=? OR EXISTS(SELECT 1 FROM plans p,json_each(p.snapshot,'$.links') l WHERE p.source=runs_rows.source AND p.id=? AND json_extract(l.value,'$.sessionId')=runs_rows.child)))),0)`;
   const selection = `${out.view === "history" ? "NOT " : ""}${useful}`;
   const identityKey = hash2([r.storeId, binding, r.source, r.root, r.plan ?? null, r.cleanupRev ?? null, out.view]);
   let offset = 0;
@@ -2283,15 +2295,17 @@ function readRuns(db, binding, r, now = Date.now()) {
     requireProgress(obj(c) && Object.keys(c).length === 3 && c.key === identityKey && c.revision === out.revision && integer3(c.offset) && c.offset <= RUN_LIMITS.total, "conflict");
     offset = c.offset;
   }
-  const rows = db.prepare(`WITH ranked AS (SELECT *,row_number() OVER (PARTITION BY child ORDER BY
+  const rows = db.prepare(`WITH ${scoped},ranked AS (SELECT *,row_number() OVER child_evidence AS child_rank,first_value(superseded) OVER child_evidence AS replaced FROM scoped
+    WINDOW child_evidence AS (PARTITION BY child ORDER BY
       (message IS NOT NULL) DESC,
       CASE WHEN message IS NOT NULL THEN coalesce(json_extract(payload,'$.ran.startedAt'),at) ELSE coalesce(json_extract(payload,'$.ran.endedAt'),json_extract(payload,'$.ran.updatedAt')) END DESC,
       CASE WHEN message IS NOT NULL THEN at ELSE 0 END DESC,
       CASE WHEN message IS NOT NULL THEN coalesce(json_extract(payload,'$.ran.sequence'),-1) ELSE -1 END DESC,
-      (json_extract(payload,'$.ran.state')='running') DESC,at DESC,id) AS child_rank FROM runs_rows WHERE ${where})
-    SELECT CASE WHEN length(CAST(payload AS BLOB))<=4096 THEN payload END AS payload,child IS NOT NULL AND child_rank=1 AS latest
-    FROM ranked AS runs_rows WHERE ${selection} ORDER BY (json_extract(payload,'$.ran.state')='running') DESC,at DESC,id LIMIT ? OFFSET ?`).all(...args, r.plan ?? null, r.plan ?? null, r.plan ?? null, r.plan ?? null, RUN_LIMITS.page + 1, offset);
-  out.data = rows.slice(0, RUN_LIMITS.page).map((v) => ({ ...row(v.payload), latestForChild: v.latest === 1 }));
+      (json_extract(payload,'$.ran.state')='running') DESC,at DESC,id))
+    SELECT CASE WHEN length(CAST(payload AS BLOB))<=4096 THEN payload END AS payload,superseded,
+      child IS NOT NULL AND CASE WHEN replaced THEN message IS NULL ELSE child_rank=1 END AS latest
+    FROM ranked AS runs_rows WHERE ${selection} ORDER BY ${live} DESC,at DESC,id LIMIT ? OFFSET ?`).all(...args, r.plan ?? null, r.plan ?? null, r.plan ?? null, r.plan ?? null, RUN_LIMITS.page + 1, offset);
+  out.data = rows.slice(0, RUN_LIMITS.page).map((v) => ({ ...row(v.payload), latestForChild: v.latest === 1, superseded: v.superseded === 1 }));
   if (r.plan) {
     const snapshot = db.prepare(`SELECT CASE WHEN json_type(snapshot,'$.items')='array' AND json_array_length(snapshot,'$.items')<=1000
       AND json_type(snapshot,'$.links')='array' AND json_array_length(snapshot,'$.links')<=64 THEN
@@ -2669,6 +2683,8 @@ function routeTerminal(db, e, observed) {
   if (pending && pending.sequence > start.sequence && pending.sequence < e.sequence) {
     if (pending.at > e.at)
       loss(db);
+    else if (r.ran.endedAt === null)
+      refreshGapOutcome(db, r, e);
     return { handled: false };
   }
   const next = nextStart(db, start);
@@ -3088,6 +3104,102 @@ function delegationRevision(db, binding, intent, budget) {
 
 // shared/store-mutations.ts
 import path4 from "node:path";
+
+// shared/openspec.ts
+var OPENSPEC_LIMITS = {
+  replyBytes: 512 * 1024,
+  activeChangesPerPage: 8,
+  archivedChangesPerPage: 50,
+  filesPerChange: 200,
+  tasksPerChange: 1000,
+  walkEntries: 2000,
+  walkDepth: 8,
+  documentBytes: LIMITS.documentBytes,
+  directoryChars: 4096,
+  relativePathChars: 1024,
+  entryNameChars: 255,
+  commandDeadlineMs: 1e4,
+  requestDeadlineMs: 15000,
+  commandOutputBytes: 4 * 1024 * 1024,
+  concurrentCommands: 2,
+  manifestBytes: 64 * 1024,
+  scriptHeadBytes: 256,
+  executableHeadBytes: 64,
+  manifestSearchFolders: 3
+};
+if (OPENSPEC_LIMITS.replyBytes >= LIMITS.responseBytes)
+  throw new Error("OpenSpec reply budget must stay below the service reply limit");
+var TRUNCATION_MARK = "…";
+var TEXT_CAPS = {
+  label: 80,
+  artifactId: 128,
+  heading: 256,
+  taskText: 1024,
+  filePath: OPENSPEC_LIMITS.relativePathChars,
+  documentPage: 32 * 1024,
+  schemaName: 128
+};
+function capText(value, cap) {
+  if (!Number.isSafeInteger(cap) || cap < 1)
+    throw new RangeError("cap");
+  if (value.length <= cap)
+    return { text: value, truncated: false };
+  let end = cap - TRUNCATION_MARK.length;
+  if (end > 0 && /[\ud800-\udbff]/.test(value[end - 1]))
+    end -= 1;
+  return { text: value.slice(0, Math.max(0, end)) + TRUNCATION_MARK, truncated: true };
+}
+var encoder = new TextEncoder;
+var ROUTE_REASONS = [
+  "command-not-found",
+  "command-disabled",
+  "form-not-supported",
+  "version-not-tested",
+  "version-not-plain",
+  "version-mismatch",
+  "version-check-failed",
+  "link-not-created",
+  "runtime-folder-unusable",
+  "runtime-folder-in-root"
+];
+var VERSION_CHECK_FAILURES = ["command-failed", "command-timed-out", "output-too-large", "reply-unusable"];
+var INCOMPLETE_REASONS = [
+  ...VERSION_CHECK_FAILURES,
+  "request-timed-out",
+  "file-unreadable",
+  "file-oversized",
+  "file-not-text",
+  "file-linked",
+  "path-refused",
+  "schema-unresolved",
+  "schema-not-default",
+  "bound-reached",
+  "budget-reached"
+];
+var STATE_REASONS = [
+  "no-openspec-folder",
+  "openspec-folder-unusable",
+  "store-not-registered",
+  "stores-need-command",
+  "archived-from-files",
+  "recorded-path-ambiguous",
+  "moved-with-archive",
+  "source-unverified",
+  "store-unavailable"
+];
+var REASON_CODES = [...ROUTE_REASONS, ...INCOMPLETE_REASONS, ...STATE_REASONS, "conflict"];
+var FACT_ONLY_REASONS = new Set(["archived-from-files", "moved-with-archive", "stores-need-command", "recorded-path-ambiguous", "source-unverified"]);
+var FORBIDDEN_WIRE_KEYS = ["canonicalPath", "realPath", "resolvedPath", "absolutePath", "confinementBase", "rootPath", "runFolder", "linkPath", "linkSpellings"];
+var FORBIDDEN_REPLY_KEYS = [...FORBIDDEN_WIRE_KEYS, "directory"];
+var RUNTIME_FOLDER = {
+  name: "agent-progress-runtime",
+  runsName: "runs",
+  linkName: "openspec",
+  namePattern: /^[0-9a-f]{32}$/,
+  nameBytes: 16,
+  clearMarginMs: 60000
+};
+var RUN_FOLDER_CLEAR_AFTER_MS = OPENSPEC_LIMITS.requestDeadlineMs + RUNTIME_FOLDER.clearMarginMs;
 
 // shared/task-discovery.ts
 var tasks2 = "SELECT json_extract(value,'$.id') FROM json_each(NEW.snapshot,'$.items') WHERE json_extract(value,'$.kind')='task'";
@@ -3664,7 +3776,7 @@ function cancelPlan(db, readBinding, value) {
     return receipt;
   });
 }
-function applyMutation(db, readBinding, value, actor, capture, child, binding) {
+function applyMutation(db, readBinding, value, actor, capture, child, binding, card = false) {
   const r = parseRequest(value);
   requireProgress(r.op !== "read" && r.op !== "delegate");
   const hash = digest(canonical({ request: r, session: actor.sessionId, source: actor.sourceId, ...binding ? { binding } : {} }));
@@ -3867,7 +3979,7 @@ function applyMutation(db, readBinding, value, actor, capture, child, binding) {
       db.prepare("INSERT INTO sessions VALUES(?,?,?) ON CONFLICT(source,id) DO UPDATE SET actor=excluded.actor").run(actor.sourceId, child.sessionId, JSON.stringify(child));
     const contribution = { revision: p.revision, reporterSessionId: actor.sessionId, reporterAgent: actor.agent, attributedSessionId: r.attributed ?? actor.sessionId, mode: r.attributed ? "parent-relay" : "direct", itemIds: changed ?? [], reportedAt: now };
     db.prepare("INSERT INTO contributions VALUES(?,?,?,?)").run(actor.sourceId, r.plan, p.revision, JSON.stringify(contribution));
-    return saveReceipt({ plan: r.plan, rev: p.revision, structuralRev: p.structuralRevision, ...changed ? { changed } : {} });
+    return saveReceipt({ plan: r.plan, rev: p.revision, structuralRev: p.structuralRevision, ...changed ? { changed } : {}, ...card ? cardFacts(p) : {} });
     function saveReceipt(receipt) {
       save(receipt);
       pruneUploads(db, actor.sourceId, r.plan, receipt.rev);
@@ -3877,6 +3989,10 @@ function applyMutation(db, readBinding, value, actor, capture, child, binding) {
       receiptStatement.run(actor.sourceId, r.plan, r.oid, hash, JSON.stringify(receipt));
     }
   })();
+}
+function cardFacts(p) {
+  const { done, total } = countItems(p.items);
+  return { title: capText(p.title.replace(/\s+/g, " ").trim(), 80).text, ...total ? { done: `${done}/${total}` } : {} };
 }
 function assignmentIDs(p, ids) {
   requireProgress(new Set(ids).size === ids.length && ids.every((id) => p.items.some((i) => i.id === id && i.kind === "task")));
@@ -5149,7 +5265,7 @@ class Store {
     return cancelPlan(this.db, this.readBinding, value);
   }
   apply(value, actor, capture, child, binding) {
-    return this.transaction(true, () => applyMutation(this.db, this.readBinding, value, actor, capture, child, binding));
+    return this.transaction(true, () => applyMutation(this.db, this.readBinding, value, actor, capture, child, binding, true));
   }
 }
 
@@ -5528,7 +5644,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
 }
 
 // shared/release.ts
-var RELEASE = "1.12.2";
+var RELEASE = "1.13.0";
 
 // setup/cli.ts
 try {

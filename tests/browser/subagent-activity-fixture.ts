@@ -109,13 +109,13 @@ const dismiss=(r)=>{const st=qa.stores[r.storeId],o=r.observedLossSequence;if(!s
   const readAt=now();return {status:200,body:{protocolVersion:2,schemaVersion:2,storeId:r.storeId,sourceBinding:r.binding,source:r.source,root:r.root,runFormat:2,revision,readAt,capture:capture(st,false,readAt),acknowledgedLossSequence:o,coalesced}};};
 const runRead=(q)=>{const binding=JSON.parse(q.binding),root=qa.runs[q.root];if(!root)return null;
   const st=qa.stores[q.storeId],readAt=now(),loss=st.loss||root.loss;
-  const all=[...root.useful,...root.history],count=k=>all.filter(r=>r.ran.state===k).length;
+  const all=[...root.useful,...root.history],count=k=>all.filter(r=>r.ran.state===k&&!r.superseded).length;
   // As the service: rank each child's rows across the whole root scope before view/page filtering
   // (dispatch over historical; start-or-dispatch, dispatch time, sequence); childless rows false.
   const key=r=>r.dispatch?[1,r.ran.startedAt??r.dispatch.at,r.dispatch.at,r.ran.sequence??-1]:[0,r.ran.endedAt??r.ran.updatedAt,0,-1];
   const later=(a,b)=>{const x=key(a),y=key(b);for(let i=0;i<x.length;i++)if(x[i]!==y[i])return x[i]>y[i];return false;};
   const best=new Map();for(const r of all)if(r.childSessionId){const b=best.get(r.childSessionId);if(!b||later(r,b))best.set(r.childSessionId,r);}
-  const pool=q.view==='history'?root.history:root.useful,offset=Number(q.cursor||0),data=pool.slice(offset,offset+50).map(r=>({...r,latestForChild:!!r.childSessionId&&best.get(r.childSessionId)===r}));
+  const pool=q.view==='history'?root.history:root.useful,offset=Number(q.cursor||0),latest=r=>{const b=best.get(r.childSessionId);return !!r.childSessionId&&(b.superseded?!r.dispatch:b===r);},data=pool.slice(offset,offset+50).map(r=>({...r,latestForChild:latest(r),superseded:!!r.superseded}));
   return {protocolVersion:2,schemaVersion:2,storeId:q.storeId,sourceBinding:binding,source:q.source,root:q.root,plan:q.plan??null,cleanupRev:q.plan?Number(q.cleanupRev):null,view:q.view??'useful',subagentRuns:1,runFormat:st.format,availability:'ready',readAt,revision,
    capture:capture(st,root.loss,readAt),recovery:root.recovery,
    counts:{children:new Set(all.map(r=>r.childSessionId).filter(Boolean)).size,runs:root.useful.length,historicalSessions:root.history.length,running:count('running'),succeeded:count('succeeded'),failed:count('failed'),interrupted:count('interrupted'),unknown:count('unknown')},

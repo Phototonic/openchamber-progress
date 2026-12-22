@@ -7,7 +7,7 @@ What the Setup panel must show, send and refuse. The routes and their replies ar
 - **Gate.** Only `delivery.kind: managed` at revision 1 enables managed controls. Missing, old or unknown delivery metadata is unsupported: no managed mutation, and no fallback to a global installation.
 - **Input.** The form accepts only an optional private store. The service resolves source roots and returns the exact reviewed targets. Typed input, and input the person cleared on purpose, survives hints, cancellation, failed or late inspection and refresh. Setup typing does not repaint. An account change retires reviews.
 - **Status reads.** Status is read again with a successful visible list or search-freshness refresh. There is no other polling loop. A new store or binding retires old setup replies and asks for new status.
-- **One request at a time.** An explicit Setup action waits for a passive status read already pending in the same frame, and the frame starts no passive read over an action. A queued step still needs the view that started it. The guest never retries. Other frames and callers are independent, so the service can still refuse for contention.
+- **One request at a time.** An explicit Setup action waits for a passive status read already pending in the same frame, and the frame starts no passive read over an action. A queued step still needs the view that started it. The guest never retries. Other frames and callers are independent: the service lets one action wait briefly for a status read they started ([setup workers](../backend.md#setup-workers)), and can still refuse for other contention.
 - **Consent.** A review explains full-user plugin and service privileges and the conditional lifecycle. After acknowledgement, a fresh start sends wire 2, a client operation ID, the opaque expected review identity and `confirmed: true`. It sends no paths and no replacement identities.
 - **Capture controls.** Negotiated controls use the same review, acknowledgement and Confirm/Cancel, then send the enable or disable route without a body and read status again. The server validates the current binding afresh. Older services keep the flow that echoes the reviewed store and nonce.
 - **Never supplied.** The guest sends no executable bytes, no arbitrary roots and no global configuration edit.
@@ -47,6 +47,16 @@ Setup copy must also keep these limits clear:
 
 Cancel first owns confirmation focus, if the opener still had focus. Space toggles the acknowledgement, Enter confirms, Escape or Cancel returns to the opener. After a confirmed result focus returns to the opener, or to the Setup heading (`setup-status-heading`) if the opener is gone. Focus the person moved is never taken back.
 
+### Storage
+
+A verified managed Setup of a service with [`storageCare:1`](../contracts.md#storage-care-storagecare1) shows **Storage** (`setup-storage`, `ui/shared/storage-care.ts`) above Details: the size of the database, how much can be freed, **Compact**, and the clean-up backups with date and size.
+
+- **Reads.** One read per visit to Setup, and one with every action. Nothing is read while Setup is closed or hidden. Only a running compaction is read again, twice a second.
+- **Compact** (`storage-compact`) appears when there is something to free. Its confirmation says that history is kept, that reporting pauses briefly and that it is best done while no agents work. During it, this frame's passive status reads wait.
+- **Results** come through one polite live region (`storage-status`). Each refusal says why and that nothing was changed. Only the reply to the request itself can refuse it; a failed later read is no answer. When the result cannot be known (no answer, `unknown`, or a service that started again), the text says that the database is either as before or compacted. The request is never repeated, only read again. A result from before this visit is not shown.
+- **Backups.** The note says that they can still contain deleted plans. **Remove** and **Remove all** always ask first and say that it cannot be undone. Only names from the shown list are sent. The list read afterwards decides what the result says.
+- **Focus.** A confirmation focuses Cancel. Escape or Cancel returns to the opener. After an action focus goes to the Storage heading (`storage-heading`).
+
 ## Step-by-step setup and migration
 
 `managedMigrationSteps: 1` (wire 1) and `managedFreshSteps: 1` (wire 2) are negotiated separately. Both use one driver, one card and at most one request in flight.
@@ -79,7 +89,7 @@ Cancel first owns confirmation focus, if the opener still had focus. Space toggl
 - Hints fill only untouched fields. Order: configured targets, then the person's edits (a deliberate clear counts), then suggestions. An unknown hint never wipes an earlier one. The guest never guesses paths.
 - Nothing is written before review. Install and update need the acknowledgement and send exactly the inspected roots. Disable, enable, remove and update from the configured state send only `{confirmed: true}`, so they cannot change folders silently.
 - Bodies contain only `configRoot`, `dataRoot`, `storeRoot` (all or none) and `confirmed`.
-- Installed files are never presented as active, and nothing is restarted. The reload notice clears only on a matching observed load; the update notice clears only when the selected files are current. Missing comparison data means unknown, never "up to date".
+- Installed files are never presented as active, and nothing is restarted. The reload notice clears only on a matching observed load. Missing comparison data means unknown, never "up to date".
 - A downgrade is named as a switch to an older companion, never as an upgrade.
 - Remove capture before uninstalling the extension: the host has no uninstall hook, so nothing is cleaned up automatically. History is always kept.
 

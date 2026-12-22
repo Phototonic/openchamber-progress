@@ -8,6 +8,7 @@
 //   fit        measured fit at 390, 375 and 320 CSS pixels (stage board, header, Map with long artifact names), keyboard
 //              order, accessible names, the plain-wording rule, coarse-pointer targets, forced colours, reduced motion.
 //   partial    just the budget-limited reading from flow, with dark rail and light board captures.
+//   retries    a refused part read again by keyboard: where focus rests, returns after another failure and lands.
 //   rehearsal  this repository's own changes through the file route, and (opt-in) through each tested release installed
 //              from its lock folder; the repository's files must be unchanged afterwards and no run folder left behind.
 //
@@ -15,7 +16,7 @@
 // state base. No native host, live profile or model. Nothing here writes to the repository.
 //
 // Usage: node --experimental-strip-types tests/browser/openspec-changes-qa.ts --artifacts <dir> --chromium <path>
-//          [--source] [--only flow|fit|partial|rehearsal]
+//          [--source] [--only flow|fit|partial|retries|rehearsal]
 // Opt-in: AP_OPENSPEC_REAL_ROOT=<folder holding one lock-installed prefix per tested release, named by the release>
 // adds the real command to the rehearsal (for each release that has a prefix there; none may be missing).
 import type nodeAssert from 'node:assert/strict';
@@ -52,7 +53,7 @@ const artifacts = option('--artifacts') ?? '';
 if (!artifacts) throw Error('Pass --artifacts <dir>');
 mkdirSync(artifacts, { recursive: true });
 const only = option('--only');
-if (only !== undefined && !['flow', 'fit', 'partial', 'rehearsal'].includes(only)) throw Error('--only takes flow, fit, partial or rehearsal');
+if (only !== undefined && !['flow', 'fit', 'partial', 'retries', 'rehearsal'].includes(only)) throw Error('--only takes flow, fit, partial, retries or rehearsal');
 const wants = (part: string) => only === undefined || only === part;
 if (process.platform === 'win32') throw Error('This driver runs on Linux and macOS: the stand-in command is a script behind a link.');
 
@@ -274,12 +275,23 @@ try {
   let hideFromList: string | null = null;
   let partialChange = false;
   let legacyVersionFailure = false;
+  /** One part's reads are refused, and held until `release` is called. */
+  let part: { matches: (path: string, body: string) => boolean; refused: boolean; held: Promise<void> } | null = null;
+  /** Lists end with Show more: the last change waits behind a cursor. The real pages need more changes than a reader could follow here. */
+  let shortPages = false;
+  const LAST_PAGE = 'last-page';
   const EVERY_PLAN = '*';
   const service = (async (q) => {
+    const broken = part?.matches(q.path, String(q.body ?? '')) ? part : null;
+    if (broken) {
+      await broken.held;
+      if (broken.refused) return { status: 503, body: '{"error":"unavailable"}' };
+    }
     const route = world.routes.get(currentRoute === 'untested-legacy' ? 'untested' : currentRoute)!;
     const url = new URL(q.path, route.base);
     if (q.query) url.search = new URLSearchParams(q.query).toString();
-    const res = await fetch(url, { method: q.method, body: q.method === 'GET' ? undefined : q.body, headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(60_000) });
+    const { cursor, ...whole } = shortPages && q.path === '/v1/openspec/changes' ? JSON.parse(String(q.body)) : {} as { cursor?: string };
+    const res = await fetch(url, { method: q.method, body: q.method === 'GET' ? undefined : cursor === LAST_PAGE ? JSON.stringify(whole) : q.body, headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(60_000) });
     const body = await res.text();
     // Reproduce the old service's bare refusal for the before image, using the same root and guest.
     if (legacyVersionFailure && q.path === '/v1/openspec/changes') return { status: 503, body: '{"error":"unavailable"}' };
@@ -307,6 +319,11 @@ try {
         reply.completeness = { complete: false, reasons: ['budget-reached'] };
         return { status: res.status, body: JSON.stringify(reply) };
       }
+    }
+    if (shortPages && q.path === '/v1/openspec/changes' && res.ok) {
+      const reply = JSON.parse(body) as { changes: unknown[]; next: string | null };
+      const last = cursor === LAST_PAGE;
+      return { status: res.status, body: JSON.stringify({ ...reply, changes: last ? reply.changes.slice(-1) : reply.changes.slice(0, -1), next: last ? null : LAST_PAGE }) };
     }
     if (hideFromList && q.path === '/v1/plans' && res.ok) {
       const reply = JSON.parse(body) as { data?: { id: string }[] };
@@ -1158,6 +1175,74 @@ try {
   }
 
   // ============================== rehearsal ==============================
+  // Try again on a refused part, by keyboard: focus stays with that part while it is read, returns to the retry when the
+  // read is refused again, and goes on to the part's heading, said once, when it succeeds.
+  if (wants('retries') && !option('--case')) {
+    WORKSPACE.projects = [{ id: 'sample', name: 'Sample', directory: main.realRoot }];
+    WORKSPACE.worktrees = {};
+    const change = async (view_?: 'map' | 'list' | 'document' | 'history') => { await openEntry(); await openFromBoard('add-export'); if (view_) await view(view_); };
+    const PARTS: { id: string; retry: string; resting: string; heading: string | null; matches: (path: string, body: string) => boolean; open: () => Promise<unknown>; before?: () => Promise<unknown>; paged?: boolean }[] = [
+      { id: 'list', retry: 'openspec-retry', resting: 'state-loading', heading: null, matches: path => path === '/v1/openspec/changes', open: openEntry },
+      { id: 'archived', retry: 'openspec-archived-retry', resting: 'state-loading', heading: 'openspec-archived-toggle', matches: (path, body) => path === '/v1/openspec/changes' && /"archived":true/.test(body),
+        open: async () => { await openEntry(); await click(hook('openspec-archived-toggle')); } },
+      { id: 'more', retry: 'openspec-more-retry', resting: 'state-loading', heading: null, paged: true, matches: (path, body) => path === '/v1/openspec/changes' && /"cursor"/.test(body) && !/"archived":true/.test(body),
+        open: async () => { await openEntry(); await click(`${hook('openspec-more')} button`); } },
+      { id: 'archived more', retry: 'openspec-archived-more-retry', resting: 'state-loading', heading: 'openspec-archived-toggle', paged: true, matches: (path, body) => path === '/v1/openspec/changes' && /"cursor"/.test(body) && /"archived":true/.test(body),
+        open: async () => { await openEntry(); await click(hook('openspec-archived-toggle')); await click(`${hook('openspec-archived-more')} button`); } },
+      { id: 'map', retry: 'openspec-map-retry', resting: 'state-loading', heading: 'openspec-change-name', matches: path => path === '/v1/openspec/change', open: () => change('map') },
+      { id: 'tasks', retry: 'openspec-change-failed-retry', resting: 'openspec-change-loading', heading: 'openspec-change-name', matches: path => path === '/v1/openspec/change', open: () => change('list') },
+      { id: 'document', retry: 'openspec-document-failed-retry', resting: 'openspec-document-loading', heading: 'openspec-change-name', matches: path => path === '/v1/openspec/document', open: () => change('document') },
+      { id: 'history', retry: 'openspec-evidence-retry', resting: 'openspec-evidence-loading', heading: 'openspec-change-name', matches: path => path === '/v1/openspec/evidence', open: () => change('history') },
+    ];
+    const missed: string[] = [];
+    for (const cs of FLOW_CASES) for (const p of PARTS) {
+      phase = `retry ${p.id} ${cs.placement}`;
+      currentRoute = 'files';
+      const heading = p.heading ?? (cs.placement === 'rail' ? 'surface-panel-heading' : 'openspec-stage-heading');
+      const focused = () => guest<string>(`const a=d.activeElement;return a.closest('[data-testid]')?.dataset.testid??a.tagName`);
+      const expect = async (id: string, when: string) => { await sleep(150); const at = await focused(); if (at !== id) missed.push(`${phase}: ${when}, focus is on ${at}, not ${id}`); };
+      let release = () => {};
+      const hold = (refused: boolean) => { part = { matches: p.matches, refused, held: new Promise(resolve => { release = resolve; }) }; };
+      try {
+        part = { matches: p.matches, refused: true, held: Promise.resolve() };
+        shortPages = !!p.paged;
+        await fresh(cs, { directory: main.realRoot });
+        await p.open();
+        await exists(`${hook(p.retry)} button`);
+        await guest(`${by(`${hook(p.retry)} button`)}.focus()`);
+        for (const refused of [true, false]) {
+          hold(refused);
+          if (!refused) await guest(`${by(`${hook(p.retry)} button`)}.focus()`);
+          await press('Enter');
+          await wait(`!${by(hook(p.retry))}`, 'the part is read again');
+          await expect(p.resting, 'while it is read');
+          // A repaint of the same reading (here a language change and back) leaves it there. A tick would end the held read too.
+          for (const next of ['ru', 'en']) {
+            await guest(`${by(hook(p.resting))}.painted=true`);
+            await evaluate(`qa.ready(${js(surface)},{locale:${js(next)}})`);
+            await wait(`${by(hook(p.resting))}?.painted!==true`, 'painted again');
+          }
+          await expect(p.resting, 'after a repaint while it is read');
+          release();
+          if (refused) { await exists(hook(p.retry)); await expect(p.retry, 'after it is refused again'); }
+          else { await gone(hook(p.resting)); await expect(heading, 'after it is read'); }
+        }
+        const said = await text(hook('focus-handoff-notice'));
+        if (!said?.startsWith('OpenSpec changes read again, so focus moved to ')) missed.push(`${phase}: the move is said: ${said}`);
+        // A reader who moves on while it is read keeps their place.
+        if (cs.placement === 'rail' && p.id === 'history') {
+          hold(true); await click(hook('openspec-change-refresh')); release(); await exists(`${hook(p.retry)} button`);
+          await guest(`${by(`${hook(p.retry)} button`)}.focus()`);
+          hold(false); await press('Enter'); await exists(hook(p.resting));
+          await guest(`${by(`${hook('plan-view-list')} button`)}.focus()`);
+          release(); await gone(hook(p.resting)); await expect('plan-view-list', 'after the reader moved on');
+        }
+        if (!missed.some(m => m.startsWith(`${phase}:`))) checks.push(`${phase}: focus rests, returns and lands`);
+      } finally { release(); part = null; shortPages = false; }
+    }
+    assert.deepEqual(missed, []);
+  }
+
   // This repository's own changes, read as the service reads a worktree: through the file route always, and (opt-in) through each
   // tested release installed from its lock folder. Nothing may change in the repository, and no run folder may stay behind.
   const runFoldersLeft = (stateBase: string): string[] => {

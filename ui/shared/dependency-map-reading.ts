@@ -1,6 +1,6 @@
 // What a plan's map says before anything is drawn: the view's input, and the facts, filters, counts, selection chain and
 // completion preview read from its one consistent picture. No DOM beyond the focus a preview change asks for.
-import type { ReadingView } from './app.ts';
+import type { ReadingView } from './view-context.ts';
 import { childTaskProgress, type ChildNeedsYou } from './child-plan-progress.ts';
 import { canAssumeCompletion, completionOutcomes } from './completion-preview.ts';
 import { attributionCopy, type MapAttributionCopy, type MapTaskAttribution } from './dependency-map-attribution.ts';
