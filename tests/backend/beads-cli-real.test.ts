@@ -9,15 +9,10 @@ import {
   BEADS_TESTED_RELEASES, classifyBeads, isBeadsStoreFileName, parseBdBlocked, parseBdList, parseBdReady, parseBdStatuses, parseBeadsGraphReply, parseBeadsMetadata, parseBeadsRootsReply,
   type BdReads, type BeadsReadiness, type BeadsStore,
 } from '../../shared/beads.ts';
-import { SEED, program, seeded, skip, unique } from './beads-real.ts';
+import { initialized, program, seeded, skip, unique, userIn } from './beads-real.ts';
 
-// Opt-in: the official `bd` programs, through the service's own resolver, runner, parsers and model.
-//
-//   AP_BEADS_REAL_ROOT  a folder that holds one program per release (`<root>/<release>/bd`). Not set: this file is skipped.
-//                       When set, every tested release must be there. `1.3.4`, if present, makes the store of another schema.
-//
-// bd runs with a disposable home and metrics off, on a store that tests/fixtures/beads/seed.sh makes for this test, and it
-// reads a throwaway copy of that. Run the file without a network all the same (`unshare --net` or the like).
+// Opt-in (see beads-real.ts): the official `bd` programs, through the service's own resolver, runner, parsers and model.
+// They read a throwaway copy of a store that tests/fixtures/beads/seed.ts makes for this test.
 
 const skipOld = skip || (existsSync(program('1.3.4')) ? false : '1.3.4 is not in AP_BEADS_REAL_ROOT');
 
@@ -39,7 +34,8 @@ function privateFolder(project: string | null): { base: string; folder: BeadsFol
     }
     writeFileSync(path.join(to, 'repo_state.json'), JSON.stringify({ head: 'refs/heads/main', remotes: {}, backups: {}, branches: {} }), { mode: 0o600 });
   }
-  const run = { directory: work, environment: { HOME: home, BEADS_DIR: store, TMPDIR: temporary }, unchanged: async () => true, release: async () => ({ removed: false, diagnostic: null }) };
+  const { PATH: _path, ...folders } = userIn(home);
+  const run = { directory: work, environment: { ...folders, TMPDIR: temporary, TEMP: temporary, TMP: temporary, BEADS_DIR: store }, unchanged: async () => true, release: async () => ({ removed: false, diagnostic: null }) };
   return { base, folder: { acquire: async () => ({ ok: true, run }), release: async () => undefined } };
 }
 
@@ -73,7 +69,7 @@ function statesOf(reads: BdReads, now: number): Record<string, BeadsReadiness> {
 }
 
 test('every tested release reads the seeded store alike, and as the recorded replies say', { skip }, async t => {
-  const project = seeded('1.4.2', 'bash', [SEED]);
+  const project = await seeded('1.4.2');
   const recorded: BdReads = { issues: value(parseBdList(fixture('list'))), ready: value(parseBdReady(fixture('ready'))), blocked: value(parseBdBlocked(fixture('blocked'))), statuses: value(parseBdStatuses(fixture('statuses'))) };
   const expected = statesOf(recorded, Date.parse('2027-06-01T00:00:00Z'));
   for (const release of BEADS_TESTED_RELEASES) {
@@ -94,7 +90,7 @@ test('every tested release reads the seeded store alike, and as the recorded rep
 });
 
 test('a store of an older bd is a schema mismatch for every tested release, and is not tried again', { skip: skipOld }, async () => {
-  const project = seeded('1.3.4', program('1.3.4'), ['init', '--prefix', 'old', '--non-interactive']);
+  const project = initialized('1.3.4', 'old');
   for (const release of BEADS_TESTED_RELEASES) {
     const { result, events } = await readStore(release, project);
     assert.deepEqual(readingOf(result), { reads: null, reasons: ['store-schema-mismatch'] }, release);
