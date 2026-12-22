@@ -3,6 +3,7 @@
     "openchamber": {
       "version": "2.10.2",
       "released": "2026-12-16",
+      "earlyReason": "Maintainer's decision for 1.13.0: first release with both plan and workflow access, and the full release tests passed on it",
       "url": "https://github.com/openchamber/openchamber/releases/download/v2.10.2/openchamber-web-2.10.2.tgz",
       "sha256": "0f5016cc947fca279423bb2b4f8ce32d30057bf2fc17aaeb5cd3d16168b7cd0d"
     },
@@ -17,12 +18,14 @@
     "openchamber": {
       "version": "2.11.1",
       "released": "2026-12-20",
+      "earlyReason": "Maintainer's decision for 1.13.0: the full release tests passed on this pair",
       "url": "https://github.com/openchamber/openchamber/releases/download/v2.11.1/openchamber-web-2.11.1.tgz",
       "sha256": "8ed3563b9302a8b27b68b686840d18b2b5c78782dbd6b1410da9fa17fd71c627"
     },
     "opencode": {
       "version": "2.6.6",
       "released": "2026-12-20",
+      "earlyReason": "Maintainer's decision for 1.13.0: the full release tests passed on this pair",
       "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.6/opencode-linux-x64.tar.gz",
       "sha256": "66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e"
     }
