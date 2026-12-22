@@ -260,7 +260,8 @@ export const OPENSPEC_CSS = OPENSPEC_SHELL_CSS + BOARD_VIEW_CSS + MAP_VIEW_CSS +
 export type Shown = 'none' | 'stage' | 'change';
 
 /** A directory the host lists (a project root or a ready worktree), with the host's name for it. */
-export interface WorkspaceEntry { directory: string; name: string; kind: 'project' | 'worktree' }
+/** `project` is the key of the project root whose worktree this is. */
+export interface WorkspaceEntry { directory: string; name: string; kind: 'project' | 'worktree'; project?: string }
 
 export interface OpenSpecHooks {
   /** A proxy whose requests are refused once `current` is false. */
@@ -867,18 +868,25 @@ export function listedFolder(workspace: readonly WorkspaceEntry[], directory: st
 export function workspaceEntries(snapshot: Pick<LiveSnapshot, 'projects' | 'worktrees'>): WorkspaceEntry[] {
   const found = new Map<string, WorkspaceEntry>();
   for (const p of snapshot.projects) found.set(directoryKey(p.directory), { directory: p.directory, name: p.name, kind: 'project' });
-  for (const trees of snapshot.worktrees.values()) {
-    if (trees.state !== 'ready') continue;
-    for (const w of trees.records) if (w.status === 'ready' && !found.has(directoryKey(w.directory))) found.set(directoryKey(w.directory), { directory: w.directory, name: w.name, kind: 'worktree' });
+  for (const p of snapshot.projects) {
+    const trees = snapshot.worktrees.get(p.id);
+    if (trees?.state !== 'ready') continue;
+    for (const w of trees.records) if (w.status === 'ready' && !found.has(directoryKey(w.directory))) found.set(directoryKey(w.directory), { directory: w.directory, name: w.name, kind: 'worktree', project: directoryKey(p.directory) });
   }
   return [...found.values()];
 }
 
-/** The list when the host has settled it, else null: a project list or any worktree list still loading (or failed) says nothing about what is gone. */
-export function settledWorkspaceEntries(snapshot: Pick<LiveSnapshot, 'projectsState' | 'projects' | 'worktrees'>): WorkspaceEntry[] | null {
+/**
+ * The list when the host has settled it, else null: a failed project list, or any list still loading, says nothing about what
+ * is gone. A failed worktree list says nothing about that one project's worktrees: the ones the host listed before, in `held`,
+ * stand, and the other projects are not held up by it.
+ */
+export function settledWorkspaceEntries(snapshot: Pick<LiveSnapshot, 'projectsState' | 'projects' | 'worktrees'>, held: readonly WorkspaceEntry[]): WorkspaceEntry[] | null {
   if (snapshot.projectsState === 'loading' || snapshot.projectsState === 'error') return null;
-  for (const trees of snapshot.worktrees.values()) if (trees.state !== 'ready') return null;
-  return workspaceEntries(snapshot);
+  for (const trees of snapshot.worktrees.values()) if (trees.state === 'loading') return null;
+  const listed = workspaceEntries(snapshot), known = new Set(listed.map(entry => directoryKey(entry.directory)));
+  const failed = new Set(snapshot.projects.filter(p => snapshot.worktrees.get(p.id)?.state === 'error').map(p => directoryKey(p.directory)));
+  return [...listed, ...held.filter(entry => entry.project !== undefined && failed.has(entry.project) && !known.has(directoryKey(entry.directory)))];
 }
 
 /**

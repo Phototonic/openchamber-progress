@@ -670,9 +670,12 @@ explicitly. Capture and service require the same host/account and shared local
 files; there is no cross-host transport. The service also reads, read-only, the
 `openspec` folder of a directory a request names, through four fixed routes
 (see [OpenSpec change reading](#openspec-change-reading-additive-v2-read-revision-1)).
-That is the one place the service starts a process, and the only processes are
-the declared `openspec` command, `node` when `openspec` is a Node script, and on
-Windows `taskkill` to stop that command; every other route starts none.
+It reads the issues of a Beads store there through two more
+(see [Beads issue reading](#beads-issue-reading-additive-v2-read-revision-1)).
+Those are the only places the service starts a process, and the only processes are
+the declared `openspec` command, `node` when `openspec` is a Node script, the
+declared `bd` command on a private copy, and on Windows `taskkill` to stop one of
+them; every other route starts none.
 Host-linked issues and changes stay in the current guest reading, not in reports,
 storage or exports. They do not establish plan identity, assignment, progress or
 resource state. Only explicit activation of an admitted web address asks the
@@ -1438,9 +1441,10 @@ schemas, and another registered store the root's configuration names.
 
 ### Command route: permission and enforcement
 
-**What is declared and what runs.** The release that turns OpenSpec reading on
-declares `service.permissions.exec: ["openspec", "node", "taskkill"]`; earlier
-releases declare `permissions: {}`. The host shows the list in its approval
+**What is declared and what runs.** The manifest declares
+`service.permissions.exec: ["openspec", "bd", "node", "taskkill"]`. Releases from
+OpenSpec reading up to 1.13 declare the list without `bd`, and earlier ones
+`permissions: {}`. The host shows the list in its approval
 dialog and compares it, as part of the service scope, for equality, so an
 installation approved for an earlier release reviews permissions once after
 updating; until then the host keeps the extension off. The extension adds no
@@ -1451,16 +1455,18 @@ confines itself, as below. What is actually started, and the only thing:
 - `node`, only to run OpenSpec's own entry script when `openspec` is installed
   as that Node script. On POSIX, this approved `node` entry may start a native
   file named `nodejs` when `node` links to it, without a new declaration;
+- the `bd` command, only as a native program and only for a
+  [Beads read](#beads-issue-reading-additive-v2-read-revision-1), on a private copy;
 - on Windows `taskkill`, only to stop a command the service itself started.
   The name is listed on every system, because the host's list is by program name;
   it runs on Windows only.
 
-This is the one stated exception to the earlier rule that the runtime starts no
-process, on every system including Windows, and the project owner approved it.
+OpenSpec and Beads reads are the stated exceptions to the earlier rule that the
+runtime starts no process, on every system including Windows.
 Health, Setup, permission checks, capture control, reporting, the companion and
-every other route, and every OpenSpec read answered through files, start no
-process. Exactly one service module (`service/command-process.ts`) may refer to a
-process-starting interface: a static check names it, and the dynamic checks
+every other route, every OpenSpec read answered through files, and a Beads read of
+a project without `.beads`, start no process. Exactly one
+service module (`service/command-process.ts`) may refer to a process-starting interface: a static check names it, and the dynamic checks
 observe every process entry point of the real service.
 
 **Working directory.** A command never runs in a worktree or a store. A runtime
@@ -1746,9 +1752,8 @@ checkbox, a count, a stage or a file.
 ## Beads issue reading (additive v2 read, revision 1)
 
 Ready `/health` advertises `beadsIssues:1` only when the service has both Beads
-routes; protocol and schema stay 2. Until the unit that switches Beads on, no
-release advertises it, declares `bd` or shows anything about Beads. A missing
-flag says nothing about the project: without it there are no routes and no
+routes; protocol and schema stay 2. A missing flag, as in every release before
+1.14, says nothing about the project: without it there are no routes and no
 request.
 
 The service reads the issues of the Beads store that belongs to one directory.
@@ -3185,9 +3190,9 @@ Existing schema/binding/busy/corrupt/storage errors retain their 503 semantics;
 existing bounded bodies, auth, method and query checks remain unchanged.
 Migration inspection preserves schema/busy/corrupt/storage failures rather than
 converting them into `managed-migration-conflict`. Windows starts no process for
-permission checks (the runtime's only process is the OpenSpec command, and
-`taskkill` on Windows to stop it, started only while answering an OpenSpec read:
-see [Command route](#command-route-permission-and-enforcement)), so
+permission checks (the runtime's only processes are the OpenSpec and Beads
+commands, and `taskkill` on Windows to stop them, started only while answering an
+OpenSpec or Beads read: see [Command route](#command-route-permission-and-enforcement)), so
 `windows-security-unavailable`, `private-permissions` and
 `unsafe-parent` are no longer produced; they stay in the fixed diagnostic
 vocabulary so earlier journals and clients remain readable. A platform failure

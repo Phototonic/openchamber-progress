@@ -23,8 +23,6 @@ import { createBeadsCommands } from './beads-cli.ts';
 import { createBeadsService } from './beads-read.ts';
 import { createBeadsLog } from './beads-diagnostics.ts';
 
-/** Beads issue reading. While this is off its routes and health flag do not exist, and nothing looks for `.beads`, starts `bd` or makes a folder. */
-const BEADS_ISSUES:boolean=false;
 /** Stopping running commands may take the grace period of a signalled group; the whole shutdown stays inside the longer bound. */
 const COMMAND_SHUTDOWN_BOUND_MS=2500,SHUTDOWN_BOUND_MS=4000;
 
@@ -49,9 +47,9 @@ try {
       if(diagnostic!==null) console.error('agent-progress-openspec',diagnostic);
     },
   });
-  // Like the command route above, this starts nothing and creates no folder until a Beads request needs it.
+  // Beads issue reading. Like the command route above, it looks for nothing, starts nothing and creates no folder until a Beads request needs it.
   const observe=createBeadsLog(line=>console.error('agent-progress-beads',line));
-  const beads=BEADS_ISSUES?createBeadsService({stores:createBeadsStores(),copies:createBeadsCopies({environment,observe}),commands:createBeadsCommands({observe})}):undefined;
+  const beads=createBeadsService({stores:createBeadsStores(),copies:createBeadsCopies({environment,observe}),commands:createBeadsCommands({observe})});
   const observations=new TurnObservations(process.env.OPENCHAMBER_SERVICE_DATA_DIR);
   const admittedSetup=setup;
   const server=createProgressServer(undefined,token,undefined,setup,async event=>{
@@ -77,7 +75,7 @@ try {
     if(ending)return;ending=true;marks?.stop();
     const finish=()=>{setup?.close();process.exit(0);};
     setTimeout(finish,SHUTDOWN_BOUND_MS).unref();
-    void Promise.race([Promise.allSettled([command.shutdown(),beads?.shutdown()]),new Promise<unknown>(resolve=>setTimeout(resolve,COMMAND_SHUTDOWN_BOUND_MS))]).finally(()=>{server.close(finish);server.closeIdleConnections();});
+    void Promise.race([Promise.allSettled([command.shutdown(),beads.shutdown()]),new Promise<unknown>(resolve=>setTimeout(resolve,COMMAND_SHUTDOWN_BOUND_MS))]).finally(()=>{server.close(finish);server.closeIdleConnections();});
   };
   process.on('SIGTERM',end);process.on('SIGINT',end);
 }catch(e){marks?.stop();setup?.close();console.error(e instanceof SetupError||e instanceof PlatformError?e.code:'agent-progress-service-unavailable');process.exitCode=1;}

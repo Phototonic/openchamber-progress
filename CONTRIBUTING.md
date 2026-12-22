@@ -387,7 +387,24 @@ maintainer may decide to skip the wait. That decision is written into the one pi
 An empty reason fails the check. Contributors and coding agents propose an early pin; they do not add
 the field themselves. Remove it when the pin next moves.
 
-It does not cover the browser interface, desktop builds, Windows or macOS, the desktop and
+##### Beads issues on a real host
+
+`--beads` adds one step per pair that uses the real web interface: update from the previous release, the approval
+that asks for, then Beads issues in the side panel and on the board, with a change made by `bd`, a linked
+worktree, a missing `bd` and a project without Beads. It checks that every store keeps its bytes and that no
+private copy is left. Pass an official Linux x64 `bd` 1.4.2 that you downloaded and checked yourself, and an installed
+Chromium; neither is fetched. Both run offline on made-up projects only.
+
+```sh
+bun run verify:host --beads /path/to/bd --chromium "$CHROMIUM" --only Beads
+bun run verify:host --beads /path/to/bd --chromium "$CHROMIUM" --only Beads --pictures /path/for/pictures
+bun run verify:newest --beads /path/to/bd --chromium "$CHROMIUM" --only Beads
+```
+
+The update is real only when the commit has a higher version than the newest release tag; before the version is raised,
+the step starts from the release before it.
+
+The rest does not cover the browser interface, desktop builds, Windows or macOS, the desktop and
 third-party plugin profiles of the sub-agent test, or access to a real Git server.
 
 #### Check against the newest OpenChamber
