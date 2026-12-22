@@ -28,6 +28,9 @@ export class ProjectKnowledge {
   private read: object | null = null;
   /** The host said that this project is gone, and its list has shown that since. */
   private absent = false;
+  private quiet = false;
+  /** What was last reported to the frame, see `report`. */
+  private said = '';
   private last: { session: string; project: string } | null = null;
 
   constructor(host: KnowledgeHost, changed: () => void) {
@@ -41,7 +44,9 @@ export class ProjectKnowledge {
     if (id === null && (live.projectsState === 'off' || live.projectsState === 'loading')) return;
     if (id !== this.id) {
       this.id = id; this.absent = false; this.drop();
-      this.watch.follow(id);
+      // Whoever asks for this project paints it as loading already: nothing to report yet.
+      this.quiet = true; this.watch.follow(id); this.quiet = false;
+      this.said = this.look();
     } else if (id !== null && this.watch.current.status === 'missing' && live.projectsState === 'ready') {
       if (!live.projects.some(p => p.id === id)) this.absent = true;
       else if (this.absent) { this.absent = false; this.watch.restart(); }
@@ -90,7 +95,20 @@ export class ProjectKnowledge {
         if (!this.full) this.readAll();
       } else { this.drop(); this.page = now.data; }
     }
-    this.changed();
+    this.report();
+  }
+
+  /** What a reader could see of the followed project. Waiting for it and a refusal look the same: nothing. */
+  private look() {
+    const { status, data } = this.of(this.id), problem = status === 'failed' || status === 'missing' ? status : null;
+    return problem || data ? JSON.stringify([problem, data]) : '';
+  }
+  /** The subscription starts again on every session switch. A repaint for nothing could swallow a click made just then. */
+  private report() {
+    if (this.quiet) return;
+    const look = this.look();
+    if (look === this.said) return;
+    this.said = look; this.changed();
   }
 
   private readAll() {
@@ -104,7 +122,7 @@ export class ProjectKnowledge {
       // Not answered in full: asked again on the next refresh.
       if (result?.status !== 'ready') this.due = true;
       this.full = result?.status === 'ready' ? result : { status: 'failed', data: this.full?.data ?? null };
-      this.changed();
+      this.report();
     });
   }
 }
