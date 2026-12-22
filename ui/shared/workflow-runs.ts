@@ -59,24 +59,32 @@ export class WorkflowRuns {
   private triedMissing = false;
   private opening: { runId: string; result: OpenResult | null } | null = null;
   private quiet = false;
+  /** The last answer was a failure; a new try alone does not make the list current. */
+  private outdated = false;
+  /** What was last reported to the frame, see `report`. */
+  private said = '';
   private host: Pick<HostClient, 'openWorkflowRun'>;
   private changed: () => void;
 
   constructor(host: Pick<HostClient, 'onWorkflowRuns' | 'listWorkflowRuns' | 'openWorkflowRun'>, changed: () => void) {
     this.host = host;
     this.changed = changed;
-    this.watch = watchWorkflowRuns(host, () => { if (!this.quiet) changed(); });
+    this.watch = watchWorkflowRuns(host, () => {
+      const { status } = this.watch.current;
+      if (status !== 'loading') this.outdated = status === 'failed';
+      this.report();
+    });
   }
 
   /** The host may have dropped this frame's subscriptions: the next paint registers again, for the session it shows. */
   restart() { this.stale = true; }
 
-  /** The frame is visible again. True when a failed read is tried again with the next paint. */
-  visible() { return this.stale = this.stale || this.watch.current.status === 'failed'; }
+  /** The frame is visible again: a read that failed is tried again. */
+  visible() { if (this.watch.current.status === 'failed') this.watch.restart(); }
 
   follow(session: string | null, live: LiveSnapshot) {
     const same = session === this.session;
-    if (!same) { this.session = session; this.opening = null; this.triedMissing = false; }
+    if (!same) { this.session = session; this.opening = null; this.triedMissing = this.outdated = false; }
     const missing = same && session !== null && this.watch.current.status === 'missing';
     if (missing && !listed(live, session)) this.triedMissing = false;
     const again = missing && !this.triedMissing && listed(live, session);
@@ -85,25 +93,40 @@ export class WorkflowRuns {
     try {
       if (!same) this.watch.follow(session);
       else if (this.stale || again) { if (this.opening?.result) this.opening = null; this.watch.restart(); }
-    } finally { this.quiet = false; this.stale = false; }
+    } finally { this.quiet = false; }
+    // The paint that called this shows the result.
+    if (!same || this.stale || again) this.said = this.look();
+    this.stale = false;
+  }
+
+  private look() {
+    const panel = this.panel();
+    return panel ? JSON.stringify([panel.data, panel.outdated, panel.opening, panel.refused]) : '';
+  }
+  /** The subscription starts again on every session switch. A repaint for nothing could swallow a click made just then. */
+  private report() {
+    if (this.quiet) return;
+    const look = this.look();
+    if (look === this.said) return;
+    this.said = look; this.changed();
   }
 
   panel(): WorkflowRunsPanel | null {
-    const { status, data } = this.watch.current, sessionId = this.session, opening = this.opening;
+    const { data } = this.watch.current, sessionId = this.session, opening = this.opening;
     if (sessionId === null || !data?.runs.length) return null;
     return {
-      sessionId, data, outdated: status === 'failed',
+      sessionId, data, outdated: this.outdated,
       opening: opening && !opening.result ? opening.runId : null,
       refused: opening?.result ? { runId: opening.runId, result: opening.result } : null,
       runOf: id => data.runs.findLast(run => run.agents.some(agent => agent.sessionId === id)) ?? null,
       open: (runId, done) => {
         if (this.session !== sessionId || (this.opening && !this.opening.result)) return;
         const attempt = this.opening = { runId, result: null as OpenResult | null };
-        this.changed();
+        this.report();
         void openWorkflowRun(this.host, sessionId, runId).then(result => {
           if (this.opening !== attempt) return;
           if (result === 'opened') this.opening = null; else { attempt.result = result; done(result); }
-          this.changed();
+          this.report();
         });
       },
     };

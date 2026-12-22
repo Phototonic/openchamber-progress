@@ -71,8 +71,19 @@ test('a session the host does not know is asked again once each time it is liste
 test('a failed read is tried again when the frame is shown, a refused one is not', async () => {
   const h = start({ M: 'HOST_REJECTED' });
   h.runs.follow('M', EMPTY_LIVE); await flush();
-  assert.equal(h.runs.visible(), true); h.runs.follow('M', EMPTY_LIVE); await flush(); assert.equal(h.asked.length, 2);
-  h.answers.B = 'NOT_GRANTED'; h.runs.follow('B', EMPTY_LIVE); await flush(); assert.equal(h.runs.visible(), false);
+  h.runs.visible(); await flush(); assert.deepEqual(h.asked, ['M', 'M']);
+  h.answers.B = 'NOT_GRANTED'; h.runs.follow('B', EMPTY_LIVE); await flush(); h.runs.visible(); await flush(); assert.deepEqual(h.asked, ['M', 'M', 'B']);
+});
+
+test('only what can look different is reported: a restart on an unchanged, failing or refusing host repaints nothing', async () => {
+  const h = start({ M: [run('a')], B: [], X: 'NOT_GRANTED' });
+  const again = async (id: string) => { const before = h.changes(); h.runs.follow(id, EMPTY_LIVE); await flush(); h.runs.restart(); h.runs.follow(id, EMPTY_LIVE); await flush(); return h.changes() - before; };
+  assert.equal(await again('M'), 1, 'the runs that arrived, once');
+  h.answers.M = 'HOST_REJECTED'; assert.equal(await again('M'), 1); assert.equal(h.runs.panel()!.outdated, true);
+  h.runs.visible(); assert.equal(h.runs.panel()!.outdated, true, 'asking again does not make the list current'); await flush();
+  assert.equal(await again('M'), 0);
+  h.answers.M = [run('a')]; assert.equal(await again('M'), 1); assert.equal(h.runs.panel()!.outdated, false);
+  assert.equal(await again('B'), 0); assert.equal(await again('X'), 0);
 });
 
 test('opening runs once at a time; a refusal stays with its run and a late one is dropped', async () => {

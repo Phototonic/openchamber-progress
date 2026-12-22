@@ -276,7 +276,12 @@ startView<Ui>({
     const presentation = decision.view;
     return vc.ui.presentation === presentation ? null : { presentation };
   },
-  workflowSession: vc => vc.mentionReading || vc.progressContext ? null : vc.session?.id ?? null,
+  // Under a plan that another session or setup leads, the selected session's runs would look like that plan's: they stay away.
+  workflowSession: vc => {
+    if (vc.mentionReading || vc.progressContext || !vc.session) return null;
+    const plan = current(vc);
+    return !plan || plan.ownerSessionId === vc.session.id && trustedSource(plan, vc.env) ? vc.session.id : null;
+  },
   actionPlan: current,
   forgetPlans: (keys, ui, vc) => {
     selectionGeneration++;

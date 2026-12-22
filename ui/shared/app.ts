@@ -1173,7 +1173,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       digests?.visible();
       if (ctx) setup.visible();
       knowledge?.visible();
-      if (workflows?.visible()) bump();
+      workflows?.visible();
       retry();
       if (details.resume()) bump(); else schedule();
     } else {

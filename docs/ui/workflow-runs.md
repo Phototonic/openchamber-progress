@@ -4,9 +4,9 @@ The rail and the board show the native OpenChamber workflow runs of one session,
 
 ## Scope
 
-- **One exact session.** Rail: the session whose plan is shown, never while a mentioned plan is read or a clicked session is still being checked. Board: the coordinator of the selected plan, verified source only, not in Insights or OpenSpec. A run belongs only to the session that started it, so a child session has none.
+- **One exact session.** Rail: the selected session, also without a reported plan. The runs stay away while the rail shows a plan that another session or setup leads, reads a plan by its own address (a mention or a chat card) or still checks a clicked session. Board: the coordinator of the selected plan, verified source only, not in Insights, OpenSpec or Plans & to-dos. A run belongs only to the session that started it, so a child session has none.
 - **Nothing to show, nothing painted.** No runs, workflows switched off, a refused or unsupported read, an unknown session, a failed first read and loading all leave the view as it was, without a message.
-- Changing the session drops the runs at once and ignores late replies. A session that the host did not know is asked again when the host lists it. A failed read is asked again when the frame becomes visible.
+- Changing the session drops the runs at once and ignores late replies. A session that the host did not know is asked again when the host lists it. A failed read is asked again when the frame becomes visible. The frame repaints only when a run, its marks or an opening can look different.
 - Runs change no task, count, plan state, Needs you, handoff or stored record, and nothing about them reaches the service. A completed run accepts nothing. Phases are not dependencies and never appear on the map.
 
 ## What a row says
