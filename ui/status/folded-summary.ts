@@ -8,9 +8,10 @@ import { summarize } from '../shared/model.ts';
 import { clockTime, formatCount } from '../shared/format.ts';
 import { resolveLanguage, type InterfaceLanguage } from '../shared/i18n.ts';
 
+// Short on purpose: the host gives about 150 px at the usual width and cuts the end, which is the time.
 const COPY = {
   en: (done: string, total: string, time: string) => `${done} of ${total} done · ${time}`,
-  ru: (done: string, total: string, time: string) => `Выполнено ${done} из ${total} · ${time}`,
+  ru: (done: string, total: string, time: string) => `Готово ${done}/${total} · ${time}`,
   'zh-CN': (done: string, total: string, time: string) => `已完成 ${done}/${total} · ${time}`,
 } satisfies Record<InterfaceLanguage, unknown>;
 

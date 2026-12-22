@@ -31,7 +31,9 @@ count of the plan the card shows, and when it was read (`folded-summary.ts`).
   account, store or binding: those last three clear it at once, with the other host reads, before anything is read
   again. A reading remembered from an earlier visit is not used: only a read that succeeded now.
 - An unchanged refresh updates the time without a repaint. Text and time format follow the interface language, as in the
-  open card; the host reports no separate time setting. Text longer than the host's 60 characters is not sent.
+  open card; the host reports no separate time setting. Text longer than the host's 60 characters is not sent. The
+  host also cuts what does not fit beside the title, about 150 px at the usual width, so the text stays short: the end is
+  the time.
 - The host drops the text when the session or project changes, on a reload, and when the sidebar is closed. The folded title
   then stands alone until the section is opened. An account or store that changes while it is folded clears nothing, because
   no frame is there to notice.

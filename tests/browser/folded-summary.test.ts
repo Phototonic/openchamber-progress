@@ -101,7 +101,7 @@ test('the text in each language, in the host\'s time format, within the host\'s 
   const read = (locale: string, counts = { done: 4, total: 9 }, extra = {}) => foldedText(viewContext({ read: { binding: { verified: true } }, lastGoodAt: at, env: { locale, boundSource: SRC }, ...extra }), { sourceId: SRC, counts, working: ['t4'] });
   assert.equal(read('en').replace(/\s/gu, ' '), '4 of 9 done · 2:05 PM');
   assert.equal(read('en-GB'), '4 of 9 done · 14:05');
-  assert.equal(read('ru'), 'Выполнено 4 из 9 · 14:05');
+  assert.equal(read('ru'), 'Готово 4/9 · 14:05');
   assert.equal(read('zh-CN'), '已完成 4/9 · 14:05');
   for (const locale of ['en', 'ru', 'zh-CN']) assert.ok(read(locale, { done: 99_999, total: 99_999 }).length <= 60);
   assert.equal(read('en', { done: 0, total: 0 }), null, 'nothing to count');
