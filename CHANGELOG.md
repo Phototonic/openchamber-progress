@@ -20,7 +20,7 @@ The minimum supported OpenChamber version rises from 2.8.2 to 2.10.2; OpenCode 2
 
 - Require OpenChamber 2.10.2. Build with `@openchamber/sdk` 2.11.1 and `@opencode/plugin` 2.5.1. Two host subscriptions are reserved for the new reads, so linked-worktree discovery covers 13 projects on the board and 25 in the sidebar (#420, #426).
 - Match the Work Status section to the host's own sidebar sections, plain and as cards, and follow the interface size (#418).
-- Keep keyboard focus when an error clears by itself and during OpenSpec retries, and say when an OpenSpec command was not started (#416, #419).
+- Keep keyboard focus when an error clears by itself and during OpenSpec retries, and say when an OpenSpec command was not started (#416, #419). Retries in task details, Document, History and the summary dialog keep it too (#434).
 
 ### Fixed
 
