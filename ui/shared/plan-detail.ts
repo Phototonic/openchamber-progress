@@ -291,7 +291,7 @@ function planMenu(p: Paint | null, plan: PlanView, hooks: DetailHooks, docMode: 
  * board: an explicit session filter). Null keeps neutral assignee labels.
  * `picker`: the rail's title-picker. `actions`: surface-specific ⋯ entries. `info`: an ⓘ for the
  * header (for example the rail's contributing-session note). `pending`: the frame's default view is
- * still being decided (docs/ui.md Default view): only the loading placeholder, never complete rows.
+ * still being decided (docs/ui/map.md Choosing Map or List): only the loading placeholder, never complete rows.
  */
 export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options: { document: 'disclosure' | 'inline' | 'omit'; heading?: 'h2' | 'h3'; compareSession?: string | null; reading?: ReadingView | null; picker?: HTMLElement | null; actions?: PlanAction[]; info?: HTMLElement | null; pending?: boolean; shell?: boolean }) {
   const root = testid(el('article', 'ap-plan'), `plan-${plan.id}`);

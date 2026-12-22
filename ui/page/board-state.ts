@@ -44,7 +44,7 @@ export function showFrame(vc: ViewContext<Ui>) { frame = vc; }
 export const ownerOf = (vc: ViewContext<Ui>) => JSON.stringify([vc.ctx.connection?.account ?? '', vc.identity]);
 
 /**
- * Frame-local board disclosures (docs/ui.md Fullscreen page): never stored, never per plan.
+ * Frame-local board disclosures (docs/ui/board.md): never stored, never per plan.
  * `finished`: open Finished folds by exact project key, for one board reading (account + store/
  * binding, Current/Archived, board filters, submitted search). `filtersOpen`: the Filters panel,
  * for one account + store/binding and mode, so choosing a location inside it keeps it open.

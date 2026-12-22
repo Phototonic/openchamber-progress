@@ -120,7 +120,7 @@ export interface PlanAction { id: string; label: string; run: () => void; disabl
  */
 export function planHeader(plan: PlanView, env: Env, headingLevel: 'h2' | 'h3' = 'h2', o: { picker?: HTMLElement | null; actions?: HTMLElement | null; info?: HTMLElement | null; lead?: HTMLElement | null; titleSlot?: HTMLElement | null } = {}) {
   const head = el('header', 'ap-plan-head');
-  // Owning heading of a recovered read (docs/ui.md Restoration): a focus target, never a Tab stop.
+  // Owning heading of a recovered read (docs/ui/shared.md Repainting): a focus target, never a Tab stop.
   const title = testid(el(headingLevel, 'ap-plan-title', plan.title), 'plan-title');
   title.tabIndex = -1;
   // A long title shortens on its line; the full text stays the heading's name and its tooltip.

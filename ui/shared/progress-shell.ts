@@ -77,7 +77,7 @@ export class ProgressShell {
     const key = JSON.stringify([vc.ctx.connection?.account, vc.identity, options.board ? null : vc.session?.id, options.scope, plan?.key]);
     if (key !== this.key) { this.reset(false, base === this.base); this.key = key; this.base = base; }
     this.board = !!options.board;
-    // The reading the overlays belong to: a change of it closes whatever is open (docs/ui.md Overlays).
+    // The reading the overlays belong to: a change of it closes whatever is open (docs/ui/shared.md Overlays).
     vc.overlay.setReading(this.key);
   }
   showView<U>(vc: ViewContext<U>) { this.setPanel(null); vc.setUi({}); }
@@ -267,7 +267,7 @@ export class ProgressShell {
     if (plan) {
       const language = resolveLanguage('auto', vc.env.locale);
       const s = summarize(plan, ready);
-      // The report's state for this plan only (docs/ui.md Plan status word): never the session or
+      // The report's state for this plan only (docs/ui/plan-header.md Plan status word): never the session or
       // board inbox count, live activity or a reply cached for another plan/cleanup generation.
       const owner = vc.detailPlan(plan);
       const status = options.archived ? null : planStatus(plan, {
@@ -298,7 +298,7 @@ export class ProgressShell {
       if (vc.env.unverifiedSources.has(plan.sourceId)) meta.append(warningBadge(say('OpenCode install not connected', vc.env.locale)));
       if (linked && !(lead && options.railActions)) meta.append(linked);
       markLineStarts(meta);
-      // Turn observation (docs/ui.md): only for a current successful reading with recording on.
+      // Turn observation (docs/ui/plan-header.md): only for a current successful reading with recording on.
       const turn = !vc.failure && vc.read?.captureEnabled !== false ? turnObservationFor(plan, options.turn === undefined ? plan.turnObservation : options.turn) : null;
       if (turn) head.append(testid(el('p', 'ap-note ap-turn-note', turnObservationText(turn, vc.env.locale)), 'turn-observation'));
       root.append(head);

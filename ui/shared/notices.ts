@@ -230,7 +230,7 @@ export function loadingBlock(locale: InterfaceLanguage = 'en') {
 }
 
 /**
- * Owning section heading of a recovered read (docs/ui.md Restoration): the board's list heading, the
+ * Owning section heading of a recovered read (docs/ui/shared.md Repainting): the board's list heading, the
  * read plan's title, Work Status's featured plan, else the empty or unscoped state.
  */
 export const recoveredHeading = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="plan-list-heading"], [data-testid="plan-title"], [data-testid="status-plan-title"], [data-testid="empty-state"], [data-testid="unscoped-state"], [data-testid="setup-needed"], [data-testid="setup-status-heading"]');
@@ -274,7 +274,7 @@ export function staleBlock(failure: ReadFailure, lastGoodAt: number, locale: Int
 export function emptyBlock(id: string, title: string, body: string, compact = false, action?: { label: string; onClick: () => void }) {
   const box = testid(el('div', compact ? 'ap-section' : 'ap-empty'), id);
   box.setAttribute('role', 'status');
-  box.tabIndex = -1; // a recovered read's owning section when no plan is shown (docs/ui.md Restoration)
+  box.tabIndex = -1; // a recovered read's owning section when no plan is shown (docs/ui/shared.md Repainting)
   box.dataset.handoffName = title;
   if (compact) {
     box.append(el('p', '', title), el('p', 'ap-note', body));

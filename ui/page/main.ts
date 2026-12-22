@@ -97,7 +97,7 @@ function draftText(vc: ViewContext<Ui>) {
 const setText = (vc: ViewContext<Ui>, q: string) => { text = { owner: ownerOf(vc), q }; };
 const say = (message: string) => announceSearch(--notices, message);
 /**
- * Owning heading of the board's list region (docs/ui.md Board search): Search results while
+ * Owning heading of the board's list region (docs/ui/search.md): Search results while
  * searching, Plans while browsing. Actions whose control leaves the paint hand focus to it once.
  */
 const regionHeading = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="search-results-heading"], [data-testid="plan-list-heading"]');
@@ -670,7 +670,7 @@ function clearAll() {
 }
 
 /**
- * The board bar: Current / Archived, the search field and Filters (docs/ui.md Board search). A
+ * The board bar: Current / Archived, the search field and Filters (docs/ui/search.md). A
  * service without search keeps Current / Archived and Filters with the location selects only.
  */
 function boardTop(vc: ViewContext<Ui>, v: SearchViewState | null, modes: HTMLElement, locations: HTMLElement | null, capable: boolean) {
