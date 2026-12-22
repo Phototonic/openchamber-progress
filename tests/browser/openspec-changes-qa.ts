@@ -1014,6 +1014,8 @@ try {
       await wait(`d.querySelectorAll('[data-testid="openspec-stage-archived"] [data-testid="openspec-change-row"]').length>=2`, 'archived rows');
       assert.deepEqual(await fitOf(STAGE_SELECTORS), { page: true, clipped: [] }, `${phase}: stage board with Archived fits`);
       await copyScan('the stage board with Archived');
+      // The highlight of a row reaches past its text: the wide board's column, which scrolls, must not cut it.
+      if (cs.placement === 'board') assert.deepEqual(await guest<string[]>(`const z=n=>n.getBoundingClientRect(),c=d.querySelector('.ap-openspec-column'),b=z(c);return [...d.querySelectorAll('[data-testid="openspec-change-row"]')].filter(n=>z(n).left<b.left-.5||z(n).right>b.left+c.clientWidth+.5).map(n=>n.textContent.slice(0,40))`), [], `${phase}: a row's highlight is whole`);
       const rowHeights = await guest<number[]>(`return [...d.querySelectorAll('[data-testid="openspec-change-row"]')].map(n=>Math.round(n.getBoundingClientRect().height))`);
       // A header: the long name is cut for the eye and whole in the tooltip and the accessible name.
       await openFromBoard(LONG_CHANGES[0]);
