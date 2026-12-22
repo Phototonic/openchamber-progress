@@ -1,0 +1,277 @@
+{
+  "data": [
+    {
+      "id": "tb-wblk",
+      "title": "Task wblk",
+      "status": "in_progress",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:48Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:49Z",
+      "started_at": "2026-12-22T12:29:49Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "tb-a"
+      ]
+    },
+    {
+      "id": "tb-extp",
+      "title": "Task extp",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:41Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:41Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "external:other:cap"
+      ]
+    },
+    {
+      "id": "tb-ext",
+      "title": "Task ext",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:39Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:39Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "external:other:cap"
+      ]
+    },
+    {
+      "id": "tb-after-shipped",
+      "title": "Task after-shipped",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:38Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:38Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "tb-st-shipped"
+      ]
+    },
+    {
+      "id": "tb-timer2",
+      "title": "Task timer2",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:26Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:26Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "tb-o02"
+      ]
+    },
+    {
+      "id": "tb-timer",
+      "title": "Task timer",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:25Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:25Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "tb-tao"
+      ]
+    },
+    {
+      "id": "tb-human",
+      "title": "Task human",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:23Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:23Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "tb-3eu"
+      ]
+    },
+    {
+      "id": "tb-after-claimed",
+      "title": "Task after-claimed",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:15Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:15Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "tb-claimed"
+      ]
+    },
+    {
+      "id": "tb-cond",
+      "title": "Task cond",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:11Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:11Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "tb-a"
+      ]
+    },
+    {
+      "id": "tb-wait-all2",
+      "title": "Task wait-all2",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:29:06Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:29:06Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "tb-spawn2"
+      ]
+    },
+    {
+      "id": "tb-wait-any",
+      "title": "Task wait-any",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:58Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:58Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "tb-spawn"
+      ]
+    },
+    {
+      "id": "tb-wait-all",
+      "title": "Task wait-all",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:57Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:57Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "tb-spawn"
+      ]
+    },
+    {
+      "id": "tb-sub-deep",
+      "title": "Task sub-deep",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:47Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:47Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "tb-sub-child"
+      ]
+    },
+    {
+      "id": "tb-sub-child",
+      "title": "Task sub-child",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:46Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:46Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "tb-sub"
+      ]
+    },
+    {
+      "id": "tb-sub",
+      "title": "Task sub",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "epic",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:44Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:44Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "tb-outside"
+      ]
+    },
+    {
+      "id": "tb-needs-outside",
+      "title": "Task needs-outside",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:42Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:42Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "tb-outside"
+      ]
+    },
+    {
+      "id": "tb-after-reopened",
+      "title": "Task after-reopened",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:35Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:35Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "tb-reopened"
+      ]
+    },
+    {
+      "id": "tb-two",
+      "title": "Task two",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "owner": "t@example.invalid",
+      "created_at": "2026-12-22T12:28:31Z",
+      "created_by": "T",
+      "updated_at": "2026-12-22T12:28:31Z",
+      "blocked_by_count": 2,
+      "blocked_by": [
+        "tb-a",
+        "tb-b"
+      ]
+    }
+  ],
+  "schema_version": 1
+}
