@@ -584,6 +584,33 @@ test('a task file behind a link is not shown as complete in the listing either',
   } finally { await h.close(); }
 });
 
+test('the started command never reads a root or a change whose own files the service refuses', { skip: skipWindows }, async () => {
+  for (const release of RELEASES) {
+    const h = await startHarness(release);
+    try {
+      const rootReads = (): string[] => h.records().map(record => record.argv.join(' ')).filter(line => !line.startsWith('version') && !line.startsWith('store'));
+      const copy = h.addRoot('basic', { name: 'one-linked-change' });
+      const file = path.join(copy.root, 'openspec', 'changes', 'trim-notes', 'tasks.md');
+      rmSync(file); symlinkSync(path.join(copy.root, 'openspec', 'config.yaml'), file);
+      const list = await listing(h.commands, copy.root);
+      assert.deepEqual(byName(list.changes), ['add-export', 'outline-only', 'trim-notes']);
+      sameCounts(row(list, 'add-export').tasks, expectedCounts(pinnedApply(release, 'basic', 'add-export')), 'a change beside it is read through the command');
+      assert.deepEqual(row(list, 'add-export').gaps, []);
+      assert.deepEqual(row(list, 'trim-notes').gaps.map(gap => [gap.reason, gap.file]), [['file-linked', 'changes/trim-notes/tasks.md']]);
+      assert.deepEqual(rootReads().sort(), ['add-export', 'outline-only'].flatMap(name => [`instructions apply --change ${name} --json`, `status --change ${name} --json`]).sort());
+      const linked = h.addRoot('basic', { name: 'linked-settings' });
+      const settings = path.join(linked.root, 'openspec', 'config.yaml');
+      renameSync(settings, path.join(linked.root, 'settings.yaml')); symlinkSync('../settings.yaml', settings);
+      const before = rootReads().length;
+      const filed = await listing(h.commands, linked.root);
+      assert.deepEqual(byName(filed.changes), ['add-export', 'outline-only', 'trim-notes']);
+      assert.ok(filed.completeness.reasons.includes('file-linked'));
+      assert.ok((await reading(h.commands, linked.root, filed.root.token!, worktree('add-export'))).completeness.reasons.includes('file-linked'));
+      assert.equal(rootReads().length, before, 'no command that reads the root was started');
+    } finally { await h.close(); }
+  }
+});
+
 // ---------------------------------------------------------------------------------------------
 // A custom schema's files are documents of the change
 // ---------------------------------------------------------------------------------------------

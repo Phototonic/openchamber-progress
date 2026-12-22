@@ -16,7 +16,7 @@ import { mapApplyReply, mapStatusReply, type MappingContext } from '../../servic
 import { createEvidenceLookup } from '../../service/openspec-evidence.ts';
 import { digest, Store } from '../../shared/store.ts';
 import type { Capture } from '../../shared/progress.ts';
-import { parseOpenSpecChange } from '../../ui/shared/adapter.ts';
+import { parseOpenSpecChange, parseOpenSpecChanges } from '../../ui/shared/adapter.ts';
 import {
   OPENSPEC_HEALTH_FLAG, OPENSPEC_LIMITS, OPENSPEC_ROUTES, REFUSAL_CODES, TEXT_CAPS, findForbiddenKeys, jsonBytes,
   type ApplyState, type ChangeIdentity, type ChangeReading, type ChangeSummary, type CommandApply, type DocumentEntry, type Gap, type CommandListRow, type CommandRoute,
@@ -1284,8 +1284,8 @@ test('without the service\'s own listing no name of the command goes any further
   await withService(depsOf({ reader, command }), async h => {
     const reply = await h.post('changes', { directory: dir });
     assert.equal(reply.status, 200); assert.deepEqual(reply.body.changes, []);
-    assert.equal(reply.body.completeness.complete, false); assert.ok(reply.body.completeness.reasons.includes('reply-unusable'));
-    assert.deepEqual(command.names, []); assert.ok(!command.log.some(entry => entry.startsWith('apply:')));
+    assert.deepEqual(reply.body.completeness, { complete: false, reasons: ['file-unreadable'] });
+    assert.deepEqual(command.names, []); assert.deepEqual(command.log, ['probe', 'stores'], 'no command that reads the root was started');
     // A change read states the route the read really had, even when it ends early.
     const token = reply.body.root.token;
     const early = await h.post('change', changeBody(dir, token, worktree('add-export')));
@@ -1665,17 +1665,17 @@ test('evidence has one timer for the change read, the listings and the lookup: a
 
 test('exact command counts never sit beside a task file the service itself could not read', { skip: skipWindows }, async () => {
   const dir = changesRoot(['add-export']);
-  // The command says the counts are exact; the confined read of the same file refuses a link.
+  // The command says the counts of the file its schema tracks are exact; the confined read of the same file refuses a link.
   const target = path.join(scratch, `outside-${++counter}.md`);
   writeFileSync(target, '- [x] first\n- [ ] second\n');
-  rmSync(path.join(dir, 'openspec', 'changes', 'add-export', 'tasks.md'));
-  symlinkSync(target, path.join(dir, 'openspec', 'changes', 'add-export', 'tasks.md'));
-  const command = fakeCommand(['add-export']);
+  mkdirSync(path.join(dir, 'openspec', 'changes', 'add-export', 'tasks'));
+  symlinkSync(target, path.join(dir, 'openspec', 'changes', 'add-export', 'tasks', 'core.md'));
+  const command = fakeCommand(['add-export'], { async apply(scope, name) { return ok(applyFor(name, { trackedFiles: ['tasks/core.md'], tasks: [] })); } });
   await withService(depsOf({ command }), async h => {
     const token = await tokenOf(h, dir);
     const change = await h.post('change', changeBody(dir, token, worktree('add-export')));
     assert.equal(change.status, 200);
-    assert.deepEqual(change.body.reading.taskFiles, [{ file: 'tasks.md', state: 'not-read', reason: 'file-linked' }]);
+    assert.deepEqual(change.body.reading.taskFiles, [{ file: 'tasks/core.md', state: 'not-read', reason: 'file-linked' }]);
     assert.deepEqual(change.body.reading.taskCounts, { tracking: 'tracked', checked: 1, total: null, exact: false });
     assert.equal(change.body.reading.stage, 'unknown');
     assert.equal(change.body.completeness.complete, false);
@@ -1686,10 +1686,12 @@ test('a listing row never shows counts as exact or a change as complete beside a
   const dir = changesRoot(['add-export', 'trim-notes']);
   const target = path.join(scratch, `outside-${++counter}.md`);
   writeFileSync(target, '- [x] first\n- [x] second\n');
-  rmSync(path.join(dir, 'openspec', 'changes', 'add-export', 'tasks.md'));
-  symlinkSync(target, path.join(dir, 'openspec', 'changes', 'add-export', 'tasks.md'));
+  mkdirSync(path.join(dir, 'openspec', 'changes', 'add-export', 'tasks'));
+  symlinkSync(target, path.join(dir, 'openspec', 'changes', 'add-export', 'tasks', 'core.md'));
   // The command follows the link and says everything is done.
-  const command = fakeCommand(['add-export', 'trim-notes'], { async apply(scope, name) { return ok(applyFor(name, { state: 'all_done', progress: { total: 2, complete: 2 } })); } });
+  const command = fakeCommand(['add-export', 'trim-notes'], {
+    async apply(scope, name) { return ok(applyFor(name, { state: 'all_done', progress: { total: 2, complete: 2 }, ...(name === 'add-export' ? { trackedFiles: ['tasks/core.md'], tasks: [] } : {}) })); },
+  });
   await withService(depsOf({ command }), async h => {
     const reply = await h.post('changes', { directory: dir });
     assert.equal(reply.status, 200);
@@ -1963,4 +1965,208 @@ test('store discovery runs under the request\'s timer: a timeout aborts the stor
     assert.ok(aborted, 'the store command was told to stop when the request ended');
     assert.equal(reply.body.completeness.complete, false);
   }, { facade: { requestDeadlineMs: 100 } });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The files a command reads by itself are checked before one is started
+// ---------------------------------------------------------------------------------------------
+
+/** What of the log is a command that reads a root: everything but the version and the store list. */
+const rootCommands = (command: CommandFake): string[] => command.log.filter(entry => entry !== 'probe' && entry !== 'stores');
+const tenNames = Array.from({ length: 10 }, (_, i) => `change-${String(i).padStart(2, '0')}`);
+
+test('a root whose configuration the service would not read is shown from files, and no command is started for it', { skip: skipWindows }, async () => {
+  const outside = path.join(scratch, `settings-${++counter}.yaml`);
+  writeFileSync(outside, 'schema: spec-driven\n');
+  const cases: [string, string, (dir: string) => void][] = [
+    ['file-linked', 'config.yaml', dir => symlinkSync(outside, path.join(dir, 'openspec/config.yaml'))],
+    ['file-linked', 'config.yml', dir => symlinkSync(outside, path.join(dir, 'openspec/config.yml'))],
+    ['file-oversized', 'config.yaml', dir => writeFileSync(path.join(dir, 'openspec/config.yaml'), '#'.repeat(OPENSPEC_LIMITS.documentBytes + 1))],
+    ['file-linked', 'schemas/notes-flow', dir => { mkdirSync(path.join(dir, 'openspec/schemas')); symlinkSync(scratch, path.join(dir, 'openspec/schemas/notes-flow')); }],
+  ];
+  for (const [reason, file, prepare] of cases) {
+    const dir = changesRoot(tenNames);
+    prepare(dir);
+    const command = fakeCommand(tenNames);
+    await withService(depsOf({ command, files: createFileRoute() }), async h => {
+      const first = await h.post('changes', { directory: dir });
+      assert.equal(first.status, 200);
+      assert.deepEqual(first.body.route, { kind: 'command', reason: null, version: '2.2.0', limitedToDefaultSchema: true });
+      assert.equal(first.body.completeness.complete, false); assert.ok(first.body.completeness.reasons.includes(reason), file);
+      // Every change stays reachable: the page goes on where it ended, and makes the check again.
+      const second = await h.post('changes', { directory: dir, cursor: first.body.next });
+      assert.deepEqual([...first.body.changes, ...second.body.changes].map((c: ChangeSummary) => c.identity.name), tenNames);
+      assert.equal(second.body.next, null); assert.ok(second.body.completeness.reasons.includes(reason));
+      assert.deepEqual(parseOpenSpecChanges(JSON.stringify(first.body), { directory: dir }), first.body, 'the guest accepts the reply');
+      const change = await h.post('change', changeBody(dir, first.body.root.token, worktree('change-03')));
+      assert.equal(change.status, 200);
+      assert.equal(change.body.route.limitedToDefaultSchema, true);
+      assert.ok(change.body.reading.gaps.some((gap: Gap) => gap.reason === reason && gap.file === file), JSON.stringify(change.body.reading.gaps));
+      assert.equal(change.body.completeness.complete, false);
+      assert.deepEqual(parseOpenSpecChange(JSON.stringify(change.body), changeBody(dir, first.body.root.token, worktree('change-03'))), change.body);
+      assert.deepEqual(rootCommands(command), [], file);
+    });
+  }
+  assertNoPaths();
+});
+
+test('a changes folder that is a link is not read by a command', { skip: skipWindows }, async () => {
+  const dir = project({ 'config.yaml': 'schema: spec-driven\n' });
+  symlinkSync(path.join(changesRoot(['add-export']), 'openspec/changes'), path.join(dir, 'openspec/changes'));
+  const command = fakeCommand(['add-export']);
+  await withService(depsOf({ command, files: createFileRoute() }), async h => {
+    const reply = await h.post('changes', { directory: dir });
+    assert.deepEqual(reply.body.changes, []);
+    assert.deepEqual(reply.body.completeness, { complete: false, reasons: ['file-linked'] });
+    assert.deepEqual(rootCommands(command), []);
+  });
+});
+
+test('a change whose files the service would not read is shown from files, and the others keep the command', { skip: skipWindows }, async () => {
+  const names = ['add-export', 'share-templates', 'trim-notes'];
+  for (const [file, target] of [['.openspec.yaml', 'proposal.md'], ['tasks.md', '../../../outside.md'], ['specs', '../trim-notes']] as const) {
+    const dir = changesRoot(names);
+    writeFileSync(path.join(dir, 'outside.md'), '- [x] elsewhere\n');
+    const entry = path.join(dir, 'openspec/changes/share-templates', file);
+    rmSync(entry, { force: true }); symlinkSync(target, entry);
+    const command = fakeCommand(names);
+    await withService(depsOf({ command, files: createFileRoute() }), async h => {
+      const list = await h.post('changes', { directory: dir });
+      assert.equal(list.status, 200);
+      const rows = Object.fromEntries(list.body.changes.map((c: ChangeSummary) => [c.identity.name, c]));
+      assert.deepEqual(Object.keys(rows), names);
+      assert.deepEqual(parseOpenSpecChanges(JSON.stringify(list.body), { directory: dir }), list.body, 'the guest accepts the reply');
+      assert.ok(rows['share-templates'].gaps.some((gap: Gap) => gap.reason === 'file-linked' && gap.file === `changes/share-templates/${file}`), JSON.stringify(rows['share-templates'].gaps));
+      for (const name of ['add-export', 'trim-notes']) {
+        assert.equal(rows[name].stage, 'in-progress', name); assert.deepEqual(rows[name].gaps, [], name);
+      }
+      assert.deepEqual(list.body.route, { kind: 'command', reason: null, version: '2.2.0', limitedToDefaultSchema: false });
+      assert.equal(list.body.completeness.complete, false);
+      // Neither command that reads every change was started, and none names the refused one.
+      assert.deepEqual(rootCommands(command).sort(), ['apply:add-export', 'apply:trim-notes', 'status:add-export', 'status:trim-notes'], file);
+      const detail = await h.post('change', changeBody(dir, list.body.root.token, worktree('share-templates')));
+      assert.equal(detail.status, 200); assert.equal(detail.body.route.limitedToDefaultSchema, true);
+      assert.ok(detail.body.completeness.reasons.includes('file-linked'));
+      assert.ok(!command.names.includes('share-templates'));
+      const other = await h.post('change', changeBody(dir, list.body.root.token, worktree('trim-notes')));
+      assert.equal(other.body.route.limitedToDefaultSchema, false, 'another change is read through the command');
+    });
+  }
+});
+
+test('a link the command may refuse costs only its own change the command', { skip: skipWindows }, async () => {
+  const names = ['add-export', 'trim-notes'];
+  const dir = changesRoot(names);
+  writeFileSync(path.join(dir, 'outside.md'), '# elsewhere\n');
+  symlinkSync('../../../outside.md', path.join(dir, 'openspec/changes/add-export/design.md'));
+  const command = fakeCommand(names, { async status(scope, name) { return name === 'add-export' ? { ok: false, outcome: 'failed', reason: 'command-failed' } : ok(statusFor(name)); } });
+  await withService(depsOf({ command }), async h => {
+    const list = await h.post('changes', { directory: dir });
+    assert.deepEqual(list.body.changes.map((c: ChangeSummary) => [c.identity.name, c.stage, c.gaps.map(gap => gap.reason)]), [['add-export', 'unknown', ['command-failed']], ['trim-notes', 'in-progress', []]]);
+    assert.ok(!command.log.some(entry => entry.startsWith('list:') || entry.startsWith('statusAll:')));
+  });
+});
+
+test('a folder whose name the service never passes on keeps a page of the command route incomplete', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  mkdirSync(path.join(dir, 'openspec/changes/two\u2028lines'));
+  for (const files of [fakeFiles(), createFileRoute()]) {
+    const command = fakeCommand(['add-export']);
+    await withService(depsOf({ command, files }), async h => {
+      const list = await h.post('changes', { directory: dir });
+      assert.deepEqual(list.body.changes.map((c: ChangeSummary) => c.identity.name), ['add-export']);
+      assert.deepEqual(list.body.completeness, { complete: false, reasons: ['bound-reached'] });
+      assert.ok(!JSON.stringify(list.body).includes('lines'));
+      assert.deepEqual(rootCommands(command), ['status:add-export', 'apply:add-export']);
+    });
+  }
+});
+
+test('a store is checked like a worktree, with its identity file', { skip: skipWindows }, async () => {
+  const dir = changesRoot(['add-export']);
+  for (const file of ['openspec/config.yaml', '.openspec-store/store.yaml', '.openspec-store']) {
+    const storeDir = changesRoot(['trim-notes']);
+    mkdirSync(path.dirname(path.join(storeDir, file)), { recursive: true });
+    symlinkSync(file === '.openspec-store' ? scratch : path.join(scratch, 'elsewhere.yaml'), path.join(storeDir, file));
+    const reader = createConfinedReader();
+    const stores = [{ id: 'shared-specs', root: await reader.open(storeDir) }] as ServiceOnlyStore[];
+    const command = fakeCommand(['add-export'], { async stores() { return ok(stores); } });
+    await withService(depsOf({ reader, command, files: createFileRoute() }), async h => {
+      const chosen = await h.post('changes', { directory: dir, store: 'shared-specs' });
+      assert.equal(chosen.status, 200);
+      assert.deepEqual(chosen.body.changes.map((c: ChangeSummary) => c.identity), [{ origin: { kind: 'store', storeId: 'shared-specs' }, name: 'trim-notes', archive: null }]);
+      assert.ok(chosen.body.completeness.reasons.includes('file-linked'), file);
+      const identity: ChangeIdentity = { origin: { kind: 'store', storeId: 'shared-specs' }, name: 'trim-notes', archive: null };
+      const change = await h.post('change', changeBody(dir, chosen.body.root.token, identity));
+      assert.ok(change.body.completeness.reasons.includes('file-linked'), file);
+      assert.deepEqual(rootCommands(command), [], file);
+      // The worktree beside it is not held back.
+      assert.equal((await h.post('changes', { directory: dir })).body.completeness.complete, true);
+    });
+  }
+  assertNoPaths();
+});
+
+test('a page the timer cut goes on after the last change it dealt with, until every change was shown', { skip: skipWindows }, async () => {
+  const dir = changesRoot(tenNames);
+  const slow = new Set(['change-02', 'change-05', 'change-09']);
+  const command = fakeCommand(tenNames, {
+    async apply(scope, name) {
+      if (slow.delete(name)) await new Promise<void>(resolve => scope.signal.addEventListener('abort', () => resolve(), { once: true }));
+      return scope.signal.aborted ? { ok: false, outcome: 'failed', reason: 'command-timed-out' } : ok(applyFor(name));
+    },
+  });
+  await withService(depsOf({ command }), async h => {
+    const shown: string[] = []; const cursors: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const reply = await h.post('changes', { directory: dir, ...(cursor === null ? {} : { cursor }) });
+      assert.equal(reply.status, 200);
+      shown.push(...reply.body.changes.map((c: ChangeSummary) => c.identity.name));
+      cursor = reply.body.next;
+      if (cursor !== null) { assert.ok(!cursors.includes(cursor), 'no continuation is given twice'); cursors.push(cursor); }
+      assert.ok(cursors.length <= tenNames.length);
+      if (reply.body.completeness.complete === false) assert.deepEqual(reply.body.completeness.reasons, ['request-timed-out']);
+    } while (cursor !== null);
+    assert.deepEqual(shown, tenNames);
+    assert.equal(cursors.length, 3, 'each slow change cost one page');
+  }, { facade: { requestDeadlineMs: 400 } });
+});
+
+test('a timed-out page that kept nothing says so and offers no continuation', { skip: skipWindows }, async () => {
+  const dir = changesRoot(tenNames);
+  const command = fakeCommand(tenNames, {
+    async apply(scope) { await new Promise<void>(resolve => scope.signal.addEventListener('abort', () => resolve(), { once: true })); return { ok: false, outcome: 'failed', reason: 'command-timed-out' }; },
+  });
+  await withService(depsOf({ command }), async h => {
+    for (const cursor of [undefined, `c1.${Buffer.from('change-04').toString('base64url')}`]) {
+      const reply = await h.post('changes', { directory: dir, cursor });
+      assert.equal(reply.status, 200);
+      assert.deepEqual([reply.body.changes, reply.body.next], [[], null]);
+      assert.deepEqual(reply.body.completeness, { complete: false, reasons: ['request-timed-out'] });
+    }
+  }, { facade: { requestDeadlineMs: 150 } });
+});
+
+test('a page reads two changes at a time, keeps their order and answers a conflict of either', { skip: skipWindows }, async () => {
+  const names = tenNames.slice(0, 5);
+  const dir = changesRoot(names);
+  let running = 0; let most = 0; let conflict: string | null = null;
+  const command = fakeCommand(names, {
+    async apply(scope, name) {
+      most = Math.max(most, ++running);
+      await new Promise(resolve => setTimeout(resolve, Number(name.slice(-1)) % 2 ? 2 : 15));
+      running--;
+      return name === conflict ? { ok: false, outcome: 'conflict' } : ok(applyFor(name));
+    },
+  });
+  await withService(depsOf({ command }), async h => {
+    const reply = await h.post('changes', { directory: dir });
+    assert.deepEqual(reply.body.changes.map((c: ChangeSummary) => c.identity.name), names);
+    assert.equal(most, OPENSPEC_LIMITS.concurrentCommands);
+    for (conflict of ['change-02', 'change-03']) {
+      assert.equal((await h.post('changes', { directory: dir })).status, 409, conflict);
+      assert.equal(running, 0, 'the other read of the pair has ended before the reply');
+    }
+  });
 });

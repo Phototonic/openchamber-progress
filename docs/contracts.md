@@ -1062,6 +1062,7 @@ Fixed in `shared/openspec.ts`:
 | Name limits | directory 4,096 characters, relative path 1,024, folder entry name 255 |
 | Gaps listed on one summary | 4 (the last stands for the rest) |
 | Command | 10 s deadline, 4 MiB output, 2 at once across all roots |
+| Files a command reads by itself | each settings file 262,144 bytes; the files of one change 32 MiB together |
 | Request | 15 s |
 
 A task row uses `textTruncated` for a length cut and the optional boolean `lossy`
@@ -1074,7 +1075,10 @@ A reply is assembled up to the budget in a fixed order; what does not fit is
 left out, shortened text is marked, and the reply is marked incomplete with
 `budget-reached` and, where one exists, a continuation. A large change is never
 refused as too large. The request ends on its own timer, not on the command's
-exit, and returns what it has with `request-timed-out`. Reads happen only when
+exit, and returns what it has with `request-timed-out`. A page of changes the
+timer cut continues after the last change it dealt with, so a continuation
+always moves forward; a page that got to no change has no continuation and is
+only incomplete. Reads happen only when
 the reader opens a list or a change or refreshes; no timer, watcher or polling
 exists for OpenSpec and the plan views' idle traffic is unchanged.
 
@@ -1225,8 +1229,13 @@ turn the refusal into a version-check failure or a coverage gap.
   facts are shown, because the file route cannot see a user-level schema
   override. A command that was used and failed stays `command`, with its reason
   in `completeness`; it is never replaced by a file reading presented as
-  complete. A file route reply for an untested or mismatched release may carry
-  the plain version that was found.
+  complete. A command that was not started because the check below refused the
+  root's files, or the files of the one change asked for, is told the same way:
+  `command`, `limitedToDefaultSchema` true and the reason. On a page of the
+  command route a single change read from files (a name outside the pattern, or
+  a change the check refused) does not limit the page: a refused change names
+  its file and reason in its own gaps. A file route reply for an untested or
+  mismatched release may carry the plain version that was found.
 - **File route.** Default schema only (`spec-driven`: `proposal.md`,
   `specs/**/*.md` after proposal, `design.md` after proposal, `tasks.md` after
   specs and design; apply requires tasks and tracks `tasks.md`). It reads two
@@ -1264,6 +1273,8 @@ turn the refusal into a version-check failure or a coverage gap.
   the last entry name, for the active and the archived list); the command route's
   are `c1.` plus the same; a file listing that stood in for a command listing
   carries `f1.<reason>.` in front so that following it keeps the route line. A
+  file listing shown because the root's files were refused continues in the
+  command's form, and the next page makes the check again. A
   command listing whose own folder listing was cut at the reader's bound is
   marked `bound-reached`. A
   continuation that is not the route's own is `invalid` or `conflict`, never a
@@ -1303,6 +1314,40 @@ through the same no-link read under a base the caller names: a package manifest
 an executable, and the worktree's `.git` file (at most 4 KiB), used only to
 exclude a linked worktree's common checkout from the search path. None of them is
 returned to a reader.
+
+**Files the command reads by itself.** The command opens some files without going
+through the confined reader. Before a command that reads a root is started
+(`list`, `status` and `instructions apply`, for a worktree or a store), the
+service looks at those files through the confined reader, without opening them,
+and holds them to its own rules:
+
+- *For the root:* `config.yaml` and `config.yml`, every
+  `schemas/<name>/schema.yaml` and, for a store, `.openspec-store/store.yaml`
+  beside its `openspec` folder. Each is absent or a regular file with a single
+  hard link, no link on the way to it, within 262,144 bytes. Which schema a root
+  uses is written in YAML the service does not parse, so every project schema
+  has to pass. Otherwise no command that reads the root is started, and its
+  changes are shown from files.
+- *For a change:* its `.openspec.yaml` (also in a folder below it) by the same
+  rule; `tasks.md` as a regular file with a single hard link; the `specs` folder
+  and the Markdown files in it other than `spec.md` not links or special files;
+  and all its files within 32 MiB together. The walk is the
+  reader's own (2,000 entries, depth 8); a change it could not walk whole, or
+  that holds a name the service cannot address, is refused. A refused change is
+  read from files, and no command is started for it.
+
+`list` and `status --all` read every change, so they are used only when every
+change passes and none holds another link, such as one in the place of `design.md`
+(the command may refuse such a link and fail as a whole). Otherwise the names come from the service's own listing and each
+change of the page is read with `status --change` and `instructions apply`, so one
+change never costs the others the command. The reasons are the existing ones
+(`file-linked`, `file-oversized`, `file-unreadable`, `path-refused`,
+`bound-reached`). `version` and `store list` read no root and are not checked.
+
+This protects against the content of a repository. It does not protect against a
+local process that changes a file between the check and the command's own read.
+Files outside the root are not checked: the user's own OpenSpec configuration and
+schemas, and another registered store the root's configuration names.
 
 ### Command route: permission and enforcement
 
@@ -1498,7 +1543,8 @@ that parsed (an error entry or error object included) are final and never
 retried, and the second start is never retried. The retry runs inside the same
 per-command deadline, output limit and request timer (an ended request starts
 nothing), and the first attempt's output is already gone, so the reply budget is
-unchanged. A read therefore starts exactly the commands of its plan when nothing
+unchanged. A page of changes reads two changes at a time, in a fixed order. A read
+therefore starts exactly the commands of its plan when nothing
 fails; a failure that persists is `command-failed` after two starts of that one
 command. The public reply is the same either way. The reason behind a
 `command-failed` (exit status, time taken, size of the output, never its text) is
