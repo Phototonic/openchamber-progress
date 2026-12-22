@@ -9,6 +9,7 @@ import {
 } from '../../service/beads-cli.ts';
 import { BEADS_COMMANDS, BEADS_ENVIRONMENT, BEADS_LIMITS } from '../../shared/beads.ts';
 import type { ChildLike, SpawnOptions } from '../../service/command-process.ts';
+import { installBd, type Answers } from './beads-standin.ts';
 
 // The Beads commands with a recording stand-in for `bd`: a script of that name, started for real, that answers with the
 // recorded replies or as the test tells it. The real program is covered by beads-cli-real.test.ts.
@@ -20,35 +21,6 @@ let counter = 0;
 const unique = (prefix: string): string => { const folder = path.join(scratch, `${prefix}-${++counter}`); mkdirSync(folder); return folder; };
 const fixture = (name: string): string => readFileSync(new URL(`../fixtures/beads/relationships/${name}.json`, import.meta.url), 'utf8');
 const never = (): AbortSignal => new AbortController().signal;
-
-/** How the stand-in answers one command: the recorded reply unless said otherwise. */
-interface Answer { out?: string; bytes?: number; err?: string; code?: number; waitMs?: number }
-type Answers = Partial<Record<keyof typeof BEADS_COMMANDS, Answer>>;
-interface Record_ { args: string[]; env: Record<string, string>; cwd: string; at: 'start' | 'end' }
-
-function standin(answers: Answers = {}) {
-  const folder = unique('bin'), program = path.join(folder, 'bd'), log = path.join(folder, 'log');
-  const tell = (next: Answers): void => writeFileSync(path.join(folder, 'answers.json'), JSON.stringify(next));
-  for (const name of Object.keys(BEADS_COMMANDS)) writeFileSync(path.join(folder, `${name}.json`), fixture(name));
-  writeFileSync(log, '');
-  tell(answers);
-  writeFileSync(program, `#!${process.execPath}
-const fs = require('node:fs'), path = require('node:path');
-const args = process.argv.slice(2), name = args.find(arg => !arg.startsWith('-'));
-const note = at => fs.appendFileSync(path.join(__dirname, 'log'), JSON.stringify({ args, env: process.env, cwd: process.cwd(), at }) + '\\n');
-const { out, bytes, err, code = 0, waitMs = 0 } = JSON.parse(fs.readFileSync(path.join(__dirname, 'answers.json'), 'utf8'))[name] ?? {};
-note('start');
-setTimeout(() => {
-  if (err) fs.writeSync(2, err);
-  const text = bytes ? 'x'.repeat(bytes) : out ?? (code ? '' : fs.readFileSync(path.join(__dirname, name + '.json'), 'utf8'));
-  process.stdout.write(text, () => { note('end'); process.exitCode = code; });
-}, waitMs);
-`);
-  chmodSync(program, 0o700);
-  const records = (): Record_[] => readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as Record_);
-  const started = (): string[] => records().filter(record => record.at === 'start').map(record => record.args.find(arg => !arg.startsWith('-'))!);
-  return { program, tell, records, started };
-}
 
 /** A stand-in for the copy unit: one private folder, with what was taken and given back. */
 function source(over: Partial<Pick<BeadsCommandFolder, 'unchanged'>> = {}) {
@@ -69,7 +41,7 @@ function source(over: Partial<Pick<BeadsCommandFolder, 'unchanged'>> = {}) {
 }
 
 function rig(answers: Answers = {}, options: BeadsCommandsOptions = {}) {
-  const bd = standin(answers), events: BeadsEvent[] = [];
+  const bd = installBd(unique('bin'), answers), events: BeadsEvent[] = [];
   let fingerprint = 'first';
   const commands = createBeadsCommands({
     env: { PATH: '/usr/bin', HOME: '/home/synthetic', LANG: 'xx_XX.UTF-8', BEADS_DIR: '/planted', BD_ACTOR: 'planted', BEADS_DOLT_SERVER_HOST: 'planted', NODE_OPTIONS: '--planted', SECRET_TOKEN: 'planted' },

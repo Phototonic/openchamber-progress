@@ -339,6 +339,38 @@ test('the end of the service stops copies in progress, waits for copies in use a
   assert.deepEqual(runNames(base), []);
 });
 
+test('no more than two copies exist at once; the next one waits until a folder is gone, or until its request ends', { skip: skipWindows, timeout: 20_000 }, async () => {
+  const { base, copies } = setup();
+  const stores = await Promise.all([1, 2, 3, 4].map(() => find({ directory: project() })));
+  const first = await copied(copies, stores[0]!), second = await copied(copies, stores[1]!);
+  const run = await used(first);
+  const request = new AbortController();
+  let third: BeadsCopy | null = null;
+  const leaving = copies.copy(stores[2]!, request.signal), waiting = copied(copies, stores[3]!).then(copy => { third = copy; return copy; });
+  // The version check needs no place: its folder holds no data.
+  const blank = await copies.blank(stores[2]!);
+  assert.ok(blank.ok);
+  await blank.folder.release();
+  await first.release();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual([third, runNames(base).length], [null, 2], 'a command still uses the first one');
+  request.abort();
+  assert.deepEqual(await leaving, { ok: false, reason: 'request-timed-out' });
+  await run.release(true);
+  await (await waiting).release();
+  await second.release();
+  // Every place came back, also after copies that failed.
+  const full = setup({ fs: hooked(op => { if (op === 'write') throw fault('ENOSPC'); }) });
+  for (let n = 0; n < 4; n++) assert.deepEqual(await full.copies.copy(stores[0]!), { ok: false, reason: 'copy-failed' });
+  const last = await Promise.all([copied(copies, stores[0]!), copied(copies, stores[1]!)]);
+  const late = copies.copy(stores[2]!);
+  const down = copies.shutdown();
+  assert.deepEqual(await late, { ok: false, reason: 'copy-failed' }, 'the end of the service ends the wait');
+  for (const copy of last) await copy.release();
+  await down;
+  assert.deepEqual(runNames(base), []);
+});
+
 // ---------------------------------------------------------------------------------------------
 // Removal
 // ---------------------------------------------------------------------------------------------

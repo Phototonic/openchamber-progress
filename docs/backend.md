@@ -20,6 +20,7 @@ them must keep.
 | Read routes and their limits | [Read projections](#read-projections) |
 | Sidebar marks, turn events | [Host services](#host-services) |
 | OpenSpec reading and its command | [OpenSpec change reading](#openspec-change-reading) |
+| Beads reading, its copies and its command | [Beads issue reading](#beads-issue-reading) |
 | Hints, checklist, resume capsule | [Companion guidance](#companion-guidance) |
 | Declared dispatches | [Declared delegation](#declared-delegation) |
 | Sub-agent runs | [Sub-agent runs](#sub-agent-run-read-seam) |
@@ -38,14 +39,15 @@ them must keep.
 | `service/setup-controller.ts` | Setup. It passes only validated product operations to `setup/lifecycle.ts` |
 
 - The service never exposes project files, a shell, SQL or a general fetch. The one exception is the
-  four fixed OpenSpec read routes. The command route's own bounded reads outside the `openspec`
+  four fixed OpenSpec read routes. (The two Beads routes, still switched off, return issue facts and
+  never a file.) The command route's own bounded reads outside the `openspec`
   folder (a package manifest, the head of a script or program, a worktree's `.git` file) are never
   returned.
 - The service has read-only OpenCode access. That gives it no plugin inventory and no RPC authority.
 - The panel ID stays `agent-progress-probe`, because hosts open that surface by name. The companion
   and skill ID is `agent-progress`.
-- The runtime starts no process except while answering an OpenSpec read. See
-  [Processes](#processes).
+- The runtime starts no process except while answering an OpenSpec read or, once it is switched on, a
+  Beads read. See [Processes](#processes).
 - Capture and service need the same host, account and local files. Cross-host, container and network
   file system use is not supported.
 
@@ -678,8 +680,9 @@ progress. [The contract](contracts.md#turn-observation-additive-v2-read) has the
 
 ## OpenSpec change reading
 
-The service can read the OpenSpec changes of one directory that a request names. It is the only route
-that opens a directory named by a guest, so it has its own boundary. Wire shapes, bounds, codes,
+The service can read the OpenSpec changes of one directory that a request names. Apart from the
+[Beads routes](#beads-issue-reading), no other route opens a directory named by a guest, so it has its
+own boundary. Wire shapes, bounds, codes,
 confinement and command rules are in
 [the contract](contracts.md#openspec-change-reading-additive-v2-read-revision-1). This section says who
 owns what.
@@ -740,7 +743,8 @@ the root again, and only then assemble the reply. Reads never block the event lo
 
 Only the declared `openspec` command, `node` when `openspec` is a Node script, and on Windows `taskkill`
 to stop it may start, and only for an OpenSpec read. See
-[the exact rules](contracts.md#command-route-permission-and-enforcement).
+[the exact rules](contracts.md#command-route-permission-and-enforcement). The runner can also start `bd`
+for a [Beads read](#beads-issue-reading), which is switched off.
 
 - Health, Setup, permission checks, capture control, reporting, the companion, every Store read and
   every OpenSpec read answered from files start no process on any system. A static check allows only
@@ -764,6 +768,39 @@ to stop it may start, and only for an OpenSpec read. See
   swapped in between check and open is a remaining race. Without a usable `taskkill`, something a
   stopped command started may outlive it. A native launcher that starts another program cannot be told
   from the command.
+
+## Beads issue reading
+
+The service can read the issues of the Beads store that belongs to a directory. Shapes, bounds, codes and
+the rules for the store, the copy and the commands are in
+[the contract](contracts.md#beads-issue-reading-additive-v2-read-revision-1).
+
+**It is switched off.** `BEADS_ISSUES` in `service/main.ts` decides whether the parts below are built at
+all. While it is `false` there is no route and no health flag, and nothing looks for `.beads`, starts
+`bd` or makes a folder. The manifest must declare `bd` in the same change that turns it on.
+
+| Component | Owns | Does not |
+| --- | --- | --- |
+| `service/beads-store.ts`, the **finder** | Finding the store, checking its metadata, listing and opening its data files for reading, store tokens, the freshness mark. One object per service run, because its key makes the tokens | Write; follow a link; look into a folder that is neither the project's, its main checkout's nor listed |
+| `service/beads-copy.ts`, the **private copies** | The folders below `beads-runs`: making, sharing and removing them, the limit of two copies, clearing leftovers. The only code here that writes | Start anything; remove recursively (a source scan checks this) |
+| `service/beads-cli.ts`, the **Beads commands** | The version verdict per program file and the four reads of one copy | Start anything itself (it uses the command runner); name a project's store to `bd`; pass on `bd`'s words |
+| `service/beads-model.ts`, the **model** | The two replies from parsed reads, for the time of the reply | Read a file or the clock; work out readiness |
+| `service/beads-read.ts`, the **reads** | The order of a request, its time limit, sharing and keeping readings, conflicts, the end of the service | Open a file; start a process; see a request before its body was parsed |
+| `service/beads-diagnostics.ts` | Which events reach the log: fixed codes and counts | Write a folder name, a path or `bd`'s words |
+
+- **Sharing.** Requests join a running read only when they see the same store, program file and freshness
+  mark, so a request that comes after a write never gets the state before it. The read belongs to all of
+  them: it stops when the last one has left. A request that joined late and still has time when the read
+  runs out begins it again.
+- **Keeping.** Whole readings of the last four stores stay in memory, under the mark of what was copied.
+  Every request still finds the store, checks the program and compares the mark. States that depend on a
+  date are worked out for each reply.
+- **`listed` folders** come with the request, as the directory does. The service has no way to ask the
+  host, so the bearer is the boundary, as for the OpenSpec routes.
+- **Leftovers** of a killed service are cleared by the first version check or copy, never at startup.
+- **Ending the service.** Every request is answered `unavailable`, the commands are stopped, and the
+  copies are removed as their commands exit. This runs beside the end of the OpenSpec commands and within
+  the same bound.
 
 ## Companion guidance
 

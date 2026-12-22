@@ -57,6 +57,7 @@ export type BeadsCopyResult = { ok: true; copy: BeadsCopy } | { ok: false; reaso
 export type BeadsBlankResult = { ok: true; folder: BeadsRunFolder } | { ok: false; reason: BeadsCopyRefusal };
 
 export interface BeadsCopies {
+  /** Waits while `BEADS_COPIES_AT_ONCE` copies exist, no longer than the signal allows. */
   copy(store: FoundBeadsStore, signal?: AbortSignal): Promise<BeadsCopyResult>;
   /** The same folder without any data, for the version command: nothing is copied before the version is known. */
   blank(store: FoundBeadsStore, signal?: AbortSignal): Promise<BeadsBlankResult>;
@@ -77,6 +78,9 @@ export interface BeadsCopiesOptions {
   clearBudgetMs?: number;
   observe?: (event: BeadsCopyEvent) => void;
 }
+
+/** Copies that exist at once over all requests. Each may take 256 MiB. */
+export const BEADS_COPIES_AT_ONCE = 2;
 
 export function nodeBeadsCopyFs(): BeadsCopyFs {
   return {
@@ -139,6 +143,23 @@ export function createBeadsCopies(options: BeadsCopiesOptions): BeadsCopies {
   const held = new Set<Promise<unknown>>();
   /** Copies whose removal did not finish (an entry was busy). They are tried again before the next copy and at the end. */
   const unfinished = new Set<Made>();
+
+  // ---- Places ---------------------------------------------------------------------------------
+
+  let places = BEADS_COPIES_AT_ONCE;
+  const queue: (() => void)[] = [];
+  const givePlace = (): void => { const next = queue.shift(); if (next === undefined) places++; else next(); };
+  /** Settles with a place, to be given back once when the folder is gone, or with none when `stop` comes first. */
+  function takePlace(stop: AbortSignal): Promise<boolean> {
+    if (stop.aborted) return Promise.resolve(false);
+    if (places > 0) { places--; return Promise.resolve(true); }
+    return new Promise(resolve => {
+      const enter = (): void => { stop.removeEventListener('abort', leave); resolve(true); };
+      const leave = (): void => { queue.splice(queue.indexOf(enter), 1); resolve(false); };
+      queue.push(enter);
+      stop.addEventListener('abort', leave, { once: true });
+    });
+  }
 
   // ---- Removal --------------------------------------------------------------------------------
 
@@ -347,7 +368,7 @@ export function createBeadsCopies(options: BeadsCopiesOptions): BeadsCopies {
 
   // ---- Sharing one folder ---------------------------------------------------------------------
 
-  function share(made: Awaited<ReturnType<typeof makeFolder>>, unchanged: () => Promise<boolean>): BeadsRunFolder {
+  function share(made: Awaited<ReturnType<typeof makeFolder>>, unchanged: () => Promise<boolean>, removed: () => void = () => undefined): BeadsRunFolder {
     const { inner } = made;
     const environment = Object.freeze({
       HOME: inner.home, BEADS_DIR: inner.store,
@@ -365,7 +386,7 @@ export function createBeadsCopies(options: BeadsCopiesOptions): BeadsCopies {
       let ended: Promise<BeadsRemoval> | null = null;
       return () => ended ??= (async () => {
         if (--users > 0) return { removed: false, diagnostic: null };
-        try { return await discard(made); } finally { held.delete(life); gone(); }
+        try { return await discard(made); } finally { held.delete(life); gone(); removed(); }
       })();
     };
     const release = hold();
@@ -387,12 +408,12 @@ export function createBeadsCopies(options: BeadsCopiesOptions): BeadsCopies {
    * Run `work` with the request's signal. The request gets its answer as soon as it ends, even when a file system does not
    * answer; what was made by then is removed in the background, and the end of the service waits for that.
    */
-  async function bounded<T extends BeadsRunFolder>(signal: AbortSignal | undefined, work: (check: () => void) => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; reason: BeadsCopyRefusal }> {
+  async function bounded<T extends BeadsRunFolder>(signal: AbortSignal | undefined, work: (check: () => void, stop: AbortSignal) => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; reason: BeadsCopyRefusal }> {
     const stop = signal === undefined ? ending.signal : AbortSignal.any([signal, ending.signal]);
     const why = (): BeadsCopyRefusal => signal?.aborted ? 'request-timed-out' : 'copy-failed';
     if (stop.aborted) return { ok: false, reason: why() };
     const check = (): void => { if (stop.aborted) throw new Ended(why()); };
-    const task = work(check).then(
+    const task = work(check, stop).then(
       value => ({ ok: true as const, value }),
       (error: unknown) => ({ ok: false as const, reason: error instanceof Ended ? error.reason : 'copy-failed' as const }),
     );
@@ -413,13 +434,18 @@ export function createBeadsCopies(options: BeadsCopiesOptions): BeadsCopies {
 
   return {
     async copy(store, signal) {
-      const result = await bounded(signal, async (check): Promise<BeadsCopy> => {
-        const made = await makeFolder(store);
+      const result = await bounded(signal, async (check, stop): Promise<BeadsCopy> => {
+        if (!await takePlace(stop)) { check(); throw new Ended('copy-failed'); }
+        let made: Awaited<ReturnType<typeof makeFolder>> | null = null;
         try {
+          made = await makeFolder(store);
           check();
           const mark = await writeCopy(store, made.inner.store, check);
-          return { ...share(made, () => store.stillCurrent()), mark };
-        } catch (error) { await discard(made); throw error; }
+          return { ...share(made, () => store.stillCurrent(), givePlace), mark };
+        } catch (error) {
+          try { if (made !== null) await discard(made); } finally { givePlace(); }
+          throw error;
+        }
       });
       return result.ok ? { ok: true, copy: result.value } : result;
     },
