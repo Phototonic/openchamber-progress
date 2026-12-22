@@ -4,6 +4,7 @@
 // Built guests are used without --source. Neither mode uses a live profile or paid model.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { inflateSync } from 'node:zlib';
 import { GUEST_STATUS_SECTION_HEIGHT_MAX } from '@openchamber/sdk';
 import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 
@@ -148,6 +149,34 @@ async function main() {
     const r = await c.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip });
     writeFileSync(join(artifacts, name + '.png'), Buffer.from(r.data, 'base64'));
   };
+  /** The colour painted at one point of the page. */
+  const pixel = async (x: number, y: number) => {
+    const { data } = await c.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x, y, width: 1, height: 1, scale: 1 } });
+    const png = Buffer.from(data, 'base64'), parts: Buffer[] = [];
+    for (let at = 8; at < png.length;) {
+      const size = png.readUInt32BE(at);
+      if (png.toString('latin1', at + 4, at + 8) === 'IDAT') parts.push(png.subarray(at + 8, at + 8 + size));
+      at += size + 12;
+    }
+    // One row of one pixel: a filter byte, which has no neighbour to refer to, then the colour.
+    return [...inflateSync(Buffer.concat(parts)).subarray(1, 4)];
+  };
+  /** Newer hosts draw each section as a card in its own colour, behind a transparent frame of the same colour scheme. */
+  const onCard = async () => {
+    for (const [mode, card] of [['light', [240, 241, 242]], ['dark', [34, 36, 41]]] as const) {
+      await evaluate(`${mode === 'light' ? 'delete qa.ctx.theme;' : ''}qa.show('status',322);qa.ready('status',${javascriptLiteral({ locale: 'en', ...(mode === 'dark' ? { theme: { mode: 'dark', tokens: dark } } : {}) })})`);
+      await evaluate(`(()=>{const f=frame('status');f.style.background='transparent';f.style.colorScheme=${javascriptLiteral(mode)};f.parentElement.style.background=${javascriptLiteral(`rgb(${card.join(',')})`)}})()`);
+      await wait(`d.documentElement.dataset.ocTheme===${javascriptLiteral(mode)}`);
+      await evaluate(`new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))`);
+      // The section's own bottom padding holds nothing but its background.
+      const at = await evaluate<{ x: number; y: number }>(`(()=>{const f=frame('status'),a=f.getBoundingClientRect(),b=f.contentDocument.querySelector('[data-testid="progress-root"]').getBoundingClientRect();return{x:Math.round(a.x+a.width/2),y:Math.round(a.y+b.bottom-4)}})()`);
+      const shown = await pixel(at.x, at.y);
+      await shot(`status-card-${mode}`);
+      check(`card:${mode}:shows-through`, JSON.stringify(shown) === JSON.stringify(card), { shown, card });
+    }
+    await evaluate(`(()=>{const f=frame('status');f.style.background='';f.style.colorScheme='';f.parentElement.style.background='';delete qa.ctx.theme;qa.show('status',390);qa.ready('status',{locale:'en'})})()`);
+    await wait(`d.documentElement.dataset.ocTheme==='light'`);
+  };
   const narrowStates = async (name: string) => {
     for (const locale of ['en', 'ru', 'zh-CN']) {
       await evaluate(`qa.show('status',190);qa.ready('status',${javascriptLiteral({ locale })})`);
@@ -291,6 +320,7 @@ async function main() {
     await evaluate(`qa.show('status',390);qa.ready('status',${javascriptLiteral({ locale: 'en', theme: { mode: 'dark', tokens: dark } })})`);
     await wait(`d.documentElement.lang==='en'`);
     await evaluate(`qa.show('status',322)`); await shot('status-readme-dark');
+    await onCard();
     await evaluate(`qa.show('status',390)`);
     await click('[data-testid="status-plan-selector"] button');
     await wait(`d.querySelector('[role="listbox"]')`);

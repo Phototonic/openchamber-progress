@@ -815,6 +815,8 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 /* Status section */
 /* Work Status is auto-height inside the sidebar: the host owns gutters and scrolling. */
 html[data-oc-surface="status"]{scrollbar-gutter:auto}
+/* The section sits on a surface the host paints (a card in newer versions), so it adds no background of its own. */
+html[data-oc-surface="status"],html[data-oc-surface="status"] body{background:transparent}
 .ap[data-surface="status"]{padding:4px 0 10px;gap:8px}
 /* Work Status base primitives. The surface-scoped five-row rules below put the
    position picker beside the title and the fraction beside the bar. */
