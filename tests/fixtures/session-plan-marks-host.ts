@@ -8,12 +8,13 @@ import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OpenCode } from '@opencode/client';
-import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
+import { expectedHost, expectedOpenCode, hostSelection } from '../../scripts/host-releases.ts';
 import { managedBrowser } from '../browser/managed-companion-qa.ts';
 import { javascriptLiteral as literal } from '../../shared/javascript-literal.ts';
 import type { Actor } from '../../shared/progress.ts';
 import { Store } from '../../shared/store.ts';
 import { createFixtureBinding, isolatedEnvironment } from './managed.ts';
+import { nativeOpenCode } from './native-opencode.ts';
 import { requireRuntimeVersion } from './runtime-version.ts';
 
 const moduleFile = process.env.AGENT_PROGRESS_HOST_MODULE;
@@ -25,7 +26,7 @@ const output = path.resolve(process.argv[2]);
 const serverEntry = path.resolve(path.dirname(moduleFile), '../../index.js');
 const hostManifest = findPackageJSON(pathToFileURL(moduleFile).href, import.meta.url);
 assert.ok(hostManifest);
-assert.equal(JSON.parse(fs.readFileSync(hostManifest, 'utf8')).version, MINIMUM_HOST);
+assert.equal(JSON.parse(fs.readFileSync(hostManifest, 'utf8')).version, expectedHost());
 fs.mkdirSync(output, { recursive: true });
 const write = (key: string, value: unknown) => fs.writeFileSync(path.join(output, `${key}.json`), JSON.stringify(value, null, 2) + '\n');
 const id = 'agent-progress-probe';
@@ -123,7 +124,7 @@ process.exit(child.status??1);
         '/usr/sbin/ip link set lo up; test -z "$(/usr/sbin/ip route show default)"; exec "$@"', 'marks-fixture',
         process.execPath, '--experimental-strip-types', fileURLToPath(import.meta.url), output, '--worker', root,
         fs.readlinkSync('/proc/self/ns/net')], { detached: true, stdio: ['ignore', log, log],
-        env: { ...env, AGENT_PROGRESS_HOST_MODULE: moduleFile, OPENCODE_BINARY: binary, CHROMIUM: chromium,
+        env: { ...env, ...hostSelection(), AGENT_PROGRESS_HOST_MODULE: moduleFile, OPENCODE_BINARY: binary, CHROMIUM: chromium,
           OPENCHAMBER_RELAY_HOST: 'off', OPENCHAMBER_GIT_BINARY: wrapper, MANAGED_FIXTURE_ROOT: root,
           GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ALLOW_PROTOCOL: 'file' } });
     } finally { fs.closeSync(log); }
@@ -157,7 +158,7 @@ process.exit(child.status??1);
   assert.equal(process.env.HOME, `${root}/home`);
   assert.notEqual(fs.readlinkSync('/proc/self/ns/net'), process.argv[5]);
   assert.deepEqual(Object.keys(networkInterfaces()), ['lo']);
-  assert.equal(requireRuntimeVersion('opencode', spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 15_000 }).stdout), '2.2.7');
+  assert.equal(requireRuntimeVersion('opencode', spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 15_000 }).stdout), expectedOpenCode());
   const { binding } = createFixtureBinding(root);
   const store = new Store(binding.database);
   let host: any, browser: Awaited<ReturnType<typeof managedBrowser>> | undefined;
@@ -165,7 +166,7 @@ process.exit(child.status??1);
   type HostObservation = { observed: boolean | null; evidence: string; hitTest?: string; input?: 'pointer' | 'enter' };
   const result: { pass: boolean; host: string; stage: string; checks: string[]; screenshots?: string[];
     hostLimitations: Record<'pointerHoverTooltip' | 'markActivation', HostObservation> } = {
-    pass: false, host: MINIMUM_HOST, stage: 'start', checks: [],
+    pass: false, host: expectedHost(), stage: 'start', checks: [],
     hostLimitations: {
       pointerHoverTooltip: { observed: null, evidence: 'results.json' },
       markActivation: { observed: null, evidence: 'results.json' },
@@ -185,12 +186,9 @@ process.exit(child.status??1);
       assert.ok(Date.now() < end, 'owned host ready');
       await new Promise(r => setTimeout(r, 50));
     }
-    const info = host.getOpenCodeProcessInfo();
-    assert.equal(info.managed, true); remember(info.pid);
-    const vars = fs.readFileSync(`/proc/${info.pid}/environ`, 'utf8').split('\0');
-    const value = (key: string) => vars.find(v => v.startsWith(`${key}=`))?.slice(key.length + 1);
-    assert.equal(value('HOME'), process.env.HOME);
-    const password = value('OPENCODE_PASSWORD') || value('OPENCODE_SERVER_PASSWORD');
+    const info = nativeOpenCode(host, binary, process.env.HOME!);
+    remember(info.pid);
+    const password = info.env.OPENCODE_PASSWORD || info.env.OPENCODE_SERVER_PASSWORD;
     assert.ok(password);
     const client = OpenCode.make({ baseUrl: `http://127.0.0.1:${info.port}`,
       headers: { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` } });
@@ -237,7 +235,8 @@ process.exit(child.status??1);
     git(`${root}/baseline`, ['commit', '-m', 'Candidate package']);
     await post(`/api/guests/${id}/update`, {});
     const pending = await wait(row, r => r?.version === '1.9.0', 'real host Git replacement');
-    assert.deepEqual([...pending.capabilities.granted].sort(), [...previous.capabilities.granted].sort());
+    // The released service could start no other program. The candidate's may, so the host asks about the service again.
+    assert.deepEqual([...pending.capabilities.granted].sort(), ['opencodePlugin', 'sessions']);
     assert.deepEqual([...pending.capabilities.requested].sort(), ['marks', ...[...previous.capabilities.granted].sort()]);
     check('old-grants-do-not-authorize-marks', (await hostMarks()).length === 0);
     await openReview();

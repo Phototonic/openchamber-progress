@@ -378,9 +378,10 @@ third-party plugin profiles of the sub-agent test, or access to a real Git serve
 
 The release preparer runs the opt-in real-host journeys from the promotion
 checkout before its PR merges; ordinary CI does not run them. They require Linux isolation tools (`unshare -Urn`, `ip`),
-an isolated OpenChamber 2.8.2 host module, an independent OpenCode 2.2.7 binary,
-and Chromium. Never use a live profile: the fixture creates synthetic HOME/XDG
-directories and uses a credential-free scripted provider, not paid models.
+the host module and OpenCode binary of the pinned `minimum` pair, unpacked outside any live
+installation, and Chromium. With `AGENT_PROGRESS_HOST_VERSION` set to the OpenChamber version of
+another pinned pair, they expect that pair instead; the `--release-journeys` stages are written for the
+`minimum` pair. Never use a live profile: the fixture creates synthetic HOME/XDG directories and uses a credential-free scripted provider, not paid models.
 
 ```sh
 timeout -k 10 900 node --experimental-strip-types tests/fixtures/managed-companion-host.ts \

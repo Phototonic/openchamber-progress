@@ -9,7 +9,7 @@ import { networkInterfaces } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { OpenCode } from '@opencode/client';
 import { hostPackageVersion } from '../../scripts/host-package-version.ts';
-import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
+import { expectedHost, expectedOpenCode, hostSelection } from '../../scripts/host-releases.ts';
 import { isolatedEnvironment } from './managed.ts';
 import { managedBindingFile, readManagedBinding, managedExpectationFile, readManagedExpectation } from '../../shared/managed-binding.ts';
 import { Store } from '../../shared/store.ts';
@@ -18,6 +18,7 @@ import { migrationFile } from '../../setup/managed-migration.ts';
 import { parseManagedFreshStepJournal } from '../../setup/managed-step-journal.ts';
 import { MANAGED_INSPECTION_STEPS, MANAGED_MIGRATION_STEPS, MANAGED_STEP_LIMITS, MANAGED_STEP_ROUTE, type ManagedStepRequest, type ManagedStepResponse } from '../../shared/managed-steps.ts';
 import { managedBrowser } from '../browser/managed-companion-qa.ts';
+import { nativeOpenCode } from './native-opencode.ts';
 import { requireRuntimeVersion } from './runtime-version.ts';
 import { reportingSessionsJourney } from './reporting-sessions-journey.ts';
 import { releaseJourneys } from './release-journeys.ts';
@@ -30,7 +31,7 @@ for(const file of [hostModule,binary,chromium])assert.ok(path.isAbsolute(file)&&
 const hostEntry=fs.realpathSync(hostModule);
 const serverEntry=path.basename(hostEntry)==='install.js'?path.resolve(path.dirname(hostEntry),'../../index.js'):hostEntry;
 const hostVersion=hostPackageVersion(serverEntry);
-assert.equal(hostVersion,MINIMUM_HOST,`OpenChamber ${MINIMUM_HOST} host package required`);
+assert.equal(hostVersion,expectedHost(),`OpenChamber ${expectedHost()} host package required`);
 const output=path.resolve(artifacts);fs.mkdirSync(output,{recursive:true});
 const hashes=()=>Object.fromEntries(['build/service/main.js','build/setup/main.js','build/companion/index.js','build/companion/SKILL.md','build/companion/package.json','background/main.js',...['panel','status','page'].map(s=>`ui/${s}/main.js`)].map(file=>[file,createHash('sha256').update(fs.readFileSync(file)).digest('hex')]));
 const write=(name:string,value:unknown)=>fs.writeFileSync(`${output}/${name}.json`,JSON.stringify(value,null,2)+'\n');
@@ -54,7 +55,7 @@ if(arg('--server-worker')) {
     const {startWebUiServer}=await import(pathToFileURL(serverEntry).href);
     ownedServer=await startWebUiServer({port:0,host:'127.0.0.1',apiOnly:false,attachSignals:false});
     for(const end=Date.now()+90000;!ownedServer.isReady();){assert.ok(Date.now()<end,'owned host readiness');await new Promise(r=>setTimeout(r,50));}
-    const info=ownedServer.getOpenCodeProcessInfo();assert.equal(info.managed,true);
+    const info=nativeOpenCode(ownedServer,binary,process.env.HOME!);
     fs.writeFileSync(arg('--server-worker')!,JSON.stringify({webPort:ownedServer.getPort(),nativePid:info.pid,nativePort:info.port}));
   }catch{fs.writeFileSync(arg('--server-worker')!,JSON.stringify({failed:true}));await ownedServer?.stop().catch(()=>{});process.exit(1);}
 }else if(!arg('--worker')) {
@@ -62,7 +63,7 @@ if(arg('--server-worker')) {
   let child:ReturnType<typeof spawn>|undefined;
   try {
     const env=isolatedEnvironment(root);
-    const version=spawnSync(binary,['--version'],{env,encoding:'utf8',timeout:15000});assert.equal(version.status,0);assert.equal(requireRuntimeVersion('opencode',version.stdout),'2.2.7');
+    const version=spawnSync(binary,['--version'],{env,encoding:'utf8',timeout:15000});assert.equal(version.status,0);assert.equal(requireRuntimeVersion('opencode',version.stdout),expectedOpenCode());
     assert.equal(fs.existsSync('/etc/opencode'),false,'system configuration disallows fixture');
     for(let dir=path.dirname(root);;dir=path.dirname(dir)){for(const name of ['opencode.json','opencode.jsonc','.opencode','AGENTS.md','CLAUDE.md'])assert.equal(fs.existsSync(path.join(dir,name)),false,'ancestor configuration disallows fixture');if(dir===path.dirname(dir))break;}
     for(const dir of ['project/docs/plans','config/opencode/plugins/managed-fixture','data/opencode','extension'])fs.mkdirSync(`${root}/${dir}`,{recursive:true,mode:0o700});
@@ -79,7 +80,7 @@ if(arg('--server-worker')) {
     // Fixture workspace metadata only; no extension registration or binding is pre-seeded.
     for(const dir of [`${root}/home/.config/openchamber`,`${root}/config/openchamber`]){fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.writeFileSync(`${dir}/settings.json`,JSON.stringify({projects:[{id:'fixture-project',path:`${root}/project`,label:'Synthetic project',addedAt:1,lastOpenedAt:1}],activeProjectId:'fixture-project'}));}
     const log=fs.openSync(`${root}/worker.log`,'w');
-    try{child=spawn('/usr/bin/unshare',['-Urn','/bin/sh','-ec','/usr/sbin/ip link set lo up; test -z "$(/usr/sbin/ip route show default)"; exec "$@"','managed-fixture',process.execPath,'--experimental-strip-types',fileURLToPath(import.meta.url),...process.argv.slice(2),'--worker',root,'--parent-network',fs.readlinkSync('/proc/self/ns/net')],{cwd:process.cwd(),env:{...env,OPENCODE_BINARY:binary,OPENCHAMBER_RELAY_HOST:'off',MANAGED_FIXTURE_ROOT:root},detached:true,stdio:['ignore',log,log]});}finally{fs.closeSync(log);}
+    try{child=spawn('/usr/bin/unshare',['-Urn','/bin/sh','-ec','/usr/sbin/ip link set lo up; test -z "$(/usr/sbin/ip route show default)"; exec "$@"','managed-fixture',process.execPath,'--experimental-strip-types',fileURLToPath(import.meta.url),...process.argv.slice(2),'--worker',root,'--parent-network',fs.readlinkSync('/proc/self/ns/net')],{cwd:process.cwd(),env:{...env,...hostSelection(),OPENCODE_BINARY:binary,OPENCHAMBER_RELAY_HOST:'off',MANAGED_FIXTURE_ROOT:root},detached:true,stdio:['ignore',log,log]});}finally{fs.closeSync(log);}
     const kill=()=>{try{process.kill(-child!.pid!,'SIGKILL');}catch(e){if((e as NodeJS.ErrnoException).code!=='ESRCH')throw e;}};
     const timer=setTimeout(kill,850000);let code:number|null;
     try{[code]=await once(child,'exit');}finally{clearTimeout(timer);kill();}
@@ -107,7 +108,7 @@ if(arg('--server-worker')) {
   assert.notEqual(fs.readlinkSync('/proc/self/ns/net'),arg('--parent-network'));assert.deepEqual(Object.keys(networkInterfaces()),['lo']);
   assert.equal(env.HOME,`${root}/home`);assert.equal(env.AGENT_PROGRESS_BINDING,undefined);assert.equal(env.OPENCODE_CONFIG,undefined);assert.equal(env.OPENCODE_CONFIG_CONTENT,undefined);
   assert.equal(fs.existsSync(managedBindingFile(env)),false,'normal discovery has no pre-seeded descriptor');
-  const results:any={host:hostVersion,opencode:'2.2.7',node:process.version,scope:'Linux web, rootless loopback namespace, credential-free scripted provider',bundles:hashes(),checks:[],pass:false};
+  const results:any={host:hostVersion,opencode:expectedOpenCode(),node:process.version,scope:'Linux web, rootless loopback namespace, credential-free scripted provider',bundles:hashes(),checks:[],pass:false};
   const check=(id:string,pass:boolean)=>{results.checks.push({id,pass});fs.writeFileSync(`${root}/checks.json`,JSON.stringify(results.checks));assert.ok(pass,id);};
   const wait=async<T>(fn:()=>Promise<T>,ok:(v:T)=>boolean,label:string,ms=20000)=>{for(const end=Date.now()+ms;;){let v:T|undefined;try{v=await fn();}catch{}if(v!==undefined&&ok(v))return v;assert.ok(Date.now()<end,label);await new Promise(r=>setTimeout(r,50));}};
   let server:any,browser:Awaited<ReturnType<typeof managedBrowser>>|undefined,plain:ReturnType<typeof spawn>|undefined,store:Store|undefined,phase='host-start';
@@ -118,8 +119,7 @@ if(arg('--server-worker')) {
     const {startWebUiServer}=await import(pathToFileURL(serverEntry).href);
     server=await startWebUiServer({port:0,host:'127.0.0.1',apiOnly:false,attachSignals:false});
     await wait(async()=>server.isReady(),Boolean,'actual web host ready',100000);
-    const info=server.getOpenCodeProcessInfo();assert.equal(info.managed,true);remember(info.pid);
-    const raw=Object.fromEntries(fs.readFileSync(`/proc/${info.pid}/environ`,'utf8').split('\0').filter(Boolean).map(v=>{const i=v.indexOf('=');return[v.slice(0,i),v.slice(i+1)];}));
+    const info=nativeOpenCode(server,binary,env.HOME!),raw=info.env;remember(info.pid);
     for(const name of ['HOME','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','TMPDIR'])assert.equal(raw[name],env[name],`isolated ${name}`);
     assert.equal(raw.AGENT_PROGRESS_BINDING,undefined);
     const headers={authorization:`Basic ${Buffer.from(`opencode:${raw.OPENCODE_PASSWORD||raw.OPENCODE_SERVER_PASSWORD}`).toString('base64')}`};

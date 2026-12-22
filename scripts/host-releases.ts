@@ -26,6 +26,8 @@ export function expectedHost(): string {
   assert.ok(Object.values(hostReleases).some(pair => pair.openchamber.version === selected), 'AGENT_PROGRESS_HOST_VERSION must name a pinned release');
   return selected;
 }
+/** The OpenCode release pinned beside `expectedHost()`; by default the oldest supported one. */
+export const expectedOpenCode = (): string => Object.values(hostReleases).find(pair => pair.openchamber.version === expectedHost())!.opencode.version;
 /** The selection, for a gate that starts its worker with a clean environment. */
 export const hostSelection = (): NodeJS.ProcessEnv =>
   process.env.AGENT_PROGRESS_HOST_VERSION === undefined ? {} : { AGENT_PROGRESS_HOST_VERSION: process.env.AGENT_PROGRESS_HOST_VERSION };

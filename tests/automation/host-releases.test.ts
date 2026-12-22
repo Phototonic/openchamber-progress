@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { expectedHost, fetchRelease, hostReleases, hostSelection } from '../../scripts/host-releases.ts';
+import { expectedHost, expectedOpenCode, fetchRelease, hostReleases, hostSelection } from '../../scripts/host-releases.ts';
 import { offlineEnvironment, offlineSupported, runOffline } from '../../scripts/offline.ts';
 import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
 
@@ -65,10 +65,13 @@ test('a gate runs against the oldest supported host unless a pinned one is selec
   t.after(() => { if (before === undefined) delete process.env.AGENT_PROGRESS_HOST_VERSION; else process.env.AGENT_PROGRESS_HOST_VERSION = before; });
   delete process.env.AGENT_PROGRESS_HOST_VERSION;
   assert.equal(expectedHost(), MINIMUM_HOST);
+  assert.equal(expectedOpenCode(), hostReleases.minimum.opencode.version);
+  assert.match(file('docs/compatibility.md'), new RegExp(`^\\| OpenCode \\| ${expectedOpenCode().replaceAll('.', '\\.')} or later \\|$`, 'm'), 'the documented minimum');
   assert.deepEqual(hostSelection(), {});
   const { version } = hostReleases.newer.openchamber;
   process.env.AGENT_PROGRESS_HOST_VERSION = version;
   assert.equal(expectedHost(), version);
+  assert.equal(expectedOpenCode(), hostReleases.newer.opencode.version);
   assert.deepEqual(hostSelection(), { AGENT_PROGRESS_HOST_VERSION: version });
   process.env.AGENT_PROGRESS_HOST_VERSION = '9.9.9';
   assert.throws(() => expectedHost(), /pinned release/);
