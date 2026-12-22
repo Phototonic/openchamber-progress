@@ -1,10 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {isolatedEnvironment} from '../fixtures/managed.ts';
 import {fixedRequestErrorCode,nativeService,NativeHarnessError,nativeHarnessCode,type Observation} from '../fixtures/windows-service-driver.ts';
+import {reducedEvidence,reducedFrames} from '../fixtures/windows-exit-evidence.ts';
 import {startedProcesses} from '../fixtures/windows-started-processes.ts';
 
 function assertTiming(...timings:unknown[]){
@@ -123,6 +126,58 @@ test('request error classifier reads only a string code on the error or its imme
   assert.equal(fixedRequestErrorCode(new Error('wrapper',{cause:{code:'ECONNRESET'}})),undefined);
   assert.equal(fixedRequestErrorCode(new Error('wrapper',{cause:new Error('nested',{cause:refused})})),undefined);
   assert.equal(fixedRequestErrorCode(new DOMException('private abort reason','AbortError')),undefined);
+});
+
+test('native trace records how an ended service exited, with reduced frames and no message or path',{timeout:30000},async t=>{
+  const win=process.platform==='win32',root=fs.mkdtempSync(win?`${path.parse(os.tmpdir()).root}native-exit-`:'/tmp/opencode/native-exit-'),logs:string[]=[],prefix='WINDOWS_MIGRATION_TRACE ';
+  t.mock.method(console,'log',(line:string)=>logs.push(line));
+  const fail=async(body:object)=>{
+    const env=isolatedEnvironment(root),service=await nativeService(env,()=>{},'tests/fixtures/windows-observer-probe.mjs');
+    try{await assert.rejects(service.request('/v1/setup/managed-step',body,'fresh-register-source',{expectedStatus:200}));}finally{await service.stop();}
+    assert.deepEqual(fs.readdirSync(env.TMPDIR!),[],'the report folder is removed');
+    assert.equal(logs.length,1);const line=logs.pop()!;
+    assert.doesNotMatch(line,/private|127\.0\.0\.1|native-exit-|fixture-only/);
+    return JSON.parse(line.slice(prefix.length));
+  };
+  try{
+    const crashed=await fail({crash:'private message at /fixture/private'});
+    assert.equal(crashed.transport.server.missing,'disconnected');
+    const {frames,nativeFrames,...ended}=crashed.ended;
+    assert.deepEqual(ended,{exited:true,exitCode:1,signal:null,stderr:'javascript',report:{trigger:'Exception',event:'other',thread:'main'},errorName:'TypeError',errorCode:'ERR_FIXTURE_CRASH'});
+    assert.match(frames[0],/^\S+ tests\/fixtures\/windows-observer-probe\.mjs:\d+$/);
+    assert.ok((nativeFrames??[]).every((name:string)=>/^[\w:~]+$/.test(name)));
+    // A silent end leaves only the exit: no report and an empty stderr.
+    assert.deepEqual((await fail({exit:7})).ended,{exited:true,exitCode:7,signal:null,stderr:'empty',report:null});
+    // Ended from outside. On Windows that is exit code 1, still with no report and nothing on stderr.
+    assert.deepEqual((await fail({killed:true})).ended,{exited:true,exitCode:win?1:null,signal:win?null:'SIGKILL',stderr:'empty',report:null});
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('a service that ends before it listens is traced once with its exit',{timeout:15000},async t=>{
+  const logs:string[]=[];
+  t.mock.method(console,'log',(line:string)=>logs.push(line));
+  await assert.rejects(nativeService({},()=>{},'tests/fixtures/private-missing-entry.mjs'),{code:'native-service-exited'});
+  assert.equal(logs.length,1);assert.doesNotMatch(logs[0],/private/);
+  const {request,harnessCode,ended}=JSON.parse(logs[0].slice('WINDOWS_MIGRATION_TRACE '.length));
+  assert.deepEqual({request,harnessCode,exitCode:ended.exitCode,errorCode:ended.errorCode},{request:'startup',harnessCode:'native-service-exited',exitCode:1,errorCode:'ERR_MODULE_NOT_FOUND'});
+});
+
+test('exit evidence keeps fixed fields and repository frames only',()=>{
+  const root='D:\\a\\Sample\\sample';
+  assert.deepEqual(reducedFrames(['Error: private /fixture/private',
+    '    at Socket.<anonymous> (file:///D:/a/sample/sample/build/service/main.js:120:7)',
+    '    at async run (D:\\a\\sample\\sample\\shared\\store.ts:4:2)',
+    '    at privateName (C:\\Users\\private\\x.js:1:1)','    at node:internal/main/worker_thread:9:1'],root),
+  ['Socket.<anonymous> build/service/main.js:120','run shared/store.ts:4','external','? node:internal/main/worker_thread:9']);
+  const ended={exited:true,exitCode:134,signal:null};
+  assert.deepEqual(reducedEvidence(ended,'FATAL ERROR: private\n----- Native stack trace -----\n',{
+    header:{trigger:'FatalError',event:'Allocation failed - JavaScript heap out of memory',threadId:3,cwd:'/fixture/private',commandLine:['private']},
+    environmentVariables:{TOKEN:'private'},javascriptStack:{message:'No stack.',stack:['Unavailable.']},
+    nativeStack:[{pc:'0x1',symbol:'node::OnFatalError(char const*, char const*) [/fixture/private/node]'},{pc:'0x2',symbol:' [/fixture/private/node]'}],
+  },root),{...ended,stderr:'native',report:{trigger:'FatalError',event:'out-of-memory',thread:'worker'},nativeFrames:['node::OnFatalError','unknown']});
+  // Unexpected shapes never throw and never pass text through.
+  assert.deepEqual(reducedEvidence(ended,'private text',{header:{trigger:'private',event:null},javascriptStack:null,nativeStack:'private'}),
+    {...ended,stderr:'other',report:{trigger:'other',event:'other',thread:'unknown'}});
 });
 
 test('ending started processes never touches a process that took over an exited one\'s id',{timeout:15000},async()=>{

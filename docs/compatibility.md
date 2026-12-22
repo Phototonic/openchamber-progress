@@ -878,7 +878,14 @@ record also includes `requestErrorCode` (for example, `ECONNRESET`,
 synthetic invalid reply and a socket closed before the reply, after a successful
 expectation.
 Only on HTTP failure, the harness adds socket reuse and idle time, server request/body/reply milestones, and the observed close classification.
-The trace contains no raw logs, paths, SIDs, auth, commands or database content.
+If the service's channel had closed, the harness waits up to two seconds and adds
+`ended`: exit code, signal, a stderr class, and from Node's own diagnostic report
+(written without environment or network data into the fixture's temporary folder,
+then deleted) its trigger, thread, error name, allowlisted error code and frames
+reduced to function names with repository-relative or `node:` files. Exit code 1
+with an empty stderr and no report is what an end from outside looks like; a
+crash of the service's own JavaScript leaves a report or stderr.
+The trace contains no raw logs, private paths, SIDs, auth, commands or database content.
 Expected injected failures and the final state are recorded. This gate is
 prepared for the native runner; Linux checks alone do **not** establish that it
 passes or identify a reporter's particular Windows syscall failure. A passing
