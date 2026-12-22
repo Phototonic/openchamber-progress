@@ -68,7 +68,7 @@ export interface FsDialect {
   entries(directory: string, before: DialectStat): AsyncIterable<DialectEntry>;
 }
 
-const codeOf = (error: unknown): string =>
+export const codeOf = (error: unknown): string =>
   typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string' ? (error as { code: string }).code : '';
 
 function toStat(s: import('node:fs').BigIntStats): DialectStat {
@@ -171,18 +171,18 @@ export function isSupportedDirectory(value: unknown, flavor: 'posix' | 'win32'):
 }
 
 /** A path below a base. `isRelativePath` of the shared contract, and on Windows its component rules. */
-const isRelativeFor = (flavor: 'posix' | 'win32', value: unknown): value is string =>
+export const isRelativeFor = (flavor: 'posix' | 'win32', value: unknown): value is string =>
   isRelativePath(value) && (flavor !== 'win32' || value.split('/').every(windowsNameOk));
 
 /** The canonical path the system reports, reduced to a local drive form on Windows; null for a network or device form. */
-function localCanonical(flavor: 'posix' | 'win32', resolved: string): string | null {
+export function localCanonical(flavor: 'posix' | 'win32', resolved: string): string | null {
   if (flavor === 'posix') return resolved.startsWith('/') ? resolved : null;
   const plain = resolved.startsWith('\\\\?\\') ? resolved.slice(4) : resolved;
   return /^[A-Za-z]:[\\/]/.test(plain) ? plain : null;
 }
 
-const pathOf = (flavor: 'posix' | 'win32') => flavor === 'win32' ? path.win32 : path.posix;
-const samePath = (flavor: 'posix' | 'win32', a: string, b: string): boolean => flavor === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+export const pathOf = (flavor: 'posix' | 'win32') => flavor === 'win32' ? path.win32 : path.posix;
+export const samePath = (flavor: 'posix' | 'win32', a: string, b: string): boolean => flavor === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 const byCodeUnit = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
 
 // ---------------------------------------------------------------------------------------------
@@ -195,14 +195,14 @@ const failureOf = (error: unknown): Failure => {
   return ['ENOENT', 'ENOTDIR'].includes(code) ? { missing: true } : code === 'ELOOP' ? { reason: 'file-linked' } : { reason: 'file-unreadable' };
 };
 
-type Located = { ok: true; target: string; stats: DialectStat[] } | { ok: false; failure: Failure };
+export type Located = { ok: true; target: string; stats: DialectStat[] } | { ok: false; failure: Failure };
 
 /**
  * Look at every component below `base` with `lstat`, on every system. A link, a junction or any other reparse
  * point anywhere on the way is refused; a folder component must be a folder. `finalKind` is what the last
  * component must be; null accepts any entry that is not a link (inspection).
  */
-async function locate(d: FsDialect, base: string, parts: readonly string[], finalKind: 'file' | 'directory' | null): Promise<Located> {
+export async function locate(d: FsDialect, base: string, parts: readonly string[], finalKind: 'file' | 'directory' | null): Promise<Located> {
   const P = pathOf(d.flavor);
   const stats: DialectStat[] = [];
   let current = base;
@@ -221,42 +221,61 @@ async function locate(d: FsDialect, base: string, parts: readonly string[], fina
   return { ok: true, target: current, stats };
 }
 
-const sameFile = (a: DialectStat, b: DialectStat): boolean => a.ino !== 0n && a.dev === b.dev && a.ino === b.ino;
+export const sameFile = (a: DialectStat, b: DialectStat): boolean => a.ino !== 0n && a.dev === b.dev && a.ino === b.ino;
 
 type Opened = { state: 'read'; bytes: Uint8Array; truncated: boolean } | { state: 'missing' } | { state: 'refused'; reason: IncompleteReason };
 
-/** Open the regular file at `base`/`parts`, confirm on the handle that it is the file looked up, read at most `limit + 1` bytes. */
-async function readConfined(d: FsDialect, base: string, parts: readonly string[], limit: number, mode: 'whole' | 'head'): Promise<Opened> {
-  const found = await locate(d, base, parts, 'file');
-  if (!found.ok) return 'missing' in found.failure ? { state: 'missing' } : { state: 'refused', reason: found.failure.reason };
-  if (isStoreFile(found.target)) return { state: 'refused', reason: 'file-unreadable' };
+/** Why a file that was looked up could not be opened as that file. `error` carries the system's code; the others were judged here. */
+type OpenRefusal = 'not-a-file' | 'replaced' | 'hard-linked' | 'error';
+export type ConfinedOpen = { ok: true; handle: DialectHandle; stat: DialectStat } | { ok: false; why: OpenRefusal; error?: unknown };
+
+/**
+ * Open the regular file `found` (what `locate` saw at `base`/`parts`) and confirm on the handle that it is that very
+ * file. The caller closes the handle; nothing stays open after a refusal.
+ */
+export async function openLocated(d: FsDialect, base: string, parts: readonly string[], found: Extract<Located, { ok: true }>): Promise<ConfinedOpen> {
   const looked = found.stats[found.stats.length - 1]!;
   let handle: DialectHandle;
-  try { handle = await d.open(found.target); }
-  catch (error) { const f = failureOf(error); return 'missing' in f ? { state: 'missing' } : { state: 'refused', reason: f.reason }; }
+  try { handle = await d.open(found.target); } catch (error) { return { ok: false, why: 'error', error }; }
+  const refuse = async (why: OpenRefusal, error?: unknown): Promise<ConfinedOpen> => { await handle.close(); return { ok: false, why, error }; };
   try {
     const opened = await handle.stat();
     // The open handle must be a regular file, and the very file that was looked up.
-    if (opened.kind !== 'file') return { state: 'refused', reason: 'file-unreadable' };
-    if (!sameFile(opened, looked)) return { state: 'refused', reason: 'file-unreadable' };
+    if (opened.kind !== 'file') return await refuse('not-a-file');
+    if (!sameFile(opened, looked)) return await refuse('replaced');
     // A hard link is a second name for a file that may lie anywhere (outside the root, outside the user's project);
     // a name inside the confinement base proves nothing about it.
-    if (opened.nlink > 1n) return { state: 'refused', reason: 'file-unreadable' };
+    if (opened.nlink > 1n) return await refuse('hard-linked');
     const named = await handle.path();
     if (named !== null) {
       // Linux: the handle's own real path must be the path that was looked up, so a folder swapped for a link
       // along the way is caught even though only the last component is protected by O_NOFOLLOW.
-      if (named !== found.target) return { state: 'refused', reason: 'file-unreadable' };
+      if (named !== found.target) return await refuse('replaced');
     } else {
       // No handle path on this system (macOS, Windows): look at the whole way again after the open. A folder swapped
       // for a link along the way can then only lead to the file that was looked up (the identity comparison above
-      // proves the handle is that file, and a file with several hard links is refused below), so the mid-path race is
+      // proves the handle is that file, and a file with several hard links is refused above), so the mid-path race is
       // closed here by identity. On Windows, where a file cannot be opened without following a link, a link or
       // junction swapped in between the inspection of the path and the open stays an accepted residual of the design:
       // it can lead only to the same file, but it is stated as a limit and is not tested.
       const again = await locate(d, base, parts, 'file');
-      if (!again.ok || again.stats.length !== found.stats.length || again.stats.some((s, i) => !sameFile(s, found.stats[i]!))) return { state: 'refused', reason: 'file-unreadable' };
+      if (!again.ok || again.stats.length !== found.stats.length || again.stats.some((s, i) => !sameFile(s, found.stats[i]!))) return await refuse('replaced');
     }
+    return { ok: true, handle, stat: opened };
+  } catch (error) { return refuse('error', error); }
+}
+
+/** Read at most `limit + 1` bytes of the regular file at `base`/`parts`. `seen` is told what the open handle was. */
+export async function readConfined(d: FsDialect, base: string, parts: readonly string[], limit: number, mode: 'whole' | 'head', seen?: (stat: DialectStat) => void): Promise<Opened> {
+  const found = await locate(d, base, parts, 'file');
+  if (!found.ok) return 'missing' in found.failure ? { state: 'missing' } : { state: 'refused', reason: found.failure.reason };
+  if (isStoreFile(found.target)) return { state: 'refused', reason: 'file-unreadable' };
+  const failed = (error: unknown): Opened => { const f = failureOf(error); return 'missing' in f ? { state: 'missing' } : { state: 'refused', reason: f.reason }; };
+  const file = await openLocated(d, base, parts, found);
+  if (!file.ok) return file.why === 'error' ? failed(file.error) : { state: 'refused', reason: 'file-unreadable' };
+  const { handle } = file;
+  try {
+    seen?.(file.stat);
     // Never trust a size: read one byte past the limit.
     const buffer = new Uint8Array(limit + 1);
     let n = 0;
@@ -267,15 +286,13 @@ async function readConfined(d: FsDialect, base: string, parts: readonly string[]
     }
     if (n > limit) return mode === 'whole' ? { state: 'refused', reason: 'file-oversized' } : { state: 'read', bytes: buffer.slice(0, limit), truncated: true };
     return { state: 'read', bytes: buffer.slice(0, n), truncated: false };
-  } catch (error) {
-    const f = failureOf(error);
-    return 'missing' in f ? { state: 'missing' } : { state: 'refused', reason: f.reason };
-  } finally { await handle.close(); }
+  } catch (error) { return failed(error); }
+  finally { await handle.close(); }
 }
 
 const textDecoder = new TextDecoder('utf-8', { fatal: true });
 /** A file is text when it is valid UTF-8 without a NUL. */
-function decodeText(bytes: Uint8Array): string | null {
+export function decodeText(bytes: Uint8Array): string | null {
   if (bytes.includes(0)) return null;
   try { return textDecoder.decode(bytes); } catch { return null; }
 }
@@ -394,16 +411,19 @@ async function walkFolder(d: FsDialect, base: string, relative: string, bounds: 
 interface RootFacts { canonical: string; base: string; baseStat: DialectStat; token: RootToken }
 type Resolved = { state: 'ready'; facts: RootFacts } | { state: 'invalid' | 'no-openspec-folder' | 'openspec-folder-unusable' };
 
-const identityOf = (s: DialectStat): string[] => [
+export const identityOf = (s: DialectStat): string[] => [
   s.dev.toString(), s.ino.toString(),
   // Creation time where the system reports one; a folder's change time moves whenever an entry is added or
   // removed in it, so it is only the fallback (a spurious difference is a refusal, never an acceptance).
   s.birthtimeNs > 0n ? `b${s.birthtimeNs}` : `c${s.ctimeNs}`,
 ];
 
+/** An opaque token over `facts`, the same only for the same facts and key. */
+export const keyedToken = (key: Uint8Array, facts: readonly unknown[]): RootToken => createHmac('sha256', key).update(JSON.stringify(facts)).digest('base64url');
+
 function tokenFor(key: Uint8Array, flavor: 'posix' | 'win32', canonical: string, root: DialectStat, base: DialectStat): RootToken {
   const text = flavor === 'win32' ? canonical.toLowerCase() : canonical;
-  return createHmac('sha256', key).update(JSON.stringify(['openspec-root', 1, text, identityOf(root), identityOf(base)])).digest('base64url');
+  return keyedToken(key, ['openspec-root', 1, text, identityOf(root), identityOf(base)]);
 }
 
 async function resolveRoot(d: FsDialect, key: Uint8Array, named: unknown): Promise<Resolved> {
