@@ -1,5 +1,5 @@
 import type { Plugin } from '@opencode/plugin';
-import type { ToolHooks } from '@opencode/plugin/effect/tool';
+import type { ToolHooks } from '@opencode/plugin/promise/tool';
 import type { SessionHooks } from '@opencode/plugin/effect/session';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
