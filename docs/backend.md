@@ -39,15 +39,13 @@ them must keep.
 | `service/setup-controller.ts` | Setup. It passes only validated product operations to `setup/lifecycle.ts` |
 
 - The service never exposes project files, a shell, SQL or a general fetch. The one exception is the
-  four fixed OpenSpec read routes. (The two Beads routes, still switched off, return issue facts and
-  never a file.) The command route's own bounded reads outside the `openspec`
+  four fixed OpenSpec read routes. (The two Beads routes return issue facts and never a file.) The command route's own bounded reads outside the `openspec`
   folder (a package manifest, the head of a script or program, a worktree's `.git` file) are never
   returned.
 - The service has read-only OpenCode access. That gives it no plugin inventory and no RPC authority.
 - The panel ID stays `agent-progress-probe`, because hosts open that surface by name. The companion
   and skill ID is `agent-progress`.
-- The runtime starts no process except while answering an OpenSpec read or, once it is switched on, a
-  Beads read. See [Processes](#processes).
+- The runtime starts no process except while answering an OpenSpec read or a Beads read. See [Processes](#processes).
 - Capture and service need the same host, account and local files. Cross-host, container and network
   file system use is not supported.
 
@@ -741,10 +739,9 @@ the root again, and only then assemble the reply. Reads never block the event lo
 
 ### Processes
 
-Only the declared `openspec` command, `node` when `openspec` is a Node script, and on Windows `taskkill`
-to stop it may start, and only for an OpenSpec read. See
-[the exact rules](contracts.md#command-route-permission-and-enforcement). The runner can also start `bd`
-for a [Beads read](#beads-issue-reading), which is switched off.
+Only the declared programs may start: `openspec`, and `node` when `openspec` is a Node script, for an
+OpenSpec read; `bd` for a [Beads read](#beads-issue-reading); and on Windows `taskkill` to stop one of
+them. See [the exact rules](contracts.md#command-route-permission-and-enforcement).
 
 - Health, Setup, permission checks, capture control, reporting, the companion, every Store read and
   every OpenSpec read answered from files start no process on any system. A static check allows only
@@ -775,9 +772,10 @@ The service can read the issues of the Beads store that belongs to a directory. 
 the rules for the store, the copy and the commands are in
 [the contract](contracts.md#beads-issue-reading-additive-v2-read-revision-1).
 
-**It is switched off.** `BEADS_ISSUES` in `service/main.ts` decides whether the parts below are built at
-all. While it is `false` there is no route and no health flag, and nothing looks for `.beads`, starts
-`bd` or makes a folder. The manifest must declare `bd` in the same change that turns it on.
+**Nothing happens until a view asks.** `service/main.ts` always builds the parts below, but they look for
+no `.beads`, start no `bd` and make no folder before the first Beads request. A project without `.beads`
+costs that request one look and no process. The manifest must declare `bd` as long as the service can run
+it; `scripts/verify-package.ts` checks both.
 
 | Component | Owns | Does not |
 | --- | --- | --- |

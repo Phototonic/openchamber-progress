@@ -4,7 +4,7 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 
 - **Read-only.** No view writes a file, ticks a task, renames or deletes a change, or stores anything on the device.
 - **Gate.** The entry shows only while ready health advertises OpenSpec reading. If the service stops advertising it, the entry goes and the reading closes.
-- **Switch and permission.** `ui/shared/openspec-shell.ts` carries `agent-progress-openspec-entry=on`, and so do the built rail and board bundles. The manifest declares `service.permissions.exec: ["openspec", "node", "taskkill"]`. The packaging check fails when the switch and this declaration disagree. On POSIX the approved `node` entry may start a native file named `nodejs` when `node` links to it.
+- **Switch and permission.** `ui/shared/openspec-shell.ts` carries `agent-progress-openspec-entry=on`, and so do the built rail and board bundles. The manifest declares `openspec`, `node` and `taskkill` in `service.permissions.exec`, beside the `bd` of [Beads issues](beads.md). The packaging check fails when the switch and this declaration disagree. On POSIX the approved `node` entry may start a native file named `nodejs` when `node` links to it.
 - After an update from a release without this permission, the person reviews the service's permissions once. Until then the host refuses the service and the views show the ordinary service-unavailable state.
 
 ## Shell seam

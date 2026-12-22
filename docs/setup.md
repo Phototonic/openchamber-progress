@@ -55,9 +55,10 @@ Opening Setup, inspecting status or loading an unconfigured companion creates no
 binding directory, marker, descriptor or store. Confirmed configuration creates
 product state (0700 directories and 0600 files on Linux and macOS; ordinary
 per-user folders with the profile's default inherited permissions on Windows). Mutable state never lives in the extension code folder.
-The one other folder the product makes, the OpenSpec runtime folder, is created
-only by an OpenSpec read that starts the `openspec` command, never by opening
-Setup, inspecting status, loading a companion or reading changes through files,
+The one other folder the product makes, the service runtime folder, is created
+only by an OpenSpec read that starts the `openspec` command or a Beads read that
+starts `bd`, never by opening Setup, inspecting status, loading a companion or
+reading changes through files,
 so these statements stay true as written.
 After configuration, the next eligible native context/report boundary can activate
 a previously dormant companion; no global install or automatic restart is needed.
@@ -447,8 +448,12 @@ An update that asks for more needs one new approval, described next.
 
 ### Approve new permissions after an update
 
+Version 1.14.0 adds one program to **Run a local service**: `bd`, the Beads command. The line under it now says
+**Runs: openspec, bd, node, taskkill**. Everyone who updates is asked, also without Beads: `bd` starts only when
+you open [Beads issues](#beads-issues-command-and-private-copy). Nothing else is new in the list when you come from 1.13.
+
 Version 1.13.0 needs OpenChamber 2.10.2 or later and asks for two more permissions: **Read project plans and todos** and
-**See workflow runs**. An update from a version before OpenSpec reading also adds the
+**See workflow runs**. An update from a version before OpenSpec reading also adds the other
 [programs the service may start](#openspec-changes-command-permission-and-runtime-folder).
 OpenChamber approves an extension as a whole, so **after the update Agent Progress is
 off until you approve it again**. When you press **Update** in Settings, OpenChamber
@@ -533,14 +538,14 @@ which it did and why.
 
 ### Permission review
 
-The release that adds OpenSpec reading declares the programs the service may
-start: `openspec`, `node` and `taskkill`. OpenChamber shows all three in its
-approval dialog under **Run a local service**. Because the host compares the
+The manifest declares the programs the service may start: `openspec`, `node` and
+`taskkill` for OpenSpec, and `bd` for [Beads issues](#beads-issues-command-and-private-copy).
+OpenChamber shows them in its approval dialog under **Run a local service**. Because the host compares the
 approved scope as a whole, an installation approved for an earlier release must
 [approve once more after updating](#approve-new-permissions-after-an-update).
 The extension asks for no approval of its own.
 
-What is actually started, and the only thing, is:
+What an OpenSpec read actually starts, and the only thing, is:
 
 - the `openspec` command, directly when it is a native program;
 - `node`, only to run OpenSpec's own entry script when `openspec` is installed as
@@ -552,8 +557,8 @@ What is actually started, and the only thing, is:
 These start only while the service answers an OpenSpec read. Health, Setup, every
 permission check, capture control, reporting, the companion, every progress read
 and every OpenSpec read answered through files start no process, on any system,
-Windows included. That makes the OpenSpec read the one exception to the earlier
-statement that the runtime starts no process; the project owner approved it. No
+Windows included. OpenSpec and Beads reads are the only exceptions to the earlier
+statement that the runtime starts no process. No
 shell, command interpreter or launcher script (`.cmd`, `.bat`) is ever started.
 The host shows the list but does not confine what a service starts, so the
 service confines itself: it resolves the program itself from the folders on its
@@ -614,7 +619,7 @@ macOS, and `%LOCALAPPDATA%` on Windows. A relative or otherwise unusable explici
 from the managed binding folder, the progress store and the extension's code
 folder.
 
-- It is created by the first OpenSpec read that starts the command, and by nothing
+- It is created by the first OpenSpec or Beads read that starts a command, and by nothing
   else. Opening Setup, status, health, inspection and reading changes through
   files create and touch nothing there, so the statements above that these create
   nothing stay true. On Linux and macOS that read may also create `.local` and
@@ -627,7 +632,7 @@ folder.
   checks that the folders are real directories on a local drive path (no
   ownership or access-list check is made, as for the rest of the product on
   Windows).
-- Inside is one `runs` folder, and in it a folder with a random 32-character name
+- For OpenSpec there is one `runs` folder, and in it a folder with a random 32-character name
   for each command, holding either nothing or one link named `openspec` (a symbolic
   link, or a junction on Windows) to the project's real `openspec` folder. Each is
   removed when its command has exited: the link first, as a link, then the empty
@@ -652,6 +657,31 @@ If the extension is reverted to a release without OpenSpec reading, the folder
 and its leftovers remain and can be removed the same way. A later release without
 the declaration asks the host for one more permission review, because the
 comparison is an equality.
+
+## Beads issues: command and private copy
+
+Agent Progress can show the [Beads](https://github.com/gastownhall/beads) issues of a project: its epics, and for one
+epic a map and a list of what is ready, what waits and for what. Open it from **More → Beads issues** in
+the side panel or from the **Plans** menu on the board. It only reads: it never claims, closes, edits,
+migrates or syncs an issue, and it installs nothing. Beads states are not plan progress.
+
+- **What you need.** `bd` 1.4.0, 1.4.1 or 1.4.2 as a native program on the search path of OpenChamber, and
+  a project whose Beads data is *embedded*, the default. Another release, a wrapper script or a store on a
+  Dolt server is not used, and the view says why.
+- **Without Beads nothing happens.** Before you open the view, nothing looks for `.beads` or `bd`. In a
+  project without `.beads` the view says so in one line and starts nothing. If `bd` is missing it says
+  **The bd command was not found. Install Beads, then refresh.**
+- **Your store is never given to `bd`.** Even a read-only `bd` command locks and rewrites the store. The service
+  copies its data files and runs `bd` on the copy, without your home folder, project settings or
+  hooks, and with metrics off.
+- **The copy is project data.** It lies in a folder with a random name under `beads-runs` in the
+  [service runtime folder](#the-service-runtime-folder), readable by you only on Linux and macOS, and is removed as
+  soon as the reads are done. After a crash, the next service that reads Beads removes what is older than 80 seconds.
+  To remove leftovers by hand, disable the extension first; `beads-runs` holds copies and no links.
+- **Worktrees** without Beads data of their own show the store of their main checkout and say **from the main checkout**.
+- Nothing is polled. A change made with `bd` shows after **Refresh**.
+
+The exact rules, limits and states are in the [contract](contracts.md#beads-issue-reading-additive-v2-read-revision-1).
 
 ## Data, failure and rollback
 
@@ -769,11 +799,11 @@ guide. Historical companion-update confirmations are not the managed update path
 Native filesystem protection uses existing JavaScript and ordinary Node
 filesystem calls only. No process is started for any permission check, no ACL is
 queried, applied or repaired, and no native helper, compiler or module is part of
-the runtime. The runtime's one process exception, owner-approved and the same on
-every system, is the OpenSpec read: only while answering it may the service start
-the `openspec` command, `node` when that command is a Node script, and `taskkill`
-to stop a command it started
-([below](#openspec-changes-command-permission-and-runtime-folder)); health,
+the runtime. The runtime's process exceptions are the same on every system: only
+while answering an [OpenSpec read](#openspec-changes-command-permission-and-runtime-folder)
+or a [Beads read](#beads-issues-command-and-private-copy) may the service start the
+`openspec` command, `node` when that command is a Node script, `bd`, and
+`taskkill` to stop a command it started; health,
 Setup and every permission check start nothing. State lives under the user's profile and relies on its default
 per-user permissions, like other per-user applications. This was a maintainer
 decision ([#172](https://github.com/Phototonic/openchamber-progress/issues/172)):
