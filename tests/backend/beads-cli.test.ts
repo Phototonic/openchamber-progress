@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
-  BEADS_RUNNER_LIMITS, BEADS_WINDOWS_PASSED, SCHEMA_MISMATCH_TEXT, createBeadsCommands, createBeadsResolver, judgeBdVersion,
+  BEADS_RUNNER_LIMITS, BEADS_WINDOWS_PASSED, SCHEMA_MISMATCH_TEXT, createBeadsCommands, createBeadsResolver,
   type BeadsCheck, type BeadsCommandFolder, type BeadsCommands, type BeadsCommandsOptions, type BeadsEvent, type BeadsFolderSource, type CheckedBd, type MakeBlankFolder,
 } from '../../service/beads-cli.ts';
 import { BEADS_COMMANDS, BEADS_ENVIRONMENT, BEADS_LIMITS } from '../../shared/beads.ts';
@@ -131,6 +131,9 @@ test('only the tested releases with the tested schema; the verdict is kept per p
   const reply = (data: unknown): Answers => ({ version: { out: JSON.stringify({ schema_version: 1, data }) } });
   const cases: [Answers, object][] = [
     [reply({ version: '1.4.0', latest_schema_migration: 74 }), { kind: 'ok' }],
+    // 1.4.0 and older do not name their schema.
+    [reply({ version: '1.4.0' }), { kind: 'ok' }],
+    [reply({ version: '1.3.4' }), { kind: 'refused', reason: 'version-not-tested', version: '1.3.4' }],
     [reply({ version: '1.4.3', latest_schema_migration: 74 }), { kind: 'refused', reason: 'version-not-tested', version: '1.4.3' }],
     [reply({ version: '1.3.4', latest_schema_migration: 66 }), { kind: 'refused', reason: 'version-not-tested', version: '1.3.4' }],
     [reply({ version: 'dev /secret/path', latest_schema_migration: 74 }), { kind: 'refused', reason: 'version-not-plain', version: null }],
@@ -146,18 +149,6 @@ test('only the tested releases with the tested schema; the verdict is kept per p
     }
   }
   assert.equal(bd.started().length, cases.length, 'asked once per program file');
-});
-
-test('1.4.0 and older name no schema: 1.4.0 is used, an older one is named, and a later one must say it', () => {
-  const judge = (data: unknown, schema_version = 1) => judgeBdVersion(JSON.stringify({ schema_version, data }));
-  const failed = { ok: false, reason: 'version-check-failed', version: null };
-  // As the official 1.4.0 answers.
-  assert.deepEqual(judge({ branch: 'HEAD', build: '98652e20e', commit: '98652e20e06d6e1f5d20c54533dd5640119f6bc2', version: '1.4.0' }), { ok: true, version: '1.4.0' });
-  assert.deepEqual(judge({ version: '1.3.4' }), { ok: false, reason: 'version-not-tested', version: '1.3.4' });
-  assert.deepEqual(judge({ version: 'dev' }), { ok: false, reason: 'version-not-plain', version: null });
-  for (const data of [{ version: '1.4.1' }, { version: '1.4.2' }, { version: '1.4.0', latest_schema_migration: null }, { version: '1.4.0', latest_schema_migration: '74' }, { version: '1.4.0', error: 'x' }, { version: 14 }, ['1.4.0'], null]) assert.deepEqual(judge(data), failed, JSON.stringify(data));
-  assert.deepEqual(judge({ version: '1.4.0' }, 2), failed);
-  assert.deepEqual(judge({ version: '1.4.0', latest_schema_migration: 73 }), { ok: false, reason: 'schema-not-tested', version: null });
 });
 
 test('a version check that fails is remembered for a short time only, without bd\'s words', { skip }, async t => {

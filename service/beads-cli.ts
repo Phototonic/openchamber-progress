@@ -12,7 +12,7 @@
 //   * One bad reply is a failure with a fixed reason. bd's own words are never returned, logged or put in an event.
 //   * After a read that failed or was cancelled nothing further starts.
 import {
-  BEADS_COMMANDS, BEADS_ENVIRONMENT, BEADS_LIMITS, BEADS_SCHEMA_MIGRATION, checkBdVersion, isBeadsRelease, parseBdBlocked, parseBdList, parseBdReady, parseBdStatuses, parseBdVersion,
+  BEADS_COMMANDS, BEADS_ENVIRONMENT, BEADS_LIMITS, checkBdVersion, isBeadsRelease, parseBdBlocked, parseBdList, parseBdReady, parseBdStatuses, parseBdVersion,
   type BdReads, type BdReply, type BeadsCommand, type BeadsCommandReason, type BeadsReadReason, type BeadsReason, type BeadsRelease, type BeadsStoreReason,
 } from '../shared/beads.ts';
 import {
@@ -103,22 +103,6 @@ type Refusal = BeadsCommandReason | BeadsStoreReason;
 type Verdict = ReturnType<typeof checkBdVersion>;
 type NoVerdict = Exclude<BeadsCheck, { kind: 'ok' }>;
 
-/**
- * The verdict on a version reply. bd names its store schema since 1.4.1 only. A reply that lacks nothing else is judged by its
- * version: 1.4.0 is known to use the tested schema, and an older release is named as not tested rather than as a failed check.
- */
-export function judgeBdVersion(text: string): Verdict {
-  const verdict = checkBdVersion(parseBdVersion(text));
-  if (verdict.ok || verdict.reason !== 'version-check-failed') return verdict;
-  let data: unknown;
-  try { const reply = JSON.parse(text) as { schema_version?: unknown; data?: unknown } | null; data = reply?.schema_version === 1 ? reply.data : null; } catch { return verdict; }
-  if (typeof data !== 'object' || data === null || Object.hasOwn(data, 'latest_schema_migration') || Object.hasOwn(data, 'error')) return verdict;
-  const { version } = data as { version?: unknown };
-  if (typeof version !== 'string') return verdict;
-  const byVersion = checkBdVersion({ ok: true, value: { version, schemaMigration: BEADS_SCHEMA_MIGRATION } });
-  return byVersion.ok && byVersion.version !== '1.4.0' ? verdict : byVersion;
-}
-
 export function createBeadsCommands(options: BeadsCommandsOptions = {}): BeadsCommands {
   const platform = options.platform ?? (process.platform === 'win32' ? 'windows' : 'posix');
   const observe = (event: BeadsEvent): void => { try { options.observe?.(event); } catch { /* an observer never ends a read */ } };
@@ -147,7 +131,7 @@ export function createBeadsCommands(options: BeadsCommandsOptions = {}): BeadsCo
     const made = await blank();
     if (!made.ok) return made.reason === 'conflict' ? { kind: 'conflict' } : made.reason === 'request-timed-out' ? { kind: 'ended' } : { kind: 'refused', reason: made.reason, version: null };
     let outcome: CommandOutcome<Verdict, Refusal, BeadsReadReason>;
-    try { outcome = await execute<Verdict>(prepared, 'version', made.folder, text => ({ ok: true, value: judgeBdVersion(text) })); }
+    try { outcome = await execute<Verdict>(prepared, 'version', made.folder, text => ({ ok: true, value: checkBdVersion(parseBdVersion(text)) })); }
     finally { await made.folder.release(); }
     if (runner.closing()) return { kind: 'ended' };
     if (outcome.kind === 'conflict') return outcome;
