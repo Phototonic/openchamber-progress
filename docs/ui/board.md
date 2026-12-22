@@ -19,7 +19,7 @@
 ## Layout and menus
 
 - From 820 px the list sits beside the detail. Below it, rows collapse into a chooser named by plan title and active count. Selecting a plan there brings its detail into view once, unless the reader has scrolled or moved focus.
-- The bar has search, **Filters**, **Needs you** and **Settings** (Language, Setup, Troubleshooting). Settings stays available in empty, setup and failed states.
+- The bar has search, **Filters**, **Needs you** and **Settings** (Language, Setup, Troubleshooting). Settings stays available in empty, setup and failed states. Setup or Troubleshooting opened before there is a plan stays open when the first list or the first plan arrives. Another account, store, list or plan closes it.
 - The **Plans menu** ends the list header: Select plans, Tidy, Insights, [Plans & to-dos](#plans--to-dos) and OpenSpec changes. It is painted only with the plan list. The plan's **More** holds plan actions only.
 - During search the results own navigation and the chooser is absent.
 
