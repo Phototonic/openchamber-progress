@@ -153,7 +153,7 @@ if (process.argv[2] !== '--driver') {
         const qualified = fresh.some(e => e.type === 'execute.after' && e.status === 'completed' &&
           (e.tool === 'subagent' || e.tool.startsWith('linear_save_') && e.input.mode?.startsWith('live-shape') && e.input.mode !== 'live-shape-partial' && e.input.mode !== 'live-shape-error'));
         const outgoing = fresh.filter(e => e.type === 'outgoing' && e.sessionID === session.id);
-        checkNativeCarrier(fresh.filter(e => e.type === 'note-probe'), outgoing, process.env.PROXY_CODEMODE === '1');
+        checkNativeCarrier(fresh.filter(e => e.type === 'note-probe'), outgoing, process.env.PROXY_CODEMODE === '1' ? id : undefined);
         for (const event of fresh.filter(e => e.type === 'execute.after' && e.status === 'completed')) {
           const expected = process.env.PROXY_CODEMODE !== '1' && qualified && ['subagent', 'linear_save_issue', 'linear_save_comment'].includes(event.tool);
           assert.equal(JSON.stringify(event.result.content).includes('Agent Progress note'), expected, `direct-only result carrier: ${id}`);
@@ -179,7 +179,13 @@ if (process.argv[2] !== '--driver') {
     if (process.env.PROXY_CODEMODE === '1') {
       await prompt('catalog-search', 'execute', { code: 'return search({query:"save_issue",limit:10});' });
       await prompt('inner-mutation', 'execute', { code: `return await tools.linear.save_issue({mode:"${process.env.PROXY_TYPED_REPLAY === '1' ? 'live-shape' : 'structured'}"});` });
-      assert.ok(records().some(e => e.type === 'execute.after' && e.tool === 'linear_save_issue' && e.id === 'inner-mutation' && e.status === 'completed'), 'real Code Mode inner hook required, not merely completed wrapper');
+      const ran = records().filter(e => e.type === 'execute.after' && e.sessionID === session.id);
+      const wrapper = ran.find(e => e.tool === 'execute' && e.id === 'inner-mutation');
+      const inner = ran.filter(e => e.tool === 'linear_save_issue' && e.status === 'completed');
+      assert.equal(inner.length, 1, 'real Code Mode inner hook required once, not merely completed wrapper');
+      assert.equal(wrapper?.status, 'completed'); assert.equal(inner[0].messageID, wrapper.messageID, 'the inner call belongs to the message that ran the script');
+      assert.equal(inner[0].agent, wrapper.agent, 'and to the same actor');
+      console.log('inner-call-id', inner[0].id === wrapper.id ? 'shared' : 'own');
       if (activated) await prompt('unknown-wrapper-call', 'execute', { code: 'return await tools.linear.unknown_alias({});' });
     } else if (process.env.PROXY_TYPED_REPLAY === '1') {
       if (activated) {

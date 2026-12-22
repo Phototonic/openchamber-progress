@@ -10,18 +10,20 @@ export function probeResult(event: any, record: (value: any) => void) {
       : content === undefined ? JSON.stringify(event.result.output) + PROBE_NOTE
       : [...content, { type: 'text', text: PROBE_NOTE }] };
   }
-  record({ type: 'note-probe', tool: event.tool, id: event.id, messageID: event.messageID, before, after: event.result });
+  record({ type: 'note-probe', tool: event.tool, id: event.id, sessionID: event.sessionID, messageID: event.messageID, before, after: event.result });
 }
 
-export function checkNativeCarrier(probes: any[], requests: any[], codeMode = false) {
+/** `wrapper` is the provider's id of the one `execute` call that ran the probed calls: a script's inner call shares it on
+ * older hosts and has an id of its own from OpenCode 2.4.3, so the inner id does not say which message carries the value. */
+export function checkNativeCarrier(probes: any[], requests: any[], wrapper?: string) {
   const messages = requests.flatMap(request => request.prompt ?? []).filter(message => message.role === 'tool')
     .flatMap(message => message.content ?? []);
   for (const probe of probes) {
     assert.deepEqual(probe.after.output, probe.before.output, 'structured result survives replacement');
     assert.deepEqual(probe.after.metadata, probe.before.metadata, 'metadata survives replacement');
-    const delivered = messages.find(message => message.toolCallId === probe.id);
+    const delivered = messages.find(message => message.toolCallId === (wrapper ?? probe.id));
     assert.ok(delivered, `provider received result for ${probe.tool}`);
-    if (codeMode) {
+    if (wrapper) {
       assert.ok(!JSON.stringify(delivered).includes(PROBE_NOTE.trim()), 'inner content note cannot be a carrier');
       assert.deepEqual(JSON.parse(delivered.output.value), probe.before.output, 'script returns unchanged structured data');
     } else if (process.env.RESULT_NOTE_PROBE === '1') {
