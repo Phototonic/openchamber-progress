@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
-import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
+import type { ViewContext, ViewSpec } from '../../ui/shared/view-context.ts';
 import type { LiveSnapshot } from '../../ui/shared/live.ts';
 import type { PlanView } from '../../ui/shared/model.ts';
 import { HEALTH, docRef, envelope, planPage, plansPage, setupRead, summary } from './fixtures.ts';

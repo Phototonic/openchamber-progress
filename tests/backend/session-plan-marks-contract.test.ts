@@ -46,8 +46,8 @@ test('SDK derives only marks and requires approval for the expanded grant set', 
   const { old, next } = manifestPair(parseManifestJson);
   const previous = requestedGuestCapabilities(old);
   const requested = requestedGuestCapabilities(next);
-  assert.deepEqual([...previous].sort(), ['opencodePlugin', 'service', 'sessions']);
-  assert.deepEqual([...requested].sort(), ['marks', ...[...previous].sort()]);
+  assert.deepEqual([...previous].sort(), ['knowledge', 'opencodePlugin', 'service', 'sessions', 'workflows']);
+  assert.deepEqual([...requested].sort(), ['marks', ...previous].sort());
   assert.ok(isGuestApproved({ requested: previous, granted: previous }));
   assert.ok(!isGuestApproved({ requested, granted: previous }));
   assert.ok(isGuestApproved({ requested, granted: requested }));

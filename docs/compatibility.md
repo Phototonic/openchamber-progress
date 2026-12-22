@@ -18,10 +18,10 @@ contributors are in [CONTRIBUTING.md](../CONTRIBUTING.md#local-development).
 
 | Part | Version |
 | --- | --- |
-| OpenChamber | 2.8.2 or later. The installer enforces it. |
+| OpenChamber | 2.10.2 or later. An older one refuses the package and keeps the installed version; 2.8.2 does so with an [unclear message](setup.md#approve-new-permissions-after-an-update). |
 | OpenCode | 2.2.4 or later |
-| Build SDK | exactly `@openchamber/sdk` 2.9.0 |
-| Companion build | exactly `@opencode/plugin` 2.4.5 |
+| Build SDK | exactly `@openchamber/sdk` 2.11.1 |
+| Companion build | exactly `@opencode/plugin` 2.5.1 |
 
 - The versions are separate values. A newer build SDK does not raise the OpenChamber floor, and a newer
   plugin package does not raise the OpenCode requirement.
@@ -34,31 +34,29 @@ contributors are in [CONTRIBUTING.md](../CONTRIBUTING.md#local-development).
   certifies desktop builds, macOS, a relay, a remote host or a physical phone. The owner accepted the
   phone surfaces for release without a physical-phone check first.
 
-### Build SDK newer than the host floor
+### Build SDK and host floor
 
-Guests and service keep to the 2.8.2 host protocol. An offline comparison sent this extension's calls
-through both SDK versions and read them with the 2.8.2 schema:
+The floor is 2.10.2, the first OpenChamber version that knows both the project knowledge and the workflow run
+permission. The build SDK is 2.11.1. Compare a newer SDK's messages with the floor's schema, and do not call a newer
+feature without a fallback.
 
-- Loading sends one message without being asked, `hello`. Nothing else follows a 2.8.2 `ready`.
-- The one difference is an undefined `messageId` in `open-session`, which 2.8.2 drops.
-- Both manifest parsers read the manifest the same way and derive the same grants.
-- The extension calls no feature added after 2.8.2. Do not add such a call without a fallback.
+2.11.1 adds one message this extension sends: `status-summary`, the text beside a folded section. It is sent only when the
+host reports `features.statusSummary`. OpenChamber 2.10.2 does not, so it is never asked and shows the title alone, as
+before. See [Folded](ui/work-status.md#folded). The manifest uses nothing that is new in 2.11.
 
 ### Companion build newer than the oldest OpenCode
 
-The companion bundles small parts of `@opencode/plugin` 2.4.5 and still targets OpenCode 2.2.4. Every
+The companion bundles small parts of `@opencode/plugin` 2.5.1 and still targets OpenCode 2.2.4. Every
 hook, event and registration it uses exists in 2.2.4. It does not read the optional tool details that
-newer versions add. The activation tests pass on both adapters, with a fake host.
-
-Both comparisons are contract checks, not host runs. Before a release, run the
-[host gates](../CONTRIBUTING.md#package-and-integration-checks).
+newer versions add. The [host release rehearsal](#host-release-rehearsal) runs it on 2.2.4.
+OpenChamber 2.10.2 itself is built with OpenCode 2.5.1 and also starts 2.2.4.
 
 ### Host release rehearsal
 
 [`bun run verify:host`](../CONTRIBUTING.md#rehearse-a-release-on-real-hosts) ran on Linux x64 on
-2026-12-22 against `dev` source for 1.12.2, updating from 1.12.0, with official release builds and
-without a network, browser or model. **OpenChamber 2.8.2 with OpenCode 2.2.4** (the oldest pair) and
-**OpenChamber 2.9.0 with OpenCode 2.4.5** each passed all 17 checks: folder, ZIP and Git installers,
+2026-12-22 against a test build of the 1.13 source, numbered 1.13.0 and updating from 1.12.2, with official
+release builds and without a network, browser or model. **OpenChamber 2.10.2 with OpenCode 2.2.4** (the oldest pair) and
+**OpenChamber 2.11.1 with OpenCode 2.6.6** each passed all 17 checks: folder, ZIP and Git installers,
 first install, update and uninstall on a running host, the native-only backend tests, and refusal of
 three damaged packages. The browser interface, desktop builds, Windows and macOS are not covered.
 
@@ -86,21 +84,39 @@ uses the real installer with one local repository. It does not certify network p
 Git server. The README gives a Git URL to copy, not an install button, because GitHub removes links with a
 custom scheme.
 
+### Project knowledge and workflow runs
+
+Both need OpenChamber 2.10.2 and one new approval; see
+[Approve new permissions after an update](setup.md#approve-new-permissions-after-an-update) and
+[Host permissions](contracts.md#host-permissions). Seen on isolated 2.10.2 web:
+
+- Approval is all or nothing. After the update the whole extension is off until the user approves it again:
+  no icon, board, service, companion or marks. The only sign is **Needs approval** on its card. To approve,
+  open **Settings → Extensions → Agent progress → Review permissions → Allow and enable**.
+- Workflow runs are `unavailable` while the workflow feature is off, and for a session on a paired machine
+  they are not supported.
+- A run opens in the Workflows panel from the sidebar and beside the full page, which stays open. OpenChamber
+  refuses a run of another project than the open chat's, and any run while the full page covers a Workflows
+  panel docked at the bottom. **Open session** leads out of both.
+- After a restart of OpenChamber or OpenCode, a run can stay on Running with nothing working on it.
+- Changing one frame's project, session or server can end its subscriptions without a message.
+- Step progress of a plan that an agent edits as a file appears on the next change in Project knowledge,
+  window focus or reconnect.
+
 ### Turn observation approval
 
 An update from a version without the turn subscription widens **Run a local service**: OpenChamber may
 tell the service that a turn starts, finishes or fails in any project. It is metadata only and does not
 ask to **Read what the agent says in the background**. Choose **Review permissions → Allow and enable**.
-Deferring does not roll back the update or restore the old approval, so views that need the service may
-be unavailable until then. Older services omit the note and older readers ignore it. Removing the feature
-leaves only a disposable cache; reports and the Store schema need no rollback.
+Deferring does not roll back the update or restore the old approval, so the extension stays off until
+then. Older services omit the note and older readers ignore it. Removing the feature leaves only a disposable cache; reports and the Store schema need no rollback.
 
 ### Sidebar marks
 
-OpenChamber derives the `marks` capability from `contributes.marks`. An update from 1.8.0 asks for one
-approval; deferring keeps the update without marks. Marks exist only while the service runs. The host
+OpenChamber derives the `marks` capability from `contributes.marks`. It is part of the
+one approval. Marks exist only while the service runs. The host
 removes them when it stops the service, and the service rebuilds them from a fresh read. Known limits,
-seen on isolated 2.8.2 web:
+first seen on isolated 2.8.2 web:
 
 - In the compact sidebar row the host's hover buttons cover the marks, so a pointer cannot hover or
   click them. Keyboard focus shows the tooltip.
@@ -140,8 +156,11 @@ Normal setup approves **Add a plugin to OpenCode** and then chooses a private St
   does not prove which cached copy ran.
 - **Expected version.** After an update, the service publishes the new expected companion version on its
   first ordinary data read. Status reads made only by Setup can show the old one until then.
-- **Not now** on a new permission leaves the new files installed and the new permission refused. It is
-  neither a rollback nor a promise that old code runs.
+- **Not now** on a new permission leaves the new files installed and the whole extension off. It is not a
+  rollback: the old version does not come back.
+- **Between a Git update and the new approval** the host hides every entry and mark, unloads the companion
+  and stops the old service, but keeps the permissions it had granted. On 2.10.2 a direct call to the host's
+  service route can therefore still start the new service. Nothing the user sees makes that call.
 - **Update offers.** The host decides them. A fixed tag or branch does not follow others, a new commit
   with the same version gives no offer, and a check installs nothing. A failed update keeps the old
   bytes and state. Agent Progress makes no version request of its own. The compatibility route from
@@ -150,6 +169,7 @@ Normal setup approves **Add a plugin to OpenCode** and then chooses a private St
 The real web journeys run with `tests/fixtures/managed-companion-host.ts` and
 `tests/fixtures/native-extension-updates-host.ts`, each with a fresh synthetic home, a loopback-only
 network and a scripted provider. They passed on Linux web, not on desktop or Windows.
+The update journey starts from the released 1.12.2 package, so the repository needs its `v1.12.2` tag.
 
 ## Real-host checks
 
@@ -169,9 +189,22 @@ Rules for every run against a real host:
 
 ### Report tool presentation
 
-The host shows reports in chat with the extension's neutral label. A richer subtitle is deliberately not
-offered: the receipt alone cannot tell an effective call from a same-status call, and a refused capture
-is known only from a later read. See [report calls in chat](ui/summaries-sessions.md#report-calls-in-chat).
+The host shows reports in chat with the extension's neutral label, followed for a saved report by the plan title
+and its recorded count. A saved report opens to a host-drawn card
+with the plan title, its recorded count and **Open**. The card says nothing about what the report achieved:
+the receipt alone cannot tell an effective call from a same-status call, and a refused capture is known only
+from a later read. See [report calls in chat](ui/summaries-sessions.md#report-calls-in-chat).
+
+Seen on isolated 2.10.2 web with OpenCode 2.5.1 and scripted calls:
+
+- The card sits inside the expanded row, below the call's input. Saved reports have it; staged uploads, reads,
+  delegations, refusals and an older stored answer show the host's plain result without **Open**.
+- While the extension is disabled or waits for approval, the host applies none of its rules: every report is the
+  host's own row, without a card or **Open**.
+- A Code Mode script cannot call the report tool, so no wrapped result reaches the card.
+- A second click on the same card, after another plan was chosen in the open rail, changes nothing: the host
+  sends the same item again and its public message has no click ID.
+- The phone layout and a panel in its own window follow the card. A mini chat shows the card without **Open**.
 
 ### Plan composer fixture coverage
 
@@ -182,8 +215,8 @@ OpenChamber adds a plan mention as an inline link, and adds nothing when a row h
   HTTP request.
 - The chip shows a short opaque ID and the title, never the local source or plan key.
 
-The [driver](../tests/browser/plan-composer-qa.ts) passed 27 of 27 checks at `7ce9cad` on isolated Linux
-web OpenChamber 2.8.2 with OpenCode 2.2.7. It covers the `@` rows, text resolved at selection, a removed
+The [driver](../tests/browser/plan-composer-qa.ts) passed 28 of 28 checks on isolated Linux web OpenChamber
+2.10.2 with OpenCode 2.2.4, and 2.11.1 with OpenCode 2.6.6. It covers the `@` rows, text resolved at selection, a removed
 target, both session actions, appending to a draft, switching chats during a read, a service refusal, a
 withdrawn permission and the text actually sent. To run it:
 
@@ -200,8 +233,16 @@ makes one scripted send. The bindings are fixture setup, not proof of discovery 
 
 To check refusal on a host below the floor, run
 `scripts/verify-host-package.ts <candidate-folder> --expect-refusal` with `AGENT_PROGRESS_HOST_MODULE`
-set to the older host's unmodified `install.js`. The folder and the ZIP must both get `host-too-old` with
-the declared floor, and nothing may be registered.
+set to the older host's unmodified `install.js`. The folder and the ZIP must both get exactly the refusal
+that version gives, and nothing may be registered:
+
+| Host | Refusal |
+| --- | --- |
+| 2.8.2 | `invalid-manifest` with its own list of permissions; it does not name a version |
+| 2.9.0 to 2.10.1 | `host-too-old` with `2.10.2` |
+
+The real 2.8.2 and 2.9.0 installers were run; the others were checked with their published SDK's manifest
+reader. [`host-refusal.ts`](../scripts/host-refusal.ts) holds these answers and rejects any other.
 
 ### Current native sub-agent regression
 
@@ -263,10 +304,10 @@ and the [backend guide](backend.md#openspec-change-reading). What a person must 
 
 The manifest declares `exec: ["openspec", "node", "taskkill"]`. The host shows the list and compares the
 approved scope as a whole, so an installation approved for a release without it reviews permissions once.
-Until then the new files are installed and the service is refused. The list is shown for review; it does
+Until then the new files are installed and the extension is off. The list is shown for review; it does
 **not** confine the process, so the service enforces its own limits and must not rely on the list.
 `taskkill` is listed on every system but runs only on Windows. `tests/backend/openspec-grant-scope.test.ts`
-passed against an extracted 2.8.2 host package. The review in a native desktop session is not verified.
+passed against an extracted 2.10.2 host package. The review in a native desktop session is not verified.
 
 ### Tested releases and how a release enters
 
@@ -531,12 +572,24 @@ without a report. Restricted tools and unproved ancestry or source still get no 
 ### Session action
 
 The session action uses the open-mode panel item and needs no extra permission. It pins the clicked
-session after checking its source and location. The SDK gives no ID per click, so repeating the same
-action while the rail is open may not pin again until the host clears the item. OpenChamber 2.8.2 clears
-it when the rail closes. **Show current session** resets the scope without a host write or saved state.
+session after checking its source and location. OpenChamber clears the item when the rail
+closes, so opening the panel normally follows the current chat. While the rail stays open, **Show current
+session** is the way back.
+
+From 2.10 the host ties the open rail to the clicked session: `ready.session` names that session, not the
+visible chat, until the rail is opened normally again. The SDK has no other source for the visible chat. The
+button therefore calls `openSurface` for this panel, which OpenChamber documents as opening it the way its
+rail icon does; on 2.10.2 and 2.11.1 that ends the tie and sends the visible chat. The call acts on the
+pinned session's own project. If another project is on screen, it succeeds without effect, and the panel
+tells the user to close and reopen it. This limit has no upstream issue.
+
+If the host reloads the panel while it is tied, for example after its permissions were withdrawn and given
+back, it keeps the tie but no longer sends the item. The panel then shows the clicked session without saying
+so, and cannot tell. Closing and reopening it ends the tie. Clicking a mention or a report card also ends it.
 See [session entry](ui/summaries-sessions.md#native-session-entry-and-optional-host-context). Agent and
-resource titles from the host are information, not authority. There is no link to Workflows, because the
-SDK gives no supported destination.
+resource titles from the host are information, not authority. The session menu has no link to Workflows, because the
+SDK can open one known run but not the Workflows list. A session's runs are opened from
+[Workflow runs](ui/workflow-runs.md).
 
 ### Labelled delegation rollback
 

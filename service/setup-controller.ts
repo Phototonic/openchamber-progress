@@ -13,6 +13,7 @@ import { setupSuggestions, type HostPathContext } from './suggestions.ts';
 import { windows, windowsPath, privatePaths, privateDirectory, isOwned, syncFile, syncDirectory, PlatformError, platformErrorCode, sameWindowsDirectory, sameWindowsObject,writerTarget,requirePlatformStoreFence } from '../shared/platform.ts';
 import {SetupRequestWorker,withSetupWriter,type SetupWorkerRequest,type SetupWorkerHealth} from './request-worker.ts';
 import {setupWriterTargets} from './writer-fence.ts';
+import {StorageCare} from './storage-care.ts';
 
 type ManagedCandidate={review:ManagedReview;binding?:Binding;targets:Targets;record?:MigrationRecord;legacy?:ReturnType<typeof legacyMigration>};
 
@@ -46,6 +47,7 @@ export class SetupController {
   private worker?:SetupRequestWorker;
   private readonly workerEntry:URL;
   private workerHealth?:SetupWorkerHealth;
+  readonly storage:StorageCare;
   get managed(){return !!this.managedEnv;}
   writerTargets(body?:unknown):string[] {
     const root=(body as {storeRoot?:unknown}|undefined)?.storeRoot;
@@ -70,7 +72,7 @@ export class SetupController {
   lastMigrationFailure() { return this.lastAction?{...this.lastAction}:undefined; }
   constructor(privateFile: string | { env: NodeJS.ProcessEnv }, readonlyPayload: () => Payload, _legacyDefault?:string, suggestionContext?:HostPathContext,
     workerEntry:URL=new URL('./main.ts',import.meta.url)) {
-    this.workerEntry=workerEntry;
+    this.workerEntry=workerEntry;this.storage=new StorageCare(this,workerEntry);
     this.readonlyPayload=readonlyPayload;this.suggestionContext=suggestionContext;
     if(typeof privateFile !== 'string') {
       // Listening and host liveness must not wait on filesystem validation. No
@@ -103,7 +105,9 @@ export class SetupController {
   /** The first managed data admission may publish the package expectation.
    * Coordinate that existing write with migration/capture; subsequent reads
    * cannot publish it and retain their ordinary synchronous admission path. */
-  async currentForRequest() {
+  async currentForRequest():Promise<ReturnType<SetupController['current']>> {
+    // Opening the Store now would only hold up every request of the service for SQLite's own wait.
+    if(this.storage.compacting&&await this.storage.rewriting())return {store:undefined,error:'busy',configured:true};
     return this.managedEnv&&this.expectationPending?withSetupWriter(()=>this.current(),this.writerTargets()):this.current();
   }
   /** Last admission observation only. This snapshot grants no filesystem authority. */

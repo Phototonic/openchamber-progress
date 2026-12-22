@@ -5,7 +5,7 @@ import type { SessionPlanMarkPayload, SessionPlanMarkPresentation, SessionPlanMa
 export type SessionPlanMarkLanguage = 'en' | 'ru' | 'zh-CN';
 
 /**
- * Host icon (Remixicon name present in OpenChamber 2.8.2's guest icon set) and theme tone per reported state.
+ * Host icon (Remixicon name present in OpenChamber's guest icon set) and theme tone per reported state.
  * Each state has its own silhouette, so the mark never depends on colour alone. The shapes avoid the host's
  * own row indicators (shield, question, error-warning, circle, checkbox-circle, target, pushpin), and the
  * active-but-calm state stays neutral so it is not read as the host's live "running" blue.

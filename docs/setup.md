@@ -2,7 +2,7 @@
 
 ## Install, review, confirm
 
-Use **OpenChamber 2.8.2 or later**. Older hosts refuse this distribution; use an
+Use **OpenChamber 2.10.2 or later**. Older hosts refuse this distribution; use an
 earlier Agent Progress release supported by your host if you cannot update
 OpenChamber. Install Agent Progress through **Settings →
 Extensions**, using the repository Git URL or a release ZIP. No consumer build,
@@ -10,7 +10,13 @@ dependency installation or permanent global plugin is needed. Git installs execu
 the committed JavaScript. The extension contributes `build/companion`, including
 the existing report tool, inline skill and native guidance.
 
-Approval includes **Add a plugin to OpenCode** and **Allow and enable**. Plugin
+OpenChamber lists every permission in one dialog; **Allow and enable** approves all
+of them, and without it nothing of the extension runs. The dialog includes **Read
+project plans and todos** and **See workflow runs**. Agent Progress reads these only
+for the project and session on screen and changes nothing in them. Notes and agent
+memory stay private. See [what each permission is for](contracts.md#host-permissions).
+
+The dialog also includes **Add a plugin to OpenCode**. Plugin
 code runs inside OpenCode with the account's full access, like the extension's
 service. Declining approval or a host policy refusal is not bypassed. Installation
 approval alone does not authorize selecting existing progress data. Reports are
@@ -206,8 +212,9 @@ hint still runs the full fresh path and filesystem checks, including canonical
 presence checks, before offering a review or writing. Invalid metadata without a
 migration hint retains its precise ownership/path refusal; step inspection
 diagnoses metadata behind a migration hint.
-Ordinary Setup reads are bounded and read-only; absent operation progress is
-omitted, not null. Concurrent identical Setup reads share one in-flight status run
+Ordinary Setup reads are bounded and read-only, with one exception: SQLite may
+finish the rollback of a commit whose process was killed (see "Opening Store
+files" in [backend](backend.md)). Absent operation progress is omitted, not null. Concurrent identical Setup reads share one in-flight status run
 and its budget, never a completed result; a read during a mutation still refuses.
 Ordinary capture enable/disable shares the writer fence.
 When `managedMigrationSteps: 1` is advertised, Setup uses authenticated, bodyless
@@ -426,22 +433,43 @@ rules. There is no independently selected normal-path companion version or
 per-companion-update confirmation. Use **Settings → Extensions → Check for updates**
 (the icon is labelled **Check installed extensions for updates**), then the
 extension's **Update** action when **Update available** appears. Checking alone
-does not install. On tested web 2.7.1, reopening Settings reuses a cached successful
-check; an explicit check fetches again. The one-hour cache boundary was verified
-with the host's module-clock input, not an hour-long browser wait.
+does not install. Reopening Settings reuses a successful check for up to one hour;
+an explicit check fetches again (`packages/web/server/lib/guests/updates.ts:20,326`
+at OpenChamber tag `v2.8.2`).
 
 The ordinary unchanged-permission Git update needed no new approval and retained
 grants, scopes, installation storage, device language, private binding and history.
 Synthetic host account/settings records and the paused flag were retained too;
 this is not real integration/OAuth retention certification. Paused-state retention
 was additionally checked through an explicit updater-module call, not a UI offer.
-When an update requests an added capability, the host opens its approval dialog.
-**Not now does not roll back the package**: in the tested host the new files/version
-were already installed, while the new capability remained ungranted and its use
-was refused. **Review permissions → Allow and enable** grants it later. The
-release that adds OpenSpec reading is such an update: it widens the declared
-programs, so it needs the one review described in
-[OpenSpec changes](#openspec-changes-command-permission-and-runtime-folder).
+An update that asks for more needs one new approval, described next.
+
+### Approve new permissions after an update
+
+Version 1.13.0 needs OpenChamber 2.10.2 or later and asks for two more permissions: **Read project plans and todos** and
+**See workflow runs**. An update from a version before OpenSpec reading also adds the
+[programs the service may start](#openspec-changes-command-permission-and-runtime-folder).
+OpenChamber approves an extension as a whole, so **after the update Agent Progress is
+off until you approve it again**. When you press **Update** in Settings, OpenChamber
+opens the review straight away. If you closed it, or updated another way:
+
+1. Open **Settings → Extensions**. The **Agent progress** card says **Needs approval**.
+2. Open the card and choose **Review permissions**.
+3. Read the list and choose **Allow and enable**. The icon, the board and reporting come
+   back with your earlier plans. No new Setup is needed.
+
+Until then the sidebar icon, the board, the Work status section and the sidebar marks are
+gone. An Agent Progress panel that was open during the update only says **Loading...**.
+Agents cannot report, and what they do meanwhile is not recorded, so update when no agent
+is in the middle of a plan. **Not now** changes nothing else: the new version stays
+installed, the old one does not come back, and your progress history stays on disk.
+
+**Update OpenChamber to 2.10.2 or later first.** An older OpenChamber refuses the new
+version. OpenChamber 2.9.0 and later say which version is needed. OpenChamber 2.8.2 does
+not: its answer is only a list of permissions, starting with `contributes.capabilities may
+list`. Both mean the same: update OpenChamber, then try again. Until you do, the Agent
+Progress version you already have keeps working. The exception is a folder that you replace
+in place: change its files only after OpenChamber is updated.
 
 Agent Progress does not fetch version metadata or display its own update notice.
 The temporary update endpoint is no longer served. An older frame treats the 404
@@ -453,7 +481,8 @@ separate.
 Package versions are independent of protocol/schema 2. A development checkout can
 share a version label with a release; labels alone do not prove identical bytes.
 
-In the isolated web 2.7.1 Git journey, replacement stopped the old service process;
+In an isolated web Git journey, run on a host older than today's floor and not repeated
+on 2.8.2, replacement stopped the old service process;
 subsequent access started a new one with retained progress. The continuously open
 board got a new package execution context; rail and Work Status were checked on
 subsequent access with matching counts. This is not proof that every session or
@@ -508,11 +537,8 @@ The release that adds OpenSpec reading declares the programs the service may
 start: `openspec`, `node` and `taskkill`. OpenChamber shows all three in its
 approval dialog under **Run a local service**. Because the host compares the
 approved scope as a whole, an installation approved for an earlier release must
-choose **Review permissions → Allow and enable** once after updating. Until it
-does, the host refuses the service and the progress views show their ordinary
-service-unavailable state, not an empty library; **Not now** does not roll the
-package back. The extension asks for no approval of its own, and no other host
-capability is added.
+[approve once more after updating](#approve-new-permissions-after-an-update).
+The extension asks for no approval of its own.
 
 What is actually started, and the only thing, is:
 
@@ -634,7 +660,9 @@ contain sensitive text and paths. Treat stores, backups and screenshots as priva
 Disable/removal does not purge or securely erase anything. Explicit archive/restore
 and confirmed permanent plan deletion are separate progress-view actions; original
 plan files remain untouched. First cleanup creates a private recovery snapshot.
-Deletion does not erase backups, journals or free pages. Preserve cleanup guards,
+Deletion does not erase backups, journals or free pages. **Storage** in Setup can
+compact the database, which keeps all history and frees that space, and can
+permanently remove the recovery snapshots after a confirmation. Preserve cleanup guards,
 tombstones and run records through rollback; never reset schema or automatically
 restore a snapshot to undo cleanup.
 
@@ -715,7 +743,7 @@ Follow [CONTRIBUTING](https://github.com/Phototonic/openchamber-progress/blob/ma
 for full-history disposable CI, nine-entry parity, SDK validation and release policy.
 Never clear existing archives to make CI run. Actual host folder/ZIP/Git and native
 runtime gates remain separate from portable checks. Use the isolated
-OpenChamber 2.8.2 web package's `build/server/lib/guests/install.js` for the
+OpenChamber 2.10.2 web package's `build/server/lib/guests/install.js` for the
 positive installer gates.
 
 ```sh
@@ -775,10 +803,10 @@ is accepted as it is.
 Managed service construction and health do no legacy payload/Store preflight.
 Every request and every mutation boundary repeats its path and object checks; no
 result survives a request. The host's liveness deadline is separate from the
-setup deadlines. OpenChamber 2.7.1 also limits both the guest bridge and service
-proxy to **20 seconds** per request (`packages/sdk/src/contract.ts:499`,
-`host.ts:607-618`, and `packages/web/server/lib/guests/service.js:725,832,855-856`
-at tag `v2.7.1`). Migration and fresh setup run as separate inspection pages and
+setup deadlines. OpenChamber also limits both the guest bridge and service
+proxy to **20 seconds** per request (`packages/sdk/src/contract.ts:380`,
+`host.ts:521-534`, and `packages/web/server/lib/guests/service.ts:574,667`
+at tag `v2.8.2`). Migration and fresh setup run as separate inspection pages and
 confirmed steps. The 17-second work and 18-second response deadlines sit below the
 host limit; the undelayed runner gates each request at eight seconds. The native
 suite also exercises pause/reopen/resume, and an independent observer asserts

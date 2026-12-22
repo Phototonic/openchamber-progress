@@ -4,7 +4,7 @@ import { findPackageJSON } from 'node:module';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { createServiceHost, ServiceHostError, type ServiceMark } from '@openchamber/sdk';
+import { createServiceHost, ServiceHostError, requestedGuestCapabilities, type ServiceMark } from '@openchamber/sdk';
 import { parseManifestJson } from '@openchamber/sdk/schemas';
 import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
 import { managedBindingFile } from '../../shared/managed-binding.ts';
@@ -294,7 +294,7 @@ test('201 committed sessions coalesce through the SDK at 60 changed writes/rolli
   ]);
   let token = 'synthetic-live';
   const guest = { ...manifest.manifest.contributes, id: 'fixture-progress', enabled: true,
-    capabilityGrants: ['marks', 'sessions', 'opencodePlugin', 'service'] };
+    capabilityGrants: requestedGuestCapabilities(manifest.manifest.contributes) };
   const guestIdOfToken = (candidate: string) => candidate === token ? guest.id : null;
   const registry = createGuestMarks({ guestIdOfToken });
   let now = MARK_TIME;

@@ -13,10 +13,17 @@ import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { EARLIER_STEP, entryChip, rosterFor, subagentQuantity, type Ran, type Roster, type RosterInput, type RosterNote, type SubagentChip, type SubagentEntry, type SummaryPart } from './subagents.ts';
 import type { RunsPanel } from './runs.ts';
 import type { FooterRetry } from './inbox-view.ts';
+import { recovers } from './focus-handoff.ts';
+import { partRecovery } from './notices.ts';
 import { bindOverlayEntry, sheetPanel, type OverlayOwner } from './overlay.ts';
 import { sessionFallback } from './live.ts';
 
-export interface SubagentsView extends RosterInput { surface: 'panel' | 'page'; env: Env }
+export interface SubagentsView extends RosterInput {
+  surface: 'panel' | 'page';
+  env: Env;
+  /** The OpenChamber workflow run a child belongs to, by its exact session ID (workflow-runs.ts), and how to show it. */
+  workflow?: { nameOf: (sessionId: string) => string | null; show: () => void };
+}
 
 /** Run request of one root with the plan in scope (useful view); the plan's cleanup generation fences it. */
 export const runClaim = (read: { storeId: string; binding: { sourceId: string | null; verified: boolean }; captureEnabled: boolean }, root: string, plan: { sourceId: string; id: string; cleanup?: { revision: number } }) => ({
@@ -32,7 +39,7 @@ const EN = {
   history: 'From the host’s session history: the session’s last completed run, not a specific dispatch.',
   host: 'What OpenChamber lists for this session now.',
   },
-  chip: { waiting: 'Waiting for you', running: 'Running', failed: 'Failed', interrupted: 'Interrupted', finished: 'Finished', unknown: 'Unknown', idle: 'Idle', unconfirmed: 'Not confirmed' } as Record<SubagentChip, string>,
+  chip: { waiting: 'Waiting for you', running: 'Running', failed: 'Failed', interrupted: 'Interrupted', finished: 'Finished', unknown: 'Unknown', idle: 'Idle', unconfirmed: 'Not confirmed', replaced: 'Replaced' } as Record<SubagentChip, string>,
   claim: { done: 'done', partial: 'partly done', blocked: 'blocked' },
   status: { pending: 'not started', working: 'in progress', blocked: 'blocked', done: 'done', skipped: 'skipped' },
   after: (d: string) => ` · ${d} after launch`, took: (d: string) => ` · took ${d}`,
@@ -47,6 +54,7 @@ const EN = {
   from: (parent: string, _parentTitleSuffix?: string) => `from ${parent}`,
   /** Hidden between the title, the chip and the line beneath, so a summary reads as separate parts. */
   separator: ', ',
+  workflow: 'Workflow', inWorkflow: (name: string) => `in ${name}`,
   unmatched: ' · not matched to one run', open: 'Open', openSession: (title: string, suffix?: string) => `Open session ${suffix ?? title}`,
   history: 'from session history', ran: 'Run', says: 'Says', task: 'Task', noLink: 'No link to this plan recorded',
   recordedTip: 'Runs recorded for this session and its sub-agents. A finished run is not a finished task.',
@@ -73,7 +81,7 @@ const EN = {
 };
 const RU: typeof EN = {
   source: { event: 'Состояние запуска из OpenChamber.', dispatch: 'OpenChamber ещё не подтвердил результат.', history: 'Последний завершённый запуск сессии, не обязательно для этой задачи.', host: 'Что OpenChamber сейчас показывает для этой сессии.' },
-  chip: { waiting: 'Ждёт вас', running: 'Выполняется', failed: 'Ошибка', interrupted: 'Прерван', finished: 'Завершён', unknown: 'Неизвестно', idle: 'Бездействует', unconfirmed: 'Не подтверждён' },
+  chip: { waiting: 'Ждёт вас', running: 'Выполняется', failed: 'Ошибка', interrupted: 'Прерван', finished: 'Завершён', unknown: 'Неизвестно', idle: 'Бездействует', unconfirmed: 'Не подтверждён', replaced: 'Заменён' },
   claim: { done: 'выполнено', partial: 'частично выполнено', blocked: 'заблокировано' },
   status: { pending: 'ожидает', working: 'в работе', blocked: 'заблокирована', done: 'выполнена', skipped: 'пропущена' },
   after: d => ` · ${d} после отправки`, took: d => ` · длительность ${d}`,
@@ -85,6 +93,7 @@ const RU: typeof EN = {
   started: 'начат ', updated: 'обновлён ',
   from: (parent, suffix) => `из ${suffix ? sessionFallback(suffix, 'ru', 'genitive') : `сессии ${parent}`}`,
   separator: ', ',
+  workflow: 'Рабочий процесс', inWorkflow: name => `в процессе ${name}`,
   unmatched: ' · не сопоставлено с отдельным запуском', open: 'Открыть',
   openSession: (title, suffix) => suffix ? `Открыть ${sessionFallback(suffix, 'ru', 'accusative')}` : `Открыть сессию ${title}`,
   history: 'из истории сессии', ran: 'Запуск', says: 'Сообщает', task: 'Задача', noLink: 'Связь с этим планом не записана',
@@ -112,7 +121,7 @@ const RU: typeof EN = {
 };
 const ZH: typeof EN = {
   source: { event: 'OpenChamber 提供的运行状态。', dispatch: 'OpenChamber 尚未确认结果。', history: '该会话最后一次完成的运行，不一定属于此任务。', host: 'OpenChamber 当前为此会话列出的状态。' },
-  chip: { waiting: '等待你处理', running: '运行中', failed: '失败', interrupted: '已中断', finished: '已结束', unknown: '未知', idle: '空闲', unconfirmed: '未确认' },
+  chip: { waiting: '等待你处理', running: '运行中', failed: '失败', interrupted: '已中断', finished: '已结束', unknown: '未知', idle: '空闲', unconfirmed: '未确认', replaced: '已取代' },
   claim: { done: '已完成', partial: '部分完成', blocked: '受阻' },
   status: { pending: '未开始', working: '进行中', blocked: '受阻', done: '已完成', skipped: '已跳过' },
   after: d => ` · 派发后 ${d}`, took: d => ` · 耗时 ${d}`,
@@ -124,6 +133,7 @@ const ZH: typeof EN = {
   started: '开始于 ', updated: '上次更新于 ',
   from: parent => `来自 ${parent}`,
   separator: '，',
+  workflow: '工作流', inWorkflow: name => `属于 ${name}`,
   unmatched: ' · 未匹配到单次运行', open: '打开', openSession: (title, suffix) => suffix ? `打开${title}` : `打开会话 ${title}`,
   history: '来自会话历史', ran: '运行', says: '自述', task: '任务', noLink: '未记录与此计划的关联',
   recordedTip: '此会话及其子智能体的运行记录。运行结束不等于任务完成。',
@@ -161,7 +171,7 @@ const mark = () => { const m = el('span', 'ap-obs-mark'); m.setAttribute('aria-h
  */
 export const inSubagentGroup = (e: Pick<SubagentEntry, 'runId' | 'now' | 'ran'>) => !!e.runId && !e.now && (e.ran.kind === 'finished' || e.ran.kind === 'unknown');
 /** Card order: what wants the reader first. Differs from the count line's order on purpose. */
-const ORDER: Record<SubagentChip, number> = { waiting: 0, failed: 1, running: 2, idle: 3, interrupted: 4, unknown: 5, unconfirmed: 5, finished: 6 };
+const ORDER: Record<SubagentChip, number> = { waiting: 0, failed: 1, running: 2, idle: 3, interrupted: 4, unknown: 5, unconfirmed: 5, replaced: 5, finished: 6 };
 /** The shown rows that are cards, by state; within a state the roster's own order holds (stable sort). */
 export const subagentCards = <T extends SubagentEntry>(rows: readonly T[]) => rows.filter((e) => !inSubagentGroup(e)).sort((a, b) => ORDER[entryChip(a)] - ORDER[entryChip(b)]);
 
@@ -204,11 +214,12 @@ function chipNode(chip: SubagentChip, language: InterfaceLanguage, comma: boolea
  * wrapped line never starts with one. No time for the host's current word (running or waiting again)
  * or a host-only row: no host time is known for that state.
  */
-function metaNode(e: SubagentEntry, env: Env, language: InterfaceLanguage) {
+function metaNode(e: SubagentEntry, env: Env, language: InterfaceLanguage, workflow: string | null) {
   const c = COPY[language], r = e.ran;
   const items: (Node | string)[] = [];
   if (e.parentTitle) items.push(el('span', 'ap-sub-from', c.from(e.parentTitle, e.parentTitleSuffix)));
   if (e.agent) items.push(e.agent);
+  if (workflow) items.push(el('bdi', '', c.inWorkflow(workflow)));
   if (!e.now && r.time) {
     const word = r.time.kind === 'start' ? c.started : r.time.kind === 'update' ? c.updated : r.time.kind === 'request' ? r.time.prefix : '';
     items.push(age(iso(r.time.at), env, word));
@@ -299,7 +310,8 @@ function openButton(e: SubagentEntry, env: Env) {
  */
 /** `factsComplete`: the plan's task facts are read in full for its current revision. Without them a
  * missing Task fact proves nothing, so the no-link line waits. */
-function card(e: SubagentEntry, env: Env, factsComplete: boolean) {
+function card(e: SubagentEntry, v: SubagentsView) {
+  const { env } = v, factsComplete = v.facts?.kind === 'complete', workflow = e.sessionId ? v.workflow?.nameOf(e.sessionId) ?? null : null;
   const language = languageOf(env), c = COPY[language];
   const chip = entryChip(e);
   const li = testid(el('li', 'ap-sub-card'), `subagent-row-${e.key}`);
@@ -313,7 +325,7 @@ function card(e: SubagentEntry, env: Env, factsComplete: boolean) {
   li.setAttribute('aria-level', String(e.depth));
   const d = testid(el('details', 'ap-sub-card-x'), `subagent-toggle-${e.key}`);
   const summary = el('summary', 'ap-sub-card-line');
-  const meta = metaNode(e, env, language);
+  const meta = metaNode(e, env, language, workflow);
   const title = el('span', 'ap-sub-card-title', e.title);
   title.append(spokenComma(language));
   summary.append(icon('chevron-down'), title, chipNode(chip, language, !!meta));
@@ -325,6 +337,12 @@ function card(e: SubagentEntry, env: Env, factsComplete: boolean) {
   add(c.ran, runFact(e, env, language), 'ran');
   if (e.claimed) add(c.says, saysFact(e.claimed, env, language), 'claimed');
   if (e.accepted) add(c.task, el('span', 'ap-obs-assign', taskText(e.accepted, language)), 'accepted');
+  if (workflow) {
+    const link = testid(el('button', 'ap-link', workflow), 'subagent-workflow');
+    link.type = 'button';
+    link.addEventListener('click', v.workflow!.show);
+    add(c.workflow, link, 'workflow');
+  }
   body.append(facts);
   // Unless marked otherwise each row was requested during this plan or reports a task of it (ⓘ).
   // Session history says so in Run; a reported task is itself the recorded link.
@@ -446,7 +464,7 @@ function groupNode(r: Roster, v: SubagentsView, rows: SubagentEntry[], later: Su
   if (rows.length) {
     const list = el('ul', 'ap-sub-quiet');
     list.setAttribute('aria-label', c.groupLabel);
-    for (const e of rows) list.append(card(e, v.env, v.facts?.kind === 'complete'));
+    for (const e of rows) list.append(card(e, v));
     more.append(list);
   }
   if (runs && label) {
@@ -472,7 +490,10 @@ function noteItem(n: RosterNote, tone: WarningTone, runs: RunsPanel | null, lang
     const retry = testid(el('button', 'ap-link', c.retry), 'subagent-retry-read');
     retry.type = 'button'; li.append(retry);
     if (retryFeedback) retryFeedback(retry, reason, async () => (await runs.retryRead?.()) ?? null);
-    else retry.addEventListener('click', () => { void runs.retryRead?.(); });
+    else {
+      retry.addEventListener('click', () => { void runs.retryRead?.(); });
+      recovers(retry, partRecovery);
+    }
   }
   return li;
 }
@@ -509,11 +530,11 @@ function rosterParts(v: SubagentsView, retryFeedback?: FooterRetry) {
   if (cards.length) {
     // Named by its section (the board line) or its sheet region (the rail); no second label.
     list = el('ul', 'ap-sub-cards');
-    for (const e of cards) list.append(card(e, v.env, v.facts?.kind === 'complete'));
+    for (const e of cards) list.append(card(e, v));
   }
   // The shell already shows recording-off once for the whole surface.
   const notes = coverageNode(r.notes.filter(n => separateNote(n) && n.kind !== 'capture-off'), v.runs, language, retryFeedback);
-  return { r, language, lead, records, list, notes };
+  return { r, language, lead, records, list, notes, sessions: new Set(shown.flatMap(e => e.sessionId ?? [])) };
 }
 
 /** The section's machine-readable facts, on whichever node carries `subagent-activity`. */
@@ -577,7 +598,7 @@ const SHEET_CLOSE: Record<InterfaceLanguage, string> = { en: 'Close', ru: 'За�
  * states the current counts; it opens the same cards, quiet group and pager in a painted sheet. A
  * failed run read and its Retry stay at the bar, outside the sheet.
  */
-export function railSubagents(v: SubagentsView, overlay: OverlayOwner, retryFeedback?: FooterRetry): { id: string; group: HTMLElement; alerts: HTMLElement[] } | null {
+export function railSubagents(v: SubagentsView, overlay: OverlayOwner, retryFeedback?: FooterRetry): { id: string; group: HTMLElement; alerts: HTMLElement[]; sessions: ReadonlySet<string> } | null {
   const parts = rosterParts(v, retryFeedback);
   if (!parts) return null;
   const { r, language, lead, records, list, notes } = parts, c = COPY[language];
@@ -618,7 +639,7 @@ export function railSubagents(v: SubagentsView, overlay: OverlayOwner, retryFeed
     });
     if (sheet) group.append(sheet);
   }
-  return { id: SUBAGENT_SHEET, group, alerts };
+  return { id: SUBAGENT_SHEET, group, alerts, sessions: parts.sessions };
 }
 
 /**

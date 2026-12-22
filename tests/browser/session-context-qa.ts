@@ -135,5 +135,19 @@ click('page', '[data-testid="plan-view-list"] button'); wait('page', `d.querySel
 button('page', 'cleanup-delete'); wait('page', `d.querySelector('[data-testid="cleanup-confirm"]')`);
 evaluate(`qa.store='store-2';true`); wait('page', `!d.querySelector('[data-testid="cleanup-confirm"]')`);
 assert.equal(evaluate(`qa.requests.filter(q=>q.method==='POST').length`), 0);
+
+// This host answers the request to open its panel but keeps the pinned session. The rail then gives the way out in words,
+// with no button that does nothing. In every language the line fits the narrowest rail.
+show('panel', 280);
+for (const [locale, line] of [['en', 'close and reopen this panel'], ['ru', 'закройте и снова откройте панель'], ['zh-CN', '请关闭并重新打开此面板']]) {
+  const pin = (item: object | null) => { evaluate(`qa.locale='${locale}';qa.item=${JSON.stringify(item)};true`); context('A'); };
+  pin(null); wait('panel', `!d.querySelector('[data-testid="session-action-scope"]')`);
+  pin({ kind: 'session', action: 'open-progress', sessionId: 'A', directory: '/fixture/Alpha' });
+  wait('panel', `d.querySelector('[data-testid="session-action-reset"] button')`); shot('panel', `pinned-${locale}`, 220);
+  button('panel', 'session-action-reset');
+  wait('panel', `d.querySelector('[data-testid="session-action-held"]')?.textContent.includes(${javascriptLiteral(line)})&&!d.querySelector('[data-testid="session-action-reset"]')`);
+  assert.equal(guest('panel', `const n=d.querySelector('[data-testid="session-action-held"]'),r=n.getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=d.documentElement.clientWidth`), true, `${locale} line fits`);
+  shot('panel', `pinned-held-${locale}`, 220);
+}
 assert.deepEqual(JSON.parse(cdp('console', '1')).entries, []);
 console.log(JSON.stringify({ passed: true, evidenceClass: 'synthetic SDK/service, real Chromium and current guests', noScopeRequests: 0, cleanupPosts: 0, boardIndependent: true, contributorPreserved: true, nativeHostProof: false }, null, 2));
