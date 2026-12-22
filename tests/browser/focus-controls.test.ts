@@ -716,8 +716,11 @@ function holdSecondPage(c: Harness) {
     clear: () => { heldBusy = false; },
   };
 }
-/** 20 repaints without new data: reading changes, live-workspace snapshots and same-session metadata. */
-async function repaints(c: Harness, n = 20) {
+/**
+ * 20 repaints without new data: reading changes, live-workspace snapshots and same-session metadata.
+ * A `hidden` frame paints only the reading changes; the background ones wait until it is shown.
+ */
+async function repaints(c: Harness, n = 20, hidden = false) {
   const before = c.paints;
   for (let i = 0; i < n; i++) {
     if (i % 3 === 0) c.vc.reading?.set({ status: i % 2 ? 'unfinished' : 'all' });
@@ -725,7 +728,8 @@ async function repaints(c: Harness, n = 20) {
     else c.session(SA, `Session title ${i}`);
     await settle();
   }
-  assert.ok(c.paints - before >= n, `forced ${c.paints - before} repaints`);
+  if (hidden) assert.equal(c.paints - before, Math.ceil(n / 3), 'only reading changes paint while hidden');
+  else assert.ok(c.paints - before >= n, `forced ${c.paints - before} repaints`);
   return c.paints - before;
 }
 const detailRequests = (c: Harness) => c.requests.filter((q) => q.path === '/v1/plan');
@@ -807,7 +811,7 @@ test('re-reads: a hidden Work Status frame neither polls nor re-reads while the 
   const plannedHidden = c.timers.length;
   c.state.revision = 6; c.state.listRevision = 5;
   await hold.release(); await settle();
-  const forced = await repaints(c);
+  const forced = await repaints(c, 20, true);
   assert.equal(c.readStarts, 1, 'no read starts while hidden');
   assert.equal(detailRequests(c).length, detailsHidden, 'the retired read requests no continuation or restart page while hidden');
   assert.equal(lists(), listsHidden, 'no hidden poll');

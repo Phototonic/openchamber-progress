@@ -1510,9 +1510,11 @@ export function documentBlock(plan: PlanView, env: Env, mode: 'disclosure' | 'in
     wrap.dataset.findKey = `${plan.key}@${ref.captureId}`;
     if (!value || value.state !== 'ready') { body.append(partState('document-loading', say('the document', env.locale), value, doc.request, env.locale)); return; }
     const d = value.value;
-    if (d.ref.path) wrap.dataset.captureName = baseName(d.ref.path);
+    // The body is kept while later reports leave its capture unchanged: the listed plan has the newer facts about it.
+    const facts = d.captureId !== undefined && d.captureId === ref.captureId ? ref : d.ref;
+    if (facts.path) wrap.dataset.captureName = baseName(facts.path);
     if (d.text === null) { delete wrap.dataset.findKey; body.append(el('p', 'ap-note', say('The captured text is not available.', env.locale))); return; }
-    const tokens = isMarkdownDocument(d.ref.path) ? parseDocumentMarkdown(d.text) : null;
+    const tokens = isMarkdownDocument(facts.path) ? parseDocumentMarkdown(d.text) : null;
     const preview = testid(tokens ? el('div', 'ap-doc-markdown') : el('pre'), 'document-text');
     preview.tabIndex = 0;
     preview.dataset.scrollKey = `doc-${plan.key}-${d.captureId ?? d.ref.captureId ?? ''}`;
@@ -1526,8 +1528,8 @@ export function documentBlock(plan: PlanView, env: Env, mode: 'disclosure' | 'in
       'zh-CN': ['保存于', '上次成功采集 · ', '未复查', '任务列表已确认', '不是当前文件'],
     }[language];
     const note = el('p', 'ap-note ap-doc-facts');
-    if (d.ref.capturedAt) note.append(age(d.ref.capturedAt, env, ref.state === 'captured' ? labels[0] : labels[1], true));
-    if (d.ref.checklistSynchronized) note.append(el('span', '', labels[3]));
+    if (facts.capturedAt) note.append(age(facts.capturedAt, env, ref.state === 'captured' ? labels[0] : labels[1], true));
+    if (facts.checklistSynchronized) note.append(el('span', '', labels[3]));
     if (ref.state === 'captured') {
       // Short on screen; the full statement is what assistive technology and the tooltip read.
       const statement = say('The current file has not been rechecked since this capture.', env.locale);

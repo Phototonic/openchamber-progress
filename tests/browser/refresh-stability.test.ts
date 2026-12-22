@@ -264,3 +264,87 @@ test('text selected by dragging across a control survives that press’s own cli
     assert.equal(c.paints, paints + 1, 'a keyboard activation is a use of the control');
   } finally { c.stop(); }
 });
+
+/** The open document of the shown plan, requested as its painted block does. */
+async function openDocument(c: ReturnType<typeof controller>) { c.vc.requestDocument(c.plan('plan-a')); await settle(); }
+const body = (c: ReturnType<typeof controller>) => { const d = c.vc.document(c.plan('plan-a')); return d?.state === 'ready' ? d.value.text : d?.state ?? null; };
+
+test('a report that keeps the capture keeps the open document; a new capture never shows the old body', async () => {
+  const c = controller();
+  try {
+    await c.ready(); await openDocument(c);
+    assert.equal(body(c), 'Capture 7');
+    for (let i = 0; i < 3; i++) {
+      Object.assign(c.plans[0], { revision: c.plans[0].revision + 1, synchronized: i === 2 });
+      await c.poll();
+      assert.equal(body(c), 'Capture 7');
+      await openDocument(c);
+    }
+    assert.equal(c.sent('/v1/document'), 1);
+    assert.equal(c.plan('plan-a').document.checklistSynchronized, true, 'facts about the capture come with the list');
+    Object.assign(c.plans[0], { revision: 9, captureId: 8 });
+    await c.poll();
+    assert.equal(body(c), null, 'the old body is not shown for the new capture');
+    await openDocument(c);
+    assert.equal(body(c), 'Capture 8');
+    assert.equal(c.sent('/v1/document'), 2);
+  } finally { c.stop(); }
+});
+
+test('a held document read survives reports of its capture and is dropped by a new one', async () => {
+  const c = controller();
+  try {
+    await c.ready();
+    const held = [deferred<GuestRequestResult>(), deferred<GuestRequestResult>()], stale = c.normal({ method: 'GET', path: '/v1/document', query: { plan: 'plan-a' } });
+    let n = 0;
+    c.route(q => q.path === '/v1/document' ? held[n++].promise : c.normal(q));
+    await openDocument(c);
+    c.plans[0].revision++; await c.poll(); await openDocument(c);
+    assert.equal(n, 1); assert.equal(body(c), 'loading');
+    Object.assign(c.plans[0], { revision: 5, captureId: 8 }); await c.poll(); await openDocument(c);
+    assert.equal(n, 2);
+    held[0].resolve(stale); await settle();
+    assert.equal(body(c), 'loading', 'the superseded reply is not adopted');
+    held[1].resolve(c.normal({ method: 'GET', path: '/v1/document', query: { plan: 'plan-a' } })); await settle();
+    assert.equal(body(c), 'Capture 8');
+  } finally { c.stop(); }
+});
+
+test('a failed document read, or one ahead of the list, is read again for the next revision', async () => {
+  const c = controller();
+  try {
+    await c.ready();
+    c.route(q => q.path === '/v1/document' ? reply({ error: 'storage' }, 503) : c.normal(q));
+    await openDocument(c);
+    assert.equal(body(c), 'error');
+    c.route(c.normal); c.plans[0].revision++; await c.poll();
+    assert.equal(body(c), null);
+    c.route(q => q.path === '/v1/document' ? reply({ ...envelope(), document: docRef({ captureId: 8 }), text: 'Capture 8', nextCursor: null }) : c.normal(q));
+    await openDocument(c); await openDocument(c);
+    assert.equal(body(c), 'Capture 8', 'shown with its own facts, and not requested on every paint');
+    assert.equal(c.sent('/v1/document'), 2);
+    c.route(c.normal); Object.assign(c.plans[0], { revision: 6, captureId: 8 }); await c.poll();
+    assert.equal(body(c), 'Capture 8', 'kept once the list announces that capture');
+    assert.equal(c.sent('/v1/document'), 2);
+  } finally { c.stop(); }
+});
+
+test('a hidden frame paints its background changes once, when it is visible again', async () => {
+  const c = controller();
+  try {
+    await c.ready();
+    await c.visibility('hidden');
+    let paints = c.paints;
+    for (let i = 0; i < 4; i++) await c.live();
+    assert.equal(c.paints, paints);
+    const held = deferred<GuestRequestResult>(); // the refresh that visibility starts paints on its own
+    c.route(q => q.path === '/v1/plans' ? held.promise : c.normal(q));
+    await c.visibility('visible');
+    assert.equal(c.paints, paints + 1);
+    held.resolve(c.normal({ method: 'GET', path: '/v1/plans' })); c.route(c.normal); await settle();
+    assert.equal(c.vc.live.projects[0].id, 'project-4');
+    await c.visibility('hidden'); paints = c.paints;
+    await c.session('B');
+    assert.ok(c.paints > paints, 'a session change still retires the old reading at once');
+  } finally { c.stop(); }
+});

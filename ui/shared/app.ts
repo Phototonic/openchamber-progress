@@ -686,7 +686,8 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (!busy(key)) cache.delete(key);
     }
   }
-  const documents = new PlanReadingMemory<Loadable<DocumentBody>>();
+  /** `capture`: of a loaded body, the capture its text came from; of a read in flight, the listed one it was asked for. */
+  const documents = new PlanReadingMemory<{ capture: number | undefined; value: Loadable<DocumentBody> }>();
   const histories = new PlanReadingMemory<Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }>>();
   let setup: Loadable<SetupView> | null = null;
   let detailQueue: Promise<void> = Promise.resolve();
@@ -1008,7 +1009,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     cacheGeneration++; detailQueue = Promise.resolve();
     if (preview) preview = freshPreview(preview.binding, preview.mode, preview.opener);
     for (const [key, value] of details) if (value.value.state === 'loading') details.delete(key); else if (value.refreshing) details.set(key, { ...value, refreshing: undefined });
-    for (const cache of [documents, histories]) cache.deleteWhere(entry => entry.value.state === 'loading');
+    documents.deleteWhere(entry => entry.value.value.state === 'loading');
+    histories.deleteWhere(entry => entry.value.state === 'loading');
   };
   const resetCaches = (sameReturnVisit = false) => {
     cancellation?.retire(); retireParts(); details.clear(); confirmedTokens.clear(); documents.clear(); histories.clear(); memory.clear(); runs?.retire(); inbox?.retire('reset');
@@ -1822,6 +1824,17 @@ export function startView<U>(spec: ViewSpec<U>) {
   }
 
   const docPin = (p: PlanView) => `${p.document.captureId ?? 'none'}:${p.document.state}:${p.revision}`;
+  /**
+   * The document reading for the listed plan. Text of the listed capture, or the read fetching it, outlives a report
+   * that kept the capture. Anything else (a failure, a missing text, another capture's body) belongs to its revision.
+   */
+  const documentOf = (p: PlanView): Loadable<DocumentBody> | null => {
+    const entry = documents.get(p.key);
+    if (!entry) return null;
+    const { capture, value } = entry.value;
+    const kept = capture !== undefined && capture === p.document.captureId && (value.state === 'loading' || value.state === 'ready' && value.value.text !== null);
+    return kept || entry.pin === docPin(p) ? value : null;
+  };
 
   let setupSerial = 0;
   let setupNeedsRefresh = false;
@@ -1939,21 +1952,21 @@ export function startView<U>(spec: ViewSpec<U>) {
       sessionSubscriptions: live.sessionSubscriptionCount,
       handoff: (h) => { const from = focusKey(mount!); handoff = from ? { ...h, from } : null; },
       detail: (p) => { const c = details.get(p.key); return c ? c.value : null; },
-      document: (p) => documents.read(p.key, docPin(p)) ?? null,
+      document: (p) => documentOf(p),
       requestDocument: (p) => {
         if (!canReadPart() || !read) return;
         const pin = docPin(p);
-        const existing = documents.read(p.key, pin);
+        const existing = documentOf(p);
         if (languagePaint && existing) return;
         if (existing && existing.state !== 'error') return;
         const pending: Loadable<DocumentBody> = { state: 'loading' };
-        documents.remember(p.key, pin, pending);
+        documents.remember(p.key, pin, { capture: p.document.captureId, value: pending });
         const id = identity;
         const generation = cacheGeneration;
-        const own = () => !disposed && id === identity && generation === cacheGeneration && documents.read(p.key, pin) === pending;
+        const own = () => !disposed && id === identity && generation === cacheGeneration && documents.get(p.key)?.value.value === pending;
         void readDocument(guardedHost(own), p, read).then((r) => {
           if (!own()) return;
-          documents.remember(p.key, pin, r.ok ? { state: 'ready', value: r.body } : { state: 'error', failure: r.failure });
+          documents.remember(p.key, pin, r.ok ? { capture: r.body.captureId, value: { state: 'ready', value: r.body } } : { capture: undefined, value: { state: 'error', failure: r.failure } });
           bump();
         });
         bump();
@@ -2125,6 +2138,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     // Replacing a pressed control suppresses its native click. Defer only background
     // paints; navigation, authority changes and explicit UI actions still retire now.
     const background = contextGeneration === paintedContextGeneration && versions.ui === paintedUi;
+    // A hidden frame shows no one its background changes: they paint once, when it is visible again.
+    if (background && document.visibilityState === 'hidden') return;
     if (background && pressedTarget?.isConnected) return;
     // A background change must not close a picker the user has open; it paints once the
     // popup closes, including same-session metadata. Navigation and authority/UI
@@ -2639,7 +2654,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       digests?.visible();
       if (ctx && setupNeedsRefresh) loadSetup();
       retry();
-      if (detailsDeferred) { detailsDeferred = false; bump(); }
+      if (detailsDeferred) { detailsDeferred = false; bump(); } else schedule();
     } else {
       retireSetupSteps();
       setupNeedsRefresh = true;
