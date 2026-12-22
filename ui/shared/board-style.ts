@@ -17,6 +17,7 @@ export const BOARD_CSS = `
 .ap-plan-list .ap-knowledge-entry{display:none}
 .ap-knowledge{gap:14px;container-type:inline-size}
 .ap-knowledge-head{gap:6px 10px}
+.ap-knowledge-head>.ap-region-h{margin-inline-start:-4px}
 .ap-knowledge-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:1 1 16rem;min-width:0}
 .ap-knowledge-tools>[data-testid="project-plans-back"]{flex:none}
 .ap-knowledge-project{min-width:0;max-width:min(24rem,100%)}
