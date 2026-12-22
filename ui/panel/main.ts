@@ -43,11 +43,6 @@ const ACTION_READ_REFUSED = {
   ru: 'Не удалось подтвердить полный отчёт о прогрессе выбранной сессии и его установку OpenCode.',
   'zh-CN': '无法验证所选会话的完整进度及其 OpenCode 配置。',
 } satisfies Record<InterfaceLanguage, string>;
-const ACTION_CHOICE = {
-  en: { chosen: 'Chosen plan', automatic: 'Plan chosen automatically' },
-  ru: { chosen: 'Выбранный план', automatic: 'План выбран автоматически' },
-  'zh-CN': { chosen: '已选择的计划', automatic: '自动选择的计划' },
-} satisfies Record<InterfaceLanguage, { chosen: string; automatic: string }>;
 const MENTION_UNAVAILABLE = {
   en: { text: "This plan isn't available right now.", retry: 'Try again' },
   ru: { text: 'Сейчас этот план недоступен.', retry: 'Попробовать снова' },

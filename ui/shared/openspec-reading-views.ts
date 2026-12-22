@@ -2,7 +2,7 @@
 // ticked, a document is inert text, and what agents sent is kept apart from the files as updates from agents. The words,
 // the stylesheet text and the renderers are this module's own; it reads only what its slot hands it.
 import { mountSelect, mountSpinner } from '@openchamber/sdk/ui';
-import type { ChangeReading as Reading, DocumentEntry, IncompleteReason, LinkedPlan, PlanRef, TaskEvidence, TaskRow } from '../../shared/openspec.ts';
+import type { ChangeReading as Reading, IncompleteReason, LinkedPlan, PlanRef, TaskEvidence, TaskRow } from '../../shared/openspec.ts';
 import { button, documentView, el, testid } from './components.ts';
 import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown } from './document-markdown.ts';
 import { absoluteTime, relativeAge } from './format.ts';
@@ -436,10 +436,4 @@ export const readingViews: ReadingViewsModule = {
   renderList, renderDocument, renderHistory,
   /** A reading that ends forgets what it said: the next one says its states afresh. */
   retire() { spoken.clear(); },
-};
-
-/** The chooser's entries for a reading's documents, in its order and words. */
-export const documentLabels = (documents: readonly DocumentEntry[], locale: InterfaceLanguage) => {
-  const choices = documentChoices(documents);
-  return choices.map(c => ({ id: c.id, label: choiceLabel(c, choices, locale), selectable: c.selectable }));
 };

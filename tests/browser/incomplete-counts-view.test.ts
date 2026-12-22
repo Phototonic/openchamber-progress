@@ -29,19 +29,6 @@ test('Retry targets the failed source, independently of normal Load more priorit
   }
 });
 
-test('Work Status keeps a failed-page explanation beside its working pagination action', () => {
-  const { page, internals: { groupNode } } = load('census-view');
-  let retries = 0;
-  const roster = { earlier: [], earlierTotal: 1, canPage: true, recorded: true, notes: [], featured: [] };
-  const runs = { pageError: true, continuation: true, showMore: () => retries++ };
-  const status = groupNode(roster, { surface: 'status', env: { locale: 'en' }, runs }, []);
-  assert.match(status.textContent, /Couldn’t load more sub-agents; try again/, 'a failed page is not silent on the indicator-free surface');
-  status.hook('subagent-more').click();
-  assert.equal(retries, 1);
-  const panel = groupNode(roster, { surface: 'panel', env: { locale: 'en' }, runs }, []);
-  assert.doesNotMatch(panel.textContent, /Couldn’t load more sub-agents; try again/, 'rail uses its separate indicator retry line');
-});
-
 test('an empty finished and unknown group with a continuation never labels zero with a plus', () => {
   const { page, internals: { groupNode } } = load('census-view');
   for (const locale of ['en', 'ru', 'zh-CN']) {
@@ -53,29 +40,27 @@ test('an empty finished and unknown group with a continuation never labels zero 
   }
 });
 
-test('a section of idle-only rows still leads with the nothing-running words, on rail and board', () => {
+test('a section of idle-only rows still leads with the nothing-running words on the board', () => {
   // Task-linked host children that are idle (complete coverage) or whose current activity is
   // unavailable (incomplete coverage), with no recorded runs: rows but no count part at all.
   const idle = { key: 'C1', depth: 1, sessionId: 'C1', title: 'Title C1', agent: 'general', openable: false,
     ran: { kind: 'idle', chip: 'idle', label: 'Idle', time: null, duration: null }, now: null };
   const unavailable = { ...idle, ran: { ...idle.ran, kind: 'unknown', chip: 'unknown', label: 'Current activity unavailable' } };
-  for (const [row, livePartial, words] of [[idle, false, 'Nothing running now'], [unavailable, true, 'None seen running']] as const)
-    for (const surface of ['panel', 'page'] as const) {
-      const roster = { featured: [row], earlier: [], earlierTotal: 0, summary: [], livePartial, recorded: false, soFar: false,
-        hostTruncated: false, notes: [], canPage: false };
-      const { internals } = load('census-view');
-      internals.rosterFor = () => roster;
-      const section = internals.subagentsBlock({ surface, plan: { sourceId: 'example', id: 'plan' }, currentSession: 'A', env: { locale: 'en' }, runs: null });
-      const label = `${surface}, ${livePartial ? 'incomplete' : 'complete'} coverage`;
-      assert.ok(section, label);
-      const head = section.children.find((n: FakeElement) => n.className === 'ap-census-head');
-      const line = head?.hook('subagent-count');
-      assert.ok(line, `${label}: the lead line exists`);
-      assert.deepEqual(line.children.map((n: FakeElement) => [n.dataset.kind, n.textContent]), [['none', words]], label);
-      assert.ok(section.hook('subagent-row-C1'), `${label}: the idle row is a card`);
-      assert.equal(section.hook('observed-more'), null, `${label}: a host-listed child is never in the finished and unknown group`);
-      assert.equal(section.hook('subagent-count-more'), null, `${label}: no empty group summary`);
-    }
+  for (const [row, livePartial, words] of [[idle, false, 'Nothing running now'], [unavailable, true, 'None seen running']] as const) {
+    const roster = { featured: [row], earlier: [], earlierTotal: 0, summary: [], livePartial, recorded: false, soFar: false,
+      hostTruncated: false, notes: [], canPage: false };
+    const { internals } = load('census-view');
+    internals.rosterFor = () => roster;
+    const section = internals.subagentLine({ surface: 'page', plan: { sourceId: 'example', id: 'plan' }, currentSession: 'A', env: { locale: 'en' }, runs: null });
+    const label = `${livePartial ? 'incomplete' : 'complete'} coverage`;
+    assert.ok(section, label);
+    const line = section.querySelector('.ap-sub-line-summary')?.hook('subagent-count');
+    assert.ok(line, `${label}: the lead line exists`);
+    assert.deepEqual(line.children.map((n: FakeElement) => [n.dataset.kind, n.textContent]), [['none', words]], label);
+    assert.ok(section.hook('subagent-row-C1'), `${label}: the idle row is a card`);
+    assert.equal(section.hook('observed-more'), null, `${label}: a host-listed child is never in the finished and unknown group`);
+    assert.equal(section.hook('subagent-count-more'), null, `${label}: no empty group summary`);
+  }
 });
 
 test('collapsed board inbox retains its count and region and rebuilds cards from the latest reading on reopen', () => {

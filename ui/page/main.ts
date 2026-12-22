@@ -40,9 +40,9 @@ import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView 
 import { icon, moreMenu, segmentedBar, statusMark, warningLine, type MarkStatus, type MoreMenuItem } from '../shared/primitives.ts';
 import { CompactInbox, inboxCopy, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
-import { InboxPartition, partitionInbox, planInboxComplete, scopeInbox } from '../shared/inbox.ts';
+import { InboxPartition, partitionInbox, planInboxComplete } from '../shared/inbox.ts';
 import { listFilterFor, quietAge, quietCheck, quietEmpty, quietNotice } from '../shared/components.ts';
-import { admitsQuiet, quietCopy, quietDays, quietLabel } from '../shared/quiet-plans.ts';
+import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
 
 type Tab = 'progress' | 'document' | 'history' | 'map';
 const messages = {

@@ -5,7 +5,7 @@
 // - a changed first window, a 409 or an identity change restarts continuation visibly
 // - reported state only: nothing here writes, settles, assigns or navigates the host
 import { isNeedsYou, NEEDS_YOU_LIMITS } from '../../shared/needs-you.ts';
-import { itemNeedsYou, type InboxRowView, type InboxTaskTarget, type InboxWindowView, type PlanDetail, type PlanView } from './model.ts';
+import { itemNeedsYou, type InboxRowView, type InboxWindowView, type PlanDetail, type PlanView } from './model.ts';
 import { readNeedsYou, type InboxFirst, type ReadFailure, type ServiceHost } from './source.ts';
 import { hiddenItemKey, type DeviceViewState } from './device-view-state.ts';
 
@@ -313,20 +313,4 @@ export class InboxController {
       if (changed) this.deps.changed();
     });
   }
-}
-
-/** The ephemeral reveal target of a row, pinned to the observed store (model.ts InboxTaskTarget). */
-export const inboxTarget = (row: InboxRowView, storeId: string): InboxTaskTarget => ({ storeId, source: row.source, plan: row.plan, task: row.task.id, revision: row.revision, cleanupRev: row.cleanupRev });
-
-/**
- * Detail-read request for a target: identity and revision only. It is never painted as a plan;
- * the complete detail read's own plan metadata is (and revalidates the row).
- */
-export function inboxRequest(target: InboxTaskTarget, title: string, owner: string): PlanView {
-  return {
-    key: `${target.source}/${target.plan}`, id: target.plan, sourceId: target.source, title, ownerSessionId: owner,
-    revision: target.revision, structuralRevision: 0, lifecycle: 'active', reportedAt: new Date(0).toISOString(), directory: '',
-    counts: null, working: [], cleanup: { state: 'visible', revision: target.cleanupRev },
-    document: { state: 'unbound', checklistSynchronized: false, currentFile: 'not-rechecked' },
-  };
 }

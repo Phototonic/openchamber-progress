@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHealth, parseSearchState, parseSearchWindow, searchQuery, searchStateQuery } from '../../ui/shared/adapter.ts';
 import type { PlanView, SearchRequest } from '../../ui/shared/model.ts';
-import { ALL, applyFilters, filterOptions, placeOf, searchFilterOptions } from '../../ui/shared/scope.ts';
+import { ALL, BoardDerivation, filterOptions, placeOf, searchFilterOptions } from '../../ui/shared/scope.ts';
 import {
   breadcrumb, discoveryIncomplete, groupHits, locationAvailability, membershipSig, queryProblem, scopeAvailability, searchable, SearchController, SEARCH_PAGE, SEARCH_WINDOWS, type SearchCriteria,
 } from '../../ui/shared/search.ts';
@@ -425,8 +425,9 @@ test('J1-B2: the ordinary board applies the same verified-source placement rule 
   const plan = (sourceId: string, id: string, owner: string) => ({ key: `${sourceId}/${id}`, id, sourceId, ownerSessionId: owner, directory: '/fixture/main', lifecycle: 'active', reportedAt: '2026-01-01T00:00:00Z' }) as unknown as PlanView;
   const live = workspace({ sessions: new Map([['other', { state: 'ready', records: [{ id: 'M', title: 'Local session', projectId: 'other', directory: '/fixture/other', parentId: null, archivedAt: null, worktree: null, activity: 'idle', outcome: null }, { id: 'X', title: 'Foreign twin', projectId: 'other', directory: '/fixture/other', parentId: null, archivedAt: null, worktree: null, activity: 'idle', outcome: null }] }]]) });
   const plans = [plan('source-alpha', 'P-local', 'M'), plan('source-beta', 'P-foreign', 'X')];
-  assert.deepEqual(applyFilters(plans, live, { project: 'p:alpha', worktree: ALL, session: ALL }, 'source-alpha').map((p) => p.id), ['P-foreign'], 'foreign plan by recorded location');
-  assert.deepEqual(applyFilters(plans, live, { project: 'p:other', worktree: ALL, session: ALL }, 'source-alpha').map((p) => p.id), ['P-local'], 'verified plan by its live owner session');
+  const shown = (project: string) => new BoardDerivation().get({ plans, live, filters: { project, worktree: ALL, session: ALL }, bound: 'source-alpha', locale: 'en', archived: false, reading: '' }).plans.map((p) => p.id);
+  assert.deepEqual(shown('p:alpha'), ['P-foreign'], 'foreign plan by recorded location');
+  assert.deepEqual(shown('p:other'), ['P-local'], 'verified plan by its live owner session');
   assert.equal(placeOf(plans[1], live, null).projectKey, 'p:alpha', 'an unverified binding trusts no plan');
   const o = filterOptions(plans, live, { project: ALL, worktree: ALL, session: ALL }, plans, 'source-alpha');
   assert.equal(o.sessions.find((x) => x.id === 'M')?.label, 'Local session');

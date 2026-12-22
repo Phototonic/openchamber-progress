@@ -24,7 +24,6 @@ test('Chinese host locales resolve to one Simplified Chinese catalog and explici
   for (const locale of ['zh', 'zh-CN', 'zh-Hans', 'zh-SG', 'zh-Hant-TW']) assert.equal(resolveLanguage('auto', locale), 'zh-CN');
   for (const locale of ['en', 'de-DE', 'ru-RU', '', 'zh_CN', 'not a tag']) assert.equal(resolveLanguage('auto', locale) === 'zh-CN', false);
   for (const locale of ['en', 'ru-RU', 'de-DE', 'invalid_locale']) assert.equal(resolveLanguage('zh-CN', locale), 'zh-CN');
-  assert.equal(languageMessages('zh-CN').label, '语言');
   assert.equal(languageMessages('zh-CN').saved, '语言已保存。');
 });
 

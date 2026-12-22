@@ -293,13 +293,6 @@ export function uncheckedText(n: number, locale: InterfaceLanguage) {
 }
 
 type Counted = Pick<ChangeSummary, 'artifacts' | 'tasks' | 'gaps' | 'identity' | 'stage'>;
-/**
- * The two counts of a change as separate texts, never combined. A possibly low artifact count carries the plus mark;
- * tasks that are not all read give no number, and on a row the file that was not read is named instead.
- */
-export function countTexts(change: Counted, locale: InterfaceLanguage, nameFile = true): string[] {
-  return countParts(change, locale, nameFile).map(p => p.text);
-}
 
 /** One count, or the description of a file that was not read: a path can be long, so only a count keeps to one line. */
 interface CountPart { text: string; file: boolean }

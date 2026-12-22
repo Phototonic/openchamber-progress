@@ -18,7 +18,7 @@ import {
   type BlockerCategory, type DocumentBody, type HistoryEntry, type ItemNode, type ItemView, type JumpKind, type ParticipantFilter, type ParticipantIndex, type PlanActivityView, type PlanDetail, type PlanSummary, type PlanView, type ProgressState, type Relation, type StoreRead, type TaskProjection,
 } from './model.ts';
 import { dialogPanel, type OverlayOwner } from './overlay.ts';
-import { icon, infoDisclosure, moreMenu, planActions, segmentedBar, stateChip, stateChips, statusMark, warningBadge, warningLine, type InfoHandle } from './primitives.ts';
+import { icon, infoDisclosure, moreMenu, planActions, segmentedBar, statusMark, warningBadge, warningLine, type InfoHandle } from './primitives.ts';
 import { CheckpointStore } from './change-digest-checkpoint.ts';
 import { progressProjection, type ProgressProjection, type ProgressRow, type ProgressSection } from './progress-projection.ts';
 import { placeOf } from './scope.ts';
@@ -365,29 +365,6 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = ''
 
 export const testid = <T extends HTMLElement>(node: T, id: string) => { node.dataset.testid = id; return node; };
 
-/** The preference lives outside the plan and remains available when progress cannot load. */
-export function languageBlock(language: ViewContext<unknown>['language'], locale: string) {
-  const copy = languageMessages(resolveLanguage('auto', locale));
-  const wrap = testid(el('div', 'ap-language'), 'interface-language');
-  const select = el('div');
-  mountSelect(select, { label: copy.label, value: language.preference,
-    options: [{ id: 'auto', label: copy.automatic }, { id: 'en', label: 'English' }, { id: 'ru', label: 'Русский' }, { id: 'zh-CN', label: '简体中文' }],
-    disabled: !language.supported || language.pending,
-    onChange: (value) => { if (value === 'auto' || value === 'en' || value === 'ru' || value === 'zh-CN') language.choose(value); },
-  });
-  wrap.append(select);
-  const message = !language.supported ? copy.unsupported : language.pending ? copy.saving
-    : language.writeError ? copy.saveFailed : language.readError ? copy.readFailed : language.saveStatus === 'saved' ? copy.saved : '';
-  if (message) {
-    const status = testid(el('p', 'ap-note', message), 'interface-language-status');
-    status.id = 'interface-language-status';
-    status.setAttribute('role', 'status');
-    select.querySelector('button')?.setAttribute('aria-describedby', status.id);
-    wrap.append(status);
-  }
-  return wrap;
-}
-
 export function age(iso: string, env: Env, prefix = '', compact = false) {
   const t = el('time');
   t.dateTime = iso;
@@ -567,8 +544,7 @@ export function allDone(counts: HTMLElement, s: Pick<PlanSummary, 'total' | 'rem
 }
 
 /**
- * The at-a-glance progress line: done/total and the segmented bar. The state chips (stateChipRow)
- * are its legend. `compact` keeps Work Status's one-line counts.
+ * The at-a-glance progress line: done/total and the segmented bar. `compact` keeps Work Status's one-line counts.
  */
 export function progressBlock(s: PlanSummary, compact = false, locale: InterfaceLanguage = 'en', withCounts = true, pending: number | null = null) {
   const wrap = el('div', compact ? 'ap-progress' : 'ap-progress ap-progress-line');
@@ -1148,8 +1124,6 @@ export function planPicker(o: { title: string; index: number; count: number; inc
   }
   return holder;
 }
-
-const assigneeOf = (item: ItemView, detail: PlanDetail) => item.assigneeSessionId ?? detail.links.find((l) => l.itemIds.includes(item.id))?.sessionId;
 
 /** The participant filter of one paint, with the plan's recorded relationships. */
 interface Attribution { filter: ParticipantFilter; index: ParticipantIndex }
@@ -1735,17 +1709,6 @@ const GROUP_TITLE: Record<ProgressSection, [guided: CopyKey, reported: CopyKey]>
   skipped: ['Skipped', 'Skipped'],
 };
 
-/** Chip words, in display order. A chip is a whole-plan count, never a filtered total. */
-const CHIP_WORD: [ProgressState, CopyKey, CopyKey][] = [
-  // [state, guided word, reported word]
-  ['working', 'in progress', 'in progress'],
-  ['blocked', 'blocked', 'blocked'],
-  ['ready', 'ready', 'ready'],
-  ['waiting', 'waiting', 'waiting'],
-  ['pending', 'pending', 'pending'],
-  ['done', 'done', 'done'],
-  ['skipped', 'skipped', 'skipped'],
-];
 const STATE_WORD: Record<ProgressState, CopyKey> = { working: 'In progress', blocked: 'Blocked', ready: 'Ready to start', waiting: 'Waiting on prerequisites', pending: 'Pending', done: 'Done', skipped: 'Skipped' };
 
 /** Frame-local, never stored: which ⓘ explanations and plan panels are open, and a task copy preview. */
@@ -1802,25 +1765,6 @@ export function info(key: string, label: string, content: string | string[] | No
 const repaint = (p: Paint, then?: (root: HTMLElement) => void) => p.reading?.set({}, then);
 const articleIn = (root: HTMLElement, plan: PlanView) => [...root.querySelectorAll<HTMLElement>('article.ap-plan[data-reading]')].find((a) => a.dataset.testid === `plan-${plan.id}` && a.dataset.source === plan.sourceId) ?? null;
 const focusIn = (plan: PlanView, selector: string) => (root: HTMLElement) => articleIn(root, plan)?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
-
-/** State chips: legend and filter (one state at a time; choosing it again clears it). Zero chips are absent. */
-function stateChipRow(p: Paint) {
-  const { proj, reading } = p;
-  const selected = reading?.state ?? null;
-  const chips = CHIP_WORD.map(([state, guided, reported]) => stateChip({
-    state, count: proj.counts.get(state) ?? 0, label: say(proj.guidance ? guided : reported, p.env.locale), pressed: selected === state, locale: p.env.locale,
-    onToggle: reading ? () => reading.set({ state: selected === state ? null : state }, focusIn(p.plan, `[data-testid="state-chip"][data-state="${state}"]`)) : undefined,
-  }));
-  const group = stateChips(say('Filter tasks by state', p.env.locale), chips);
-  if (!group) return null;
-  const row = el('div', 'ap-chip-row');
-  row.append(group);
-  // The explanation follows the last chip in the same wrapping flow.
-  group.append(info(`${p.plan.key}|counts`, say('About these counts', p.env.locale), (proj.guidance
-    ? ['Counts cover every task in this plan, whatever filter is shown.', 'Ready and waiting come from recorded prerequisites only. Other prerequisites may not be recorded, and “No prerequisites recorded” doesn’t mean there are none. Ready is not permission to start.', 'Blocked lists every task reported as blocked. Each stays there until an agent reports otherwise; a wait can be for another session or person. Needs you shows only reported decision and review waits.'] as const
-    : ['Counts cover every task in this plan, whatever filter is shown. They are the statuses last reported; a closed plan, or one whose recorded prerequisites can’t be read, gets no ready or waiting advice.'] as const).map(key => say(key, p.env.locale))));
-  return row;
-}
 
 /** Concrete qualifications, always visible as compact lines (never behind ⓘ). */
 function qualifiers(p: Pick<Paint, 'proj' | 'plan' | 'env'>) {
