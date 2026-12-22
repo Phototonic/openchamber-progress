@@ -3,9 +3,9 @@
  * provider of `managed-companion-observer.ts` answers. Started by `scripts/verify-host.ts` inside `scripts/offline.ts`;
  * it refuses to run anywhere else.
  *
- *   host-lifecycle.ts <options.json>
+ *   host-lifecycle.ts <options.json> <result.json>
  *
- * Writes `<options.json>.result`. A failure names the stage it stopped at and never repeats paths outside the fixture. */
+ * A failure names the stage it stopped at and never repeats paths outside the fixture. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -203,6 +203,6 @@ catch (error) {
   fs.rmSync(root, { recursive: true, force: true });
 }
 // The host writes to standard output too, so the result goes to its own file.
-fs.writeFileSync(`${process.argv[2]}.result`, JSON.stringify({ pass: !failure, source: options.source, openchamber: options.hostVersion, opencode: options.opencodeVersion,
+fs.writeFileSync(process.argv[3]!, JSON.stringify({ pass: !failure, source: options.source, openchamber: options.hostVersion, opencode: options.opencodeVersion,
   from: previousVersion ?? null, to: candidateVersion, ...(failure ? { failedAt: stage, failure } : { stages: completed }) }));
 process.exit(failure ? 1 : 0);
