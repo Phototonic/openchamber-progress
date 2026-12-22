@@ -24,7 +24,7 @@ import type { CleanupAction, SetupAction } from './adapter.ts';
 import { cleanupClosed, cleanupEligible, cleanupMatches, cleanupTarget, initialCleanup, runTidy, tidyConfirmation, selectionConfirmation, selectionTargets, type SelectionRequest, type CleanupPlan, type CleanupScan, type CleanupState, type CleanupTarget } from './cleanup.ts';
 import { beginInfoPaint, commitInfoPaint, el, refreshLabels, retireReadingUi, type Env } from './components.ts';
 import { LiveWorkspace, projectFor, sessionLabel, type LiveSnapshot } from './live.ts';
-import { progressItem, progressTargetState, progressTargetRead, type ProgressItem, type ProgressContextState } from './session-context.ts';
+import { progressItem, progressTargetState, progressTargetRead, type MentionItem, type ProgressItem, type ProgressContextState } from './session-context.ts';
 import type { DocumentBody, HealthView, HistoryEntry, PlanActivityState, PlanActivityView, PlanDetail, PlanView, ReadingState, SetupTargets, SetupView, StoreRead } from './model.ts';
 import { LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
 import { PlanReadingMemory, RecentMemory, RefreshGate } from './refresh.ts';
@@ -34,7 +34,7 @@ import { returnSummaryOutcome } from './return-summary-view.ts';
 import type { ReturnSummaryPanel } from './return-summary-contract.ts';
 import { RunsController, type RunsClaim, type RunsPanel } from './runs.ts';
 import { CheckpointStore, type CheckpointIdentity } from './change-digest-checkpoint.ts';
-import { cleanupCall, userCancelCall, MAX_LIST_PAGES, checkedRelations, readDetail, readPlanHead, readDocument, readHistory, readPlanActivity, readList, setupCall, type DetailResult, type DetailSnapshot, type InboxDemand, type ListScope, type ReadFailure, type FreshnessResult, type RelationFreshness, type ServiceHost, type SetupResult } from './source.ts';
+import { cleanupCall, userCancelCall, MAX_LIST_PAGES, checkedRelations, readDetail, readPlanHead, readDocument, readHistory, readPlanActivity, readList, setupCall, type DetailResult, type DetailSnapshot, type InboxDemand, type ListScope, type PlanHeadResult, type ReadFailure, type FreshnessResult, type RelationFreshness, type ServiceHost, type SetupResult } from './source.ts';
 import { delegationVersion } from './adapter.ts';
 import { InboxController, type InboxPanel } from './inbox.ts';
 import { childAttention } from './child-plan-progress.ts';
@@ -1148,11 +1148,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     // onReady requests the initial refresh once account/locale/surface authority is available.
     if (!ctx || disposed) return;
     if (item.kind === 'mention') {
-      if (mentionDetail) return;
-      const address = item;
-      const own = () => generation === gate.current && item === address && !disposed;
-      const result = await readDetail(guardedHost(own), address, undefined, undefined, false, false, true);
-      if (own()) { mentionDetail = result; bump(); }
+      await refreshMention(item, generation);
       return;
     }
     // The sequence owns one final invalidation/re-read, never one per plan.
@@ -1326,6 +1322,38 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
     schedule();
     plan(failure ? RETRY_MS : REFRESH_MS);
+  }
+
+  /**
+   * A mentioned plan on the frame's own cadence. A loaded one re-reads only its head and the whole detail when
+   * that head moved; a failure is retried like any other read. A transient failure keeps the loaded reading, marked
+   * out of date; a citation the service no longer knows withdraws it.
+   */
+  async function refreshMention(address: MentionItem, generation: number) {
+    if (document.visibilityState === 'hidden') return; // becoming visible reads it
+    const own = () => generation === gate.current && item === address && !disposed && document.visibilityState !== 'hidden';
+    const shown = mentionDetail?.ok ? mentionDetail : null;
+    /** `stale`: why the loaded reading could not be refreshed. */
+    const settle = (next: DetailResult, stale: ReadFailure | null = null) => {
+      const same = next === mentionDetail || !next.ok && mentionDetail?.ok === false && next.failure.kind === mentionDetail.failure.kind;
+      if (!same || stale?.kind !== failure?.kind) versions.data++;
+      mentionDetail = next; failure = stale;
+      if (next.ok && !stale) lastGoodAt = Date.now();
+      schedule(); plan(next.ok && !stale ? REFRESH_MS : RETRY_MS);
+    };
+    if (shown) {
+      const head = await readPlanHead(guardedHost(own), shown.plan, false, true, true, address);
+      if (!own()) return;
+      if (!head.ok && head.failure.kind !== 'not-found') { settle(shown, head.failure); return; }
+      if (head.ok && sameMentionHead(shown, head)) {
+        settle(withFreshRelations(shown, { key: head.plan.key, revision: head.plan.revision, cleanupRev: head.plan.cleanup?.revision ?? 0, value: head.relations ?? null }));
+        return;
+      }
+    }
+    const result = await readDetail(guardedHost(own), address, undefined, undefined, false, false, true);
+    if (!own()) return;
+    if (!result.ok && shown && result.failure.kind !== 'not-found') settle(shown, result.failure);
+    else settle(result);
   }
 
   function plan(ms: number) {
@@ -1661,6 +1689,12 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
   }
 
+  function sameMentionHead(shown: Extract<DetailResult, { ok: true }>, head: Extract<PlanHeadResult, { ok: true }>) {
+    const { envelope, plan: p } = head, at = shown.snapshot?.identity;
+    return p.revision === shown.plan.revision && (p.cleanup?.revision ?? 0) === (shown.plan.cleanup?.revision ?? 0) &&
+      (!at || at.storeId === envelope.storeId && at.binding.sourceId === envelope.binding.sourceId && at.binding.verified === envelope.binding.verified && shown.snapshot!.captureEnabled === envelope.captureEnabled) &&
+      !!shown.sourceVerified === envelope.sources.some(s => s.id === p.sourceId && s.verified);
+  }
   function withFreshRelations(result: DetailResult, observed?: RelationFreshness): DetailResult {
     if (!result.ok || !observed || result.plan.key !== observed.key || result.plan.revision !== observed.revision ||
       (result.plan.cleanup?.revision ?? 0) !== observed.cleanupRev) return result;

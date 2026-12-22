@@ -48,10 +48,10 @@ const ACTION_CHOICE = {
   'zh-CN': { chosen: '已选择的计划', automatic: '自动选择的计划' },
 } satisfies Record<InterfaceLanguage, { chosen: string; automatic: string }>;
 const MENTION_UNAVAILABLE = {
-  en: "This plan isn't available right now.",
-  ru: 'Сейчас этот план недоступен.',
-  'zh-CN': '此计划暂不可用。',
-} satisfies Record<InterfaceLanguage, string>;
+  en: { text: "This plan isn't available right now.", retry: 'Try again' },
+  ru: { text: 'Сейчас этот план недоступен.', retry: 'Попробовать снова' },
+  'zh-CN': { text: '此计划暂不可用。', retry: '重试' },
+} satisfies Record<InterfaceLanguage, Record<'text' | 'retry', string>>;
 
 /**
  * `presentation`: Plan view in this frame only; never stored.
@@ -343,16 +343,18 @@ startView<Ui>({
         const binding = snapshot?.identity.binding;
         const readingEnv = { ...env, hideIdentifiers: true, openSession: undefined, boundSource: binding?.verified ? binding.sourceId : null,
           unverifiedSources: new Set(sourceVerified ? [] : [plan.sourceId]),
-          view: { fresh: true, captureEnabled: snapshot?.captureEnabled ?? false } };
+          view: { fresh: !failure, captureEnabled: snapshot?.captureEnabled ?? false } };
         const article = planDetail(plan, readingEnv, { detail: { state: 'ready', value: detail },
           document: { get: () => null, request() {} } }, { document: 'omit', reading: vc.reading });
         article.dataset.mentionPlan = '';
+        if (failure && vc.lastGoodAt) root.append(staleBlock(failure, vc.lastGoodAt, env.locale, retryRead(vc)));
         root.append(article);
       } else if (vc.mentionReading.state === 'loading') root.append(loadingBlock(env.locale));
       else {
-        const unavailable = testid(el('p', 'ap-note', MENTION_UNAVAILABLE[language]), 'mention-plan-unavailable');
+        const unavailable = testid(el('p', 'ap-note', MENTION_UNAVAILABLE[language].text), 'mention-plan-unavailable');
         unavailable.setAttribute('role', 'status');
         root.append(unavailable);
+        button(root, 'mention-plan-retry', MENTION_UNAVAILABLE[language].retry, retryRead(vc));
       }
       leaveFooter(vc);
       return;

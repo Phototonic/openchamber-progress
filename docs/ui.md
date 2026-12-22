@@ -868,7 +868,9 @@ The draft link refers to the public composer guide, not a shareable copy of the 
 Click the chip to see current progress and tasks in the Agent Progress panel, without internal IDs.
 For plans with several participants, open the session list to see who took part.
 Choose **Show current session** or switch chats to return to the current session's progress.
-If the plan can't be read, such as after the service restarts, including the host's idle stop, the panel shows a short unavailable message.
+While the panel is visible, it checks the plan's head on the ordinary 3-second cadence and reads the whole plan again only when that head changes.
+If the plan can't be read, such as after the service restarts, including the host's idle stop, the panel shows a short unavailable message with **Try again**, and retries every 8 seconds.
+A temporary failure keeps an already loaded plan on screen under the out-of-date banner; a removed plan or expired citation replaces it with the unavailable message.
 The message context still comes from when you selected the plan.
 Delete the chip to leave its context out of the message.
 Deleted or archived plans and failed reads refuse new selections.
