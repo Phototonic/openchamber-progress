@@ -186,6 +186,16 @@ await w.run(async () => {
   assert.equal(await w.evaluate(`Math.max(...qa.knowledgeLists.map(q=>q.plansOffset))`), 800, 'five pages at most');
   w.checks.push('long lists are cut with a way to the rest, and an incomplete one says so');
 
+  w.phase('opened while plans are being selected');
+  await w.open({ surface: 'page', width: 700, books });
+  await wait(`!!${w.by(menu)}`);
+  await w.click(menu); await w.click(hook('plans-select')); await wait(`!!d.querySelector('.ap-selecting')`);
+  await openView(); await wait(`!!${w.by(group('ready'))}`);
+  assert.ok(await w.guest(`return ${w.by(heading)}.checkVisibility()&&${w.by(back)}.checkVisibility()&&!d.querySelector('.ap-selecting')`), 'a narrow board shows the view, not the rows');
+  assert.equal(await w.focused(), 'project-plans-heading');
+  await w.click(back); await wait(`!${w.by(view)}`);
+  w.checks.push('opening it ends the selection of plans, so a narrow board shows it');
+
   w.phase('an empty board');
   await w.open({ surface: 'page', width: 1280, books, mode: 'empty' });
   await wait(`!!${w.by(hook('empty-state'))}`);

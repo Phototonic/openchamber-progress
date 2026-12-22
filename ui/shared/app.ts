@@ -371,7 +371,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   });
 
   /** OpenChamber's own plans and to-dos: one more subscription, for the project on screen only. */
-  const knowledge = spec.wantKnowledge ? new ProjectKnowledge(host, () => { versions.live++; schedule(); }) : null;
+  const knowledge = spec.wantKnowledge ? new ProjectKnowledge(host, () => { versions.live++; schedule(); }, document.visibilityState === 'hidden') : null;
   /** OpenChamber's own workflow runs: the last subscription, for the session on screen only. */
   const workflows = spec.workflowSession ? new WorkflowRuns(host, () => { versions.live++; schedule(); }) : null;
   /** The host can drop every subscription of the frame when its context changes. All of them start again here, and only here. */
@@ -1237,6 +1237,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       returnScopeFresh = false;
       retireReturnSummary();
       runs?.hidden();
+      knowledge?.hidden();
       inbox?.retire('hidden');
       spec.retire?.('hidden');
       details.hide();
