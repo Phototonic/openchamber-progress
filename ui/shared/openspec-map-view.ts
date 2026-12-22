@@ -11,6 +11,7 @@ import type { InterfaceLanguage } from './i18n.ts';
 import { labelFor, projectArtifacts, type ArtifactCard, type ArtifactProjection } from './openspec.ts';
 import { openSpecRecovery } from './openspec-recovery.ts';
 import type { MapSlot, MapViewModule, Placement } from './openspec-shell.ts';
+import type { SuppliedMapCard, SuppliedMapCopy, SuppliedMapModel, SuppliedMapRenderer } from './dependency-map-supplied.ts';
 import type { ChangeReading, Completeness, ReasonCode } from '../../shared/openspec.ts';
 
 const t = (en: string, ru: string, zh: string) => ({ en, ru, 'zh-CN': zh });
@@ -76,66 +77,13 @@ const sentences = (parts: readonly string[], language: InterfaceLanguage) => {
 
 /** Marks the map already has: a written artifact reads as done, an apply step with some tasks done as working. */
 export type ChangeCardMark = 'done' | 'ready' | 'waiting' | 'skipped' | 'working';
-export interface ChangeMapCard {
-  /** A map-local id (`artifact-<n>` or `apply`): never the artifact's own name, which may hold any character. */
-  id: string;
-  kind: 'artifact' | 'apply';
-  /** The cleaned, shortened name shown on the card. */
-  title: string;
-  mark: ChangeCardMark;
-  word: string;
-  /**
-   * The prerequisite line of a card that still waits: `named` when exactly one prerequisite is missing (shown only when it
-   * fits the line), else null; `counted` is the count, shown otherwise. Null for a card that does not wait.
-   */
-  after: { named: string | null; counted: string } | null;
-  /** The accessible name: full name, status and every prerequisite it still waits for. */
-  name: string;
-  /** Map-local ids of every prerequisite: one arrow each, written, skipped or not. */
-  requires: string[];
-  /** Done or skipped: arrows from it are quiet, and a skipped card's are dashed. */
-  settled: boolean;
-  skipped: boolean;
-}
-export interface ChangeMapCopy {
-  /** The canvas's name. */
-  map: string;
-  /** The region's name: the change and its artifact count. */
-  region: string;
-  /** Fit's accessible name and tooltip, with the number of artifacts. */
-  fit: string;
-  helpTitle: string;
-  arrows: string;
-  description: string;
-  /** Spoken after Focus current work, and when a focused card left the map. */
-  focused: string;
-  moved: string;
-}
-export interface ChangeMapModel {
-  /** One change's map: the interaction state (pan, zoom, selection) is kept while this stays the same. */
-  key: string;
-  language: InterfaceLanguage;
-  frame: 'board' | 'rail';
-  cards: ChangeMapCard[];
-  /** Cards that can be worked on now: the opening view and Focus current work frame them. */
-  current: string[];
-  copy: ChangeMapCopy;
-}
-/** The map a surface draws for a change, and what it holds between paints (pan, zoom, selection, focus). */
-export interface ChangeMapRenderer {
-  /** Draws the map, or returns null when the graph cannot be laid out (it is then said to be unknown). */
-  draw(model: ChangeMapModel): HTMLElement | null;
-  /** The Map is no longer shown (another view, the stage board, a plan): it leaves, keeping its pan, zoom and selection. */
-  hide(): void;
-  /** The reading ended or was retired: everything held is forgotten. */
-  forget(): void;
-  /** The change is read again: a focused card gets focus back when the reply is drawn. */
-  refreshed(): void;
-}
+/** One card per artifact (`artifact-<n>`) and one for the apply step. A written or skipped artifact is settled. */
+export type ChangeMapCard = SuppliedMapCard & { kind: 'artifact' | 'apply'; mark: ChangeCardMark };
+export type ChangeMapModel = Omit<SuppliedMapModel, 'cards'> & { cards: ChangeMapCard[] };
 
-let renderer: ChangeMapRenderer | null = null;
+let renderer: SuppliedMapRenderer | null = null;
 /** The dependency-map renderer registers itself on the surfaces that carry it. */
-export function registerChangeMap(next: ChangeMapRenderer): void { renderer = next; }
+export function registerChangeMap(next: SuppliedMapRenderer): void { renderer = next; }
 
 // ---------------------------------------------------------------------------------------------
 // Card facts, the prerequisite line and the unlock line (pure)
@@ -259,7 +207,7 @@ export function changeMap(reading: ChangeReading, completeness: Completeness, la
   if (![...projection.cards, projection.apply].every(card => resolves(card.requires) && resolves(card.waitingOn))) return { known: false, text: unknownText(null, language) };
   const { cards, current } = changeMapCards(projection, language, ids);
   const artifacts = projection.cards.length;
-  const copy: ChangeMapCopy = {
+  const copy: SuppliedMapCopy = {
     map: say('artifactMap', language),
     region: sentences([fullName(reading.identity.name), ARTIFACTS[language](artifacts)], language),
     fit: artifacts === 1 ? say('fitOne', language) : say('fitMany', language, { count: ARTIFACTS[language](artifacts) }),
@@ -268,7 +216,7 @@ export function changeMap(reading: ChangeReading, completeness: Completeness, la
   };
   return {
     known: true, unlock: unlockLine(projection, language),
-    model: { key: JSON.stringify(['openspec-map', scopeKey]), language, frame: placement === 'rail' ? 'rail' : 'board', cards, current, copy },
+    model: { key: JSON.stringify(['openspec-map', scopeKey]), kind: 'change', language, frame: placement === 'rail' ? 'rail' : 'board', cards, current, copy },
   };
 }
 
