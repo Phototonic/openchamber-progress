@@ -16,13 +16,13 @@
 
 - Reading order: chooser and More, plan header, turn note, optional [Since you last looked](document-history.md#since-you-last-looked), bar, view switch, view, count indicator, footer bar.
 - **More** holds Copy update, Handoff note, Preview completions, Sessions, OpenSpec changes, Hide quiet plans, Settings, and last Finish as cancelled. Without a plan it keeps OpenSpec changes, Hide quiet plans and Settings, so Language, Setup and Troubleshooting are always reachable. If Preview completions is no longer possible when chosen, focus moves to the note that says why.
-- Sessions, Setup, Troubleshooting and OpenSpec changes are temporary panels with **Back**, not views. Back or Escape returns focus to the control that opened the panel. Leaving Setup retires its step display but does not cancel an operation or change its journal ([setup](setup.md)).
+- Sessions, Setup, Troubleshooting and OpenSpec changes are temporary panels with **Back**, not views. Back or Escape returns focus to the control that opened the panel. Setup or Troubleshooting opened before the session has a plan stays open when its first list or first plan arrives. Another account, store, session, project or plan closes it. Leaving Setup retires its step display but does not cancel an operation or change its journal ([setup](setup.md)).
 
 ![The rail's More menu open over a plan in dark theme: Copy update, Handoff note, Preview completions, Sessions with its count of 3, OpenSpec changes, then a separator, the checked Hide quiet plans row, Settings, and Finish as cancelled last (synthetic example)](../images/rail-more-menu-openspec.png)
 
 ## Rail footer bar
 
-Every plan view ends with one bar (`rail-footer`) with up to two entries: sub-agents, then Needs you. An entry follows its own presence rule; with neither, there is no bar. Temporary panels have no bar.
+Every plan view ends with one bar (`rail-footer`) with up to three entries: sub-agents, [workflows](workflow-runs.md), then Needs you. An entry follows its own presence rule; with none, there is no bar. Temporary panels have no bar.
 
 - **Entries** show counts with a plus for a lower bound. Without running work the words are **Nothing running now** or **None seen running**, never **0+**. Accessible names keep the parts apart.
 - **Sheets.** An entry opens a sheet above the bar. Opening one closes the other. The sheet scrolls inside itself and stays below the top of the rail and above the keyboard and bar. Before the bar is measured it is assumed to take half the free space, so the heading and Close stay on screen.

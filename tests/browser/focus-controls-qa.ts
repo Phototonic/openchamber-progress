@@ -181,7 +181,7 @@ try {
   const detailPages = (s: string, plan: string, mark: number) => requests(`q.surface==='${s}'&&q.path==='/v1/plan'&&q.query?.plan==='${plan}'`).then((r) => r.filter((q: any) => q.at >= mark).length);
   const hostNow = () => evaluate<number>('performance.now()');
 
-  await evaluate(`new Promise(r=>{const t=()=>window.qa&&frame('page').contentDocument?.querySelector('[data-testid="progress-root"]')?r(true):setTimeout(t,50);t()})`);
+  await evaluate(`new Promise(r=>{const t=()=>window.qa&&frame('page')?.contentDocument?.querySelector('[data-testid="progress-root"]')?r(true):setTimeout(t,50);t()})`);
   check('Q7:reduced-motion-emulated', await guest('panel', `return w.matchMedia('(prefers-reduced-motion: reduce)').matches`));
   const mode = baseline ? 'baseline' : 'candidate';
 

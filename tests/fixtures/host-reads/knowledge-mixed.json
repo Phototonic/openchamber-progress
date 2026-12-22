@@ -1,0 +1,89 @@
+{
+  "kind": "knowledge",
+  "projectId": "path_L3N5bnRoZXRpYy93b3JrL2FscGhh",
+  "state": "ready",
+  "plansTotal": 4,
+  "todosTotal": 4,
+  "complete": true,
+  "plans": [
+    {
+      "id": "76ed9e1c-adc2-4dc1-ab6f-efe98dfe151d",
+      "title": "Done plan",
+      "source": "personal",
+      "createdAt": 1797924367418,
+      "progress": {
+        "done": 2,
+        "total": 2
+      },
+      "sessionId": null
+    },
+    {
+      "id": "025c7845-64c4-43b7-8f7a-a42c75060a55",
+      "title": "No steps plan",
+      "source": "personal",
+      "createdAt": 1797924367413,
+      "progress": null,
+      "sessionId": null
+    },
+    {
+      "id": "1ddbc623-73f7-4e00-8750-0677255cdf61",
+      "title": "Release plan",
+      "source": "personal",
+      "createdAt": 1797924367408,
+      "progress": {
+        "done": 2,
+        "total": 4
+      },
+      "sessionId": "ses_missing"
+    },
+    {
+      "id": "shared:roadmap.md",
+      "title": "Shared roadmap",
+      "source": "shared",
+      "createdAt": 1797924367427,
+      "progress": {
+        "done": 1,
+        "total": 2
+      },
+      "sessionId": null
+    }
+  ],
+  "todos": [
+    {
+      "id": "todo-2",
+      "text": "Build",
+      "completed": false,
+      "createdAt": 1797924367434,
+      "planId": "1ddbc623-73f7-4e00-8750-0677255cdf61",
+      "dependsOn": [
+        "todo-1"
+      ]
+    },
+    {
+      "id": "todo-3",
+      "text": "Verify",
+      "completed": false,
+      "createdAt": 1797924367437,
+      "planId": "1ddbc623-73f7-4e00-8750-0677255cdf61",
+      "dependsOn": [
+        "todo-2"
+      ]
+    },
+    {
+      "id": "todo-4",
+      "text": "Loose note",
+      "completed": false,
+      "createdAt": 1797924367440,
+      "planId": null,
+      "dependsOn": []
+    },
+    {
+      "id": "todo-1",
+      "text": "Design",
+      "completed": true,
+      "createdAt": 1797924367430,
+      "planId": "1ddbc623-73f7-4e00-8750-0677255cdf61",
+      "dependsOn": []
+    }
+  ]
+}

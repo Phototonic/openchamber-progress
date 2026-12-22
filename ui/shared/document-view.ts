@@ -1,5 +1,5 @@
 // The plan document: its captured text, what is known about it, and the full reading view with Find.
-import type { Loadable } from './app.ts';
+import type { Loadable } from './view-context.ts';
 import { resolveLanguage } from './i18n.ts';
 import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown } from './document-markdown.ts';
 import { documentFind } from './document-find.ts';

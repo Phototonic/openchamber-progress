@@ -57,7 +57,7 @@ test('registered tool verifies the exact target owner; child updates refresh aut
     assert.deepEqual(await call(link('release','verification',1,2)), { error: 'conflict' });
     const report = link('release','verification',1,1);
     const attached = await call(report);
-    assert.deepEqual(attached, { plan:'release',rev:2,structuralRev:1 });
+    assert.deepEqual(attached, { plan:'release',rev:2,structuralRev:1,title:'Verification',done:'0/1' });
     observeChild = false;
     assert.deepEqual(await call(report), attached, 'identical replay is not a second ownership admission');
     observeChild = true;
@@ -105,7 +105,7 @@ test('registered tool verifies the exact target owner; child updates refresh aut
     assert.deepEqual((await compact())[0].childPlans.plans[0].observed,{ ...observed,revision:2,blocked:false });
     const childBefore = store.get(source,'verification');
     assert.deepEqual(await call({ op:'finish',plan:'release',oid:'done',rev:2,outcome:'finished',changes:[{ id:'checks',status:'done' }] }),
-      { plan:'release',rev:3,structuralRev:1,changed:['checks'] });
+      { plan:'release',rev:3,structuralRev:1,changed:['checks'],title:'Verification',done:'1/1' });
     assert.deepEqual(store.get(source,'verification'),childBefore,'finish remains local while the child is unfinished');
     for (const text of [tool.description, skill.content, readFileSync('plugin/SKILL.md','utf8')]) {
       const sample = text.match(/\{"op":"relate","plan":"release"[^`\n]+?\}\}/)?.[0];

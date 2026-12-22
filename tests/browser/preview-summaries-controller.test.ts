@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { storeBusyClock } from './store-busy-clock.ts';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
-import type { SummaryView, ViewContext, ViewSpec } from '../../ui/shared/app.ts';
+import type { SummaryView, ViewContext, ViewSpec } from '../../ui/shared/view-context.ts';
 import { EXPECTED_HANDOFF, EXPECTED_PROGRESS, EXPECTED_HANDOFF_RU, EXPECTED_PROGRESS_RU, SUMMARY_ITEMS, pagedSummaryItems, summaryEnvelope, summaryPage, summaryPlan, summaryReports } from '../fixtures/preview-summaries.ts';
 import { HEALTH, setupRead } from './fixtures.ts';
 import type { FakeElement } from './fake-page.ts';

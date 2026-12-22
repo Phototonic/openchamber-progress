@@ -196,7 +196,8 @@ export interface ManagedDelivery {
 }
 /** Inspect takes only optional storeRoot; mutations echo its reviewed expected token and confirm. */
 export interface ManagedSetupRequest { storeRoot?: string; confirmed?: boolean; expected?: string }
-export interface Receipt { plan: string; rev: number; structuralRev: number; changed?: string[]; staged?: number }
+/** `title` (cut at 80) and `done` ("4/9", absent without actionable tasks) are what the chat card shows; a replay returns them as first saved. */
+export interface Receipt { plan: string; rev: number; structuralRev: number; changed?: string[]; staged?: number; title?: string; done?: string }
 export type Reply = Receipt | { error: Code; rev?: number; hint?: ValidationHint };
 export interface Request {
   op: 'start' | 'read' | 'change' | 'revise' | 'stage' | 'commit' | 'link' | 'delegate' | 'bind' | 'finish' | 'relate';

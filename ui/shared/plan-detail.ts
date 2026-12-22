@@ -2,7 +2,7 @@
 // and the article that holds them.
 import { mountSelect, type MenuItem, type SelectOption } from '@openchamber/sdk/ui';
 import { assignmentStates } from './assignment-state.ts';
-import type { Loadable, ReadingView } from './app.ts';
+import type { Loadable, ReadingView } from './view-context.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import type { ReadinessEntry } from './readiness.ts';
 import { ALL_PARTICIPANTS, jumpTargets, nextJump, participantIndex, showsLiveness, summarize, taskProjection, type DocumentBody, type ItemView, type JumpKind, type ParticipantFilter, type PlanDetail, type PlanView } from './model.ts';

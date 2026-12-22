@@ -21,7 +21,7 @@ function evidence(f:ReturnType<typeof productionFixture>) {
 test('atomic finish records direct task contribution and one nonstructural revision; full-input replay survives reopen',()=>{
   const f=productionFixture();try{
     start(f);const receipt=f.store.apply(finish,f.actor);
-    assert.deepEqual(receipt,{plan:'final',rev:2,structuralRev:1,changed:['a','b']});
+    assert.deepEqual(receipt,{plan:'final',rev:2,structuralRev:1,changed:['a','b'],title:'Final tasks',done:'2/2'});
     const p=f.store.detail(f.source.id,'final');
     assert.equal(p.plan.lifecycle,'finished');assert.equal(p.plan.counts.remaining,0);
     assert.ok(p.items.data.filter(i=>i.kind==='task').every(i=>i.status==='done'&&i.reporterSessionId===f.actor.sessionId));

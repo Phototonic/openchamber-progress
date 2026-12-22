@@ -3,6 +3,8 @@ import { button, el, testid } from './components.ts';
 import type { CapturePanel, CaptureFailure } from './capture-comparison.ts';
 import type { DocumentState } from '../../shared/progress.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
+import { recovers } from './focus-handoff.ts';
+import { partRecovery, readAgain } from './notices.ts';
 
 const EN = {
   heading: 'Compare versions', about: 'See changes between two saved versions of this plan document. The live file is not rechecked.', unavailable: 'Capture comparison is unavailable with this service version.', older: 'Older capture', newer: 'Newer capture', comparing: 'Comparing…', compare: 'Compare', refresh: 'Refresh captures', more: 'Look for older captures', reversed: 'Choose the older capture first.', loading: 'Looking for recorded captures…', retry: 'Retry capture discovery', empty: 'No document captures have been recorded for this plan.', single: 'Only one recorded capture is available. A second capture is needed to show changes.', end: 'Reached the beginning of recorded capture history.', partial: 'More history may be available. Look for older captures to continue the bounded search.', newReport: 'A newer plan report is available. Your capture pair stays selected; refresh captures to discover versions, or Compare again for current checklist metadata.', currentSynced: 'Current capture: the task list was confirmed against it at the observed revision.', currentUnsynced: 'Current capture: task-list synchronization was not confirmed at the observed revision.', historical: 'Historical capture: checklist synchronization is unknown.', disabled: 'Capture is disabled; retained versions remain readable.', disclaimer: 'This comparison does not establish approval, completion, or the live file’s current contents.', equal: 'These captures contain identical text. This does not mean the live file is unchanged.', unknown: 'unknown', revision: 'revision', noNewline: 'no final newline', missing: 'This plan or capture is no longer available. Refresh the plan list.', conflict: 'The source or archive state changed. Refresh this view before comparing.', failed: 'The recorded captures could not be read. Retry when the service is available.', boundary: 'The capture discovery boundary changed. Refresh captures to start again.',
@@ -63,6 +65,8 @@ const SENTENCES: Readonly<Record<InterfaceLanguage, Sentences>> = {
 };
 
 const when = (value: string, locale: string) => new Date(value).toLocaleString(locale);
+/** Discovery that works again leaves focus on the title of the document it belongs to. */
+const CAPTURE_RECOVERY = readAgain('capture-loading', { ...partRecovery, heading: root => root.querySelector<HTMLElement>('[data-testid="document-heading"]') });
 /** Literal text only: captured markup never reaches an HTML or Markdown renderer. */
 export function captureComparisonBlock(p: CapturePanel, locale: string): HTMLElement {
   const language = resolveLanguage('auto', locale), copy = COPY[language], sentences = SENTENCES[language];
@@ -94,7 +98,7 @@ export function captureComparisonBlock(p: CapturePanel, locale: string): HTMLEle
   section.append(actions);
   if (reversed) section.append(el('p','ap-note',copy.reversed));
   if (p.loading) section.append(testid(el('p','ap-note',copy.loading),'capture-loading'));
-  if (p.indexFailure || p.indexError) { section.append(testid(el('p','ap-note',captureErrorText(p.indexFailure, language)),'capture-index-error'));button(section,'capture-retry',copy.retry,p.retryIndex,'outline',p.loading); }
+  if (p.indexFailure || p.indexError) { section.append(testid(el('p','ap-note',captureErrorText(p.indexFailure, language)),'capture-index-error'));recovers(button(section,'capture-retry',copy.retry,p.retryIndex,'outline',p.loading),CAPTURE_RECOVERY); }
   if (p.hasRead && !p.loading && !p.indexFailure && !p.indexError) {
     const count=p.entries.length;
     const message=p.exhausted ? count===0 ? copy.empty : count===1 ? copy.single : copy.end : copy.partial;

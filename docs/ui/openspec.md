@@ -59,10 +59,12 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 
 - It states how the changes were read, and why when files were read directly: **Read by openspec {version}** or **Files read directly, standard layout only** with a plain reason. Reading an archived change from files is not a failure and has its own sentence. The line has no permission state.
 - An unsupported version is named only when it was validated. A mismatch between command and package versions shows no number. **Refresh** checks again.
+- When the command failed, the reason is **openspec stopped with an error**. When a file it would read was refused, no command was started, and the reason is **openspec was not started because of a file it would read**. With neither reason known, the files sentence stands alone.
 - A failed version check says what happened (failed to run, timed out, too much data, unreadable reply), marks the reading incomplete and keeps **Refresh**. It never guesses why an installation failed and never shows command output.
 - Qualifications follow: distinct files not read, **the list may be incomplete**, and the reading's age. An open change says the list may be incomplete only when its reply was cut short; its other gaps are counted. One quiet timer updates the age and stops when no age is painted.
 - **Refresh** on the stage board reads the list (and Archived, if opened) and keeps an open change. On a change it reads the change and its evidence and drops the documents read. It is `aria-busy` while reading, and focus returns to it.
 - A failed Refresh keeps the last facts, says so in place and keeps Refresh as the retry.
+- **Try again** on a part that could not be read (a list, the change, a document, updates from agents) goes away while it is read, so focus rests on the loading line. It goes on to the change's name, the Archived line or the stage board's heading, or back to Try again if the read fails (`openspec-recovery.ts`).
 - The frame's status line says a result once, only for a refresh the person asked for or a new failure state. The views have no live region of their own.
 
 ## List, Document and History

@@ -1,7 +1,7 @@
 // The board's plan list: plans by project with their Finished folds. Rows are patched in place, so a poll
 // never rebuilds a list someone is reading or moving through.
 import { mountList, type Tone } from '@openchamber/sdk/ui';
-import type { ViewContext } from '../shared/app.ts';
+import type { ViewContext } from '../shared/view-context.ts';
 import { el, recordedLabel, testid, quietAge, type Env } from '../shared/components.ts';
 import { formatCount } from '../shared/format.ts';
 import { childRollupText } from '../shared/child-plan-progress.ts';
@@ -254,9 +254,10 @@ function paintRowAttention(row: HTMLElement, plan: PlanView, locale: string) {
  * Plans by project. In Current plans each project's Finished and Cancelled plans fold into one
  * "Finished · N" disclosure (D7; failed plans stay prominent); Archived plans shows every row.
  * Folds belong to this board reading; collapsing never deselects, archives or filters.
- * `lead`: the library's header row around the heading, if it has one.
+ * `lead`: the library's header row around the heading, if it has one. `aside`: what stands beside a project's name.
+ * `shown`: the project whose own plans take the place of the plan detail; it is marked instead of a plan.
  */
-export function planList(plans: PlanView[], selected: PlanView | null, env: Env, onSelect: (key: string) => void, archived: boolean, b: typeof board, lead: (heading: HTMLElement) => HTMLElement | null) {
+export function planList(plans: PlanView[], selected: PlanView | null, env: Env, onSelect: (key: string) => void, archived: boolean, b: typeof board, lead: (heading: HTMLElement) => HTMLElement | null, aside: (project: string) => HTMLElement | null = () => null, shown: string | null = null) {
   const t = copy(env.locale);
   const wrap = testid(el('nav', 'ap-plan-list'), 'plan-list');
   wrap.dataset.retainKey = 'plan-list';
@@ -280,7 +281,9 @@ export function planList(plans: PlanView[], selected: PlanView | null, env: Env,
     const section = testid(el('section', 'ap-section ap-board-project'), 'board-project');
     section.dataset.project = key;
     section.dataset.retainKey = `project:${key}`;
-    section.append(el('h3', 'ap-h', g.label));
+    const name = el('h3', 'ap-h', g.label), extra = aside(key);
+    if (key === shown) (extra ?? name).setAttribute('aria-current', 'true');
+    if (extra || key === shown) { const row = el('div', 'ap-board-project-head'); row.append(name, ...(extra ? [extra] : [])); section.append(row); } else section.append(name);
     const { current, finished } = g;
     if (current.length) section.append(planRows(current, selected, env, onSelect, t.plansIn(g.label), `${key}:current`));
     if (finished.length) {

@@ -7,10 +7,10 @@ distributions. It inventories code actually bundled, not every development depen
 
 | Bundled package | Version | Where its code is included |
 | --- | --- | --- |
-| @openchamber/sdk | 2.9.0 | Three guest views and host service |
+| @openchamber/sdk | 2.11.1 | Three guest views and host service |
 | zod | 4.6.7 | Host service |
-| @opencode/plugin | 2.4.5 | Companion |
-| @opencode/schema | 2.4.5 | Companion |
+| @opencode/plugin | 2.5.1 | Companion |
+| @opencode/schema | 2.5.1 | Companion |
 | effect | 4.1.0 | Companion |
 | markdown-it | 15.0.3 | Sidebar and board document preview |
 | entities, linkify-it, mdurl, punycode.js, uc.micro | 8.1.0, 6.1.0, 2.1.0, 2.3.1, 3.0.0 | Markdown parser dependencies |
@@ -19,10 +19,10 @@ The extension includes the service, guests, companion and setup. The companion
 installer includes the companion and setup; setup itself has no bundled vendor code.
 Both distributions carry this complete notice file so that credits are not lost.
 
-## @openchamber/sdk 2.9.0 — MIT
+## @openchamber/sdk 2.11.1 — MIT
 
 Source: https://github.com/openchamber/openchamber/tree/main/packages/sdk
-Notice: the installed 2.9.0 package's `LICENSE`.
+Notice: the installed 2.11.1 package's `LICENSE`.
 
 ```text
 MIT License
@@ -123,12 +123,12 @@ THIS IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRE
 EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## @opencode/plugin and @opencode/schema 2.4.5 — MIT
+## @opencode/plugin and @opencode/schema 2.5.1 — MIT
 
 Both installed packages declare MIT but omit a packaged LICENSE file. Their
-upstream version `v2.4.5` resolves to commit
-`891bb1ba27226896e237752663fa4d9e5067ed1d`; the following root grant applies to both.
-Source: https://github.com/anomalyco/opencode/blob/891bb1ba27226896e237752663fa4d9e5067ed1d/LICENSE
+upstream version `v2.5.1` resolves to commit
+`d98c6c183c72d0f9aa66108721b2a27c04936df2`; the following root grant applies to both.
+Source: https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/LICENSE
 
 ```text
 MIT License

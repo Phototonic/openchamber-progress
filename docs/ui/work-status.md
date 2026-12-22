@@ -18,10 +18,33 @@
 
 The [Since you last looked](document-history.md#since-you-last-looked) line can follow row 2, and [child plans](map.md#child-plans) use row 2. Failed refresh, detail, inbox, runs and history each have their own line, on closed plans too. A failure never becomes zero. Retry for the refresh is here; the rest is recovered on the rail.
 
-![Compact Work Status at 280 px in dark theme: title with position picker, the state word with the fraction and whole-plan bar, the running count and Open progress (synthetic example)](../images/design-refactor/S4/work-status-280.png)
+![Compact Work Status at 280 px in dark theme: title with position picker, the state word with the fraction and whole-plan bar, the running and Needs you counts and Open progress (synthetic example)](../images/design-refactor/S4/work-status-280.png)
+
+## Folded
+
+OpenChamber 2.11 or later can show one line beside the title of a folded section, for example **4/9 · Dec 22 2:05 PM**: done and
+total tasks of the plan the card shows, and when they were read (`folded-summary.ts`).
+
+- Folding closes this frame, and the host keeps the last text until the section is opened again. It cannot be corrected
+  meanwhile, so it never says anything that goes stale without its time: no working, no Needs you.
+- It is cleared without a plan or tasks, by a failed read, for a plan or setup that is not verified, and with another session,
+  account, store or binding: those last three clear it at once, with the other host reads, before anything is read
+  again. A failed read clears it at once too, also while an open popup or selected text holds back the repaint. A reading
+  remembered from an earlier visit is not used, not even right after coming back: only a read that succeeded since.
+- An unchanged refresh updates the time without a repaint. The date is always there, because a section can stay folded for
+  days. Its format follows the interface language, as in the open card; the host reports no separate time setting.
+- Text longer than the host's 60 characters is not sent. The host also cuts what does not fit beside the title, about
+  150 px at the usual width. The count therefore has no words, as in the host's own Tasks section, and the least important
+  part is last. Measured in the host's text style on Linux, counts under 100 fit, except in a few English cases with a
+  two-digit hour and a wide month. From 100 tasks the end of the time can be cut, mostly in English.
+- The host drops the text when the session or project changes, on a reload, and when the sidebar is closed. The folded title
+  then stands alone until the section is opened. An account or store that changes while it is folded clears nothing, because
+  no frame is there to notice.
+- A refusal is silent, and the next refresh tries again. Without `features.statusSummary` nothing is sent.
 
 ## Height and refresh
 
 - The one-hour and seven-day limits are checked on the ordinary refresh, without another timer or request.
 - `setHeight` follows the content. A dropped request is retried at most three times with growing waits. A host clamp (480 px) counts as applied. A hidden frame sends nothing.
+- The section copies the look of the host's own Work Status rows, in one CSS block in `style.ts`: 26 px rows, 13 px regular text, 11 px notes, a 4 px bar and small pill buttons. Colours are host tokens. Sizes are `rem`, because the host sets the frame's `rem` to its own 14 px text step, so they follow the reader's interface size. Older hosts draw plain sections and newer ones draw cards; one look serves both, with no version check and no background of our own.
 - Everything wraps at 190 px without horizontal overflow. The host owns the side gutters and scrolling, so the frame adds no inset or scrollbar gutter.

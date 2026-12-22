@@ -9,7 +9,7 @@ import { networkInterfaces } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { OpenCode } from '@opencode/client';
 import { hostPackageVersion } from '../../scripts/host-package-version.ts';
-import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
+import { expectedHost, expectedOpenCode, hostSelection } from '../../scripts/host-releases.ts';
 import { isolatedEnvironment } from './managed.ts';
 import { managedBindingFile, readManagedBinding, managedExpectationFile, readManagedExpectation } from '../../shared/managed-binding.ts';
 import { Store } from '../../shared/store.ts';
@@ -18,6 +18,7 @@ import { migrationFile } from '../../setup/managed-migration.ts';
 import { parseManagedFreshStepJournal } from '../../setup/managed-step-journal.ts';
 import { MANAGED_INSPECTION_STEPS, MANAGED_MIGRATION_STEPS, MANAGED_STEP_LIMITS, MANAGED_STEP_ROUTE, type ManagedStepRequest, type ManagedStepResponse } from '../../shared/managed-steps.ts';
 import { managedBrowser } from '../browser/managed-companion-qa.ts';
+import { nativeOpenCode } from './native-opencode.ts';
 import { requireRuntimeVersion } from './runtime-version.ts';
 import { reportingSessionsJourney } from './reporting-sessions-journey.ts';
 import { releaseJourneys } from './release-journeys.ts';
@@ -30,7 +31,7 @@ for(const file of [hostModule,binary,chromium])assert.ok(path.isAbsolute(file)&&
 const hostEntry=fs.realpathSync(hostModule);
 const serverEntry=path.basename(hostEntry)==='install.js'?path.resolve(path.dirname(hostEntry),'../../index.js'):hostEntry;
 const hostVersion=hostPackageVersion(serverEntry);
-assert.equal(hostVersion,MINIMUM_HOST,`OpenChamber ${MINIMUM_HOST} host package required`);
+assert.equal(hostVersion,expectedHost(),`OpenChamber ${expectedHost()} host package required`);
 const output=path.resolve(artifacts);fs.mkdirSync(output,{recursive:true});
 const hashes=()=>Object.fromEntries(['build/service/main.js','build/setup/main.js','build/companion/index.js','build/companion/SKILL.md','build/companion/package.json','background/main.js',...['panel','status','page'].map(s=>`ui/${s}/main.js`)].map(file=>[file,createHash('sha256').update(fs.readFileSync(file)).digest('hex')]));
 const write=(name:string,value:unknown)=>fs.writeFileSync(`${output}/${name}.json`,JSON.stringify(value,null,2)+'\n');
@@ -54,7 +55,7 @@ if(arg('--server-worker')) {
     const {startWebUiServer}=await import(pathToFileURL(serverEntry).href);
     ownedServer=await startWebUiServer({port:0,host:'127.0.0.1',apiOnly:false,attachSignals:false});
     for(const end=Date.now()+90000;!ownedServer.isReady();){assert.ok(Date.now()<end,'owned host readiness');await new Promise(r=>setTimeout(r,50));}
-    const info=ownedServer.getOpenCodeProcessInfo();assert.equal(info.managed,true);
+    const info=nativeOpenCode(ownedServer,binary,process.env.HOME!);
     fs.writeFileSync(arg('--server-worker')!,JSON.stringify({webPort:ownedServer.getPort(),nativePid:info.pid,nativePort:info.port}));
   }catch{fs.writeFileSync(arg('--server-worker')!,JSON.stringify({failed:true}));await ownedServer?.stop().catch(()=>{});process.exit(1);}
 }else if(!arg('--worker')) {
@@ -62,7 +63,7 @@ if(arg('--server-worker')) {
   let child:ReturnType<typeof spawn>|undefined;
   try {
     const env=isolatedEnvironment(root);
-    const version=spawnSync(binary,['--version'],{env,encoding:'utf8',timeout:15000});assert.equal(version.status,0);assert.equal(requireRuntimeVersion('opencode',version.stdout),'2.2.7');
+    const version=spawnSync(binary,['--version'],{env,encoding:'utf8',timeout:15000});assert.equal(version.status,0);assert.equal(requireRuntimeVersion('opencode',version.stdout),expectedOpenCode());
     assert.equal(fs.existsSync('/etc/opencode'),false,'system configuration disallows fixture');
     for(let dir=path.dirname(root);;dir=path.dirname(dir)){for(const name of ['opencode.json','opencode.jsonc','.opencode','AGENTS.md','CLAUDE.md'])assert.equal(fs.existsSync(path.join(dir,name)),false,'ancestor configuration disallows fixture');if(dir===path.dirname(dir))break;}
     for(const dir of ['project/docs/plans','config/opencode/plugins/managed-fixture','data/opencode','extension'])fs.mkdirSync(`${root}/${dir}`,{recursive:true,mode:0o700});
@@ -77,9 +78,10 @@ if(arg('--server-worker')) {
     }
     fs.writeFileSync(`${root}/project/docs/plans/synthetic.md`,'# Managed acceptance\nTwo synthetic tasks.\n');
     // Fixture workspace metadata only; no extension registration or binding is pre-seeded.
-    for(const dir of [`${root}/home/.config/openchamber`,`${root}/config/openchamber`]){fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.writeFileSync(`${dir}/settings.json`,JSON.stringify({projects:[{id:'fixture-project',path:`${root}/project`,label:'Synthetic project',addedAt:1,lastOpenedAt:1}],activeProjectId:'fixture-project'}));}
+    fs.mkdirSync(`${root}/second`,{recursive:true});
+    for(const dir of [`${root}/home/.config/openchamber`,`${root}/config/openchamber`]){fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.writeFileSync(`${dir}/settings.json`,JSON.stringify({projects:[{id:'fixture-project',path:`${root}/project`,label:'Synthetic project',addedAt:1,lastOpenedAt:1},{id:'second-project',path:`${root}/second`,label:'Second project',addedAt:2,lastOpenedAt:1}],activeProjectId:'fixture-project'}));}
     const log=fs.openSync(`${root}/worker.log`,'w');
-    try{child=spawn('/usr/bin/unshare',['-Urn','/bin/sh','-ec','/usr/sbin/ip link set lo up; test -z "$(/usr/sbin/ip route show default)"; exec "$@"','managed-fixture',process.execPath,'--experimental-strip-types',fileURLToPath(import.meta.url),...process.argv.slice(2),'--worker',root,'--parent-network',fs.readlinkSync('/proc/self/ns/net')],{cwd:process.cwd(),env:{...env,OPENCODE_BINARY:binary,OPENCHAMBER_RELAY_HOST:'off',MANAGED_FIXTURE_ROOT:root},detached:true,stdio:['ignore',log,log]});}finally{fs.closeSync(log);}
+    try{child=spawn('/usr/bin/unshare',['-Urn','/bin/sh','-ec','/usr/sbin/ip link set lo up; test -z "$(/usr/sbin/ip route show default)"; exec "$@"','managed-fixture',process.execPath,'--experimental-strip-types',fileURLToPath(import.meta.url),...process.argv.slice(2),'--worker',root,'--parent-network',fs.readlinkSync('/proc/self/ns/net')],{cwd:process.cwd(),env:{...env,...hostSelection(),OPENCODE_BINARY:binary,OPENCHAMBER_RELAY_HOST:'off',MANAGED_FIXTURE_ROOT:root},detached:true,stdio:['ignore',log,log]});}finally{fs.closeSync(log);}
     const kill=()=>{try{process.kill(-child!.pid!,'SIGKILL');}catch(e){if((e as NodeJS.ErrnoException).code!=='ESRCH')throw e;}};
     const timer=setTimeout(kill,850000);let code:number|null;
     try{[code]=await once(child,'exit');}finally{clearTimeout(timer);kill();}
@@ -107,7 +109,7 @@ if(arg('--server-worker')) {
   assert.notEqual(fs.readlinkSync('/proc/self/ns/net'),arg('--parent-network'));assert.deepEqual(Object.keys(networkInterfaces()),['lo']);
   assert.equal(env.HOME,`${root}/home`);assert.equal(env.AGENT_PROGRESS_BINDING,undefined);assert.equal(env.OPENCODE_CONFIG,undefined);assert.equal(env.OPENCODE_CONFIG_CONTENT,undefined);
   assert.equal(fs.existsSync(managedBindingFile(env)),false,'normal discovery has no pre-seeded descriptor');
-  const results:any={host:hostVersion,opencode:'2.2.7',node:process.version,scope:'Linux web, rootless loopback namespace, credential-free scripted provider',bundles:hashes(),checks:[],pass:false};
+  const results:any={host:hostVersion,opencode:expectedOpenCode(),node:process.version,scope:'Linux web, rootless loopback namespace, credential-free scripted provider',bundles:hashes(),checks:[],pass:false};
   const check=(id:string,pass:boolean)=>{results.checks.push({id,pass});fs.writeFileSync(`${root}/checks.json`,JSON.stringify(results.checks));assert.ok(pass,id);};
   const wait=async<T>(fn:()=>Promise<T>,ok:(v:T)=>boolean,label:string,ms=20000)=>{for(const end=Date.now()+ms;;){let v:T|undefined;try{v=await fn();}catch{}if(v!==undefined&&ok(v))return v;assert.ok(Date.now()<end,label);await new Promise(r=>setTimeout(r,50));}};
   let server:any,browser:Awaited<ReturnType<typeof managedBrowser>>|undefined,plain:ReturnType<typeof spawn>|undefined,store:Store|undefined,phase='host-start';
@@ -118,8 +120,7 @@ if(arg('--server-worker')) {
     const {startWebUiServer}=await import(pathToFileURL(serverEntry).href);
     server=await startWebUiServer({port:0,host:'127.0.0.1',apiOnly:false,attachSignals:false});
     await wait(async()=>server.isReady(),Boolean,'actual web host ready',100000);
-    const info=server.getOpenCodeProcessInfo();assert.equal(info.managed,true);remember(info.pid);
-    const raw=Object.fromEntries(fs.readFileSync(`/proc/${info.pid}/environ`,'utf8').split('\0').filter(Boolean).map(v=>{const i=v.indexOf('=');return[v.slice(0,i),v.slice(i+1)];}));
+    const info=nativeOpenCode(server,binary,env.HOME!),raw=info.env;remember(info.pid);
     for(const name of ['HOME','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','TMPDIR'])assert.equal(raw[name],env[name],`isolated ${name}`);
     assert.equal(raw.AGENT_PROGRESS_BINDING,undefined);
     const headers={authorization:`Basic ${Buffer.from(`opencode:${raw.OPENCODE_PASSWORD||raw.OPENCODE_SERVER_PASSWORD}`).toString('base64')}`};
@@ -138,8 +139,17 @@ if(arg('--server-worker')) {
     };
     const api=async(method:string,route:string,body?:unknown)=>{const r=await fetch(url+route,{method,headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});assert.ok(r.ok,'owned host request');const text=await r.text();return text?JSON.parse(text):null;};
     const service=async(route:string,body?:unknown,method=body===undefined?'GET':'POST')=>{const r=await api('POST',`/api/guests/${id}/service/request`,{method,path:route,...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,body:JSON.parse(r.body)};};
+    /** The service works on one Setup request at a time. It lets an action wait only briefly for a read of the open Setup page,
+     * and a loaded machine can exceed that, so a direct call still waits its turn; every other answer counts at once. */
+    const inTurn=async(call:()=>ReturnType<typeof service>)=>{
+      for(const end=Date.now()+10000;;){
+        const reply=await call(),error=reply.body.error;
+        if(reply.status!==503||(error?.stage==='lock'?error.code:error)!=='managed-step-unsettled'||Date.now()>=end)return reply;
+        await new Promise(r=>setTimeout(r,50));
+      }
+    };
     const step=async(request:ManagedStepRequest)=>{
-      const reply=await service(MANAGED_STEP_ROUTE,request);
+      const reply=await inTurn(()=>service(MANAGED_STEP_ROUTE,request));
       const body:ManagedStepResponse=reply.body;assert.equal(body.version,1);
       return {...reply,body};
     };
@@ -208,20 +218,20 @@ if(arg('--server-worker')) {
         const call=await invoke(sessionID,input);assert.equal(call.part.state.status,'completed');assert.deepEqual(JSON.parse(call.text),expected);
         results.rows??=[];results.rows.push(await browser!.reportRow(call.message,call.text));return call;
       };
-      const start=await report({op:'start',plan:'P-row',oid:'start',rev:0,title:'Synthetic report plan',items:[{id:'a',title:'First task',kind:'task',status:'working'},{id:'b',title:'Second task',kind:'task',status:'pending'}]},{plan:'P-row',rev:1,structuralRev:1});
+      const start=await report({op:'start',plan:'P-row',oid:'start',rev:0,title:'Synthetic report plan',items:[{id:'a',title:'First task',kind:'task',status:'working'},{id:'b',title:'Second task',kind:'task',status:'pending'}]},{plan:'P-row',rev:1,structuralRev:1,title:'Synthetic report plan',done:'0/2'});
       await browser.rowToggle(start.message,false);
       const changeInput={op:'change',plan:'P-row',oid:'effective',rev:1,changes:[{id:'a',status:'done'}]};
-      const effective=await report(changeInput,{plan:'P-row',rev:2,structuralRev:1,changed:['a']});
+      const effective=await report(changeInput,{plan:'P-row',rev:2,structuralRev:1,changed:['a'],title:'Synthetic report plan',done:'1/2'});
       check('effective-status-change',effective.fact.stored?.statuses[0].status==='done');
       const replay=await report(changeInput,JSON.parse(effective.text));
       check('replay-preserves-history',replay.fact.stored?.history===2&&replay.fact.stored.revision===2);
       await browser.rowToggle(replay.message,false);
-      const noEffect=await report({...changeInput,oid:'same-status',rev:2},{plan:'P-row',rev:3,structuralRev:1,changed:['a']});
+      const noEffect=await report({...changeInput,oid:'same-status',rev:2},{plan:'P-row',rev:3,structuralRev:1,changed:['a'],title:'Synthetic report plan',done:'1/2'});
       check('same-status-not-an-effect-count',JSON.stringify(noEffect.fact.stored?.statuses)===JSON.stringify(effective.fact.stored?.statuses)&&noEffect.fact.stored?.revision===3);
       results.effectComparison={effective:effective.fact,sameStatus:noEffect.fact,replay:replay.fact,conclusion:'not distinguishable from receipt alone'};
       await browser.rowShot('effective-no-effect',[effective.message,noEffect.message]);
       await browser.rowToggle(effective.message,false);await browser.rowToggle(noEffect.message,false);
-      const revised=await report({op:'revise',plan:'P-row',oid:'title',rev:3,title:'Synthetic revised report plan'},{plan:'P-row',rev:4,structuralRev:2});
+      const revised=await report({op:'revise',plan:'P-row',oid:'title',rev:3,title:'Synthetic revised report plan'},{plan:'P-row',rev:4,structuralRev:2,title:'Synthetic revised report plan',done:'1/2'});
       await browser.rowShot('operations',[revised.message]);await browser.rowToggle(revised.message,false);
       const conflict=await report({op:'change',plan:'P-row',oid:'stale',rev:3,changes:[{id:'b',status:'done'}]},{error:'conflict',rev:4});
       check('conflict-preserves-pending',conflict.fact.stored?.revision===4&&conflict.fact.stored.statuses[1].status==='pending');
@@ -229,8 +239,8 @@ if(arg('--server-worker')) {
       await browser.rowToggle(revised.message,false);await browser.rowToggle(conflict.message,false);
       const unfinished=await report({op:'finish',plan:'P-row',oid:'unfinished',rev:4,outcome:'finished'},{error:'unfinished'});
       check('unfinished-does-not-close',unfinished.fact.stored?.revision===4&&unfinished.fact.stored.lifecycle==='active');await browser.rowToggle(unfinished.message,false);
-      const done=await report({op:'change',plan:'P-row',oid:'done',rev:4,changes:[{id:'b',status:'done'}]},{plan:'P-row',rev:5,structuralRev:2,changed:['b']});await browser.rowToggle(done.message,false);
-      const finished=await report({op:'finish',plan:'P-row',oid:'finished',rev:5,outcome:'finished'},{plan:'P-row',rev:6,structuralRev:2});
+      const done=await report({op:'change',plan:'P-row',oid:'done',rev:4,changes:[{id:'b',status:'done'}]},{plan:'P-row',rev:5,structuralRev:2,changed:['b'],title:'Synthetic revised report plan',done:'2/2'});await browser.rowToggle(done.message,false);
+      const finished=await report({op:'finish',plan:'P-row',oid:'finished',rev:5,outcome:'finished'},{plan:'P-row',rev:6,structuralRev:2,title:'Synthetic revised report plan',done:'2/2'});
       check('finish-is-recorded-not-verified',finished.fact.stored?.revision===6&&finished.fact.stored.lifecycle==='finished');await browser.rowToggle(finished.message,false);
       phase='native-schema-error';
       const malformed=await invoke(main.id,{plan:'P-row',oid:'missing-op',rev:6});
@@ -239,7 +249,7 @@ if(arg('--server-worker')) {
       results.rows.push(await browser.reportRow(malformed.message,malformed.text,true));await browser.rowShot('native-error',[malformed.message]);
       results.narrow=await browser.narrow(malformed.message,malformed.text);
       phase='capture-denied';const denied=await session('Report row denied',[{action:'*',resource:'*',effect:'allow'},{action:'read',resource:'*',effect:'deny'}]);await browser.selectSession('Report row denied');
-      const captured=await report({op:'start',plan:'P-row-denied',oid:'denied',rev:0,title:'Synthetic denied capture',source:'docs/plans/synthetic.md',items:[{id:'a',title:'Denied capture task',kind:'task',status:'working'}]},{plan:'P-row-denied',rev:1,structuralRev:1},denied.id);
+      const captured=await report({op:'start',plan:'P-row-denied',oid:'denied',rev:0,title:'Synthetic denied capture',source:'docs/plans/synthetic.md',items:[{id:'a',title:'Denied capture task',kind:'task',status:'working'}]},{plan:'P-row-denied',rev:1,structuralRev:1,title:'Synthetic denied capture',done:'0/1'},denied.id);
       await browser.rowShot('capture-denied',[captured.message]);
       const read=await invoke(denied.id,{op:'read',plan:'P-row-denied'});const deniedRead=JSON.parse(read.text);
       check('accepted-report-denied-capture',deniedRead.rev===1&&deniedRead.documentState==='denied');
@@ -253,6 +263,18 @@ if(arg('--server-worker')) {
       check('no-final-credentials',(await client.credential.list()).length===0);check('no-remote-provider-access',!records().some(e=>e.type==='forbidden-http'));check('no-browser-exceptions',browser.console().exceptions===0);
       results.calls=calls.map(({input,...call})=>({...call,input:JSON.parse(JSON.stringify(input).replaceAll(root,'<fixture>'))}));results.screenshots=browser.screenshots();
       results.pass=true;results.phase='complete';results.limits=['Linux web only; not Electron, Windows, relay or screen-reader certification','not distinguishable from receipt alone','JSON error data is not native host error state','document capture diagnostic comes from a subsequent read, not the accepted receipt'];write('results',results);
+    } else if(process.argv.includes('--pictures')) {
+      phase='pictures';
+      const main=await session('Managed acceptance');await browser.selectSession('Managed acceptance');
+      await prompt(main.id,{name:'agent_progress_report',input:{op:'start',plan:'P-managed',oid:'start',rev:0,title:'Managed acceptance plan',items:[{id:'a',title:'First task',kind:'task',status:'done'},{id:'b',title:'Second task',kind:'task',status:'working'}]}});
+      // Each picture stands alone: one view the host changed must not hide the state of the others.
+      results.pictures={};
+      for(const theme of ['light','dark'] as const)for(const surface of ['status','panel','page'] as const){
+        const name=`${surface}-${theme}`;
+        try{await browser.theme(theme);await browser.selectSession('Managed acceptance');await browser.view(surface,1,2,1,name,theme);results.pictures[name]='taken';}
+        catch(e){results.pictures[name]=e instanceof Error?e.message.split('\n')[0].replaceAll(root,'<fixture>').slice(0,256):'failed';await browser.shot(`${name}-failed`).catch(()=>{});}
+      }
+      results.screenshots=browser.screenshots();results.pass=Object.values(results.pictures).every(v=>v==='taken');phase='complete';write('results',results);
     } else {
     phase='scripted-report-three-views';const main=await session('Managed acceptance');await browser.selectSession('Managed acceptance');
     await prompt(main.id,{name:'agent_progress_report',input:{op:'start',plan:'P-managed',oid:'start',rev:0,title:'Managed acceptance plan',source:'docs/plans/synthetic.md',items:[{id:'a',title:'First task',kind:'task',status:'done'},{id:'b',title:'Second task',kind:'task',status:'working'}]}});
@@ -316,9 +338,9 @@ if(arg('--server-worker')) {
     fs.writeFileSync(ownership,'modified synthetic ownership');
     try{
       check('modified-ownership-refused',(await inspectMigration()).status===409);
-      check('conflict-enable-refused',(await service('/v1/capture/enable',undefined,'POST')).status===409);
+      check('conflict-enable-refused',(await inTurn(()=>service('/v1/capture/enable',undefined,'POST'))).status===409);
       await browser.setupShot('conflict-capture-off-review-available','[data-testid="setup-disable"]');
-      check('conflict-confirmed-capture-off',(await service('/v1/capture/disable',undefined,'POST')).status===200&&(await service('/v1/setup')).body.captureEnabled===false);
+      check('conflict-confirmed-capture-off',(await inTurn(()=>service('/v1/capture/disable',undefined,'POST'))).status===200&&(await service('/v1/setup')).body.captureEnabled===false);
       check('modified-files-not-repaired',fs.readFileSync(ownership,'utf8')==='modified synthetic ownership');
     }finally{fs.writeFileSync(ownership,ownedBytes);}
     lifecycle('remove-capture',targets);
