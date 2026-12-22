@@ -3,6 +3,8 @@
 
 /** Longest a background paint waits for one unchanged text selection (or a selecting drag) inside the frame. */
 const SELECTION_HOLD_MS = 15_000;
+/** Longest a touch release waits for its click; a long press or a swipe ends without one. */
+const TOUCH_CLICK_MS = 400;
 
 /**
  * Holds background paints while a person is using what they would replace: a pressed control, an open picker, text
@@ -36,7 +38,11 @@ export function createPaintHold(root: HTMLElement, recheck: () => void) {
     if (left <= 0) textHold.over = true;
     return textHold.over ? 0 : left;
   }
+  /** A touch was released and its click has not come yet. */
+  let touchRelease: { timer: ReturnType<typeof setTimeout>; settle: () => void } | null = null;
+  const endTouchRelease = () => { const release = touchRelease; touchRelease = null; if (release) clearTimeout(release.timer); return release; };
   document.addEventListener('pointerdown', e => {
+    const released = endTouchRelease();
     const target = e.target as Element;
     cancelledClick = null;
     const inside = e.button === 0 && !!target?.closest?.('#root'), control = inside && !!target.closest(CLICK_CONTROL);
@@ -47,24 +53,34 @@ export function createPaintHold(root: HTMLElement, recheck: () => void) {
     // A release outside this iframe must still reach the press owner. If capture
     // cannot be acquired, do not leave an unbounded paint deferral behind.
     if (pressedTarget) { try { pressedTarget.setPointerCapture(e.pointerId); } catch { pressedTarget = null; } }
+    // This press took over from a release still waiting for its click and holds nothing itself.
+    if (released && !pressedTarget && !textPress) requestAnimationFrame(recheck);
   }, { capture: true, signal: popupInput.signal });
   const releasePress = (event?: Event) => {
-    const press = textPress;
-    // pointerup precedes click: the row under it stays until its own handler has run.
-    if (press) requestAnimationFrame(() => { if (textPress === press) { textPress = null; recheck(); } });
-    if (!pressedTarget) return;
-    const target = pressedTarget;
-    if (event?.type === 'pointerup') {
-      const e = event as PointerEvent;
+    const press = textPress, target = pressedTarget;
+    // Losing the capture is part of the same touch release.
+    if (!press && !target || touchRelease && event?.type === 'lostpointercapture') return;
+    endTouchRelease();
+    // pointerup precedes click. Keep what was pressed, a control or the row under the text, through native click dispatch.
+    const settle = () => { requestAnimationFrame(() => {
+      if (press && textPress === press) { textPress = null; recheck(); }
+      if (target && pressedTarget === target) { pressedTarget = null; cancelledClick = null; recheck(); }
+    }); };
+    if (event?.type !== 'pointerup') { settle(); return; }
+    const e = event as PointerEvent;
+    if (target) {
       // Capture retargets click even after an outside release. Preserve ordinary
       // control cancellation semantics rather than activating an abandoned press.
       const hit = document.elementFromPoint(e.clientX, e.clientY);
       if (!target.closest(CLICK_CONTROL)?.contains(hit)) cancelledClick = e.pointerId;
     }
-    // pointerup precedes click. Keep its target alive through native click dispatch.
-    requestAnimationFrame(() => { if (pressedTarget === target) { pressedTarget = null; cancelledClick = null; recheck(); } });
+    // A mouse click follows in the same task. A touch click comes once the browser has recognised the tap, and on a
+    // busy page that is frames later: a paint before it could move the control away from the finger.
+    if (e.pointerType === 'touch' || e.pointerType === 'pen') touchRelease = { settle, timer: setTimeout(() => endTouchRelease()?.settle(), TOUCH_CLICK_MS) };
+    else settle();
   };
   document.addEventListener('click', e => {
+    endTouchRelease()?.settle();
     if (cancelledClick !== null && (e as PointerEvent).pointerId === cancelledClick) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, { capture: true, signal: popupInput.signal });
   document.addEventListener('pointerup', releasePress, { capture: true, signal: popupInput.signal });
@@ -126,6 +142,6 @@ export function createPaintHold(root: HTMLElement, recheck: () => void) {
     waits,
     /** A paint goes ahead: nothing is held any more. */
     clear() { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } },
-    dispose() { popupInput.abort(); if (holdTimer) clearTimeout(holdTimer); },
+    dispose() { popupInput.abort(); endTouchRelease(); if (holdTimer) clearTimeout(holdTimer); },
   };
 }

@@ -217,6 +217,44 @@ test('text selected by dragging across a control survives that press’s own cli
   } finally { c.stop(); }
 });
 
+// The browser sends a touch click only after it has recognised the tap, which can be frames after the pointerup.
+test('a touch release keeps the pressed target painted until its click, and only for a limited time', async () => {
+  for (const kind of ['control', 'text'] as const) {
+    const c = controller(), target = c.targets[kind], touch = { pointerType: 'touch', pointerId: 7 };
+    try {
+      await c.ready();
+      let paints = c.paints;
+      target.fire('pointerdown', touch); await c.live();
+      target.fire('pointerup', touch); target.fire('lostpointercapture', touch);
+      await c.frame(); await c.frame();
+      assert.equal(c.paints, paints, `${kind}: the click has not come yet`);
+      let painted = -1;
+      target.addEventListener('click', () => { painted = c.paints; }, { once: true });
+      target.fire('click', { ...touch, detail: 1 }); await c.frame();
+      assert.equal(painted, paints, `${kind}: its own handler runs on the pressed target`);
+      assert.equal(c.paints, paints + 1, `${kind}: and the held paint follows`);
+      assert.equal(c.timers(400), 0);
+      // A long press or a swipe ends without a click.
+      target.fire('pointerdown', touch); await c.live();
+      target.fire('pointerup', touch); await c.advance(400); await c.frame();
+      assert.equal(c.paints, paints + 2, `${kind}: a release without a click`);
+      // A scroll takes the pointer away: nothing will be clicked.
+      paints = c.paints;
+      target.fire('pointerdown', touch); await c.live();
+      target.fire('pointercancel', touch); await c.frame();
+      assert.equal(c.paints, paints + 1, `${kind}: a cancelled touch`);
+      // The next press, on something that holds nothing, comes before that click.
+      paints = c.paints;
+      target.fire('pointerdown', touch); await c.live(); target.fire('pointerup', touch);
+      c.targets.canvas.fire('pointerdown', touch); await c.frame();
+      assert.equal(c.paints, paints + 1, `${kind}: the next press leaves no paint behind`);
+      target.fire('pointerdown', touch); target.fire('pointerup', touch);
+      assert.equal(c.timers(400), 1);
+    } finally { c.stop(); }
+    assert.equal(c.timers(400), 0, `${kind}: none after disposal`);
+  }
+});
+
 /** The open document of the shown plan, requested as its painted block does. */
 async function openDocument(c: ReturnType<typeof controller>) { c.vc.requestDocument(c.plan('plan-a')); await settle(); }
 const body = (c: ReturnType<typeof controller>) => { const d = c.vc.document(c.plan('plan-a')); return d?.state === 'ready' ? d.value.text : d?.state ?? null; };
