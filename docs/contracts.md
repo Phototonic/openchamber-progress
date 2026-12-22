@@ -1866,6 +1866,14 @@ folders are separate and unchanged: those hold only a link and no copied data.
 
 - **Source.** Opened for reading only, never locked, never followed through a
   link. Each file is opened without following links and must be a regular file.
+- **A `bd` that writes meanwhile.** On Linux and macOS an open file never stops
+  it. On Windows `bd` cannot replace a manifest while anyone has it open: it tries
+  again for about ten seconds and then its command fails. So a manifest is read
+  whole and closed at once, before any other look at the store, once for each time
+  the store is copied. That normally takes under a millisecond, but it is not
+  nothing: a collision stays possible on Windows, though none was seen in 600
+  writes during constant copying. The other files may stay open while they are
+  copied; `bd` writes and collects past them.
 - **What is copied.** From `noms` and `noms/oldgen` only: `manifest`, table files
   and the journal (32 characters of `0-9a-v`) and archives (the same with
   `.darc`). `LOCK`, `journal.idx` and the `nbs_*` leftovers of a killed `bd` are

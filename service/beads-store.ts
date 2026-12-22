@@ -82,7 +82,7 @@ const missing = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes(code
 const busy = (d: FsDialect, error: unknown): boolean => d.flavor === 'win32' && ['EBUSY', 'EPERM', 'EACCES'].includes(codeOf(error));
 /** `.git`, a worktree's back reference: one line with a path. */
 const GIT_FILE_BYTES = 16 * 1024;
-/** A manifest is a line of table names. A larger one is read like any other file. */
+/** A manifest is a line of table names: far below this for every number of files that is copied. A larger one is read in parts. */
 const MANIFEST_BYTES = 1024 * 1024;
 /** Entries looked at in one listing, skipped ones included, so that a folder full of leftovers stays bounded. */
 const LISTED_ENTRIES = BEADS_LIMITS.copyFiles * 4;

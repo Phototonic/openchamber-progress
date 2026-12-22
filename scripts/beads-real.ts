@@ -68,7 +68,6 @@ function runTests(root: string, scratch: string, programs: readonly string[]): n
   // The rules name the programs, so they end with this run's folder. Changing the firewall is for a disposable machine only.
   if (process.env.GITHUB_ACTIONS === 'true') powershell("Set-NetFirewallProfile -All -Enabled True; foreach ($p in $env:AP_PROGRAMS -split ';') { [void](New-NetFirewallRule -DisplayName 'bd offline' -Direction Outbound -Action Block -Program $p) }", { AP_PROGRAMS: programs.join(';') });
   else console.warn('bd can reach the network in this run: only CI changes the firewall.');
-  if (process.env.AP_BEADS_PROBE === '1') run([process.execPath, '--experimental-strip-types', 'tests/backend/beads-probe.ts']);
   return run(tests);
 }
 
