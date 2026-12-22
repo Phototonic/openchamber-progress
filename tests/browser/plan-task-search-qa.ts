@@ -38,7 +38,7 @@ const onlyDesign = arg('--only') === 'design-refactor';
 const designSlice = arg('--design-slice') ?? 'primitives';
 // An explicit before/after pair is for the original design comparison.
 const captureLabel = arg('--capture-label') ?? 'current';
-if (onlyDesign && (!['primitives', 'rail', 'board', 'status'].includes(designSlice) || !['before', 'after', 'current'].includes(captureLabel))) throw Error('Invalid design slice/capture label');
+if (onlyDesign && (!['primitives', 'rail', 'board'].includes(designSlice) || !['before', 'after', 'current'].includes(captureLabel))) throw Error('Invalid design slice/capture label');
 /** `--only j1`: just the J1 review cases (detail retirement and retention), for iteration. */
 const onlyJ1 = arg('--only') === 'j1';
 const onlyCapture = arg('--only') === 'capture';
@@ -1006,8 +1006,8 @@ try {
     const cardText = (id: string) => guest<string>('page', `const n=d.querySelector('[data-testid="map-card-${id}"]');return (n?.innerText??'')+' '+(n?.getAttribute('aria-label')??'')`);
     // Read claims on cards and the named current-work summary, not explanatory notices saying
     // that Ready/Unlocks guidance is intentionally absent on stale or closed pictures. Cards carry the unlock count ("Unlocks 1 task") in their
-    // accessible name; the "Unlocks next" chip is no longer a card row (docs/ui.md, Dependency map › Cards).
-    const guidanceText = () => guest<string>('page', `return [...d.querySelectorAll('[data-testid="map-summary"] [aria-label="Current work"],[data-task]')].map(n=>(n.innerText??'')+' '+(n.getAttribute('aria-label')??'')).join(' ')`);
+    // accessible description; the "Unlocks next" chip is no longer a card row (docs/ui.md, Dependency map › Cards).
+    const guidanceText = () => guest<string>('page', `return [...d.querySelectorAll('[data-testid="map-summary"] [aria-label="Current work"],[data-task]')].map(n=>[n.innerText,n.getAttribute('aria-label'),n.getAttribute('aria-description')].join(' ')).join(' ')`);
     check('render:current-active-guidance-text', /\bReady\b/.test(await cardText('C')) && /Unlocks \d+ tasks?/i.test(await guidanceText()));
     // The map has no count row of its own; its accessible region name carries the whole plan's total and counts by state
     // (docs/ui.md, Dependency map › Header and help). 9 tasks: 1 done, 1 skipped, 7 remaining (5 not started, 1 in progress, 1 blocked).
@@ -2969,9 +2969,11 @@ try {
     mark = (await reqs(`r.frame==='page'`)).length;
     await evaluate(`qa.release('r4')`); await sleep(7000);
     const whileHidden = (await reqs(`r.frame==='page'`)).slice(mark);
-    race('F3:hidden-retires-action-and-polls-nothing', whileHidden.length === 0 && await stop() === 'hidden', ['Zero requests in 7 s hidden (search, freshness and list)'], whileHidden.map((r: any) => r.path));
+    race('F3:hidden-retires-action-and-polls-nothing', whileHidden.length === 0, ['Zero requests in 7 s hidden (search, freshness and list)'], whileHidden.map((r: any) => r.path));
     await setHidden(false); await sleep(400);
     const afterShow = (await reqs(`r.frame==='page'`)).slice(mark);
+    // A hidden frame does not paint (docs/ui.md), so the stopped search shows once the frame is back.
+    race('F3:hidden-stop-shown-when-visible', await stop() === 'hidden');
     race('F3:visible-no-automatic-continuation', !afterShow.some((r: any) => r.path === '/v1/search'), ['Showing the frame again starts no search window; Continue is explicit'], afterShow.map((r: any) => r.path));
     await more('continue after hidden');
     // R5: held window during a local Archive: the pre-action reply cannot restore the plan.

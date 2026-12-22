@@ -4,8 +4,10 @@ import { readFileSync } from 'node:fs';
 import { HEALTH, envelope, summary, docRef, setupRead } from './fixtures.ts';
 
 const items = [{ id: 'prepare', title: 'Prepare the change', kind: 'task' as const, status: 'done' as const }, { id: 'verify', title: 'Verify session isolation', kind: 'task' as const, status: 'working' as const }];
+// Recent by the browser clock: the board hides quiet plans at first.
+const reportedAt = new Date().toISOString();
 const rows = [
-  summary('P-A', items, { sessionId: 'A', title: 'Session A implementation', document: docRef() }),
+  summary('P-A', items, { reportedAt, sessionId: 'A', title: 'Session A implementation', document: docRef() }),
   summary('P-second', items.map(i => ({ ...i, status: 'done' })), { sessionId: 'A', title: 'Completed example', lifecycle: 'finished', document: docRef() }),
   summary('P-finished', items.map(i => ({ ...i, status: 'done' })), { sessionId: 'A', title: 'Archived example', lifecycle: 'finished', cleanup: { state: 'archived', revision: 1 }, document: docRef() }),
 ];
@@ -47,5 +49,5 @@ const server = createServer((req, res) => {
     res.setHeader('content-type', pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); res.end(readFileSync(`.${pathname}`));
   } else { res.statusCode = pathname === '/favicon.ico' ? 204 : 404; res.end(); }
 });
-server.listen(47871, '127.0.0.1', () => console.log('Synthetic session-context fixture ready on loopback port 47871'));
+server.listen(0, '127.0.0.1', () => console.log(`Synthetic session-context fixture ready on loopback port ${(server.address() as { port: number }).port}`));
 process.on('SIGTERM', () => { server.close(); server.closeAllConnections(); });

@@ -6,12 +6,12 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { SESSION_EVENTS_PATH } from '@openchamber/sdk';
 import { hostPackageVersion } from '../../scripts/host-package-version.ts';
-import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
 import { LIMITS } from '../../shared/progress.ts';
 import type { TurnEventMetadata } from '../../service/turn-event-ingress.ts';
 import { TurnObservations } from '../../service/turn-observations.ts';
 import { productionFixture } from '../fixtures/production.ts';
 import { startTurnEventService, TURN_EVENT_AT, TURN_EVENT_DIRECTORY, turnEventWire } from '../fixtures/turn-event-service.ts';
+import { expectedHost } from '../../scripts/host-releases.ts';
 
 async function reply(response: Response, status: number, body: object) {
   assert.equal(response.status, status);
@@ -77,7 +77,7 @@ test('the oldest supported OpenChamber parses and dispatches the subscription on
   if (!supplied) return t.skip('not run: supply an isolated host install.js via AGENT_PROGRESS_HOST_MODULE');
   assert.ok(path.isAbsolute(supplied), 'explicit absolute host installer path required');
   const moduleFile = realpathSync(supplied);
-  assert.equal(hostPackageVersion(moduleFile), MINIMUM_HOST, `OpenChamber ${MINIMUM_HOST} host package required`);
+  assert.equal(hostPackageVersion(moduleFile), expectedHost(), `OpenChamber ${expectedHost()} host package required`);
   const resolve = createRequire(moduleFile).resolve;
   const sibling = (name: string) => pathToFileURL(path.join(path.dirname(moduleFile), name)).href;
   const [sdk, schemas, grant, events] = await Promise.all([

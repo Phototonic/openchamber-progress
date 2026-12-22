@@ -197,33 +197,31 @@ never a remembered process id: Windows reuses ids quickly. To look for an
 intermittent Windows failure, dispatch the workflow several times on one branch
 (`gh workflow run ci.yml --ref <branch>`); manual runs do not cancel each other.
 
-The separate [Rendered browser drivers workflow](.github/workflows/browser-drivers.yml)
-runs preview summaries, interface language and reading, change digests (including
-prerequisites), quiet plans, plan activity, reading views, OpenSpec changes (the
-stage board, change views, fit and this repository's own changes through the file
-route; the real-command rehearsal is opt-in through `AP_OPENSPEC_REAL_ROOT`) and
-cleanup against `dev` on Tuesdays
-at 04:43 UTC, not on pushes or PRs. Scheduling starts after the next promotion
-puts the workflow file on `main`. To run it manually, use **Actions → Rendered
-browser drivers → Run workflow** from `main`; the optional `ref` input defaults
-to `dev` and can target `main` or another ref. To reproduce it on Linux, use the
-Node and Bun versions above, install dependencies and run `bun run build:all`, then set
-`CHROMIUM_PATH` to an installed Chromium executable and `ARTIFACTS` to a writable
-directory outside the checkout. Run the workflow's driver commands from the
-repository root with those variables; keep port 47851 free for cleanup. The
-drivers use disposable profiles and synthetic fixtures, not a live host. On
-failure, CI retains screenshots and result files for seven days.
-
-To measure the large List and Map fixtures after the build, run the same driver
-once for each mode with a fresh artifact directory:
+Rendered drivers (`tests/browser/*-qa.ts`) check the real guests in Chromium over
+synthetic hosts and disposable stores. After `bun run build:all`:
 
 ```sh
-node --experimental-strip-types tests/browser/plan-task-search-qa.ts \
-  --only "$MODE" --measure --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS"
+export CHROMIUM_PATH=/path/to/chrome   # never downloaded for you
+node --experimental-strip-types scripts/browser-drivers.ts --list
+node --experimental-strip-types scripts/browser-drivers.ts --only history,plan-header
+node --experimental-strip-types scripts/browser-drivers.ts --shard 1/4 --artifacts <dir>
 ```
 
-Set `MODE` to `large-plan` or `dependency-map-large`. Record the revision and any
-budget miss alongside a repeat, even when the unchanged repeat passes. These
+The runner takes one driver at a time (`--jobs` allows more), prints a line for each,
+and gives each its own artifact folder with screenshots, results and `driver.log`. It
+stops a driver that passes its time limit or, on Linux, 6 GB of memory.
+List a new `-qa.ts` file in `tests/browser/driver-manifest.ts`, as a driver, a helper
+or one that needs a real host; `driver-manifest.test.ts` fails until you do.
+
+The [Rendered browser drivers workflow](.github/workflows/browser-drivers.yml) runs
+them all in four parallel shards against `dev` every Tuesday, not on pushes or PRs.
+Start it by hand from `main` under **Actions**; its `ref` input takes any branch, tag
+or commit. A failed shard prints the end of each failed driver's log and keeps
+its screenshots and results, not the logs, for seven days. The OpenSpec rehearsal
+against real installed releases stays opt-in through `AP_OPENSPEC_REAL_ROOT`.
+
+`large-plan`, `dependency-map-large` and `large-library` measure timing. Record the
+revision and any budget miss alongside a repeat, even when the repeat passes; these
 are local synthetic-browser measurements, not a latency guarantee.
 
 For the isolated Orca speech-text check, run
@@ -330,6 +328,45 @@ dispatcher against a disposable loopback service. Without the variable, only
 the host-module case is reported as not run. A supplied wrong or broken module
 fails the case. No host process or guest frame is started.
 
+#### Rehearse a release on real hosts
+
+`bun run verify:host` tests a commit (by default `HEAD`, never the working tree) against
+released OpenChamber and OpenCode builds. Run it on `dev` before promoting: it promotes the
+commit in a disposable clone the way `bun run promote` does, so a source or `main` conflict
+shows up here instead of in the promotion PR. A commit that already tracks the nine outputs
+is tested as it is.
+
+```sh
+git fetch --tags origin main
+bun run verify:host                  # both pairs
+bun run verify:host --pair minimum   # one pair: minimum or newer
+bun run verify:host --only native --cache /path/for/downloads
+```
+
+The [Host release rehearsal workflow](.github/workflows/host-rehearsal.yml) runs the same
+command, one job per pair. Start it by hand with **Actions → Host release rehearsal → Run
+workflow** or `gh workflow run host-rehearsal.yml -f ref=dev`; for a promotion PR pass
+`-f ref=refs/pull/<number>/head`. GitHub offers a manual workflow only once its file is on
+`main`. It has read-only permissions, uses no secrets and keeps one JSON summary.
+
+It needs Linux x64, unprivileged user namespaces, `git`, `zip`, `unzip`, `ip` and the pinned
+Bun. For each pair it checks the package, the host's own folder, ZIP and Git installers, and a
+running web host with its OpenCode: install the previous release, approve, configure, report
+through a scripted provider, update to the commit under test, report again, uninstall, and find
+the history intact, once for each install source. It then runs the native-only backend tests
+listed below and requires three damaged packages to be refused at the expected place. A skipped
+test counts as a failure.
+
+Versions, addresses and SHA-256 digests are in `tests/fixtures/host-releases/releases.json`, with
+an npm lock file per OpenChamber version beside it: `minimum` is the oldest supported pair and
+`newer` a pair that has been out for at least two weeks. After downloading, everything runs without
+a network, with a synthetic home, and with this account's own application folders hidden
+(`scripts/offline.ts`). To move a pin, change `releases.json`, create the lock file from the
+verified archive with `npm install --package-lock-only --ignore-scripts`, and rehearse.
+
+It does not cover the browser interface, desktop builds, Windows or macOS, the desktop and
+third-party plugin profiles of the sub-agent test, or access to a real Git server.
+
 The release preparer runs the opt-in real-host journeys from the promotion
 checkout before its PR merges; ordinary CI does not run them. They require Linux isolation tools (`unshare -Urn`, `ip`),
 an isolated OpenChamber 2.8.2 host module, an independent OpenCode 2.2.7 binary,
@@ -368,6 +405,8 @@ Rehearse two consecutive promotions only in a disposable clone with its remote
 removed. For a real release, check out the promotion branch and complete the
 supported native-host Git/folder/ZIP, companion lifecycle and release-journey
 gates **before its PR merges into `main`**. Portable CI is not a substitute.
+Start with a [rehearsal on real hosts](#rehearse-a-release-on-real-hosts) of the accepted `dev`
+revision, before creating the promotion.
 After acceptance, the maintainer pushes only the promotion branch and opens its
 PR into `main`; checks validate the merge result. Use a merge commit (or an
 explicitly approved fast-forward), not a squash that loses the source ancestry.
