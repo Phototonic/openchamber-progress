@@ -1731,6 +1731,8 @@ export function retireReadingUi() {
   openInfo.clear();
   panel = null;
 }
+/** An open plan panel belongs to its plan: painting another plan closes it. */
+function closeOtherPanel(plan: PlanView) { if (panel && panel.plan !== plan.key) panel = null; }
 
 /** An ⓘ explanation whose open state survives this frame's repaints (same key), never stored. */
 export function info(key: string, label: string, content: string | string[] | Node) {
@@ -2416,7 +2418,7 @@ export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options
   const reading = options.reading ?? null;
   // Its task disclosures, logical focus and anchor follow this reading identity (app.ts).
   if (reading) { root.dataset.reading = ''; READINGS.set(root, reading); }
-  if (panel && panel.plan !== plan.key) panel = null;
+  closeOtherPanel(plan);
   const value = hooks.detail?.state === 'ready' && hooks.detail.value.revision === plan.revision ? hooks.detail.value : null;
   const ready = options.pending ? null : value;
   const proj = ready && reading ? progressProjection(plan, ready, reading) : ready ? progressProjection(plan, ready, { status: 'all', participant: ALL_PARTICIPANTS, cursor: { working: null, blocked: null } }) : null;
