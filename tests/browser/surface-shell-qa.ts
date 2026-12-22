@@ -6,7 +6,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
-import { failureCopy, shellCopy } from '../../ui/shared/components.ts';
+import { failureCopy } from '../../ui/shared/notices.ts';
+import { shellCopy } from '../../ui/shared/plan-header.ts';
 import { managedCopy } from '../../ui/shared/managed-copy.ts';
 import { setupStatusTail } from '../../ui/shared/setup.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
@@ -849,7 +850,7 @@ try {
   await click('panel', '[role="option"][id$="/P-digest"]');
   await click('panel', '[data-testid="plan-view-document"] button');
   await wait('panel', `d.activeElement?.dataset.testid==='document-heading'`);
-  // The rail's separate return summary legitimately lists device seen points on its own cadence (docs/ui.md, Since you last looked);
+  // The rail's separate return summary legitimately lists device seen points on its own cadence (docs/ui/document-history.md, Since you last looked);
   // only what the History visit itself reads is judged, so mark the logs before leaving Document.
   const railMark = await evaluate<{ requests: number; storage: number }>(`({requests:qa.requests.length,storage:qa.storageLog.length})`);
   await key('Escape'); await key('Tab'); await key('Enter');

@@ -1,11 +1,12 @@
 import type { HistoryMapLink } from './history-map-reading.ts';
-// "Since you last reviewed" section above Revisions in full-page History (docs/ui.md). Text only;
+// "Since you last reviewed" section above Revisions in full-page History (docs/ui/document-history.md). Text only;
 // recorded titles land through textContent. All async state and action authority stay in
 // change-digest.ts; this file only paints one DigestPanel. No animation, no auto-scroll.
 import { mountButton, mountSpinner } from '@openchamber/sdk/ui';
 import type { DigestPanel } from './change-digest.ts';
 import { digestStatusText, reviewCopy } from './change-digest.ts';
-import { age, el, failureCopy, glyph, testid, type Env } from './components.ts';
+import { age, el, glyph, testid, type Env } from './components.ts';
+import { failureCopy } from './notices.ts';
 import { plural } from './format.ts';
 import { statusLabel, type Counts, type DigestEvents, type DigestFacet, type DigestFacts, type DigestReference, type DigestScope, type DigestTask, type DigestView } from './model.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';

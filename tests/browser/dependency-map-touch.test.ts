@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DependencyMapInteraction, MAP_TOUCH, MAP_ZOOM, type MapInteractionCommand, type MapInteractionInput } from '../../ui/shared/dependency-map-interaction.ts';
-import { mapCoarsePointer } from '../../ui/shared/dependency-map-view.ts';
+import { mapCoarsePointer } from '../../ui/shared/dependency-map-canvas.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
 import type { ItemView } from '../../ui/shared/model.ts';
 import { graphItems } from '../../shared/plan-graph.ts';
@@ -23,6 +23,7 @@ const touchDown = (c: DependencyMapInteraction, pointerId: number, x: number, y:
   c.dispatch({ type: 'pointer-down', pointerId, point: { x, y }, background, primary: true, touch: true, origin });
 const move = (c: DependencyMapInteraction, pointerId: number, x: number, y: number) => c.dispatch({ type: 'pointer-move', pointerId, point: { x, y } });
 const end = (c: DependencyMapInteraction, pointerId: number, x: number, y: number, cancelled = false) => c.dispatch({ type: 'pointer-end', pointerId, point: { x, y }, cancelled });
+const click = (c: DependencyMapInteraction, pointerId?: number, background = true) => c.dispatch({ type: 'click', pointerId, background });
 const captures = (commands: MapInteractionCommand[]) => commands.flatMap(x => x.type === 'capture' ? [`${x.pointerId}:${x.capture}`] : []);
 
 test('a finger on a card is a tap until it moves past the slop; then it pans without clearing', () => {
@@ -52,12 +53,48 @@ test('a background tap clears once like a click; a background touch pan keeps th
   assert.equal(c.value.selected, 'B');
   // Within the touch slop a background press is still a tap (desktop's 5 px would call it a drag).
   touchDown(c, 2, 50, 250); move(c, 2, 57, 250); end(c, 2, 57, 250);
+  assert.equal(c.value.selected, 'B', 'nothing changes before the click');
+  assert.equal(click(c, 2), false, 'the click itself is left alone');
   assert.equal(c.value.selected, null);
   assert.deepEqual(commands.filter(x => x.type === 'announce').map(x => x.text), ['Selection cleared.']);
   // A cancelled finger (the browser took the gesture) never clears.
   c.dispatch({ type: 'select', id: 'C' });
   touchDown(c, 3, 50, 250); end(c, 3, 50, 250, true);
+  assert.equal(click(c, 3), false);
   assert.equal(c.value.selected, 'C');
+});
+
+test('the click of a background tap activates nothing else, and only that one click', () => {
+  const { c } = setup();
+  const tap = (id: number) => { touchDown(c, id, 50, 250); end(c, id, 50, 250); };
+  c.dispatch({ type: 'select', id: 'B' });
+  // The page moved for another reason: the tap's click lands on another control and is refused, once.
+  tap(1);
+  assert.equal(click(c, 1, false), true);
+  assert.equal(click(c, 1, false), false);
+  assert.equal(c.value.selected, 'B');
+  // Another pointer's click, and one without a pointer id, are never refused.
+  tap(2); assert.equal(click(c, 3, false), false);
+  tap(4); assert.equal(click(c, undefined, false), false);
+  // A long press has no click. The next press anywhere retires it, also when the pointer id is reused (mouse).
+  tap(5); c.dispatch({ type: 'press' });
+  assert.equal(click(c, 5, false), false); assert.equal(click(c, 5), false);
+  assert.equal(c.value.selected, 'B');
+  // So does leaving the reading.
+  tap(6); c.identify('reading-b'); c.identify('reading-a');
+  assert.equal(click(c, 6, false), false);
+});
+
+test('a pan, a pinch and a card tap own no click', () => {
+  const { c } = setup();
+  c.dispatch({ type: 'select', id: 'B' });
+  touchDown(c, 1, 50, 250); move(c, 1, 90, 250); end(c, 1, 90, 250);
+  assert.equal(click(c, 1, false), false); assert.equal(click(c, 1), false);
+  touchDown(c, 2, 50, 250); touchDown(c, 3, 150, 250); end(c, 3, 150, 250); end(c, 2, 50, 250);
+  assert.equal(click(c, 2, false), false); assert.equal(click(c, 2), false);
+  touchDown(c, 4, 50, 250, false); end(c, 4, 50, 250);
+  assert.equal(click(c, 4, false), false);
+  assert.equal(c.value.selected, 'B');
 });
 
 test('two fingers pinch around their midpoint, clamp, and hand back to a one-finger pan', () => {
@@ -116,7 +153,10 @@ test('mouse and pen keep the desktop rules: background-only, primary button, 5 p
   assert.equal(c.dispatch({ type: 'pointer-down', pointerId: 2, point: { x: 40, y: 10 }, primary: true, background: true }), false);
   assert.equal(c.value.pinching, null);
   c.dispatch({ type: 'pointer-end', pointerId: 1, point: { x: 16, y: 10 } });
-  assert.equal(c.value.selected, 'B');
+  assert.equal(click(c, 1), false); assert.equal(c.value.selected, 'B');
+  c.dispatch({ type: 'pointer-down', pointerId: 1, point: { x: 10, y: 10 }, primary: true, background: true });
+  c.dispatch({ type: 'pointer-end', pointerId: 1, point: { x: 12, y: 10 } });
+  assert.equal(c.value.selected, 'B'); click(c, 1); assert.equal(c.value.selected, null);
 });
 
 test('coarse pointers frame current work at full size; fine pointers accept a readable whole-plan fit', () => {

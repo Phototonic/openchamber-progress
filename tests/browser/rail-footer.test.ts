@@ -1,100 +1,25 @@
-// The rail footer's two entries and their sheets, and the board's one sub-agent line, over a small
-// DOM double (docs/ui.md, Surfaces › Rail footer bar). Rendered behaviour (stickiness, insets, focus in a real
+// The rail footer's two entries and their sheets, and the board's one sub-agent line, on the
+// fake page (docs/ui/rail.md, Rail footer bar). Rendered behaviour (stickiness, insets, focus in a real
 // browser) is checked by the rendered drivers named there.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import * as i18n from '../../ui/shared/i18n.ts';
-import * as format from '../../ui/shared/format.ts';
-import { EARLIER_STEP, entryChip, subagentQuantity } from '../../ui/shared/subagents.ts';
-import * as deviceView from '../../ui/shared/device-view-state.ts';
 import { DEVICE_VIEW_KEY, DeviceViewState } from '../../ui/shared/device-view-state.ts';
-import { scopeInbox } from '../../ui/shared/inbox.ts';
 import type { LanguageStorageValue } from '../../ui/shared/language.ts';
+import type { FakeElement } from './fake-page.ts';
+import { loadSurface } from './guest.ts';
 
-class Node {
-  dataset: Record<string, string> = {};
-  attrs: Record<string, string> = {};
-  children: (Node | string)[] = [];
-  parent: Node | null = null;
-  handlers = new Map<string, (event?: unknown) => void>();
-  style = { setProperty() {} };
-  classList = { add: (c: string) => { this.className += ` ${c}`; } };
-  id = ''; type = ''; title = ''; hidden = false; tabIndex = 0; readOnly = false; value = ''; open = false;
-  tag: string;
-  className: string;
-  constructor(tag = 'div', className = '', text = '') { this.tag = tag; this.className = className; if (text) this.children.push(text); }
-  append(...children: (Node | string)[]) { for (const n of children) { this.children.push(n); if (n instanceof Node) n.parent = this; } }
-  setAttribute(key: string, value: string) { this.attrs[key] = value; }
-  getAttribute(key: string) { return this.attrs[key] ?? null; }
-  addEventListener(name: string, fn: (event?: unknown) => void) { this.handlers.set(name, fn); }
-  get textContent(): string { return this.children.map(n => typeof n === 'string' ? n : n.textContent).join(''); }
-  set textContent(text: string) { this.children = [text]; }
-  get childElementCount() { return this.children.filter(n => n instanceof Node).length; }
-  matches(selector: string): boolean {
-    return selector.split(',').some(s => {
-      s = s.trim();
-      const attr = /^\[data-([a-z-]+)="([^"]*)"\]$/.exec(s);
-      if (attr) return this.dataset[attr[1].replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] === attr[2];
-      return s === this.tag;
-    });
-  }
-  querySelector(selector: string): Node | null {
-    for (const child of this.children) if (child instanceof Node) {
-      if (child.matches(selector)) return child;
-      const found = child.querySelector(selector); if (found) return found;
-    }
-    return null;
-  }
-  querySelectorAll(selector: string): Node[] {
-    const out: Node[] = [];
-    for (const child of this.children) if (child instanceof Node) { if (child.matches(selector)) out.push(child); out.push(...child.querySelectorAll(selector)); }
-    return out;
-  }
-  hook(id: string) { return this.querySelector(`[data-testid="${id}"]`); }
-  click() { this.handlers.get('click')?.(); }
-}
-const components = {
-  ATTENTION_HOOKS: { inbox: 'needs-you-inbox', count: 'needs-you-count', alsoBlocked: 'also-blocked' },
-  el: (tag: string, cls = '', text = '') => new Node(tag, cls, text),
-  testid: (node: Node, id: string) => { node.dataset.testid = id; return node; },
-  button: (parent: Node, id: string, text: string, onClick: () => void) => {
-    const wrapper = new Node(), b = new Node('button', '', text);
-    wrapper.dataset.testid = id; b.addEventListener('click', onClick); wrapper.append(b); parent.append(wrapper); return wrapper;
-  },
-  info: () => new Node('button', 'ap-info'), age: () => new Node('time'),
-  revealCurrentTask() {},
-};
-const primitives = { icon: () => new Node('span'), warningLine: (text: string) => new Node('p', 'ap-warn', text) };
-const document = { createElement: (tag: string) => new Node(tag), body: new Node('body'), addEventListener() {}, activeElement: null };
-function transpile(file: string) {
-  return ts.transpileModule(readFileSync(new URL(`../../ui/shared/${file}.ts`, import.meta.url), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-}
-function run(file: string, imports: Record<string, unknown>) {
-  const exports: any = {};
-  runInNewContext(transpile(file), { exports, document, HTMLElement: Node, queueMicrotask, require: (name: string) => imports[name] ?? {} });
-  return exports;
-}
-const overlay = run('overlay', {});
-const shared = {
-  './components.ts': components, './primitives.ts': primitives, './i18n.ts': i18n, './overlay.ts': overlay,
-  './format.ts': { ...format, absoluteTime: () => 'a known time', clockTime: () => '10:00' },
-};
-const inboxView = run('inbox-view', { ...shared, './inbox.ts': { scopeInbox }, './device-view-state.ts': deviceView, './live.ts': { canOpen: () => false, coverageFor: () => null }, './model.ts': { elapsedAt: () => 60_000 } });
-const censusFor = (roster: unknown) => run('census-view', { ...shared, './subagents.ts': { EARLIER_STEP, entryChip, subagentQuantity, rosterFor: () => roster } });
+// The rail's modules, and the board's sub-agent line beside them.
+const { page, internals: view } = loadSurface('panel');
+const censusFor = (roster: unknown) => { view.rosterFor = () => roster; return view; };
 
-const owner = (reading = 'reading-a') => { const o = overlay.createOverlayOwner({ focus: () => true }); o.setReading(reading); return o; };
+const owner = (reading = 'reading-a') => { const o = view.createOverlayOwner({ focus: () => true }); o.setReading(reading); return o; };
 const row = (title: string, plan = 'plan-a') => ({ rowKey: title, planKey: `source/${plan}`, plan, source: 'source', planTitle: 'Plan', coordinatorSessionId: 'S',
   task: { id: title, title }, blocker: { state: 'absent' }, revision: 1, group: 'needs-you',
   wait: { kind: 'exact', since: '2026-01-01T00:00:00Z', elapsedAtRead: 60_000, receivedAt: 0 } });
 const model = (rows: any[], extra: Record<string, unknown> = {}) => ({ availability: 'ready', needsYou: rows, alsoBlocked: [], counts: { needsYou: rows.length, alsoBlocked: 0 }, complete: true, captureEnabled: true, ...extra });
 function railInbox(panel: any, o: any, options: Record<string, unknown> = {}, locale = 'en') {
-  return inboxView.railInbox(panel, { locale, mono: 0 }, {
-    open() {}, focus() {}, changed() {}, plans: [], state: options.state ?? new inboxView.CompactInbox(), keys: new Set(['source/plan-a']), scopeComplete: true,
+  return view.railInbox(panel, { locale, mono: 0 }, {
+    open() {}, focus() {}, changed() {}, plans: [], state: options.state ?? new view.CompactInbox(), keys: new Set(['source/plan-a']), scopeComplete: true,
     identity: o.reading, stale: null, overlay: o, ...options,
   });
 }
@@ -122,9 +47,9 @@ test('the rail and board Needs you badges localize lower bounds but retain numer
   const panel = { model: model(Array.from({ length: 1000 }, (_, i) => row(`Task ${i + 1}`)), { complete: false }), storeId: 'store' };
   for (const [locale, shown] of [['ru', '1\u00a0000+'], ['en', '1000+']]) {
     const o = owner();
-    const triggerMount = new Node();
-    inboxView.inboxSection(panel, { locale, mono: 0 }, {
-      open() {}, focus() {}, changed() {}, plans: [], state: new inboxView.CompactInbox(), keys: new Set(['source/plan-a']),
+    const triggerMount = page.el('div');
+    view.inboxSection(panel, { locale, mono: 0 }, {
+      open() {}, focus() {}, changed() {}, plans: [], state: new view.CompactInbox(), keys: new Set(['source/plan-a']),
       scopeComplete: true, identity: o.reading, stale: null, triggerMount,
     });
     for (const badge of [railInbox(panel, o, {}, locale)!.group.hook('needs-you-count'), triggerMount.hook('needs-you-count')]) {
@@ -145,7 +70,7 @@ test('failed and stale reads keep their line and Retry at the bar while the shee
     const part = railInbox(panel, o, { stale, retry: () => retried++ })!;
     assert.equal(o.current(), null);
     assert.equal(part.group.hook('needs-you-sheet'), null, 'the sheet is closed');
-    const alert = part.alerts.find((a: Node) => a.hook(line));
+    const alert = part.alerts.find((a: FakeElement) => a.hook(line));
     assert.ok(alert, `${line} is at the bar`);
     alert!.hook('needs-you-retry')!.querySelector('button')!.click();
   }
@@ -159,7 +84,7 @@ test('the entry opens its sheet; one overlay at a time, also against the summary
   let part = railInbox(panel, o)!;
   const entry = part.group.hook('needs-you-toggle')!;
   assert.equal(entry.getAttribute('aria-expanded'), 'false');
-  assert.equal(entry.getAttribute('aria-controls'), overlay.overlayDomId('needs-you'));
+  assert.equal(entry.getAttribute('aria-controls'), view.overlayDomId('needs-you'));
   entry.click();
   assert.equal(o.isOpen('summary'), false, 'opening a sheet closes the summary dialog');
   assert.equal(o.isOpen('needs-you'), true);
@@ -167,7 +92,7 @@ test('the entry opens its sheet; one overlay at a time, also against the summary
   assert.equal(part.group.hook('needs-you-toggle')!.getAttribute('aria-expanded'), 'true');
   const sheet = part.group.hook('needs-you-sheet')!;
   assert.ok(sheet, 'the sheet paints inside the entry group');
-  assert.equal(sheet.attrs.role, 'region');
+  assert.equal(sheet.getAttribute('role'), 'region');
   assert.equal(sheet.hook('needs-you-heading')!.textContent, 'Needs you');
   assert.ok(sheet.hook('needs-you-content')!.hook('needs-you-row'), 'the same list');
   assert.ok(sheet.hook('needs-you-longest'), 'the oldest known wait leads the sheet');
@@ -188,7 +113,7 @@ test('the entry opens its sheet; one overlay at a time, also against the summary
 });
 
 test('a change of reading closes the sheet, resets its scope and retires a reply in flight', () => {
-  const o = owner('reading-a'), state = new inboxView.CompactInbox();
+  const o = owner('reading-a'), state = new view.CompactInbox();
   const panel = { model: model([row('First', 'plan-b')]), storeId: 'store' };
   let part = railInbox(panel, o, { state })!;
   part.group.hook('needs-you-toggle')!.click();
@@ -261,14 +186,14 @@ test('an empty but recorded sub-agent entry still opens its records, and a faile
   for (const livePartial of [false, true]) {
     const roster = { featured: [idle], earlier: [], earlierTotal: 0, summary: [], livePartial, recorded: true, soFar: false, notes: [{ kind: 'runs-error' }], canPage: false };
     const o = owner();
-    const view = { surface: 'panel', plan: { sourceId: 'source', id: 'plan-a' }, currentSession: 'S', env: { locale: 'en' }, runs: { retryRead() {} } };
-    let part = censusFor(roster).railSubagents(view, o);
+    const input = { surface: 'panel', plan: { sourceId: 'source', id: 'plan-a' }, currentSession: 'S', env: { locale: 'en' }, runs: { retryRead() {} } };
+    let part = censusFor(roster).railSubagents(input, o);
     const entry = part.group.hook('subagent-entry');
     assert.equal(entry.textContent, `Sub-agents: ${livePartial ? 'None seen running' : 'Nothing running now'}`, 'the noun is in the name');
     assert.equal(part.group.dataset.testid, 'subagent-activity');
-    assert.ok(part.alerts.some((a: Node) => a.hook('subagent-retry-read')), 'Retry at the bar');
+    assert.ok(part.alerts.some((a: FakeElement) => a.hook('subagent-retry-read')), 'Retry at the bar');
     entry.click();
-    part = censusFor(roster).railSubagents(view, o);
+    part = censusFor(roster).railSubagents(input, o);
     const sheet = part.group.hook('subagent-sheet');
     assert.ok(sheet.hook('subagent-row-C1'), 'the records open in the sheet');
     assert.equal(sheet.hook('observed-more'), null, 'a host-listed idle child is a card, never in the finished and unknown group');
@@ -282,12 +207,12 @@ test('the board sub-agent line is one line that expands in place, with failed re
   const section = censusFor(roster).subagentLine({ surface: 'page', plan: { sourceId: 'source', id: 'plan-a' }, currentSession: null, env: { locale: 'en' }, runs: { retryRead() {} } });
   assert.equal(section.dataset.testid, 'subagent-activity');
   const line = section.hook('subagent-line');
-  assert.equal(line.tag, 'details');
+  assert.equal(line.tagName, 'DETAILS');
   assert.equal(line.open, false, 'closed until the reader expands it');
-  const summary = line.children[0] as Node;
-  assert.equal(summary.tag, 'summary');
+  const summary = line.children[0] as FakeElement;
+  assert.equal(summary.tagName, 'SUMMARY');
   assert.equal(summary.textContent, 'Sub-agents1 running');
-  assert.equal(summary.hook('subagent-count')!.tag, 'span', 'phrasing content only inside the summary');
+  assert.equal(summary.hook('subagent-count')!.tagName, 'SPAN', 'phrasing content only inside the summary');
   assert.ok(line.hook('subagent-row-C1'), 'the same cards inside the line');
   assert.equal(line.hook('subagent-retry-read'), null);
   assert.ok(section.hook('subagent-retry-read'), 'failed read and Retry visible without expanding');

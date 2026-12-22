@@ -22,7 +22,7 @@ Larger changes to behaviour, storage or compatibility are proposed under `opensp
 
 ## Local development
 
-Use **Node.js 24.x >= 24.19.0** and **Bun 1.4.5**; dependencies are pinned in `package.json` and `bun.lock`. This distribution requires **OpenChamber 2.8.2 or later** and builds with exactly **`@openchamber/sdk` 2.8.2**. Node 24.19.0 is the tested baseline and CI's release gate uses exactly 24.19.0 and a second job runs the newest 24.x; later 24.x releases are accepted but not separately certified. Historical Linux integration used OpenCode 2.1.4 and OpenChamber 2.5.1; historical native Windows validation used OpenCode 2.1.4 and OpenChamber 2.5.2. Current native runtime tests use the OpenCode baseline below. These are tested configurations, not proof of every newer runtime. Linux package checks also need system `zip` and `unzip`.
+Use **Node.js 24.x >= 24.19.0** and **Bun 1.4.5**; dependencies are pinned in `package.json` and `bun.lock`. This distribution requires **OpenChamber 2.8.2 or later** and builds with exactly **`@openchamber/sdk` 2.9.0**. `package.json` is the only source for both versions (`engines.openchamber` and `dependencies`); checks and fixtures read them through `scripts/supported-versions.ts`, and host acceptance runs against the oldest supported host, not the SDK's version. Node 24.19.0 is the tested baseline and CI's release gate uses exactly 24.19.0 and a second job runs the newest 24.x; later 24.x releases are accepted but not separately certified. Historical Linux integration used OpenCode 2.1.4 and OpenChamber 2.5.1; historical native Windows validation used OpenCode 2.1.4 and OpenChamber 2.5.2. Current native runtime tests use the OpenCode baseline below. These are tested configurations, not proof of every newer runtime. Linux package checks also need system `zip` and `unzip`.
 
 For native Windows development, use local NTFS storage. No native helper or compiler is part of the runtime, and its only child processes are the ones an OpenSpec read may start, on every system: the declared `openspec` command, `node` when `openspec` is a Node script, and on Windows `taskkill` to stop a command the service started (see [OpenSpec change reading](docs/backend.md#openspec-change-reading)); health, Setup and every permission check start none. Windows permission checks are plain Node filesystem calls, and state relies on the user profile's default permissions. After the frozen dependency install, run `node --experimental-strip-types --test tests/backend/windows-platform.test.ts`, the root/UI typechecks, and the relevant browser tests. The Windows suite creates and cleans isolated fixtures under a fresh drive-root folder; it does not use a live profile or model. One fixture sets an owner-only ACL with the built-in `icacls` to prove that existing ACLs keep working and are never modified; the product never applies or queries an ACL. The existing Linux isolation/auth/performance helpers are not Windows tests. ZIP production can remain on Linux; Windows consumers install the built outputs without compiling.
 
@@ -69,6 +69,15 @@ node --experimental-strip-types --test tests/browser/*.test.ts
 # Automation fixtures (no writable GitHub calls)
 node --experimental-strip-types --test tests/automation/*.test.ts
 ```
+
+UI tests (`tests/browser/*.test.ts`) run the real interface source on one shared fake page:
+
+- Load a module with `loadUi('ui/shared/x.ts')`, a surface with `loadSurface('page')`, or a view under the real frame controller with `startGuest(spec)`.
+- Imports are real by default. Stub only what the test must control: `stubs: { 'ui/shared/live.ts': real => ({ … }) }` replaces just those names.
+- Reach an unexported function or state through `internals.name`, which finds it in whichever module declares it.
+- Do not write your own element class or transpile source in a test. If the fake page lacks something, add it to `fake-page.ts`.
+- Compare fake page nodes freely, but never your own objects that link to each other: a failed comparison prints everything they reach.
+- Layout, painting and real input belong in the `*-qa.ts` drivers.
 
 Some backend runtime tests require an independent OpenCode **2.x >= 2.2.2** binary and Linux isolation tools (`unshare -Urn` and `ip`). OpenCode 2.2.2 is the tested baseline; later 2.x releases are accepted but not separately certified. See the [compatibility guide](docs/compatibility.md#progress-resume-capsule-verification) and the relevant test's prerequisites before running them. Never use a live profile, copy authentication, restart a real instance, or call a paid model just to run a test. Report unavailable prerequisites and skipped checks honestly.
 
@@ -191,33 +200,37 @@ archive installed after verification against the reviewed pins in
 installations fail rather than skip. In `ci.yml`, weekly and manual runs target Windows only; the Linux
 jobs retain their PR/push coverage. See [native Windows verification](docs/compatibility.md#native-windows-verification).
 
-The separate [Rendered browser drivers workflow](.github/workflows/browser-drivers.yml)
-runs preview summaries, interface language and reading, change digests (including
-prerequisites), quiet plans, plan activity, reading views, OpenSpec changes (the
-stage board, change views, fit and this repository's own changes through the file
-route; the real-command rehearsal is opt-in through `AP_OPENSPEC_REAL_ROOT`) and
-cleanup against `dev` on Tuesdays
-at 04:43 UTC, not on pushes or PRs. Scheduling starts after the next promotion
-puts the workflow file on `main`. To run it manually, use **Actions → Rendered
-browser drivers → Run workflow** from `main`; the optional `ref` input defaults
-to `dev` and can target `main` or another ref. To reproduce it on Linux, use the
-Node and Bun versions above, install dependencies and run `bun run build:all`, then set
-`CHROMIUM_PATH` to an installed Chromium executable and `ARTIFACTS` to a writable
-directory outside the checkout. Run the workflow's driver commands from the
-repository root with those variables; keep port 47851 free for cleanup. The
-drivers use disposable profiles and synthetic fixtures, not a live host. On
-failure, CI retains screenshots and result files for seven days.
+The native files run at the same time as one user, so a test there must end only
+processes it still holds a handle to (`tests/fixtures/windows-started-processes.ts`),
+never a remembered process id: Windows reuses ids quickly. To look for an
+intermittent Windows failure, dispatch the workflow several times on one branch
+(`gh workflow run ci.yml --ref <branch>`); manual runs do not cancel each other.
 
-To measure the large List and Map fixtures after the build, run the same driver
-once for each mode with a fresh artifact directory:
+Rendered drivers (`tests/browser/*-qa.ts`) check the real guests in Chromium over
+synthetic hosts and disposable stores. After `bun run build:all`:
 
 ```sh
-node --experimental-strip-types tests/browser/plan-task-search-qa.ts \
-  --only "$MODE" --measure --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS"
+export CHROMIUM_PATH=/path/to/chrome   # never downloaded for you
+node --experimental-strip-types scripts/browser-drivers.ts --list
+node --experimental-strip-types scripts/browser-drivers.ts --only history,plan-header
+node --experimental-strip-types scripts/browser-drivers.ts --shard 1/4 --artifacts <dir>
 ```
 
-Set `MODE` to `large-plan` or `dependency-map-large`. Record the revision and any
-budget miss alongside a repeat, even when the unchanged repeat passes. These
+The runner takes one driver at a time (`--jobs` allows more), prints a line for each,
+and gives each its own artifact folder with screenshots, results and `driver.log`. It
+stops a driver that passes its time limit or, on Linux, 6 GB of memory.
+List a new `-qa.ts` file in `tests/browser/driver-manifest.ts`, as a driver, a helper
+or one that needs a real host; `driver-manifest.test.ts` fails until you do.
+
+The [Rendered browser drivers workflow](.github/workflows/browser-drivers.yml) runs
+them all in four parallel shards against `dev` every Tuesday, not on pushes or PRs.
+Start it by hand from `main` under **Actions**; its `ref` input takes any branch, tag
+or commit. A failed shard prints the end of each failed driver's log and keeps
+its screenshots and results, not the logs, for seven days. The OpenSpec rehearsal
+against real installed releases stays opt-in through `AP_OPENSPEC_REAL_ROOT`.
+
+`large-plan`, `dependency-map-large` and `large-library` measure timing. Record the
+revision and any budget miss alongside a repeat, even when the repeat passes; these
 are local synthetic-browser measurements, not a latency guarantee.
 
 For the isolated Orca speech-text check, run
@@ -238,20 +251,29 @@ Only `main` pushes can publish releases. A `dev` push runs portable checks but i
 
 ### Security scans and action updates
 
-Gitleaks checks pushes and pull requests to `main` and `dev` for secrets; its weekly scan re-checks the default branch's full history. CodeQL analyzes JavaScript and TypeScript on those same events for security problems without a build step. Dependabot checks GitHub Actions versions weekly and opens update PRs; npm/Bun version updates are not configured.
+Gitleaks checks pushes and pull requests to `main` and `dev` for secrets; its weekly scan re-checks the default branch's full history. CodeQL analyzes JavaScript and TypeScript on those same events for security problems without a build step. Dependabot checks GitHub Actions and the direct dependencies in `package.json` weekly and opens update PRs into `dev`. It proposes a package version once it is two weeks old. It does not cover security updates for Bun projects, so a weekly **Dependency audit** workflow runs `bun audit` on `dev` and writes the result to its run summary. That workflow is advisory and never blocks a PR.
 
 The same duplicate-PR job conditions above apply to security scans; neither push nor weekly coverage is removed. CodeQL includes test drivers as well as shipped source, generated bundles and tooling. Data embedded in executable JavaScript must be encoded as a complete literal (use `javascriptLiteral` for code that may also appear in an HTML script element); do not wrap interpolated data in quotes. Deliberate executable test snippets are code, not data to sanitize. Test-only findings should be reviewed in that context, not dismissed by excluding shipped paths or broadly disabling queries.
 
 If Gitleaks flags a synthetic test fixture, confirm it cannot be a real credential, then add a narrowly scoped allowlist in `.gitleaks.toml` with a comment naming the file and explaining why the value is synthetic. Never disable the scan or broadly exempt tests. Treat a potentially real credential as a security issue: do not publish it, and arrange private reporting and rotation rather than allowlisting it.
 
-`bun audit` currently reports two moderate findings in the source-install
-dependency tree: [glob GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c)
-and [minimatch GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249).
-Neither package is bundled or imported by the shipped extension or companion.
-The `glob` 13.0.7 pin still fixes the earlier abort-handling advisory. The fixes
-for the remaining findings require majors outside the consumers' declared
-ranges and change matching behavior. Keep the findings visible and revisit the
-pins when compatible fixes are available or upstream adopts the patched majors.
+Run `bun audit` for the current findings. Those that remain come from packages that
+`@opencode/plugin` installs through `@opencode/util`, such as its npm client and
+process helpers. The extension and companion do not import or bundle them, so
+they exist only in a dependency tree installed from source. A finding stays when
+its fix is outside the range or exact version that a parent package declares;
+forcing a new major there could break that parent. Do not hide findings. Take
+fixes that fit the declared ranges with `bun audit fix`, which changes only
+`bun.lock`, and review the diff.
+
+Two overrides replace releases with known advisories that `@opencode/util` brings
+in: `glob` (abort handling) and `cross-spawn` (command injection when starting
+batch files on Windows). Both stay on the same major version. Remove an override
+once the audit result is the same without it.
+
+When updating `@openchamber/sdk` or `@opencode/plugin`, compare the new version
+with the oldest supported host, then update `THIRD_PARTY_NOTICES.md` and the
+versions in [compatibility](docs/compatibility.md#current-use-and-development).
 
 ### Build locally, commit source only
 
@@ -290,7 +312,7 @@ bun run verify:package
 ```
 
 The `build` alias runs `build:all`. The `test:backend`, `package`, `verify:package`,
-`prepare:probe`, `setup` and `check` scripts build all entries before reading them.
+`setup` and `check` scripts build all entries before reading them.
 The underlying `scripts/package.ts` only copies built bytes: direct invocation
 requires an existing build. Distribution validation compares committed bytes
 before any packaging command can replace them.
@@ -314,6 +336,45 @@ check also runs that host's manifest parser, grant comparison and session-event
 dispatcher against a disposable loopback service. Without the variable, only
 the host-module case is reported as not run. A supplied wrong or broken module
 fails the case. No host process or guest frame is started.
+
+#### Rehearse a release on real hosts
+
+`bun run verify:host` tests a commit (by default `HEAD`, never the working tree) against
+released OpenChamber and OpenCode builds. Run it on `dev` before promoting: it promotes the
+commit in a disposable clone the way `bun run promote` does, so a source or `main` conflict
+shows up here instead of in the promotion PR. A commit that already tracks the nine outputs
+is tested as it is.
+
+```sh
+git fetch --tags origin main
+bun run verify:host                  # both pairs
+bun run verify:host --pair minimum   # one pair: minimum or newer
+bun run verify:host --only native --cache /path/for/downloads
+```
+
+The [Host release rehearsal workflow](.github/workflows/host-rehearsal.yml) runs the same
+command, one job per pair. Start it by hand with **Actions → Host release rehearsal → Run
+workflow** or `gh workflow run host-rehearsal.yml -f ref=dev`; for a promotion PR pass
+`-f ref=refs/pull/<number>/head`. GitHub offers a manual workflow only once its file is on
+`main`. It has read-only permissions, uses no secrets and keeps one JSON summary.
+
+It needs Linux x64, unprivileged user namespaces, `git`, `zip`, `unzip`, `ip` and the pinned
+Bun. For each pair it checks the package, the host's own folder, ZIP and Git installers, and a
+running web host with its OpenCode: install the previous release, approve, configure, report
+through a scripted provider, update to the commit under test, report again, uninstall, and find
+the history intact, once for each install source. It then runs the native-only backend tests
+listed below and requires three damaged packages to be refused at the expected place. A skipped
+test counts as a failure.
+
+Versions, addresses and SHA-256 digests are in `tests/fixtures/host-releases/releases.json`, with
+an npm lock file per OpenChamber version beside it: `minimum` is the oldest supported pair and
+`newer` a pair that has been out for at least two weeks. After downloading, everything runs without
+a network, with a synthetic home, and with this account's own application folders hidden
+(`scripts/offline.ts`). To move a pin, change `releases.json`, create the lock file from the
+verified archive with `npm install --package-lock-only --ignore-scripts`, and rehearse.
+
+It does not cover the browser interface, desktop builds, Windows or macOS, the desktop and
+third-party plugin profiles of the sub-agent test, or access to a real Git server.
 
 The release preparer runs the opt-in real-host journeys from the promotion
 checkout before its PR merges; ordinary CI does not run them. They require Linux isolation tools (`unshare -Urn`, `ip`),
@@ -353,6 +414,8 @@ Rehearse two consecutive promotions only in a disposable clone with its remote
 removed. For a real release, check out the promotion branch and complete the
 supported native-host Git/folder/ZIP, companion lifecycle and release-journey
 gates **before its PR merges into `main`**. Portable CI is not a substitute.
+Start with a [rehearsal on real hosts](#rehearse-a-release-on-real-hosts) of the accepted `dev`
+revision, before creating the promotion.
 After acceptance, the maintainer pushes only the promotion branch and opens its
 PR into `main`; checks validate the merge result. Use a merge commit (or an
 explicitly approved fast-forward), not a squash that loses the source ancestry.

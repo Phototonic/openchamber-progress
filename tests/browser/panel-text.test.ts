@@ -2,54 +2,16 @@
 // statement as the control's tooltip and accessible description (8.3), rendered from the real sources.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {runInNewContext} from 'node:vm';
-import ts from 'typescript';
-import * as changeDigest from '../../ui/shared/change-digest.ts';
-import * as format from '../../ui/shared/format.ts';
-import * as model from '../../ui/shared/model.ts';
-import * as i18n from '../../ui/shared/i18n.ts';
-import * as managedCopy from '../../ui/shared/managed-copy.ts';
-import * as reportingHealth from '../../ui/shared/reporting-health.ts';
 import * as incompleteCounts from '../../ui/shared/incomplete-counts.ts';
 import {createHash} from 'node:crypto';
+import {createPage, type FakeElement} from './fake-page.ts';
+import {loadUi} from './ui-modules.ts';
 
-class Node {
-  tag: string; text: string; id = ''; title = ''; hidden = false; className: string;
-  style: Record<string, string> = {}; dataset: Record<string, string> = {}; attrs: Record<string, string> = {}; children: Node[] = []; listeners: Record<string, Array<(e: unknown) => void>> = {};
-  constructor(tag: string, className = '', text = '') { this.tag = tag; this.className = className; this.text = text; }
-  append(...nodes: Array<Node | string>) { this.children.push(...nodes.map(n => typeof n === 'string' ? new Node('#text', '', n) : n)); }
-  get childNodes() { return this.children; }
-  setAttribute(key: string, value: string) { this.attrs[key] = value; }
-  getAttribute(key: string) { return this.attrs[key] ?? null; }
-  addEventListener(type: string, fn: (e: unknown) => void) { (this.listeners[type] ??= []).push(fn); }
-  querySelector(tag: string): Node | null { return this.children.find(n => n.tag === tag) ?? this.children.map(n => n.querySelector(tag)).find(Boolean) ?? null; }
-  all(): Node[] { return [this, ...this.children.flatMap(n => n.all())]; }
-  set textContent(value: string) { this.text = value; this.children = []; }
-  get textContent(): string { return this.text + this.children.map(n => n.textContent).join(''); }
-}
-const el = (tag: string, className = '', text = '') => new Node(tag, className, text);
-const testid = (node: Node, id: string) => { node.dataset.testid = id; return node; };
-
-function load(file: string, requires: Record<string, unknown>) {
-  const exports: Record<string, any> = {};
-  const code = ts.transpileModule(readFileSync(new URL(`../../ui/shared/${file}`, import.meta.url), 'utf8'), {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022}}).outputText;
-  runInNewContext(code, {exports, document: {createTextNode: (t: string) => new Node('#text', '', t)}, require: (name: string) => {
-    if (name in requires) return requires[name];
-    throw new Error(`Unexpected render dependency: ${name}`);
-  }});
-  return exports;
-}
-
-const digestView = load('change-digest-view.ts', {
-  '@openchamber/sdk/ui': {
-    mountButton: (holder: Node, o: {label: string}) => holder.append(el('button', '', o.label)),
-    mountSpinner: (holder: Node) => holder.append(el('span')),
-  },
-  './change-digest.ts': changeDigest, './format.ts': format, './model.ts': model, './i18n.ts': i18n,
-  './components.ts': {age: () => el('span'), el, failureCopy: () => '', glyph: () => el('span'), testid},
-  './history-map-reading.ts': {},
-});
+const page = createPage();
+/** Every element at or under a node, in document order. */
+const all = (node: FakeElement) => [node, ...node.descendants()];
+const digestView = loadUi('ui/shared/change-digest-view.ts', {page}).exports;
+const healthView = loadUi('ui/shared/reporting-health-view.ts', {page}).exports;
 
 type Availability = 'initial' | 'comparison';
 function digest(to: number, availability: Availability, complete: boolean) {
@@ -61,12 +23,10 @@ function panel(overrides: Record<string, unknown>) {
     status: '', statusId: 0, markReviewed() {}, refresh() {}, announce() {}, ...overrides};
 }
 function render(p: Record<string, unknown>, locale: string) {
-  const root: Node = digestView.digestBlock(p, {locale}, () => {});
-  const all = root.all();
-  const mark = all.find(n => n.dataset.testid === 'digest-mark-reviewed') as Node;
-  const describedBy = (mark.attrs['aria-describedby'] ?? '').split(/\s+/).filter(Boolean);
-  const byId = (id: string) => all.find(n => n.id === id);
-  return {root, mark, all, describedBy, visibleNote: all.find(n => n.dataset.testid === 'digest-review-note'), scope: all.find(n => n.dataset.testid === 'digest-review-scope'), byId};
+  const root: FakeElement = digestView.digestBlock(p, {locale}, () => {});
+  const mark = root.hook('digest-mark-reviewed')!;
+  const describedBy = (mark.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean);
+  return {mark, describedBy, visibleNote: root.hook('digest-review-note'), byId: (id: string) => root.descendants().find(n => n.id === id)};
 }
 
 // The scope statement per state and language: the initial text is the one that was visible before this
@@ -89,39 +49,33 @@ for (const locale of LOCALES) for (const availability of ['initial', 'comparison
   assert.equal(shown.mark.title, expected, 'tooltip equals the old statement');
   assert.deepEqual(shown.describedBy, ['ap-digest-review-scope'], 'aria-describedby is kept');
   const description = shown.byId('ap-digest-review-scope');
-  assert.equal(description?.text, expected, 'description text equals the old statement');
+  assert.equal(description?.textContent, expected, 'description text equals the old statement');
   assert.equal(description?.hidden, true, 'hidden description, not a visible line');
-  assert.equal(shown.visibleNote, undefined, 'no visible review line in this state');
+  assert.equal(shown.visibleNote, null, 'no visible review line in this state');
 });
 
 for (const locale of LOCALES) test(`Mark reviewed ${locale}: the warning about earlier changes stays visible and describes the control too`, () => {
   const shown = render(panel({digest: digest(6, 'comparison', false)}), locale);
-  assert.equal(shown.visibleNote?.text, WARNING[locale](6));
+  assert.equal(shown.visibleNote?.textContent, WARNING[locale](6));
   assert.equal(shown.visibleNote?.id, 'ap-digest-review-note');
   assert.deepEqual(shown.describedBy, ['ap-digest-review-scope', 'ap-digest-review-note']);
   assert.equal(shown.mark.title, OLD_SCOPE[locale].comparison(6));
-  assert.equal(shown.byId('ap-digest-review-scope')?.text, OLD_SCOPE[locale].comparison(6));
+  assert.equal(shown.byId('ap-digest-review-scope')?.textContent, OLD_SCOPE[locale].comparison(6));
 });
 
 test('Mark reviewed: a reviewed digest keeps its reviewed-through line visible and an invalid target keeps its message', () => {
   const reviewed = render(panel({digest: digest(7, 'comparison', true), review: 'saved', reviewedThrough: 7}), 'en');
-  assert.equal(reviewed.visibleNote?.text, 'Reviewed through revision 7 in this profile.');
+  assert.equal(reviewed.visibleNote?.textContent, 'Reviewed through revision 7 in this profile.');
   assert.deepEqual(reviewed.describedBy, ['ap-digest-review-note']);
   assert.equal(reviewed.mark.title, '');
   const invalid = render(panel({digest: {...digest(7, 'comparison', true), validTarget: false}}), 'en');
-  assert.ok(invalid.visibleNote?.text);
+  assert.ok(invalid.visibleNote?.textContent);
   assert.deepEqual(invalid.describedBy, ['ap-digest-review-note']);
 });
 
 const troubleshooting = (locale: string) => {
-  const view = load('reporting-health-view.ts', {
-    './components.ts': {button: (parent: Node, id: string, label: string) => { const h = testid(el('span'), id); h.append(el('button', '', label)); parent.append(h); return h; }, el, shellCopy: () => ({advanced: 'Advanced details'}), testid},
-    './reporting-health.ts': {countSupportLines: () => [], reportingCopyText: () => '', supportSummary: () => ''},
-    './incomplete-counts.ts': {emptyCountFacts: () => ({})},
-    './i18n.ts': i18n, './managed-copy.ts': managedCopy,
-  });
   const claim = {open: true, busy: false, facts: null, observation: '', counts: null, copyState: 'idle', copySummary() {}, refresh() {}};
-  const box: Node = view.reportingHealthBlock(claim, locale);
+  const box: FakeElement = healthView.reportingHealthBlock(claim, locale);
   return box;
 };
 
@@ -130,48 +84,46 @@ test('Troubleshooting opens with one sentence, then the controls and collapsed A
   for (const locale of LOCALES) {
     const box = troubleshooting(locale);
     const intro = box.children[0];
-    assert.equal(intro.tag, 'p');
-    assert.equal(intro.text, expected[locale]);
-    assert.equal(intro.text.split(/[.。]/).filter(Boolean).length, 1, 'exactly one sentence');
-    assert.ok(!/support request|поддержк|支持请求/.test(intro.text), 'the instruction sentence is gone');
-    const ids = box.all().map(n => n.dataset.testid).filter(Boolean);
+    assert.equal(intro.tagName, 'P');
+    assert.equal(intro.textContent, expected[locale]);
+    assert.equal(intro.textContent.split(/[.。]/).filter(Boolean).length, 1, 'exactly one sentence');
+    assert.ok(!/support request|поддержк|支持请求/.test(intro.textContent), 'the instruction sentence is gone');
+    const ids = all(box).map(n => n.dataset.testid).filter(Boolean);
     assert.ok(ids.indexOf('reporting-support-copy') > -1 && ids.indexOf('reporting-health-refresh') > -1 && ids.includes('advanced-details'));
-    const advanced = box.all().find(n => n.dataset.testid === 'advanced-details') as Node;
-    assert.equal(advanced.tag, 'details');
-    assert.equal(advanced.attrs.open, undefined, 'Advanced details stays collapsed');
+    const advanced = box.hook('advanced-details')!;
+    assert.equal(advanced.tagName, 'DETAILS');
+    assert.equal(advanced.getAttribute('open'), null, 'Advanced details stays collapsed');
   }
 });
 
 // Reporting health's Advanced details and everything under it (observation rows, explanations, the
 // reused managed lifecycle and reach paragraphs, the support summary preview) must read exactly as
 // before. Only the introduction above the controls changed, so it is the one node left out. The pins are
-// sha-256 of the rendered lines, taken from the sources before this change.
+// sha-256 of the rendered lines, taken from the sources before this change (the disclosure's name in its own language).
 const FACT_SETS = {
   configured: {service: 'observed', installation: 'managed-configured', loaded: 'unknown', capture: 'on', report: 'not-checked', scope: 'unknown', viewer: 'unknown', version: '1.2.3'},
   different: {service: 'observed', installation: 'legacy-unresolved', loaded: 'different-bytes', capture: 'off', report: 'not-checked', scope: 'unknown', viewer: 'unknown', version: '1.2.3'},
   matching: {service: 'unavailable', installation: 'invalid-binding', loaded: 'matching-observation', capture: 'on', report: 'not-checked', scope: 'unknown', viewer: 'unknown', version: '1.2.3'},
 } as const;
 const renderedHealth = (locale: string, facts: unknown) => {
-  const view = load('reporting-health-view.ts', {
-    './components.ts': {button: (parent: Node, id: string, label: string) => { const h = testid(el('span'), id); h.append(el('button', '', label)); parent.append(h); return h; }, el, shellCopy: () => ({advanced: 'Advanced details'}), testid},
-    './reporting-health.ts': reportingHealth, './incomplete-counts.ts': incompleteCounts, './i18n.ts': i18n, './managed-copy.ts': managedCopy,
-  });
   const claim = {open: true, busy: false, facts, observation: 'checked', counts: incompleteCounts.emptyCountFacts(), copyState: 'idle', copySummary() {}, refresh() {}};
-  const box: Node = view.reportingHealthBlock(claim, locale);
+  const box: FakeElement = healthView.reportingHealthBlock(claim, locale);
   const intro = box.children[0];
-  return box.all().filter(n => n !== intro).map(n => [n.dataset.testid ?? n.tag, n.attrs['aria-label'] ?? '', n.text, (n as unknown as {value?: string}).value ?? ''].join('|')).join('\n');
+  // A kit button is one line with its label; the parts it is built from are not listed.
+  return all(box).filter(n => n !== intro && !n.parentElement?.closest('button'))
+    .map(n => [n.dataset.testid ?? n.tagName.toLowerCase(), n.getAttribute('aria-label') ?? '', n.tagName === 'BUTTON' ? n.textContent : n.ownText, n.value ?? ''].join('|')).join('\n');
 };
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 const HEALTH_PINS: Record<string, string> = {
   'en/configured': 'ce169a3c083efa3ccfd3e643843ab39de1864cbdd594bc27cfb2e92495cfb3c9',
   'en/different': 'f6fd02fa7ddaf2c194534ad1ddfe1fead9c2e80137efce01fd40aa0b8e6ccc16',
   'en/matching': '69619b9c8cd2fa4973d2d5645ba30a3e9964b2572e21306ffbbcf722ebcf07b2',
-  'ru/configured': '1b735bfd018e7e4819bf6d220ee097fe0f7bd40a8ccf2360e0d852b3c2437609',
-  'ru/different': '9fb61af8e3b054399e90edb5ff692a93f8f2a47b6da9cf0f94f63374dc3fcf3b',
-  'ru/matching': 'f403f92da3c09574f95128563c671f292e082d5c32415e4093b8e135d16460c8',
-  'zh-CN/configured': 'c2e7704afe7084c90f6045703356fd9bd9fc571611ded3d14152ecf6ff7351ed',
-  'zh-CN/different': 'a584983096e459d757ae965c5f2acc6fbf6c65dcbcf4850bfa9f7bf3c9f1d1c6',
-  'zh-CN/matching': '93b830ba5dba9b188f902c01601efa33acf90bf5d697bbb274d5fc7d811e06cf',
+  'ru/configured': 'd3239142cf219f11701ab80b4c9a945615ff69387ac495b316439be1b0fdd510',
+  'ru/different': 'babfade305b5ed81bd93a837b8aad429c2243effc3f9650aa45ecdf08149cef1',
+  'ru/matching': '15071eb4ccf5ded476df95d30683c991d9233fe935cbfd38b8d03c03e1433559',
+  'zh-CN/configured': 'd0b9b8c8028afb072c92d7894c2928abe6b29c5222f81bae4d5f49b75d1225b0',
+  'zh-CN/different': '3cfa615853399a2f91682b374dd43eeb737bdfbd806d3cf44cd917e6dbd676fa',
+  'zh-CN/matching': 'a8deeb4f6d0459bff58f569c3f3aeda94c63eeaf8510245708beb87fbe138ca6',
 };
 for (const locale of LOCALES) for (const [name, facts] of Object.entries(FACT_SETS)) test(`Reporting health ${locale}/${name}: everything below the introduction is unchanged`, () => {
   const text = renderedHealth(locale, facts);

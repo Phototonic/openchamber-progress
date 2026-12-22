@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { HostClient } from '@openchamber/sdk';
 import { EMPTY_LIVE, LiveWorkspace, coverageFor, liveLabel, type KnownWorktree, type LiveSnapshot } from '../../ui/shared/live.ts';
-import { applyFilters, filterOptions, NO_FILTERS, placeOf, projectsFor } from '../../ui/shared/scope.ts';
+import { BoardDerivation, filterOptions, NO_FILTERS, placeOf, projectsFor, type Filters } from '../../ui/shared/scope.ts';
 import { parsePlansPage } from '../../ui/shared/adapter.ts';
 import { plansPage, summary } from './fixtures.ts';
 import { baseName } from '../../ui/shared/format.ts';
-import { directoryWithin } from '../../ui/shared/model.ts';
+import { directoryWithin, type PlanView } from '../../ui/shared/model.ts';
 import { directoryKey } from '../../ui/shared/path.ts';
 
 const home = { id: 'path_home', name: 'Home', directory: '/synthetic/home' };
@@ -23,6 +23,7 @@ const plans = parsePlansPage(JSON.stringify(plansPage([
 const snap = (): LiveSnapshot => ({ ...EMPTY_LIVE, projectsState: 'ready', projects, sessions: new Map(), worktrees: new Map([
   [home.id, { state: 'ready', records: [] }], [a.id, { state: 'ready', records: [wa] }], [b.id, { state: 'ready', records: [wb] }],
 ]) });
+const shown = (plans: PlanView[], live: LiveSnapshot, filters: Partial<Filters>) => new BoardDerivation().get({ plans, live, filters: { ...NO_FILTERS, ...filters }, locale: 'en', archived: false, reading: '' }).plans.map((p) => p.id);
 const flush = () => new Promise<void>((r) => setImmediate(r));
 
 test('external worktrees use SDK ownership for groups, filters AND subscription bootstrap, not repository-ID equality or Home containment', () => {
@@ -33,7 +34,7 @@ test('external worktrees use SDK ownership for groups, filters AND subscription 
   assert.equal(placeOf(plans[1], live).worktreeLabel, 'Feature A');
   const options = filterOptions(plans, live, NO_FILTERS);
   assert.deepEqual(options.projects.map((p) => p.label), ['All projects', 'Project A', 'Project B']);
-  assert.deepEqual(applyFilters(plans, live, { ...NO_FILTERS, project: 'p:path_a', worktree: `w:${wa.directory}` }).map((p) => p.id), ['work-a']);
+  assert.deepEqual(shown(plans, live, { project: 'p:path_a', worktree: `w:${wa.directory}` }), ['work-a']);
 });
 
 test('Windows host and report separator spellings share exact checkout/worktree membership and labels', () => {
@@ -49,7 +50,7 @@ test('Windows host and report separator spellings share exact checkout/worktree 
   assert.equal(placeOf(rows[0], live).worktreeLabel, 'Main checkout');
   assert.equal(placeOf(rows[1], live).worktreeLabel, 'Topic');
   assert.deepEqual(projectsFor(rows.slice(0, 2), live), [root.id]);
-  assert.deepEqual(applyFilters(rows, live, { ...NO_FILTERS, project: 'p:windows-a' }).map((p) => p.id), ['win-main', 'win-tree']);
+  assert.deepEqual(shown(rows, live, { project: 'p:windows-a' }), ['win-main', 'win-tree']);
   assert.equal(placeOf(rows[2], live).projectKey, 'd:C:/fixture/Alpha-other', 'a similar prefix is still a different checkout');
   assert.equal(placeOf(rows[3], live).projectKey, 'd:C:/fixture/alpha', 'folder identities are not case-folded');
   assert.equal(baseName('C:\\fixture\\Alpha\\'), 'Alpha');

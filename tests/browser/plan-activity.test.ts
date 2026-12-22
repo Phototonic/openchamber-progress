@@ -1,16 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import test from 'node:test';
-import { runInNewContext } from 'node:vm';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
-import ts from 'typescript';
 import { LIMITS, type PlanActivityRow } from '../../shared/progress.ts';
-import { EMPTY_LIVE } from '../../ui/shared/live.ts';
-import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
+import type { ViewContext } from '../../ui/shared/app.ts';
 import type { PlanActivityView } from '../../ui/shared/model.ts';
 import { readPlanActivity } from '../../ui/shared/source.ts';
-import { appCountsModules } from './app-counts-stub.ts';
+import { startGuest } from './guest.ts';
 import { envelope, HEALTH, P1, setupRead } from './fixtures.ts';
 
 const reply = (body: unknown, status = 200) => ({ body: JSON.stringify(body), status });
@@ -57,19 +52,11 @@ test('the single activity read validates identity, ordering, continuation and at
   assert.equal(requests, faults.length + 1);
 });
 
-const app = new URL('../../ui/shared/app.ts', import.meta.url);
-const appText = ts.transpileModule(readFileSync(app, 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText;
 async function settle() { await new Promise<void>(resolve => setImmediate(resolve)); }
 type Ui = { selected: number; list: boolean };
 
-/** Real frame controller and adapter, with only DOM and host transports stubbed. */
+/** Real frame controller and adapter, on the fake page with a scripted host. */
 function frame() {
-  const node = () => ({ dataset: {}, querySelector: () => null, querySelectorAll: () => [], replaceChildren() {}, append() {}, setAttribute() {} });
-  const listeners: Record<string, (v?: any) => void> = {};
-  const doc = { documentElement: node(), head: node(), body: node(), visibilityState: 'visible', activeElement: null,
-    getElementById: () => node(), addEventListener: (name: string, fn: any) => { listeners[name] = fn; } };
   const other = 'other-source';
   let revision = 263, cleanupRev = 0, reads = 0;
   const calls: GuestRequest[] = [], completed: Array<(value: GuestRequestResult) => void> = [];
@@ -87,28 +74,9 @@ function frame() {
       calls.push(q);
       return new Promise<GuestRequestResult>(resolve => completed.push(resolve));
     },
-    storage: { get: async () => undefined, set: async () => {}, delete: async () => {} },
-    onItem() {}, onConnection() {},
-    onReady: (fn: any) => { listeners.ready = fn; }, onSession() {}, onDirectory() {},
   };
-  const modules = createRequire(app);
-  const exports: { startView?: (spec: ViewSpec<Ui>) => void } = {};
-  runInNewContext(appText, { exports, AbortController, document: doc, performance, console, queueMicrotask,
-    window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } },
-    setTimeout: () => 1, clearTimeout() {},
-    require(name: string) {
-      if (name in appCountsModules) return appCountsModules[name];
-      if (name === '@openchamber/sdk') return { connectHost: () => host };
-      if (name === '@openchamber/sdk/ui') return { applyHostReady() {} };
-      if (name === './phone-layout.ts') return { applyDeviceHooks() {} };
-      if (name === './setup.ts') return { retireSetupSteps() {} };
-      if (name === './components.ts') return { el: node, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };
-      if (name === './live.ts') return { LiveWorkspace: class { snapshot = EMPTY_LIVE; start() {} restart() {} want() {} dispose() {} } };
-      return modules(name);
-    },
-  });
   let vc!: ViewContext<Ui>, view: PlanActivityView | null = null;
-  exports.startView!({
+  const guest = startGuest<Ui>({
     surface: 'page', maxSessionSubscriptions: 0, initialUi: () => ({ selected: 0, list: true }),
     scope: () => ({}), wantProjects: () => [], wantDetails: () => [],
     reading: c => { const p = c.read?.plans[c.ui.selected]; return p ? { plan: p.key, scope: 'fixture' } : null; },
@@ -117,17 +85,14 @@ function frame() {
       const p = c.read?.plans[c.ui.selected];
       view = c.ui.list && p ? c.planActivity(p) : null;
     },
-  });
+  }, { host });
   return {
     get vc() { return vc; }, get view() { return view; }, get reads() { return reads; }, calls,
     append: () => { revision++; vc.retry(); },
     cleanupChanged: () => { cleanupRev++; vc.retry(); },
     select: (selected: number) => vc.setUi({ selected }),
     showList: (list: boolean) => vc.setUi({ list }),
-    hide: () => { doc.visibilityState = 'hidden'; listeners.visibilitychange(); },
-    show: () => { doc.visibilityState = 'visible'; listeners.visibilitychange(); },
-    ready: () => listeners.ready({ session: null, directory: null, connection: { account: 'example' }, locale: 'en', surface: 'page' }),
-    stop: () => listeners.pagehide(),
+    hide: () => guest.show(false), show: () => guest.show(true), ready: () => guest.ready(), stop: guest.stop,
     release: (i: number, status = 200) => {
       const q = calls[i].query!;
       completed[i](status === 200 ? reply(windowFor(Number(q.through), q.source, cleanupRev)) : reply({ error: 'not-found' }, status));

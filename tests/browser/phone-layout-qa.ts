@@ -409,7 +409,7 @@ try {
   for (const f of ['panel', 'page']) {
     await show(f);
     if (f === 'panel') await listPanel(); else await boardDetail();
-    // The rail's footer bar reports its height a frame after it changes (docs/ui.md, Rail footer bar).
+    // The rail's footer bar reports its height a frame after it changes (docs/ui/rail.md, Rail footer bar).
     await evaluate(`new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))`);
     const pad = await guest<any>(f, `w.scrollTo(0,0);const root=d.querySelector('[data-testid="progress-root"]'),s=w.getComputedStyle(root),hs=w.getComputedStyle(d.documentElement),bar=d.querySelector('main > [data-testid="rail-footer"]');return {top:parseFloat(s.paddingTop),first:root.firstElementChild.getBoundingClientRect().top,bottom:parseFloat(s.paddingBottom),scroll:parseFloat(hs.scrollPaddingBottom),keyboard:parseFloat(hs.getPropertyValue('--ap-keyboard-height')),safe:parseFloat(hs.getPropertyValue('--ap-safe-bottom')),bar:bar?Math.ceil(bar.getBoundingClientRect().height):null}`);
     // Focus clears the keyboard and the inset; with the rail's bar, the keyboard plus the measured bar (which holds the inset) and 8 px.

@@ -57,8 +57,7 @@ export function needsYou(store: Store, request: NeedsYouRequest, now = new Date(
   const c: Cursor = request.cursor === undefined ? { v: 1, identity, after: '', pending: null, counts: { needsYou: 0, alsoBlocked: 0 }, skipped: 0, reasons: [] } : cursor(request.cursor);
   need(c.identity === identity, 'conflict');
   const db = store.db;
-  db.exec('BEGIN');
-  try {
+  return store.read(() => {
     const meta = db.prepare('SELECT store_id,enabled FROM meta WHERE singleton=1').get()!;
     need(meta.store_id === request.storeId && db.prepare('SELECT verified FROM sources WHERE id=?').get(request.source)?.verified === 1, 'conflict');
     const installed = cleanupInstalled(db);
@@ -138,7 +137,6 @@ export function needsYou(store: Store, request: NeedsYouRequest, now = new Date(
     }
     for (let i = 0; i < 3; i++) r.work.outputBytes = Buffer.byteLength(JSON.stringify(r));
     need(r.work.outputBytes <= L.responseBytes);
-    db.exec('COMMIT');
     return r;
-  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  });
 }

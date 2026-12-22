@@ -2,7 +2,7 @@
 // Only recorded direct prerequisites count. Nothing here changes item status, counts or
 // assignments, and nothing is inferred from activity, age, ancestry, titles or directories.
 import type { ContributionView, ElapsedAnchor, ItemStatus, ItemView, Lifecycle, PlanDetail } from './model.ts';
-import { deriveDependencies, invalidDependencyReason, type ReadinessGroup, type InvalidReason } from './dependency-derivation.ts';
+import { deriveDependencies, type ReadinessGroup, type InvalidReason } from './dependency-derivation.ts';
 export type { ReadinessGroup, InvalidReason } from './dependency-derivation.ts';
 
 /**
@@ -59,11 +59,6 @@ export type Readiness =
   | { state: 'ready'; key: string; revision: number; groups: Record<ReadinessGroup, ReadinessEntry[]>; incomplete: boolean };
 
 type DetailState = { state: 'loading' } | { state: 'ready'; value: PlanDetail } | { state: 'error' };
-
-/** First structural problem that makes readiness unavailable, or null. Bounded O(items + edges). */
-export function invalidReason(items: readonly ItemView[]): InvalidReason | null {
-  return invalidDependencyReason(items);
-}
 
 /**
  * Classify the tasks of the selected plan from its complete, matching detail. Precedence:

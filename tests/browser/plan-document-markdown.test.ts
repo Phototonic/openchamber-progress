@@ -19,7 +19,7 @@ test('block and inline tokens share a fresh budget for each document', () => {
 });
 
 test('a near-limit real guide still parses as formatted Markdown', () => {
-  const bytes = readFileSync(new URL('../../docs/ui.md', import.meta.url)).subarray(0, 256 * 1024);
+  const bytes = readFileSync(new URL('../../docs/contracts.md', import.meta.url)).subarray(0, 256 * 1024);
   assert.ok(bytes.length >= 200 * 1024);
   const text = new TextDecoder().decode(bytes, { stream: true });
   const tokens = parseDocumentMarkdown(text);
@@ -105,4 +105,12 @@ test('document Find folds case per character, independent of neighbouring letter
   assert.deepEqual(matches(index, 'ΟΣ'), [[0, 0, 0, 2], [1, 6, 1, 8]]);
   // A length-changing lower case (İ → i̇) folds to one character, keeping offsets.
   assert.deepEqual(findOffsets(foldText('İstanbul'), foldText('istanbul')), [0]);
+});
+
+test('an unchanged document is parsed once across repaints, and only a few texts are kept', () => {
+  const first = parseDocumentMarkdown('# Same');
+  assert.equal(parseDocumentMarkdown('# Same'), first);
+  for (const n of [1, 2, 3]) parseDocumentMarkdown(`# Other ${n}`);
+  assert.notEqual(parseDocumentMarkdown('# Same'), first);
+  assert.deepEqual(parseDocumentMarkdown('# Same')?.map(t => t.type), first?.map(t => t.type));
 });

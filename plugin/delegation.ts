@@ -13,11 +13,12 @@ export async function registerDelegation(ctx:Plugin.Context,options:{store:Store
   const abort=new AbortController(),registrations:Array<{dispose():Promise<void>}>=[];
   let disposed=false,events:Promise<void>|undefined;
   async function dispose(){if(disposed)return;disposed=true;capture.dispose();abort.abort();for(const r of registrations.splice(0))try{await r.dispose();}catch{}await events;}
+  // Capture selects its own few events and calls first, then verifies authority once.
   try {
-    registrations.push(await ctx.tool.hook('execute.before',event=>{if(options.alive?.()!==false)return capture.before(event);}));
-    registrations.push(await ctx.tool.hook('execute.after',event=>{if(options.alive?.()!==false)return capture.after(event);}));
+    registrations.push(await ctx.tool.hook('execute.before',event=>capture.before(event)));
+    registrations.push(await ctx.tool.hook('execute.after',event=>capture.after(event)));
     try{capture.observationStarted();const stream=ctx.event.subscribe({signal:abort.signal});
-      events=(async()=>{try{for await(const event of stream){if(disposed)break;if(options.alive?.()!==false)capture.event(event);}}catch{}finally{if(!disposed)capture.unavailable();}})();
+      events=(async()=>{try{for await(const event of stream){if(disposed)break;capture.event(event);}}catch{}finally{if(!disposed)capture.unavailable();}})();
     }catch{capture.unavailable();}
     return {declare:(value:unknown,actor:Actor)=>options.store.declareDelegation(value,actor),dispose,currentEpoch:capture.currentEpoch,drainRuns:capture.drain,settledRuns:capture.settled,settled:capture.settled};
   }catch(e){await dispose();throw e;}

@@ -2,9 +2,7 @@
 // stylesheet so Work Status, which never mounts the map, ships no map code.
 // Colours come only from host tokens; the shared stylesheet's reduced-motion and hidden-frame rules
 // (!important, style.ts) still stop the one map animation, so it never sets !important itself.
-import { PHONE_LAYOUT_HOOKS } from './components.ts';
 import { MAP_PANEL } from './dependency-map-interaction.ts';
-const POINTER = PHONE_LAYOUT_HOOKS.pointer;
 /** The default ceiling, and the smallest ceiling retained when a desktop rail runs out of room. */
 export const MAP_INSPECTOR_DEFAULT_CAP = 340;
 export const MAP_CSS = `
@@ -37,7 +35,7 @@ export const MAP_CSS = `
 .ap-map-stat[data-kind="ready"] strong{color:var(--oc-success-text,var(--oc-success))}
 .ap-map-stat[data-kind="blocked"] strong{color:var(--oc-warning-text,var(--oc-warning))}
 /* Unlocks next is guidance, not an alarm or a selection: neutral, so orange keeps meaning Blocked,
-   primary and focus (shared primitives, docs/ui.md). */
+   primary and focus (shared primitives, docs/ui/shared.md). */
 .ap-map-stat[data-kind="unlocks"] strong,.ap-map-stat[data-kind="unlocks"] .ap-map-unlock-icon{color:var(--oc-fg)}
 .ap-map-stat[data-count="0"],.ap-map-stat[data-count="0"] strong{color:var(--oc-muted)}
 .ap-map-counts{font-size:12px;font-variant-numeric:tabular-nums}
@@ -51,12 +49,10 @@ export const MAP_CSS = `
 .ap-map-select:hover{border-color:color-mix(in srgb,var(--oc-fg) 35%,var(--oc-bg))}
 .ap-map-select:focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px}
 .ap-map-hidden{flex:1 1 14rem;min-width:0;font-size:11.5px;color:var(--oc-muted);font-variant-numeric:tabular-nums}
-/* Pressed-button pairs: map Show all / Unfinished (the list's look) and the rail's Plan view switch */
+/* Pressed-button pair: map Show all / Unfinished (the list's look) */
 .ap-map-pair{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
 .ap-map-pair [aria-pressed="true"]{font-weight:600}
-.ap-map-switch{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:12px}
-.ap-map-switch-label{color:var(--oc-muted)}
-.ap-map-switch .oc-sdk-btn:focus-visible,.ap-map-pair .oc-sdk-btn:focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px}
+.ap-map-pair .oc-sdk-btn:focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px}
 .ap-map-body{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start;min-width:0}
 .ap-map-stage{display:flex;flex-direction:column;min-width:0}
 /* Wide board: the selection panel sits over the canvas's right edge while a task is selected. The
@@ -95,8 +91,6 @@ export const MAP_CSS = `
 .ap-map[data-pointer="coarse"] :is(.ap-map-help-trigger,.ap-map-groups>summary,.ap-map-preview-results>summary){box-sizing:border-box;min-height:44px;padding-block:12px}
 .ap-map[data-pointer="coarse"] .ap-map-rel-item{min-height:44px;align-items:center}
 .ap-map[data-pointer="coarse"] .ap-map-rel-item>.ap-map-mark{margin-top:0}
-:root[${POINTER}="coarse"] .ap-map-switch .oc-sdk-btn{min-width:44px;min-height:44px}
-@media (pointer:coarse){:root:not([${POINTER}="fine"]) .ap-map-switch .oc-sdk-btn{min-width:44px;min-height:44px}}
 .ap-map-viewport[data-dragging]{cursor:grabbing}
 /* Edge fade: cut-off content fades over 36 CSS px at a side edge, per side and only while content continues
    (data-fade-left / data-fade-right, set by the view). The mask is on the untransformed layer inside the
@@ -220,7 +214,7 @@ export const MAP_CSS = `
 .ap-map-edge[data-path]{stroke:var(--oc-primary);stroke-width:2.25;opacity:1}
 .ap-map-marker-path .ap-map-arrowhead{fill:var(--oc-primary)}
 .ap-map-chain{font-size:11.5px}
-/* Arrow state (eligible pictures only: active, unarchived, current; dependency-map-view.ts arrowCue).
+/* Arrow state (eligible pictures only: active, unarchived, current; dependency-map-drawing.ts arrowCue).
    Working: round blue beads over a faint blue line with a blue head. Blocked: static warning line with
    a stop bar just before the head, never animated. Selection keeps chain colour and width; beads and
    the bar keep the state's shape (the bar keeps its warning colour). Off-chain beads recede, still. */
@@ -236,7 +230,7 @@ export const MAP_CSS = `
 .ap-map-marker-blocked-path .ap-map-arrowhead{fill:var(--oc-primary)}
 .ap-map-stopbar{fill:var(--oc-warning)}
 /* Motion: only the separate bead layer, only under the region's [data-motion="on"] (permission +
-   cost bounds, dependency-map-view.ts applyMotion), on the shared 2.4 s reported-work phase (app.ts).
+   cost bounds, dependency-map-canvas.ts applyMotion), on the shared 2.4 s reported-work phase (app.ts).
    A steady linear loop of 40 px = four bead spacings per cycle: seamless, never a fill or a percentage. */
 [data-motion="on"] .ap-map-flows .ap-map-bead{animation:ap-map-flow 2.4s linear infinite}
 @keyframes ap-map-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:-40}}

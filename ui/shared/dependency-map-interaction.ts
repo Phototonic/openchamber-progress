@@ -117,6 +117,8 @@ export interface MapInteractionInput {
   status: StatusFilter;
   /** Highest zoom that framing may choose (Fit all, Focus current work, initial entry). Defaults to `MAP_ZOOM.max`. */
   framingMax?: number;
+  /** Margin in CSS px that Fit all and the whole-plan opening leave around the cards. Default 16. */
+  framingInset?: number;
   /** Lowest zoom initial framing / Focus current work accept before centring one card instead. Default
    * `MAP_ZOOM.readable`; a coarse-pointer frame passes `MAP_TOUCH.readable`. Presentation only. */
   readable?: number;
@@ -166,7 +168,11 @@ export type MapInteractionEvent =
    */
   | { type: 'pointer-down'; pointerId: number; point: MapPoint; background: boolean; primary: boolean; touch?: boolean; origin?: MapPoint }
   | { type: 'pointer-move'; pointerId: number; point: MapPoint }
-  | { type: 'pointer-end'; pointerId: number; point?: MapPoint; cancelled?: boolean };
+  | { type: 'pointer-end'; pointerId: number; point?: MapPoint; cancelled?: boolean }
+  /** Any new press in the frame, before its own pointer-down: an earlier tap can no longer own a click. */
+  | { type: 'press' }
+  /** A pointer's click. `background`: it reached the canvas background. Handled means: it must activate nothing else. */
+  | { type: 'click'; pointerId?: number; background: boolean };
 
 export function zoomAt(t: Readonly<Transform>, factor: number, point: MapPoint): Transform {
   if (!Number.isFinite(factor) || factor <= 0 || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return { ...t };
@@ -212,6 +218,28 @@ export function clampedFrame(layout: MapLayout, shown: readonly string[], target
     x: place(room.width, content.left, content.right, room.width / 2 - ((card.left + card.right) / 2) * zoom),
     y: place(room.height, content.top, content.bottom, inset - card.top * zoom),
   };
+}
+/** CSS px of a card that panning and zooming keep in view on each axis (a smaller card stays whole). */
+export const MAP_REACH = 48;
+/**
+ * The shift that brings the plan back within reach, or null when it already is: a card shows by `MAP_REACH` in
+ * `room`, or cards continue on both sides of the view (a gap between cards, which panning may cross).
+ */
+export function outOfReach(layout: MapLayout, shown: readonly string[], t: Readonly<Transform>, room: { width: number; height: number }): MapPoint | null {
+  const width = layout.metrics.width * t.zoom, height = layout.metrics.height * t.zoom;
+  const reachX = Math.min(MAP_REACH, width, room.width), reachY = Math.min(MAP_REACH, height, room.height);
+  let shift: MapPoint | null = null, left = false, right = false, above = false, below = false;
+  for (const id of shown) {
+    const slot = layout.positions.get(id); if (!slot) continue;
+    const x = t.x + slot.x * t.zoom, y = t.y + slot.y * t.zoom;
+    const to: MapPoint = { x: Math.max(reachX - width - x, Math.min(0, room.width - reachX - x)), y: Math.max(reachY - height - y, Math.min(0, room.height - reachY - y)) };
+    // Rounding at the exact limit is not a loss of the card.
+    if (Math.abs(to.x) < .01 && Math.abs(to.y) < .01) return null;
+    if (!shift || Math.hypot(to.x, to.y) < Math.hypot(shift.x, shift.y)) shift = to;
+    if (Math.abs(to.y) < .01) { if (x + width / 2 < room.width / 2) left = true; else right = true; }
+    if (Math.abs(to.x) < .01) { if (y + height / 2 < room.height / 2) above = true; else below = true; }
+  }
+  return left && right || above && below ? null : shift;
 }
 /** CSS px over which cut-off content fades at a side edge (matches the stylesheet). */
 export const MAP_FADE = 36;
@@ -260,6 +288,8 @@ export class DependencyMapInteraction {
   private sink: (command: MapInteractionCommand) => void;
   constructor(sink: (command: MapInteractionCommand) => void = () => {}) { this.sink = sink; }
   private announce(message: MapAnnouncement) { this.sink({ type: 'announce', text: mapAnnouncementText(message), message }); }
+  /** The pointer of a finished background tap whose click is still to come; that click clears the selection. */
+  private tap: number | null = null;
   private empty(generation: number): MapInteractionState { return { identity: null, transform: { x: 0, y: 0, zoom: 1 }, selected: null, roving: null, status: 'all', group: null, initialFramingDone: false, active: false, generation, dragging: null, pinching: null }; }
   get value(): MapInteractionState { return { ...this.state, transform: { ...this.state.transform } }; }
   get visible(): readonly string[] {
@@ -385,6 +415,22 @@ export class DependencyMapInteraction {
     if (old.x === transform.x && old.y === transform.y && old.zoom === transform.zoom) return;
     this.state = { ...this.state, transform }; this.sink({ type: 'viewport', transform: { ...transform } });
   }
+  /**
+   * A pan or zoom that would lose the plan stops with the nearest card still in view. A view that is already away
+   * from the shown cards (after a filter or a layout change) is never pulled back, only kept from moving further.
+   */
+  private reachable(next: Transform): Transform {
+    const i = this.input; if (!i || i.viewport.width <= 0 || i.viewport.height <= 0) return next;
+    const visible = this.visible, shown = visible.length ? visible : i.layout.order, room = mapRoom(i.viewport, this.state.selected);
+    const lost = outOfReach(i.layout, shown, next, room);
+    if (!lost) return next;
+    const old = this.state.transform, before = outOfReach(i.layout, shown, old, room), far = Math.hypot(lost.x, lost.y);
+    const back = { ...next, x: next.x + lost.x, y: next.y + lost.y };
+    if (next.zoom !== old.zoom) return before ? next : back;
+    if (before) return far < Math.hypot(before.x, before.y) ? next : old;
+    // Leaving a wide gap sideways would jump to a card; stay put instead.
+    return far <= Math.hypot(next.x - old.x, next.y - old.y) + .01 ? back : old;
+  }
   private rove() {
     const ids = this.visible;
     this.state = { ...this.state, roving: this.state.selected && ids.includes(this.state.selected) ? this.state.selected : ids.includes(this.state.roving ?? '') ? this.state.roving : ids[0] ?? null };
@@ -439,7 +485,7 @@ export class DependencyMapInteraction {
     const work = [...new Set([...working, ...needsYou])], workSet = new Set(work);
     const first = work[0] ?? ready[0];
     const readable = i.readable ?? MAP_ZOOM.readable;
-    const all = fitProjection(i.layout, this.visible, room, 16, i.framingMax);
+    const all = fitProjection(i.layout, this.visible, room, i.framingInset ?? 16, i.framingMax);
     // Coarse pointers retain full-size text. No current work (including closed plans) is an overview.
     if (!first || all.zoom >= (readable >= 1 ? 1 : MAP_ZOOM.threshold)) { this.viewport(all); return !!first; }
     const neighbours = new Set(work.length ? work : [first]);
@@ -456,6 +502,7 @@ export class DependencyMapInteraction {
     return true;
   }
   private endDrag() {
+    this.tap = null;
     if (this.pinch) this.sink({ type: 'capture', pointerId: this.pinch.id, capture: false });
     if (this.drag?.captured) this.sink({ type: 'capture', pointerId: this.drag.id, capture: false });
     this.drag = this.pinch = null; this.state = { ...this.state, dragging: null, pinching: null };
@@ -486,11 +533,11 @@ export class DependencyMapInteraction {
       case 'select': this.pending = null; this.select(e.id, e.focus ?? false); break;
       case 'relation': this.pending = null; this.select(e.id, true, true); break;
       case 'filters': this.filters(e.status ?? this.state.status, e.group === undefined ? this.state.group : e.group); this.announce({ kind: 'filters', count: this.visible.length }); break;
-      case 'fit': this.viewport(fitProjection(i.layout, this.visible, mapRoom(i.viewport, this.state.selected), 16, i.framingMax)); this.announce({ kind: 'fit', count: this.visible.length }); break;
+      case 'fit': this.viewport(fitProjection(i.layout, this.visible, mapRoom(i.viewport, this.state.selected), i.framingInset ?? 16, i.framingMax)); this.announce({ kind: 'fit', count: this.visible.length }); break;
       case 'current': this.announce(this.current() ? { kind: 'current' } : { kind: 'fit', count: this.visible.length }); break;
-      case 'zoom': { const room = mapRoom(i.viewport, this.state.selected); this.viewport(zoomAt(this.state.transform, e.factor, e.point ?? { x: room.width / 2, y: room.height / 2 })); break; }
+      case 'zoom': { const room = mapRoom(i.viewport, this.state.selected); this.viewport(this.reachable(zoomAt(this.state.transform, e.factor, e.point ?? { x: room.width / 2, y: room.height / 2 }))); break; }
       case 'clear': this.pending = null; this.clearSelection(true); break;
-      case 'pan': if (Number.isFinite(e.x) && Number.isFinite(e.y)) this.viewport({ ...this.state.transform, x: this.state.transform.x + e.x, y: this.state.transform.y + e.y }); break;
+      case 'pan': if (Number.isFinite(e.x) && Number.isFinite(e.y)) this.viewport(this.reachable({ ...this.state.transform, x: this.state.transform.x + e.x, y: this.state.transform.y + e.y })); break;
       case 'pointer-down': {
         if (e.touch) {
           const drag = this.drag;
@@ -529,7 +576,7 @@ export class DependencyMapInteraction {
             t = zoomAt(t, zoom / t.zoom, { x: m1.x - drag.origin.x, y: m1.y - drag.origin.y });
           }
           drag.point = { ...a1 }; pinch.point = { ...b1 };
-          this.viewport(t);
+          this.viewport(this.reachable(t));
           break;
         }
         if (drag?.id !== e.pointerId) return false;
@@ -552,8 +599,17 @@ export class DependencyMapInteraction {
         const moved = drag.moved || (e.point && Math.hypot(e.point.x - drag.start.x, e.point.y - drag.start.y) >= drag.slop);
         const clears = drag.clears;
         this.endDrag();
-        if (!e.cancelled && !moved && clears) this.clearSelection(true);
+        // Clearing can shorten the page, so it waits for the tap's click: until then nothing may move under the pointer.
+        this.tap = !e.cancelled && !moved && clears ? e.pointerId : null;
         break;
+      }
+      case 'press': this.tap = null; break;
+      case 'click': {
+        const tap = this.tap; this.tap = null;
+        if (tap === null) return false;
+        if (e.background) { this.clearSelection(true); return false; }
+        // Something else moved the page in between. Without a pointer id the click cannot be proven to be the tap's.
+        return e.pointerId === tap;
       }
       case 'key': {
         if (!e.canvas || e.modified || e.editable) return false;

@@ -6,34 +6,12 @@ import { createProgressServer } from '../../service/server.ts';
 import { CaptureController, type CaptureClaim } from '../../ui/shared/capture-comparison.ts';
 import { parseCaptureIndex, parseCaptureComparison, parseHealth } from '../../ui/shared/adapter.ts';
 import type { ServiceHost } from '../../ui/shared/source.ts';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import * as i18n from '../../ui/shared/i18n.ts';
+import type { FakeElement } from './fake-page.ts';
+import { loadUi } from './ui-modules.ts';
 import type { CapturePanel } from '../../ui/shared/capture-comparison.ts';
 
-/** DOM/SDK seam: tests presentation strings and hooks, not native layout or accessibility support. */
-function renderer() {
-  class Node {
-    dataset: Record<string, string> = {}; attrs: Record<string, string> = {}; children: Node[] = [];
-    readonly tag: string; readonly text: string;
-    constructor(tag: string, text = '') { this.tag = tag; this.text = text; }
-    append(...nodes: Node[]) { this.children.push(...nodes); }
-    setAttribute(key: string, value: string) { this.attrs[key] = value; }
-    querySelector(tag: string): Node | null { return this.children.find(n => n.tag === tag) ?? this.children.map(n => n.querySelector(tag)).find(Boolean) ?? null; }
-    get textContent(): string { return this.text + this.children.map(n => n.textContent).join(' '); }
-  }
-  const el = (tag: string, _class = '', text = '') => new Node(tag, text);
-  const exports: { captureComparisonBlock?: (p: CapturePanel, locale: string) => Node } = {};
-  const code = ts.transpileModule(readFileSync(new URL('../../ui/shared/capture-comparison-view.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  runInNewContext(code, { exports, require: (name: string) => {
-    if (name === './i18n.ts') return i18n;
-    if (name === '@openchamber/sdk/ui') return { mountSelect: (holder: Node, props: { label: string; options: { label: string }[] }) => holder.append(el('label', '', props.label), ...props.options.map(o => el('option', '', o.label))) };
-    if (name === './components.ts') return { el, testid: (node: Node, id: string) => { node.dataset.testid = id; return node; }, button: (holder: Node, _id: string, label: string) => { const node = el('span'); node.append(el('button', '', label)); holder.append(node); return node; } };
-    throw Error(`Unexpected renderer dependency: ${name}`);
-  } });
-  return exports.captureComparisonBlock!;
-}
+/** Presentation strings and hooks, not native layout or accessibility support. */
+const renderer = () => loadUi('ui/shared/capture-comparison-view.ts').exports.captureComparisonBlock as (p: CapturePanel, locale: string) => FakeElement;
 
 async function fixture() {
   const f=captureFixture(),a=f.record('First\n'),b=f.record('Second\n'),r=f.request();
@@ -94,8 +72,8 @@ test('capture labels, aria and held errors repaint in Russian without reads or c
     const panel = x.panel(), calls = [...x.calls], before = panel.before, after = panel.after;
     assert.equal(panel.comparisonFailure, 'failed');
     const en = render(panel, 'en'), ru = render(panel, 'ru');
-    assert.equal(en.attrs['aria-label'], 'Compare versions');
-    assert.equal(ru.attrs['aria-label'], 'Сравнить версии');
+    assert.equal(en.getAttribute('aria-label'), 'Compare versions');
+    assert.equal(ru.getAttribute('aria-label'), 'Сравнить версии');
     assert.match(en.textContent, /The recorded captures could not be read/);
     assert.match(ru.textContent, /Не удалось прочитать записанные снимки/);
     assert.match(ru.textContent, /Более старый снимок/);
@@ -114,22 +92,21 @@ test('Compare versions is one control: no heading or sentence, the qualification
       if (open) { x.panel().toggle(); await x.until(() => !!x.panel().result); }
       for (const [locale, [name, qualification]] of Object.entries(words)) {
         const section = render(x.panel(), locale);
-        assert.equal(section.attrs['aria-label'], name);
-        const find = (node: any, tag: string): any[] => [...(node.tag === tag ? [node] : []), ...node.children.flatMap((c: any) => find(c, tag))];
-        assert.equal(find(section, 'h3').length, 0, 'no heading above the control');
-        const toggles = find(section, 'button').filter((b: any) => b.text === name);
+        assert.equal(section.getAttribute('aria-label'), name);
+        assert.equal(section.querySelectorAll('h3').length, 0, 'no heading above the control');
+        const toggles = section.querySelectorAll('button').filter(b => b.textContent === name);
         assert.equal(toggles.length, 1, 'one control carries the name');
-        const toggle = toggles[0];
-        assert.equal(toggle.attrs['aria-expanded'], String(open));
-        assert.ok(toggle.attrs.title.includes(qualification), 'tooltip carries the qualification');
-        const describedBy = toggle.attrs['aria-describedby'];
+        const toggle = toggles[0]!;
+        assert.equal(toggle.getAttribute('aria-expanded'), String(open));
+        assert.ok(toggle.title.includes(qualification), 'tooltip carries the qualification');
+        const describedBy = toggle.getAttribute('aria-describedby');
         assert.ok(describedBy, 'the control names its description');
-        const description = find(section, 'span').find((n: any) => n.id === describedBy);
+        const description = section.querySelectorAll('span').find(n => n.id === describedBy);
         assert.ok(description, 'aria-describedby matches an existing element');
-        assert.equal((description as any).hidden, true, 'the description is hidden, not a visible line');
-        assert.equal(description.text, toggle.attrs.title, 'accessible description equals the tooltip');
+        assert.equal(description.hidden, true, 'the description is hidden, not a visible line');
+        assert.equal(description.textContent, toggle.title, 'accessible description equals the tooltip');
         assert.ok(!/Compare recorded captures|Сравнить записанные снимки|比较已记录的采集/.test(section.textContent));
-        assert.ok(!/See changes between two saved versions/.test(find(section, 'p').map((p: any) => p.text).join(' ')), 'the sentence is not a separate line');
+        assert.ok(!/See changes between two saved versions/.test(section.querySelectorAll('p').map(p => p.textContent).join(' ')), 'the sentence is not a separate line');
       }
     }
   } finally { await x.stop(); }

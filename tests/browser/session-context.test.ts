@@ -1,20 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import { appCountsModules } from './app-counts-stub.ts';
+import type { FakeElement } from './fake-page.ts';
+import { startGuest, surfacePage } from './guest.ts';
 import { storeBusyClock } from './store-busy-clock.ts';
 import * as source from '../../ui/shared/source.ts';
-import * as checkpoint from '../../ui/shared/change-digest-checkpoint.ts';
-import * as cleanup from '../../ui/shared/cleanup.ts';
-import * as refresh from '../../ui/shared/refresh.ts';
-import * as path from '../../ui/shared/path.ts';
-import * as overlay from '../../ui/shared/overlay.ts';
 import * as language from '../../ui/shared/language.ts';
 import * as sessionContext from '../../ui/shared/session-context.ts';
 import { countSupportLines, supportSummary, unknownFacts } from '../../ui/shared/reporting-health.ts';
-import { EMPTY_LIVE, LiveWorkspace, hostWorkContext, projectFor, type LiveSnapshot } from '../../ui/shared/live.ts';
+import { EMPTY_LIVE, LiveWorkspace, hostWorkContext, type LiveSnapshot } from '../../ui/shared/live.ts';
 import { contextListScope, contextScope, pageListScope, NO_FILTERS, placeOf } from '../../ui/shared/scope.ts';
 import { parsePlansPage } from '../../ui/shared/adapter.ts';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
@@ -36,48 +30,36 @@ test('optional device hints repaint through the existing owner without identity,
     assert.equal(c.vc.device, undefined); assert.equal(c.vc.env.device, undefined);
     const requests = c.requests.length, identity = c.vc.identity, paints = c.paints.length;
     const device: NonNullable<HostReadyContext['device']> = { formFactor: 'phone', pointer: 'coarse', insets: { top: 20, right: 0, bottom: 12, left: 0 }, keyboard: 280 };
-    c.listeners.ready({ ...c.vc.ctx, device }); await settle();
+    c.send('ready', { ...c.vc.ctx, device }); await settle();
     assert.deepEqual(c.vc.device, device); assert.deepEqual(c.vc.env.device, device);
     assert.ok(c.paints.length > paints);
     assert.equal(c.vc.identity, identity); assert.equal(c.requests.length, requests);
     const current = c.paints.length;
-    c.listeners.ready({ ...c.vc.ctx, device: structuredClone(device) }); await settle();
+    c.send('ready', { ...c.vc.ctx, device: structuredClone(device) }); await settle();
     assert.equal(c.paints.length, current, 'unchanged ready device hints do not repaint');
-    c.listeners.ready({ ...c.vc.ctx, device: undefined }); await settle();
+    c.send('ready', { ...c.vc.ctx, device: undefined }); await settle();
     assert.equal(c.vc.env.device, undefined); assert.equal(c.requests.length, requests);
   } finally { c.stop(); }
 });
 
 type Ui = { sessionFilter: string; archived: boolean; selected: string | null };
-/** Execute the actual shared controller. DOM/layout and SDK mount mechanics are
- * deliberately minimal here; current-bundle browser QA owns those boundaries. */
-function controller(board = false, beforeUiChange?: (previous: Ui, next: Ui) => void, paintHook?: (vc: ViewContext<Ui>, root: any) => void) {
-  const listeners: Record<string, (value?: any) => void> = {};
+/** The actual shared controller; browser QA owns layout and the SDK mount. */
+function controller(board = false, beforeUiChange?: (previous: Ui, next: Ui) => void, paintHook?: (vc: ViewContext<Ui>, root: FakeElement) => void) {
+  const page = surfacePage();
   const requests: GuestRequest[] = [];
   const storageCalls: string[] = [];
-  const timers = new Map<number, { fn: () => void; ms: number }>();
-  let timerId = 0;
   const languageStorage: Array<{ op: string; key: string; scope?: string }> = [];
   let languageValue: unknown;
   let languageWrite: Promise<void> | null = null;
   const infoPaints: { kind: string; root?: object }[] = [];
-  let expanded = false, disclosure = false, livePopup = false;
-  let ownsFocus = true, focusCalls = 0;
-  const body = { isConnected: true };
-  const node = () => ({ dataset: {} as Record<string, string>, firstElementChild: null as any, panel: false,
-    control: null as any,
-    contains(active: unknown): boolean { return !!active && (active === this.control || this.firstElementChild?.contains(active)); },
-    querySelector(s: string): any { return s === '.ap-surface-panel' ? this.panel ? {} : null : s.includes('[aria-expanded="true"]') && (expanded || disclosure && !s.includes('[aria-haspopup]')) ? {} : null; },
-    querySelectorAll(s: string): any[] { return s === '[aria-haspopup][aria-expanded="true"]' && (expanded || livePopup)
-      ? [{ closest: (selector: string) => selector === '[data-live-popup]' && livePopup ? {} : null }] : s === '[data-testid="fixture-control"]' ? [this.control ?? this.firstElementChild?.control].filter(Boolean) : []; },
-    getAnimations: () => [], setAttribute() {}, append() {},
-    replaceChildren(child: any) { if (this.firstElementChild?.control) { this.firstElementChild.control.isConnected = false; if (document.activeElement === this.firstElementChild.control) document.activeElement = body; } this.firstElementChild = child; expanded = disclosure = livePopup = false; },
-  });
-  // Only the root owns a control; mount queries delegate to the current painted root.
-  const thisControl = (): any => mount.firstElementChild?.control;
-  const mount = node();
-  const document = { documentElement: node(), head: node(), visibilityState: 'visible', activeElement: null as any, body, hasFocus: () => ownsFocus,
-    getElementById: (id: string) => id === 'root' ? mount : {}, addEventListener(name: string, fn: any) { listeners[`document:${name}`] = fn; }, scrollingElement: { scrollTop: 0 } };
+  let focusCalls = 0, setupRetirements = 0;
+  // Each paint has one control; a picker, disclosure or live popup is opened in the current paint.
+  let control = page.el('button');
+  const outside = page.el('button');
+  page.body.append(outside);
+  const view = () => page.root.firstElementChild!;
+  const opened = (menu: boolean) => { const n = page.el('button'); n.setAttribute('aria-expanded', 'true'); if (menu) n.setAttribute('aria-haspopup', 'menu'); return n; };
+  const pickers = () => page.root.querySelectorAll('[aria-haspopup][aria-expanded="true"]');
   let handler = async (q: GuestRequest): Promise<GuestRequestResult> => {
     if (q.path === '/health') return response({ ...HEALTH, planCleanup: 1 });
     if (q.path === '/v1/setup') return response(setupRead());
@@ -92,46 +74,7 @@ function controller(board = false, beforeUiChange?: (previous: Ui, next: Ui) => 
     set: async (key: string, value: unknown, options?: { scope: string }) => { storageCalls.push(key); if (key === 'interface-language.v1') { languageStorage.push({ op: 'set', key, scope: options?.scope }); await languageWrite; languageValue = value; } },
     delete: async () => {},
   },
-    onItem: (fn: any) => { listeners.item = fn; },
-    onConnection: (fn: any) => { listeners.connection = fn; },
-    onReady: (fn: any) => { listeners.ready = fn; }, onSession: (fn: any) => { listeners.session = fn; }, onDirectory: (fn: any) => { listeners.directory = fn; } };
-  let snapshot = EMPTY_LIVE;
-  let liveChanged = () => {};
-  const exports: any = {};
-  let setupRetirements = 0;
-  runInNewContext(ts.transpileModule(readFileSync(new URL('../../ui/shared/app.ts', import.meta.url), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText, { exports, document, window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } },
-    AbortController, requestAnimationFrame: (fn: () => void) => queueMicrotask(fn), queueMicrotask, performance, console,
-    setTimeout: (fn: () => void, ms: number) => { const id = ++timerId; timers.set(id, { fn, ms }); return id; },
-    clearTimeout: (id: number) => { timers.delete(id); },
-    require: (name: string) => {
-      if (name in appCountsModules) return appCountsModules[name];
-      if (name === '@openchamber/sdk') return { connectHost: () => host };
-      if (name === '@openchamber/sdk/ui') return { applyHostReady() {} };
-      if (name === './phone-layout.ts') return { applyDeviceHooks() {} }; // presentation-only hook; phone-layout.test.ts covers the real module
-      if (name === './source.ts') return source;
-      if (name === './setup.ts') return { retireSetupSteps() { setupRetirements++; } };
-      // A confirmed delete retires review markers; without the advertised device feature it does nothing.
-      if (name === './change-digest-checkpoint.ts') return checkpoint;
-      if (name === './cleanup.ts') return cleanup;
-      if (name === './refresh.ts') return refresh;
-      if (name === './path.ts') return path;
-      if (name === './overlay.ts') return overlay;
-      if (name === './language.ts') return language;
-      if (name === './session-context.ts') return sessionContext;
-      if (name === './components.ts') return { el: node, refreshLabels() {},
-        retireReadingUi() { infoPaints.push({ kind: 'retire' }); },
-        beginInfoPaint(root: object) { infoPaints.push({ kind: 'begin', root }); },
-        commitInfoPaint(root: object) { assert.equal(mount.firstElementChild, root, 'dispose previous handles after root replacement'); infoPaints.push({ kind: 'commit', root }); },
-      };
-      if (name === './live.ts') return { projectFor, LiveWorkspace: class {
-        constructor(_host: unknown, _max: number, changed: () => void) { liveChanged = changed; }
-        get snapshot() { return snapshot; } sessionSubscriptionCount = 0; start() {} restart() {} want() {} dispose() {}
-      } };
-      return {};
-    },
-  });
+  };
   let vc!: ViewContext<Ui>;
   const paints: Array<string | null> = [];
   const contexts: Array<{ session: string | null; identity: string; hasRead: boolean }> = [];
@@ -143,28 +86,41 @@ function controller(board = false, beforeUiChange?: (previous: Ui, next: Ui) => 
     wantProjects: () => [], wantDetails: c => c.read?.plans.slice(0, 1) ?? [],
     actionPlan: c => c.read?.plans[0] ?? null,
     onContext: c => { contexts.push({ session: c.session?.id ?? null, identity: c.identity, hasRead: !!c.read }); },
-    paint: (_root, value) => { assert.equal(infoPaints.at(-1)?.root, _root, 'collect handles under this paint before creating controls');
-      (_root as any).control = { dataset: { testid: 'fixture-control' }, isConnected: true,
-        closest: (selector: string) => selector === '[data-testid]' ? (_root as any).control : null,
-        querySelectorAll: () => [], matches: () => false,
-        focus() { focusCalls++; document.activeElement = this; },
-      };
-      vc = value; paints.push(vc.read?.plans[0]?.id ?? null); paintHook?.(vc, _root); },
+    paint: (_root, value) => {
+      assert.equal(infoPaints.at(-1)?.root, _root, 'collect handles under this paint before creating controls');
+      const root = _root as unknown as FakeElement, focus = page.el('button').focus;
+      control = page.el('button'); control.dataset.testid = 'fixture-control';
+      control.focus = function () { focusCalls++; focus.call(this); };
+      root.append(control);
+      vc = value; paints.push(vc.read?.plans[0]?.id ?? null); paintHook?.(vc, root);
+    },
   };
-  exports.startView(spec);
-  return { requests, paints, contexts, listeners, infoPaints, languageStorage, storageCalls,
+  const guest = startGuest(spec, { page, host, stubs: {
+    'ui/shared/setup.ts': real => ({ retireSetupSteps() { setupRetirements++; real.retireSetupSteps(); } }),
+    'ui/shared/reading-ui.ts': real => ({
+      retireReadingUi() { infoPaints.push({ kind: 'retire' }); real.retireReadingUi(); },
+      beginInfoPaint(root: object) { infoPaints.push({ kind: 'begin', root }); real.beginInfoPaint(root); },
+      commitInfoPaint(root: object) { assert.equal(view(), root, 'dispose previous handles after root replacement'); infoPaints.push({ kind: 'commit', root }); real.commitInfoPaint(root); },
+    }),
+  } });
+  return { page, send: guest.send, requests, paints, contexts, languageStorage, storageCalls,
     get setupRetirements() { return setupRetirements; },
-    live: (next: LiveSnapshot) => { snapshot = next; liveChanged(); },
-    tick: (ms: number) => { const entry = [...timers].find(([, timer]) => timer.ms === ms); assert.ok(entry, `expected scheduled ${ms} ms refresh`); timers.delete(entry[0]); entry[1].fn(); },
-    visibility: (state: string) => { document.visibilityState = state; listeners['document:visibilitychange'](); },
-    holdLanguageWrite: (value: Promise<void> | null) => { languageWrite = value; }, setLanguage: (value: unknown) => { languageValue = value; }, get vc() { return vc; }, get pickerOpen() { return expanded; }, openPicker: () => { expanded = true; }, closePicker: () => { expanded = false; }, openDisclosure: () => { disclosure = true; },
-    get focusCalls() { return focusCalls; }, get focusedControl() { return document.activeElement === thisControl(); },
-    setFocus: (owns: boolean, active: 'control' | 'body' | 'outside') => { ownsFocus = owns; document.activeElement = active === 'control' ? thisControl() : active === 'body' ? body : { isConnected: true }; },
-    focusReturn: (event = 'focus') => { ownsFocus = true; listeners[event === 'focus' ? 'focus' : 'document:focusin']?.(); },
-    openLivePopup: (nestedSelect = false) => { livePopup = true; expanded = nestedSelect; },
+    live: guest.live.set,
+    tick: (ms: number) => page.reach(ms),
+    visibility: (state: string) => guest.show(state === 'visible'),
+    holdLanguageWrite: (value: Promise<void> | null) => { languageWrite = value; }, setLanguage: (value: unknown) => { languageValue = value; }, get vc() { return vc; }, get pickerOpen() { return pickers().length > 0; }, openPicker: () => { view().append(opened(true)); }, closePicker: () => { for (const n of pickers()) n.remove(); }, openDisclosure: () => { view().append(opened(false)); },
+    get control() { return control; }, get focusCalls() { return focusCalls; }, get focusedControl() { return page.document.activeElement === control; },
+    /** Where the keyboard is: in this frame or not, and the element this document last had active. */
+    setFocus: (owns: boolean, active: 'control' | 'body' | 'outside') => {
+      const calls = focusCalls;
+      if (active === 'body') page.document.activeElement.blur(); else (active === 'control' ? control : outside).focus();
+      focusCalls = calls; page.document.frameFocused = owns;
+    },
+    focusReturn: (event = 'focus') => { page.document.frameFocused = true; if (event === 'focus') guest.focus(); else page.document.fire(event); },
+    openLivePopup: (nestedSelect = false) => { const popup = page.el('div'); popup.dataset.livePopup = ''; popup.append(opened(true)); if (nestedSelect) popup.append(opened(true)); view().append(popup); },
     intercept: (fn: (q: GuestRequest, next: () => Promise<GuestRequestResult>) => Promise<GuestRequestResult>) => { const next = handler; handler = q => fn(q, () => next(q)); },
-    ready: (id: string | null | undefined, directory: string | null = '/fixture/Alpha', account = 'fixture', language = { locale: 'en', supported: false }, item: unknown = null) => listeners.ready({ session: id ? { id } : id, directory, connection: { account }, locale: language.locale, features: { deviceStorage: language.supported }, surface: spec.surface, item } as HostReadyContext),
-    stop: () => listeners.pagehide(),
+    ready: (id: string | null | undefined, directory: string | null = '/fixture/Alpha', account = 'fixture', language = { locale: 'en', supported: false }, item: unknown = null) => guest.ready({ session: id ? { id } : id, directory, connection: { connected: true, account }, locale: language.locale, features: { deviceStorage: language.supported }, item }),
+    stop: guest.stop,
   };
 }
 
@@ -185,7 +141,7 @@ test('opening a composer mention reads only its source-qualified plan, not the c
       else {
         c.ready('B'); await settle();
         before = c.requests.length;
-        c.listeners.item(mention);
+        c.send('item', mention);
       }
       await settle();
       assert.equal(c.vc.progressAction, false, order);
@@ -211,7 +167,7 @@ test('switching chats retires a held mention read and restores ordinary session 
     try {
       c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
       assert.equal(c.vc.mentionReading?.state, 'loading');
-      if (via === 'session') c.listeners.session({ id: 'A' });
+      if (via === 'session') c.send('session', { id: 'A' });
       else c.ready('A', '/fixture/Alpha', 'fixture', undefined, mention);
       await settle();
       assert.equal(c.vc.session?.id, 'A');
@@ -219,7 +175,7 @@ test('switching chats retires a held mention read and restores ordinary session 
       assert.equal(c.vc.progressReset, undefined);
       assert.equal(c.vc.read?.plans[0]?.id, 'P-A');
       held.resolve(response(planPage(row, items, []))); await settle();
-      c.listeners.item(mention); await settle();
+      c.send('item', mention); await settle();
       assert.equal(c.vc.mentionReading, undefined, 'a late result or retained item cannot re-pin the reading');
     } finally { held.resolve(response(planPage(row, items, []))); c.stop(); }
   }
@@ -232,10 +188,81 @@ test('the same mention retries after a failed point read but does not refresh a 
   try {
     c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
     assert.equal(c.vc.mentionReading?.state, 'error');
-    c.listeners.item(mention); await settle();
+    c.send('item', mention); await settle();
     assert.equal(c.vc.mentionReading?.state, 'ready');
-    c.listeners.item(mention); await settle();
+    c.send('item', mention); await settle();
     assert.equal(attempts, 2);
+  } finally { c.stop(); }
+});
+
+test('a failed mention is retried on the refresh cadence and by Try again, without repainting the same failure', async () => {
+  const c = controller();
+  let down = true, attempts = 0;
+  c.intercept((q, next) => { if (q.query?.mention) attempts++; return q.query?.mention && down ? Promise.resolve(response({ error: 'storage' }, 503)) : next(); });
+  try {
+    c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
+    assert.equal(c.vc.mentionReading?.state, 'error');
+    const paints = c.paints.length;
+    c.tick(8000); await settle();
+    assert.equal(attempts, 2);
+    assert.equal(c.paints.length, paints, 'the same failure is not painted again');
+    down = false;
+    c.vc.retry(); await settle();
+    assert.equal(c.vc.mentionReading?.state, 'ready');
+    assert.equal(attempts, 3);
+    assert.deepEqual([...new Set(c.requests.map(q => q.path))], ['/v1/plan'], 'the active session is never read');
+  } finally { c.stop(); }
+});
+
+test('a loaded mention re-reads its head only, and its detail once that head changes', async () => {
+  const c = controller();
+  let current: typeof row = row, reads = 0, down: number | null = null;
+  c.intercept((q, next) => {
+    if (!q.query?.mention) return next();
+    reads++;
+    return Promise.resolve(down ? response({ error: down === 404 ? 'not-found' : 'storage' }, down) : response(planPage(current, items, [])));
+  });
+  const shown = () => c.vc.mentionReading?.state === 'ready' ? c.vc.mentionReading.value.plan.revision : null;
+  try {
+    c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
+    assert.equal(shown(), row.revision);
+    const paints = c.paints.length;
+    for (let i = 0; i < 3; i++) { c.tick(3000); await settle(); }
+    assert.equal(reads, 4, 'one page per unchanged refresh');
+    assert.equal(c.paints.length, paints);
+    current = { ...row, revision: row.revision + 1 };
+    c.tick(3000); await settle();
+    assert.equal(shown(), row.revision + 1);
+    assert.equal(reads, 6);
+    down = 503;
+    c.tick(3000); await settle();
+    assert.equal(shown(), row.revision + 1, 'a transient failure keeps the loaded plan');
+    assert.equal(c.vc.failure?.kind, 'unavailable'); assert.ok(c.vc.lastGoodAt);
+    down = null;
+    c.tick(8000); await settle();
+    assert.equal(c.vc.failure, null);
+    down = 404;
+    c.tick(3000); await settle();
+    assert.equal(c.vc.mentionReading?.state, 'error', 'a citation the service no longer knows withdraws the plan');
+    assert.equal(c.vc.failure, null);
+  } finally { c.stop(); }
+});
+
+test('leaving a loaded mention mid-refresh publishes nothing', async () => {
+  const c = controller(), held = deferred<GuestRequestResult>();
+  let hold = false;
+  c.intercept((q, next) => q.query?.mention && hold ? held.promise : next());
+  try {
+    c.ready('B', '/fixture/Alpha', 'fixture', undefined, mention); await settle();
+    hold = true;
+    c.tick(3000); await settle();
+    c.vc.progressReset!(); await settle();
+    const paints = c.paints.length, requests = c.requests.length;
+    held.resolve(response(planPage({ ...row, revision: row.revision + 1 }, items, []))); await settle();
+    assert.equal(c.vc.mentionReading, undefined);
+    assert.equal(c.vc.failure, null);
+    assert.equal(c.paints.length, paints);
+    assert.equal(c.requests.filter(q => q.query?.mention).length, c.requests.slice(0, requests).filter(q => q.query?.mention).length, 'no follow-up detail read');
   } finally { c.stop(); }
 });
 
@@ -261,7 +288,7 @@ test('foreign or malformed items cannot open a plan', () => {
 test('Troubleshooting uses current count facts on its first paint and while the panel stays open', async () => {
   const observed: string[] = [];
   const c = controller(false, undefined, (vc, root) => {
-    root.panel = true; // Ordinary indicator DOM is intentionally not painted.
+    root.append(c.page.el('div', 'ap-surface-panel')); // Ordinary indicator DOM is intentionally not painted.
     observed.push(countSupportLines(vc.countFacts).join('\n'));
   });
   let rows = [row];
@@ -296,22 +323,22 @@ test('native Progress ready/onItem/onSession ordering pins an inactive explicit 
     const c = controller();
     try {
       c.live(actionLive());
-      if (order === 'item-first') c.listeners.item(progressAction());
-      if (order === 'session-first') c.listeners.session({ id: 'B' });
+      if (order === 'item-first') c.send('item', progressAction());
+      if (order === 'session-first') c.send('session', { id: 'B' });
       c.ready('B', '/fixture/Alpha', 'fixture', { locale: 'ru', supported: false }, order === 'item-after-ready' ? null : progressAction());
-      if (order === 'item-after-ready') c.listeners.item(progressAction());
+      if (order === 'item-after-ready') c.send('item', progressAction());
       await settle();
       assert.equal(c.vc.session?.id, 'A', order);
       assert.equal(c.vc.read?.plans[0]?.id, 'P-A');
       assert.equal(c.vc.progressContext, null);
       assert.equal(c.vc.env.locale, 'ru');
       const mark = c.requests.length;
-      c.listeners.session({ id: 'B', title: 'Another visible chat' }); await settle();
+      c.send('session', { id: 'B', title: 'Another visible chat' }); await settle();
       assert.equal(c.vc.session?.id, 'A');
       assert.equal(c.requests.length, mark, 'chat alone starts no extra reads');
-      c.listeners.item(progressAction('B')); await settle();
+      c.send('item', progressAction('B')); await settle();
       assert.equal(c.vc.session?.id, 'B'); assert.deepEqual(c.vc.read?.plans, []);
-      c.listeners.session({ id: 'A' }); c.listeners.item(null); await settle();
+      c.send('session', { id: 'A' }); c.send('item', null); await settle();
       assert.equal(c.vc.progressAction, false); assert.equal(c.vc.session?.id, 'A');
       assert.ok(c.requests.every(q => q.method === 'GET' && ['/health', '/v1/plans', '/v1/plan', '/v1/setup'].includes(q.path)), 'no compose/send/status/Workflows or mutation requests');
     } finally { c.stop(); }
@@ -335,17 +362,17 @@ test('explicit local reset shows the current session, retires a held pinned read
     assert.equal(c.requests.slice(mark).some(q => q.query?.cursor === 'retired-next'), false, 'held pinned read cannot continue');
     assert.notEqual(c.vc.read?.storeId, 'retired-store'); assert.deepEqual(c.vc.read?.plans, []);
     // The retained host item keeps arriving: onItem, a ready snapshot with a locale/theme update.
-    c.listeners.item(progressAction()); await settle();
+    c.send('item', progressAction()); await settle();
     c.ready('B', '/fixture/Alpha', 'fixture', { locale: 'ru', supported: false }, progressAction()); await settle();
     assert.equal(c.vc.session?.id, 'B'); assert.equal(c.vc.progressAction, false); assert.equal(c.vc.env.locale, 'ru');
     assert.equal(c.requests.slice(mark).some(q => q.query?.session === 'A'), false, 'same retained item does not re-pin this frame');
     // Ordinary rules: the chat moves the scope; visibility neither pins nor unpins.
-    c.listeners.session({ id: 'C' }); await settle(); assert.equal(c.vc.session?.id, 'C');
+    c.send('session', { id: 'C' }); await settle(); assert.equal(c.vc.session?.id, 'C');
     c.visibility('hidden'); c.visibility('visible'); await settle(); assert.equal(c.vc.session?.id, 'C'); assert.equal(c.vc.progressAction, false);
     assert.ok(c.storageCalls.slice(storage).every(k => k === 'interface-language.v1'), 'reset writes no host storage');
     assert.ok(c.requests.every(q => q.method === 'GET'), 'no progress mutation, compose or navigation request');
     // A different valid target starts normal validation again.
-    c.listeners.item(progressAction('B')); await settle();
+    c.send('item', progressAction('B')); await settle();
     assert.equal(c.vc.progressAction, true); assert.equal(c.vc.session?.id, 'B');
   } finally { held.resolve(response(plansPage([]))); c.stop(); }
 });
@@ -355,9 +382,9 @@ test('a host-cleared item ends the reset episode; a later delivery of the same t
   try {
     c.live(actionLive()); c.ready('B', '/fixture/Alpha', 'fixture', undefined, progressAction()); await settle();
     c.vc.progressReset!(); await settle(); assert.equal(c.vc.session?.id, 'B');
-    c.listeners.item(null); await settle();
+    c.send('item', null); await settle();
     assert.equal(c.vc.progressAction, false); assert.equal(c.vc.session?.id, 'B');
-    c.listeners.item(progressAction()); await settle();
+    c.send('item', progressAction()); await settle();
     assert.equal(c.vc.progressAction, true); assert.equal(c.vc.session?.id, 'A'); assert.equal(c.vc.read?.plans[0]?.id, 'P-A');
   } finally { c.stop(); }
 });
@@ -388,33 +415,35 @@ test('a reset handle from an earlier pin cannot reset a newer target or an ordin
   try {
     c.live(actionLive()); c.ready('B', '/fixture/Alpha', 'fixture', undefined, progressAction()); await settle();
     const old = c.vc;
-    c.listeners.item(progressAction('B')); await settle();
+    c.send('item', progressAction('B')); await settle();
     old.progressReset!(); await settle();
     assert.equal(c.vc.progressAction, true, 'newer target stays pinned'); assert.equal(c.vc.session?.id, 'B');
     const pinnedB = c.vc; pinnedB.progressReset!(); await settle();
-    c.listeners.session({ id: 'A' }); await settle(); assert.equal(c.vc.session?.id, 'A');
+    c.send('session', { id: 'A' }); await settle(); assert.equal(c.vc.session?.id, 'A');
     pinnedB.progressReset!(); await settle();
     assert.equal(c.vc.progressAction, false); assert.equal(c.vc.session?.id, 'A', 'a used handle is inert');
   } finally { c.stop(); }
 });
 
 test('focus on the reset control is handed to the resulting ordinary heading once the control disappears', async () => {
-  let focused = 0, painted = false;
+  let painted = false;
   const c = controller(false, undefined, (vc, root) => {
     if (vc.progressAction) return;
     painted = true;
-    delete root.control; // the reset control is gone from the ordinary paint
-    root.heading = { dataset: { testid: 'empty-state' }, isConnected: true, getBoundingClientRect: () => ({ top: 0, bottom: -1 }), scrollIntoView() {}, focus() { focused++; } };
+    root.hook('fixture-control')!.remove(); // the reset control is gone from the ordinary paint
+    const heading = c.page.el('h2'); heading.dataset.testid = 'empty-state'; heading.tabIndex = -1;
+    root.append(heading);
   });
   try {
     c.live(actionLive()); c.ready('B', '/fixture/Alpha', 'fixture', undefined, progressAction()); await settle();
     painted = false;
     c.setFocus(true, 'control');
-    c.vc.handoff({ heading: (root: any) => root.heading ?? null });
+    c.vc.handoff({ heading: root => root.querySelector<HTMLElement>('[data-testid="empty-state"]') });
     c.vc.progressReset!(); await settle();
-    assert.equal(painted, true); assert.equal(focused, 1, 'the context transition keeps this activation’s hand-off');
-    c.vc.retry(); await settle();
-    assert.equal(focused, 1, 'ordinary refreshes do not take focus again');
+    assert.equal(painted, true); assert.equal(c.page.document.activeElement.dataset.testid, 'empty-state', 'the context transition keeps this activation’s hand-off');
+    c.setFocus(true, 'outside');
+    c.live(actionLive(['A', 'B', 'C'])); await settle();
+    assert.equal(c.page.root.contains(c.page.document.activeElement), false, 'ordinary refreshes do not take focus again');
   } finally { c.stop(); }
 });
 
@@ -509,13 +538,13 @@ test('held action reads cannot continue or restore after replacement, account ch
     c.intercept((q, next) => q.path === '/v1/plans' && first ? (first = false, held.promise) : next());
     try {
       c.live(actionLive()); c.ready('B', '/fixture/Alpha', 'fixture', undefined, progressAction()); await settle();
-      if (change === 'item') c.listeners.item(progressAction('B'));
+      if (change === 'item') c.send('item', progressAction('B'));
       if (change === 'account') c.ready('B', '/fixture/Alpha', 'replacement', undefined, progressAction());
-      if (change === 'connection') c.listeners.connection({ connected: true, account: 'replacement' });
+      if (change === 'connection') c.send('connection', { connected: true, account: 'replacement' });
       if (change === 'removed') c.live(actionLive(['B']));
-      if (change === 'directory') c.listeners.directory('/fixture/Other');
+      if (change === 'directory') c.send('directory', '/fixture/Other');
       if (change === 'ready-directory') c.ready('B', '/fixture/Other', 'fixture', undefined, progressAction());
-      if (change === 'ordinary') { c.listeners.session({ id: 'B' }); c.listeners.item(null); }
+      if (change === 'ordinary') { c.send('session', { id: 'B' }); c.send('item', null); }
       await settle(); const mark = c.requests.length;
       held.resolve(response(plansPage([row], 'retired-next', { storeId: 'retired-store' }))); await settle();
       assert.equal(c.requests.slice(mark).some(q => q.query?.cursor === 'retired-next'), false, change);
@@ -596,8 +625,8 @@ test('QA-R current controller never asks old services for update metadata or dis
       c.ready('A', '/fixture/Alpha', 'fixture', { locale: 'en', supported: true }); await settle();
       assert.ok(c.vc.read);
       c.tick(3000); await settle();
-      c.listeners.session({ id: 'B' }); await settle();
-      c.listeners.session(null); await settle();
+      c.send('session', { id: 'B' }); await settle();
+      c.send('session', null); await settle();
       c.visibility('hidden'); await settle();
       const hiddenRequests = c.requests.length;
       c.focusReturn(); await settle(); assert.equal(c.requests.length, hiddenRequests);
@@ -682,7 +711,7 @@ test('language reads and focus return are independent of failed progress and use
     assert.ok(c.languageStorage.every(q => q.scope === 'device'));
     const progressReads = c.requests.length;
     c.setLanguage({ v: 1, preference: 'en' });
-    c.listeners.focus();
+    c.focusReturn();
     await settle();
     assert.equal(c.vc.env.locale, 'en');
     assert.equal(c.requests.length, progressReads, 'focus language check must not retry progress');
@@ -763,20 +792,20 @@ test('background paints preserve a pressed control until release; authority chan
   const c = controller();
   try {
     c.ready('A'); await settle();
-    const target = { closest: () => ({}), isConnected: true, setPointerCapture() {} };
-    c.listeners['document:pointerdown']({ button: 0, target });
+    c.control.fire('pointerdown');
     const before = c.paints.length;
     c.intercept(async (q, next) => q.path === '/v1/plans' ? response({ error: 'unavailable' }, 503) : next());
     c.vc.retry(); await settle();
     assert.equal(c.paints.length, before, 'background read cannot replace the pressed target');
-    c.listeners['document:pointerup'](); await settle();
+    c.control.fire('pointerup'); c.page.flushFrames(); await settle();
     assert.ok(c.paints.length > before, 'release resumes the pending paint');
-    c.listeners['document:pointerdown']({ button: 0, target: { closest: (selector: string) => selector === '#root' ? {} : null, isConnected: true } });
+    const map = c.page.el('div'); map.style.userSelect = 'none'; c.page.root.firstElementChild!.append(map);
+    map.fire('pointerdown');
     const beforeDrag = c.paints.length;
     c.intercept(async (q, next) => q.path === '/v1/plans' ? response(plansPage([row])) : next());
     c.vc.retry(); await settle();
     assert.ok(c.paints.length > beforeDrag, 'non-control drags do not defer live map paints');
-    c.listeners['document:pointerdown']({ button: 0, target });
+    c.control.fire('pointerdown');
     c.ready(null); await settle();
     assert.equal(c.vc.session, null, 'authority retirement is not deferred by a held pointer');
   } finally { c.stop(); }
@@ -816,7 +845,7 @@ test('actual controller: full ready A → null → B retires held list and open 
   const c = controller(); const held = deferred<GuestRequestResult>();
   c.intercept((q, next) => q.path === '/v1/plans' && q.query?.session === 'A' ? held.promise : next());
   c.ready('A'); await settle(); assert.equal(c.vc.read as unknown, null);
-  c.openPicker(); c.ready(null); c.listeners.directory('/fixture/Alpha'); c.listeners.session(null); await settle();
+  c.openPicker(); c.ready(null); c.send('directory', '/fixture/Alpha'); c.send('session', null); await settle();
   assert.equal(c.vc.session as unknown, null); assert.equal(c.vc.read as unknown, null);
   const mark = c.requests.length; c.vc.retry(); await settle();
   assert.equal(c.requests.slice(mark).some(q => q.path.startsWith('/v1/plan') || ['/v1/document', '/v1/history'].includes(q.path)), false);
@@ -824,7 +853,7 @@ test('actual controller: full ready A → null → B retires held list and open 
   held.resolve(response(plansPage([row]))); await settle(); assert.deepEqual(c.vc.read?.plans as unknown, []);
   c.ready('A'); await settle(); assert.equal(c.vc.read?.plans[0].id, 'P-A');
   const lists = c.requests.filter(q => q.path === '/v1/plans').length;
-  c.ready('A', 'C:\\fixture\\Moved'); c.listeners.directory('C:\\fixture\\Moved'); c.listeners.session({ id: 'A' }); await settle();
+  c.ready('A', 'C:\\fixture\\Moved'); c.send('directory', 'C:\\fixture\\Moved'); c.send('session', { id: 'A' }); await settle();
   assert.equal(c.vc.read?.plans[0].id, 'P-A'); assert.equal(c.requests.filter(q => q.path === '/v1/plans').length, lists);
   assert.ok(c.requests.filter(q => q.path === '/v1/plans').every(q => q.query?.session && !q.query.directory));
   c.stop();
@@ -835,12 +864,12 @@ test('same-session metadata preserves open pickers and manual choice; navigation
     const c = controller(board); c.ready('A'); await settle();
     c.vc.setUi({ selected: plan.key }); await settle();
     c.openPicker(); const paints = c.paints.length;
-    c.listeners.session({ id: 'A', title: 'Updated title', busy: true }); await settle();
+    c.send('session', { id: 'A', title: 'Updated title', busy: true }); await settle();
     assert.equal(c.pickerOpen, true); assert.equal(c.paints.length, paints);
-    c.listeners.ready({ session: { id: 'A', title: 'Another title', busy: false }, directory: '/fixture/Alpha', connection: { account: 'fixture' }, locale: 'en', surface: board ? 'page' : 'panel' }); await settle();
+    c.send('ready', { session: { id: 'A', title: 'Another title', busy: false }, directory: '/fixture/Alpha', connection: { connected: true, account: 'fixture' }, locale: 'en', surface: board ? 'page' : 'panel', theme: { mode: 'light', tokens: {} } }); await settle();
     assert.equal(c.pickerOpen, true); assert.equal(c.paints.length, paints);
     assert.equal(c.vc.ui.selected, plan.key);
-    c.closePicker(); c.listeners.session({ id: 'A', title: 'Another title', busy: false }); await settle();
+    c.closePicker(); c.send('session', { id: 'A', title: 'Another title', busy: false }); await settle();
     assert.equal(c.vc.session?.title, 'Another title'); assert.equal(c.vc.ui.selected, plan.key);
     c.openPicker();
     c.ready(null); await settle(); assert.equal(c.pickerOpen, false);
@@ -853,7 +882,7 @@ test('same-session metadata preserves open pickers and manual choice; navigation
 test('an expanded disclosure does not indefinitely defer background reports',async()=>{
   const c=controller(true);try{
     c.ready('A');await settle();c.openDisclosure();const before=c.paints.length;
-    c.listeners.session({id:'A',title:'Updated while comparison is open'});await settle();
+    c.send('session', {id:'A',title:'Updated while comparison is open'});await settle();
     assert(c.paints.length>before);assert.equal(c.vc.session?.title,'Updated while comparison is open');
   }finally{c.stop();}
 });
@@ -950,9 +979,8 @@ test('retired health/part replies cannot start continuation requests or stale ac
   c.stop();
 });
 
-test('a failed B read cannot expose A or leave its error on a later draft/empty scope', async t => {
-  const settleBusy = storeBusyClock(t, settle);
-  const c = controller(); c.ready('A'); await settle(); assert.ok(c.vc.read);
+test('a failed B read cannot expose A or leave its error on a later draft/empty scope', async () => {
+  const c = controller(), settleBusy = storeBusyClock(c.page, settle); c.ready('A'); await settle(); assert.ok(c.vc.read);
   let fail = true;
   c.intercept((q, next) => q.path === '/v1/plans' && q.query?.session === 'B' && fail ? Promise.resolve(response({ error: 'busy' }, 503)) : next());
   const attempts = () => c.requests.filter(q => q.path === '/v1/plans' && q.query?.session === 'B').length;
@@ -966,7 +994,7 @@ test('actual board controller keeps explicit session filter and archive mode thr
   const c = controller(true); c.ready('A'); await settle(); assert.equal(c.vc.read?.plans[0].id, 'P-A');
   c.vc.setUi({ sessionFilter: 'C', archived: true }); await settle();
   const count = c.requests.filter(q => q.path === '/v1/plans').length;
-  c.ready(null); c.ready('B'); c.listeners.directory('/fixture/Moved'); await settle();
+  c.ready(null); c.ready('B'); c.send('directory', '/fixture/Moved'); await settle();
   assert.equal(c.vc.ui.sessionFilter, 'C'); assert.equal(c.vc.ui.archived, true);
   assert.equal(c.requests.filter(q => q.path === '/v1/plans').length, count);
   assert.equal(c.requests.filter(q => q.path === '/v1/plans').at(-1)?.query?.session, 'C');

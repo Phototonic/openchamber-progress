@@ -595,8 +595,8 @@ try {
     // explicitly and let every frame complete one refresh cycle before the idle window starts.
     // At 360px the board replaces its browse rows with the title picker.
     await pick('page', '[data-testid="plan-selector"]', 'Reported waits');
-    await progressUi.list('page',{id:'P-attention',source:'source-fixture'});
-    await wait('page', `d.querySelector('${NY()}[data-count="6"]')`, 'board P-attention shown');
+    // The view it opens in is not final yet: the cleanup observation may still retire this reading.
+    await wait('page', `d.querySelector('[data-testid="plan-selector"] button')?.textContent.includes('Reported waits')`, 'board P-attention selected');
     // Settle on observed state, not on poll issuance: the first list read after the cleanup elsewhere
     // applies the existing cleanup-change eviction and re-reads the shown plan once. A frame issues
     // its next poll only after the previous refresh completed, so two polls issued after `settle`

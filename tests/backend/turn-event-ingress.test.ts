@@ -11,6 +11,7 @@ import type { TurnEventMetadata } from '../../service/turn-event-ingress.ts';
 import { TurnObservations } from '../../service/turn-observations.ts';
 import { productionFixture } from '../fixtures/production.ts';
 import { startTurnEventService, TURN_EVENT_AT, TURN_EVENT_DIRECTORY, turnEventWire } from '../fixtures/turn-event-service.ts';
+import { expectedHost } from '../../scripts/host-releases.ts';
 
 async function reply(response: Response, status: number, body: object) {
   assert.equal(response.status, status);
@@ -71,12 +72,12 @@ test('consumer failure returns a fixed error rather than acknowledging or exposi
   await reply(await service.request(JSON.stringify(turnEventWire())), 503, { error: 'session-event-unavailable' });
 });
 
-test('OpenChamber 2.8.2 parses and dispatches the subscription only after scope approval, with no frame or transcript', { timeout: 10_000 }, async t => {
+test('the oldest supported OpenChamber parses and dispatches the subscription only after scope approval, with no frame or transcript', { timeout: 10_000 }, async t => {
   const supplied = process.env.AGENT_PROGRESS_HOST_MODULE;
   if (!supplied) return t.skip('not run: supply an isolated host install.js via AGENT_PROGRESS_HOST_MODULE');
   assert.ok(path.isAbsolute(supplied), 'explicit absolute host installer path required');
   const moduleFile = realpathSync(supplied);
-  assert.equal(hostPackageVersion(moduleFile), '2.8.2', 'OpenChamber 2.8.2 host package required');
+  assert.equal(hostPackageVersion(moduleFile), expectedHost(), `OpenChamber ${expectedHost()} host package required`);
   const resolve = createRequire(moduleFile).resolve;
   const sibling = (name: string) => pathToFileURL(path.join(path.dirname(moduleFile), name)).href;
   const [sdk, schemas, grant, events] = await Promise.all([

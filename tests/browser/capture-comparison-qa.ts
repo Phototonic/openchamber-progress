@@ -1,18 +1,17 @@
 // Current-bundle browser QA over real disposable stores. Synthetic SDK seams are explicit;
 // this does not certify a native host, screen reader, live profile or installed companion.
-// node --experimental-strip-types tests/browser/capture-comparison-qa.ts <artifact-directory> [--built-service]
+// Usage: node --experimental-strip-types tests/browser/capture-comparison-qa.ts --chromium <path> --artifacts <dir> [--built-service]
 import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { artifactDirectory, option } from './driver-options.ts';
+import { chromiumPath } from './phone-cdp.ts';
 import { startSearchShell } from './plan-task-search-shell.ts';
 import { progressInput } from './progress-qa.ts';
 
-const output=process.argv[2];if(!output)throw Error('Pass an artifact directory.');mkdirSync(output,{recursive:true});
-const cache=join(homedir(),'.cache/ms-playwright');
-const candidates=[...(existsSync(cache)?readdirSync(cache).filter(n=>/^chromium-\d+$/.test(n)).sort().reverse().map(n=>join(cache,n,'chrome-linux64/chrome')):[]),'/usr/bin/chromium','/usr/bin/google-chrome'];
-const executable=candidates.find(existsSync);if(!executable)throw Error('No installed Chromium; this test never downloads a browser.');
+const output=artifactDirectory('capture-comparison-qa.ts --chromium <path> --artifacts <dir> [--built-service]');
+const executable=chromiumPath(option('--chromium'));
 const profile=mkdtempSync('/tmp/opencode/capture-comparison-qa-');
 const fx=await startSearchShell(process.argv.includes('--built-service'));
 const plan='P-0006',outside='P-1001';

@@ -1,6 +1,8 @@
 import { mountSelect } from '@openchamber/sdk/ui';
 import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
-import { age, allDone, button, el, emptyBlock, failureBlock, loadingBlock, planStatusWord, retryRead, statusSeparator, testid } from '../shared/components.ts';
+import { age, button, el, testid } from '../shared/components.ts';
+import { emptyBlock, failureBlock, loadingBlock, retryRead } from '../shared/notices.ts';
+import { allDone, planStatusWord, statusSeparator } from '../shared/plan-header.ts';
 import { PANEL_SURFACE_ID } from '../shared/config.ts';
 import { clockTime, formatCount, plural } from '../shared/format.ts';
 import { planProject } from '../shared/live.ts';
@@ -154,7 +156,7 @@ startView<Ui>({
     if (showsLiveness(plan.lifecycle, p.summary, env.view)) box.dataset.motion = 'on';
     // One title with a compact position picker; its popup keeps Automatic and every full title.
     const head = el('div', 'ap-status-head');
-    // Owning heading of a recovered read (docs/ui.md Restoration): a focus target, never a Tab stop.
+    // Owning heading of a recovered read (docs/ui/shared.md Repainting): a focus target, never a Tab stop.
     const title = testid(el('span', 'ap-status-title', plan.title), 'status-plan-title');
     title.title = plan.title;
     title.tabIndex = -1;

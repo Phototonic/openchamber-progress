@@ -126,7 +126,7 @@ test('promotion refuses a Bun other than the version CI builds with, before touc
 });
 
 test('every workflow and the contributor guide name the Bun the promotion requires', () => {
-  const pins = ['ci.yml', 'browser-drivers.yml', 'setup-btrfs-identity.yml'].flatMap(name =>
+  const pins = ['ci.yml', 'browser-drivers.yml', 'setup-btrfs-identity.yml', 'dependency-audit.yml'].flatMap(name =>
     [...readFileSync(`.github/workflows/${name}`, 'utf8').matchAll(/bun-version:\s*(\S+)/g)].map(m => `${name}:${m[1]}`));
   assert.ok(pins.length >= 5, pins.join(' '));
   assert.deepEqual(pins.filter(pin => !pin.endsWith(`:${PINNED_BUN}`)), []);

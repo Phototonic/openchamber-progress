@@ -1,14 +1,9 @@
-import type { TestContext } from 'node:test';
+import type { FakePage } from './fake-page.ts';
 
-/** Source reads run outside the controller VM and its separate list-poll clock.
- * Drain the first response, advance the short Store retry timer only, then
- * drain the result; never fire an 8 s/3 s list refresh to settle a busy read.
- */
-export function storeBusyClock(t: TestContext, settle: () => Promise<void>) {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  return async () => {
-    await settle();
-    t.mock.timers.tick(100);
-    await settle();
-  };
-}
+/** Settles a read the service answered with "busy": drains the first response, moves the page's clock
+ * past the short retry only (never to an 8 s or 3 s list refresh), then drains the result. */
+export const storeBusyClock = (page: FakePage, settle: () => Promise<void>) => async () => {
+  await settle();
+  page.advance(100);
+  await settle();
+};

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { writeFile } from 'node:fs/promises';
+import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import { checkReadingSurfaces } from './reading-surface-fixture.ts';
 
 const item = 'notes', reason = 'Waiting for editorial review';
@@ -24,7 +25,7 @@ await checkReadingSurfaces(fx => {
   const width = frame === 'page' ? 1200 : 360;
   await run(`qa.show(['${frame}'],${width})`);
   await wait(`w.innerWidth === ${width}`);
-  const setReporter = (title: string) => run(`qa.setSessions('alpha', [{ id: 'M', title: ${JSON.stringify(title)}, projectId: 'alpha',
+  const setReporter = (title: string) => run(`qa.setSessions('alpha', [{ id: 'M', title: ${javascriptLiteral(title)}, projectId: 'alpha',
     directory: '/fixture/main', parentId: null, archivedAt: null, worktree: null, activity: 'idle', outcome: null, items: [] }])`);
   await setReporter('Editorial review');
   await click(hook('plan-view-list') + ' button');
@@ -65,13 +66,13 @@ await checkReadingSurfaces(fx => {
   }
   const longTitle = 'EditorialReview'.repeat(12);
   await setReporter(longTitle);
-  await wait(node(panel) + '.textContent.includes(' + JSON.stringify(longTitle) + ')');
+  await wait(node(panel) + '.textContent.includes(' + javascriptLiteral(longTitle) + ')');
   assert.ok(await guest(`[...d.querySelectorAll('${rows}')].every(r => r.scrollWidth <= r.clientWidth + 1 && r.getBoundingClientRect().right <= w.innerWidth)`));
   const translated = frame === 'page'
     ? { locale: 'ru', reported: 'Статус по отчёту · В работе', revision: 'Ревизия ' }
     : { locale: 'zh-CN', reported: '报告状态 · 进行中', revision: '修订 ' };
   await run(`qa.locale='${translated.locale}';qa.ready()`);
-  await wait(node(panel) + '?.textContent.includes(' + JSON.stringify(translated.reported) + ')');
-  await wait(node(panel + ' .ap-history-rev') + '?.textContent.startsWith(' + JSON.stringify(translated.revision) + ')');
+  await wait(node(panel) + '?.textContent.includes(' + javascriptLiteral(translated.reported) + ')');
+  await wait(node(panel + ' .ap-history-rev') + '?.textContent.startsWith(' + javascriptLiteral(translated.revision) + ')');
   await run("qa.locale='en';qa.ready()");
 });

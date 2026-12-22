@@ -1,36 +1,21 @@
-// V4 (controller races): the actual startView/app.ts and digest controller in a VM, over a REAL
+// V4 (controller races): the actual startView/app.ts and digest controller, over a REAL
 // in-process HTTP service (createProgressServer + disposable SQLite) and a synthetic SDK device
 // namespace shared by several frames. Held service replies and storage operations are labelled
 // seams. DOM, layout and real user activation belong to the current-bundle browser driver.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import { appCountsModules } from './app-counts-stub.ts';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
 import type { DigestPanel } from '../../ui/shared/change-digest.ts';
 import * as digestModule from '../../ui/shared/change-digest.ts';
 import * as checkpoint from '../../ui/shared/change-digest-checkpoint.ts';
-import * as returnSummary from '../../ui/shared/return-summary.ts';
 import type { ReturnSummaryPanel } from '../../ui/shared/return-summary-contract.ts';
-import * as source from '../../ui/shared/source.ts';
-import * as summaries from '../../ui/shared/summary.ts';
-import * as cleanup from '../../ui/shared/cleanup.ts';
-import * as refresh from '../../ui/shared/refresh.ts';
 import * as path from '../../ui/shared/path.ts';
-import * as overlay from '../../ui/shared/overlay.ts';
-import * as language from '../../ui/shared/language.ts';
-import * as sessionContext from '../../ui/shared/session-context.ts';
-import * as i18n from '../../ui/shared/i18n.ts';
-import { EMPTY_LIVE } from '../../ui/shared/live.ts';
+import { startGuest, surfacePage } from './guest.ts';
 import { createProgressServer } from '../../service/server.ts';
-import { digestFixture, digestItems } from '../fixtures/change-digests.ts';
+import { digestFixture } from '../fixtures/change-digests.ts';
 import { deferred, Device } from './change-digests-fixture.ts';
-
-const APP = ts.transpileModule(readFileSync(new URL('../../ui/shared/app.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 
 /** Real service over the digest fixture; plus a finished plan that cleanup actions accept. */
 async function backend() {
@@ -88,59 +73,11 @@ const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) 
 
 function frame(label: string, svc: Proxy, device: Device, options: { account?: string; features?: boolean; surface?: 'page' | 'panel' | 'status'; returnSession?: string } = {}) {
   const surface = options.surface ?? 'page';
-  const listeners: Record<string, (v?: any) => void> = {};
-  const docListeners: Record<string, (event?: any) => void> = {};
-  class Node {
-    dataset: Record<string, string> = {}; children: Node[] = [];
-    get firstElementChild() { return this.children[0] ?? null; }
-    contains(n: unknown): boolean { return n === this || this.children.some((c) => c.contains(n)); }
-    querySelectorAll(): Node[] { return []; }
-    querySelector() { return null; }
-    closest() { return null; }
-    focus() {} getAnimations() { return []; } setAttribute() {} append(...c: Node[]) { this.children.push(...c); } replaceChildren(c: Node) { this.children = [c]; }
-  }
-  const node = () => new Node();
-  const mount = node();
-  let pickerOpen = false;
-  mount.querySelectorAll = (selector?: string) => pickerOpen && selector === '[aria-haspopup][aria-expanded="true"]' ? [node()] : [];
-  const document = { documentElement: node(), head: node(), body: node(), visibilityState: 'visible', activeElement: null, getElementById: (id: string) => (id === 'root' ? mount : {}), addEventListener: (name: string, fn: (event?: any) => void) => { docListeners[name] = fn; }, scrollingElement: { scrollTop: 0 } };
+  const page = surfacePage();
   let account = options.account ?? 'account-example';
-  const host = {
-    serviceRequest: (q: GuestRequest) => svc.call(label, q),
-    storage: device.storage(),
-    onItem() { return () => {}; },
-    onConnection() { return () => {}; },
-    onReady: (fn: any) => { listeners.ready = fn; }, onSession: (fn: any) => { listeners.session = fn; }, onDirectory: (fn: any) => { listeners.directory = fn; },
-    openSession: async () => {}, toast: async () => {},
-  };
-  const exports: any = {};
-  runInNewContext(APP, {
-    AbortController,
-    exports, document, navigator: {}, crypto: globalThis.crypto, queueMicrotask, performance, console, setTimeout: () => 1, clearTimeout() {}, requestAnimationFrame: queueMicrotask,
-    window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } },
-    require: (name: string) => {
-      if (name in appCountsModules) return appCountsModules[name];
-      if (name === '@openchamber/sdk') return { connectHost: () => host };
-      if (name === '@openchamber/sdk/ui') return { applyHostReady() {} };
-      if (name === './phone-layout.ts') return { applyDeviceHooks() {} }; // presentation-only hook; phone-layout.test.ts covers the real module
-      if (name === './source.ts') return source;
-      if (name === './setup.ts') return { retireSetupSteps() {} };
-      if (name === './summary.ts') return summaries;
-      if (name === './cleanup.ts') return cleanup;
-      if (name === './refresh.ts') return refresh;
-      if (name === './path.ts') return path;
-      if (name === './overlay.ts') return overlay;
-      if (name === './language.ts') return language;
-      if (name === './session-context.ts') return sessionContext;
-      if (name === './i18n.ts') return i18n;
-      if (name === './change-digest.ts') return digestModule;
-      if (name === './change-digest-checkpoint.ts') return checkpoint;
-      if (name === './return-summary.ts') return returnSummary;
-      if (name === './components.ts') return { el: node, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };
-      if (name === './live.ts') return { LiveWorkspace: class { snapshot = EMPTY_LIVE; sessionSubscriptionCount = 0; start() {} restart() {} want() {} dispose() {} } };
-      return {};
-    },
-  });
+  // The painted view: a menu's trigger and a control to press.
+  const picker = page.el('button'), control = page.el('button');
+  picker.setAttribute('aria-haspopup', 'menu');
   let vc!: ViewContext<Ui>;
   let panel: DigestPanel | null = null;
   let away: ReturnSummaryPanel | null = null;
@@ -153,25 +90,22 @@ function frame(label: string, svc: Proxy, device: Device, options: { account?: s
     wantProjects: () => [], wantDetails: () => [], actionPlan: selected,
     forgetPlans: (keys, ui) => (keys.has(ui.selected ?? '') ? { selected: null } : {}),
     reading: (c) => { const p = selected(c); return p ? { plan: p.key, scope: JSON.stringify([c.ui.filter, c.ui.archived]) } : null; },
-    paint: (_root, c) => {
+    paint: (root, c) => {
       paints++; vc = c;
+      root.append(...[picker, control] as unknown as Node[]);
       const p = selected(c);
       // Panel/status ask too, to prove they get nothing; the page asks only on its History tab.
       panel = p && (surface !== 'page' || c.ui.tab === 'history') ? c.digest(p) : null;
       if (options.returnSession && c.read) away = c.returnSummary(c.read.plans);
     },
   };
-  exports.startView(spec);
-  const ready = () => listeners.ready({ session: options.returnSession ? { id: options.returnSession } : null, directory: null, connection: { connected: true, account }, locale: 'en', surface, settings: {}, item: null, theme: {}, ...(options.features === false ? {} : { features: { deviceStorage: true } }) });
+  const guest = startGuest(spec, { page, globals: { requestAnimationFrame: queueMicrotask }, host: { serviceRequest: (q: GuestRequest) => svc.call(label, q), storage: device.storage() } });
+  const ready = () => guest.ready({ session: options.returnSession ? { id: options.returnSession } : null, connection: { connected: true, account }, ...(options.features === false ? { features: undefined } : {}) });
   ready();
   return {
     get vc() { return vc; }, get panel() { return panel; }, get paints() { return paints; }, get away() { return away; },
-    picker: (open: boolean) => { pickerOpen = open; },
-    press(active: boolean) {
-      const control = { isConnected: true, closest: (selector: string) => selector === '#root' ? mount : control, setPointerCapture() {} };
-      if (active) docListeners.pointerdown({ button: 0, target: control, pointerId: 1 });
-      else docListeners.pointercancel();
-    },
+    picker: (open: boolean) => { picker.setAttribute('aria-expanded', open); },
+    press(active: boolean) { control.fire(active ? 'pointerdown' : 'pointercancel'); },
     open: async (plan = 'P-digest', archived = false, tab: Ui['tab'] = 'history') => {
       await until(() => !!vc, `${label} painted`);
       if (vc.ui.archived !== archived) vc.setUi({ archived, selected: null });
@@ -182,10 +116,10 @@ function frame(label: string, svc: Proxy, device: Device, options: { account?: s
     /** Explicit Refresh, waiting for its own new sequence (not the panel painted before it). */
     refresh: async () => { const before = panel; panel!.refresh(); await until(() => panel !== before && panel?.state !== 'loading', `${label} refreshed`); },
     poll: async () => { vc.retry(); await settle(); },
-    hide: () => { document.visibilityState = 'hidden'; docListeners.visibilitychange(); },
-    show: () => { document.visibilityState = 'visible'; docListeners.visibilitychange(); },
-    focus: () => listeners.focus(),
-    stop: () => listeners.pagehide(),
+    hide: () => page.show(false),
+    show: () => page.show(true),
+    focus: guest.focus,
+    stop: guest.stop,
     account: (next: string) => { account = next; ready(); },
   };
 }

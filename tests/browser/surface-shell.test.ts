@@ -1,96 +1,44 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import { childPlanProgressModules } from './child-plan-progress-modules.ts';
-import * as i18n from '../../ui/shared/i18n.ts';
-import * as format from '../../ui/shared/format.ts';
+import type { FakeElement } from './fake-page.ts';
+import { loadSurface, recordMenus, surfacePage, viewContext } from './guest.ts';
+import { loadUi } from './ui-modules.ts';
 import * as model from '../../ui/shared/model.ts';
 import * as live from '../../ui/shared/live.ts';
-import * as scope from '../../ui/shared/scope.ts';
 import { parsePlansPage } from '../../ui/shared/adapter.ts';
 import { P1, P1_ITEMS, plansPage } from './fixtures.ts';
 import * as quiet from '../../ui/shared/quiet-plans.ts';
-import * as planStatus from '../../ui/shared/plan-status.ts';
-import * as readinessModule from '../../ui/shared/readiness.ts';
-import * as derivation from '../../ui/shared/dependency-derivation.ts';
-import * as completion from '../../ui/shared/completion-preview.ts';
-import * as overlayModule from '../../ui/shared/overlay.ts';
-import * as cancellation from '../../ui/shared/plan-user-cancel.ts';
-import * as turnObservation from '../../ui/shared/turn-observation.ts';
-import { pageFunction, pageHook } from './page-hooks.ts';
 
-class Element {
-  dataset: Record<string, string> = {}; attributes: Record<string, string> = {};
-  children: Element[] = []; textContent = ''; className = ''; tabIndex = 0;
-  classList = { add: (...names: string[]) => { this.className = [...this.className.split(' ').filter(Boolean), ...names].join(' '); } }; listeners: Record<string, (...args: any[]) => void> = {};
-  focused = false;
-  tagName: string;
-  constructor(tagName: string) { this.tagName = tagName; }
-  append(...children: Element[]) { this.children.push(...children); }
-  get childElementCount() { return this.children.length; }
-  prepend(...children: Element[]) { this.children.unshift(...children); }
-  replaceChildren(...children: Element[]) { this.children = children; }
-  setAttribute(key: string, value: string) { this.attributes[key] = value; }
-  addEventListener(key: string, value: (...args: any[]) => void) { this.listeners[key] = value; }
-  focus() { this.focused = true; }
-  querySelector(selector: string): Element | null {
-    for (const n of this.children) {
-      if (n.tagName === selector || (selector[0] === '.' && n.className.split(' ').includes(selector.slice(1)))) return n;
-      const found = n.querySelector(selector); if (found) return found;
-    }
-    return null;
-  }
-}
+/** The real shell on the fake page. `menus` and `dialogs` are the options its menus and dialogs were last given. */
 function fixture(locale = 'en', saved: number | null = null) {
-  const window = { innerWidth: 390, frameElement: null as { getBoundingClientRect(): { width: number } } | null };
-  const menus: any[] = [], buttons: any[] = [], checkpointReads: unknown[] = [], dialogs: any[] = [];
-  const exports: any = {};
-  const code = ts.transpileModule(readFileSync(new URL('../../ui/shared/components.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  runInNewContext(code, {
-    exports, Date, Intl, window, document: { createElement: (tag: string) => new Element(tag) },
-    require: (path: string) => ({
-      ...childPlanProgressModules,
-      './i18n.ts': i18n, './format.ts': format, './model.ts': model, './live.ts': live, './scope.ts': scope,
-      './quiet-plans.ts': quiet, './overlay.ts': { ...overlayModule, dialogPanel: (owner: unknown, options: any) => { dialogs.push({ owner, options }); const node = new Element('section'); node.dataset.testid = options.testIds.root; return node; } }, './readiness.ts': readinessModule, './dependency-derivation.ts': derivation, './completion-preview.ts': completion, './plan-user-cancel.ts': cancellation, './plan-status.ts': planStatus, './turn-observation.ts': turnObservation, './reported-durations-view.ts': { planSpanLabel: () => null, doneSpanLabel: () => null },
-      './change-digest-checkpoint.ts': { CheckpointStore: class { async read(identity: unknown) { checkpointReads.push(identity); return saved === null ? { state: 'absent' } : { state: 'saved', revision: saved }; } } },
-      './primitives.ts': {
-        moreMenu(options: any) {
-          menus.push(options);
-          const root = new Element('div');
-          return {
-            root, trigger: new Element('button'), setOptions(next: object) { Object.assign(options, next); },
-            mount(holder: Element) { holder.append(root); }, refresh() {}, dispose() { options.open = false; },
-          };
-        },
-        segmentedBar: (_counts: unknown, label: string) => { const bar = new Element('div'); bar.dataset.testid = 'progress-bar'; bar.setAttribute('aria-label', label); return bar; }, warningBadge: () => new Element('span'), icon: () => new Element('span'),
-      },
-      '@openchamber/sdk/ui': { mountButton(root: Element, o: any) { const b = new Element('button'); b.textContent = o.label; b.listeners.click = o.onClick; root.append(b); buttons.push(b); } },
-    } as Record<string, unknown>)[path] ?? {},
-  });
+  const page = surfacePage(), { menus, stub } = recordMenus(), checkpointReads: unknown[] = [], dialogs: any[] = [];
+  const ui = loadUi('ui/shared/progress-shell.ts', { page, stubs: {
+    'ui/shared/overlay.ts': real => ({ dialogPanel(owner: unknown, options: any) { dialogs.push({ owner, options }); return real.dialogPanel(owner, options); } }),
+    'ui/shared/change-digest-checkpoint.ts': () => ({ CheckpointStore: class { async read(identity: unknown) { checkpointReads.push(identity); return saved === null ? { state: 'absent' } : { state: 'saved', revision: saved }; } } }),
+    'ui/shared/primitives.ts': stub,
+  } });
   const plan = parsePlansPage(JSON.stringify(plansPage([P1]))).data[0]!;
-  const vc: any = { ctx: { features: { deviceStorage: true }, connection: { account: 'fixture' } }, identity: 'fixture', session: null, refreshSerial: 1,
-    env: { locale, now: Date.now(), live: live.EMPTY_LIVE, boundSource: plan.sourceId, unverifiedSources: new Set(), view: { fresh: true, captureEnabled: true } }, live: live.EMPTY_LIVE,
-    read: { storeId: 'store', binding: { sourceId: plan.sourceId, verified: true } },
-    detail: () => null, detailPlan: () => null, summary: () => null, storage: {}, language: { preference: 'auto', supported: true }, reading: {}, setUi() {},
-    quiet: { hide: true, supported: true, error: null, saving: false }, cancelPlan: () => null,
-    overlay: overlayModule.createOverlayOwner({ repaint() {} }),
-  };
-  const shell = new exports.ProgressShell();
-  const panel = new Element('div');
+  const vc = viewContext({ ctx: { features: { deviceStorage: true }, connection: { account: 'fixture' } }, reading: {}, setUi() {},
+    env: { locale, now: Date.now(), boundSource: plan.sourceId }, read: { storeId: 'store', binding: { sourceId: plan.sourceId, verified: true } },
+    quiet: { hide: true, supported: true, error: null, saving: false },
+  });
+  const shell = new ui.exports.ProgressShell();
   const closed: string[] = [], opened: string[] = [];
   const options = {
-    board: true, renderPanel: () => panel, closePanel: (kind: string) => closed.push(kind),
+    board: true, renderPanel: () => page.el('div'), closePanel: (kind: string) => closed.push(kind),
   };
   const paint = (p: any = null) => {
-    const root = new Element('div');
+    const root = page.el('main');
     shell.reconcile(vc, p, options);
     root.append(shell.settingsButton(vc));
     const opened = shell.paint(root, vc, p, options);
+    page.root.replaceChildren(root);
     return { root, opened };
   };
-  return { shell, vc, plan, menus, buttons, paint, options, panel, closed, checkpointReads, exports, window, dialogs, opened };
+  return { page, shell, vc, plan, menus, paint, options, closed, checkpointReads, internals: ui.internals, dialogs, opened,
+    back() { page.root.querySelector('[data-testid="surface-panel-back"] button')!.click(); },
+    /** The control the shell focuses once this paint is on the page. */
+    focusAfter(painted: { root: FakeElement }) { shell.afterPaint(painted.root); return page.document.activeElement.dataset.testid; } };
 }
 test('a panel opener opens its panel for its reading and does nothing after the reading changes', () => {
   const f = fixture();
@@ -114,27 +62,25 @@ for (const board of [false, true]) test(`${board ? 'board' : 'rail'} keeps More 
   f.vc.cancelPlan = () => ({ eligible, open() {} });
   f.paint(f.plan);
   const menu = f.menus.at(-1);
-  menu.open = true;
+  menu.menu.root.hook('more-trigger').click();
+  assert.equal(menu.menu.isOpen(), true);
   eligible = false;
   f.paint(f.plan);
   assert.equal(f.menus.at(-1), menu);
-  assert.equal(menu.open, true, 'the current menu was not dismissed');
+  assert.equal(menu.menu.isOpen(), true, 'the current menu was not dismissed');
   assert.equal(menu.items.some((item: { id?: string }) => item.id === 'finish-cancelled'), false);
   f.vc.identity = 'another-store';
   f.paint(f.plan);
-  assert.equal(menu.open, false);
+  assert.equal(menu.menu.isOpen(), false);
   assert.notEqual(f.menus.at(-1), menu);
 });
 for (const exit of ['Back', 'Escape', 'showView', 'reset', 'reconcile', 'another panel']) test(`Setup panel retires once on ${exit}, not on repaint`, () => {
   const f = fixture(); f.paint(); f.menus.at(-1).onSelect('setup');
   f.paint(); const { root } = f.paint();
   assert.deepEqual(f.closed, [], 'a same-panel repaint keeps its presentation');
-  if (exit === 'Back') f.buttons.at(-1).listeners.click();
+  if (exit === 'Back') f.back();
   if (exit === 'Escape') {
-    const box = root.children.find(n => n.dataset.testid === 'surface-panel-setup')!;
-    let prevented = false;
-    box.listeners.keydown({ key: 'Escape', defaultPrevented: false, target: { closest: () => null }, preventDefault() { prevented = true; } });
-    assert.equal(prevented, true);
+    assert.equal(root.hook('surface-panel-setup')!.fire('keydown', { key: 'Escape' }).defaultPrevented, true);
   }
   if (exit === 'showView') f.shell.showView(f.vc);
   if (exit === 'reset') f.shell.reset();
@@ -156,7 +102,7 @@ for (const locale of ['en', 'ru', 'zh-CN']) test(`settings menu remains availabl
     assert.notEqual(menu.label, '');
     menu.onSelect('setup');
     assert.equal(f.paint().opened, true, 'panel replaces the reading mount');
-    f.buttons.at(-1).listeners.click();
+    f.back();
     assert.equal(f.paint().opened, false, 'Back restores the reading');
   }
 });
@@ -172,7 +118,6 @@ test('same-reading reset retires Setup presentation but keeps the panel, not oth
   f.shell.reset(true);
   assert.equal(f.paint().opened, false, 'other panels still close on data reset');
 });
-const walk = (n: Element, out: Element[] = []): Element[] => { out.push(n); n.children.forEach(child => walk(child, out)); return out; };
 const linkedSnapshot = (ownerLinks: live.LiveSessionLink[]) => {
   const session = (id: string, parentId: string | null, links: live.LiveSessionLink[]) => ({ id, title: id, projectId: 'alpha', directory: '/fixture/Alpha', parentId, archivedAt: null, worktree: null, activity: 'idle', outcome: null, ...(links.length ? { links } : {}) });
   return { ...live.EMPTY_LIVE, projectsState: 'ready', projects: [{ id: 'alpha', name: 'Alpha', directory: '/fixture/Alpha' }],
@@ -188,20 +133,20 @@ for (const board of [false, true]) test(`${board ? 'board' : 'rail'} header show
     { title: 'Issue #12', kind: 'issue', url: 'https://example.invalid/issue/12' },
     { title: 'Text-only issue', kind: 'issue' },
   ]);
-  const header = () => walk(f.paint(f.plan).root).find(n => n.dataset.testid === 'surface-header')!;
-  const chips = (head: Element) => walk(head).filter(n => n.dataset.testid === 'linked-work-link');
+  const header = () => f.paint(f.plan).root.hook('surface-header')!;
+  const chips = (head: FakeElement) => head.hooks('linked-work-link');
   const first = chips(header());
-  assert.deepEqual(first.map(b => walk(b).find(n => n.className === 'ap-work-link-title')?.textContent), ['PR #95', 'Issue #12']);
+  assert.deepEqual(first.map(b => b.querySelector('.ap-work-link-title')?.textContent), ['PR #95', 'Issue #12']);
   assert.deepEqual(first.map(b => b.dataset.kind), ['change', 'issue']);
   assert.deepEqual(first.map(b => b.dataset.focusKey), ['https://example.invalid/change/95', 'https://example.invalid/issue/12'], 'each chip has its own focus identity');
   assert.deepEqual(opened, [], 'rendering opens nothing');
-  first[1]!.listeners.click();
+  first[1]!.click();
   assert.deepEqual(opened, ['https://example.invalid/issue/12'], 'one activation, one open');
   f.vc.env.live = linkedSnapshot([]);
   const head = header();
   assert.equal(chips(head).length, 0);
-  assert.equal(walk(head).some(n => n.dataset.testid === 'linked-work'), false, 'no empty group or placeholder');
-  assert.ok(walk(head).some(n => n.dataset.testid === 'plan-title'), 'the title remains');
+  assert.equal(!!head.hook('linked-work'), false, 'no empty group or placeholder');
+  assert.ok(!!head.hook('plan-title'), 'the title remains');
 });
 
 test('plan and settings menus do not duplicate the four views, summary or cleanup actions', () => {
@@ -218,11 +163,10 @@ test('rail can mount the checked quiet filter without a selected plan or a menu'
   let choice: boolean | null = null;
   f.vc.quiet.choose = (hide: boolean) => { choice = hide; };
   f.paint();
-  const quiet = f.exports.quietCheck(f.vc);
-  const control = quiet.children[0];
+  const quiet = f.internals.quietCheck(f.vc);
+  const control = quiet.hook('quiet-plan-filter');
   assert.equal(control.checked, true);
-  control.checked = false;
-  control.listeners.change();
+  control.click();
   assert.equal(choice, false);
 });
 
@@ -238,23 +182,21 @@ test('More opens an inline confirmation; Escape and Keep do not dispatch', () =>
   f.paint(f.plan);
   assert.ok(f.menus.at(-1).items.some((item: { id?: string }) => item.id === 'finish-cancelled'));
   f.menus.at(-1).onSelect('finish-cancelled');
-  let box = f.paint(f.plan).root.children.find(node => node.dataset.testid === 'plan-cancel-confirmation')!;
-  assert.ok(box.children[0].textContent.includes('<Example plan>'));
-  let stopped = false;
-  box.listeners.keydown({ key: 'Escape', preventDefault() {}, stopPropagation() { stopped = true; } });
-  assert.equal(stopped, true);
+  let box = f.paint(f.plan).root.hook('plan-cancel-confirmation')!;
+  assert.ok(box.children[0]!.textContent.includes('<Example plan>'));
+  assert.equal(box.fire('keydown', { key: 'Escape' }).stopped, true);
   assert.equal(keeps, 1);
   assert.equal(confirms, 0);
   f.paint(f.plan); f.menus.at(-1).onSelect('finish-cancelled');
-  box = f.paint(f.plan).root.children.find(node => node.dataset.testid === 'plan-cancel-confirmation')!;
-  const actions = box.children[2].children;
-  assert.equal(actions[0].dataset.testid, 'plan-cancel-keep');
-  actions[0].children[0].listeners.click();
+  box = f.paint(f.plan).root.hook('plan-cancel-confirmation')!;
+  const actions = box.children[2]!.children;
+  assert.equal(actions[0]!.dataset.testid, 'plan-cancel-keep');
+  actions[0]!.querySelector('button')!.click();
   assert.equal(keeps, 2);
   assert.equal(confirms, 0);
   f.paint(f.plan); f.menus.at(-1).onSelect('finish-cancelled');
-  box = f.paint(f.plan).root.children.find(node => node.dataset.testid === 'plan-cancel-confirmation')!;
-  box.children[2].children[1].children[0].listeners.click();
+  box = f.paint(f.plan).root.hook('plan-cancel-confirmation')!;
+  box.querySelector('[data-testid="plan-cancel-confirm"] button')!.click();
   assert.equal(confirms, 1);
 });
 test('history dot uses only an existing older device review point, never a digest read', async () => {
@@ -262,7 +204,7 @@ test('history dot uses only an existing older device review point, never a diges
     const f = fixture('en', saved);
     f.paint(f.plan); await Promise.resolve(); f.paint(f.plan);
     assert.equal(f.checkpointReads.length, 1);
-    const historyName = () => f.shell.switchView('list', () => {}, 'en').children[3].querySelector('button').attributes['aria-label'];
+    const historyName = () => f.shell.switchView('list', () => {}, 'en').children[3].querySelector('button').getAttribute('aria-label') ?? undefined;
     assert.equal(historyName(), saved === 1 ? 'History, new revisions' : undefined);
     f.vc.ctx.features.deviceStorage = false; f.paint(f.plan);
     assert.equal(historyName(), undefined);
@@ -270,45 +212,27 @@ test('history dot uses only an existing older device review point, never a diges
   }
 });
 test('View current task in History schedules a paint and reveals only after current detail', () => {
-  const { shell, vc, plan } = fixture();
+  const { page, vc, plan } = fixture();
   let activate: ((item: string, title: string) => void) | undefined;
-  let notice = '', needsPaint = false;
+  let notice: { en: string } | null = null, needsPaint = false;
   const revealed: string[] = [];
   const task = P1_ITEMS.find(item => item.kind === 'task')!;
   vc.ctx.features.deviceStorage = false;
   vc.ui = { tab: 'history' };
   vc.setUi = (patch: object) => { Object.assign(vc.ui, patch); needsPaint = true; };
   vc.retry = () => {}; // An unchanged service refresh doesn't invalidate the paint.
-  vc.requestHistory = () => {};
-  vc.history = () => null;
-  vc.digest = () => ({ announce: (text: string) => { notice = text; needsPaint = true; } });
-  const copy = { opening: (title: string) => `Opening ${title}`, historyTask: (title: string) => title };
-  const globals = {
-    shell, pendingTask: null, shownDigest: null, copy: () => copy,
-    messages: { en: copy, ru: copy, 'zh-CN': copy }, said: (en: string) => en,
-    el: (tag: string) => new Element(tag), testid: (n: Element, id: string) => { n.dataset.testid = id; return n; },
-    historyMapReading: () => ({ historyNotice: () => null, map() {}, cancel() {} }),
-    taskHistoryReading: () => ({ taskPicker: () => null, revisions: () => new Element('div') }),
-    revisionHistory: () => new Element('div'), listFilterFor: () => undefined, viewChoice: { current: { pending: false } },
-    surface: () => false, trusted: () => false, cleanupBlock: () => new Element('div'),
+  vc.digest = () => ({ announce: (text: { en: string }) => { notice = text; needsPaint = true; } });
+  const { hooks: { wantDetails }, internals } = loadSurface('page', { page, state: {
     visiblePlans: () => [plan], readingScope: () => 'fixture', isSearching: () => false, selectedPlan: () => plan,
-    compactInbox: null, hiddenInboxAction: () => [], historyBlock: () => new Element('div'),
-    digestBlock: (_panel: unknown, _env: unknown, action: typeof activate) => { activate = action; return new Element('div'); },
-    chooseTab: (_vc: unknown, tab: string) => vc.setUi({ tab }),
+    digestBlock: (_panel: unknown, _env: unknown, action: typeof activate) => { activate = action; return page.el('div'); },
     revealCurrentTask: (_article: unknown, _plan: unknown, item: string) => revealed.push(item),
-  };
-  pageFunction('detailPane', globals);
-  pageFunction('currentTask', globals);
-  const { detailPane, currentTask } = globals as typeof globals & {
-    detailPane: (root: Element, context: unknown, plan: unknown, session: null) => void;
-    currentTask: (root: unknown, context: unknown) => void;
-  };
-  const wantDetails = pageHook('wantDetails', globals);
-  detailPane(new Element('div'), vc, plan, null);
+  } });
+  const { detailPane, currentTask, shell } = internals;
+  detailPane(page.el('div'), vc, plan, null);
   needsPaint = false;
   activate!(task.id, task.title);
   assert.ok(needsPaint, 'the action must not depend on a changed plan list to request current detail');
-  assert.equal(notice, `Opening ${task.title}`);
+  assert.equal(notice!.en, `Opening the current task “${task.title}”…`);
   assert.equal(wantDetails(vc)[0], plan);
   currentTask(null, vc);
   assert.equal(vc.ui.tab, 'history', 'keep History open until detail is ready');
@@ -316,8 +240,10 @@ test('View current task in History schedules a paint and reveals only after curr
   currentTask(null, vc);
   assert.equal(shell.activePanel, null);
   assert.equal(vc.ui.tab, 'progress');
-  const article = { dataset: { testid: `plan-${plan.id}`, source: plan.sourceId }, querySelector: () => ({}) };
-  currentTask({ querySelectorAll: () => [article] }, vc);
+  const article = page.el('article', 'ap-plan'), tasks = page.el('section', 'ap-tasks');
+  article.dataset.testid = `plan-${plan.id}`; article.dataset.source = plan.sourceId; article.dataset.reading = plan.key; tasks.dataset.complete = ''; article.append(tasks);
+  page.root.append(article);
+  currentTask(page.root, vc);
   assert.deepEqual(revealed, [task.id]);
 });
 test('panel state is frame-local and resets on plan or authority changes', () => {
@@ -329,7 +255,7 @@ test('panel state is frame-local and resets on plan or authority changes', () =>
 test('shell reconciliation retires another plan panel before view visibility is computed', () => {
   const f = fixture('ru'); f.paint(f.plan);
   const controls = f.shell.switchView('list', () => {}, f.vc.env.locale);
-  assert.deepEqual(Array.from(controls.children, (node: Element) => node.querySelector('button')?.textContent), ['Карта', 'Список', 'Документ', 'История']);
+  assert.deepEqual(Array.from(controls.children, (node: FakeElement) => node.querySelector('button')?.textContent), ['Карта', 'Список', 'Документ', 'История']);
   f.menus.at(-1).onSelect('sessions');
   f.shell.reconcile(f.vc, f.plan, f.options);
   assert.equal(f.shell.activePanel, 'sessions', 'a repaint of the same reading keeps its panel');
@@ -338,29 +264,29 @@ test('shell reconciliation retires another plan panel before view visibility is 
 });
 test('narrow default uses an allocated viewport, not a hidden frame provisional width', () => {
   const f = fixture();
-  f.window.innerWidth = 280;
-  assert.equal(f.exports.narrowSurface(), true);
-  f.window.frameElement = { getBoundingClientRect: () => ({ width: 0 }) };
-  assert.equal(f.exports.narrowSurface(), false);
-  f.window.frameElement = { getBoundingClientRect: () => ({ width: 280 }) };
-  assert.equal(f.exports.narrowSurface(), true);
-  f.window.innerWidth = 390;
-  assert.equal(f.exports.narrowSurface(), false);
+  f.page.window.innerWidth = 280;
+  assert.equal(f.internals.narrowSurface(), true);
+  (f.page.window as any).frameElement = { getBoundingClientRect: () => ({ width: 0 }) };
+  assert.equal(f.internals.narrowSurface(), false);
+  (f.page.window as any).frameElement = { getBoundingClientRect: () => ({ width: 280 }) };
+  assert.equal(f.internals.narrowSurface(), true);
+  f.page.window.innerWidth = 390;
+  assert.equal(f.internals.narrowSurface(), false);
 });
-const barOf = (root: Element) => walk(root).find(n => n.dataset.testid === 'progress-bar')!;
+const barOf = (root: FakeElement) => root.hook('progress-bar')!;
 for (const locale of ['en', 'ru', 'zh-CN'] as const) test(`no counts line: the bar's name states every per-state count once detail is known (${locale})`, () => {
   const f = fixture(locale);
   const words = { en: ['1 not started', '1 skipped', '1 in progress'], ru: ['1 не начато', 'Пропущено: 1', '1 в работе'], 'zh-CN': ['1 项未开始', '已跳过 1', '1 项进行中'] }[locale];
   const pending = f.paint(f.plan).root;
-  assert.equal(walk(pending).some(n => n.dataset.testid === 'progress-legend' || n.className === 'ap-progress-legend'), false, 'no legend line');
-  assert.doesNotMatch(barOf(pending).attributes['aria-label']!, new RegExp(words[0]!), 'no placeholder not-started count before detail');
+  assert.equal(!!pending.querySelector('[data-testid="progress-legend"],.ap-progress-legend'), false, 'no legend line');
+  assert.doesNotMatch(barOf(pending).getAttribute('aria-label')!, new RegExp(words[0]!), 'no placeholder not-started count before detail');
   f.vc.detail = () => ({ state: 'ready', value: { key: f.plan.key, revision: f.plan.revision, items: P1_ITEMS, contributions: [], links: [] } });
   const { root } = f.paint(f.plan);
-  const label = barOf(root).attributes['aria-label']!;
+  const label = barOf(root).getAttribute('aria-label')!;
   // Skipped tasks are subtracted once: P1 has one pending, one skipped and one working task.
   for (const word of words) assert.ok(label.includes(word), `${locale}: ${word} in "${label}"`);
-  assert.equal(walk(root).filter(n => n.dataset.testid === 'counts').length, 1, 'one fraction: the header count');
-  assert.equal(walk(root).some(n => n.dataset.testid === 'progress-legend'), false);
+  assert.equal(root.hooks('counts').length, 1, 'one fraction: the header count');
+  assert.equal(!!root.hook('progress-legend'), false);
 });
 test('rail header: the title moves to the chooser line, hidden beside a chooser and visible alone; label, count, chips in reading order', () => {
   for (const picker of [true, false]) {
@@ -368,22 +294,22 @@ test('rail header: the title moves to the chooser line, hidden beside a chooser 
     f.options.board = false;
     f.vc.env.openLinkedWorkUrl = () => {};
     f.vc.env.live = linkedSnapshot([{ title: 'PR #95', kind: 'change', url: 'https://example.invalid/change/95' }]);
-    const chooser = new Element('div');
-    if (picker) { const holder = new Element('div'); holder.className = 'ap-picker ap-title-picker'; chooser.append(holder); }
-    const root = new Element('div');
+    const chooser = f.page.el('div');
+    if (picker) { const holder = f.page.el('div'); holder.className = 'ap-picker ap-title-picker'; chooser.append(holder); }
+    const root = f.page.el('div');
     f.shell.paint(root, f.vc, f.plan, { ...f.options, railActions: chooser });
     const title = chooser.children[0]!;
     assert.equal(title.dataset.testid, 'plan-title', 'the heading leads the chooser line');
     assert.equal(title.tabIndex, -1, 'a focus target, never a Tab stop');
     assert.equal(title.textContent, f.plan.title);
     assert.ok(title.className.split(' ').includes(picker ? 'ap-sr' : 'ap-plan-title-line'), `${picker ? 'visually hidden beside the chooser' : 'the visible title'}: ${title.className}`);
-    const head = walk(root).find(n => n.dataset.testid === 'surface-header')!;
-    assert.equal(walk(head).some(n => n.dataset.testid === 'plan-title'), false, 'no separate title line in the header');
-    const line = walk(head).find(n => n.dataset.testid === 'plan-status-line')!;
-    assert.equal(line.tagName, 'div');
+    const head = root.hook('surface-header')!;
+    assert.equal(!!head.hook('plan-title'), false, 'no separate title line in the header');
+    const line = head.hook('plan-status-line')!;
+    assert.equal(line.tagName, 'DIV');
     assert.deepEqual(line.children.map(n => n.dataset.testid ?? n.className), ['state-word', 'ap-sr', 'counts', 'linked-work'], 'label, spoken separator, count, chips');
     const meta = head.querySelector('.ap-meta')!;
-    assert.equal(walk(meta).some(n => n.dataset.testid === 'linked-work'), false, 'the rail meta line keeps facts, not chips');
+    assert.equal(!!meta.hook('linked-work'), false, 'the rail meta line keeps facts, not chips');
   }
 });
 test('a closed plan holds its meta line while detail loads and releases it when the read fails or completes', () => {
@@ -392,9 +318,9 @@ test('a closed plan holds its meta line while detail loads and releases it when 
     f.options.board = board;
     const closed = { ...f.plan, lifecycle: 'finished' };
     const reserved = () => {
-      const root = new Element('div');
-      f.shell.paint(root, f.vc, closed, board ? f.options : { ...f.options, railActions: new Element('div') });
-      const meta = walk(root).find(n => n.dataset.testid === 'surface-header')!.querySelector('.ap-meta')!;
+      const root = f.page.el('div');
+      f.shell.paint(root, f.vc, closed, board ? f.options : { ...f.options, railActions: f.page.el('div') });
+      const meta = root.hook('surface-header')!.querySelector('.ap-meta')!;
       return 'reserve' in meta.dataset;
     };
     assert.equal(reserved(), true, 'no detail yet: the line is held');
@@ -406,9 +332,9 @@ test('a closed plan holds its meta line while detail loads and releases it when 
     assert.equal(reserved(), false, 'ready detail: the span (or nothing) takes the line');
     const active = { ...f.plan, lifecycle: 'active' };
     f.vc.detail = () => null;
-    const root = new Element('div');
-    f.shell.paint(root, f.vc, active, board ? f.options : { ...f.options, railActions: new Element('div') });
-    assert.equal('reserve' in walk(root).find(n => n.dataset.testid === 'surface-header')!.querySelector('.ap-meta')!.dataset, false, 'an active plan never reserves');
+    const root = f.page.el('div');
+    f.shell.paint(root, f.vc, active, board ? f.options : { ...f.options, railActions: f.page.el('div') });
+    assert.equal('reserve' in root.hook('surface-header')!.querySelector('.ap-meta')!.dataset, false, 'an active plan never reserves');
   }
 });
 test('board header: title, state pill and count, then More on one line; chips stay on the meta line', () => {
@@ -416,11 +342,11 @@ test('board header: title, state pill and count, then More on one line; chips st
   f.vc.env.openLinkedWorkUrl = () => {};
   f.vc.env.live = linkedSnapshot([{ title: 'PR #95', kind: 'change', url: 'https://example.invalid/change/95' }]);
   const { root } = f.paint(f.plan);
-  const head = walk(root).find(n => n.dataset.testid === 'surface-header')!;
+  const head = root.hook('surface-header')!;
   const top = head.querySelector('.ap-plan-top')!;
   assert.deepEqual(top.children.map(n => n.dataset.testid ?? n.className), ['ap-plan-lead', 'plan-status-line', 'surface-more']);
   assert.equal(top.children[0]!.children[0]!.dataset.testid, 'plan-title');
-  assert.ok(walk(head.querySelector('.ap-meta')!).some(n => n.dataset.testid === 'linked-work'));
+  assert.ok(!!head.querySelector('.ap-meta')!.hook('linked-work'));
 });
 
 // One More menu: plan actions, the quiet choice and Settings on the rail; plan actions only on the board.
@@ -428,8 +354,10 @@ const ids = (menu: any) => Array.from(menu.items, (i: any) => 'separator' in i ?
 const moreOf = (f: ReturnType<typeof fixture>) => f.menus.filter(m => !m.settings).at(-1);
 const railPaint = (f: ReturnType<typeof fixture>, plan: any = null) => {
   f.options.board = false;
-  const root = new Element('div'), chooser = new Element('div');
+  const root = f.page.el('main'), chooser = f.page.el('div');
+  root.append(chooser);
   const opened = f.shell.paint(root, f.vc, plan, { ...f.options, railActions: chooser, openPanel: (kind: string) => f.opened.push(kind) } as any);
+  f.page.root.replaceChildren(root);
   return { root, chooser, opened };
 };
 const boardPaint = (f: ReturnType<typeof fixture>, plan: any = null) => { f.options.board = true; return f.paint(plan); };
@@ -437,8 +365,6 @@ const summaryOf = (log: string[], accepts = () => true) => ({
   preview: null as any, open: (mode: string, opener?: string) => { log.push(`open:${mode}:${opener}`); return accepts(); }, close: () => log.push('close'), retire: () => log.push('retire'),
   copy() {}, retry() {}, summaryOnly() {},
 });
-const focusRoot = (log: { focused: string }): any => ({ contains: () => true, querySelector: (selector: string) => ({ focus: () => { log.focused = selector; } }) });
-const backButton = (f: ReturnType<typeof fixture>) => f.buttons.filter(b => b.textContent === 'Back').at(-1);
 for (const locale of ['en', 'ru', 'zh-CN']) test(`rail More holds the quiet choice and Settings without a plan (${locale})`, () => {
   const f = fixture(locale);
   f.vc.read = null;
@@ -503,39 +429,33 @@ test('the quiet entry is the quiet switch: checked state, caveat as description,
 test('Setup and Troubleshooting return to their actual opener: More on the rail, the gear on the board', () => {
   for (const kind of ['setup', 'troubleshooting'] as const) for (const rail of [true, false]) {
     const f = fixture();
-    const log = { focused: '' };
     const paint = () => rail ? railPaint(f, f.plan) : boardPaint(f, f.plan);
     paint();
     (rail ? moreOf(f) : f.menus.find(m => m.settings)).onSelect(kind);
     if (rail) assert.deepEqual(f.opened, [kind], 'the rail is told which panel opened');
     assert.equal(paint().opened, true);
-    backButton(f).listeners.click();
-    f.shell.afterPaint(focusRoot(log));
-    assert.equal(log.focused, rail ? '[data-testid="more-trigger"]' : '[data-testid="settings-trigger"]', `${kind} on the ${rail ? 'rail' : 'board'}`);
+    f.back();
+    assert.equal(f.focusAfter(paint()), rail ? 'more-trigger' : 'settings-trigger', `${kind} on the ${rail ? 'rail' : 'board'}`);
   }
 });
 test('Sessions returns to More on both surfaces', () => {
   for (const rail of [true, false]) {
     const f = fixture();
-    const log = { focused: '' };
     const paint = () => rail ? railPaint(f, f.plan) : boardPaint(f, f.plan);
     paint();
     moreOf(f).onSelect('sessions');
     paint();
-    backButton(f).listeners.click();
-    f.shell.afterPaint(focusRoot(log));
-    assert.equal(log.focused, '[data-testid="more-trigger"]');
+    f.back();
+    assert.equal(f.focusAfter(paint()), 'more-trigger');
   }
 });
 test('the Set up action on the rail returns to More, not to a Settings gear the rail no longer has', () => {
   const f = fixture();
-  const log = { focused: '' };
   railPaint(f);
   f.shell.panelOpener(f.vc, 'setup')();
   assert.equal(railPaint(f).opened, true);
-  backButton(f).listeners.click();
-  f.shell.afterPaint(focusRoot(log));
-  assert.equal(log.focused, '[data-testid="more-trigger"]');
+  f.back();
+  assert.equal(f.focusAfter(railPaint(f)), 'more-trigger');
 });
 test('Copy update opens the controller preview and the dialog together, from More', () => {
   const f = fixture();
@@ -710,9 +630,9 @@ test('Preview completions moves focus to the unavailable note when that is the r
   railPaint(f, f.plan);
   f.shell.switchView('list', () => {}, 'en');
   moreOf(f).onSelect('preview-completions');
-  const log = { focused: '' };
-  f.shell.afterPaint({ contains: () => true, querySelector: (selector: string) => selector.includes('preview-unavailable') ? { focus: () => { log.focused = selector; } } : null } as any);
-  assert.equal(log.focused, '[data-testid="preview-unavailable"]');
+  const painted = railPaint(f, f.plan), note = f.page.el('p');
+  note.dataset.testid = 'preview-unavailable'; note.tabIndex = -1; painted.root.append(note);
+  assert.equal(f.focusAfter(painted), 'preview-unavailable');
 });
 test('Preview completions leaves focus alone when the preview itself opens', () => {
   const f = fixture();
@@ -721,9 +641,7 @@ test('Preview completions leaves focus alone when the preview itself opens', () 
   railPaint(f, f.plan);
   f.shell.switchView('map', () => {}, 'en');
   moreOf(f).onSelect('preview-completions');
-  const log = { focused: '' };
-  f.shell.afterPaint({ contains: () => true, querySelector: () => null } as any);
-  assert.equal(log.focused, '');
+  assert.equal(f.focusAfter(railPaint(f, f.plan)), undefined);
 });
 // A temporary panel open after a Map switch: Preview completions closes it and shows List.
 test('Preview completions closes an open temporary panel and shows List', () => {

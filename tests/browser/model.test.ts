@@ -10,7 +10,7 @@ import { elapsedText, relativeAge } from '../../ui/shared/format.ts';
 import { canOpen, coverageFor, EMPTY_LIVE, liveLabel, LiveWorkspace, type LiveSession, type LiveSnapshot } from '../../ui/shared/live.ts';
 import { currentWork, elapsedAt, itemTree, participants, showsLiveness, summarize, summaryText, type PlanDetail } from '../../ui/shared/model.ts';
 import { PlanReadingMemory, RecentMemory, RefreshGate } from '../../ui/shared/refresh.ts';
-import { ALL, applyFilters, contextListScope, contextScope, coverageGap, filterOptions, NO_FILTERS, normalizeFilters, pageListScope, pickPlan, placeOf } from '../../ui/shared/scope.ts';
+import { ALL, BoardDerivation, contextListScope, contextScope, coverageGap, filterOptions, NO_FILTERS, pageListScope, pickPlan, placeOf } from '../../ui/shared/scope.ts';
 import { CSS } from '../../ui/shared/style.ts';
 import { MAP_CSS } from '../../ui/shared/dependency-map-style.ts';
 import { classify, readDetail, readDocument, readHistory, readList, setupCall, type ServiceHost } from '../../ui/shared/source.ts';
@@ -176,9 +176,10 @@ test('page filters: recorded directory decides worktree; session options include
   assert.equal(placeOf(plan('P2'), live).worktreeLabel, 'feature');
   assert.equal(placeOf(plan('P1'), live).worktreeLabel, 'Main checkout');
   const alpha = opts.projects.find((o) => o.label === 'Alpha')!.id;
-  assert.deepEqual(applyFilters(r, live, { ...NO_FILTERS, project: alpha }).map((p) => p.id).sort(), ['P1', 'P2', 'X1']);
+  const board = (filters: typeof NO_FILTERS) => new BoardDerivation().get({ plans: r, live, filters, locale: 'en', archived: false, reading: '' });
+  assert.deepEqual(board({ ...NO_FILTERS, project: alpha }).plans.map((p) => p.id).sort(), ['P1', 'P2', 'X1']);
   assert.ok(opts.sessions.some((o) => o.id === S.C1 && o.hint === 'child'));
-  assert.deepEqual(normalizeFilters(r, live, { project: 'p:gone', worktree: 'w:gone', session: S.C1 }), { ...NO_FILTERS, session: S.C1 });
+  assert.deepEqual(board({ project: 'p:gone', worktree: 'w:gone', session: S.C1 }).filters, { ...NO_FILTERS, session: S.C1 });
   assert.equal(ALL, 'all');
 });
 

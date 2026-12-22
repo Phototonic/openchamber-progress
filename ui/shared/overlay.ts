@@ -1,5 +1,5 @@
 // Painted, non-modal dialog and sheet helpers and the frame-level owner of their open state
-// (docs/ui.md Shared primitives, Overlays). Presentation only: no reads, timers, storage or
+// (docs/ui/shared.md, Overlays). Presentation only: no reads, timers, storage or
 // document listeners; every string lands through textContent.
 //
 // Why an owner: the frame repaints its whole root, so an overlay's open state, scroll position and

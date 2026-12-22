@@ -1,4 +1,4 @@
-// Production final-QA section for dependency-map arrow state and motion (docs/ui.md, Dependency map ›
+// Production final-QA section for dependency-map arrow state and motion (docs/ui/map.md,
 // Arrows). Real guests in the synthetic shell, real keyboard/pointer input and labelled fixture seams
 // (capture, failed list read, held graph, visibility). Called from dependency-map-final-qa.ts.
 import { mkdirSync } from 'node:fs';
@@ -164,7 +164,7 @@ export async function arrowMotionQa(d: Driver, h: ArrowQaHelpers) {
   // Hidden: revoked in place; on show, held revalidation cannot let the old DOM restart flow.
   await evaluate(`qa.visibility('page',false);true`); await frames2();
   check('arrows:hidden-revokes-motion', await guest('page', `const r=d.querySelector('${REGION}');return d.documentElement.hasAttribute('data-ap-hidden')&&r.dataset.motion!=='on'&&r.getAnimations({subtree:true}).length===0`));
-  // Showing the frame starts its own refresh cycle (docs/ui.md "Stops": beads resume only after the
+  // Showing the frame starts its own refresh cycle (docs/ui/map.md, Arrows: beads resume only after the
   // picture is revalidated), which can read the graph more than once. A hold takes only the first
   // matching read, so hold every graph read the show can start; otherwise the first one stays held
   // while a later one legitimately revalidates and the beads rightly resume before the check looks.
@@ -181,7 +181,7 @@ export async function arrowMotionQa(d: Driver, h: ArrowQaHelpers) {
   await h.list('page'); await h.pickBoard('P-arrows-closed'); await h.open('page'); st = await state('page');
   check('arrows:closed-plan-existing-styles', !st.beads.length && !Object.values(st.cues).some(v => v) && st.animations === 0 && await guest('page', `return d.querySelector('[data-testid="map-card-T4"]').dataset.status==='working'`), undefined, st);
 
-  // ── Cost bounds (shipped limits, docs/ui.md): at → moves, over → every bead stationary, zero animations
+  // ── Cost bounds (shipped limits, docs/ui/map.md): at → moves, over → every bead stationary, zero animations
   const plan = async (id: string) => { await h.list('page'); await h.pickBoard(id); await h.open('page'); await frames2(); return state('page'); };
   const group = async (value: string) => { await guest('page', `const n=d.querySelector('[data-testid="map-group"]');n.value=${literal(value)};n.dispatchEvent(new Event('change',{bubbles:true}));return true`); await frames2(); };
   st = await plan('P-arrows-f24'); facts.flowsAt = st;
