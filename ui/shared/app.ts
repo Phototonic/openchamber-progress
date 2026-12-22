@@ -335,6 +335,155 @@ export interface ViewSpec<U> {
 
 const scopeKey = (s: ListScope | null) => (s ? `s:${s.session ?? ''}|d:${s.session ? '' : directoryKey(s.directory ?? '')}|a:${s.archived ?? 'exclude'}` : 'none');
 
+/** What the activity log needs to know of the frame, and what it tells it. */
+interface PlanActivityDeps {
+  service: (current: () => boolean) => ServiceHost;
+  /** The reader's action, or its reply, changed what is shown. */
+  repaint: () => void;
+}
+
+/** The activity log of the plan shown as a list: one visit, which ends once a paint no longer claims it. */
+function createPlanActivity(deps: PlanActivityDeps) {
+  let disposed = false;
+  type ActivityVisit = { key: string; revision: number; value: PlanActivityState };
+  let activity: ActivityVisit | null = null;
+  let activityClaimed = false;
+  /** `owner`: the account, store and view scope the plan is read under. */
+  function claim(p: PlanView, r: Pick<StoreRead, 'storeId' | 'binding'>, owner: string): PlanActivityView {
+    const request = { storeId: r.storeId, binding: r.binding, source: p.sourceId, plan: p.id, cleanupRev: p.cleanup?.revision ?? 0 };
+    const key = JSON.stringify([owner, p.key, request.cleanupRev]);
+    if (activity?.key !== key) activity = { key, revision: p.revision, value: { state: 'closed' } };
+    const visit = activity;
+    visit.revision = p.revision;
+    activityClaimed = true;
+    const live = () => !disposed && activity === visit && document.visibilityState !== 'hidden';
+    return { value: visit.value, act: action => {
+      if (!live()) return;
+      const state = visit.value;
+      if (action === 'close') { visit.value = { state: 'closed' }; deps.repaint(); return; }
+      let through: number, pin: number;
+      if (state.state === 'closed') {
+        if (action !== 'open') return;
+        through = pin = visit.revision;
+      } else {
+        pin = state.pin;
+        if (action === 'retry' && state.state === 'failure') through = state.through;
+        else if (action === 'older' && state.state === 'ready' && state.nextThrough !== null) through = state.nextThrough;
+        else if (action === 'newer' && state.state === 'ready' && state.through < pin) through = Math.min(pin, state.through + LIMITS.pageSize);
+        else return;
+      }
+      const pending = visit.value = { state: 'loading', pin, through };
+      const current = () => live() && visit.value === pending;
+      deps.repaint();
+      void readPlanActivity(deps.service(current), { ...request, through } satisfies PlanActivityRequest).then(result => {
+        if (!current()) return;
+        visit.value = result.ok ? { state: 'ready', pin, through, rows: result.rows, nextThrough: result.nextThrough }
+          : { state: 'failure', pin, through };
+        deps.repaint();
+      });
+    } };
+  }
+
+  return {
+    claim,
+    beginPaint() { activityClaimed = false; },
+    endPaint() { if (!activityClaimed) activity = null; },
+    /** Ends the visit; true when there was one. */
+    retire() { const had = !!activity; activity = null; return had; },
+    dispose() { disposed = true; activity = null; },
+  };
+}
+
+/** What the setup status needs to know of the frame, and what it tells it. */
+interface SetupStatusDeps {
+  host: ServiceHost;
+  /** The account, store, scope and visit a reply must still belong to. */
+  context: () => string;
+  changed: () => void;
+  /** The service carried out a setup action: everything read before it is out of date. */
+  acted: () => void;
+}
+
+/** What the service last said about its setup, when to ask again, and the setup actions of one frame. */
+function createSetupStatus(deps: SetupStatusDeps) {
+  let setup: Loadable<SetupView> | null = null;
+  let setupSerial = 0;
+  let disposed = false;
+  let setupNeedsRefresh = false;
+  const setupReads = new Set<Promise<unknown>>();
+  const setupActions = new Set<Promise<unknown>>();
+  // Only this frame's requests participate. Wait once for already pending work; the host
+  // bounds each request. The service still decides whether its worker is available.
+  function trackSetup<T>(own: Set<Promise<unknown>>, other: Set<Promise<unknown>>, send: () => Promise<T>) {
+    const pending = other.size ? Promise.allSettled(other).then(send) : send();
+    own.add(pending);
+    return pending.finally(() => { own.delete(pending); });
+  }
+  // Reuse the visible list/freshness cadence. Managed activation is observational
+  // (activation remains unknown), so legacy reload-required alone is insufficient.
+  function refreshDue() {
+    return setupNeedsRefresh || !setup || setup.state === 'ready' && (setup.value.activation === 'reload-required' ||
+      setup.value.delivery?.kind === 'managed' && setup.value.delivery.configuration === 'configured');
+  }
+  function load() {
+    if (disposed) return;
+    if (document.visibilityState === 'hidden' || setupActions.size) { setupNeedsRefresh=true; return; }
+    setupNeedsRefresh=false;
+    const serial = ++setupSerial;
+    const context = deps.context();
+    setup = setup && setup.state === 'ready' ? setup : { state: 'loading' };
+    void trackSetup(setupReads, setupActions, () => setupCall(deps.host, null)).then((r) => {
+      if (disposed || serial !== setupSerial || context !== deps.context()) return;
+      if (document.visibilityState === 'hidden') { setupNeedsRefresh=true; return; }
+      const next: Loadable<SetupView> = r.ok ? { state: 'ready', value: r.setup } : { state: 'error', failure: r.failure ?? { kind: 'unavailable', code: r.code, message: r.code } };
+      const changed = JSON.stringify(next) !== JSON.stringify(setup);
+      setup = next;
+      if (changed) deps.changed();
+    });
+  }
+  async function run(action: SetupAction, targets: SetupTargets | null, confirmed: boolean, expected?: string, currentVisit: () => boolean = () => true): Promise<SetupResult> {
+    ++setupSerial;
+    const context = deps.context();
+    // Either negotiated step family also provides the bodyless, freshly validated capture controls.
+    const delivery = setup?.state === 'ready' ? setup.value.delivery : undefined;
+    const capability = delivery?.managedMigrationSteps === 1 || delivery?.managedFreshSteps === 1 ? 1 : undefined;
+    const active = () => !disposed && context === deps.context() && document.visibilityState !== 'hidden';
+    const retired = { ok: false, code: 'context-changed' } as const;
+    const r = await trackSetup(setupActions, setupReads, () => active() && currentVisit()
+      ? setupCall(deps.host, action, targets, confirmed, expected, capability)
+      : Promise.resolve(retired));
+    if (!active() || r === retired) {
+      if (!disposed) { setupNeedsRefresh=true; if(document.visibilityState !== 'hidden') load(); }
+      return retired;
+    }
+    if (r.ok && action !== 'inspect' && action !== 'managed-inspect') { ++setupSerial; setup = { state: 'ready', value: r.setup }; deps.acted(); }
+    // A refused action may mean the installation changed: re-read setup once, so the update
+    // notice reflects the service again rather than the read the action started from.
+    if (!r.ok) load();
+    deps.changed();
+    return r;
+  }
+
+  return {
+    get value() { return setup; },
+    load, run,
+    /** Asks again with a successful refresh, when an answer is missing, was put off or can change by itself. */
+    refresh() { if (refreshDue()) load(); },
+    /** Forgets the answer; a read in flight may still replace it. */
+    clear() { setup = null; },
+    /** The service or store changed: neither the answer nor a read in flight holds. */
+    retire() { setup = null; setupSerial++; },
+    /** While not set up, the read-only reply (folder hints) is refreshed on navigation; the form keeps every field the user touched. */
+    navigated() { if (!setup || setup.state !== 'ready' || !setup.value.configured) load(); },
+    hidden() { setupNeedsRefresh = true; },
+    visible() { if (setupNeedsRefresh) load(); },
+    /** A setup read, or a step of an action, sent by another part of the frame: the two never overlap. */
+    trackRead: <T>(send: () => Promise<T>) => trackSetup(setupReads, setupActions, send),
+    trackAction: <T>(send: () => Promise<T>) => trackSetup(setupActions, setupReads, send),
+    dispose() { disposed = true; },
+  };
+}
+
 export function startView<U>(spec: ViewSpec<U>) {
   const host = connectHost();
   const mount = document.getElementById('root');
@@ -413,7 +562,11 @@ export function startView<U>(spec: ViewSpec<U>) {
   const documents = createPlanDocuments({ service: current => guardedHost(current), identity: () => identity, changed: () => bump() });
   /** A shown plan whose detail or token refresh failed repaints so it is retried; one the reader left never does. */
   const wantedDetailFailed = () => { const vc = context(); return !!vc.read && details.failed(spec.wantDetails(vc)); };
-  let setup: Loadable<SetupView> | null = null;
+  const activity = createPlanActivity({ service: current => guardedHost(current), repaint: () => { versions.ui++; schedule(); } });
+  const setup = createSetupStatus({
+    host, context: () => `${contextGeneration}|${cleanupContext()}`, changed: () => bump(),
+    acted: () => { resetCaches(); continuity.clear(); retry(); },
+  });
   const cleanup = createPlanCleanup<U>({
     view: spec, context: () => context(), host, service: current => guardedHost(current),
     facts: () => ({ read, health, failure, current: readScope === scopeKey(currentScope()) }),
@@ -522,51 +675,10 @@ export function startView<U>(spec: ViewSpec<U>) {
   // (A frame document belongs to one host server; a runtime switch reloads the frame.)
   const memoryKey = (key: string) => `${ctx?.connection?.account ?? ''}|${identity}#${key}`;
 
-  type ActivityVisit = { key: string; revision: number; value: PlanActivityState };
-  let activity: ActivityVisit | null = null;
-  let activityClaimed = false;
-  function claimActivity(vc: ViewContext<U>, p: PlanView): PlanActivityView | null {
-    const target = spec.reading?.(vc), r = vc.read;
-    if (!r || target?.plan !== p.key || document.visibilityState === 'hidden') return null;
-    const request = { storeId: r.storeId, binding: r.binding, source: p.sourceId, plan: p.id, cleanupRev: p.cleanup?.revision ?? 0 };
-    const key = JSON.stringify([ctx?.connection?.account ?? '', identity, target.scope, p.key, request.cleanupRev]);
-    if (activity?.key !== key) activity = { key, revision: p.revision, value: { state: 'closed' } };
-    const visit = activity;
-    visit.revision = p.revision;
-    activityClaimed = true;
-    const live = () => !disposed && activity === visit && document.visibilityState !== 'hidden';
-    const repaint = () => { versions.ui++; schedule(); };
-    return { value: visit.value, act: action => {
-      if (!live()) return;
-      const state = visit.value;
-      if (action === 'close') { visit.value = { state: 'closed' }; repaint(); return; }
-      let through: number, pin: number;
-      if (state.state === 'closed') {
-        if (action !== 'open') return;
-        through = pin = visit.revision;
-      } else {
-        pin = state.pin;
-        if (action === 'retry' && state.state === 'failure') through = state.through;
-        else if (action === 'older' && state.state === 'ready' && state.nextThrough !== null) through = state.nextThrough;
-        else if (action === 'newer' && state.state === 'ready' && state.through < pin) through = Math.min(pin, state.through + LIMITS.pageSize);
-        else return;
-      }
-      const pending = visit.value = { state: 'loading', pin, through };
-      const current = () => live() && visit.value === pending;
-      repaint();
-      void readPlanActivity(guardedHost(current), { ...request, through } satisfies PlanActivityRequest).then(result => {
-        if (!current()) return;
-        visit.value = result.ok ? { state: 'ready', pin, through, rows: result.rows, nextThrough: result.nextThrough }
-          : { state: 'failure', pin, through };
-        repaint();
-      });
-    } };
-  }
-
   const bump = () => { versions.data++; schedule(); };
   /** The selection the part reads belong to changed or lost its authority: nothing in flight may land. */
   const retireParts = () => {
-    activity = null;
+    activity.retire();
     details.retire(); documents.retire();
     previews.renew();
   };
@@ -770,7 +882,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         }
         if (failure || wantedDetailFailed()) versions.data++;
         // Same setup recheck as a list refresh: a pending reload notice clears once the service observes it.
-        if (setupRefreshDue()) loadSetup();
+        setup.refresh();
         failure = null; lastGoodAt = Date.now();
         refreshQuietClock();
         if (ctx) spec.refreshed?.(context());
@@ -788,7 +900,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
     const listHost = guardedHost(() => generation === gate.current);
     let result = await readList({ ...listHost, serviceRequest: (request) => request.path === '/v1/setup'
-      ? trackSetup(setupReads, setupActions, () => listHost.serviceRequest(request))
+      ? setup.trackRead(() => listHost.serviceRequest(request))
       : listHost.serviceRequest(request) }, scope, MAX_LIST_PAGES, spec.needsYou ? { demand: spec.needsYou, mono: () => performance.now() } : undefined, asksIntent);
     if (disposed || generation !== gate.current) return; // a retired context owns nothing
     if (item.kind === 'target' && scope && result.ok) {
@@ -802,7 +914,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (result.ok && !result.health.ready && read) {
       // The service no longer finds its setup, but this frame showed data from it: keep that
       // data visibly stale instead of replacing it with a setup form.
-      if (health?.ready !== false) { setup = null; loadSetup(); }
+      if (health?.ready !== false) { setup.clear(); setup.load(); }
       health = result.health;
       if (cleanup.supportChanged(health)) versions.data++;
       if (failure?.kind !== 'setup-lost') versions.data++;
@@ -814,14 +926,14 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (result.ok) {
       const nextHealth = result.health;
       let authorityChanged = false;
-      if (health && health.ready !== nextHealth.ready) { setup = null; setupSerial++; }
+      if (health && health.ready !== nextHealth.ready) setup.retire();
       const nextRead = result.read;
       if (nextRead) {
         const nextIdentity = `${nextRead.storeId}|${nextRead.binding.sourceId ?? ''}|${nextRead.binding.verified}`;
         // Initial adoption is a context transition too: consumers must learn the identity
         // before a user choice, not discover it on the next host-session switch.
         authorityChanged = nextIdentity !== identity;
-        if (authorityChanged) { setup = null; setupSerial++; }
+        if (authorityChanged) setup.retire();
         // A hand-off belongs to the old store/binding: it never focuses or announces in the new one.
         if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); openspec?.retire(); cleanup.reset(); handoffs.cancel(); live.restart(); }
         // A complete refreshed scope is authoritative about keys formerly in that scope.
@@ -870,7 +982,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (scope && nextRead && identity) { const kept = withoutTurnObservations(nextRead); memory.set(memoryKey(key), { read: kept, sig: kept === nextRead ? sig : JSON.stringify([key, nextHealth, kept]), health: nextHealth, at: Date.now() }); }
       // Setup status (reload-required, capture off) is shown on every surface. A pending reload is
       // re-read each refresh so the notice clears once the service observes the loaded companion.
-      if (setupRefreshDue()) loadSetup();
+      setup.refresh();
       failure = null;
       lastGoodAt = Date.now();
       refreshQuietClock();
@@ -980,41 +1092,6 @@ export function startView<U>(spec: ViewSpec<U>) {
       (!at || at.storeId === envelope.storeId && at.binding.sourceId === envelope.binding.sourceId && at.binding.verified === envelope.binding.verified && shown.snapshot!.captureEnabled === envelope.captureEnabled) &&
       !!shown.sourceVerified === envelope.sources.some(s => s.id === p.sourceId && s.verified);
   }
-  let setupSerial = 0;
-  let setupNeedsRefresh = false;
-  const setupReads = new Set<Promise<unknown>>();
-  const setupActions = new Set<Promise<unknown>>();
-  // Only this frame's requests participate. Wait once for already pending work; the host
-  // bounds each request. The service still decides whether its worker is available.
-  function trackSetup<T>(own: Set<Promise<unknown>>, other: Set<Promise<unknown>>, send: () => Promise<T>) {
-    const pending = other.size ? Promise.allSettled(other).then(send) : send();
-    own.add(pending);
-    return pending.finally(() => { own.delete(pending); });
-  }
-  // Reuse the visible list/freshness cadence. Managed activation is observational
-  // (activation remains unknown), so legacy reload-required alone is insufficient.
-  function setupRefreshDue() {
-    return setupNeedsRefresh || !setup || setup.state === 'ready' && (setup.value.activation === 'reload-required' ||
-      setup.value.delivery?.kind === 'managed' && setup.value.delivery.configuration === 'configured');
-  }
-  function loadSetup() {
-    if (disposed) return;
-    if (document.visibilityState === 'hidden' || setupActions.size) { setupNeedsRefresh=true; return; }
-    setupNeedsRefresh=false;
-    const serial = ++setupSerial;
-    const current = cleanupContext();
-    const generation = contextGeneration;
-    setup = setup && setup.state === 'ready' ? setup : { state: 'loading' };
-    void trackSetup(setupReads, setupActions, () => setupCall(host, null)).then((r) => {
-      if (disposed || serial !== setupSerial || current !== cleanupContext() || generation !== contextGeneration) return;
-      if (document.visibilityState === 'hidden') { setupNeedsRefresh=true; return; }
-      const next: Loadable<SetupView> = r.ok ? { state: 'ready', value: r.setup } : { state: 'error', failure: r.failure ?? { kind: 'unavailable', code: r.code, message: r.code } };
-      const changed = JSON.stringify(next) !== JSON.stringify(setup);
-      setup = next;
-      if (changed) bump();
-    });
-  }
-
   /**
    * One text-only ticker per frame for age and elapsed labels. It runs only while the frame is
    * visible and shows such a label, never repaints, and each tick recomputes from the labels'
@@ -1097,31 +1174,12 @@ export function startView<U>(spec: ViewSpec<U>) {
       requestDocument: (p) => { if (canReadPart() && read) documents.requestDocument(p, read, languagePaint); },
       history: documents.historyOf,
       requestHistory: (p) => { if (canReadPart() && read) documents.requestHistory(p, read, health?.historyCounts === 1); },
-      planActivity: (p) => claimActivity(view, p),
-      setup, requestSetup: loadSetup,
-      runSetup: async (action, targets, confirmed, expected, currentVisit = () => true) => {
-        ++setupSerial;
-        const current = cleanupContext();
-        const generation = contextGeneration;
-        // Either negotiated step family also provides the bodyless, freshly validated capture controls.
-        const delivery = setup?.state === 'ready' ? setup.value.delivery : undefined;
-        const capability = delivery?.managedMigrationSteps === 1 || delivery?.managedFreshSteps === 1 ? 1 : undefined;
-        const active = () => !disposed && current === cleanupContext() && generation === contextGeneration && document.visibilityState !== 'hidden';
-        const retired = { ok: false, code: 'context-changed' } as const;
-        const r = await trackSetup(setupActions, setupReads, () => active() && currentVisit()
-          ? setupCall(host, action, targets, confirmed, expected, capability)
-          : Promise.resolve(retired));
-        if (!active() || r === retired) {
-          if (!disposed) { setupNeedsRefresh=true; if(document.visibilityState !== 'hidden') loadSetup(); }
-          return retired;
-        }
-        if (r.ok && action !== 'inspect' && action !== 'managed-inspect') { ++setupSerial; setup = { state: 'ready', value: r.setup }; resetCaches(); continuity.clear(); retry(); }
-        // A refused action may mean the installation changed: re-read setup once, so the update
-        // notice reflects the service again rather than the read the action started from.
-        if (!r.ok) loadSetup();
-        bump();
-        return r;
+      planActivity: (p) => {
+        const target = spec.reading?.(view), r = view.read;
+        if (!r || target?.plan !== p.key || document.visibilityState === 'hidden') return null;
+        return activity.claim(p, r, JSON.stringify([ctx?.connection?.account ?? '', identity, target.scope]));
       },
+      setup: setup.value, requestSetup: setup.load, runSetup: setup.run,
       storage: host.storage,
       identity,
       ...cleanup.controls(actionContext),
@@ -1171,7 +1229,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         const setupStep = guardedHost(() => current() && generation === contextGeneration &&
           owner === cleanupContext() && document.visibilityState !== 'hidden');
         return { serviceRequest: request => request.path === '/v1/setup/managed-step'
-          ? trackSetup(setupActions, setupReads, () => setupStep.serviceRequest(request))
+          ? setup.trackAction(() => setupStep.serviceRequest(request))
           : regular.serviceRequest(request) };
       },
       detailPlan: (p) => { const c = details.held(p)?.result; return c?.ok && c.plan.key === p.key ? c.plan : null; },
@@ -1242,11 +1300,11 @@ export function startView<U>(spec: ViewSpec<U>) {
     paintedReturnSave = null;
     beginInfoPaint(root);
     paintedRuns = null; paintedCensus = null; paintedRunScope = '';
-    activityClaimed = false;
+    activity.beginPaint();
     // A change of account, session, worktree, store or the host's workspace list retires the OpenSpec reading before it paints.
     openspec?.observe();
     spec.paint(root, vc);
-    if (!activityClaimed) activity = null;
+    activity.endPaint();
     // The indicator is absent beside the stage board and a change, except for an incomplete zero; with the existing panels it is absent too.
     if (spec.surface !== 'status' && (openspec?.checked ? incompleteZeroShown(root, vc.inbox, !!vc.read?.truncated) : !root.querySelector('.ap-surface-panel'))) {
       // The rail's footer bar is surface chrome, not reading content: the indicator stays last in
@@ -1338,9 +1396,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     // are idempotent; directory-only enrichment does not change a session list scope.
     const moved = scopeMoved();
     previews.reconcile();
-    // While not set up, the read-only setup reply (folder hints) is refreshed on navigation; the
-    // form keeps every field the user touched.
-    if (!setup || setup.state !== 'ready' || !setup.value.configured) loadSetup();
+    setup.navigated();
     schedule();
     if (ctx) { spec.onContext?.(context()); if (moved || failure) retry(); }
   };
@@ -1489,15 +1545,15 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (ctx) refreshLabels(mount, paintedLanguage ?? language.snapshot().language);
       planLabels();
       digests?.visible();
-      if (ctx && setupNeedsRefresh) loadSetup();
+      if (ctx) setup.visible();
       retry();
       if (details.resume()) bump(); else schedule();
     } else {
       retireSetupSteps();
-      setupNeedsRefresh = true;
+      setup.hidden();
       language.hidden();
       cancellation?.retire();
-      if (activity) { activity = null; versions.ui++; schedule(); }
+      if (activity.retire()) { versions.ui++; schedule(); }
       html.dataset.apHidden = '';
       digests?.hidden();
       returnScopeFresh = false;
@@ -1515,8 +1571,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   window.addEventListener('pagehide', () => {
     hold.dispose();
     disposed = true;
-    details.dispose(); documents.dispose(); cleanup.dispose();
-    activity = null;
+    details.dispose(); documents.dispose(); cleanup.dispose(); activity.dispose(); setup.dispose();
     cancellation?.retire();
     retireSetupSteps();
     language.dispose();
