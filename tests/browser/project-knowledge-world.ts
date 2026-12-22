@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
-import type { ItemInput } from '../../shared/progress.ts';
+import type { BlockerItemInput, ItemInput } from '../../shared/progress.ts';
 import { createProgressServer } from '../../service/server.ts';
 import { productionFixture } from '../fixtures/production.ts';
 import { S, setupRead } from './fixtures.ts';
@@ -37,13 +37,13 @@ export const hostTodo = (id: string, text: string, extra: Partial<HostTodo> = {}
 export const HOSTILE_TITLE = 'Release <b>plan</b> · План выпуска';
 
 /** `studio`: the tasks of the plan shown first, instead of the usual four. */
-export async function knowledgeWorld(name: string, studio?: ItemInput[]) {
+export async function knowledgeWorld(name: string, studio?: BlockerItemInput[]) {
   const artifacts = option('--artifacts') ?? '';
   if (!artifacts) throw Error('Pass --artifacts <dir>');
   mkdirSync(artifacts, { recursive: true });
   // A real store and service, so the pictures show the interface as people have it.
   const fixture = productionFixture();
-  const report = (plan: string, title: string, sessionId: string, name: string, items: ItemInput[]) => fixture.store.apply({ op: 'start', plan, oid: `start-${plan}`, rev: 0, title, items }, { ...fixture.actor, sessionId, directory: `/fixture/${name}`, projectId: name });
+  const report = (plan: string, title: string, sessionId: string, name: string, items: BlockerItemInput[]) => fixture.store.apply({ op: 'start', plan, oid: `start-${plan}`, rev: 0, title, items }, { ...fixture.actor, sessionId, directory: `/fixture/${name}`, projectId: name });
   const task = (id: string, title: string, status: ItemInput['status'] = 'pending'): ItemInput => ({ id, title, kind: 'task', status });
   report('P-garden', 'Collect the planting notes', SESSION.gamma, 'Gamma', [task('a', 'Sort the photos', 'working'), task('b', 'Write the summary')]);
   report('P-booking', 'Add a calendar export', SESSION.beta, 'Beta', [task('a', 'Add the export button', 'done'), task('b', 'Write the calendar file', 'working'), task('c', 'Test it in two calendars')]);
