@@ -1,5 +1,5 @@
 import type { HistoryMapLink } from './history-map-reading.ts';
-import { historyBlock, planActivityBlock } from './components.ts';
+import { historyBlock, planActivityBlock } from './history-view.ts';
 import { sameBinding } from './change-digest.ts';
 import { occurrenceText } from './change-digest-view.ts';
 import { readChangeDigest } from './source.ts';

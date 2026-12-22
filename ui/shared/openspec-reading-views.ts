@@ -3,7 +3,8 @@
 // the stylesheet text and the renderers are this module's own; it reads only what its slot hands it.
 import { mountSelect, mountSpinner } from '@openchamber/sdk/ui';
 import type { ChangeReading as Reading, IncompleteReason, LinkedPlan, PlanRef, TaskEvidence, TaskRow } from '../../shared/openspec.ts';
-import { button, documentView, el, testid } from './components.ts';
+import { button, el, testid } from './components.ts';
+import { documentView } from './document-view.ts';
 import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown } from './document-markdown.ts';
 import { absoluteTime, relativeAge } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';

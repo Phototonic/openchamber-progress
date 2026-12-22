@@ -7,7 +7,7 @@ import { loadUi } from './ui-modules.ts';
 function fixture() {
   const { page, internals } = loadUi('ui/shared/incomplete-counts-view.ts');
   const view = new internals.IncompleteCounts(() => {});
-  return { page, body: page.body, components: internals, announce: view.announceOutcome.bind(view), flush: () => page.flushFrames(),
+  return { page, body: page.body, announce: view.announceOutcome.bind(view), flush: () => page.flushFrames(),
     writes: (node: FakeElement) => page.document.textWrites.filter(w => w.node === node).map(w => w.text) };
 }
 
@@ -78,7 +78,7 @@ test('renewed attention retires queued success and a later quiet outcome uses th
 });
 
 test('bounded newest-first History warns about older updates in every language while IDs stay raw', () => {
-  const { components: c } = fixture();
+  const { internals: c } = loadUi('ui/shared/history-view.ts');
   const plan = { id: 'plan', revision: 3000, structuralRevision: 11000, reportedAt: '2026-01-01T00:00:00Z',
     ownerSessionId: 'session', sourceId: 'source', document: { state: 'missing' } };
   const entries = Array.from({ length: 1000 }, (_, i) => ({ revision: 1000 + i, structuralRevision: 11000,
@@ -102,7 +102,7 @@ test('bounded newest-first History warns about older updates in every language w
 });
 
 test('short History renders every revision newest first without an omission note', () => {
-  const { components: c } = fixture();
+  const { internals: c } = loadUi('ui/shared/history-view.ts');
   const entries = [1, 2, 3].map(revision => ({ revision, structuralRevision: 1,
     lifecycle: 'active', reportedAt: '2026-01-01T00:00:00Z' }));
   const history = c.historyBlock({ id: 'short' }, { state: 'ready', value: { entries, truncated: false } },

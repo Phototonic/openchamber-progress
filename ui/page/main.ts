@@ -6,9 +6,14 @@ import { revisionHistory } from '../shared/revision-history-reading.ts';
 import { mountList, type Tone } from '@openchamber/sdk/ui';
 import { mountLiveSelect, preserveLiveSelects } from '../shared/live-select.ts';
 import { startView, type ViewContext } from '../shared/app.ts';
-import {
-  advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, partState, peopleBlock, planDetail, planPicker, ProgressShell, recordedLabel, retryRead, revealCurrentTask, staleBlock, testid, type Env,
-} from '../shared/components.ts';
+import { button, el, narrowSurface, recordedLabel, testid, quietAge, type Env } from '../shared/components.ts';
+import { documentBlock, documentView } from '../shared/document-view.ts';
+import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, partState, retryRead, staleBlock, quietCheck, quietEmpty, quietNotice } from '../shared/notices.ts';
+import { planDetail } from '../shared/plan-detail.ts';
+import { planPicker, listFilterFor } from '../shared/plan-header.ts';
+import { peopleBlock } from '../shared/plan-links.ts';
+import { ProgressShell } from '../shared/progress-shell.ts';
+import { revealCurrentTask } from '../shared/task-rows.ts';
 import type { DigestPanel } from '../shared/change-digest.ts';
 import { CaptureController } from '../shared/capture-comparison.ts';
 import { captureComparisonBlock } from '../shared/capture-comparison-view.ts';
@@ -41,7 +46,6 @@ import { icon, moreMenu, segmentedBar, statusMark, warningLine, type MarkStatus,
 import { CompactInbox, inboxCopy, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
 import { InboxPartition, partitionInbox, planInboxComplete } from '../shared/inbox.ts';
-import { listFilterFor, quietAge, quietCheck, quietEmpty, quietNotice } from '../shared/components.ts';
 import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
 
 type Tab = 'progress' | 'document' | 'history' | 'map';

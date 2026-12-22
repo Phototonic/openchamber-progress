@@ -1,0 +1,389 @@
+// The frame around a plan reading: its header, Settings and More menus, summary dialog and temporary panels.
+import type { SummaryMode, SummaryView, ViewContext } from './app.ts';
+import { languageMessages, resolveLanguage, type InterfaceLanguage } from './i18n.ts';
+import { coverageFor } from './live.ts';
+import { participants, summarize, type PlanView } from './model.ts';
+import { dialogPanel, type OverlayOwner } from './overlay.ts';
+import { moreMenu, warningBadge, type MoreMenuItem, type MoreRow } from './primitives.ts';
+import { CheckpointStore } from './change-digest-checkpoint.ts';
+import { cancelCopy } from './plan-user-cancel.ts';
+import type { DetailView } from './default-view.ts';
+import { planStatus } from './plan-status.ts';
+import { planSpanLabel } from './reported-durations-view.ts';
+import { turnObservationFor, turnObservationText, type TurnObservationView } from './turn-observation.ts';
+import { completionOffer, dependencyTasksOf, NO_OFFER, type CompletionOffer } from './completion-view.ts';
+import { age, button, el, markLineStarts, quietAge, testid } from './components.ts';
+import { quietAbout } from './notices.ts';
+import { planHeader, planLocation, planStatusLine, progressBlock, shellCopy, surfaceViewSwitch, type ListFilter } from './plan-header.ts';
+import { linkedWorkChips, navButton } from './plan-links.ts';
+import { displayCount, say } from './view-copy.ts';
+
+export type SurfacePanel = 'sessions' | 'setup' | 'troubleshooting' | 'openspec';
+const MORE_TRIGGER = 'more-trigger';
+const SUMMARY_DIALOG = 'summary';
+
+/** The language list's one status line: saving, a failed read or write, or a saved choice. */
+function languageStatusOf<U>(vc: ViewContext<U>) {
+  const lm = languageMessages(resolveLanguage('auto', vc.env.locale));
+  return vc.language.pending ? lm.saving : vc.language.writeError ? lm.saveFailed : vc.language.readError ? lm.readFailed : vc.language.saveStatus === 'saved' ? lm.saved : '';
+}
+
+/** One frame's plan header, Settings and More menus, and temporary panels. */
+export class ProgressShell {
+  private key = '';
+  private panel: SurfacePanel | null = null;
+  private closePanel: ((kind: SurfacePanel) => void) | undefined;
+  private setPanel(panel: SurfacePanel | null) {
+    const previous = this.panel;
+    this.panel = panel;
+    if (previous && previous !== panel) this.closePanel?.(previous);
+  }
+  /** The part of the reading key that is not the plan: what the OpenSpec panel lives and dies with. */
+  private base = '';
+  private menu: ReturnType<typeof moreMenu> | null = null;
+  private settings: ReturnType<typeof moreMenu> | null = null;
+  private focus: 'heading' | 'more' | 'settings' | 'document' | 'document-heading' | null = null;
+  /** Preview completions was chosen: the unavailable note, if that is what List shows, takes focus once. */
+  private noteFocus = false;
+  private previousView: Exclude<DetailView, 'document'> = 'list';
+  /** The board paints a Settings gear of its own; the rail's Settings is an entry of More. */
+  private board = false;
+  /** The control that opened the panel shown, which Back and Escape return focus to. */
+  private opener: 'more' | 'settings' = 'settings';
+  /** This paint's view change, as the segments use it: More switches to List through it. */
+  private go: ((view: DetailView) => void) | null = null;
+  private review: { key: string; revision: number | null } | null = null;
+  private newHistory = false;
+  reset(keepSetup = false, keepOpenSpec = false) {
+    // Same-reading data refreshes (including capture changes) keep Setup usable.
+    // Reconcile still closes Setup and More if the account, authority or selection changes.
+    // The OpenSpec panel belongs to the session and the worktree, not to the plan, so a refresh or a plan appearing keeps it too:
+    // the reading ends only when its own context does.
+    const keepChanges = this.panel === 'openspec' && (keepSetup || keepOpenSpec);
+    if (keepSetup && this.panel === 'setup') this.closePanel?.('setup');
+    else if (!keepChanges) { this.setPanel(null); this.closePanel = undefined; }
+    if (!keepSetup) { this.key = ''; this.menu?.dispose(); this.menu = null; this.settings?.dispose(); this.settings = null; }
+    this.review = null; this.newHistory = false; this.focus = null; this.previousView = 'list'; this.go = null;
+  }
+  get activePanel() { return this.panel; }
+  /** An action that opens a surface panel for this reading, as the Settings menu does; it does nothing once the reading changes. */
+  panelOpener<U>(vc: ViewContext<U>, kind: SurfacePanel, openPanel?: (kind: SurfacePanel) => void) {
+    const key = this.key, from = this.board ? 'settings' : 'more';
+    return () => this.open(vc, kind, key, openPanel, from);
+  }
+  /** Reconcile selection before callers decide which view is active, not only during paint. */
+  reconcile<U>(vc: ViewContext<U>, plan: PlanView | null, options: { board?: boolean; scope?: string } = {}) {
+    const base = JSON.stringify([vc.ctx.connection?.account, vc.identity, options.board ? null : vc.session?.id, options.scope]);
+    const key = JSON.stringify([vc.ctx.connection?.account, vc.identity, options.board ? null : vc.session?.id, options.scope, plan?.key]);
+    if (key !== this.key) { this.reset(false, base === this.base); this.key = key; this.base = base; }
+    this.board = !!options.board;
+    // The reading the overlays belong to: a change of it closes whatever is open (docs/ui.md Overlays).
+    vc.overlay.setReading(this.key);
+  }
+  showView<U>(vc: ViewContext<U>) { this.setPanel(null); vc.setUi({}); }
+  visit(view: DetailView, next: DetailView) {
+    if (next === 'document' && view !== 'document') {
+      this.previousView = view;
+      this.focus = 'document-heading';
+    }
+  }
+  documentBack(change: (view: DetailView) => void) {
+    return () => { this.focus = 'document'; change(this.previousView); };
+  }
+  switchView(view: DetailView, change: (view: DetailView) => void, locale: string, filter?: ListFilter) {
+    const key = this.key;
+    const go = (next: DetailView) => { if (this.key === key) { this.visit(view, next); change(next); } };
+    this.go = go;
+    return surfaceViewSwitch(view, go, locale, this.newHistory, filter);
+  }
+  reviewedThrough(revision: number | null) { if (this.review && revision !== null) this.review.revision = revision; }
+  /** Called after root replacement, not before (focus must land on a connected control). */
+  afterPaint(root: HTMLElement) {
+    if (this.menu && !root.contains(this.menu.root)) { this.menu.dispose(); this.menu = null; }
+    if (this.settings && !root.contains(this.settings.root)) { this.settings.dispose(); this.settings = null; }
+    this.menu?.refresh();
+    this.settings?.refresh();
+    if (this.noteFocus) {
+      this.noteFocus = false;
+      root.querySelector<HTMLElement>('[data-testid="preview-unavailable"]')?.focus({ preventScroll: true });
+    }
+    const target = this.focus && {
+      heading: '[data-testid="surface-panel-heading"]', more: '[data-testid="more-trigger"]', settings: '[data-testid="settings-trigger"]',
+      document: '[data-testid="plan-view-document"] button', 'document-heading': '[data-testid="document-heading"]',
+    }[this.focus];
+    this.focus = null;
+    if (target) root.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
+  }
+  private open<U>(vc: ViewContext<U>, kind: SurfacePanel, key: string, openPanel: ((kind: SurfacePanel) => void) | undefined, from: 'more' | 'settings') {
+    if (this.key !== key) return;
+    // One overlay at a time: a temporary panel replaces the summary dialog. The panel takes focus.
+    vc.overlay.close(SUMMARY_DIALOG, false);
+    this.opener = kind === 'sessions' ? 'more' : from;
+    this.setPanel(kind); this.focus = 'heading'; openPanel?.(kind); vc.setUi({});
+  }
+  /**
+   * The rail's OpenSpec changes: the stage board of the session's worktree as a temporary panel, or, with a change open,
+   * back to the stage board. Back and Escape return to More, as for Sessions.
+   */
+  private openOpenSpec<U>(vc: ViewContext<U>, key: string) {
+    if (this.key !== key || !vc.openspec?.available) return;
+    vc.overlay.close(SUMMARY_DIALOG, false);
+    this.opener = 'more';
+    // The reading is shown before the panel is, so the panel's own close (a replaced panel) retires it.
+    vc.openspec.show(vc.directory);
+    this.setPanel('openspec'); this.focus = 'heading'; vc.setUi({});
+  }
+  /** Copy update or Handoff note: the controller loads it; the dialog draws it for this reading. */
+  private openSummary<U>(vc: ViewContext<U>, plan: PlanView, summary: SummaryView, mode: SummaryMode, key: string) {
+    if (this.key !== key) return;
+    // The view of this paint may be stale (a background poll moved the reading on): try the fresh one
+    // once. If that refuses too, nothing opens and focus stays on More; never a blank dialog.
+    if (!summary.open(mode, MORE_TRIGGER) && !vc.summary(plan)?.open(mode, MORE_TRIGGER)) return;
+    // One overlay at a time: the dialog replaces an open temporary panel, whose teardown runs. The
+    // dialog heading takes focus as on any summary open, so no panel focus is left pending.
+    this.setPanel(null); this.focus = null;
+    vc.overlay.open({ id: SUMMARY_DIALOG, kind: 'dialog', opener: MORE_TRIGGER });
+  }
+  /**
+   * The summary dialog of this paint, or null. The controller holds the preview and the owner holds
+   * the dialog's open state; they agree here. A dialog the owner has closed (Close, Escape, a change
+   * of reading) retires the controller's preview, and a preview the controller no longer holds closes
+   * the dialog without moving focus.
+   */
+  private summaryDialog<U>(vc: ViewContext<U>, summary: SummaryView | null, t: ReturnType<typeof shellCopy>) {
+    const overlay = vc.overlay, state = summary?.preview ?? null;
+    // The controller no longer holds a preview: the dialog goes, and the owner's own rules decide about focus.
+    if (!summary || !state) { if (overlay.isOpen(SUMMARY_DIALOG)) overlay.close(SUMMARY_DIALOG, true); return null; }
+    // The owner has no dialog open: retire the preview silently (no focus move, no extra paint).
+    if (!overlay.isOpen(SUMMARY_DIALOG)) { summary.retire(); return null; }
+    // The dialog's Close and Escape close the owner's state only; the controller's preview goes with it,
+    // silently, because the owner returns focus under its own rules.
+    const owner: OverlayOwner = { ...overlay, close: (id, returnFocus) => { summary.retire(); return overlay.close(id, returnFocus); } };
+    return dialogPanel(owner, {
+      id: SUMMARY_DIALOG, title: state.mode === 'progress' ? t.progressTitle : t.handoffNote, closeLabel: say('Close', vc.env.locale),
+      body: summaryBody(summary, state, vc.env.locale),
+      testIds: { root: 'summary-preview', heading: 'summary-heading', close: 'summary-close', body: 'summary-body' },
+      className: 'ap-summary',
+    });
+  }
+  /** Shows List, as choosing its segment does, with the completion preview open when it can be. */
+  private previewCompletions<U>(vc: ViewContext<U>, plan: PlanView, offer: CompletionOffer, key: string) {
+    if (this.key !== key) return;
+    // Already on List, or the offer changed between click and paint: the unavailable note, when it is
+    // the result, takes focus so the choice is never a silent no-op. A preview that opens keeps More.
+    this.noteFocus = true;
+    if (offer.state === 'available' && vc.reading) {
+      const saved = vc.reading.current()?.preview;
+      if (saved?.revision !== plan.revision || saved.token !== offer.token) vc.reading.set({ preview: { revision: plan.revision, token: offer.token, selected: [] } });
+    }
+    this.setPanel(null);
+    if (this.go) this.go('list'); else vc.setUi({});
+  }
+  settingsButton<U>(vc: ViewContext<U>, openPanel?: (kind: SurfacePanel) => void) {
+    const t = shellCopy(vc.env.locale), key = this.key;
+    const languageStatus = languageStatusOf(vc);
+    const options = {
+      label: t.settings, settings: true, onOpen: () => this.menu?.close(),
+      items: [{ id: 'language', label: t.language + ' ›' }, { id: 'setup', label: t.setup }, { id: 'troubleshooting', label: t.troubleshooting }],
+      onSelect: (id: string) => { if (id === 'setup' || id === 'troubleshooting') this.open(vc, id, key, openPanel, 'settings'); },
+      languageLabel: t.language, automatic: t.automatic, unsupported: t.unsupported, languageStatus, language: vc.language,
+    };
+    const settings = this.settings ??= moreMenu(options);
+    settings.setOptions(options);
+    const holder = testid(el('div', 'ap-actions-hold'), 'surface-settings');
+    settings.mount(holder);
+    return holder;
+  }
+  paint<U>(root: HTMLElement, vc: ViewContext<U>, plan: PlanView | null, options: {
+    board?: boolean; scope?: string; picker?: HTMLElement | null;
+    /** Board Archived plans: a historical reading keeps its lifecycle badge and no state word. */
+    archived?: boolean;
+    /** Rail only: its More (with Hide quiet plans and Settings, also without a plan) goes into `railActions`. */
+    railActions?: HTMLElement;
+    /** Rail only: runs when Setup or Troubleshooting is chosen from Settings, after the panel opens. */
+    openPanel?: (kind: SurfacePanel) => void;
+    /** Board search: the selection's own freshness observation. Otherwise the current list row's. */
+    turn?: TurnObservationView | null;
+    renderPanel: (kind: SurfacePanel) => HTMLElement;
+    closePanel?: (kind: SurfacePanel) => void;
+  }) {
+    this.reconcile(vc, plan, options);
+    this.closePanel = options.closePanel;
+    const key = this.key;
+    const t = shellCopy(vc.env.locale);
+    // OpenSpec changes: only on the rail, only while the service advertises it. A panel whose reading is gone closes.
+    const openspec = options.railActions && vc.openspec?.available ? vc.openspec : null;
+    if (this.panel === 'openspec' && (!openspec || !openspec.checked)) this.setPanel(null);
+    // With a change open the plan's own rows, its summary dialog and its cancellation are absent; the plan header stays.
+    const planRows = !!plan && !openspec?.changeOpen;
+    const detail = plan ? vc.detail(plan) : null;
+    const cancellation = planRows ? vc.cancelPlan(plan) : null;
+    const ready = detail?.state === 'ready' && detail.value.revision === plan?.revision ? detail.value : null;
+    const rail = !!options.railActions;
+    const items: MoreMenuItem[] = [], runs = new Map<string, () => void>();
+    const add = (id: string, label: string, run: () => void, extra: Partial<MoreRow> = {}) => { items.push({ id, label, ...extra }); runs.set(id, run); };
+    const separate = () => { if (items.length && !('separator' in items[items.length - 1]!)) items.push({ separator: true }); };
+    const summary = planRows ? vc.summary(plan) : null;
+    if (planRows) {
+      if (summary) {
+        add('summary-progress', t.copyUpdate, () => this.openSummary(vc, plan, summary, 'progress', key));
+        add('summary-handoff', t.handoffNote, () => this.openSummary(vc, plan, summary, 'handoff', key));
+      }
+      const offer = ready ? completionOffer(vc.env, vc.reading, ready, dependencyTasksOf(plan, ready)) : NO_OFFER;
+      if (offer.state !== 'none') add('preview-completions', t.previewCompletions, () => this.previewCompletions(vc, plan, offer, key));
+      const count = participants(plan, ready).length;
+      add('sessions', t.sessions, () => this.open(vc, 'sessions', key, undefined, 'more'), count > 1 ? { value: displayCount(count, vc.env.locale) } : {});
+    }
+    // After Sessions and before the separator when a plan shows its rows; first, then a separator, when it does not.
+    if (openspec) add('openspec', openspec.entryText(vc.env.locale).entry, () => this.openOpenSpec(vc, key), { description: openspec.entryText(vc.env.locale).hint });
+    if (rail) {
+      // The quiet choice and Settings belong to the rail's More, with or without a plan.
+      separate();
+      add('quiet-plan-filter', t.hideQuiet, () => { void vc.quiet.choose(!vc.quiet.hide); }, { checked: vc.quiet.hide, disabled: vc.quiet.saving, description: quietAbout(vc) });
+      const panel = (kind: 'setup' | 'troubleshooting') => runs.set(kind, () => this.open(vc, kind, key, options.openPanel, 'more'));
+      panel('setup'); panel('troubleshooting');
+      items.push({ id: 'settings', label: t.settings, items: [{ id: 'language', label: t.language + ' ›' }, { id: 'setup', label: t.setup }, { id: 'troubleshooting', label: t.troubleshooting }] });
+    }
+    if (cancellation?.eligible && !cancellation.confirmation) { if (rail) separate(); add('finish-cancelled', cancelCopy(vc.env.locale).action, cancellation.open); }
+    const reviewKey = options.board && plan && vc.read && vc.ctx.features?.deviceStorage === true ? JSON.stringify([key, vc.read.storeId, vc.read.binding, vc.refreshSerial]) : null;
+    if (reviewKey && this.review?.key !== reviewKey) {
+      this.review = { key: reviewKey, revision: this.review?.revision ?? null };
+      const identity = { integrationAccount: vc.ctx.connection?.account || null, storeId: vc.read!.storeId, binding: vc.read!.binding, source: plan!.sourceId, plan: plan!.id };
+      void new CheckpointStore(vc.storage, () => vc.ctx.features?.deviceStorage === true).read(identity).then(saved => {
+        if (this.key !== key || this.review?.key !== reviewKey) return;
+        const revision = saved.state === 'saved' ? saved.revision : null;
+        if (this.review.revision !== revision) { this.review.revision = revision; vc.setUi({}); }
+      });
+    }
+    this.newHistory = !!(plan && reviewKey && this.review?.revision != null && this.review.revision < plan.revision);
+    const holder = testid(el('div', 'ap-actions-hold'), 'surface-more');
+    if (plan || rail) {
+      const languageStatus = rail ? languageStatusOf(vc) : '';
+      const menuOptions: Parameters<typeof moreMenu>[0] = { label: t.more, items, onOpen: () => this.settings?.close(), onSelect: id => runs.get(id)?.(), languageLabel: t.language, automatic: t.automatic, unsupported: t.unsupported, languageStatus, language: vc.language };
+      const menu = this.menu ??= moreMenu(menuOptions);
+      menu.setOptions(menuOptions);
+      menu.mount(options.railActions ?? holder);
+    }
+    if (plan) {
+      const language = resolveLanguage('auto', vc.env.locale);
+      const s = summarize(plan, ready);
+      // The report's state for this plan only (docs/ui.md Plan status word): never the session or
+      // board inbox count, live activity or a reply cached for another plan/cleanup generation.
+      const owner = vc.detailPlan(plan);
+      const status = options.archived ? null : planStatus(plan, {
+        now: vc.env.now, inbox: vc.inbox,
+        detail: detail?.state === 'ready' && owner ? { value: detail.value, cleanupRev: owner.cleanup?.revision ?? 0 } : null,
+      });
+      // Rail: the linked chips share the headline line (label, count, chips); board: the meta line.
+      const linked = linkedWorkChips(plan, vc.env);
+      const lead = status ? planStatusLine(status, s, language, options.railActions ? linked : null) : null;
+      const head = planHeader(plan, vc.env, 'h2', { picker: options.picker, actions: options.railActions ? null : holder, lead, titleSlot: options.railActions ?? null });
+      head.dataset.testid = 'surface-header';
+      // Rail has no location row. Board keeps location and the gated main-session action.
+      const meta = head.querySelector<HTMLElement>('.ap-meta')!;
+      meta.replaceChildren();
+      if (options.board) {
+        meta.append(el('span', '', planLocation(plan, vc.live, vc.env.boundSource, vc.env.locale)), el('span', '', say('Main session', vc.env.locale)));
+        const nav = navButton(plan, plan.ownerSessionId, coverageFor(plan.ownerSessionId, plan.directory, vc.live), vc.env); if (nav) meta.append(nav);
+      }
+      const quiet = quietAge(plan, vc.env);
+      if (quiet) meta.append(quiet);
+      else if (plan.lifecycle === 'active' && vc.env.now - Date.parse(plan.reportedAt) > 3_600_000) meta.append(age(plan.reportedAt, vc.env, say('Updated ', vc.env.locale)));
+      const span = planSpanLabel(plan, ready, vc.env.locale);
+      if (span) meta.append(span);
+      // A closed plan's span arrives with its task detail: its line is held while detail loads, so
+      // the header keeps its height. A failed read releases it (no blank line is left behind).
+      else if (plan.lifecycle !== 'active' && !ready && detail?.state !== 'error') meta.dataset.reserve = '';
+      if (plan.sourceId !== vc.env.boundSource) meta.append(warningBadge(say('From another OpenCode setup', vc.env.locale), 'info'));
+      if (vc.env.unverifiedSources.has(plan.sourceId)) meta.append(warningBadge(say('OpenCode install not connected', vc.env.locale)));
+      if (linked && !(lead && options.railActions)) meta.append(linked);
+      markLineStarts(meta);
+      // Turn observation (docs/ui.md): only for a current successful reading with recording on.
+      const turn = !vc.failure && vc.read?.captureEnabled !== false ? turnObservationFor(plan, options.turn === undefined ? plan.turnObservation : options.turn) : null;
+      if (turn) head.append(testid(el('p', 'ap-note ap-turn-note', turnObservationText(turn, vc.env.locale)), 'turn-observation'));
+      root.append(head);
+      // With a headline, the bar stands alone: the header's count is its only fraction. No counts
+      // line follows it; the bar's name states every per-state count (not started once detail is
+      // known; the progress denominator already excludes skipped tasks).
+      const pending = ready ? Math.max(0, s.total - s.done - s.working - s.blocked) : null;
+      const progress = testid(progressBlock(s, false, language, !lead, pending), 'plan-progress');
+      if (progress.childElementCount) root.append(progress);
+      const dialog = this.summaryDialog(vc, summary, t);
+      if (dialog) root.append(dialog);
+    }
+    const confirmation = cancellation?.confirmation;
+    if (confirmation) {
+      const copy = cancelCopy(vc.env.locale);
+      const box = testid(el('section', 'ap-panel'), 'plan-cancel-confirmation');
+      const heading = el('h3', 'ap-h', copy.heading(confirmation.title));
+      heading.id = 'ap-plan-cancel-heading';
+      box.setAttribute('aria-labelledby', heading.id);
+      box.append(heading, el('p', '', copy.explain));
+      const actions = el('div', 'ap-row');
+      button(actions, 'plan-cancel-keep', copy.keep, confirmation.keep, 'outline', confirmation.pending);
+      button(actions, 'plan-cancel-confirm', copy.action, () => { void confirmation.confirm(); }, 'destructive', confirmation.pending);
+      box.append(actions);
+      if (confirmation.pending) {
+        const status = el('p', 'ap-note', copy.pending);
+        status.setAttribute('role', 'status'); box.append(status);
+      }
+      box.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !confirmation.pending) { e.preventDefault(); e.stopPropagation(); confirmation.keep(); }
+      });
+      root.append(box);
+    }
+    if (!this.panel) return false;
+    const kind = this.panel;
+    const box = testid(el('section', 'ap-panel ap-surface-panel'), `surface-panel-${kind}`);
+    const panelName = kind === 'openspec' ? vc.openspec?.entryText(vc.env.locale).entry ?? '' : t[kind];
+    if (kind === 'openspec') box.dataset.openspec = '';
+    box.setAttribute('aria-label', panelName);
+    const back = () => { if (this.key !== key) return; this.setPanel(null); this.focus = this.opener; vc.setUi({}); };
+    button(box, 'surface-panel-back', t.back, back, 'ghost');
+    const h = testid(el('h2', 'ap-h', panelName), 'surface-panel-heading'); h.tabIndex = -1;
+    box.append(h, options.renderPanel(kind));
+    box.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented && !(e.target as Element).closest('[role="menu"],[role="listbox"]')) { e.preventDefault(); back(); } });
+    root.append(box);
+    return true;
+  }
+}
+
+/**
+ * The body of the summary dialog, opened from More (Copy update, Handoff note). Plain selectable
+ * Markdown; async state and all action authority stay in the controller. The dialog's own Close
+ * button is in its heading row. No sentence restates a control: the status line speaks only of
+ * loading, failure and copying.
+ */
+function summaryBody(view: SummaryView, state: NonNullable<SummaryView['preview']>, locale: InterfaceLanguage) {
+  const action = (parent: HTMLElement, id: string, label: string, run: () => void, disabled = false) => {
+    const holder = button(parent, id, label, run, 'outline', disabled);
+    // Hooks and focus belong to the native control, not the kit's wrapper.
+    delete holder.dataset.testid;
+    const control = holder.querySelector('button');
+    if (control) control.dataset.testid = id;
+    return control;
+  };
+  const out: HTMLElement[] = [];
+  const status = testid(el('p', 'ap-note ap-summary-status', state.status || state.message), 'summary-status');
+  // Settled copy feedback is announced by the frame, not by each replacement of this line.
+  if (!state.status || state.copying) {
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
+    status.setAttribute('aria-atomic', 'true');
+  }
+  out.push(status);
+  if (state.status && state.message) out.push(el('p', 'ap-note', state.message));
+  if (state.text !== null) {
+    const text = testid(el('textarea', 'ap-summary-text'), 'summary-text');
+    text.setAttribute('aria-label', say('Markdown preview (read-only)', locale));
+    text.readOnly = true; text.value = state.text; text.rows = 12; text.spellcheck = false;
+    text.dataset.generation = String(state.generation);
+    out.push(text);
+  }
+  const controls = el('div', 'ap-row');
+  action(controls, 'summary-copy', say('Copy Markdown', locale), view.copy, state.text === null || state.copying);
+  if (state.canRetry) action(controls, 'summary-retry', say('Retry', locale), view.retry);
+  if (state.canSummaryOnly) action(controls, 'summary-only', say('Preview summary only', locale), view.summaryOnly);
+  out.push(controls);
+  return out;
+}

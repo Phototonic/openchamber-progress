@@ -97,7 +97,7 @@ function controller(board = false, beforeUiChange?: (previous: Ui, next: Ui) => 
   };
   const guest = startGuest(spec, { page, host, stubs: {
     'ui/shared/setup.ts': real => ({ retireSetupSteps() { setupRetirements++; real.retireSetupSteps(); } }),
-    'ui/shared/components.ts': real => ({
+    'ui/shared/reading-ui.ts': real => ({
       retireReadingUi() { infoPaints.push({ kind: 'retire' }); real.retireReadingUi(); },
       beginInfoPaint(root: object) { infoPaints.push({ kind: 'begin', root }); real.beginInfoPaint(root); },
       commitInfoPaint(root: object) { assert.equal(view(), root, 'dispose previous handles after root replacement'); infoPaints.push({ kind: 'commit', root }); real.commitInfoPaint(root); },

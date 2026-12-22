@@ -2,7 +2,8 @@
 // context, all from one consistent picture. With an interaction binding it draws on the shared canvas; without one it
 // stays the read-only, natively scrolled view, whose scroll position and pending focus it keeps.
 import { canAssumeCompletion } from './completion-preview.ts';
-import { appendCompletionResults, button, el, testid } from './components.ts';
+import { appendCompletionResults } from './completion-view.ts';
+import { button, el, testid } from './components.ts';
 import { MAP_FRAME_PADDING, type MapCanvas } from './dependency-map-canvas.ts';
 import { COPY, EN, mapCount, mapNumber } from './dependency-map-copy.ts';
 import { arrowCue, arrowCuesEligible, arrowFlowCount, arrowLayer, arrowPaths, mark, markOf, PAD, SVG } from './dependency-map-drawing.ts';

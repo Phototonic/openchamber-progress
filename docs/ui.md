@@ -43,7 +43,10 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `app.ts`, `refresh.ts` | Frame lifecycle, caches, refresh and repaint |
 | `adapter.ts`, `source.ts` | Wire validation (only here) and paged reads |
 | `model.ts`, `progress-projection.ts`, `dependency-derivation.ts`, `readiness.ts` | Pure view model and readiness |
-| `components.ts`, `primitives.ts`, `overlay.ts`, `*style.ts`, `phone-layout.ts` | DOM pieces and styles |
+| `components.ts`, `primitives.ts`, `overlay.ts`, `*style.ts`, `phone-layout.ts` | Small DOM pieces and styles |
+| `progress-shell.ts`, `reading-ui.ts` | Frame around a plan: menus, panels, open explanations |
+| `plan-detail.ts`, `plan-header.ts`, `plan-links.ts`, `task-rows.ts`, `completion-view.ts` | One plan's task list, heading, sessions and rows |
+| `document-view.ts`, `history-view.ts`, `notices.ts`, `view-copy.ts` | Document, History, loading and failure notices, and their words |
 | `live.ts`, `scope.ts`, `census*.ts`, `runs.ts`, `subagents.ts` | Host sessions, placement and sub-agents |
 | `dependency-map*.ts` | Map logic, layout, interaction and renderer |
 | `search*.ts`, `cleanup*.ts`, `inbox*.ts`, `change-digest*.ts`, `capture-comparison*.ts`, `return-summary*.ts`, `summary.ts` | One feature each: logic, and its view where split |

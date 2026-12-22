@@ -1,6 +1,7 @@
 // Needs you inbox presentation: the board's compact section and the rail's footer entry and sheet.
 // Read-only: no control here changes a task, a plan, the host session or the session-action pin. Only fixed copy is translated, never reported text.
-import { ATTENTION_HOOKS, button, el, revealCurrentTask, testid, type Env } from './components.ts';
+import { ATTENTION_HOOKS, button, el, testid, type Env } from './components.ts';
+import { revealCurrentTask } from './task-rows.ts';
 import { absoluteTime, clockTime, elapsedText, formatCount } from './format.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { scopeInbox, type InboxModel, type InboxPanel } from './inbox.ts';

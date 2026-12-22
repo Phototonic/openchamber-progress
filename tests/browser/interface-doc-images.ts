@@ -158,7 +158,7 @@ try {
   await wait('page', `d.documentElement.lang==='en'&&d.querySelector('[data-testid="search-counts"]')?.textContent==='Found 1 plan, 1 matching task.'`);
   await click('page', 'button.ap-hit-task[data-testid^="search-task-"]');
   // Search's established reveal opens ancestor folds and focuses the canonical List row;
-  // it deliberately does not expand the task's own details (components.ts revealTask).
+  // it deliberately does not expand the task's own details (task-rows.ts revealTask).
   await wait('page', `d.activeElement?.dataset.testid==='item-task-b'`);
   await shot('page', 'board-search');
   await evaluate(`qa.session=null;qa.ready()`);

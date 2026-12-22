@@ -12,7 +12,7 @@
 import type { ChangeIdentity, ChangeReply, ChangesReply, ChangeSummary, Completeness, EvidenceReply, PlanRef, StoreList } from '../../shared/openspec.ts';
 import type { Envelope } from '../../shared/progress.ts';
 import { openSpecEnabled } from './adapter.ts';
-import { surfaceViewSwitch } from './components.ts';
+import { surfaceViewSwitch } from './plan-header.ts';
 import type { DetailView } from './default-view.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { resolveLanguage } from './i18n.ts';

@@ -5,7 +5,8 @@
 // optional handoff) and Task (task status explicitly reported in this plan). A section exists only
 // with a plan in scope and something useful to show. Words and shapes carry each state; colour only
 // reinforces it. No label here expires: the frame ticker only moves relative time text.
-import { age, el, info, testid, type Env } from './components.ts';
+import { age, el, testid, type Env } from './components.ts';
+import { info } from './reading-ui.ts';
 import { icon, warningLine, type WarningTone } from './primitives.ts';
 import { absoluteTime, elapsedText, formatCount, plural } from './format.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';

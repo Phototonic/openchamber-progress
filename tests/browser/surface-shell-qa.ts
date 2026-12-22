@@ -6,7 +6,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
-import { failureCopy, shellCopy } from '../../ui/shared/components.ts';
+import { failureCopy } from '../../ui/shared/notices.ts';
+import { shellCopy } from '../../ui/shared/plan-header.ts';
 import { managedCopy } from '../../ui/shared/managed-copy.ts';
 import { setupStatusTail } from '../../ui/shared/setup.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';

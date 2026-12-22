@@ -134,9 +134,9 @@ test('every InterfaceLanguage-typed catalog includes Simplified Chinese', () => 
 test('1.4.0 Chinese inbox, delegation and Setup copy preserves reported-state boundaries', () => {
   assert.equal(inboxCopy('zh-CN').heading, '需要你处理');
   assert.match(inboxCopy('zh-CN').alsoNote, /其他受阻任务/);
-  const components = readFileSync(new URL('../../ui/shared/components.ts', import.meta.url), 'utf8');
-  assert.ok(components.includes("'Next sub-agent will take this': '下一个子智能体将接手此任务'"));
-  assert.ok(components.includes('工作尚未开始，也尚未分配子智能体。'));
+  const copy = readFileSync(new URL('../../ui/shared/view-copy.ts', import.meta.url), 'utf8');
+  assert.ok(copy.includes("'Next sub-agent will take this': '下一个子智能体将接手此任务'"));
+  assert.ok(copy.includes('工作尚未开始，也尚未分配子智能体。'));
   const zh = managedStepCopy('zh-CN'), en = managedStepCopy('en');
   assert.deepEqual(Object.keys(zh.stages).sort(), Object.keys(en.stages).sort());
   assert.deepEqual(Object.keys(zh.errors).sort(), Object.keys(en.errors).sort());

@@ -9,7 +9,7 @@ function fixture() {
   const writes: string[] = [], selects: any[] = [];
   let resolve!: () => void;
   const held = new Promise<void>(done => { resolve = done; });
-  const { page, internals } = loadUi('ui/shared/components.ts', {
+  const { page, internals } = loadUi('ui/shared/plan-detail.ts', {
     globals: { navigator: { clipboard: { writeText: (text: string) => { writes.push(text); return held; } } } },
     stubs: { '@openchamber/sdk/ui': real => ({ mountSelect(root: FakeElement, options: unknown) { selects.push(options); return real.mountSelect(root, options); } }) },
   });

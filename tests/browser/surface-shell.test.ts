@@ -12,7 +12,7 @@ import * as quiet from '../../ui/shared/quiet-plans.ts';
 /** The real shell on the fake page. `menus` and `dialogs` are the options its menus and dialogs were last given. */
 function fixture(locale = 'en', saved: number | null = null) {
   const page = surfacePage(), { menus, stub } = recordMenus(), checkpointReads: unknown[] = [], dialogs: any[] = [];
-  const ui = loadUi('ui/shared/components.ts', { page, stubs: {
+  const ui = loadUi('ui/shared/progress-shell.ts', { page, stubs: {
     'ui/shared/overlay.ts': real => ({ dialogPanel(owner: unknown, options: any) { dialogs.push({ owner, options }); return real.dialogPanel(owner, options); } }),
     'ui/shared/change-digest-checkpoint.ts': () => ({ CheckpointStore: class { async read(identity: unknown) { checkpointReads.push(identity); return saved === null ? { state: 'absent' } : { state: 'saved', revision: saved }; } } }),
     'ui/shared/primitives.ts': stub,
@@ -35,7 +35,7 @@ function fixture(locale = 'en', saved: number | null = null) {
     page.root.replaceChildren(root);
     return { root, opened };
   };
-  return { page, shell, vc, plan, menus, paint, options, closed, checkpointReads, exports: ui.exports, dialogs, opened,
+  return { page, shell, vc, plan, menus, paint, options, closed, checkpointReads, internals: ui.internals, dialogs, opened,
     back() { page.root.querySelector('[data-testid="surface-panel-back"] button')!.click(); },
     /** The control the shell focuses once this paint is on the page. */
     focusAfter(painted: { root: FakeElement }) { shell.afterPaint(painted.root); return page.document.activeElement.dataset.testid; } };
@@ -163,7 +163,7 @@ test('rail can mount the checked quiet filter without a selected plan or a menu'
   let choice: boolean | null = null;
   f.vc.quiet.choose = (hide: boolean) => { choice = hide; };
   f.paint();
-  const quiet = f.exports.quietCheck(f.vc);
+  const quiet = f.internals.quietCheck(f.vc);
   const control = quiet.hook('quiet-plan-filter');
   assert.equal(control.checked, true);
   control.click();
@@ -265,13 +265,13 @@ test('shell reconciliation retires another plan panel before view visibility is 
 test('narrow default uses an allocated viewport, not a hidden frame provisional width', () => {
   const f = fixture();
   f.page.window.innerWidth = 280;
-  assert.equal(f.exports.narrowSurface(), true);
+  assert.equal(f.internals.narrowSurface(), true);
   (f.page.window as any).frameElement = { getBoundingClientRect: () => ({ width: 0 }) };
-  assert.equal(f.exports.narrowSurface(), false);
+  assert.equal(f.internals.narrowSurface(), false);
   (f.page.window as any).frameElement = { getBoundingClientRect: () => ({ width: 280 }) };
-  assert.equal(f.exports.narrowSurface(), true);
+  assert.equal(f.internals.narrowSurface(), true);
   f.page.window.innerWidth = 390;
-  assert.equal(f.exports.narrowSurface(), false);
+  assert.equal(f.internals.narrowSurface(), false);
 });
 const barOf = (root: FakeElement) => root.hook('progress-bar')!;
 for (const locale of ['en', 'ru', 'zh-CN'] as const) test(`no counts line: the bar's name states every per-state count once detail is known (${locale})`, () => {

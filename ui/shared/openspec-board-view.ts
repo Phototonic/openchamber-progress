@@ -9,7 +9,8 @@ import {
   INCOMPLETE_REASONS, ROUTE_REASONS, isPlainVersion, isVersionCheckFailure,
   type ChangeIdentity, type ChangeSummary, type Completeness, type Gap, type ReasonCode, type RouteInfo, type RouteReason, type StageOrUnknown, type VersionCheckFailure,
 } from '../../shared/openspec.ts';
-import { button, el, loadingBlock, markLineStarts, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
+import { button, el, markLineStarts, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
+import { loadingBlock } from './notices.ts';
 import { absoluteTime } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { icon } from './primitives.ts';
