@@ -174,10 +174,11 @@ test('an archived change is found again: the one the path names, else the active
     await f.settle();
     return (f.take('change')[0]?.request as any)?.identity ?? null;
   };
-  const old = wt('two', '2026-01-01-two'), late = wt('two', '2026-03-01-two');
+  const old = wt('two', '2026-01-01-two'), late = wt('two', '2026-03-01-two'), undated = wt('two', 'two');
   const active = `${DIR}/openspec/changes/two/tasks.md`, archived = `${DIR}/openspec/changes/archive/2026-01-01-two/tasks.md`;
-  same(await pick(active, [old, wt('two')]), wt('two'));
-  same(await pick(active, [old, late]), late);
+  // In the service's order: the active one, then the newest archive date, an entry without a date last.
+  same(await pick(active, [wt('two'), old]), wt('two'));
+  same(await pick(active, [late, old, undated]), late);
   same(await pick(archived, [wt('two'), late, old]), old);
   assert.equal(await pick(archived, [wt('two'), late]), null);
 });
@@ -210,6 +211,23 @@ test('an answer the reader no longer waits for opens nothing: another plan, anot
     assert.equal(g.opened(), 0);
     assert.equal(f.reading.shown, 'none');
     assert.equal(f.state.notified.length, 0);
+  }
+});
+
+test('opening OpenSpec or a change by hand drops the plan\'s change still being looked for', async () => {
+  for (const by of ['menu', 'menu again', 'row'] as const) {
+    const f = shellFixture();
+    if (by !== 'menu') { f.reading.show(DIR); f.take('changes')[0]!.resolve(ok(listReply(['one', 'two']))); await f.settle(); }
+    const g = follow(f), asked = f.take('changes').at(-1)!;
+    assert.equal((asked.request as any).named, 'two');
+    assert.equal(f.reading.seekingFor('src/p'), true);
+    if (by === 'row') { f.reading.render('en'); f.slots.stage!.at(-1).calls.chooseChange(wt('one')); } else f.reading.show(DIR);
+    assert.equal(asked.live(), false, by);
+    assert.equal(f.reading.seekingFor('src/p'), false, by);
+    asked.resolve(ok(listReply(['two'])));
+    await f.settle();
+    assert.equal(g.opened(), 0, by);
+    assert.equal(f.reading.shown, by === 'row' ? 'change' : 'stage', by);
   }
 });
 

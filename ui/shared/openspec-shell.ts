@@ -335,8 +335,8 @@ export interface PlanChange { directory: string; name: string; target: RecordedT
 /** Of the changes with this name: the archived one the path names, else the active one, else the one archived last. */
 function planChangeRow(target: RecordedTarget, rows: readonly ChangeSummary[]): ChangeSummary | null {
   if (target.kind === 'archive') return rows.find(row => row.identity.archive === target.entry) ?? null;
-  const own = rows.filter(row => row.identity.name === target.name);
-  return own.find(row => row.identity.archive === null) ?? own.sort((a, b) => a.identity.archive! < b.identity.archive! ? 1 : -1)[0] ?? null;
+  // The service names the active one first, then the archived ones, the newest archive date first.
+  return rows.find(row => row.identity.name === target.name) ?? null;
 }
 
 export class OpenSpecReading {
@@ -570,8 +570,11 @@ export class OpenSpecReading {
    */
   show(directory: string | null): void {
     if (this.disposed || !this.available) return;
+    // The reader chose for themselves: a plan's change still being looked for must not replace it.
+    const sought = this.seeking !== null;
+    this.seeking = null;
     if (this.shownKind === 'change') { this.change = null; this.shownKind = 'stage'; this.readWaitingList(); this.hooks.changed(); return; }
-    if (this.shownKind === 'stage') return;
+    if (this.shownKind === 'stage') { if (sought) this.hooks.changed(); return; }
     this.begin(directory);
     this.hooks.changed();
   }
@@ -668,6 +671,7 @@ export class OpenSpecReading {
   private openChange(identity: ChangeIdentity, token: string): void {
     this.change = { key: changeKey(this.scope(), identity), identity, token, change: { state: 'loading' }, evidence: { state: 'loading' }, view: 'map', unfinished: false, selectedDocument: null, documents: new Map(), generation: 0 };
     this.shownKind = 'change';
+    this.seeking = null;
     if (this.list) this.list.returned = null;
     this.readChange(this.change);
   }
